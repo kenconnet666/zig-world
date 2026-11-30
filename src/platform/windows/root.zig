@@ -19,5 +19,6 @@ test {
     _ = @import("watch.zig");
     _ = @import("gesture.zig");
     _ = @import("shell.zig");
+    _ = @import("drop.zig");
     _ = @import("tests.zig");
 }

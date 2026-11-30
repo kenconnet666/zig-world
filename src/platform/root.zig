@@ -21,7 +21,7 @@ comptime {
     for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
-    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath" }) |name| {
+    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "setDropEffect" }) |name| {
         if (!@hasDecl(impl.Window, name)) @compileError("平台实现的 Window 缺少 " ++ name);
     }
 }
@@ -205,6 +205,31 @@ pub const Event = union(enum) {
     save_path: struct { tag: u32, result: SaveDialogResult },
     /// `openUrl` 没打开（系统不弹错误框，界面自己提示）
     open_url_failed,
+    /// 别的程序把文件或文字拖进了窗口。界面要接就调 `setDropEffect`（不调就是不接，光标显示禁止）
+    drag_entered: struct { x: f32, y: f32, kind: DragKind },
+    drag_moved: [2]f32,
+    /// 拖出去了、取消了、或者放在了不接的地方
+    drag_left,
+    dropped: struct { x: f32, y: f32, data: DropData },
+};
+
+pub const DragKind = enum { files, text };
+
+/// 拖放时界面的决定（系统据此显示光标，并告诉拖出的程序是复制还是移动）
+pub const DropEffect = enum(u8) { none, copy, move, link };
+
+pub const DropData = union(DragKind) {
+    /// 完整路径（WTF-8），多个用 `\n` 隔开（Windows 文件名不能有换行）；用 `paths()` 逐个取
+    files: []const u8,
+    /// 换行统一是 `\n`
+    text: []const u8,
+
+    pub fn paths(d: DropData) std.mem.SplitIterator(u8, .scalar) {
+        return std.mem.splitScalar(u8, switch (d) {
+            .files => |f| f,
+            .text => "",
+        }, '\n');
+    }
 };
 
 pub const SaveDialogResult = union(enum) {

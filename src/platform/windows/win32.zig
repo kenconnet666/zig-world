@@ -119,6 +119,69 @@ pub const CANDIDATEFORM = extern struct { dwIndex: DWORD, dwStyle: DWORD, ptCurr
 
 pub const SRWLOCK = extern struct { ptr: ?*anyopaque = null };
 
+// ─── COM ───
+
+pub const HRESULT = i32;
+pub const S_OK: HRESULT = 0;
+pub const E_NOTIMPL: HRESULT = @bitCast(@as(u32, 0x80004001));
+pub const E_NOINTERFACE: HRESULT = @bitCast(@as(u32, 0x80004002));
+pub const DV_E_FORMATETC: HRESULT = @bitCast(@as(u32, 0x80040064));
+pub const GUID = extern struct { Data1: u32, Data2: u16, Data3: u16, Data4: [8]u8 };
+
+/// COM 对象的开头：第一个字段是虚表指针
+pub fn IUnknownHeader(comptime Vtbl: type) type {
+    return extern struct { vtbl: *const Vtbl };
+}
+
+pub const POINTL = extern struct { x: i32, y: i32 };
+pub const FORMATETC = extern struct {
+    cfFormat: u16,
+    ptd: ?*anyopaque = null,
+    dwAspect: DWORD = DVASPECT_CONTENT,
+    lindex: i32 = -1,
+    tymed: DWORD = TYMED_HGLOBAL,
+};
+pub const STGMEDIUM = extern struct {
+    tymed: DWORD = 0,
+    hGlobal: ?HGLOBAL = null,
+    pUnkForRelease: ?*anyopaque = null,
+};
+pub const DVASPECT_CONTENT: DWORD = 1;
+pub const TYMED_HGLOBAL: DWORD = 1;
+pub const CF_HDROP: u16 = 15;
+pub const DROPEFFECT_NONE: DWORD = 0;
+pub const DROPEFFECT_COPY: DWORD = 1;
+pub const DROPEFFECT_MOVE: DWORD = 2;
+pub const DROPEFFECT_LINK: DWORD = 4;
+
+pub const IDropTargetVtbl = extern struct {
+    QueryInterface: *const fn (*anyopaque, *const GUID, *?*anyopaque) callconv(.winapi) HRESULT,
+    AddRef: *const fn (*anyopaque) callconv(.winapi) u32,
+    Release: *const fn (*anyopaque) callconv(.winapi) u32,
+    DragEnter: *const fn (*anyopaque, *IDataObject, DWORD, POINTL, *DWORD) callconv(.winapi) HRESULT,
+    DragOver: *const fn (*anyopaque, DWORD, POINTL, *DWORD) callconv(.winapi) HRESULT,
+    DragLeave: *const fn (*anyopaque) callconv(.winapi) HRESULT,
+    Drop: *const fn (*anyopaque, *IDataObject, DWORD, POINTL, *DWORD) callconv(.winapi) HRESULT,
+};
+
+pub const IDataObject = extern struct { vtbl: *const IDataObjectVtbl };
+/// 只声明用到的方法的签名，其余的槽位占位
+const unused_slot: ?*const anyopaque = null;
+pub const IDataObjectVtbl = extern struct {
+    QueryInterface: *const fn (*IDataObject, *const GUID, *?*anyopaque) callconv(.winapi) HRESULT,
+    AddRef: *const fn (*IDataObject) callconv(.winapi) u32,
+    Release: *const fn (*IDataObject) callconv(.winapi) u32,
+    GetData: *const fn (*IDataObject, *const FORMATETC, *STGMEDIUM) callconv(.winapi) HRESULT,
+    GetDataHere: ?*const anyopaque = unused_slot,
+    QueryGetData: *const fn (*IDataObject, *const FORMATETC) callconv(.winapi) HRESULT,
+    GetCanonicalFormatEtc: ?*const anyopaque = unused_slot,
+    SetData: ?*const anyopaque = unused_slot,
+    EnumFormatEtc: ?*const anyopaque = unused_slot,
+    DAdvise: ?*const anyopaque = unused_slot,
+    DUnadvise: ?*const anyopaque = unused_slot,
+    EnumDAdvise: ?*const anyopaque = unused_slot,
+};
+
 pub const HGESTUREINFO = *opaque {};
 pub const POINTS = extern struct { x: i16 = 0, y: i16 = 0 };
 pub const GESTUREINFO = extern struct {
@@ -516,6 +579,10 @@ pub extern "dwmapi" fn DwmExtendFrameIntoClientArea(HWND, *const MARGINS) callco
 pub extern "shell32" fn ShellExecuteExW(*SHELLEXECUTEINFOW) callconv(.winapi) BOOL;
 pub extern "ole32" fn OleInitialize(?*anyopaque) callconv(.winapi) i32;
 pub extern "ole32" fn OleUninitialize() callconv(.winapi) void;
+pub extern "ole32" fn RegisterDragDrop(HWND, *anyopaque) callconv(.winapi) HRESULT;
+pub extern "ole32" fn RevokeDragDrop(HWND) callconv(.winapi) HRESULT;
+pub extern "ole32" fn ReleaseStgMedium(*STGMEDIUM) callconv(.winapi) void;
+pub extern "shell32" fn DragQueryFileW(HGLOBAL, UINT, ?[*]u16, UINT) callconv(.winapi) UINT;
 pub extern "comdlg32" fn GetSaveFileNameW(*OPENFILENAMEW) callconv(.winapi) BOOL;
 pub extern "comdlg32" fn CommDlgExtendedError() callconv(.winapi) DWORD;
 
@@ -563,6 +630,9 @@ test "Win32 结构体布局和 SDK（x64）一致" {
     try std.testing.expectEqual(16, @sizeOf(HIGHCONTRASTW));
     try std.testing.expectEqual(32, @sizeOf(OVERLAPPED));
     try std.testing.expectEqual(56, @sizeOf(GESTUREINFO));
+    try std.testing.expectEqual(32, @sizeOf(FORMATETC));
+    try std.testing.expectEqual(24, @sizeOf(STGMEDIUM));
+    try std.testing.expectEqual(12 * 8, @sizeOf(IDataObjectVtbl));
     try std.testing.expectEqual(40, @offsetOf(GESTUREINFO, "ullArguments"));
     try std.testing.expectEqual(112, @sizeOf(SHELLEXECUTEINFOW));
     try std.testing.expectEqual(152, @sizeOf(OPENFILENAMEW));

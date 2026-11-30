@@ -32,6 +32,8 @@ test "窗口：投进去的键盘、文字（含代理对）、鼠标、关闭�
     const w = try Window.create(testing.allocator, .{ .title = "测试窗口", .visible = false, .logical_width = 320, .logical_height = 200 });
     defer w.destroy();
     try testing.expect(w.size().width > 0);
+    // 窗口线程开了 OLE、注册了拖放接收方
+    try testing.expect(w.drop_registered);
     const hwnd = hwndOf(w);
     _ = w.poll(); // 建窗口时的事件（尺寸、移动）不管
 

@@ -13,6 +13,7 @@ const settings = @import("settings.zig");
 const clipboard = @import("clipboard.zig");
 const cursors = @import("cursors.zig");
 const shell = @import("shell.zig");
+const drop = @import("drop.zig");
 const wake = @import("wake.zig").wake;
 const root = @import("../root.zig");
 const Allocator = std.mem.Allocator;
@@ -54,6 +55,10 @@ const EventBuffer = struct {
                     else => unreachable,
                 },
                 .save_path => |*p| p.result = .{ .chosen = s },
+                .dropped => |*d| switch (d.data) {
+                    .files => |*paths| paths.* = s,
+                    .text => |*x| x.* = s,
+                },
                 else => unreachable,
             }
         }
@@ -117,6 +122,9 @@ pub const Window = struct {
     consumed: EventBuffer = .{},
     commands: std.ArrayList(Command) = .empty,
     command_text: std.ArrayList(u8) = .empty,
+    /// 拖放的接收方（窗口线程回调；引擎线程只经 setDropEffect 写它的原子量）
+    drop_target: drop.DropTarget = undefined,
+    drop_registered: bool = false,
     /// 排队的保存对话框（在锁里）
     saves: std.ArrayList(SaveRequest) = .empty,
     /// 无边框窗口的拖动区域和最大化按钮（引擎线程写、窗口线程命中测试时读，都在锁里）
@@ -261,6 +269,11 @@ pub const Window = struct {
         };
         self.lock.unlock();
         _ = win.PostMessageW(self.hwndPtr(), wm_save_dialog, 0, 0);
+    }
+
+    /// 拖放：界面对当前拖进来的东西的决定（收到 drag_entered / drag_moved 时调；一次新的拖动开始时清回 none）
+    pub fn setDropEffect(self: *Window, e: root.DropEffect) void {
+        self.drop_target.setEffect(e);
     }
 
     fn freeSave(self: *Window, r: SaveRequest) void {
@@ -427,6 +440,8 @@ pub const Window = struct {
         self.dpi.store(win.GetDpiForWindow(hwnd), .release);
         self.t.settings = settings.read();
         if (!options.decorations) frame.enableBorderless(hwnd);
+        self.drop_target = .{ .sink = .{ .ctx = self, .emit = dropEmit, .emitText = dropEmitText, .toClient = dropToClient }, .gpa = self.gpa };
+        self.drop_registered = ole and win.RegisterDragDrop(hwnd, &self.drop_target.com) == win.S_OK;
         var client: win.RECT = .{};
         _ = win.GetClientRect(hwnd, &client);
         self.width.store(@intCast(@max(client.right, 0)), .release);
@@ -446,6 +461,21 @@ pub const Window = struct {
             _ = win.DispatchMessageW(&msg);
         }
         if (self.t.background) |b| _ = win.DeleteObject(b);
+    }
+
+    fn dropEmit(ctx: *anyopaque, e: Event) void {
+        const self: *Window = @ptrCast(@alignCast(ctx));
+        self.emit(e);
+    }
+    fn dropEmitText(ctx: *anyopaque, e: Event, text: []const u8) void {
+        const self: *Window = @ptrCast(@alignCast(ctx));
+        self.emitText(e, text);
+    }
+    fn dropToClient(ctx: *anyopaque, x: i32, y: i32) [2]f32 {
+        const self: *Window = @ptrCast(@alignCast(ctx));
+        var p: win.POINT = .{ .x = x, .y = y };
+        if (self.hwndPtr()) |h| _ = win.ScreenToClient(h, &p);
+        return .{ @floatFromInt(p.x), @floatFromInt(p.y) };
     }
 
     fn statusFromBits(b: u8) root.WindowStatus {
@@ -520,6 +550,7 @@ pub const Window = struct {
                 return 0;
             },
             win.WM_DESTROY => {
+                _ = win.RevokeDragDrop(hwnd);
                 _ = win.SetWindowLongPtrW(hwnd, win.GWLP_USERDATA, 0);
                 self.hwnd.store(0, .release);
                 win.PostQuitMessage(0);

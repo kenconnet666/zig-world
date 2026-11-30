@@ -35,6 +35,12 @@ pub fn main(init: std.process.Init) !void {
                 .pointer_moved => continue,
                 .close_requested => running = false,
                 .resized => if (borderless) setChrome(w),
+                // 演示：拖进来的东西都接（复制）
+                .drag_entered => w.setDropEffect(.copy),
+                .dropped => |d| {
+                    var it = d.data.paths();
+                    while (it.next()) |p| std.debug.print("拖进来的文件 {s}\n", .{p});
+                },
                 .key => |k| if (k.pressed and !k.repeat) switch (k.key) {
                     .escape => running = false,
                     .f11 => w.setFullscreen(!w.status().fullscreen),

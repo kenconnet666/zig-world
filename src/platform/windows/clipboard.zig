@@ -26,7 +26,7 @@ pub fn get(gpa: std.mem.Allocator, owner: ?win.HWND) root.ClipboardError![]u8 {
 }
 
 /// 剪贴板里的 UTF-16 → UTF-8，`\r\n` 换成 `\n`；内容可能不是合法的 UTF-16（落单的代理），换成 U+FFFD
-fn fromClipboardText(gpa: std.mem.Allocator, units: []const u16) error{OutOfMemory}![]u8 {
+pub fn fromClipboardText(gpa: std.mem.Allocator, units: []const u16) error{OutOfMemory}![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     try out.ensureTotalCapacity(gpa, units.len);
