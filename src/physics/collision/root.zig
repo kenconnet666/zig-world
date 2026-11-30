@@ -13,10 +13,15 @@ pub const castShapeVsShapeWorld = collide.castShapeVsShapeWorld;
 pub const manifold = @import("manifold.zig");
 pub const active_edges = @import("active_edges.zig");
 pub const triangles = @import("triangles.zig");
+const transformed_shape = @import("transformed_shape.zig");
+pub const TransformedShape = transformed_shape.TransformedShape;
+pub const RayCastD = transformed_shape.RayCastD;
+pub const ShapeCastD = transformed_shape.ShapeCastD;
 
 test {
     _ = manifold;
     _ = active_edges;
     _ = @import("tests.zig");
     _ = @import("triangle_tests.zig");
+    _ = @import("transformed_shape_tests.zig");
 }
