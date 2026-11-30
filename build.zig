@@ -5,7 +5,9 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const self_hosted = optimize == .debug;
+    // -Dllvm：调试构建也用 LLVM 后端。要用调试器时加（自带后端在 Windows 上不写调试信息），代价是编译慢、没有增量
+    const force_llvm = b.option(bool, "llvm", "调试构建也用 LLVM 后端（要调试器时用）") orelse false;
+    const self_hosted = optimize == .debug and !force_llvm;
     const test_step = b.step("test", "跑全部测试");
 
     // ─── 原型：组件写法（prototypes/ui-sketch），对应的正式模块做完后删 ───
