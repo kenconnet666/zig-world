@@ -4,10 +4,13 @@ pub const convex_support = @import("convex_support.zig");
 pub const ray = @import("ray.zig");
 pub const gjk = @import("gjk.zig");
 pub const Gjk = gjk.Gjk;
+pub const epa = @import("epa.zig");
+pub const Epa = epa.Epa;
 
 test {
     _ = closest_point;
     _ = convex_support;
     _ = ray;
     _ = gjk;
+    _ = epa;
 }
