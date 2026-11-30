@@ -142,12 +142,14 @@ pub fn main(init: std.process.Init) !void {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
         typed.clearRetainingCapacity();
-        var enter = false;
+        var keys: ui.Interaction.Keys = .{};
         for (w.poll()) |e| switch (e) {
             .close_requested => running = false,
             .key => |k| if (k.pressed) switch (k.key) {
                 .escape => running = false,
-                .enter => enter = true,
+                .enter => keys.enter = true,
+                .space => keys.space = true,
+                .tab => keys.tab = if (k.modifiers.shift) -1 else 1,
                 else => {},
             },
             .text => |s| try typed.appendSlice(gpa, s),
@@ -177,7 +179,8 @@ pub fn main(init: std.process.Init) !void {
         };
 
         // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
-        const input = interaction.next(&u.core, last, pointer, typed.items, enter);
+        keys.typed = typed.items;
+        const input = interaction.next(&u.core, last, pointer, keys);
         u.beginFrame(input);
         build(&u, &app);
         u.endFrame();

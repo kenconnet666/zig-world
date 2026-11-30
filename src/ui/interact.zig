@@ -63,6 +63,17 @@ pub const Interaction = struct {
     /// 按下时指针下的节点（松开时还在它上面就是一次点击）
     pressed: u64 = 0,
     focused: u64 = 0,
+    /// 焦点是键盘移过来的（显示焦点环）
+    focus_visible: bool = false,
+
+    /// 这一帧的键盘输入
+    pub const Keys = struct {
+        typed: []const u8 = "",
+        enter: bool = false,
+        space: bool = false,
+        /// Tab +1、Shift+Tab -1
+        tab: i2 = 0,
+    };
 
     pub const Pointer = struct {
         x: f32,
@@ -80,9 +91,20 @@ pub const Interaction = struct {
     /// 滚轮一行滚多少：容器字号的行高 × 3（Windows 默认一格滚 3 行）
     pub const lines_per_notch = 3;
 
-    /// 用上一帧的排版和这一帧的指针、键盘输入算出这一帧的 Input；滚轮直接滚内核里的滚动容器
-    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, typed: []const u8, enter: bool) core_mod.Input {
+    /// 用上一帧的节点和排版、这一帧的指针和键盘算出这一帧的 Input：滚轮直接滚内核里的滚动容器；
+    /// Tab / Shift+Tab 按文档顺序（先 first、再普通、最后 last 档，skip 不进）在可聚焦的节点间移动；
+    /// 聚焦的不是文字框时 Enter / 空格等于点击
+    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, keys: Keys) core_mod.Input {
         const hovered = if (arranged) |a| hitTest(core, a, p.x, p.y) else 0;
+        // 焦点节点上一帧不见了（或变成不可聚焦）就放掉焦点
+        if (s.focused != 0 and findFocusable(core, s.focused) == null) {
+            s.focused = 0;
+            s.focus_visible = false;
+        }
+        if (keys.tab != 0) {
+            s.focused = tabNext(core, s.focused, keys.tab);
+            s.focus_visible = s.focused != 0;
+        }
         if (arranged) |a| if (p.scroll != 0 or p.scroll_x != 0) {
             if (scrollTarget(core, a, p.x, p.y, p.scroll_x, p.scroll)) |j| {
                 const line = a.font_px[j] * 1.25 * lines_per_notch;
@@ -92,16 +114,68 @@ pub const Interaction = struct {
         var clicked: u64 = 0;
         if (p.down and !p.was_down) {
             s.pressed = hovered;
-            // 按下即聚焦（点空白处取消焦点）
-            s.focused = hovered;
+            // 按下即聚焦（点不可聚焦的地方取消焦点）；鼠标点出来的焦点不显示焦点环
+            s.focused = if (findFocusable(core, hovered) != null) hovered else 0;
+            s.focus_visible = false;
         }
         if (!p.down and p.was_down) {
             if (s.pressed != 0 and s.pressed == hovered) clicked = hovered;
             s.pressed = 0;
         }
-        return .{ .hovered = hovered, .pressed = if (p.down) s.pressed else 0, .clicked = clicked, .focused = s.focused, .typed = typed, .enter = enter, .scroll = p.scroll };
+        var enter = keys.enter;
+        if ((keys.enter or keys.space) and s.focused != 0) {
+            if (findFocusable(core, s.focused)) |n| if (n.props.a11y.role != .textbox) {
+                clicked = s.focused;
+                enter = false;
+            };
+        }
+        return .{ .hovered = hovered, .pressed = if (p.down) s.pressed else 0, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll };
     }
 };
+
+/// 上一帧里 id 是这个、可聚焦的节点
+fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
+    if (id == 0) return null;
+    for (core.nodes.items) |*n| if (n.id == id) return if (focusable(n)) n else null;
+    return null;
+}
+
+fn focusable(n: *const core_mod.Node) bool {
+    const inp = n.props.input;
+    return inp.focusable == .on and !n.flags.disabled and inp.disabled != .on and inp.tab_stop != .skip;
+}
+
+/// Tab 顺序里的下一个（dir = -1 是上一个）：先 first 档、再普通、最后 last 档，同档按文档顺序；到头绕回去
+fn tabNext(core: *const Core, current: u64, dir: i2) u64 {
+    const nodes = core.nodes.items;
+    var best: ?struct { key: u64, id: u64 } = null;
+    var first: ?struct { key: u64, id: u64 } = null;
+    var cur_key: ?u64 = null;
+    for (nodes, 0..) |*n, i| if (n.id == current and focusable(n)) {
+        cur_key = tabKey(n, i);
+    };
+    for (nodes, 0..) |*n, i| {
+        if (!focusable(n)) continue;
+        const k = tabKey(n, i);
+        // 绕回去时用的：往前是最小的，往后是最大的
+        if (first == null or (if (dir > 0) k < first.?.key else k > first.?.key)) first = .{ .key = k, .id = n.id };
+        if (cur_key) |c| {
+            const after = if (dir > 0) k > c else k < c;
+            if (after and (best == null or (if (dir > 0) k < best.?.key else k > best.?.key))) best = .{ .key = k, .id = n.id };
+        }
+    }
+    if (best) |b| return b.id;
+    return if (first) |f| f.id else 0;
+}
+
+fn tabKey(n: *const core_mod.Node, index: usize) u64 {
+    const tier: u64 = switch (n.props.input.tab_stop) {
+        .first => 0,
+        .last => 2,
+        else => 1,
+    };
+    return (tier << 32) | index;
+}
 
 const recipe_mod = @import("style/recipe.zig");
 const meta = @import("style/meta.zig");
@@ -132,6 +206,47 @@ const NoText = struct {
     var dummy: u8 = 0;
 };
 
+test "键盘：Tab / Shift+Tab 按档位和文档顺序移动、绕回去；键盘焦点显示焦点环；空格等于点击" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var it: Interaction = .{};
+    const B = struct {
+        fn frame(core: *Core, input: core_mod.Input, ids: *[3]u64) void {
+            core.beginFrame(input);
+            const props_: TestButton.Props = .{};
+            const last_props: TestButton.Props = .{ .input = .{ .tab_stop = .first } };
+            for (0..3) |k| {
+                _ = core.key(k);
+                // 第 3 个标了 first：Tab 先到它
+                const el = core.open(TestButton, "b", if (k == 2) &last_props else &props_, core.recipeParts(@TypeOf(TestButton.recipe), &TestButton.recipe, .{}));
+                ids[k] = el.id();
+                el.close();
+            }
+            core.endFrame();
+        }
+    };
+    var ids: [3]u64 = undefined;
+    const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
+    B.frame(&c, it.next(&c, null, p, .{}), &ids);
+    const t = std.testing;
+    var input = it.next(&c, null, p, .{ .tab = 1 });
+    try t.expectEqual(ids[2], input.focused);
+    try t.expect(input.focus_visible);
+    B.frame(&c, input, &ids);
+    try t.expect(c.nodes.items[2].flags.focus_visible);
+    input = it.next(&c, null, p, .{ .tab = 1 });
+    try t.expectEqual(ids[0], input.focused);
+    B.frame(&c, input, &ids);
+    input = it.next(&c, null, p, .{ .tab = -1 });
+    try t.expectEqual(ids[2], input.focused);
+    B.frame(&c, input, &ids);
+    input = it.next(&c, null, p, .{ .tab = -1 });
+    try t.expectEqual(ids[1], input.focused); // 从 first 档往前绕到最后一个普通的
+    B.frame(&c, input, &ids);
+    input = it.next(&c, null, p, .{ .space = true });
+    try t.expectEqual(ids[1], input.clicked);
+}
+
 /// 测试用：固定高度的竖向滚动区
 const TestScroll = struct {
     pub const Part = enum {
@@ -160,7 +275,7 @@ test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹�
     var first_row_y: [3]f32 = undefined;
     var id: u64 = 0;
     for (scrolls, 0..) |sc, frame| {
-        const input = it.next(&c, last, .{ .x = 10, .y = 10, .down = false, .was_down = false, .scroll = sc }, "", false);
+        const input = it.next(&c, last, .{ .x = 10, .y = 10, .down = false, .was_down = false, .scroll = sc }, .{});
         c.beginFrame(input);
         const props_: TestScroll.Props = .{};
         const el = c.open(TestScroll, "列表", &props_, c.recipeParts(@TypeOf(TestScroll.recipe), &TestScroll.recipe, .{}));
@@ -201,7 +316,7 @@ test "命中：悬停文字部件落到可交互的按钮上；按下、在同�
         .{ .x = 20, .y = 20, .down = false, .was_down = true },
     };
     for (pointers, 0..) |p, frame| {
-        const input = it.next(&c, last, p, "", false);
+        const input = it.next(&c, last, p, .{});
         if (frame == 1) {
             try std.testing.expectEqual(button_id, input.hovered);
             try std.testing.expectEqual(button_id, input.pressed);

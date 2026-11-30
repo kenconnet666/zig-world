@@ -35,6 +35,8 @@ pub const Input = struct {
     pressed: u64 = 0,
     clicked: u64 = 0,
     focused: u64 = 0,
+    /// 焦点是键盘移过来的（显示焦点环；鼠标点出来的焦点只有文字输入显示，同 CSS 的 :focus-visible）
+    focus_visible: bool = false,
     typed: []const u8 = "",
     enter: bool = false,
     scroll: f32 = 0,
@@ -89,6 +91,16 @@ pub const Core = struct {
         ui.provided.clearRetainingCapacity();
         ui.input = input;
         ui.frame_index += 1;
+    }
+
+    /// 节点这一帧的交互状态（悬停、按下、焦点环）
+    pub fn flagsFor(ui: *const Core, id: u64, p: *const Div) Flags {
+        const focused = ui.input.focused == id and id != 0;
+        return .{
+            .hovered = ui.input.hovered == id,
+            .pressed = ui.input.pressed == id,
+            .focus_visible = focused and (ui.input.focus_visible or p.input.cursor == .text),
+        };
     }
 
     /// 滚动容器现在的偏移（没滚过是 0）
@@ -254,7 +266,7 @@ pub const Core = struct {
             .part = "root",
             .text = label,
             .props = root,
-            .flags = .{ .hovered = ui.input.hovered == id, .pressed = ui.input.pressed == id, .focus_visible = ui.input.focused == id },
+            .flags = ui.flagsFor(id, root),
         }) catch @panic("OOM");
         ui.stack.append(ui.gpa, index) catch @panic("OOM");
         return .{ .core = ui, .index = index, .parts = parts, .over = over };
@@ -344,6 +356,7 @@ pub fn El(comptime C: type) type {
         pub fn leafId(el: Self, comptime p: P, text: []const u8, extra: ?*const props.KitDiv) u64 {
             const ui = el.core;
             const id_ = el.childId(p);
+            const props_ = el.partProps(p, extra);
             ui.nodes.append(ui.gpa, .{
                 .id = id_,
                 .parent = el.index,
@@ -351,8 +364,8 @@ pub fn El(comptime C: type) type {
                 .component = P.component,
                 .part = @tagName(p),
                 .text = text,
-                .props = el.partProps(p, extra),
-                .flags = .{ .hovered = ui.input.hovered == id_, .pressed = ui.input.pressed == id_ },
+                .props = props_,
+                .flags = ui.flagsFor(id_, props_),
             }) catch @panic("OOM");
             return id_;
         }
@@ -370,6 +383,7 @@ pub fn El(comptime C: type) type {
         pub fn child(el: Self, comptime p: P, text: []const u8) Self {
             const ui = el.core;
             const id_ = el.childId(p);
+            const props_ = el.partProps(p, null);
             const index: u32 = @intCast(ui.nodes.items.len);
             ui.nodes.append(ui.gpa, .{
                 .id = id_,
@@ -378,8 +392,8 @@ pub fn El(comptime C: type) type {
                 .component = P.component,
                 .part = @tagName(p),
                 .text = text,
-                .props = el.partProps(p, null),
-                .flags = .{ .hovered = ui.input.hovered == id_, .pressed = ui.input.pressed == id_ },
+                .props = props_,
+                .flags = ui.flagsFor(id_, props_),
             }) catch @panic("OOM");
             ui.stack.append(ui.gpa, index) catch @panic("OOM");
             return .{ .core = ui, .index = index, .parts = el.parts, .over = el.over };

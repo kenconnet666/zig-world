@@ -56,6 +56,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .variants = .{ .size = ui.axisTable(Part, .input, "layout", "height", ui.Size) },
 };
 
+const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
+
 pub fn textField(u: *Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
@@ -65,15 +67,19 @@ pub fn textField(u: *Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     el.leaf(.label, label);
 
     var r = el.response();
-    const focused = u.input().focused == r.id and !disabled;
+    // 焦点在输入区部件上（可聚焦的是它）：它的 id 记在状态里，先用上一帧的判断焦点、把输入的文字加进来，再建部件
+    const input_id = u.state(u64, r.id, 0);
+    const focused = u.input().focused == input_id.* and input_id.* != 0 and !disabled;
     if (focused and u.input().typed.len > 0) {
         text.appendSlice(u.gpa(), u.input().typed) catch @panic("OOM");
         r.changed = true;
     }
     r.committed = focused and u.input().enter;
 
+    // 空的时候输入区里显示提示文字（次要色）
     const placeholder = m.placeholder orelse "";
-    if (text.items.len == 0 and placeholder.len > 0) el.leaf(.placeholder, placeholder) else el.leaf(.input, text.items);
+    const empty = text.items.len == 0 and placeholder.len > 0;
+    input_id.* = el.leafId(.input, if (empty) placeholder else text.items, if (empty) &placeholder_look else null);
 
     if ((m.clearable orelse false) and text.items.len > 0) {
         // 组件给清除按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；
