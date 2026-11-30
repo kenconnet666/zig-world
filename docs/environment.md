@@ -27,6 +27,17 @@
 - **增量编译实测**：`zig build <只编译的步骤> -fincremental --watch`，改一个函数保存到编完 170～230 ms（3.2 万行的测试工程）。
 - 0.17 的变化（写代码时注意）：`@typeInfo(T).@"struct"` 是 `field_names` / `field_types` / `field_attrs` 三个数组；造类型用 `@Struct(...)`；`std.lang.Optimize` 的成员是小写（`.debug`、`.fast`）；`main` 可以收 `std.process.Init`（带 `gpa`、`io`）；计时用 `std.Io.Clock.awake.now(io)`；没有 `usingnamespace`；`@cImport` 移除了（C 头文件用外部的 translate-c 包或手写声明）。
 
+## 字体（用户定：只用系统字体，做好回退链；2026-11-30 核对过下面的文件都在 `C:\Windows\Fonts`）
+
+按字逐个查 cmap，前面的字体没有这个字就往后找：
+
+| 用途 | 回退链 |
+|---|---|
+| 界面文字 | Segoe UI Variable（`SegUIVar.ttf`，西文，可变字重）→ 微软雅黑（`msyh.ttc`，中文；粗 `msyhbd.ttc`、细 `msyhl.ttc`）→ 等线（`Deng*.ttf`）→ 宋体-ExtB / SimSun-ExtG（`simsunb.ttf`、`SimsunExtG.ttf`，罕用汉字扩展 B～G 区）→ Segoe UI Symbol（`seguisym.ttf`）→ Segoe UI Emoji（`seguiemj.ttf`，彩色表情）→ Yu Gothic（日文）→ Malgun Gothic（韩文）→ Nirmala UI（印度文字）→ Ebrima |
+| 等宽（代码、日志） | Consolas（`consola.ttf`）→ 微软雅黑（中文按两格宽）→ Segoe UI Symbol |
+
+Cascadia Mono / Code 没装到系统（只在 Windows Terminal 的包里，路径带版本号），不用。系统字体的许可只允许在 Windows 上用，不进仓库。
+
 ## 图形和着色器
 
 | 工具 | 位置 / 版本 | 说明 |

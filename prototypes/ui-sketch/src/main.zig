@@ -104,7 +104,7 @@ fn printSet(w: *std.Io.Writer, comptime prefix: []const u8, v: anytype) void {
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
-    // 主题（真实实现从 theme.zon 读，类型就是 ui.Theme）：所有按钮圆角 full，按钮的图标部件放大
+    // 主题（真实实现从 theme.jsonc 按 ui.Theme 的结构读）：所有按钮圆角 full，按钮的图标部件放大
     const theme: ui.Theme = .{ .button = .{ .radius = .full, .parts = &.{ .icon = .{ .layout = .{ .height = .lg } } } } };
     var u: ui.Ui = .init(gpa, &theme, &kit.zh_cn);
     defer u.deinit();

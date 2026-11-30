@@ -33,9 +33,9 @@
 | lucide | 图标 | SVG | 数据进仓库，生成图标表 | Z8 | `C:\code\refs\lucide` |
 | Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
 | AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
-| meshoptimizer | 网格优化 | C++ | 移植成 Zig（几千行级，估计） | 三维阶段 | `C:\code\refs\meshoptimizer` |
-| JoltPhysics | 物理 | C++ | 源码进仓库、编 C++、C 接口（已有 `StrideNative` 可参考）——待定 | 三维阶段 | `C:\code\JoltPhysics` |
-| Manifold | 网格布尔运算 | C++ | 待定 | 三维阶段 | `C:\code\refs\manifold` |
-| tinybvh | BVH | C++ | 移植成 Zig（估计） | 三维阶段 | `C:\code\refs\tinybvh` |
+| meshoptimizer | 网格优化 | C++ | 移植成 Zig（用户定；src 1.4 万行） | 三维阶段 | `C:\code\refs\meshoptimizer` |
+| JoltPhysics | 物理 | C++ | 源码进仓库、用 Zig 构建系统编 C++、C 接口（用户定；已有 `StrideNative` 可参考） | 三维阶段 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行） |
+| Manifold | 网格布尔运算 | C++ | 待定（src 1.7 万行；见 plan.md §8） | 三维阶段 | `C:\code\refs\manifold` |
+| tinybvh | BVH | C++ | 核心移植成 Zig（用户定；仓库 14.8 万行多半是演示和测试，只移核心） | 三维阶段 | `C:\code\refs\tinybvh` |
 
 不需要第三方的：PNG / zlib 用标准库的 `std.compress.flate` 加自己的解码；JSON / jsonc、ECS、热重载、Win32 绑定、UIA、显存分配器都自己写。

@@ -44,7 +44,7 @@ _ = u.button("删除", .{
 
 一个组件的参数从下到上叠，每层都是**同一种类型**（组件参数 `C.Props`）：
 
-1. **主题**里这个组件的定制：`theme.button`（真实实现从 `theme.zon` 读，类型就是 `ui.Theme`，由组件登记表生成）
+1. **主题**里这个组件的定制：`theme.button`（真实实现从 `theme.jsonc` 按 `ui.Theme` 的结构严格解析，类型由组件登记表生成，JSON Schema 也从它生成）
 2. **provider** 补丁，从外到内：`const p = u.provider(.{ .button = .{ .variant = .ghost }, .text = .{ .tone = .muted } }); defer p.end();`
 3. **调用方**写的
 

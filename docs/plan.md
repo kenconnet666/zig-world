@@ -7,11 +7,16 @@
 - **尽量自己用 Zig 做**；用到第三方代码时**克隆进仓库**；**尽量只用 Zig**，加上少量必须的其他语言（理由：agent 能很容易地把其他语言的代码移植过来）。
 - 目标是做得**更优雅**；**预留其他平台的接口**，例如 WebGPU、其他平台上的 Vulkan，但**当前只实现 Vulkan 1.4、本机的 AMD 显卡**。
 - **所有组件都基于 Div 构建**，属性合并后透传出去，方便使用方覆盖行为和样式；属性**按"改了要付什么代价"分组**（layout / look / text / input / a11y / motion，加 states 和 raw），不必和 Rust 版的分组一致。做法和实测见 [prototypes/ui-sketch/DESIGN.md](../prototypes/ui-sketch/DESIGN.md)。
+- **资源格式继续用 jsonc + JSON Schema**（讨论过 Zig 的 ZON，用户选了继续 jsonc）。
+- **world_engine（Rust）存档后冻结**：只读，当移植的参考（标签 `rust-final`）。
+- **Slang 着色器编译器作为外部工具**（二进制不进仓库）。
+- **大的 C++ 库（Jolt）先编 C++**；**小的（meshoptimizer、tinybvh 核心）直接移植成 Zig**。
+- **只用系统字体，做好回退链**（具体的链见 [environment.md](environment.md) 的「字体」）。
+- **建 GitHub 仓库，开源，Apache-2.0 协议**。
 
 沿用 world_engine 时期用户定的（用户没有改，2026-11-26～30）：
 - 组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库**，做到编辑器要用的为止。
 - **只适配这台电脑**，保留以后适配其他平台的接口层。
-- 资源格式用 **jsonc + JSON Schema**。
 - 界面**属性和取值类型一一对应**（`.padding = .md`）。
 
 下面标"自己定的"是规划里自己做的决定，理由写在旁边；标"待定"的列在 §8。
@@ -127,7 +132,7 @@ zig-world/
 - OpenType 解析（cmap、glyf、CFF、hmtx、GSUB、GPOS、名称表）：自己写，参考 fontations（Rust）、stb_truetype（C）。
 - 整形：移植 kb_text_shape（C 单头文件，许可待核对）到 Zig，先保证中文、拉丁、符号、表情；复杂文字按需补。
 - Unicode：分段（字素、词）、换行（UAX #14）、双向（UAX #9）；生成器读 Unicode 数据文件（进 `third_party/unicode`）生成 Zig 表。
-- 字体回退：系统字体目录 + 仓库内字体（`C:\code\stride-ts-assets`）。
+- 字体：只用系统字体（用户定）。从注册表 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`（和用户字体目录）读字体名 → 文件，按 environment.md 的回退链逐字查 cmap 选字体；链在主题 jsonc 里可改，缺的字体跳过并记日志。
 - 文字缓存：`TextId`（内容哈希 + 字体 + 字号）→ 整形和排版结果，按"多少帧没用到"淘汰。
 - 验收：和 Rust 版（parley）对同一批文本比换行位置和字形；一万行文字排版有数字。
 
@@ -180,8 +185,4 @@ zig-world/
 
 ## 8. 待用户定（附建议）
 
-1. **world_engine 仓库怎么处理**。建议：冻结为参考，不再开发；工作区里没提交的改动（部件覆盖 `Overrides`、`Sx` 压缩等）提交到一个存档分支，免得丢。
-2. **Slang 编译器**。建议：着色器源码进仓库，编译器作为外部工具（二进制不进仓库，版本记在 environment.md），不移植——它是几百万行的 C++。
-3. **大型 C/C++ 库**（Jolt 物理、Manifold、Recast 导航）。建议：用到时源码进 `third_party`，用 Zig 构建系统编 C++、包一层 C 接口；热点或要改的部分再移植成 Zig。
-4. **远端仓库**（GitHub 等）要不要建、叫什么。
-5. **字体**：系统字体 + 仓库内字体（stride-ts-assets 里的），还是只用其中一种。建议两者都要：界面字体固定在仓库里保证一致，回退用系统字体。
+- Manifold（网格布尔运算，1.7 万行 C++）和 Recast（导航）编 C++ 还是移植：三维阶段用到时再定。建议先编 C++（和 Jolt 同样的做法），热点或要改的部分再移植。
