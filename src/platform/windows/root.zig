@@ -3,9 +3,14 @@ const window = @import("window.zig");
 pub const Window = window.Window;
 pub const waitEvents = window.waitEvents;
 pub const wake = window.wake;
+pub const systemSettings = @import("settings.zig").read;
+pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
 
 test {
     _ = @import("win32.zig");
     _ = @import("keymap.zig");
+    _ = @import("frame.zig");
+    _ = @import("settings.zig");
+    _ = @import("clipboard.zig");
     _ = @import("tests.zig");
 }

@@ -113,6 +113,35 @@ test "窗口：命令改尺寸发 resized、改最小尺寸、请求关闭发 cl
     try testing.expect(closed);
 }
 
+test "无边框窗口：整个窗口都是客户区，命中测试按 setChrome 给的区域回答" {
+    const w = try Window.create(testing.allocator, .{ .visible = false, .decorations = false, .logical_width = 400, .logical_height = 300 });
+    defer w.destroy();
+    const hwnd = hwndOf(w);
+    var wr: win.RECT = .{};
+    _ = win.GetWindowRect(hwnd, &wr);
+    try testing.expectEqual(@as(i32, @intCast(w.size().width)), wr.right - wr.left);
+    try testing.expectEqual(@as(i32, @intCast(w.size().height)), wr.bottom - wr.top);
+
+    const width: f32 = @floatFromInt(w.size().width);
+    w.setChrome(.{ .drag = &.{.{ .width = width - 60, .height = 40 }}, .maximize_button = .{ .x = width - 60, .width = 50, .height = 40 } });
+    const at = struct {
+        fn f(h: win.HWND, r: win.RECT, x: i32, y: i32) win.LRESULT {
+            const sx: u16 = @bitCast(@as(i16, @intCast(r.left + x)));
+            const sy: u16 = @bitCast(@as(i16, @intCast(r.top + y)));
+            return win.SendMessageW(h, win.WM_NCHITTEST, 0, @as(win.LPARAM, sx) | (@as(win.LPARAM, sy) << 16));
+        }
+    }.f;
+    const right: i32 = @intFromFloat(width);
+    try testing.expectEqual(win.HTCAPTION, at(hwnd, wr, 100, 20));
+    try testing.expectEqual(win.HTMAXBUTTON, at(hwnd, wr, right - 40, 20));
+    try testing.expectEqual(win.HTCLIENT, at(hwnd, wr, 100, 150));
+    try testing.expectEqual(win.HTTOPLEFT, at(hwnd, wr, 0, 0));
+    try testing.expectEqual(win.HTRIGHT, at(hwnd, wr, right - 1, 150));
+    // 改掉拖动区域后那里变回客户区
+    w.setChrome(.{});
+    try testing.expectEqual(win.HTCLIENT, at(hwnd, wr, 100, 20));
+}
+
 test "唤醒：wake 叫醒等待、睡之前的唤醒不漏、没事睡满超时" {
     // 睡之前 wake：立刻返回
     root.wake();

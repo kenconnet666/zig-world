@@ -18,10 +18,10 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
-    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose" }) |name| {
+    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet" }) |name| {
         if (!@hasDecl(impl.Window, name)) @compileError("平台实现的 Window 缺少 " ++ name);
     }
 }
@@ -31,6 +31,10 @@ pub const Window = impl.Window;
 pub const waitEvents = impl.waitEvents;
 /// 叫醒正在 `waitEvents` 里睡的引擎线程（后台线程做完事想让界面更新时调）
 pub const wake = impl.wake;
+/// 系统设置的当前值（之后的变化以 `Event.settings_changed` 送来）
+pub const systemSettings: fn () SystemSettings = impl.systemSettings;
+/// 所有显示器的工作区（屏幕物理像素，去掉任务栏），调用方释放；恢复上次的窗口位置时用来确认还在屏幕上
+pub const monitorWorkAreas: fn (std.mem.Allocator) error{OutOfMemory}![]PhysicalRect = impl.monitorWorkAreas;
 pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
 
@@ -82,6 +86,15 @@ pub const WindowOptions = struct {
     always_on_top: bool = false,
     /// 客户区最小的逻辑尺寸
     min_logical_size: ?[2]u32 = null,
+};
+
+/// 无边框窗口里告诉系统的区域（客户区物理像素）：系统据此决定鼠标点在哪里算"拖动标题栏"、哪里是"最大化按钮"
+/// （Windows 11 悬停它会弹出贴靠布局）
+pub const Chrome = struct {
+    /// 拖动这些区域移动窗口，双击最大化，右键出系统菜单。不要把按钮、输入框盖在里面（点击会被系统吃掉）
+    drag: []const PhysicalRect = &.{},
+    /// 最大化按钮所在的区域：鼠标在上面时照样发 pointer_moved / pointer_button，松开时平台层自己切换最大化
+    maximize_button: ?PhysicalRect = null,
 };
 
 pub const WindowStatus = struct {
@@ -176,6 +189,15 @@ pub const RawWindow = union(Os) {
 };
 
 pub const Error = error{ OutOfMemory, SystemResources, WindowCreationFailed, ThreadSpawnFailed };
+
+pub const ClipboardError = error{
+    OutOfMemory,
+    /// 别的程序一直占着剪贴板，或者系统调用失败
+    ClipboardUnavailable,
+    /// 剪贴板里没有文字
+    ClipboardEmpty,
+    InvalidUtf8,
+};
 
 test {
     _ = keys;

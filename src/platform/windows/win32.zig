@@ -119,6 +119,12 @@ pub const CANDIDATEFORM = extern struct { dwIndex: DWORD, dwStyle: DWORD, ptCurr
 
 pub const SRWLOCK = extern struct { ptr: ?*anyopaque = null };
 
+pub const HIGHCONTRASTW = extern struct {
+    cbSize: UINT = @sizeOf(HIGHCONTRASTW),
+    dwFlags: DWORD = 0,
+    lpszDefaultScheme: ?[*:0]u16 = null,
+};
+
 // ─── 常量 ───
 
 pub const CS_OWNDC: UINT = 0x0020;
@@ -266,6 +272,26 @@ pub const CFS_EXCLUDE: DWORD = 0x0080;
 pub const IACE_DEFAULT: DWORD = 0x0010;
 pub const ISC_SHOWUICOMPOSITIONWINDOW: LPARAM = @bitCast(@as(usize, 0x80000000));
 
+pub const SM_CXSIZEFRAME: i32 = 32;
+pub const SM_CXPADDEDBORDER: i32 = 92;
+
+pub const SPI_GETHIGHCONTRAST: UINT = 0x0042;
+pub const SPI_GETMOUSEVANISH: UINT = 0x1020;
+pub const SPI_GETCLIENTAREAANIMATION: UINT = 0x1042;
+pub const HCF_HIGHCONTRASTON: DWORD = 0x1;
+pub const COLOR_WINDOW: i32 = 5;
+pub const COLOR_WINDOWTEXT: i32 = 8;
+pub const COLOR_HIGHLIGHT: i32 = 13;
+pub const COLOR_HIGHLIGHTTEXT: i32 = 14;
+pub const COLOR_GRAYTEXT: i32 = 17;
+pub const COLOR_HOTLIGHT: i32 = 26;
+pub const HKEY = *opaque {};
+pub const HKEY_CURRENT_USER: HKEY = @ptrFromInt(0xFFFFFFFF80000001);
+pub const RRF_RT_REG_DWORD: DWORD = 0x00000010;
+
+pub const CF_UNICODETEXT: UINT = 13;
+pub const GMEM_MOVEABLE: UINT = 0x0002;
+
 pub const INFINITE: DWORD = 0xFFFFFFFF;
 pub const WAIT_OBJECT_0: DWORD = 0;
 pub const WAIT_TIMEOUT: DWORD = 258;
@@ -312,6 +338,15 @@ pub extern "user32" fn FlashWindowEx(*const FLASHWINFO) callconv(.winapi) BOOL;
 pub extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
 pub extern "user32" fn MonitorFromWindow(HWND, DWORD) callconv(.winapi) ?HMONITOR;
 pub extern "user32" fn GetMonitorInfoW(HMONITOR, *MONITORINFO) callconv(.winapi) BOOL;
+pub extern "user32" fn SystemParametersInfoW(action: UINT, param: UINT, data: ?*anyopaque, win_ini: UINT) callconv(.winapi) BOOL;
+pub extern "user32" fn GetCaretBlinkTime() callconv(.winapi) UINT;
+/// 返回 COLORREF：0x00BBGGRR
+pub extern "user32" fn GetSysColor(i32) callconv(.winapi) DWORD;
+pub extern "user32" fn OpenClipboard(?HWND) callconv(.winapi) BOOL;
+pub extern "user32" fn CloseClipboard() callconv(.winapi) BOOL;
+pub extern "user32" fn EmptyClipboard() callconv(.winapi) BOOL;
+pub extern "user32" fn GetClipboardData(UINT) callconv(.winapi) ?HANDLE;
+pub extern "user32" fn SetClipboardData(UINT, HANDLE) callconv(.winapi) ?HANDLE;
 pub extern "user32" fn EnumDisplayMonitors(?HDC, ?*const RECT, *const fn (HMONITOR, ?HDC, ?*RECT, LPARAM) callconv(.winapi) BOOL, LPARAM) callconv(.winapi) BOOL;
 
 pub extern "gdi32" fn CreateSolidBrush(DWORD) callconv(.winapi) ?HBRUSH;
@@ -323,6 +358,11 @@ pub extern "kernel32" fn CreateEventW(?*anyopaque, manual_reset: BOOL, initial: 
 pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+pub extern "kernel32" fn Sleep(DWORD) callconv(.winapi) void;
+pub extern "kernel32" fn GlobalAlloc(UINT, usize) callconv(.winapi) ?HGLOBAL;
+pub extern "kernel32" fn GlobalLock(HGLOBAL) callconv(.winapi) ?*anyopaque;
+pub extern "kernel32" fn GlobalUnlock(HGLOBAL) callconv(.winapi) BOOL;
+pub extern "kernel32" fn GlobalFree(HGLOBAL) callconv(.winapi) ?HGLOBAL;
 pub extern "kernel32" fn AcquireSRWLockExclusive(*SRWLOCK) callconv(.winapi) void;
 pub extern "kernel32" fn ReleaseSRWLockExclusive(*SRWLOCK) callconv(.winapi) void;
 
@@ -334,6 +374,8 @@ pub extern "imm32" fn ImmSetCandidateWindow(HIMC, *const CANDIDATEFORM) callconv
 pub extern "imm32" fn ImmAssociateContextEx(HWND, ?HIMC, DWORD) callconv(.winapi) BOOL;
 
 pub extern "dwmapi" fn DwmExtendFrameIntoClientArea(HWND, *const MARGINS) callconv(.winapi) i32;
+
+pub extern "advapi32" fn RegGetValueW(HKEY, sub_key: ?[*:0]const u16, value: ?[*:0]const u16, flags: DWORD, kind: ?*DWORD, data: ?*anyopaque, len: ?*DWORD) callconv(.winapi) LONG;
 
 // ─── 小工具 ───
 
@@ -374,6 +416,7 @@ test "Win32 结构体布局和 SDK（x64）一致" {
     try std.testing.expectEqual(32, @sizeOf(FLASHWINFO));
     try std.testing.expectEqual(28, @sizeOf(COMPOSITIONFORM));
     try std.testing.expectEqual(32, @sizeOf(CANDIDATEFORM));
+    try std.testing.expectEqual(16, @sizeOf(HIGHCONTRASTW));
     try std.testing.expectEqual(@offsetOf(CREATESTRUCTW, "lpCreateParams"), 0);
     try std.testing.expectEqual(32, @offsetOf(CREATESTRUCTW, "cy"));
 }

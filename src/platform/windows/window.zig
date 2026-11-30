@@ -8,6 +8,9 @@
 const std = @import("std");
 const win = @import("win32.zig");
 const keymap = @import("keymap.zig");
+const frame = @import("frame.zig");
+const settings = @import("settings.zig");
+const clipboard = @import("clipboard.zig");
 const root = @import("../root.zig");
 const Allocator = std.mem.Allocator;
 const Atomic = std.atomic.Value;
@@ -127,6 +130,9 @@ pub const Window = struct {
     consumed: EventBuffer = .{},
     commands: std.ArrayList(Command) = .empty,
     command_text: std.ArrayList(u8) = .empty,
+    /// 无边框窗口的拖动区域和最大化按钮（引擎线程写、窗口线程命中测试时读，都在锁里）
+    chrome_drag: std.ArrayList(root.PhysicalRect) = .empty,
+    chrome_maximize: ?root.PhysicalRect = null,
 
     /// 创建窗口的结果（窗口线程设好后 SetEvent(ready)）
     ready: win.HANDLE,
@@ -139,6 +145,10 @@ pub const Window = struct {
         /// WM_CHAR 分两条发来的代理对，先到的高位
         high_surrogate: ?u16 = null,
         tracking_leave: bool = false,
+        /// 无边框窗口的最大化按钮上跟踪离开（非客户区）
+        tracking_nc_leave: bool = false,
+        /// 上次读到的系统设置，没变就不发事件（系统常常无缘无故广播 WM_SETTINGCHANGE）
+        settings: root.SystemSettings = .{},
         cursor: root.Cursor = .arrow,
         ime_area: root.PhysicalRect = .{},
         ime_enabled: bool = true,
@@ -192,6 +202,7 @@ pub const Window = struct {
         self.consumed.deinit(self.gpa);
         self.commands.deinit(self.gpa);
         self.command_text.deinit(self.gpa);
+        self.chrome_drag.deinit(self.gpa);
         self.t.run.deinit(self.gpa);
         self.t.run_text.deinit(self.gpa);
         self.t.utf16.deinit(self.gpa);
@@ -294,6 +305,22 @@ pub const Window = struct {
     pub fn requestClose(self: *Window) void {
         self.send(.request_close);
     }
+    /// 无边框窗口的拖动区域和最大化按钮（拷一份，布局变了就重新设）；有系统标题栏的窗口忽略
+    pub fn setChrome(self: *Window, chrome: root.Chrome) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.chrome_drag.clearRetainingCapacity();
+        self.chrome_drag.appendSlice(self.gpa, chrome.drag) catch {};
+        self.chrome_maximize = chrome.maximize_button;
+    }
+    /// 读剪贴板里的文字（UTF-8，换行是 `\n`），调用方用 gpa 释放。哪个线程调都行
+    pub fn clipboardGet(self: *Window, gpa: Allocator) root.ClipboardError![]u8 {
+        return clipboard.get(gpa, self.hwndPtr());
+    }
+    /// 把文字放进剪贴板（窗口是所有者）
+    pub fn clipboardSet(self: *Window, text: []const u8) root.ClipboardError!void {
+        return clipboard.set(self.gpa, self.hwndPtr(), text);
+    }
 
     fn send(self: *Window, c: Command) void {
         self.lock.lock();
@@ -370,6 +397,8 @@ pub const Window = struct {
         };
         self.hwnd.store(@intFromPtr(hwnd), .release);
         self.dpi.store(win.GetDpiForWindow(hwnd), .release);
+        self.t.settings = settings.read();
+        if (!options.decorations) frame.enableBorderless(hwnd);
         var client: win.RECT = .{};
         _ = win.GetClientRect(hwnd, &client);
         self.width.store(@intCast(@max(client.right, 0)), .release);
@@ -397,7 +426,8 @@ pub const Window = struct {
 
     /// 最大化 / 最小化 / 全屏变了就发事件
     fn syncStatus(self: *Window, hwnd: win.HWND) void {
-        const b: u8 = @as(u8, @intFromBool(win.IsZoomed(hwnd) != 0)) | (@as(u8, @intFromBool(win.IsIconic(hwnd) != 0)) << 1) | (@as(u8, @intFromBool(self.t.fullscreen != null)) << 2);
+        // 全屏时不算最大化（从最大化进全屏，系统还记着 zoomed）
+        const b: u8 = @as(u8, @intFromBool(win.IsZoomed(hwnd) != 0 and self.t.fullscreen == null)) | (@as(u8, @intFromBool(win.IsIconic(hwnd) != 0)) << 1) | (@as(u8, @intFromBool(self.t.fullscreen != null)) << 2);
         self.status_bits.store(b, .release);
         if (b != self.t.last_status) {
             self.t.last_status = b;
@@ -463,6 +493,57 @@ pub const Window = struct {
                     info.ptMinTrackSize = .{ .x = r.right - r.left, .y = r.bottom - r.top };
                 }
                 return 0;
+            },
+            // 无边框窗口：整个窗口都是客户区，拖动、调整大小、最大化按钮由命中测试告诉系统
+            win.WM_NCCALCSIZE => {
+                if (self.decorations or wparam == 0) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                frame.calcClientArea(hwnd, @ptrFromInt(@as(usize, @bitCast(lparam))), self.dpi.load(.acquire), self.t.fullscreen != null);
+                return 0;
+            },
+            win.WM_NCHITTEST => {
+                if (self.decorations) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                const p = frame.toClient(hwnd, lparam);
+                const edges = self.resizable and self.t.fullscreen == null and win.IsZoomed(hwnd) == 0;
+                const f: frame.HitFrame = .{
+                    .width = @floatFromInt(self.width.load(.acquire)),
+                    .height = @floatFromInt(self.height.load(.acquire)),
+                    .edge = if (edges) @floatFromInt(frame.frameThickness(self.dpi.load(.acquire))) else 0,
+                };
+                self.lock.lock();
+                defer self.lock.unlock();
+                return frame.hitTest(f, .{ .drag = self.chrome_drag.items, .maximize_button = self.chrome_maximize }, p[0], p[1]);
+            },
+            // 最大化按钮不是 HTCLIENT，鼠标消息走非客户区的版本：悬停、按下照常通知界面，真正的最大化在松开时做
+            win.WM_NCMOUSEMOVE => {
+                if (@as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                if (!self.t.tracking_nc_leave) {
+                    var tme: win.TRACKMOUSEEVENT = .{ .dwFlags = win.TME_LEAVE | win.TME_NONCLIENT, .hwndTrack = hwnd };
+                    _ = win.TrackMouseEvent(&tme);
+                    self.t.tracking_nc_leave = true;
+                }
+                self.emit(.{ .pointer_moved = frame.toClient(hwnd, lparam) });
+                return 0;
+            },
+            win.WM_NCMOUSELEAVE => {
+                self.t.tracking_nc_leave = false;
+                self.emit(.pointer_left);
+                return 0;
+            },
+            win.WM_NCLBUTTONDOWN, win.WM_NCLBUTTONUP => {
+                if (@as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                const p = frame.toClient(hwnd, lparam);
+                const pressed = msg == win.WM_NCLBUTTONDOWN;
+                self.emit(.{ .pointer_button = .{ .button = .left, .pressed = pressed, .x = p[0], .y = p[1] } });
+                if (!pressed) self.toggleMaximizeNow(hwnd);
+                return 0;
+            },
+            win.WM_SETTINGCHANGE, win.WM_SYSCOLORCHANGE, win.WM_THEMECHANGED => {
+                const now = settings.read();
+                if (!std.meta.eql(now, self.t.settings)) {
+                    self.t.settings = now;
+                    self.emit(.{ .settings_changed = now });
+                }
+                return win.DefWindowProcW(hwnd, msg, wparam, lparam);
             },
             win.WM_DPICHANGED => {
                 const dpi: u32 = win.loword(wparam);
@@ -585,14 +666,9 @@ pub const Window = struct {
             },
             .set_visible => |on| _ = win.ShowWindow(hwnd, if (on) win.SW_SHOW else win.SW_HIDE),
             .minimize => _ = win.ShowWindow(hwnd, win.SW_MINIMIZE),
-            .maximize => {
-                if (self.t.fullscreen != null) self.setFullscreenNow(hwnd, false);
-                _ = win.ShowWindow(hwnd, win.SW_MAXIMIZE);
-            },
-            .restore => {
-                if (self.t.fullscreen != null) self.setFullscreenNow(hwnd, false) else _ = win.ShowWindow(hwnd, win.SW_RESTORE);
-            },
-            .toggle_maximize => _ = win.ShowWindow(hwnd, if (win.IsZoomed(hwnd) != 0) win.SW_RESTORE else win.SW_MAXIMIZE),
+            .maximize => self.maximizeNow(hwnd),
+            .restore => self.restoreNow(hwnd),
+            .toggle_maximize => self.toggleMaximizeNow(hwnd),
             .set_fullscreen => |on| {
                 self.setFullscreenNow(hwnd, on);
                 self.syncStatus(hwnd);
@@ -621,6 +697,21 @@ pub const Window = struct {
             .request_close => self.emit(.close_requested),
             .close => _ = win.DestroyWindow(hwnd),
         }
+    }
+
+    /// 最大化（不能调整大小的窗口不动；全屏时先退出全屏）
+    fn maximizeNow(self: *Window, hwnd: win.HWND) void {
+        if (!self.resizable) return;
+        self.setFullscreenNow(hwnd, false);
+        _ = win.ShowWindow(hwnd, win.SW_MAXIMIZE);
+    }
+
+    fn restoreNow(self: *Window, hwnd: win.HWND) void {
+        if (self.t.fullscreen != null) self.setFullscreenNow(hwnd, false) else _ = win.ShowWindow(hwnd, win.SW_RESTORE);
+    }
+
+    fn toggleMaximizeNow(self: *Window, hwnd: win.HWND) void {
+        if (win.IsZoomed(hwnd) != 0 and self.t.fullscreen == null) self.restoreNow(hwnd) else self.maximizeNow(hwnd);
     }
 
     /// 全屏：去掉边框、盖住整个显示器；退出时恢复原来的样式和位置
