@@ -42,6 +42,19 @@ pub const Mat4 = struct {
         return vec.xyz(m.mulVec(vec.extend(d, 0)));
     }
 
+    /// 用左上 3×3 的转置变换方向（纯旋转时就是逆旋转，把世界方向变到本地）。
+    pub fn mulDirTransposed(m: Mat4, d: Vec3) Vec3 {
+        return .{ vec.dot(vec.xyz(m.cols[0]), d), vec.dot(vec.xyz(m.cols[1]), d), vec.dot(vec.xyz(m.cols[2]), d) };
+    }
+
+    pub fn translationPart(m: Mat4) Vec3 {
+        return vec.xyz(m.cols[3]);
+    }
+
+    pub fn column3(m: Mat4, comptime i: usize) Vec3 {
+        return vec.xyz(m.cols[i]);
+    }
+
     /// 第 i 行。`@Vector` 的下标必须编译期已知，所以 i 是 comptime。
     pub fn row(m: Mat4, comptime i: usize) Vec4 {
         return .{ m.cols[0][i], m.cols[1][i], m.cols[2][i], m.cols[3][i] };

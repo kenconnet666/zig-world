@@ -1,0 +1,13 @@
+//! 几何（P1）：最近点、凸体支撑函数、GJK、EPA、射线求交、凸包构建。
+pub const closest_point = @import("closest_point.zig");
+pub const convex_support = @import("convex_support.zig");
+pub const ray = @import("ray.zig");
+pub const gjk = @import("gjk.zig");
+pub const Gjk = gjk.Gjk;
+
+test {
+    _ = closest_point;
+    _ = convex_support;
+    _ = ray;
+    _ = gjk;
+}

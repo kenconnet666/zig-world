@@ -30,7 +30,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_math_tests.step);
     b.step("test-math", "只跑 math 的测试").dependOn(&run_math_tests.step);
 
-    // ─── physics：Jolt（C++，源码在 third_party/jolt）+ C 包装层 + Zig 绑定 ───
+    // ─── physics：Jolt 的 Zig 移植（docs/design/physics.md），纯 Zig，走自带后端、可以增量编译 ───
+    const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "math", .module = math }} });
+    const run_physics_tests = b.addRunArtifact(b.addTest(.{ .root_module = physics, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_physics_tests.step);
+    b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
+
+    // ─── jolt-oracle：C++ 版 Jolt（third_party/jolt）+ C 包装 + Zig 绑定，只用来和移植版对照，移植完成后删 ───
     const jolt_options: jolt_build.Options = .{
         .double_precision = b.option(bool, "jolt-double", "Jolt 用双精度位置（默认开）") orelse true,
         .cross_platform_deterministic = b.option(bool, "jolt-deterministic", "Jolt 跨平台确定性（关掉 FMA，默认关）") orelse false,
@@ -39,23 +45,22 @@ pub fn build(b: *std.Build) void {
     const jolt = jolt_build.library(b, target, jolt_options);
     const jolt_info = b.addOptions();
     jolt_info.addOption(bool, "double_precision", jolt_options.double_precision);
-    const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
-    jolt_build.configure(b, physics, jolt_options);
-    physics.addCSourceFile(.{ .file = b.path("src/physics/jolt.cpp"), .flags = jolt_build.cxxFlags(jolt_options) });
-    physics.linkLibrary(jolt);
-    physics.addOptions("jolt_options", jolt_info);
+    const oracle = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/jolt.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    jolt_build.configure(b, oracle, jolt_options);
+    oracle.addCSourceFile(.{ .file = b.path("src/physics/oracle/jolt.cpp"), .flags = jolt_build.cxxFlags(jolt_options) });
+    oracle.linkLibrary(jolt);
+    oracle.addOptions("jolt_options", jolt_info);
     // 链接 C++ 的产物总走 LLVM + LLD（0.17.1 实测）：自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，自带后端又不支持配 LLD
-    const physics_tests = b.addTest(.{ .root_module = physics, .use_llvm = true, .use_lld = true });
-    const run_physics_tests = b.addRunArtifact(physics_tests);
-    test_step.dependOn(&run_physics_tests.step);
-    b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
-    const physics_bench = b.addExecutable(.{
-        .name = "physics-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/bench.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "physics", .module = physics }} }),
+    const run_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = oracle, .use_llvm = true, .use_lld = true }));
+    test_step.dependOn(&run_oracle_tests.step);
+    b.step("test-jolt-oracle", "只跑 C++ 版 Jolt 对照层的测试").dependOn(&run_oracle_tests.step);
+    const oracle_bench = b.addExecutable(.{
+        .name = "jolt-oracle-bench",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "physics", .module = oracle }} }),
         .use_llvm = true,
         .use_lld = true,
     });
-    b.step("bench-physics", "物理步进的基准（加 -Doptimize=fast）").dependOn(&b.addRunArtifact(physics_bench).step);
+    b.step("bench-jolt-oracle", "C++ 版 Jolt 步进的基准（加 -Doptimize=fast）").dependOn(&b.addRunArtifact(oracle_bench).step);
 
     // ─── 原型：组件写法（prototypes/ui-sketch），对应的正式模块做完后删 ───
     const sketch_root = "prototypes/ui-sketch/src/";

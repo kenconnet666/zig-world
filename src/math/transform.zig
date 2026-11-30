@@ -1,4 +1,4 @@
-//! 世界变换和包围盒。位置用 f64（大世界里离原点几十公里也不抖），旋转和缩放用 f32。
+//! 世界变换。位置用 f64（大世界里离原点几十公里也不抖），旋转和缩放用 f32。
 //! 渲染时不把世界坐标直接转 f32：先减去相机位置（在 f64 里减），再转成 f32 的相对矩阵（`matrixRelativeTo`）。
 const std = @import("std");
 const vec = @import("vec.zig");
@@ -52,55 +52,6 @@ pub const Transform = struct {
     }
 };
 
-/// 轴对齐包围盒。空盒子是 min = +inf、max = -inf，并上任何东西都得到那个东西。
-pub const Aabb = struct {
-    min: Vec3,
-    max: Vec3,
-
-    pub const empty: Aabb = .{ .min = @splat(std.math.inf(f32)), .max = @splat(-std.math.inf(f32)) };
-
-    pub fn fromCenterHalf(c: Vec3, half: Vec3) Aabb {
-        return .{ .min = c - half, .max = c + half };
-    }
-
-    pub fn isEmpty(b: Aabb) bool {
-        return @reduce(.Or, b.min > b.max);
-    }
-
-    pub fn addPoint(b: Aabb, p: Vec3) Aabb {
-        return .{ .min = @min(b.min, p), .max = @max(b.max, p) };
-    }
-
-    pub fn merge(a: Aabb, b: Aabb) Aabb {
-        return .{ .min = @min(a.min, b.min), .max = @max(a.max, b.max) };
-    }
-
-    pub fn center(b: Aabb) Vec3 {
-        return (b.min + b.max) * @as(Vec3, @splat(0.5));
-    }
-
-    pub fn halfExtents(b: Aabb) Vec3 {
-        return (b.max - b.min) * @as(Vec3, @splat(0.5));
-    }
-
-    pub fn contains(b: Aabb, p: Vec3) bool {
-        return @reduce(.And, p >= b.min) and @reduce(.And, p <= b.max);
-    }
-
-    pub fn overlaps(a: Aabb, b: Aabb) bool {
-        return @reduce(.And, a.min <= b.max) and @reduce(.And, b.min <= a.max);
-    }
-
-    /// 变换后的包围盒（Arvo 的方法：中心变换，半长用矩阵绝对值乘，不用变换 8 个角）。
-    pub fn transformed(b: Aabb, m: Mat4) Aabb {
-        if (b.isEmpty()) return b;
-        const c = m.mulPoint(b.center());
-        const h = b.halfExtents();
-        const e = vec.xyz(@abs(m.cols[0])) * @as(Vec3, @splat(h[0])) + vec.xyz(@abs(m.cols[1])) * @as(Vec3, @splat(h[1])) + vec.xyz(@abs(m.cols[2])) * @as(Vec3, @splat(h[2]));
-        return .{ .min = c - e, .max = c + e };
-    }
-};
-
 const testing = std.testing;
 
 test "变换：父子复合、逆、和矩阵一致" {
@@ -120,14 +71,4 @@ test "变换：离原点很远时相对相机的矩阵仍然精确" {
     // 直接转 f32 会丢掉 0.25（f32 在 5e7 附近的间隔是 4）
     try testing.expect(@as(f32, @floatCast(far.position[0])) == 50_000_000.0);
     try testing.expectEqual(0.25, far.matrixRelativeTo(camera).cols[3][0]);
-}
-
-test "包围盒：空盒、并、包含、相交、旋转后的包围盒" {
-    try testing.expect(Aabb.empty.isEmpty());
-    const b = Aabb.empty.addPoint(.{ -1, -1, -1 }).addPoint(.{ 1, 1, 1 });
-    try testing.expect(!b.isEmpty() and b.contains(.{ 0, 0.5, 1 }) and !b.contains(.{ 0, 0, 1.1 }));
-    try testing.expect(b.overlaps(.fromCenterHalf(.{ 1.5, 0, 0 }, .{ 0.6, 0.1, 0.1 })));
-    const r = b.transformed(Mat4.fromQuat(.fromAxisAngle(.{ 0, 0, 1 }, std.math.pi / 4.0)));
-    try testing.expectApproxEqAbs(std.math.sqrt2, r.max[0], 1e-5); // 转 45° 后变宽
-    try testing.expectApproxEqAbs(1, r.max[2], 1e-6);
 }

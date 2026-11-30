@@ -16,16 +16,34 @@ pub const approxEq = vec.approxEq;
 pub const extend = vec.extend;
 pub const xyz = vec.xyz;
 pub const cast = vec.cast;
+pub const castRoundDown = vec.castRoundDown;
+pub const castRoundUp = vec.castRoundUp;
+pub const differenceOfProducts = vec.differenceOfProducts;
+pub const crossPrecise = vec.crossPrecise;
+pub const normalizedPerpendicular = vec.normalizedPerpendicular;
+pub const sign = vec.sign;
+pub const isNearZero = vec.isNearZero;
+pub const isClose = vec.isClose;
+pub const isNormalized = vec.isNormalized;
+pub const normalizeOr = vec.normalizeOr;
+pub const maxComponentIndex = vec.maxComponentIndex;
+pub const minComponentIndex = vec.minComponentIndex;
+pub const reduceMin = vec.reduceMin;
+pub const reduceMax = vec.reduceMax;
+pub const Scalar = vec.Scalar;
 
 pub const Quat = @import("quat.zig").Quat;
 pub const Mat4 = @import("mat.zig").Mat4;
 const transform = @import("transform.zig");
 pub const Transform = transform.Transform;
-pub const Aabb = transform.Aabb;
+const bounds = @import("bounds.zig");
+pub const Aabb = bounds.Aabb;
+pub const Plane = bounds.Plane;
 
 test {
     _ = vec;
     _ = @import("quat.zig");
     _ = @import("mat.zig");
     _ = transform;
+    _ = bounds;
 }

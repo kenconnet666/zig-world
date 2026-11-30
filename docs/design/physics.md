@@ -1,0 +1,53 @@
+# 物理：Jolt 的 Zig 移植
+
+用户 2026-11-30 定：把 Jolt 移植成 Zig，**不必和上游完全一致，而是更适配我们**；持续做到移植完成。
+上游：`third_party/jolt`（jrouwe/JoltPhysics `56d45090`，MIT）。每个移植来的文件头写 `移植自 JoltPhysics 56d45090 <原文件>（MIT）`。
+
+## 范围（自己定的，按用户"移植完成"的要求做到 P6）
+
+| 阶段 | 内容 | 上游 |
+|---|---|---|
+| P1 | 几何：AABox、平面、最近点、凸体支撑函数、GJK、EPA、射线求交、凸包构建、AABB 树构建 | `Geometry/`、`AABBTree/`、`TriangleSplitter/` |
+| P2 | 形状和形状间碰撞：球、盒、胶囊、圆柱、凸包、三角形、网格、高度场、复合、缩放 / 平移旋转 / 偏移质心；接触流形 | `Physics/Collision/Shape`、`Collision*.cpp`、`ManifoldBetweenTwoFaces` |
+| P3 | 宽相（四叉树）和查询：射线、形状相交、形状扫掠、点 | `Physics/Collision/BroadPhase`、`NarrowPhaseQuery` |
+| P4 | 任务系统、物体、积分、岛、接触约束、求解器、睡眠、连续碰撞检测、传感器 | `Physics/Body`、`PhysicsSystem`、`ContactConstraintManager` |
+| P5 | 约束：固定、点、距离、铰链、滑动、锥、扭摆、六自由度 | `Physics/Constraints` |
+| P6 | CharacterVirtual、接触事件 | `Physics/Character` |
+
+不移植：GPU 计算（Compute、Hair、Shaders）、ObjectStream / RTTI、调试渲染（用我们自己的画布画）。软体、载具、布娃娃用到时再移植。
+
+## 和上游不同的地方（自己定的）
+
+| Jolt | 我们 | 理由 |
+|---|---|---|
+| 形状是虚函数类层次，碰撞查二维函数表 | 形状种类固定，`union(enum)`，碰撞分派是编译期 `switch` | 能内联；漏写组合是编译错误 |
+| 收集器、过滤器是虚接口 | 编译期泛型（`anytype` 上下文） | 零开销 |
+| `Vec3` / `Vec4` / `Mat44` 自己的 SIMD 类 | 我们的 `math`（`@Vector`），缺的运算补进 `math` | 一套数学类型 |
+| `Real` 可切单 / 双精度 | 位置固定 f64，其余 f32 | 少一层编译开关；双精度只慢约 8%（实测） |
+| `Ref<>` 引用计数、自己的容器和 STL 分配器 | 句柄池（32 位代数）、`std.ArrayList`、显式分配器 | 和引擎其他部分一致 |
+| Body 对象逐个存放 | 句柄池；热数据按列存（P4 起） | performance.md |
+| TempAllocator 不够就终止进程 | 每步帧 arena，失败返回错误 | lifecycle.md |
+| 自带线程池 | 引擎的任务系统（P4 做） | 全程序一个线程池 |
+| 接触监听器在工作线程上回调 | 各线程写自己的缓冲，按确定顺序合并，步进后在所有者线程上发 kernel 事件 | lifecycle.md 的跨线程规矩 |
+| 设置走 ObjectStream / 二进制流 | 普通结构体，jsonc 读写、Schema 自动生成 | 编辑器属性面板直接用 |
+| 断言 | 能出错的返回错误，内部不变量 `std.debug.assert` | |
+
+## 正确性
+
+- 上游的单元测试（656 个，其中 Physics 280、Math 243、Geometry 30）按阶段移植成 Zig 测试，是每段的验收。
+- **对照**：C++ 版 Jolt 留在 `src/physics/oracle`（构建步骤 `test-jolt-oracle`、`bench-jolt-oracle`），移植版功能对齐前不删。
+  同一批场景两边各跑一遍逐步比较物体状态，按容差比（自己定的：SIMD 指令选择不同，求和顺序不同，逐位相同做不到也没必要）；
+  我们自己的版本保证"同一程序、同样的输入，结果逐位相同"。
+- 性能：`bench-physics` 和 `bench-jolt-oracle` 同一个场景对比，单线程先追平（差距 ≤ 10%），再靠列存和任务系统超过。
+
+## 目录
+
+```text
+src/physics/
+  root.zig        对外接口
+  geometry/       P1
+  shape/          P2
+  broadphase/     P3（查询也在这里）
+  body/ ...       P4 起
+  oracle/         C++ 版 Jolt 的对照层（移植完成后删）
+```
