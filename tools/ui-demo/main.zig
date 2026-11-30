@@ -162,6 +162,8 @@ pub fn main(init: std.process.Init) !void {
     var typed: std.ArrayList(u8) = .empty;
     defer typed.deinit(gpa);
     var current_cursor: platform.Cursor = .arrow;
+    // 系统设置里的“减少动画”：颜色过渡直接到位
+    var reduced_motion = platform.systemSettings().reduce_motion;
 
     const start = std.Io.Clock.awake.now(io);
     var frame_count: u64 = 0;
@@ -181,6 +183,7 @@ pub fn main(init: std.process.Init) !void {
                 else => {},
             },
             .text => |s| try typed.appendSlice(gpa, s),
+            .settings_changed => |s| reduced_motion = s.reduce_motion,
             .pointer_moved => |p| {
                 pointer.x = p[0];
                 pointer.y = p[1];
@@ -229,7 +232,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         canvas.begin(size.width, size.height);
-        try ui.paint(&u.core, arranged, &canvas, .{ .metrics = &metrics, .text = simple.backend() });
+        try ui.paint(&u.core, arranged, &canvas, .{ .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion });
         if (try frames.begin(&dev, &sc, size)) |begun| {
             var f = begun;
             f.beginRendering(gfx2d.Color.hex("#F9F9FB").premultiplied());

@@ -187,7 +187,9 @@ zig-world/
   量过（`zig build bench-ui -Doptimize=ReleaseFast`，文字用假的定宽量法）：1000 个按钮（2001 个节点）构建 + 排版 0.322 ms，1 万行文字（不虚拟化） 2.86 ms。
 - [x] 浮层：layer 为 raised / overlay / top 的节点脱离文档流、按 placement 靠父节点放（放不下翻到对面、挪进视口；简单版，Z9 换 floating-ui 的移植），
   按层分遍绘制、命中从高层往下、不被下层祖先裁掉；模态浮层（input.scope = modal）挡住下层的命中。演示里的提示截图看过。
-- [ ] 方向键导航、动画、读屏树（UIA）、主题 jsonc、无头测试工具。
+- [x] 颜色过渡（motion.transition = colors / all）：底色、文字色、边框色从当前显示的颜色缓到新颜色，途中改目标从途中接着过渡；
+  文字色继承父节点这一帧显示的颜色；时长和缓动取自 vue-tsx-pro（fast 120 ms 等、Material 3 的曲线）；减少动效时直接到位。
+- [ ] 进入 / 退出效果（浮层淡入、缩放）、方向键导航、动画、读屏树（UIA）、主题 jsonc、无头测试工具。
 - [x] 排版基准（`zig build bench-layout -Doptimize=ReleaseFast`，典型列表行：图标 + 伸缩标题 + 次要文字 + 按钮，都有固有尺寸）：
   缓存跨帧保留、每帧一行变了：1000 个节点 0.105 ms、1 万个 1.07 ms（含取整）；冷缓存从头排：1000 个 2.2 ms、1 万个 21 ms
   （每个容器平均被量 6.5 次、叶子 7 次，是弹性算法本身的多遍测量；Taffy 自己的基准树没有固有尺寸、不可直接比）。

@@ -8,6 +8,7 @@ const arrange_mod = @import("arrange.zig");
 const values = @import("style/values.zig");
 const props = @import("style/props.zig");
 const t = @import("style/tokens.zig");
+const motion = @import("motion.zig");
 const Core = core_mod.Core;
 const Box = arrange_mod.Box;
 
@@ -17,14 +18,25 @@ pub const PaintOptions = struct {
     text: arrange_mod.TextBackend,
     /// 文字的默认颜色（根上的 color）
     default_foreground: t.Color = .text,
+    /// 现在的时间（秒，单调）：颜色过渡按它算
+    now: f64 = 0,
+    /// 减少动效（系统设置）：过渡直接到位
+    reduced_motion: bool = false,
 };
+
+/// 节点某个颜色通道这一帧显示的颜色（声明了颜色过渡的节点经过动画）
+fn shown(core: *Core, o: PaintOptions, node: core_mod.Node, channel: motion.Channel, target: values.Rgba) values.Rgba {
+    const m = node.props.motion;
+    if (o.reduced_motion or (m.transition != .colors and m.transition != .all)) return target;
+    return core.motion.color(core.gpa, node.id, channel, target, o.now, motion.durationSeconds(m.duration), m.easing);
+}
 
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
     const nodes = core.nodes.items;
     const a = core.arena();
     // 每个节点继承下来的文字颜色和不透明度
-    const fg = try a.alloc(t.Color, nodes.len);
+    const fg = try a.alloc(values.Rgba, nodes.len);
     const alpha = try a.alloc(f32, nodes.len);
     // 打开的裁剪：节点深度 ≤ 栈顶深度时弹出（先序遍历，深度回落说明子树结束了）
     var clip_depths: std.ArrayList(u16) = .empty;
@@ -33,11 +45,14 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         clip_depths.deinit(a);
     }
 
-    // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好
+    // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好；文字色继承的是父节点这一帧显示的颜色
+    //（同 CSS：父节点的 color 在过渡，子节点跟着变）
+    core.motion.beginFrame();
+    defer core.motion.endFrame(a);
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
         const has_parent = node.parent != core_mod.no_parent;
-        fg[i] = if (look.foreground != .unset) look.foreground else if (has_parent) fg[node.parent] else o.default_foreground;
+        fg[i] = if (look.foreground != .unset) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
         alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1);
     }
 
@@ -51,7 +66,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     }
 }
 
-fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const t.Color, alpha: []const f32, clip_depths: *std.ArrayList(u16)) error{OutOfMemory}!void {
+fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, clip_depths: *std.ArrayList(u16)) error{OutOfMemory}!void {
     {
         while (clip_depths.items.len > 0 and node.depth <= clip_depths.items[clip_depths.items.len - 1]) {
             _ = clip_depths.pop();
@@ -74,8 +89,8 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         // 底色和边框
         const l = arranged.layouts[i];
         const bw = l.border.left;
-        const bg = o.palette.get(look.background);
-        const bc = o.palette.get(look.border.color);
+        const bg = shown(core, o, node, .background, o.palette.get(look.background));
+        const bc = shown(core, o, node, .border, o.palette.get(look.border.color));
         if ((bg & 0xFF) != 0 or (bw > 0 and (bc & 0xFF) != 0)) {
             canvas.rect(r, .{
                 .fill = .{ .solid = color(bg, alpha[i]) },
@@ -104,7 +119,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 .w = box.w - l.padding.left - l.padding.right - l.border.left - l.border.right,
                 .h = box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom,
             };
-            const text_color = color(o.palette.get(fg[i]), alpha[i]);
+            const text_color = color(fg[i], alpha[i]);
             o.text.draw(canvas, node.text, content, arranged.font_px[i], node.props.text.weight, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
                 const size = o.text.measure(node.text, arranged.font_px[i], node.props.text.weight, content.w);
@@ -145,6 +160,72 @@ fn cornerRadii(c: props.Corners(t.Radius), box: Box, font_px: f32, m: *const val
 fn color(rgba: values.Rgba, alpha: f32) gfx2d.Color {
     const a: f32 = @floatFromInt(rgba & 0xFF);
     return .srgb(@truncate(rgba >> 24), @truncate(rgba >> 16), @truncate(rgba >> 8), a / 255 * alpha);
+}
+
+const recipe_mod = @import("style/recipe.zig");
+const meta = @import("style/meta.zig");
+
+/// 测试用：悬停变底色、带颜色过渡的盒子
+const TestHover = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "test_hover";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{ .root = .{
+        .layout = .{ .width = .xl, .height = .xl },
+        .look = .{ .background = .surface },
+        .motion = .{ .transition = .colors, .duration = .fast },
+        .states = .{ .hover = .{ .background = .accent } },
+    } } };
+};
+
+test "颜色过渡：悬停后底色在 120 ms 里从白缓到品牌色；减少动效时直接到位" {
+    const gpa = std.testing.allocator;
+    var c: Core = .init(gpa);
+    defer c.deinit();
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    const m: values.Metrics = .{};
+    const NoText = struct {
+        fn measure(_: *anyopaque, _: []const u8, _: f32, _: t.Weight, _: ?f32) @import("layout/root.zig").types.Size(f32) {
+            return .{ .width = 0, .height = 0 };
+        }
+        fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
+        var dummy: u8 = 0;
+    };
+    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const Frame = struct {
+        /// 画一帧，返回盒子底色的红分量（线性、预乘）
+        fn run(core: *Core, cv: *gfx2d.Canvas, mm: *const values.Metrics, be: arrange_mod.TextBackend, hovered: bool, now: f64, reduced: bool) !f32 {
+            var id: u64 = 0;
+            for (0..2) |pass| {
+                // 第一遍只为拿到 id（悬停按 id 判断）
+                core.beginFrame(.{ .hovered = if (hovered and pass == 1) id else 0 });
+                const p: TestHover.Props = .{};
+                const el = core.open(TestHover, "box", &p, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+                id = el.id();
+                el.close();
+                core.endFrame();
+            }
+            const r = try arrange_mod.arrange(core, .{ .width = 200, .height = 200 }, mm, be);
+            cv.begin(200, 200);
+            try paint(core, r, cv, .{ .metrics = mm, .text = be, .now = now, .reduced_motion = reduced });
+            return cv.prims.items[0].color[0];
+        }
+    };
+    const white = try Frame.run(&c, &canvas, &m, backend, false, 0, false);
+    const start = try Frame.run(&c, &canvas, &m, backend, true, 1.0, false);
+    const mid = try Frame.run(&c, &canvas, &m, backend, true, 1.05, false);
+    const done = try Frame.run(&c, &canvas, &m, backend, true, 1.2, false);
+    try std.testing.expectEqual(white, start);
+    try std.testing.expect(mid < white and mid > done);
+    try std.testing.expect(!c.motion.animating);
+    // 减少动效：离开悬停立刻是白色
+    try std.testing.expectEqual(white, try Frame.run(&c, &canvas, &m, backend, false, 1.3, true));
 }
 
 test "圆角：档位按字号换算，full 是短边的一半，具体的角盖过边和全部" {

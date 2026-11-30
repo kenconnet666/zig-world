@@ -11,6 +11,7 @@ const arrange_mod = @import("arrange.zig");
 const paint_mod = @import("paint.zig");
 const interact = @import("interact.zig");
 const simple_text = @import("simple_text.zig");
+const motion = @import("motion.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -80,4 +81,5 @@ test {
     _ = paint_mod;
     _ = interact;
     _ = simple_text;
+    _ = motion;
 }

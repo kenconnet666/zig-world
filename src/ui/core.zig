@@ -72,6 +72,8 @@ pub const Core = struct {
     /// 上一帧整棵树的散列和最终布局（按节点下标，最后一个是看不见的根）：界面没变时整份复制，不排版
     last_tree_hash: u64 = 0,
     last_final: std.ArrayList(layout.types.Layout) = .empty,
+    /// 颜色过渡的状态（按节点 id）；`motion.animating` 为真时宿主要接着出下一帧
+    motion: @import("motion.zig").Animator = .{},
 
     pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
 
@@ -98,6 +100,7 @@ pub const Core = struct {
         ui.scroll_offsets.deinit(ui.gpa);
         for (&ui.layout_memo) |*m| m.deinit(ui.gpa);
         ui.last_final.deinit(ui.gpa);
+        ui.motion.deinit(ui.gpa);
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }
