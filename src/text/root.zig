@@ -9,6 +9,7 @@ pub const name = @import("font/name.zig");
 pub const Glyf = @import("font/glyf.zig").Glyf;
 pub const GlyfInstance = @import("font/glyf.zig").Instance;
 pub const variation = @import("font/variation.zig");
+pub const color = @import("font/color.zig");
 const library = @import("font/library.zig");
 pub const Library = library.Library;
 pub const Face = library.Face;
@@ -27,4 +28,5 @@ test {
     _ = @import("font/glyf.zig");
     _ = library;
     _ = variation;
+    _ = color;
 }
