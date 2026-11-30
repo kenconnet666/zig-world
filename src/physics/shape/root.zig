@@ -34,8 +34,8 @@ test {
     _ = @import("query.zig");
     _ = @import("scale.zig");
     _ = support;
-    _ = @import("tests.zig");
-    _ = @import("mesh_tests.zig");
-    _ = @import("decorated_tests.zig");
-    _ = @import("compound_tests.zig");
+    _ = @import("tests/convex.zig");
+    _ = @import("tests/mesh.zig");
+    _ = @import("tests/decorated.zig");
+    _ = @import("tests/compound.zig");
 }

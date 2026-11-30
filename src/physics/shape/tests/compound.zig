@@ -2,8 +2,8 @@
 //! CollidePointTests.cpp、RayShapeTests.cpp、MutableCompoundShapeTests.cpp（MIT），加上自己的：质量、子形状编号、材质。
 const std = @import("std");
 const math = @import("math");
-const root = @import("root.zig");
-const tu = @import("test_util.zig");
+const root = @import("../root.zig");
+const tu = @import("util.zig");
 const Shape = root.Shape;
 const query = root.query;
 const Vec3 = math.Vec3;

@@ -2,8 +2,8 @@
 //! 加上自己的：每种凸形状的专用射线 / 点测试和 GJK 通用实现随机对比。
 const std = @import("std");
 const math = @import("math");
-const geometry = @import("../geometry/root.zig");
-const root = @import("root.zig");
+const geometry = @import("../../geometry/root.zig");
+const root = @import("../root.zig");
 const Shape = root.Shape;
 const query = root.query;
 const Vec3 = math.Vec3;

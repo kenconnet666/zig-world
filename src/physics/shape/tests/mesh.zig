@@ -2,8 +2,8 @@
 //! 其余是自己的：BVH 结构、射线和逐个三角形暴力求的结果对比、活动边、清理和报错。
 const std = @import("std");
 const math = @import("math");
-const geometry = @import("../geometry/root.zig");
-const root = @import("root.zig");
+const geometry = @import("../../geometry/root.zig");
+const root = @import("../root.zig");
 const Shape = root.Shape;
 const Mesh = root.Mesh;
 const query = root.query;

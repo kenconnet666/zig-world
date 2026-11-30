@@ -3,8 +3,8 @@
 //! 加上自己的：质心、包围盒、法线、引用计数。
 const std = @import("std");
 const math = @import("math");
-const root = @import("root.zig");
-const tu = @import("test_util.zig");
+const root = @import("../root.zig");
+const tu = @import("util.zig");
 const Shape = root.Shape;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
