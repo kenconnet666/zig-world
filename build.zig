@@ -114,6 +114,9 @@ pub fn build(b: *std.Build) void {
     b.step("test-kit", "只跑组件库的测试").dependOn(&run_kit_tests.step);
     check(b, check_step, kit);
 
+    const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    b.step("bench-ui", "界面构建阶段基准（配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_ui).step);
+
     const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     b.step("bench-layout", "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_layout).step);
 
@@ -167,31 +170,6 @@ pub fn build(b: *std.Build) void {
         .use_lld = true,
     });
     b.step("bench-jolt-oracle", "C++ 版 Jolt 步进的基准（加 -Doptimize=fast）").dependOn(&b.addRunArtifact(oracle_bench).step);
-
-    // ─── 原型：组件写法（prototypes/ui-sketch），对应的正式模块做完后删 ───
-    const sketch_root = "prototypes/ui-sketch/src/";
-    const sketch = b.addExecutable(.{
-        .name = "ui-sketch",
-        .root_module = b.createModule(.{ .root_source_file = b.path(sketch_root ++ "main.zig"), .target = target, .optimize = optimize }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    b.step("run-sketch", "运行组件原型的演示").dependOn(&b.addRunArtifact(sketch).step);
-
-    const sketch_bench = b.addExecutable(.{
-        .name = "ui-sketch-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path(sketch_root ++ "bench.zig"), .target = target, .optimize = optimize }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    b.step("bench-sketch", "组件原型的构建阶段基准（加 -Doptimize=fast）").dependOn(&b.addRunArtifact(sketch_bench).step);
-
-    const sketch_tests = b.addTest(.{
-        .root_module = b.createModule(.{ .root_source_file = b.path(sketch_root ++ "main.zig"), .target = target, .optimize = optimize }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    test_step.dependOn(&b.addRunArtifact(sketch_tests).step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{

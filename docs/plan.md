@@ -6,7 +6,7 @@
 - 引擎和编辑器改用 **Zig** 重新做，仓库在 `C:\code\zig-world`；用 **Zig 0.17.1**（锁定版本，等 0.18.0 正式发布再一次性迁移）。
 - **尽量自己用 Zig 做**；用到第三方代码时**克隆进仓库**；**尽量只用 Zig**，加上少量必须的其他语言（理由：agent 能很容易地把其他语言的代码移植过来）。
 - 目标是做得**更优雅**；**预留其他平台的接口**，例如 WebGPU、其他平台上的 Vulkan，但**当前只实现 Vulkan 1.4、本机的 AMD 显卡**。
-- **所有组件都基于 Div 构建**，属性合并后透传出去，方便使用方覆盖行为和样式；属性**按"改了要付什么代价"分组**（layout / look / text / input / a11y / motion，加 states 和 raw），不必和 Rust 版的分组一致。做法和实测见 [prototypes/ui-sketch/DESIGN.md](../prototypes/ui-sketch/DESIGN.md)。
+- **所有组件都基于 Div 构建**，属性合并后透传出去，方便使用方覆盖行为和样式；属性**按"改了要付什么代价"分组**（layout / look / text / input / a11y / motion，加 states 和 raw），不必和 Rust 版的分组一致。做法和实测见 [design/ui.md](design/ui.md)。
 - **资源格式继续用 jsonc + JSON Schema**（讨论过 Zig 的 ZON，用户选了继续 jsonc）。
 - **world_engine（Rust）存档后冻结**：只读，当移植的参考（标签 `rust-final`）。
 - **Slang 着色器编译器作为外部工具**（二进制不进仓库）。
@@ -101,7 +101,7 @@ zig-world/
   shaders/       Slang 源码
   third_party/   克隆进来的源码和数据，每个目录一个 UPSTREAM.md
   assets/        主题、字体、图标
-  prototypes/    原型（ui-sketch、simd-ecs），对应的正式模块做完后删
+  prototypes/    原型（simd-ecs），对应的正式模块做完后删（ui-sketch 已搬进 src/ui、src/kit 并删掉）
 ```
 
 ## 4. 阶段（天数都是估计）
@@ -216,7 +216,7 @@ zig-world/
 
 ## 7. 写法
 
-见 [conventions.md](conventions.md)。组件写法以原型为准（[prototypes/ui-sketch/DESIGN.md](../prototypes/ui-sketch/DESIGN.md)）。
+见 [conventions.md](conventions.md)。组件写法见 [design/ui.md](design/ui.md)。
 
 ## 8. 待用户定（附建议）
 

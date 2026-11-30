@@ -1,15 +1,17 @@
-# Zig 组件库的写法（原型，Zig 0.17.1）
+# 界面内核和组件的写法（Zig 0.17.1）
 
 结合 vue-tsx-pro 的组件模型（配方、档位、组合档位、默认值层、上下文、部件属性）和 Zig 的特性（参数结构体、编译期反射、`@Struct` 造类型、`defer`、可空捕获、`@Vector`），做成即时模式的界面库。
-标 **已验证** 的在本目录编译、运行、测过；标 **设计** 的还没写代码。
+标 **已验证** 的编译、运行、测过；标 **设计** 的还没写代码。最开始在 `prototypes/ui-sketch` 里验证，2026-11-30 搬进正式模块后原型删了。
 
 ```
-src/ui/      内核：tokens.zig（取值）props.zig（Div 和分组、合并、类型运算）recipe.zig（配方）meta.zig（组件参数、主题、文档）tree.zig（节点树、合并的各层、provider）root.zig
-src/kit/     组件：一个组件一个文件；root.zig 是登记表；tests.zig 是合并规则的测试
-src/main.zig 演示；src/bench.zig 构建阶段基准
+src/ui/style/  属性模型：tokens.zig（取值）props.zig（Div 和分组、合并、类型运算）recipe.zig（配方）meta.zig（组件参数、主题类型、文档）
+src/ui/core.zig  内核 Core：节点树、合并的各层、provider、配方缓存、状态（不知道有哪些组件）
+src/ui/layout/   排版（弹性盒，移植自 Taffy）
+src/kit/       组件：一个组件一个文件；root.zig 是登记表、主题类型和带组件方法的 Ui；tests.zig 是合并规则的测试
+tools/bench/ui_build.zig  构建阶段基准
 ```
 
-在仓库根目录：`zig build run-sketch`（演示）、`zig build test`、`zig build bench-sketch -Doptimize=fast`。
+在仓库根目录：`zig build test-ui test-kit`、`zig build bench-ui -Doptimize=ReleaseFast`。
 
 ## 1. 属性模型：所有组件都从 Div 搭起来（已验证）
 
@@ -82,16 +84,17 @@ pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
 
 ## 4. 性能（已验证）
 
-`zig build bench-sketch -Doptimize=fast`，本机，200 帧中位数，只量构建阶段（原型没有排版和绘制）：
+`zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。
+原型里量的和搬进正式模块后（2026-11-30，kit.Ui 多一层转发）的：
 
-| 场景 | 节点 | 构建 ms | 每帧分配 |
-|---|---|---|---|
-| 1000 个按钮 | 2001 | 0.159 | 0 |
-| 1000 个按钮，36 种外观混排 | 2335 | 0.168 | 0 |
-| 1 万行文字（不虚拟化） | 10001 | 1.352 | 0 |
-| 1 万行文字（虚拟列表） | 100 | 0.008 | 0 |
-| 1 万行数据表（排序 + 虚拟滚动） | 110 | 0.004 | 0 |
-| 100 行表单 | 177 | 0.015 | 0 |
+| 场景 | 节点 | 构建 ms（原型） | 构建 ms（正式） | 每帧分配 |
+|---|---|---|---|---|
+| 1000 个按钮 | 2001 | 0.159 | 0.190 | 0 |
+| 1000 个按钮，36 种外观混排 | 2335 | 0.168 | 0.199 | 0 |
+| 1 万行文字（不虚拟化） | 10001 | 1.352 | 1.569 | 0 |
+| 1 万行文字（虚拟列表） | 100 | 0.008 | 0.010 | 0 |
+| 1 万行数据表（排序 + 虚拟滚动） | 110 | 0.004 | 0.006 | 0 |
+| 100 行表单 | 177 | 0.015 | 0.020 | 0 |
 
 让它快的做法：
 1. **节点只存属性指针**：没有覆盖的部件直接指向配方缓存里的 Div；有覆盖才在帧 arena 里合成。

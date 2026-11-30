@@ -8,7 +8,7 @@ vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\package
 
 组件要在这些做完之后才能动手（plan.md §4）：Z2 平台层（窗口、输入、输入法、剪贴板、OLE 拖放）、Z3 Vulkan、Z4 文字、Z5 画布和渲染、
 Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、动画、读屏树、无头测试工具）、Z7 热重载。
-写法以原型为准：[prototypes/ui-sketch/DESIGN.md](../prototypes/ui-sketch/DESIGN.md)（Div 分组属性、配方 / 档位 / 组合档位、主题 → provider → 调用方三层合并、
+写法见 [design/ui.md](design/ui.md)（Div 分组属性、配方 / 档位 / 组合档位、主题 → provider → 调用方三层合并、
 部件透传、`defer` 作用域、可空作用域、迭代器虚拟化）。
 
 组件之间共用的底座（第一次用到时做，放在 `src/kit` 外面或 `kit/common`）：

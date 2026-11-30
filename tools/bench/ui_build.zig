@@ -1,10 +1,10 @@
 //! 构建阶段的基准：和 world_engine 的 tools/ui-bench 同样的场景，量每帧"执行界面代码、建出节点树"的耗时和堆分配次数。
 //! 只有构建阶段（原型没有排版和绘制）；Rust 那边的"构建"列也只是这一段，但节点里的东西更多，见 README。
 //!
-//!   zig build bench-sketch -Doptimize=fast（仓库根目录）
+//!   zig build bench-ui -Doptimize=ReleaseFast
 const std = @import("std");
-const ui = @import("ui/root.zig");
-const kit = @import("kit/root.zig");
+const ui = @import("ui");
+const kit = @import("kit");
 
 /// 数分配次数的分配器：原样转交，只多一次计数
 const Counting = struct {
@@ -46,14 +46,14 @@ const State = struct {
 
 const Scenario = struct {
     name: []const u8,
-    build: *const fn (*ui.Ui, *State) void,
+    build: *const fn (*kit.Ui, *State) void,
 };
 
 const log_line = "2026-11-30 12:00:00 [info] 资源加载完成：textures/ground_albedo.png";
 
 const scenarios = [_]Scenario{
     .{ .name = "buttons-1000", .build = struct {
-        fn f(u: *ui.Ui, _: *State) void {
+        fn f(u: *kit.Ui, _: *State) void {
             const c = u.card(.{});
             defer c.end();
             for (0..1000) |i| _ = u.key(i).button("按钮", .{});
@@ -63,7 +63,7 @@ const scenarios = [_]Scenario{
         .name = "buttons-1000-mixed",
         .build = struct {
             // 每个按钮外观不同：配方缓存要按 36 种组合各算一次，之后命中
-            fn f(u: *ui.Ui, _: *State) void {
+            fn f(u: *kit.Ui, _: *State) void {
                 const c = u.card(.{});
                 defer c.end();
                 for (0..1000) |i| _ = u.key(i).button("按钮", .{
@@ -78,7 +78,7 @@ const scenarios = [_]Scenario{
         .name = "text-10000",
         .build = struct {
             // 不虚拟化：一万行都建节点（和 Rust 的同名场景一样）
-            fn f(u: *ui.Ui, _: *State) void {
+            fn f(u: *kit.Ui, _: *State) void {
                 const c = u.card(.{});
                 defer c.end();
                 for (0..10_000) |i| _ = u.key(i).text(log_line, .{});
@@ -86,7 +86,7 @@ const scenarios = [_]Scenario{
         }.f,
     },
     .{ .name = "text-10000-virtual", .build = struct {
-        fn f(u: *ui.Ui, _: *State) void {
+        fn f(u: *kit.Ui, _: *State) void {
             var list = u.virtualList("日志", 10_000, .{ .row_height = 20, .viewport = 900 });
             defer list.end();
             while (list.next()) |row| {
@@ -96,7 +96,7 @@ const scenarios = [_]Scenario{
         }
     }.f },
     .{ .name = "data-table-10000", .build = struct {
-        fn f(u: *ui.Ui, s: *State) void {
+        fn f(u: *kit.Ui, s: *State) void {
             _ = u.dataTable(Entity, "实体", s.entities, .{
                 .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true } },
                 .sort = &s.sort,
@@ -105,7 +105,7 @@ const scenarios = [_]Scenario{
         }
     }.f },
     .{ .name = "form-100", .build = struct {
-        fn f(u: *ui.Ui, s: *State) void {
+        fn f(u: *kit.Ui, s: *State) void {
             const c = u.card(.{ .title = "属性" });
             defer c.end();
             for (0..25) |i| {
@@ -145,11 +145,11 @@ pub fn main(init: std.process.Init) !void {
     }
     defer for (&state.text) |*t| t.deinit(gpa);
 
-    std.debug.print("构建阶段基准（中位数，200 帧；要加 -Doptimize=fast）\n", .{});
+    std.debug.print("构建阶段基准（中位数，200 帧；要加 -Doptimize=ReleaseFast）\n", .{});
     std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns" });
-    const theme: ui.Theme = .{};
+    const theme: kit.Theme = .{};
     for (scenarios) |s| {
-        var u: ui.Ui = .init(gpa, &theme, &kit.zh_cn);
+        var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
         defer u.deinit();
         // 预热 30 帧：配方缓存、状态、arena 和节点数组的容量都就位
         for (0..30) |_| {
@@ -169,7 +169,7 @@ pub fn main(init: std.process.Init) !void {
             a.* = counting.count - before;
         }
         const ns = median(&times);
-        const nodes = u.nodes.items.len;
+        const nodes = u.nodes().len;
         std.debug.print("{s:<20} {d:>7} {d:>10.3} {d:>10} {d:>12.1}\n", .{ s.name, nodes, @as(f64, @floatFromInt(ns)) / 1e6, median(&allocs), @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(nodes)) });
     }
 }
