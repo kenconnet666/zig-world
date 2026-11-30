@@ -33,17 +33,33 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         clip_depths.deinit(a);
     }
 
+    // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好
     for (nodes, 0..) |node, i| {
+        const look = node.props.lookFor(node.flags);
+        const has_parent = node.parent != core_mod.no_parent;
+        fg[i] = if (look.foreground != .unset) look.foreground else if (has_parent) fg[node.parent] else o.default_foreground;
+        alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1);
+    }
+
+    // 按层从低到高各画一遍（浮层画在下层上面，不受下层祖先的裁剪）
+    for (1..5) |layer| {
+        defer while (clip_depths.pop()) |_| canvas.popClip();
+        for (nodes, 0..) |node, i| {
+            if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
+            try paintNode(core, arranged, canvas, o, node, i, fg, alpha, &clip_depths);
+        }
+    }
+}
+
+fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const t.Color, alpha: []const f32, clip_depths: *std.ArrayList(u16)) error{OutOfMemory}!void {
+    {
         while (clip_depths.items.len > 0 and node.depth <= clip_depths.items[clip_depths.items.len - 1]) {
             _ = clip_depths.pop();
             canvas.popClip();
         }
         const look = node.props.lookFor(node.flags);
-        const has_parent = node.parent != core_mod.no_parent;
-        fg[i] = if (look.foreground != .unset) look.foreground else if (has_parent) fg[node.parent] else o.default_foreground;
-        alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1);
         const box = arranged.boxes[i];
-        if (alpha[i] <= 0 or box.w <= 0 or box.h <= 0) continue;
+        if (alpha[i] <= 0 or box.w <= 0 or box.h <= 0) return;
 
         const r: gfx2d.Rect = .xywh(box.x, box.y, box.w, box.h);
         const radii = cornerRadii(look.radius, box, arranged.font_px[i], o.metrics);
@@ -81,8 +97,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         }
 
         // 文字：只有没有子节点的节点显示自己的文字（有子节点的文字是标识）
-        const is_leaf = i + 1 >= nodes.len or nodes[i + 1].parent != i;
-        if (is_leaf and node.text.len > 0) {
+        if (arranged.text_leaf[i] and node.text.len > 0) {
             const content: Box = .{
                 .x = box.x + l.padding.left + l.border.left,
                 .y = box.y + l.padding.top + l.border.top,
@@ -101,7 +116,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
             canvas.pushClip(.xywh(box.x + l.border.left, box.y + l.border.top, box.w - l.border.left - l.border.right, box.h - l.border.top - l.border.bottom));
-            try clip_depths.append(a, node.depth);
+            try clip_depths.append(core.arena(), node.depth);
         }
     }
 }

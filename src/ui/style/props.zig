@@ -148,6 +148,7 @@ pub const Layout = struct {
     inset: Edges(t.Space) = .{},
     overflow: t.Overflow = .unset,
     layer: t.Layer = .unset,
+    placement: t.Placement = .unset,
 };
 
 pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset };

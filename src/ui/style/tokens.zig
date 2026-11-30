@@ -9,7 +9,10 @@ pub const Align = enum(u4) { unset, start, center, end, stretch, between };
 pub const Switch = enum(u4) { unset, off, on };
 pub const Aspect = enum(u4) { unset, square, video, wide };
 pub const Position = enum(u4) { unset, flow, absolute };
+/// 层：raised / overlay / top 的节点脱离父节点的文档流，靠父节点放（见 placement），画在低层上面、先参与命中
 pub const Layer = enum(u4) { unset, base, raised, overlay, top };
+/// 浮层靠父节点放在哪里（floating-ui 的 placement）；center 是在视口里居中（对话框）
+pub const Placement = enum(u4) { unset, bottom_start, bottom, bottom_end, top_start, top, top_end, right_start, left_start, center };
 pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll };
 
 pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl };

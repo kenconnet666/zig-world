@@ -149,7 +149,9 @@ pub const Core = struct {
     }
 
     pub fn key(ui: *Core, k: anytype) *Core {
-        ui.next_key = std.hash.Wyhash.hash(0x9e37, std.mem.asBytes(&k));
+        // 字面量（comptime_int）按 u64 算
+        const v = if (@TypeOf(k) == comptime_int) @as(u64, k) else k;
+        ui.next_key = std.hash.Wyhash.hash(0x9e37, std.mem.asBytes(&v));
         return ui;
     }
 

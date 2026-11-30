@@ -45,6 +45,55 @@ pub const Arranged = struct {
     layouts: []lt.Layout,
     /// 每个节点能看见的范围：祖先里裁剪 / 滚动容器的内边距盒的交集（命中测试用）
     clips: []Box,
+    /// 每个节点所在的层（没写就跟父节点，顶层是 base）：绘制按层从低到高、命中从高到低
+    layers: []t.Layer,
+    /// 最上面的模态浮层（input.scope = modal 的浮层根）：它外面的节点不参与命中
+    modal: ?u32 = null,
+    /// 节点在排版里没有子节点（只有浮层孩子的也算）：这样的节点按自己的文字量尺寸、画文字
+    text_leaf: []bool,
+
+    /// 命中测试的次序：高层在前，同层里画在上面的（先序靠后的）在前
+    pub fn hitOrder(r: *const Arranged) HitOrder {
+        return .{ .r = r, .layer = 4, .i = r.boxes.len };
+    }
+
+    pub const HitOrder = struct {
+        r: *const Arranged,
+        layer: usize,
+        i: usize,
+
+        pub fn next(h: *HitOrder) ?u32 {
+            while (h.layer > 0) {
+                while (h.i > 0) {
+                    h.i -= 1;
+                    if (@max(@intFromEnum(h.r.layers[h.i]), 1) == h.layer) return @intCast(h.i);
+                }
+                h.layer -= 1;
+                h.i = h.r.boxes.len;
+            }
+            return null;
+        }
+    };
+
+    /// 模态浮层开着时这个节点能不能参与命中：在模态浮层里，或者在更高的层（对话框上的提示）
+    pub fn reachable(r: *const Arranged, nodes: []const core_mod.Node, i: u32) bool {
+        const m = r.modal orelse return true;
+        if (@intFromEnum(r.layers[i]) > @intFromEnum(r.layers[m])) return true;
+        var j = i;
+        while (true) {
+            if (j == m) return true;
+            if (nodes[j].parent == core_mod.no_parent) return false;
+            j = nodes[j].parent;
+        }
+    }
+
+    /// 节点自己是不是浮层的根（脱离父节点的文档流）
+    pub fn isOverlayRoot(d: *const Div) bool {
+        return switch (d.layout.layer) {
+            .raised, .overlay, .top => true,
+            else => false,
+        };
+    }
 
     /// 节点是不是裁剪子树（overflow 不是 visible）
     pub fn clipsChildren(d: *const Div) bool {
@@ -144,17 +193,28 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     const n: u32 = @intCast(nodes.len);
     const root = n;
 
-    // 子节点表：按父节点计数、前缀和、填进去（节点按先序追加，子节点保持原来的次序）
+    // 子节点表：按父节点计数、前缀和、填进去（节点按先序追加，子节点保持原来的次序）。
+    // 浮层的根排版时挂在看不见的根下面（不占父节点的文档流），字号、文字色还是从逻辑上的父节点继承
     const child_start = try a.alloc(u32, n + 2);
     @memset(child_start, 0);
-    for (nodes) |node| child_start[parentOf(node, root) + 1] += 1;
+    for (nodes) |node| child_start[layoutParent(node, root) + 1] += 1;
     for (1..child_start.len) |i| child_start[i] += child_start[i - 1];
     const children = try a.alloc(u32, n);
     const fill = try a.dupe(u32, child_start);
     for (nodes, 0..) |node, i| {
-        const p = parentOf(node, root);
+        const p = layoutParent(node, root);
         children[fill[p]] = @intCast(i);
         fill[p] += 1;
+    }
+    // 每个节点所在的层；最上面的模态浮层
+    const layers = try a.alloc(t.Layer, n);
+    var modal: ?u32 = null;
+    for (nodes, 0..) |node, i| {
+        const own = node.props.layout.layer;
+        layers[i] = if (own != .unset) own else if (node.parent == core_mod.no_parent) .base else layers[node.parent];
+        if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal) {
+            if (modal == null or @intFromEnum(layers[i]) >= @intFromEnum(layers[modal.?])) modal = @intCast(i);
+        }
     }
 
     // 字号（先序：父节点总在前面）
@@ -196,7 +256,14 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         @memcpy(final, core.last_final.items);
     } else {
         const styles = try a.alloc(lt.Style, n + 1);
-        for (nodes, 0..) |node, i| styles[i] = styleOf(node.props, font_px[i], metrics);
+        for (nodes, 0..) |node, i| {
+            styles[i] = styleOf(node.props, font_px[i], metrics);
+            // 浮层的根：绝对定位（按内容定尺寸、不占文档流），位置排完再靠父节点放
+            if (Arranged.isOverlayRoot(node.props)) {
+                styles[i].position = .absolute;
+                styles[i].inset = .splat(.auto);
+            }
+        }
         styles[root] = .{ .flex_direction = .column, .size = .{ .width = .{ .length = viewport.width }, .height = .{ .length = viewport.height } } };
         const caches = try a.alloc(layout.Cache, n + 1);
         @memset(caches, .{});
@@ -234,10 +301,18 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (nodes, 0..) |node, i| {
         const l = final[i];
         const p = parentOf(node, root);
-        const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x - offsets[p][0], boxes[p].y - offsets[p][1] };
-        boxes[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
-        // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
-        clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
+        if (Arranged.isOverlayRoot(node.props)) {
+            // 浮层的根：靠逻辑上的父节点（没有就是视口）放，可见范围是整个视口（不被下层祖先裁掉）
+            const anchor = if (p == root) view else boxes[p];
+            const pos = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, 4 * metrics.scale);
+            boxes[i] = .{ .x = pos[0], .y = pos[1], .w = l.size.width, .h = l.size.height };
+            clips[i] = view;
+        } else {
+            const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x - offsets[p][0], boxes[p].y - offsets[p][1] };
+            boxes[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
+            // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
+            clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
+        }
         offsets[i] = .{ 0, 0 };
         const axes = Arranged.scrollAxes(node.props);
         if (axes[0] or axes[1]) {
@@ -254,7 +329,56 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     var it = core.scroll_offsets.iterator();
     while (it.next()) |e| if (e.value_ptr.seen != core.frame_index) try stale.append(a, e.key_ptr.*);
     for (stale.items) |id| _ = core.scroll_offsets.remove(id);
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips };
+    const text_leaf = try a.alloc(bool, n);
+    for (text_leaf, 0..) |*b, i| b.* = child_start[i + 1] == child_start[i];
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf };
+}
+
+/// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。
+/// 简单版（自己定的）：Z9 移植 floating-ui 后换成完整的（中间件、箭头、尺寸限制）
+pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, gap: f32) [2]f32 {
+    const below = anchor.y + anchor.h + gap;
+    const above = anchor.y - gap - h;
+    const right = anchor.x + anchor.w + gap;
+    const left = anchor.x - gap - w;
+    var x: f32 = anchor.x;
+    var y: f32 = below;
+    switch (pl) {
+        .unset, .bottom_start, .bottom, .bottom_end => {
+            y = if (below + h > view.y + view.h and above >= view.y) above else below;
+            x = switch (pl) {
+                .bottom => anchor.x + (anchor.w - w) / 2,
+                .bottom_end => anchor.x + anchor.w - w,
+                else => anchor.x,
+            };
+        },
+        .top_start, .top, .top_end => {
+            y = if (above < view.y and below + h <= view.y + view.h) below else above;
+            x = switch (pl) {
+                .top => anchor.x + (anchor.w - w) / 2,
+                .top_end => anchor.x + anchor.w - w,
+                else => anchor.x,
+            };
+        },
+        .right_start => {
+            x = if (right + w > view.x + view.w and left >= view.x) left else right;
+            y = anchor.y;
+        },
+        .left_start => {
+            x = if (left < view.x and right + w <= view.x + view.w) right else left;
+            y = anchor.y;
+        },
+        .center => return .{ view.x + (view.w - w) / 2, view.y + (view.h - h) / 2 },
+    }
+    // 挪进视口（比视口还大时贴着左 / 上边）
+    x = @max(@min(x, view.x + view.w - w), view.x);
+    y = @max(@min(y, view.y + view.h - h), view.y);
+    return .{ x, y };
+}
+
+/// 排版里的父节点：浮层的根挂在看不见的根下面
+fn layoutParent(node: core_mod.Node, root: u32) u32 {
+    return if (Arranged.isOverlayRoot(node.props)) root else parentOf(node, root);
 }
 
 /// 内边距盒（边框盒减边框和滚动条）

@@ -1,8 +1,10 @@
 //! 指针交互：按上一帧的排版结果做命中测试，产生下一帧的 `Input`（悬停、按下、点击、焦点、滚轮）。
 //! 即时模式的惯例：这一帧的界面代码看到的是上一帧画面上的命中结果。
 //!
-//! 命中规则：先序里最后一个（画在最上面的）包含指针的节点；再往上找最近的"可交互"祖先（可聚焦，或者设了光标），
-//! 悬停 / 点击落在它上面（按钮的文字部件被盖在按钮上，悬停的应该是按钮）。设了 passthrough 的节点不参与命中。
+//! 命中规则：高层先于低层，同层里画在最上面的（先序靠后的）包含指针的节点；再往上找最近的"可交互"祖先
+//!（可聚焦，或者设了光标），悬停 / 点击落在它上面（按钮的文字部件被盖在按钮上，悬停的应该是按钮）；
+//! 往上找不越过浮层的根（浮层里的空白不算悬停在锚点上）。设了 passthrough 的节点不参与命中；
+//! 模态浮层开着时它外面的节点不参与命中。
 const std = @import("std");
 const core_mod = @import("core.zig");
 const arrange_mod = @import("arrange.zig");
@@ -10,24 +12,29 @@ const Core = core_mod.Core;
 
 /// 命中测试：返回指针下的可交互节点的 id（没有返回 0）
 pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32) u64 {
+    const i = deepestHit(core, &arranged, x, y) orelse return 0;
+    // 找最近的可交互祖先（含自己），不越过浮层的根
     const nodes = core.nodes.items;
-    var i = nodes.len;
-    while (i > 0) {
-        i -= 1;
-        if (nodes[i].props.input.passthrough == .on) continue;
-        // 要在节点里，也要在它能看见的范围里（滚出去、被裁掉的部分不算）
-        if (!inside(arranged.boxes[i], x, y) or !inside(arranged.clips[i], x, y)) continue;
-        // 找最近的可交互祖先（含自己）
-        var j: u32 = @intCast(i);
-        while (true) {
-            const inp = nodes[j].props.input;
-            if (inp.focusable == .on or inp.cursor != .unset) return nodes[j].id;
-            if (nodes[j].parent == core_mod.no_parent) break;
-            j = nodes[j].parent;
-        }
-        return 0;
+    var j = i;
+    while (true) {
+        const inp = nodes[j].props.input;
+        if (inp.focusable == .on or inp.cursor != .unset) return nodes[j].id;
+        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return 0;
+        j = nodes[j].parent;
     }
-    return 0;
+}
+
+/// 指针下最上面的节点（下标）：要在节点里，也要在它能看见的范围里（滚出去、被裁掉的部分不算）
+fn deepestHit(core: *const Core, arranged: *const arrange_mod.Arranged, x: f32, y: f32) ?u32 {
+    const nodes = core.nodes.items;
+    var it = arranged.hitOrder();
+    while (it.next()) |i| {
+        if (nodes[i].props.input.passthrough == .on) continue;
+        if (!inside(arranged.boxes[i], x, y) or !inside(arranged.clips[i], x, y)) continue;
+        if (!arranged.reachable(nodes, i)) continue;
+        return i;
+    }
+    return null;
 }
 
 fn inside(b: arrange_mod.Box, x: f32, y: f32) bool {
@@ -37,25 +44,20 @@ fn inside(b: arrange_mod.Box, x: f32, y: f32) bool {
 /// 滚轮的目标：指针下最深的节点往上，第一个在这个方向上还能滚的滚动容器（内层滚到头了就交给外层）；返回节点下标
 pub fn scrollTarget(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32, dx: f32, dy: f32) ?u32 {
     const nodes = core.nodes.items;
-    var i = nodes.len;
-    while (i > 0) {
-        i -= 1;
-        if (!inside(arranged.boxes[i], x, y) or !inside(arranged.clips[i], x, y)) continue;
-        var j: u32 = @intCast(i);
-        while (true) {
-            const axes = arrange_mod.Arranged.scrollAxes(nodes[j].props);
-            if (axes[0] or axes[1]) {
-                const l = arranged.layouts[j];
-                const off = core.scrollOffset(nodes[j].id);
-                const can_x = axes[0] and ((dx > 0 and off[0] < l.scrollWidth()) or (dx < 0 and off[0] > 0));
-                const can_y = axes[1] and ((dy > 0 and off[1] < l.scrollHeight()) or (dy < 0 and off[1] > 0));
-                if (can_x or can_y) return j;
-            }
-            if (nodes[j].parent == core_mod.no_parent) return null;
-            j = nodes[j].parent;
+    var j = deepestHit(core, &arranged, x, y) orelse return null;
+    while (true) {
+        const axes = arrange_mod.Arranged.scrollAxes(nodes[j].props);
+        if (axes[0] or axes[1]) {
+            const l = arranged.layouts[j];
+            const off = core.scrollOffset(nodes[j].id);
+            const can_x = axes[0] and ((dx > 0 and off[0] < l.scrollWidth()) or (dx < 0 and off[0] > 0));
+            const can_y = axes[1] and ((dy > 0 and off[1] < l.scrollHeight()) or (dy < 0 and off[1] > 0));
+            if (can_x or can_y) return j;
         }
+        // 浮层里滚不动就停，不滚下面的页面
+        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return null;
+        j = nodes[j].parent;
     }
-    return null;
 }
 
 /// 跨帧的指针状态
@@ -245,6 +247,79 @@ test "键盘：Tab / Shift+Tab 按档位和文档顺序移动、绕回去；键�
     B.frame(&c, input, &ids);
     input = it.next(&c, null, p, .{ .space = true });
     try t.expectEqual(ids[1], input.clicked);
+}
+
+/// 测试用：按钮 + 弹出菜单（浮层）
+const TestMenu = struct {
+    pub const Part = enum {
+        root,
+        menu,
+        item,
+        pub const component = "test_menu";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{
+        .root = .{ .layout = .{ .padding = .{ .all = .lg }, .align_self = .start }, .input = .{ .focusable = .on } },
+        .menu = .{ .layout = .{ .layer = .overlay, .placement = .bottom_start, .direction = .column } },
+        .item = .{ .layout = .{ .padding = .{ .all = .sm } }, .input = .{ .focusable = .on, .cursor = .pointer } },
+    } };
+};
+
+fn buildMenu(c: *Core, input: core_mod.Input, modal: bool) [3]u64 {
+    c.beginFrame(input);
+    const props_: TestMenu.Props = .{};
+    const el = c.open(TestMenu, "文件", &props_, c.recipeParts(@TypeOf(TestMenu.recipe), &TestMenu.recipe, .{}));
+    const button = el.id();
+    el.leaf(.item, "按钮里的字");
+    const menu = el.child(.menu, "");
+    if (modal) menu.node().props = blk: {
+        const d = c.arena().create(core_mod.Div) catch unreachable;
+        d.* = menu.node().props.*;
+        d.input.scope = .modal;
+        d.layout.placement = .center;
+        break :blk d;
+    };
+    _ = c.key(1);
+    const first = menu.leafId(.item, "新建", null);
+    _ = c.key(2);
+    _ = menu.leafId(.item, "打开", null);
+    menu.close();
+    el.close();
+    c.endFrame();
+    return .{ button, first, menu.id() };
+}
+
+test "浮层：不占父节点的文档流、放在锚点下方、先参与命中；模态浮层挡住下层" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    const m: values.Metrics = .{};
+    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const t = std.testing;
+
+    var ids = buildMenu(&c, .{}, false);
+    var r = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
+    const button = r.boxes[0];
+    // 按钮高 = 文字 14 + 文字部件的内边距 sm 7×2 + 按钮内边距 lg 14×2；菜单不撑高它
+    try t.expectEqual(@as(f32, 14 + 14 + 28), button.h);
+    const menu = r.boxes[2];
+    try t.expectEqual(button.x, menu.x);
+    try t.expectEqual(button.y + button.h + 4, menu.y);
+    try t.expectEqual(core_mod.Div, @TypeOf(c.nodes.items[2].props.*));
+    try t.expectEqual(@import("style/tokens.zig").Layer.overlay, r.layers[3]);
+    // 点在菜单第一项上：命中菜单项（不是下面的按钮）
+    try t.expectEqual(ids[1], hitTest(&c, r, menu.x + 2, menu.y + 2));
+    // 点在按钮上：按钮
+    try t.expectEqual(ids[0], hitTest(&c, r, button.x + 2, button.y + 2));
+
+    // 模态：菜单居中、按钮点不到
+    ids = buildMenu(&c, .{}, true);
+    r = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
+    try t.expectEqual(@as(u64, 0), hitTest(&c, r, r.boxes[0].x + 2, r.boxes[0].y + 2));
+    try t.expectEqual(ids[1], hitTest(&c, r, r.boxes[3].x + 2, r.boxes[3].y + 2));
+    try t.expectEqual((400 - r.boxes[2].w) / 2, r.boxes[2].x);
 }
 
 /// 测试用：固定高度的竖向滚动区

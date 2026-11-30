@@ -29,6 +29,30 @@ const App = struct {
     saved: u32 = 0,
 };
 
+/// 演示浮层用的最小提示组件（正式的 Tooltip 在组件库里按 vue-tsx-pro 做）
+const Tip = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "demo_tip";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = ui.PropsOf(@This());
+    pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
+        .layout = .{ .layer = .overlay, .placement = .bottom_start, .padding = .{ .x = .sm, .y = .xs } },
+        .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm }, .shadow = .md },
+        .text = .{ .size = .sm },
+    } } };
+
+    fn show(u: *kit.Ui, s: []const u8) void {
+        const p: Props = .{};
+        u.open(@This(), s, &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
+    }
+};
+
+var force_tip = false;
+
 fn build(u: *kit.Ui, app: *App) void {
     const c = u.card(.{ .title = "岩石材质", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
     defer c.end();
@@ -38,9 +62,12 @@ fn build(u: *kit.Ui, app: *App) void {
     {
         const g = u.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .gap = .sm } });
         defer g.end();
-        if (u.button("保存", .{ .variant = .solid, .tone = .accent }).clicked) app.saved += 1;
+        const save = u.button("保存", .{ .variant = .solid, .tone = .accent });
+        if (save.clicked) app.saved += 1;
         _ = u.button("另存为", .{});
         _ = u.button("导出", .{ .loading = true });
+        // 悬停在“保存”上时在按钮组下方弹出提示（浮层：不占文档流、画在最上面）
+        if (save.hovered or force_tip) Tip.show(u, "保存到材质库（Ctrl+S）");
     }
     {
         const p = u.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
@@ -83,6 +110,7 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
+        if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
 
