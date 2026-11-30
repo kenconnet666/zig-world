@@ -1,6 +1,7 @@
 //! 构建脚本。开发构建用自带后端（增量编译要它），发布构建走 LLVM；开发时用 `zig build <步骤> -fincremental --watch`，
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
+const jolt_build = @import("third_party/jolt/build_jolt.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -9,6 +10,33 @@ pub fn build(b: *std.Build) void {
     const force_llvm = b.option(bool, "llvm", "调试构建也用 LLVM 后端（要调试器时用）") orelse false;
     const self_hosted = optimize == .debug and !force_llvm;
     const test_step = b.step("test", "跑全部测试");
+
+    // ─── physics：Jolt（C++，源码在 third_party/jolt）+ C 包装层 + Zig 绑定 ───
+    const jolt_options: jolt_build.Options = .{
+        .double_precision = b.option(bool, "jolt-double", "Jolt 用双精度位置（默认开）") orelse true,
+        .cross_platform_deterministic = b.option(bool, "jolt-deterministic", "Jolt 跨平台确定性（关掉 FMA，默认关）") orelse false,
+        .debug = b.option(bool, "jolt-debug", "用调试优化编 Jolt 并打开它的断言") orelse false,
+    };
+    const jolt = jolt_build.library(b, target, jolt_options);
+    const jolt_info = b.addOptions();
+    jolt_info.addOption(bool, "double_precision", jolt_options.double_precision);
+    const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    jolt_build.configure(b, physics, jolt_options);
+    physics.addCSourceFile(.{ .file = b.path("src/physics/jolt.cpp"), .flags = jolt_build.cxxFlags(jolt_options) });
+    physics.linkLibrary(jolt);
+    physics.addOptions("jolt_options", jolt_info);
+    // 链接 C++ 的产物总走 LLVM + LLD（0.17.1 实测）：自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，自带后端又不支持配 LLD
+    const physics_tests = b.addTest(.{ .root_module = physics, .use_llvm = true, .use_lld = true });
+    const run_physics_tests = b.addRunArtifact(physics_tests);
+    test_step.dependOn(&run_physics_tests.step);
+    b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
+    const physics_bench = b.addExecutable(.{
+        .name = "physics-bench",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/bench.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "physics", .module = physics }} }),
+        .use_llvm = true,
+        .use_lld = true,
+    });
+    b.step("bench-physics", "物理步进的基准（加 -Doptimize=fast）").dependOn(&b.addRunArtifact(physics_bench).step);
 
     // ─── 原型：组件写法（prototypes/ui-sketch），对应的正式模块做完后删 ───
     const sketch_root = "prototypes/ui-sketch/src/";

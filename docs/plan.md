@@ -13,6 +13,8 @@
 - **大的 C++ 库（Jolt）先编 C++**；**小的（meshoptimizer、tinybvh 核心）直接移植成 Zig**。
 - **只用系统字体，做好回退链**（具体的链见 [environment.md](environment.md) 的「字体」）。
 - **建 GitHub 仓库，开源，Apache-2.0 协议**。
+- **插件化**：参考 deepseek-harness（Cordis）的"一切皆插件"，做法见 [design/plugins.md](design/plugins.md)；生命周期、性能做法、语言边界的结论见 [design/](design/)。
+- **Jolt 先搬进仓库**（`third_party/jolt`，编 C++），以后再考虑替换；其他按推荐做。
 
 沿用 world_engine 时期用户定的（用户没有改，2026-11-26～30）：
 - 组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库**，做到编辑器要用的为止。
@@ -79,7 +81,7 @@ pub const Buffer = impl.Buffer;
 | 层 | 模块 | 内容 |
 |---|---|---|
 | L0 | `core`、`math` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换 |
-| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码 |
+| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；Jolt 的 C 包装和 Zig 绑定（编辑器里编成单独的 DLL，见 environment.md） |
 | L2 | `gfx2d`、`ecs` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS |
 | L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
 | L4 | `kit`、`hot` | 组件库（定义带组件方法的 `Ui` 外观类型和主题结构）；热重载宿主 |

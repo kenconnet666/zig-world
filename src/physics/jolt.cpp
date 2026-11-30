@@ -1,0 +1,453 @@
+// 物理模块的 C 接口：Zig 只通过这个文件用 Jolt（docs/design/boundaries.md）。结构体的 Zig 镜像在 root.zig，
+// 布局由测试对照 jw_sizeof 检查。
+//
+// 规矩：
+// - 只用 C 类型和平铺的结构体；不抛异常（Jolt 关了异常编）。
+// - 分配全部转给 Zig 传进来的钩子（包括这里自己建的对象），调试分配器能查到 Jolt 的泄漏。
+// - 物体编号就是 Jolt 的 BodyID（下标 + 8 位代数），删了的编号查得出；所有接口都容忍过期编号。
+// - 世界的接口只在拥有它的线程、两次 jw_world_step 之间调用（用不加锁的 BodyInterface）。
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <initializer_list>
+#include <new>
+#include <utility>
+
+JPH_SUPPRESS_WARNINGS
+
+using namespace JPH;
+
+namespace {
+
+// 这里自己建的对象也走 Jolt 的分配钩子
+template <class T, class... Args> T *make(Args &&...args)
+{
+	void *p = AlignedAllocate(sizeof(T), alignof(T));
+	return p != nullptr ? new (p) T(std::forward<Args>(args)...) : nullptr;
+}
+
+template <class T> void destroy(T *p)
+{
+	if (p == nullptr)
+		return;
+	p->~T();
+	AlignedFree(p);
+}
+
+} // namespace
+
+extern "C" {
+
+// ---------------------------------------------------------------------------------------------
+// 进程级：分配和日志钩子、类型登记、任务系统
+// ---------------------------------------------------------------------------------------------
+
+/// 分配和日志钩子。allocate 为空时用 Jolt 默认的分配（五个分配函数要么都给要么都不给）。
+/// 钩子会从 Jolt 的工作线程调用，要线程安全。
+typedef struct jw_hooks
+{
+	void *(*allocate)(size_t size);
+	void *(*reallocate)(void *block, size_t old_size, size_t new_size);
+	void (*free)(void *block);
+	void *(*aligned_allocate)(size_t size, size_t alignment);
+	void (*aligned_free)(void *block);
+	/// level：0 = Jolt 的跟踪信息，1 = 断言失败（只有 -Djolt-debug 时有）；message 不以 0 结尾
+	void (*log)(int level, const char *message, size_t len);
+} jw_hooks;
+
+static void (*g_log)(int, const char *, size_t) = nullptr;
+static JobSystemThreadPool *g_jobs = nullptr;
+
+static void log_message(int level, const char *buffer, int n, size_t capacity)
+{
+	if (g_log == nullptr || n < 0)
+		return;
+	g_log(level, buffer, size_t(n) < capacity ? size_t(n) : capacity - 1);
+}
+
+static void trace_impl(const char *fmt, ...)
+{
+	char buffer[1024];
+	va_list list;
+	va_start(list, fmt);
+	int n = vsnprintf(buffer, sizeof(buffer), fmt, list);
+	va_end(list);
+	log_message(0, buffer, n, sizeof(buffer));
+}
+
+#ifdef JPH_ENABLE_ASSERTS
+static bool assert_failed_impl(const char *expression, const char *message, const char *file, uint line)
+{
+	char buffer[1024];
+	int n = snprintf(buffer, sizeof(buffer), "%s:%u: (%s) %s", file, line, expression, message != nullptr ? message : "");
+	log_message(1, buffer, n, sizeof(buffer));
+	return true; // 断在这里（调试器里停下，没有调试器就崩溃），不带着坏状态继续跑
+}
+#endif
+
+/// 进程里只调一次（和 jw_shutdown 成对，之后可以再调）。worker_threads 是任务系统的工作线程数，调用线程也干活。
+/// 编译开关和库不一致（双精度、CPU 特性……）时返回 false。
+bool jw_init(const jw_hooks *hooks, uint32_t worker_threads)
+{
+	if (Factory::sInstance != nullptr)
+		return false;
+	if (hooks != nullptr && hooks->allocate != nullptr)
+	{
+		Allocate = hooks->allocate;
+		Reallocate = hooks->reallocate;
+		Free = hooks->free;
+		AlignedAllocate = hooks->aligned_allocate;
+		AlignedFree = hooks->aligned_free;
+	}
+	else
+		RegisterDefaultAllocator();
+	g_log = hooks != nullptr ? hooks->log : nullptr;
+	Trace = trace_impl;
+	JPH_IF_ENABLE_ASSERTS(AssertFailed = assert_failed_impl;)
+	if (!VerifyJoltVersionID())
+		return false;
+
+	Factory::sInstance = make<Factory>();
+	RegisterTypes();
+	// 临时做法：先用 Jolt 自带的线程池。引擎的任务系统做好后换成接到同一个池上的 JobSystem（docs/design/performance.md）
+	g_jobs = make<JobSystemThreadPool>(cMaxPhysicsJobs, cMaxPhysicsBarriers, int(worker_threads));
+	return true;
+}
+
+void jw_shutdown(void)
+{
+	if (Factory::sInstance == nullptr)
+		return;
+	destroy(g_jobs);
+	g_jobs = nullptr;
+	UnregisterTypes();
+	destroy(Factory::sInstance);
+	Factory::sInstance = nullptr;
+	g_log = nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 世界
+// ---------------------------------------------------------------------------------------------
+
+enum { JW_MAX_LAYERS = 32, JW_MAX_BROAD_PHASE_LAYERS = 8 };
+
+typedef struct jw_world_desc
+{
+	uint32_t max_bodies;
+	uint32_t max_body_pairs;
+	uint32_t max_contact_constraints;
+	uint32_t temp_allocator_bytes;		///< 每步的临时内存（预先分配一块）
+	uint32_t layer_count;				///< 物体层数，1..32
+	uint32_t broad_phase_layer_count;	///< 宽相层数（1..8），每层一棵树；至少把静止和运动的分开
+	uint32_t collision_masks[JW_MAX_LAYERS];	///< collision_masks[a] 的第 b 位：层 a 和层 b 碰撞（两边任一边设了就算）
+	uint8_t broad_phase_of_layer[JW_MAX_LAYERS];	///< 每个物体层归哪个宽相层
+	float gravity[3];
+} jw_world_desc;
+
+struct jw_world
+{
+	ObjectLayerPairFilterTable layer_pairs;
+	BroadPhaseLayerInterfaceTable broad_phase_layers;
+	ObjectVsBroadPhaseLayerFilterTable *object_vs_broad_phase = nullptr;
+	TempAllocatorImpl temp;
+	PhysicsSystem system;
+
+	explicit jw_world(const jw_world_desc &d) :
+		layer_pairs(d.layer_count),
+		broad_phase_layers(d.layer_count, d.broad_phase_layer_count),
+		temp(d.temp_allocator_bytes)
+	{
+		for (uint32_t a = 0; a < d.layer_count; ++a)
+		{
+			broad_phase_layers.MapObjectToBroadPhaseLayer(ObjectLayer(a), BroadPhaseLayer(d.broad_phase_of_layer[a]));
+			for (uint32_t b = 0; b < d.layer_count; ++b)
+				if ((d.collision_masks[a] >> b) & 1u)
+					layer_pairs.EnableCollision(ObjectLayer(a), ObjectLayer(b));
+		}
+		// 这张表在构造时从上面两张表算出来，所以要等它们配好再建
+		object_vs_broad_phase = make<ObjectVsBroadPhaseLayerFilterTable>(broad_phase_layers, d.broad_phase_layer_count, layer_pairs, d.layer_count);
+		system.Init(d.max_bodies, 0, d.max_body_pairs, d.max_contact_constraints, broad_phase_layers, *object_vs_broad_phase, layer_pairs);
+		system.SetGravity(Vec3(d.gravity[0], d.gravity[1], d.gravity[2]));
+	}
+
+	~jw_world()
+	{
+		BodyIDVector ids;
+		system.GetBodies(ids);
+		BodyInterface &bi = system.GetBodyInterfaceNoLock();
+		if (!ids.empty())
+		{
+			Array<BodyID> added;
+			for (BodyID id : ids)
+				if (bi.IsAdded(id))
+					added.push_back(id);
+			if (!added.empty())
+				bi.RemoveBodies(added.data(), int(added.size()));
+			bi.DestroyBodies(ids.data(), int(ids.size()));
+		}
+	}
+};
+
+/// 参数不合法、还没 jw_init 时返回空。
+jw_world *jw_world_create(const jw_world_desc *desc)
+{
+	if (g_jobs == nullptr || desc == nullptr)
+		return nullptr;
+	if (desc->layer_count == 0 || desc->layer_count > JW_MAX_LAYERS || desc->broad_phase_layer_count == 0
+		|| desc->broad_phase_layer_count > JW_MAX_BROAD_PHASE_LAYERS || desc->max_bodies == 0)
+		return nullptr;
+	for (uint32_t a = 0; a < desc->layer_count; ++a)
+		if (desc->broad_phase_of_layer[a] >= desc->broad_phase_layer_count)
+			return nullptr;
+	return make<jw_world>(*desc);
+}
+
+/// 移除并销毁世界里剩下的所有物体。
+void jw_world_destroy(jw_world *w)
+{
+	if (w == nullptr)
+		return;
+	ObjectVsBroadPhaseLayerFilterTable *table = w->object_vs_broad_phase;
+	destroy(w);
+	destroy(table); // PhysicsSystem 引用着它，最后释放
+}
+
+void jw_world_set_gravity(jw_world *w, const float *gravity)
+{
+	w->system.SetGravity(Vec3(gravity[0], gravity[1], gravity[2]));
+}
+
+/// 建物体之后大量加了静态物体时调一次（重建宽相的树），不要每帧调。
+void jw_world_optimize_broad_phase(jw_world *w)
+{
+	w->system.OptimizeBroadPhase();
+}
+
+/// 前进 dt 秒，分 collision_steps 个子步。返回 Jolt 的 EPhysicsUpdateError 位（0 表示正常）。
+uint32_t jw_world_step(jw_world *w, float dt, uint32_t collision_steps)
+{
+	return uint32_t(w->system.Update(dt, int(collision_steps), &w->temp, g_jobs));
+}
+
+uint32_t jw_world_body_count(const jw_world *w)
+{
+	return w->system.GetNumBodies();
+}
+
+uint32_t jw_world_active_body_count(const jw_world *w)
+{
+	return w->system.GetNumActiveBodies(EBodyType::RigidBody);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 物体
+// ---------------------------------------------------------------------------------------------
+
+enum { JW_SHAPE_BOX = 0, JW_SHAPE_SPHERE = 1, JW_SHAPE_CAPSULE = 2, JW_SHAPE_CYLINDER = 3 };
+enum { JW_MOTION_STATIC = 0, JW_MOTION_KINEMATIC = 1, JW_MOTION_DYNAMIC = 2 };
+
+typedef struct jw_body_desc
+{
+	double position[3];
+	float rotation[4];			///< xyzw
+	float linear_velocity[3];
+	/// 盒子：半边长；球：[0] 半径；胶囊、圆柱（沿本地 Y）：[0] 半高（不含球头）、[1] 半径
+	float size[3];
+	uint8_t shape;				///< JW_SHAPE_*
+	uint8_t motion;				///< JW_MOTION_*
+	uint16_t layer;
+	float friction;
+	float restitution;
+	float mass;					///< > 0 时覆盖按形状和密度算出的质量（转动惯量按比例缩放）
+} jw_body_desc;
+
+static const Shape *make_shape(const jw_body_desc &d)
+{
+	ShapeSettings::ShapeResult result;
+	switch (d.shape)
+	{
+	case JW_SHAPE_BOX:
+	{
+		// 半边长太小时把凸半径缩小，否则 Jolt 报错
+		float smallest = std::min(d.size[0], std::min(d.size[1], d.size[2]));
+		result = BoxShapeSettings(Vec3(d.size[0], d.size[1], d.size[2]), std::min(cDefaultConvexRadius, smallest)).Create();
+		break;
+	}
+	case JW_SHAPE_SPHERE:
+		result = SphereShapeSettings(d.size[0]).Create();
+		break;
+	case JW_SHAPE_CAPSULE:
+		result = CapsuleShapeSettings(d.size[0], d.size[1]).Create();
+		break;
+	case JW_SHAPE_CYLINDER:
+		result = CylinderShapeSettings(d.size[0], d.size[1], std::min(cDefaultConvexRadius, std::min(d.size[0], d.size[1]))).Create();
+		break;
+	default:
+		return nullptr;
+	}
+	if (result.HasError())
+	{
+		Trace("jw: shape error: %s", result.GetError().c_str());
+		return nullptr;
+	}
+	const Shape *shape = result.Get().GetPtr();
+	shape->AddRef(); // 结果对象释放前先拿住，建完物体后放掉
+	return shape;
+}
+
+/// 一次加入 count 个物体（Jolt 成批插进宽相），编号写进 out_ids；建不了的（形状不合法、层越界、物体数到了上限）
+/// 写 0xffffffff。返回建成的个数。
+uint32_t jw_world_add_bodies(jw_world *w, const jw_body_desc *descs, uint32_t count, uint32_t *out_ids)
+{
+	BodyInterface &bi = w->system.GetBodyInterfaceNoLock();
+	Array<BodyID> moving, fixed;
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		const jw_body_desc &d = descs[i];
+		out_ids[i] = BodyID::cInvalidBodyID;
+		if (d.motion > JW_MOTION_DYNAMIC || d.layer >= w->layer_pairs.GetNumObjectLayers())
+			continue;
+		const Shape *shape = make_shape(d);
+		if (shape == nullptr)
+			continue;
+		BodyCreationSettings s(shape, RVec3(Real(d.position[0]), Real(d.position[1]), Real(d.position[2])),
+			Quat(d.rotation[0], d.rotation[1], d.rotation[2], d.rotation[3]).Normalized(), EMotionType(d.motion), ObjectLayer(d.layer));
+		s.mLinearVelocity = Vec3(d.linear_velocity[0], d.linear_velocity[1], d.linear_velocity[2]);
+		s.mFriction = d.friction;
+		s.mRestitution = d.restitution;
+		if (d.mass > 0.0f)
+		{
+			s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+			s.mMassPropertiesOverride.mMass = d.mass;
+		}
+		Body *body = bi.CreateBody(s);
+		shape->Release(); // 物体已经拿住形状（或者没建成，形状在这里释放）
+		if (body == nullptr)
+			continue;
+		out_ids[i] = body->GetID().GetIndexAndSequenceNumber();
+		(d.motion == JW_MOTION_STATIC ? fixed : moving).push_back(body->GetID());
+	}
+	for (Array<BodyID> *group : { &fixed, &moving })
+	{
+		if (group->empty())
+			continue;
+		BodyInterface::AddState state = bi.AddBodiesPrepare(group->data(), int(group->size()));
+		bi.AddBodiesFinalize(group->data(), int(group->size()), state, group == &moving ? EActivation::Activate : EActivation::DontActivate);
+	}
+	return uint32_t(fixed.size() + moving.size());
+}
+
+/// 移除并销毁物体；过期的、无效的编号忽略。返回实际删掉的个数。
+uint32_t jw_world_remove_bodies(jw_world *w, const uint32_t *ids, uint32_t count)
+{
+	BodyInterface &bi = w->system.GetBodyInterfaceNoLock();
+	const BodyLockInterfaceNoLock &locks = w->system.GetBodyLockInterfaceNoLock();
+	Array<BodyID> added, all;
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		BodyID id(ids[i]);
+		if (id.IsInvalid() || locks.TryGetBody(id) == nullptr)
+			continue;
+		if (std::find(all.begin(), all.end(), id) != all.end())
+			continue; // 同一个编号传了两次
+		all.push_back(id);
+		if (bi.IsAdded(id))
+			added.push_back(id);
+	}
+	if (!added.empty())
+		bi.RemoveBodies(added.data(), int(added.size()));
+	if (!all.empty())
+		bi.DestroyBodies(all.data(), int(all.size()));
+	return uint32_t(all.size());
+}
+
+/// 读位姿：positions 每个物体 3 个 double，rotations 每个 4 个 float（xyzw）。过期的编号不写，对应的 valid 位是 0
+///（valid 可以是空）。返回有效的个数。
+uint32_t jw_world_get_poses(const jw_world *w, const uint32_t *ids, uint32_t count, double *positions, float *rotations, uint8_t *valid)
+{
+	const BodyLockInterfaceNoLock &locks = w->system.GetBodyLockInterfaceNoLock();
+	uint32_t n = 0;
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		BodyID id(ids[i]);
+		const Body *body = id.IsInvalid() ? nullptr : locks.TryGetBody(id);
+		if (valid != nullptr)
+			valid[i] = body != nullptr;
+		if (body == nullptr)
+			continue;
+		RVec3 p = body->GetPosition();
+		Quat q = body->GetRotation();
+		positions[3 * i + 0] = double(p.GetX());
+		positions[3 * i + 1] = double(p.GetY());
+		positions[3 * i + 2] = double(p.GetZ());
+		rotations[4 * i + 0] = q.GetX();
+		rotations[4 * i + 1] = q.GetY();
+		rotations[4 * i + 2] = q.GetZ();
+		rotations[4 * i + 3] = q.GetW();
+		++n;
+	}
+	return n;
+}
+
+/// 设线速度并唤醒；过期的编号、静态物体忽略。
+void jw_world_set_linear_velocities(jw_world *w, const uint32_t *ids, uint32_t count, const float *velocities)
+{
+	BodyInterface &bi = w->system.GetBodyInterfaceNoLock();
+	const BodyLockInterfaceNoLock &locks = w->system.GetBodyLockInterfaceNoLock();
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		BodyID id(ids[i]);
+		const Body *body = id.IsInvalid() ? nullptr : locks.TryGetBody(id);
+		if (body == nullptr || body->IsStatic())
+			continue;
+		bi.SetLinearVelocity(id, Vec3(velocities[3 * i + 0], velocities[3 * i + 1], velocities[3 * i + 2]));
+		bi.ActivateBody(id);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// 布局检查：Zig 一侧的测试对照这些大小
+// ---------------------------------------------------------------------------------------------
+
+enum { JW_TYPE_HOOKS = 0, JW_TYPE_WORLD_DESC = 1, JW_TYPE_BODY_DESC = 2 };
+
+size_t jw_sizeof(uint32_t type)
+{
+	switch (type)
+	{
+	case JW_TYPE_HOOKS: return sizeof(jw_hooks);
+	case JW_TYPE_WORLD_DESC: return sizeof(jw_world_desc);
+	case JW_TYPE_BODY_DESC: return sizeof(jw_body_desc);
+	default: return 0;
+	}
+}
+
+/// 库是不是双精度编的（Zig 一侧和构建选项对照）。
+bool jw_double_precision(void)
+{
+#ifdef JPH_DOUBLE_PRECISION
+	return true;
+#else
+	return false;
+#endif
+}
+
+} // extern "C"

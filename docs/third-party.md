@@ -34,7 +34,7 @@
 | Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
 | AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
 | meshoptimizer | 网格优化 | C++ | 移植成 Zig（用户定；src 1.4 万行） | 三维阶段 | `C:\code\refs\meshoptimizer` |
-| JoltPhysics | 物理 | C++ | 源码进仓库、用 Zig 构建系统编 C++、C 接口（用户定；已有 `StrideNative` 可参考） | 三维阶段 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行） |
+| JoltPhysics | 物理 | C++ | **已搬进 `third_party/jolt`**（上游 `56d45090`，见其 UPSTREAM.md）：Zig 构建系统编 C++，C 接口在 `src/physics`（用户定：先搬进来，以后再考虑替换） | Z1 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行；`StrideNative` 可参考） |
 | Manifold | 网格布尔运算 | C++ | 待定（src 1.7 万行；见 plan.md §8） | 三维阶段 | `C:\code\refs\manifold` |
 | tinybvh | BVH | C++ | 核心移植成 Zig（用户定；仓库 14.8 万行多半是演示和测试，只移核心） | 三维阶段 | `C:\code\refs\tinybvh` |
 
