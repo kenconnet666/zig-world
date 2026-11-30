@@ -516,7 +516,8 @@ const Gen = struct {
                 // 两级：外层按 len[0]，内层按 len[1]
                 const inner_kind = ptrKind(lens[1], c);
                 if (std.mem.eql(u8, base, "anyopaque")) base = "anyopaque";
-                const inner = try std.fmt.allocPrint(g.arena, "{s}{s}{s}", .{ inner_kind, if (is_const) "const " else "", base });
+                // 第二级不是 const 的是输出（`void** ppData`）：驱动写进来的指针可能是空的
+                const inner = try std.fmt.allocPrint(g.arena, "{s}{s}{s}{s}", .{ if (inner_const) "" else "?", inner_kind, if (is_const) "const " else "", base });
                 const outer_kind = ptrKind(lens[0], "");
                 ty = try std.fmt.allocPrint(g.arena, "{s}{s}{s}{s}", .{ if (opt_outer) "?" else "", outer_kind, if (inner_const) "const " else "", inner });
             }

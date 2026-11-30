@@ -8,6 +8,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const vk = @import("vk.zig");
 const Library = @import("loader.zig").Library;
+const memory = @import("memory.zig");
 
 const log = std.log.scoped(.gpu);
 
@@ -82,6 +83,8 @@ pub const Options = struct {
 const required_extensions = [_][*:0]const u8{vk.khr_swapchain_extension_name};
 
 pub const Device = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
     lib: Library,
     base: vk.BaseDispatch,
     instance: vk.Instance,
@@ -93,6 +96,9 @@ pub const Device = struct {
     /// 一个能画、能算、能呈现的队列（本机一个队列族全有）
     queue: vk.Queue,
     queue_family: u32,
+    /// 队列提交要外部同步：帧循环和一次性提交（submitAndWait）可能在不同线程
+    queue_lock: std.Io.Mutex = .init,
+    memory: memory.MemoryAllocator = undefined,
     /// 所有管线共用的布局：128 字节推送常量（以后加上 bindless 的描述符集）
     pipeline_layout: vk.PipelineLayout = .null_handle,
     caps: Caps,
@@ -100,8 +106,9 @@ pub const Device = struct {
     /// 验证层报的错误条数（回调在驱动线程里加）
     validation_errors: std.atomic.Value(u32) = .init(0),
 
-    /// 建设备。`self` 的地址要稳定（验证层回调拿着它），建好后别搬
-    pub fn init(self: *Device, options: Options) Error!void {
+    /// 建设备。`self` 的地址要稳定（验证层回调、显存分配器拿着它），建好后别搬。
+    /// gpa 给分配器的表、延迟销毁队列；io 给锁和计时
+    pub fn init(self: *Device, gpa: std.mem.Allocator, io: std.Io, options: Options) Error!void {
         const lib = try Library.open();
         errdefer lib.close();
         const base = try vk.loadBase(lib.getInstanceProcAddr);
@@ -142,6 +149,8 @@ pub const Device = struct {
         errdefer ivk.destroyInstance(instance, null);
 
         self.* = .{
+            .gpa = gpa,
+            .io = io,
             .lib = lib,
             .base = base,
             .instance = instance,
@@ -177,6 +186,11 @@ pub const Device = struct {
         self.dvk.getDeviceQueue(self.device, pick.family, 0, &self.queue);
         const range: vk.PushConstantRange = .{ .stage_flags = vk.ShaderStageFlags.all, .offset = 0, .size = push_constant_bytes };
         try check(self.dvk.createPipelineLayout(self.device, &.{ .push_constant_range_count = 1, .p_push_constant_ranges = @ptrCast(&range) }, null, &self.pipeline_layout), "vkCreatePipelineLayout");
+        var mem_props: vk.PhysicalDeviceMemoryProperties = .{};
+        ivk.getPhysicalDeviceMemoryProperties(pick.physical, &mem_props);
+        var props: vk.PhysicalDeviceProperties = undefined;
+        ivk.getPhysicalDeviceProperties(pick.physical, &props);
+        self.memory = .init(gpa, io, self.device, &self.dvk, mem_props, props.limits.non_coherent_atom_size, memory.MemoryAllocator.default_block_size);
         const c = &self.caps;
         log.info("{s} ({s}), Vulkan {d}.{d}.{d}, VRAM {d:.1} GiB, CPU-visible VRAM {d:.1} GiB, validation {}", .{
             c.deviceName(),                                                    c.driverInfo(),
@@ -188,6 +202,7 @@ pub const Device = struct {
 
     pub fn deinit(self: *Device) void {
         _ = self.dvk.deviceWaitIdle(self.device);
+        self.memory.deinit();
         if (self.pipeline_layout != .null_handle) self.dvk.destroyPipelineLayout(self.device, self.pipeline_layout, null);
         self.dvk.destroyDevice(self.device, null);
         if (self.messenger != .null_handle) self.ivk.destroyDebugUtilsMessengerEXT.?(self.instance, self.messenger, null);
@@ -198,6 +213,33 @@ pub const Device = struct {
     /// 等 GPU 把手上的活干完（退出、重建交换链前用）
     pub fn waitIdle(self: *const Device) void {
         _ = self.dvk.deviceWaitIdle(self.device);
+    }
+
+    /// 提交到队列（持队列锁）
+    pub fn submit(self: *Device, submits: []const vk.SubmitInfo2, fence: vk.Fence) Error!void {
+        self.queue_lock.lockUncancelable(self.io);
+        defer self.queue_lock.unlock(self.io);
+        try check(self.dvk.queueSubmit2(self.queue, @intCast(submits.len), submits.ptr, fence), "vkQueueSubmit2");
+    }
+
+    /// 一次性录一批命令、提交、等完（初始化、上传、测试用；会卡住调用线程）。
+    /// recorder 是带 `fn record(self, dev: *Device, cmd: vk.CommandBuffer) void` 的值
+    pub fn submitAndWait(self: *Device, recorder: anytype) Error!void {
+        const d = self.dvk;
+        var pool: vk.CommandPool = .null_handle;
+        try check(d.createCommandPool(self.device, &.{ .flags = .{ .transient = true }, .queue_family_index = self.queue_family }, null, &pool), "vkCreateCommandPool");
+        defer d.destroyCommandPool(self.device, pool, null);
+        var cmd: vk.CommandBuffer = .null_handle;
+        try check(d.allocateCommandBuffers(self.device, &.{ .command_pool = pool, .level = .primary, .command_buffer_count = 1 }, @ptrCast(&cmd)), "vkAllocateCommandBuffers");
+        try check(d.beginCommandBuffer(cmd, &.{ .flags = .{ .one_time_submit = true } }), "vkBeginCommandBuffer");
+        recorder.record(self, cmd);
+        try check(d.endCommandBuffer(cmd), "vkEndCommandBuffer");
+        var fence: vk.Fence = .null_handle;
+        try check(d.createFence(self.device, &.{}, null, &fence), "vkCreateFence");
+        defer d.destroyFence(self.device, fence, null);
+        const cmd_info: vk.CommandBufferSubmitInfo = .{ .command_buffer = cmd, .device_mask = 0 };
+        try self.submit(&.{.{ .command_buffer_info_count = 1, .p_command_buffer_infos = @ptrCast(&cmd_info) }}, fence);
+        try check(d.waitForFences(self.device, 1, @ptrCast(&fence), vk.TRUE, std.math.maxInt(u64)), "vkWaitForFences");
     }
 
     /// 验证层到目前为止报了多少条错误（没开验证层时一直是 0）
@@ -361,7 +403,7 @@ fn createDevice(ivk: vk.InstanceDispatch, pd: vk.PhysicalDevice, family: u32, ca
 
 test "设备：建得起来、能力像样、关验证层也行" {
     var d: Device = undefined;
-    try d.init(.{ .app_name = "zig-world test" });
+    try d.init(std.testing.allocator, std.testing.io, .{ .app_name = "zig-world test" });
     defer d.deinit();
     try std.testing.expect(d.caps.api_version >= vk.api_version_1_4);
     try std.testing.expect(d.caps.device_local_bytes > 1 << 30);
@@ -371,6 +413,6 @@ test "设备：建得起来、能力像样、关验证层也行" {
     try std.testing.expectEqual(0, d.validationErrors());
 
     var quiet: Device = undefined;
-    try quiet.init(.{ .validation = false });
+    try quiet.init(std.testing.allocator, std.testing.io, .{ .validation = false });
     quiet.deinit();
 }

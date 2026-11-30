@@ -1,7 +1,16 @@
-// Z3 验收用的三角形：顶点在着色器里（没有顶点输入），推送常量给旋转角和宽高比。
+// Z3 验收用的三角形：顶点在着色器里（没有顶点输入）；每个实例的位置、角度、大小、颜色每帧写进上传环，
+// 推送常量给出它的设备地址（缓冲按地址读，不用描述符）。
+struct Instance
+{
+    float2 offset;
+    float angle;
+    float scale;
+    float4 color;
+};
+
 struct Push
 {
-    float angle;
+    Instance* instances;
     float aspect;
 };
 
@@ -14,18 +23,19 @@ struct VsOut
 };
 
 static const float2 corners[3] = { float2(0.0, -0.6), float2(0.52, 0.3), float2(-0.52, 0.3) };
-static const float3 colors[3] = { float3(1.0, 0.25, 0.2), float3(0.2, 0.9, 0.35), float3(0.25, 0.45, 1.0) };
+static const float3 tints[3] = { float3(1.0, 0.25, 0.2), float3(0.2, 0.9, 0.35), float3(0.25, 0.45, 1.0) };
 
 [shader("vertex")]
-VsOut vertexMain(uint id: SV_VertexID)
+VsOut vertexMain(uint id: SV_VertexID, uint instance: SV_InstanceID)
 {
-    float s = sin(push.angle);
-    float c = cos(push.angle);
-    float2 p = corners[id];
-    float2 r = float2(p.x * c - p.y * s, p.x * s + p.y * c);
+    Instance it = push.instances[instance];
+    float s = sin(it.angle);
+    float c = cos(it.angle);
+    float2 p = corners[id] * it.scale;
+    float2 r = float2(p.x * c - p.y * s, p.x * s + p.y * c) + it.offset;
     VsOut o;
     o.position = float4(r.x / push.aspect, r.y, 0.0, 1.0);
-    o.color = colors[id];
+    o.color = tints[id] * it.color.rgb;
     return o;
 }
 

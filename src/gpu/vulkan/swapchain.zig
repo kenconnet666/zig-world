@@ -152,7 +152,7 @@ test "交换链：在（隐藏的）窗口上建、按新尺寸重建、销毁�
     const w = try platform.Window.create(std.testing.allocator, .{ .visible = false, .logical_width = 320, .logical_height = 200 });
     defer w.destroy();
     var dev: Device = undefined;
-    try dev.init(.{});
+    try dev.init(std.testing.allocator, std.testing.io, .{});
     defer dev.deinit();
     var sc = try Swapchain.init(&dev, w.raw(), w.size(), .vsync);
     defer sc.deinit(&dev);

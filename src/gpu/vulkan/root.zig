@@ -20,12 +20,21 @@ pub const Pipeline = pipeline.Pipeline;
 pub const BlendMode = pipeline.BlendMode;
 pub const ShaderStage = pipeline.ShaderStage;
 pub const push_constant_bytes = device.push_constant_bytes;
+const memory = @import("memory.zig");
+pub const MemoryUsage = memory.MemoryUsage;
+pub const MemoryAllocator = memory.MemoryAllocator;
+const buffer = @import("buffer.zig");
+pub const Buffer = buffer.Buffer;
+pub const BufferDesc = buffer.Desc;
+pub const Retired = frame.Retired;
 
 test {
     _ = device;
     _ = swapchain;
     _ = frame;
     _ = pipeline;
+    _ = memory;
+    _ = buffer;
 }
 
 const std = @import("std");

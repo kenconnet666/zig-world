@@ -1,10 +1,15 @@
-//! 帧循环：两帧并行（CPU 录第 N+1 帧时 GPU 画第 N 帧），一个时间线信号量等旧帧完成；每帧记 GPU 时间。
-//! 移植自 world_engine `crates/gpu/src/frame.rs`（上传环、截图、离屏目标后面单独加）。
+//! 帧循环：两帧并行（CPU 录第 N+1 帧时 GPU 画第 N 帧），一个时间线信号量等旧帧完成；每帧记 GPU 时间；
+//! 每帧一块上传区（CPU 直接写显存），本帧的数据写进去拿设备地址；GPU 可能还在用的资源交给 `retire` 延迟销毁。
+//! 移植自 world_engine `crates/gpu/src/frame.rs`（截图、离屏目标后面单独加）。
+//!
+//! 和 Rust 版不同（自己定的）：延迟销毁按时间线的值记——交进来时记下"下一次提交的值"，时间线走到它才销毁。
+//! Rust 版塞进"上一个槽"，录制中的这一帧也用到的资源会早销毁一帧。
 //!
 //! 一帧的用法：
 //! ```
 //! if (try frames.begin(&dev, &swapchain, window.size())) |begun| {
 //!     var f = begun;
+//!     const addr = f.upload(instances);         // 本帧的数据写进显存，拿到设备地址
 //!     f.beginRendering(.{ 0.1, 0.1, 0.1, 1 });
 //!     ...
 //!     try frames.end(&dev, &swapchain, &f);
@@ -20,16 +25,38 @@ const check = dev_mod.check;
 const Swapchain = @import("swapchain.zig").Swapchain;
 const color_range = @import("swapchain.zig").color_range;
 const Pipeline = @import("pipeline.zig").Pipeline;
+const Buffer = @import("buffer.zig").Buffer;
+
+const log = std.log.scoped(.gpu);
 
 pub const frames_in_flight = 2;
+/// 每帧上传区的初始大小；某帧用超了，下一轮这个槽换成能装下峰值的
+const upload_initial: u64 = 8 << 20;
+/// 上传数据的对齐（够 std430 / scalar 布局里最大的 vec4）
+const upload_align = 16;
 
 pub const FrameStats = struct {
     /// 已经完成的最近一帧的 GPU 时间
     gpu_ms: f32 = 0,
     /// 开始新一帧前等旧帧完成花了多久（大说明 GPU 跟不上，或者被呈现节拍挡住）
     cpu_wait_ms: f32 = 0,
+    /// 上一帧用掉的上传区字节数
+    upload_bytes: u64 = 0,
     /// 已经开始过的帧数
     frame_index: u64 = 0,
+};
+
+/// 等 GPU 用完再销毁的资源
+pub const Retired = union(enum) {
+    buffer: Buffer,
+    pipeline: Pipeline,
+
+    fn destroy(r: *Retired, dev: *Device) void {
+        switch (r.*) {
+            .buffer => |*b| b.deinit(dev),
+            .pipeline => |*p| p.deinit(dev),
+        }
+    }
 };
 
 const Slot = struct {
@@ -41,18 +68,22 @@ const Slot = struct {
     queries: vk.QueryPool = .null_handle,
     /// 这个槽上一次提交时给时间线信号量的值（0 是还没提交过）
     submitted: u64 = 0,
+    upload: ?Buffer = null,
+    /// 这个槽上一轮用到的上传字节数（含溢出的）
+    upload_peak: u64 = 0,
 };
 
 pub const FrameLoop = struct {
-    io: std.Io,
     slots: [frames_in_flight]Slot = @splat(.{}),
     timeline: vk.Semaphore = .null_handle,
     next_value: u64 = 1,
     current: usize = 0,
     stats: FrameStats = .{},
+    /// 延迟销毁：时间线到了 value 才销毁
+    retired: std.ArrayList(struct { value: u64, item: Retired }) = .empty,
 
-    pub fn init(dev: *const Device, io: std.Io) Error!FrameLoop {
-        var self: FrameLoop = .{ .io = io };
+    pub fn init(dev: *Device) Error!FrameLoop {
+        var self: FrameLoop = .{};
         errdefer self.deinit(dev);
         const d = dev.dvk;
         const type_info: vk.SemaphoreTypeCreateInfo = .{ .semaphore_type = .timeline, .initial_value = 0 };
@@ -62,31 +93,45 @@ pub const FrameLoop = struct {
             try check(d.allocateCommandBuffers(dev.device, &.{ .command_pool = s.pool, .level = .primary, .command_buffer_count = 1 }, @ptrCast(&s.cmd)), "vkAllocateCommandBuffers");
             try check(d.createSemaphore(dev.device, &.{}, null, &s.acquire), "vkCreateSemaphore");
             try check(d.createQueryPool(dev.device, &.{ .query_type = .timestamp, .query_count = 2 }, null, &s.queries), "vkCreateQueryPool");
+            s.upload = try Buffer.init(dev, .{ .size = upload_initial, .memory = .upload, .name = "frame upload ring" });
         }
         return self;
     }
 
-    /// 先等 GPU 空闲再销毁
-    pub fn deinit(self: *FrameLoop, dev: *const Device) void {
+    /// 先等 GPU 空闲再销毁（连同还没到期的延迟销毁）
+    pub fn deinit(self: *FrameLoop, dev: *Device) void {
         dev.waitIdle();
         const d = dev.dvk;
+        for (self.retired.items) |*r| r.item.destroy(dev);
+        self.retired.deinit(dev.gpa);
         for (&self.slots) |*s| {
             if (s.pool != .null_handle) d.destroyCommandPool(dev.device, s.pool, null);
             if (s.acquire != .null_handle) d.destroySemaphore(dev.device, s.acquire, null);
             if (s.queries != .null_handle) d.destroyQueryPool(dev.device, s.queries, null);
+            if (s.upload) |*b| b.deinit(dev);
             s.* = .{};
         }
         if (self.timeline != .null_handle) d.destroySemaphore(dev.device, self.timeline, null);
         self.timeline = .null_handle;
     }
 
+    /// GPU 可能还在用的资源：等已经提交和正在录制的帧都跑完再销毁
+    pub fn retire(self: *FrameLoop, dev: *Device, item: Retired) void {
+        self.retired.append(dev.gpa, .{ .value = self.next_value, .item = item }) catch {
+            // 记不下就只能等空闲后立刻销毁
+            dev.waitIdle();
+            var it = item;
+            it.destroy(dev);
+        };
+    }
+
     /// 开始一帧。窗口最小化（尺寸为 0）或交换链过期时返回 null，这一帧跳过
-    pub fn begin(self: *FrameLoop, dev: *const Device, sc: *Swapchain, window_size: platform.PhysicalSize) Error!?Frame {
+    pub fn begin(self: *FrameLoop, dev: *Device, sc: *Swapchain, window_size: platform.PhysicalSize) Error!?Frame {
         if (window_size.width == 0 or window_size.height == 0) return null;
         if (sc.stale or sc.extent.width != window_size.width or sc.extent.height != window_size.height) try sc.rebuild(dev, window_size);
         const d = dev.dvk;
         const slot = &self.slots[self.current];
-        const t0 = std.Io.Clock.awake.now(self.io);
+        const t0 = std.Io.Clock.awake.now(dev.io);
         if (slot.submitted > 0) {
             try check(d.waitSemaphores(dev.device, &.{ .semaphore_count = 1, .p_semaphores = @ptrCast(&self.timeline), .p_values = @ptrCast(&slot.submitted) }, std.math.maxInt(u64)), "vkWaitSemaphores");
             var ts: [2]u64 = .{ 0, 0 };
@@ -94,7 +139,17 @@ pub const FrameLoop = struct {
                 self.stats.gpu_ms = @as(f32, @floatFromInt(ts[1] -| ts[0])) * dev.caps.timestamp_period_ns / 1e6;
             }
         }
-        self.stats.cpu_wait_ms = @as(f32, @floatFromInt(t0.untilNow(self.io, .awake).nanoseconds)) / 1e6;
+        self.stats.cpu_wait_ms = @as(f32, @floatFromInt(t0.untilNow(dev.io, .awake).nanoseconds)) / 1e6;
+        try self.collect(dev);
+        // 上一轮用超了：换一块够用的（翻倍到能装下峰值）
+        if (slot.upload_peak > slot.upload.?.size) {
+            var cap = slot.upload.?.size;
+            while (cap < slot.upload_peak) cap *= 2;
+            const grown = try Buffer.init(dev, .{ .size = cap, .memory = .upload, .name = "frame upload ring" });
+            slot.upload.?.deinit(dev);
+            slot.upload = grown;
+            log.info("frame upload ring {d} grown to {d} MiB", .{ self.current, cap >> 20 });
+        }
 
         var image_index: u32 = 0;
         switch (d.acquireNextImageKHR.?(dev.device, sc.handle, std.math.maxInt(u64), slot.acquire, .null_handle, &image_index)) {
@@ -114,21 +169,28 @@ pub const FrameLoop = struct {
         d.cmdResetQueryPool(slot.cmd, slot.queries, 0, 2);
         d.cmdWriteTimestamp2(slot.cmd, .{ .top_of_pipe = true }, slot.queries, 0);
         self.stats.frame_index += 1;
+        const up = slot.upload.?;
         return .{
             .dev = dev,
+            .frames = self,
             .cmd = slot.cmd,
             .image_index = image_index,
             .image = sc.images[image_index],
             .view = sc.views[image_index],
             .extent = sc.extent,
+            .upload_ptr = up.mapped().?,
+            .upload_address = up.address,
+            .upload_capacity = up.size,
         };
     }
 
     /// 结束一帧：转成呈现布局、提交、呈现
-    pub fn end(self: *FrameLoop, dev: *const Device, sc: *Swapchain, f: *Frame) Error!void {
+    pub fn end(self: *FrameLoop, dev: *Device, sc: *Swapchain, f: *Frame) Error!void {
         if (f.rendering) f.endRendering();
         const d = dev.dvk;
         const slot = &self.slots[self.current];
+        slot.upload_peak = f.upload_used;
+        self.stats.upload_bytes = f.upload_used;
         const value = self.next_value;
         self.next_value += 1;
         imageBarrier(dev, f.cmd, f.image, .color_attachment_optimal, .present_src_khr, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .bottom_of_pipe = true }, .{});
@@ -141,43 +203,84 @@ pub const FrameLoop = struct {
             .{ .semaphore = self.timeline, .value = value, .stage_mask = .{ .all_commands = true }, .device_index = 0 },
         };
         const cmd: vk.CommandBufferSubmitInfo = .{ .command_buffer = f.cmd, .device_mask = 0 };
-        const submit: vk.SubmitInfo2 = .{
+        try dev.submit(&.{.{
             .wait_semaphore_info_count = 1,
             .p_wait_semaphore_infos = @ptrCast(&wait),
             .command_buffer_info_count = 1,
             .p_command_buffer_infos = @ptrCast(&cmd),
             .signal_semaphore_info_count = signals.len,
             .p_signal_semaphore_infos = &signals,
-        };
-        try check(d.queueSubmit2(dev.queue, 1, @ptrCast(&submit), .null_handle), "vkQueueSubmit2");
+        }}, .null_handle);
         slot.submitted = value;
-        switch (d.queuePresentKHR.?(dev.queue, &.{
+        dev.queue_lock.lockUncancelable(dev.io);
+        const present = d.queuePresentKHR.?(dev.queue, &.{
             .wait_semaphore_count = 1,
             .p_wait_semaphores = @ptrCast(&render_done),
             .swapchain_count = 1,
             .p_swapchains = @ptrCast(&sc.handle),
             .p_image_indices = @ptrCast(&f.image_index),
-        })) {
+        });
+        dev.queue_lock.unlock(dev.io);
+        switch (present) {
             .success => {},
             .suboptimal_khr, .error_out_of_date_khr => sc.markStale(),
             else => |r| try check(r, "vkQueuePresentKHR"),
         }
         self.current = (self.current + 1) % frames_in_flight;
     }
+
+    /// 销毁时间线已经走过的延迟销毁项
+    fn collect(self: *FrameLoop, dev: *Device) Error!void {
+        if (self.retired.items.len == 0) return;
+        var done: u64 = 0;
+        try check(dev.dvk.getSemaphoreCounterValue(dev.device, self.timeline, &done), "vkGetSemaphoreCounterValue");
+        var i: usize = 0;
+        while (i < self.retired.items.len) {
+            if (self.retired.items[i].value <= done) {
+                var r = self.retired.swapRemove(i);
+                r.item.destroy(dev);
+            } else i += 1;
+        }
+    }
 };
 
 /// 正在录制的一帧
 pub const Frame = struct {
-    dev: *const Device,
+    dev: *Device,
+    frames: *FrameLoop,
     cmd: vk.CommandBuffer,
     image_index: u32,
     image: vk.Image,
     view: vk.ImageView,
     extent: vk.Extent2D,
     rendering: bool = false,
+    upload_ptr: [*]u8,
+    upload_address: u64,
+    upload_capacity: u64,
+    upload_used: u64 = 0,
 
     pub fn size(f: *const Frame) platform.PhysicalSize {
         return .{ .width = f.extent.width, .height = f.extent.height };
+    }
+
+    /// 把本帧要用的数据写进上传区（16 字节对齐），返回设备地址；数据只在这一帧有效。
+    /// 上传区不够时这次临时开一块（交给延迟销毁），下一轮这个槽换成更大的；开不出来返回 0 并记日志
+    pub fn upload(f: *Frame, data: anytype) u64 {
+        const bytes = std.mem.sliceAsBytes(data);
+        const offset = std.mem.alignForward(u64, f.upload_used, upload_align);
+        f.upload_used = offset + bytes.len;
+        if (offset + bytes.len <= f.upload_capacity) {
+            @memcpy(f.upload_ptr[offset..][0..bytes.len], bytes);
+            return f.upload_address + offset;
+        }
+        var b = Buffer.init(f.dev, .{ .size = @max(bytes.len, 16), .memory = .upload, .name = "frame upload overflow" }) catch |e| {
+            log.err("frame upload overflow allocation failed: {t}", .{e});
+            return 0;
+        };
+        b.write(0, bytes);
+        const address = b.address;
+        f.frames.retire(f.dev, .{ .buffer = b });
+        return address;
     }
 
     /// 开始往交换链图像上画；`clear` 给了就先清成这个颜色（线性空间、预乘过的 RGBA）

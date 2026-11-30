@@ -1,5 +1,6 @@
 //! Z3 的手动验收和量帧：开窗口、每帧清屏（颜色随时间变）再画一个转的三角形（shaders/triangle.slang），
-//! 每秒打印帧率、GPU 时间、等待时间。`zig build run-vk-triangle -- [--fullscreen] [--immediate] [--seconds N]`；Esc 退出，F11 切全屏。
+//! 每秒打印帧率、GPU 时间、等待时间。`zig build run-vk-triangle -- [--fullscreen] [--immediate] [--seconds N] [--instances N]`；
+//! `--instances` 画 N 个三角形（每帧把实例数据写进上传环，着色器按设备地址读）。Esc 退出，F11 切全屏。
 //! 退出时打印汇总和验证层错误条数（调试构建默认开验证层 + 同步验证）。
 const std = @import("std");
 const platform = @import("platform");
@@ -10,13 +11,19 @@ pub const std_options: std.Options = .{ .log_level = .info };
 /// SPIR-V 要 4 字节对齐：拷成带对齐的数组
 const triangle_spv: [@embedFile("triangle.spv").len]u8 align(4) = @embedFile("triangle.spv").*;
 
+/// 和 triangle.slang 的 Instance 布局一致（32 字节）
+const Instance = extern struct { offset: [2]f32, angle: f32, scale: f32, color: [4]f32 };
+const Push = extern struct { instances: u64, aspect: f32 };
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var fullscreen = false;
     var immediate = false;
     var seconds: ?f64 = null;
+    var instance_count: u32 = 1;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |a, i| {
+        if (std.mem.eql(u8, a, "--instances") and i + 1 < args.len) instance_count = try std.fmt.parseInt(u32, args[i + 1], 10);
         if (std.mem.eql(u8, a, "--fullscreen")) fullscreen = true;
         if (std.mem.eql(u8, a, "--immediate")) immediate = true;
         if (std.mem.eql(u8, a, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
@@ -27,11 +34,11 @@ pub fn main(init: std.process.Init) !void {
     if (fullscreen) w.setFullscreen(true);
 
     var dev: gpu.Device = undefined;
-    try dev.init(.{ .app_name = "vk-triangle" });
+    try dev.init(init.gpa, io, .{ .app_name = "vk-triangle" });
     defer dev.deinit();
     var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), if (immediate) .immediate else .vsync);
     defer sc.deinit(&dev);
-    var frames = try gpu.FrameLoop.init(&dev, io);
+    var frames = try gpu.FrameLoop.init(&dev);
     defer frames.deinit(&dev);
     var triangle = try gpu.Pipeline.initGraphics(&dev, .{
         .name = "triangle",
@@ -54,6 +61,11 @@ pub fn main(init: std.process.Init) !void {
     var total_frames: u64 = 0;
     var intervals: std.ArrayList(f32) = .empty;
     defer intervals.deinit(init.gpa);
+    const instances = try init.gpa.alloc(Instance, instance_count);
+    defer init.gpa.free(instances);
+    // 排成方阵；一个的时候居中、大小 1
+    const side: u32 = @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(instance_count)))));
+    const cell = 2.0 / @as(f32, @floatFromInt(side));
     var running = true;
     while (running) {
         for (w.poll()) |e| switch (e) {
@@ -77,8 +89,20 @@ pub fn main(init: std.process.Init) !void {
             f.beginRendering(c);
             f.bindPipeline(triangle);
             const size = f.size();
-            f.pushConstants(extern struct { angle: f32, aspect: f32 }{ .angle = @floatCast(t), .aspect = @as(f32, @floatFromInt(size.width)) / @as(f32, @floatFromInt(size.height)) });
-            f.draw(3, 1);
+            const aspect = @as(f32, @floatFromInt(size.width)) / @as(f32, @floatFromInt(size.height));
+            for (instances, 0..) |*it, k| {
+                const col: f32 = @floatFromInt(k % side);
+                const row: f32 = @floatFromInt(k / side);
+                const phase: f32 = @floatFromInt(k % 97);
+                it.* = .{
+                    .offset = if (instance_count == 1) .{ 0, 0 } else .{ (-1 + (col + 0.5) * cell) * aspect, -1 + (row + 0.5) * cell },
+                    .angle = @as(f32, @floatCast(t)) * (1 + phase * 0.02),
+                    .scale = if (instance_count == 1) 1 else cell * 0.9,
+                    .color = .{ 1, 1, 1, 1 },
+                };
+            }
+            f.pushConstants(Push{ .instances = f.upload(instances), .aspect = aspect });
+            f.draw(3, instance_count);
             try frames.end(&dev, &sc, &f);
             const interval_ms = @as(f64, @floatFromInt(last.durationTo(now).nanoseconds)) / 1e6;
             last = now;
@@ -95,7 +119,7 @@ pub fn main(init: std.process.Init) !void {
         }
         const since = @as(f64, @floatFromInt(window_start.durationTo(now).nanoseconds)) / 1e9;
         if (since >= 1) {
-            std.debug.print("{d}x{d} {t}: {d:.1} fps, gpu {d:.3} ms, wait {d:.2} ms, validation errors {d}\n", .{ sc.extent.width, sc.extent.height, sc.mode, @as(f64, @floatFromInt(window_frames)) / since, frames.stats.gpu_ms, frames.stats.cpu_wait_ms, dev.validationErrors() });
+            std.debug.print("{d}x{d} {t}: {d:.1} fps, gpu {d:.3} ms, wait {d:.2} ms, upload {d} KiB, validation errors {d}\n", .{ sc.extent.width, sc.extent.height, sc.mode, @as(f64, @floatFromInt(window_frames)) / since, frames.stats.gpu_ms, frames.stats.cpu_wait_ms, frames.stats.upload_bytes >> 10, dev.validationErrors() });
             window_start = now;
             window_frames = 0;
         }
