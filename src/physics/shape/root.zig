@@ -1,0 +1,29 @@
+//! 形状和形状查询（P2，docs/design/physics.md）。
+const shape = @import("shape.zig");
+pub const Shape = shape.Shape;
+pub const Kind = shape.Kind;
+pub const Type = shape.Type;
+pub const Settings = shape.Settings;
+pub const Material = shape.Material;
+pub const default_density = shape.default_density;
+pub const no_filter = shape.no_filter;
+pub const Empty = shape.Empty;
+pub const Sphere = shape.Sphere;
+pub const Box = shape.Box;
+pub const Capsule = shape.Capsule;
+pub const Cylinder = shape.Cylinder;
+pub const Triangle = shape.Triangle;
+pub const ConvexHull = shape.ConvexHull;
+
+pub const support = @import("convex/support.zig");
+pub const MassProperties = @import("mass.zig").MassProperties;
+pub const scale = @import("scale.zig");
+pub const query = @import("query.zig");
+
+test {
+    _ = @import("mass.zig");
+    _ = @import("query.zig");
+    _ = @import("scale.zig");
+    _ = support;
+    _ = @import("tests.zig");
+}
