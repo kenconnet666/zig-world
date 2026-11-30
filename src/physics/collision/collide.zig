@@ -187,7 +187,7 @@ const Strategy = enum {
     convex_triangle,
     /// 球对三角形（解析求交）
     sphere_triangle,
-    /// 凸形状 / 球对网格
+    /// 凸形状 / 球对网格或高度场
     convex_mesh,
     sphere_mesh,
     /// 只有反方向的实现：交换两个形状调用、结果换回来
@@ -198,6 +198,11 @@ const Strategy = enum {
 
 fn isConvexType(comptime t: Type) bool {
     return @hasDecl(@FieldType(shape_root.Kind, @tagName(t)), "support");
+}
+
+/// 三角形组成、没有体积的形状
+fn isTriangleType(comptime t: Type) bool {
+    return t == .mesh or t == .height_field;
 }
 
 fn isDecoratedType(comptime t: Type) bool {
@@ -214,15 +219,16 @@ fn strategyOf(comptime a: Type, comptime b: Type) Strategy {
     if (a == .sphere and b == .triangle) return .sphere_triangle;
     if (isConvexType(a) and b == .triangle) return .convex_triangle;
     if (a == .triangle and isConvexType(b)) return .reversed;
-    // 网格对网格不支持（和上游一样）
-    if (a == .sphere and b == .mesh) return .sphere_mesh;
-    if (isConvexType(a) and b == .mesh) return .convex_mesh;
-    if (a == .mesh and isConvexType(b)) return .reversed;
+    // 网格 / 高度场之间不支持（和上游一样）
+    if (a == .sphere and isTriangleType(b)) return .sphere_mesh;
+    if (isConvexType(a) and isTriangleType(b)) return .convex_mesh;
+    if (isTriangleType(a) and isConvexType(b)) return .reversed;
     if (isConvexType(a) and isConvexType(b)) return .convex_convex;
     return .unsupported;
 }
 
 const table: [type_count][type_count]Strategy = blk: {
+    @setEvalBranchQuota(100 * type_count * type_count);
     var t: [type_count][type_count]Strategy = undefined;
     for (0..type_count) |i| for (0..type_count) |j| {
         t[i][j] = strategyOf(@enumFromInt(i), @enumFromInt(j));

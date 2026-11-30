@@ -27,6 +27,7 @@
 | 装饰形状（缩放 / 旋转平移 / 偏移质心）各写一套碰撞、扫掠、包围盒、支撑面；设置里嵌套内层的设置 | 每种只给 `innerFrame(scale)`（内层形状、它的缩放、内层质心到外层质心的刚体变换），分派表里统一拆包；设置直接给内层 `*Shape`（acquire / release） | 三种形状的碰撞代码合成一处；内层形状可以共享 |
 | 静态复合形状的树：半精度包围盒、按中点分；只有一个子形状时换成旋转平移形状 | 和网格共用 `shape/bvh.zig`（f32、分桶表面积启发，每片叶子一个子形状）；一个子形状也建复合形状 | 一套树代码；`Shape.create` 返回的种类不能变 |
 | 静态 / 可变复合形状各有一套访问者接口（树的 VisitNodes、分组的 TestBlock） | 都是 `visitNodes` + `visitShape`，可变的把每组 4 个当一个节点；射线、点、碰撞、扫掠的访问者各写一个 | 少一半代码；可变的组内也从近到远 |
+| 高度场的访问者各自用 min_y ≤ max_y 判断没有碰撞的子节点 | 遍历给访问者每组 4 个子节点的有效掩码；网格和高度场共用逐个三角形的碰撞 / 扫掠访问者（collision/mesh.zig） | 负缩放把反着的盒子翻成有效的，掩码不受影响；少一套访问者 |
 | `PhysicsMaterial` 引用 | 材质是 `u32` 编号 | 上游的材质只有调试名和颜色，摩擦、弹性在物体上 |
 | `ShapeSettings::Create` 返回带错误字符串的结果 | `Shape.create(gpa, Settings)` 返回错误联合（错误名就是原因），`acquire` / `release` 显式引用计数 | Zig 的错误处理；设置结构体给编辑器和 jsonc 用 |
 | 收集器、过滤器是虚接口 | 编译期泛型（`anytype` 上下文） | 零开销 |
@@ -41,7 +42,9 @@
 | 断言 | 能出错的返回错误，内部不变量 `std.debug.assert` | |
 
 修掉的上游问题：扁平凸包的射线测试读了面末尾之后的顶点下标（越界）；三角形包围盒在缩放为负时把半径扩展变成收缩；缩放形状在缩放为负时内切半径变负（改成取绝对值）。
-还没移植的形状功能：浮力用的浸没体积（`GetSubmergedVolume`）、软体顶点碰撞、取三角形（`GetTrianglesStart`）——用到时加。
+还没移植的形状功能：浮力用的浸没体积（`GetSubmergedVolume`）、软体顶点碰撞、取三角形（`GetTrianglesStart`）、高度场和可变复合形状的
+`Clone`、叶子形状 / 子形状用户数据（`GetLeafShape`、`GetSubShapeUserData`）——用到时加。
+高度场的 GetHeights / SetHeights / GetMaterials / SetMaterials 行步长不能为负（自己定的，倒着的数据先翻过来）。
 
 ## 正确性
 

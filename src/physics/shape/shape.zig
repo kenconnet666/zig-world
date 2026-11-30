@@ -30,6 +30,7 @@ pub const Cylinder = @import("convex/cylinder.zig").Cylinder;
 pub const Triangle = @import("convex/triangle.zig").Triangle;
 pub const ConvexHull = @import("convex/hull.zig").ConvexHull;
 pub const Mesh = @import("mesh.zig").Mesh;
+pub const HeightField = @import("height_field.zig").HeightField;
 const decorated = @import("decorated.zig");
 pub const Scaled = decorated.Scaled;
 pub const RotatedTranslated = decorated.RotatedTranslated;
@@ -88,6 +89,7 @@ pub const Kind = union(enum) {
     triangle: Triangle,
     convex_hull: ConvexHull,
     mesh: Mesh,
+    height_field: HeightField,
     scaled: Scaled,
     rotated_translated: RotatedTranslated,
     offset_center_of_mass: OffsetCenterOfMass,
@@ -107,6 +109,7 @@ pub const Settings = union(Type) {
     triangle: Triangle.Settings,
     convex_hull: ConvexHull.Settings,
     mesh: Mesh.Settings,
+    height_field: @import("height_field.zig").Settings,
     scaled: Scaled.Settings,
     rotated_translated: RotatedTranslated.Settings,
     offset_center_of_mass: OffsetCenterOfMass.Settings,

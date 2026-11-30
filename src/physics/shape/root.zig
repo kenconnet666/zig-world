@@ -23,6 +23,8 @@ pub const StaticCompound = shape.StaticCompound;
 pub const MutableCompound = shape.MutableCompound;
 pub const compound = @import("compound.zig");
 pub const mesh = @import("mesh.zig");
+pub const HeightField = shape.HeightField;
+pub const height_field = @import("height_field.zig");
 
 pub const support = @import("convex/support.zig");
 pub const MassProperties = @import("mass.zig").MassProperties;
@@ -38,4 +40,5 @@ test {
     _ = @import("tests/mesh.zig");
     _ = @import("tests/decorated.zig");
     _ = @import("tests/compound.zig");
+    _ = @import("tests/height_field.zig");
 }
