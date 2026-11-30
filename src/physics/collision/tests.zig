@@ -48,10 +48,10 @@ test "碰撞：球对球（旋转过的形状也一样）" {
     for (cases) |c| {
         var col: query.AllHits(root.CollideShapeResult) = .init(gpa);
         defer col.deinit();
-        col.body = 7;
+        col.body = .init(7, 0);
         root.collideShapeVsShape(s1, s2, one, one, c.r1.postTranslated(c.p1), c.r2.postTranslated(c.p2), .{}, .{}, settings, &col, no_filter);
         try testing.expectEqual(1, col.hits.items.len);
-        try testing.expectEqual(7, col.hits.items[0].body2);
+        try testing.expectEqual(7, col.hits.items[0].body2.index);
         try expectSphereContact(c.p1, 2, c.p2, 1.5, col.hits.items[0]);
     }
     // 离开后不碰
@@ -224,7 +224,7 @@ test "扫掠：按穿透深度排序（一排 10 个盒子）" {
     const Run = struct {
         fn all(b: *const Shape, cast: root.ShapeCast, s: root.ShapeCastSettings, col: anytype) void {
             for (0..10) |i| {
-                col.body = @intCast(i);
+                col.body = .init(@intCast(i), 0);
                 root.castShapeVsShapeWorld(cast, s, b, one, no_filter, Mat4.translation(.{ 0.1 + 0.2 * @as(f32, @floatFromInt(i)), 0, 0 }), .{}, .{}, col);
             }
         }
@@ -234,7 +234,7 @@ test "扫掠：按穿透深度排序（一排 10 个盒子）" {
         var col: query.ClosestHit(root.ShapeCastResult) = .{};
         Run.all(box, .init(sphere, one, Mat4.translation(.{ -5, 0, 0 }), .{ 10, 0, 0 }), settings, &col);
         const h = col.hit.?;
-        try testing.expectEqual(0, h.contact.body2);
+        try testing.expectEqual(0, h.contact.body2.index);
         try testing.expectApproxEqAbs(0.4, h.fraction, 1e-5);
         try testing.expect(math.dot(math.normalize(h.contact.penetration_axis), .{ 1, 0, 0 }) > @cos(std.math.degreesToRadians(1.0)));
         try testing.expectApproxEqAbs(0, h.contact.penetration_depth, 1e-5);
@@ -247,7 +247,7 @@ test "扫掠：按穿透深度排序（一排 10 个盒子）" {
         var col: query.ClosestHit(root.ShapeCastResult) = .{};
         Run.all(box, .init(sphere, one, Mat4.translation(.{ 5, 0, 0 }), .{ -10, 0, 0 }), settings, &col);
         const h = col.hit.?;
-        try testing.expectEqual(9, h.contact.body2);
+        try testing.expectEqual(9, h.contact.body2.index);
         try testing.expectApproxEqAbs(0.2, h.fraction, 1e-4);
         try testing.expect(math.dot(math.normalize(h.contact.penetration_axis), .{ -1, 0, 0 }) > @cos(std.math.degreesToRadians(1.0)));
         try expectVec(.{ 2, 0, 0 }, h.contact.contact_point_on1, 4e-4);
@@ -261,7 +261,7 @@ test "扫掠：按穿透深度排序（一排 10 个盒子）" {
         col.sort();
         try testing.expectEqual(10, col.hits.items.len);
         const r = col.hits.items[0];
-        try testing.expectEqual(5, r.contact.body2);
+        try testing.expectEqual(5, r.contact.body2.index);
         try testing.expectEqual(0, r.fraction);
         try testing.expect(math.dot(math.normalize(r.contact.penetration_axis), .{ 1, 0, 0 }) > @cos(std.math.degreesToRadians(1.0)));
         try testing.expectApproxEqAbs(1.05, r.contact.penetration_depth, 1e-5);

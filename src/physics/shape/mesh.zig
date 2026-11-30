@@ -344,8 +344,8 @@ pub const Mesh = struct {
             pub fn shouldEarlyOut(_: *const @This()) bool {
                 return false;
             }
-            pub fn bodyId(_: *const @This()) u32 {
-                return query.no_body;
+            pub fn bodyId(_: *const @This()) query.BodyId {
+                return .invalid;
             }
         };
         var counter: Counter = .{};

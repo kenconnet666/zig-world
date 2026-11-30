@@ -55,7 +55,7 @@ pub const CollideShapeResult = struct {
     penetration_depth: f32,
     sub_shape_id1: SubShapeId = .empty,
     sub_shape_id2: SubShapeId = .empty,
-    body2: u32 = query.no_body,
+    body2: query.BodyId = .invalid,
     /// 碰撞的面（collect_faces 时才有）
     shape1_face: Face = .{},
     shape2_face: Face = .{},
@@ -142,7 +142,7 @@ pub const ShapeCastResult = struct {
 
     pub const initial_early_out: f32 = 1 + std.math.floatEps(f32);
 
-    pub fn init(fraction: f32, p1: Vec3, p2: Vec3, normal_or_penetration: Vec3, back_face: bool, id1: SubShapeId, id2: SubShapeId, body2: u32) ShapeCastResult {
+    pub fn init(fraction: f32, p1: Vec3, p2: Vec3, normal_or_penetration: Vec3, back_face: bool, id1: SubShapeId, id2: SubShapeId, body2: query.BodyId) ShapeCastResult {
         return .{
             .contact = .{ .contact_point_on1 = p1, .contact_point_on2 = p2, .penetration_axis = normal_or_penetration, .penetration_depth = math.length(p2 - p1), .sub_shape_id1 = id1, .sub_shape_id2 = id2, .body2 = body2 },
             .fraction = fraction,
@@ -337,7 +337,7 @@ pub fn ReversedCastCollector(comptime Inner: type) type {
         pub fn shouldEarlyOut(c: *const @This()) bool {
             return c.inner.shouldEarlyOut();
         }
-        pub fn bodyId(c: *const @This()) u32 {
+        pub fn bodyId(c: *const @This()) query.BodyId {
             return c.inner.bodyId();
         }
     };
@@ -370,7 +370,7 @@ pub fn ReversedCollideCollector(comptime Inner: type) type {
         pub fn shouldEarlyOut(c: *const @This()) bool {
             return c.inner.shouldEarlyOut();
         }
-        pub fn bodyId(c: *const @This()) u32 {
+        pub fn bodyId(c: *const @This()) query.BodyId {
             return c.inner.bodyId();
         }
     };

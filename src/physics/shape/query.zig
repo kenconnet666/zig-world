@@ -1,11 +1,12 @@
 //! 形状查询的公共类型：子形状编号、射线和它的设置 / 结果、点测试结果、收集器。
 //! 收集器是鸭子类型（Jolt 是虚接口）：任何有 `addHit(hit)`、`earlyOutFraction() f32`、`shouldEarlyOut() bool`、
-//! `bodyId() u32` 的值都行；这里给出常用的三种：全部、最近、任意一个。
+//! `bodyId() BodyId` 的值都行；这里给出常用的三种：全部、最近、任意一个。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/SubShapeID.h、RayCast.h、CastResult.h、
 //! CollisionCollectorImpl.h（MIT）。
 const std = @import("std");
 const math = @import("math");
 const Vec3 = math.Vec3;
+pub const BodyId = @import("../body_id.zig").BodyId;
 
 /// 子形状编号：从根形状到叶子（一般是三角形）的路径，每一层只占自己需要的位。
 /// 例：复合形状 A（5 个子形状，3 位）→ 复合形状 B（3 个，2 位）→ 网格 C（7 位），编号是 CCCCCCCBBAAA。
@@ -83,8 +84,6 @@ pub const RayCastSettings = struct {
     }
 };
 
-pub const no_body: u32 = std.math.maxInt(u32);
-
 /// 命中类型可以声明：`initial_early_out`（收集器开始时接受多远的命中，默认 FLT_MAX）、
 /// `should_early_out`（提前结束的上限降到它就不用再找了，默认 -FLT_MAX）、`earlyOutFraction()`。
 /// 对应 Jolt 的 CollisionCollectorTraits*。
@@ -94,7 +93,7 @@ pub const RayCastResult = struct {
     fraction: f32 = 1 + std.math.floatEps(f32),
     sub_shape_id: SubShapeId = .empty,
     /// 哪个物体（宽相 / 窄相查询时填）
-    body: u32 = no_body,
+    body: BodyId = .invalid,
 
     /// 只要射线长度以内的命中；fraction 0 的命中没法更近了
     pub const initial_early_out: f32 = 1 + std.math.floatEps(f32);
@@ -102,7 +101,7 @@ pub const RayCastResult = struct {
 };
 
 pub const CollidePointResult = struct {
-    body: u32 = no_body,
+    body: BodyId = .invalid,
     sub_shape_id: SubShapeId = .empty,
 };
 
@@ -120,7 +119,7 @@ pub fn AllHits(comptime Hit: type) type {
         gpa: std.mem.Allocator,
         hits: std.ArrayList(Hit) = .empty,
         /// 给结果填的物体编号（宽相设置）
-        body: u32 = no_body,
+        body: BodyId = .invalid,
         /// 内存不够时丢弃命中并记下（addHit 没有错误返回值）
         out_of_memory: bool = false,
 
@@ -141,7 +140,7 @@ pub fn AllHits(comptime Hit: type) type {
         pub fn shouldEarlyOut(_: *const @This()) bool {
             return false;
         }
-        pub fn bodyId(c: *const @This()) u32 {
+        pub fn bodyId(c: *const @This()) BodyId {
             return c.body;
         }
         /// 按距离从近到远排（Hit 要有 fraction 或 penetration_depth 字段）
@@ -160,7 +159,7 @@ pub fn ClosestHit(comptime Hit: type) type {
     return struct {
         hit: ?Hit = null,
         early_out: f32 = initialEarlyOut(Hit),
-        body: u32 = no_body,
+        body: BodyId = .invalid,
 
         pub fn addHit(c: *@This(), hit: Hit) void {
             const f = earlyOutOf(hit);
@@ -175,7 +174,7 @@ pub fn ClosestHit(comptime Hit: type) type {
         pub fn shouldEarlyOut(c: *const @This()) bool {
             return c.early_out <= shouldEarlyOutAt(Hit);
         }
-        pub fn bodyId(c: *const @This()) u32 {
+        pub fn bodyId(c: *const @This()) BodyId {
             return c.body;
         }
     };
@@ -185,7 +184,7 @@ pub fn ClosestHit(comptime Hit: type) type {
 pub fn AnyHit(comptime Hit: type) type {
     return struct {
         hit: ?Hit = null,
-        body: u32 = no_body,
+        body: BodyId = .invalid,
 
         pub fn addHit(c: *@This(), hit: Hit) void {
             c.hit = hit;
@@ -196,7 +195,7 @@ pub fn AnyHit(comptime Hit: type) type {
         pub fn shouldEarlyOut(c: *const @This()) bool {
             return c.hit != null;
         }
-        pub fn bodyId(c: *const @This()) u32 {
+        pub fn bodyId(c: *const @This()) BodyId {
             return c.body;
         }
     };
