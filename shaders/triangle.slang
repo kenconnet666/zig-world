@@ -12,18 +12,25 @@ struct Push
 {
     Instance* instances;
     float aspect;
+    // bindless 表里的贴图和采样器下标
+    uint texture;
+    uint sampler;
 };
 
 [[vk::push_constant]] ConstantBuffer<Push> push;
+[[vk::binding(0, 0)]] Texture2D textures[];
+[[vk::binding(1, 0)]] SamplerState samplers[];
 
 struct VsOut
 {
     float4 position : SV_Position;
     float3 color : COLOR;
+    float2 uv : TEXCOORD;
 };
 
 static const float2 corners[3] = { float2(0.0, -0.6), float2(0.52, 0.3), float2(-0.52, 0.3) };
 static const float3 tints[3] = { float3(1.0, 0.25, 0.2), float3(0.2, 0.9, 0.35), float3(0.25, 0.45, 1.0) };
+static const float2 uvs[3] = { float2(0.5, 0.0), float2(1.0, 1.0), float2(0.0, 1.0) };
 
 [shader("vertex")]
 VsOut vertexMain(uint id: SV_VertexID, uint instance: SV_InstanceID)
@@ -36,6 +43,7 @@ VsOut vertexMain(uint id: SV_VertexID, uint instance: SV_InstanceID)
     VsOut o;
     o.position = float4(r.x / push.aspect, r.y, 0.0, 1.0);
     o.color = tints[id] * it.color.rgb;
+    o.uv = uvs[id];
     return o;
 }
 
@@ -43,5 +51,6 @@ VsOut vertexMain(uint id: SV_VertexID, uint instance: SV_InstanceID)
 float4 fragmentMain(VsOut i) : SV_Target
 {
     // 交换链是 sRGB 格式：这里输出线性颜色
-    return float4(i.color, 1.0);
+    float3 tex = textures[push.texture].Sample(samplers[push.sampler], i.uv).rgb;
+    return float4(i.color * tex, 1.0);
 }

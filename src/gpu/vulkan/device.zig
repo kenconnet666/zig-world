@@ -9,6 +9,7 @@ const builtin = @import("builtin");
 const vk = @import("vk.zig");
 const Library = @import("loader.zig").Library;
 const memory = @import("memory.zig");
+const bindless = @import("bindless.zig");
 
 const log = std.log.scoped(.gpu);
 
@@ -99,7 +100,8 @@ pub const Device = struct {
     /// 队列提交要外部同步：帧循环和一次性提交（submitAndWait）可能在不同线程
     queue_lock: std.Io.Mutex = .init,
     memory: memory.MemoryAllocator = undefined,
-    /// 所有管线共用的布局：128 字节推送常量（以后加上 bindless 的描述符集）
+    bindless: bindless.Bindless = undefined,
+    /// 所有管线共用的布局：集 0 是 bindless 表，外加 128 字节推送常量
     pipeline_layout: vk.PipelineLayout = .null_handle,
     caps: Caps,
     validation: bool,
@@ -184,8 +186,10 @@ pub const Device = struct {
         };
         errdefer self.dvk.destroyDevice(self.device, null);
         self.dvk.getDeviceQueue(self.device, pick.family, 0, &self.queue);
+        self.bindless = try .init(gpa, io, self.device, &self.dvk, .{});
+        errdefer self.bindless.deinit();
         const range: vk.PushConstantRange = .{ .stage_flags = vk.ShaderStageFlags.all, .offset = 0, .size = push_constant_bytes };
-        try check(self.dvk.createPipelineLayout(self.device, &.{ .push_constant_range_count = 1, .p_push_constant_ranges = @ptrCast(&range) }, null, &self.pipeline_layout), "vkCreatePipelineLayout");
+        try check(self.dvk.createPipelineLayout(self.device, &.{ .set_layout_count = 1, .p_set_layouts = @ptrCast(&self.bindless.set_layout), .push_constant_range_count = 1, .p_push_constant_ranges = @ptrCast(&range) }, null, &self.pipeline_layout), "vkCreatePipelineLayout");
         var mem_props: vk.PhysicalDeviceMemoryProperties = .{};
         ivk.getPhysicalDeviceMemoryProperties(pick.physical, &mem_props);
         var props: vk.PhysicalDeviceProperties = undefined;
@@ -204,6 +208,7 @@ pub const Device = struct {
         _ = self.dvk.deviceWaitIdle(self.device);
         self.memory.deinit();
         if (self.pipeline_layout != .null_handle) self.dvk.destroyPipelineLayout(self.device, self.pipeline_layout, null);
+        self.bindless.deinit();
         self.dvk.destroyDevice(self.device, null);
         if (self.messenger != .null_handle) self.ivk.destroyDebugUtilsMessengerEXT.?(self.instance, self.messenger, null);
         self.ivk.destroyInstance(self.instance, null);
@@ -382,6 +387,9 @@ fn createDevice(ivk: vk.InstanceDispatch, pd: vk.PhysicalDevice, family: u32, ca
         .descriptor_binding_partially_bound = vk.TRUE,
         .descriptor_binding_variable_descriptor_count = vk.TRUE,
         .descriptor_binding_sampled_image_update_after_bind = vk.TRUE,
+        .descriptor_binding_storage_image_update_after_bind = vk.TRUE,
+        .descriptor_binding_update_unused_while_pending = vk.TRUE,
+        .shader_storage_image_array_non_uniform_indexing = vk.TRUE,
         .shader_sampled_image_array_non_uniform_indexing = vk.TRUE,
         .host_query_reset = vk.TRUE,
     };

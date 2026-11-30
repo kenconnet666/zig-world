@@ -502,7 +502,9 @@ const Gen = struct {
             lens[1] = it.next() orelse "";
         }
         const optional = m.attr("optional") orelse "";
-        const opt_outer = !is_param or std.mem.startsWith(u8, optional, "true");
+        // 数组参数（有 len，不是以 0 结尾的串）：计数为 0 时可以传空，vk.xml 不总是标 optional
+        const is_array_param = is_param and lens[0].len > 0 and !std.mem.eql(u8, lens[0], "null-terminated");
+        const opt_outer = !is_param or is_array_param or std.mem.startsWith(u8, optional, "true");
         var ty: []const u8 = base;
         if (stars == 0) {
             if (is_pfn) ty = try std.fmt.allocPrint(g.arena, "{s}{s}", .{ if (opt_outer) "?" else "", base });

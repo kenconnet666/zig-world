@@ -13,7 +13,7 @@ const triangle_spv: [@embedFile("triangle.spv").len]u8 align(4) = @embedFile("tr
 
 /// 和 triangle.slang 的 Instance 布局一致（32 字节）
 const Instance = extern struct { offset: [2]f32, angle: f32, scale: f32, color: [4]f32 };
-const Push = extern struct { instances: u64, aspect: f32 };
+const Push = extern struct { instances: u64, aspect: f32, texture: u32, sampler: u32 };
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -46,10 +46,27 @@ pub fn main(init: std.process.Init) !void {
         .fragment = .{ .spirv = &triangle_spv, .entry = "fragmentMain" },
         .color_format = sc.format,
     });
+    // 贴图：棋盘格加渐变，经 bindless 表给着色器
+    var texture = try gpu.Image.init(&dev, .{ .width = 256, .height = 256, .name = "checker" });
+    {
+        var pixels: [256 * 256 * 4]u8 = undefined;
+        for (0..256) |y| for (0..256) |x| {
+            const on = ((x / 32) + (y / 32)) % 2 == 0;
+            const v: u8 = if (on) 255 else 90;
+            const o = (y * 256 + x) * 4;
+            pixels[o..][0..4].* = .{ v, @intCast(@min(255, 90 + y * 2 / 3)), v, 255 };
+        };
+        try texture.upload(&dev, &pixels);
+    }
+    const texture_index = try dev.bindless.addSampledImage(texture.view);
+    const sampler = try gpu.createSampler(&dev, .{});
+    const sampler_index = try dev.bindless.addSampler(sampler);
     // defer 倒着跑：这里比帧循环的 deinit 先执行，所以先等 GPU 用完（验证层会报 VUID-vkDestroyPipeline-pipeline-00765）
     defer {
         dev.waitIdle();
         triangle.deinit(&dev);
+        texture.deinit(&dev);
+        dev.dvk.destroySampler(dev.device, sampler, null);
     }
 
     const start = std.Io.Clock.awake.now(io);
@@ -101,7 +118,7 @@ pub fn main(init: std.process.Init) !void {
                     .color = .{ 1, 1, 1, 1 },
                 };
             }
-            f.pushConstants(Push{ .instances = f.upload(instances), .aspect = aspect });
+            f.pushConstants(Push{ .instances = f.upload(instances), .aspect = aspect, .texture = texture_index, .sampler = sampler_index });
             f.draw(3, instance_count);
             try frames.end(&dev, &sc, &f);
             const interval_ms = @as(f64, @floatFromInt(last.durationTo(now).nanoseconds)) / 1e6;

@@ -26,6 +26,8 @@ const Swapchain = @import("swapchain.zig").Swapchain;
 const color_range = @import("swapchain.zig").color_range;
 const Pipeline = @import("pipeline.zig").Pipeline;
 const Buffer = @import("buffer.zig").Buffer;
+const Image = @import("image.zig").Image;
+const bindless = @import("bindless.zig");
 
 const log = std.log.scoped(.gpu);
 
@@ -49,12 +51,19 @@ pub const FrameStats = struct {
 /// 等 GPU 用完再销毁的资源
 pub const Retired = union(enum) {
     buffer: Buffer,
+    image: Image,
     pipeline: Pipeline,
+    sampler: vk.Sampler,
+    /// bindless 表里的槽位：到期后回到空闲表
+    bindless_slot: struct { binding: bindless.Binding, index: u32 },
 
     fn destroy(r: *Retired, dev: *Device) void {
         switch (r.*) {
             .buffer => |*b| b.deinit(dev),
+            .image => |*i| i.deinit(dev),
             .pipeline => |*p| p.deinit(dev),
+            .sampler => |s| dev.dvk.destroySampler(dev.device, s, null),
+            .bindless_slot => |s| dev.bindless.release(s.binding, s.index),
         }
     }
 };
@@ -301,6 +310,8 @@ pub const Frame = struct {
         const viewport: vk.Viewport = .{ .x = 0, .y = 0, .width = @floatFromInt(f.extent.width), .height = @floatFromInt(f.extent.height), .min_depth = 0, .max_depth = 1 };
         d.cmdSetViewport(f.cmd, 0, 1, @ptrCast(&viewport));
         d.cmdSetScissor(f.cmd, 0, 1, @ptrCast(&area));
+        // bindless 表在集 0，所有管线共用一个布局，绑一次整帧都有效
+        d.cmdBindDescriptorSets(f.cmd, .graphics, f.dev.pipeline_layout, 0, 1, @ptrCast(&f.dev.bindless.set), 0, null);
         f.rendering = true;
     }
 

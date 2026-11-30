@@ -27,6 +27,14 @@ const buffer = @import("buffer.zig");
 pub const Buffer = buffer.Buffer;
 pub const BufferDesc = buffer.Desc;
 pub const Retired = frame.Retired;
+const image = @import("image.zig");
+pub const Image = image.Image;
+pub const ImageDesc = image.Desc;
+pub const SamplerDesc = image.SamplerDesc;
+pub const createSampler = image.createSampler;
+const bindless = @import("bindless.zig");
+pub const Bindless = bindless.Bindless;
+pub const BindlessBinding = bindless.Binding;
 
 test {
     _ = device;
@@ -35,6 +43,8 @@ test {
     _ = pipeline;
     _ = memory;
     _ = buffer;
+    _ = image;
+    _ = bindless;
 }
 
 const std = @import("std");
