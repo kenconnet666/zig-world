@@ -38,12 +38,11 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     // 每个节点继承下来的文字颜色和不透明度
     const fg = try a.alloc(values.Rgba, nodes.len);
     const alpha = try a.alloc(f32, nodes.len);
-    // 打开的裁剪：节点深度 ≤ 栈顶深度时弹出（先序遍历，深度回落说明子树结束了）
-    var clip_depths: std.ArrayList(u16) = .empty;
-    defer {
-        for (clip_depths.items) |_| canvas.popClip();
-        clip_depths.deinit(a);
-    }
+    // 进入效果的进度（0～1；没有进入效果是 1）
+    const enter = try a.alloc(f32, nodes.len);
+    // 打开的裁剪和变换：节点深度 ≤ 栈顶深度时弹出（先序遍历，深度回落说明子树结束了）
+    var scopes: std.ArrayList(Scope) = .empty;
+    defer scopes.deinit(a);
 
     // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好；文字色继承的是父节点这一帧显示的颜色
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
@@ -53,28 +52,56 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         const look = node.props.lookFor(node.flags);
         const has_parent = node.parent != core_mod.no_parent;
         fg[i] = if (look.foreground != .unset) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
-        alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1);
+        // 进入效果：第一次画到时从 0 开始，所有效果都带淡入
+        const m = node.props.motion;
+        enter[i] = if (o.reduced_motion or m.enter == .unset or m.enter == .none) 1 else core.motion.enterProgress(core.gpa, node.id, o.now, motion.durationSeconds(if (m.duration == .unset) .normal else m.duration), if (m.easing == .unset) .enter else m.easing);
+        alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1) * enter[i];
     }
 
     // 按层从低到高各画一遍（浮层画在下层上面，不受下层祖先的裁剪）
     for (1..5) |layer| {
-        defer while (clip_depths.pop()) |_| canvas.popClip();
+        defer while (scopes.items.len > 0) popScope(canvas, &scopes);
         for (nodes, 0..) |node, i| {
             if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
-            try paintNode(core, arranged, canvas, o, node, i, fg, alpha, &clip_depths);
+            try paintNode(core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes);
         }
     }
 }
 
-fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, clip_depths: *std.ArrayList(u16)) error{OutOfMemory}!void {
+/// 一个节点给它的子树打开的裁剪或变换
+const Scope = struct { depth: u16, kind: enum { clip, transform } };
+
+fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
+    const s = scopes.pop() orelse return;
+    switch (s.kind) {
+        .clip => canvas.popClip(),
+        .transform => canvas.popTransform(),
+    }
+}
+
+fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope)) error{OutOfMemory}!void {
     {
-        while (clip_depths.items.len > 0 and node.depth <= clip_depths.items[clip_depths.items.len - 1]) {
-            _ = clip_depths.pop();
-            canvas.popClip();
-        }
+        while (scopes.items.len > 0 and node.depth <= scopes.items[scopes.items.len - 1].depth) popScope(canvas, scopes);
         const look = node.props.lookFor(node.flags);
         const box = arranged.boxes[i];
         if (alpha[i] <= 0 or box.w <= 0 or box.h <= 0) return;
+
+        // 进入效果的变换（缩放、滑入）套在这个节点和它的子树上
+        if (enter[i] < 1) {
+            const k = enter[i];
+            const slide = 8 * o.metrics.scale * (1 - k);
+            switch (node.props.motion.enter) {
+                // 从 95% 放大到原大（vue-tsx-pro 浮层的进入缩放）
+                .scale => canvas.pushScaleAbout(.{ box.x + box.w / 2, box.y + box.h / 2 }, 0.95 + 0.05 * k),
+                .slide_up => canvas.pushOffset(.{ 0, slide }),
+                .slide_down => canvas.pushOffset(.{ 0, -slide }),
+                else => {},
+            }
+            switch (node.props.motion.enter) {
+                .scale, .slide_up, .slide_down => try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .transform }),
+                else => {},
+            }
+        }
 
         const r: gfx2d.Rect = .xywh(box.x, box.y, box.w, box.h);
         const radii = cornerRadii(look.radius, box, arranged.font_px[i], o.metrics);
@@ -131,7 +158,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
             canvas.pushClip(.xywh(box.x + l.border.left, box.y + l.border.top, box.w - l.border.left - l.border.right, box.h - l.border.top - l.border.bottom));
-            try clip_depths.append(core.arena(), node.depth);
+            try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .clip });
         }
     }
 }
@@ -226,6 +253,65 @@ test "颜色过渡：悬停后底色在 120 ms 里从白缓到品牌色；减少
     try std.testing.expect(!c.motion.animating);
     // 减少动效：离开悬停立刻是白色
     try std.testing.expectEqual(white, try Frame.run(&c, &canvas, &m, backend, false, 1.3, true));
+}
+
+/// 测试用：带缩放进入效果的盒子
+const TestPop = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "test_pop";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{ .root = .{
+        .layout = .{ .width = .xl, .height = .xl },
+        .look = .{ .background = .accent },
+        .motion = .{ .enter = .scale, .duration = .normal },
+    } } };
+};
+
+test "进入效果：第一次画到时看不见，200 ms 里淡入并从 95% 放大到原大" {
+    const gpa = std.testing.allocator;
+    var c: Core = .init(gpa);
+    defer c.deinit();
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    const m: values.Metrics = .{};
+    const NoText = struct {
+        fn measure(_: *anyopaque, _: []const u8, _: f32, _: t.Weight, _: ?f32) @import("layout/root.zig").types.Size(f32) {
+            return .{ .width = 0, .height = 0 };
+        }
+        fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
+        var dummy: u8 = 0;
+    };
+    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const Frame = struct {
+        /// 画一帧，返回盒子的图元（没画返回 null）
+        fn run(core: *Core, cv: *gfx2d.Canvas, mm: *const values.Metrics, be: arrange_mod.TextBackend, now: f64) !?gfx2d.Prim {
+            core.beginFrame(.{});
+            const p: TestPop.Props = .{};
+            core.open(TestPop, "pop", &p, core.recipeParts(@TypeOf(TestPop.recipe), &TestPop.recipe, .{})).close();
+            core.endFrame();
+            const r = try arrange_mod.arrange(core, .{ .width = 200, .height = 200 }, mm, be);
+            cv.begin(200, 200);
+            try paint(core, r, cv, .{ .metrics = mm, .text = be, .now = now });
+            return if (cv.prims.items.len > 0) cv.prims.items[0] else null;
+        }
+    };
+    const tst = std.testing;
+    try tst.expectEqual(@as(?gfx2d.Prim, null), try Frame.run(&c, &canvas, &m, backend, 1.0));
+    const mid = (try Frame.run(&c, &canvas, &m, backend, 1.05)).?;
+    const done = (try Frame.run(&c, &canvas, &m, backend, 1.25)).?;
+    // 淡入：预乘后的透明度在中间
+    try tst.expect(mid.color[3] > 0 and mid.color[3] < done.color[3]);
+    // 缩放：中间那帧的矩形比最终的小、中心不变
+    const mw = mid.rect[2] - mid.rect[0];
+    const dw = done.rect[2] - done.rect[0];
+    try tst.expect(mw < dw and mw > dw * 0.94);
+    try tst.expectApproxEqAbs((mid.rect[0] + mid.rect[2]) / 2, (done.rect[0] + done.rect[2]) / 2, 0.01);
+    try tst.expect(!c.motion.animating);
 }
 
 test "圆角：档位按字号换算，full 是短边的一半，具体的角盖过边和全部" {

@@ -43,6 +43,7 @@ const Tip = struct {
         .layout = .{ .layer = .overlay, .placement = .bottom_start, .padding = .{ .x = .sm, .y = .xs } },
         .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm }, .shadow = .md },
         .text = .{ .size = .sm },
+        .motion = .{ .enter = .scale, .duration = .fast },
     } } };
 
     fn show(u: *kit.Ui, s: []const u8) void {

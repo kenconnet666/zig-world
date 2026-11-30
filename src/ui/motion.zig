@@ -86,7 +86,27 @@ pub const Animator = struct {
     frame: u64 = 0,
 
     const Track = struct { from: Rgba, to: Rgba, start: f64, duration: f32, easing: t.Easing };
-    const Entry = struct { tracks: [4]?Track = @splat(null), seen: u64 = 0 };
+    const Entry = struct {
+        tracks: [4]?Track = @splat(null),
+        /// 第一次画到的时间（进入效果从这时开始）
+        appeared: ?f64 = null,
+        seen: u64 = 0,
+    };
+
+    /// 进入效果的进度（0～1，已按缓动曲线）：节点第一次画到时从 0 开始
+    pub fn enterProgress(a: *Animator, gpa: std.mem.Allocator, id: u64, now: f64, duration: f32, easing: t.Easing) f32 {
+        if (duration <= 0 or id == 0) return 1;
+        const gop = a.entries.getOrPut(gpa, id) catch return 1;
+        if (!gop.found_existing) gop.value_ptr.* = .{};
+        gop.value_ptr.seen = a.frame;
+        const start = gop.value_ptr.appeared orelse blk: {
+            gop.value_ptr.appeared = now;
+            break :blk now;
+        };
+        const x: f32 = @floatCast((now - start) / duration);
+        if (x < 1) a.animating = true;
+        return ease(easing, x);
+    }
 
     pub fn deinit(a: *Animator, gpa: std.mem.Allocator) void {
         a.entries.deinit(gpa);
