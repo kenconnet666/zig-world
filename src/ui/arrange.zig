@@ -2,7 +2,7 @@
 //!
 //! - 坐标是物理像素：token 的逻辑像素乘 `Metrics.scale`。
 //! - 间距、控件尺寸、圆角是 em：节点的字号由 text.size 决定，没写就继承父节点（同 vue-tsx-pro）。
-//! - 没有子节点、带文字的节点按文字量尺寸（`TextMeasure`，由使用方给：整形做好之前用字形前进宽度的简单实现）。
+//! - 没有子节点、带文字的节点按文字量尺寸（`TextBackend`，由使用方给：整形做好之前用字形前进宽度的简单实现）。
 //!   有子节点的节点的文字只是标识（测试、读屏用），不显示。
 //! - 顶层节点（没有父节点的）放在一个看不见的根下面：根是视口大小的竖排容器。
 //! - 每帧冷缓存从头排（节点每帧重建，跨帧复用缓存要按 id 对上节点、按组比较失效，见 plan Z6，后面做）。
@@ -15,14 +15,21 @@ const t = @import("style/tokens.zig");
 const Core = core_mod.Core;
 const Div = props.Div;
 const lt = layout.types;
+const gfx2d = @import("gfx2d");
 
-/// 文字量尺寸（使用方实现）：给定字号（物理像素）和最大宽度，返回文字块的尺寸；max_width 为 null 时不换行
-pub const TextMeasure = struct {
+/// 文字的量和画（使用方实现；整形做好之前可以用字形前进宽度的简单实现）。字号、坐标都是物理像素。
+/// measure：给定最大宽度返回文字块尺寸（null 不换行；0 是每个换行机会都换）；
+/// draw：在内容盒里画（左上对齐，按内容盒宽换行）
+pub const TextBackend = struct {
     ctx: *anyopaque,
     measure_fn: *const fn (ctx: *anyopaque, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32),
+    draw_fn: *const fn (ctx: *anyopaque, canvas: *gfx2d.Canvas, text: []const u8, content: Box, font_px: f32, weight: t.Weight, color: gfx2d.Color) void,
 
-    pub fn measure(m: TextMeasure, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32) {
+    pub fn measure(m: TextBackend, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32) {
         return m.measure_fn(m.ctx, text, font_px, weight, max_width);
+    }
+    pub fn draw(m: TextBackend, canvas: *gfx2d.Canvas, text: []const u8, content: Box, font_px: f32, weight: t.Weight, color: gfx2d.Color) void {
+        m.draw_fn(m.ctx, canvas, text, content, font_px, weight, color);
     }
 };
 
@@ -42,7 +49,7 @@ pub const Arranged = struct {
 const Tree = struct {
     core: *Core,
     metrics: *const values.Metrics,
-    text: TextMeasure,
+    text: TextBackend,
     arena: std.mem.Allocator,
     child_start: []u32,
     children: []u32,
@@ -105,7 +112,7 @@ const TextLeaf = struct {
 };
 
 /// 排版：节点树 → 每个节点的屏幕矩形
-pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metrics, text: TextMeasure) layout.Error!Arranged {
+pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metrics, text: TextBackend) layout.Error!Arranged {
     const a = core.arena();
     const nodes = core.nodes.items;
     const n: u32 = @intCast(nodes.len);
@@ -290,6 +297,9 @@ const FakeText = struct {
     fn measure(_: *anyopaque, text: []const u8, font_px: f32, _: t.Weight, _: ?f32) lt.Size(f32) {
         return .{ .width = @as(f32, @floatFromInt(text.len)) * font_px * 0.5, .height = font_px * 1.25 };
     }
+    fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
+    var dummy: u8 = 0;
+    pub const backend: TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
 };
 
 test "排版桥接：档位按 em 换算、字号继承、控件高度取整、有子节点的文字不量" {
@@ -302,9 +312,8 @@ test "排版桥接：档位按 em 换算、字号继承、控件高度取整、�
     el.leaf(.action, "OK");
     el.close();
     c.endFrame();
-    var dummy: u8 = 0;
     const m: values.Metrics = .{ .scale = 2 };
-    const r = try arrange(&c, .{ .width = 800, .height = 600 }, &m, .{ .ctx = &dummy, .measure_fn = FakeText.measure });
+    const r = try arrange(&c, .{ .width = 800, .height = 600 }, &m, FakeText.backend);
     const tst = std.testing;
     // 字号：根继承 md 14 × 2 = 28；标题 lg 16 × 2 = 32
     try tst.expectEqual(@as(f32, 28), r.font_px[0]);

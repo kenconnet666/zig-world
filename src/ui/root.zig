@@ -8,6 +8,9 @@ const meta = @import("style/meta.zig");
 const core = @import("core.zig");
 const values = @import("style/values.zig");
 const arrange_mod = @import("arrange.zig");
+const paint_mod = @import("paint.zig");
+const interact = @import("interact.zig");
+const simple_text = @import("simple_text.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -58,10 +61,15 @@ pub const Rgba = values.Rgba;
 pub const Palette = values.Palette;
 pub const light_palette = values.light_palette;
 pub const Metrics = values.Metrics;
-pub const TextMeasure = arrange_mod.TextMeasure;
+pub const TextBackend = arrange_mod.TextBackend;
 pub const Box = arrange_mod.Box;
 pub const Arranged = arrange_mod.Arranged;
 pub const arrange = arrange_mod.arrange;
+pub const PaintOptions = paint_mod.PaintOptions;
+pub const paint = paint_mod.paint;
+pub const hitTest = interact.hitTest;
+pub const Interaction = interact.Interaction;
+pub const SimpleText = simple_text.SimpleText;
 
 test {
     _ = layout;
@@ -69,4 +77,7 @@ test {
     _ = core;
     _ = values;
     _ = arrange_mod;
+    _ = paint_mod;
+    _ = interact;
+    _ = simple_text;
 }

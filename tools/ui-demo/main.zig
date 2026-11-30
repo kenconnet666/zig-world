@@ -1,0 +1,219 @@
+//! Z6 的手动验收：组件库（kit）的界面每帧重建 → 排版（ui.arrange）→ 画到画布（ui.paint）→ Vulkan 画出来；
+//! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
+//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N]`。Esc 退出。
+const std = @import("std");
+const platform = @import("platform");
+const gpu = @import("gpu").vulkan;
+const text = @import("text");
+const gfx2d = @import("gfx2d");
+const ui = @import("ui");
+const kit = @import("kit");
+
+pub const std_options: std.Options = .{ .log_level = .info };
+
+const Blend = enum { opaque_, masked, translucent };
+const Material = struct {
+    name: std.ArrayList(u8) = .empty,
+    roughness: f32 = 0.5,
+    metallic: bool = false,
+    blend: Blend = .opaque_,
+    pub const labels = .{ .name = "名称", .roughness = "粗糙度", .metallic = "金属", .blend = "混合" };
+};
+const Kind = enum { mesh, light, camera };
+const Entity = struct { id: u32, name: []const u8, kind: Kind };
+
+const App = struct {
+    material: Material = .{},
+    entities: []const Entity,
+    sort: kit.data_table.Sort(Entity) = .{},
+    saved: u32 = 0,
+};
+
+fn build(u: *kit.Ui, app: *App) void {
+    const c = u.card(.{ .title = "岩石材质", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
+    defer c.end();
+
+    _ = u.textField("名称", &app.material.name, .{ .placeholder = "输入名称", .clearable = true });
+
+    {
+        const g = u.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .gap = .sm } });
+        defer g.end();
+        if (u.button("保存", .{ .variant = .solid, .tone = .accent }).clicked) app.saved += 1;
+        _ = u.button("另存为", .{});
+        _ = u.button("导出", .{ .loading = true });
+    }
+    {
+        const p = u.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
+        defer p.end();
+        _ = u.text(u.fmt("已保存 {d} 次；下面的按钮由 provider 统一成浅底", .{app.saved}), .{});
+        const row = u.buttonGroup(.{ .layout = .{ .gap = .sm } });
+        defer row.end();
+        _ = u.button("删除", .{ .tone = .danger });
+        _ = u.button("信息", .{ .tone = .info });
+        _ = u.button("成功", .{ .tone = .success });
+        _ = u.button("警告", .{ .tone = .warning });
+    }
+    if (u.collapsible("全部参数", .{ .default_open = true })) |s| {
+        defer s.end();
+        _ = u.propertyGrid("参数", &app.material, .{});
+    }
+    _ = u.dataTable(Entity, "实体", app.entities, .{
+        .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true }, .kind = .{ .title = "类型" } },
+        .sort = &app.sort,
+        .viewport = 3 * 28,
+    });
+}
+
+fn cursorOf(c: ui.Cursor) platform.Cursor {
+    return switch (c) {
+        .pointer => .pointer,
+        .text => .text,
+        .not_allowed => .not_allowed,
+        .grab => .grab,
+        .grabbing => .grabbing,
+        else => .arrow,
+    };
+}
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.gpa;
+    var seconds: ?f64 = null;
+    var capture_path: ?[]const u8 = null;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    for (args, 0..) |arg, i| {
+        if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
+        if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
+    }
+
+    const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .logical_width = 900, .logical_height = 720, .background = .{ 249, 249, 251 } });
+    defer w.destroy();
+    var dev: gpu.Device = undefined;
+    try dev.init(gpa, io, .{ .app_name = "ui-demo" });
+    defer dev.deinit();
+    var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), .vsync);
+    defer sc.deinit(&dev);
+    var frames = try gpu.FrameLoop.init(&dev);
+    defer frames.deinit(&dev);
+    var renderer = try gfx2d.Renderer.init(&dev, .{ .color_format = sc.format });
+    defer {
+        dev.waitIdle();
+        renderer.deinit(&dev);
+    }
+
+    // 字体：系统字体列表 → 界面回退链
+    var fonts = try platform.systemFonts(gpa);
+    defer fonts.deinit();
+    var library: text.Library = .init(gpa, io);
+    defer library.deinit();
+    var chain = try library.addChain(gpa, &text.default_ui_chain, &fonts);
+    defer chain.deinit(gpa);
+
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    var simple: ui.SimpleText = .init(gpa, &library, chain, &canvas);
+    defer simple.deinit();
+
+    const theme: kit.Theme = .{};
+    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    defer u.deinit();
+
+    const entities = [_]Entity{
+        .{ .id = 3, .name = "地面", .kind = .mesh },
+        .{ .id = 1, .name = "太阳光", .kind = .light },
+        .{ .id = 2, .name = "主相机", .kind = .camera },
+        .{ .id = 4, .name = "岩石 01", .kind = .mesh },
+        .{ .id = 5, .name = "补光", .kind = .light },
+    };
+    var app: App = .{ .entities = &entities };
+    defer app.material.name.deinit(gpa);
+
+    var interaction: ui.Interaction = .{};
+    var pointer: ui.Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
+    var last: ?ui.Arranged = null;
+    var typed: std.ArrayList(u8) = .empty;
+    defer typed.deinit(gpa);
+    var current_cursor: platform.Cursor = .arrow;
+
+    const start = std.Io.Clock.awake.now(io);
+    var frame_count: u64 = 0;
+    var running = true;
+    while (running) {
+        pointer.was_down = pointer.down;
+        pointer.scroll = 0;
+        typed.clearRetainingCapacity();
+        var enter = false;
+        for (w.poll()) |e| switch (e) {
+            .close_requested => running = false,
+            .key => |k| if (k.pressed) switch (k.key) {
+                .escape => running = false,
+                .enter => enter = true,
+                else => {},
+            },
+            .text => |s| try typed.appendSlice(gpa, s),
+            .pointer_moved => |p| {
+                pointer.x = p[0];
+                pointer.y = p[1];
+            },
+            .pointer_left => {
+                pointer.x = -1;
+                pointer.y = -1;
+            },
+            .pointer_button => |b| if (b.button == .left) {
+                pointer.down = b.pressed;
+                pointer.x = b.x;
+                pointer.y = b.y;
+            },
+            .scroll => |s| pointer.scroll -= switch (s) {
+                .lines => |l| l[1],
+                .pixels => |px| px[1] / 40,
+            },
+            else => {},
+        };
+        const now = std.Io.Clock.awake.now(io);
+        const elapsed = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
+        if (seconds) |s| if (elapsed >= s) {
+            running = false;
+        };
+
+        // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
+        const input = interaction.next(&u.core, last, pointer, typed.items, enter);
+        u.beginFrame(input);
+        build(&u, &app);
+        u.endFrame();
+
+        const size = w.size();
+        const metrics: ui.Metrics = .{ .scale = w.scaleFactor() };
+        const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
+        last = arranged;
+
+        // 光标跟着悬停的节点
+        var want: platform.Cursor = .arrow;
+        for (u.core.nodes.items) |n| if (n.id == input.hovered and n.id != 0) {
+            want = cursorOf(n.props.input.cursor);
+        };
+        if (want != current_cursor) {
+            w.setCursor(want);
+            current_cursor = want;
+        }
+
+        canvas.begin(size.width, size.height);
+        try ui.paint(&u.core, arranged, &canvas, .{ .metrics = &metrics, .text = simple.backend() });
+        if (try frames.begin(&dev, &sc, size)) |begun| {
+            var f = begun;
+            f.beginRendering(gfx2d.Color.hex("#F9F9FB").premultiplied());
+            try renderer.drawCanvas(&dev, &frames, &f, &canvas);
+            if (capture_path != null and frame_count == 20) frames.requestCapture();
+            try frames.end(&dev, &sc, &f);
+            if (frames.takeCapture()) |shot| {
+                var cap = shot;
+                defer cap.deinit(gpa);
+                try cap.writeBmp(io, gpa, capture_path.?);
+                std.debug.print("captured {d}x{d} to {s}: {d} nodes, {d} prims, validation errors {d}\n", .{ cap.width, cap.height, capture_path.?, u.core.nodes.items.len, canvas.prims.items.len, dev.validationErrors() });
+                running = false;
+            }
+            frame_count += 1;
+        } else platform.waitEvents(16 * std.time.ns_per_ms);
+    }
+    std.debug.print("frames {d}, validation errors {d}\n", .{ frame_count, dev.validationErrors() });
+}

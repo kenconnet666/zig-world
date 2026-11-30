@@ -84,6 +84,9 @@ pub const light_palette: Palette = .init(.{
     .danger_border = rgb(0xf4a9aa),
 });
 
+/// 一层阴影（同 CSS box-shadow 的一项：x y blur spread color）
+pub const ShadowLayer = struct { x: f32 = 0, y: f32 = 0, blur: f32 = 0, spread: f32 = 0, rgba: Rgba };
+
 /// 尺寸类 token 的取值
 pub const Metrics = struct {
     /// 字号（逻辑像素）：vue-tsx-pro fontSizes（xs 12、sm 13、md 14、lg 16、xl 18、xxl 24）
@@ -97,6 +100,19 @@ pub const Metrics = struct {
     /// 控件尺寸（em）。control 是字号的 2.25 倍取整到 4 像素（vue-tsx-pro sizes.control）；
     /// 其余档位（xs 图标、sm 小图标框、lg / xl 大控件）是自己定的，Z8 按 vue-tsx-pro 的组件规格再核对
     size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 2.25, .lg = 2.75, .xl = 3.5 }),
+    /// 不透明度：disabled 0.5 同 vue-tsx-pro；muted 0.7 是自己定的
+    opacity: std.enums.EnumArray(t.Opacity, f32) = .init(.{ .unset = 1, .full = 1, .muted = 0.7, .disabled = 0.5, .hidden = 0 }),
+    /// 焦点环：宽 2、离边框 2（逻辑像素，vue-tsx-pro focusRingStyles.visible）
+    focus_ring_width: f32 = 2,
+    focus_ring_offset: f32 = 2,
+    /// 阴影（逻辑像素）：vue-tsx-pro 亮色主题的多层阴影
+    shadows: std.enums.EnumArray(t.Elevation, []const ShadowLayer) = .init(.{
+        .unset = &.{},
+        .none = &.{},
+        .sm = &.{ .{ .y = 2, .blur = 3, .spread = -2, .rgba = 0x0000330f }, .{ .y = 3, .blur = 12, .spread = -4, .rgba = 0x0000001a }, .{ .y = 4, .blur = 16, .spread = -8, .rgba = 0x0000001a } },
+        .md = &.{ .{ .y = 8, .blur = 40, .rgba = 0x0000000d }, .{ .y = 12, .blur = 32, .spread = -16, .rgba = 0x0000330f } },
+        .lg = &.{ .{ .y = 12, .blur = 60, .rgba = 0x00000026 }, .{ .y = 12, .blur = 32, .spread = -16, .rgba = 0x0009321f } },
+    }),
     /// 逻辑像素 → 物理像素（DPI / 96）
     scale: f32 = 1,
 

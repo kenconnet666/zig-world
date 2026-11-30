@@ -100,7 +100,7 @@ pub fn build(b: *std.Build) void {
     b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
     check(b, check_step, gfx2d);
     // ─── ui：界面内核（排版……）───
-    const ui = b.createModule(.{ .root_source_file = b.path("src/ui/root.zig"), .target = target, .optimize = optimize });
+    const ui = b.createModule(.{ .root_source_file = b.path("src/ui/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "text", .module = text } } });
     const run_ui_tests = b.addRunArtifact(b.addTest(.{ .root_module = ui, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     // 对照用例按仓库根目录的相对路径读（third_party/taffy/fixtures）
     run_ui_tests.setCwd(b.path("."));
@@ -113,6 +113,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_kit_tests.step);
     b.step("test-kit", "只跑组件库的测试").dependOn(&run_kit_tests.step);
     check(b, check_step, kit);
+
+    const ui_demo = b.addExecutable(.{ .name = "ui-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const run_ui_demo = b.addRunArtifact(ui_demo);
+    run_ui_demo.addPassthruArgs();
+    run_ui_demo.setCwd(b.path("."));
+    b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp）").dependOn(&run_ui_demo.step);
 
     const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     b.step("bench-ui", "界面构建阶段基准（配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_ui).step);
