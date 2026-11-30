@@ -26,6 +26,7 @@
 ## Zig 0.17.1 在 Windows 上的坑
 
 - **安装步骤很慢**：增量链接器给 exe 预留空间（hello world 也有 27 MB），安装步骤用 1 KB 缓冲复制（`std.Io.Dir.updateFile`，Windows 没有快速复制路径），每次多 2 秒左右。开发时**不走安装步骤**：用 `zig build run`（从缓存目录运行）或只依赖编译步骤的自定义步骤。
+- **LLVM 后端写的 PDB 里返回 void 的函数 LLDB 认不出**（2026-11-30 查实）：`src/codegen/llvm.zig` 1718 行把 void 返回类型写成大小 0 的 `DIBasicType "void"`（LLVM 约定是 null），CodeView 里变成 T_NOTYPE，LLDB 的两种 PDB 读取器都因此建不出函数：栈帧名退成 `wWinMainCRTStartup`、没有参数和局部变量（经 sret 返回结构体的函数也算，占大多数）。mat 的 `debug_start` 启动前把 PDB 里这些返回类型改成 T_VOID（`my-agent-tools/src/debug/zig_pdb.rs`），用别的调试器时会碰到。
 - **自带后端在 Windows 上不是默认**：调试构建要显式写 `.use_llvm = false, .use_lld = false` 才能用增量编译。
 - **链接 C++ 的产物只能走 LLVM + LLD**（2026-11-30 用 Jolt 实测）：自带的 COFF 链接器链 libc++ 报 `multiple definitions of '.weak._Znwy...'`（COMDAT 重复），自带后端又不支持配 LLD。所以用到物理的可执行文件没有增量编译；编辑器要保留增量编译，就把物理（Jolt + 包装层）编成单独的 DLL（做编辑器骨架时做）。已验证可行：LLVM + LLD 编的 C++ DLL（用了 libc++）配 `-femit-implib` 出导入库，自带后端 + 自带链接器的 Zig 程序能链接它并正常调用。编 C++ 本身不受影响：Jolt 静态库首次编约 1 分钟，之后走缓存。
 - 0.17 去掉了数组的 `**` 运算符：`.{0} ** n` 写成 `@as([n]T, @splat(0))`。
