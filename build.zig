@@ -66,6 +66,13 @@ pub fn build(b: *std.Build) void {
     run_window_log.addPassthruArgs();
     b.step("run-window-log", "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）").dependOn(&run_window_log.step);
 
+    // ─── text：字体解析、整形、排版 ───
+    const text = b.createModule(.{ .root_source_file = b.path("src/text/root.zig"), .target = target, .optimize = optimize });
+    const run_text_tests = b.addRunArtifact(b.addTest(.{ .root_module = text, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_text_tests.step);
+    b.step("test-text", "只跑文字的测试").dependOn(&run_text_tests.step);
+    check(b, check_step, text);
+
     // ─── gpu：图形接口层（现在只有 Vulkan 1.4） ───
     const gpu = b.createModule(.{ .root_source_file = b.path("src/gpu/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "core", .module = core } } });
     const run_gpu_tests = b.addRunArtifact(b.addTest(.{ .root_module = gpu, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
