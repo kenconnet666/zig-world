@@ -107,6 +107,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_ui_tests.step);
     b.step("test-ui", "只跑界面内核的测试").dependOn(&run_ui_tests.step);
     check(b, check_step, ui);
+    const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    b.step("bench-layout", "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_layout).step);
 
     const canvas_demo = b.addExecutable(.{ .name = "canvas-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/canvas-demo/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "math", .module = math } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_canvas_demo = b.addRunArtifact(canvas_demo);

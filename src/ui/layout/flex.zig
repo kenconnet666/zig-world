@@ -315,7 +315,10 @@ fn computePreliminary(tree: anytype, node: NodeId, inputs: LayoutInput) Error!La
 
     if (tree.childCount(node) == 0) return computeEmptyContainerLayout(tree, inputs, &constants);
 
-    const gpa = tree.allocator();
+    // 小容器（十几个子节点以内）的临时数组放栈上，放不下再向树要
+    var stack_buf: [8 * 1024]u8 align(16) = undefined;
+    var stack: std.heap.BufferFirstAllocator = .init(&stack_buf, tree.allocator());
+    const gpa = stack.allocator();
     // 9.1 生成弹性项目
     const flex_items = try generateFlexItems(tree, gpa, node, &constants);
     defer gpa.free(flex_items);
