@@ -175,6 +175,9 @@ const type_count = @typeInfo(Type).@"enum".field_names.len;
 const Strategy = enum {
     /// 至少一个是空形状
     none,
+    /// 形状 1 / 形状 2 是装饰形状：拆出内层形状再分派（两个都是时先拆形状 1）
+    decorated_first,
+    decorated_second,
     convex_convex,
     /// 凸形状（含三角形）对三角形
     convex_triangle,
@@ -193,9 +196,15 @@ fn isConvexType(comptime t: Type) bool {
     return @hasDecl(@FieldType(shape_root.Kind, @tagName(t)), "support");
 }
 
+fn isDecoratedType(comptime t: Type) bool {
+    return @hasDecl(@FieldType(shape_root.Kind, @tagName(t)), "innerFrame");
+}
+
 /// 和 Jolt 的注册顺序一致（TriangleShape::sRegister）：三角形对三角形走"凸对三角形"，不登记成反向（会无限递归）。
 fn strategyOf(comptime a: Type, comptime b: Type) Strategy {
     if (a == .empty or b == .empty) return .none;
+    if (isDecoratedType(a)) return .decorated_first;
+    if (isDecoratedType(b)) return .decorated_second;
     if (a == .sphere and b == .triangle) return .sphere_triangle;
     if (isConvexType(a) and b == .triangle) return .convex_triangle;
     if (a == .triangle and isConvexType(b)) return .reversed;
@@ -227,6 +236,14 @@ fn collideDispatch(comptime may_reverse: bool, s1: *const Shape, s2: *const Shap
     if (!filter.shouldCollidePair(s1, c1.id, s2, c2.id)) return;
     switch (table[@intFromEnum(s1.shapeType())][@intFromEnum(s2.shapeType())]) {
         .none => {},
+        .decorated_first => {
+            const f = s1.innerFrame(scale1);
+            collideDispatch(may_reverse, f.shape, s2, f.scale, scale2, m1.mul(f.local), m2, c1, c2, settings, collector, filter);
+        },
+        .decorated_second => {
+            const f = s2.innerFrame(scale2);
+            collideDispatch(may_reverse, s1, f.shape, scale1, f.scale, m1, m2.mul(f.local), c1, c2, settings, collector, filter);
+        },
         .convex_convex => collideConvexVsConvex(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector),
         .convex_triangle => {
             var col = triangles.CollideConvexVsTriangles(@TypeOf(collector.*)).init(s1, scale1, scale2, m1, m2, c1.id, settings, collector);
@@ -255,6 +272,16 @@ fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCast
     if (!filter.shouldCollidePair(cast.shape, c1.id, s2, c2.id)) return;
     switch (table[@intFromEnum(cast.shape.shapeType())][@intFromEnum(s2.shapeType())]) {
         .none => {},
+        .decorated_first => {
+            const f = cast.shape.innerFrame(cast.scale);
+            const inner: ShapeCast = .init(f.shape, f.scale, cast.center_of_mass_start.mul(f.local), cast.direction);
+            castDispatch(may_reverse, inner, settings, s2, scale2, filter, m2, c1, c2, collector);
+        },
+        .decorated_second => {
+            // cast 换到内层形状的质心坐标系
+            const f = s2.innerFrame(scale2);
+            castDispatch(may_reverse, cast.postTransformed(f.local.inverseRigid()), settings, f.shape, f.scale, filter, m2.mul(f.local), c1, c2, collector);
+        },
         .convex_convex => castConvexVsConvex(cast, settings, s2, scale2, m2, c1, c2, collector),
         .convex_triangle => {
             var caster = triangles.CastConvexVsTriangles(@TypeOf(collector.*)).init(cast, settings, scale2, m2, c1, collector);

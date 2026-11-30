@@ -63,18 +63,25 @@ test "碰撞：球对球（旋转过的形状也一样）" {
 
 test "碰撞：（缩放过的）球对缩放过的盒子" {
     // 盒子沿 x 放大 10 倍再绕 z 转 90°，x 轴朝上：顶面在 y = 11
-    const box = try Shape.create(gpa, .{ .box = .{ .half_extent = one } });
+    const inner_box = try Shape.create(gpa, .{ .box = .{ .half_extent = one } });
+    defer inner_box.release();
+    const box = try Shape.create(gpa, .{ .scaled = .{ .inner = inner_box, .scale = .{ 10, 1, 1 } } });
     defer box.release();
     const box_m = rotation(.{ 0, 0, 1 }, 0.5 * std.math.pi).postTranslated(.{ 0, 1, 0 });
     const settings: root.CollideShapeSettings = .{ .active_edge_mode = .collide_with_all, .back_face_mode = .collide_with_back_faces };
-    // 普通的球，和上游 ScaledShape(0.1 球, 5) 再乘查询缩放 2 等价的 0.1 球 × 10
-    const spheres = [_]struct { r: f32, scale: f32 }{ .{ .r = 1, .scale = 1 }, .{ .r = 0.1, .scale = 10 } };
+    // 普通的球；各层都缩放的球（0.1 的球包一层 ×5，查询再 ×2）
+    const small = try Shape.create(gpa, .{ .sphere = .{ .radius = 0.1 } });
+    defer small.release();
+    const spheres = [_]struct { s: shape_root.Settings, scale: f32 }{
+        .{ .s = .{ .sphere = .{ .radius = 1 } }, .scale = 1 },
+        .{ .s = .{ .scaled = .{ .inner = small, .scale = @splat(5) } }, .scale = 2 },
+    };
     for (spheres) |sp| {
-        const s = try Shape.create(gpa, .{ .sphere = .{ .radius = sp.r } });
+        const s = try Shape.create(gpa, sp.s);
         defer s.release();
         var col: query.AllHits(root.CollideShapeResult) = .init(gpa);
         defer col.deinit();
-        root.collideShapeVsShape(s, box, @splat(sp.scale), .{ 10, 1, 1 }, Mat4.translation(.{ 0, 11, 0 }), box_m, .{}, .{}, settings, &col, no_filter);
+        root.collideShapeVsShape(s, box, @splat(sp.scale), one, Mat4.translation(.{ 0, 11, 0 }), box_m, .{}, .{}, settings, &col, no_filter);
         try testing.expectEqual(1, col.hits.items.len);
         const r = col.hits.items[0];
         try expectVec(.{ 0, 10, 0 }, r.contact_point_on1, 1e-4);
@@ -85,10 +92,11 @@ test "碰撞：（缩放过的）球对缩放过的盒子" {
 }
 
 test "碰撞：很长的胶囊对嵌进去的盒子，按穿透深度挪开后刚好分开" {
-    // 上游用 RotatedTranslatedShape 包着，传给碰撞的是它的质心变换：内层形状的质心就在那里，只要再乘上旋转
     const box_min: Vec3 = .{ -1, -2, 0.5 };
     const box_max: Vec3 = .{ 2, -0.5, 3 };
-    const box = try Shape.create(gpa, .{ .box = .{ .half_extent = math.scale(box_max - box_min, 0.5) } });
+    const inner_box = try Shape.create(gpa, .{ .box = .{ .half_extent = math.scale(box_max - box_min, 0.5) } });
+    defer inner_box.release();
+    const box = try Shape.create(gpa, .{ .rotated_translated = .{ .inner = inner_box, .position = math.scale(box_min + box_max, 0.5) } });
     defer box.release();
     const box_transform: Mat4 = .{ .cols = .{
         .{ 0.516170502, -0.803887904, -0.295520246, 0 },
@@ -96,11 +104,14 @@ test "碰撞：很长的胶囊对嵌进去的盒子，按穿透深度挪开后�
         .{ -0.263298869, -0.477264702, 0.838386655, 0 },
         .{ -10.2214508, -18.6808319, 40.7468987, 1 },
     } };
+    // 和上游一样，变换直接当旋转平移形状的质心变换用
     const box_com = box_transform;
-    const capsule = try Shape.create(gpa, .{ .capsule = .{ .half_height = 75, .radius = 1.5 } });
-    defer capsule.release();
+    const inner_capsule = try Shape.create(gpa, .{ .capsule = .{ .half_height = 75, .radius = 1.5 } });
+    defer inner_capsule.release();
     const q = Quat.fromArray(.{ 0.499999970, -0.499999970, -0.499999970, 0.499999970 });
-    const capsule_com = Mat4.translation(.{ -9.68538570, -18.0328083, 41.3212280 }).mul(Mat4.fromQuat(q));
+    const capsule = try Shape.create(gpa, .{ .rotated_translated = .{ .inner = inner_capsule, .position = .{ 0, 0, 75 }, .rotation = q } });
+    defer capsule.release();
+    const capsule_com = Mat4.translation(.{ -9.68538570, -18.0328083, 41.3212280 });
     const settings: root.CollideShapeSettings = .{ .active_edge_mode = .collide_with_all, .back_face_mode = .collide_with_back_faces };
 
     var col: query.AllHits(root.CollideShapeResult) = .init(gpa);
@@ -279,22 +290,67 @@ test "扫掠：二维的盒子贴着盒子表面往里扫" {
 test "扫掠：额外的凸半径" {
     var settings: root.ShapeCastSettings = .{ .extra_convex_radius = 0.5, .return_deepest_point = true };
     settings.setBackFaceMode(.collide_with_back_faces);
-    // 有效半径 2 的球（0.1 × 20），从 y = 14 往下扫 0.8；盒子顶面在 y = 11，加上 0.5 的额外半径扫 0.5 就碰到
-    const sphere = try Shape.create(gpa, .{ .sphere = .{ .radius = 0.1 } });
+    // 有效半径 2 的球（0.1 的球包一层 ×5，扫的时候再 ×4），从 y = 14 往下扫 0.8；
+    // 目标顶面在 y = 11，加上 0.5 的额外半径扫 0.5 就碰到
+    const small = try Shape.create(gpa, .{ .sphere = .{ .radius = 0.1 } });
+    defer small.release();
+    const sphere = try Shape.create(gpa, .{ .scaled = .{ .inner = small, .scale = @splat(5) } });
     defer sphere.release();
-    const box = try Shape.create(gpa, .{ .box = .{ .half_extent = one } });
+    const cast: root.ShapeCast = .init(sphere, @splat(4), Mat4.translation(.{ 0, 14, 0 }), .{ 0, -0.8, 0 });
+    const inner_box = try Shape.create(gpa, .{ .box = .{ .half_extent = one } });
+    defer inner_box.release();
+    const box = try Shape.create(gpa, .{ .scaled = .{ .inner = inner_box, .scale = .{ 10, 1, 1 } } });
     defer box.release();
-    var col: query.AllHits(root.ShapeCastResult) = .init(gpa);
-    defer col.deinit();
-    root.castShapeVsShapeWorld(.init(sphere, @splat(20), Mat4.translation(.{ 0, 14, 0 }), .{ 0, -0.8, 0 }), settings, box, .{ 10, 1, 1 }, no_filter, rotation(.{ 0, 0, 1 }, 0.5 * std.math.pi).postTranslated(.{ 0, 1, 0 }), .{}, .{}, &col);
-    try testing.expectEqual(1, col.hits.items.len);
-    const r = col.hits.items[0];
-    try testing.expectApproxEqAbs(0.5 / 0.8, r.fraction, 1e-5);
-    try expectVec(.{ 0, -1, 0 }, math.normalize(r.contact.penetration_axis), 1e-5);
-    try testing.expectEqual(0, r.contact.penetration_depth);
-    try expectVec(.{ 0, 11, 0 }, r.contact.contact_point_on1, 1e-5);
-    try expectVec(.{ 0, 11, 0 }, r.contact.contact_point_on2, 1e-5);
-    try testing.expect(!r.is_back_face_hit);
+    const tri = try Shape.create(gpa, .{ .triangle = .{ .v = .{ .{ 50, 10, 0 }, .{ -50, 10, 0 }, .{ 0, 10, 50 } } } });
+    defer tri.release();
+    const targets = [_]struct { s: *Shape, m: Mat4 }{
+        .{ .s = box, .m = rotation(.{ 0, 0, 1 }, 0.5 * std.math.pi).postTranslated(.{ 0, 1, 0 }) },
+        .{ .s = tri, .m = Mat4.translation(.{ 0, 1, 0 }) },
+    };
+    for (targets) |t| {
+        var col: query.AllHits(root.ShapeCastResult) = .init(gpa);
+        defer col.deinit();
+        root.castShapeVsShapeWorld(cast, settings, t.s, one, no_filter, t.m, .{}, .{}, &col);
+        try testing.expectEqual(1, col.hits.items.len);
+        const r = col.hits.items[0];
+        try testing.expectApproxEqAbs(0.5 / 0.8, r.fraction, 1e-5);
+        try expectVec(.{ 0, -1, 0 }, math.normalize(r.contact.penetration_axis), 1e-5);
+        try testing.expectEqual(0, r.contact.penetration_depth);
+        try expectVec(.{ 0, 11, 0 }, r.contact.contact_point_on1, 1e-5);
+        try expectVec(.{ 0, 11, 0 }, r.contact.contact_point_on2, 1e-5);
+        try testing.expect(!r.is_back_face_hit);
+    }
+}
+
+test "扫掠：（缩放过的）球对缩放过的盒子，一开始就重叠" {
+    var settings: root.ShapeCastSettings = .{ .return_deepest_point = true };
+    settings.setBackFaceMode(.collide_with_back_faces);
+    const inner_box = try Shape.create(gpa, .{ .box = .{ .half_extent = one } });
+    defer inner_box.release();
+    const box = try Shape.create(gpa, .{ .scaled = .{ .inner = inner_box, .scale = .{ 10, 1, 1 } } });
+    defer box.release();
+    const box_m = rotation(.{ 0, 0, 1 }, 0.5 * std.math.pi).postTranslated(.{ 0, 1, 0 });
+    const small = try Shape.create(gpa, .{ .sphere = .{ .radius = 0.1 } });
+    defer small.release();
+    const spheres = [_]struct { s: shape_root.Settings, scale: f32 }{
+        .{ .s = .{ .sphere = .{ .radius = 1 } }, .scale = 1 },
+        .{ .s = .{ .scaled = .{ .inner = small, .scale = @splat(5) } }, .scale = 2 },
+    };
+    for (spheres) |sp| {
+        const s = try Shape.create(gpa, sp.s);
+        defer s.release();
+        var col: query.AllHits(root.ShapeCastResult) = .init(gpa);
+        defer col.deinit();
+        root.castShapeVsShapeWorld(.init(s, @splat(sp.scale), Mat4.translation(.{ 0, 11, 0 }), .{ 0, 1, 0 }), settings, box, one, no_filter, box_m, .{}, .{}, &col);
+        try testing.expectEqual(1, col.hits.items.len);
+        const r = col.hits.items[0];
+        try testing.expectApproxEqAbs(0, r.fraction, 1e-6);
+        try expectVec(.{ 0, -1, 0 }, math.normalize(r.contact.penetration_axis), 1e-3);
+        try testing.expectApproxEqAbs(1, r.contact.penetration_depth, 1e-5);
+        try expectVec(.{ 0, 10, 0 }, r.contact.contact_point_on1, 1e-3);
+        try expectVec(.{ 0, 11, 0 }, r.contact.contact_point_on2, 1e-3);
+        try testing.expect(!r.is_back_face_hit);
+    }
 }
 
 test "扫掠：一开始就相交、偏离中心的两个盒子" {
@@ -323,4 +379,76 @@ test "扫掠：扫不到时不报，结果反过来" {
     try testing.expectApproxEqAbs(0.75, r.fraction, 1e-4);
     const rev = r.reversed(.{ 4, 0, 0 });
     try expectVec(r.contact.contact_point_on2 - Vec3{ 3, 0, 0 }, rev.contact.contact_point_on1, 1e-5);
+}
+
+/// 装饰形状和"内层形状 + 换算后的缩放、变换"等价的写法
+const Plain = struct { s: *Shape, scale: Vec3, local: Mat4 };
+
+fn closestCollide(s1: *const Shape, s2: *const Shape, scale1: Vec3, scale2: Vec3, m1: Mat4, m2: Mat4) ?root.CollideShapeResult {
+    var col: query.ClosestHit(root.CollideShapeResult) = .{};
+    root.collideShapeVsShape(s1, s2, scale1, scale2, m1, m2, .{}, .{}, .{ .active_edge_mode = .collide_with_all }, &col, no_filter);
+    return col.hit;
+}
+
+fn closestCast(cast: root.ShapeCast, s2: *const Shape, scale2: Vec3, m2: Mat4) ?root.ShapeCastResult {
+    var col: query.ClosestHit(root.ShapeCastResult) = .{};
+    root.castShapeVsShapeWorld(cast, .{}, s2, scale2, no_filter, m2, .{}, .{}, &col);
+    return col.hit;
+}
+
+fn expectSameContact(a: ?root.CollideShapeResult, b: ?root.CollideShapeResult) !void {
+    try testing.expectEqual(a == null, b == null);
+    const x = a orelse return;
+    const y = b.?;
+    try expectVec(x.contact_point_on1, y.contact_point_on1, 1e-4);
+    try expectVec(x.contact_point_on2, y.contact_point_on2, 1e-4);
+    try testing.expectApproxEqAbs(x.penetration_depth, y.penetration_depth, 1e-4);
+}
+
+test "碰撞 / 扫掠：装饰形状和直接给内层形状换算后的变换结果一样（两侧、反向）" {
+    const box = try Shape.create(gpa, .{ .box = .{ .half_extent = .{ 0.5, 0.8, 1.1 } } });
+    defer box.release();
+    const q = Quat.fromAxisAngle(math.normalize(Vec3{ 1, 2, 3 }), 0.7);
+    const decorated = [_]struct { s: shape_root.Settings, plain: Plain }{
+        .{ .s = .{ .scaled = .{ .inner = box, .scale = .{ 2, 0.5, 1.5 } } }, .plain = .{ .s = box, .scale = .{ 2, 0.5, 1.5 }, .local = Mat4.identity } },
+        .{ .s = .{ .rotated_translated = .{ .inner = box, .position = .{ 0.3, -0.2, 0.1 }, .rotation = q } }, .plain = .{ .s = box, .scale = one, .local = Mat4.fromQuat(q) } },
+        .{ .s = .{ .offset_center_of_mass = .{ .inner = box, .offset = .{ 0.4, 0.1, -0.3 } } }, .plain = .{ .s = box, .scale = one, .local = Mat4.translation(.{ -0.4, -0.1, 0.3 }) } },
+    };
+    const sphere = try Shape.create(gpa, .{ .sphere = .{ .radius = 0.6 } });
+    defer sphere.release();
+    const tri = try Shape.create(gpa, .{ .triangle = .{ .v = .{ .{ -2, 0, -2 }, .{ 0, 0, 2 }, .{ 2, 0, -2 } } } });
+    defer tri.release();
+    var prng = std.Random.DefaultPrng.init(7);
+    const rnd = prng.random();
+    for (decorated) |d| {
+        const ds = try Shape.create(gpa, d.s);
+        defer ds.release();
+        const p = d.plain;
+        var hits: usize = 0;
+        for (0..200) |_| {
+            const pos = Vec3{ rnd.float(f32) * 4 - 2, rnd.float(f32) * 4 - 2, rnd.float(f32) * 4 - 2 };
+            const m = Mat4.fromTrs(pos, Quat.fromAxisAngle(math.normalize(pos + Vec3{ 0.1, 0.2, 0.3 }), rnd.float(f32) * 6), @splat(1));
+            const m_plain = m.mul(p.local);
+            // 装饰形状在第 2 个、第 1 个；三角形对装饰形状走"反向"再拆包
+            const r2 = closestCollide(sphere, ds, one, one, Mat4.identity, m);
+            try expectSameContact(closestCollide(sphere, p.s, one, p.scale, Mat4.identity, m_plain), r2);
+            if (r2 != null) hits += 1;
+            try expectSameContact(closestCollide(p.s, sphere, p.scale, one, m_plain, Mat4.identity), closestCollide(ds, sphere, one, one, m, Mat4.identity));
+            try expectSameContact(closestCollide(tri, p.s, one, p.scale, Mat4.identity, m_plain), closestCollide(tri, ds, one, one, Mat4.identity, m));
+            // 扫掠：装饰形状当被扫的、当扫的
+            const dir = math.scale(-pos, 1.5);
+            const c_plain = closestCast(.init(sphere, one, Mat4.translation(pos), dir), p.s, p.scale, m_plain.postTranslated(-pos));
+            const c_dec = closestCast(.init(sphere, one, Mat4.translation(pos), dir), ds, one, m.postTranslated(-pos));
+            try testing.expectEqual(c_plain == null, c_dec == null);
+            if (c_plain) |c| try testing.expectApproxEqAbs(c.fraction, c_dec.?.fraction, 1e-4);
+            const k_plain = closestCast(.init(p.s, p.scale, m_plain, dir), sphere, one, Mat4.identity);
+            const k_dec = closestCast(.init(ds, one, m, dir), sphere, one, Mat4.identity);
+            try testing.expectEqual(k_plain == null, k_dec == null);
+            if (k_plain) |c| {
+                try testing.expectApproxEqAbs(c.fraction, k_dec.?.fraction, 1e-4);
+                try expectSameContact(c.contact, k_dec.?.contact);
+            }
+        }
+        try testing.expect(hits > 20);
+    }
 }

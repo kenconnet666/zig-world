@@ -15,6 +15,10 @@ pub const Cylinder = shape.Cylinder;
 pub const Triangle = shape.Triangle;
 pub const ConvexHull = shape.ConvexHull;
 pub const Mesh = shape.Mesh;
+pub const Scaled = shape.Scaled;
+pub const RotatedTranslated = shape.RotatedTranslated;
+pub const OffsetCenterOfMass = shape.OffsetCenterOfMass;
+pub const InnerFrame = shape.InnerFrame;
 pub const mesh = @import("mesh.zig");
 
 pub const support = @import("convex/support.zig");
@@ -29,4 +33,5 @@ test {
     _ = support;
     _ = @import("tests.zig");
     _ = @import("mesh_tests.zig");
+    _ = @import("decorated_tests.zig");
 }

@@ -8,7 +8,7 @@
 //!   `castRay(ray, *fraction) bool`、`castRayAll(ray, settings, collector, base_hit)`、`collidePoint(p) bool`、
 //!   `isValidScale(scale)`、`makeScaleValid(scale)`、`deinit(gpa)`；
 //! - 凸形状还有 `support(mode, scale, *Buffer) Support`：没写 castRay / collidePoint 时用 GJK。
-//! 带子形状的种类（复合、网格……，P2 后面加）声明 `pub const has_sub_shapes = true`，自己处理子形状编号和过滤。
+//! 带子形状的种类（网格、装饰、复合……）声明 `pub const has_sub_shapes = true`，自己处理子形状编号和过滤。
 const std = @import("std");
 const math = @import("math");
 const geometry = @import("../geometry/root.zig");
@@ -30,6 +30,11 @@ pub const Cylinder = @import("convex/cylinder.zig").Cylinder;
 pub const Triangle = @import("convex/triangle.zig").Triangle;
 pub const ConvexHull = @import("convex/hull.zig").ConvexHull;
 pub const Mesh = @import("mesh.zig").Mesh;
+const decorated = @import("decorated.zig");
+pub const Scaled = decorated.Scaled;
+pub const RotatedTranslated = decorated.RotatedTranslated;
+pub const OffsetCenterOfMass = decorated.OffsetCenterOfMass;
+pub const InnerFrame = decorated.InnerFrame;
 
 /// 材质表里的下标（自己定的：Jolt 的 PhysicsMaterial 只有调试名和颜色，摩擦和弹性在物体上，这里只留一个编号）。
 pub const Material = u32;
@@ -80,6 +85,9 @@ pub const Kind = union(enum) {
     triangle: Triangle,
     convex_hull: ConvexHull,
     mesh: Mesh,
+    scaled: Scaled,
+    rotated_translated: RotatedTranslated,
+    offset_center_of_mass: OffsetCenterOfMass,
 };
 
 pub const Type = std.meta.Tag(Kind);
@@ -94,6 +102,9 @@ pub const Settings = union(Type) {
     triangle: Triangle.Settings,
     convex_hull: ConvexHull.Settings,
     mesh: Mesh.Settings,
+    scaled: Scaled.Settings,
+    rotated_translated: RotatedTranslated.Settings,
+    offset_center_of_mass: OffsetCenterOfMass.Settings,
 };
 
 pub const Shape = struct {
@@ -224,6 +235,16 @@ pub const Shape = struct {
         switch (self.kind) {
             inline else => |*k| {
                 if (@hasDecl(@TypeOf(k.*), "support")) return k.support(mode, scale, buf);
+                unreachable;
+            },
+        }
+    }
+
+    /// 装饰形状里的内层形状（只对装饰形状调）。
+    pub fn innerFrame(self: *const Shape, scale: Vec3) InnerFrame {
+        switch (self.kind) {
+            inline else => |*k| {
+                if (@hasDecl(@TypeOf(k.*), "innerFrame")) return k.innerFrame(scale);
                 unreachable;
             },
         }
