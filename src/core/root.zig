@@ -8,9 +8,14 @@ pub const FrameArena = @import("arena.zig").FrameArena;
 pub const jsonc = @import("jsonc.zig");
 pub const typed = @import("typed.zig");
 
+const migration = @import("migrate.zig");
+pub const migrate = migration.migrate;
+pub const MigrateReport = migration.Report;
+
 test {
     _ = handle;
     _ = @import("arena.zig");
     _ = jsonc;
     _ = typed;
+    _ = migration;
 }

@@ -80,7 +80,7 @@ pub const Buffer = impl.Buffer;
 
 | 层 | 模块 | 内容 |
 |---|---|---|
-| L0 | `core`、`math` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换 |
+| L0 | `core`、`math`、`kernel` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)） |
 | L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；Jolt 的 C 包装和 Zig 绑定（编辑器里编成单独的 DLL，见 environment.md） |
 | L2 | `gfx2d`、`ecs` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS |
 | L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
@@ -111,13 +111,15 @@ zig-world/
 ### Z0 仓库和规划（2026-11-30）
 - [x] 会话目录搬到 `C:\code\zig-world`；AGENTS.md、本规划、第三方规矩、写法约定、环境。
 - [x] 原型搬进 `prototypes/ui-sketch`，根构建脚本能跑演示、测试和基准。
-- [ ] 待用户看过规划、答复 §8 后进 Z1。
+- [x] 用户看过规划、答复后进 Z1（2026-11-30）。
 
-### Z1 基础层（约 1.5 天）
-- `core`：句柄池（下标 + 代数，过期句柄查得出）、帧 arena 和跨帧 arena 的约定、jsonc 解析（从 world_engine `world-core::jsonc` 移植：注释、尾逗号、行列号、重复键报错）。
-- 反射：按类型严格解析 jsonc（不认识的键、类型不对都报错，带完整路径）、写回 jsonc、从类型生成 JSON Schema、按字段名搬状态（热重载用）。
-- `math`：向量、矩阵、四元数、双精度世界变换。
-- 验收：测试覆盖上面每一项；`Theme` 能从 jsonc 读出并写回。
+### Z1 基础层（2026-11-30）
+- [x] `core`：句柄池（下标 + 代数，过期句柄查得出）、帧 arena（reset 合并成一块、调试构建填垃圾值）、jsonc 解析（移植自 world_engine，值带位置、数字保留原文）。
+- [x] 反射：按类型严格解析 jsonc（路径 + 行列号）、写回（可跳过默认值）、生成 JSON Schema、按字段名搬状态（编译期版本；跨 DLL 的运行时版本在 Z7）。
+- [x] `math`：`@Vector` 向量、列主序矩阵（Vulkan 裁剪空间、反向深度）、四元数、双精度世界变换（相对相机的矩阵）、包围盒。
+- [x] `kernel`：插件内核（用户定的插件化，见 [design/plugins.md](design/plugins.md)）。
+- [x] `physics`：Jolt 搬进 `third_party/jolt`，Zig 构建系统编 C++，C 包装 + Zig 绑定，确定性和泄漏有测试，步进有基准。
+- 验收：测试覆盖上面每一项（`zig build test` 全绿）。"`Theme` 从 jsonc 读出并写回"改到 Z6 正式主题类型做出来时验（自己定的：原型的主题会被重写；typed 已用结构类似的类型验过读写和 Schema）。
 
 ### Z2 Windows 平台层（约 2.5 天）
 - Win32 绑定**手写**需要的部分（自己定的：用到的 API 几百个，手写比整套生成的 win32 绑定编得快、好读；结构体布局用测试对照 SDK 头文件的 `sizeof`）。
