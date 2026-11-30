@@ -1,0 +1,245 @@
+//! 无头测试工具：不开窗口、不用显卡，按帧跑“交互 → 构建 → 排版”，模拟指针和键盘，按组件 / 部件 / 文字 / 角色查节点。
+//! 组件和应用的测试用它点按钮、打字、按 Tab，然后断言节点的属性、状态和位置。
+//!
+//! ```zig
+//! var h = ui.Harness(kit.Ui, *App).init(&u, &app, build, .{});
+//! try h.frame();
+//! try h.click(.{ .component = "button", .text = "保存" });
+//! try std.testing.expectEqual(1, app.saved);
+//! ```
+//! 文字用 `FixedText` 量（定宽，不加载字体），所以位置和尺寸是确定的。
+const std = @import("std");
+const core_mod = @import("core.zig");
+const arrange_mod = @import("arrange.zig");
+const interact = @import("interact.zig");
+const values = @import("style/values.zig");
+const t = @import("style/tokens.zig");
+const lt = @import("layout/root.zig").types;
+const gfx2d = @import("gfx2d");
+
+const Core = core_mod.Core;
+const Node = core_mod.Node;
+const Box = arrange_mod.Box;
+const Interaction = interact.Interaction;
+
+/// 定宽的假文字：ASCII 0.5em 宽、其他码点（中日韩等）1em 宽，行高 1.25em；按宽度贪心折行（逐码点断）。
+/// 测试和基准用：不加载字体，排版结果确定
+pub const FixedText = struct {
+    pub const line_height = 1.25;
+
+    fn advanceEm(cp: u21) f32 {
+        return if (cp < 0x80) 0.5 else 1;
+    }
+
+    fn measure(_: *anyopaque, s: []const u8, font_px: f32, _: t.Weight, max_width: ?f32) lt.Size(f32) {
+        var lines: f32 = 1;
+        var line_w: f32 = 0;
+        var widest: f32 = 0;
+        var it = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
+        while (it.nextCodepoint()) |cp| {
+            if (cp == '\n') {
+                widest = @max(widest, line_w);
+                line_w = 0;
+                lines += 1;
+                continue;
+            }
+            const adv = advanceEm(cp) * font_px;
+            if (max_width) |mw| if (line_w > 0 and line_w + adv > mw) {
+                widest = @max(widest, line_w);
+                line_w = 0;
+                lines += 1;
+            };
+            line_w += adv;
+        }
+        widest = @max(widest, line_w);
+        return .{ .width = widest, .height = lines * font_px * line_height };
+    }
+
+    fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
+
+    var dummy: u8 = 0;
+    pub const backend: arrange_mod.TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
+};
+
+/// 查节点的条件：没写的不限。多个节点满足时取先序里的第 `nth` 个
+pub const Query = struct {
+    component: ?[]const u8 = null,
+    part: ?[]const u8 = null,
+    /// 节点自己的文字（组件根是打开时给的标签，文字部件是显示的文字），完全相等
+    text: ?[]const u8 = null,
+    role: ?t.Role = null,
+    nth: usize = 0,
+
+    pub fn matches(q: Query, n: *const Node) bool {
+        if (q.component) |c| if (!std.mem.eql(u8, n.component, c)) return false;
+        if (q.part) |p| if (!std.mem.eql(u8, n.part, p)) return false;
+        if (q.text) |s| if (!std.mem.eql(u8, n.text, s)) return false;
+        if (q.role) |r| if (n.props.a11y.role != r) return false;
+        return true;
+    }
+
+    pub fn format(q: Query, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{s}.{s}「{s}」", .{ q.component orelse "*", q.part orelse "*", q.text orelse "*" });
+        if (q.role) |r| try w.print(" role={t}", .{r});
+        if (q.nth != 0) try w.print(" #{d}", .{q.nth});
+    }
+};
+
+/// 查到的节点（这一帧有效：下一帧节点表会重建）
+pub const Found = struct {
+    index: u32,
+    node: *const Node,
+    /// 屏幕矩形（物理像素）
+    box: Box,
+
+    pub fn id(f: Found) u64 {
+        return f.node.id;
+    }
+
+    pub fn center(f: Found) [2]f32 {
+        return .{ f.box.x + f.box.w / 2, f.box.y + f.box.h / 2 };
+    }
+};
+
+pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down };
+
+pub const Options = struct {
+    /// 视口（物理像素）
+    width: f32 = 800,
+    height: f32 = 600,
+    metrics: values.Metrics = .{},
+    text: arrange_mod.TextBackend = FixedText.backend,
+};
+
+/// `U` 是 `Core`，或者有 `core: Core` 字段和 beginFrame / endFrame 的界面类型（如 `kit.Ui`）；
+/// `build` 每帧调一次，在里面写界面（不用自己 beginFrame / endFrame）
+pub fn Harness(comptime U: type, comptime Ctx: type) type {
+    return struct {
+        u: *U,
+        ctx: Ctx,
+        build: *const fn (*U, Ctx) void,
+        options: Options,
+        interaction: Interaction = .{},
+        pointer: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false },
+        /// 上一帧的排版（命中测试用）；帧 arena 里，下一帧开始前有效
+        arranged: ?arrange_mod.Arranged = null,
+        /// 跑过的帧数
+        frames: u64 = 0,
+        /// 最近一帧的输入（看这一帧有没有点击、谁有焦点）
+        input: core_mod.Input = .{},
+
+        const Self = @This();
+
+        pub fn init(u: *U, ctx: Ctx, build: *const fn (*U, Ctx) void, options: Options) Self {
+            return .{ .u = u, .ctx = ctx, .build = build, .options = options };
+        }
+
+        pub fn core(h: *Self) *Core {
+            return if (U == Core) h.u else &h.u.core;
+        }
+
+        /// 跑一帧（键盘输入只在这一帧有效）
+        pub fn frameWith(h: *Self, keys: Interaction.Keys) !void {
+            h.input = h.interaction.next(h.core(), h.arranged, h.pointer, keys);
+            h.pointer.was_down = h.pointer.down;
+            h.pointer.scroll = 0;
+            h.pointer.scroll_x = 0;
+            h.u.beginFrame(h.input);
+            h.build(h.u, h.ctx);
+            h.u.endFrame();
+            h.arranged = try arrange_mod.arrange(h.core(), .{ .width = h.options.width, .height = h.options.height }, &h.options.metrics, h.options.text);
+            h.frames += 1;
+        }
+
+        pub fn frame(h: *Self) !void {
+            return h.frameWith(.{});
+        }
+
+        /// 查节点；没有返回 null（还没跑过帧也是 null）
+        pub fn find(h: *Self, q: Query) ?Found {
+            const a = h.arranged orelse return null;
+            var k: usize = 0;
+            for (h.core().nodes.items, 0..) |*n, i| if (q.matches(n)) {
+                if (k == q.nth) return .{ .index = @intCast(i), .node = n, .box = a.boxes[i] };
+                k += 1;
+            };
+            return null;
+        }
+
+        /// 查节点；没有就报错（测试里直接 try）并打印条件
+        pub fn get(h: *Self, q: Query) error{NodeNotFound}!Found {
+            return h.find(q) orelse {
+                std.log.err("没找到节点 {f}", .{q});
+                return error.NodeNotFound;
+            };
+        }
+
+        pub fn count(h: *Self, q: Query) usize {
+            var k: usize = 0;
+            for (h.core().nodes.items) |*n| if (q.matches(n)) {
+                k += 1;
+            };
+            return k;
+        }
+
+        /// 现在有焦点的节点
+        pub fn focused(h: *Self) ?Found {
+            const id = h.interaction.focused;
+            if (id == 0) return null;
+            const a = h.arranged orelse return null;
+            for (h.core().nodes.items, 0..) |*n, i| if (n.id == id) return .{ .index = @intCast(i), .node = n, .box = a.boxes[i] };
+            return null;
+        }
+
+        /// 指针移到节点中心，跑一帧（悬停）
+        pub fn hover(h: *Self, q: Query) !void {
+            const f = try h.get(q);
+            h.pointer.x, h.pointer.y = f.center();
+            try h.frame();
+        }
+
+        /// 在节点中心按下、松开：两帧，松开那一帧的构建里 `clicked` 为真
+        pub fn click(h: *Self, q: Query) !void {
+            const f = try h.get(q);
+            h.pointer.x, h.pointer.y = f.center();
+            h.pointer.down = true;
+            try h.frame();
+            h.pointer.down = false;
+            try h.frame();
+        }
+
+        /// 在节点上滚动滚轮（正数往下，单位是格）
+        pub fn scroll(h: *Self, q: Query, notches: f32) !void {
+            const f = try h.get(q);
+            h.pointer.x, h.pointer.y = f.center();
+            h.pointer.scroll = notches;
+            try h.frame();
+        }
+
+        /// 打字：文字一帧送给焦点节点
+        pub fn typeText(h: *Self, s: []const u8) !void {
+            try h.frameWith(.{ .typed = s });
+        }
+
+        pub fn press(h: *Self, key: Key) !void {
+            try h.frameWith(switch (key) {
+                .tab => .{ .tab = 1 },
+                .shift_tab => .{ .tab = -1 },
+                .enter => .{ .enter = true },
+                .space => .{ .space = true },
+                .left => .{ .arrow = .{ -1, 0 } },
+                .right => .{ .arrow = .{ 1, 0 } },
+                .up => .{ .arrow = .{ 0, -1 } },
+                .down => .{ .arrow = .{ 0, 1 } },
+            });
+        }
+    };
+}
+
+test "定宽文字：ASCII 半个字号、中文一个字号，按宽度折行" {
+    const m = FixedText.backend.measure_fn;
+    const s = m(&FixedText.dummy, "ab中", 10, .regular, null);
+    try std.testing.expectEqual(lt.Size(f32){ .width = 20, .height = 12.5 }, s);
+    const wrapped = m(&FixedText.dummy, "abcdef", 10, .regular, 12);
+    try std.testing.expectEqual(lt.Size(f32){ .width = 10, .height = 37.5 }, wrapped);
+}

@@ -18,6 +18,49 @@ fn frame(u: *kit.Ui, ctx: anytype, comptime build: anytype) void {
 
 const theme: kit.Theme = .{ .button = .{ .radius = .full, .layout = .{ .padding = .{ .x = .sm } } } };
 
+const Form = struct {
+    name: std.ArrayList(u8) = .empty,
+    saved: u32 = 0,
+
+    fn build(u: *kit.Ui, f: *Form) void {
+        const c = u.card(.{ .title = "表单" });
+        defer c.end();
+        _ = u.textField("名称", &f.name, .{ .clearable = true });
+        if (u.button("保存", .{}).clicked) f.saved += 1;
+    }
+};
+
+test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激活、点清除" {
+    const gpa = std.testing.allocator;
+    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    defer u.deinit();
+    var form: Form = .{};
+    defer form.name.deinit(gpa);
+    var h = ui.Harness(kit.Ui, *Form).init(&u, &form, Form.build, .{});
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "保存" });
+    try expectEqual(@as(u32, 1), form.saved);
+    // 悬停在按钮上：按钮根标记了 hovered
+    try std.testing.expect((try h.get(.{ .component = "button", .text = "保存" })).node.flags.hovered);
+
+    try h.click(.{ .component = "text_field", .part = "input" });
+    try h.typeText("玄武岩");
+    try std.testing.expectEqualStrings("玄武岩", form.name.items);
+    // 有字了才出现清除按钮
+    try h.frame();
+    try expectEqual(@as(usize, 1), h.count(.{ .component = "button", .part = "root", .text = "清除" }));
+
+    // Tab：输入框 → 清除 → 保存；空格等于点击
+    try h.press(.tab);
+    try h.press(.tab);
+    try std.testing.expectEqualStrings("保存", h.focused().?.node.text);
+    try h.press(.space);
+    try expectEqual(@as(u32, 2), form.saved);
+
+    try h.click(.{ .component = "button", .text = "清除" });
+    try expectEqual(@as(usize, 0), form.name.items.len);
+}
+
 test "主题 < provider < 调用方，provider 嵌套时内层盖外层，作用域结束后恢复" {
     var u: kit.Ui = .init(std.testing.allocator, &theme, &kit.zh_cn);
     defer u.deinit();

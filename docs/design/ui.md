@@ -7,6 +7,7 @@
 src/ui/style/  属性模型：tokens.zig（取值）props.zig（Div 和分组、合并、类型运算）recipe.zig（配方）meta.zig（组件参数、主题类型、文档）
 src/ui/core.zig  内核 Core：节点树、合并的各层、provider、配方缓存、状态（不知道有哪些组件）
 src/ui/layout/   排版（弹性盒，移植自 Taffy）
+src/ui/headless.zig  无头测试：`ui.Harness` 按帧跑交互 → 构建 → 排版，模拟点击 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；文字用定宽的 `FixedText` 量
 src/kit/       组件：一个组件一个文件；root.zig 是登记表、主题类型和带组件方法的 Ui；tests.zig 是合并规则的测试
 tools/bench/ui_build.zig  构建阶段基准
 ```
@@ -121,3 +122,6 @@ pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
 - **部件覆盖要写 `&`**：`.parts = &.{ ... }`，换来参数小、判空快。嵌套在 `el.sub` 里的子组件部件覆盖按整体替换（不逐字段合并）。
 - **IDE 补全**：分组结构体是手写的，`Omit` / `PropsOf` 生成的类型 ZLS 能不能补全还没验证（要配 0.17.1 的 ZLS）。
 - **内存安全靠约定**：节点、帧 arena 里的东西只活一帧；跨帧的放 `u.state`。
+- **节点只借用文字**（不复制）：组件建了引用调用方数据的节点之后，这一帧里不能再改那份数据（排版在构建之后读它；
+  Zig 0.17 的 `clearRetainingCapacity` 在调试构建里会把旧内容填成 0xAA）。要按本帧输入改数据，就把部件 id 记在状态里、建节点之前先判断
+  （`text_field` 的打字和清除就是这样；无头测试点清除按钮时抓到过这个问题）。

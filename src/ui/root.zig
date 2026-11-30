@@ -12,6 +12,7 @@ const paint_mod = @import("paint.zig");
 const interact = @import("interact.zig");
 const simple_text = @import("simple_text.zig");
 const motion = @import("motion.zig");
+const headless = @import("headless.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -72,6 +73,11 @@ pub const hitTest = interact.hitTest;
 pub const Interaction = interact.Interaction;
 pub const SimpleText = simple_text.SimpleText;
 
+// 无头测试
+pub const Harness = headless.Harness;
+pub const Query = headless.Query;
+pub const FixedText = headless.FixedText;
+
 test {
     _ = layout;
     _ = props;
@@ -82,4 +88,5 @@ test {
     _ = interact;
     _ = simple_text;
     _ = motion;
+    _ = headless;
 }
