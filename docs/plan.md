@@ -154,7 +154,8 @@ zig-world/
 - 验收：和 Rust 版（parley）对同一批文本比换行位置和字形；一万行文字排版有数字。
 - 待用户定：整形移植哪个、UCD 是否下载（[design/text.md](design/text.md)）。
 - [x] OpenType 解析第一批（`src/text/font/`）：sfnt 目录和字体集（.ttc）、head / hhea / maxp / hmtx / OS/2 / post 度量（USE_TYPO_METRICS）、name、cmap（格式 4 / 12 / 14）、glyf 轮廓（简单 + 复合）。Segoe UI、Consolas、Arial、微软雅黑、Segoe UI Emoji 每个字形都解得出来。
-- [ ] CFF / CFF2、可变字体（fvar / gvar / avar，Segoe UI Variable 要）、COLR / CPAL（彩色表情）、GSUB / GPOS 的表结构、系统字体查找和回退链。
+- [x] 系统字体列表（`platform.systemFonts`，注册表 HKLM + HKCU）；字体库（用到才映射文件、字体集按族名挑）和回退链选字（表情样式先问表情字体）；界面和等宽两条默认链。
+- [ ] CFF / CFF2、可变字体（fvar / gvar / avar，Segoe UI Variable 要）、COLR / CPAL（彩色表情）、GSUB / GPOS 的表结构。
 
 ### Z5 二维画布和渲染（约 3 天）
 - 画布：从 world_engine `world-canvas` 移植（图元、裁剪、按覆盖范围剔除）。

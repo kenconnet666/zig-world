@@ -7,6 +7,15 @@ pub const HMetrics = @import("font/metrics.zig").HMetrics;
 pub const Cmap = @import("font/cmap.zig").Cmap;
 pub const name = @import("font/name.zig");
 pub const Glyf = @import("font/glyf.zig").Glyf;
+const library = @import("font/library.zig");
+pub const Library = library.Library;
+pub const Face = library.Face;
+pub const FaceId = library.FaceId;
+pub const ChainEntry = library.ChainEntry;
+pub const Chain = library.Chain;
+pub const Presentation = library.Presentation;
+pub const default_ui_chain = library.default_ui_chain;
+pub const default_mono_chain = library.default_mono_chain;
 
 test {
     _ = sfnt;
@@ -14,4 +23,5 @@ test {
     _ = @import("font/cmap.zig");
     _ = name;
     _ = @import("font/glyf.zig");
+    _ = library;
 }

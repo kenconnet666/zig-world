@@ -425,6 +425,11 @@ pub const COLOR_GRAYTEXT: i32 = 17;
 pub const COLOR_HOTLIGHT: i32 = 26;
 pub const HKEY = *opaque {};
 pub const HKEY_CURRENT_USER: HKEY = @ptrFromInt(0xFFFFFFFF80000001);
+pub const HKEY_LOCAL_MACHINE: HKEY = @ptrFromInt(0xFFFFFFFF80000002);
+pub const KEY_READ: DWORD = 0x20019;
+pub const REG_SZ: DWORD = 1;
+pub const REG_EXPAND_SZ: DWORD = 2;
+pub const ERROR_NO_MORE_ITEMS: LONG = 259;
 pub const RRF_RT_REG_DWORD: DWORD = 0x00000010;
 
 pub const LOCALE_NAME_MAX_LENGTH = 85;
@@ -546,6 +551,7 @@ pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn Sleep(DWORD) callconv(.winapi) void;
+pub extern "kernel32" fn GetWindowsDirectoryW([*]u16, UINT) callconv(.winapi) UINT;
 pub extern "kernel32" fn GetFileAttributesW([*:0]const u16) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: DWORD, share: DWORD, security: ?*anyopaque, disposition: DWORD, flags: DWORD, template: ?HANDLE) callconv(.winapi) HANDLE;
 pub extern "kernel32" fn CreateIoCompletionPort(file: HANDLE, existing: ?HANDLE, key: usize, threads: DWORD) callconv(.winapi) ?HANDLE;
@@ -586,6 +592,9 @@ pub extern "shell32" fn DragQueryFileW(HGLOBAL, UINT, ?[*]u16, UINT) callconv(.w
 pub extern "comdlg32" fn GetSaveFileNameW(*OPENFILENAMEW) callconv(.winapi) BOOL;
 pub extern "comdlg32" fn CommDlgExtendedError() callconv(.winapi) DWORD;
 
+pub extern "advapi32" fn RegOpenKeyExW(HKEY, ?[*:0]const u16, DWORD, DWORD, *?HKEY) callconv(.winapi) LONG;
+pub extern "advapi32" fn RegEnumValueW(HKEY, DWORD, [*]u16, *DWORD, ?*DWORD, ?*DWORD, ?[*]u8, ?*DWORD) callconv(.winapi) LONG;
+pub extern "advapi32" fn RegCloseKey(HKEY) callconv(.winapi) LONG;
 pub extern "advapi32" fn RegGetValueW(HKEY, sub_key: ?[*:0]const u16, value: ?[*:0]const u16, flags: DWORD, kind: ?*DWORD, data: ?*anyopaque, len: ?*DWORD) callconv(.winapi) LONG;
 
 // ─── 小工具 ───

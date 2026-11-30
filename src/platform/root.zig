@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "setDropEffect" }) |name| {
@@ -40,6 +40,8 @@ pub const monitorWorkAreas: fn (std.mem.Allocator) error{OutOfMemory}![]Physical
 pub const Collator = impl.Collator;
 /// 文件监视：`create`、`add(目录, .{ .recursive })`、`remove`、`poll`、`destroy`；有新事件时叫醒 `waitEvents`
 pub const FileWatcher = impl.FileWatcher;
+/// 系统装了哪些字体文件（名字 + 完整路径），调用方 deinit
+pub const systemFonts: fn (std.mem.Allocator) error{OutOfMemory}!FontList = impl.systemFonts;
 pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
 
@@ -266,6 +268,30 @@ pub const FileEventKind = enum {
 pub const FileEvent = struct { watch: WatchId, kind: FileEventKind, path: []const u8 };
 
 pub const WatchError = error{ OutOfMemory, SystemResources, InvalidUtf8, FileNotFound, AccessDenied, NotDir };
+
+/// 一个系统字体文件
+pub const SystemFont = struct {
+    /// 系统登记的名字（Windows 是注册表里的原样，如 "Microsoft YaHei & Microsoft YaHei UI (TrueType)"）
+    name: []const u8,
+    /// 完整路径
+    path: []const u8,
+};
+
+/// `systemFonts` 的结果：名字和路径都在自己的 arena 里
+pub const FontList = struct {
+    arena: std.heap.ArenaAllocator,
+    items: []const SystemFont = &.{},
+
+    pub fn deinit(l: *FontList) void {
+        l.arena.deinit();
+    }
+
+    /// 按文件名找（不分大小写，只比路径的最后一段）
+    pub fn find(l: *const FontList, file_name: []const u8) ?SystemFont {
+        for (l.items) |f| if (std.ascii.eqlIgnoreCase(std.fs.path.basename(f.path), file_name)) return f;
+        return null;
+    }
+};
 
 pub const CollationError = error{ OutOfMemory, InvalidUtf8, InvalidLocale, CollationFailed };
 

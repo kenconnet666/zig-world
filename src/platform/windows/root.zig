@@ -7,6 +7,7 @@ pub const systemSettings = @import("settings.zig").read;
 pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
 pub const Collator = @import("collation.zig").Collator;
 pub const FileWatcher = @import("watch.zig").FileWatcher;
+pub const systemFonts = @import("fonts.zig").systemFonts;
 
 test {
     _ = @import("win32.zig");
@@ -20,5 +21,6 @@ test {
     _ = @import("gesture.zig");
     _ = @import("shell.zig");
     _ = @import("drop.zig");
+    _ = @import("fonts.zig");
     _ = @import("tests.zig");
 }
