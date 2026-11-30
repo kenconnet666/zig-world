@@ -11,6 +11,9 @@ pub const ConvexHullBuilder = convex_hull.ConvexHullBuilder;
 pub const clip_poly = @import("clip_poly.zig");
 pub const oriented_box = @import("oriented_box.zig");
 pub const OrientedBox = oriented_box.OrientedBox;
+pub const aabox4 = @import("aabox4.zig");
+pub const Box4 = aabox4.Box4;
+pub const indexify = @import("indexify.zig");
 
 test {
     _ = convex_hull;
@@ -21,4 +24,6 @@ test {
     _ = epa;
     _ = clip_poly;
     _ = oriented_box;
+    _ = aabox4;
+    _ = indexify;
 }
