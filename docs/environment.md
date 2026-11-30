@@ -14,9 +14,11 @@
 |---|---|---|
 | Zig 0.17.1 | `%LOCALAPPDATA%\zig\0.17.1\zig.exe` | 本仓库锁定的版本（`build.zig.zon` 的 `minimum_zig_version`）；标准库源码在同目录 `lib\` |
 | Zig 0.18.0-dev | `%LOCALAPPDATA%\zig\0.18.0-dev.1311+3a0e028c5`、`…1339+1ca205940` | 只做对比测试，不用于本仓库 |
-| ZLS 0.18.0-dev.71 | `%LOCALAPPDATA%\zls\0.18.0-dev.71+37a0d598\zls.exe` | 要求 Zig ≥ 0.18.0-dev.1260，**和 0.17.1 不配套**；配套的是 ZLS 0.17.0（待下载，见 plan.md §8） |
+| ZLS 0.17.0 | `%LOCALAPPDATA%\zls\0.17.0\zls.exe` | 和 Zig 0.17.1 配套；mat 和 my-lsp 按主次版本自动选它。zls 不执行编译期代码：`@Struct` 造出来的类型（如组件的 `PropsOf`）推不出，类型提示显示 `(unknown type)`（2026-11-30 用 0.17.0 和 0.18-dev 都试过） |
+| ZLS 0.18.0-dev.71 | `%LOCALAPPDATA%\zls\0.18.0-dev.71+37a0d598\zls.exe` | 要求 Zig ≥ 0.18.0-dev.1260，只配 0.18 测试版 |
 | Zig 和 ZLS 源码 | `C:\code\refs\zig`、`C:\code\refs\zls` | 2026-11-30 克隆（主线） |
 | IDE | IntelliJ + ZigBrains（`.idea/`，不进仓库） | |
+| 调试 | mat 的 `debug_start`（CodeLLDB）：`zig: "build-exe 文件"` 或 `"test 文件"`，它用 LLVM 后端编；走本仓库的步骤时加 `-Dllvm` | 自带后端在 Windows 上不写调试信息（连 Zig 自己的栈回溯都是 `???`） |
 
 ## Zig 0.17.1 在 Windows 上的坑
 
