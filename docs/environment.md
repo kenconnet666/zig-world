@@ -19,8 +19,9 @@
 | **Zig 0.17.1 源码** | `C:\code\refs\zig-0.17.1` | 官网源码包 `zig-0.17.1.tar.xz`（SHA-256 和 `ziglang.org/download/index.json` 一致，`lib/std` 和本机安装的逐字节相同）。查标准库、构建系统、编译器（`src/`）行为都以它为准，不凭印象 |
 | **ZLS 0.17.0 源码** | `C:\code\refs\zls-0.17.0` | `C:\code\refs\zls` 的 worktree，检出标签 `0.17.0` |
 | Zig 和 ZLS 主线源码 | `C:\code\refs\zig`、`C:\code\refs\zls` | 2026-11-30 克隆（0.18 开发版）。zig 是不带文件内容的部分克隆，检出旧版本要连 Codeberg；Codeberg 偶尔 504（服务器端，和账号无关），这时用官网源码包；GitHub 的 ziglang/zig 镜像停在迁移前，没有 0.17.x |
-| IDE | IntelliJ + ZigBrains（`.idea/`，不进仓库） | |
-| 调试 | mat 的 `debug_start`（CodeLLDB）：`zig: "build-exe 文件"` 或 `"test 文件"`，它用 LLVM 后端编；走本仓库的步骤时加 `-Dllvm` | 自带后端在 Windows 上不写调试信息（连 Zig 自己的栈回溯都是 `???`） |
+| IDE | IntelliJ + ZigBrains（`.idea/`，不进仓库）；源码在 `C:\code\refs\ZigBrains`（codeberg.org/FalsePattern/ZigBrains，2026-11-30 克隆） | 几种做法搬进了我们的工具：见下面两行 |
+| 保存时构建 | `zig build check`：只编译纯 Zig 模块的测试、不出二进制（约 3 秒）。ZLS 看到 `check` 步骤就在保存时跑它，编译错误作为语言服务器诊断报出来；mat `check` 默认也跑它 | 新加纯 Zig 模块时在 build.zig 里 `check(b, check_step, 模块)` |
+| 调试 | mat 的 `debug_start`（CodeLLDB）：`zig: "build-exe 文件"`、`"test 文件"`，或本仓库的测试步骤 `"build test-physics"`（步骤没装出 exe 时，mat 拿 `--verbose` 打印的编译命令改 LLVM 后端重编一份来调，和 ZigBrains 调试测试的做法一样）；装 exe 的步骤加 `-Dllvm` | 自带后端在 Windows 上不写调试信息（连 Zig 自己的栈回溯都是 `???`） |
 
 ## Zig 0.17.1 在 Windows 上的坑
 

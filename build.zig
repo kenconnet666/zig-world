@@ -10,6 +10,14 @@ pub fn build(b: *std.Build) void {
     const force_llvm = b.option(bool, "llvm", "调试构建也用 LLVM 后端（要调试器时用）") orelse false;
     const self_hosted = optimize == .debug and !force_llvm;
     const test_step = b.step("test", "跑全部测试");
+    // check：只编译不出二进制（没人要产物时编译步骤自动加 -fno-emit-bin），最快。ZLS 看到这个步骤就在保存时跑它，
+    // 编译错误直接作为语言服务器诊断报出来；mat check 默认也跑它。C++ 对照层不在里面（要 LLVM，慢）
+    const check_step = b.step("check", "只编译纯 Zig 模块的测试，不出二进制、不运行（ZLS 保存时构建用）");
+    const check = struct {
+        fn add(bb: *std.Build, step: *std.Build.Step, module: *std.Build.Module) void {
+            step.dependOn(&bb.addTest(.{ .root_module = module, .use_llvm = false, .use_lld = false }).step);
+        }
+    }.add;
 
     // ─── core：句柄池、帧 arena、jsonc 和按类型读写 ───
     const core = b.createModule(.{ .root_source_file = b.path("src/core/root.zig"), .target = target, .optimize = optimize });
@@ -17,24 +25,28 @@ pub fn build(b: *std.Build) void {
     const run_core_tests = b.addRunArtifact(core_tests);
     test_step.dependOn(&run_core_tests.step);
     b.step("test-core", "只跑 core 的测试").dependOn(&run_core_tests.step);
+    check(b, check_step, core);
 
     // ─── kernel：插件内核（作用域、事件、编译期插件表和生命周期） ───
     const kernel = b.createModule(.{ .root_source_file = b.path("src/kernel/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "core", .module = core }} });
     const run_kernel_tests = b.addRunArtifact(b.addTest(.{ .root_module = kernel, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_kernel_tests.step);
     b.step("test-kernel", "只跑 kernel 的测试").dependOn(&run_kernel_tests.step);
+    check(b, check_step, kernel);
 
     // ─── math：向量、矩阵、四元数、双精度变换 ───
     const math = b.createModule(.{ .root_source_file = b.path("src/math/root.zig"), .target = target, .optimize = optimize });
     const run_math_tests = b.addRunArtifact(b.addTest(.{ .root_module = math, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_math_tests.step);
     b.step("test-math", "只跑 math 的测试").dependOn(&run_math_tests.step);
+    check(b, check_step, math);
 
     // ─── physics：Jolt 的 Zig 移植（docs/design/physics.md），纯 Zig，走自带后端、可以增量编译 ───
     const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "math", .module = math }} });
     const run_physics_tests = b.addRunArtifact(b.addTest(.{ .root_module = physics, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_physics_tests.step);
     b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
+    check(b, check_step, physics);
 
     // ─── jolt-oracle：C++ 版 Jolt（third_party/jolt）+ C 包装 + Zig 绑定，只用来和移植版对照，移植完成后删 ───
     const jolt_options: jolt_build.Options = .{
