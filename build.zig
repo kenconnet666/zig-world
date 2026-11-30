@@ -18,6 +18,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_core_tests.step);
     b.step("test-core", "只跑 core 的测试").dependOn(&run_core_tests.step);
 
+    // ─── math：向量、矩阵、四元数、双精度变换 ───
+    const math = b.createModule(.{ .root_source_file = b.path("src/math/root.zig"), .target = target, .optimize = optimize });
+    const run_math_tests = b.addRunArtifact(b.addTest(.{ .root_module = math, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_math_tests.step);
+    b.step("test-math", "只跑 math 的测试").dependOn(&run_math_tests.step);
+
     // ─── physics：Jolt（C++，源码在 third_party/jolt）+ C 包装层 + Zig 绑定 ───
     const jolt_options: jolt_build.Options = .{
         .double_precision = b.option(bool, "jolt-double", "Jolt 用双精度位置（默认开）") orelse true,

@@ -16,6 +16,19 @@
 - 不编的可选部分：ObjectStream、GPU 计算（DX12 / VK / MTL / CPU，头发模拟用）、调试渲染、剖析。
 - 构建选项：`-Djolt-double`（默认开）、`-Djolt-deterministic`（默认关）、`-Djolt-debug`（默认关；关时 Jolt 总是 fast 编）。
 
+## 实测（2026-11-30，ReleaseFast，`zig build bench-physics -Doptimize=fast`）
+
+方块堆，600 步 × 1/60 秒，平均毫秒/步（工作线程数不含调用线程）：
+
+| 物体 | 精度 | 0 | 7 | 17 | 35 |
+|---|---|---|---|---|---|
+| 2000（约 1 秒后全部睡眠） | 双 | 4.02 | 1.16 | 1.18 | 1.15 |
+| 2000 | 单 | 3.75 | 1.13 | 1.02 | 1.16 |
+| 8000（20 层，一直醒着） | 双 | 55.9 | 12.2 | 10.3 | 11.4 |
+| 8000 | 单 | 51.6 | 12.0 | 10.5 | 11.0 |
+
+结论：双精度单线程慢约 8%，多线程时看不出差别，默认开（自己定的）；超线程没帮助（17 → 35 线程不快），工作线程按物理核数开。
+
 ## 包装层
 
 `src/physics/jolt.cpp`（C 接口）+ `src/physics/root.zig`（Zig 绑定和测试）。参考过 `C:\code\JoltPhysics\StrideNative\Source\Physics\PhysicsApi.cpp`。

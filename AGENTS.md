@@ -9,6 +9,7 @@
 - [docs/third-party.md](docs/third-party.md)：第三方代码的规矩（移植成 Zig 优先、源码进仓库、记上游）和清单。
 - [docs/conventions.md](docs/conventions.md)：Zig 代码的写法约定：组件写法、内存和生命周期、错误处理、接口（多实现）、注释和提交。
 - [docs/environment.md](docs/environment.md)：这台机器、工具链、Zig 在 Windows 上踩过的坑。
+- skill `zig-0.17`（`~/.claude/skills/zig-0.17`）：Zig 0.17.1 的语言、标准库、构建系统和旧版的不同（对照源码核实过）；写 Zig 前看，发现新的差异就补进去。
 - [prototypes/ui-sketch/DESIGN.md](prototypes/ui-sketch/DESIGN.md)：组件写法的原型（配方、档位、主题、上下文、虚拟化）和构建阶段的实测数字。
 
 项目约定（用户另有指示时以新指示为准）：
