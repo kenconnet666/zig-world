@@ -18,6 +18,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_core_tests.step);
     b.step("test-core", "只跑 core 的测试").dependOn(&run_core_tests.step);
 
+    // ─── kernel：插件内核（作用域、事件、编译期插件表和生命周期） ───
+    const kernel = b.createModule(.{ .root_source_file = b.path("src/kernel/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "core", .module = core }} });
+    const run_kernel_tests = b.addRunArtifact(b.addTest(.{ .root_module = kernel, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_kernel_tests.step);
+    b.step("test-kernel", "只跑 kernel 的测试").dependOn(&run_kernel_tests.step);
+
     // ─── math：向量、矩阵、四元数、双精度变换 ───
     const math = b.createModule(.{ .root_source_file = b.path("src/math/root.zig"), .target = target, .optimize = optimize });
     const run_math_tests = b.addRunArtifact(b.addTest(.{ .root_module = math, .use_llvm = !self_hosted, .use_lld = !self_hosted }));

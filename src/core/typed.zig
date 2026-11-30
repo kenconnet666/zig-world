@@ -541,6 +541,7 @@ fn isNamed(comptime T: type) bool {
 fn defName(comptime T: type) []const u8 {
     comptime {
         const full = @typeName(T);
+        @setEvalBranchQuota(1000 + full.len * 8); // 编译期造的类型名可能很长
         var out: [full.len]u8 = undefined;
         for (full, 0..) |c, i| out[i] = if (std.ascii.isAlphanumeric(c) or c == '.' or c == '_') c else '_';
         const final = out;

@@ -15,14 +15,17 @@
 pub const name = "gfx2d";
 pub const inject = .{ gpu.Device, text.Fonts };   // 依赖的服务（类型）；可选依赖写 kernel.Optional(T)
 pub const Config = struct { msaa: u8 = 4 };       // 配置；JSON Schema 由它生成
-pub const Service = Canvas;                       // 可选：对外提供的服务，就是插件的状态
-pub fn init(ctx: kernel.Ctx(@This()), config: Config) !Canvas { ... }
+pub const Service = Canvas;                       // 可选：对外提供的服务，就是插件的状态；不对外的写 `State`
+pub fn init(self: *Canvas, ctx: kernel.Ctx(@This()), config: Config) !void { ... }  // self 是状态在 App 里的最终地址
 pub fn deinit(self: *Canvas, ctx: kernel.Ctx(@This())) void { ... }        // 可选
 pub fn reconfigure(self: *Canvas, ctx: kernel.Ctx(@This()), config: Config) bool { ... }  // 可选：能就地更新返回 true
 ```
 
-- `ctx.get(T)`：`T` 必须在 `inject` 里，否则编译错误。
-- `ctx.provide(T, ptr)` / `ctx.on(Event, listener)` / `ctx.effect(撤销函数)` / `ctx.plugin(P, config)` / `ctx.scope()`：都登记撤销函数，卸载时按相反顺序撤销。
+- 实现在 `src/kernel`（2026-11-30）。`init` 的第三个参数类型就是配置类型（没有配置写 `_: struct {}`），字段都要有默认值。
+- `ctx.get(T)`：`T` 必须在 `inject` 里，否则编译错误；`kernel.Optional(T)` 的返回 `?*T`。
+- `ctx.on(Event, self, handler, .{})` / `ctx.effect(说明, ptr, 撤销函数)` / `ctx.child(名字)`：都登记在插件的作用域里，卸载时按相反顺序撤销；服务由 App 在 `init` 成功后登记。
+- 失败不中断程序：`app.statusOf(P)` 是 `.failed`，`app.errorOf(P)` 是错误，改配置（`reconfigure` / `applyConfig`）后再试。
+- 还没做的：运行期 DLL 插件（`hot`，和编辑器骨架一起做）、同一插件多个实例、`parallel` 分发。
 
 ## 事件
 
@@ -33,7 +36,7 @@ pub fn reconfigure(self: *Canvas, ctx: kernel.Ctx(@This()), config: Config) bool
 | `emit` | 通知，监听者只看 |
 | `serial` | 按注册顺序执行，可以返回错误中止 |
 | `bail` | 第一个给出结果的监听者胜出（输入：界面先拿，没被消费才给视口） |
-| `waterfall` | 中间件，监听者拿到 `next`，可以包装或短路（命令执行前的拦截、渲染图的包装） |
+| `waterfall` | 中间件，监听者拿到 `next`，可以包装或短路（命令执行前的拦截、渲染图的包装）；用 `bus.waterfall(E, payload, final)` 分发 |
 | `parallel` | 并行扇出（有了任务系统后加） |
 
 ## 能力接缝
