@@ -12,6 +12,7 @@ pub const ShapeCastBodyResult = quad_tree.ShapeCastBodyResult;
 pub const BodyHit = quad_tree.BodyHit;
 pub const BodyPair = quad_tree.BodyPair;
 pub const AabbCast = quad_tree.AabbCast;
+pub const BroadPhase = @import("broad_phase.zig").BroadPhase;
 
 test {
     _ = layers;

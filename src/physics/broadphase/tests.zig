@@ -293,3 +293,152 @@ test "四叉树：放弃准备好的一批、多个线程同时加物体" {
     try f.tree.validate(&f.bodies, f.tracking);
     for (0..30) |_| try f.checkAabb(randomBox(rnd, 100));
 }
+
+/// 宽相测试用的物体：再加宽相层和"在不在宽相里"
+const LayeredBodies = struct {
+    base: Bodies,
+    bp_layer: []root.BroadPhaseLayer,
+    in_bp: []bool,
+
+    pub fn worldBounds(b: *const LayeredBodies, i: u32) Aabb {
+        return b.base.worldBounds(i);
+    }
+    pub fn objectLayer(b: *const LayeredBodies, i: u32) root.ObjectLayer {
+        return b.base.objectLayer(i);
+    }
+    pub fn canCollidePair(b: *const LayeredBodies, x: u32, y: u32) bool {
+        return b.base.canCollidePair(x, y);
+    }
+    pub fn broadPhaseLayer(b: *const LayeredBodies, i: u32) root.BroadPhaseLayer {
+        return b.bp_layer[i];
+    }
+    pub fn setInBroadPhase(b: *LayeredBodies, i: u32, v: bool) void {
+        b.in_bp[i] = v;
+    }
+};
+
+test "宽相：按宽相层分树，加、查（宽相层 / 对象层过滤）、增量更新、换层、删除、找物体对" {
+    const n = 300;
+    var prng = std.Random.DefaultPrng.init(5);
+    const rnd = prng.random();
+    var bounds: [n]Aabb = undefined;
+    var layer: [n]root.ObjectLayer = undefined;
+    var bp_layer: [n]root.BroadPhaseLayer = undefined;
+    var in_bp: [n]bool = @splat(false);
+    var ids: [n]BodyId = undefined;
+    for (0..n) |i| {
+        bounds[i] = randomBox(rnd, 40);
+        // 对象层 0 是静态的（宽相层 0），1、2 是动态的（宽相层 1）
+        layer[i] = if (i < n / 2) 0 else @intCast(1 + i % 2);
+        bp_layer[i] = if (layer[i] == 0) 0 else 1;
+        ids[i] = .init(@intCast(i), 3);
+    }
+    var bodies: LayeredBodies = .{ .base = .{ .bounds = &bounds, .layer = &layer, .static_count = n / 2 }, .bp_layer = &bp_layer, .in_bp = &in_bp };
+    var bp: root.BroadPhase = undefined;
+    try bp.init(gpa, testing.io, n, 2);
+    defer bp.deinit();
+
+    // 分两批加
+    var batch1 = ids[0..200].*;
+    const s1 = try bp.addBodiesPrepare(&bodies, &batch1);
+    bp.addBodiesFinalize(&bodies, &batch1, s1);
+    var batch2 = ids[200..].*;
+    const s2 = try bp.addBodiesPrepare(&bodies, &batch2);
+    bp.addBodiesFinalize(&bodies, &batch2, s2);
+    for (in_bp) |v| try testing.expect(v);
+    try testing.expect(bp.trees[0].hasBodies() and bp.trees[1].hasBodies());
+
+    const Check = struct {
+        fn aabb(b: *root.BroadPhase, bs: *const LayeredBodies, box: Aabb, only_bp: ?root.BroadPhaseLayer) !void {
+            var col: query.AllHits(root.BodyHit) = .init(gpa);
+            defer col.deinit();
+            if (only_bp) |l| {
+                b.collideAabb(box, &col, root.layers.SpecifiedBroadPhaseLayerFilter{ .layer = l }, root.layers.allow_all);
+            } else b.collideAabb(box, &col, root.layers.allow_all, root.layers.allow_all);
+            var want: usize = 0;
+            for (bs.base.bounds, 0..) |bb, i| {
+                if (!bs.in_bp[i]) continue;
+                if (only_bp) |l| if (bs.bp_layer[i] != l) continue;
+                if (bb.overlaps(box)) want += 1;
+            }
+            try testing.expectEqual(want, col.hits.items.len);
+        }
+    };
+    for (0..40) |_| {
+        const box = randomBox(rnd, 40);
+        try Check.aabb(&bp, &bodies, box, null);
+        try Check.aabb(&bp, &bodies, box, 1);
+    }
+
+    // 一帧的更新：移动一些动态物体、通知、按顺序更新两棵树
+    var moved: [20]BodyId = undefined;
+    for (&moved, 0..) |*m, k| {
+        const i = n / 2 + k * 7;
+        bounds[i] = randomBox(rnd, 40);
+        m.* = ids[i];
+    }
+    bp.notifyBodiesAabbChanged(&bodies, &moved, true);
+    for (0..2) |_| {
+        bp.frameSync();
+        bp.lockModifications();
+        const us = try bp.updatePrepare(&bodies);
+        bp.updateFinalize(us);
+        bp.unlockModifications();
+    }
+    bp.frameSync();
+    for (0..40) |_| try Check.aabb(&bp, &bodies, randomBox(rnd, 40), null);
+
+    // 换层：一个动态物体变成静态层
+    const ci = n / 2 + 3;
+    layer[ci] = 0;
+    bp_layer[ci] = 0;
+    var changed = [_]BodyId{ids[ci]};
+    try bp.notifyBodiesLayerChanged(&bodies, &changed);
+    try testing.expectEqual(@as(root.BroadPhaseLayer, 0), bp.tracking[ci].broad_phase_layer.load(.monotonic));
+    try Check.aabb(&bp, &bodies, bounds[ci], 0);
+
+    // 找物体对：动态物体（对象层 1、2）对所有；对象层 2 不和宽相层 0 碰
+    var active: [n / 2]BodyId = undefined;
+    var na: usize = 0;
+    for (ids[n / 2 ..], n / 2..) |id, i| {
+        if (layer[i] != 0) {
+            active[na] = id;
+            na += 1;
+        }
+    }
+    const Ovb = struct {
+        pub fn shouldCollide(_: @This(), l: root.ObjectLayer, b: root.BroadPhaseLayer) bool {
+            return !(l == 2 and b == 0);
+        }
+    };
+    const PairF = struct {
+        pub fn shouldCollide(_: @This(), a: root.ObjectLayer, b: root.ObjectLayer) bool {
+            return !((a == 2 and b == 0) or (a == 0 and b == 2));
+        }
+    };
+    const Count = struct {
+        n: usize = 0,
+        pub fn addHit(c: *@This(), _: root.BodyPair) void {
+            c.n += 1;
+        }
+    };
+    var count: Count = .{};
+    bp.findCollidingPairs(&bodies, active[0..na], 0, Ovb{}, PairF{}, &count);
+    var want: usize = 0;
+    for (active[0..na]) |a| for (0..n) |j| {
+        const i = a.index;
+        if (i == j or !(PairF{}).shouldCollide(layer[i], layer[j])) continue;
+        // 静态（宽相层 0）的物体总要；动态对动态按编号只算一次
+        const j_static = bp_layer[j] == 0;
+        if (!j_static and !(i < j)) continue;
+        if (bounds[i].overlaps(bounds[j])) want += 1;
+    };
+    try testing.expect(want > 10);
+    try testing.expectEqual(want, count.n);
+
+    // 全部删掉
+    var all = ids;
+    bp.removeBodies(&bodies, &all);
+    for (in_bp) |v| try testing.expect(!v);
+    try testing.expect(!bp.trees[0].hasBodies() and !bp.trees[1].hasBodies());
+}
