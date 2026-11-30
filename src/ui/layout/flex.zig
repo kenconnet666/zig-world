@@ -118,6 +118,9 @@ const Constants = struct {
     /// 内边距盒外面的一圈：边框 + 滚动条槽
     padding_box_inset: Rect(f32),
     scrollbar_gutter: Point(f32),
+    /// 自己的内边距（算可滚动溢出用）
+    padding: Rect(f32),
+    is_scroll_container: bool,
     gap: Size(f32),
     align_items: AlignItems,
     align_content: AlignContent,
@@ -132,6 +135,19 @@ const Constants = struct {
     cross_axis_available_space_is_definite: bool,
     container_size: Size(f32) = types.zero_size,
     inner_container_size: Size(f32) = types.zero_size,
+
+    /// 主轴 / 交叉轴反向换成物理方向的滚动原点（含 RTL 的行内方向）
+    fn scrollOriginReversed(c: *const Constants) Point(bool) {
+        const main = c.dir.isReverse();
+        const cross = c.is_wrap_reverse;
+        const x = if (c.is_column) cross else main;
+        return .{ .x = x != c.layout_direction.isRtl(), .y = if (c.is_column) main else cross };
+    }
+
+    /// 内边距盒的尺寸：边框盒减边框和滚动条槽
+    fn paddingBoxSize(c: *const Constants) Size(f32) {
+        return .{ .width = c.container_size.width - c.border.horizontalSum() - c.scrollbar_gutter.x, .height = c.container_size.height - c.border.verticalSum() - c.scrollbar_gutter.y };
+    }
 };
 
 // ─── 子节点排版的便捷调用 ───
@@ -353,9 +369,10 @@ fn computePreliminary(tree: anytype, node: NodeId, inputs: LayoutInput) Error!La
     // 16. 按 align-content 摆放各行
     alignFlexLinesPerAlignContent(flex_lines, &constants, total_line_cross_size);
     // 最后一遍：定下每个项目的布局
-    const content_size = try finalLayoutPass(tree, flex_lines, &constants);
+    const inflow_overflow = try finalLayoutPass(tree, flex_lines, &constants);
     // 绝对定位的子节点（包含块是这个容器）
-    try layoutAbsoluteChildren(tree, node, &constants);
+    const absolute_overflow = try layoutAbsoluteChildren(tree, node, &constants);
+    const scrollable_overflow = types.finalizeOverflow(types.unionRect(inflow_overflow, absolute_overflow), constants.paddingBoxSize(), constants.scrollOriginReversed(), constants.is_scroll_container);
 
     // display: none 的子节点置零
     const count = tree.childCount(node);
@@ -385,7 +402,7 @@ fn computePreliminary(tree: anytype, node: NodeId, inputs: LayoutInput) Error!La
             }
         }
     }
-    return .{ .size = constants.container_size, .content_size = content_size, .baselines = .{ .first = first_baseline } };
+    return .{ .size = constants.container_size, .scrollable_overflow = scrollable_overflow, .baselines = .{ .first = first_baseline } };
 }
 
 /// 没有子节点的容器：尺寸只由自己的样式和可用空间决定
@@ -401,7 +418,10 @@ fn computeEmptyContainerLayout(tree: anytype, inputs: LayoutInput, constants: *C
     if (inputs.run_mode == .compute_size and dir.mainAxisIsRequestedAxis(inputs.axis))
         return .fromOuterSize(types.zero_size.withMain(dir, constants.container_size.main(dir)));
     _ = determineContainerCrossSize(&.{}, inputs.known_dimensions, constants);
-    return .fromOuterSize(constants.container_size);
+    // 没有内容：RTL 时溢出区从右边起（滚动原点在右）
+    const pbs = constants.paddingBoxSize();
+    const rect: Rect(f32) = .{ .left = 0, .right = if (constants.layout_direction.isRtl()) @max(pbs.width, 0) else 0, .top = 0, .bottom = 0 };
+    return .{ .size = constants.container_size, .scrollable_overflow = types.finalizeOverflow(rect, pbs, constants.scrollOriginReversed(), constants.is_scroll_container) };
 }
 
 /// normal 对弹性项目来说就是 stretch
@@ -442,6 +462,8 @@ fn computeConstants(style: *const Style, known_dimensions: Size(?f32), known_def
         .content_box_inset = content_box_inset,
         .padding_box_inset = padding_box_inset,
         .scrollbar_gutter = gutter,
+        .padding = padding,
+        .is_scroll_container = style.overflow.x.isScrollContainer() or style.overflow.y.isScrollContainer(),
         .gap = .{ .width = style.gap.width.resolveOrZero(gap_basis.width), .height = style.gap.height.resolveOrZero(gap_basis.height) },
         .align_items = resolveNormalAlignment(style.align_items),
         // normal 对弹性容器是 stretch；主轴上 stretch 等于 flex-start
@@ -1158,10 +1180,12 @@ fn alignFlexLinesPerAlignContent(lines: []FlexLine, constants: *const Constants,
         line.offset_cross = computeAlignmentOffset(free_space, n, gap, mode, constants.is_wrap_reverse, k == 0);
     }
 }
-/// 最后一遍：按定下的尺寸给每个项目排版、算位置。返回内容范围（滚动尺寸；还没移植 Taffy 的可滚动溢出，先给零）
-fn finalLayoutPass(tree: anytype, lines: []FlexLine, constants: *const Constants) Error!Size(f32) {
+/// 最后一遍：按定下的尺寸给每个项目排版、算位置。返回流内项目的可滚动溢出（内边距盒坐标）
+fn finalLayoutPass(tree: anytype, lines: []FlexLine, constants: *const Constants) Error!Rect(f32) {
     const dir = constants.dir;
     const rtl = constants.layout_direction.isRtl();
+    const container: types.OverflowContainer = .{ .parent_is_scroll_container = constants.is_scroll_container, .parent_size = constants.paddingBoxSize(), .reversed = constants.scrollOriginReversed(), .padding = constants.padding };
+    var overflow = types.zero_rect;
     var total_offset_cross = if (constants.is_column and rtl) constants.container_size.width - constants.content_box_inset.crossEnd(dir) else constants.content_box_inset.crossStart(dir);
     for (0..lines.len) |k| {
         const line = &lines[if (constants.is_wrap_reverse) lines.len - 1 - k else k];
@@ -1171,15 +1195,28 @@ fn finalLayoutPass(tree: anytype, lines: []FlexLine, constants: *const Constants
         const n = line.items.len;
         for (0..n) |i| {
             const item = &line.items[if (dir.isReverse()) n - 1 - i else i];
-            try layoutFlexItem(tree, item, &total_offset_main, total_offset_cross, line.offset_cross, constants);
+            overflow = types.unionRect(overflow, try layoutFlexItem(tree, item, &total_offset_main, total_offset_cross, line.offset_cross, constants, container));
         }
         if (!is_rtl_column) total_offset_cross += line.offset_cross + line.cross_size;
     }
-    return types.zero_size;
+    // RTL：滚动原点在右，溢出区至少到内边距盒的右边
+    const client_w = @max(constants.container_size.width - constants.border.horizontalSum() - constants.scrollbar_gutter.x, 0);
+    if (rtl) overflow = types.unionRect(overflow, .{ .left = 0, .right = client_w, .top = 0, .bottom = 0 });
+    // 滚动容器自己的末端内边距属于滚动区
+    if (constants.is_scroll_container) {
+        const inset = constants.content_box_inset;
+        overflow = types.unionRect(overflow, .{
+            .left = if (rtl) @min(client_w - (inset.left - constants.border.left - constants.scrollbar_gutter.x), 0) else 0,
+            .right = if (rtl) client_w else inset.right - constants.border.right - constants.scrollbar_gutter.x,
+            .top = 0,
+            .bottom = inset.bottom - constants.border.bottom - constants.scrollbar_gutter.y,
+        });
+    }
+    return overflow;
 }
 
-/// 给一个项目做最终排版并记下它的位置
-fn layoutFlexItem(tree: anytype, item: *FlexItem, total_offset_main: *f32, total_offset_cross: f32, line_offset_cross: f32, constants: *const Constants) Error!void {
+/// 给一个项目做最终排版并记下它的位置；返回它对容器可滚动溢出的贡献
+fn layoutFlexItem(tree: anytype, item: *FlexItem, total_offset_main: *f32, total_offset_cross: f32, line_offset_cross: f32, constants: *const Constants, container: types.OverflowContainer) Error!Rect(f32) {
     const dir = constants.dir;
     const avail = maybeSub(constants.container_size, item.margin.sumAxes());
     const out = try performChildLayoutDefiniteness(tree, item.node, .{ .width = item.target_size.width, .height = item.target_size.height }, itemKnownDimensionDefiniteness(constants, item), constants.node_inner_size, .{ .width = .{ .definite = @max(avail.width, 0) }, .height = .{ .definite = @max(avail.height, 0) } }, .content_size);
@@ -1204,12 +1241,13 @@ fn layoutFlexItem(tree: anytype, item: *FlexItem, total_offset_main: *f32, total
     else
         total_offset_main.* + item.offset_main + item.margin.mainStart(dir) + inner_baseline;
 
+    const location: Point(f32) = if (dir.isRow()) .{ .x = offset_main, .y = offset_cross } else .{ .x = offset_cross, .y = offset_main };
     tree.setUnroundedLayout(item.node, .{
         .order = item.order,
         .size = size,
-        .content_size = out.content_size,
+        .scrollable_overflow = out.scrollable_overflow,
         .scrollbar_size = .{ .width = if (item.overflow.y == .scroll) item.scrollbar_width else 0, .height = if (item.overflow.x == .scroll) item.scrollbar_width else 0 },
-        .location = if (dir.isRow()) .{ .x = offset_main, .y = offset_cross } else .{ .x = offset_cross, .y = offset_main },
+        .location = location,
         .padding = item.padding,
         .border = item.border,
         .margin = item.margin,
@@ -1217,6 +1255,8 @@ fn layoutFlexItem(tree: anytype, item: *FlexItem, total_offset_main: *f32, total
 
     const advance = item.offset_main + item.margin.mainSum(dir) + size.main(dir);
     if (is_rtl_row) total_offset_main.* -= advance else total_offset_main.* += advance;
+    const in_padding_box: Point(f32) = .{ .x = location.x - constants.padding_box_inset.left, .y = location.y - constants.padding_box_inset.top };
+    return types.overflowContribution(in_padding_box, size, out.scrollable_overflow.rect, item.border, item.overflow, container, item.margin);
 }
 
 // ─── 绝对定位的子节点 ───
@@ -1408,8 +1448,8 @@ const OofAxis = struct {
 };
 
 /// 排这个容器的绝对定位子节点：静态位置按弹性盒的对齐规则（justify-content / align-self），
-/// 尺寸和位置按 css-position-3（Taffy `collect_oof_candidates` + `layout_oof_box`）
-fn layoutAbsoluteChildren(tree: anytype, node: NodeId, constants: *const Constants) Error!void {
+/// 尺寸和位置按 css-position-3（Taffy `collect_oof_candidates` + `layout_oof_box`）。返回它们对可滚动溢出的贡献
+fn layoutAbsoluteChildren(tree: anytype, node: NodeId, constants: *const Constants) Error!Rect(f32) {
     const dir = constants.dir;
     const rtl = constants.layout_direction.isRtl();
     const main_is_rtl = constants.is_row and rtl;
@@ -1426,6 +1466,10 @@ fn layoutAbsoluteChildren(tree: anytype, node: NodeId, constants: *const Constan
     const area_offset = Point(f32){ .x = constants.padding_box_inset.left, .y = constants.padding_box_inset.top };
 
     const container_style = tree.style(node);
+    // 绝对定位盒子的溢出贡献：在定位区域坐标里，不加容器内边距
+    const container: types.OverflowContainer = .{ .parent_is_scroll_container = constants.is_scroll_container, .parent_size = area_size, .reversed = if (constants.is_scroll_container) constants.scrollOriginReversed() else .{ .x = false, .y = false }, .padding = types.zero_rect };
+    var overflow = types.zero_rect;
+    if (rtl) overflow.right = @max(area_size.width, 0);
     for (0..tree.childCount(node)) |order| {
         const child = tree.childAt(node, order);
         const st = tree.style(child);
@@ -1471,12 +1515,14 @@ fn layoutAbsoluteChildren(tree: anytype, node: NodeId, constants: *const Constan
         sp_y.start -= area_offset.y;
         sp_y.end -= area_offset.y;
 
-        try layoutOofBox(tree, child, @intCast(order), st, area_size, area_offset, container_style.direction, container_style.overflow, sp_x, sp_y);
+        const l = try layoutOofBox(tree, child, @intCast(order), st, area_size, area_offset, container_style.direction, container_style.overflow, sp_x, sp_y);
+        overflow = types.unionRect(overflow, types.overflowContribution(.{ .x = l.location.x - area_offset.x, .y = l.location.y - area_offset.y }, l.size, l.scrollable_overflow.rect, l.border, st.overflow, container, types.zero_rect));
     }
+    return overflow;
 }
 
-/// 按包含块给一个绝对定位盒子定尺寸和位置并记下布局
-fn layoutOofBox(tree: anytype, child: NodeId, order: u32, st: *const Style, area_size: Size(f32), area_offset: Point(f32), direction: types.Direction, container_overflow: Point(types.Overflow), sp_x: StaticPosition, sp_y: StaticPosition) Error!void {
+/// 按包含块给一个绝对定位盒子定尺寸和位置并记下布局（也返回它）
+fn layoutOofBox(tree: anytype, child: NodeId, order: u32, st: *const Style, area_size: Size(f32), area_offset: Point(f32), direction: types.Direction, container_overflow: Point(types.Overflow), sp_x: StaticPosition, sp_y: StaticPosition) Error!Layout {
     const w = area_size.width;
     const h = area_size.height;
     const ratio = st.aspect_ratio;
@@ -1557,16 +1603,18 @@ fn layoutOofBox(tree: anytype, child: NodeId, order: u32, st: *const Style, area
 
     const hm = horizontal.resolveMargins(final_size.width);
     const vm = vertical.resolveMargins(final_size.height);
-    tree.setUnroundedLayout(child, .{
+    const layout: Layout = .{
         .order = order,
         .size = final_size,
-        .content_size = out.content_size,
+        .scrollable_overflow = out.scrollable_overflow,
         .scrollbar_size = .{ .width = if (st.overflow.y == .scroll) st.scrollbar_width else 0, .height = if (st.overflow.x == .scroll) st.scrollbar_width else 0 },
         .location = .{ .x = horizontal.position(final_size.width, hm) + area_offset.x, .y = vertical.position(final_size.height, vm) + area_offset.y },
         .padding = padding,
         .border = border,
         .margin = .{ .left = hm[0], .right = hm[1], .top = vm[0], .bottom = vm[1] },
-    });
+    };
+    tree.setUnroundedLayout(child, layout);
+    return layout;
 }
 
 /// 绝对定位盒子尺寸样式里的尺寸关键字：拉伸尺寸是包含块减掉偏移和外边距

@@ -177,7 +177,7 @@ zig-world/
 - [x] 排版：弹性盒移植自 Taffy 0.16（`src/ui/layout/`：样式和几何、弹性算法含尺寸关键字和基线对齐、缓存、叶子、取整）。
   自己定的：绝对定位的包含块总是父节点（界面里每个节点都是包含块），由父弹性容器自己排，不走 Taffy 0.16 的候选上浮；样式是一个具体结构；临时数组从树给的分配器拿（界面内核给帧 arena）。
   和 Chrome 对照：Taffy 的 2760 个弹性盒 XML 用例里 2552 个全过；跳过 208 个（flex-wrap: balance 136、块布局 44、网格 20、中间节点 position: static 8）。
-- [ ] 可滚动溢出（滚动区的内容尺寸，Taffy `scrollable_overflow.rs`）：现在弹性容器报 0，叶子报内容尺寸；接下来补，20 个用例里有滚动尺寸的期望值可以对照。
+- [x] 可滚动溢出（滚动区的内容范围、`Layout.scrollWidth/scrollHeight`，移植自 Taffy `scrollable_overflow.rs`；反向标记单独存，不塞符号位）：用例里 72 个节点的滚动尺寸和 Chrome 一致。
 
 ### Z7 热重载和开发循环（约 1.5 天）
 - 界面代码编成 DLL（`export fn update(state, ui) callconv(.c)`），换库时状态按字段名搬迁；编译失败保留旧代码并出横幅。

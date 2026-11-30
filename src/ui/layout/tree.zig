@@ -216,7 +216,22 @@ pub fn computeLeaf(inputs: LayoutInput, style: *const types.Style, measure: anyt
     const clamped = types.maybeClamp(types.unwrapOrSize(types.orSize(inputs.known_dimensions, node_size), .{ .width = measured.width + inset.horizontalSum(), .height = measured.height + inset.verticalSum() }), min_size, max_size);
     var size = Size(f32){ .width = clamped.width, .height = @max(clamped.height, if (aspect_ratio) |r| clamped.width / r else 0) };
     size = types.maybeMax(size, Size(?f32){ .width = pb_sum.width, .height = pb_sum.height });
-    return .{ .size = size, .content_size = .{ .width = padding.left + measured.width, .height = padding.top + measured.height } };
+
+    // 可滚动溢出：内容从起始内边距开始；滚动容器把末端内边距也算进去，非滚动容器不算
+    const scroll = style.overflow.x.isScrollContainer() or style.overflow.y.isScrollContainer();
+    const rtl = style.direction.isRtl();
+    const gutter_x: f32 = if (style.overflow.y == .scroll) style.scrollbar_width else 0;
+    const gutter_y: f32 = if (style.overflow.x == .scroll) style.scrollbar_width else 0;
+    const client_w = @max(size.width - border.horizontalSum() - gutter_x, 0);
+    const content_end = (if (rtl) padding.right else padding.left) + measured.width + (if (scroll) (if (rtl) padding.left else padding.right) else 0);
+    const rect: types.Rect(f32) = .{
+        .left = if (rtl) @min(client_w - content_end, 0) else 0,
+        .right = if (rtl) client_w else content_end,
+        .top = 0,
+        .bottom = padding.top + measured.height + (if (scroll) padding.bottom else 0),
+    };
+    const padding_box = Size(f32){ .width = size.width - border.horizontalSum() - gutter_x, .height = size.height - border.verticalSum() - gutter_y };
+    return .{ .size = size, .scrollable_overflow = types.finalizeOverflow(rect, padding_box, .{ .x = rtl, .y = false }, scroll) };
 }
 
 fn leafAvailable(known: ?f32, available: AvailableSpace, node_size: ?f32, min: ?f32, max: ?f32, inset: f32) AvailableSpace {
@@ -257,7 +272,7 @@ pub fn computeRootLayout(tree: anytype, root: NodeId, available_space: Size(Avai
     tree.setUnroundedLayout(root, .{
         .location = location,
         .size = out.size,
-        .content_size = out.content_size,
+        .scrollable_overflow = out.scrollable_overflow,
         .scrollbar_size = .{ .width = if (st.overflow.y == .scroll) st.scrollbar_width else 0, .height = if (st.overflow.x == .scroll) st.scrollbar_width else 0 },
         .padding = padding,
         .border = border,
@@ -283,6 +298,8 @@ fn roundInner(tree: anytype, node: NodeId, cx: f32, cy: f32) void {
     l.scrollbar_size = .{ .width = round(u.scrollbar_size.width), .height = round(u.scrollbar_size.height) };
     l.border = roundEdges(u.border, u.size, x, y);
     l.padding = roundEdges(u.padding, u.size, x, y);
+    const o = u.scrollable_overflow.rect;
+    l.scrollable_overflow.rect = .{ .left = round(x + o.left) - round(x), .right = round(x + o.right) - round(x), .top = round(y + o.top) - round(y), .bottom = round(y + o.bottom) - round(y) };
     tree.setFinalLayout(node, l);
     // 绝对定位子节点的包含块是父节点，位置也相对父节点，和流内子节点一样递归
     for (0..tree.childCount(node)) |i| roundInner(tree, tree.childAt(node, i), x, y);

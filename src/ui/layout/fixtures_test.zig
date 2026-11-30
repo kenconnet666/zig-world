@@ -294,6 +294,9 @@ fn availableOf(s: ?[]const u8) AvailableSpace {
     return .{ .definite = num(v[0 .. v.len - 2]) };
 }
 
+/// 比过滚动尺寸的节点数（报告用）
+var scroll_checks: usize = 0;
+
 /// 逐节点比较；不一致时把第一处写进 msg
 fn compare(t: *TestTree, n: NodeId, x: *const Element, rounding: bool, path: []const u8, msg: *std.ArrayList(u8), a: std.mem.Allocator) !bool {
     const l = if (rounding) t.nodes.items[n].final else t.nodes.items[n].unrounded;
@@ -305,6 +308,14 @@ fn compare(t: *TestTree, n: NodeId, x: *const Element, rounding: bool, path: []c
         try msg.print(a, "{s}: expected x{d} y{d} w{d} h{d}, got x{d} y{d} w{d} h{d}", .{ path, ex, ey, ew, eh, l.location.x, l.location.y, l.size.width, l.size.height });
         return false;
     }
+    // 有滚动尺寸期望值的也比（能滚多远）
+    if (x.attr("scroll_width")) |sw| if (x.attr("scroll_height")) |sh| {
+        scroll_checks += 1;
+        if (@abs(l.scrollWidth() - num(sw)) >= 0.1 or @abs(l.scrollHeight() - num(sh)) >= 0.1) {
+            try msg.print(a, "{s}: expected scroll {s}x{s}, got {d}x{d}", .{ path, sw, sh, l.scrollWidth(), l.scrollHeight() });
+            return false;
+        }
+    };
     const kids = t.nodes.items[n].children;
     if (kids.len != x.children.len) return error.ShapeMismatch;
     for (kids, x.children, 0..) |k, xc, i| {
@@ -388,7 +399,7 @@ test "和 Chrome 对照：Taffy 的弹性盒用例" {
             if (failed <= 40) std.debug.print("FAIL {s}: {s}\n", .{ name, why });
         } else passed += 1;
     }
-    std.debug.print("taffy flex fixtures: {d} passed, {d} failed, {d} skipped (of {d})\n", .{ passed, failed, skipped, names.items.len });
+    std.debug.print("taffy flex fixtures: {d} passed, {d} failed, {d} skipped (of {d}); scroll sizes checked on {d} nodes\n", .{ passed, failed, skipped, names.items.len, scroll_checks });
     for (skip_counts.keys(), skip_counts.values()) |k, v| std.debug.print("  skipped {d}: {s}\n", .{ v, k });
     try std.testing.expectEqual(0, failed);
 }

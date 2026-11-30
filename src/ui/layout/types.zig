@@ -545,11 +545,71 @@ pub const Baselines = struct {
     pub const none: Baselines = .{};
 };
 
+/// 可滚动溢出区（css-overflow-3 §2.2）：内容（子孙的边框盒加上它们没裁掉的溢出）的外包围矩形，
+/// 坐标相对节点的内边距盒左上角。reversed 是这个方向的滚动原点在右 / 下（RTL、反向的弹性方向）。
+/// 和 Taffy 不同：reversed 单独存，不塞进 right / bottom 的符号位
+pub const ScrollableOverflow = struct {
+    rect: Rect(f32) = zero_rect,
+    reversed: Point(bool) = .{ .x = false, .y = false },
+};
+
+pub fn unionRect(a: Rect(f32), b: Rect(f32)) Rect(f32) {
+    return .{ .left = @min(a.left, b.left), .right = @max(a.right, b.right), .top = @min(a.top, b.top), .bottom = @max(a.bottom, b.bottom) };
+}
+
+/// 父容器给子节点算溢出贡献时要的几何
+pub const OverflowContainer = struct {
+    /// 父节点是滚动容器：裁掉完全在滚动原点之前的内容，末端内边距算进去
+    parent_is_scroll_container: bool,
+    /// 父节点内边距盒的尺寸（不含滚动条槽）
+    parent_size: Size(f32),
+    reversed: Point(bool),
+    padding: Rect(f32),
+};
+
+/// 一个子节点对父节点可滚动溢出区的贡献（location 和结果都在父节点内边距盒坐标里）。
+/// 子节点自己的溢出只在它让溢出传出去的方向上传：滚动容器只贡献边框盒，非滚动容器 clip 只裁自己那个方向。
+/// 完全在滚动原点之前的盒子不算（只在父节点是滚动容器时）。移植自 Taffy `scrollable_overflow.rs`
+pub fn overflowContribution(location: Point(f32), size: Size(f32), child_overflow: Rect(f32), border: Rect(f32), overflow: Point(Overflow), container: OverflowContainer, margin: Rect(f32)) Rect(f32) {
+    // 子节点的溢出相对它的内边框边，先加上边框
+    const r: Rect(f32) = .{ .left = child_overflow.left + border.left, .right = child_overflow.right + border.left, .top = child_overflow.top + border.top, .bottom = child_overflow.bottom + border.top };
+    const scroll = overflow.x.isScrollContainer() or overflow.y.isScrollContainer();
+    const px = !scroll and overflow.x == .visible;
+    const py = !scroll and overflow.y == .visible;
+    const end_w = if (px) @max(size.width, r.right) else size.width;
+    const end_h = if (py) @max(size.height, r.bottom) else size.height;
+    if (end_w <= 0 or end_h <= 0) return zero_rect;
+    const c: Rect(f32) = .{
+        .left = location.x + (if (px) @min(0, r.left) else 0),
+        .right = location.x + end_w,
+        .top = location.y + (if (py) @min(0, r.top) else 0),
+        .bottom = location.y + end_h,
+    };
+    if (!container.parent_is_scroll_container) return c;
+    const unreachable_box = (if (container.reversed.x) c.left >= container.parent_size.width else c.right <= 0) or
+        (if (container.reversed.y) c.top >= container.parent_size.height else c.bottom <= 0);
+    if (unreachable_box) return zero_rect;
+    // 滚动容器里末端内边距扩展的是子节点的外边距边
+    var p = c;
+    if (container.reversed.x) p.left = @min(p.left, location.x - @max(0, container.padding.left + margin.left)) else p.right = @max(p.right, location.x + size.width + @max(0, container.padding.right + margin.right));
+    if (container.reversed.y) p.top = @min(p.top, location.y - @max(0, container.padding.top + margin.top)) else p.bottom = @max(p.bottom, location.y + size.height + @max(0, container.padding.bottom + margin.bottom));
+    return p;
+}
+
+/// 算法累计的溢出矩形定稿：只有滚动容器裁掉滚不到的那一侧（size 是内边距盒）
+pub fn finalizeOverflow(rect: Rect(f32), size: Size(f32), reversed: Point(bool), is_scroll_container: bool) ScrollableOverflow {
+    if (!is_scroll_container) return .{ .rect = rect };
+    var r = rect;
+    if (reversed.x) r.right = @min(r.right, @max(size.width, 0)) else r.left = 0;
+    if (reversed.y) r.bottom = @min(r.bottom, @max(size.height, 0)) else r.top = 0;
+    return .{ .rect = r, .reversed = reversed };
+}
+
 /// 排版算法的结果
 pub const LayoutOutput = struct {
     size: Size(f32),
-    /// 内容（子孙的边框盒）占到的范围，滚动区用它算可滚动尺寸
-    content_size: Size(f32) = zero_size,
+    /// 可滚动溢出区（滚动区用它算能滚多远）
+    scrollable_overflow: ScrollableOverflow = .{},
     baselines: Baselines = .none,
 
     pub const hidden: LayoutOutput = .{ .size = zero_size };
@@ -565,7 +625,7 @@ pub const Layout = struct {
     order: u32 = 0,
     location: Point(f32) = zero_point,
     size: Size(f32) = zero_size,
-    content_size: Size(f32) = zero_size,
+    scrollable_overflow: ScrollableOverflow = .{},
     scrollbar_size: Size(f32) = zero_size,
     border: Rect(f32) = zero_rect,
     padding: Rect(f32) = zero_rect,
@@ -573,6 +633,18 @@ pub const Layout = struct {
 
     pub fn withOrder(order: u32) Layout {
         return .{ .order = order };
+    }
+
+    /// 横向能滚多远：内容范围减掉内边距盒的宽，不小于 0
+    pub fn scrollWidth(l: Layout) f32 {
+        if (l.scrollable_overflow.reversed.x) return -l.scrollable_overflow.rect.left;
+        return @max(0, l.scrollable_overflow.rect.right + @min(l.scrollbar_size.width, l.size.width) - l.size.width + l.border.left + l.border.right);
+    }
+
+    /// 纵向能滚多远
+    pub fn scrollHeight(l: Layout) f32 {
+        if (l.scrollable_overflow.reversed.y) return -l.scrollable_overflow.rect.top;
+        return @max(0, l.scrollable_overflow.rect.bottom + @min(l.scrollbar_size.height, l.size.height) - l.size.height + l.border.top + l.border.bottom);
     }
 };
 
