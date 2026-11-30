@@ -37,7 +37,6 @@ pub const Color = enum(u8) {
     success, success_hover, success_contrast, success_soft, success_soft_hover, success_text, success_border,
     warning, warning_hover, warning_contrast, warning_soft, warning_soft_hover, warning_text, warning_border,
     danger, danger_hover, danger_contrast, danger_soft, danger_soft_hover, danger_text, danger_border,
-    _,
 };
 
 pub const Sx = packed struct(u128) {
