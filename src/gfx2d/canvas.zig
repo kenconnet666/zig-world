@@ -91,6 +91,51 @@ pub const Sector = struct {
     }
 };
 
+/// 已经登记进 bindless 表的贴图（格式 R8G8B8A8_SRGB，像素是预乘过的：见 `render.premultiplySrgb`）
+pub const Texture = struct {
+    /// bindless 表里的采样图像下标
+    index: u32,
+    width: u32,
+    height: u32,
+};
+
+/// 位图怎么放进框里（和 CSS object-fit 一致）
+pub const ImageFit = enum {
+    cover,
+    contain,
+    fill,
+    none,
+    scale_down,
+
+    fn fitted(f: ImageFit, bounds: Rect, natural: Vec2) Rect {
+        const fx = bounds.width() / natural[0];
+        const fy = bounds.height() / natural[1];
+        const s: f32 = switch (f) {
+            .fill => return bounds,
+            .cover => @max(fx, fy),
+            .contain => @min(fx, fy),
+            .none => 1,
+            .scale_down => @min(1, fx, fy),
+        };
+        const extent = natural * @as(Vec2, @splat(s));
+        return .fromOriginSize(bounds.center() - extent * @as(Vec2, @splat(0.5)), extent);
+    }
+};
+
+/// 位图在框里的取景：缩放、平移（原图固有尺寸的单位）、顺时针转几个直角
+pub const ImageView = struct {
+    fit: ImageFit = .cover,
+    zoom: f32 = 1,
+    pan: Vec2 = .{ 0, 0 },
+    quarter_turns: u2 = 0,
+
+    pub fn naturalSize(v: ImageView, t: Texture) Vec2 {
+        const w: f32 = @floatFromInt(t.width);
+        const h: f32 = @floatFromInt(t.height);
+        return if (v.quarter_turns % 2 == 1) .{ h, w } else .{ w, h };
+    }
+};
+
 /// 一个图元，和着色器 shaders/canvas.slang 里的 `Prim` 一一对应（128 字节）。渲染器整块上传，不读里面的值
 pub const Prim = extern struct {
     rect: [4]f32 = @splat(0),
@@ -232,6 +277,11 @@ pub const Canvas = struct {
 
     pub fn clip(c: *const Canvas) Rect {
         return c.clips.getLastOrNull() orelse .{ .max = c.size };
+    }
+
+    /// 局部矩形有没有部分落在当前裁剪区里：一行字、一个节点整体在屏外时调用方整个跳过（比逐个图元剔除省得多）
+    pub fn visible(c: *const Canvas, r: Rect) bool {
+        return !c.mapRect(r).inflate(1).intersect(c.clip()).isEmpty();
     }
 
     fn push(c: *Canvas, p: Prim) void {
@@ -386,6 +436,30 @@ pub const Canvas = struct {
         const off = c.point(xf.translate);
         const pv = c.point(pivot);
         c.push(.{ .rect = (Rect{ .min = mn, .max = mx }).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = .{ xf.scale[0] * c.scale, xf.scale[1] * c.scale, off[0], off[1] }, .extra = .{ co, s, pv[0], pv[1] }, .info = .{ kind_path, id.word, 0, 1 } });
+    }
+
+    /// 位图：框和圆角是当前画布坐标；原图一个像素不缩放时占 pixel_scale 个坐标单位。超出框的部分裁掉
+    pub fn image(c: *Canvas, bounds: Rect, tex: Texture, view: ImageView, pixel_scale: f32, radii: Radii, opacity: f32) void {
+        if (!std.math.isFinite(view.zoom) or view.zoom <= 0 or !finite(view.pan) or bounds.isEmpty() or !finite(bounds.min) or !finite(bounds.max)) return;
+        if (!std.math.isFinite(pixel_scale) or pixel_scale <= 0 or !std.math.isFinite(opacity) or opacity <= 0 or tex.width == 0 or tex.height == 0) return;
+        const natural = view.naturalSize(tex) * @as(Vec2, @splat(pixel_scale));
+        const extent = view.fit.fitted(.fromOriginSize(.{ 0, 0 }, bounds.size()), natural).size() * @as(Vec2, @splat(view.zoom));
+        const placed = c.mapRect(.fromOriginSize(bounds.center() + view.pan * @as(Vec2, @splat(pixel_scale)) - extent * @as(Vec2, @splat(0.5)), extent));
+        const frame = c.mapRect(bounds);
+        const shown = placed.intersect(frame);
+        if (shown.isEmpty() or !finite(placed.size())) return;
+        const max_radius = 0.5 * @min(frame.width(), frame.height());
+        var rr = radii.array();
+        for (&rr) |*r| r.* = std.math.clamp(r.* * c.scale, 0, max_radius);
+        c.push(.{
+            .rect = shown.toArray(),
+            .clip = c.clip().toArray(),
+            .radii = rr,
+            .params = placed.toArray(),
+            .extra = frame.toArray(),
+            .color = .{ @floatFromInt(view.quarter_turns), 0, 0, @min(opacity, 1) },
+            .info = .{ kind_bitmap, tex.index, tex.width, tex.height },
+        });
     }
 };
 

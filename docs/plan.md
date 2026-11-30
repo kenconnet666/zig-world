@@ -163,6 +163,10 @@ zig-world/
 - 画布：从 world_engine `world-canvas` 移植（图元、裁剪、按覆盖范围剔除）。
 - 渲染：从 `world-render2d` 移植（实例化矩形、圆角 SDF、边框、阴影、图片），Slug 矢量文字（参考 `C:\code\refs\Slug` 和 C# 版着色器）。
 - 验收：截图和 Rust 版逐像素比较（容差内）；一万行文字绘制录制 < 1 ms。
+- [x] 画布（`src/gfx2d/`）：矩形（圆角、边框、线性渐变、光带）、水波纹、线段、横 / 竖条带、扇区和圆弧、阴影、路径（Slug）、旋转路径、位图（object-fit、缩放平移、直角旋转、圆角）；变换和裁剪栈、录制时剔除、`visible` 整行剔除。
+- [x] 渲染（`render.zig` + `shaders/canvas.slang`）：一次实例化绘制；路径数据只追加同步、放不下翻倍换缓冲。位图改成 bindless sRGB 贴图 + 硬件采样（自己定的：贴图存“线性预乘后编码成 sRGB”，解码即线性预乘色，和 Rust 版手算的结果一致，省掉着色器里的四次取像素和 pow）。
+- [x] 验收（本机）：world_engine `render2d` 的三个实机像素测试（图表图元和条带接缝、位图、水波纹）移植过来，断言的像素值和 Rust 版一致，全过、验证层 0 报错；一万行文字在滚动区里录制（按行剔除）中位数 0.198 ms（ReleaseFast，`zig build run-canvas-demo -- --bench`；不按行、逐字形剔除是 16.7 ms，花在演示里逐字查哈希表上，整形做完后字形串会缓存）。演示场景 2560×1400 下 GPU 0.2 ms。
+- [ ] 离屏快照（Rust 版的 `capture_offscreen` / `render_snapshot`，导出图片用）、COLR v1 要的径向 / 锥形渐变：用到时加。
 
 ### Z6 界面内核（约 4 天，最关键）
 - 原型变正式：`Core` / `kit.Ui` 分开（§3.2）；节点按列存；Div 属性模型、主题 → provider → 调用方的合并、部件透传、属性指针 + 配方缓存、分组按字节向量合并（原型已验证）。

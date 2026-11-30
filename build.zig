@@ -7,7 +7,8 @@ const jolt_build = @import("third_party/jolt/build_jolt.zig");
 fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
     const cmd = b.addSystemCommand(&.{slangc});
     cmd.addFileArg(b.path(source));
-    cmd.addArgs(&.{ "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-o" });
+    // 41012：用到导数、贴图查询等能力时 Slang 自动升 profile 的提示（本机都支持），关掉免得每次构建刷屏
+    cmd.addArgs(&.{ "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-warnings-disable", "41012", "-o" });
     return cmd.addOutputFileArg(b.fmt("{s}.spv", .{std.fs.path.stem(source)}));
 }
 
@@ -91,10 +92,18 @@ pub fn build(b: *std.Build) void {
 
     // ─── gfx2d：二维画布和它的 Vulkan 渲染 ───
     const gfx2d = b.createModule(.{ .root_source_file = b.path("src/gfx2d/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text } } });
+    // platform 只有实机测试用（开窗口、建交换链）
+    gfx2d.addImport("platform", platform);
+    gfx2d.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "shaders/canvas.slang") });
     const run_gfx2d_tests = b.addRunArtifact(b.addTest(.{ .root_module = gfx2d, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_gfx2d_tests.step);
     b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
     check(b, check_step, gfx2d);
+    const canvas_demo = b.addExecutable(.{ .name = "canvas-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/canvas-demo/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "math", .module = math } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const run_canvas_demo = b.addRunArtifact(canvas_demo);
+    run_canvas_demo.addPassthruArgs();
+    run_canvas_demo.setCwd(b.path("."));
+    b.step("run-canvas-demo", "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）").dependOn(&run_canvas_demo.step);
 
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
     const gen_vk_module = b.createModule(.{ .root_source_file = b.path("tools/gen/vk/main.zig"), .target = target, .optimize = optimize });

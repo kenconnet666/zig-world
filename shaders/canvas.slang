@@ -1,0 +1,364 @@
+// 二维画布：一个实例一个图元（圆角矩形、阴影、矢量路径），一次绘制画完，按实例顺序叠放。
+// 所有坐标是物理像素，左上角为原点、y 向下；颜色是线性空间、预乘透明度。
+//
+// 矢量路径用 Slug 算法（Eric Lengyel，MIT / Apache-2.0，专利已捐给公有领域；参考实现见 C:\code\refs\Slug）。
+// 和参考实现的不同：曲线和条带数据放在存储缓冲区里按设备地址读（不用贴图），控制点用 f32，
+// 一条曲线的三个控制点连续存放；路径的 em 坐标由实例里的缩放和平移从像素坐标反算（界面里没有旋转，不需要动态外扩）。
+//
+// 移植自 world_engine `crates/render2d/shaders/canvas.slang`。和 Rust 版不同（自己定的）：位图是 bindless 表里的 sRGB 贴图，
+// 硬件采样（解 sRGB + 双线性），不再按设备地址读像素、在着色器里手算；贴图里存的是“线性空间预乘后再编码成 sRGB”的值，
+// 解码后正好是线性预乘色，插值时透明边缘不会混入不可见像素的颜色。
+
+static const uint KIND_RECT = 0;
+static const uint KIND_SHADOW = 1;
+static const uint KIND_PATH = 2;
+static const uint KIND_LINE = 3;
+static const uint KIND_BAND = 4;
+static const uint KIND_ARC = 5;
+static const uint KIND_BITMAP = 6;
+
+// 和 src/gfx2d/canvas.zig 的 Prim 一一对应，每个字段 16 字节对齐
+struct Prim
+{
+    float4 rect;    // 盒子：x0 y0 x1 y1
+    float4 clip;    // 裁剪矩形：x0 y0 x1 y1
+    float4 color;   // 填充色 / 阴影色 / 路径颜色
+    float4 color2;  // 渐变终点色
+    float4 radii;   // 矩形和阴影：四个圆角 tl tr br bl；路径：em → 像素的缩放 sx sy 和平移 tx ty
+    float4 params;  // 矩形：边框宽、渐变角度（弧度）；阴影：模糊半径、扩展
+    float4 extra;   // 矩形：边框颜色
+    uint4 info;     // kind、路径记录的起点（words 里的下标）/ 贴图下标、是否渐变、保留
+};
+
+// 和 src/gfx2d/render.zig 的 Push 一一对应
+struct Push
+{
+    Prim* prims;
+    float* curves;  // 每条曲线 6 个 float：p1 p2 p3
+    uint* words;    // 路径记录：条带表和曲线下标
+    float2 viewport;
+    uint sampler;   // 位图用的采样器（bindless 表里的下标）
+};
+
+[[vk::push_constant]] ConstantBuffer<Push> pc;
+[[vk::binding(0, 0)]] Texture2D textures[];
+[[vk::binding(1, 0)]] SamplerState samplers[];
+
+struct VOut
+{
+    float4 pos : SV_Position;
+    float2 px : PIXEL;
+    float2 em : EM;
+    nointerpolation uint id : PRIM;
+};
+
+[shader("vertex")]
+VOut vsMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
+{
+    Prim p = pc.prims[iid];
+    // 外扩一个像素给抗锯齿；阴影按模糊范围外扩
+    float margin = 1.0;
+    if (p.info.x == KIND_SHADOW)
+        margin = p.params.x * 1.5 + p.params.y + 1.0;
+    float4 r = float4(p.rect.xy - margin, p.rect.zw + margin);
+    // 四边形先裁到裁剪矩形里，少画被裁掉的像素
+    r = float4(max(r.xy, p.clip.xy), min(r.zw, p.clip.zw));
+
+    // 两个三角形：0 1 2 / 1 3 2，角的编号 bit0 是 x、bit1 是 y
+    static const uint corners[6] = { 0, 1, 2, 1, 3, 2 };
+    uint c = corners[vid];
+    float2 px = float2(((c & 1u) != 0u) ? r.z : r.x, ((c & 2u) != 0u) ? r.w : r.y);
+
+    VOut o;
+    o.pos = float4(px / pc.viewport * 2.0 - 1.0, 0.0, 1.0);
+    o.px = px;
+    float2 samplePx = px;
+    if (p.info.x == KIND_PATH && p.info.w != 0) {
+        float2 d = px - p.extra.zw;
+        samplePx = p.extra.zw + float2(dot(d, p.extra.xy), dot(d, float2(-p.extra.y, p.extra.x)));
+    }
+    o.em = p.info.x == KIND_PATH ? (samplePx - p.radii.zw) / p.radii.xy : float2(0.0);
+    o.id = iid;
+    return o;
+}
+
+// 圆角矩形的有向距离（iq 的写法）：p 相对中心，b 是半宽高，r 是四个圆角 tl tr br bl
+float sdRoundBox(float2 p, float2 b, float4 r)
+{
+    float rr = (p.x > 0.0) ? ((p.y > 0.0) ? r.z : r.y) : ((p.y > 0.0) ? r.w : r.x);
+    float2 q = abs(p) - b + rr;
+    return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - rr;
+}
+
+float4 shadeRect(Prim p, float2 px)
+{
+    float2 center = (p.rect.xy + p.rect.zw) * 0.5;
+    float2 half = (p.rect.zw - p.rect.xy) * 0.5;
+    float2 q = px - center;
+    float outer = saturate(0.5 - sdRoundBox(q, half, p.radii));
+    if (p.info.w != 0u)
+    {
+        float circle = saturate(0.5 + p.params.z - length(px - p.rect.xy - p.params.xy));
+        return p.color * (outer * circle);
+    }
+    float4 fill = p.color;
+    if (p.info.z == 2u)
+    {
+        float x = q.x / max(half.x * 2.0, 1e-4) + 0.5;
+        fill = lerp(p.color, p.color2, saturate(1.0 - abs(x - p.params.y) / 0.35));
+    }
+    else if (p.info.z == 1u)
+    {
+        float2 dir = float2(cos(p.params.y), sin(p.params.y));
+        float extent = abs(half.x * dir.x) + abs(half.y * dir.y);
+        float t = saturate(dot(q, dir) / max(extent * 2.0, 1e-4) + 0.5);
+        fill = lerp(p.color, p.color2, t);
+    }
+    float bw = p.params.x;
+    if (bw <= 0.0)
+        return fill * outer;
+    float inner = saturate(0.5 - sdRoundBox(q, max(half - bw, float2(0.0)), max(p.radii - bw, float4(0.0))));
+    return fill * inner + p.extra * (outer - inner);
+}
+
+// ---- 阴影：Evan Wallace, "Fast Rounded Rectangle Shadows" ----
+
+float gaussian(float x, float sigma)
+{
+    return exp(-(x * x) / (2.0 * sigma * sigma)) / (2.5066283 * sigma);
+}
+
+float2 erf2(float2 x)
+{
+    float2 s = sign(x);
+    float2 a = abs(x);
+    float2 y = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    y *= y;
+    return s - s / (y * y);
+}
+
+float shadowX(float x, float y, float sigma, float corner, float2 half)
+{
+    float delta = min(half.y - corner - abs(y), 0.0);
+    float curved = half.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    float2 integral = 0.5 + 0.5 * erf2((x + float2(-curved, curved)) * (0.70710678 / sigma));
+    return integral.y - integral.x;
+}
+
+float4 shadeShadow(Prim p, float2 px)
+{
+    float spread = p.params.y;
+    float2 lo = p.rect.xy - spread;
+    float2 hi = p.rect.zw + spread;
+    float sigma = max(p.params.x * 0.5, 0.5);
+    float corner = max(max(p.radii.x, p.radii.y), max(p.radii.z, p.radii.w)) + spread;
+    float2 center = (lo + hi) * 0.5;
+    float2 half = (hi - lo) * 0.5;
+    corner = min(corner, min(half.x, half.y));
+    float2 q = px - center;
+    float low = q.y - half.y;
+    float high = q.y + half.y;
+    float start = clamp(-3.0 * sigma, low, high);
+    float end = clamp(3.0 * sigma, low, high);
+    float step = (end - start) / 4.0;
+    float y = start + step * 0.5;
+    float v = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        v += shadowX(q.x, q.y - y, sigma, corner, half) * gaussian(y, sigma) * step;
+        y += step;
+    }
+    return p.color * v;
+}
+
+// ---- 矢量路径：Slug ----
+
+uint rootCode(float y1, float y2, float y3)
+{
+    uint i1 = asuint(y1) >> 31u;
+    uint i2 = asuint(y2) >> 30u;
+    uint i3 = asuint(y3) >> 29u;
+    uint shift = (i2 & 2u) | (i1 & ~2u);
+    shift = (i3 & 4u) | (shift & ~4u);
+    return (0x2E74u >> shift) & 0x0101u;
+}
+
+float2 solveHoriz(float4 p12, float2 p3)
+{
+    float2 a = p12.xy - p12.zw * 2.0 + p3;
+    float2 b = p12.xy - p12.zw;
+    float ra = 1.0 / a.y;
+    float rb = 0.5 / b.y;
+    float d = sqrt(max(b.y * b.y - a.y * p12.y, 0.0));
+    float t1 = (b.y - d) * ra;
+    float t2 = (b.y + d) * ra;
+    if (abs(a.y) < 1.0 / 65536.0)
+    {
+        t1 = p12.y * rb;
+        t2 = t1;
+    }
+    return float2((a.x * t1 - b.x * 2.0) * t1 + p12.x, (a.x * t2 - b.x * 2.0) * t2 + p12.x);
+}
+
+float2 solveVert(float4 p12, float2 p3)
+{
+    float2 a = p12.xy - p12.zw * 2.0 + p3;
+    float2 b = p12.xy - p12.zw;
+    float ra = 1.0 / a.x;
+    float rb = 0.5 / b.x;
+    float d = sqrt(max(b.x * b.x - a.x * p12.x, 0.0));
+    float t1 = (b.x - d) * ra;
+    float t2 = (b.x + d) * ra;
+    if (abs(a.x) < 1.0 / 65536.0)
+    {
+        t1 = p12.x * rb;
+        t2 = t1;
+    }
+    return float2((a.y * t1 - b.y * 2.0) * t1 + p12.y, (a.y * t2 - b.y * 2.0) * t2 + p12.y);
+}
+
+// 读第 c 条曲线，换成相对采样点的坐标
+void loadCurve(uint c, float2 rc, out float4 p12, out float2 p3)
+{
+    uint o = c * 6u;
+    p12 = float4(pc.curves[o], pc.curves[o + 1u], pc.curves[o + 2u], pc.curves[o + 3u]) - float4(rc, rc);
+    p3 = float2(pc.curves[o + 4u], pc.curves[o + 5u]) - rc;
+}
+
+// 路径记录（words 里从 s 开始）：
+//   [s+0] 横条带数 hb  [s+1] 竖条带数 vb  [s+2..s+3] 条带缩放  [s+4..s+5] 条带偏移
+//   [s+6 ...] 条带表：先 hb 个横条带、再 vb 个竖条带，每个两个字：曲线数、曲线下标表在 words 里的起点
+// 横条带里的曲线按最大 x 从大到小排，竖条带里的按最大 y 从大到小排
+float pathCoverage(uint s, float2 rc, float2 emsPerPixel)
+{
+    float2 ppe = 1.0 / emsPerPixel;
+    uint hb = pc.words[s];
+    uint vb = pc.words[s + 1u];
+    float2 scale = float2(asfloat(pc.words[s + 2u]), asfloat(pc.words[s + 3u]));
+    float2 offset = float2(asfloat(pc.words[s + 4u]), asfloat(pc.words[s + 5u]));
+    int2 band = clamp(int2(rc * scale + offset), int2(0, 0), int2(int(vb) - 1, int(hb) - 1));
+
+    float xcov = 0.0;
+    float xwgt = 0.0;
+    uint h = s + 6u + uint(band.y) * 2u;
+    uint hcount = pc.words[h];
+    uint hlist = pc.words[h + 1u];
+    for (uint k = 0u; k < hcount; k++)
+    {
+        float4 p12;
+        float2 p3;
+        loadCurve(pc.words[hlist + k], rc, p12, p3);
+        if (max(max(p12.x, p12.z), p3.x) * ppe.x < -0.5)
+            break;
+        uint code = rootCode(p12.y, p12.w, p3.y);
+        if (code != 0u)
+        {
+            float2 r = solveHoriz(p12, p3) * ppe.x;
+            if ((code & 1u) != 0u)
+            {
+                xcov += saturate(r.x + 0.5);
+                xwgt = max(xwgt, saturate(1.0 - abs(r.x) * 2.0));
+            }
+            if (code > 1u)
+            {
+                xcov -= saturate(r.y + 0.5);
+                xwgt = max(xwgt, saturate(1.0 - abs(r.y) * 2.0));
+            }
+        }
+    }
+
+    float ycov = 0.0;
+    float ywgt = 0.0;
+    uint v = s + 6u + (hb + uint(band.x)) * 2u;
+    uint vcount = pc.words[v];
+    uint vlist = pc.words[v + 1u];
+    for (uint k = 0u; k < vcount; k++)
+    {
+        float4 p12;
+        float2 p3;
+        loadCurve(pc.words[vlist + k], rc, p12, p3);
+        if (max(max(p12.y, p12.w), p3.y) * ppe.y < -0.5)
+            break;
+        uint code = rootCode(p12.x, p12.z, p3.x);
+        if (code != 0u)
+        {
+            float2 r = solveVert(p12, p3) * ppe.y;
+            if ((code & 1u) != 0u)
+            {
+                ycov -= saturate(r.x + 0.5);
+                ywgt = max(ywgt, saturate(1.0 - abs(r.x) * 2.0));
+            }
+            if (code > 1u)
+            {
+                ycov += saturate(r.y + 0.5);
+                ywgt = max(ywgt, saturate(1.0 - abs(r.y) * 2.0));
+            }
+        }
+    }
+    // 非零环绕规则；abs 让两种环绕方向都能用
+    float coverage = max(abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0), min(abs(xcov), abs(ycov)));
+    return saturate(coverage);
+}
+
+// 位图：params 是整张图摆放的矩形，extra 是框（圆角裁剪用），color.x 顺时针转几个直角、color.a 不透明度
+float4 shadeBitmap(Prim p, float2 px) {
+    float2 uv = (px - p.params.xy) / (p.params.zw - p.params.xy);
+    if (any(uv < 0.0) || any(uv >= 1.0)) return float4(0.0);
+    switch (uint(p.color.x)) {
+        case 1u: uv = float2(uv.y, 1.0 - uv.x); break;
+        case 2u: uv = 1.0 - uv; break;
+        case 3u: uv = float2(1.0 - uv.y, uv.x); break;
+    }
+    // 下标按实例变，同一个 wave 里可能不一致
+    float4 sampled = textures[NonUniformResourceIndex(p.info.y)].SampleLevel(samplers[pc.sampler], uv, 0.0);
+    float2 halfSize = (p.extra.zw - p.extra.xy) * 0.5;
+    float distance = sdRoundBox(px - p.extra.xy - halfSize, halfSize, p.radii);
+    return sampled * (p.color.a * saturate(0.5 - distance));
+}
+
+[shader("fragment")]
+float4 fsMain(VOut i) : SV_Target
+{
+    // 导数要在分支外算（分支内的导数没有定义）
+    float2 emsPerPixel = fwidth(i.em);
+    Prim p = pc.prims[i.id];
+    if (p.info.x == KIND_BITMAP) return shadeBitmap(p,i.px);
+    if (p.info.x == KIND_RECT)
+        return shadeRect(p, i.px);
+    if (p.info.x == KIND_SHADOW)
+        return shadeShadow(p, i.px);
+    if (p.info.x == KIND_LINE) {
+        float2 segment = p.params.zw - p.params.xy;
+        float t = saturate(dot(i.px - p.params.xy, segment) / max(dot(segment, segment), 1e-12));
+        return p.color * saturate(0.5 + p.extra.x - length(i.px - (p.params.xy + segment * t)));
+    }
+    if (p.info.x == KIND_ARC) {
+        float2 v = i.px - p.params.xy;
+        float extent = p.info.y != 0u ? p.params.z + p.params.w - length(v) : p.params.w - abs(length(v) - p.params.z);
+        if (p.info.w == 0u) {
+            float startSide = p.extra.x * v.y - p.extra.y * v.x;
+            float endSide = v.x * p.extra.w - v.y * p.extra.z;
+            float side = p.info.z != 0u ? max(startSide, endSide) : min(startSide, endSide);
+            float corner = p.radii.x;
+            float2 edge = corner - float2(extent, side);
+            extent = corner - length(max(edge, 0.0)) - min(max(edge.x, edge.y), 0.0);
+        }
+        float coverage = saturate(0.5 + extent);
+        float interior = saturate(0.5 + extent - p.radii.y);
+        return p.color * interior + p.color2 * (coverage - interior);
+    }
+    if (p.info.x == KIND_BAND) {
+        bool vertical = p.info.y != 0;
+        // 相邻实例的插值坐标可能落在同一边界两侧；片元中心由光栅器统一给出。
+        float2 point = vertical ? i.pos.yx : i.pos.xy;
+        float2 span = vertical ? p.rect.yw : p.rect.xz;
+        if (point.x < span.x || point.x >= span.y) return float4(0.0);
+        float width = span.y - span.x;
+        float t = (point.x - span.x) / width;
+        float2 edges = lerp(p.params.xz, p.params.yw, t);
+        float2 slope = (p.params.yw - p.params.xz) / width;
+        float2 distance = float2(point.y - edges.x, edges.y - point.y) * rsqrt(1.0 + slope * slope);
+        return p.color * saturate(0.5 + min(distance.x, distance.y));
+    }
+    return p.color * pathCoverage(p.info.y, i.em, emsPerPixel);
+}

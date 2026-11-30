@@ -12,12 +12,19 @@ pub const RectStyle = canvas.RectStyle;
 pub const PathTransform = canvas.PathTransform;
 pub const Sector = canvas.Sector;
 pub const DrawList = canvas.DrawList;
+pub const Texture = canvas.Texture;
+pub const ImageFit = canvas.ImageFit;
+pub const ImageView = canvas.ImageView;
 pub const path = @import("path.zig");
 const outline = @import("outline.zig");
 pub const OutlineStore = outline.OutlineStore;
 pub const OutlineId = outline.OutlineId;
+const render = @import("render.zig");
+pub const Renderer = render.Renderer;
+pub const premultiplySrgb = render.premultiplySrgb;
 
 test {
+    _ = render;
     _ = geometry;
     _ = canvas;
     _ = path;
