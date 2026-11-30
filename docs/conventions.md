@@ -19,7 +19,8 @@
 
 - 一次调用一个参数结构体：`ui.button("保存", .{ .icon = .save })`；字段带默认值；外观字段写成可空（null = 没写，交给上下文、主题、默认值）。
 - 部件枚举第一个成员是 `root`，声明 `pub const component = "button"`；配方 `Recipe(Part, Look)` 是编译期常量。
-- 参数结构体声明 `pub const docs = .{ ... }`，每个字段一句说明（漏写编译不过，文档站的属性表由它生成）。
+- 组件模块声明 `pub const docs = .{ ... }`，`Own` 的每个字段一句说明（漏写编译不过，文档站的属性表由它生成）。
+- 部件覆盖写 `.parts = &.{ ... }`（指针：参数小、不写时判空快）。
 - 交互结果用返回值（`.clicked`、`.changed`、`.committed`），不用回调。
 - 子元素用作用域 + `defer x.end()`；可能不显示的内容用可空作用域 `if (ui.collapsible(..)) |s| { defer s.end(); ... }`；列表用迭代器 `while (list.next()) |row|`。
 - 双向绑定传指针；受控 / 非受控用可空指针（不传时状态按元素 id 存在内核里）。
