@@ -1,7 +1,6 @@
 //! 属性面板：编译期遍历结构体字段，按字段类型选控件（对应 vue-tsx-pro 的 PropertyGrid / SchemaForm）。
-//! Rust 里要 `#[derive(Reflect)]` 过程宏，这里是普通代码。
 //!
-//!   _ = ui.propertyGrid("材质", &material);
+//!   _ = ui.propertyGrid("材质", &material, .{});
 const std = @import("std");
 const ui = @import("../ui/root.zig");
 
@@ -12,14 +11,18 @@ pub const Part = enum {
 };
 
 pub const Look = struct {};
+pub const Own = struct {};
+pub const docs = .{};
+pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
-    .base = .{ .root = .{ .base = .{ .direction = .column, .gap = .xs } }, .row = .{ .base = .{ .direction = .row, .gap = .sm } } },
+    .base = .{ .root = .{ .layout = .{ .direction = .column, .gap = .xs }, .a11y = .{ .role = .group } }, .row = .{ .layout = .{ .direction = .row, .gap = .sm } } },
 };
 
-pub fn propertyGrid(u: *ui.Ui, title: []const u8, value: anytype) ui.Response {
+pub fn propertyGrid(u: *ui.Ui, title: []const u8, value: anytype, o: Props) ui.Response {
     const T = @typeInfo(@TypeOf(value)).pointer.child;
-    const el = u.open(Part, title, u.recipeParts(@TypeOf(recipe), &recipe, .{}), .{}, .{});
+    const m = u.resolve(@This(), o);
+    const el = u.open(@This(), title, &m, u.recipeParts(@TypeOf(recipe), &recipe, .{}));
     defer el.close();
     var changed = false;
     const info = @typeInfo(T).@"struct";

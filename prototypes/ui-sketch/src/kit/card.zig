@@ -13,39 +13,38 @@ pub const Part = enum {
 pub const Variant = enum { surface, outline, ghost };
 pub const Look = struct { variant: Variant = .surface, padding: ui.Space = .md };
 
-pub const Options = struct {
-    title: []const u8 = "",
+pub const Own = struct {
+    title: ?[]const u8 = null,
     variant: ?Variant = null,
     padding: ?ui.Space = null,
-    sx: ui.Sx = .{},
-    parts: ui.PartStyles(Part) = .{},
-
-    pub const docs = .{
-        .title = "标题；空串不显示标题行",
-        .variant = "样式",
-        .padding = "内边距档位",
-        .sx = "改根部件的样式",
-        .parts = "改部件的样式",
-    };
 };
+
+pub const docs = .{
+    .title = "标题；不写不显示标题行",
+    .variant = "样式",
+    .padding = "内边距档位",
+};
+
+pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
-        .root = .{ .base = .{ .direction = .column, .gap = .sm, .radius = .md } },
-        .title = .{ .base = .{ .weight = .semibold, .foreground = .text } },
+        .root = .{ .layout = .{ .direction = .column, .gap = .sm }, .look = .{ .radius = .{ .all = .md } }, .a11y = .{ .role = .group } },
+        .title = .{ .text = .{ .weight = .semibold }, .look = .{ .foreground = .text }, .a11y = .{ .role = .heading } },
     },
     .variants = .{
         .variant = .{
-            .surface = .{ .root = .{ .base = .{ .background = .surface, .border = .border, .border_width = .xxs } } },
-            .outline = .{ .root = .{ .base = .{ .border = .border, .border_width = .xxs } } },
+            .surface = .{ .root = .{ .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border } } } },
+            .outline = .{ .root = .{ .look = .{ .border = .{ .width = .xxs, .color = .border } } } },
         },
-        .padding = ui.axisTable(Part, .root, "padding_x", ui.Space),
+        .padding = ui.axisTable(Part, .root, "layout", "padding", ui.Space),
     },
 };
 
-pub fn card(u: *ui.Ui, o: Options) ui.Scope(Part) {
-    const look = ui.resolveLook(Look, o, &.{u.themeDefaults(@This())});
-    const el = u.open(Part, o.title, u.recipeParts(@TypeOf(recipe), &recipe, look), o.sx, o.parts);
-    if (o.title.len > 0) el.leaf(.title, o.title);
+pub fn card(u: *ui.Ui, o: Props) ui.Scope(@This()) {
+    const m = u.resolve(@This(), o);
+    const title = m.title orelse "";
+    const el = u.open(@This(), title, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    if (title.len > 0) el.leaf(.title, title);
     return el.scope();
 }

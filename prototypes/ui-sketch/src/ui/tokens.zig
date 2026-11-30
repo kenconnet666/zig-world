@@ -1,0 +1,98 @@
+//! 属性的取值：全部是档位 / token 枚举，0 号成员 `unset` 表示"没写"（合并时不覆盖）。
+//! 具体数值（像素、RGBA）只在 `raw` 分组里出现，组件库里不允许用。
+
+pub const Space = enum(u4) { unset, none, xxs, xs, sm, md, lg, xl, xxl };
+pub const Size = enum(u4) { unset, auto, fill, xs, sm, control, lg, xl };
+pub const Radius = enum(u4) { unset, none, sm, md, lg, full };
+pub const Direction = enum(u4) { unset, row, column };
+pub const Align = enum(u4) { unset, start, center, end, stretch, between };
+pub const Switch = enum(u4) { unset, off, on };
+pub const Aspect = enum(u4) { unset, square, video, wide };
+pub const Position = enum(u4) { unset, flow, absolute };
+pub const Layer = enum(u4) { unset, base, raised, overlay, top };
+pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll };
+
+pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl };
+pub const Weight = enum(u4) { unset, regular, medium, semibold, bold };
+pub const Family = enum(u4) { unset, ui, mono };
+pub const LineHeight = enum(u4) { unset, tight, normal, relaxed };
+pub const TextAlign = enum(u4) { unset, start, center, end };
+
+pub const Elevation = enum(u4) { unset, none, sm, md, lg };
+pub const Opacity = enum(u4) { unset, full, muted, disabled, hidden };
+pub const Decoration = enum(u4) { unset, none, underline, strikethrough };
+
+pub const Color = enum(u8) {
+    unset,
+    transparent,
+    background,
+    surface,
+    surface_alt,
+    fill,
+    fill_hover,
+    border,
+    text,
+    text_muted,
+    inverse_surface,
+    inverse_text,
+    // 每个色调一组（与 vue-tsx-pro 的 token 同名）：实底、悬停、对比字色、浅底、浅底悬停、文字、描边
+    neutral,
+    neutral_hover,
+    neutral_contrast,
+    neutral_soft,
+    neutral_soft_hover,
+    neutral_text,
+    neutral_border,
+    accent,
+    accent_hover,
+    accent_contrast,
+    accent_soft,
+    accent_soft_hover,
+    accent_text,
+    accent_border,
+    info,
+    info_hover,
+    info_contrast,
+    info_soft,
+    info_soft_hover,
+    info_text,
+    info_border,
+    success,
+    success_hover,
+    success_contrast,
+    success_soft,
+    success_soft_hover,
+    success_text,
+    success_border,
+    warning,
+    warning_hover,
+    warning_contrast,
+    warning_soft,
+    warning_soft_hover,
+    warning_text,
+    warning_border,
+    danger,
+    danger_hover,
+    danger_contrast,
+    danger_soft,
+    danger_soft_hover,
+    danger_text,
+    danger_border,
+};
+
+pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy };
+pub const ArrowNav = enum(u4) { unset, none, horizontal, vertical, both };
+/// Tab 顺序：不用任意数字，只分几档
+pub const TabStop = enum(u4) { unset, skip, first, normal, last };
+pub const FocusScope = enum(u4) { unset, none, modal, select };
+pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
+
+pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip };
+pub const Live = enum(u4) { unset, off, polite, assertive };
+/// 三态（读屏的勾选、展开、选中）
+pub const Tri = enum(u4) { unset, no, yes, mixed };
+
+pub const Transition = enum(u4) { unset, none, colors, all };
+pub const Duration = enum(u4) { unset, instant, fast, normal, slow };
+pub const Easing = enum(u4) { unset, standard, enter, exit };
+pub const Effect = enum(u4) { unset, none, fade, scale, slide_up, slide_down };

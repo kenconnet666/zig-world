@@ -1,10 +1,9 @@
-//! 按钮。外观 = variant × tone × size × radius，写法和 vue-tsx-pro 的 Button 对应。
+//! 按钮。外观 = variant × tone × size × radius，对应 vue-tsx-pro 的 Button。
 //!
 //!   if (ui.button("保存", .{ .icon = .save }).clicked) save();
-//!   _ = ui.button("删除", .{ .tone = .danger, .variant = .soft });
+//!   _ = ui.button("删除", .{ .tone = .danger, .variant = .soft, .layout = .{ .padding = .{ .x = .xl } } });
 //!
-//! 外观的优先级：显式写的 > 所在 ButtonGroup 写的 > 主题的 button.defaults > Look 里的默认值。
-const std = @import("std");
+//! 参数叠的顺序：主题的 button → provider（含 ButtonGroup）→ 调用方写的；角色、忙碌、禁用由按钮自己管。
 const ui = @import("../ui/root.zig");
 
 pub const Part = enum {
@@ -18,11 +17,11 @@ pub const Part = enum {
 
 pub const Variant = enum { solid, soft, surface, outline, ghost, link };
 pub const Tone = enum { neutral, accent, info, success, warning, danger };
-/// 字号档位；inherit 表示跟着上下文的字号
+/// 字号档位；inherit 表示跟着上下文
 pub const Size = enum { inherit, xs, sm, md, lg };
 pub const Icon = enum { save, close, search, play, plus, trash };
 
-/// 外观档位（配方的选择）：字段的默认值就是组件自己的默认外观
+/// 档位（配方的选择）：字段的默认值就是组件自己的默认外观
 pub const Look = struct {
     variant: Variant = .solid,
     tone: Tone = .accent,
@@ -30,57 +29,57 @@ pub const Look = struct {
     radius: ui.Radius = .md,
 };
 
-pub const Options = struct {
-    // 外观字段写成可空：null 表示"没写"，交给按钮组、主题、默认值
+pub const Own = struct {
     variant: ?Variant = null,
     tone: ?Tone = null,
     size: ?Size = null,
     radius: ?ui.Radius = null,
     icon: ?Icon = null,
     icon_end: ?Icon = null,
-    disabled: bool = false,
-    loading: bool = false,
-    sx: ui.Sx = .{},
-    parts: ui.PartStyles(Part) = .{},
-
-    pub const docs = .{
-        .variant = "样式：solid 实底、soft 浅底、surface 浅底加描边、outline 描边、ghost 悬停才有底、link 像链接",
-        .tone = "色调，与 Badge、Alert 同一套",
-        .size = "字号档位，内部尺寸随之缩放；不写时跟上下文",
-        .radius = "圆角",
-        .icon = "文字前的图标",
-        .icon_end = "文字后的图标",
-        .disabled = "禁用：不响应点击",
-        .loading = "加载中：显示转圈、文字透明但保留宽度，点击无效",
-        .sx = "改根部件的样式",
-        .parts = "改任意部件的样式（按状态分 base / hover / pressed / focus / disabled）",
-    };
+    disabled: ?bool = null,
+    loading: ?bool = null,
 };
 
-/// 按钮组交给组里按钮的外观
-pub const Group = struct { look: ui.Partial(Look) };
+pub const docs = .{
+    .variant = "样式：solid 实底、soft 浅底、surface 浅底加描边、outline 描边、ghost 悬停才有底、link 像链接",
+    .tone = "色调，与 Badge、Alert 同一套",
+    .size = "字号档位，内部尺寸随之缩放；不写时跟上下文",
+    .radius = "圆角",
+    .icon = "文字前的图标",
+    .icon_end = "文字后的图标",
+    .disabled = "禁用：不响应点击",
+    .loading = "加载中：显示转圈、文字透明但保留宽度，点击无效",
+};
+
+/// 按钮自己管的：角色、忙碌（跟着 loading）、禁用（跟着 disabled / loading）
+pub const managed = .{ .root = .{ .a11y = .{ .role, .busy }, .input = .{.disabled} } };
+
+pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = .{
-            .base = .{ .direction = .row, .align_items = .center, .justify = .center, .gap = .sm, .height = .control, .padding_x = .lg, .weight = .medium, .border_width = .xxs, .border = .transparent },
-            .focus = .{ .ring = .accent },
-            .disabled = .{ .foreground = .text_muted },
+            .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .gap = .sm, .height = .control, .padding = .{ .x = .lg } },
+            .look = .{ .border = .{ .width = .xxs, .color = .transparent } },
+            .text = .{ .weight = .medium },
+            .input = .{ .focusable = .on, .cursor = .pointer },
+            .a11y = .{ .role = .button },
+            .motion = .{ .transition = .colors, .duration = .fast },
+            .states = .{ .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
-        .icon = .{ .base = .{ .height = .sm } },
-        .icon_end = .{ .base = .{ .height = .sm } },
-        .spinner = .{ .base = .{ .height = .sm } },
+        .icon = .{ .layout = .{ .height = .sm } },
+        .icon_end = .{ .layout = .{ .height = .sm } },
+        .spinner = .{ .layout = .{ .height = .sm } },
     },
     .variants = .{
-        .variant = .{ .link = .{ .root = .{ .base = .{ .height = .auto, .padding_x = .none } } } },
-        .size = ui.axisTable(Part, .root, "text_size", Size),
-        .radius = ui.axisTable(Part, .root, "radius", ui.Radius),
+        .variant = .{ .link = .{ .root = .{ .layout = .{ .height = .auto, .padding = .{ .x = .none } }, .states = .{ .hover = .{ .decoration = .underline } } } } },
+        .size = ui.axisTable(Part, .root, "text", "size", Size),
+        .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
     },
     .compound = &tone_compounds,
 };
 
-/// 样式 × 色调的 36 条组合：按 token 的命名规律在编译期生成（vue-tsx-pro 里是手写的 36 条）。
-/// 少了某个 token（比如新加的色调没配 *_soft_hover）就编译不过。
+/// 样式 × 色调 36 条：按 token 命名规律编译期生成（vue-tsx-pro 里手写 36 条）；少一个 token 编译不过
 const tone_compounds = blk: {
     const C = ui.Recipe(Part, Look).Compound;
     var list: [@typeInfo(Variant).@"enum".field_names.len * @typeInfo(Tone).@"enum".field_names.len]C = undefined;
@@ -91,32 +90,32 @@ const tone_compounds = blk: {
                 return @field(ui.Color, t ++ suffix);
             }
         }.c;
-        const root: ui.Style = switch (@field(Variant, v)) {
-            .solid => .{ .base = .{ .background = tok(""), .foreground = tok("_contrast") }, .hover = .{ .background = tok("_hover") } },
-            .soft => .{ .base = .{ .background = tok("_soft"), .foreground = tok("_text") }, .hover = .{ .background = tok("_soft_hover") } },
-            .surface => .{ .base = .{ .background = tok("_soft"), .foreground = tok("_text"), .border = tok("_border") }, .hover = .{ .background = tok("_soft_hover") } },
-            .outline => .{ .base = .{ .background = .transparent, .foreground = tok("_text"), .border = tok("_border") }, .hover = .{ .background = tok("_soft") } },
-            .ghost => .{ .base = .{ .background = .transparent, .foreground = tok("_text") }, .hover = .{ .background = tok("_soft") } },
-            .link => .{ .base = .{ .foreground = tok("_text") } },
+        const root: ui.KitDiv = switch (@field(Variant, v)) {
+            .solid => .{ .look = .{ .background = tok(""), .foreground = tok("_contrast") }, .states = .{ .hover = .{ .background = tok("_hover") } } },
+            .soft => .{ .look = .{ .background = tok("_soft"), .foreground = tok("_text") }, .states = .{ .hover = .{ .background = tok("_soft_hover") } } },
+            .surface => .{ .look = .{ .background = tok("_soft"), .foreground = tok("_text"), .border = .{ .color = tok("_border") } }, .states = .{ .hover = .{ .background = tok("_soft_hover") } } },
+            .outline => .{ .look = .{ .background = .transparent, .foreground = tok("_text"), .border = .{ .color = tok("_border") } }, .states = .{ .hover = .{ .background = tok("_soft") } } },
+            .ghost => .{ .look = .{ .background = .transparent, .foreground = tok("_text") }, .states = .{ .hover = .{ .background = tok("_soft") } } },
+            .link => .{ .look = .{ .foreground = tok("_text") } },
         };
-        list[i] = .{ .when = .{ .variant = @field(Variant, v), .tone = @field(Tone, t) }, .styles = .{ .root = root } };
+        list[i] = .{ .when = .{ .variant = @field(Variant, v), .tone = @field(Tone, t) }, .parts = .{ .root = root } };
         i += 1;
     };
     break :blk list;
 };
 
 /// 加载中：文字透明但保留占位
-const hidden_label: ui.Style = .{ .base = .{ .transparent = .on } };
+const hidden_label: ui.KitDiv = .{ .look = .{ .opacity = .hidden } };
 
-pub fn button(u: *ui.Ui, label: []const u8, o: Options) ui.Response {
-    const group: ui.Partial(Look) = if (u.inject(Group)) |g| g.look else .{};
-    const look = ui.resolveLook(Look, o, &.{ group, u.themeDefaults(@This()) });
-    const el = u.open(Part, label, u.recipeParts(@TypeOf(recipe), &recipe, look), o.sx, o.parts);
+pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
+    const m = u.resolve(@This(), o);
+    const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
-    el.setDisabled(o.disabled or o.loading);
-    if (o.icon) |i| el.leaf(.icon, @tagName(i));
-    el.leafWith(.label, label, if (o.loading) &hidden_label else null);
-    if (o.icon_end) |i| el.leaf(.icon_end, @tagName(i));
-    if (o.loading) el.leaf(.spinner, u.t(.loading));
+    const loading = m.loading orelse false;
+    el.setDisabled((m.disabled orelse false) or loading);
+    if (m.icon) |i| el.leaf(.icon, @tagName(i));
+    el.leafWith(.label, label, if (loading) &hidden_label else null);
+    if (m.icon_end) |i| el.leaf(.icon_end, @tagName(i));
+    if (loading) el.leaf(.spinner, u.t(.loading));
     return el.response();
 }

@@ -9,8 +9,8 @@ pub const data_table = @import("data_table.zig");
 pub const property_grid = @import("property_grid.zig");
 pub const text = @import("text.zig");
 
-/// 能在主题里定制的组件：有配方的都要登记，漏了编译不过（内核按组件名取主题定制）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, data_table, property_grid };
+/// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid };
 
 /// 组件库自己的界面文字
 pub const Msg = enum { clear, loading, expand, collapse, empty, sort_ascending, sort_descending };

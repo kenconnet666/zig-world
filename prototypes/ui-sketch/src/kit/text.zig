@@ -11,33 +11,33 @@ pub const Part = enum {
 pub const Tone = enum { normal, muted, accent, danger };
 pub const Look = struct { tone: Tone = .normal, size: ui.TextSize = .md };
 
-pub const Options = struct {
+pub const Own = struct {
     tone: ?Tone = null,
     size: ?ui.TextSize = null,
-    sx: ui.Sx = .{},
-
-    pub const docs = .{
-        .tone = "文字色调",
-        .size = "字号档位",
-        .sx = "改样式",
-    };
 };
+
+pub const docs = .{
+    .tone = "文字色调",
+    .size = "字号档位",
+};
+
+pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .variants = .{
         .tone = .{
-            .normal = .{ .root = .{ .base = .{ .foreground = .text } } },
-            .muted = .{ .root = .{ .base = .{ .foreground = .text_muted } } },
-            .accent = .{ .root = .{ .base = .{ .foreground = .accent_text } } },
-            .danger = .{ .root = .{ .base = .{ .foreground = .danger_text } } },
+            .normal = .{ .root = .{ .look = .{ .foreground = .text } } },
+            .muted = .{ .root = .{ .look = .{ .foreground = .text_muted } } },
+            .accent = .{ .root = .{ .look = .{ .foreground = .accent_text } } },
+            .danger = .{ .root = .{ .look = .{ .foreground = .danger_text } } },
         },
-        .size = ui.axisTable(Part, .root, "text_size", ui.TextSize),
+        .size = ui.axisTable(Part, .root, "text", "size", ui.TextSize),
     },
 };
 
-pub fn text(u: *ui.Ui, s: []const u8, o: Options) ui.Response {
-    const look = ui.resolveLook(Look, o, &.{u.themeDefaults(@This())});
-    const el = u.open(Part, s, u.recipeParts(@TypeOf(recipe), &recipe, look), o.sx, .{});
+pub fn text(u: *ui.Ui, s: []const u8, o: Props) ui.Response {
+    const m = u.resolve(@This(), o);
+    const el = u.open(@This(), s, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     el.close();
     return el.response();
 }

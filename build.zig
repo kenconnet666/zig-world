@@ -32,4 +32,13 @@ pub fn build(b: *std.Build) void {
         .use_lld = !self_hosted,
     });
     test_step.dependOn(&b.addRunArtifact(sketch_tests).step);
+
+    // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
+    const ecs = b.addExecutable(.{
+        .name = "simd-ecs",
+        .root_module = b.createModule(.{ .root_source_file = b.path("prototypes/simd-ecs/main.zig"), .target = target, .optimize = optimize }),
+        .use_llvm = !self_hosted,
+        .use_lld = !self_hosted,
+    });
+    b.step("bench-ecs", "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）").dependOn(&b.addRunArtifact(ecs).step);
 }

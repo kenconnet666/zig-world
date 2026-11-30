@@ -1,9 +1,10 @@
-//! 输入框：直接改调用方的缓冲区（`*std.ArrayList(u8)`），对应 vue-tsx-pro 的 `_value` 双向绑定。
-//! 需要撤销时，调用方改副本、`committed`（回车或失焦）时再提交命令。
+//! 输入框：直接改调用方的缓冲区（`*std.ArrayList(u8)`）。清除按钮这个部件本身是 Button：
+//! `.parts.clear` 的类型就是 `button.Props`，调用方能一路改到按钮的图标部件。
 //!
-//!   if (ui.textField("名称", &name, .{ .clearable = true }).committed) cmds.rename(name.items);
+//!   _ = ui.textField("名称", &name, .{ .clearable = true, .parts = .{ .clear = .{ .tone = .danger } } });
 const std = @import("std");
 const ui = @import("../ui/root.zig");
+const button = @import("button.zig");
 
 pub const Part = enum {
     root,
@@ -16,50 +17,71 @@ pub const Part = enum {
 
 pub const Look = struct { size: ui.Size = .control };
 
-pub const Options = struct {
-    placeholder: []const u8 = "",
-    clearable: bool = false,
-    disabled: bool = false,
+pub const Own = struct {
+    placeholder: ?[]const u8 = null,
+    clearable: ?bool = null,
+    disabled: ?bool = null,
     size: ?ui.Size = null,
-    sx: ui.Sx = .{},
-    parts: ui.PartStyles(Part) = .{},
-
-    pub const docs = .{
-        .placeholder = "空的时候显示的提示",
-        .clearable = "有内容时显示清除按钮",
-        .disabled = "禁用：不能聚焦和输入",
-        .size = "控件高度档位",
-        .sx = "改根部件的样式",
-        .parts = "改部件的样式",
-    };
 };
+
+pub const docs = .{
+    .placeholder = "空的时候显示的提示",
+    .clearable = "有内容时显示清除按钮",
+    .disabled = "禁用：不能聚焦和输入",
+    .size = "控件高度档位",
+};
+
+/// 输入区的角色由组件管
+pub const managed = .{ .input = .{ .a11y = .{.role} } };
+/// 清除按钮是 Button 组件
+pub const sub = .{ .clear = button };
+pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
-        .root = .{ .base = .{ .direction = .row, .gap = .sm, .align_items = .center } },
-        .label = .{ .base = .{ .foreground = .text_muted } },
-        .input = .{ .base = .{ .padding_x = .sm, .radius = .sm, .background = .surface_alt, .border = .border, .border_width = .xxs }, .hover = .{ .border = .accent }, .focus = .{ .ring = .accent } },
-        .placeholder = .{ .base = .{ .foreground = .text_muted } },
+        .root = .{ .layout = .{ .direction = .row, .gap = .sm, .align_items = .center }, .a11y = .{ .role = .group } },
+        .label = .{ .look = .{ .foreground = .text_muted } },
+        .input = .{
+            .layout = .{ .padding = .{ .x = .sm }, .grow = .on },
+            .look = .{ .radius = .{ .all = .sm }, .background = .surface_alt, .border = .{ .width = .xxs, .color = .border } },
+            .input = .{ .focusable = .on, .cursor = .text },
+            .a11y = .{ .role = .textbox },
+            .states = .{ .hover = .{ .border_color = .accent }, .focus = .{ .ring = .accent } },
+        },
+        .placeholder = .{ .look = .{ .foreground = .text_muted } },
+        // 清除按钮：配方给它的是 Div 属性，按同名分组叠到 button.Props 上
+        .clear = .{ .layout = .{ .padding = .{ .x = .xs } } },
     },
-    .variants = .{ .size = ui.axisTable(Part, .input, "height", ui.Size) },
+    .variants = .{ .size = ui.axisTable(Part, .input, "layout", "height", ui.Size) },
 };
 
-pub fn textField(u: *ui.Ui, label: []const u8, text: *std.ArrayList(u8), o: Options) ui.Response {
-    const look = ui.resolveLook(Look, o, &.{u.themeDefaults(@This())});
-    const el = u.open(Part, label, u.recipeParts(@TypeOf(recipe), &recipe, look), o.sx, o.parts);
+pub fn textField(u: *ui.Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
+    const m = u.resolve(@This(), o);
+    const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
-    el.setDisabled(o.disabled);
+    const disabled = m.disabled orelse false;
+    el.setDisabled(disabled);
     el.leaf(.label, label);
 
     var r = el.response();
-    const focused = u.input.focused == r.id and !o.disabled;
+    const focused = u.input.focused == r.id and !disabled;
     if (focused and u.input.typed.len > 0) {
         text.appendSlice(u.gpa, u.input.typed) catch @panic("OOM");
         r.changed = true;
     }
     r.committed = focused and u.input.enter;
 
-    if (text.items.len == 0 and o.placeholder.len > 0) el.leaf(.placeholder, o.placeholder) else el.leaf(.input, text.items);
-    if (o.clearable and text.items.len > 0) el.leaf(.clear, u.t(.clear));
+    const placeholder = m.placeholder orelse "";
+    if (text.items.len == 0 and placeholder.len > 0) el.leaf(.placeholder, placeholder) else el.leaf(.input, text.items);
+
+    if ((m.clearable orelse false) and text.items.len > 0) {
+        // 组件给清除按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；
+        // button 再叠它自己的主题、provider 和配方
+        const clear_props = el.sub(.clear, .{ .variant = .ghost, .tone = .neutral, .icon = .close, .size = .sm });
+        if (u.button(u.t(.clear), clear_props).clicked) {
+            text.clearRetainingCapacity();
+            r.changed = true;
+        }
+    }
     return r;
 }

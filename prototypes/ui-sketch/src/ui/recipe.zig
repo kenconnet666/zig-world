@@ -1,17 +1,21 @@
-//! 配方（对应 vue-tsx-pro 的 `css.recipe`）：部件 × 档位 × 组合档位，全部是编译期常量。
+//! 配方（对应 vue-tsx-pro 的 `css.recipe`）：部件 × 档位 × 组合档位，每个部件一份 Div 属性，全部是编译期常量。
 //!
 //!   pub const recipe: Recipe(Part, Look) = .{
-//!       .base = .{ .root = .{ .base = .{ .direction = .row, .gap = .sm } } },
-//!       .variants = .{ .variant = .{ .link = .{ .root = .{ .base = .{ .padding_x = .none } } } } },
-//!       .compound = &.{ .{ .when = .{ .variant = .solid, .tone = .accent }, .styles = .{ .root = ... } } },
+//!       .base = .{ .root = .{ .layout = .{ .direction = .row, .gap = .sm } } },
+//!       .variants = .{ .variant = .{ .link = .{ .root = .{ .layout = .{ .padding = .{ .x = .none } } } } } },
+//!       .compound = &.{ .{ .when = .{ .variant = .solid, .tone = .accent }, .parts = .{ .root = ... } } },
 //!   };
 //!
-//! 合并顺序：基础 < 各档位（按 Look 的字段顺序）< 组合档位 < 主题定制 < 调用方的 sx / parts。
-//! 前四层只依赖"档位选择 + 主题"，结果按选择缓存（见 tree.zig 的 `Ui.recipeParts`），同样的按钮第二次起只查一次表。
+//! 配方只依赖"档位选择"，结果按选择缓存（tree.zig 的 `Ui.recipeParts`）。主题、provider、调用方的覆盖在缓存之后叠。
 const std = @import("std");
-const sx = @import("sx.zig");
+const props = @import("props.zig");
 
-/// 把结构体的每个字段变成可空、默认 null（"没写"）
+/// 每个部件一份 Div 属性（组件库里用的，没有逃生舱）
+pub fn PartDivs(comptime P: type) type {
+    return std.enums.EnumFieldStruct(P, props.KitDiv, .{});
+}
+
+/// 把结构体的每个字段变成可空、默认 null
 pub fn Partial(comptime T: type) type {
     const info = @typeInfo(T).@"struct";
     var types: [info.field_names.len]type = undefined;
@@ -23,14 +27,12 @@ pub fn Partial(comptime T: type) type {
     return @Struct(.auto, null, info.field_names, &types, &attrs);
 }
 
-/// 档位：Look 的每个字段（枚举）一张"取值 → 各部件样式"的表
 fn Variants(comptime P: type, comptime Look: type) type {
     const info = @typeInfo(Look).@"struct";
-    const Parts = sx.PartStyles(P);
     var types: [info.field_names.len]type = undefined;
     var attrs: [info.field_names.len]std.lang.Type.Struct.FieldAttributes = undefined;
     for (info.field_types, 0..) |Axis, i| {
-        const Table = std.enums.EnumFieldStruct(Axis, Parts, .{});
+        const Table = std.enums.EnumFieldStruct(Axis, PartDivs(P), .{});
         types[i] = Table;
         attrs[i] = .{ .default_value_ptr = @ptrCast(&Table{}) };
     }
@@ -42,10 +44,9 @@ pub fn Recipe(comptime P: type, comptime Look: type) type {
     return struct {
         pub const Part = P;
         pub const Selection = Look;
-        pub const Match = Partial(Look);
-        pub const Compound = struct { when: Match, styles: sx.PartStyles(P) };
+        pub const Compound = struct { when: Partial(Look), parts: PartDivs(P) };
 
-        base: sx.PartStyles(P) = .{},
+        base: PartDivs(P) = .{},
         variants: Variants(P, Look) = .{},
         compound: []const Compound = &.{},
 
@@ -55,25 +56,30 @@ pub fn Recipe(comptime P: type, comptime Look: type) type {
         pub fn key(sel: Look) u64 {
             var k: u64 = 0;
             inline for (@typeInfo(Look).@"struct".field_names, 0..) |name, i| {
-                k |= @as(u64, @intFromEnum(@field(sel, name))) << (8 * i);
+                k |= @as(u64, @backingInt(@field(sel, name))) << (8 * i);
             }
             return k;
         }
 
-        /// 算出各部件的样式（不含主题和调用方的覆盖）。慢路径，结果由调用方缓存
-        pub fn compose(r: *const Self, sel: Look) sx.PartArray(P) {
-            var out = sx.toArray(P, r.base);
+        /// 各部件的属性：基础 < 各档位 < 组合档位。慢路径，结果由调用方缓存
+        pub fn compose(r: *const Self, sel: Look) std.enums.EnumArray(P, props.Div) {
+            var out: std.enums.EnumArray(P, props.Div) = .initFill(.{});
+            applyParts(&out, r.base);
             inline for (@typeInfo(Look).@"struct".field_names) |name| {
                 const table = @field(r.variants, name);
                 switch (@field(sel, name)) {
-                    inline else => |v| sx.applyParts(P, &out, @field(table, @tagName(v))),
+                    inline else => |v| applyParts(&out, @field(table, @tagName(v))),
                 }
             }
-            for (r.compound) |c| if (matches(c.when, sel)) sx.applyParts(P, &out, c.styles);
+            for (r.compound) |c| if (matches(c.when, sel)) applyParts(&out, c.parts);
             return out;
         }
 
-        fn matches(when: Match, sel: Look) bool {
+        fn applyParts(out: *std.enums.EnumArray(P, props.Div), parts: PartDivs(P)) void {
+            inline for (@typeInfo(P).@"enum".field_names) |name| props.apply(out.getPtr(@field(P, name)), @field(parts, name));
+        }
+
+        fn matches(when: Partial(Look), sel: Look) bool {
             inline for (@typeInfo(Look).@"struct".field_names) |name| {
                 if (@field(when, name)) |w| if (w != @field(sel, name)) return false;
             }
@@ -82,35 +88,36 @@ pub fn Recipe(comptime P: type, comptime Look: type) type {
     };
 }
 
-/// 部件枚举的约定：第一个成员是 root，并声明 component 名（主题文件、调试、测试按它找）
+/// 部件枚举的约定：第一个成员是 root，并声明 component 名（主题、调试、测试按它找）
 pub fn checkPart(comptime P: type) void {
     const info = @typeInfo(P).@"enum";
     if (!std.mem.eql(u8, info.field_names[0], "root")) @compileError(@typeName(P) ++ ": 第一个部件必须是 root");
     if (!@hasDecl(P, "component")) @compileError(@typeName(P) ++ ": 缺少 pub const component");
 }
 
-/// 外观选项逐项合并：显式写的 > 上下文（如 ButtonGroup）> 主题默认值 > Look 里的默认值。
-/// `explicit` 是组件参数（外观字段写成可空），`layers` 从近到远。
-pub fn resolveLook(comptime Look: type, explicit: anytype, layers: []const Partial(Look)) Look {
+/// 从合并好的组件参数里取出档位选择：参数里的外观字段是可空的，没写的用 Look 的默认值
+pub fn lookOf(comptime Look: type, merged: anytype) Look {
     var out: Look = .{};
     inline for (@typeInfo(Look).@"struct".field_names) |name| {
-        const own = @field(explicit, name);
-        if (@TypeOf(own) != ?@FieldType(Look, name)) @compileError("参数里的外观字段 " ++ name ++ " 要写成可空、默认 null");
-        if (own) |v| {
-            @field(out, name) = v;
-        } else for (layers) |l| {
-            if (@field(l, name)) |v| {
-                @field(out, name) = v;
-                break;
-            }
-        }
+        if (@field(merged, name)) |v| @field(out, name) = v;
     }
     return out;
 }
 
-/// 从组件参数里取出外观字段，组成 Partial(Look)（ButtonGroup 把自己的外观交给组里的按钮时用）
-pub fn pickLook(comptime Look: type, from: anytype) Partial(Look) {
-    var out: Partial(Look) = .{};
-    inline for (@typeInfo(Look).@"struct".field_names) |name| @field(out, name) = @field(from, name);
-    return out;
+/// 档位表：枚举的每个取值把部件 `part` 的 `group.field` 设成同名取值（对应 vue-tsx-pro 的 `variantOf`）
+pub fn axisTable(comptime P: type, comptime part: P, comptime group: []const u8, comptime field: []const u8, comptime E: type) std.enums.EnumFieldStruct(E, PartDivs(P), .{}) {
+    const Field = @FieldType(@FieldType(props.Div, group), field);
+    // 组合值（Edges / Corners）设它的 all
+    const compound = @typeInfo(Field) == .@"struct";
+    const Target = if (compound) @FieldType(Field, "all") else Field;
+    var table: std.enums.EnumFieldStruct(E, PartDivs(P), .{}) = .{};
+    @setEvalBranchQuota(10_000);
+    for (@typeInfo(E).@"enum".field_names) |name| {
+        if (!@hasField(Target, name)) continue; // 样式里没有的取值（如 inherit）：不改
+        var ps: PartDivs(P) = .{};
+        const dst = &@field(@field(@field(ps, @tagName(part)), group), field);
+        if (compound) dst.all = @field(Target, name) else dst.* = @field(Target, name);
+        @field(table, name) = ps;
+    }
+    return table;
 }

@@ -1,63 +1,397 @@
-//! 属性分组和属性的类型运算：所有组件都从 Div 搭起来，组件把 Div 的属性"透传"给使用方覆盖。
+//! 属性模型：所有组件都从 Div 搭起来；属性按"改了要付什么代价"分成六组，加上状态样式和逃生舱：
 //!
-//! - **分组**（对应 Rust 版的 `el.space()`、`el.paint()`……）：Div 的属性按用途分成十组，每组一个结构体，
-//!   写成 `.space = .{ .padding_x = .lg }`；补全时先选组、再在组里选属性。
-//! - **类型运算**（对应 TypeScript 的 Omit / Pick / 交叉类型）：`Omit(Div, .{ .a11y = .{.role} })` 去掉组件自己管的属性，
-//!   `Extend(Own, 透传)` 把组件自己的参数和透传的分组合成一个参数结构体。受管属性写了就是编译错误。
-//! - **合并**：`apply(&div, o)` 按字段名递归，把 o 里写了的值盖到 div 上；一个函数处理所有分组，不需要按字段手写。
+//! | 组 | 改了要做什么 |
+//! |---|---|
+//! | `layout` | 重新排版 |
+//! | `look` | 只重画（状态样式只能改这组的子集，类型上就改不了排版） |
+//! | `text` | 重新排文字（文字颜色在 look.foreground） |
+//! | `input` | 改输入路由 |
+//! | `a11y` | 改读屏树 |
+//! | `motion` | 改动画 |
 //!
-//! 约定：每个属性要么是"0 表示没写"的枚举（`unset`），要么是可空（null = 没写），要么是分组。
+//! 约定：每个属性都能表示"没写"——枚举的 `unset`、可空的 null，或者是分组 / 组合值。所以合并只有一个函数 `apply`。
+//! 类型运算 `Omit` / `Extend` 对应 TypeScript 的 Omit 和交叉类型：组件去掉自己管的属性、再拼上自己的参数。
 const std = @import("std");
-const sx = @import("sx.zig");
+const t = @import("tokens.zig");
 const Type = std.lang.Type;
 
-// ───────────── 分组 ─────────────
+// ───────────── 组合值：每条边 / 每个角 ─────────────
 
-/// 盒子自己多大
-pub const Size = struct { width: sx.Size = .unset, height: sx.Size = .unset, min_width: sx.Size = .unset, min_height: sx.Size = .unset, max_width: sx.Size = .unset, max_height: sx.Size = .unset };
-/// 盒子内外的空白
-pub const Space = struct { padding_x: sx.Space = .unset, padding_y: sx.Space = .unset, margin_x: sx.Space = .unset, margin_y: sx.Space = .unset, gap: sx.Space = .unset };
-/// 盒子的边缘
-pub const Shape = struct { radius: sx.Radius = .unset, border_width: sx.Space = .unset };
-/// 怎么排子元素
-pub const Arrange = struct { direction: sx.Direction = .unset, align_items: sx.Align = .unset, justify: sx.Align = .unset, wrap: sx.Switch = .unset };
-/// 自己在父元素里怎么放
-pub const Place = struct { align_self: sx.Align = .unset, grow: sx.Switch = .unset, shrink: sx.Switch = .unset, position: Position = .unset, layer: Layer = .unset };
-/// 颜色和绘制（也是状态样式能改的那部分）
-pub const Paint = struct { background: sx.Color = .unset, foreground: sx.Color = .unset, border: sx.Color = .unset, ring: sx.Color = .unset, shadow: sx.Elevation = .unset, transparent: sx.Switch = .unset };
-/// 文字
-pub const Text = struct { size: sx.TextSize = .unset, weight: sx.Weight = .unset, truncate: sx.Switch = .unset, wrap: sx.Switch = .unset, selectable: sx.Switch = .unset };
-/// 怎么接受输入（事件结果在返回值里）
-pub const Interact = struct { focusable: sx.Switch = .unset, disabled: sx.Switch = .unset, tab_index: ?i16 = null, cursor: Cursor = .unset, passthrough: sx.Switch = .unset, autofocus: sx.Switch = .unset };
-/// 无障碍（读屏和 agent 用）
-pub const A11y = struct { role: Role = .unset, label: ?[]const u8 = null, description: ?[]const u8 = null, live: Live = .unset, hidden: sx.Switch = .unset };
-/// 状态样式：只有绘制，不影响排版
-pub const States = struct { hover: Paint = .{}, pressed: Paint = .{}, focus: Paint = .{}, disabled: Paint = .{} };
+/// 四条边：`.{ .all = .md }`、`.{ .x = .lg, .y = .sm }`、`.{ .top = .xs }`。
+/// 合并按 CSS 简写的规则：后写的 all 盖掉之前更具体的写法，后写的 x 盖掉之前的 left / right。
+pub fn Edges(comptime T: type) type {
+    return struct {
+        all: T = .unset,
+        x: T = .unset,
+        y: T = .unset,
+        top: T = .unset,
+        right: T = .unset,
+        bottom: T = .unset,
+        left: T = .unset,
 
-pub const Position = enum(u4) { unset, flow, absolute };
-pub const Layer = enum(u4) { unset, base, raised, overlay, top };
-pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy };
-pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, heading, image, status, alert, progressbar, tooltip };
-pub const Live = enum(u4) { unset, off, polite, assertive };
+        const Self = @This();
 
-/// 所有组件的根：一个盒子能有的全部属性，按分组放
-pub const Div = struct {
-    size: Size = .{},
-    space: Space = .{},
-    shape: Shape = .{},
-    arrange: Arrange = .{},
-    place: Place = .{},
-    paint: Paint = .{},
-    text: Text = .{},
-    interact: Interact = .{},
-    a11y: A11y = .{},
-    states: States = .{},
+        pub fn mergeFrom(self: *Self, o: Self) void {
+            if (isSet(o.all)) self.* = .{ .all = o.all };
+            if (isSet(o.x)) {
+                self.x = o.x;
+                self.left = .unset;
+                self.right = .unset;
+            }
+            if (isSet(o.y)) {
+                self.y = o.y;
+                self.top = .unset;
+                self.bottom = .unset;
+            }
+            inline for (.{ "top", "right", "bottom", "left" }) |s| if (isSet(@field(o, s))) {
+                @field(self, s) = @field(o, s);
+            };
+        }
+
+        /// 整组按字节合并之后的修正（同 mergeFrom 的规则）
+        pub fn fixAfterMerge(self: *Self, o: Self) void {
+            if (isSet(o.all)) inline for (.{ "x", "y", "top", "right", "bottom", "left" }) |f| {
+                if (!isSet(@field(o, f))) @field(self, f) = .unset;
+            };
+            if (isSet(o.x)) {
+                if (!isSet(o.left)) self.left = .unset;
+                if (!isSet(o.right)) self.right = .unset;
+            }
+            if (isSet(o.y)) {
+                if (!isSet(o.top)) self.top = .unset;
+                if (!isSet(o.bottom)) self.bottom = .unset;
+            }
+        }
+
+        /// 某一边最终的值：这一边 > 所在的轴 > all
+        pub fn get(self: Self, comptime side: enum { top, right, bottom, left }) T {
+            const own = @field(self, @tagName(side));
+            if (isSet(own)) return own;
+            const axis = switch (side) {
+                .left, .right => self.x,
+                .top, .bottom => self.y,
+            };
+            return if (isSet(axis)) axis else self.all;
+        }
+    };
+}
+
+/// 四个角：`.{ .all = .md }`、`.{ .top = .md }`（上面两个角）、`.{ .top_left = .lg }`
+pub fn Corners(comptime T: type) type {
+    return struct {
+        all: T = .unset,
+        top: T = .unset,
+        bottom: T = .unset,
+        top_left: T = .unset,
+        top_right: T = .unset,
+        bottom_left: T = .unset,
+        bottom_right: T = .unset,
+
+        const Self = @This();
+
+        pub fn mergeFrom(self: *Self, o: Self) void {
+            if (isSet(o.all)) self.* = .{ .all = o.all };
+            if (isSet(o.top)) {
+                self.top = o.top;
+                self.top_left = .unset;
+                self.top_right = .unset;
+            }
+            if (isSet(o.bottom)) {
+                self.bottom = o.bottom;
+                self.bottom_left = .unset;
+                self.bottom_right = .unset;
+            }
+            inline for (.{ "top_left", "top_right", "bottom_left", "bottom_right" }) |s| if (isSet(@field(o, s))) {
+                @field(self, s) = @field(o, s);
+            };
+        }
+
+        pub fn fixAfterMerge(self: *Self, o: Self) void {
+            if (isSet(o.all)) inline for (.{ "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right" }) |f| {
+                if (!isSet(@field(o, f))) @field(self, f) = .unset;
+            };
+            if (isSet(o.top)) {
+                if (!isSet(o.top_left)) self.top_left = .unset;
+                if (!isSet(o.top_right)) self.top_right = .unset;
+            }
+            if (isSet(o.bottom)) {
+                if (!isSet(o.bottom_left)) self.bottom_left = .unset;
+                if (!isSet(o.bottom_right)) self.bottom_right = .unset;
+            }
+        }
+    };
+}
+
+// ───────────── 六个分组 ─────────────
+
+/// 改了要重新排版
+pub const Layout = struct {
+    width: t.Size = .unset,
+    height: t.Size = .unset,
+    min_width: t.Size = .unset,
+    min_height: t.Size = .unset,
+    max_width: t.Size = .unset,
+    max_height: t.Size = .unset,
+    aspect: t.Aspect = .unset,
+    padding: Edges(t.Space) = .{},
+    margin: Edges(t.Space) = .{},
+    gap: t.Space = .unset,
+    row_gap: t.Space = .unset,
+    direction: t.Direction = .unset,
+    align_items: t.Align = .unset,
+    justify: t.Align = .unset,
+    wrap: t.Switch = .unset,
+    align_self: t.Align = .unset,
+    grow: t.Switch = .unset,
+    shrink: t.Switch = .unset,
+    position: t.Position = .unset,
+    inset: Edges(t.Space) = .{},
+    overflow: t.Overflow = .unset,
+    layer: t.Layer = .unset,
 };
+
+pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset };
+
+/// 改了只重画（边框宽度例外：它占空间，所以状态样式里没有宽度）
+pub const Look = struct {
+    background: t.Color = .unset,
+    foreground: t.Color = .unset,
+    border: Border = .{},
+    radius: Corners(t.Radius) = .{},
+    shadow: t.Elevation = .unset,
+    ring: t.Color = .unset,
+    opacity: t.Opacity = .unset,
+    decoration: t.Decoration = .unset,
+
+    /// 叠上某个状态的样式
+    pub fn withState(self: Look, s: LookState) Look {
+        var out = self;
+        apply(&out, s); // 同名字段直接盖
+        if (isSet(s.border_color)) out.border.color = s.border_color;
+        return out;
+    }
+};
+
+/// 状态样式能改的：look 里不影响排版的那部分
+pub const LookState = struct {
+    background: t.Color = .unset,
+    foreground: t.Color = .unset,
+    border_color: t.Color = .unset,
+    shadow: t.Elevation = .unset,
+    ring: t.Color = .unset,
+    opacity: t.Opacity = .unset,
+    decoration: t.Decoration = .unset,
+};
+
+/// 改了要重新排文字
+pub const Text = struct {
+    size: t.TextSize = .unset,
+    weight: t.Weight = .unset,
+    family: t.Family = .unset,
+    line_height: t.LineHeight = .unset,
+    @"align": t.TextAlign = .unset,
+    wrap: t.Switch = .unset,
+    truncate: t.Switch = .unset,
+    tabular: t.Switch = .unset,
+    selectable: t.Switch = .unset,
+};
+
+/// 怎么接受输入（事件结果在组件的返回值里）
+pub const Input = struct {
+    focusable: t.Switch = .unset,
+    focus_when_disabled: t.Switch = .unset,
+    focus_on_press: t.Switch = .unset,
+    autofocus: t.Switch = .unset,
+    tab_stop: t.TabStop = .unset,
+    arrow_nav: t.ArrowNav = .unset,
+    cursor: t.Cursor = .unset,
+    cursor_pressed: t.Cursor = .unset,
+    passthrough: t.Switch = .unset,
+    disabled: t.Switch = .unset,
+    scope: t.FocusScope = .unset,
+    window: t.WindowHit = .unset,
+};
+
+/// 读屏和 agent 看到的
+pub const A11y = struct {
+    role: t.Role = .unset,
+    label: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    live: t.Live = .unset,
+    hidden: t.Switch = .unset,
+    required: t.Switch = .unset,
+    invalid: t.Switch = .unset,
+    busy: t.Switch = .unset,
+    expanded: t.Tri = .unset,
+    selected: t.Tri = .unset,
+    checked: t.Tri = .unset,
+    value_text: ?[]const u8 = null,
+};
+
+/// 动画；减少动效时内核把时长当 instant
+pub const Motion = struct {
+    transition: t.Transition = .unset,
+    duration: t.Duration = .unset,
+    easing: t.Easing = .unset,
+    enter: t.Effect = .unset,
+    exit: t.Effect = .unset,
+};
+
+/// 状态样式：只能改 look 的子集，悬停、按下不会重新排版
+pub const States = struct {
+    hover: LookState = .{},
+    pressed: LookState = .{},
+    focus: LookState = .{},
+    selected: LookState = .{},
+    disabled: LookState = .{},
+    open: LookState = .{},
+};
+
+/// 逃生舱：具体像素和颜色。组件库的配方和主题类型里没有这一组
+pub const Raw = struct {
+    width_px: ?f32 = null,
+    height_px: ?f32 = null,
+    background_rgba: ?u32 = null,
+    foreground_rgba: ?u32 = null,
+};
+
+/// 所有组件的根：一个盒子能有的全部属性
+pub const Div = struct {
+    layout: Layout = .{},
+    look: Look = .{},
+    text: Text = .{},
+    input: Input = .{},
+    a11y: A11y = .{},
+    motion: Motion = .{},
+    states: States = .{},
+    raw: Raw = .{},
+
+    /// 按交互状态求出这一帧要画的样子（绘制时调用）
+    pub fn lookFor(self: *const Div, f: Flags) Look {
+        var out = self.look;
+        if (f.disabled) return out.withState(self.states.disabled);
+        if (f.selected) out = out.withState(self.states.selected);
+        if (f.open) out = out.withState(self.states.open);
+        if (f.hovered) out = out.withState(self.states.hover);
+        if (f.pressed) out = out.withState(self.states.pressed);
+        if (f.focus_visible) out = out.withState(self.states.focus);
+        return out;
+    }
+};
+
+/// 组件库里用的盒子：没有逃生舱
+pub const KitDiv = Omit(Div, .{ .raw = .all });
+
+pub const Flags = packed struct(u8) {
+    hovered: bool = false,
+    pressed: bool = false,
+    focus_visible: bool = false,
+    disabled: bool = false,
+    selected: bool = false,
+    open: bool = false,
+    _pad: u2 = 0,
+};
+
+// ───────────── 合并 ─────────────
+
+fn isSet(v: anytype) bool {
+    return @backingInt(v) != 0;
+}
+
+/// 把 `over` 里写了的值按字段名递归盖到 `out` 上。两边类型可以不同：只处理同名字段
+/// （`over` 可以是 Omit 之后的子集、组件参数、配方里的 Div……），组件自己的字段在 Div 里没有，自然跳过。
+pub fn apply(out: anytype, over: anytype) void {
+    const T = @typeInfo(@TypeOf(out)).pointer.child;
+    const O = @TypeOf(over);
+    if (T == O and @hasDecl(T, "mergeFrom")) return out.mergeFrom(over);
+    // 全是 1 字节档位的分组：当字节数组用向量指令一次合并（over 里非 0 的字节取 over），再修正组合值的简写规则
+    if (T == O and comptime byteTokens(T)) {
+        const N = @sizeOf(T);
+        const dst: *[N]u8 = std.mem.asBytes(out);
+        const src: *const [N]u8 = std.mem.asBytes(&over);
+        const a: @Vector(N, u8) = dst.*;
+        const b: @Vector(N, u8) = src.*;
+        dst.* = @select(u8, b != @as(@Vector(N, u8), @splat(0)), b, a);
+        fixShorthands(out, over);
+        return;
+    }
+    inline for (@typeInfo(O).@"struct".field_names) |name| {
+        if (comptime !@hasField(T, name)) continue;
+        const o = @field(over, name);
+        const dst = &@field(out, name);
+        switch (@typeInfo(@TypeOf(o))) {
+            .@"struct" => apply(dst, o),
+            .optional => if (o) |v| {
+                dst.* = v;
+            },
+            .@"enum" => if (@backingInt(o) != 0) {
+                dst.* = o;
+            },
+            else => @compileError("属性 " ++ name ++ " 要能表示没写：用带 unset 的枚举、可空，或者分组（bool 写成 ?bool）"),
+        }
+    }
+}
+
+/// 类型里是不是全是 1 字节的档位（枚举）和这样的分组：是就没有填充字节，"没写"就是全 0
+fn byteTokens(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .@"enum" => @sizeOf(T) == 1,
+        .@"struct" => |s| blk: {
+            if (@sizeOf(T) == 0) break :blk false; // 空结构体走逐字段（什么都不做）
+            for (s.field_types) |F| if (!byteTokens(F)) break :blk false;
+            break :blk allNestedBytes(T);
+        },
+        else => false,
+    };
+}
+
+fn allNestedBytes(comptime T: type) bool {
+    var n = 0;
+    for (@typeInfo(T).@"struct".field_types) |F| n += @sizeOf(F);
+    return n == @sizeOf(T); // 没有填充
+}
+
+/// 字节合并之后，按 CSS 简写的规则修正组合值（Edges / Corners）：over 写了 all，就清掉 over 没写的更具体的字段
+fn fixShorthands(out: anytype, over: anytype) void {
+    const T = @TypeOf(over);
+    if (@hasDecl(T, "fixAfterMerge")) return out.fixAfterMerge(over);
+    inline for (@typeInfo(T).@"struct".field_names, @typeInfo(T).@"struct".field_types) |name, F| {
+        if (@typeInfo(F) == .@"struct") fixShorthands(&@field(out, name), @field(over, name));
+    }
+}
+
+/// 一个值里有没有写任何属性（没写就不必合成，直接用配方缓存里的）
+pub fn isEmpty(v: anytype) bool {
+    const T = @TypeOf(v);
+    if (comptime byteTokens(T)) {
+        const N = @sizeOf(T);
+        const bytes: @Vector(N, u8) = std.mem.asBytes(&v).*;
+        return @reduce(.Or, bytes) == 0;
+    }
+    inline for (@typeInfo(@TypeOf(v)).@"struct".field_names) |name| {
+        const f = @field(v, name);
+        switch (@typeInfo(@TypeOf(f))) {
+            .@"struct" => if (!isEmpty(f)) return false,
+            .optional => if (f != null) return false,
+            .@"enum" => if (@backingInt(f) != 0) return false,
+            else => {},
+        }
+    }
+    return true;
+}
+
+/// 只看 `v` 里和 `T` 同名的字段（组件参数里透传给根的那些分组）有没有写
+pub fn isEmptyAs(comptime T: type, v: anytype) bool {
+    inline for (@typeInfo(@TypeOf(v)).@"struct".field_names) |name| {
+        if (comptime !@hasField(T, name)) continue;
+        if (!isEmpty(@field(v, name))) return false;
+    }
+    return true;
+}
 
 // ───────────── 类型运算 ─────────────
 
-/// 去掉组件自己管的属性：`Omit(Div, .{ .a11y = .{ .role }, .interact = .{ .disabled } })`。
-/// 某个分组整个都管就写 `.paint = .all`。
+/// 去掉组件自己管的属性：`Omit(Div, .{ .a11y = .{ .role }, .input = .{ .disabled } })`；整组去掉写 `.raw = .all`
 pub fn Omit(comptime T: type, comptime spec: anytype) type {
     const info = @typeInfo(T).@"struct";
     var names: [info.field_names.len][:0]const u8 = undefined;
@@ -67,7 +401,10 @@ pub fn Omit(comptime T: type, comptime spec: anytype) type {
     for (info.field_names, info.field_types, info.field_attrs) |name, F, a| {
         if (@hasField(@TypeOf(spec), name)) {
             const sub = @field(spec, name);
-            if (@TypeOf(sub) == @TypeOf(.enum_literal) and sub == .all) continue; // 整组去掉
+            if (@TypeOf(sub) == @TypeOf(.enum_literal)) {
+                if (sub != .all) @compileError("Omit：整组去掉写 .all");
+                continue;
+            }
             const G = OmitFields(F, sub);
             names[n] = name;
             types[n] = G;
@@ -79,7 +416,6 @@ pub fn Omit(comptime T: type, comptime spec: anytype) type {
         }
         n += 1;
     }
-    // 写了 spec 里不存在的分组名：多半是拼错了
     for (@typeInfo(@TypeOf(spec)).@"struct".field_names) |s| if (!@hasField(T, s)) @compileError("Omit：" ++ @typeName(T) ++ " 没有分组 " ++ s);
     return @Struct(.auto, null, names[0..n], types[0..n], attrs[0..n]);
 }
@@ -101,83 +437,27 @@ fn OmitFields(comptime G: type, comptime drop: anytype) type {
     return @Struct(.auto, null, names[0..n], types[0..n], attrs[0..n]);
 }
 
-/// 组件参数 = 组件自己的字段 + 透传的分组。字段重名是编译错误
-pub fn Extend(comptime Own: type, comptime Base: type) type {
-    const a = @typeInfo(Own).@"struct";
-    const b = @typeInfo(Base).@"struct";
-    for (a.field_names) |name| if (@hasField(Base, name)) @compileError("Extend：组件参数 " ++ name ++ " 和透传的分组重名");
+/// 拼接两个结构体的字段；重名是编译错误
+pub fn Extend(comptime A: type, comptime B: type) type {
+    const a = @typeInfo(A).@"struct";
+    const b = @typeInfo(B).@"struct";
+    for (a.field_names) |name| if (@hasField(B, name)) @compileError("Extend：字段 " ++ name ++ " 重名");
     return @Struct(.auto, null, a.field_names ++ b.field_names, a.field_types ++ b.field_types, a.field_attrs ++ b.field_attrs);
 }
 
-// ───────────── 合并 ─────────────
-
-/// 把 `over` 里写了的值按字段名递归盖到 `out` 上。`over` 可以是 Div 的子集（Omit 之后的类型），
-/// 也可以是组件参数（Extend 之后的类型，只取和 `out` 同名的字段，组件自己的字段跳过）
-pub fn apply(out: anytype, over: anytype) void {
-    const T = @typeInfo(@TypeOf(out)).pointer.child;
-    inline for (@typeInfo(@TypeOf(over)).@"struct".field_names) |name| {
-        if (!@hasField(T, name)) continue;
-        const o = @field(over, name);
-        const dst = &@field(out, name);
-        switch (@typeInfo(@TypeOf(o))) {
-            .@"struct" => apply(dst, o),
-            .optional => if (o) |v| {
-                dst.* = v;
-            },
-            .@"enum" => if (@intFromEnum(o) != 0) {
-                dst.* = o;
-            },
-            else => @compileError("属性 " ++ name ++ " 要么是分组、可空，要么是 0 表示没写的枚举"),
-        }
-    }
+test "边的合并按 CSS 简写：后写的 all 盖掉之前的 x" {
+    var p: Edges(t.Space) = .{ .x = .lg };
+    p.mergeFrom(.{ .all = .none });
+    try std.testing.expectEqual(t.Space.none, p.get(.left));
+    p.mergeFrom(.{ .x = .sm });
+    try std.testing.expectEqual(t.Space.sm, p.get(.left));
+    try std.testing.expectEqual(t.Space.none, p.get(.top));
 }
 
-// ───────────── 示范：按钮的参数和根 ─────────────
-
-const Tone = enum { accent, danger };
-
-/// 按钮自己管的：角色、禁用（由 disabled / loading 推出）、可聚焦。写了这些就编译不过
-const managed = .{ .a11y = .{.role}, .interact = .{ .disabled, .focusable } };
-
-const ButtonOwn = struct { tone: ?Tone = null, loading: bool = false, disabled: bool = false };
-const ButtonOptions = Extend(ButtonOwn, Omit(Div, managed));
-
-/// 组件的根：先写组件的默认，再盖上使用方透传的
-fn buttonRoot(o: ButtonOptions) Div {
-    var d: Div = .{
-        .space = .{ .padding_x = .md, .gap = .sm },
-        .arrange = .{ .direction = .row, .align_items = .center },
-        .a11y = .{ .role = .button },
-        .interact = .{ .focusable = .on, .cursor = .pointer },
-        .states = .{ .hover = .{ .background = .accent_hover } },
-    };
-    d.interact.disabled = if (o.disabled or o.loading) .on else .off;
-    apply(&d, o);
-    return d;
-}
-
-test "透传的属性按分组盖到组件的根上，组件管的保留" {
-    const d = buttonRoot(.{
-        .tone = .danger,
-        .space = .{ .padding_x = .lg },
-        .a11y = .{ .label = "保存文件" },
-        .interact = .{ .cursor = .busy },
-        .states = .{ .hover = .{ .background = .danger_hover } },
-        .loading = true,
-    });
-    try std.testing.expectEqual(sx.Space.lg, d.space.padding_x); // 使用方改的
-    try std.testing.expectEqual(sx.Space.sm, d.space.gap); // 组件的默认还在
-    try std.testing.expectEqual(Role.button, d.a11y.role); // 受管：使用方写不了
-    try std.testing.expectEqualStrings("保存文件", d.a11y.label.?);
-    try std.testing.expectEqual(Cursor.busy, d.interact.cursor);
-    try std.testing.expectEqual(sx.Switch.on, d.interact.disabled);
-    try std.testing.expectEqual(sx.Color.danger_hover, d.states.hover.background);
-}
-
-test "受管属性从参数类型里去掉了" {
-    try std.testing.expect(!@hasField(@FieldType(ButtonOptions, "a11y"), "role"));
-    try std.testing.expect(@hasField(@FieldType(ButtonOptions, "a11y"), "label"));
-    try std.testing.expect(!@hasField(@FieldType(ButtonOptions, "interact"), "disabled"));
-    try std.testing.expect(@hasField(ButtonOptions, "tone"));
-    std.debug.print("\nDiv {d} 字节，按钮参数 {d} 字节\n", .{ @sizeOf(Div), @sizeOf(ButtonOptions) });
+test "状态样式叠到 look 上，边框颜色换名对上" {
+    const d: Div = .{ .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border } }, .states = .{ .hover = .{ .background = .fill_hover, .border_color = .accent } } };
+    const l = d.lookFor(.{ .hovered = true });
+    try std.testing.expectEqual(t.Color.fill_hover, l.background);
+    try std.testing.expectEqual(t.Color.accent, l.border.color);
+    try std.testing.expectEqual(t.Space.xxs, l.border.width);
 }

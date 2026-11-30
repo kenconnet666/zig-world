@@ -5,7 +5,6 @@
 const std = @import("std");
 const ui = @import("ui/root.zig");
 const kit = @import("kit/root.zig");
-const sx = @import("ui/sx.zig");
 
 /// 数分配次数的分配器：原样转交，只多一次计数
 const Counting = struct {
@@ -60,26 +59,32 @@ const scenarios = [_]Scenario{
             for (0..1000) |i| _ = u.key(i).button("按钮", .{});
         }
     }.f },
-    .{ .name = "buttons-1000-mixed", .build = struct {
-        // 每个按钮外观不同：配方缓存要按 36 种组合各算一次，之后命中
-        fn f(u: *ui.Ui, _: *State) void {
-            const c = u.card(.{});
-            defer c.end();
-            for (0..1000) |i| _ = u.key(i).button("按钮", .{
-                .variant = @enumFromInt(i % 6),
-                .tone = @enumFromInt((i / 6) % 6),
-                .icon = if (i % 3 == 0) .plus else null,
-            });
-        }
-    }.f },
-    .{ .name = "text-10000", .build = struct {
-        // 不虚拟化：一万行都建节点（和 Rust 的同名场景一样）
-        fn f(u: *ui.Ui, _: *State) void {
-            const c = u.card(.{});
-            defer c.end();
-            for (0..10_000) |i| _ = u.key(i).text(log_line, .{});
-        }
-    }.f },
+    .{
+        .name = "buttons-1000-mixed",
+        .build = struct {
+            // 每个按钮外观不同：配方缓存要按 36 种组合各算一次，之后命中
+            fn f(u: *ui.Ui, _: *State) void {
+                const c = u.card(.{});
+                defer c.end();
+                for (0..1000) |i| _ = u.key(i).button("按钮", .{
+                    .variant = @fromBackingInt(@intCast(i % 6)),
+                    .tone = @fromBackingInt(@intCast((i / 6) % 6)),
+                    .icon = if (i % 3 == 0) .plus else null,
+                });
+            }
+        }.f,
+    },
+    .{
+        .name = "text-10000",
+        .build = struct {
+            // 不虚拟化：一万行都建节点（和 Rust 的同名场景一样）
+            fn f(u: *ui.Ui, _: *State) void {
+                const c = u.card(.{});
+                defer c.end();
+                for (0..10_000) |i| _ = u.key(i).text(log_line, .{});
+            }
+        }.f,
+    },
     .{ .name = "text-10000-virtual", .build = struct {
         fn f(u: *ui.Ui, _: *State) void {
             var list = u.virtualList("日志", 10_000, .{ .row_height = 20, .viewport = 900 });
@@ -131,7 +136,7 @@ pub fn main(init: std.process.Init) !void {
     for (0..10_000) |i| {
         const start = names.items.len;
         names.printAssumeCapacity("实体 {d}", .{(i * 7919) % 10_000});
-        entities[i] = .{ .id = @intCast(i), .name = names.items[start..], .kind = @enumFromInt(i % 3) };
+        entities[i] = .{ .id = @intCast(i), .name = names.items[start..], .kind = @fromBackingInt(@intCast(i % 3)) };
     }
     var state: State = .{ .entities = entities, .text = undefined };
     for (&state.text, 0..) |*t, i| {
@@ -166,22 +171,5 @@ pub fn main(init: std.process.Init) !void {
         const ns = median(&times);
         const nodes = u.nodes.items.len;
         std.debug.print("{s:<20} {d:>7} {d:>10.3} {d:>10} {d:>12.1}\n", .{ s.name, nodes, @as(f64, @floatFromInt(ns)) / 1e6, median(&allocs), @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(nodes)) });
-    }
-
-    // 样式叠加：SWAR 和逐字段
-    {
-        var prng = std.Random.DefaultPrng.init(7);
-        var xs: [4096]sx.Sx = undefined;
-        for (&xs, 0..) |*x, i| x.* = sx.randomSx(prng.random(), i % 2 == 0);
-        inline for (.{ "then", "thenNaive" }) |method| {
-            var acc: sx.Sx = .{};
-            const t0 = std.Io.Clock.awake.now(io);
-            for (0..2000) |_| for (xs) |x| {
-                acc = @field(sx.Sx, method)(acc, x);
-            };
-            const ns: f64 = @floatFromInt(t0.untilNow(io, .awake).nanoseconds);
-            std.mem.doNotOptimizeAway(acc);
-            std.debug.print("Sx.{s:<10} 每次 {d:.2} ns\n", .{ method, ns / (2000.0 * 4096.0) });
-        }
     }
 }

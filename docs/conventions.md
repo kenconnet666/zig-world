@@ -11,6 +11,12 @@
 
 ## 组件写法（摘要，详见原型 DESIGN.md）
 
+- 所有组件从 Div 搭起来；属性分组 layout / look / text / input / a11y / motion / states / raw，按"改了要付什么代价"归组。
+- 每个属性都能表示"没写"：档位枚举的 0 号成员是 `unset`、可空、或者是分组；组件自己的字段（`Own`）也一样（bool 写成 `?bool`）。
+- 组件声明 `Part`、`Own`、`docs`、`managed`（受管属性）、`sub`（哪些部件本身是组件），参数写 `pub const Props = ui.PropsOf(@This())`。
+- 主题、provider、调用方写的是同一种类型（组件参数），按 主题 → provider（外到内）→ 调用方 合并。
+- 配方里的 Div 用 `KitDiv`（没有 raw）；各分组里的档位字段保持 1 字节（合并和判空走字节向量）。
+
 - 一次调用一个参数结构体：`ui.button("保存", .{ .icon = .save })`；字段带默认值；外观字段写成可空（null = 没写，交给上下文、主题、默认值）。
 - 部件枚举第一个成员是 `root`，声明 `pub const component = "button"`；配方 `Recipe(Part, Look)` 是编译期常量。
 - 参数结构体声明 `pub const docs = .{ ... }`，每个字段一句说明（漏写编译不过，文档站的属性表由它生成）。
