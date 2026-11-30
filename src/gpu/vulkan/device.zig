@@ -10,6 +10,7 @@ const vk = @import("vk.zig");
 const Library = @import("loader.zig").Library;
 const memory = @import("memory.zig");
 const bindless = @import("bindless.zig");
+const pipeline_cache = @import("pipeline_cache.zig");
 
 const log = std.log.scoped(.gpu);
 
@@ -78,6 +79,9 @@ pub const Options = struct {
     app_name: [*:0]const u8 = "zig-world",
     /// 验证层（装了才开）；同步验证跟着开
     validation: bool = builtin.mode == .debug,
+    /// 管线缓存文件（驱动编好的着色器，下次启动直接用）；null 不存盘。内存归调用方，要活得比设备久。
+    /// 一般放 `%LOCALAPPDATA%\zig-world\cache\vk-pipelines.bin`
+    pipeline_cache: ?[]const u8 = null,
 };
 
 /// 必需的设备扩展（核心 1.4 以外）
@@ -101,6 +105,7 @@ pub const Device = struct {
     queue_lock: std.Io.Mutex = .init,
     memory: memory.MemoryAllocator = undefined,
     bindless: bindless.Bindless = undefined,
+    pipeline_cache: pipeline_cache.PipelineCache = .{},
     /// 所有管线共用的布局：集 0 是 bindless 表，外加 128 字节推送常量
     pipeline_layout: vk.PipelineLayout = .null_handle,
     caps: Caps,
@@ -195,6 +200,7 @@ pub const Device = struct {
         var props: vk.PhysicalDeviceProperties = undefined;
         ivk.getPhysicalDeviceProperties(pick.physical, &props);
         self.memory = .init(gpa, io, self.device, &self.dvk, mem_props, props.limits.non_coherent_atom_size, memory.MemoryAllocator.default_block_size);
+        self.pipeline_cache = try .init(gpa, io, self.device, &self.dvk, &props, options.pipeline_cache);
         const c = &self.caps;
         log.info("{s} ({s}), Vulkan {d}.{d}.{d}, VRAM {d:.1} GiB, CPU-visible VRAM {d:.1} GiB, validation {}", .{
             c.deviceName(),                                                    c.driverInfo(),
@@ -206,6 +212,8 @@ pub const Device = struct {
 
     pub fn deinit(self: *Device) void {
         _ = self.dvk.deviceWaitIdle(self.device);
+        self.pipeline_cache.save(self.gpa, self.io, self.device, &self.dvk);
+        self.pipeline_cache.deinit(self.device, &self.dvk);
         self.memory.deinit();
         if (self.pipeline_layout != .null_handle) self.dvk.destroyPipelineLayout(self.device, self.pipeline_layout, null);
         self.bindless.deinit();
@@ -245,6 +253,11 @@ pub const Device = struct {
         const cmd_info: vk.CommandBufferSubmitInfo = .{ .command_buffer = cmd, .device_mask = 0 };
         try self.submit(&.{.{ .command_buffer_info_count = 1, .p_command_buffer_infos = @ptrCast(&cmd_info) }}, fence);
         try check(d.waitForFences(self.device, 1, @ptrCast(&fence), vk.TRUE, std.math.maxInt(u64)), "vkWaitForFences");
+    }
+
+    /// 把管线缓存写盘（有新编译的管线时才写）。退出时 deinit 也会写；建完一批管线后可以提前调
+    pub fn savePipelineCache(self: *Device) void {
+        self.pipeline_cache.save(self.gpa, self.io, self.device, &self.dvk);
     }
 
     /// 验证层到目前为止报了多少条错误（没开验证层时一直是 0）

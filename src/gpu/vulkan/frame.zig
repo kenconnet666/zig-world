@@ -1,6 +1,6 @@
 //! 帧循环：两帧并行（CPU 录第 N+1 帧时 GPU 画第 N 帧），一个时间线信号量等旧帧完成；每帧记 GPU 时间；
 //! 每帧一块上传区（CPU 直接写显存），本帧的数据写进去拿设备地址；GPU 可能还在用的资源交给 `retire` 延迟销毁。
-//! 移植自 world_engine `crates/gpu/src/frame.rs`（截图、离屏目标后面单独加）。
+//! 移植自 world_engine `crates/gpu/src/frame.rs`（离屏目标后面单独加）。
 //!
 //! 和 Rust 版不同（自己定的）：延迟销毁按时间线的值记——交进来时记下"下一次提交的值"，时间线走到它才销毁。
 //! Rust 版塞进"上一个槽"，录制中的这一帧也用到的资源会早销毁一帧。
@@ -90,6 +90,8 @@ pub const FrameLoop = struct {
     stats: FrameStats = .{},
     /// 延迟销毁：时间线到了 value 才销毁
     retired: std.ArrayList(struct { value: u64, item: Retired }) = .empty,
+    capture_requested: bool = false,
+    last_capture: ?Capture = null,
 
     pub fn init(dev: *Device) Error!FrameLoop {
         var self: FrameLoop = .{};
@@ -122,6 +124,19 @@ pub const FrameLoop = struct {
         }
         if (self.timeline != .null_handle) d.destroySemaphore(dev.device, self.timeline, null);
         self.timeline = .null_handle;
+        if (self.last_capture) |*c| c.deinit(dev.gpa);
+        self.last_capture = null;
+    }
+
+    /// 截下一帧：那一帧结束时会等 GPU 画完（调试、截图测试用，会卡一下），结果从 `takeCapture` 取
+    pub fn requestCapture(self: *FrameLoop) void {
+        self.capture_requested = true;
+    }
+
+    /// 取走最近一次截图（像素用 dev.gpa 分配，调用方 deinit）
+    pub fn takeCapture(self: *FrameLoop) ?Capture {
+        defer self.last_capture = null;
+        return self.last_capture;
     }
 
     /// GPU 可能还在用的资源：等已经提交和正在录制的帧都跑完再销毁
@@ -202,7 +217,20 @@ pub const FrameLoop = struct {
         self.stats.upload_bytes = f.upload_used;
         const value = self.next_value;
         self.next_value += 1;
-        imageBarrier(dev, f.cmd, f.image, .color_attachment_optimal, .present_src_khr, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .bottom_of_pipe = true }, .{});
+        // 截图：画完的交换链图像拷进回读缓冲，图像停在 TRANSFER_SRC，再转呈现布局
+        var capture: ?Buffer = null;
+        defer if (capture) |*b| b.deinit(dev);
+        // 提交之后出错返回时 GPU 可能还在写回读缓冲：先等空闲再销毁（errdefer 在 defer 之前跑）
+        errdefer if (capture != null) dev.waitIdle();
+        if (self.capture_requested) {
+            self.capture_requested = false;
+            capture = try recordCapture(dev, f);
+        }
+        if (capture != null) {
+            imageBarrier(dev, f.cmd, f.image, .transfer_src_optimal, .present_src_khr, .{ .copy = true }, .{}, .{ .bottom_of_pipe = true }, .{});
+        } else {
+            imageBarrier(dev, f.cmd, f.image, .color_attachment_optimal, .present_src_khr, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .bottom_of_pipe = true }, .{});
+        }
         d.cmdWriteTimestamp2(f.cmd, .{ .bottom_of_pipe = true }, slot.queries, 1);
         try check(d.endCommandBuffer(f.cmd), "vkEndCommandBuffer");
         const render_done = sc.render_done[f.image_index];
@@ -236,6 +264,12 @@ pub const FrameLoop = struct {
             else => |r| try check(r, "vkQueuePresentKHR"),
         }
         self.current = (self.current + 1) % frames_in_flight;
+        if (capture) |*b| {
+            try check(d.waitSemaphores(dev.device, &.{ .semaphore_count = 1, .p_semaphores = @ptrCast(&self.timeline), .p_values = @ptrCast(&value) }, std.math.maxInt(u64)), "vkWaitSemaphores(capture)");
+            const bytes = try b.readAfterWait(dev);
+            if (self.last_capture) |*old| old.deinit(dev.gpa);
+            self.last_capture = .{ .width = f.extent.width, .height = f.extent.height, .bgra = dev.gpa.dupe(u8, bytes) catch return error.OutOfHostMemory };
+        }
     }
 
     /// 销毁时间线已经走过的延迟销毁项
@@ -252,6 +286,42 @@ pub const FrameLoop = struct {
         }
     }
 };
+
+/// 截下来的一帧：BGRA 8 位、sRGB 编码、一行紧挨一行
+pub const Capture = struct {
+    width: u32,
+    height: u32,
+    bgra: []u8,
+
+    pub fn deinit(c: *Capture, gpa: std.mem.Allocator) void {
+        gpa.free(c.bgra);
+    }
+
+    /// (x, y) 处的像素，换成 RGBA
+    pub fn rgba(c: *const Capture, x: u32, y: u32) [4]u8 {
+        const p = c.bgra[(y * c.width + x) * 4 ..][0..4];
+        return .{ p[2], p[1], p[0], p[3] };
+    }
+};
+
+/// 截图：把交换链图像拷进回读缓冲（之后图像停在 TRANSFER_SRC 布局）
+fn recordCapture(dev: *Device, f: *Frame) Error!Buffer {
+    const size = @as(u64, f.extent.width) * f.extent.height * 4;
+    const buf = try Buffer.init(dev, .{ .size = size, .usage = .{ .transfer_dst = true }, .memory = .readback, .name = "capture" });
+    imageBarrier(dev, f.cmd, f.image, .color_attachment_optimal, .transfer_src_optimal, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .copy = true }, .{ .transfer_read = true });
+    const region: vk.BufferImageCopy = .{
+        .buffer_offset = 0,
+        .buffer_row_length = 0,
+        .buffer_image_height = 0,
+        .image_subresource = .{ .aspect_mask = .{ .color = true }, .mip_level = 0, .base_array_layer = 0, .layer_count = 1 },
+        .image_offset = .{ .x = 0, .y = 0, .z = 0 },
+        .image_extent = .{ .width = f.extent.width, .height = f.extent.height, .depth = 1 },
+    };
+    dev.dvk.cmdCopyImageToBuffer(f.cmd, f.image, .transfer_src_optimal, buf.handle, 1, @ptrCast(&region));
+    const host: vk.MemoryBarrier2 = .{ .src_stage_mask = .{ .copy = true }, .src_access_mask = .{ .transfer_write = true }, .dst_stage_mask = .{ .host = true }, .dst_access_mask = .{ .host_read = true } };
+    dev.dvk.cmdPipelineBarrier2(f.cmd, &.{ .memory_barrier_count = 1, .p_memory_barriers = @ptrCast(&host) });
+    return buf;
+}
 
 /// 正在录制的一帧
 pub const Frame = struct {

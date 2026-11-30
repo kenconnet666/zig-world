@@ -27,6 +27,7 @@ const buffer = @import("buffer.zig");
 pub const Buffer = buffer.Buffer;
 pub const BufferDesc = buffer.Desc;
 pub const Retired = frame.Retired;
+pub const Capture = frame.Capture;
 const image = @import("image.zig");
 pub const Image = image.Image;
 pub const ImageDesc = image.Desc;
@@ -45,6 +46,7 @@ test {
     _ = buffer;
     _ = image;
     _ = bindless;
+    _ = @import("pipeline_cache.zig");
 }
 
 const std = @import("std");

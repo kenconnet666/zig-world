@@ -143,7 +143,7 @@ zig-world/
 - [x] 三角形：`shaders/triangle.slang` 构建时用 slangc 编 SPIR-V（一个模块两个入口）、`@embedFile`；管线不建 ShaderModule（maintenance5），共用设备的管线布局（128 字节推送常量）。实测（`run-vk-triangle -Doptimize=fast -- --fullscreen --seconds 25`）：4K 帧间隔中位数 8.334 ms、p99 9.218 ms，GPU 0.031 ms；开局约 7 秒处有一次掉帧（112 fps，调试 / 发布、开关验证层都在同一时刻，推测是 DWM 把全屏窗口切到独立翻转，待用 PresentMon 核实），之后稳定 120 fps；量的时候 IDE、QQ、微信开着，偶尔掉单帧。调试构建开验证层（含同步验证）0 报错。
 - [x] 显存分配（`core.OffsetAllocator` 切 256 MiB 块、超过半块单独分配、留一个空块、排除 AMD 特殊内存）、缓冲（都能取设备地址）、`submitAndWait`、帧上传环（用超了临时开块、下一轮翻倍）、按时间线值的延迟销毁。实测（发布构建）：40 万个三角形、每帧上传 12.5 MB 到 CPU 可写的显存，稳定 120 fps，GPU 0.19 ms。
 - [x] bindless 表（用户 2026-11-24 定先用描述符索引：一个集、采样图像 / 采样器 / 存储图像三个大数组，并进共用管线布局，释放的槽位走延迟销毁）、图像和贴图上传（中转缓冲）、采样器；演示里的三角形按下标采样棋盘贴图（截图看过）。
-- [ ] 管线缓存、截图；进程内 Slang 在 Z7。
+- [x] 管线缓存（核对头里的厂商 / 设备 / 驱动 UUID，写临时文件再改名；实测第一次存 6 KiB、第二次启动读回）、截图（`FrameLoop.requestCapture` → 回读缓冲 → BGRA，演示 `--capture x.bmp`）。进程内 Slang 在 Z7。Z3 完成。
 
 ### Z4 文字（约 4 天）
 - OpenType 解析（cmap、glyf、CFF、hmtx、GSUB、GPOS、名称表）：自己写，参考 fontations（Rust）、stb_truetype（C）。

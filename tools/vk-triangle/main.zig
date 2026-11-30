@@ -15,15 +15,37 @@ const triangle_spv: [@embedFile("triangle.spv").len]u8 align(4) = @embedFile("tr
 const Instance = extern struct { offset: [2]f32, angle: f32, scale: f32, color: [4]f32 };
 const Push = extern struct { instances: u64, aspect: f32, texture: u32, sampler: u32 };
 
+/// 32 位 BMP（自上而下）：截图直接落盘，不要编码器
+fn writeBmp(io: std.Io, gpa: std.mem.Allocator, path: []const u8, c: gpu.Capture) !void {
+    const data = try gpa.alloc(u8, 54 + c.bgra.len);
+    defer gpa.free(data);
+    @memset(data[0..54], 0);
+    data[0] = 'B';
+    data[1] = 'M';
+    std.mem.writeInt(u32, data[2..6], @intCast(data.len), .little);
+    std.mem.writeInt(u32, data[10..14], 54, .little);
+    std.mem.writeInt(u32, data[14..18], 40, .little);
+    std.mem.writeInt(i32, data[18..22], @intCast(c.width), .little);
+    std.mem.writeInt(i32, data[22..26], -@as(i32, @intCast(c.height)), .little);
+    std.mem.writeInt(u16, data[26..28], 1, .little);
+    std.mem.writeInt(u16, data[28..30], 32, .little);
+    @memcpy(data[54..], c.bgra);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data });
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var fullscreen = false;
     var immediate = false;
     var seconds: ?f64 = null;
     var instance_count: u32 = 1;
+    var capture_path: ?[]const u8 = null;
+    var cache_path: ?[]const u8 = null;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |a, i| {
         if (std.mem.eql(u8, a, "--instances") and i + 1 < args.len) instance_count = try std.fmt.parseInt(u32, args[i + 1], 10);
+        if (std.mem.eql(u8, a, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
+        if (std.mem.eql(u8, a, "--pipeline-cache") and i + 1 < args.len) cache_path = args[i + 1];
         if (std.mem.eql(u8, a, "--fullscreen")) fullscreen = true;
         if (std.mem.eql(u8, a, "--immediate")) immediate = true;
         if (std.mem.eql(u8, a, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
@@ -34,7 +56,7 @@ pub fn main(init: std.process.Init) !void {
     if (fullscreen) w.setFullscreen(true);
 
     var dev: gpu.Device = undefined;
-    try dev.init(init.gpa, io, .{ .app_name = "vk-triangle" });
+    try dev.init(init.gpa, io, .{ .app_name = "vk-triangle", .pipeline_cache = cache_path });
     defer dev.deinit();
     var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), if (immediate) .immediate else .vsync);
     defer sc.deinit(&dev);
@@ -120,7 +142,15 @@ pub fn main(init: std.process.Init) !void {
             }
             f.pushConstants(Push{ .instances = f.upload(instances), .aspect = aspect, .texture = texture_index, .sampler = sampler_index });
             f.draw(3, instance_count);
+            if (capture_path != null and total_frames == 60) frames.requestCapture();
             try frames.end(&dev, &sc, &f);
+            if (frames.takeCapture()) |shot| {
+                var cap = shot;
+                defer cap.deinit(init.gpa);
+                try writeBmp(io, init.gpa, capture_path.?, cap);
+                const mid = cap.rgba(cap.width / 2, cap.height / 2);
+                std.debug.print("captured {d}x{d} to {s}, center pixel rgba {any}\n", .{ cap.width, cap.height, capture_path.?, mid });
+            }
             const interval_ms = @as(f64, @floatFromInt(last.durationTo(now).nanoseconds)) / 1e6;
             last = now;
             if (total_frames > 10) {

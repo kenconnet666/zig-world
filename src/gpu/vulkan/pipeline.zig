@@ -2,7 +2,7 @@
 //! 移植自 world_engine `crates/gpu/src/pipeline.rs`。
 //!
 //! 和 Rust 版不同（自己定的）：不建 VkShaderModule，SPIR-V 直接挂在阶段的 pNext 上（Vulkan 1.4 的 maintenance5）；
-//! 一个 SPIR-V 模块可以带多个入口（Slang 一个文件编出顶点和片元两个入口）。管线缓存后面加。
+//! 一个 SPIR-V 模块可以带多个入口（Slang 一个文件编出顶点和片元两个入口）。建管线走设备的管线缓存。
 const std = @import("std");
 const vk = @import("vk.zig");
 const dev_mod = @import("device.zig");
@@ -72,7 +72,7 @@ pub const Pipeline = struct {
             .base_pipeline_index = -1,
         };
         var handle: vk.Pipeline = .null_handle;
-        try check(dev.dvk.createGraphicsPipelines(dev.device, .null_handle, 1, @ptrCast(&info), null, @ptrCast(&handle)), "vkCreateGraphicsPipelines");
+        try check(dev.dvk.createGraphicsPipelines(dev.device, dev.pipeline_cache.handle, 1, @ptrCast(&info), null, @ptrCast(&handle)), "vkCreateGraphicsPipelines");
         dev.setName(.pipeline, @intFromEnum(handle), desc.name);
         return .{ .handle = handle };
     }
