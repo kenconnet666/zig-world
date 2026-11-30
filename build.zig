@@ -11,6 +11,13 @@ pub fn build(b: *std.Build) void {
     const self_hosted = optimize == .debug and !force_llvm;
     const test_step = b.step("test", "跑全部测试");
 
+    // ─── core：句柄池、帧 arena、jsonc 和按类型读写 ───
+    const core = b.createModule(.{ .root_source_file = b.path("src/core/root.zig"), .target = target, .optimize = optimize });
+    const core_tests = b.addTest(.{ .root_module = core, .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const run_core_tests = b.addRunArtifact(core_tests);
+    test_step.dependOn(&run_core_tests.step);
+    b.step("test-core", "只跑 core 的测试").dependOn(&run_core_tests.step);
+
     // ─── physics：Jolt（C++，源码在 third_party/jolt）+ C 包装层 + Zig 绑定 ───
     const jolt_options: jolt_build.Options = .{
         .double_precision = b.option(bool, "jolt-double", "Jolt 用双精度位置（默认开）") orelse true,
