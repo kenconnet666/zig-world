@@ -14,9 +14,9 @@ pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32
     var i = nodes.len;
     while (i > 0) {
         i -= 1;
-        const b = arranged.boxes[i];
         if (nodes[i].props.input.passthrough == .on) continue;
-        if (x < b.x or y < b.y or x >= b.x + b.w or y >= b.y + b.h) continue;
+        // 要在节点里，也要在它能看见的范围里（滚出去、被裁掉的部分不算）
+        if (!inside(arranged.boxes[i], x, y) or !inside(arranged.clips[i], x, y)) continue;
         // 找最近的可交互祖先（含自己）
         var j: u32 = @intCast(i);
         while (true) {
@@ -28,6 +28,34 @@ pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32
         return 0;
     }
     return 0;
+}
+
+fn inside(b: arrange_mod.Box, x: f32, y: f32) bool {
+    return x >= b.x and y >= b.y and x < b.x + b.w and y < b.y + b.h;
+}
+
+/// 滚轮的目标：指针下最深的节点往上，第一个在这个方向上还能滚的滚动容器（内层滚到头了就交给外层）；返回节点下标
+pub fn scrollTarget(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32, dx: f32, dy: f32) ?u32 {
+    const nodes = core.nodes.items;
+    var i = nodes.len;
+    while (i > 0) {
+        i -= 1;
+        if (!inside(arranged.boxes[i], x, y) or !inside(arranged.clips[i], x, y)) continue;
+        var j: u32 = @intCast(i);
+        while (true) {
+            const axes = arrange_mod.Arranged.scrollAxes(nodes[j].props);
+            if (axes[0] or axes[1]) {
+                const l = arranged.layouts[j];
+                const off = core.scrollOffset(nodes[j].id);
+                const can_x = axes[0] and ((dx > 0 and off[0] < l.scrollWidth()) or (dx < 0 and off[0] > 0));
+                const can_y = axes[1] and ((dy > 0 and off[1] < l.scrollHeight()) or (dy < 0 and off[1] > 0));
+                if (can_x or can_y) return j;
+            }
+            if (nodes[j].parent == core_mod.no_parent) return null;
+            j = nodes[j].parent;
+        }
+    }
+    return null;
 }
 
 /// 跨帧的指针状态
@@ -45,11 +73,22 @@ pub const Interaction = struct {
         was_down: bool,
         /// 滚轮（行数，向下为正）
         scroll: f32 = 0,
+        /// 横向滚轮（行数，向右为正）
+        scroll_x: f32 = 0,
     };
 
-    /// 用上一帧的排版和这一帧的指针、键盘输入算出这一帧的 Input
-    pub fn next(s: *Interaction, core: *const Core, arranged: ?arrange_mod.Arranged, p: Pointer, typed: []const u8, enter: bool) core_mod.Input {
+    /// 滚轮一行滚多少：容器字号的行高 × 3（Windows 默认一格滚 3 行）
+    pub const lines_per_notch = 3;
+
+    /// 用上一帧的排版和这一帧的指针、键盘输入算出这一帧的 Input；滚轮直接滚内核里的滚动容器
+    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, typed: []const u8, enter: bool) core_mod.Input {
         const hovered = if (arranged) |a| hitTest(core, a, p.x, p.y) else 0;
+        if (arranged) |a| if (p.scroll != 0 or p.scroll_x != 0) {
+            if (scrollTarget(core, a, p.x, p.y, p.scroll_x, p.scroll)) |j| {
+                const line = a.font_px[j] * 1.25 * lines_per_notch;
+                core.scrollBy(core.nodes.items[j].id, p.scroll_x * line, p.scroll * line);
+            }
+        };
         var clicked: u64 = 0;
         if (p.down and !p.was_down) {
             s.pressed = hovered;
@@ -92,6 +131,59 @@ const NoText = struct {
     fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: arrange_mod.Box, _: f32, _: @import("style/tokens.zig").Weight, _: gfx2d.Color) void {}
     var dummy: u8 = 0;
 };
+
+/// 测试用：固定高度的竖向滚动区
+const TestScroll = struct {
+    pub const Part = enum {
+        root,
+        row,
+        pub const component = "test_scroll";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{
+        .root = .{ .layout = .{ .direction = .column, .height = .xl, .overflow = .scroll_y } },
+    } };
+};
+
+test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹在滚动范围里" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var it: Interaction = .{};
+    const m: values.Metrics = .{};
+    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    var last: ?arrange_mod.Arranged = null;
+    // 帧 1 滚一格，帧 2 滚很多格（夹到底）
+    const scrolls = [_]f32{ 0, 1, 100 };
+    var first_row_y: [3]f32 = undefined;
+    var id: u64 = 0;
+    for (scrolls, 0..) |sc, frame| {
+        const input = it.next(&c, last, .{ .x = 10, .y = 10, .down = false, .was_down = false, .scroll = sc }, "", false);
+        c.beginFrame(input);
+        const props_: TestScroll.Props = .{};
+        const el = c.open(TestScroll, "列表", &props_, c.recipeParts(@TypeOf(TestScroll.recipe), &TestScroll.recipe, .{}));
+        for (0..10) |k| {
+            _ = c.key(k);
+            el.leaf(.row, "row");
+        }
+        id = el.id();
+        el.close();
+        c.endFrame();
+        last = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
+        first_row_y[frame] = last.?.boxes[1].y;
+    }
+    const t = std.testing;
+    // 容器高 3.5em = 49，10 行各 14：滚动范围 140 - 49 = 91
+    try t.expectEqual(@as(f32, 91), last.?.layouts[0].scrollHeight());
+    // 一格 = 3 行 × 14 × 1.25 = 52.5
+    try t.expectEqual(@as(f32, -52.5), first_row_y[1] - first_row_y[0]);
+    try t.expectEqual(@as(f32, -91), first_row_y[2] - first_row_y[0]);
+    try t.expectEqual(@as(f32, 91), c.scrollOffset(id)[1]);
+    // 滚出可见范围的第一行：裁剪范围是容器，它的盒子在容器上方
+    try t.expect(last.?.boxes[1].y + last.?.boxes[1].h <= last.?.clips[1].y);
+}
 
 test "命中：悬停文字部件落到可交互的按钮上；按下、在同一个节点上松开才算点击" {
     var c: Core = .init(std.testing.allocator);

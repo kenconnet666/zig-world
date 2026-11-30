@@ -59,6 +59,12 @@ pub const Core = struct {
     states: std.AutoHashMapUnmanaged(u64, StateSlot) = .empty,
     input: Input = .{},
     next_key: ?u64 = null,
+    /// 滚动容器的偏移（按节点 id）：排版时按滚动范围夹紧，这一帧没出现的容器清掉
+    scroll_offsets: std.AutoHashMapUnmanaged(u64, ScrollState) = .empty,
+    /// 第几帧（清理过期的滚动偏移用）
+    frame_index: u64 = 0,
+
+    pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
 
     pub fn init(gpa: std.mem.Allocator) Core {
         return .{ .gpa = gpa, .frame_arena = .init(gpa), .retained_arena = .init(gpa) };
@@ -72,6 +78,7 @@ pub const Core = struct {
         var it = ui.states.valueIterator();
         while (it.next()) |slot| if (slot.deinit) |f| f(slot.ptr, ui.gpa);
         ui.states.deinit(ui.gpa);
+        ui.scroll_offsets.deinit(ui.gpa);
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }
@@ -81,6 +88,20 @@ pub const Core = struct {
         ui.nodes.clearRetainingCapacity();
         ui.provided.clearRetainingCapacity();
         ui.input = input;
+        ui.frame_index += 1;
+    }
+
+    /// 滚动容器现在的偏移（没滚过是 0）
+    pub fn scrollOffset(ui: *const Core, id: u64) [2]f32 {
+        return if (ui.scroll_offsets.get(id)) |s| s.offset else .{ 0, 0 };
+    }
+
+    /// 滚动一个容器（物理像素；下一次排版时按滚动范围夹紧）
+    pub fn scrollBy(ui: *Core, id: u64, dx: f32, dy: f32) void {
+        const gop = ui.scroll_offsets.getOrPut(ui.gpa, id) catch return;
+        if (!gop.found_existing) gop.value_ptr.* = .{ .seen = ui.frame_index };
+        gop.value_ptr.offset[0] += dx;
+        gop.value_ptr.offset[1] += dy;
     }
 
     pub fn endFrame(ui: *Core) void {

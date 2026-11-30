@@ -43,7 +43,33 @@ pub const Arranged = struct {
     font_px: []f32,
     /// 每个节点在排版里的布局（内边距、边框、滚动范围等）
     layouts: []lt.Layout,
+    /// 每个节点能看见的范围：祖先里裁剪 / 滚动容器的内边距盒的交集（命中测试用）
+    clips: []Box,
+
+    /// 节点是不是裁剪子树（overflow 不是 visible）
+    pub fn clipsChildren(d: *const Div) bool {
+        return d.layout.overflow != .unset and d.layout.overflow != .visible;
+    }
+
+    /// 节点按 overflow 能滚的方向
+    pub fn scrollAxes(d: *const Div) [2]bool {
+        return switch (d.layout.overflow) {
+            .scroll_x => .{ true, false },
+            .scroll_y => .{ false, true },
+            .scroll => .{ true, true },
+            else => .{ false, false },
+        };
+    }
 };
+
+/// 两个矩形的交集（没有交集时宽高为 0）
+pub fn intersect(a: Box, b: Box) Box {
+    const x0 = @max(a.x, b.x);
+    const y0 = @max(a.y, b.y);
+    const x1 = @min(a.x + a.w, b.x + b.w);
+    const y1 = @min(a.y + a.h, b.y + b.h);
+    return .{ .x = x0, .y = y0, .w = @max(x1 - x0, 0), .h = @max(y1 - y0, 0) };
+}
 
 /// 排版用的树：实现 layout 的树接口（见 layout/tree.zig 开头）。下标 n（节点数）是看不见的根
 const Tree = struct {
@@ -151,15 +177,40 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
     layout.roundLayout(&tr, root);
 
-    // 相对父节点的位置累加成屏幕坐标（先序）
+    // 相对父节点的位置累加成屏幕坐标（先序）；滚动容器的子树按偏移平移，偏移先按滚动范围夹紧
     const boxes = try a.alloc(Box, n);
+    const clips = try a.alloc(Box, n);
+    const offsets = try a.alloc([2]f32, n);
+    const view: Box = .{ .x = 0, .y = 0, .w = viewport.width, .h = viewport.height };
     for (nodes, 0..) |node, i| {
         const l = final[i];
         const p = parentOf(node, root);
-        const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x, boxes[p].y };
+        const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x - offsets[p][0], boxes[p].y - offsets[p][1] };
         boxes[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
+        // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
+        clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
+        offsets[i] = .{ 0, 0 };
+        const axes = Arranged.scrollAxes(node.props);
+        if (axes[0] or axes[1]) {
+            const gop = core.scroll_offsets.getOrPut(core.gpa, node.id) catch continue;
+            if (!gop.found_existing) gop.value_ptr.* = .{};
+            const max: [2]f32 = .{ if (axes[0]) l.scrollWidth() else 0, if (axes[1]) l.scrollHeight() else 0 };
+            for (0..2) |k| gop.value_ptr.offset[k] = std.math.clamp(gop.value_ptr.offset[k], 0, max[k]);
+            gop.value_ptr.seen = core.frame_index;
+            offsets[i] = gop.value_ptr.offset;
+        }
     }
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n] };
+    // 这一帧没出现的滚动容器不再记它的偏移
+    var stale: std.ArrayList(u64) = .empty;
+    var it = core.scroll_offsets.iterator();
+    while (it.next()) |e| if (e.value_ptr.seen != core.frame_index) try stale.append(a, e.key_ptr.*);
+    for (stale.items) |id| _ = core.scroll_offsets.remove(id);
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips };
+}
+
+/// 内边距盒（边框盒减边框和滚动条）
+pub fn paddingBox(b: Box, l: lt.Layout) Box {
+    return .{ .x = b.x + l.border.left, .y = b.y + l.border.top, .w = @max(b.w - l.border.left - l.border.right - l.scrollbar_size.width, 0), .h = @max(b.h - l.border.top - l.border.bottom - l.scrollbar_size.height, 0) };
 }
 
 fn parentOf(node: core_mod.Node, root: u32) u32 {
