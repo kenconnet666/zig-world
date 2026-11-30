@@ -129,7 +129,8 @@ zig-world/
 - [x] 无边框窗口（`setChrome` 给拖动区域和最大化按钮，命中测试、调整大小边缘、最大化时客户区刚好是工作区、DWM 阴影和圆角、Windows 11 贴靠布局）、系统设置（`systemSettings()` + 变了才发的 `settings_changed`）、剪贴板文字（换行统一 `\n`）、显示器工作区；`run-window-log -- --borderless` 手动验收。
 - [x] 自绘光标（抓手、握拳、放大 / 缩小、复制、链接、竖排文字，距离场抗锯齿、按 DPI 出大小）、排序规则（`Collator`：LCMapStringEx 排序键、CompareStringEx、FindNLSStringEx）。
 - [x] 高精度等待（`waitEvents` 超时改纳秒、高精度可等待计时器：要 2 ms 实睡 2.3 ms，改前 15.9 ms）、文件监视（`FileWatcher`：ReadDirectoryChangesW + 完成端口的后台线程，有事件叫醒 `waitEvents`）；`run-window-log -- --watch <目录>` 手动验收。
-- [ ] OLE 拖放、触控板缩放、读屏（UIA）。
+- [x] 触摸屏捏合（WM_GESTURE → `pinch`；精确式触控板的捏合系统翻成 Ctrl+滚轮）、打开链接（只放行 http / https / mailto）、保存对话框（只选路径、事件交回）；窗口线程开 OLE 单线程套间。
+- [ ] OLE 拖放、读屏（UIA）。
 
 ### Z3 GPU 接口和 Vulkan 1.4（约 3 天）
 - 绑定：用 vk.xml（Vulkan SDK 1.4.363 自带）**生成**，生成器参考 vulkan-zig（Zig 写的，克隆进 `third_party` 后按需裁剪）；加载用自己的 volk 式函数表。

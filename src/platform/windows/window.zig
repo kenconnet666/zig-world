@@ -12,6 +12,7 @@ const frame = @import("frame.zig");
 const settings = @import("settings.zig");
 const clipboard = @import("clipboard.zig");
 const cursors = @import("cursors.zig");
+const shell = @import("shell.zig");
 const wake = @import("wake.zig").wake;
 const root = @import("../root.zig");
 const Allocator = std.mem.Allocator;
@@ -52,6 +53,7 @@ const EventBuffer = struct {
                     .commit => |*c| c.* = s,
                     else => unreachable,
                 },
+                .save_path => |*p| p.result = .{ .chosen = s },
                 else => unreachable,
             }
         }
@@ -63,6 +65,8 @@ const EventBuffer = struct {
 const Command = union(enum) {
     /// 标题在命令文字缓冲里的起点和长度
     set_title: [2]u32,
+    /// 链接在命令文字缓冲里的起点和长度（已经查过）
+    open_url: [2]u32,
     set_cursor: root.Cursor,
     set_ime_area: root.PhysicalRect,
     set_ime_enabled: bool,
@@ -82,6 +86,12 @@ const Command = union(enum) {
     request_close,
     close,
 };
+
+/// 保存对话框的请求（引擎线程分配、窗口线程用完释放）
+const SaveRequest = struct { tag: u32, stem: []u8, extension: []u8 };
+
+/// 窗口线程收到它就弹一个保存对话框（不在取命令的循环里弹：模态循环会重入窗口过程）
+const wm_save_dialog: win.UINT = win.WM_APP + 2;
 
 /// 进全屏之前的样式和位置
 const Windowed = struct { style: isize, ex_style: isize, placement: win.WINDOWPLACEMENT };
@@ -107,6 +117,8 @@ pub const Window = struct {
     consumed: EventBuffer = .{},
     commands: std.ArrayList(Command) = .empty,
     command_text: std.ArrayList(u8) = .empty,
+    /// 排队的保存对话框（在锁里）
+    saves: std.ArrayList(SaveRequest) = .empty,
     /// 无边框窗口的拖动区域和最大化按钮（引擎线程写、窗口线程命中测试时读，都在锁里）
     chrome_drag: std.ArrayList(root.PhysicalRect) = .empty,
     chrome_maximize: ?root.PhysicalRect = null,
@@ -137,6 +149,11 @@ pub const Window = struct {
         /// 窗口线程里取命令的临时列表
         run: std.ArrayList(Command) = .empty,
         run_text: std.ArrayList(u8) = .empty,
+        /// 正在取命令（某个命令里系统泵了消息、又来一条 wm_run_commands 时不重入，外层会接着取）
+        running_commands: bool = false,
+        /// 保存对话框开着（一次只开一个，关了再开队里的下一个）
+        in_save_dialog: bool = false,
+        pinch: @import("gesture.zig").Pinch = .{},
         /// 宽字符转 UTF-8 的临时缓冲
         utf16: std.ArrayList(u16) = .empty,
     };
@@ -180,6 +197,8 @@ pub const Window = struct {
         self.commands.deinit(self.gpa);
         self.command_text.deinit(self.gpa);
         self.chrome_drag.deinit(self.gpa);
+        for (self.saves.items) |r| self.freeSave(r);
+        self.saves.deinit(self.gpa);
         self.t.run.deinit(self.gpa);
         self.t.run_text.deinit(self.gpa);
         self.t.utf16.deinit(self.gpa);
@@ -219,14 +238,43 @@ pub const Window = struct {
     }
 
     pub fn setTitle(self: *Window, title: []const u8) void {
+        self.send(.{ .set_title = self.commandText(title) orelse return });
+    }
+    /// 用默认程序打开网页或邮件地址（只接受 http、https、mailto）；系统打不开时发 open_url_failed
+    pub fn openUrl(self: *Window, url: []const u8) error{ InvalidUrl, OutOfMemory }!void {
+        if (!shell.validUrl(url)) return error.InvalidUrl;
+        self.send(.{ .open_url = self.commandText(url) orelse return error.OutOfMemory });
+    }
+    /// 弹系统的"另存为"（文件名预填 stem.extension），结果以 save_path 事件送回，tag 原样带回去；一次开一个，多的排队
+    pub fn requestSavePath(self: *Window, tag: u32, stem: []const u8, extension: []const u8) error{ InvalidExtension, OutOfMemory }!void {
+        var probe: [512]u8 = undefined;
+        _ = shell.suggestedName(&probe, stem, extension) catch |e| switch (e) {
+            error.InvalidExtension => return error.InvalidExtension,
+            error.NoSpaceLeft => {},
+        };
+        const r: SaveRequest = .{ .tag = tag, .stem = try self.gpa.dupe(u8, stem), .extension = try self.gpa.dupe(u8, extension) };
         self.lock.lock();
-        const start: u32 = @intCast(self.command_text.items.len);
-        self.command_text.appendSlice(self.gpa, title) catch {
+        self.saves.append(self.gpa, r) catch {
             self.lock.unlock();
-            return;
+            self.freeSave(r);
+            return error.OutOfMemory;
         };
         self.lock.unlock();
-        self.send(.{ .set_title = .{ start, @intCast(title.len) } });
+        _ = win.PostMessageW(self.hwndPtr(), wm_save_dialog, 0, 0);
+    }
+
+    fn freeSave(self: *Window, r: SaveRequest) void {
+        self.gpa.free(r.stem);
+        self.gpa.free(r.extension);
+    }
+
+    /// 命令带的文字放进命令文字缓冲，返回起点和长度
+    fn commandText(self: *Window, text: []const u8) ?[2]u32 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const start: u32 = @intCast(self.command_text.items.len);
+        self.command_text.appendSlice(self.gpa, text) catch return null;
+        return .{ start, @intCast(text.len) };
     }
     pub fn setCursor(self: *Window, c: root.Cursor) void {
         self.send(.{ .set_cursor = c });
@@ -338,6 +386,9 @@ pub const Window = struct {
     }
 
     fn threadMain(self: *Window, options: root.WindowOptions, title: [:0]const u16) void {
+        // OLE 的单线程套间：拖放、外壳（打开链接、保存对话框）都要
+        const ole = win.OleInitialize(null) >= 0;
+        defer if (ole) win.OleUninitialize();
         if (!registerClass()) {
             self.create_failed = true;
             _ = win.SetEvent(self.ready);
@@ -415,14 +466,54 @@ pub const Window = struct {
     fn handle(self: *Window, hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) win.LRESULT {
         switch (msg) {
             wm_run_commands => {
-                self.lock.lock();
-                std.mem.swap(std.ArrayList(Command), &self.commands, &self.t.run);
-                std.mem.swap(std.ArrayList(u8), &self.command_text, &self.t.run_text);
-                self.lock.unlock();
-                for (self.t.run.items) |c| self.runCommand(hwnd, c);
-                self.t.run.clearRetainingCapacity();
-                self.t.run_text.clearRetainingCapacity();
+                if (self.t.running_commands) return 0;
+                self.t.running_commands = true;
+                defer self.t.running_commands = false;
+                while (true) {
+                    self.lock.lock();
+                    std.mem.swap(std.ArrayList(Command), &self.commands, &self.t.run);
+                    std.mem.swap(std.ArrayList(u8), &self.command_text, &self.t.run_text);
+                    self.lock.unlock();
+                    if (self.t.run.items.len == 0) break;
+                    for (self.t.run.items) |c| self.runCommand(hwnd, c);
+                    self.t.run.clearRetainingCapacity();
+                    self.t.run_text.clearRetainingCapacity();
+                }
                 return 0;
+            },
+            wm_save_dialog => {
+                if (self.t.in_save_dialog) return 0;
+                self.lock.lock();
+                const r = if (self.saves.items.len > 0) self.saves.orderedRemove(0) else null;
+                const more = self.saves.items.len > 0;
+                self.lock.unlock();
+                const req = r orelse return 0;
+                defer self.freeSave(req);
+                self.t.in_save_dialog = true;
+                const result = shell.chooseSavePath(self.gpa, hwnd, req.stem, req.extension);
+                self.t.in_save_dialog = false;
+                switch (result) {
+                    .chosen => |path| {
+                        defer self.gpa.free(path);
+                        self.emitText(.{ .save_path = .{ .tag = req.tag, .result = .cancelled } }, path);
+                    },
+                    .cancelled => self.emit(.{ .save_path = .{ .tag = req.tag, .result = .cancelled } }),
+                    .failed => self.emit(.{ .save_path = .{ .tag = req.tag, .result = .failed } }),
+                }
+                // 对话框开着时又来的请求
+                if (more) _ = win.PostMessageW(hwnd, wm_save_dialog, 0, 0);
+                return 0;
+            },
+            win.WM_GESTURE => switch (self.t.pinch.read(lparam)) {
+                .not_zoom => return win.DefWindowProcW(hwnd, msg, wparam, lparam),
+                .zoom => |z| {
+                    if (z.factor) |f| {
+                        var p: win.POINT = .{ .x = z.x, .y = z.y };
+                        _ = win.ScreenToClient(hwnd, &p);
+                        self.emit(.{ .pinch = .{ .x = @floatFromInt(p.x), .y = @floatFromInt(p.y), .factor = f } });
+                    }
+                    return 0;
+                },
             },
             win.WM_CLOSE => {
                 self.emit(.close_requested);
@@ -629,6 +720,7 @@ pub const Window = struct {
                 defer self.gpa.free(w);
                 _ = win.SetWindowTextW(hwnd, w.ptr);
             },
+            .open_url => |r| if (!shell.openUrl(self.gpa, hwnd, self.t.run_text.items[r[0]..][0..r[1]])) self.emit(.open_url_failed),
             .set_cursor => |cur| {
                 self.t.cursor = cur;
                 _ = win.SetCursor(loadCursor(cur, self.dpi.load(.acquire)));

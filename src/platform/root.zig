@@ -21,7 +21,7 @@ comptime {
     for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
-    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet" }) |name| {
+    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath" }) |name| {
         if (!@hasDecl(impl.Window, name)) @compileError("平台实现的 Window 缺少 " ++ name);
     }
 }
@@ -199,6 +199,19 @@ pub const Event = union(enum) {
     /// 输入的文字（已经过键盘布局和死键；不含控制字符）
     text: []const u8,
     ime: ImeEvent,
+    /// 触摸屏捏合：这一步的缩放倍数（精确式触控板的捏合系统翻成 Ctrl+滚轮，走 `scroll`）
+    pinch: struct { x: f32, y: f32, factor: f32 },
+    /// `requestSavePath` 的结果
+    save_path: struct { tag: u32, result: SaveDialogResult },
+    /// `openUrl` 没打开（系统不弹错误框，界面自己提示）
+    open_url_failed,
+};
+
+pub const SaveDialogResult = union(enum) {
+    /// 用户选的完整路径（WTF-8）；写文件是引擎的事
+    chosen: []const u8,
+    cancelled,
+    failed,
 };
 
 /// 窗口的原生句柄（给图形后端建表面）

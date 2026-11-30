@@ -119,6 +119,64 @@ pub const CANDIDATEFORM = extern struct { dwIndex: DWORD, dwStyle: DWORD, ptCurr
 
 pub const SRWLOCK = extern struct { ptr: ?*anyopaque = null };
 
+pub const HGESTUREINFO = *opaque {};
+pub const POINTS = extern struct { x: i16 = 0, y: i16 = 0 };
+pub const GESTUREINFO = extern struct {
+    cbSize: UINT = @sizeOf(GESTUREINFO),
+    dwFlags: DWORD = 0,
+    dwID: DWORD = 0,
+    hwndTarget: ?HWND = null,
+    ptsLocation: POINTS = .{},
+    dwInstanceID: DWORD = 0,
+    dwSequenceID: DWORD = 0,
+    ullArguments: u64 = 0,
+    cbExtraArgs: UINT = 0,
+};
+
+pub const SHELLEXECUTEINFOW = extern struct {
+    cbSize: DWORD = @sizeOf(SHELLEXECUTEINFOW),
+    fMask: u32 = 0,
+    hwnd: ?HWND = null,
+    lpVerb: ?[*:0]const u16 = null,
+    lpFile: ?[*:0]const u16 = null,
+    lpParameters: ?[*:0]const u16 = null,
+    lpDirectory: ?[*:0]const u16 = null,
+    nShow: i32 = 0,
+    hInstApp: ?*anyopaque = null,
+    lpIDList: ?*anyopaque = null,
+    lpClass: ?[*:0]const u16 = null,
+    hkeyClass: ?*anyopaque = null,
+    dwHotKey: DWORD = 0,
+    hIconOrMonitor: ?*anyopaque = null,
+    hProcess: ?HANDLE = null,
+};
+
+pub const OPENFILENAMEW = extern struct {
+    lStructSize: DWORD = @sizeOf(OPENFILENAMEW),
+    hwndOwner: ?HWND = null,
+    hInstance: ?*anyopaque = null,
+    lpstrFilter: ?[*]const u16 = null,
+    lpstrCustomFilter: ?[*]u16 = null,
+    nMaxCustFilter: DWORD = 0,
+    nFilterIndex: DWORD = 0,
+    lpstrFile: ?[*]u16 = null,
+    nMaxFile: DWORD = 0,
+    lpstrFileTitle: ?[*]u16 = null,
+    nMaxFileTitle: DWORD = 0,
+    lpstrInitialDir: ?[*:0]const u16 = null,
+    lpstrTitle: ?[*:0]const u16 = null,
+    Flags: DWORD = 0,
+    nFileOffset: WORD = 0,
+    nFileExtension: WORD = 0,
+    lpstrDefExt: ?[*:0]const u16 = null,
+    lCustData: LPARAM = 0,
+    lpfnHook: ?*anyopaque = null,
+    lpTemplateName: ?[*:0]const u16 = null,
+    pvReserved: ?*anyopaque = null,
+    dwReserved: DWORD = 0,
+    FlagsEx: DWORD = 0,
+};
+
 pub const OVERLAPPED = extern struct {
     Internal: usize = 0,
     InternalHigh: usize = 0,
@@ -319,6 +377,16 @@ pub const CSTR_GREATER_THAN: i32 = 3;
 pub const CF_UNICODETEXT: UINT = 13;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 
+pub const WM_GESTURE: UINT = 0x0119;
+pub const GID_ZOOM: DWORD = 3;
+pub const GF_BEGIN: DWORD = 1;
+pub const GF_END: DWORD = 4;
+pub const SEE_MASK_FLAG_NO_UI: u32 = 0x00000400;
+pub const OFN_OVERWRITEPROMPT: DWORD = 0x00000002;
+pub const OFN_NOCHANGEDIR: DWORD = 0x00000008;
+pub const OFN_PATHMUSTEXIST: DWORD = 0x00000800;
+pub const OFN_EXPLORER: DWORD = 0x00080000;
+
 pub const INVALID_HANDLE_VALUE: HANDLE = @ptrFromInt(std.math.maxInt(usize));
 pub const INVALID_FILE_ATTRIBUTES: DWORD = 0xFFFFFFFF;
 pub const FILE_ATTRIBUTE_DIRECTORY: DWORD = 0x10;
@@ -392,6 +460,8 @@ pub extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
 pub extern "user32" fn MonitorFromWindow(HWND, DWORD) callconv(.winapi) ?HMONITOR;
 pub extern "user32" fn GetMonitorInfoW(HMONITOR, *MONITORINFO) callconv(.winapi) BOOL;
 pub extern "user32" fn CreateIconFromResourceEx(bits: [*]const u8, size: DWORD, icon: BOOL, version: DWORD, cx: i32, cy: i32, flags: UINT) callconv(.winapi) ?HICON;
+pub extern "user32" fn GetGestureInfo(HGESTUREINFO, *GESTUREINFO) callconv(.winapi) BOOL;
+pub extern "user32" fn CloseGestureInfoHandle(HGESTUREINFO) callconv(.winapi) BOOL;
 pub extern "user32" fn SystemParametersInfoW(action: UINT, param: UINT, data: ?*anyopaque, win_ini: UINT) callconv(.winapi) BOOL;
 pub extern "user32" fn GetCaretBlinkTime() callconv(.winapi) UINT;
 /// 返回 COLORREF：0x00BBGGRR
@@ -443,6 +513,12 @@ pub extern "imm32" fn ImmAssociateContextEx(HWND, ?HIMC, DWORD) callconv(.winapi
 
 pub extern "dwmapi" fn DwmExtendFrameIntoClientArea(HWND, *const MARGINS) callconv(.winapi) i32;
 
+pub extern "shell32" fn ShellExecuteExW(*SHELLEXECUTEINFOW) callconv(.winapi) BOOL;
+pub extern "ole32" fn OleInitialize(?*anyopaque) callconv(.winapi) i32;
+pub extern "ole32" fn OleUninitialize() callconv(.winapi) void;
+pub extern "comdlg32" fn GetSaveFileNameW(*OPENFILENAMEW) callconv(.winapi) BOOL;
+pub extern "comdlg32" fn CommDlgExtendedError() callconv(.winapi) DWORD;
+
 pub extern "advapi32" fn RegGetValueW(HKEY, sub_key: ?[*:0]const u16, value: ?[*:0]const u16, flags: DWORD, kind: ?*DWORD, data: ?*anyopaque, len: ?*DWORD) callconv(.winapi) LONG;
 
 // ─── 小工具 ───
@@ -486,6 +562,10 @@ test "Win32 结构体布局和 SDK（x64）一致" {
     try std.testing.expectEqual(32, @sizeOf(CANDIDATEFORM));
     try std.testing.expectEqual(16, @sizeOf(HIGHCONTRASTW));
     try std.testing.expectEqual(32, @sizeOf(OVERLAPPED));
+    try std.testing.expectEqual(56, @sizeOf(GESTUREINFO));
+    try std.testing.expectEqual(40, @offsetOf(GESTUREINFO, "ullArguments"));
+    try std.testing.expectEqual(112, @sizeOf(SHELLEXECUTEINFOW));
+    try std.testing.expectEqual(152, @sizeOf(OPENFILENAMEW));
     try std.testing.expectEqual(12, @offsetOf(FILE_NOTIFY_INFORMATION, "FileName"));
     try std.testing.expectEqual(@offsetOf(CREATESTRUCTW, "lpCreateParams"), 0);
     try std.testing.expectEqual(32, @offsetOf(CREATESTRUCTW, "cy"));

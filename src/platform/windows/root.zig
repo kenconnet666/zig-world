@@ -17,5 +17,7 @@ test {
     _ = @import("collation.zig");
     _ = @import("cursors.zig");
     _ = @import("watch.zig");
+    _ = @import("gesture.zig");
+    _ = @import("shell.zig");
     _ = @import("tests.zig");
 }
