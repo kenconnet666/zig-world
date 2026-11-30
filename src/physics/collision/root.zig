@@ -17,6 +17,9 @@ const transformed_shape = @import("transformed_shape.zig");
 pub const TransformedShape = transformed_shape.TransformedShape;
 pub const RayCastD = transformed_shape.RayCastD;
 pub const ShapeCastD = transformed_shape.ShapeCastD;
+const collision_group = @import("collision_group.zig");
+pub const CollisionGroup = collision_group.CollisionGroup;
+pub const GroupFilterTable = collision_group.GroupFilterTable;
 
 test {
     _ = manifold;
@@ -24,4 +27,5 @@ test {
     _ = @import("tests.zig");
     _ = @import("triangle_tests.zig");
     _ = @import("transformed_shape_tests.zig");
+    _ = collision_group;
 }
