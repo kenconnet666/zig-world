@@ -2,10 +2,14 @@
 pub const geometry = @import("geometry/root.zig");
 pub const shape = @import("shape/root.zig");
 pub const collision = @import("collision/root.zig");
+pub const broadphase = @import("broadphase/root.zig");
+pub const BodyId = @import("body_id.zig").BodyId;
 pub const settings = @import("settings.zig");
 
 test {
     _ = geometry;
     _ = shape;
     _ = collision;
+    _ = broadphase;
+    _ = @import("body_id.zig");
 }
