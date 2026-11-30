@@ -158,7 +158,7 @@ zig-world/
 - 验收：改界面代码到看到 < 0.5 s、状态保留；换 1000 次不泄漏不崩溃。
 
 ### Z8～Z11 组件库（约 16 天）
-- 组件范围沿用 world_engine `docs/overhaul-plan.md` §4 的"留 / 新"清单（标"删"的不做），做到时把清单搬进 `docs/components.md` 逐个打勾。
+- 组件范围、对照流程和进度见 [components.md](components.md)（从 world_engine `docs/overhaul-plan.md` §4 搬过来，标"删"的不做），逐个打勾。
 - Z8 基础、布局、反馈（Button 家族、Badge、Text、Flex、ScrollArea、Splitter、Alert、Toast、Progress……）约 3 天。
 - Z9 输入、浮层、命令系统（TextField、NumberField、Slider、Select、Combobox、ColorPicker、Menu、Dialog、Popover、Tooltip、命令和快捷键、CommandPalette……）约 5 天。
 - Z10 数据（VirtualList、Tree、DataTable、PropertyGrid、Sortable……）约 4 天。

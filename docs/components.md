@@ -1,0 +1,132 @@
+# 组件清单（Z8～Z11）
+
+用户定（plan.md §0）：组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库，做到编辑器要用的为止**。
+范围沿用 world_engine `docs/overhaul-plan.md` §4 的"留 / 新"清单（标"删"的不做），这里是 Zig 版的清单，做一个勾一个。
+vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\packages\ui\src\`（1.0.0，2026-11-30 核对过清单里引用的 114 个文件都在）。
+
+## 1. 前置
+
+组件要在这些做完之后才能动手（plan.md §4）：Z2 平台层（窗口、输入、输入法、剪贴板、OLE 拖放）、Z3 Vulkan、Z4 文字、Z5 画布和渲染、
+Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、动画、读屏树、无头测试工具）、Z7 热重载。
+写法以原型为准：[prototypes/ui-sketch/DESIGN.md](../prototypes/ui-sketch/DESIGN.md)（Div 分组属性、配方 / 档位 / 组合档位、主题 → provider → 调用方三层合并、
+部件透传、`defer` 作用域、可空作用域、迭代器虚拟化）。
+
+组件之间共用的底座（第一次用到时做，放在 `src/kit` 外面或 `kit/common`）：
+
+| 底座 | 谁用 | vue-tsx-pro 参考 |
+|---|---|---|
+| 命令表和快捷键（按上下文生效，视口和输入框不冲突） | Menu、Toolbar、CommandPalette、Kbd、编辑器 | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx` |
+| 撤销 / 重做和"拖动时合并成一步" | Slider、NumberField 拖标签、ColorPicker、CurveField、PropertyGrid | `utils/data/history.ts` |
+| 浮层定位（翻转、偏移、跟随、箭头） | Popover、Tooltip、Menu、Select | `C:\code\refs\floating-ui` |
+| 虚拟化（行高不等、滚动到某项、记住位置） | VirtualList、Tree、DataTable、Listbox、LogView、AssetGrid | `display/list/VirtualList.tsx` |
+| 进出场动效（减少动效时跳过） | Dialog、Toast、Popover、Collapsible | `utils/motion/presence.ts` |
+| 漫游焦点（方向键在一组里移动） | Toolbar、ToggleGroup、Tabs、Menu、Radio 组 | `utils/dom/roving-focus.ts` |
+
+## 2. 对照流程
+
+每个组件按这个顺序走，结论写在这一节表格的"结论"列（"对齐" / "桌面差异：……" / "vue-tsx-pro 问题：……"）：
+
+1. **读参考**：组件源码、文档页（`apps/docs/src/components/<分类>/<Name>/`）、浏览器测试、`COMPONENTS.md` 里相关的约定。
+2. **API**：属性名（转 snake_case）、默认值、部件名、事件 → 响应（`clicked`、`changed`、`open_changed(reason)`……）、受控 / 只传值 / 自己存三种绑定。
+3. **行为**：状态（默认、悬停、键盘焦点、按下、不可用、选中、加载、出错）、键盘、读屏（UIA 对照 ARIA 角色）、焦点管理。
+4. **外观**：同一个示例并排截图，亮暗各一张；色调、尺寸档位、间距看起来是同一套设计（不要求像素一致）。
+5. **性能**：列表类按一万条量；记重建次数。
+6. **差异**三选一，写明证据：对齐；桌面差异（不做从右到左、`Bind` 代替 v-model……）；vue-tsx-pro 的问题（写复现步骤，在 vue-tsx-pro 修好并补测试）。
+
+## 3. 清单
+
+目录：`src/kit/` 下按模块分子目录（base、input、overlay、data、charts、editor），一个组件一个文件。状态：`[ ]` 没做、`[x]` 做完并对照过。
+
+### Z8 基础、布局、反馈（kit/base）
+
+| 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
+|---|---|---|---|---|
+| [ ] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | |
+| [ ] | LinkButton、IconLinkButton | `base/LinkButton.tsx`、`IconLinkButton.tsx`、`Link.tsx` | 外部链接图标、右键菜单 | |
+| [ ] | ButtonGroup | `base/ButtonGroup.tsx` | 相邻边框只占一道接缝；组就是 provider（原型已验证） | |
+| [ ] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | |
+| [ ] | CloseButton | `base/CloseButton.tsx` | Dialog、Tag、Alert、Toast 共用 | |
+| [ ] | DragHandle | `base/DragHandle.tsx` | Workbench、Sortable、Splitter 共用 | |
+| [ ] | Spinner | `base/Spinner.tsx` | 减少动效时停 | |
+| [ ] | Badge、Tag（可移除）、StatusDot | `base/Badge.tsx`、`Tag.tsx`、`StatusDot.tsx` | 色调 × 外观的色表、移除后焦点交接 | |
+| [ ] | Kbd | `base/Kbd.tsx` | 和命令系统共用快捷键格式化 | |
+| [ ] | Text、Heading、Icon、List | `base/Text.tsx`、`Heading.tsx`、`Icon.tsx`、`List.tsx` | 字号档位、截断、可选中复制 | |
+| [ ] | CodeBlock | `base/CodeBlock.tsx` | 只读、可复制；显示日志和着色器报错 | |
+| [ ] | Flex、Grid、AspectRatio | `layout/Flex.tsx`、`Grid.tsx`、`AspectRatio.tsx` | 默认值；`min_width: 0` 的语义和 CSS 一致 | |
+| [ ] | ScrollArea | `layout/ScrollArea.tsx` | 浮层滚动条、滚动位置记忆 | |
+| [ ] | Separator | `layout/Separator.tsx` | — | |
+| [ ] | Splitter、ResizeHandle | `layout/Splitter.tsx`、`ResizeHandle.tsx` | 键盘调整、最小尺寸、折叠 | |
+| [ ] | Alert | `feedback/Alert.tsx` | 语气色、可关闭 | |
+| [ ] | Toast | `feedback/Toast.tsx` | 堆叠、悬停暂停、朗读 | |
+| [ ] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | |
+
+### Z9 输入（kit/input）
+
+| 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
+|---|---|---|---|---|
+| [ ] | TextField、SearchField、Textarea（含字数） | `input/text/TextField.tsx`、`SearchField.tsx`、`Textarea.tsx`、`CharacterCount.tsx` | 部件、输入法组合期间不触发、清除按钮、三种绑定 | |
+| [ ] | NumberField、NumberRangeField | `input/text/NumberField.tsx`、`NumberRangeField.tsx` | 只做原生整数和浮点；拖标签微调、步进、格式、提交时机 | |
+| [ ] | InlineEdit | `input/text/InlineEdit.tsx` | 场景树里直接重命名 | |
+| [ ] | Slider（单值 / 范围） | `input/choice/Slider.tsx` | 刻度、键盘步进、拖动时撤销合并；对照后定要不要把范围合进来 | |
+| [ ] | Checkbox（组）、Radio（组）、Switch、ToggleGroup | `input/choice/Checkbox.tsx`、`Radio.tsx`、`Switch.tsx`、`ToggleGroup.tsx` | 三态、漫游焦点、只读 | |
+| [ ] | Select（单选、多选） | `input/select/Select.tsx`、`ListPopover.tsx`、`SelectedTags.tsx` | 搜索、分组、标签折叠、虚拟滚动；不做远程分页 | |
+| [ ] | Combobox、Autocomplete | `input/select/Combobox.tsx`、`Autocomplete.tsx` | 只做本地搜索；高亮移动时焦点留在输入框 | |
+| [ ] | Listbox | `input/select/Listbox.tsx` | 单选、多选、虚拟化 | |
+| [ ] | TreeSelect | `input/select/TreeSelect.tsx` | 选资源、选实体引用 | |
+| [ ] | ColorPicker、ColorField | `input/color/ColorPicker.tsx`、`ColorField.tsx` | 线性颜色和 sRGB 换算、透明度 | |
+| [ ] | FileDrop | `input/media/FileDrop.tsx` | 从资源管理器拖进来（平台层 OLE 拖放） | |
+| [ ] | TagsInput（按需） | `input/text/TagsInput.tsx` | 资源标签 | |
+
+### Z9 浮层、导航、命令（kit/overlay）
+
+| 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
+|---|---|---|---|---|
+| [ ] | Menu、SubMenu、ContextMenu | `overlay/Menu.tsx`、`ContextMenu.tsx` | 显示快捷键、首字母跳转、子菜单展开收起 | |
+| [ ] | Dialog、AlertDialog | `overlay/Dialog.tsx`、`AlertDialog.tsx`、`ModalCore.tsx` | 焦点循环、关闭后还焦点、内嵌按钮是部件 | |
+| [ ] | Popover、Tooltip | `overlay/Popover.tsx`、`Tooltip.tsx` | 定位、翻转、跟随 | |
+| [ ] | Popconfirm | `overlay/Popconfirm.tsx` | 删除前确认 | |
+| [ ] | 命令和快捷键、CommandPalette | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx`、`utils/data/history.ts` | 一份命令表给菜单、工具栏、命令面板、MCP 共用 | |
+| [ ] | Tabs | `navigation/Tabs.tsx` | 可关闭、溢出滚动、拖动排序 | |
+| [ ] | Toolbar | `navigation/Toolbar.tsx` | 方向键漫游；嵌套的 ToggleGroup 并入漫游（vue-tsx-pro 的已知局限，这边一开始就做对） | |
+| [ ] | Breadcrumb | `navigation/Breadcrumbs.tsx` | 折叠 | |
+| [ ] | ZoomControls | `navigation/ZoomControls.tsx` | 视口、节点图、时间轴共用 | |
+| [ ] | TitleBar（桌面专有） | 没有对应（`patterns/AppShell.tsx` 只参考布局） | 拖动区、最大化按钮的命中测试 | |
+
+### Z10 数据（kit/data）
+
+| 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
+|---|---|---|---|---|
+| [ ] | VirtualList | `display/list/VirtualList.tsx` | 行高不等、滚动到指定项、记住滚动位置 | |
+| [ ] | Tree | `display/list/Tree.tsx` | 虚拟滚动、按需加载子节点、多选、过滤、拖放、键盘、十万节点 | |
+| [ ] | Sortable | `display/list/Sortable.tsx` | 跨列表拖放、Esc 取消 | |
+| [ ] | Collapsible、Accordion | `display/disclosure/Collapsible.tsx`、`Accordion.tsx` | — | |
+| [ ] | Card、Descriptions、Stat | `display/Card.tsx`、`display/data/Descriptions.tsx`、`Stat.tsx` | — | |
+| [ ] | Image | `display/media/Image.tsx` | 加载占位不跳动、失败重试；不做图集、Lightbox、动图 | |
+| [ ] | DataTable、Table、ColumnTable | `table/DataTable.tsx`、`DataTableView.tsx`、`Table.tsx`、`ColumnTable.tsx`、`ColumnResizer.tsx`、`SelectionBar.tsx` | 列宽、排序、筛选、单元格编辑、虚拟滚动；grid 和 table 两种语义；不做远程分页 | |
+| [ ] | PropertyGrid、Property | `form/PropertyGrid.tsx`、`form/property-types.ts` | 发出"路径 + 值"修改；多选时"多个值"、向量、列表、几种之一、可扩展编辑器、可选字段设回默认值时去掉、Begin / Update / Commit 三段 | |
+| [ ] | JsonViewer（按需） | `display/data/JsonViewer.tsx` | 调试时看数据 | |
+
+### Z11 图表（kit/charts）和编辑器专用（kit/editor）
+
+| 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
+|---|---|---|---|---|
+| [ ] | XyChart（折线、面积、柱、组合合成一个，系列分种类） | `charts/XYChart.tsx`、`LineChart.tsx`、`AreaChart.tsx`、`BarChart.tsx`、`ComboChart.tsx`、`plot.tsx`、`marks.tsx`、`frame.tsx` | 一个文件讲完一张图、共用 plot / marks；帧时间柱子 + 预算线 | |
+| [ ] | Sparkline、ProportionBar | `display/data/Sparkline.tsx`、`ProportionBar.tsx` | 显存、内存预算条 | |
+| [ ] | TimelineChart | `charts/TimelineChart.tsx` | 一帧里各阶段的耗时 | |
+| [ ] | FlameChart | 没有对应 | CPU / GPU 分段计时 | |
+| [ ] | HistogramChart（按需） | `charts/HistogramChart.tsx` | 帧时间分布 | |
+| [ ] | GradientField、CurveField | `input/color/GradientField.tsx`、`input/CurveField.tsx` | 材质、粒子、动画曲线；拖动时撤销合并 | |
+| [ ] | TrackTimeline | `input/TrackTimeline.tsx` | 关键帧、片段、标记、播放头、按帧吸附；曲线编辑区 | |
+| [ ] | Workbench（停靠工具窗口） | `patterns/Workbench.tsx` | 左右各两处、下边一处；竖条按钮；挪动、浮动、停靠；布局持久化；主内容不重建 | |
+| [ ] | Viewport（视口宿主） | 没有对应 | 渲染图输出的纹理 + 输入转发 + 指针锁定 | |
+| [ ] | Diagram（节点图） | `diagram/Diagram.tsx`、`DiagramNode.tsx`、`DiagramPortNode.tsx`、`DiagramMinimap.tsx`、`DiagramControls.tsx` | 端口连线、框选、缩放平移、小地图 | |
+| [ ] | LogView | 没有对应 | 十万行虚拟化文本、按级别过滤、可选中复制 | |
+| [ ] | AssetGrid | 没有对应 | 缩略图网格虚拟化、异步加载占位 | |
+| [ ] | CodeEditor（轻量，放最后） | `code-editor/CodeEditor.tsx` | 先只读加语法高亮 | |
+
+## 4. 不做
+
+沿用 overhaul-plan 的"删 / 挪"：Avatar、Figure、Rating、Transfer、日历和整个日期模块（时间轴用时间码）、Pagination、Stepper、
+Timeline（活动流）、FieldCompare、InfiniteList、ItemList（并进 Listbox）、Lightbox、ImageGroup、Donut / Funnel / Gauge / AnimatedNumber / StatGroup、
+图表 CSV 导出；AnchorNav 和 CodePreview 只在文档站里用，不是公开组件。
+vue-tsx-pro 1.0 之后新加的、编辑器用不上的（Banner、Result、LoadingOverlay、Marquee、Tour、three/ 背景特效、表单页模式、日期……）也不做，用到时再加进上面的表。
