@@ -1,0 +1,37 @@
+// Z3 验收用的三角形：顶点在着色器里（没有顶点输入），推送常量给旋转角和宽高比。
+struct Push
+{
+    float angle;
+    float aspect;
+};
+
+[[vk::push_constant]] ConstantBuffer<Push> push;
+
+struct VsOut
+{
+    float4 position : SV_Position;
+    float3 color : COLOR;
+};
+
+static const float2 corners[3] = { float2(0.0, -0.6), float2(0.52, 0.3), float2(-0.52, 0.3) };
+static const float3 colors[3] = { float3(1.0, 0.25, 0.2), float3(0.2, 0.9, 0.35), float3(0.25, 0.45, 1.0) };
+
+[shader("vertex")]
+VsOut vertexMain(uint id: SV_VertexID)
+{
+    float s = sin(push.angle);
+    float c = cos(push.angle);
+    float2 p = corners[id];
+    float2 r = float2(p.x * c - p.y * s, p.x * s + p.y * c);
+    VsOut o;
+    o.position = float4(r.x / push.aspect, r.y, 0.0, 1.0);
+    o.color = colors[id];
+    return o;
+}
+
+[shader("fragment")]
+float4 fragmentMain(VsOut i) : SV_Target
+{
+    // 交换链是 sRGB 格式：这里输出线性颜色
+    return float4(i.color, 1.0);
+}

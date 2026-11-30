@@ -22,7 +22,12 @@ pub const Error = error{
     ExtensionNotPresent,
     FeatureNotPresent,
     VulkanCallFailed,
+    /// 着色器字节码不对（不是 SPIR-V、长度不是 4 的倍数）
+    InvalidShader,
 } || vk.LoadError;
+
+/// 推送常量的大小上限（Vulkan 保证至少 128 字节）
+pub const push_constant_bytes = 128;
 
 /// Vulkan 调用的结果 → 错误（成功和"不完整""次优"之类的正结果都算过）；失败时日志写上调用名
 pub fn check(r: vk.Result, call: []const u8) Error!void {
@@ -88,6 +93,8 @@ pub const Device = struct {
     /// 一个能画、能算、能呈现的队列（本机一个队列族全有）
     queue: vk.Queue,
     queue_family: u32,
+    /// 所有管线共用的布局：128 字节推送常量（以后加上 bindless 的描述符集）
+    pipeline_layout: vk.PipelineLayout = .null_handle,
     caps: Caps,
     validation: bool,
     /// 验证层报的错误条数（回调在驱动线程里加）
@@ -168,6 +175,8 @@ pub const Device = struct {
         };
         errdefer self.dvk.destroyDevice(self.device, null);
         self.dvk.getDeviceQueue(self.device, pick.family, 0, &self.queue);
+        const range: vk.PushConstantRange = .{ .stage_flags = vk.ShaderStageFlags.all, .offset = 0, .size = push_constant_bytes };
+        try check(self.dvk.createPipelineLayout(self.device, &.{ .push_constant_range_count = 1, .p_push_constant_ranges = @ptrCast(&range) }, null, &self.pipeline_layout), "vkCreatePipelineLayout");
         const c = &self.caps;
         log.info("{s} ({s}), Vulkan {d}.{d}.{d}, VRAM {d:.1} GiB, CPU-visible VRAM {d:.1} GiB, validation {}", .{
             c.deviceName(),                                                    c.driverInfo(),
@@ -179,6 +188,7 @@ pub const Device = struct {
 
     pub fn deinit(self: *Device) void {
         _ = self.dvk.deviceWaitIdle(self.device);
+        if (self.pipeline_layout != .null_handle) self.dvk.destroyPipelineLayout(self.device, self.pipeline_layout, null);
         self.dvk.destroyDevice(self.device, null);
         if (self.messenger != .null_handle) self.ivk.destroyDebugUtilsMessengerEXT.?(self.instance, self.messenger, null);
         self.ivk.destroyInstance(self.instance, null);

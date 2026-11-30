@@ -1,11 +1,14 @@
-//! Z3 的手动验收和量帧：开窗口、每帧清屏（颜色随时间变），每秒打印帧率、CPU 帧间隔、GPU 时间、等待时间。
-//! `zig build run-vk-clear -- [--fullscreen] [--immediate] [--seconds N]`；Esc 退出，F11 切全屏。
+//! Z3 的手动验收和量帧：开窗口、每帧清屏（颜色随时间变）再画一个转的三角形（shaders/triangle.slang），
+//! 每秒打印帧率、GPU 时间、等待时间。`zig build run-vk-triangle -- [--fullscreen] [--immediate] [--seconds N]`；Esc 退出，F11 切全屏。
 //! 退出时打印汇总和验证层错误条数（调试构建默认开验证层 + 同步验证）。
 const std = @import("std");
 const platform = @import("platform");
 const gpu = @import("gpu").vulkan;
 
 pub const std_options: std.Options = .{ .log_level = .info };
+
+/// SPIR-V 要 4 字节对齐：拷成带对齐的数组
+const triangle_spv: [@embedFile("triangle.spv").len]u8 align(4) = @embedFile("triangle.spv").*;
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -19,17 +22,28 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, a, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
 
-    const w = try platform.Window.create(init.gpa, .{ .title = "zig-world vk-clear", .logical_width = 1280, .logical_height = 720, .background = .{ 0, 0, 0 } });
+    const w = try platform.Window.create(init.gpa, .{ .title = "zig-world vk-triangle", .logical_width = 1280, .logical_height = 720, .background = .{ 0, 0, 0 } });
     defer w.destroy();
     if (fullscreen) w.setFullscreen(true);
 
     var dev: gpu.Device = undefined;
-    try dev.init(.{ .app_name = "vk-clear" });
+    try dev.init(.{ .app_name = "vk-triangle" });
     defer dev.deinit();
     var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), if (immediate) .immediate else .vsync);
     defer sc.deinit(&dev);
     var frames = try gpu.FrameLoop.init(&dev, io);
     defer frames.deinit(&dev);
+    var triangle = try gpu.Pipeline.initGraphics(&dev, .{
+        .name = "triangle",
+        .vertex = .{ .spirv = &triangle_spv, .entry = "vertexMain" },
+        .fragment = .{ .spirv = &triangle_spv, .entry = "fragmentMain" },
+        .color_format = sc.format,
+    });
+    // defer 倒着跑：这里比帧循环的 deinit 先执行，所以先等 GPU 用完（验证层会报 VUID-vkDestroyPipeline-pipeline-00765）
+    defer {
+        dev.waitIdle();
+        triangle.deinit(&dev);
+    }
 
     const start = std.Io.Clock.awake.now(io);
     var last = start;
@@ -61,6 +75,10 @@ pub fn main(init: std.process.Init) !void {
             // 颜色慢慢转，看得出帧在走
             const c: [4]f32 = .{ 0.5 + 0.4 * @as(f32, @floatCast(@sin(t))), 0.3, 0.5 + 0.4 * @as(f32, @floatCast(@cos(t * 0.7))), 1 };
             f.beginRendering(c);
+            f.bindPipeline(triangle);
+            const size = f.size();
+            f.pushConstants(extern struct { angle: f32, aspect: f32 }{ .angle = @floatCast(t), .aspect = @as(f32, @floatFromInt(size.width)) / @as(f32, @floatFromInt(size.height)) });
+            f.draw(3, 1);
             try frames.end(&dev, &sc, &f);
             const interval_ms = @as(f64, @floatFromInt(last.durationTo(now).nanoseconds)) / 1e6;
             last = now;

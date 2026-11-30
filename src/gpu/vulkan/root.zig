@@ -15,11 +15,17 @@ pub const Frame = frame.Frame;
 pub const FrameStats = frame.FrameStats;
 pub const frames_in_flight = frame.frames_in_flight;
 pub const imageBarrier = frame.imageBarrier;
+const pipeline = @import("pipeline.zig");
+pub const Pipeline = pipeline.Pipeline;
+pub const BlendMode = pipeline.BlendMode;
+pub const ShaderStage = pipeline.ShaderStage;
+pub const push_constant_bytes = device.push_constant_bytes;
 
 test {
     _ = device;
     _ = swapchain;
     _ = frame;
+    _ = pipeline;
 }
 
 const std = @import("std");

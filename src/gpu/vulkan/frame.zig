@@ -19,6 +19,7 @@ const Error = dev_mod.Error;
 const check = dev_mod.check;
 const Swapchain = @import("swapchain.zig").Swapchain;
 const color_range = @import("swapchain.zig").color_range;
+const Pipeline = @import("pipeline.zig").Pipeline;
 
 pub const frames_in_flight = 2;
 
@@ -203,6 +204,21 @@ pub const Frame = struct {
     pub fn endRendering(f: *Frame) void {
         f.dev.dvk.cmdEndRendering(f.cmd);
         f.rendering = false;
+    }
+
+    pub fn bindPipeline(f: *Frame, p: Pipeline) void {
+        f.dev.dvk.cmdBindPipeline(f.cmd, .graphics, p.handle);
+    }
+
+    /// 推送常量（所有阶段可见，最多 128 字节）
+    pub fn pushConstants(f: *Frame, data: anytype) void {
+        const T = @TypeOf(data);
+        comptime std.debug.assert(@sizeOf(T) <= dev_mod.push_constant_bytes);
+        f.dev.dvk.cmdPushConstants(f.cmd, f.dev.pipeline_layout, vk.ShaderStageFlags.all, 0, @sizeOf(T), &data);
+    }
+
+    pub fn draw(f: *Frame, vertex_count: u32, instance_count: u32) void {
+        f.dev.dvk.cmdDraw(f.cmd, vertex_count, instance_count, 0, 0);
     }
 };
 

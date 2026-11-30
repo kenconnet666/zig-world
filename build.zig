@@ -3,6 +3,14 @@
 const std = @import("std");
 const jolt_build = @import("third_party/jolt/build_jolt.zig");
 
+/// Slang 源码 → SPIR-V（一个文件里的所有入口编进同一个模块，入口名保留）
+fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
+    const cmd = b.addSystemCommand(&.{slangc});
+    cmd.addFileArg(b.path(source));
+    cmd.addArgs(&.{ "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-o" });
+    return cmd.addOutputFileArg(b.fmt("{s}.spv", .{std.fs.path.stem(source)}));
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -65,15 +73,14 @@ pub fn build(b: *std.Build) void {
     b.step("test-gpu", "只跑图形层的测试").dependOn(&run_gpu_tests.step);
     check(b, check_step, gpu);
 
-    const vk_clear = b.addExecutable(.{
-        .name = "vk-clear",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/vk-clear/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu } } }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    const run_vk_clear = b.addRunArtifact(vk_clear);
-    run_vk_clear.addPassthruArgs();
-    b.step("run-vk-clear", "清屏并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）").dependOn(&run_vk_clear.step);
+    // 着色器：Slang 是外部工具（用户定，二进制不进仓库，位置见 docs/environment.md），构建时编成 SPIR-V 再 @embedFile
+    const slangc = b.option([]const u8, "slangc", "slangc.exe 的路径") orelse "C:\\code\\tools\\slang\\bin\\slangc.exe";
+    const vk_triangle_module = b.createModule(.{ .root_source_file = b.path("tools/vk-triangle/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu } } });
+    vk_triangle_module.addAnonymousImport("triangle.spv", .{ .root_source_file = compileShader(b, slangc, "shaders/triangle.slang") });
+    const vk_triangle = b.addExecutable(.{ .name = "vk-triangle", .root_module = vk_triangle_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const run_vk_triangle = b.addRunArtifact(vk_triangle);
+    run_vk_triangle.addPassthruArgs();
+    b.step("run-vk-triangle", "清屏 + 三角形并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）").dependOn(&run_vk_triangle.step);
 
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
     const gen_vk_module = b.createModule(.{ .root_source_file = b.path("tools/gen/vk/main.zig"), .target = target, .optimize = optimize });
