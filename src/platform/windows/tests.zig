@@ -13,7 +13,7 @@ fn hwndOf(w: *Window) win.HWND {
 fn collect(w: *Window, out: *std.ArrayList(root.Event), text: *std.ArrayList(u8), want: usize) !void {
     var tries: usize = 0;
     while (out.items.len < want and tries < 200) : (tries += 1) {
-        root.waitEvents(10);
+        root.waitEvents(10 * std.time.ns_per_ms);
         for (w.poll()) |e| {
             var copy = e;
             switch (e) {
@@ -142,12 +142,28 @@ test "无边框窗口：整个窗口都是客户区，命中测试按 setChrome 
     try testing.expectEqual(win.HTCLIENT, at(hwnd, wr, 100, 20));
 }
 
+test "等待超时是亚毫秒精度（不按 15.6 ms 的时钟滴答取整）" {
+    const io = testing.io;
+    // 先把前面测试留下的唤醒清掉
+    root.waitEvents(0);
+    // 实测：要 2 ms 平均睡 2.3 ms（改之前 15.9 ms）；留余量给忙的机器
+    var total: u64 = 0;
+    for (0..10) |_| {
+        const t0 = std.Io.Clock.awake.now(io);
+        root.waitEvents(2 * std.time.ns_per_ms);
+        total += @intCast(t0.untilNow(io, .awake).nanoseconds);
+    }
+    const avg = total / 10;
+    try testing.expect(avg >= 2 * std.time.ns_per_ms);
+    try testing.expect(avg < 6 * std.time.ns_per_ms);
+}
+
 test "唤醒：wake 叫醒等待、睡之前的唤醒不漏、没事睡满超时" {
     // 睡之前 wake：立刻返回
     root.wake();
     const io = testing.io;
     var t0 = std.Io.Clock.awake.now(io);
-    root.waitEvents(5000);
+    root.waitEvents(5 * std.time.ns_per_s);
     try testing.expect(t0.untilNow(io, .awake).nanoseconds < std.time.ns_per_s);
     // 别的线程 wake
     const helper = try std.Thread.spawn(.{}, struct {
@@ -157,11 +173,11 @@ test "唤醒：wake 叫醒等待、睡之前的唤醒不漏、没事睡满超时
         }
     }.run, .{});
     t0 = std.Io.Clock.awake.now(io);
-    root.waitEvents(5000);
+    root.waitEvents(5 * std.time.ns_per_s);
     try testing.expect(t0.untilNow(io, .awake).nanoseconds < 2 * std.time.ns_per_s);
     helper.join();
     // 没事：睡满
     t0 = std.Io.Clock.awake.now(io);
-    root.waitEvents(80);
-    try testing.expect(t0.untilNow(io, .awake).nanoseconds >= 70 * std.time.ns_per_ms);
+    root.waitEvents(80 * std.time.ns_per_ms);
+    try testing.expect(t0.untilNow(io, .awake).nanoseconds >= 79 * std.time.ns_per_ms);
 }

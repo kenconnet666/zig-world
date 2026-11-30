@@ -27,8 +27,9 @@ comptime {
 }
 
 pub const Window = impl.Window;
-/// 引擎线程没事做时睡觉：有事件到、有人调了 `wake`、或者过了 `timeout_ms`（null 是一直等）就醒。睡之前来的唤醒不会漏掉
-pub const waitEvents = impl.waitEvents;
+/// 引擎线程没事做时睡觉：有事件到、有人调了 `wake`、或者过了 `timeout_ns`（纳秒，亚毫秒精度；null 是一直等）就醒。
+/// 睡之前来的唤醒不会漏掉
+pub const waitEvents: fn (?u64) void = impl.waitEvents;
 /// 叫醒正在 `waitEvents` 里睡的引擎线程（后台线程做完事想让界面更新时调）
 pub const wake = impl.wake;
 /// 系统设置的当前值（之后的变化以 `Event.settings_changed` 送来）

@@ -303,6 +303,9 @@ pub const CSTR_GREATER_THAN: i32 = 3;
 pub const CF_UNICODETEXT: UINT = 13;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 
+pub const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: DWORD = 0x00000002;
+pub const TIMER_ALL_ACCESS: DWORD = 0x001F0003;
+
 pub const INFINITE: DWORD = 0xFFFFFFFF;
 pub const WAIT_OBJECT_0: DWORD = 0;
 pub const WAIT_TIMEOUT: DWORD = 258;
@@ -371,6 +374,9 @@ pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn Sleep(DWORD) callconv(.winapi) void;
+pub extern "kernel32" fn WaitForMultipleObjects(count: DWORD, handles: [*]const HANDLE, wait_all: BOOL, ms: DWORD) callconv(.winapi) DWORD;
+pub extern "kernel32" fn CreateWaitableTimerExW(attributes: ?*anyopaque, name: ?[*:0]const u16, flags: DWORD, access: DWORD) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn SetWaitableTimer(timer: HANDLE, due: *const i64, period: i32, routine: ?*anyopaque, arg: ?*anyopaque, resume_system: BOOL) callconv(.winapi) BOOL;
 pub extern "kernel32" fn IsValidLocaleName([*:0]const u16) callconv(.winapi) BOOL;
 pub extern "kernel32" fn LCMapStringEx(locale: ?[*:0]const u16, flags: DWORD, src: [*]const u16, src_len: i32, dest: ?*anyopaque, dest_len: i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
 pub extern "kernel32" fn CompareStringEx(locale: ?[*:0]const u16, flags: DWORD, a: [*]const u16, a_len: i32, b: [*]const u16, b_len: i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
