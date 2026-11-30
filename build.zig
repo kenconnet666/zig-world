@@ -41,6 +41,21 @@ pub fn build(b: *std.Build) void {
     b.step("test-math", "只跑 math 的测试").dependOn(&run_math_tests.step);
     check(b, check_step, math);
 
+    // ─── platform：窗口、输入、输入法、剪贴板、系统设置（现在只有 Windows） ───
+    const platform = b.createModule(.{ .root_source_file = b.path("src/platform/root.zig"), .target = target, .optimize = optimize });
+    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi" }) |lib| platform.linkSystemLibrary(lib, .{});
+    const run_platform_tests = b.addRunArtifact(b.addTest(.{ .root_module = platform, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_platform_tests.step);
+    b.step("test-platform", "只跑平台层的测试").dependOn(&run_platform_tests.step);
+    check(b, check_step, platform);
+    const window_log = b.addExecutable(.{
+        .name = "window-log",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/window-log/main.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "platform", .module = platform }} }),
+        .use_llvm = !self_hosted,
+        .use_lld = !self_hosted,
+    });
+    b.step("run-window-log", "开一个窗口、把事件打到控制台（平台层手动验收）").dependOn(&b.addRunArtifact(window_log).step);
+
     // ─── physics：Jolt 的 Zig 移植（docs/design/physics.md），纯 Zig，走自带后端、可以增量编译 ───
     const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "math", .module = math }} });
     const run_physics_tests = b.addRunArtifact(b.addTest(.{ .root_module = physics, .use_llvm = !self_hosted, .use_lld = !self_hosted }));

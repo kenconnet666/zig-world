@@ -1,0 +1,183 @@
+//! 平台层：窗口、输入、输入法、剪贴板、系统设置。上层（界面内核、组件库、图形层）只看这里的类型，不碰操作系统接口。
+//! 实现编译期选定（plan.md §3.1），现在只有 Windows（`windows/`）。移植自 world_engine `world-platform-api` / `world-platform`。
+//!
+//! 每个窗口有自己的**窗口线程**跑系统消息循环，引擎线程用 `Window.poll` 取事件、调方法改窗口：
+//! 拖动窗口边框时（Windows 进入阻塞的模态循环）引擎照样出帧。
+const std = @import("std");
+const builtin = @import("builtin");
+
+pub const Os = enum { windows };
+pub const os: Os = switch (builtin.os.tag) {
+    .windows => .windows,
+    else => @compileError("平台层只实现了 Windows"),
+};
+
+const impl = switch (os) {
+    .windows => @import("windows/root.zig"),
+};
+
+// 实现要提供的类型和函数（新平台缺一个就编译报错）
+comptime {
+    for (.{ "Window", "waitEvents", "wake" }) |name| {
+        if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
+    }
+    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose" }) |name| {
+        if (!@hasDecl(impl.Window, name)) @compileError("平台实现的 Window 缺少 " ++ name);
+    }
+}
+
+pub const Window = impl.Window;
+/// 引擎线程没事做时睡觉：有事件到、有人调了 `wake`、或者过了 `timeout_ms`（null 是一直等）就醒。睡之前来的唤醒不会漏掉
+pub const waitEvents = impl.waitEvents;
+/// 叫醒正在 `waitEvents` 里睡的引擎线程（后台线程做完事想让界面更新时调）
+pub const wake = impl.wake;
+pub const keys = @import("keys.zig");
+pub const Key = keys.Key;
+
+/// 物理像素尺寸
+pub const PhysicalSize = struct { width: u32 = 0, height: u32 = 0 };
+
+/// 客户区物理像素坐标下的矩形（输入法候选框的位置等）
+pub const PhysicalRect = struct { x: f32 = 0, y: f32 = 0, width: f32 = 0, height: f32 = 0 };
+
+/// 鼠标光标的样式，命名照 CSS 的 `cursor`
+pub const Cursor = enum {
+    arrow,
+    /// 可点击（手形）
+    pointer,
+    /// 文字输入（I 形）
+    text,
+    /// 等待（整个应用被阻塞）
+    wait,
+    /// 后台在忙但还能操作
+    progress,
+    help,
+    /// 不可用
+    not_allowed,
+    /// 十字（视口、画布里精确点选）
+    crosshair,
+    move,
+    up_arrow,
+    resize_horizontal,
+    resize_vertical,
+    resize_nwse,
+    resize_nesw,
+    hidden,
+};
+
+pub const WindowOptions = struct {
+    title: []const u8 = "zig-world",
+    /// 客户区的逻辑尺寸（96 DPI 为 1 倍）
+    logical_width: u32 = 1600,
+    logical_height: u32 = 900,
+    resizable: bool = true,
+    visible: bool = true,
+    /// 窗口背景色（sRGB）：图形后端第一次呈现之前和改大小时露出的部分显示它，设成界面底色就不会先闪白
+    background: [3]u8 = .{ 0, 0, 0 },
+    /// 系统的标题栏和边框；关掉是无边框窗口（标题栏由界面画，拖动区域经 `setChrome` 告诉系统）
+    decorations: bool = true,
+    /// 整个窗口左上角的屏幕位置（物理像素）；null 让系统挑
+    position: ?[2]i32 = null,
+    maximized: bool = false,
+    always_on_top: bool = false,
+    /// 客户区最小的逻辑尺寸
+    min_logical_size: ?[2]u32 = null,
+};
+
+pub const WindowStatus = struct {
+    maximized: bool = false,
+    /// 最小化时客户区是 0×0
+    minimized: bool = false,
+    fullscreen: bool = false,
+};
+
+pub const Modifiers = packed struct(u8) {
+    shift: bool = false,
+    ctrl: bool = false,
+    alt: bool = false,
+    /// Windows 键
+    meta: bool = false,
+    _pad: u4 = 0,
+};
+
+pub const PointerButton = enum { left, right, middle, back, forward };
+
+pub const ScrollDelta = union(enum) {
+    /// 按行（普通滚轮一格是 1）
+    lines: [2]f32,
+    /// 按像素（触控板平滑滚动）
+    pixels: [2]f32,
+};
+
+pub const ImeEvent = union(enum) {
+    start,
+    /// 组字中的文字（还没确定）；cursor 是光标位置（UTF-8 字节）
+    preedit: struct { text: []const u8, cursor: usize },
+    /// 确定输入的文字
+    commit: []const u8,
+    /// 组字结束（确定或取消）
+    end,
+};
+
+/// 系统里和无障碍、舒适度有关的设置
+pub const SystemSettings = struct {
+    /// 用户关掉了"显示动画"
+    reduce_motion: bool = false,
+    /// 文字光标闪烁半个周期的毫秒数；null 是不闪
+    caret_blink_ms: ?u32 = default_caret_blink_ms,
+    /// "辅助功能 > 文字大小"的倍数（1.0～2.25），只放大文字
+    text_scale: f32 = 1,
+    /// "键入时隐藏指针"
+    mouse_vanish: bool = false,
+    /// 开着高对比度时的系统配色
+    high_contrast: ?SystemColors = null,
+
+    pub const default_caret_blink_ms: u32 = 530;
+};
+
+/// 高对比度下系统给的配色（sRGB），和 Windows 的 COLOR_* 一一对应
+pub const SystemColors = struct {
+    window: [3]u8,
+    window_text: [3]u8,
+    gray_text: [3]u8,
+    highlight: [3]u8,
+    highlight_text: [3]u8,
+    hot_light: [3]u8,
+};
+
+/// 窗口事件。坐标是客户区物理像素；里面的文字切片只活到下一次 `poll`。
+pub const Event = union(enum) {
+    /// 用户点了关闭；窗口不会自己关，引擎决定
+    close_requested,
+    /// 客户区尺寸变了（最小化时 0×0）
+    resized: PhysicalSize,
+    /// 缩放倍数变了（拖到 DPI 不同的屏幕）
+    scale_changed: f32,
+    /// 系统设置变了（只在值真的变了时发）
+    settings_changed: SystemSettings,
+    status_changed: WindowStatus,
+    /// 窗口左上角的屏幕坐标
+    moved: [2]i32,
+    focused: bool,
+    pointer_moved: [2]f32,
+    pointer_left,
+    pointer_button: struct { button: PointerButton, pressed: bool, x: f32, y: f32 },
+    scroll: ScrollDelta,
+    /// 按键；repeat 是按住不放时的重复
+    key: struct { key: Key, pressed: bool, repeat: bool, modifiers: Modifiers, scan: u16 = 0, vk: u16 = 0 },
+    /// 输入的文字（已经过键盘布局和死键；不含控制字符）
+    text: []const u8,
+    ime: ImeEvent,
+};
+
+/// 窗口的原生句柄（给图形后端建表面）
+pub const RawWindow = union(Os) {
+    windows: struct { hinstance: *anyopaque, hwnd: *anyopaque },
+};
+
+pub const Error = error{ OutOfMemory, SystemResources, WindowCreationFailed, ThreadSpawnFailed };
+
+test {
+    _ = keys;
+    _ = impl;
+}
