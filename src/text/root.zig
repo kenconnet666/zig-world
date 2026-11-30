@@ -7,6 +7,8 @@ pub const HMetrics = @import("font/metrics.zig").HMetrics;
 pub const Cmap = @import("font/cmap.zig").Cmap;
 pub const name = @import("font/name.zig");
 pub const Glyf = @import("font/glyf.zig").Glyf;
+pub const GlyfInstance = @import("font/glyf.zig").Instance;
+pub const variation = @import("font/variation.zig");
 const library = @import("font/library.zig");
 pub const Library = library.Library;
 pub const Face = library.Face;
@@ -24,4 +26,5 @@ test {
     _ = name;
     _ = @import("font/glyf.zig");
     _ = library;
+    _ = variation;
 }
