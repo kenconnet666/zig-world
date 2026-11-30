@@ -47,11 +47,7 @@ fn Visitor(comptime Inner: type, comptime Collector: type, comptime node_test: a
     };
 }
 
-/// 扫掠的提前结束上限可能是负的（一开始就穿透的命中用 -深度），包围盒的距离不会是负的：夹到最小的正数
-///（上游的 GetPositiveEarlyOutFraction）
-fn positiveEarlyOut(collector: anytype) f32 {
-    return @max(std.math.floatMin(f32), collector.earlyOutFraction());
-}
+const positiveEarlyOut = cd.positiveEarlyOut;
 
 fn collideTri(inner: anytype, v0: Vec3, v1: Vec3, v2: Vec3, edges: u8, id: SubShapeId) void {
     inner.collide(v0, v1, v2, edges, id);

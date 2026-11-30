@@ -452,3 +452,81 @@ test "碰撞 / 扫掠：装饰形状和直接给内层形状换算后的变换�
         try testing.expect(hits > 20);
     }
 }
+
+test "碰撞 / 扫掠：复合形状和逐个子形状直接给变换的结果一样（静态、可变，两侧、反向）" {
+    const box = try Shape.create(gpa, .{ .box = .{ .half_extent = .{ 0.5, 0.8, 1.1 } } });
+    defer box.release();
+    const capsule = try Shape.create(gpa, .{ .capsule = .{ .half_height = 0.6, .radius = 0.3 } });
+    defer capsule.release();
+    const tri = try Shape.create(gpa, .{ .triangle = .{ .v = .{ .{ -1, 0, -1 }, .{ 0, 0, 1 }, .{ 1, 0, -1 } } } });
+    defer tri.release();
+    const Sub = struct { s: *Shape, p: Vec3, r: Quat };
+    const subs = [_]Sub{
+        .{ .s = box, .p = .{ -1, 0.2, 0 }, .r = Quat.fromAxisAngle(math.normalize(Vec3{ 1, 2, 3 }), 0.7) },
+        .{ .s = capsule, .p = .{ 1.2, -0.3, 0.4 }, .r = Quat.fromAxisAngle(.{ 0, 0, 1 }, 1.1) },
+        .{ .s = tri, .p = .{ 0, -1, 0.5 }, .r = .identity },
+    };
+    var settings: [subs.len]shape_root.compound.SubShapeSettings = undefined;
+    for (subs, &settings) |d, *s| s.* = .{ .shape = d.s, .position = d.p, .rotation = d.r };
+    const sphere = try Shape.create(gpa, .{ .sphere = .{ .radius = 0.4 } });
+    defer sphere.release();
+    const scale: f32 = 1.5;
+    var prng = std.Random.DefaultPrng.init(11);
+    const rnd = prng.random();
+    for ([_]bool{ false, true }) |mutable| {
+        const c = try Shape.create(gpa, if (mutable) .{ .mutable_compound = .{ .sub_shapes = &settings } } else .{ .static_compound = .{ .sub_shapes = &settings } });
+        defer c.release();
+        const com = c.centerOfMass();
+        var hits: usize = 0;
+        var cast_hits: usize = 0;
+        for (0..200) |_| {
+            const pos = Vec3{ rnd.float(f32) * 5 - 2.5, rnd.float(f32) * 5 - 2.5, rnd.float(f32) * 5 - 2.5 };
+            const m = Mat4.fromTrs(pos, Quat.fromAxisAngle(math.normalize(pos + Vec3{ 0.3, 0.2, 0.1 }), rnd.float(f32) * 6), @splat(1));
+            // 每个子形状单独：质心坐标系 = m · 平移(缩放 · (位置 + 旋转 · 子形状质心 - 复合形状质心)) · 旋转
+            var expected: [subs.len]?root.CollideShapeResult = undefined;
+            var expected_rev: [subs.len]?root.CollideShapeResult = undefined;
+            var sub_m: [subs.len]Mat4 = undefined;
+            for (subs, 0..) |d, i| {
+                sub_m[i] = m.mul(Mat4.fromTrs(math.scale(d.p + d.r.rotate(d.s.centerOfMass()) - com, scale), d.r, @splat(1)));
+                expected[i] = closestCollide(sphere, d.s, one, @splat(scale), Mat4.identity, sub_m[i]);
+                expected_rev[i] = closestCollide(d.s, sphere, @splat(scale), one, sub_m[i], Mat4.identity);
+            }
+            // 复合形状在第 2 个、第 1 个：命中按子形状编号对回去
+            inline for (.{ false, true }) |first| {
+                var all: query.AllHits(root.CollideShapeResult) = .init(gpa);
+                defer all.deinit();
+                if (first) {
+                    root.collideShapeVsShape(c, sphere, @splat(scale), one, m, Mat4.identity, .{}, .{}, .{ .active_edge_mode = .collide_with_all }, &all, no_filter);
+                } else {
+                    root.collideShapeVsShape(sphere, c, one, @splat(scale), Mat4.identity, m, .{}, .{}, .{ .active_edge_mode = .collide_with_all }, &all, no_filter);
+                }
+                const exp = if (first) expected_rev else expected;
+                var n: usize = 0;
+                for (exp) |e| n += @intFromBool(e != null);
+                try testing.expectEqual(n, all.hits.items.len);
+                for (all.hits.items) |h| {
+                    const id = if (first) h.sub_shape_id1 else h.sub_shape_id2;
+                    try expectSameContact(exp[id.pop(2).value], h);
+                }
+                if (!first) hits += n;
+            }
+            // 扫掠：球从原点扫过复合形状的质心；复合形状从 m 扫过原点的球。取最近的
+            const dir = math.scale(pos, 1.5);
+            var best: ?f32 = null;
+            var best_k: ?f32 = null;
+            for (subs, 0..) |d, i| {
+                if (closestCast(.init(sphere, one, Mat4.identity, dir), d.s, @splat(scale), sub_m[i])) |r| best = @min(best orelse r.fraction, r.fraction);
+                if (closestCast(.init(d.s, @splat(scale), sub_m[i], -dir), sphere, one, Mat4.identity)) |r| best_k = @min(best_k orelse r.fraction, r.fraction);
+            }
+            const got = closestCast(.init(sphere, one, Mat4.identity, dir), c, @splat(scale), m);
+            try testing.expectEqual(best == null, got == null);
+            if (best) |b| try testing.expectApproxEqAbs(b, got.?.fraction, 1e-4);
+            const got_k = closestCast(.init(c, @splat(scale), m, -dir), sphere, one, Mat4.identity);
+            try testing.expectEqual(best_k == null, got_k == null);
+            if (best_k) |b| try testing.expectApproxEqAbs(b, got_k.?.fraction, 1e-4);
+            if (got != null and got_k != null) cast_hits += 1;
+        }
+        try testing.expect(hits > 20);
+        try testing.expect(cast_hits > 100);
+    }
+}

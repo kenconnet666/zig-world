@@ -19,6 +19,9 @@ pub const Scaled = shape.Scaled;
 pub const RotatedTranslated = shape.RotatedTranslated;
 pub const OffsetCenterOfMass = shape.OffsetCenterOfMass;
 pub const InnerFrame = shape.InnerFrame;
+pub const StaticCompound = shape.StaticCompound;
+pub const MutableCompound = shape.MutableCompound;
+pub const compound = @import("compound.zig");
 pub const mesh = @import("mesh.zig");
 
 pub const support = @import("convex/support.zig");
@@ -34,4 +37,5 @@ test {
     _ = @import("tests.zig");
     _ = @import("mesh_tests.zig");
     _ = @import("decorated_tests.zig");
+    _ = @import("compound_tests.zig");
 }

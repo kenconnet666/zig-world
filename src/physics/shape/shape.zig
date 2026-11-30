@@ -35,6 +35,9 @@ pub const Scaled = decorated.Scaled;
 pub const RotatedTranslated = decorated.RotatedTranslated;
 pub const OffsetCenterOfMass = decorated.OffsetCenterOfMass;
 pub const InnerFrame = decorated.InnerFrame;
+const compound = @import("compound.zig");
+pub const StaticCompound = compound.StaticCompound;
+pub const MutableCompound = compound.MutableCompound;
 
 /// 材质表里的下标（自己定的：Jolt 的 PhysicsMaterial 只有调试名和颜色，摩擦和弹性在物体上，这里只留一个编号）。
 pub const Material = u32;
@@ -88,6 +91,8 @@ pub const Kind = union(enum) {
     scaled: Scaled,
     rotated_translated: RotatedTranslated,
     offset_center_of_mass: OffsetCenterOfMass,
+    static_compound: StaticCompound,
+    mutable_compound: MutableCompound,
 };
 
 pub const Type = std.meta.Tag(Kind);
@@ -105,6 +110,8 @@ pub const Settings = union(Type) {
     scaled: Scaled.Settings,
     rotated_translated: RotatedTranslated.Settings,
     offset_center_of_mass: OffsetCenterOfMass.Settings,
+    static_compound: StaticCompound.Settings,
+    mutable_compound: MutableCompound.Settings,
 };
 
 pub const Shape = struct {

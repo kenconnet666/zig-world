@@ -8,6 +8,7 @@ const geometry = @import("../geometry/root.zig");
 const settings_mod = @import("../settings.zig");
 const triangles = @import("triangles.zig");
 const mesh_collide = @import("mesh.zig");
+const compound_collide = @import("compound.zig");
 const shape_root = @import("../shape/root.zig");
 const Shape = shape_root.Shape;
 const query = shape_root.query;
@@ -178,6 +179,9 @@ const Strategy = enum {
     /// 形状 1 / 形状 2 是装饰形状：拆出内层形状再分派（两个都是时先拆形状 1）
     decorated_first,
     decorated_second,
+    /// 形状 1 / 形状 2 是复合形状：遍历子形状再分派
+    compound_first,
+    compound_second,
     convex_convex,
     /// 凸形状（含三角形）对三角形
     convex_triangle,
@@ -205,6 +209,8 @@ fn strategyOf(comptime a: Type, comptime b: Type) Strategy {
     if (a == .empty or b == .empty) return .none;
     if (isDecoratedType(a)) return .decorated_first;
     if (isDecoratedType(b)) return .decorated_second;
+    if (compound_collide.isCompound(@FieldType(shape_root.Kind, @tagName(a)))) return .compound_first;
+    if (compound_collide.isCompound(@FieldType(shape_root.Kind, @tagName(b)))) return .compound_second;
     if (a == .sphere and b == .triangle) return .sphere_triangle;
     if (isConvexType(a) and b == .triangle) return .convex_triangle;
     if (a == .triangle and isConvexType(b)) return .reversed;
@@ -232,7 +238,7 @@ pub fn collideShapeVsShape(s1: *const Shape, s2: *const Shape, scale1: Vec3, sca
 
 /// may_reverse：反向的那一层不能再反向。不加这个编译期参数时，反向调用的收集器类型会一层层包成
 /// Reversed(Reversed(…))，编译器无限实例化（实际碰到：编译卡住不报错）。
-fn collideDispatch(comptime may_reverse: bool, s1: *const Shape, s2: *const Shape, scale1: Vec3, scale2: Vec3, m1: Mat4, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, settings: CollideShapeSettings, collector: anytype, filter: anytype) void {
+pub fn collideDispatch(comptime may_reverse: bool, s1: *const Shape, s2: *const Shape, scale1: Vec3, scale2: Vec3, m1: Mat4, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, settings: CollideShapeSettings, collector: anytype, filter: anytype) void {
     if (!filter.shouldCollidePair(s1, c1.id, s2, c2.id)) return;
     switch (table[@intFromEnum(s1.shapeType())][@intFromEnum(s2.shapeType())]) {
         .none => {},
@@ -244,6 +250,8 @@ fn collideDispatch(comptime may_reverse: bool, s1: *const Shape, s2: *const Shap
             const f = s2.innerFrame(scale2);
             collideDispatch(may_reverse, s1, f.shape, scale1, f.scale, m1, m2.mul(f.local), c1, c2, settings, collector, filter);
         },
+        .compound_first => compound_collide.collideCompoundVsShape(may_reverse, s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector, filter),
+        .compound_second => compound_collide.collideShapeVsCompound(may_reverse, s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector, filter),
         .convex_convex => collideConvexVsConvex(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector),
         .convex_triangle => {
             var col = triangles.CollideConvexVsTriangles(@TypeOf(collector.*)).init(s1, scale1, scale2, m1, m2, c1.id, settings, collector);
@@ -268,7 +276,7 @@ pub fn castShapeVsShapeLocal(cast: ShapeCast, settings: ShapeCastSettings, s2: *
     castDispatch(true, cast, settings, s2, scale2, filter, m2, c1, c2, collector);
 }
 
-fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCastSettings, s2: *const Shape, scale2: Vec3, filter: anytype, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, collector: anytype) void {
+pub fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCastSettings, s2: *const Shape, scale2: Vec3, filter: anytype, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, collector: anytype) void {
     if (!filter.shouldCollidePair(cast.shape, c1.id, s2, c2.id)) return;
     switch (table[@intFromEnum(cast.shape.shapeType())][@intFromEnum(s2.shapeType())]) {
         .none => {},
@@ -282,6 +290,8 @@ fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCast
             const f = s2.innerFrame(scale2);
             castDispatch(may_reverse, cast.postTransformed(f.local.inverseRigid()), settings, f.shape, f.scale, filter, m2.mul(f.local), c1, c2, collector);
         },
+        .compound_first => compound_collide.castCompoundVsShape(may_reverse, cast, settings, s2, scale2, filter, m2, c1, c2, collector),
+        .compound_second => compound_collide.castShapeVsCompound(may_reverse, cast, settings, s2, scale2, filter, m2, c1, c2, collector),
         .convex_convex => castConvexVsConvex(cast, settings, s2, scale2, m2, c1, c2, collector),
         .convex_triangle => {
             var caster = triangles.CastConvexVsTriangles(@TypeOf(collector.*)).init(cast, settings, scale2, m2, c1, collector);
@@ -298,6 +308,12 @@ fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCast
         .reversed => if (comptime may_reverse) castReversed(cast, settings, s2, scale2, filter, m2, c1, c2, collector) else unreachable,
         .unsupported => std.debug.panic("castShapeVsShape: unsupported pair {t} vs {t}", .{ cast.shape.shapeType(), s2.shapeType() }),
     }
+}
+
+/// 扫掠的提前结束上限可能是负的（一开始就穿透的命中用 -深度），包围盒的距离不会是负的：夹到最小的正数
+///（上游的 GetPositiveEarlyOutFraction）。遍历层次结构的扫掠用它剪枝。
+pub fn positiveEarlyOut(collector: anytype) f32 {
+    return @max(std.math.floatMin(f32), collector.earlyOutFraction());
 }
 
 /// 把扫掠结果里的形状 1、2 对调再交给内层收集器。
