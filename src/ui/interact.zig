@@ -75,6 +75,8 @@ pub const Interaction = struct {
         space: bool = false,
         /// Tab +1、Shift+Tab -1
         tab: i2 = 0,
+        /// 方向键：右 / 下为 +1，左 / 上为 -1
+        arrow: [2]i2 = .{ 0, 0 },
     };
 
     pub const Pointer = struct {
@@ -106,6 +108,12 @@ pub const Interaction = struct {
         if (keys.tab != 0) {
             s.focused = tabNext(core, s.focused, keys.tab);
             s.focus_visible = s.focused != 0;
+        }
+        if ((keys.arrow[0] != 0 or keys.arrow[1] != 0) and s.focused != 0) {
+            if (arrowNext(core, arranged, s.focused, keys.arrow)) |id| {
+                s.focused = id;
+                s.focus_visible = true;
+            }
         }
         if (arranged) |a| if (p.scroll != 0 or p.scroll_x != 0) {
             if (scrollTarget(core, a, p.x, p.y, p.scroll_x, p.scroll)) |j| {
@@ -145,6 +153,68 @@ fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
 fn focusable(n: *const core_mod.Node) bool {
     const inp = n.props.input;
     return inp.focusable == .on and !n.flags.disabled and inp.disabled != .on and inp.tab_stop != .skip;
+}
+
+/// 方向键导航：焦点节点最近的设了 arrow_nav 的祖先是导航范围，在它里面的可聚焦节点间移动。
+/// horizontal / vertical 按文档顺序走对应方向的键（到头不绕回，同 WAI-ARIA 工具栏的习惯）；
+/// both 按上一帧的位置找这个方向上最近的（网格）。没有可去的返回 null
+fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, arrow: [2]i2) ?u64 {
+    const nodes = core.nodes.items;
+    var cur: ?u32 = null;
+    for (nodes, 0..) |n, i| if (n.id == current) {
+        cur = @intCast(i);
+        break;
+    };
+    const c = cur orelse return null;
+    // 导航范围：最近的设了 arrow_nav 的祖先
+    var scope: u32 = c;
+    const mode = while (true) {
+        if (nodes[scope].parent == core_mod.no_parent) return null;
+        scope = nodes[scope].parent;
+        const m = nodes[scope].props.input.arrow_nav;
+        if (m != .unset) break m;
+    };
+    if (mode == .none) return null;
+    const d: i2 = switch (mode) {
+        .horizontal => arrow[0],
+        .vertical => arrow[1],
+        else => 0,
+    };
+    if (mode != .both) {
+        if (d == 0) return null;
+        // 范围里的可聚焦节点：先序里 scope 之后、深度大于 scope 的连续一段
+        var best: ?u64 = null;
+        var i = scope + 1;
+        while (i < nodes.len and nodes[i].depth > nodes[scope].depth) : (i += 1) {
+            if (!focusable(&nodes[i]) or i == c) continue;
+            if (d > 0 and i > c) return nodes[i].id;
+            if (d < 0 and i < c) best = nodes[i].id;
+        }
+        return best;
+    }
+    // 网格：这个方向上（中心在前方）距离最近的，偏离主方向的距离加倍计
+    const a = arranged orelse return null;
+    const from = a.boxes[c];
+    const fx = from.x + from.w / 2;
+    const fy = from.y + from.h / 2;
+    var best: ?u64 = null;
+    var best_score = std.math.inf(f32);
+    var i = scope + 1;
+    while (i < nodes.len and nodes[i].depth > nodes[scope].depth) : (i += 1) {
+        if (!focusable(&nodes[i]) or i == c) continue;
+        const b = a.boxes[i];
+        const dx = b.x + b.w / 2 - fx;
+        const dy = b.y + b.h / 2 - fy;
+        const along = @as(f32, @floatFromInt(arrow[0])) * dx + @as(f32, @floatFromInt(arrow[1])) * dy;
+        if (along <= 0.5) continue;
+        const across = if (arrow[0] != 0) @abs(dy) else @abs(dx);
+        const score = along + 2 * across;
+        if (score < best_score) {
+            best_score = score;
+            best = nodes[i].id;
+        }
+    }
+    return best;
 }
 
 /// Tab 顺序里的下一个（dir = -1 是上一个）：先 first 档、再普通、最后 last 档，同档按文档顺序；到头绕回去
@@ -247,6 +317,137 @@ test "键盘：Tab / Shift+Tab 按档位和文档顺序移动、绕回去；键�
     B.frame(&c, input, &ids);
     input = it.next(&c, null, p, .{ .space = true });
     try t.expectEqual(ids[1], input.clicked);
+}
+
+/// 测试用：工具栏（横向方向键导航）
+const TestToolbar = struct {
+    pub const Part = enum {
+        root,
+        item,
+        pub const component = "test_toolbar";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{
+        .root = .{ .input = .{ .arrow_nav = .horizontal } },
+        .item = .{ .input = .{ .focusable = .on } },
+    } };
+};
+
+test "方向键：工具栏里左右键按文档顺序移动焦点、到头停住、上下键不动" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var it: Interaction = .{};
+    var ids: [3]u64 = undefined;
+    const build = struct {
+        fn f(core: *Core, input: core_mod.Input, out: *[3]u64) void {
+            core.beginFrame(input);
+            const p: TestToolbar.Props = .{};
+            const el = core.open(TestToolbar, "工具栏", &p, core.recipeParts(@TypeOf(TestToolbar.recipe), &TestToolbar.recipe, .{}));
+            for (0..3) |k| {
+                _ = core.key(k);
+                out[k] = el.leafId(.item, "x", null);
+            }
+            el.close();
+            core.endFrame();
+        }
+    }.f;
+    const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
+    build(&c, it.next(&c, null, p, .{}), &ids);
+    const t = std.testing;
+    const steps = [_]struct { keys: Interaction.Keys, want: usize }{
+        .{ .keys = .{ .tab = 1 }, .want = 0 },
+        .{ .keys = .{ .arrow = .{ 1, 0 } }, .want = 1 },
+        .{ .keys = .{ .arrow = .{ 1, 0 } }, .want = 2 },
+        .{ .keys = .{ .arrow = .{ 1, 0 } }, .want = 2 },
+        .{ .keys = .{ .arrow = .{ 0, 1 } }, .want = 2 },
+        .{ .keys = .{ .arrow = .{ -1, 0 } }, .want = 1 },
+    };
+    for (steps) |s| {
+        const input = it.next(&c, null, p, s.keys);
+        try t.expectEqual(ids[s.want], input.focused);
+        build(&c, input, &ids);
+    }
+}
+
+/// 测试用：网格（方向键按位置导航），每行是一个 TestRow
+const TestGrid = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "test_grid";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{
+        .root = .{ .layout = .{ .direction = .column }, .input = .{ .arrow_nav = .both } },
+    } };
+};
+
+const TestRow = struct {
+    pub const Part = enum {
+        root,
+        cell,
+        pub const component = "test_row";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{
+        .root = .{ .layout = .{ .direction = .row } },
+        .cell = .{ .layout = .{ .padding = .{ .all = .lg } }, .input = .{ .focusable = .on } },
+    } };
+};
+
+test "方向键：网格里按上一帧的位置找这个方向上最近的、跨行也能走、边上停住" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var it: Interaction = .{};
+    const m: values.Metrics = .{};
+    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    var ids: [2][2]u64 = undefined;
+    const build = struct {
+        fn f(core: *Core, input: core_mod.Input, out: *[2][2]u64) void {
+            core.beginFrame(input);
+            const gp: TestGrid.Props = .{};
+            const g = core.open(TestGrid, "网格", &gp, core.recipeParts(@TypeOf(TestGrid.recipe), &TestGrid.recipe, .{}));
+            for (0..2) |r| {
+                _ = core.key(r);
+                const rp: TestRow.Props = .{};
+                const row = core.open(TestRow, "行", &rp, core.recipeParts(@TypeOf(TestRow.recipe), &TestRow.recipe, .{}));
+                for (0..2) |k| {
+                    _ = core.key(k);
+                    out[r][k] = row.leafId(.cell, "x", null);
+                }
+                row.close();
+            }
+            g.close();
+            core.endFrame();
+        }
+    }.f;
+    const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
+    build(&c, it.next(&c, null, p, .{}), &ids);
+    var last = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
+    const t = std.testing;
+    const steps = [_]struct { keys: Interaction.Keys, want: [2]usize }{
+        .{ .keys = .{ .tab = 1 }, .want = .{ 0, 0 } },
+        .{ .keys = .{ .arrow = .{ 1, 0 } }, .want = .{ 0, 1 } },
+        .{ .keys = .{ .arrow = .{ 0, 1 } }, .want = .{ 1, 1 } },
+        .{ .keys = .{ .arrow = .{ -1, 0 } }, .want = .{ 1, 0 } },
+        .{ .keys = .{ .arrow = .{ 0, -1 } }, .want = .{ 0, 0 } },
+        .{ .keys = .{ .arrow = .{ 0, -1 } }, .want = .{ 0, 0 } },
+        .{ .keys = .{ .arrow = .{ -1, 0 } }, .want = .{ 0, 0 } },
+    };
+    for (steps) |s| {
+        const input = it.next(&c, last, p, s.keys);
+        try t.expectEqual(ids[s.want[0]][s.want[1]], input.focused);
+        build(&c, input, &ids);
+        last = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
+    }
 }
 
 /// 测试用：按钮 + 弹出菜单（浮层）
