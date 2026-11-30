@@ -89,6 +89,13 @@ pub fn build(b: *std.Build) void {
     run_vk_triangle.addPassthruArgs();
     b.step("run-vk-triangle", "清屏 + 三角形并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）").dependOn(&run_vk_triangle.step);
 
+    // ─── gfx2d：二维画布和它的 Vulkan 渲染 ───
+    const gfx2d = b.createModule(.{ .root_source_file = b.path("src/gfx2d/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text } } });
+    const run_gfx2d_tests = b.addRunArtifact(b.addTest(.{ .root_module = gfx2d, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_gfx2d_tests.step);
+    b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
+    check(b, check_step, gfx2d);
+
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
     const gen_vk_module = b.createModule(.{ .root_source_file = b.path("tools/gen/vk/main.zig"), .target = target, .optimize = optimize });
     const gen_vk = b.addExecutable(.{ .name = "gen-vk", .root_module = gen_vk_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });

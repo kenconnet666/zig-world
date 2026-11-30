@@ -1,0 +1,460 @@
+//! 二维画布：界面和工具都画在它上面。录一帧的图元（圆角矩形、阴影、线段、条带、扇区、矢量路径），交给渲染器一次画完。
+//! 只有数据，不碰 GPU：界面内核、文字、图标只依赖它，热重载模块和测试都不用带上图形后端。移植自 world_engine `crates/canvas`。
+//!
+//! 坐标是物理像素（左上角原点、y 向下），颜色是线性空间。图元按添加顺序叠放，后加的在上面。
+//! 整个落在裁剪区外的图元录的时候就剔掉（滚动区里屏外的行在这里去掉）。
+const std = @import("std");
+const math = @import("math");
+const Vec2 = math.Vec2;
+const geometry = @import("geometry.zig");
+const Rect = geometry.Rect;
+const Color = geometry.Color;
+const outline = @import("outline.zig");
+
+/// 四个圆角半径（像素）：左上、右上、右下、左下
+pub const Radii = struct {
+    top_left: f32 = 0,
+    top_right: f32 = 0,
+    bottom_right: f32 = 0,
+    bottom_left: f32 = 0,
+
+    pub fn all(r: f32) Radii {
+        return .{ .top_left = r, .top_right = r, .bottom_right = r, .bottom_left = r };
+    }
+
+    fn array(r: Radii) [4]f32 {
+        return .{ r.top_left, r.top_right, r.bottom_right, r.bottom_left };
+    }
+};
+
+pub const Fill = union(enum) {
+    solid: Color,
+    /// 线性渐变：angle 是弧度，0 从左到右，π/2 从上到下
+    linear: struct { from: Color, to: Color, angle: f32 },
+    /// 横向光带（骨架屏的扫光）：center 按矩形宽度归一化，超出边缘自然消失
+    highlight_band: struct { base: Color, highlight: Color, center: f32 },
+};
+
+pub const RectStyle = struct {
+    fill: Fill,
+    radii: Radii = .{},
+    /// 边框：宽度（像素）和颜色，画在盒子里面
+    border: ?struct { width: f32, color: Color } = null,
+};
+
+/// 路径的摆放：像素 = 路径坐标 × scale + translate（字形的 y 向上时 scale.y 取负）
+pub const PathTransform = struct {
+    scale: Vec2 = .{ 1, 1 },
+    translate: Vec2 = .{ 0, 0 },
+
+    pub fn apply(t: PathTransform, p: Vec2) Vec2 {
+        return p * t.scale + t.translate;
+    }
+};
+
+/// 局部坐标里的环形扇区。零角向右，正扫角顺时针；内半径为零时是饼图扇区
+pub const Sector = struct {
+    inner: f32,
+    outer: f32,
+    start: f32,
+    sweep: f32,
+    corner: f32 = 0,
+
+    fn valid(s: Sector) bool {
+        return std.math.isFinite(s.inner) and std.math.isFinite(s.outer) and std.math.isFinite(s.start) and std.math.isFinite(s.sweep) and std.math.isFinite(s.corner) and s.inner >= 0 and s.outer > s.inner and s.sweep != 0;
+    }
+
+    fn edges(s: Sector) [4]f32 {
+        const start = @mod(s.start, std.math.tau);
+        const end = start + std.math.clamp(s.sweep, -std.math.tau, std.math.tau);
+        const a = if (s.sweep > 0) start else end;
+        const b = if (s.sweep > 0) end else start;
+        return .{ @cos(a), @sin(a), @cos(b), @sin(b) };
+    }
+
+    fn cornerRadius(s: Sector) f32 {
+        return @min(@max(s.corner, 0), (s.outer - s.inner) * 0.5, s.inner * @sin(@min(@abs(s.sweep), std.math.pi) * 0.5));
+    }
+
+    /// 点击判断：和片元着色器同样的轮廓（孔、圆角、超过半圈）
+    pub fn contains(s: Sector, p: Vec2) bool {
+        if (!s.valid()) return false;
+        const radius = math.length(p);
+        const radial = if (s.inner == 0) s.outer - radius else @min(s.outer - radius, radius - s.inner);
+        if (radial < 0 or @abs(s.sweep) >= std.math.tau) return radial >= 0;
+        const e = s.edges();
+        const a = e[0] * p[1] - e[1] * p[0];
+        const b = p[0] * e[3] - p[1] * e[2];
+        const angular = if (@abs(s.sweep) > std.math.pi) @max(a, b) else @min(a, b);
+        const corner = s.cornerRadius();
+        return angular >= 0 and (corner == 0 or math.length(Vec2{ @max(corner - radial, 0), @max(corner - angular, 0) }) <= corner);
+    }
+};
+
+/// 一个图元，和着色器 shaders/canvas.slang 里的 `Prim` 一一对应（128 字节）。渲染器整块上传，不读里面的值
+pub const Prim = extern struct {
+    rect: [4]f32 = @splat(0),
+    clip: [4]f32 = @splat(0),
+    color: [4]f32 = @splat(0),
+    color2: [4]f32 = @splat(0),
+    radii: [4]f32 = @splat(0),
+    params: [4]f32 = @splat(0),
+    extra: [4]f32 = @splat(0),
+    info: [4]u32 = @splat(0),
+
+    /// 实际会画到的范围：和着色器 vsMain 的外扩一致（抗锯齿 1 像素，阴影再加模糊和扩展）
+    fn coverage(p: Prim) Rect {
+        const margin: f32 = if (p.info[0] == kind_shadow) p.params[0] * 1.5 + p.params[1] + 1 else 1;
+        return Rect.inflate(.{ .min = .{ p.rect[0], p.rect[1] }, .max = .{ p.rect[2], p.rect[3] } }, margin);
+    }
+};
+
+comptime {
+    std.debug.assert(@sizeOf(Prim) == 128);
+}
+
+pub const kind_rect = 0;
+pub const kind_shadow = 1;
+pub const kind_path = 2;
+pub const kind_line = 3;
+pub const kind_band = 4;
+pub const kind_arc = 5;
+pub const kind_bitmap = 6;
+
+/// 交给渲染器的一份绘制列表（只读）
+pub const DrawList = struct {
+    prims: []const Prim,
+    /// 画面尺寸（物理像素）
+    size: Vec2,
+};
+
+const Xform = struct { offset: Vec2, scale: f32 };
+
+pub const Canvas = struct {
+    gpa: std.mem.Allocator,
+    prims: std.ArrayList(Prim) = .empty,
+    clips: std.ArrayList(Rect) = .empty,
+    /// 当前变换：点 × scale + offset；栈里留着外层的
+    offset: Vec2 = .{ 0, 0 },
+    scale: f32 = 1,
+    transforms: std.ArrayList(Xform) = .empty,
+    size: Vec2 = .{ 0, 0 },
+    /// 所有路径（字形、图标、形状）的曲线和条带数据，跨帧保留
+    outlines: outline.OutlineStore,
+    /// 录制中第一次分配失败（之后的图元丢掉）；渲染器看到就记日志
+    out_of_memory: bool = false,
+
+    pub fn init(gpa: std.mem.Allocator) Canvas {
+        return .{ .gpa = gpa, .outlines = .init(gpa) };
+    }
+
+    pub fn deinit(c: *Canvas) void {
+        c.prims.deinit(c.gpa);
+        c.clips.deinit(c.gpa);
+        c.transforms.deinit(c.gpa);
+        c.outlines.deinit();
+    }
+
+    /// 开始新一帧：清空图元，记下画面尺寸（物理像素）。缓冲保留容量，稳定后每帧不分配
+    pub fn begin(c: *Canvas, width: u32, height: u32) void {
+        c.prims.clearRetainingCapacity();
+        c.clips.clearRetainingCapacity();
+        c.transforms.clearRetainingCapacity();
+        c.offset = .{ 0, 0 };
+        c.scale = 1;
+        c.size = .{ @floatFromInt(width), @floatFromInt(height) };
+        c.out_of_memory = false;
+    }
+
+    pub fn drawList(c: *const Canvas) DrawList {
+        return .{ .prims = c.prims.items, .size = c.size };
+    }
+
+    // ─── 变换和裁剪 ───
+
+    /// 之后画的（以及之后压入的裁剪区）都平移 d，直到 popTransform；平移叠加。动画里让元素滑动用，不影响排版
+    pub fn pushOffset(c: *Canvas, d: Vec2) void {
+        c.transforms.append(c.gpa, .{ .offset = c.offset, .scale = c.scale }) catch {
+            c.out_of_memory = true;
+            return;
+        };
+        c.offset += d * @as(Vec2, @splat(c.scale));
+    }
+
+    /// 绕当前坐标系里的支点等比缩放之后的图元（外层裁剪区不动）
+    pub fn pushScaleAbout(c: *Canvas, pivot: Vec2, factor: f32) void {
+        c.transforms.append(c.gpa, .{ .offset = c.offset, .scale = c.scale }) catch {
+            c.out_of_memory = true;
+            return;
+        };
+        if (std.math.isFinite(factor) and factor > 0) {
+            c.offset += pivot * @as(Vec2, @splat(c.scale * (1 - factor)));
+            c.scale *= factor;
+        }
+    }
+
+    /// 弹出 pushOffset / pushScaleAbout；弹多了没事
+    pub fn popTransform(c: *Canvas) void {
+        const x = c.transforms.pop() orelse return;
+        c.offset = x.offset;
+        c.scale = x.scale;
+    }
+
+    fn point(c: *const Canvas, p: Vec2) Vec2 {
+        return p * @as(Vec2, @splat(c.scale)) + c.offset;
+    }
+
+    /// 局部矩形 → 当前画布上的物理像素矩形
+    pub fn mapRect(c: *const Canvas, r: Rect) Rect {
+        return .{ .min = c.point(r.min), .max = c.point(r.max) };
+    }
+
+    /// 之后的图元只画在这个矩形里（和外层取交集；矩形跟着当前变换走）
+    pub fn pushClip(c: *Canvas, r: Rect) void {
+        c.clips.append(c.gpa, c.clip().intersect(c.mapRect(r))) catch {
+            c.out_of_memory = true;
+        };
+    }
+
+    /// 只夹紧水平范围，垂直方向沿用外层
+    pub fn pushClipX(c: *Canvas, left: f32, right: f32) void {
+        var r = c.clip();
+        r.min[0] = @max(r.min[0], c.point(.{ left, 0 })[0]);
+        r.max[0] = @min(r.max[0], c.point(.{ right, 0 })[0]);
+        c.clips.append(c.gpa, r) catch {
+            c.out_of_memory = true;
+        };
+    }
+
+    pub fn popClip(c: *Canvas) void {
+        _ = c.clips.pop();
+    }
+
+    pub fn clip(c: *const Canvas) Rect {
+        return c.clips.getLastOrNull() orelse .{ .max = c.size };
+    }
+
+    fn push(c: *Canvas, p: Prim) void {
+        // 整个落在裁剪区外的不画
+        const cl: Rect = .{ .min = .{ p.clip[0], p.clip[1] }, .max = .{ p.clip[2], p.clip[3] } };
+        if (cl.isEmpty() or p.coverage().intersect(cl).isEmpty()) return;
+        c.prims.append(c.gpa, p) catch {
+            c.out_of_memory = true;
+        };
+    }
+
+    // ─── 图元 ───
+
+    /// 矩形（圆角、边框、渐变）
+    pub fn rect(c: *Canvas, r: Rect, style: RectStyle) void {
+        var color: [4]f32 = undefined;
+        var color2: [4]f32 = @splat(0);
+        var gradient: u32 = 0;
+        var param: f32 = 0;
+        switch (style.fill) {
+            .solid => |col| color = col.premultiplied(),
+            .linear => |l| {
+                color = l.from.premultiplied();
+                color2 = l.to.premultiplied();
+                gradient = 1;
+                param = l.angle;
+            },
+            .highlight_band => |h| {
+                color = h.base.premultiplied();
+                color2 = h.highlight.premultiplied();
+                gradient = 2;
+                param = h.center;
+            },
+        }
+        const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, b.color.premultiplied() } else .{ 0, @splat(0) };
+        const m = c.mapRect(r);
+        const max_r = @max(@min(m.width(), m.height()) * 0.5, 0);
+        var radii = style.radii.array();
+        for (&radii) |*x| x.* = std.math.clamp(x.* * c.scale, 0, max_r);
+        c.push(.{ .rect = m.toArray(), .clip = c.clip().toArray(), .color = color, .color2 = color2, .radii = radii, .params = .{ bw * c.scale, param, 0, 0 }, .extra = bc, .info = .{ kind_rect, 0, gradient, 0 } });
+    }
+
+    pub fn fillRect(c: *Canvas, r: Rect, color: Color, radius: f32) void {
+        c.rect(r, .{ .fill = .{ .solid = color }, .radii = .all(radius) });
+    }
+
+    /// 从 origin（宿主局部坐标）扩大的圆，按宿主的圆角裁切（按下时的水波纹）
+    pub fn ripple(c: *Canvas, bounds: Rect, radii: Radii, origin: Vec2, radius: f32, color: Color) void {
+        if (radius <= 0 or color.a <= 0 or bounds.isEmpty()) return;
+        const max = @min(bounds.width(), bounds.height()) * 0.5;
+        var rr = radii.array();
+        for (&rr) |*x| x.* = std.math.clamp(x.*, 0, max) * c.scale;
+        c.push(.{ .rect = c.mapRect(bounds).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = rr, .params = .{ origin[0] * c.scale, origin[1] * c.scale, radius * c.scale, 0 }, .info = .{ kind_rect, 0, 0, 1 } });
+    }
+
+    /// 圆端线段（图表里不断更新的线，只进本帧图元缓冲）
+    pub fn line(c: *Canvas, from: Vec2, to: Vec2, width: f32, color: Color) void {
+        if (!std.math.isFinite(width) or width <= 0 or color.a <= 0) return;
+        const a = c.point(from);
+        const b = c.point(to);
+        const radius = width * c.scale * 0.5;
+        if (!finite(a) or !finite(b) or !std.math.isFinite(radius)) return;
+        const pad: Vec2 = @splat(radius);
+        c.push(.{ .rect = (Rect{ .min = @min(a, b) - pad, .max = @max(a, b) + pad }).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .params = .{ a[0], a[1], b[0], b[1] }, .extra = .{ radius, 0, 0, 0 }, .info = .{ kind_line, 0, 0, 0 } });
+    }
+
+    /// 从左到右的条带：上边从 top_left 到 top_right，下边 y 从 bottom_left_y 到 bottom_right_y（面积图）；相邻条带按半开区间拼接
+    pub fn band(c: *Canvas, top_left: Vec2, top_right: Vec2, bottom_left_y: f32, bottom_right_y: f32, color: Color) void {
+        c.fillBand(top_left, top_right, bottom_left_y, bottom_right_y, false, color);
+    }
+
+    /// 从上到下的条带，左右边界沿纵轴插值
+    pub fn verticalBand(c: *Canvas, left_top: Vec2, left_bottom: Vec2, right_top_x: f32, right_bottom_x: f32, color: Color) void {
+        c.fillBand(left_top, left_bottom, right_top_x, right_bottom_x, true, color);
+    }
+
+    fn fillBand(c: *Canvas, start: Vec2, end: Vec2, far_start: f32, far_end: f32, vertical: bool, color: Color) void {
+        const swap = struct {
+            fn f(p: Vec2, v: bool) Vec2 {
+                return if (v) .{ p[1], p[0] } else p;
+            }
+        }.f;
+        const a = swap(c.point(start), vertical);
+        const b = swap(c.point(end), vertical);
+        const far0 = if (vertical) c.point(.{ far_start, start[1] })[0] else c.point(.{ start[0], far_start })[1];
+        const far1 = if (vertical) c.point(.{ far_end, end[1] })[0] else c.point(.{ end[0], far_end })[1];
+        if (!finite(a) or !finite(b) or !std.math.isFinite(far0) or !std.math.isFinite(far1) or b[0] <= a[0] or far0 < a[1] or far1 < b[1] or (far0 == a[1] and far1 == b[1]) or color.a <= 0) return;
+        const mn = swap(.{ a[0], @min(a[1], b[1]) }, vertical);
+        const mx = swap(.{ b[0], @max(far0, far1) }, vertical);
+        c.push(.{ .rect = .{ mn[0], mn[1], mx[0], mx[1] }, .clip = c.clip().toArray(), .color = color.premultiplied(), .params = .{ a[1], b[1], far0, far1 }, .info = .{ kind_band, @intFromBool(vertical), 0, 0 } });
+    }
+
+    /// 圆弧（宽 width 的环形扇区），零角向右、顺时针为正，弧度
+    pub fn arc(c: *Canvas, center: Vec2, radius: f32, width: f32, start: f32, sweep: f32, color: Color) void {
+        if (radius <= 0 or width <= 0) return;
+        c.sector(center, .{ .inner = @max(radius - width * 0.5, 0), .outer = radius + width * 0.5, .start = start, .sweep = sweep }, color, null);
+    }
+
+    pub fn sector(c: *Canvas, center: Vec2, s: Sector, color: Color, border: ?struct { width: f32, color: Color }) void {
+        if (!s.valid()) return;
+        const ctr = c.point(center);
+        const outer = s.outer * c.scale;
+        if (!finite(ctr) or !std.math.isFinite(outer) or outer <= 0) return;
+        const inner = s.inner * c.scale;
+        const half = (outer - inner) * 0.5;
+        const stroke: f32, const stroke_color: Color = if (border) |b| .{ b.width, b.color } else .{ 0, .transparent };
+        if (color.a <= 0 and (stroke <= 0 or stroke_color.a <= 0)) return;
+        const pad: Vec2 = @splat(outer);
+        c.push(.{
+            .rect = (Rect{ .min = ctr - pad, .max = ctr + pad }).toArray(),
+            .clip = c.clip().toArray(),
+            .color = color.premultiplied(),
+            .color2 = stroke_color.premultiplied(),
+            .params = .{ ctr[0], ctr[1], inner + half, half },
+            .radii = .{ s.cornerRadius() * c.scale, @max(stroke, 0) * c.scale, 0, 0 },
+            .extra = s.edges(),
+            .info = .{ kind_arc, @intFromBool(inner == 0), @intFromBool(@abs(s.sweep) > std.math.pi), @intFromBool(@abs(s.sweep) >= std.math.tau) },
+        });
+    }
+
+    /// 盒子阴影：blur 是模糊半径（同 CSS，约 2σ），spread 向外扩展；偏移直接体现在 r 上
+    pub fn shadow(c: *Canvas, r: Rect, radii: Radii, color: Color, blur: f32, spread: f32) void {
+        var rr = radii.array();
+        for (&rr) |*x| x.* *= c.scale;
+        c.push(.{ .rect = c.mapRect(r).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = rr, .params = .{ @max(blur, 0) * c.scale, spread * c.scale, 0, 0 }, .info = .{ kind_shadow, 0, 0, 0 } });
+    }
+
+    /// 画一条已经加进 `outlines` 的路径
+    pub fn path(c: *Canvas, id: outline.OutlineId, xf: PathTransform, color: Color) void {
+        var m = xf;
+        m.translate = c.point(m.translate);
+        m.scale *= @as(Vec2, @splat(c.scale));
+        const a = m.apply(id.bounds.min);
+        const b = m.apply(id.bounds.max);
+        c.push(.{ .rect = (Rect{ .min = @min(a, b), .max = @max(a, b) }).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = .{ m.scale[0], m.scale[1], m.translate[0], m.translate[1] }, .info = .{ kind_path, id.word, 0, 0 } });
+    }
+
+    /// 缩放后的路径绕画布坐标系里的支点旋转（加载转圈的图标）
+    pub fn rotatedPath(c: *Canvas, id: outline.OutlineId, xf: PathTransform, color: Color, pivot: Vec2, angle: f32) void {
+        if (angle == 0) return c.path(id, xf, color);
+        const s = @sin(angle);
+        const co = @cos(angle);
+        const corners = [_]Vec2{ id.bounds.min, id.bounds.max, .{ id.bounds.min[0], id.bounds.max[1] }, .{ id.bounds.max[0], id.bounds.min[1] } };
+        var mn: Vec2 = @splat(std.math.floatMax(f32));
+        var mx: Vec2 = @splat(-std.math.floatMax(f32));
+        for (corners) |p| {
+            const d = xf.apply(p) - pivot;
+            const q = c.point(pivot + Vec2{ co * d[0] - s * d[1], s * d[0] + co * d[1] });
+            mn = @min(mn, q);
+            mx = @max(mx, q);
+        }
+        const off = c.point(xf.translate);
+        const pv = c.point(pivot);
+        c.push(.{ .rect = (Rect{ .min = mn, .max = mx }).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = .{ xf.scale[0] * c.scale, xf.scale[1] * c.scale, off[0], off[1] }, .extra = .{ co, s, pv[0], pv[1] }, .info = .{ kind_path, id.word, 0, 1 } });
+    }
+};
+
+fn finite(v: Vec2) bool {
+    return std.math.isFinite(v[0]) and std.math.isFinite(v[1]);
+}
+
+const testing = std.testing;
+
+test "画布：缩放绕支点叠加平移，缩放圆角和路径，保留外层裁剪" {
+    var c: Canvas = .init(testing.allocator);
+    defer c.deinit();
+    c.begin(200, 200);
+    c.pushClip(Rect.xywh(0, 0, 100, 100));
+    c.pushOffset(.{ 10, 0 });
+    c.pushScaleAbout(.{ 20, 20 }, 0.5);
+    c.pushOffset(.{ 4, 0 });
+    const b = Rect.xywh(0, 0, 20, 20);
+    try testing.expectEqual(Rect.xywh(22, 10, 10, 10), c.mapRect(b));
+    c.fillRect(b, .white, 4);
+    try testing.expectEqual([4]f32{ 2, 2, 2, 2 }, c.prims.items[0].radii);
+    try testing.expectEqual([4]f32{ 0, 0, 100, 100 }, c.prims.items[0].clip);
+    c.pushClip(b);
+    const id: outline.OutlineId = .{ .word = 0, .bounds = b };
+    c.path(id, .{}, .white);
+    try testing.expectEqual([4]f32{ 0.5, 0.5, 22, 10 }, c.prims.items[1].radii);
+    try testing.expectEqual(c.prims.items[1].rect, c.prims.items[1].clip);
+    c.ripple(b, .all(4), .{ 4, 6 }, 8, .white);
+    try testing.expectEqual([4]f32{ 2, 3, 4, 0 }, c.prims.items[2].params);
+    c.shadow(b, .all(4), .black, 6, 2);
+    try testing.expectEqual([4]f32{ 3, 1, 0, 0 }, c.prims.items[3].params);
+    c.rotatedPath(id, .{}, .white, b.center(), std.math.pi / 2.0);
+    try testing.expectEqual([4]f32{ 0.5, 0.5, 22, 10 }, c.prims.items[4].radii);
+    try testing.expectEqual([2]f32{ 27, 15 }, c.prims.items[4].extra[2..4].*);
+    c.popClip();
+    c.popTransform();
+    c.popTransform();
+    try testing.expectEqual(b.translate(.{ 10, 0 }), c.mapRect(b));
+    c.popTransform();
+    try testing.expectEqual(b, c.mapRect(b));
+    c.popTransform(); // 弹多了没事
+}
+
+test "画布：裁剪嵌套取交集，整个在裁剪区外的不录，压线的保留，阴影的模糊伸进来也保留" {
+    var c: Canvas = .init(testing.allocator);
+    defer c.deinit();
+    c.begin(100, 100);
+    c.pushClip(Rect.xywh(10, 10, 50, 50));
+    c.pushClip(Rect.xywh(40, 40, 50, 50));
+    try testing.expectEqual(Rect.xywh(40, 40, 20, 20), c.clip());
+    c.popClip();
+    c.popClip();
+    c.pushClip(Rect.xywh(0, 0, 100, 50));
+    c.fillRect(Rect.xywh(0, 60, 10, 10), .white, 0);
+    try testing.expectEqual(0, c.prims.items.len);
+    c.fillRect(Rect.xywh(0, 45, 10, 10), .white, 0);
+    try testing.expectEqual(1, c.prims.items.len);
+    c.shadow(Rect.xywh(0, 56, 10, 10), .{}, .black, 8, 0);
+    try testing.expectEqual(2, c.prims.items.len);
+    c.shadow(Rect.xywh(0, 80, 10, 10), .{}, .black, 8, 0);
+    try testing.expectEqual(2, c.prims.items.len);
+}
+
+test "扇区：命中判断和着色器的轮廓一致（孔、超过半圈）" {
+    const ring: Sector = .{ .inner = 5, .outer = 10, .start = 0, .sweep = std.math.pi / 2.0 };
+    try testing.expect(ring.contains(.{ 5, 5 })); // 右下象限（y 向下，顺时针）
+    try testing.expect(!ring.contains(.{ 2, 2 })); // 孔里
+    try testing.expect(!ring.contains(.{ -5, 5 }));
+    const big: Sector = .{ .inner = 0, .outer = 10, .start = 0, .sweep = 1.5 * std.math.pi };
+    try testing.expect(big.contains(.{ -5, -1 }));
+    try testing.expect(!big.contains(.{ 5, -1 }));
+}

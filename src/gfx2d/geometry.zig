@@ -1,0 +1,98 @@
+//! 画布用的矩形和颜色。坐标是物理像素（左上角原点、y 向下）；颜色是线性空间、非预乘，交给 GPU 前预乘。
+const std = @import("std");
+const math = @import("math");
+const Vec2 = math.Vec2;
+
+pub const Rect = struct {
+    min: Vec2 = .{ 0, 0 },
+    max: Vec2 = .{ 0, 0 },
+
+    pub fn xywh(x: f32, y: f32, w: f32, h: f32) Rect {
+        return .{ .min = .{ x, y }, .max = .{ x + w, y + h } };
+    }
+    pub fn fromOriginSize(origin: Vec2, extent: Vec2) Rect {
+        return .{ .min = origin, .max = origin + extent };
+    }
+    pub fn width(r: Rect) f32 {
+        return r.max[0] - r.min[0];
+    }
+    pub fn height(r: Rect) f32 {
+        return r.max[1] - r.min[1];
+    }
+    pub fn size(r: Rect) Vec2 {
+        return r.max - r.min;
+    }
+    pub fn center(r: Rect) Vec2 {
+        return (r.min + r.max) * @as(Vec2, @splat(0.5));
+    }
+    pub fn isEmpty(r: Rect) bool {
+        return !(r.max[0] > r.min[0] and r.max[1] > r.min[1]);
+    }
+    pub fn intersect(a: Rect, b: Rect) Rect {
+        return .{ .min = @max(a.min, b.min), .max = @min(a.max, b.max) };
+    }
+    pub fn translate(r: Rect, d: Vec2) Rect {
+        return .{ .min = r.min + d, .max = r.max + d };
+    }
+    pub fn inflate(r: Rect, d: f32) Rect {
+        const v: Vec2 = @splat(d);
+        return .{ .min = r.min - v, .max = r.max + v };
+    }
+    pub fn contains(r: Rect, p: Vec2) bool {
+        return p[0] >= r.min[0] and p[0] < r.max[0] and p[1] >= r.min[1] and p[1] < r.max[1];
+    }
+    pub fn toArray(r: Rect) [4]f32 {
+        return .{ r.min[0], r.min[1], r.max[0], r.max[1] };
+    }
+};
+
+/// 线性空间的 RGBA（非预乘）
+pub const Color = struct {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32 = 1,
+
+    pub const transparent: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    pub const black: Color = .{ .r = 0, .g = 0, .b = 0 };
+    pub const white: Color = .{ .r = 1, .g = 1, .b = 1 };
+
+    /// sRGB 的 0～255（界面配色、设计稿给的都是 sRGB）
+    pub fn srgb(r: u8, g: u8, b: u8, a: f32) Color {
+        return .{ .r = toLinear(r), .g = toLinear(g), .b = toLinear(b), .a = a };
+    }
+
+    /// "#RRGGBB" / "#RRGGBBAA"（编译期常量也能用）
+    pub fn hex(comptime s: []const u8) Color {
+        const v = comptime std.fmt.parseInt(u32, s[1..], 16) catch @compileError("bad color " ++ s);
+        return if (s.len == 9)
+            srgb(@truncate(v >> 24), @truncate(v >> 16), @truncate(v >> 8), @as(f32, @floatFromInt(v & 0xFF)) / 255)
+        else
+            srgb(@truncate(v >> 16), @truncate(v >> 8), @truncate(v), 1);
+    }
+
+    pub fn withAlpha(c: Color, a: f32) Color {
+        return .{ .r = c.r, .g = c.g, .b = c.b, .a = a };
+    }
+
+    pub fn premultiplied(c: Color) [4]f32 {
+        return .{ c.r * c.a, c.g * c.a, c.b * c.a, c.a };
+    }
+
+    fn toLinear(v: u8) f32 {
+        const x = @as(f32, @floatFromInt(v)) / 255;
+        return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
+    }
+};
+
+test "颜色：sRGB 换线性、十六进制、预乘" {
+    const t = std.testing;
+    const c = Color.hex("#FF8000");
+    try t.expectEqual(1, c.r);
+    try t.expect(c.g > 0.21 and c.g < 0.22); // sRGB 128 ≈ 线性 0.216
+    try t.expectEqual(0, c.b);
+    const half = Color.hex("#FFFFFF80");
+    try t.expect(@abs(half.a - 128.0 / 255.0) < 1e-6);
+    try t.expectEqual([4]f32{ 0.5, 0.5, 0.5, 0.5 }, Color.white.withAlpha(0.5).premultiplied());
+    try t.expect(Rect.xywh(0, 0, 10, 10).intersect(Rect.xywh(20, 0, 5, 5)).isEmpty());
+}
