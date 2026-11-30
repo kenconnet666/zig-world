@@ -202,4 +202,7 @@ zig-world/
 
 ## 8. 待用户定（附建议）
 
+- Z4 文字：整形移植哪个（建议移植本机有的 harfrust，分步；原定的 kb_text_shape 要联网克隆）、Unicode 数据是否下载 UCD（建议下载；本机只有 JDK 带的不全的一份）。见 [design/text.md](design/text.md)。
+- P4 物体存储：照上游 / 列存 / 先照上游后列存，见 [design/physics.md](design/physics.md)。
+
 - Manifold（网格布尔运算，1.7 万行 C++）和 Recast（导航）编 C++ 还是移植：三维阶段用到时再定。建议先编 C++（和 Jolt 同样的做法），热点或要改的部分再移植。
