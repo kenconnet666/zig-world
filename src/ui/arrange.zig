@@ -157,25 +157,74 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         fill[p] += 1;
     }
 
-    // 字号（先序：父节点总在前面）和样式
+    // 字号（先序：父节点总在前面）
     const font_px = try a.alloc(f32, n + 1);
-    const styles = try a.alloc(lt.Style, n + 1);
     font_px[root] = metrics.font_size.get(.md) * metrics.scale;
     for (nodes, 0..) |node, i| {
         const size = node.props.text.size;
         font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[parentOf(node, root)];
-        styles[i] = styleOf(node.props, font_px[i], metrics);
     }
-    styles[root] = .{ .flex_direction = .column, .size = .{ .width = .{ .length = viewport.width }, .height = .{ .length = viewport.height } } };
 
-    const caches = try a.alloc(layout.Cache, n + 1);
-    @memset(caches, .{});
-    const unrounded = try a.alloc(lt.Layout, n + 1);
+    // 跨帧复用：子树散列和上一帧同一个 id 的一样，就接着用它的缓存和布局。
+    // 倒序算（子节点总在父节点后面），看不见的根在下标 n、它的孩子在前面，所以最后算
+    const hashes = try a.alloc(u64, n + 1);
+    var i_rev: usize = n + 1;
+    while (i_rev > 0) {
+        i_rev -= 1;
+        const i: u32 = if (i_rev == 0) root else @intCast(i_rev - 1);
+        var h: std.hash.Wyhash = .init(@as(u32, @bitCast(metrics.scale)));
+        if (i == root) {
+            h.update(std.mem.asBytes(&viewport.width));
+            h.update(std.mem.asBytes(&viewport.height));
+        } else {
+            const d = nodes[i].props;
+            h.update(std.mem.asBytes(&d.layout));
+            h.update(std.mem.asBytes(&d.text));
+            h.update(std.mem.asBytes(&d.look.border.width));
+            h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
+            h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
+            h.update(std.mem.asBytes(&font_px[i]));
+            if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
+        }
+        for (children[child_start[i]..child_start[i + 1]]) |c| h.update(std.mem.asBytes(&hashes[c]));
+        hashes[i] = h.final();
+    }
+
     const final = try a.alloc(lt.Layout, n + 1);
-    @memset(final, .{});
-    var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .font_px = font_px, .caches = caches, .unrounded = unrounded, .final = final };
-    try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
-    layout.roundLayout(&tr, root);
+    if (hashes[root] == core.last_tree_hash and core.last_final.items.len == n + 1) {
+        // 整棵树和上一帧一样（界面稳定时的常见情况）：直接用上一帧的最终布局，不换算样式、不排版、不取整
+        @memcpy(final, core.last_final.items);
+    } else {
+        const styles = try a.alloc(lt.Style, n + 1);
+        for (nodes, 0..) |node, i| styles[i] = styleOf(node.props, font_px[i], metrics);
+        styles[root] = .{ .flex_direction = .column, .size = .{ .width = .{ .length = viewport.width }, .height = .{ .length = viewport.height } } };
+        const caches = try a.alloc(layout.Cache, n + 1);
+        @memset(caches, .{});
+        const unrounded = try a.alloc(lt.Layout, n + 1);
+        @memset(unrounded, .{});
+        @memset(final, .{});
+        const prev = &core.layout_memo[core.layout_memo_current];
+        for (0..n + 1) |i| {
+            if (prev.get(memoKey(nodes, i, root))) |m| if (m.hash == hashes[i]) {
+                caches[i] = m.cache;
+                unrounded[i] = m.unrounded;
+            };
+        }
+        var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .font_px = font_px, .caches = caches, .unrounded = unrounded, .final = final };
+        try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
+        layout.roundLayout(&tr, root);
+
+        // 留给下一帧：另一张表清空后填这一帧的（这一帧没出现的节点自然没了），再互换
+        const next_index = core.layout_memo_current +% 1;
+        const next = &core.layout_memo[next_index];
+        next.clearRetainingCapacity();
+        try next.ensureTotalCapacity(core.gpa, n + 1);
+        for (0..n + 1) |i| next.putAssumeCapacity(memoKey(nodes, i, root), .{ .hash = hashes[i], .cache = caches[i], .unrounded = unrounded[i] });
+        core.layout_memo_current = next_index;
+        core.last_tree_hash = hashes[root];
+        try core.last_final.resize(core.gpa, n + 1);
+        @memcpy(core.last_final.items, final);
+    }
 
     // 相对父节点的位置累加成屏幕坐标（先序）；滚动容器的子树按偏移平移，偏移先按滚动范围夹紧
     const boxes = try a.alloc(Box, n);
@@ -211,6 +260,15 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
 /// 内边距盒（边框盒减边框和滚动条）
 pub fn paddingBox(b: Box, l: lt.Layout) Box {
     return .{ .x = b.x + l.border.left, .y = b.y + l.border.top, .w = @max(b.w - l.border.left - l.border.right - l.scrollbar_size.width, 0), .h = @max(b.h - l.border.top - l.border.bottom - l.scrollbar_size.height, 0) };
+}
+
+/// 跨帧缓存的键：节点 id；看不见的根用一个固定值
+fn memoKey(nodes: []const core_mod.Node, i: usize, root: u32) u64 {
+    return if (i == root) std.math.maxInt(u64) else nodes[i].id;
+}
+
+fn rawBits(v: ?f32) u32 {
+    return if (v) |x| @bitCast(x) else 0xFFFF_FFFF;
 }
 
 fn parentOf(node: core_mod.Node, root: u32) u32 {
@@ -352,6 +410,68 @@ const FakeText = struct {
     var dummy: u8 = 0;
     pub const backend: TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
 };
+
+/// 数量了多少次文字
+const CountingText = struct {
+    var calls: usize = 0;
+    /// 量“OK”（按钮文字）的次数
+    var ok_calls: usize = 0;
+    fn measure(ctx: *anyopaque, text: []const u8, font_px: f32, w: t.Weight, mw: ?f32) lt.Size(f32) {
+        calls += 1;
+        if (std.mem.eql(u8, text, "OK")) ok_calls += 1;
+        return FakeText.measure(ctx, text, font_px, w, mw);
+    }
+    pub const backend: TextBackend = .{ .ctx = &FakeText.dummy, .measure_fn = measure, .draw_fn = FakeText.draw };
+};
+
+fn buildCard(c: *Core, title: []const u8) void {
+    c.beginFrame(.{});
+    const props_: TestCard.Props = .{};
+    const el = c.open(TestCard, "card", &props_, c.recipeParts(@TypeOf(TestCard.recipe), &TestCard.recipe, .{}));
+    el.leaf(.title, title);
+    el.leaf(.action, "OK");
+    el.close();
+    c.endFrame();
+}
+
+test "跨帧复用排版：没变的树不再量文字；改一个叶子只重量它，结果跟着变" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    const m: values.Metrics = .{};
+    const vp: lt.Size(f32) = .{ .width = 800, .height = 600 };
+    const tst = std.testing;
+    buildCard(&c, "Title");
+    CountingText.calls = 0;
+    const r1 = try arrange(&c, vp, &m, CountingText.backend);
+    try tst.expect(CountingText.calls > 0);
+    // 排版结果在帧 arena 里，下一帧开始就失效：先复制出来
+    const b1 = r1.boxes[1];
+    const b2 = r1.boxes[2];
+
+    buildCard(&c, "Title");
+    CountingText.calls = 0;
+    const r2 = try arrange(&c, vp, &m, CountingText.backend);
+    try tst.expectEqual(@as(usize, 0), CountingText.calls);
+    try tst.expectEqual(b2, r2.boxes[2]);
+    try tst.expectEqual(b1, r2.boxes[1]);
+
+    buildCard(&c, "Longer title");
+    CountingText.calls = 0;
+    CountingText.ok_calls = 0;
+    const r3 = try arrange(&c, vp, &m, CountingText.backend);
+    // 标题重量了；按钮的文字没变，走缓存
+    try tst.expect(CountingText.calls > 0);
+    try tst.expectEqual(@as(usize, 0), CountingText.ok_calls);
+    try tst.expectEqual(@as(f32, 12 * 16 * 0.5), r3.boxes[1].w);
+    try tst.expectEqual(b2.w, r3.boxes[2].w);
+    // 改回去也一样：只重量标题，结果和第一帧一致
+    buildCard(&c, "Title");
+    CountingText.ok_calls = 0;
+    const r4 = try arrange(&c, vp, &m, CountingText.backend);
+    try tst.expectEqual(@as(usize, 0), CountingText.ok_calls);
+    try tst.expectEqual(b1, r4.boxes[1]);
+    try tst.expectEqual(b2, r4.boxes[2]);
+}
 
 test "排版桥接：档位按 em 换算、字号继承、控件高度取整、有子节点的文字不量" {
     var c: Core = .init(std.testing.allocator);

@@ -120,7 +120,7 @@ pub fn build(b: *std.Build) void {
     run_ui_demo.setCwd(b.path("."));
     b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp）").dependOn(&run_ui_demo.step);
 
-    const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "gfx2d", .module = gfx2d } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     b.step("bench-ui", "界面构建阶段基准（配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_ui).step);
 
     const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });

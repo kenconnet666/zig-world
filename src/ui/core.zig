@@ -10,6 +10,7 @@
 //! 移自原型 `prototypes/ui-sketch/src/ui/tree.zig`。
 const std = @import("std");
 const props = @import("style/props.zig");
+const layout = @import("layout/root.zig");
 
 pub const Div = props.Div;
 pub const Flags = props.Flags;
@@ -65,8 +66,22 @@ pub const Core = struct {
     scroll_offsets: std.AutoHashMapUnmanaged(u64, ScrollState) = .empty,
     /// 第几帧（清理过期的滚动偏移用）
     frame_index: u64 = 0,
+    /// 上一帧每个节点的排版缓存（按 id），子树散列没变就接着用；两张表轮流用，稳定后不分配（见 arrange.zig）
+    layout_memo: [2]std.AutoHashMapUnmanaged(u64, LayoutMemo) = .{ .empty, .empty },
+    layout_memo_current: u1 = 0,
+    /// 上一帧整棵树的散列和最终布局（按节点下标，最后一个是看不见的根）：界面没变时整份复制，不排版
+    last_tree_hash: u64 = 0,
+    last_final: std.ArrayList(layout.types.Layout) = .empty,
 
     pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
+
+    /// 一个节点跨帧留下的排版结果
+    pub const LayoutMemo = struct {
+        /// 子树里影响排版的一切的散列
+        hash: u64,
+        cache: layout.Cache,
+        unrounded: layout.types.Layout,
+    };
 
     pub fn init(gpa: std.mem.Allocator) Core {
         return .{ .gpa = gpa, .frame_arena = .init(gpa), .retained_arena = .init(gpa) };
@@ -81,6 +96,8 @@ pub const Core = struct {
         while (it.next()) |slot| if (slot.deinit) |f| f(slot.ptr, ui.gpa);
         ui.states.deinit(ui.gpa);
         ui.scroll_offsets.deinit(ui.gpa);
+        for (&ui.layout_memo) |*m| m.deinit(ui.gpa);
+        ui.last_final.deinit(ui.gpa);
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }

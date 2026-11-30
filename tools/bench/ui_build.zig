@@ -34,6 +34,17 @@ const Counting = struct {
     }
 };
 
+/// 假的文字：每个字节 0.55em 宽、行高 1.25em（不让字体加载影响排版的数字）
+const FakeText = struct {
+    const gfx2d = @import("gfx2d");
+    fn measure(_: *anyopaque, s: []const u8, font_px: f32, _: ui.Weight, _: ?f32) ui.layout.Size(f32) {
+        return .{ .width = @as(f32, @floatFromInt(s.len)) * font_px * 0.55, .height = font_px * 1.25 };
+    }
+    fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: ui.Box, _: f32, _: ui.Weight, _: gfx2d.Color) void {}
+    var dummy: u8 = 0;
+    const backend: ui.TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
+};
+
 const Entity = struct { id: u32, name: []const u8, kind: enum { mesh, light, camera } };
 
 const State = struct {
@@ -146,7 +157,7 @@ pub fn main(init: std.process.Init) !void {
     defer for (&state.text) |*t| t.deinit(gpa);
 
     std.debug.print("构建阶段基准（中位数，200 帧；要加 -Doptimize=ReleaseFast）\n", .{});
-    std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns" });
+    std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12} {s:>14}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns", "构建+排版 ms" });
     const theme: kit.Theme = .{};
     for (scenarios) |s| {
         var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
@@ -170,6 +181,23 @@ pub fn main(init: std.process.Init) !void {
         }
         const ns = median(&times);
         const nodes = u.nodes().len;
-        std.debug.print("{s:<20} {d:>7} {d:>10.3} {d:>10} {d:>12.1}\n", .{ s.name, nodes, @as(f64, @floatFromInt(ns)) / 1e6, median(&allocs), @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(nodes)) });
+        // 构建 + 排版（缓存跨帧保留，界面没变）：界面稳定时每帧的实际开销
+        const metrics: ui.Metrics = .{ .scale = 1.5 };
+        var full: [200]u64 = undefined;
+        for (0..30) |_| {
+            u.beginFrame(.{});
+            s.build(&u, &state);
+            u.endFrame();
+            _ = try ui.arrange(&u.core, .{ .width = 1600, .height = 1000 }, &metrics, FakeText.backend);
+        }
+        for (&full) |*t| {
+            const t0 = std.Io.Clock.awake.now(io);
+            u.beginFrame(.{});
+            s.build(&u, &state);
+            u.endFrame();
+            _ = try ui.arrange(&u.core, .{ .width = 1600, .height = 1000 }, &metrics, FakeText.backend);
+            t.* = @intCast(t0.untilNow(io, .awake).nanoseconds);
+        }
+        std.debug.print("{s:<20} {d:>7} {d:>10.3} {d:>10} {d:>12.1} {d:>14.3}\n", .{ s.name, nodes, @as(f64, @floatFromInt(ns)) / 1e6, median(&allocs), @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(nodes)), @as(f64, @floatFromInt(median(&full))) / 1e6 });
     }
 }
