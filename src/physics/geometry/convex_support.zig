@@ -9,29 +9,43 @@ const Mat4 = math.Mat4;
 /// 支撑面最多的顶点数（Jolt 的 `Shape::SupportingFace` 是 StaticArray<Vec3, 32>）。
 pub const max_face_points = 32;
 
-/// 一个面的顶点（不分配）。
-pub const Face = struct {
-    buf: [max_face_points]Vec3 = undefined,
-    len: usize = 0,
+/// 容量固定的点列（不分配；Jolt 的 StaticArray<Vec3, N>）。超出容量是程序错误。
+pub fn Points(comptime capacity: usize) type {
+    return struct {
+        buf: [capacity]Vec3 = undefined,
+        len: usize = 0,
 
-    pub fn append(f: *Face, v: Vec3) void {
-        std.debug.assert(f.len < max_face_points);
-        f.buf[f.len] = v;
-        f.len += 1;
-    }
+        const Self = @This();
+        pub const max = capacity;
 
-    pub fn items(f: anytype) switch (@TypeOf(f)) {
-        *Face => []Vec3,
-        *const Face => []const Vec3,
-        else => @compileError("Face.items takes a pointer"),
-    } {
-        return f.buf[0..f.len];
-    }
+        pub fn append(f: *Self, v: Vec3) void {
+            std.debug.assert(f.len < capacity);
+            f.buf[f.len] = v;
+            f.len += 1;
+        }
 
-    pub fn clear(f: *Face) void {
-        f.len = 0;
-    }
-};
+        pub fn items(f: anytype) switch (@TypeOf(f)) {
+            *Self => []Vec3,
+            *const Self => []const Vec3,
+            else => @compileError("Points.items takes a pointer"),
+        } {
+            return f.buf[0..f.len];
+        }
+
+        pub fn clear(f: *Self) void {
+            f.len = 0;
+        }
+
+        pub fn fromSlice(s: []const Vec3) Self {
+            var f: Self = .{};
+            for (s) |v| f.append(v);
+            return f;
+        }
+    };
+}
+
+/// 一个面的顶点。
+pub const Face = Points(max_face_points);
 
 /// 变换过的凸体（只支持等比缩放）。
 pub fn Transformed(comptime T: type) type {

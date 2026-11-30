@@ -9,3 +9,5 @@ pub const default_penetration_tolerance: f32 = 1.0e-4;
 pub const default_convex_radius: f32 = 0.05;
 /// 胶囊上下两个球的支撑点投影差小于它时把支撑面当成一条线（米）
 pub const capsule_projection_slop: f32 = 0.02;
+/// 去内部边时两个顶点距离平方小于它就算同一个（米²）
+pub const default_internal_edge_removal_vertex_tolerance_sq: f32 = 1.0e-8;

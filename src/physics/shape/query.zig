@@ -85,17 +85,34 @@ pub const RayCastSettings = struct {
 
 pub const no_body: u32 = std.math.maxInt(u32);
 
+/// 命中类型可以声明：`initial_early_out`（收集器开始时接受多远的命中，默认 FLT_MAX）、
+/// `should_early_out`（提前结束的上限降到它就不用再找了，默认 -FLT_MAX）、`earlyOutFraction()`。
+/// 对应 Jolt 的 CollisionCollectorTraits*。
+const flt_max = std.math.floatMax(f32);
+
 pub const RayCastResult = struct {
     fraction: f32 = 1 + std.math.floatEps(f32),
     sub_shape_id: SubShapeId = .empty,
     /// 哪个物体（宽相 / 窄相查询时填）
     body: u32 = no_body,
+
+    /// 只要射线长度以内的命中；fraction 0 的命中没法更近了
+    pub const initial_early_out: f32 = 1 + std.math.floatEps(f32);
+    pub const should_early_out: f32 = 0;
 };
 
 pub const CollidePointResult = struct {
     body: u32 = no_body,
     sub_shape_id: SubShapeId = .empty,
 };
+
+fn initialEarlyOut(comptime Hit: type) f32 {
+    return if (@hasDecl(Hit, "initial_early_out")) Hit.initial_early_out else flt_max;
+}
+
+fn shouldEarlyOutAt(comptime Hit: type) f32 {
+    return if (@hasDecl(Hit, "should_early_out")) Hit.should_early_out else -flt_max;
+}
 
 /// 收集全部命中。不提前结束。
 pub fn AllHits(comptime Hit: type) type {
@@ -119,7 +136,7 @@ pub fn AllHits(comptime Hit: type) type {
             };
         }
         pub fn earlyOutFraction(_: *const @This()) f32 {
-            return std.math.floatMax(f32);
+            return initialEarlyOut(Hit);
         }
         pub fn shouldEarlyOut(_: *const @This()) bool {
             return false;
@@ -142,12 +159,12 @@ pub fn AllHits(comptime Hit: type) type {
 pub fn ClosestHit(comptime Hit: type) type {
     return struct {
         hit: ?Hit = null,
-        early_out: f32 = std.math.floatMax(f32),
+        early_out: f32 = initialEarlyOut(Hit),
         body: u32 = no_body,
 
         pub fn addHit(c: *@This(), hit: Hit) void {
             const f = earlyOutOf(hit);
-            if (f < c.early_out) {
+            if (c.hit == null or f < c.early_out) {
                 c.early_out = f;
                 c.hit = hit;
             }
@@ -156,7 +173,7 @@ pub fn ClosestHit(comptime Hit: type) type {
             return c.early_out;
         }
         pub fn shouldEarlyOut(c: *const @This()) bool {
-            return c.early_out < -std.math.floatMax(f32);
+            return c.early_out <= shouldEarlyOutAt(Hit);
         }
         pub fn bodyId(c: *const @This()) u32 {
             return c.body;
@@ -174,7 +191,7 @@ pub fn AnyHit(comptime Hit: type) type {
             c.hit = hit;
         }
         pub fn earlyOutFraction(c: *const @This()) f32 {
-            return if (c.hit != null) -std.math.floatMax(f32) else std.math.floatMax(f32);
+            return if (c.hit != null) shouldEarlyOutAt(Hit) else initialEarlyOut(Hit);
         }
         pub fn shouldEarlyOut(c: *const @This()) bool {
             return c.hit != null;
@@ -185,11 +202,12 @@ pub fn AnyHit(comptime Hit: type) type {
     };
 }
 
-/// 命中的"距离"：射线和扫掠是 fraction，碰撞是 -穿透深度（越深越优先），点测试一律 0。
+/// 命中的"距离"（越小越优先）：类型自己定义的 earlyOutFraction()（碰撞是 -穿透深度，扫掠在 fraction 0 时也是）；
+/// 没有就用 fraction 字段（射线）；点测试一律 0。
 pub fn earlyOutOf(hit: anytype) f32 {
     const H = @TypeOf(hit);
+    if (@hasDecl(H, "earlyOutFraction")) return hit.earlyOutFraction();
     if (@hasField(H, "fraction")) return hit.fraction;
-    if (@hasField(H, "penetration_depth")) return -hit.penetration_depth;
     return 0;
 }
 

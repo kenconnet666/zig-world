@@ -290,9 +290,13 @@ fn hasSubShapes(comptime T: type) bool {
     return @hasDecl(T, "has_sub_shapes") and T.has_sub_shapes;
 }
 
-/// 不过滤的过滤器。
+/// 不过滤的过滤器。过滤器的约定：`shouldCollide(shape, id)`（单个形状的查询）、
+/// `shouldCollidePair(shape1, id1, shape2, id2)`（形状对形状）。
 pub const no_filter: struct {
     pub fn shouldCollide(_: @This(), _: *const Shape, _: query.SubShapeId) bool {
+        return true;
+    }
+    pub fn shouldCollidePair(_: @This(), _: *const Shape, _: query.SubShapeId, _: *const Shape, _: query.SubShapeId) bool {
         return true;
     }
 } = .{};

@@ -91,6 +91,29 @@ pub const Mat4 = struct {
         return m;
     }
 
+    /// 只有旋转和平移的矩阵的逆：旋转转置，平移变成 -Rᵀ·t（比一般求逆快、准）。
+    pub fn inverseRigid(m: Mat4) Mat4 {
+        var r = m;
+        r.cols[3] = .{ 0, 0, 0, 1 };
+        r = r.transpose();
+        r.cols[3] = vec.extend(-m.mulDirTransposed(m.translationPart()), 1);
+        return r;
+    }
+
+    /// m · translation(t)：在本地坐标里先平移 t。
+    pub fn preTranslated(m: Mat4, t: Vec3) Mat4 {
+        var r = m;
+        r.cols[3] = vec.extend(m.mulPoint(t), 1);
+        return r;
+    }
+
+    /// translation(t) · m：在世界坐标里再平移 t。
+    pub fn postTranslated(m: Mat4, t: Vec3) Mat4 {
+        var r = m;
+        r.cols[3] += vec.extend(t, 0);
+        return r;
+    }
+
     /// 一般 4×4 矩阵的逆（余子式展开）；不可逆时返回 null。
     pub fn inverse(m: Mat4) ?Mat4 {
         // 按行取出 a[行][列]
@@ -183,6 +206,11 @@ test "矩阵：乘法顺序、TRS、逆" {
     try testing.expect(m.approxEq(Mat4.translation(.{ 5, -1, 2 }).mul(Mat4.fromQuat(r)).mul(Mat4.scaling(.{ 1, 2, 3 })), 1e-5));
     try testing.expect(m.mul(m.inverse().?).approxEq(Mat4.identity, 1e-5));
     try testing.expectEqual(null, Mat4.scaling(.{ 1, 0, 1 }).inverse());
+    // 刚体求逆和一般求逆一致；预 / 后平移
+    const rt = Mat4.fromTrs(.{ 1, -2, 3 }, Quat.fromAxisAngle(vec.normalize(Vec3{ 1, 1, 0 }), 0.7), @splat(1));
+    try testing.expect(rt.inverseRigid().approxEq(rt.inverse().?, 1e-5));
+    try testing.expect(vec.approxEq(rt.preTranslated(.{ 1, 0, 0 }).mulPoint(@splat(0)), rt.mulPoint(.{ 1, 0, 0 }), 1e-6));
+    try testing.expect(vec.approxEq(rt.postTranslated(.{ 1, 0, 0 }).mulPoint(@splat(0)), rt.mulPoint(@splat(0)) + Vec3{ 1, 0, 0 }, 1e-6));
 }
 
 test "矩阵：观察和反向深度透视投影（Vulkan 裁剪空间）" {
