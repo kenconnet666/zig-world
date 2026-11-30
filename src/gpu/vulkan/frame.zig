@@ -302,6 +302,24 @@ pub const Capture = struct {
         const p = c.bgra[(y * c.width + x) * 4 ..][0..4];
         return .{ p[2], p[1], p[0], p[3] };
     }
+
+    /// 存成 32 位 BMP（自上而下）：截图直接落盘，不要编码器
+    pub fn writeBmp(c: *const Capture, io: std.Io, gpa: std.mem.Allocator, path: []const u8) !void {
+        const data = try gpa.alloc(u8, 54 + c.bgra.len);
+        defer gpa.free(data);
+        @memset(data[0..54], 0);
+        data[0] = 'B';
+        data[1] = 'M';
+        std.mem.writeInt(u32, data[2..6], @intCast(data.len), .little);
+        std.mem.writeInt(u32, data[10..14], 54, .little);
+        std.mem.writeInt(u32, data[14..18], 40, .little);
+        std.mem.writeInt(i32, data[18..22], @intCast(c.width), .little);
+        std.mem.writeInt(i32, data[22..26], -@as(i32, @intCast(c.height)), .little);
+        std.mem.writeInt(u16, data[26..28], 1, .little);
+        std.mem.writeInt(u16, data[28..30], 32, .little);
+        @memcpy(data[54..], c.bgra);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data });
+    }
 };
 
 /// 截图：把交换链图像拷进回读缓冲（之后图像停在 TRANSFER_SRC 布局）
