@@ -191,6 +191,7 @@ fn color(rgba: values.Rgba, alpha: f32) gfx2d.Color {
 
 const recipe_mod = @import("style/recipe.zig");
 const meta = @import("style/meta.zig");
+const FixedText = @import("headless.zig").FixedText;
 
 /// 测试用：悬停变底色、带颜色过渡的盒子
 const TestHover = struct {
@@ -217,14 +218,7 @@ test "颜色过渡：悬停后底色在 120 ms 里从白缓到品牌色；减少
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
     const m: values.Metrics = .{};
-    const NoText = struct {
-        fn measure(_: *anyopaque, _: []const u8, _: f32, _: t.Weight, _: ?f32) @import("layout/root.zig").types.Size(f32) {
-            return .{ .width = 0, .height = 0 };
-        }
-        fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
-        var dummy: u8 = 0;
-    };
-    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const backend = FixedText.backend;
     const Frame = struct {
         /// 画一帧，返回盒子底色的红分量（线性、预乘）
         fn run(core: *Core, cv: *gfx2d.Canvas, mm: *const values.Metrics, be: arrange_mod.TextBackend, hovered: bool, now: f64, reduced: bool) !f32 {
@@ -279,14 +273,7 @@ test "进入效果：第一次画到时看不见，200 ms 里淡入并从 95% �
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
     const m: values.Metrics = .{};
-    const NoText = struct {
-        fn measure(_: *anyopaque, _: []const u8, _: f32, _: t.Weight, _: ?f32) @import("layout/root.zig").types.Size(f32) {
-            return .{ .width = 0, .height = 0 };
-        }
-        fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
-        var dummy: u8 = 0;
-    };
-    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const backend = FixedText.backend;
     const Frame = struct {
         /// 画一帧，返回盒子的图元（没画返回 null）
         fn run(core: *Core, cv: *gfx2d.Canvas, mm: *const values.Metrics, be: arrange_mod.TextBackend, now: f64) !?gfx2d.Prim {

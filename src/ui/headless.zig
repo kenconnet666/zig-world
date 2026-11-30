@@ -31,7 +31,7 @@ pub const FixedText = struct {
         return if (cp < 0x80) 0.5 else 1;
     }
 
-    fn measure(_: *anyopaque, s: []const u8, font_px: f32, _: t.Weight, max_width: ?f32) lt.Size(f32) {
+    pub fn measure(_: *anyopaque, s: []const u8, font_px: f32, _: t.Weight, max_width: ?f32) lt.Size(f32) {
         var lines: f32 = 1;
         var line_w: f32 = 0;
         var widest: f32 = 0;
@@ -55,9 +55,9 @@ pub const FixedText = struct {
         return .{ .width = widest, .height = lines * font_px * line_height };
     }
 
-    fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
+    pub fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
 
-    var dummy: u8 = 0;
+    pub var dummy: u8 = 0;
     pub const backend: arrange_mod.TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
 };
 

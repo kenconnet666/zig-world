@@ -269,14 +269,7 @@ const TestButton = struct {
     } };
 };
 
-const NoText = struct {
-    const gfx2d = @import("gfx2d");
-    fn measure(_: *anyopaque, s: []const u8, font_px: f32, _: @import("style/tokens.zig").Weight, _: ?f32) @import("layout/root.zig").types.Size(f32) {
-        return .{ .width = @as(f32, @floatFromInt(s.len)) * font_px * 0.5, .height = font_px };
-    }
-    fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: arrange_mod.Box, _: f32, _: @import("style/tokens.zig").Weight, _: gfx2d.Color) void {}
-    var dummy: u8 = 0;
-};
+const FixedText = @import("headless.zig").FixedText;
 
 test "键盘：Tab / Shift+Tab 按档位和文档顺序移动、绕回去；键盘焦点显示焦点环；空格等于点击" {
     var c: Core = .init(std.testing.allocator);
@@ -408,7 +401,7 @@ test "方向键：网格里按上一帧的位置找这个方向上最近的、�
     defer c.deinit();
     var it: Interaction = .{};
     const m: values.Metrics = .{};
-    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const backend = FixedText.backend;
     var ids: [2][2]u64 = undefined;
     const build = struct {
         fn f(core: *Core, input: core_mod.Input, out: *[2][2]u64) void {
@@ -497,14 +490,14 @@ test "浮层：不占父节点的文档流、放在锚点下方、先参与命�
     var c: Core = .init(std.testing.allocator);
     defer c.deinit();
     const m: values.Metrics = .{};
-    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const backend = FixedText.backend;
     const t = std.testing;
 
     var ids = buildMenu(&c, .{}, false);
     var r = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
     const button = r.boxes[0];
-    // 按钮高 = 文字 14 + 文字部件的内边距 sm 7×2 + 按钮内边距 lg 14×2；菜单不撑高它
-    try t.expectEqual(@as(f32, 14 + 14 + 28), button.h);
+    // 按钮高 = 文字行高 17.5 + 文字部件的内边距 sm 7×2 + 按钮内边距 lg 14×2 = 59.5，取整 60；菜单不撑高它
+    try t.expectEqual(@as(f32, 60), button.h);
     const menu = r.boxes[2];
     try t.expectEqual(button.x, menu.x);
     try t.expectEqual(button.y + button.h + 4, menu.y);
@@ -544,7 +537,7 @@ test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹�
     defer c.deinit();
     var it: Interaction = .{};
     const m: values.Metrics = .{};
-    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const backend = FixedText.backend;
     var last: ?arrange_mod.Arranged = null;
     // 帧 1 滚一格，帧 2 滚很多格（夹到底）
     const scrolls = [_]f32{ 0, 1, 100 };
@@ -566,12 +559,12 @@ test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹�
         first_row_y[frame] = last.?.boxes[1].y;
     }
     const t = std.testing;
-    // 容器高 3.5em = 49，10 行各 14：滚动范围 140 - 49 = 91
-    try t.expectEqual(@as(f32, 91), last.?.layouts[0].scrollHeight());
+    // 容器高 3.5em = 49，10 行各 17.5：滚动范围 175 - 49 = 126
+    try t.expectEqual(@as(f32, 126), last.?.layouts[0].scrollHeight());
     // 一格 = 3 行 × 14 × 1.25 = 52.5
     try t.expectEqual(@as(f32, -52.5), first_row_y[1] - first_row_y[0]);
-    try t.expectEqual(@as(f32, -91), first_row_y[2] - first_row_y[0]);
-    try t.expectEqual(@as(f32, 91), c.scrollOffset(id)[1]);
+    try t.expectEqual(@as(f32, -126), first_row_y[2] - first_row_y[0]);
+    try t.expectEqual(@as(f32, 126), c.scrollOffset(id)[1]);
     // 滚出可见范围的第一行：裁剪范围是容器，它的盒子在容器上方
     try t.expect(last.?.boxes[1].y + last.?.boxes[1].h <= last.?.clips[1].y);
 }
@@ -581,7 +574,7 @@ test "命中：悬停文字部件落到可交互的按钮上；按下、在同�
     defer c.deinit();
     var it: Interaction = .{};
     const m: values.Metrics = .{};
-    const backend: arrange_mod.TextBackend = .{ .ctx = &NoText.dummy, .measure_fn = NoText.measure, .draw_fn = NoText.draw };
+    const backend = FixedText.backend;
     var last: ?arrange_mod.Arranged = null;
     var clicked: u64 = 0;
     var button_id: u64 = 0;

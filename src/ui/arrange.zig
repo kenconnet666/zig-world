@@ -5,7 +5,8 @@
 //! - 没有子节点、带文字的节点按文字量尺寸（`TextBackend`，由使用方给：整形做好之前用字形前进宽度的简单实现）。
 //!   有子节点的节点的文字只是标识（测试、读屏用），不显示。
 //! - 顶层节点（没有父节点的）放在一个看不见的根下面：根是视口大小的竖排容器。
-//! - 每帧冷缓存从头排（节点每帧重建，跨帧复用缓存要按 id 对上节点、按组比较失效，见 plan Z6，后面做）。
+//! - 跨帧复用：每个节点算子树散列（影响排版的分组、字号、叶子文字、孩子的散列），和上一帧同 id 的一样就接着用它的缓存；
+//!   整棵树没变直接复制上一帧的最终布局。
 const std = @import("std");
 const core_mod = @import("core.zig");
 const layout = @import("layout/root.zig");
@@ -525,15 +526,7 @@ const TestCard = struct {
     } };
 };
 
-/// 假的文字：每个字节 0.5em 宽，行高 1.25em，不换行
-const FakeText = struct {
-    fn measure(_: *anyopaque, text: []const u8, font_px: f32, _: t.Weight, _: ?f32) lt.Size(f32) {
-        return .{ .width = @as(f32, @floatFromInt(text.len)) * font_px * 0.5, .height = font_px * 1.25 };
-    }
-    fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
-    var dummy: u8 = 0;
-    pub const backend: TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
-};
+const FixedText = @import("headless.zig").FixedText;
 
 /// 数量了多少次文字
 const CountingText = struct {
@@ -543,9 +536,9 @@ const CountingText = struct {
     fn measure(ctx: *anyopaque, text: []const u8, font_px: f32, w: t.Weight, mw: ?f32) lt.Size(f32) {
         calls += 1;
         if (std.mem.eql(u8, text, "OK")) ok_calls += 1;
-        return FakeText.measure(ctx, text, font_px, w, mw);
+        return FixedText.measure(ctx, text, font_px, w, mw);
     }
-    pub const backend: TextBackend = .{ .ctx = &FakeText.dummy, .measure_fn = measure, .draw_fn = FakeText.draw };
+    pub const backend: TextBackend = .{ .ctx = &FixedText.dummy, .measure_fn = measure, .draw_fn = FixedText.draw };
 };
 
 fn buildCard(c: *Core, title: []const u8) void {
@@ -608,7 +601,7 @@ test "排版桥接：档位按 em 换算、字号继承、控件高度取整、�
     el.close();
     c.endFrame();
     const m: values.Metrics = .{ .scale = 2 };
-    const r = try arrange(&c, .{ .width = 800, .height = 600 }, &m, FakeText.backend);
+    const r = try arrange(&c, .{ .width = 800, .height = 600 }, &m, FixedText.backend);
     const tst = std.testing;
     // 字号：根继承 md 14 × 2 = 28；标题 lg 16 × 2 = 32
     try tst.expectEqual(@as(f32, 28), r.font_px[0]);
