@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet" }) |name| {
@@ -35,6 +35,8 @@ pub const wake = impl.wake;
 pub const systemSettings: fn () SystemSettings = impl.systemSettings;
 /// 所有显示器的工作区（屏幕物理像素，去掉任务栏），调用方释放；恢复上次的窗口位置时用来确认还在屏幕上
 pub const monitorWorkAreas: fn (std.mem.Allocator) error{OutOfMemory}![]PhysicalRect = impl.monitorWorkAreas;
+/// 按语言排序和搜索（中文按拼音、数字按数值、忽略大小写和重音）：`init(locale)`、`sortKey`、`order`、`contains`
+pub const Collator = impl.Collator;
 pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
 
@@ -66,6 +68,19 @@ pub const Cursor = enum {
     resize_vertical,
     resize_nwse,
     resize_nesw,
+    // 下面几个系统没有，平台层自己画（按 DPI 出大小）
+    /// 可拖动（张开的手）
+    grab,
+    /// 拖动中（握拳）
+    grabbing,
+    zoom_in,
+    zoom_out,
+    /// 拖放会复制（箭头加小加号）
+    copy,
+    /// 拖放会建链接 / 快捷方式
+    alias,
+    /// 竖排文字输入
+    vertical_text,
     hidden,
 };
 
@@ -189,6 +204,8 @@ pub const RawWindow = union(Os) {
 };
 
 pub const Error = error{ OutOfMemory, SystemResources, WindowCreationFailed, ThreadSpawnFailed };
+
+pub const CollationError = error{ OutOfMemory, InvalidUtf8, InvalidLocale, CollationFailed };
 
 pub const ClipboardError = error{
     OutOfMemory,

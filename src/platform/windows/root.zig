@@ -5,6 +5,7 @@ pub const waitEvents = window.waitEvents;
 pub const wake = window.wake;
 pub const systemSettings = @import("settings.zig").read;
 pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
+pub const Collator = @import("collation.zig").Collator;
 
 test {
     _ = @import("win32.zig");
@@ -12,5 +13,7 @@ test {
     _ = @import("frame.zig");
     _ = @import("settings.zig");
     _ = @import("clipboard.zig");
+    _ = @import("collation.zig");
+    _ = @import("cursors.zig");
     _ = @import("tests.zig");
 }

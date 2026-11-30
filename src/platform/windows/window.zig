@@ -11,6 +11,7 @@ const keymap = @import("keymap.zig");
 const frame = @import("frame.zig");
 const settings = @import("settings.zig");
 const clipboard = @import("clipboard.zig");
+const cursors = @import("cursors.zig");
 const root = @import("../root.zig");
 const Allocator = std.mem.Allocator;
 const Atomic = std.atomic.Value;
@@ -563,7 +564,7 @@ pub const Window = struct {
             },
             win.WM_SETCURSOR => {
                 if (win.loword(lparam) == win.HTCLIENT) {
-                    _ = win.SetCursor(loadCursor(self.t.cursor));
+                    _ = win.SetCursor(loadCursor(self.t.cursor, self.dpi.load(.acquire)));
                     return 1;
                 }
                 return win.DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -654,7 +655,7 @@ pub const Window = struct {
             },
             .set_cursor => |cur| {
                 self.t.cursor = cur;
-                _ = win.SetCursor(loadCursor(cur));
+                _ = win.SetCursor(loadCursor(cur, self.dpi.load(.acquire)));
             },
             .set_ime_area => |a| {
                 self.t.ime_area = a;
@@ -829,7 +830,9 @@ fn modifiers() root.Modifiers {
     return .{ .shift = down(win.VK_SHIFT), .ctrl = down(win.VK_CONTROL), .alt = down(win.VK_MENU), .meta = down(win.VK_LWIN) or down(win.VK_RWIN) };
 }
 
-fn loadCursor(c: root.Cursor) ?win.HCURSOR {
+/// 系统有的用系统的，没有的自己画（自绘失败退回箭头）
+fn loadCursor(c: root.Cursor, dpi: u32) ?win.HCURSOR {
+    if (cursors.Shape.of(c)) |s| return cursors.get(s, dpi) orelse win.LoadCursorW(null, win.IDC_ARROW);
     const id: usize = switch (c) {
         .arrow => win.IDC_ARROW,
         .pointer => win.IDC_HAND,
@@ -846,6 +849,7 @@ fn loadCursor(c: root.Cursor) ?win.HCURSOR {
         .resize_nwse => win.IDC_SIZENWSE,
         .resize_nesw => win.IDC_SIZENESW,
         .hidden => return null,
+        .grab, .grabbing, .zoom_in, .zoom_out, .copy, .alias, .vertical_text => unreachable,
     };
     return win.LoadCursorW(null, id);
 }

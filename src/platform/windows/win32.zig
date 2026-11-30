@@ -272,6 +272,7 @@ pub const CFS_EXCLUDE: DWORD = 0x0080;
 pub const IACE_DEFAULT: DWORD = 0x0010;
 pub const ISC_SHOWUICOMPOSITIONWINDOW: LPARAM = @bitCast(@as(usize, 0x80000000));
 
+pub const SM_CXCURSOR: i32 = 13;
 pub const SM_CXSIZEFRAME: i32 = 32;
 pub const SM_CXPADDEDBORDER: i32 = 92;
 
@@ -288,6 +289,16 @@ pub const COLOR_HOTLIGHT: i32 = 26;
 pub const HKEY = *opaque {};
 pub const HKEY_CURRENT_USER: HKEY = @ptrFromInt(0xFFFFFFFF80000001);
 pub const RRF_RT_REG_DWORD: DWORD = 0x00000010;
+
+pub const LOCALE_NAME_MAX_LENGTH = 85;
+pub const NORM_IGNORECASE: DWORD = 0x00000001;
+pub const NORM_IGNORENONSPACE: DWORD = 0x00000002;
+pub const SORT_DIGITSASNUMBERS: DWORD = 0x00000008;
+pub const LCMAP_SORTKEY: DWORD = 0x00000400;
+pub const FIND_FROMSTART: DWORD = 0x00400000;
+pub const CSTR_LESS_THAN: i32 = 1;
+pub const CSTR_EQUAL: i32 = 2;
+pub const CSTR_GREATER_THAN: i32 = 3;
 
 pub const CF_UNICODETEXT: UINT = 13;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
@@ -338,6 +349,7 @@ pub extern "user32" fn FlashWindowEx(*const FLASHWINFO) callconv(.winapi) BOOL;
 pub extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
 pub extern "user32" fn MonitorFromWindow(HWND, DWORD) callconv(.winapi) ?HMONITOR;
 pub extern "user32" fn GetMonitorInfoW(HMONITOR, *MONITORINFO) callconv(.winapi) BOOL;
+pub extern "user32" fn CreateIconFromResourceEx(bits: [*]const u8, size: DWORD, icon: BOOL, version: DWORD, cx: i32, cy: i32, flags: UINT) callconv(.winapi) ?HICON;
 pub extern "user32" fn SystemParametersInfoW(action: UINT, param: UINT, data: ?*anyopaque, win_ini: UINT) callconv(.winapi) BOOL;
 pub extern "user32" fn GetCaretBlinkTime() callconv(.winapi) UINT;
 /// 返回 COLORREF：0x00BBGGRR
@@ -359,6 +371,10 @@ pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn Sleep(DWORD) callconv(.winapi) void;
+pub extern "kernel32" fn IsValidLocaleName([*:0]const u16) callconv(.winapi) BOOL;
+pub extern "kernel32" fn LCMapStringEx(locale: ?[*:0]const u16, flags: DWORD, src: [*]const u16, src_len: i32, dest: ?*anyopaque, dest_len: i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
+pub extern "kernel32" fn CompareStringEx(locale: ?[*:0]const u16, flags: DWORD, a: [*]const u16, a_len: i32, b: [*]const u16, b_len: i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
+pub extern "kernel32" fn FindNLSStringEx(locale: ?[*:0]const u16, flags: DWORD, src: [*]const u16, src_len: i32, value: [*]const u16, value_len: i32, found_len: ?*i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
 pub extern "kernel32" fn GlobalAlloc(UINT, usize) callconv(.winapi) ?HGLOBAL;
 pub extern "kernel32" fn GlobalLock(HGLOBAL) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn GlobalUnlock(HGLOBAL) callconv(.winapi) BOOL;
