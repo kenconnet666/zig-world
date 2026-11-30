@@ -6,6 +6,7 @@ const std = @import("std");
 const math = @import("math");
 const geometry = @import("../geometry/root.zig");
 const settings_mod = @import("../settings.zig");
+const triangles = @import("triangles.zig");
 const shape_root = @import("../shape/root.zig");
 const Shape = shape_root.Shape;
 const query = shape_root.query;
@@ -174,7 +175,13 @@ const Strategy = enum {
     /// 至少一个是空形状
     none,
     convex_convex,
-    /// 还没移植的组合（三角形，P2 下一步做）
+    /// 凸形状（含三角形）对三角形
+    convex_triangle,
+    /// 球对三角形（解析求交）
+    sphere_triangle,
+    /// 只有反方向的实现：交换两个形状调用、结果换回来
+    reversed,
+    /// 还没移植的组合
     unsupported,
 };
 
@@ -182,9 +189,12 @@ fn isConvexType(comptime t: Type) bool {
     return @hasDecl(@FieldType(shape_root.Kind, @tagName(t)), "support");
 }
 
+/// 和 Jolt 的注册顺序一致（TriangleShape::sRegister）：三角形对三角形走"凸对三角形"，不登记成反向（会无限递归）。
 fn strategyOf(comptime a: Type, comptime b: Type) Strategy {
     if (a == .empty or b == .empty) return .none;
-    if (a == .triangle or b == .triangle) return .unsupported;
+    if (a == .sphere and b == .triangle) return .sphere_triangle;
+    if (isConvexType(a) and b == .triangle) return .convex_triangle;
+    if (a == .triangle and isConvexType(b)) return .reversed;
     if (isConvexType(a) and isConvexType(b)) return .convex_convex;
     return .unsupported;
 }
@@ -200,10 +210,27 @@ const table: [type_count][type_count]Strategy = blk: {
 /// 两个形状的碰撞，结果交给 collector（命中类型 CollideShapeResult）。m1、m2 是质心到世界的变换（只旋转平移），
 /// scale1、scale2 是各自本地的缩放。filter 要有 `shouldCollidePair(s1, id1, s2, id2) bool`。
 pub fn collideShapeVsShape(s1: *const Shape, s2: *const Shape, scale1: Vec3, scale2: Vec3, m1: Mat4, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, settings: CollideShapeSettings, collector: anytype, filter: anytype) void {
+    collideDispatch(true, s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector, filter);
+}
+
+/// may_reverse：反向的那一层不能再反向。不加这个编译期参数时，反向调用的收集器类型会一层层包成
+/// Reversed(Reversed(…))，编译器无限实例化（实际碰到：编译卡住不报错）。
+fn collideDispatch(comptime may_reverse: bool, s1: *const Shape, s2: *const Shape, scale1: Vec3, scale2: Vec3, m1: Mat4, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, settings: CollideShapeSettings, collector: anytype, filter: anytype) void {
     if (!filter.shouldCollidePair(s1, c1.id, s2, c2.id)) return;
     switch (table[@intFromEnum(s1.shapeType())][@intFromEnum(s2.shapeType())]) {
         .none => {},
         .convex_convex => collideConvexVsConvex(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector),
+        .convex_triangle => {
+            var col = triangles.CollideConvexVsTriangles(@TypeOf(collector.*)).init(s1, scale1, scale2, m1, m2, c1.id, settings, collector);
+            const t = &s2.kind.triangle;
+            col.collide(t.v[0], t.v[1], t.v[2], 0b111, c2.id);
+        },
+        .sphere_triangle => {
+            var col = triangles.CollideSphereVsTriangles(@TypeOf(collector.*)).init(s1, scale1, scale2, m1, m2, c1.id, settings, collector);
+            const t = &s2.kind.triangle;
+            col.collide(t.v[0], t.v[1], t.v[2], 0b111, c2.id);
+        },
+        .reversed => if (comptime may_reverse) collideReversed(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector, filter) else unreachable,
         .unsupported => std.debug.panic("collideShapeVsShape: unsupported pair {t} vs {t}", .{ s1.shapeType(), s2.shapeType() }),
     }
 }
@@ -211,12 +238,57 @@ pub fn collideShapeVsShape(s1: *const Shape, s2: *const Shape, scale1: Vec3, sca
 /// 把形状扫向另一个形状，结果交给 collector（命中类型 ShapeCastResult）。cast 在形状 2 的质心坐标系里；
 /// m2 是形状 2 的质心到世界的变换，用来把结果变到世界坐标。
 pub fn castShapeVsShapeLocal(cast: ShapeCast, settings: ShapeCastSettings, s2: *const Shape, scale2: Vec3, filter: anytype, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, collector: anytype) void {
+    castDispatch(true, cast, settings, s2, scale2, filter, m2, c1, c2, collector);
+}
+
+fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCastSettings, s2: *const Shape, scale2: Vec3, filter: anytype, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, collector: anytype) void {
     if (!filter.shouldCollidePair(cast.shape, c1.id, s2, c2.id)) return;
     switch (table[@intFromEnum(cast.shape.shapeType())][@intFromEnum(s2.shapeType())]) {
         .none => {},
         .convex_convex => castConvexVsConvex(cast, settings, s2, scale2, m2, c1, c2, collector),
+        .convex_triangle => {
+            var caster = triangles.CastConvexVsTriangles(@TypeOf(collector.*)).init(cast, settings, scale2, m2, c1, collector);
+            const t = &s2.kind.triangle;
+            caster.castTriangle(t.v[0], t.v[1], t.v[2], 0b111, c2.id);
+        },
+        .sphere_triangle => {
+            var caster = triangles.CastSphereVsTriangles(@TypeOf(collector.*)).init(cast, settings, scale2, m2, c1, collector);
+            const t = &s2.kind.triangle;
+            caster.castTriangle(t.v[0], t.v[1], t.v[2], 0b111, c2.id);
+        },
+        .reversed => if (comptime may_reverse) castReversed(cast, settings, s2, scale2, filter, m2, c1, c2, collector) else unreachable,
         .unsupported => std.debug.panic("castShapeVsShape: unsupported pair {t} vs {t}", .{ cast.shape.shapeType(), s2.shapeType() }),
     }
+}
+
+/// 把扫掠结果里的形状 1、2 对调再交给内层收集器。
+pub fn ReversedCastCollector(comptime Inner: type) type {
+    return struct {
+        inner: *Inner,
+        /// 世界坐标里的（反过来的）扫掠方向
+        world_direction: Vec3,
+        pub fn addHit(c: *@This(), hit: ShapeCastResult) void {
+            c.inner.addHit(hit.reversed(c.world_direction));
+        }
+        pub fn earlyOutFraction(c: *const @This()) f32 {
+            return c.inner.earlyOutFraction();
+        }
+        pub fn shouldEarlyOut(c: *const @This()) bool {
+            return c.inner.shouldEarlyOut();
+        }
+        pub fn bodyId(c: *const @This()) u32 {
+            return c.inner.bodyId();
+        }
+    };
+}
+
+/// 只有"形状 2 扫向形状 1"的实现时用：在扫掠形状的坐标系里反过来扫，结果再换回来。
+pub fn castReversed(cast: ShapeCast, settings: ShapeCastSettings, s2: *const Shape, scale2: Vec3, filter: anytype, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, collector: anytype) void {
+    const inv = cast.center_of_mass_start.inverseRigid();
+    const local: ShapeCast = .init(s2, scale2, inv, -inv.mulDir(cast.direction));
+    var rc: ReversedCastCollector(@TypeOf(collector.*)) = .{ .inner = collector, .world_direction = -m2.mulDir(cast.direction) };
+    const rf: ReversedFilter(@TypeOf(filter)) = .{ .inner = filter };
+    castDispatch(false, local, settings, cast.shape, cast.scale, rf, m2.mul(cast.center_of_mass_start), c2, c1, &rc);
 }
 
 /// 同上，cast 在世界坐标里。
@@ -260,7 +332,7 @@ pub fn ReversedFilter(comptime Inner: type) type {
 pub fn collideReversed(s1: *const Shape, s2: *const Shape, scale1: Vec3, scale2: Vec3, m1: Mat4, m2: Mat4, c1: SubShapeIdCreator, c2: SubShapeIdCreator, settings: CollideShapeSettings, collector: anytype, filter: anytype) void {
     var rc: ReversedCollideCollector(@TypeOf(collector.*)) = .{ .inner = collector };
     const rf: ReversedFilter(@TypeOf(filter)) = .{ .inner = filter };
-    collideShapeVsShape(s2, s1, scale2, scale1, m2, m1, c2, c1, settings, &rc, rf);
+    collideDispatch(false, s2, s1, scale2, scale1, m2, m1, c2, c1, settings, &rc, rf);
 }
 
 // ─── 凸对凸 ───
