@@ -26,7 +26,7 @@
 | fontations、stb_truetype | OpenType 解析 | Rust、C | 只读参考，自己写 | Z4 | `C:\code\refs\fontations` |
 | Unicode 数据文件（UCD） | 字素、换行、双向、东亚宽度 | 文本 | 数据进仓库，生成 Zig 表 | Z4 | 待下载 |
 | Slug | GPU 矢量文字 | C++ / 着色器 | 移植（算法和着色器） | Z5 | `C:\code\refs\Slug` |
-| Taffy | 布局（flexbox、grid） | Rust | 移植 flexbox 算法；`test_fixtures` 生成测试 | Z6 | `C:\code\refs\taffy` |
+| Taffy | 布局（flexbox、grid） | Rust | **弹性盒已移植成 Zig**（`src/ui/layout`，v0.16.0）；上游在 Chrome 里量好期望值的 XML 用例进 `third_party/taffy/fixtures`（见其 UPSTREAM.md） | Z6 | `C:\code\refs\taffy` |
 | Yoga、Clay | 布局 | C++、C | 只读参考 | Z6 | `C:\code\refs\yoga` |
 | floating-ui | 浮层定位 | TS | 移植成 Zig | Z9 | `C:\code\refs\floating-ui` |
 | TanStack Virtual | 虚拟列表（行高不等） | TS | 只读参考 | Z10 | `C:\code\refs\tanstack-virtual` |

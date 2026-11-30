@@ -99,6 +99,15 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_gfx2d_tests.step);
     b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
     check(b, check_step, gfx2d);
+    // ─── ui：界面内核（排版……）───
+    const ui = b.createModule(.{ .root_source_file = b.path("src/ui/root.zig"), .target = target, .optimize = optimize });
+    const run_ui_tests = b.addRunArtifact(b.addTest(.{ .root_module = ui, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    // 对照用例按仓库根目录的相对路径读（third_party/taffy/fixtures）
+    run_ui_tests.setCwd(b.path("."));
+    test_step.dependOn(&run_ui_tests.step);
+    b.step("test-ui", "只跑界面内核的测试").dependOn(&run_ui_tests.step);
+    check(b, check_step, ui);
+
     const canvas_demo = b.addExecutable(.{ .name = "canvas-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/canvas-demo/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "math", .module = math } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_canvas_demo = b.addRunArtifact(canvas_demo);
     run_canvas_demo.addPassthruArgs();

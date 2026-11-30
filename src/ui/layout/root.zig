@@ -1,0 +1,31 @@
+//! 排版（弹性盒，移植自 Taffy 0.16，见各文件开头）。界面内核把节点的 layout 分组换算成 `Style`，
+//! 实现树接口（tree.zig 开头），调 `computeRootLayout` 再 `roundLayout`。
+const types = @import("types.zig");
+pub const Style = types.Style;
+pub const Size = types.Size;
+pub const Rect = types.Rect;
+pub const Point = types.Point;
+pub const Dimension = types.Dimension;
+pub const LengthPercentage = types.LengthPercentage;
+pub const LengthPercentageAuto = types.LengthPercentageAuto;
+pub const AvailableSpace = types.AvailableSpace;
+pub const LayoutInput = types.LayoutInput;
+pub const LayoutOutput = types.LayoutOutput;
+pub const Layout = types.Layout;
+const tree = @import("tree.zig");
+pub const Cache = tree.Cache;
+pub const computeCachedLayout = tree.computeCachedLayout;
+pub const computeHiddenLayout = tree.computeHiddenLayout;
+pub const computeLeaf = tree.computeLeaf;
+pub const computeRootLayout = tree.computeRootLayout;
+pub const roundLayout = tree.roundLayout;
+const flex = @import("flex.zig");
+pub const NodeId = flex.NodeId;
+pub const Error = flex.Error;
+
+test {
+    _ = types;
+    _ = tree;
+    _ = flex;
+    _ = @import("fixtures_test.zig");
+}
