@@ -62,10 +62,9 @@ test "网格：BVH 每个三角形恰好一次，叶子不超过上限，包围�
             ids.* = out;
             return n;
         }
-        pub fn visitTriangles(v: *@This(), mesh: *const Mesh, first: u32, count: u32) void {
+        pub fn visitLeaf(v: *@This(), first: u32, count: u32) void {
             if (count == 0 or count > 4) v.ok = false;
             for (first..first + count) |i| v.seen[i] += 1;
-            _ = mesh;
         }
     };
     var v: Visit = .{};
@@ -73,7 +72,7 @@ test "网格：BVH 每个三角形恰好一次，叶子不超过上限，包围�
     try testing.expect(v.ok);
     for (v.seen) |c| try testing.expectEqual(1, c);
     // 根的包围盒
-    for (ter.v) |p| try testing.expect(m.bounds.contains(p));
+    for (ter.v) |p| try testing.expect(m.localBounds().contains(p));
 }
 
 test "网格：最近射线、全部射线和逐个三角形暴力求的一致" {
