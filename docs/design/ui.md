@@ -7,6 +7,7 @@
 src/ui/style/  属性模型：tokens.zig（取值）props.zig（Div 和分组、合并、类型运算）recipe.zig（配方）meta.zig（组件参数、主题类型、文档）
 src/ui/core.zig  内核 Core：节点树、合并的各层、provider、配方缓存、状态（不知道有哪些组件）
 src/ui/layout/   排版（弹性盒，移植自 Taffy）
+src/kit/theme_file.zig  主题文件（jsonc）：token 覆盖（src/ui/style/overrides.zig）+ 组件定制；Schema 在 docs/schemas
 src/ui/headless.zig  无头测试：`ui.Harness` 按帧跑交互 → 构建 → 排版，模拟点击 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；文字用定宽的 `FixedText` 量
 src/kit/       组件：一个组件一个文件；root.zig 是登记表、主题类型和带组件方法的 Ui；tests.zig 是合并规则的测试
 tools/bench/ui_build.zig  构建阶段基准
@@ -122,6 +123,9 @@ pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
 - **部件覆盖要写 `&`**：`.parts = &.{ ... }`，换来参数小、判空快。嵌套在 `el.sub` 里的子组件部件覆盖按整体替换（不逐字段合并）。
 - **IDE 补全**：分组结构体是手写的，`Omit` / `PropsOf` 生成的类型 ZLS 能不能补全还没验证（要配 0.17.1 的 ZLS）。
 - **内存安全靠约定**：节点、帧 arena 里的东西只活一帧；跨帧的放 `u.state`。
+- **主题文件分两块**（自己定的）：`tokens` 对应 vue-tsx-pro 的主题（token 取值，只写要改的档位），`components` 对应它 createUi 的组件默认值；
+  键名就是档位名和字段名（和代码里写的一样），类型由档位枚举和组件登记表生成，加了档位 / 组件 / 参数不用改读写代码。
+  换主题时旧的晚一帧释放（上一帧的节点还借着它的文字）。
 - **节点只借用文字**（不复制）：组件建了引用调用方数据的节点之后，这一帧里不能再改那份数据（排版在构建之后读它；
   Zig 0.17 的 `clearRetainingCapacity` 在调试构建里会把旧内容填成 0xAA）。要按本帧输入改数据，就把部件 id 记在状态里、建节点之前先判断
   （`text_field` 的打字和清除就是这样；无头测试点清除按钮时抓到过这个问题）。

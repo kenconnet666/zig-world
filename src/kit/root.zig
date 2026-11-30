@@ -21,6 +21,10 @@ pub const components = .{ button, button_group, card, text_field, collapsible, t
 pub const Theme = ui.ThemeOf(components);
 pub const Patch = ui.PatchOf(components);
 
+/// 主题文件（jsonc）：token 覆盖 + 组件定制
+pub const theme_file = @import("theme_file.zig");
+pub const LoadedTheme = theme_file.LoadedTheme;
+
 /// 组件库自己的界面文字
 pub const Msg = enum { clear, loading, expand, collapse, empty, sort_ascending, sort_descending };
 pub const Lang = ui.Lang(Msg);
@@ -147,4 +151,5 @@ pub const Ui = struct {
 
 test {
     _ = @import("tests.zig");
+    _ = theme_file;
 }

@@ -229,11 +229,21 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     // 跨帧复用：子树散列和上一帧同一个 id 的一样，就接着用它的缓存和布局。
     // 倒序算（子节点总在父节点后面），看不见的根在下标 n、它的孩子在前面，所以最后算
     const hashes = try a.alloc(u64, n + 1);
+    // 排版用到的取值表（换主题、换 DPI 会变）作种子：变了就全部重排
+    const seed = blk: {
+        var h: std.hash.Wyhash = .init(0);
+        h.update(std.mem.asBytes(&metrics.scale));
+        h.update(std.mem.asBytes(&metrics.font_size));
+        h.update(std.mem.asBytes(&metrics.space_em));
+        h.update(std.mem.asBytes(&metrics.border_px));
+        h.update(std.mem.asBytes(&metrics.size_em));
+        break :blk h.final();
+    };
     var i_rev: usize = n + 1;
     while (i_rev > 0) {
         i_rev -= 1;
         const i: u32 = if (i_rev == 0) root else @intCast(i_rev - 1);
-        var h: std.hash.Wyhash = .init(@as(u32, @bitCast(metrics.scale)));
+        var h: std.hash.Wyhash = .init(seed);
         if (i == root) {
             h.update(std.mem.asBytes(&viewport.width));
             h.update(std.mem.asBytes(&viewport.height));
@@ -588,6 +598,12 @@ test "跨帧复用排版：没变的树不再量文字；改一个叶子只重�
     try tst.expectEqual(@as(usize, 0), CountingText.ok_calls);
     try tst.expectEqual(b1, r4.boxes[1]);
     try tst.expectEqual(b2, r4.boxes[2]);
+    // 换主题改了 token 取值（按钮的左右内边距 lg）：整棵树没变也要重排
+    var m2 = m;
+    m2.space_em.set(.lg, 2);
+    buildCard(&c, "Title");
+    const r5 = try arrange(&c, vp, &m2, CountingText.backend);
+    try tst.expect(r5.boxes[2].w > b2.w);
 }
 
 test "排版桥接：档位按 em 换算、字号继承、控件高度取整、有子节点的文字不量" {

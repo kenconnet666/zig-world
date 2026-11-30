@@ -1,6 +1,7 @@
 //! Z6 的手动验收：组件库（kit）的界面每帧重建 → 排版（ui.arrange）→ 画到画布（ui.paint）→ Vulkan 画出来；
 //! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
-//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N]`。Esc 退出。
+//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/ui-demo/theme.jsonc]`。Esc 退出。
+//! `--theme`：从 jsonc 读主题，文件保存后重新读、下一帧生效（热改）；写错了打印行列号，继续用原来的主题。
 const std = @import("std");
 const platform = @import("platform");
 const gpu = @import("gpu").vulkan;
@@ -53,6 +54,69 @@ const Tip = struct {
 };
 
 var force_tip = false;
+
+/// 主题热改：盯住主题文件所在的目录，这个文件改了就重新读。
+/// 换下来的主题晚一帧释放：上一帧的节点可能还借着它的文字（如 placeholder），交互要读上一帧的节点
+const ThemeWatch = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    path: [:0]const u8,
+    name: []const u8,
+    watcher: *platform.FileWatcher,
+    current: ?*kit.LoadedTheme = null,
+    retired: ?*kit.LoadedTheme = null,
+
+    fn init(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !ThemeWatch {
+        const abs = try std.Io.Dir.cwd().realPathFileAlloc(io, path, gpa);
+        const watcher = try platform.FileWatcher.create(gpa);
+        _ = try watcher.add(std.fs.path.dirname(abs).?, .{});
+        var tw: ThemeWatch = .{ .gpa = gpa, .io = io, .path = abs, .name = std.fs.path.basename(abs), .watcher = watcher };
+        _ = tw.reload();
+        return tw;
+    }
+
+    fn deinit(tw: *ThemeWatch) void {
+        tw.watcher.destroy();
+        if (tw.current) |c| c.destroy();
+        if (tw.retired) |r| r.destroy();
+        tw.gpa.free(tw.path);
+    }
+
+    /// 这一帧主题文件有没有变；变了就重新读，读对了返回 true
+    fn poll(tw: *ThemeWatch) bool {
+        var changed = false;
+        for (tw.watcher.poll()) |e| switch (e.kind) {
+            .added, .modified, .renamed_to => if (std.mem.eql(u8, e.path, tw.name)) {
+                changed = true;
+            },
+            else => {},
+        };
+        return changed and tw.reload();
+    }
+
+    fn reload(tw: *ThemeWatch) bool {
+        const text_ = std.Io.Dir.cwd().readFileAlloc(tw.io, tw.path, tw.gpa, .limited(4 << 20)) catch |err| {
+            std.log.err("theme {s}: {t}", .{ tw.path, err });
+            return false;
+        };
+        defer tw.gpa.free(text_);
+        var diag: @import("core").jsonc.Diagnostic = .{};
+        const loaded = kit.LoadedTheme.parse(tw.gpa, text_, .{}, &diag) catch |err| {
+            if (err == error.OutOfMemory) std.log.err("theme {s}: out of memory", .{tw.path}) else std.log.err("{s}:{f}", .{ tw.path, diag });
+            return false;
+        };
+        if (tw.retired) |r| r.destroy();
+        tw.retired = tw.current;
+        tw.current = loaded;
+        return true;
+    }
+
+    /// 一帧画完：上一帧换下来的主题没人用了
+    fn endFrame(tw: *ThemeWatch) void {
+        if (tw.retired) |r| r.destroy();
+        tw.retired = null;
+    }
+};
 
 fn build(u: *kit.Ui, app: *App) void {
     const c = u.card(.{ .title = "岩石材质", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
@@ -108,8 +172,10 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     var seconds: ?f64 = null;
     var capture_path: ?[]const u8 = null;
+    var theme_path: ?[]const u8 = null;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |arg, i| {
+        if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
@@ -143,9 +209,14 @@ pub fn main(init: std.process.Init) !void {
     var simple: ui.SimpleText = .init(gpa, &library, chain, &canvas);
     defer simple.deinit();
 
-    const theme: kit.Theme = .{};
-    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    const default_theme: kit.Theme = .{};
+    var u: kit.Ui = .init(gpa, &default_theme, &kit.zh_cn);
     defer u.deinit();
+    var theme_watch: ?ThemeWatch = if (theme_path) |p| try ThemeWatch.init(gpa, io, p) else null;
+    defer if (theme_watch) |*tw| tw.deinit();
+    if (theme_watch) |tw| if (tw.current) |c| u.setTheme(&c.components);
+    // 主题文件改了之后的第一帧：量从发现变化到画出来的时间
+    var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
 
     const entities = [_]Entity{
         .{ .id = 3, .name = "地面", .kind = .mesh },
@@ -214,6 +285,15 @@ pub fn main(init: std.process.Init) !void {
             running = false;
         };
 
+        if (theme_watch) |*tw| {
+            const t0 = std.Io.Clock.awake.now(io);
+            if (tw.poll()) {
+                u.setTheme(&tw.current.?.components);
+                theme_changed_at = t0;
+                std.log.info("theme \"{s}\" reloaded, parse {d:.2} ms", .{ tw.current.?.name, @as(f64, @floatFromInt(t0.untilNow(io, .awake).nanoseconds)) / 1e6 });
+            }
+        }
+
         // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
         keys.typed = typed.items;
         const input = interaction.next(&u.core, last, pointer, keys);
@@ -222,7 +302,10 @@ pub fn main(init: std.process.Init) !void {
         u.endFrame();
 
         const size = w.size();
-        const metrics: ui.Metrics = .{ .scale = w.scaleFactor() };
+        const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else null;
+        var metrics: ui.Metrics = if (loaded) |l| l.metrics else .{};
+        metrics.scale = w.scaleFactor();
+        const palette: *const ui.Palette = if (loaded) |l| &l.palette else &ui.light_palette;
         const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
         last = arranged;
 
@@ -237,7 +320,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         canvas.begin(size.width, size.height);
-        try ui.paint(&u.core, arranged, &canvas, .{ .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion });
+        try ui.paint(&u.core, arranged, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion });
         if (try frames.begin(&dev, &sc, size)) |begun| {
             var f = begun;
             f.beginRendering(gfx2d.Color.hex("#F9F9FB").premultiplied());
@@ -252,7 +335,12 @@ pub fn main(init: std.process.Init) !void {
                 running = false;
             }
             frame_count += 1;
+            if (theme_changed_at) |t0| {
+                std.log.info("theme change visible after {d:.2} ms", .{@as(f64, @floatFromInt(t0.untilNow(io, .awake).nanoseconds)) / 1e6});
+                theme_changed_at = null;
+            }
         } else platform.waitEvents(16 * std.time.ns_per_ms);
+        if (theme_watch) |*tw| tw.endFrame();
     }
     std.debug.print("frames {d}, validation errors {d}\n", .{ frame_count, dev.validationErrors() });
 }

@@ -119,7 +119,7 @@ zig-world/
 - [x] `math`：`@Vector` 向量、列主序矩阵（Vulkan 裁剪空间、反向深度）、四元数、双精度世界变换（相对相机的矩阵）、包围盒。
 - [x] `kernel`：插件内核（用户定的插件化，见 [design/plugins.md](design/plugins.md)）。
 - [x] `physics`：Jolt 搬进 `third_party/jolt`，Zig 构建系统编 C++，C 包装 + Zig 绑定，确定性和泄漏有测试，步进有基准。
-- 验收：测试覆盖上面每一项（`zig build test` 全绿）。"`Theme` 从 jsonc 读出并写回"改到 Z6 正式主题类型做出来时验（自己定的：原型的主题会被重写；typed 已用结构类似的类型验过读写和 Schema）。
+- 验收：测试覆盖上面每一项（`zig build test` 全绿）。"`Theme` 从 jsonc 读出并写回"在 Z6 用正式的主题文件类型验了（`src/kit/theme_file.zig` 的测试）。
 
 ### Z2 Windows 平台层（约 2.5 天）
 - Win32 绑定**手写**需要的部分（自己定的：用到的 API 几百个，手写比整套生成的 win32 绑定编得快、好读；结构体布局用测试对照 SDK 头文件的 `sizeof`）。
@@ -195,7 +195,10 @@ zig-world/
   both 按上一帧的位置找这个方向上最近的（网格；偏离主方向的距离加倍计，自己定的）。组件自己的方向键语义（菜单、树、滑块）在 Z8～Z11 按 vue-tsx-pro 做。
 - [x] 无头测试工具（`ui.Harness`）：不开窗口按帧跑交互 → 构建 → 排版，模拟悬停 / 点击 / 滚轮 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；
   文字用定宽的 `FixedText` 量（位置确定）。第一个用例就抓到输入框点清除时节点读到已清掉的文字（已修）。
-- [ ] 读屏树（UIA）、主题 jsonc。
+- [x] 主题 jsonc（`kit.LoadedTheme`）：token 覆盖（颜色、字号、间距、圆角、阴影……只写要改的档位，同 vue-tsx-pro 的 defineTheme）+ 组件定制（就是 `kit.Theme`）；
+  写错报路径和行列号；JSON Schema 由类型生成（`zig build gen-schemas` → docs/schemas）。演示 `--theme` 热改：解析 0.5～0.8 ms，发现文件变化到画出来 8.5 ms（一帧）。
+  换了取值表时跨帧复用的排版全部失效（散列种子带着排版用到的取值表）。
+- [ ] 读屏树（UIA）。
 - [x] 排版基准（`zig build bench-layout -Doptimize=ReleaseFast`，典型列表行：图标 + 伸缩标题 + 次要文字 + 按钮，都有固有尺寸）：
   缓存跨帧保留、每帧一行变了：1000 个节点 0.105 ms、1 万个 1.07 ms（含取整）；冷缓存从头排：1000 个 2.2 ms、1 万个 21 ms
   （每个容器平均被量 6.5 次、叶子 7 次，是弹性算法本身的多遍测量；Taffy 自己的基准树没有固有尺寸、不可直接比）。
