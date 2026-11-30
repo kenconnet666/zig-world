@@ -381,7 +381,7 @@ pub fn isEmpty(v: anytype) bool {
 }
 
 /// 只看 `v` 里和 `T` 同名的字段（组件参数里透传给根的那些分组）有没有写
-pub fn isEmptyAs(comptime T: type, v: anytype) bool {
+pub fn isEmptyLike(comptime T: type, v: anytype) bool {
     inline for (@typeInfo(@TypeOf(v)).@"struct".field_names) |name| {
         if (comptime !@hasField(T, name)) continue;
         if (!isEmpty(@field(v, name))) return false;

@@ -253,7 +253,7 @@ pub const Ui = struct {
         const id = std.hash.Wyhash.hash(ui.currentId() ^ salt, C.Part.component);
         const index: u32 = @intCast(ui.nodes.items.len);
         // 根：配方的根 ← 参数里透传给根的分组
-        const root: *const Div = if (props.isEmptyAs(Div, m.*)) parts.getPtrConst(.root) else blk: {
+        const root: *const Div = if (props.isEmptyLike(Div, m.*)) parts.getPtrConst(.root) else blk: {
             const p = ui.arena().create(Div) catch @panic("OOM");
             p.* = parts.get(.root);
             props.apply(p, m.*);
