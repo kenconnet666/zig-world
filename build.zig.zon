@@ -1,0 +1,15 @@
+.{
+    .name = .zig_world,
+    .version = "0.0.0",
+    // 由 zig init 生成，之后不要改（包的身份）
+    .fingerprint = 0x3bcc8629a0fdcd7, // Changing this has security and trust implications.
+    // 用户定（2026-11-30）：锁定 Zig 0.17.1
+    .minimum_zig_version = "0.17.1",
+    // 第三方代码克隆进 third_party/，不走包管理器下载（docs/third-party.md）
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "prototypes",
+    },
+}

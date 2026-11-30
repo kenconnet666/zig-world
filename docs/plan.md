@@ -1,0 +1,185 @@
+# 总体规划（2026-11-30）
+
+## 0. 用户定的
+
+2026-11-30：
+- 引擎和编辑器改用 **Zig** 重新做，仓库在 `C:\code\zig-world`；用 **Zig 0.17.1**（锁定版本，等 0.18.0 正式发布再一次性迁移）。
+- **尽量自己用 Zig 做**；用到第三方代码时**克隆进仓库**；**尽量只用 Zig**，加上少量必须的其他语言（理由：agent 能很容易地把其他语言的代码移植过来）。
+- 目标是做得**更优雅**；**预留其他平台的接口**，例如 WebGPU、其他平台上的 Vulkan，但**当前只实现 Vulkan 1.4、本机的 AMD 显卡**。
+
+沿用 world_engine 时期用户定的（用户没有改，2026-11-26～30）：
+- 组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库**，做到编辑器要用的为止。
+- **只适配这台电脑**，保留以后适配其他平台的接口层。
+- 资源格式用 **jsonc + JSON Schema**。
+- 界面**属性和取值类型一一对应**（`.padding = .md`）。
+
+下面标"自己定的"是规划里自己做的决定，理由写在旁边；标"待定"的列在 §8。
+
+## 1. 为什么是 Zig（实测，2026-11-30）
+
+| 量了什么 | 结果 |
+|---|---|
+| 增量编译（Windows，0.17.1，自带后端 + 自带链接器，3.2 万行） | 改一个函数，保存到编完 **170～230 ms**（单次编译 65～131 ms）；同样的事 Rust 是 1.3 s（界面模块）～ 5 s（组件库） |
+| 组件写法原型（`prototypes/ui-sketch`，约 1650 行） | 配方、档位、组合档位、默认值层、上下文、主题定制、虚拟化都用参数结构体 + 编译期反射做到，不需要宏；写错部件名、档位、token、漏写文档都是编译错误 |
+| 构建阶段性能（同一原型，ReleaseFast） | 1000 个按钮 0.09 ms、1 万行文字 0.48 ms，每帧 0 次分配（Rust 版 1.83 ms / 8.97 ms，口径不同，见原型 DESIGN.md §3.1） |
+| ECS 列存储（`C:\code\lang-bench\zig\ecs-storage`） | 和 Rust 一样快（同一个 LLVM）；快慢主要取决于分配方式 |
+
+已知的代价：没有内存安全保证（靠约定、句柄加代数、调试分配器）；语言和标准库每个版本都有破坏性变化（锁 0.17.1）；Windows 上安装步骤复制 exe 很慢（开发时绕开）。
+
+## 2. 目标和量化指标
+
+| 指标 | 目标 |
+|---|---|
+| 改界面代码到看到（编辑器、文档站） | < 0.5 s，状态保留 |
+| 改主题（jsonc）到看到 | < 150 ms，不编译 |
+| 改着色器到看到 | < 150 ms（进程内调 Slang） |
+| 调试构建冷编译（整个仓库） | < 60 s（待 Z0 后量基线） |
+| 1000 个节点的界面构建 + 排版（ReleaseFast） | < 0.3 ms |
+| 悬停、按下、聚焦、换色调、换主题 | 不重建、不重排，只重画 |
+| 界面稳定时每帧堆分配 | 0 |
+| 一万行表格、十万节点的树 | 滚动保持 120 Hz（4K） |
+| 编辑器启动到能操作 | < 0.5 s |
+| Vulkan 验证层（含同步验证） | 0 报错 |
+
+## 3. 架构
+
+### 3.1 接口和实现：编译期选定，接口编译期检查（自己定的）
+
+用户要求预留 WebGPU、其他平台的 Vulkan 等接口，但只实现 Windows + Vulkan 1.4。做法：
+
+```zig
+// src/gpu/root.zig
+pub const Backend = enum { vulkan, webgpu };
+pub const backend: Backend = build_options.gpu_backend;   // 现在只有 .vulkan
+const impl = switch (backend) {
+    .vulkan => @import("vulkan/root.zig"),
+    .webgpu => @compileError("WebGPU 后端还没实现"),
+};
+comptime { interface.check(impl); }   // 编译期检查实现有接口要求的每个类型和函数、签名一致
+pub const Device = impl.Device;
+pub const Buffer = impl.Buffer;
+...
+```
+
+- **没有运行时代价**：不用函数表，调用直接落到 Vulkan 实现上，能内联。
+- **接口是一份清单**（`interface.zig`）：要求的类型、函数名和签名；新后端缺一个就编译报错。对应 Rust 的 trait，但不需要泛型传染。
+- **平台层同样做**：`platform.Os = enum { windows, linux, macos }`，现在只有 windows。窗口句柄、表面创建（`VK_KHR_win32_surface`）放在平台相关的文件里，其他平台的 Vulkan 只需要补表面创建和平台层。
+- **按能力分档**（沿用 world_engine `graphics-backends.md` 的思路）：接口按"能力档"描述（bindless、光线查询、mesh shader……），Vulkan 实现只做本机这一档，缺特性直接报错，不写降级路径。
+- **真正需要运行时多态的地方**（分配器、剪贴板这类可以替换的服务）用标准库 `std.mem.Allocator` / `std.Io` 的"指针 + 函数表"写法。
+
+### 3.2 分层（只依赖下层；Zig 的模块只能 `@import` 构建脚本声明过的依赖，分层由构建图保证，不需要单独的检查工具）
+
+| 层 | 模块 | 内容 |
+|---|---|---|
+| L0 | `core`、`math` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换 |
+| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码 |
+| L2 | `gfx2d`、`ecs` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS |
+| L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
+| L4 | `kit`、`hot` | 组件库（定义带组件方法的 `Ui` 外观类型和主题结构）；热重载宿主 |
+| L5 | `apps/editor`、`apps/docs`、`tools/*` | 编辑器、组件文档站、基准和生成器 |
+
+原型里内核 `tree.zig` 反过来 import 了组件登记表（为了 `ui.button()` 和主题类型），这在正式版里改掉：**内核只提供 `Core`**（节点树、状态、上下文、配方缓存），**组件库定义 `kit.Ui`**（包住 `Core`、挂组件方法、由登记表生成主题类型）。
+
+### 3.3 目录
+
+```
+zig-world/
+  build.zig  build.zig.zon  AGENTS.md
+  docs/          plan.md third-party.md conventions.md environment.md design/ research/
+  src/           core/ math/ platform/ gpu/ text/ image/ gfx2d/ ecs/ ui/ kit/ scene/ render/ hot/
+  apps/          editor/ docs/
+  tools/         bench/ gen/（vk.xml → Zig 绑定、Unicode 数据 → 表、Taffy 用例 → 测试）
+  shaders/       Slang 源码
+  third_party/   克隆进来的源码和数据，每个目录一个 UPSTREAM.md
+  assets/        主题、字体、图标
+  prototypes/    原型（ui-sketch），对应的正式模块做完后删
+```
+
+## 4. 阶段（天数都是估计）
+
+每个阶段：实际跑过、量过，`zig build test` 全绿，文档更新，提交。整理和功能分开提交。
+
+### Z0 仓库和规划（2026-11-30）
+- [x] 会话目录搬到 `C:\code\zig-world`；AGENTS.md、本规划、第三方规矩、写法约定、环境。
+- [x] 原型搬进 `prototypes/ui-sketch`，根构建脚本能跑演示、测试和基准。
+- [ ] 待用户看过规划、答复 §8 后进 Z1。
+
+### Z1 基础层（约 1.5 天）
+- `core`：句柄池（下标 + 代数，过期句柄查得出）、帧 arena 和跨帧 arena 的约定、jsonc 解析（从 world_engine `world-core::jsonc` 移植：注释、尾逗号、行列号、重复键报错）。
+- 反射：按类型严格解析 jsonc（不认识的键、类型不对都报错，带完整路径）、写回 jsonc、从类型生成 JSON Schema、按字段名搬状态（热重载用）。
+- `math`：向量、矩阵、四元数、双精度世界变换。
+- 验收：测试覆盖上面每一项；`Theme` 能从 jsonc 读出并写回。
+
+### Z2 Windows 平台层（约 2.5 天）
+- Win32 绑定**手写**需要的部分（自己定的：用到的 API 几百个，手写比整套生成的 win32 绑定编得快、好读；结构体布局用测试对照 SDK 头文件的 `sizeof`）。
+- 窗口（无边框 + 自绘标题栏、每显示器 DPI v2、多窗口）、消息循环、键盘鼠标、原始输入、输入法（IMM32 先做，TSF 后做）、剪贴板、光标、高精度计时、文件监视、系统设置（深色、减少动效、高对比度）、排序规则（`CompareStringEx`）、OLE 拖放。
+- 验收：窗口能开、事件日志对、拖放和输入法能用；接口清单里 Windows 实现齐全。
+
+### Z3 GPU 接口和 Vulkan 1.4（约 3 天）
+- 绑定：用 vk.xml（Vulkan SDK 1.4.363 自带）**生成**，生成器参考 vulkan-zig（Zig 写的，克隆进 `third_party` 后按需裁剪）；加载用自己的 volk 式函数表。
+- 实例、设备（只认本机这一档特性：动态渲染、同步 2、描述符缓冲 / 描述符堆、缓冲设备地址、光线查询、mesh shader）、交换链（FIFO_LATEST_READY，没有 MAILBOX）、显存分配（移植 WorldEngine C# 版的分配器思路）、bindless 表、上传环、延迟销毁、时间戳查询。
+- 着色器：Slang 编 SPIR-V；先用 `slangc` 工具，Z7 换进程内（Slang 的 COM 式接口从 Zig 调）。
+- 验收：4K 全屏 120 Hz 清屏 + 三角形，帧时间稳定；验证层 0 报错。
+
+### Z4 文字（约 4 天）
+- OpenType 解析（cmap、glyf、CFF、hmtx、GSUB、GPOS、名称表）：自己写，参考 fontations（Rust）、stb_truetype（C）。
+- 整形：移植 kb_text_shape（C 单头文件，许可待核对）到 Zig，先保证中文、拉丁、符号、表情；复杂文字按需补。
+- Unicode：分段（字素、词）、换行（UAX #14）、双向（UAX #9）；生成器读 Unicode 数据文件（进 `third_party/unicode`）生成 Zig 表。
+- 字体回退：系统字体目录 + 仓库内字体（`C:\code\stride-ts-assets`）。
+- 文字缓存：`TextId`（内容哈希 + 字体 + 字号）→ 整形和排版结果，按"多少帧没用到"淘汰。
+- 验收：和 Rust 版（parley）对同一批文本比换行位置和字形；一万行文字排版有数字。
+
+### Z5 二维画布和渲染（约 3 天）
+- 画布：从 world_engine `world-canvas` 移植（图元、裁剪、按覆盖范围剔除）。
+- 渲染：从 `world-render2d` 移植（实例化矩形、圆角 SDF、边框、阴影、图片），Slug 矢量文字（参考 `C:\code\refs\Slug` 和 C# 版着色器）。
+- 验收：截图和 Rust 版逐像素比较（容差内）；一万行文字绘制录制 < 1 ms。
+
+### Z6 界面内核（约 4 天，最关键）
+- 原型变正式：`Core` / `kit.Ui` 分开（§3.2）；节点按列存；样式指针 + 配方缓存 + 128 位 `Sx`（原型已验证）。
+- 排版：自己写 flex（移植 Taffy 的 flexbox 算法，参考 Yoga、Clay）；用 Taffy 的 `test_fixtures`（1300 个 HTML 用例）生成测试对照。
+- 命中测试、焦点和键盘导航、滚动、浮层层、动画（减少动效时停）、重画捷径（悬停只重画）、记忆化子树、读屏树（UIA）、主题 jsonc 热改、无头测试工具（按 component / part 查节点）。
+- 验收：§2 的界面指标进基准回归（超了算失败）。
+
+### Z7 热重载和开发循环（约 1.5 天）
+- 界面代码编成 DLL（`export fn update(state, ui) callconv(.c)`），换库时状态按字段名搬迁；编译失败保留旧代码并出横幅。
+- 监视源码、增量编译（不走安装步骤）、换库；着色器进程内 Slang 重编；主题文件热改。
+- 验收：改界面代码到看到 < 0.5 s、状态保留；换 1000 次不泄漏不崩溃。
+
+### Z8～Z11 组件库（约 16 天）
+- 组件范围沿用 world_engine `docs/overhaul-plan.md` §4 的"留 / 新"清单（标"删"的不做），做到时把清单搬进 `docs/components.md` 逐个打勾。
+- Z8 基础、布局、反馈（Button 家族、Badge、Text、Flex、ScrollArea、Splitter、Alert、Toast、Progress……）约 3 天。
+- Z9 输入、浮层、命令系统（TextField、NumberField、Slider、Select、Combobox、ColorPicker、Menu、Dialog、Popover、Tooltip、命令和快捷键、CommandPalette……）约 5 天。
+- Z10 数据（VirtualList、Tree、DataTable、PropertyGrid、Sortable……）约 4 天。
+- Z11 编辑器专用和图表（TrackTimeline、CurveField、GradientField、性能图表、剖析……）约 4 天。
+- 每个组件：对照 vue-tsx-pro 的部件、默认值、键盘、读屏；文档站有示例和属性表（编译期生成）；无头测试；需要时截图对照。
+
+### Z12 编辑器骨架（约 4 天）
+- ECS、场景、撤销 / 命令、编辑器停靠布局、视口接入（先清屏 + 网格），文档站成型。
+- 之后（不在本规划内）：三维渲染（移植 WorldEngine 的 GPU 驱动渲染和 Slang 着色器）、物理、地形等，另立计划。
+
+合计约 40 天（估计）。
+
+## 5. 第三方
+
+规矩和清单见 [third-party.md](third-party.md)。要点：克隆进 `third_party/`、记上游提交和许可；**默认移植成 Zig**；体量很大的 C/C++（Slang 编译器、Jolt）例外；只读参考的不进仓库，放 `C:\code\refs`。
+
+## 6. 质量和验证
+
+- `zig build test`：每个模块的单元测试；界面用无头工具跑几帧、按部件断言。
+- 基准回归：`zig build bench`，§2 的指标超了算失败。
+- 调试构建用标准库的调试分配器查泄漏、越界、二次释放；开发时跑 ReleaseSafe。
+- Vulkan 验证层常开（开发构建），同步验证定期开。
+- 截图对照：和 Rust 版、和 vue-tsx-pro（浏览器）比，给出差异。
+
+## 7. 写法
+
+见 [conventions.md](conventions.md)。组件写法以原型为准（[prototypes/ui-sketch/DESIGN.md](../prototypes/ui-sketch/DESIGN.md)）。
+
+## 8. 待用户定（附建议）
+
+1. **world_engine 仓库怎么处理**。建议：冻结为参考，不再开发；工作区里没提交的改动（部件覆盖 `Overrides`、`Sx` 压缩等）提交到一个存档分支，免得丢。
+2. **Slang 编译器**。建议：着色器源码进仓库，编译器作为外部工具（二进制不进仓库，版本记在 environment.md），不移植——它是几百万行的 C++。
+3. **大型 C/C++ 库**（Jolt 物理、Manifold、Recast 导航）。建议：用到时源码进 `third_party`，用 Zig 构建系统编 C++、包一层 C 接口；热点或要改的部分再移植成 Zig。
+4. **ZLS**：本机只有 0.18-dev 版，配 0.17.1 要下载 ZLS 0.17.0（GitHub `zigtools/zls` 的发布包，约 10 MB 以内，待确认），下载前需要你同意。
+5. **远端仓库**（GitHub 等）要不要建、叫什么。
+6. **字体**：系统字体 + 仓库内字体（stride-ts-assets 里的），还是只用其中一种。建议两者都要：界面字体固定在仓库里保证一致，回退用系统字体。

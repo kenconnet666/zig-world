@@ -1,0 +1,41 @@
+# 第三方代码
+
+用户 2026-11-30 定：尽量自己用 Zig 做；用到第三方代码时克隆进仓库；尽量只用 Zig，加少量必须的其他语言。
+
+## 规矩
+
+1. **三种用法**，按顺序优先：
+   - **移植成 Zig**（默认）：读上游源码，按本仓库的写法重写进 `src/`。文件头写明 `移植自 <项目> <提交>（<许可>）`；上游源码克隆进 `third_party/<名字>/` 作为对照（只留需要的部分）。
+   - **源码进仓库、原语言编译**（例外）：体量很大、移植不划算的 C/C++。用 Zig 构建系统直接编，包一层 C 接口给 Zig 调。
+   - **外部工具**（例外）：编译器这类巨型程序（Slang），二进制不进仓库，版本和位置记在 environment.md。
+2. **只读参考**（不进仓库）：放 `C:\code\refs`，例如 vue-tsx-pro、Taffy、parley、bevy。真要用其中的代码时，按第 1 条走。
+3. 每个 `third_party/<名字>/` 有 `UPSTREAM.md`：上游地址、提交、许可、拷了哪些文件、改了什么、移植到了哪里。许可原文保留。
+4. **许可**：MIT、Apache-2.0、BSD、zlib、Unlicense、Unicode 许可可以用；GPL、LGPL 不用。移植属于衍生作品，署名和许可声明跟着走。
+5. **同步上游**：按 `UPSTREAM.md` 的提交看上游的差异，再把差异移植过来，更新提交号。
+6. 生成的代码（Vulkan 绑定、Unicode 表）由 `tools/gen/` 的生成器从 `third_party` 里的数据生成，生成结果进仓库，文件头写明"生成的，不要手改"和生成命令。
+
+## 清单（计划，用到时核对版本和许可）
+
+| 名字 | 是什么 | 上游语言 | 用法 | 阶段 | 本机参考 |
+|---|---|---|---|---|---|
+| Vulkan-Headers（vk.xml） | Vulkan 注册表 | XML | 数据进仓库，生成 Zig 绑定 | Z3 | `C:\VulkanSDK\1.4.363.1\share\vulkan\registry\vk.xml`、`C:\code\refs\Vulkan-Headers` |
+| vulkan-zig | vk.xml → Zig 绑定的生成器 | Zig | 克隆进仓库，裁剪成 `tools/gen/vk`（它跟随 Zig 主线，要改到 0.17.1） | Z3 | 待克隆 |
+| volk | Vulkan 函数加载 | C | 移植成 Zig（很小） | Z3 | `C:\code\refs\volk` |
+| Slang | 着色器编译器 | C++ | 外部工具 + 进程内调 `slang.dll` | Z3、Z7 | `C:\code\tools\slang` |
+| kb_text_shape | 文字整形（单头文件） | C | 移植成 Zig；许可待核对 | Z4 | 待克隆 |
+| fontations、stb_truetype | OpenType 解析 | Rust、C | 只读参考，自己写 | Z4 | `C:\code\refs\fontations` |
+| Unicode 数据文件（UCD） | 字素、换行、双向、东亚宽度 | 文本 | 数据进仓库，生成 Zig 表 | Z4 | 待下载 |
+| Slug | GPU 矢量文字 | C++ / 着色器 | 移植（算法和着色器） | Z5 | `C:\code\refs\Slug` |
+| Taffy | 布局（flexbox、grid） | Rust | 移植 flexbox 算法；`test_fixtures` 生成测试 | Z6 | `C:\code\refs\taffy` |
+| Yoga、Clay | 布局 | C++、C | 只读参考 | Z6 | `C:\code\refs\yoga` |
+| floating-ui | 浮层定位 | TS | 移植成 Zig | Z9 | `C:\code\refs\floating-ui` |
+| TanStack Virtual | 虚拟列表（行高不等） | TS | 只读参考 | Z10 | `C:\code\refs\tanstack-virtual` |
+| lucide | 图标 | SVG | 数据进仓库，生成图标表 | Z8 | `C:\code\refs\lucide` |
+| Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
+| AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
+| meshoptimizer | 网格优化 | C++ | 移植成 Zig（几千行级，估计） | 三维阶段 | `C:\code\refs\meshoptimizer` |
+| JoltPhysics | 物理 | C++ | 源码进仓库、编 C++、C 接口（已有 `StrideNative` 可参考）——待定 | 三维阶段 | `C:\code\JoltPhysics` |
+| Manifold | 网格布尔运算 | C++ | 待定 | 三维阶段 | `C:\code\refs\manifold` |
+| tinybvh | BVH | C++ | 移植成 Zig（估计） | 三维阶段 | `C:\code\refs\tinybvh` |
+
+不需要第三方的：PNG / zlib 用标准库的 `std.compress.flate` 加自己的解码；JSON / jsonc、ECS、热重载、Win32 绑定、UIA、显存分配器都自己写。
