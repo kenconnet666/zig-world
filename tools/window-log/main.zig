@@ -1,14 +1,21 @@
 //! 平台层的手动验收：开一个窗口，把收到的事件打到控制台（Z2 验收"窗口能开、事件日志对"）。
-//! `zig build run-window-log`（加 `-- --borderless` 开无边框窗口：顶上 40 像素是拖动区域，右上角 50 像素是最大化按钮）。
+//! `zig build run-window-log`（加 `-- --borderless` 开无边框窗口：顶上 40 像素是拖动区域，右上角 50 像素是最大化按钮；
+//! 加 `-- --watch <目录>` 把那个目录（含子目录）的文件变化也打出来）。
 //! F11 切全屏，F10 最大化 / 还原，Ctrl+C 往剪贴板写一段文字，Ctrl+V 打出剪贴板内容，Esc 或点关闭退出。
 const std = @import("std");
 const platform = @import("platform");
 
 pub fn main(init: std.process.Init) !void {
     var borderless = false;
-    for (try init.minimal.args.toSlice(init.arena.allocator())) |a| {
+    var watch_dir: ?[]const u8 = null;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    for (args, 0..) |a, i| {
         if (std.mem.eql(u8, a, "--borderless")) borderless = true;
+        if (std.mem.eql(u8, a, "--watch") and i + 1 < args.len) watch_dir = args[i + 1];
     }
+    const watcher = try platform.FileWatcher.create(init.gpa);
+    defer watcher.destroy();
+    if (watch_dir) |d| _ = try watcher.add(d, .{ .recursive = true });
     const w = try platform.Window.create(init.gpa, .{ .title = "zig-world 平台层事件日志", .logical_width = 800, .logical_height = 500, .background = .{ 30, 32, 38 }, .min_logical_size = .{ 320, 200 }, .decorations = !borderless });
     defer w.destroy();
     std.debug.print("窗口 {d}×{d}，缩放 {d:.2}\n系统设置 {any}\n", .{ w.size().width, w.size().height, w.scaleFactor(), platform.systemSettings() });
@@ -20,6 +27,7 @@ pub fn main(init: std.process.Init) !void {
     var running = true;
     while (running) {
         platform.waitEvents(null);
+        for (watcher.poll()) |e| std.debug.print("文件 {t} {s}\n", .{ e.kind, e.path });
         for (w.poll()) |e| {
             switch (e) {
                 // 移动太多，不打

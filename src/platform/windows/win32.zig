@@ -119,6 +119,22 @@ pub const CANDIDATEFORM = extern struct { dwIndex: DWORD, dwStyle: DWORD, ptCurr
 
 pub const SRWLOCK = extern struct { ptr: ?*anyopaque = null };
 
+pub const OVERLAPPED = extern struct {
+    Internal: usize = 0,
+    InternalHigh: usize = 0,
+    Offset: DWORD = 0,
+    OffsetHigh: DWORD = 0,
+    hEvent: ?HANDLE = null,
+};
+
+/// 变长：文件名从 FileName 开始，长 FileNameLength 字节，不以 0 结尾
+pub const FILE_NOTIFY_INFORMATION = extern struct {
+    NextEntryOffset: DWORD,
+    Action: DWORD,
+    FileNameLength: DWORD,
+    FileName: [1]u16,
+};
+
 pub const HIGHCONTRASTW = extern struct {
     cbSize: UINT = @sizeOf(HIGHCONTRASTW),
     dwFlags: DWORD = 0,
@@ -303,6 +319,29 @@ pub const CSTR_GREATER_THAN: i32 = 3;
 pub const CF_UNICODETEXT: UINT = 13;
 pub const GMEM_MOVEABLE: UINT = 0x0002;
 
+pub const INVALID_HANDLE_VALUE: HANDLE = @ptrFromInt(std.math.maxInt(usize));
+pub const INVALID_FILE_ATTRIBUTES: DWORD = 0xFFFFFFFF;
+pub const FILE_ATTRIBUTE_DIRECTORY: DWORD = 0x10;
+pub const FILE_LIST_DIRECTORY: DWORD = 0x0001;
+pub const FILE_SHARE_READ: DWORD = 0x1;
+pub const FILE_SHARE_WRITE: DWORD = 0x2;
+pub const FILE_SHARE_DELETE: DWORD = 0x4;
+pub const OPEN_EXISTING: DWORD = 3;
+pub const FILE_FLAG_BACKUP_SEMANTICS: DWORD = 0x02000000;
+pub const FILE_FLAG_OVERLAPPED: DWORD = 0x40000000;
+pub const FILE_NOTIFY_CHANGE_FILE_NAME: DWORD = 0x001;
+pub const FILE_NOTIFY_CHANGE_DIR_NAME: DWORD = 0x002;
+pub const FILE_NOTIFY_CHANGE_SIZE: DWORD = 0x008;
+pub const FILE_NOTIFY_CHANGE_LAST_WRITE: DWORD = 0x010;
+pub const FILE_NOTIFY_CHANGE_CREATION: DWORD = 0x040;
+pub const FILE_ACTION_ADDED: DWORD = 1;
+pub const FILE_ACTION_REMOVED: DWORD = 2;
+pub const FILE_ACTION_MODIFIED: DWORD = 3;
+pub const FILE_ACTION_RENAMED_OLD_NAME: DWORD = 4;
+pub const FILE_ACTION_RENAMED_NEW_NAME: DWORD = 5;
+pub const ERROR_ACCESS_DENIED: DWORD = 5;
+pub const ERROR_NOTIFY_ENUM_DIR: DWORD = 1022;
+
 pub const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: DWORD = 0x00000002;
 pub const TIMER_ALL_ACCESS: DWORD = 0x001F0003;
 
@@ -374,6 +413,13 @@ pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn Sleep(DWORD) callconv(.winapi) void;
+pub extern "kernel32" fn GetFileAttributesW([*:0]const u16) callconv(.winapi) DWORD;
+pub extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: DWORD, share: DWORD, security: ?*anyopaque, disposition: DWORD, flags: DWORD, template: ?HANDLE) callconv(.winapi) HANDLE;
+pub extern "kernel32" fn CreateIoCompletionPort(file: HANDLE, existing: ?HANDLE, key: usize, threads: DWORD) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn GetQueuedCompletionStatus(port: HANDLE, bytes: *DWORD, key: *usize, overlapped: *?*OVERLAPPED, ms: DWORD) callconv(.winapi) BOOL;
+pub extern "kernel32" fn PostQueuedCompletionStatus(port: HANDLE, bytes: DWORD, key: usize, overlapped: ?*OVERLAPPED) callconv(.winapi) BOOL;
+pub extern "kernel32" fn ReadDirectoryChangesW(dir: HANDLE, buffer: *anyopaque, len: DWORD, subtree: BOOL, filter: DWORD, bytes: ?*DWORD, overlapped: ?*OVERLAPPED, routine: ?*anyopaque) callconv(.winapi) BOOL;
+pub extern "kernel32" fn CancelIoEx(HANDLE, ?*OVERLAPPED) callconv(.winapi) BOOL;
 pub extern "kernel32" fn WaitForMultipleObjects(count: DWORD, handles: [*]const HANDLE, wait_all: BOOL, ms: DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn CreateWaitableTimerExW(attributes: ?*anyopaque, name: ?[*:0]const u16, flags: DWORD, access: DWORD) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn SetWaitableTimer(timer: HANDLE, due: *const i64, period: i32, routine: ?*anyopaque, arg: ?*anyopaque, resume_system: BOOL) callconv(.winapi) BOOL;
@@ -439,6 +485,8 @@ test "Win32 结构体布局和 SDK（x64）一致" {
     try std.testing.expectEqual(28, @sizeOf(COMPOSITIONFORM));
     try std.testing.expectEqual(32, @sizeOf(CANDIDATEFORM));
     try std.testing.expectEqual(16, @sizeOf(HIGHCONTRASTW));
+    try std.testing.expectEqual(32, @sizeOf(OVERLAPPED));
+    try std.testing.expectEqual(12, @offsetOf(FILE_NOTIFY_INFORMATION, "FileName"));
     try std.testing.expectEqual(@offsetOf(CREATESTRUCTW, "lpCreateParams"), 0);
     try std.testing.expectEqual(32, @offsetOf(CREATESTRUCTW, "cy"));
 }

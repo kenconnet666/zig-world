@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet" }) |name| {
@@ -38,6 +38,8 @@ pub const systemSettings: fn () SystemSettings = impl.systemSettings;
 pub const monitorWorkAreas: fn (std.mem.Allocator) error{OutOfMemory}![]PhysicalRect = impl.monitorWorkAreas;
 /// 按语言排序和搜索（中文按拼音、数字按数值、忽略大小写和重音）：`init(locale)`、`sortKey`、`order`、`contains`
 pub const Collator = impl.Collator;
+/// 文件监视：`create`、`add(目录, .{ .recursive })`、`remove`、`poll`、`destroy`；有新事件时叫醒 `waitEvents`
+pub const FileWatcher = impl.FileWatcher;
 pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
 
@@ -205,6 +207,27 @@ pub const RawWindow = union(Os) {
 };
 
 pub const Error = error{ OutOfMemory, SystemResources, WindowCreationFailed, ThreadSpawnFailed };
+
+/// 文件监视里一个被监视的目录
+pub const WatchId = enum(u32) { _ };
+
+pub const FileEventKind = enum {
+    added,
+    removed,
+    modified,
+    /// 改名：先来一条旧名字，紧接着一条新名字
+    renamed_from,
+    renamed_to,
+    /// 短时间改了太多文件、事件丢了：上层重新扫描这个目录（path 是空的）
+    overflow,
+    /// 目录本身被删、权限没了等，这个监视停了（path 是空的）
+    failed,
+};
+
+/// 文件变化。path 相对被监视的目录、分隔符是 `/`（WTF-8），只活到下一次 `poll`
+pub const FileEvent = struct { watch: WatchId, kind: FileEventKind, path: []const u8 };
+
+pub const WatchError = error{ OutOfMemory, SystemResources, InvalidUtf8, FileNotFound, AccessDenied, NotDir };
 
 pub const CollationError = error{ OutOfMemory, InvalidUtf8, InvalidLocale, CollationFailed };
 

@@ -6,6 +6,7 @@ pub const wake = @import("wake.zig").wake;
 pub const systemSettings = @import("settings.zig").read;
 pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
 pub const Collator = @import("collation.zig").Collator;
+pub const FileWatcher = @import("watch.zig").FileWatcher;
 
 test {
     _ = @import("win32.zig");
@@ -15,5 +16,6 @@ test {
     _ = @import("clipboard.zig");
     _ = @import("collation.zig");
     _ = @import("cursors.zig");
+    _ = @import("watch.zig");
     _ = @import("tests.zig");
 }
