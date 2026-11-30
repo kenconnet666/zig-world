@@ -1,6 +1,7 @@
 //! 排版（弹性盒，移植自 Taffy 0.16，见各文件开头）。界面内核把节点的 layout 分组换算成 `Style`，
 //! 实现树接口（tree.zig 开头），调 `computeRootLayout` 再 `roundLayout`。
-const types = @import("types.zig");
+/// 全部类型（对齐、方向等枚举也在里面）
+pub const types = @import("types.zig");
 pub const Style = types.Style;
 pub const Size = types.Size;
 pub const Rect = types.Rect;

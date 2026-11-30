@@ -1,0 +1,116 @@
+//! token 的取值：档位换成像素、颜色换成 RGBA。取自 vue-tsx-pro 的亮色主题（packages/ui/src/config/theme/tokens.ts、light.ts）。
+//!
+//! 和 vue-tsx-pro 一样，间距、控件尺寸、圆角用 em：随节点的字号（从祖先继承的 text.size）等比缩放；
+//! 边框宽度、字号是像素（逻辑像素，乘 `scale` 得物理像素）。主题可以整份替换这些表。
+const std = @import("std");
+const t = @import("tokens.zig");
+
+/// sRGB 的 RGBA（0xRRGGBBAA）
+pub const Rgba = u32;
+
+fn rgb(comptime hex: u24) Rgba {
+    return (@as(u32, hex) << 8) | 0xFF;
+}
+
+/// 两个不透明颜色按比例混合（在 sRGB 里混；vue-tsx-pro 用 oklab 的 color-mix，这里只用于少数悬停色，差别很小）
+fn mix(comptime a: u24, comptime b: u24, comptime wa: f32) Rgba {
+    var out: u32 = 0xFF;
+    inline for (.{ 16, 8, 0 }) |sh| {
+        const ca: f32 = @floatFromInt((a >> sh) & 0xFF);
+        const cb: f32 = @floatFromInt((b >> sh) & 0xFF);
+        out |= @as(u32, @intFromFloat(@round(ca * wa + cb * (1 - wa)))) << (sh + 8);
+    }
+    return out;
+}
+
+pub const Palette = std.enums.EnumArray(t.Color, Rgba);
+
+/// 亮色主题的颜色（vue-tsx-pro light.ts）。中性色调没有自己的一组：实底用反色表面、浅底用填充、文字和描边用正文和普通边框（同 vue-tsx-pro 的 tone-styles）
+pub const light_palette: Palette = .init(.{
+    .unset = 0,
+    .transparent = 0,
+    .background = rgb(0xf9f9fb),
+    .surface = rgb(0xffffff),
+    .surface_alt = rgb(0xf4f4f7),
+    .fill = rgb(0xf0f0f3),
+    .fill_hover = rgb(0xe8e8ec),
+    .border = rgb(0xcdced6),
+    .text = rgb(0x1c2024),
+    .text_muted = rgb(0x60646c),
+    .inverse_surface = rgb(0x1c2024),
+    .inverse_text = rgb(0xfcfcfd),
+    .neutral = rgb(0x1c2024),
+    // vue-tsx-pro：color-mix(in oklab, inverseSurface 85%, background)
+    .neutral_hover = mix(0x1c2024, 0xf9f9fb, 0.85),
+    .neutral_contrast = rgb(0xfcfcfd),
+    .neutral_soft = rgb(0xf0f0f3),
+    .neutral_soft_hover = rgb(0xe8e8ec),
+    .neutral_text = rgb(0x1c2024),
+    .neutral_border = rgb(0xcdced6),
+    .accent = rgb(0x3e63dd),
+    .accent_hover = rgb(0x3358d4),
+    .accent_contrast = rgb(0xffffff),
+    .accent_soft = rgb(0xedf2fe),
+    .accent_soft_hover = rgb(0xe1e9ff),
+    .accent_text = rgb(0x3a5bc7),
+    .accent_border = rgb(0xabbdf9),
+    .info = rgb(0x0073e0),
+    .info_hover = rgb(0x0060bd),
+    .info_contrast = rgb(0xffffff),
+    .info_soft = rgb(0xe6f4fe),
+    .info_soft_hover = rgb(0xd5efff),
+    .info_text = rgb(0x0c64b3),
+    .info_border = rgb(0x8ec8f6),
+    .success = rgb(0x008751),
+    .success_hover = rgb(0x007143),
+    .success_contrast = rgb(0xffffff),
+    .success_soft = rgb(0xe6f6eb),
+    .success_soft_hover = rgb(0xd6f1df),
+    .success_text = rgb(0x17714a),
+    .success_border = rgb(0x8eceaa),
+    .warning = rgb(0xffc53d),
+    .warning_hover = rgb(0xffcd5f),
+    .warning_contrast = rgb(0x4f3422),
+    .warning_soft = rgb(0xfff7c2),
+    .warning_soft_hover = rgb(0xffee9c),
+    .warning_text = rgb(0x8a5300),
+    .warning_border = rgb(0xe9c162),
+    .danger = rgb(0xce2c31),
+    .danger_hover = rgb(0xb8272c),
+    .danger_contrast = rgb(0xffffff),
+    .danger_soft = rgb(0xfeebec),
+    .danger_soft_hover = rgb(0xffdbdc),
+    .danger_text = rgb(0xb8272c),
+    .danger_border = rgb(0xf4a9aa),
+});
+
+/// 尺寸类 token 的取值
+pub const Metrics = struct {
+    /// 字号（逻辑像素）：vue-tsx-pro fontSizes（xs 12、sm 13、md 14、lg 16、xl 18、xxl 24）
+    font_size: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 14, .xs = 12, .sm = 13, .md = 14, .lg = 16, .xl = 18, .xxl = 24 }),
+    /// 间距（em）：vue-tsx-pro space（xxs 0.125、xs 0.25、sm 0.5、md 0.75、lg 1、xl 1.5）；xxl 2 是这里加的
+    space_em: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 0.125, .xs = 0.25, .sm = 0.5, .md = 0.75, .lg = 1, .xl = 1.5, .xxl = 2 }),
+    /// 边框宽度（逻辑像素，不随字号缩放）：边框的 width 档位借用 Space（xxs 1、xs 2、sm 3、md 4，同 vue-tsx-pro borderWidths 的 xs～lg）
+    border_px: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 1, .xs = 2, .sm = 3, .md = 4, .lg = 6, .xl = 6, .xxl = 6 }),
+    /// 圆角（em）：vue-tsx-pro radii（sm 0.25、md 0.4、lg 0.7）；full 是全圆
+    radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .sm = 0.25, .md = 0.4, .lg = 0.7, .full = 0 }),
+    /// 控件尺寸（em）。control 是字号的 2.25 倍取整到 4 像素（vue-tsx-pro sizes.control）；
+    /// 其余档位（xs 图标、sm 小图标框、lg / xl 大控件）是自己定的，Z8 按 vue-tsx-pro 的组件规格再核对
+    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 2.25, .lg = 2.75, .xl = 3.5 }),
+    /// 逻辑像素 → 物理像素（DPI / 96）
+    scale: f32 = 1,
+
+    /// 控件高度：round(2.25em 到 4 逻辑像素)
+    pub fn control(m: *const Metrics, font_px: f32) f32 {
+        return @round(font_px * m.size_em.get(.control) / 4) * 4;
+    }
+};
+
+test "取值：控件高度按 vue-tsx-pro 的规则取整到 4 像素" {
+    const m: Metrics = .{};
+    try std.testing.expectEqual(@as(f32, 28), m.control(13));
+    try std.testing.expectEqual(@as(f32, 32), m.control(14));
+    try std.testing.expectEqual(@as(f32, 36), m.control(16));
+    try std.testing.expectEqual(@as(f32, 40), m.control(18));
+    try std.testing.expectEqual(@as(Rgba, 0x3e63ddff), light_palette.get(.accent));
+}

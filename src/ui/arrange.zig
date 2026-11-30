@@ -1,0 +1,319 @@
+//! 给一帧的节点树排版：节点的 Div（档位）按 token 取值换成排版样式，交给弹性盒排版（layout/），算出每个节点的屏幕矩形。
+//!
+//! - 坐标是物理像素：token 的逻辑像素乘 `Metrics.scale`。
+//! - 间距、控件尺寸、圆角是 em：节点的字号由 text.size 决定，没写就继承父节点（同 vue-tsx-pro）。
+//! - 没有子节点、带文字的节点按文字量尺寸（`TextMeasure`，由使用方给：整形做好之前用字形前进宽度的简单实现）。
+//!   有子节点的节点的文字只是标识（测试、读屏用），不显示。
+//! - 顶层节点（没有父节点的）放在一个看不见的根下面：根是视口大小的竖排容器。
+//! - 每帧冷缓存从头排（节点每帧重建，跨帧复用缓存要按 id 对上节点、按组比较失效，见 plan Z6，后面做）。
+const std = @import("std");
+const core_mod = @import("core.zig");
+const layout = @import("layout/root.zig");
+const values = @import("style/values.zig");
+const props = @import("style/props.zig");
+const t = @import("style/tokens.zig");
+const Core = core_mod.Core;
+const Div = props.Div;
+const lt = layout.types;
+
+/// 文字量尺寸（使用方实现）：给定字号（物理像素）和最大宽度，返回文字块的尺寸；max_width 为 null 时不换行
+pub const TextMeasure = struct {
+    ctx: *anyopaque,
+    measure_fn: *const fn (ctx: *anyopaque, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32),
+
+    pub fn measure(m: TextMeasure, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32) {
+        return m.measure_fn(m.ctx, text, font_px, weight, max_width);
+    }
+};
+
+/// 一个节点排版后的矩形（物理像素，相对窗口左上角）
+pub const Box = struct { x: f32, y: f32, w: f32, h: f32 };
+
+/// 一帧的排版结果：数组和节点一一对应（在帧 arena 里，下一帧开始时失效）
+pub const Arranged = struct {
+    boxes: []Box,
+    /// 每个节点的字号（物理像素）：绘制时换算 em 的圆角、文字大小
+    font_px: []f32,
+    /// 每个节点在排版里的布局（内边距、边框、滚动范围等）
+    layouts: []lt.Layout,
+};
+
+/// 排版用的树：实现 layout 的树接口（见 layout/tree.zig 开头）。下标 n（节点数）是看不见的根
+const Tree = struct {
+    core: *Core,
+    metrics: *const values.Metrics,
+    text: TextMeasure,
+    arena: std.mem.Allocator,
+    child_start: []u32,
+    children: []u32,
+    styles: []lt.Style,
+    font_px: []f32,
+    caches: []layout.Cache,
+    unrounded: []lt.Layout,
+    final: []lt.Layout,
+
+    pub fn childCount(tr: *Tree, n: u32) usize {
+        return tr.child_start[n + 1] - tr.child_start[n];
+    }
+    pub fn childAt(tr: *Tree, n: u32, i: usize) u32 {
+        return tr.children[tr.child_start[n] + i];
+    }
+    pub fn style(tr: *Tree, n: u32) *const lt.Style {
+        return &tr.styles[n];
+    }
+    pub fn setUnroundedLayout(tr: *Tree, n: u32, l: lt.Layout) void {
+        tr.unrounded[n] = l;
+    }
+    pub fn unroundedLayout(tr: *Tree, n: u32) lt.Layout {
+        return tr.unrounded[n];
+    }
+    pub fn setFinalLayout(tr: *Tree, n: u32, l: lt.Layout) void {
+        tr.final[n] = l;
+    }
+    pub fn cache(tr: *Tree, n: u32) *layout.Cache {
+        return &tr.caches[n];
+    }
+    pub fn allocator(tr: *Tree) std.mem.Allocator {
+        return tr.arena;
+    }
+    pub fn computeChildLayout(tr: *Tree, n: u32, inputs: lt.LayoutInput) layout.Error!lt.LayoutOutput {
+        return layout.computeCachedLayout(tr, n, inputs);
+    }
+    pub fn measureLeaf(tr: *Tree, n: u32, inputs: lt.LayoutInput) lt.LayoutOutput {
+        const node = tr.core.nodes.items[n];
+        return layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .font_px = tr.font_px[n], .weight = node.props.text.weight });
+    }
+};
+
+const TextLeaf = struct {
+    tree: *Tree,
+    text: []const u8,
+    font_px: f32,
+    weight: t.Weight,
+
+    pub fn measure(m: TextLeaf, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
+        if (m.text.len == 0) return .{ .width = known.width orelse 0, .height = known.height orelse 0 };
+        const max_width: ?f32 = known.width orelse switch (available.width) {
+            .definite => |w| w,
+            // 最小内容宽度：每个换行机会都换（宽度给 0，量出最长的不可断片段）
+            .min_content => 0,
+            .max_content => null,
+        };
+        const s = m.tree.text.measure(m.text, m.font_px, m.weight, max_width);
+        return .{ .width = known.width orelse s.width, .height = known.height orelse s.height };
+    }
+};
+
+/// 排版：节点树 → 每个节点的屏幕矩形
+pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metrics, text: TextMeasure) layout.Error!Arranged {
+    const a = core.arena();
+    const nodes = core.nodes.items;
+    const n: u32 = @intCast(nodes.len);
+    const root = n;
+
+    // 子节点表：按父节点计数、前缀和、填进去（节点按先序追加，子节点保持原来的次序）
+    const child_start = try a.alloc(u32, n + 2);
+    @memset(child_start, 0);
+    for (nodes) |node| child_start[parentOf(node, root) + 1] += 1;
+    for (1..child_start.len) |i| child_start[i] += child_start[i - 1];
+    const children = try a.alloc(u32, n);
+    const fill = try a.dupe(u32, child_start);
+    for (nodes, 0..) |node, i| {
+        const p = parentOf(node, root);
+        children[fill[p]] = @intCast(i);
+        fill[p] += 1;
+    }
+
+    // 字号（先序：父节点总在前面）和样式
+    const font_px = try a.alloc(f32, n + 1);
+    const styles = try a.alloc(lt.Style, n + 1);
+    font_px[root] = metrics.font_size.get(.md) * metrics.scale;
+    for (nodes, 0..) |node, i| {
+        const size = node.props.text.size;
+        font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[parentOf(node, root)];
+        styles[i] = styleOf(node.props, font_px[i], metrics);
+    }
+    styles[root] = .{ .flex_direction = .column, .size = .{ .width = .{ .length = viewport.width }, .height = .{ .length = viewport.height } } };
+
+    const caches = try a.alloc(layout.Cache, n + 1);
+    @memset(caches, .{});
+    const unrounded = try a.alloc(lt.Layout, n + 1);
+    const final = try a.alloc(lt.Layout, n + 1);
+    @memset(final, .{});
+    var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .font_px = font_px, .caches = caches, .unrounded = unrounded, .final = final };
+    try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
+    layout.roundLayout(&tr, root);
+
+    // 相对父节点的位置累加成屏幕坐标（先序）
+    const boxes = try a.alloc(Box, n);
+    for (nodes, 0..) |node, i| {
+        const l = final[i];
+        const p = parentOf(node, root);
+        const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x, boxes[p].y };
+        boxes[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
+    }
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n] };
+}
+
+fn parentOf(node: core_mod.Node, root: u32) u32 {
+    return if (node.parent == core_mod.no_parent) root else node.parent;
+}
+
+/// Div（档位）→ 排版样式（物理像素）。边框宽度虽然在 look 里，但占空间，所以也在这里（状态样式改不了它）
+pub fn styleOf(d: *const Div, font_px: f32, m: *const values.Metrics) lt.Style {
+    const L = d.layout;
+    const em = font_px;
+    var s: lt.Style = .{};
+    // 逃生舱里的像素宽高优先
+    s.size = .{
+        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, em, m),
+        .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, em, m),
+    };
+    s.min_size = .{ .width = lengthAuto(L.min_width, em, m), .height = lengthAuto(L.min_height, em, m) };
+    s.max_size = .{ .width = lengthAuto(L.max_width, em, m), .height = lengthAuto(L.max_height, em, m) };
+    s.aspect_ratio = switch (L.aspect) {
+        .unset => null,
+        .square => 1,
+        .video => 16.0 / 9.0,
+        // 自己定的：wide 取 21:9
+        .wide => 21.0 / 9.0,
+    };
+    s.padding = edges(lt.LengthPercentage, L.padding, em, m);
+    s.margin = edges(lt.LengthPercentageAuto, L.margin, em, m);
+    if (L.position == .absolute) {
+        s.position = .absolute;
+        s.inset = insets(L.inset, em, m);
+    }
+    const bw = m.border_px.get(d.look.border.width) * m.scale;
+    s.border = .splat(.{ .length = bw });
+    // gap 是两个方向的，row_gap 单独改行之间的
+    const gap = m.space_em.get(L.gap) * em;
+    s.gap = .{ .width = .{ .length = gap }, .height = .{ .length = if (L.row_gap != .unset) m.space_em.get(L.row_gap) * em else gap } };
+    s.flex_direction = if (L.direction == .column) .column else .row;
+    if (L.wrap == .on) s.flex_wrap = .wrap;
+    s.align_items = alignItems(L.align_items) orelse .normal;
+    s.align_self = alignItems(L.align_self);
+    s.justify_content = switch (L.justify) {
+        .unset, .start, .stretch => .flex_start,
+        .center => .{ .keyword = .center },
+        .end => .{ .keyword = .flex_end },
+        .between => .{ .keyword = .space_between },
+    };
+    if (L.grow == .on) s.flex_grow = 1;
+    if (L.shrink == .off) s.flex_shrink = 0;
+    s.overflow = switch (L.overflow) {
+        .unset, .visible => .{ .x = .visible, .y = .visible },
+        .clip => .{ .x = .clip, .y = .clip },
+        .scroll_x => .{ .x = .scroll, .y = .clip },
+        .scroll_y => .{ .x = .clip, .y = .scroll },
+        .scroll => .{ .x = .scroll, .y = .scroll },
+    };
+    return s;
+}
+
+fn sizePx(v: t.Size, em: f32, m: *const values.Metrics) f32 {
+    return if (v == .control) m.control(em / m.scale) * m.scale else m.size_em.get(v) * em;
+}
+
+fn dimension(v: t.Size, em: f32, m: *const values.Metrics) lt.Dimension {
+    return switch (v) {
+        .unset, .auto => .auto,
+        .fill => .{ .percent = 1 },
+        else => .{ .length = sizePx(v, em, m) },
+    };
+}
+
+fn lengthAuto(v: t.Size, em: f32, m: *const values.Metrics) lt.LengthPercentageAuto {
+    return switch (v) {
+        .unset, .auto => .auto,
+        .fill => .{ .percent = 1 },
+        else => .{ .length = sizePx(v, em, m) },
+    };
+}
+
+fn edges(comptime T: type, e: props.Edges(t.Space), em: f32, m: *const values.Metrics) lt.Rect(T) {
+    return .{
+        .top = .{ .length = m.space_em.get(e.get(.top)) * em },
+        .right = .{ .length = m.space_em.get(e.get(.right)) * em },
+        .bottom = .{ .length = m.space_em.get(e.get(.bottom)) * em },
+        .left = .{ .length = m.space_em.get(e.get(.left)) * em },
+    };
+}
+
+/// 绝对定位的偏移：没写的边是 auto
+fn insets(e: props.Edges(t.Space), em: f32, m: *const values.Metrics) lt.Rect(lt.LengthPercentageAuto) {
+    const one = struct {
+        fn f(v: t.Space, emv: f32, mm: *const values.Metrics) lt.LengthPercentageAuto {
+            return if (v == .unset) .auto else .{ .length = mm.space_em.get(v) * emv };
+        }
+    }.f;
+    return .{ .top = one(e.get(.top), em, m), .right = one(e.get(.right), em, m), .bottom = one(e.get(.bottom), em, m), .left = one(e.get(.left), em, m) };
+}
+
+fn alignItems(a: t.Align) ?lt.AlignItems {
+    return switch (a) {
+        .unset => null,
+        .start => lt.AlignItems.flex_start,
+        .center => lt.AlignItems.center,
+        .end => lt.AlignItems.flex_end,
+        // between 对交叉轴对齐没有意义，当 stretch
+        .stretch, .between => lt.AlignItems.stretch,
+    };
+}
+
+// ─── 测试 ───
+
+const recipe_mod = @import("style/recipe.zig");
+const meta = @import("style/meta.zig");
+
+/// 测试用的最小组件：竖排的卡片，里面一个标题和一个按钮大小的盒子
+const TestCard = struct {
+    pub const Part = enum {
+        root,
+        title,
+        action,
+        pub const component = "test_card";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = meta.PropsOf(@This());
+    pub const recipe: recipe_mod.Recipe(Part, Look) = .{ .base = .{
+        .root = .{ .layout = .{ .direction = .column, .padding = .{ .all = .md }, .gap = .sm, .align_items = .start }, .look = .{ .border = .{ .width = .xxs } } },
+        .title = .{ .text = .{ .size = .lg } },
+        .action = .{ .layout = .{ .height = .control, .padding = .{ .x = .lg } } },
+    } };
+};
+
+/// 假的文字：每个字节 0.5em 宽，行高 1.25em，不换行
+const FakeText = struct {
+    fn measure(_: *anyopaque, text: []const u8, font_px: f32, _: t.Weight, _: ?f32) lt.Size(f32) {
+        return .{ .width = @as(f32, @floatFromInt(text.len)) * font_px * 0.5, .height = font_px * 1.25 };
+    }
+};
+
+test "排版桥接：档位按 em 换算、字号继承、控件高度取整、有子节点的文字不量" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    c.beginFrame(.{});
+    const props_: TestCard.Props = .{};
+    const el = c.open(TestCard, "卡片标识不显示", &props_, c.recipeParts(@TypeOf(TestCard.recipe), &TestCard.recipe, .{}));
+    el.leaf(.title, "Title");
+    el.leaf(.action, "OK");
+    el.close();
+    c.endFrame();
+    var dummy: u8 = 0;
+    const m: values.Metrics = .{ .scale = 2 };
+    const r = try arrange(&c, .{ .width = 800, .height = 600 }, &m, .{ .ctx = &dummy, .measure_fn = FakeText.measure });
+    const tst = std.testing;
+    // 字号：根继承 md 14 × 2 = 28；标题 lg 16 × 2 = 32
+    try tst.expectEqual(@as(f32, 28), r.font_px[0]);
+    try tst.expectEqual(@as(f32, 32), r.font_px[1]);
+    // 内边距 md = 0.75em = 21，边框 1 × 2 = 2：标题在 (23, 23)，尺寸 5 字 × 16 = 80 宽、高 40
+    try tst.expectEqual(Box{ .x = 23, .y = 23, .w = 80, .h = 40 }, r.boxes[1]);
+    // 按钮：高度 control(14) = 32 × 2 = 64；宽 = 文字 2 × 14 + 左右内边距 lg 1em × 2 = 28 + 56 = 84；在标题下方间距 sm 0.5em = 14
+    try tst.expectEqual(Box{ .x = 23, .y = 23 + 40 + 14, .w = 84, .h = 64 }, r.boxes[2]);
+    // 根：横向拉满视口（看不见的根是竖排 + stretch），高 = 内容 + 内边距 + 边框
+    try tst.expectEqual(@as(f32, 800), r.boxes[0].w);
+    try tst.expectEqual(@as(f32, 23 + 40 + 14 + 64 + 23), r.boxes[0].h);
+}

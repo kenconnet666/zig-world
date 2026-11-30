@@ -6,6 +6,8 @@ const props = @import("style/props.zig");
 const recipe = @import("style/recipe.zig");
 const meta = @import("style/meta.zig");
 const core = @import("core.zig");
+const values = @import("style/values.zig");
+const arrange_mod = @import("arrange.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -51,8 +53,20 @@ pub const Input = core.Input;
 pub const Response = core.Response;
 pub const ProviderScope = core.ProviderScope;
 
+// token 取值和排版
+pub const Rgba = values.Rgba;
+pub const Palette = values.Palette;
+pub const light_palette = values.light_palette;
+pub const Metrics = values.Metrics;
+pub const TextMeasure = arrange_mod.TextMeasure;
+pub const Box = arrange_mod.Box;
+pub const Arranged = arrange_mod.Arranged;
+pub const arrange = arrange_mod.arrange;
+
 test {
     _ = layout;
     _ = props;
     _ = core;
+    _ = values;
+    _ = arrange_mod;
 }
