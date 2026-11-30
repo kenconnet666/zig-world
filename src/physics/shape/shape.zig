@@ -29,6 +29,7 @@ pub const Capsule = @import("convex/capsule.zig").Capsule;
 pub const Cylinder = @import("convex/cylinder.zig").Cylinder;
 pub const Triangle = @import("convex/triangle.zig").Triangle;
 pub const ConvexHull = @import("convex/hull.zig").ConvexHull;
+pub const Mesh = @import("mesh.zig").Mesh;
 
 /// 材质表里的下标（自己定的：Jolt 的 PhysicsMaterial 只有调试名和颜色，摩擦和弹性在物体上，这里只留一个编号）。
 pub const Material = u32;
@@ -78,6 +79,7 @@ pub const Kind = union(enum) {
     cylinder: Cylinder,
     triangle: Triangle,
     convex_hull: ConvexHull,
+    mesh: Mesh,
 };
 
 pub const Type = std.meta.Tag(Kind);
@@ -91,6 +93,7 @@ pub const Settings = union(Type) {
     cylinder: Cylinder.Settings,
     triangle: Triangle.Settings,
     convex_hull: ConvexHull.Settings,
+    mesh: Mesh.Settings,
 };
 
 pub const Shape = struct {

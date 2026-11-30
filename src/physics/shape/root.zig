@@ -14,6 +14,8 @@ pub const Capsule = shape.Capsule;
 pub const Cylinder = shape.Cylinder;
 pub const Triangle = shape.Triangle;
 pub const ConvexHull = shape.ConvexHull;
+pub const Mesh = shape.Mesh;
+pub const mesh = @import("mesh.zig");
 
 pub const support = @import("convex/support.zig");
 pub const MassProperties = @import("mass.zig").MassProperties;
@@ -26,4 +28,5 @@ test {
     _ = @import("scale.zig");
     _ = support;
     _ = @import("tests.zig");
+    _ = @import("mesh_tests.zig");
 }

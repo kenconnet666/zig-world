@@ -7,6 +7,7 @@ const math = @import("math");
 const geometry = @import("../geometry/root.zig");
 const settings_mod = @import("../settings.zig");
 const triangles = @import("triangles.zig");
+const mesh_collide = @import("mesh.zig");
 const shape_root = @import("../shape/root.zig");
 const Shape = shape_root.Shape;
 const query = shape_root.query;
@@ -179,6 +180,9 @@ const Strategy = enum {
     convex_triangle,
     /// 球对三角形（解析求交）
     sphere_triangle,
+    /// 凸形状 / 球对网格
+    convex_mesh,
+    sphere_mesh,
     /// 只有反方向的实现：交换两个形状调用、结果换回来
     reversed,
     /// 还没移植的组合
@@ -195,6 +199,10 @@ fn strategyOf(comptime a: Type, comptime b: Type) Strategy {
     if (a == .sphere and b == .triangle) return .sphere_triangle;
     if (isConvexType(a) and b == .triangle) return .convex_triangle;
     if (a == .triangle and isConvexType(b)) return .reversed;
+    // 网格对网格不支持（和上游一样）
+    if (a == .sphere and b == .mesh) return .sphere_mesh;
+    if (isConvexType(a) and b == .mesh) return .convex_mesh;
+    if (a == .mesh and isConvexType(b)) return .reversed;
     if (isConvexType(a) and isConvexType(b)) return .convex_convex;
     return .unsupported;
 }
@@ -230,6 +238,8 @@ fn collideDispatch(comptime may_reverse: bool, s1: *const Shape, s2: *const Shap
             const t = &s2.kind.triangle;
             col.collide(t.v[0], t.v[1], t.v[2], 0b111, c2.id);
         },
+        .convex_mesh => mesh_collide.collideConvexVsMesh(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector),
+        .sphere_mesh => mesh_collide.collideSphereVsMesh(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector),
         .reversed => if (comptime may_reverse) collideReversed(s1, s2, scale1, scale2, m1, m2, c1, c2, settings, collector, filter) else unreachable,
         .unsupported => std.debug.panic("collideShapeVsShape: unsupported pair {t} vs {t}", .{ s1.shapeType(), s2.shapeType() }),
     }
@@ -256,6 +266,8 @@ fn castDispatch(comptime may_reverse: bool, cast: ShapeCast, settings: ShapeCast
             const t = &s2.kind.triangle;
             caster.castTriangle(t.v[0], t.v[1], t.v[2], 0b111, c2.id);
         },
+        .convex_mesh => mesh_collide.castConvexVsMesh(cast, settings, s2, scale2, m2, c1, c2, collector),
+        .sphere_mesh => mesh_collide.castSphereVsMesh(cast, settings, s2, scale2, m2, c1, c2, collector),
         .reversed => if (comptime may_reverse) castReversed(cast, settings, s2, scale2, filter, m2, c1, c2, collector) else unreachable,
         .unsupported => std.debug.panic("castShapeVsShape: unsupported pair {t} vs {t}", .{ cast.shape.shapeType(), s2.shapeType() }),
     }
