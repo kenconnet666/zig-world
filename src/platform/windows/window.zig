@@ -1,10 +1,10 @@
 //! Windows 的窗口：每个窗口一个窗口线程跑 GetMessageW 循环；引擎线程经命令队列改窗口、经事件队列收事件。
-//! 移植自 world_engine `platform/windows/mod.rs`、`wndproc.rs`、`wake.rs`。
+//! 移植自 world_engine `platform/windows/mod.rs`、`wndproc.rs`。
 //!
 //! 和 Rust 版不同（自己定的）：
 //! - 事件队列是两个缓冲轮换：窗口线程往"待取"里追加，`poll` 换过来交给引擎线程，事件里的文字切片指进这批的文字缓冲，
 //!   活到下一次 `poll`；稳定后每帧不分配；
-//! - 锁用 SRWLOCK、唤醒用自动复位的 Win32 事件对象（平台层本来就是 Windows 专有的，不用 std.Io 的锁）。
+//! - 锁用 SRWLOCK（平台层本来就是 Windows 专有的，不用 std.Io 的锁）。
 const std = @import("std");
 const win = @import("win32.zig");
 const keymap = @import("keymap.zig");
@@ -12,6 +12,7 @@ const frame = @import("frame.zig");
 const settings = @import("settings.zig");
 const clipboard = @import("clipboard.zig");
 const cursors = @import("cursors.zig");
+const wake = @import("wake.zig").wake;
 const root = @import("../root.zig");
 const Allocator = std.mem.Allocator;
 const Atomic = std.atomic.Value;
@@ -19,31 +20,6 @@ const Event = root.Event;
 
 /// 窗口线程收到它就去取命令队列
 const wm_run_commands: win.UINT = win.WM_APP + 1;
-
-// ─── 全局唤醒 ───
-
-var wake_event: Atomic(usize) = .init(0);
-
-fn wakeHandle() win.HANDLE {
-    const cur = wake_event.load(.acquire);
-    if (cur != 0) return @ptrFromInt(cur);
-    // 自动复位：WaitForSingleObject 醒来时自己清掉，睡之前来的唤醒会让下一次等待立刻返回
-    const h = win.CreateEventW(null, 0, 0, null) orelse @panic("CreateEventW failed");
-    if (wake_event.cmpxchgStrong(0, @intFromPtr(h), .acq_rel, .acquire)) |other| {
-        _ = win.CloseHandle(h);
-        return @ptrFromInt(other);
-    }
-    return h;
-}
-
-pub fn wake() void {
-    _ = win.SetEvent(wakeHandle());
-}
-
-/// 等到有事件、有人 wake、或者超时（毫秒；null 一直等）
-pub fn waitEvents(timeout_ms: ?u32) void {
-    _ = win.WaitForSingleObject(wakeHandle(), timeout_ms orelse win.INFINITE);
-}
 
 // ─── 事件缓冲 ───
 

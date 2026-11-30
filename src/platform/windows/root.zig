@@ -1,8 +1,8 @@
 //! Windows 实现（Win32）。对外只有窗口、唤醒；其余文件是实现细节。
 const window = @import("window.zig");
 pub const Window = window.Window;
-pub const waitEvents = window.waitEvents;
-pub const wake = window.wake;
+pub const waitEvents = @import("wake.zig").waitEvents;
+pub const wake = @import("wake.zig").wake;
 pub const systemSettings = @import("settings.zig").read;
 pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
 pub const Collator = @import("collation.zig").Collator;
