@@ -107,6 +107,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_ui_tests.step);
     b.step("test-ui", "只跑界面内核的测试").dependOn(&run_ui_tests.step);
     check(b, check_step, ui);
+    // ─── kit：组件库 ───
+    const kit = b.createModule(.{ .root_source_file = b.path("src/kit/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} });
+    const run_kit_tests = b.addRunArtifact(b.addTest(.{ .root_module = kit, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_kit_tests.step);
+    b.step("test-kit", "只跑组件库的测试").dependOn(&run_kit_tests.step);
+    check(b, check_step, kit);
+
     const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     b.step("bench-layout", "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_layout).step);
 

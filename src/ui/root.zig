@@ -1,7 +1,58 @@
 //! 界面内核（L3）：节点树、属性合并、排版、命中测试、焦点、滚动、浮层、动画、读屏树。不知道有哪些组件（组件库在 kit）。
 //! 见 docs/plan.md Z6。
 pub const layout = @import("layout/root.zig");
+const tokens = @import("style/tokens.zig");
+const props = @import("style/props.zig");
+const recipe = @import("style/recipe.zig");
+const meta = @import("style/meta.zig");
+const core = @import("core.zig");
+
+// 取值（档位 / token，0 号成员 unset 是没写）
+pub const Space = tokens.Space;
+pub const Size = tokens.Size;
+pub const Radius = tokens.Radius;
+pub const Direction = tokens.Direction;
+pub const Align = tokens.Align;
+pub const Switch = tokens.Switch;
+pub const TextSize = tokens.TextSize;
+pub const Weight = tokens.Weight;
+pub const Color = tokens.Color;
+pub const Role = tokens.Role;
+pub const Cursor = tokens.Cursor;
+pub const Tri = tokens.Tri;
+
+// 属性模型
+pub const Div = props.Div;
+pub const KitDiv = props.KitDiv;
+pub const Look = props.Look;
+pub const Flags = props.Flags;
+pub const Omit = props.Omit;
+pub const Extend = props.Extend;
+pub const apply = props.apply;
+pub const isEmpty = props.isEmpty;
+
+// 配方和组件参数
+pub const Recipe = recipe.Recipe;
+pub const Partial = recipe.Partial;
+pub const lookOf = recipe.lookOf;
+pub const axisTable = recipe.axisTable;
+pub const PropsOf = meta.PropsOf;
+pub const ThemeOf = meta.ThemeOf;
+pub const PatchOf = meta.PatchOf;
+pub const Lang = meta.Lang;
+pub const propsDoc = meta.propsDoc;
+
+// 内核
+pub const Core = core.Core;
+pub const El = core.El;
+pub const Scope = core.Scope;
+pub const Node = core.Node;
+pub const Input = core.Input;
+pub const Response = core.Response;
+pub const ProviderScope = core.ProviderScope;
 
 test {
     _ = layout;
+    _ = props;
+    _ = core;
 }

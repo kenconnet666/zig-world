@@ -1,0 +1,150 @@
+//! 组件库（L4）：组件登记表、由它生成的主题 / provider 补丁类型、带组件方法的 `Ui`（包住内核的 `ui.Core`）。
+//! 新组件：加文件、在 `components` 登记、在 `Ui` 上挂方法。
+//! 现在的组件是原型搬来的（prototypes/ui-sketch），验证内核的合并规则用；正式组件按 docs/components.md 对照 vue-tsx-pro 重写（Z8～Z11）。
+const std = @import("std");
+const ui = @import("ui");
+
+pub const button = @import("button.zig");
+pub const button_group = @import("button_group.zig");
+pub const card = @import("card.zig");
+pub const text_field = @import("text_field.zig");
+pub const collapsible = @import("collapsible.zig");
+pub const virtual_list = @import("virtual_list.zig");
+pub const data_table = @import("data_table.zig");
+pub const property_grid = @import("property_grid.zig");
+pub const text = @import("text.zig");
+
+/// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid };
+
+/// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
+pub const Theme = ui.ThemeOf(components);
+pub const Patch = ui.PatchOf(components);
+
+/// 组件库自己的界面文字
+pub const Msg = enum { clear, loading, expand, collapse, empty, sort_ascending, sort_descending };
+pub const Lang = ui.Lang(Msg);
+
+pub const zh_cn: Lang = .init(.{
+    .clear = "清除",
+    .loading = "加载中",
+    .expand = "展开",
+    .collapse = "收起",
+    .empty = "暂无数据",
+    .sort_ascending = "升序",
+    .sort_descending = "降序",
+});
+
+pub const en_us: Lang = .init(.{
+    .clear = "Clear",
+    .loading = "Loading",
+    .expand = "Expand",
+    .collapse = "Collapse",
+    .empty = "No data",
+    .sort_ascending = "Ascending",
+    .sort_descending = "Descending",
+});
+
+/// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
+pub const Ui = struct {
+    core: ui.Core,
+    theme: *const Theme,
+    /// 主题里哪些组件没有定制（换主题时算一次，按登记表的顺序）：没定制时不参与合并
+    theme_empty: [components.len]bool = undefined,
+    lang: *const Lang,
+
+    // ─── 组件 ───
+    pub const button = @import("button.zig").button;
+    pub const buttonGroup = button_group.buttonGroup;
+    pub const card = @import("card.zig").card;
+    pub const textField = text_field.textField;
+    pub const collapsible = @import("collapsible.zig").collapsible;
+    pub const virtualList = virtual_list.virtualList;
+    pub const dataTable = data_table.dataTable;
+    pub const propertyGrid = property_grid.propertyGrid;
+    pub const text = @import("text.zig").text;
+
+    pub fn init(allocator: std.mem.Allocator, theme: *const Theme, lang: *const Lang) Ui {
+        var u: Ui = .{ .core = .init(allocator), .theme = theme, .lang = lang };
+        u.setTheme(theme);
+        return u;
+    }
+
+    pub fn deinit(u: *Ui) void {
+        u.core.deinit();
+    }
+
+    /// 换主题：配方缓存不受影响（主题的定制叠在缓存之后）
+    pub fn setTheme(u: *Ui, theme: *const Theme) void {
+        u.theme = theme;
+        inline for (components, 0..) |C, i| u.theme_empty[i] = ui.isEmpty(@field(theme, C.Part.component));
+    }
+
+    pub fn beginFrame(u: *Ui, frame_input: ui.Input) void {
+        u.core.beginFrame(frame_input);
+    }
+
+    pub fn endFrame(u: *Ui) void {
+        u.core.endFrame();
+    }
+
+    /// 组件参数的前三层：主题 → provider（外到内）→ 调用方写的
+    pub fn resolve(u: *Ui, comptime C: type, explicit: C.Props) C.Props {
+        return u.core.resolveWith(C, u.themeLayer(C), explicit);
+    }
+
+    fn themeLayer(u: *const Ui, comptime C: type) ?*const C.Props {
+        // 按行类型生成的组件（数据表）不在登记表里
+        inline for (components, 0..) |K, i| if (K == C) return if (u.theme_empty[i]) null else &@field(u.theme, C.Part.component);
+        return null;
+    }
+
+    /// 覆盖一棵子树里组件的属性：`const p = u.provider(.{ .button = .{ .variant = .ghost } }); defer p.end();`
+    /// 补丁的写法和主题、组件参数完全一样；嵌套时内层盖外层
+    pub fn provider(u: *Ui, patch: Patch) ui.ProviderScope {
+        const scope = u.core.providerScope();
+        inline for (components) |C| {
+            if (@field(patch, C.Part.component)) |p| u.core.providePatch(C.Props, p);
+        }
+        return scope;
+    }
+
+    pub fn t(u: *const Ui, m: Msg) []const u8 {
+        return u.lang.get(m);
+    }
+
+    // ─── 转给内核（组件代码用）───
+
+    pub fn open(u: *Ui, comptime C: type, label: []const u8, m: *const C.Props, parts: *const std.enums.EnumArray(C.Part, ui.Div)) ui.El(C) {
+        return u.core.open(C, label, m, parts);
+    }
+    pub fn recipeParts(u: *Ui, comptime R: type, comptime r: *const R, sel: R.Selection) *const std.enums.EnumArray(R.Part, ui.Div) {
+        return u.core.recipeParts(R, r, sel);
+    }
+    pub fn provide(u: *Ui, comptime T: type, value: T) void {
+        u.core.provide(T, value);
+    }
+    pub fn state(u: *Ui, comptime T: type, id: u64, init_value: T) *T {
+        return u.core.state(T, id, init_value);
+    }
+    pub fn key(u: *Ui, k: anytype) *Ui {
+        _ = u.core.key(k);
+        return u;
+    }
+    pub fn fmt(u: *Ui, comptime f: []const u8, args: anytype) []const u8 {
+        return u.core.fmt(f, args);
+    }
+    pub fn input(u: *const Ui) *const ui.Input {
+        return &u.core.input;
+    }
+    pub fn gpa(u: *const Ui) std.mem.Allocator {
+        return u.core.gpa;
+    }
+    pub fn nodes(u: *Ui) []ui.Node {
+        return u.core.nodes.items;
+    }
+};
+
+test {
+    _ = @import("tests.zig");
+}
