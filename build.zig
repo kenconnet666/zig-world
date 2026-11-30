@@ -58,6 +58,25 @@ pub fn build(b: *std.Build) void {
     run_window_log.addPassthruArgs();
     b.step("run-window-log", "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）").dependOn(&run_window_log.step);
 
+    // ─── gpu：图形接口层（现在只有 Vulkan 1.4） ───
+    const gpu = b.createModule(.{ .root_source_file = b.path("src/gpu/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "platform", .module = platform }} });
+    const run_gpu_tests = b.addRunArtifact(b.addTest(.{ .root_module = gpu, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_gpu_tests.step);
+    b.step("test-gpu", "只跑图形层的测试").dependOn(&run_gpu_tests.step);
+    check(b, check_step, gpu);
+
+    // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
+    const gen_vk_module = b.createModule(.{ .root_source_file = b.path("tools/gen/vk/main.zig"), .target = target, .optimize = optimize });
+    const gen_vk = b.addExecutable(.{ .name = "gen-vk", .root_module = gen_vk_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const run_gen_vk = b.addRunArtifact(gen_vk);
+    // 在仓库根目录跑，参数写相对路径（0.17.1 没有 b.pathFromRoot）
+    run_gen_vk.setCwd(b.path("."));
+    run_gen_vk.addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
+    b.step("gen-vk", "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig").dependOn(&run_gen_vk.step);
+    const run_gen_tests = b.addRunArtifact(b.addTest(.{ .root_module = gen_vk_module, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_gen_tests.step);
+    check(b, check_step, gen_vk_module);
+
     // ─── physics：Jolt 的 Zig 移植（docs/design/physics.md），纯 Zig，走自带后端、可以增量编译 ───
     const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "math", .module = math }} });
     const run_physics_tests = b.addRunArtifact(b.addTest(.{ .root_module = physics, .use_llvm = !self_hosted, .use_lld = !self_hosted }));

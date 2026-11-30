@@ -138,6 +138,8 @@ zig-world/
 - 实例、设备（只认本机这一档特性：动态渲染、同步 2、描述符缓冲 / 描述符堆、缓冲设备地址、光线查询、mesh shader）、交换链（FIFO_LATEST_READY，没有 MAILBOX）、显存分配（移植 WorldEngine C# 版的分配器思路）、bindless 表、上传环、延迟销毁、时间戳查询。
 - 着色器：Slang 编 SPIR-V；先用 `slangc` 工具，Z7 换进程内（Slang 的 COM 式接口从 Zig 调）。
 - 验收：4K 全屏 120 Hz 清屏 + 三角形，帧时间稳定；验证层 0 报错。
+- [x] 绑定：`tools/gen/vk`（自己写的 XML 解析 + 选取 + 生成）从 `third_party/vulkan/vk.xml` 生成 `src/gpu/vulkan/vk.zig`（核心 1.4 + 20 个扩展，1 万行，生成结果进仓库、两次生成完全一致）；结构体大小对照 C 头文件；加载器（vulkan-1.dll → vkGetInstanceProcAddr → 三张函数表）在真驱动上建了实例。
+- [ ] 实例和设备的封装、交换链、清屏 + 三角形、显存分配、bindless、上传环、延迟销毁、时间戳、Slang。
 
 ### Z4 文字（约 4 天）
 - OpenType 解析（cmap、glyf、CFF、hmtx、GSUB、GPOS、名称表）：自己写，参考 fontations（Rust）、stb_truetype（C）。

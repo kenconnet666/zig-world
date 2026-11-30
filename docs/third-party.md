@@ -18,8 +18,8 @@
 
 | 名字 | 是什么 | 上游语言 | 用法 | 阶段 | 本机参考 |
 |---|---|---|---|---|---|
-| Vulkan-Headers（vk.xml） | Vulkan 注册表 | XML | 数据进仓库，生成 Zig 绑定 | Z3 | `C:\VulkanSDK\1.4.363.1\share\vulkan\registry\vk.xml`、`C:\code\refs\Vulkan-Headers` |
-| vulkan-zig | vk.xml → Zig 绑定的生成器 | Zig | 克隆进仓库，裁剪成 `tools/gen/vk`（它跟随 Zig 主线，要改到 0.17.1） | Z3 | 待克隆 |
+| Vulkan-Headers（vk.xml） | Vulkan 注册表 | XML | **已进 `third_party/vulkan`**（1.4.363，见其 UPSTREAM.md），`tools/gen/vk` 生成 `src/gpu/vulkan/vk.zig` | Z3 | `C:\VulkanSDK\1.4.363.1\share\vulkan\registry\vk.xml`、`C:\code\refs\Vulkan-Headers` |
+| vk.xml → Zig 的生成器 | 绑定生成 | Zig | **自己写的 `tools/gen/vk`**（自己定的：原定裁剪 vulkan-zig，但要从网上克隆；对照本机 ash 的生成器和规范写，约 1000 行） | Z3 | `C:\code\refs\ash\generator` |
 | volk | Vulkan 函数加载 | C | 移植成 Zig（很小） | Z3 | `C:\code\refs\volk` |
 | Slang | 着色器编译器 | C++ | 外部工具 + 进程内调 `slang.dll` | Z3、Z7 | `C:\code\tools\slang` |
 | kb_text_shape | 文字整形（单头文件） | C | 移植成 Zig；许可待核对 | Z4 | 待克隆 |
