@@ -1,6 +1,26 @@
 //! Vulkan 1.4 实现（只做本机这一档：AMD RX 9070 GRE）。`vk.zig` 是生成的绑定。
 pub const vk = @import("vk.zig");
 pub const Library = @import("loader.zig").Library;
+const device = @import("device.zig");
+pub const Device = device.Device;
+pub const Caps = device.Caps;
+pub const Error = device.Error;
+pub const check = device.check;
+const swapchain = @import("swapchain.zig");
+pub const Swapchain = swapchain.Swapchain;
+pub const PresentMode = swapchain.PresentMode;
+const frame = @import("frame.zig");
+pub const FrameLoop = frame.FrameLoop;
+pub const Frame = frame.Frame;
+pub const FrameStats = frame.FrameStats;
+pub const frames_in_flight = frame.frames_in_flight;
+pub const imageBarrier = frame.imageBarrier;
+
+test {
+    _ = device;
+    _ = swapchain;
+    _ = frame;
+}
 
 const std = @import("std");
 

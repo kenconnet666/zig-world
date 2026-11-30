@@ -76,6 +76,8 @@ pub const khr_present_wait_2_spec_version: comptime_int = 1;
 pub const khr_present_wait_2_extension_name: [:0]const u8 = "VK_KHR_present_wait2";
 pub const ext_debug_utils_spec_version: comptime_int = 2;
 pub const ext_debug_utils_extension_name: [:0]const u8 = "VK_EXT_debug_utils";
+pub const ext_layer_settings_spec_version: comptime_int = 2;
+pub const ext_layer_settings_extension_name: [:0]const u8 = "VK_EXT_layer_settings";
 pub const ext_memory_budget_spec_version: comptime_int = 1;
 pub const ext_memory_budget_extension_name: [:0]const u8 = "VK_EXT_memory_budget";
 pub const ext_memory_priority_spec_version: comptime_int = 1;
@@ -5523,6 +5525,7 @@ pub const StructureType = enum(i32) {
     debug_utils_label_ext = 1000128002,
     debug_utils_messenger_callback_data_ext = 1000128003,
     debug_utils_messenger_create_info_ext = 1000128004,
+    layer_settings_create_info_ext = 1000496000,
     physical_device_memory_budget_properties_ext = 1000237000,
     physical_device_memory_priority_features_ext = 1000238000,
     memory_priority_allocate_info_ext = 1000238001,
@@ -5791,6 +5794,17 @@ pub const ShaderFloatControlsIndependence = enum(i32) {
     none = 2,
     _,
 };
+pub const LayerSettingTypeEXT = enum(i32) {
+    bool32 = 0,
+    int32 = 1,
+    int64 = 2,
+    uint32 = 3,
+    uint64 = 4,
+    float32 = 5,
+    float64 = 6,
+    string = 7,
+    _,
+};
 pub const VendorId = enum(i32) {
     khronos = 65536,
     viv = 65537,
@@ -5898,21 +5912,21 @@ pub const PhysicalDeviceProperties = extern struct {
     driver_version: u32 = 0,
     vendor_id: u32 = 0,
     device_id: u32 = 0,
-    device_type: PhysicalDeviceType,
-    device_name: [max_physical_device_name_size]u8,
-    pipeline_cache_uuid: [uuid_size]u8,
-    limits: PhysicalDeviceLimits,
-    sparse_properties: PhysicalDeviceSparseProperties,
+    device_type: PhysicalDeviceType = std.mem.zeroes(PhysicalDeviceType),
+    device_name: [max_physical_device_name_size]u8 = std.mem.zeroes([max_physical_device_name_size]u8),
+    pipeline_cache_uuid: [uuid_size]u8 = std.mem.zeroes([uuid_size]u8),
+    limits: PhysicalDeviceLimits = std.mem.zeroes(PhysicalDeviceLimits),
+    sparse_properties: PhysicalDeviceSparseProperties = std.mem.zeroes(PhysicalDeviceSparseProperties),
 };
 pub const ExtensionProperties = extern struct {
-    extension_name: [max_extension_name_size]u8,
+    extension_name: [max_extension_name_size]u8 = std.mem.zeroes([max_extension_name_size]u8),
     spec_version: u32 = 0,
 };
 pub const LayerProperties = extern struct {
-    layer_name: [max_extension_name_size]u8,
+    layer_name: [max_extension_name_size]u8 = std.mem.zeroes([max_extension_name_size]u8),
     spec_version: u32 = 0,
     implementation_version: u32 = 0,
-    description: [max_description_size]u8,
+    description: [max_description_size]u8 = std.mem.zeroes([max_description_size]u8),
 };
 pub const ApplicationInfo = extern struct {
     s_type: StructureType = .application_info,
@@ -5965,13 +5979,13 @@ pub const QueueFamilyProperties = extern struct {
     queue_flags: QueueFlags = .{},
     queue_count: u32 = 0,
     timestamp_valid_bits: u32 = 0,
-    min_image_transfer_granularity: Extent3D,
+    min_image_transfer_granularity: Extent3D = std.mem.zeroes(Extent3D),
 };
 pub const PhysicalDeviceMemoryProperties = extern struct {
     memory_type_count: u32 = 0,
-    memory_types: [max_memory_types]MemoryType,
+    memory_types: [max_memory_types]MemoryType = std.mem.zeroes([max_memory_types]MemoryType),
     memory_heap_count: u32 = 0,
-    memory_heaps: [max_memory_heaps]MemoryHeap,
+    memory_heaps: [max_memory_heaps]MemoryHeap = std.mem.zeroes([max_memory_heaps]MemoryHeap),
 };
 pub const MemoryAllocateInfo = extern struct {
     s_type: StructureType = .memory_allocate_info,
@@ -5986,11 +6000,11 @@ pub const MemoryRequirements = extern struct {
 };
 pub const SparseImageFormatProperties = extern struct {
     aspect_mask: ImageAspectFlags = .{},
-    image_granularity: Extent3D,
+    image_granularity: Extent3D = std.mem.zeroes(Extent3D),
     flags: SparseImageFormatFlags = .{},
 };
 pub const SparseImageMemoryRequirements = extern struct {
-    format_properties: SparseImageFormatProperties,
+    format_properties: SparseImageFormatProperties = std.mem.zeroes(SparseImageFormatProperties),
     image_mip_tail_first_lod: u32 = 0,
     image_mip_tail_size: DeviceSize = 0,
     image_mip_tail_offset: DeviceSize = 0,
@@ -6017,7 +6031,7 @@ pub const FormatProperties = extern struct {
     buffer_features: FormatFeatureFlags = .{},
 };
 pub const ImageFormatProperties = extern struct {
-    max_extent: Extent3D,
+    max_extent: Extent3D = std.mem.zeroes(Extent3D),
     max_mip_levels: u32 = 0,
     max_array_layers: u32 = 0,
     sample_counts: SampleCountFlags = .{},
@@ -6337,7 +6351,7 @@ pub const PipelineInputAssemblyStateCreateInfo = extern struct {
     p_next: ?*const anyopaque = null,
     flags: PipelineInputAssemblyStateCreateFlags = .{},
     topology: PrimitiveTopology,
-    primitive_restart_enable: Bool32,
+    primitive_restart_enable: Bool32 = FALSE,
 };
 pub const PipelineTessellationStateCreateInfo = extern struct {
     s_type: StructureType = .pipeline_tessellation_state_create_info,
@@ -6358,12 +6372,12 @@ pub const PipelineRasterizationStateCreateInfo = extern struct {
     s_type: StructureType = .pipeline_rasterization_state_create_info,
     p_next: ?*const anyopaque = null,
     flags: PipelineRasterizationStateCreateFlags = .{},
-    depth_clamp_enable: Bool32,
-    rasterizer_discard_enable: Bool32,
+    depth_clamp_enable: Bool32 = FALSE,
+    rasterizer_discard_enable: Bool32 = FALSE,
     polygon_mode: PolygonMode,
     cull_mode: CullModeFlags = .{},
     front_face: FrontFace,
-    depth_bias_enable: Bool32,
+    depth_bias_enable: Bool32 = FALSE,
     depth_bias_constant_factor: f32,
     depth_bias_clamp: f32,
     depth_bias_slope_factor: f32,
@@ -6374,14 +6388,14 @@ pub const PipelineMultisampleStateCreateInfo = extern struct {
     p_next: ?*const anyopaque = null,
     flags: PipelineMultisampleStateCreateFlags = .{},
     rasterization_samples: SampleCountFlags,
-    sample_shading_enable: Bool32,
+    sample_shading_enable: Bool32 = FALSE,
     min_sample_shading: f32,
     p_sample_mask: ?[*]const SampleMask = null,
-    alpha_to_coverage_enable: Bool32,
-    alpha_to_one_enable: Bool32,
+    alpha_to_coverage_enable: Bool32 = FALSE,
+    alpha_to_one_enable: Bool32 = FALSE,
 };
 pub const PipelineColorBlendAttachmentState = extern struct {
-    blend_enable: Bool32,
+    blend_enable: Bool32 = FALSE,
     src_color_blend_factor: BlendFactor,
     dst_color_blend_factor: BlendFactor,
     color_blend_op: BlendOp,
@@ -6394,7 +6408,7 @@ pub const PipelineColorBlendStateCreateInfo = extern struct {
     s_type: StructureType = .pipeline_color_blend_state_create_info,
     p_next: ?*const anyopaque = null,
     flags: PipelineColorBlendStateCreateFlags = .{},
-    logic_op_enable: Bool32,
+    logic_op_enable: Bool32 = FALSE,
     logic_op: LogicOp,
     attachment_count: u32 = 0,
     p_attachments: ?[*]const PipelineColorBlendAttachmentState = null,
@@ -6420,11 +6434,11 @@ pub const PipelineDepthStencilStateCreateInfo = extern struct {
     s_type: StructureType = .pipeline_depth_stencil_state_create_info,
     p_next: ?*const anyopaque = null,
     flags: PipelineDepthStencilStateCreateFlags = .{},
-    depth_test_enable: Bool32,
-    depth_write_enable: Bool32,
+    depth_test_enable: Bool32 = FALSE,
+    depth_write_enable: Bool32 = FALSE,
     depth_compare_op: CompareOp,
-    depth_bounds_test_enable: Bool32,
-    stencil_test_enable: Bool32,
+    depth_bounds_test_enable: Bool32 = FALSE,
+    stencil_test_enable: Bool32 = FALSE,
     front: StencilOpState,
     back: StencilOpState,
     min_depth_bounds: f32,
@@ -6490,14 +6504,14 @@ pub const SamplerCreateInfo = extern struct {
     address_mode_v: SamplerAddressMode,
     address_mode_w: SamplerAddressMode,
     mip_lod_bias: f32,
-    anisotropy_enable: Bool32,
+    anisotropy_enable: Bool32 = FALSE,
     max_anisotropy: f32,
-    compare_enable: Bool32,
+    compare_enable: Bool32 = FALSE,
     compare_op: CompareOp,
     min_lod: f32,
     max_lod: f32,
     border_color: BorderColor,
-    unnormalized_coordinates: Bool32,
+    unnormalized_coordinates: Bool32 = FALSE,
 };
 pub const CommandPoolCreateInfo = extern struct {
     s_type: StructureType = .command_pool_create_info,
@@ -6518,7 +6532,7 @@ pub const CommandBufferInheritanceInfo = extern struct {
     render_pass: RenderPass = .null_handle,
     subpass: u32,
     framebuffer: Framebuffer = .null_handle,
-    occlusion_query_enable: Bool32,
+    occlusion_query_enable: Bool32 = FALSE,
     query_flags: QueryControlFlags = .{},
     pipeline_statistics: QueryPipelineStatisticFlags = .{},
 };
@@ -6613,61 +6627,61 @@ pub const FenceCreateInfo = extern struct {
     flags: FenceCreateFlags = .{},
 };
 pub const PhysicalDeviceFeatures = extern struct {
-    robust_buffer_access: Bool32,
-    full_draw_index_uint32: Bool32,
-    image_cube_array: Bool32,
-    independent_blend: Bool32,
-    geometry_shader: Bool32,
-    tessellation_shader: Bool32,
-    sample_rate_shading: Bool32,
-    dual_src_blend: Bool32,
-    logic_op: Bool32,
-    multi_draw_indirect: Bool32,
-    draw_indirect_first_instance: Bool32,
-    depth_clamp: Bool32,
-    depth_bias_clamp: Bool32,
-    fill_mode_non_solid: Bool32,
-    depth_bounds: Bool32,
-    wide_lines: Bool32,
-    large_points: Bool32,
-    alpha_to_one: Bool32,
-    multi_viewport: Bool32,
-    sampler_anisotropy: Bool32,
-    texture_compression_etc2: Bool32,
-    texture_compression_astc_ldr: Bool32,
-    texture_compression_bc: Bool32,
-    occlusion_query_precise: Bool32,
-    pipeline_statistics_query: Bool32,
-    vertex_pipeline_stores_and_atomics: Bool32,
-    fragment_stores_and_atomics: Bool32,
-    shader_tessellation_and_geometry_point_size: Bool32,
-    shader_image_gather_extended: Bool32,
-    shader_storage_image_extended_formats: Bool32,
-    shader_storage_image_multisample: Bool32,
-    shader_storage_image_read_without_format: Bool32,
-    shader_storage_image_write_without_format: Bool32,
-    shader_uniform_buffer_array_dynamic_indexing: Bool32,
-    shader_sampled_image_array_dynamic_indexing: Bool32,
-    shader_storage_buffer_array_dynamic_indexing: Bool32,
-    shader_storage_image_array_dynamic_indexing: Bool32,
-    shader_clip_distance: Bool32,
-    shader_cull_distance: Bool32,
-    shader_float64: Bool32,
-    shader_int64: Bool32,
-    shader_int16: Bool32,
-    shader_resource_residency: Bool32,
-    shader_resource_min_lod: Bool32,
-    sparse_binding: Bool32,
-    sparse_residency_buffer: Bool32,
-    sparse_residency_image2_d: Bool32,
-    sparse_residency_image3_d: Bool32,
-    sparse_residency2_samples: Bool32,
-    sparse_residency4_samples: Bool32,
-    sparse_residency8_samples: Bool32,
-    sparse_residency16_samples: Bool32,
-    sparse_residency_aliased: Bool32,
-    variable_multisample_rate: Bool32,
-    inherited_queries: Bool32,
+    robust_buffer_access: Bool32 = FALSE,
+    full_draw_index_uint32: Bool32 = FALSE,
+    image_cube_array: Bool32 = FALSE,
+    independent_blend: Bool32 = FALSE,
+    geometry_shader: Bool32 = FALSE,
+    tessellation_shader: Bool32 = FALSE,
+    sample_rate_shading: Bool32 = FALSE,
+    dual_src_blend: Bool32 = FALSE,
+    logic_op: Bool32 = FALSE,
+    multi_draw_indirect: Bool32 = FALSE,
+    draw_indirect_first_instance: Bool32 = FALSE,
+    depth_clamp: Bool32 = FALSE,
+    depth_bias_clamp: Bool32 = FALSE,
+    fill_mode_non_solid: Bool32 = FALSE,
+    depth_bounds: Bool32 = FALSE,
+    wide_lines: Bool32 = FALSE,
+    large_points: Bool32 = FALSE,
+    alpha_to_one: Bool32 = FALSE,
+    multi_viewport: Bool32 = FALSE,
+    sampler_anisotropy: Bool32 = FALSE,
+    texture_compression_etc2: Bool32 = FALSE,
+    texture_compression_astc_ldr: Bool32 = FALSE,
+    texture_compression_bc: Bool32 = FALSE,
+    occlusion_query_precise: Bool32 = FALSE,
+    pipeline_statistics_query: Bool32 = FALSE,
+    vertex_pipeline_stores_and_atomics: Bool32 = FALSE,
+    fragment_stores_and_atomics: Bool32 = FALSE,
+    shader_tessellation_and_geometry_point_size: Bool32 = FALSE,
+    shader_image_gather_extended: Bool32 = FALSE,
+    shader_storage_image_extended_formats: Bool32 = FALSE,
+    shader_storage_image_multisample: Bool32 = FALSE,
+    shader_storage_image_read_without_format: Bool32 = FALSE,
+    shader_storage_image_write_without_format: Bool32 = FALSE,
+    shader_uniform_buffer_array_dynamic_indexing: Bool32 = FALSE,
+    shader_sampled_image_array_dynamic_indexing: Bool32 = FALSE,
+    shader_storage_buffer_array_dynamic_indexing: Bool32 = FALSE,
+    shader_storage_image_array_dynamic_indexing: Bool32 = FALSE,
+    shader_clip_distance: Bool32 = FALSE,
+    shader_cull_distance: Bool32 = FALSE,
+    shader_float64: Bool32 = FALSE,
+    shader_int64: Bool32 = FALSE,
+    shader_int16: Bool32 = FALSE,
+    shader_resource_residency: Bool32 = FALSE,
+    shader_resource_min_lod: Bool32 = FALSE,
+    sparse_binding: Bool32 = FALSE,
+    sparse_residency_buffer: Bool32 = FALSE,
+    sparse_residency_image2_d: Bool32 = FALSE,
+    sparse_residency_image3_d: Bool32 = FALSE,
+    sparse_residency2_samples: Bool32 = FALSE,
+    sparse_residency4_samples: Bool32 = FALSE,
+    sparse_residency8_samples: Bool32 = FALSE,
+    sparse_residency16_samples: Bool32 = FALSE,
+    sparse_residency_aliased: Bool32 = FALSE,
+    variable_multisample_rate: Bool32 = FALSE,
+    inherited_queries: Bool32 = FALSE,
 };
 pub const PhysicalDeviceSparseProperties = extern struct {
     residency_standard2_d_block_shape: Bool32 = 0,
@@ -6729,9 +6743,9 @@ pub const PhysicalDeviceLimits = extern struct {
     max_fragment_dual_src_attachments: u32 = 0,
     max_fragment_combined_output_resources: u32 = 0,
     max_compute_shared_memory_size: u32 = 0,
-    max_compute_work_group_count: [3]u32,
+    max_compute_work_group_count: [3]u32 = std.mem.zeroes([3]u32),
     max_compute_work_group_invocations: u32 = 0,
-    max_compute_work_group_size: [3]u32,
+    max_compute_work_group_size: [3]u32 = std.mem.zeroes([3]u32),
     sub_pixel_precision_bits: u32 = 0,
     sub_texel_precision_bits: u32 = 0,
     mipmap_precision_bits: u32 = 0,
@@ -6740,8 +6754,8 @@ pub const PhysicalDeviceLimits = extern struct {
     max_sampler_lod_bias: f32 = 0,
     max_sampler_anisotropy: f32 = 0,
     max_viewports: u32 = 0,
-    max_viewport_dimensions: [2]u32,
-    viewport_bounds_range: [2]f32,
+    max_viewport_dimensions: [2]u32 = std.mem.zeroes([2]u32),
+    viewport_bounds_range: [2]f32 = std.mem.zeroes([2]f32),
     viewport_sub_pixel_bits: u32 = 0,
     min_memory_map_alignment: usize = 0,
     min_texel_buffer_offset_alignment: DeviceSize = 0,
@@ -6774,8 +6788,8 @@ pub const PhysicalDeviceLimits = extern struct {
     max_cull_distances: u32 = 0,
     max_combined_clip_and_cull_distances: u32 = 0,
     discrete_queue_priorities: u32 = 0,
-    point_size_range: [2]f32,
-    line_width_range: [2]f32,
+    point_size_range: [2]f32 = std.mem.zeroes([2]f32),
+    line_width_range: [2]f32 = std.mem.zeroes([2]f32),
     point_size_granularity: f32 = 0,
     line_width_granularity: f32 = 0,
     strict_lines: Bool32 = 0,
@@ -6840,9 +6854,9 @@ pub const SubmitInfo = extern struct {
 pub const SurfaceCapabilitiesKHR = extern struct {
     min_image_count: u32 = 0,
     max_image_count: u32 = 0,
-    current_extent: Extent2D,
-    min_image_extent: Extent2D,
-    max_image_extent: Extent2D,
+    current_extent: Extent2D = std.mem.zeroes(Extent2D),
+    min_image_extent: Extent2D = std.mem.zeroes(Extent2D),
+    max_image_extent: Extent2D = std.mem.zeroes(Extent2D),
     max_image_array_layers: u32 = 0,
     supported_transforms: SurfaceTransformFlagsKHR = .{},
     current_transform: SurfaceTransformFlagsKHR = .{},
@@ -6857,8 +6871,8 @@ pub const Win32SurfaceCreateInfoKHR = extern struct {
     hwnd: *anyopaque,
 };
 pub const SurfaceFormatKHR = extern struct {
-    format: Format,
-    color_space: ColorSpaceKHR,
+    format: Format = std.mem.zeroes(Format),
+    color_space: ColorSpaceKHR = std.mem.zeroes(ColorSpaceKHR),
 };
 pub const SwapchainCreateInfoKHR = extern struct {
     s_type: StructureType = .swapchain_create_info_khr,
@@ -6877,7 +6891,7 @@ pub const SwapchainCreateInfoKHR = extern struct {
     pre_transform: SurfaceTransformFlagsKHR,
     composite_alpha: CompositeAlphaFlagsKHR,
     present_mode: PresentModeKHR,
-    clipped: Bool32,
+    clipped: Bool32 = FALSE,
     old_swapchain: SwapchainKHR = .null_handle,
 };
 pub const PresentInfoKHR = extern struct {
@@ -6889,6 +6903,19 @@ pub const PresentInfoKHR = extern struct {
     p_swapchains: ?[*]const SwapchainKHR = null,
     p_image_indices: ?[*]const u32 = null,
     p_results: ?[*]Result = null,
+};
+pub const LayerSettingsCreateInfoEXT = extern struct {
+    s_type: StructureType = .layer_settings_create_info_ext,
+    p_next: ?*const anyopaque = null,
+    setting_count: u32 = 0,
+    p_settings: ?[*]const LayerSettingEXT = null,
+};
+pub const LayerSettingEXT = extern struct {
+    p_layer_name: ?[*:0]const u8 = null,
+    p_setting_name: ?[*:0]const u8 = null,
+    type: LayerSettingTypeEXT,
+    value_count: u32 = 0,
+    p_values: ?*const anyopaque = null,
 };
 pub const DevicePrivateDataCreateInfo = extern struct {
     s_type: StructureType = .device_private_data_create_info,
@@ -6903,7 +6930,7 @@ pub const PrivateDataSlotCreateInfo = extern struct {
 pub const PhysicalDevicePrivateDataFeatures = extern struct {
     s_type: StructureType = .physical_device_private_data_features,
     p_next: ?*anyopaque = null,
-    private_data: Bool32,
+    private_data: Bool32 = FALSE,
 };
 pub const PhysicalDeviceFeatures2 = extern struct {
     s_type: StructureType = .physical_device_features_2,
@@ -6913,17 +6940,17 @@ pub const PhysicalDeviceFeatures2 = extern struct {
 pub const PhysicalDeviceProperties2 = extern struct {
     s_type: StructureType = .physical_device_properties_2,
     p_next: ?*anyopaque = null,
-    properties: PhysicalDeviceProperties,
+    properties: PhysicalDeviceProperties = std.mem.zeroes(PhysicalDeviceProperties),
 };
 pub const FormatProperties2 = extern struct {
     s_type: StructureType = .format_properties_2,
     p_next: ?*anyopaque = null,
-    format_properties: FormatProperties,
+    format_properties: FormatProperties = std.mem.zeroes(FormatProperties),
 };
 pub const ImageFormatProperties2 = extern struct {
     s_type: StructureType = .image_format_properties_2,
     p_next: ?*anyopaque = null,
-    image_format_properties: ImageFormatProperties,
+    image_format_properties: ImageFormatProperties = std.mem.zeroes(ImageFormatProperties),
 };
 pub const PhysicalDeviceImageFormatInfo2 = extern struct {
     s_type: StructureType = .physical_device_image_format_info_2,
@@ -6937,17 +6964,17 @@ pub const PhysicalDeviceImageFormatInfo2 = extern struct {
 pub const QueueFamilyProperties2 = extern struct {
     s_type: StructureType = .queue_family_properties_2,
     p_next: ?*anyopaque = null,
-    queue_family_properties: QueueFamilyProperties,
+    queue_family_properties: QueueFamilyProperties = std.mem.zeroes(QueueFamilyProperties),
 };
 pub const PhysicalDeviceMemoryProperties2 = extern struct {
     s_type: StructureType = .physical_device_memory_properties_2,
     p_next: ?*anyopaque = null,
-    memory_properties: PhysicalDeviceMemoryProperties,
+    memory_properties: PhysicalDeviceMemoryProperties = std.mem.zeroes(PhysicalDeviceMemoryProperties),
 };
 pub const SparseImageFormatProperties2 = extern struct {
     s_type: StructureType = .sparse_image_format_properties_2,
     p_next: ?*anyopaque = null,
-    properties: SparseImageFormatProperties,
+    properties: SparseImageFormatProperties = std.mem.zeroes(SparseImageFormatProperties),
 };
 pub const PhysicalDeviceSparseImageFormatInfo2 = extern struct {
     s_type: StructureType = .physical_device_sparse_image_format_info_2,
@@ -6972,16 +6999,16 @@ pub const ConformanceVersion = extern struct {
 pub const PhysicalDeviceDriverProperties = extern struct {
     s_type: StructureType = .physical_device_driver_properties,
     p_next: ?*anyopaque = null,
-    driver_id: DriverId,
-    driver_name: [max_driver_name_size]u8,
-    driver_info: [max_driver_info_size]u8,
-    conformance_version: ConformanceVersion,
+    driver_id: DriverId = std.mem.zeroes(DriverId),
+    driver_name: [max_driver_name_size]u8 = std.mem.zeroes([max_driver_name_size]u8),
+    driver_info: [max_driver_info_size]u8 = std.mem.zeroes([max_driver_info_size]u8),
+    conformance_version: ConformanceVersion = std.mem.zeroes(ConformanceVersion),
 };
 pub const PhysicalDeviceVariablePointersFeatures = extern struct {
     s_type: StructureType = .physical_device_variable_pointers_features,
     p_next: ?*anyopaque = null,
-    variable_pointers_storage_buffer: Bool32,
-    variable_pointers: Bool32,
+    variable_pointers_storage_buffer: Bool32 = FALSE,
+    variable_pointers: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVariablePointerFeatures = PhysicalDeviceVariablePointersFeatures;
 pub const ExternalMemoryProperties = extern struct {
@@ -6997,7 +7024,7 @@ pub const PhysicalDeviceExternalImageFormatInfo = extern struct {
 pub const ExternalImageFormatProperties = extern struct {
     s_type: StructureType = .external_image_format_properties,
     p_next: ?*anyopaque = null,
-    external_memory_properties: ExternalMemoryProperties,
+    external_memory_properties: ExternalMemoryProperties = std.mem.zeroes(ExternalMemoryProperties),
 };
 pub const PhysicalDeviceExternalBufferInfo = extern struct {
     s_type: StructureType = .physical_device_external_buffer_info,
@@ -7009,14 +7036,14 @@ pub const PhysicalDeviceExternalBufferInfo = extern struct {
 pub const ExternalBufferProperties = extern struct {
     s_type: StructureType = .external_buffer_properties,
     p_next: ?*anyopaque = null,
-    external_memory_properties: ExternalMemoryProperties,
+    external_memory_properties: ExternalMemoryProperties = std.mem.zeroes(ExternalMemoryProperties),
 };
 pub const PhysicalDeviceIDProperties = extern struct {
     s_type: StructureType = .physical_device_id_properties,
     p_next: ?*anyopaque = null,
-    device_uuid: [uuid_size]u8,
-    driver_uuid: [uuid_size]u8,
-    device_luid: [luid_size]u8,
+    device_uuid: [uuid_size]u8 = std.mem.zeroes([uuid_size]u8),
+    driver_uuid: [uuid_size]u8 = std.mem.zeroes([uuid_size]u8),
+    device_luid: [luid_size]u8 = std.mem.zeroes([luid_size]u8),
     device_node_mask: u32 = 0,
     device_luid_valid: Bool32 = 0,
 };
@@ -7072,9 +7099,9 @@ pub const ExportFenceCreateInfo = extern struct {
 pub const PhysicalDeviceMultiviewFeatures = extern struct {
     s_type: StructureType = .physical_device_multiview_features,
     p_next: ?*anyopaque = null,
-    multiview: Bool32,
-    multiview_geometry_shader: Bool32,
-    multiview_tessellation_shader: Bool32,
+    multiview: Bool32 = FALSE,
+    multiview_geometry_shader: Bool32 = FALSE,
+    multiview_tessellation_shader: Bool32 = FALSE,
 };
 pub const PhysicalDeviceMultiviewProperties = extern struct {
     s_type: StructureType = .physical_device_multiview_properties,
@@ -7096,7 +7123,7 @@ pub const PhysicalDeviceGroupProperties = extern struct {
     s_type: StructureType = .physical_device_group_properties,
     p_next: ?*anyopaque = null,
     physical_device_count: u32 = 0,
-    physical_devices: [max_device_group_size]PhysicalDevice,
+    physical_devices: [max_device_group_size]PhysicalDevice = std.mem.zeroes([max_device_group_size]PhysicalDevice),
     subset_allocation: Bool32 = 0,
 };
 pub const MemoryAllocateFlagsInfo = extern struct {
@@ -7164,7 +7191,7 @@ pub const DeviceGroupBindSparseInfo = extern struct {
 pub const DeviceGroupPresentCapabilitiesKHR = extern struct {
     s_type: StructureType = .device_group_present_capabilities_khr,
     p_next: ?*anyopaque = null,
-    present_mask: [max_device_group_size]u32,
+    present_mask: [max_device_group_size]u32 = std.mem.zeroes([max_device_group_size]u32),
     modes: DeviceGroupPresentModeFlagsKHR = .{},
 };
 pub const ImageSwapchainCreateInfoKHR = extern struct {
@@ -7228,7 +7255,7 @@ pub const DescriptorUpdateTemplateCreateInfo = extern struct {
 pub const PhysicalDevicePresentId2FeaturesKHR = extern struct {
     s_type: StructureType = .physical_device_present_id_2_features_khr,
     p_next: ?*anyopaque = null,
-    present_id2: Bool32,
+    present_id2: Bool32 = FALSE,
 };
 pub const PresentId2KHR = extern struct {
     s_type: StructureType = .present_id_2_khr,
@@ -7245,7 +7272,7 @@ pub const PresentWait2InfoKHR = extern struct {
 pub const PhysicalDevicePresentWait2FeaturesKHR = extern struct {
     s_type: StructureType = .physical_device_present_wait_2_features_khr,
     p_next: ?*anyopaque = null,
-    present_wait2: Bool32,
+    present_wait2: Bool32 = FALSE,
 };
 pub const InputAttachmentAspectReference = extern struct {
     subpass: u32,
@@ -7266,20 +7293,20 @@ pub const PhysicalDeviceSurfaceInfo2KHR = extern struct {
 pub const SurfaceCapabilities2KHR = extern struct {
     s_type: StructureType = .surface_capabilities_2_khr,
     p_next: ?*anyopaque = null,
-    surface_capabilities: SurfaceCapabilitiesKHR,
+    surface_capabilities: SurfaceCapabilitiesKHR = std.mem.zeroes(SurfaceCapabilitiesKHR),
 };
 pub const SurfaceFormat2KHR = extern struct {
     s_type: StructureType = .surface_format_2_khr,
     p_next: ?*anyopaque = null,
-    surface_format: SurfaceFormatKHR,
+    surface_format: SurfaceFormatKHR = std.mem.zeroes(SurfaceFormatKHR),
 };
 pub const PhysicalDevice16BitStorageFeatures = extern struct {
     s_type: StructureType = .physical_device_16bit_storage_features,
     p_next: ?*anyopaque = null,
-    storage_buffer16_bit_access: Bool32,
-    uniform_and_storage_buffer16_bit_access: Bool32,
-    storage_push_constant16: Bool32,
-    storage_input_output16: Bool32,
+    storage_buffer16_bit_access: Bool32 = FALSE,
+    uniform_and_storage_buffer16_bit_access: Bool32 = FALSE,
+    storage_push_constant16: Bool32 = FALSE,
+    storage_input_output16: Bool32 = FALSE,
 };
 pub const PhysicalDeviceSubgroupProperties = extern struct {
     s_type: StructureType = .physical_device_subgroup_properties,
@@ -7292,7 +7319,7 @@ pub const PhysicalDeviceSubgroupProperties = extern struct {
 pub const PhysicalDeviceShaderSubgroupExtendedTypesFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_subgroup_extended_types_features,
     p_next: ?*anyopaque = null,
-    shader_subgroup_extended_types: Bool32,
+    shader_subgroup_extended_types: Bool32 = FALSE,
 };
 pub const BufferMemoryRequirementsInfo2 = extern struct {
     s_type: StructureType = .buffer_memory_requirements_info_2,
@@ -7323,17 +7350,17 @@ pub const DeviceImageMemoryRequirements = extern struct {
 pub const MemoryRequirements2 = extern struct {
     s_type: StructureType = .memory_requirements_2,
     p_next: ?*anyopaque = null,
-    memory_requirements: MemoryRequirements,
+    memory_requirements: MemoryRequirements = std.mem.zeroes(MemoryRequirements),
 };
 pub const SparseImageMemoryRequirements2 = extern struct {
     s_type: StructureType = .sparse_image_memory_requirements_2,
     p_next: ?*anyopaque = null,
-    memory_requirements: SparseImageMemoryRequirements,
+    memory_requirements: SparseImageMemoryRequirements = std.mem.zeroes(SparseImageMemoryRequirements),
 };
 pub const PhysicalDevicePointClippingProperties = extern struct {
     s_type: StructureType = .physical_device_point_clipping_properties,
     p_next: ?*anyopaque = null,
-    point_clipping_behavior: PointClippingBehavior,
+    point_clipping_behavior: PointClippingBehavior = std.mem.zeroes(PointClippingBehavior),
 };
 pub const MemoryDedicatedRequirements = extern struct {
     s_type: StructureType = .memory_dedicated_requirements,
@@ -7372,7 +7399,7 @@ pub const SamplerYcbcrConversionCreateInfo = extern struct {
     x_chroma_offset: ChromaLocation,
     y_chroma_offset: ChromaLocation,
     chroma_filter: Filter,
-    force_explicit_reconstruction: Bool32,
+    force_explicit_reconstruction: Bool32 = FALSE,
 };
 pub const BindImagePlaneMemoryInfo = extern struct {
     s_type: StructureType = .bind_image_plane_memory_info,
@@ -7387,7 +7414,7 @@ pub const ImagePlaneMemoryRequirementsInfo = extern struct {
 pub const PhysicalDeviceSamplerYcbcrConversionFeatures = extern struct {
     s_type: StructureType = .physical_device_sampler_ycbcr_conversion_features,
     p_next: ?*anyopaque = null,
-    sampler_ycbcr_conversion: Bool32,
+    sampler_ycbcr_conversion: Bool32 = FALSE,
 };
 pub const SamplerYcbcrConversionImageFormatProperties = extern struct {
     s_type: StructureType = .sampler_ycbcr_conversion_image_format_properties,
@@ -7397,12 +7424,12 @@ pub const SamplerYcbcrConversionImageFormatProperties = extern struct {
 pub const ProtectedSubmitInfo = extern struct {
     s_type: StructureType = .protected_submit_info,
     p_next: ?*const anyopaque = null,
-    protected_submit: Bool32,
+    protected_submit: Bool32 = FALSE,
 };
 pub const PhysicalDeviceProtectedMemoryFeatures = extern struct {
     s_type: StructureType = .physical_device_protected_memory_features,
     p_next: ?*anyopaque = null,
-    protected_memory: Bool32,
+    protected_memory: Bool32 = FALSE,
 };
 pub const PhysicalDeviceProtectedMemoryProperties = extern struct {
     s_type: StructureType = .physical_device_protected_memory_properties,
@@ -7430,8 +7457,8 @@ pub const SamplerReductionModeCreateInfo = extern struct {
 pub const PhysicalDeviceInlineUniformBlockFeatures = extern struct {
     s_type: StructureType = .physical_device_inline_uniform_block_features,
     p_next: ?*anyopaque = null,
-    inline_uniform_block: Bool32,
-    descriptor_binding_inline_uniform_block_update_after_bind: Bool32,
+    inline_uniform_block: Bool32 = FALSE,
+    descriptor_binding_inline_uniform_block_update_after_bind: Bool32 = FALSE,
 };
 pub const PhysicalDeviceInlineUniformBlockProperties = extern struct {
     s_type: StructureType = .physical_device_inline_uniform_block_properties,
@@ -7468,7 +7495,7 @@ pub const PhysicalDeviceMaintenance3Properties = extern struct {
 pub const PhysicalDeviceMaintenance4Features = extern struct {
     s_type: StructureType = .physical_device_maintenance_4_features,
     p_next: ?*anyopaque = null,
-    maintenance4: Bool32,
+    maintenance4: Bool32 = FALSE,
 };
 pub const PhysicalDeviceMaintenance4Properties = extern struct {
     s_type: StructureType = .physical_device_maintenance_4_properties,
@@ -7478,7 +7505,7 @@ pub const PhysicalDeviceMaintenance4Properties = extern struct {
 pub const PhysicalDeviceMaintenance5Features = extern struct {
     s_type: StructureType = .physical_device_maintenance_5_features,
     p_next: ?*anyopaque = null,
-    maintenance5: Bool32,
+    maintenance5: Bool32 = FALSE,
 };
 pub const PhysicalDeviceMaintenance5Properties = extern struct {
     s_type: StructureType = .physical_device_maintenance_5_properties,
@@ -7493,7 +7520,7 @@ pub const PhysicalDeviceMaintenance5Properties = extern struct {
 pub const PhysicalDeviceMaintenance6Features = extern struct {
     s_type: StructureType = .physical_device_maintenance_6_features,
     p_next: ?*anyopaque = null,
-    maintenance6: Bool32,
+    maintenance6: Bool32 = FALSE,
 };
 pub const PhysicalDeviceMaintenance6Properties = extern struct {
     s_type: StructureType = .physical_device_maintenance_6_properties,
@@ -7519,20 +7546,20 @@ pub const DescriptorSetLayoutSupport = extern struct {
 pub const PhysicalDeviceShaderDrawParametersFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_draw_parameters_features,
     p_next: ?*anyopaque = null,
-    shader_draw_parameters: Bool32,
+    shader_draw_parameters: Bool32 = FALSE,
 };
 pub const PhysicalDeviceShaderDrawParameterFeatures = PhysicalDeviceShaderDrawParametersFeatures;
 pub const PhysicalDeviceShaderFloat16Int8Features = extern struct {
     s_type: StructureType = .physical_device_shader_float16_int8_features,
     p_next: ?*anyopaque = null,
-    shader_float16: Bool32,
-    shader_int8: Bool32,
+    shader_float16: Bool32 = FALSE,
+    shader_int8: Bool32 = FALSE,
 };
 pub const PhysicalDeviceFloatControlsProperties = extern struct {
     s_type: StructureType = .physical_device_float_controls_properties,
     p_next: ?*anyopaque = null,
-    denorm_behavior_independence: ShaderFloatControlsIndependence,
-    rounding_mode_independence: ShaderFloatControlsIndependence,
+    denorm_behavior_independence: ShaderFloatControlsIndependence = std.mem.zeroes(ShaderFloatControlsIndependence),
+    rounding_mode_independence: ShaderFloatControlsIndependence = std.mem.zeroes(ShaderFloatControlsIndependence),
     shader_signed_zero_inf_nan_preserve_float16: Bool32 = 0,
     shader_signed_zero_inf_nan_preserve_float32: Bool32 = 0,
     shader_signed_zero_inf_nan_preserve_float64: Bool32 = 0,
@@ -7552,7 +7579,7 @@ pub const PhysicalDeviceFloatControlsProperties = extern struct {
 pub const PhysicalDeviceHostQueryResetFeatures = extern struct {
     s_type: StructureType = .physical_device_host_query_reset_features,
     p_next: ?*anyopaque = null,
-    host_query_reset: Bool32,
+    host_query_reset: Bool32 = FALSE,
 };
 pub const DeviceQueueGlobalPriorityCreateInfo = extern struct {
     s_type: StructureType = .device_queue_global_priority_create_info,
@@ -7562,13 +7589,13 @@ pub const DeviceQueueGlobalPriorityCreateInfo = extern struct {
 pub const PhysicalDeviceGlobalPriorityQueryFeatures = extern struct {
     s_type: StructureType = .physical_device_global_priority_query_features,
     p_next: ?*anyopaque = null,
-    global_priority_query: Bool32,
+    global_priority_query: Bool32 = FALSE,
 };
 pub const QueueFamilyGlobalPriorityProperties = extern struct {
     s_type: StructureType = .queue_family_global_priority_properties,
     p_next: ?*anyopaque = null,
     priority_count: u32 = 0,
-    priorities: [max_global_priority_size]QueueGlobalPriority,
+    priorities: [max_global_priority_size]QueueGlobalPriority = std.mem.zeroes([max_global_priority_size]QueueGlobalPriority),
 };
 pub const DebugUtilsObjectNameInfoEXT = extern struct {
     s_type: StructureType = .debug_utils_object_name_info_ext,
@@ -7623,26 +7650,26 @@ pub const CalibratedTimestampInfoKHR = extern struct {
 pub const PhysicalDeviceDescriptorIndexingFeatures = extern struct {
     s_type: StructureType = .physical_device_descriptor_indexing_features,
     p_next: ?*anyopaque = null,
-    shader_input_attachment_array_dynamic_indexing: Bool32,
-    shader_uniform_texel_buffer_array_dynamic_indexing: Bool32,
-    shader_storage_texel_buffer_array_dynamic_indexing: Bool32,
-    shader_uniform_buffer_array_non_uniform_indexing: Bool32,
-    shader_sampled_image_array_non_uniform_indexing: Bool32,
-    shader_storage_buffer_array_non_uniform_indexing: Bool32,
-    shader_storage_image_array_non_uniform_indexing: Bool32,
-    shader_input_attachment_array_non_uniform_indexing: Bool32,
-    shader_uniform_texel_buffer_array_non_uniform_indexing: Bool32,
-    shader_storage_texel_buffer_array_non_uniform_indexing: Bool32,
-    descriptor_binding_uniform_buffer_update_after_bind: Bool32,
-    descriptor_binding_sampled_image_update_after_bind: Bool32,
-    descriptor_binding_storage_image_update_after_bind: Bool32,
-    descriptor_binding_storage_buffer_update_after_bind: Bool32,
-    descriptor_binding_uniform_texel_buffer_update_after_bind: Bool32,
-    descriptor_binding_storage_texel_buffer_update_after_bind: Bool32,
-    descriptor_binding_update_unused_while_pending: Bool32,
-    descriptor_binding_partially_bound: Bool32,
-    descriptor_binding_variable_descriptor_count: Bool32,
-    runtime_descriptor_array: Bool32,
+    shader_input_attachment_array_dynamic_indexing: Bool32 = FALSE,
+    shader_uniform_texel_buffer_array_dynamic_indexing: Bool32 = FALSE,
+    shader_storage_texel_buffer_array_dynamic_indexing: Bool32 = FALSE,
+    shader_uniform_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_sampled_image_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_storage_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_storage_image_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_input_attachment_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_uniform_texel_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_storage_texel_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    descriptor_binding_uniform_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_sampled_image_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_storage_image_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_storage_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_uniform_texel_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_storage_texel_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_update_unused_while_pending: Bool32 = FALSE,
+    descriptor_binding_partially_bound: Bool32 = FALSE,
+    descriptor_binding_variable_descriptor_count: Bool32 = FALSE,
+    runtime_descriptor_array: Bool32 = FALSE,
 };
 pub const PhysicalDeviceDescriptorIndexingProperties = extern struct {
     s_type: StructureType = .physical_device_descriptor_indexing_properties,
@@ -7760,7 +7787,7 @@ pub const SubpassEndInfo = extern struct {
 pub const PhysicalDeviceTimelineSemaphoreFeatures = extern struct {
     s_type: StructureType = .physical_device_timeline_semaphore_features,
     p_next: ?*anyopaque = null,
-    timeline_semaphore: Bool32,
+    timeline_semaphore: Bool32 = FALSE,
 };
 pub const PhysicalDeviceTimelineSemaphoreProperties = extern struct {
     s_type: StructureType = .physical_device_timeline_semaphore_properties,
@@ -7814,28 +7841,28 @@ pub const PhysicalDeviceVertexAttributeDivisorProperties = extern struct {
 pub const PhysicalDevice8BitStorageFeatures = extern struct {
     s_type: StructureType = .physical_device_8bit_storage_features,
     p_next: ?*anyopaque = null,
-    storage_buffer8_bit_access: Bool32,
-    uniform_and_storage_buffer8_bit_access: Bool32,
-    storage_push_constant8: Bool32,
+    storage_buffer8_bit_access: Bool32 = FALSE,
+    uniform_and_storage_buffer8_bit_access: Bool32 = FALSE,
+    storage_push_constant8: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVulkanMemoryModelFeatures = extern struct {
     s_type: StructureType = .physical_device_vulkan_memory_model_features,
     p_next: ?*anyopaque = null,
-    vulkan_memory_model: Bool32,
-    vulkan_memory_model_device_scope: Bool32,
-    vulkan_memory_model_availability_visibility_chains: Bool32,
+    vulkan_memory_model: Bool32 = FALSE,
+    vulkan_memory_model_device_scope: Bool32 = FALSE,
+    vulkan_memory_model_availability_visibility_chains: Bool32 = FALSE,
 };
 pub const PhysicalDeviceShaderAtomicInt64Features = extern struct {
     s_type: StructureType = .physical_device_shader_atomic_int64_features,
     p_next: ?*anyopaque = null,
-    shader_buffer_int64_atomics: Bool32,
-    shader_shared_int64_atomics: Bool32,
+    shader_buffer_int64_atomics: Bool32 = FALSE,
+    shader_shared_int64_atomics: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVertexAttributeDivisorFeatures = extern struct {
     s_type: StructureType = .physical_device_vertex_attribute_divisor_features,
     p_next: ?*anyopaque = null,
-    vertex_attribute_instance_rate_divisor: Bool32,
-    vertex_attribute_instance_rate_zero_divisor: Bool32,
+    vertex_attribute_instance_rate_divisor: Bool32 = FALSE,
+    vertex_attribute_instance_rate_zero_divisor: Bool32 = FALSE,
 };
 pub const PhysicalDeviceDepthStencilResolveProperties = extern struct {
     s_type: StructureType = .physical_device_depth_stencil_resolve_properties,
@@ -7855,26 +7882,26 @@ pub const SubpassDescriptionDepthStencilResolve = extern struct {
 pub const PhysicalDeviceMeshShaderFeaturesEXT = extern struct {
     s_type: StructureType = .physical_device_mesh_shader_features_ext,
     p_next: ?*anyopaque = null,
-    task_shader: Bool32,
-    mesh_shader: Bool32,
-    multiview_mesh_shader: Bool32,
-    primitive_fragment_shading_rate_mesh_shader: Bool32,
-    mesh_shader_queries: Bool32,
+    task_shader: Bool32 = FALSE,
+    mesh_shader: Bool32 = FALSE,
+    multiview_mesh_shader: Bool32 = FALSE,
+    primitive_fragment_shading_rate_mesh_shader: Bool32 = FALSE,
+    mesh_shader_queries: Bool32 = FALSE,
 };
 pub const PhysicalDeviceMeshShaderPropertiesEXT = extern struct {
     s_type: StructureType = .physical_device_mesh_shader_properties_ext,
     p_next: ?*anyopaque = null,
     max_task_work_group_total_count: u32 = 0,
-    max_task_work_group_count: [3]u32,
+    max_task_work_group_count: [3]u32 = std.mem.zeroes([3]u32),
     max_task_work_group_invocations: u32 = 0,
-    max_task_work_group_size: [3]u32,
+    max_task_work_group_size: [3]u32 = std.mem.zeroes([3]u32),
     max_task_payload_size: u32 = 0,
     max_task_shared_memory_size: u32 = 0,
     max_task_payload_and_shared_memory_size: u32 = 0,
     max_mesh_work_group_total_count: u32 = 0,
-    max_mesh_work_group_count: [3]u32,
+    max_mesh_work_group_count: [3]u32 = std.mem.zeroes([3]u32),
     max_mesh_work_group_invocations: u32 = 0,
-    max_mesh_work_group_size: [3]u32,
+    max_mesh_work_group_size: [3]u32 = std.mem.zeroes([3]u32),
     max_mesh_shared_memory_size: u32 = 0,
     max_mesh_payload_and_shared_memory_size: u32 = 0,
     max_mesh_output_memory_size: u32 = 0,
@@ -7907,16 +7934,16 @@ pub const WriteDescriptorSetAccelerationStructureKHR = extern struct {
 pub const PhysicalDeviceAccelerationStructureFeaturesKHR = extern struct {
     s_type: StructureType = .physical_device_acceleration_structure_features_khr,
     p_next: ?*anyopaque = null,
-    acceleration_structure: Bool32,
-    acceleration_structure_capture_replay: Bool32,
-    acceleration_structure_indirect_build: Bool32,
-    acceleration_structure_host_commands: Bool32,
-    descriptor_binding_acceleration_structure_update_after_bind: Bool32,
+    acceleration_structure: Bool32 = FALSE,
+    acceleration_structure_capture_replay: Bool32 = FALSE,
+    acceleration_structure_indirect_build: Bool32 = FALSE,
+    acceleration_structure_host_commands: Bool32 = FALSE,
+    descriptor_binding_acceleration_structure_update_after_bind: Bool32 = FALSE,
 };
 pub const PhysicalDeviceRayQueryFeaturesKHR = extern struct {
     s_type: StructureType = .physical_device_ray_query_features_khr,
     p_next: ?*anyopaque = null,
-    ray_query: Bool32,
+    ray_query: Bool32 = FALSE,
 };
 pub const PhysicalDeviceAccelerationStructurePropertiesKHR = extern struct {
     s_type: StructureType = .physical_device_acceleration_structure_properties_khr,
@@ -7938,23 +7965,23 @@ pub const ImageStencilUsageCreateInfo = extern struct {
 pub const PhysicalDeviceScalarBlockLayoutFeatures = extern struct {
     s_type: StructureType = .physical_device_scalar_block_layout_features,
     p_next: ?*anyopaque = null,
-    scalar_block_layout: Bool32,
+    scalar_block_layout: Bool32 = FALSE,
 };
 pub const PhysicalDeviceUniformBufferStandardLayoutFeatures = extern struct {
     s_type: StructureType = .physical_device_uniform_buffer_standard_layout_features,
     p_next: ?*anyopaque = null,
-    uniform_buffer_standard_layout: Bool32,
+    uniform_buffer_standard_layout: Bool32 = FALSE,
 };
 pub const PhysicalDeviceMemoryBudgetPropertiesEXT = extern struct {
     s_type: StructureType = .physical_device_memory_budget_properties_ext,
     p_next: ?*anyopaque = null,
-    heap_budget: [max_memory_heaps]DeviceSize,
-    heap_usage: [max_memory_heaps]DeviceSize,
+    heap_budget: [max_memory_heaps]DeviceSize = std.mem.zeroes([max_memory_heaps]DeviceSize),
+    heap_usage: [max_memory_heaps]DeviceSize = std.mem.zeroes([max_memory_heaps]DeviceSize),
 };
 pub const PhysicalDeviceMemoryPriorityFeaturesEXT = extern struct {
     s_type: StructureType = .physical_device_memory_priority_features_ext,
     p_next: ?*anyopaque = null,
-    memory_priority: Bool32,
+    memory_priority: Bool32 = FALSE,
 };
 pub const MemoryPriorityAllocateInfoEXT = extern struct {
     s_type: StructureType = .memory_priority_allocate_info_ext,
@@ -7964,14 +7991,14 @@ pub const MemoryPriorityAllocateInfoEXT = extern struct {
 pub const PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT = extern struct {
     s_type: StructureType = .physical_device_pageable_device_local_memory_features_ext,
     p_next: ?*anyopaque = null,
-    pageable_device_local_memory: Bool32,
+    pageable_device_local_memory: Bool32 = FALSE,
 };
 pub const PhysicalDeviceBufferDeviceAddressFeatures = extern struct {
     s_type: StructureType = .physical_device_buffer_device_address_features,
     p_next: ?*anyopaque = null,
-    buffer_device_address: Bool32,
-    buffer_device_address_capture_replay: Bool32,
-    buffer_device_address_multi_device: Bool32,
+    buffer_device_address: Bool32 = FALSE,
+    buffer_device_address_capture_replay: Bool32 = FALSE,
+    buffer_device_address_multi_device: Bool32 = FALSE,
 };
 pub const BufferDeviceAddressInfo = extern struct {
     s_type: StructureType = .buffer_device_address_info,
@@ -7986,7 +8013,7 @@ pub const BufferOpaqueCaptureAddressCreateInfo = extern struct {
 pub const PhysicalDeviceImagelessFramebufferFeatures = extern struct {
     s_type: StructureType = .physical_device_imageless_framebuffer_features,
     p_next: ?*anyopaque = null,
-    imageless_framebuffer: Bool32,
+    imageless_framebuffer: Bool32 = FALSE,
 };
 pub const FramebufferAttachmentsCreateInfo = extern struct {
     s_type: StructureType = .framebuffer_attachments_create_info,
@@ -8014,7 +8041,7 @@ pub const RenderPassAttachmentBeginInfo = extern struct {
 pub const PhysicalDeviceTextureCompressionASTCHDRFeatures = extern struct {
     s_type: StructureType = .physical_device_texture_compression_astc_hdr_features,
     p_next: ?*anyopaque = null,
-    texture_compression_astc_hdr: Bool32,
+    texture_compression_astc_hdr: Bool32 = FALSE,
 };
 pub const PipelineCreationFeedback = extern struct {
     flags: PipelineCreationFeedbackFlags = .{},
@@ -8030,12 +8057,12 @@ pub const PipelineCreationFeedbackCreateInfo = extern struct {
 pub const PhysicalDeviceIndexTypeUint8Features = extern struct {
     s_type: StructureType = .physical_device_index_type_uint8_features,
     p_next: ?*anyopaque = null,
-    index_type_uint8: Bool32,
+    index_type_uint8: Bool32 = FALSE,
 };
 pub const PhysicalDeviceSeparateDepthStencilLayoutsFeatures = extern struct {
     s_type: StructureType = .physical_device_separate_depth_stencil_layouts_features,
     p_next: ?*anyopaque = null,
-    separate_depth_stencil_layouts: Bool32,
+    separate_depth_stencil_layouts: Bool32 = FALSE,
 };
 pub const AttachmentReferenceStencilLayout = extern struct {
     s_type: StructureType = .attachment_reference_stencil_layout,
@@ -8051,7 +8078,7 @@ pub const AttachmentDescriptionStencilLayout = extern struct {
 pub const PhysicalDeviceShaderDemoteToHelperInvocationFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_demote_to_helper_invocation_features,
     p_next: ?*anyopaque = null,
-    shader_demote_to_helper_invocation: Bool32,
+    shader_demote_to_helper_invocation: Bool32 = FALSE,
 };
 pub const PhysicalDeviceTexelBufferAlignmentProperties = extern struct {
     s_type: StructureType = .physical_device_texel_buffer_alignment_properties,
@@ -8064,8 +8091,8 @@ pub const PhysicalDeviceTexelBufferAlignmentProperties = extern struct {
 pub const PhysicalDeviceSubgroupSizeControlFeatures = extern struct {
     s_type: StructureType = .physical_device_subgroup_size_control_features,
     p_next: ?*anyopaque = null,
-    subgroup_size_control: Bool32,
-    compute_full_subgroups: Bool32,
+    subgroup_size_control: Bool32 = FALSE,
+    compute_full_subgroups: Bool32 = FALSE,
 };
 pub const PhysicalDeviceSubgroupSizeControlProperties = extern struct {
     s_type: StructureType = .physical_device_subgroup_size_control_properties,
@@ -8093,12 +8120,12 @@ pub const DeviceMemoryOpaqueCaptureAddressInfo = extern struct {
 pub const PhysicalDeviceLineRasterizationFeatures = extern struct {
     s_type: StructureType = .physical_device_line_rasterization_features,
     p_next: ?*anyopaque = null,
-    rectangular_lines: Bool32,
-    bresenham_lines: Bool32,
-    smooth_lines: Bool32,
-    stippled_rectangular_lines: Bool32,
-    stippled_bresenham_lines: Bool32,
-    stippled_smooth_lines: Bool32,
+    rectangular_lines: Bool32 = FALSE,
+    bresenham_lines: Bool32 = FALSE,
+    smooth_lines: Bool32 = FALSE,
+    stippled_rectangular_lines: Bool32 = FALSE,
+    stippled_bresenham_lines: Bool32 = FALSE,
+    stippled_smooth_lines: Bool32 = FALSE,
 };
 pub const PhysicalDeviceLineRasterizationProperties = extern struct {
     s_type: StructureType = .physical_device_line_rasterization_properties,
@@ -8109,44 +8136,44 @@ pub const PipelineRasterizationLineStateCreateInfo = extern struct {
     s_type: StructureType = .pipeline_rasterization_line_state_create_info,
     p_next: ?*const anyopaque = null,
     line_rasterization_mode: LineRasterizationMode,
-    stippled_line_enable: Bool32,
+    stippled_line_enable: Bool32 = FALSE,
     line_stipple_factor: u32,
     line_stipple_pattern: u16,
 };
 pub const PhysicalDevicePipelineCreationCacheControlFeatures = extern struct {
     s_type: StructureType = .physical_device_pipeline_creation_cache_control_features,
     p_next: ?*anyopaque = null,
-    pipeline_creation_cache_control: Bool32,
+    pipeline_creation_cache_control: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVulkan11Features = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_1_features,
     p_next: ?*anyopaque = null,
-    storage_buffer16_bit_access: Bool32,
-    uniform_and_storage_buffer16_bit_access: Bool32,
-    storage_push_constant16: Bool32,
-    storage_input_output16: Bool32,
-    multiview: Bool32,
-    multiview_geometry_shader: Bool32,
-    multiview_tessellation_shader: Bool32,
-    variable_pointers_storage_buffer: Bool32,
-    variable_pointers: Bool32,
-    protected_memory: Bool32,
-    sampler_ycbcr_conversion: Bool32,
-    shader_draw_parameters: Bool32,
+    storage_buffer16_bit_access: Bool32 = FALSE,
+    uniform_and_storage_buffer16_bit_access: Bool32 = FALSE,
+    storage_push_constant16: Bool32 = FALSE,
+    storage_input_output16: Bool32 = FALSE,
+    multiview: Bool32 = FALSE,
+    multiview_geometry_shader: Bool32 = FALSE,
+    multiview_tessellation_shader: Bool32 = FALSE,
+    variable_pointers_storage_buffer: Bool32 = FALSE,
+    variable_pointers: Bool32 = FALSE,
+    protected_memory: Bool32 = FALSE,
+    sampler_ycbcr_conversion: Bool32 = FALSE,
+    shader_draw_parameters: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVulkan11Properties = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_1_properties,
     p_next: ?*anyopaque = null,
-    device_uuid: [uuid_size]u8,
-    driver_uuid: [uuid_size]u8,
-    device_luid: [luid_size]u8,
+    device_uuid: [uuid_size]u8 = std.mem.zeroes([uuid_size]u8),
+    driver_uuid: [uuid_size]u8 = std.mem.zeroes([uuid_size]u8),
+    device_luid: [luid_size]u8 = std.mem.zeroes([luid_size]u8),
     device_node_mask: u32 = 0,
     device_luid_valid: Bool32 = 0,
     subgroup_size: u32 = 0,
     subgroup_supported_stages: ShaderStageFlags = .{},
     subgroup_supported_operations: SubgroupFeatureFlags = .{},
     subgroup_quad_operations_in_all_stages: Bool32 = 0,
-    point_clipping_behavior: PointClippingBehavior,
+    point_clipping_behavior: PointClippingBehavior = std.mem.zeroes(PointClippingBehavior),
     max_multiview_view_count: u32 = 0,
     max_multiview_instance_index: u32 = 0,
     protected_no_fault: Bool32 = 0,
@@ -8156,63 +8183,63 @@ pub const PhysicalDeviceVulkan11Properties = extern struct {
 pub const PhysicalDeviceVulkan12Features = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_2_features,
     p_next: ?*anyopaque = null,
-    sampler_mirror_clamp_to_edge: Bool32,
-    draw_indirect_count: Bool32,
-    storage_buffer8_bit_access: Bool32,
-    uniform_and_storage_buffer8_bit_access: Bool32,
-    storage_push_constant8: Bool32,
-    shader_buffer_int64_atomics: Bool32,
-    shader_shared_int64_atomics: Bool32,
-    shader_float16: Bool32,
-    shader_int8: Bool32,
-    descriptor_indexing: Bool32,
-    shader_input_attachment_array_dynamic_indexing: Bool32,
-    shader_uniform_texel_buffer_array_dynamic_indexing: Bool32,
-    shader_storage_texel_buffer_array_dynamic_indexing: Bool32,
-    shader_uniform_buffer_array_non_uniform_indexing: Bool32,
-    shader_sampled_image_array_non_uniform_indexing: Bool32,
-    shader_storage_buffer_array_non_uniform_indexing: Bool32,
-    shader_storage_image_array_non_uniform_indexing: Bool32,
-    shader_input_attachment_array_non_uniform_indexing: Bool32,
-    shader_uniform_texel_buffer_array_non_uniform_indexing: Bool32,
-    shader_storage_texel_buffer_array_non_uniform_indexing: Bool32,
-    descriptor_binding_uniform_buffer_update_after_bind: Bool32,
-    descriptor_binding_sampled_image_update_after_bind: Bool32,
-    descriptor_binding_storage_image_update_after_bind: Bool32,
-    descriptor_binding_storage_buffer_update_after_bind: Bool32,
-    descriptor_binding_uniform_texel_buffer_update_after_bind: Bool32,
-    descriptor_binding_storage_texel_buffer_update_after_bind: Bool32,
-    descriptor_binding_update_unused_while_pending: Bool32,
-    descriptor_binding_partially_bound: Bool32,
-    descriptor_binding_variable_descriptor_count: Bool32,
-    runtime_descriptor_array: Bool32,
-    sampler_filter_minmax: Bool32,
-    scalar_block_layout: Bool32,
-    imageless_framebuffer: Bool32,
-    uniform_buffer_standard_layout: Bool32,
-    shader_subgroup_extended_types: Bool32,
-    separate_depth_stencil_layouts: Bool32,
-    host_query_reset: Bool32,
-    timeline_semaphore: Bool32,
-    buffer_device_address: Bool32,
-    buffer_device_address_capture_replay: Bool32,
-    buffer_device_address_multi_device: Bool32,
-    vulkan_memory_model: Bool32,
-    vulkan_memory_model_device_scope: Bool32,
-    vulkan_memory_model_availability_visibility_chains: Bool32,
-    shader_output_viewport_index: Bool32,
-    shader_output_layer: Bool32,
-    subgroup_broadcast_dynamic_id: Bool32,
+    sampler_mirror_clamp_to_edge: Bool32 = FALSE,
+    draw_indirect_count: Bool32 = FALSE,
+    storage_buffer8_bit_access: Bool32 = FALSE,
+    uniform_and_storage_buffer8_bit_access: Bool32 = FALSE,
+    storage_push_constant8: Bool32 = FALSE,
+    shader_buffer_int64_atomics: Bool32 = FALSE,
+    shader_shared_int64_atomics: Bool32 = FALSE,
+    shader_float16: Bool32 = FALSE,
+    shader_int8: Bool32 = FALSE,
+    descriptor_indexing: Bool32 = FALSE,
+    shader_input_attachment_array_dynamic_indexing: Bool32 = FALSE,
+    shader_uniform_texel_buffer_array_dynamic_indexing: Bool32 = FALSE,
+    shader_storage_texel_buffer_array_dynamic_indexing: Bool32 = FALSE,
+    shader_uniform_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_sampled_image_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_storage_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_storage_image_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_input_attachment_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_uniform_texel_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    shader_storage_texel_buffer_array_non_uniform_indexing: Bool32 = FALSE,
+    descriptor_binding_uniform_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_sampled_image_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_storage_image_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_storage_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_uniform_texel_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_storage_texel_buffer_update_after_bind: Bool32 = FALSE,
+    descriptor_binding_update_unused_while_pending: Bool32 = FALSE,
+    descriptor_binding_partially_bound: Bool32 = FALSE,
+    descriptor_binding_variable_descriptor_count: Bool32 = FALSE,
+    runtime_descriptor_array: Bool32 = FALSE,
+    sampler_filter_minmax: Bool32 = FALSE,
+    scalar_block_layout: Bool32 = FALSE,
+    imageless_framebuffer: Bool32 = FALSE,
+    uniform_buffer_standard_layout: Bool32 = FALSE,
+    shader_subgroup_extended_types: Bool32 = FALSE,
+    separate_depth_stencil_layouts: Bool32 = FALSE,
+    host_query_reset: Bool32 = FALSE,
+    timeline_semaphore: Bool32 = FALSE,
+    buffer_device_address: Bool32 = FALSE,
+    buffer_device_address_capture_replay: Bool32 = FALSE,
+    buffer_device_address_multi_device: Bool32 = FALSE,
+    vulkan_memory_model: Bool32 = FALSE,
+    vulkan_memory_model_device_scope: Bool32 = FALSE,
+    vulkan_memory_model_availability_visibility_chains: Bool32 = FALSE,
+    shader_output_viewport_index: Bool32 = FALSE,
+    shader_output_layer: Bool32 = FALSE,
+    subgroup_broadcast_dynamic_id: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVulkan12Properties = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_2_properties,
     p_next: ?*anyopaque = null,
-    driver_id: DriverId,
-    driver_name: [max_driver_name_size]u8,
-    driver_info: [max_driver_info_size]u8,
-    conformance_version: ConformanceVersion,
-    denorm_behavior_independence: ShaderFloatControlsIndependence,
-    rounding_mode_independence: ShaderFloatControlsIndependence,
+    driver_id: DriverId = std.mem.zeroes(DriverId),
+    driver_name: [max_driver_name_size]u8 = std.mem.zeroes([max_driver_name_size]u8),
+    driver_info: [max_driver_info_size]u8 = std.mem.zeroes([max_driver_info_size]u8),
+    conformance_version: ConformanceVersion = std.mem.zeroes(ConformanceVersion),
+    denorm_behavior_independence: ShaderFloatControlsIndependence = std.mem.zeroes(ShaderFloatControlsIndependence),
+    rounding_mode_independence: ShaderFloatControlsIndependence = std.mem.zeroes(ShaderFloatControlsIndependence),
     shader_signed_zero_inf_nan_preserve_float16: Bool32 = 0,
     shader_signed_zero_inf_nan_preserve_float32: Bool32 = 0,
     shader_signed_zero_inf_nan_preserve_float64: Bool32 = 0,
@@ -8263,21 +8290,21 @@ pub const PhysicalDeviceVulkan12Properties = extern struct {
 pub const PhysicalDeviceVulkan13Features = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_3_features,
     p_next: ?*anyopaque = null,
-    robust_image_access: Bool32,
-    inline_uniform_block: Bool32,
-    descriptor_binding_inline_uniform_block_update_after_bind: Bool32,
-    pipeline_creation_cache_control: Bool32,
-    private_data: Bool32,
-    shader_demote_to_helper_invocation: Bool32,
-    shader_terminate_invocation: Bool32,
-    subgroup_size_control: Bool32,
-    compute_full_subgroups: Bool32,
-    synchronization2: Bool32,
-    texture_compression_astc_hdr: Bool32,
-    shader_zero_initialize_workgroup_memory: Bool32,
-    dynamic_rendering: Bool32,
-    shader_integer_dot_product: Bool32,
-    maintenance4: Bool32,
+    robust_image_access: Bool32 = FALSE,
+    inline_uniform_block: Bool32 = FALSE,
+    descriptor_binding_inline_uniform_block_update_after_bind: Bool32 = FALSE,
+    pipeline_creation_cache_control: Bool32 = FALSE,
+    private_data: Bool32 = FALSE,
+    shader_demote_to_helper_invocation: Bool32 = FALSE,
+    shader_terminate_invocation: Bool32 = FALSE,
+    subgroup_size_control: Bool32 = FALSE,
+    compute_full_subgroups: Bool32 = FALSE,
+    synchronization2: Bool32 = FALSE,
+    texture_compression_astc_hdr: Bool32 = FALSE,
+    shader_zero_initialize_workgroup_memory: Bool32 = FALSE,
+    dynamic_rendering: Bool32 = FALSE,
+    shader_integer_dot_product: Bool32 = FALSE,
+    maintenance4: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVulkan13Properties = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_3_properties,
@@ -8331,27 +8358,27 @@ pub const PhysicalDeviceVulkan13Properties = extern struct {
 pub const PhysicalDeviceVulkan14Features = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_4_features,
     p_next: ?*anyopaque = null,
-    global_priority_query: Bool32,
-    shader_subgroup_rotate: Bool32,
-    shader_subgroup_rotate_clustered: Bool32,
-    shader_float_controls2: Bool32,
-    shader_expect_assume: Bool32,
-    rectangular_lines: Bool32,
-    bresenham_lines: Bool32,
-    smooth_lines: Bool32,
-    stippled_rectangular_lines: Bool32,
-    stippled_bresenham_lines: Bool32,
-    stippled_smooth_lines: Bool32,
-    vertex_attribute_instance_rate_divisor: Bool32,
-    vertex_attribute_instance_rate_zero_divisor: Bool32,
-    index_type_uint8: Bool32,
-    dynamic_rendering_local_read: Bool32,
-    maintenance5: Bool32,
-    maintenance6: Bool32,
-    pipeline_protected_access: Bool32,
-    pipeline_robustness: Bool32,
-    host_image_copy: Bool32,
-    push_descriptor: Bool32,
+    global_priority_query: Bool32 = FALSE,
+    shader_subgroup_rotate: Bool32 = FALSE,
+    shader_subgroup_rotate_clustered: Bool32 = FALSE,
+    shader_float_controls2: Bool32 = FALSE,
+    shader_expect_assume: Bool32 = FALSE,
+    rectangular_lines: Bool32 = FALSE,
+    bresenham_lines: Bool32 = FALSE,
+    smooth_lines: Bool32 = FALSE,
+    stippled_rectangular_lines: Bool32 = FALSE,
+    stippled_bresenham_lines: Bool32 = FALSE,
+    stippled_smooth_lines: Bool32 = FALSE,
+    vertex_attribute_instance_rate_divisor: Bool32 = FALSE,
+    vertex_attribute_instance_rate_zero_divisor: Bool32 = FALSE,
+    index_type_uint8: Bool32 = FALSE,
+    dynamic_rendering_local_read: Bool32 = FALSE,
+    maintenance5: Bool32 = FALSE,
+    maintenance6: Bool32 = FALSE,
+    pipeline_protected_access: Bool32 = FALSE,
+    pipeline_robustness: Bool32 = FALSE,
+    host_image_copy: Bool32 = FALSE,
+    push_descriptor: Bool32 = FALSE,
 };
 pub const PhysicalDeviceVulkan14Properties = extern struct {
     s_type: StructureType = .physical_device_vulkan_1_4_properties,
@@ -8371,25 +8398,25 @@ pub const PhysicalDeviceVulkan14Properties = extern struct {
     block_texel_view_compatible_multiple_layers: Bool32 = 0,
     max_combined_image_sampler_descriptor_count: u32 = 0,
     fragment_shading_rate_clamp_combiner_inputs: Bool32 = 0,
-    default_robustness_storage_buffers: PipelineRobustnessBufferBehavior,
-    default_robustness_uniform_buffers: PipelineRobustnessBufferBehavior,
-    default_robustness_vertex_inputs: PipelineRobustnessBufferBehavior,
-    default_robustness_images: PipelineRobustnessImageBehavior,
+    default_robustness_storage_buffers: PipelineRobustnessBufferBehavior = std.mem.zeroes(PipelineRobustnessBufferBehavior),
+    default_robustness_uniform_buffers: PipelineRobustnessBufferBehavior = std.mem.zeroes(PipelineRobustnessBufferBehavior),
+    default_robustness_vertex_inputs: PipelineRobustnessBufferBehavior = std.mem.zeroes(PipelineRobustnessBufferBehavior),
+    default_robustness_images: PipelineRobustnessImageBehavior = std.mem.zeroes(PipelineRobustnessImageBehavior),
     copy_src_layout_count: u32 = 0,
     p_copy_src_layouts: ?[*]ImageLayout = null,
     copy_dst_layout_count: u32 = 0,
     p_copy_dst_layouts: ?[*]ImageLayout = null,
-    optimal_tiling_layout_uuid: [uuid_size]u8,
+    optimal_tiling_layout_uuid: [uuid_size]u8 = std.mem.zeroes([uuid_size]u8),
     identical_memory_type_requirements: Bool32 = 0,
 };
 pub const PhysicalDeviceToolProperties = extern struct {
     s_type: StructureType = .physical_device_tool_properties,
     p_next: ?*anyopaque = null,
-    name: [max_extension_name_size]u8,
-    version: [max_extension_name_size]u8,
+    name: [max_extension_name_size]u8 = std.mem.zeroes([max_extension_name_size]u8),
+    version: [max_extension_name_size]u8 = std.mem.zeroes([max_extension_name_size]u8),
     purposes: ToolPurposeFlags = .{},
-    description: [max_description_size]u8,
-    layer: [max_extension_name_size]u8,
+    description: [max_description_size]u8 = std.mem.zeroes([max_description_size]u8),
+    layer: [max_extension_name_size]u8 = std.mem.zeroes([max_extension_name_size]u8),
 };
 pub const DeviceOrHostAddressKHR = extern union {
     device_address: DeviceAddress,
@@ -8419,7 +8446,7 @@ pub const AccelerationStructureGeometryAabbsDataKHR = extern struct {
 pub const AccelerationStructureGeometryInstancesDataKHR = extern struct {
     s_type: StructureType = .acceleration_structure_geometry_instances_data_khr,
     p_next: ?*const anyopaque = null,
-    array_of_pointers: Bool32,
+    array_of_pointers: Bool32 = FALSE,
     data: DeviceOrHostAddressConstKHR,
 };
 pub const AccelerationStructureGeometryDataKHR = extern union {
@@ -8520,12 +8547,12 @@ pub const CopyMemoryToAccelerationStructureInfoKHR = extern struct {
 pub const PhysicalDeviceZeroInitializeWorkgroupMemoryFeatures = extern struct {
     s_type: StructureType = .physical_device_zero_initialize_workgroup_memory_features,
     p_next: ?*anyopaque = null,
-    shader_zero_initialize_workgroup_memory: Bool32,
+    shader_zero_initialize_workgroup_memory: Bool32 = FALSE,
 };
 pub const PhysicalDeviceImageRobustnessFeatures = extern struct {
     s_type: StructureType = .physical_device_image_robustness_features,
     p_next: ?*anyopaque = null,
-    robust_image_access: Bool32,
+    robust_image_access: Bool32 = FALSE,
 };
 pub const BufferCopy2 = extern struct {
     s_type: StructureType = .buffer_copy_2,
@@ -8630,7 +8657,7 @@ pub const ResolveImageInfo2 = extern struct {
 pub const PhysicalDeviceShaderTerminateInvocationFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_terminate_invocation_features,
     p_next: ?*anyopaque = null,
-    shader_terminate_invocation: Bool32,
+    shader_terminate_invocation: Bool32 = FALSE,
 };
 pub const AccelerationStructureBuildSizesInfoKHR = extern struct {
     s_type: StructureType = .acceleration_structure_build_sizes_info_khr,
@@ -8713,12 +8740,12 @@ pub const SubmitInfo2 = extern struct {
 pub const PhysicalDeviceSynchronization2Features = extern struct {
     s_type: StructureType = .physical_device_synchronization_2_features,
     p_next: ?*anyopaque = null,
-    synchronization2: Bool32,
+    synchronization2: Bool32 = FALSE,
 };
 pub const PhysicalDeviceHostImageCopyFeatures = extern struct {
     s_type: StructureType = .physical_device_host_image_copy_features,
     p_next: ?*anyopaque = null,
-    host_image_copy: Bool32,
+    host_image_copy: Bool32 = FALSE,
 };
 pub const PhysicalDeviceHostImageCopyProperties = extern struct {
     s_type: StructureType = .physical_device_host_image_copy_properties,
@@ -8728,7 +8755,7 @@ pub const PhysicalDeviceHostImageCopyProperties = extern struct {
     copy_dst_layout_count: u32 = 0,
     p_copy_dst_layouts: ?[*]ImageLayout = null,
     optimal_tiling_layout_uuid: [uuid_size]u8,
-    identical_memory_type_requirements: Bool32,
+    identical_memory_type_requirements: Bool32 = FALSE,
 };
 pub const MemoryToImageCopy = extern struct {
     s_type: StructureType = .memory_to_image_copy,
@@ -8801,25 +8828,25 @@ pub const HostImageCopyDevicePerformanceQuery = extern struct {
 pub const SurfaceCapabilitiesPresentId2KHR = extern struct {
     s_type: StructureType = .surface_capabilities_present_id_2_khr,
     p_next: ?*anyopaque = null,
-    present_id2_supported: Bool32,
+    present_id2_supported: Bool32 = FALSE,
 };
 pub const SurfaceCapabilitiesPresentWait2KHR = extern struct {
     s_type: StructureType = .surface_capabilities_present_wait_2_khr,
     p_next: ?*anyopaque = null,
-    present_wait2_supported: Bool32,
+    present_wait2_supported: Bool32 = FALSE,
 };
 pub const PhysicalDevicePipelineProtectedAccessFeatures = extern struct {
     s_type: StructureType = .physical_device_pipeline_protected_access_features,
     p_next: ?*anyopaque = null,
-    pipeline_protected_access: Bool32,
+    pipeline_protected_access: Bool32 = FALSE,
 };
 pub const PhysicalDeviceDescriptorBufferFeaturesEXT = extern struct {
     s_type: StructureType = .physical_device_descriptor_buffer_features_ext,
     p_next: ?*anyopaque = null,
-    descriptor_buffer: Bool32,
-    descriptor_buffer_capture_replay: Bool32,
-    descriptor_buffer_image_layout_ignored: Bool32,
-    descriptor_buffer_push_descriptors: Bool32,
+    descriptor_buffer: Bool32 = FALSE,
+    descriptor_buffer_capture_replay: Bool32 = FALSE,
+    descriptor_buffer_image_layout_ignored: Bool32 = FALSE,
+    descriptor_buffer_push_descriptors: Bool32 = FALSE,
 };
 pub const PhysicalDeviceDescriptorBufferPropertiesEXT = extern struct {
     s_type: StructureType = .physical_device_descriptor_buffer_properties_ext,
@@ -8928,7 +8955,7 @@ pub const OpaqueCaptureDescriptorDataCreateInfoEXT = extern struct {
 pub const PhysicalDeviceShaderIntegerDotProductFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_integer_dot_product_features,
     p_next: ?*anyopaque = null,
-    shader_integer_dot_product: Bool32,
+    shader_integer_dot_product: Bool32 = FALSE,
 };
 pub const PhysicalDeviceShaderIntegerDotProductProperties = extern struct {
     s_type: StructureType = .physical_device_shader_integer_dot_product_properties,
@@ -9007,7 +9034,7 @@ pub const RenderingAttachmentInfo = extern struct {
 pub const PhysicalDeviceDynamicRenderingFeatures = extern struct {
     s_type: StructureType = .physical_device_dynamic_rendering_features,
     p_next: ?*anyopaque = null,
-    dynamic_rendering: Bool32,
+    dynamic_rendering: Bool32 = FALSE,
 };
 pub const CommandBufferInheritanceRenderingInfo = extern struct {
     s_type: StructureType = .command_buffer_inheritance_rendering_info,
@@ -9028,12 +9055,12 @@ pub const ImageSubresource2 = extern struct {
 pub const SubresourceLayout2 = extern struct {
     s_type: StructureType = .subresource_layout_2,
     p_next: ?*anyopaque = null,
-    subresource_layout: SubresourceLayout,
+    subresource_layout: SubresourceLayout = std.mem.zeroes(SubresourceLayout),
 };
 pub const PhysicalDevicePipelineRobustnessFeatures = extern struct {
     s_type: StructureType = .physical_device_pipeline_robustness_features,
     p_next: ?*anyopaque = null,
-    pipeline_robustness: Bool32,
+    pipeline_robustness: Bool32 = FALSE,
 };
 pub const PipelineRobustnessCreateInfo = extern struct {
     s_type: StructureType = .pipeline_robustness_create_info,
@@ -9046,10 +9073,10 @@ pub const PipelineRobustnessCreateInfo = extern struct {
 pub const PhysicalDevicePipelineRobustnessProperties = extern struct {
     s_type: StructureType = .physical_device_pipeline_robustness_properties,
     p_next: ?*anyopaque = null,
-    default_robustness_storage_buffers: PipelineRobustnessBufferBehavior,
-    default_robustness_uniform_buffers: PipelineRobustnessBufferBehavior,
-    default_robustness_vertex_inputs: PipelineRobustnessBufferBehavior,
-    default_robustness_images: PipelineRobustnessImageBehavior,
+    default_robustness_storage_buffers: PipelineRobustnessBufferBehavior = std.mem.zeroes(PipelineRobustnessBufferBehavior),
+    default_robustness_uniform_buffers: PipelineRobustnessBufferBehavior = std.mem.zeroes(PipelineRobustnessBufferBehavior),
+    default_robustness_vertex_inputs: PipelineRobustnessBufferBehavior = std.mem.zeroes(PipelineRobustnessBufferBehavior),
+    default_robustness_images: PipelineRobustnessImageBehavior = std.mem.zeroes(PipelineRobustnessImageBehavior),
 };
 pub const SurfacePresentModeKHR = extern struct {
     s_type: StructureType = .surface_present_mode_khr,
@@ -9074,7 +9101,7 @@ pub const SurfacePresentModeCompatibilityKHR = extern struct {
 pub const PhysicalDeviceSwapchainMaintenance1FeaturesKHR = extern struct {
     s_type: StructureType = .physical_device_swapchain_maintenance_1_features_khr,
     p_next: ?*anyopaque = null,
-    swapchain_maintenance1: Bool32,
+    swapchain_maintenance1: Bool32 = FALSE,
 };
 pub const SwapchainPresentFenceInfoKHR = extern struct {
     s_type: StructureType = .swapchain_present_fence_info_khr,
@@ -9173,23 +9200,23 @@ pub const PushDescriptorSetWithTemplateInfo = extern struct {
 pub const PhysicalDeviceShaderSubgroupRotateFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_subgroup_rotate_features,
     p_next: ?*anyopaque = null,
-    shader_subgroup_rotate: Bool32,
-    shader_subgroup_rotate_clustered: Bool32,
+    shader_subgroup_rotate: Bool32 = FALSE,
+    shader_subgroup_rotate_clustered: Bool32 = FALSE,
 };
 pub const PhysicalDeviceShaderExpectAssumeFeatures = extern struct {
     s_type: StructureType = .physical_device_shader_expect_assume_features,
     p_next: ?*anyopaque = null,
-    shader_expect_assume: Bool32,
+    shader_expect_assume: Bool32 = FALSE,
 };
 pub const PhysicalDeviceShaderFloatControls2Features = extern struct {
     s_type: StructureType = .physical_device_shader_float_controls_2_features,
     p_next: ?*anyopaque = null,
-    shader_float_controls2: Bool32,
+    shader_float_controls2: Bool32 = FALSE,
 };
 pub const PhysicalDeviceDynamicRenderingLocalReadFeatures = extern struct {
     s_type: StructureType = .physical_device_dynamic_rendering_local_read_features,
     p_next: ?*anyopaque = null,
-    dynamic_rendering_local_read: Bool32,
+    dynamic_rendering_local_read: Bool32 = FALSE,
 };
 pub const RenderingAttachmentLocationInfo = extern struct {
     s_type: StructureType = .rendering_attachment_location_info,
@@ -9208,7 +9235,7 @@ pub const RenderingInputAttachmentIndexInfo = extern struct {
 pub const PhysicalDevicePresentModeFifoLatestReadyFeaturesKHR = extern struct {
     s_type: StructureType = .physical_device_present_mode_fifo_latest_ready_features_khr,
     p_next: ?*anyopaque = null,
-    present_mode_fifo_latest_ready: Bool32,
+    present_mode_fifo_latest_ready: Bool32 = FALSE,
 };
 pub const TensorViewCreateInfoARM = extern struct {
     s_type: StructureType = .tensor_view_create_info_arm,
@@ -9275,7 +9302,7 @@ pub const DescriptorMappingSourcePushIndexEXT = extern struct {
     heap_index_stride: u32,
     heap_array_stride: u32,
     p_embedded_sampler: ?*const SamplerCreateInfo = null,
-    use_combined_image_sampler_index: Bool32,
+    use_combined_image_sampler_index: Bool32 = FALSE,
     sampler_heap_offset: u32,
     sampler_push_offset: u32,
     sampler_heap_index_stride: u32,
@@ -9288,7 +9315,7 @@ pub const DescriptorMappingSourceIndirectIndexEXT = extern struct {
     heap_index_stride: u32,
     heap_array_stride: u32,
     p_embedded_sampler: ?*const SamplerCreateInfo = null,
-    use_combined_image_sampler_index: Bool32,
+    use_combined_image_sampler_index: Bool32 = FALSE,
     sampler_heap_offset: u32,
     sampler_push_offset: u32,
     sampler_address_offset: u32,
@@ -9301,7 +9328,7 @@ pub const DescriptorMappingSourceIndirectIndexArrayEXT = extern struct {
     address_offset: u32,
     heap_index_stride: u32,
     p_embedded_sampler: ?*const SamplerCreateInfo = null,
-    use_combined_image_sampler_index: Bool32,
+    use_combined_image_sampler_index: Bool32 = FALSE,
     sampler_heap_offset: u32,
     sampler_push_offset: u32,
     sampler_address_offset: u32,
@@ -9317,7 +9344,7 @@ pub const DescriptorMappingSourceShaderRecordIndexEXT = extern struct {
     heap_index_stride: u32,
     heap_array_stride: u32,
     p_embedded_sampler: ?*const SamplerCreateInfo = null,
-    use_combined_image_sampler_index: Bool32,
+    use_combined_image_sampler_index: Bool32 = FALSE,
     sampler_heap_offset: u32,
     sampler_shader_record_offset: u32,
     sampler_heap_index_stride: u32,
@@ -9364,8 +9391,8 @@ pub const OpaqueCaptureDataCreateInfoEXT = extern struct {
 pub const PhysicalDeviceDescriptorHeapFeaturesEXT = extern struct {
     s_type: StructureType = .physical_device_descriptor_heap_features_ext,
     p_next: ?*anyopaque = null,
-    descriptor_heap: Bool32,
-    descriptor_heap_capture_replay: Bool32,
+    descriptor_heap: Bool32 = FALSE,
+    descriptor_heap_capture_replay: Bool32 = FALSE,
 };
 pub const PhysicalDeviceDescriptorHeapPropertiesEXT = extern struct {
     s_type: StructureType = .physical_device_descriptor_heap_properties_ext,

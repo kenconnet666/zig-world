@@ -1,0 +1,91 @@
+//! Z3 的手动验收和量帧：开窗口、每帧清屏（颜色随时间变），每秒打印帧率、CPU 帧间隔、GPU 时间、等待时间。
+//! `zig build run-vk-clear -- [--fullscreen] [--immediate] [--seconds N]`；Esc 退出，F11 切全屏。
+//! 退出时打印汇总和验证层错误条数（调试构建默认开验证层 + 同步验证）。
+const std = @import("std");
+const platform = @import("platform");
+const gpu = @import("gpu").vulkan;
+
+pub const std_options: std.Options = .{ .log_level = .info };
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    var fullscreen = false;
+    var immediate = false;
+    var seconds: ?f64 = null;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    for (args, 0..) |a, i| {
+        if (std.mem.eql(u8, a, "--fullscreen")) fullscreen = true;
+        if (std.mem.eql(u8, a, "--immediate")) immediate = true;
+        if (std.mem.eql(u8, a, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
+    }
+
+    const w = try platform.Window.create(init.gpa, .{ .title = "zig-world vk-clear", .logical_width = 1280, .logical_height = 720, .background = .{ 0, 0, 0 } });
+    defer w.destroy();
+    if (fullscreen) w.setFullscreen(true);
+
+    var dev: gpu.Device = undefined;
+    try dev.init(.{ .app_name = "vk-clear" });
+    defer dev.deinit();
+    var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), if (immediate) .immediate else .vsync);
+    defer sc.deinit(&dev);
+    var frames = try gpu.FrameLoop.init(&dev, io);
+    defer frames.deinit(&dev);
+
+    const start = std.Io.Clock.awake.now(io);
+    var last = start;
+    var window_start = start;
+    var window_frames: u32 = 0;
+    var max_interval_ms: f64 = 0;
+    var gpu_ms_sum: f64 = 0;
+    var total_frames: u64 = 0;
+    var intervals: std.ArrayList(f32) = .empty;
+    defer intervals.deinit(init.gpa);
+    var running = true;
+    while (running) {
+        for (w.poll()) |e| switch (e) {
+            .close_requested => running = false,
+            .key => |k| if (k.pressed and !k.repeat) switch (k.key) {
+                .escape => running = false,
+                .f11 => w.setFullscreen(!w.status().fullscreen),
+                else => {},
+            },
+            else => {},
+        };
+        const now = std.Io.Clock.awake.now(io);
+        const t = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
+        if (seconds) |s| if (t >= s) {
+            running = false;
+        };
+        if (try frames.begin(&dev, &sc, w.size())) |begun| {
+            var f = begun;
+            // 颜色慢慢转，看得出帧在走
+            const c: [4]f32 = .{ 0.5 + 0.4 * @as(f32, @floatCast(@sin(t))), 0.3, 0.5 + 0.4 * @as(f32, @floatCast(@cos(t * 0.7))), 1 };
+            f.beginRendering(c);
+            try frames.end(&dev, &sc, &f);
+            const interval_ms = @as(f64, @floatFromInt(last.durationTo(now).nanoseconds)) / 1e6;
+            last = now;
+            if (total_frames > 10) {
+                max_interval_ms = @max(max_interval_ms, interval_ms);
+                try intervals.append(init.gpa, @floatCast(interval_ms));
+            }
+            total_frames += 1;
+            window_frames += 1;
+            gpu_ms_sum += frames.stats.gpu_ms;
+        } else {
+            // 最小化：别空转
+            platform.waitEvents(16 * std.time.ns_per_ms);
+        }
+        const since = @as(f64, @floatFromInt(window_start.durationTo(now).nanoseconds)) / 1e9;
+        if (since >= 1) {
+            std.debug.print("{d}x{d} {t}: {d:.1} fps, gpu {d:.3} ms, wait {d:.2} ms, validation errors {d}\n", .{ sc.extent.width, sc.extent.height, sc.mode, @as(f64, @floatFromInt(window_frames)) / since, frames.stats.gpu_ms, frames.stats.cpu_wait_ms, dev.validationErrors() });
+            window_start = now;
+            window_frames = 0;
+        }
+    }
+    // 汇总：帧间隔的中位数、p99、最大
+    if (intervals.items.len > 0) {
+        std.mem.sort(f32, intervals.items, {}, std.sort.asc(f32));
+        const n = intervals.items.len;
+        std.debug.print("summary: {d} frames, interval median {d:.3} ms, p99 {d:.3} ms, max {d:.3} ms, gpu avg {d:.3} ms, validation errors {d}\n", .{ total_frames, intervals.items[n / 2], intervals.items[@min(n - 1, n * 99 / 100)], max_interval_ms, gpu_ms_sum / @as(f64, @floatFromInt(total_frames)), dev.validationErrors() });
+    }
+}

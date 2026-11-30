@@ -65,6 +65,16 @@ pub fn build(b: *std.Build) void {
     b.step("test-gpu", "只跑图形层的测试").dependOn(&run_gpu_tests.step);
     check(b, check_step, gpu);
 
+    const vk_clear = b.addExecutable(.{
+        .name = "vk-clear",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/vk-clear/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu } } }),
+        .use_llvm = !self_hosted,
+        .use_lld = !self_hosted,
+    });
+    const run_vk_clear = b.addRunArtifact(vk_clear);
+    run_vk_clear.addPassthruArgs();
+    b.step("run-vk-clear", "清屏并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）").dependOn(&run_vk_clear.step);
+
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
     const gen_vk_module = b.createModule(.{ .root_source_file = b.path("tools/gen/vk/main.zig"), .target = target, .optimize = optimize });
     const gen_vk = b.addExecutable(.{ .name = "gen-vk", .root_module = gen_vk_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });

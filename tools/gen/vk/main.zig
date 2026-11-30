@@ -28,6 +28,7 @@ const extensions = [_][]const u8{
     "VK_KHR_present_id2",
     "VK_KHR_present_wait2",
     "VK_EXT_debug_utils",
+    "VK_EXT_layer_settings",
     "VK_EXT_memory_budget",
     "VK_EXT_memory_priority",
     "VK_EXT_pageable_device_local_memory",
@@ -449,7 +450,11 @@ const Gen = struct {
                     // 结构体里的指针都是可空类型，默认空（配合默认为 0 的计数）
                     try g.print(" = null", .{});
                 } else if (std.mem.eql(u8, m.attr("optional") orelse "", "true") or returned) {
-                    if (try g.zeroValue(m, ty)) |z| try g.print(" = {s}", .{z});
+                    // 只输出的结构体要能写 `.{}`：给不出零值的（数组、枚举、结构体）用 std.mem.zeroes
+                    if (try g.zeroValue(m, ty)) |z| try g.print(" = {s}", .{z}) else if (returned) try g.print(" = std.mem.zeroes({s})", .{ty});
+                } else if (std.mem.eql(u8, m.childText("type").?, "VkBool32") and ty[0] != '[') {
+                    // 特性结构体里几十个开关：默认关，只写要开的
+                    try g.print(" = FALSE", .{});
                 }
             }
             try g.print(",\n", .{});
