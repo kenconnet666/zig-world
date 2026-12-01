@@ -111,12 +111,15 @@ pub const Sides = enum(u4) {
     left,
     x,
     y,
+    /// 上边和左边（表格样式的单元格：每格画上、起始边的线，外框由容器画）
+    top_left,
 
     pub fn has(s: Sides, comptime side: enum { top, right, bottom, left }) bool {
         return switch (s) {
             .unset, .all => true,
             .x => side == .left or side == .right,
             .y => side == .top or side == .bottom,
+            .top_left => side == .top or side == .left,
             .top => side == .top,
             .right => side == .right,
             .bottom => side == .bottom,
