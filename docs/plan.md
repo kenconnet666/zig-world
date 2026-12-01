@@ -261,4 +261,5 @@ zig-world/
 ## 8. 待用户定（附建议）
 
 
-- Recast（导航）编 C++ 还是移植：三维阶段用到时再定。（Manifold 已定：移植成 Zig，见 third-party.md。）
+- 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
+  顺序（自己定的）：Jolt 移植做完 → Manifold → 导航 → 组件库。
