@@ -174,7 +174,10 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 .h = box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom,
             };
             const text_color = color(fg[i], alpha[i]);
-            o.text.draw(canvas, node.text, content, arranged.font_px[i], node.props.text.weight, text_color);
+            // 不折行的按一行画（内容盒窄了就溢出去，同 CSS）
+            var draw_box = content;
+            if (arranged.nowrap[i]) draw_box.w = std.math.floatMax(f32) / 4;
+            o.text.draw(canvas, node.text, draw_box, arranged.font_px[i], node.props.text.weight, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
                 const size = o.text.measure(node.text, arranged.font_px[i], node.props.text.weight, content.w);
                 const y = content.y + (if (look.decoration == .underline) size.height * 0.92 else size.height * 0.55);

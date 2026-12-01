@@ -176,8 +176,8 @@ pub const ShadowLayer = struct { x: f32 = 0, y: f32 = 0, blur: f32 = 0, spread: 
 
 /// 尺寸类 token 的取值
 pub const Metrics = struct {
-    /// 字号（逻辑像素）：vue-tsx-pro fontSizes（xs 12、sm 13、md 14、lg 16、xl 18、xxl 24）
-    font_size: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 14, .xs = 12, .sm = 13, .md = 14, .lg = 16, .xl = 18, .xxl = 24 }),
+    /// 字号（逻辑像素）：vue-tsx-pro fontSizes（xs 12、sm 13、md 14、lg 16、xl 18、xxl 24、xxxl 30）
+    font_size: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 14, .xs = 12, .sm = 13, .md = 14, .lg = 16, .xl = 18, .xxl = 24, .xxxl = 30 }),
     /// 间距（em）：vue-tsx-pro space（xxs 0.125、xs 0.25、sm 0.5、md 0.75、lg 1、xl 1.5）；xxl 2 是这里加的
     space_em: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 0.125, .xs = 0.25, .sm = 0.5, .md = 0.75, .lg = 1, .xl = 1.5, .xxl = 2 }),
     /// 边框宽度（逻辑像素，不随字号缩放）：边框的 width 档位借用 Space（xxs 1、xs 2、sm 3、md 4，同 vue-tsx-pro borderWidths 的 xs～lg）
@@ -186,9 +186,9 @@ pub const Metrics = struct {
     radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .sm = 0.25, .md = 0.4, .lg = 0.7, .full = 0 }),
     /// 控件尺寸（em）：xs 是图标（1em，同 vue-tsx-pro Icon）；sm 小图标框、lg / xl 大控件是自己定的，用到的组件对照时再核对。
     /// control 不在这张表里：按字号档位取（`control_em`、`control`）
-    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 0, .lg = 2.75, .xl = 3.5 }),
+    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 0, .lg = 2.75, .xl = 3.5, .none = 0 }),
     /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
-    control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25 }),
+    control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25 }),
     /// 可点击区域的最小尺寸（逻辑像素，vue-tsx-pro sizes.minTarget，WCAG 2.2 目标尺寸）：控件高度取和它的较大值
     min_target: f32 = 24,
     /// 矢量图标的线宽（图标画布的单位）：vue-tsx-pro strokeWidths（xs 1、sm 1.5、md 2 即 lucide 默认、lg 2.5、xl 3）；没写是 md

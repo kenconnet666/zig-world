@@ -2,10 +2,12 @@
 //! 具体数值（像素、RGBA）只在 `raw` 分组里出现，组件库里不允许用。
 
 pub const Space = enum(u4) { unset, none, xxs, xs, sm, md, lg, xl, xxl };
-pub const Size = enum(u4) { unset, auto, fill, xs, sm, control, lg, xl };
+/// none 是 0（如 Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）
+pub const Size = enum(u4) { unset, auto, fill, xs, sm, control, lg, xl, none };
 pub const Radius = enum(u4) { unset, none, sm, md, lg, full };
 pub const Direction = enum(u4) { unset, row, column };
-pub const Align = enum(u4) { unset, start, center, end, stretch, between };
+/// 交叉轴对齐（align_items / align_self）和主轴分布（justify）共用：baseline 只对交叉轴、between / around / evenly 只对主轴有意义
+pub const Align = enum(u4) { unset, start, center, end, stretch, between, around, evenly, baseline };
 pub const Switch = enum(u4) { unset, off, on };
 pub const Aspect = enum(u4) { unset, square, video, wide };
 pub const Position = enum(u4) { unset, flow, absolute };
@@ -15,7 +17,7 @@ pub const Layer = enum(u4) { unset, base, raised, overlay, top };
 pub const Placement = enum(u4) { unset, bottom_start, bottom, bottom_end, top_start, top, top_end, right_start, left_start, center };
 pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll };
 
-pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl };
+pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl, xxxl };
 pub const Weight = enum(u4) { unset, regular, medium, semibold, bold };
 pub const Family = enum(u4) { unset, ui, mono };
 pub const LineHeight = enum(u4) { unset, tight, normal, relaxed };

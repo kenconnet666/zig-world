@@ -54,6 +54,8 @@ pub const Arranged = struct {
     text_leaf: []bool,
     /// 在相连的容器（layout.attached）里的位置：绘制时去掉相邻一侧的圆角
     attach: []Attach,
+    /// 文字不折行（text.wrap = off，沿树继承，同 CSS 的 white-space: nowrap）
+    nowrap: []bool,
 
     /// start：前面还有兄弟（去掉起始一侧的圆角、往回叠一个边框）；end：后面还有兄弟；vertical：容器是竖排
     pub const Attach = packed struct(u8) { start: bool = false, end: bool = false, vertical: bool = false, _pad: u5 = 0 };
@@ -136,6 +138,7 @@ const Tree = struct {
     children: []u32,
     styles: []lt.Style,
     font_px: []f32,
+    nowrap: []bool,
     caches: []layout.Cache,
     unrounded: []lt.Layout,
     final: []lt.Layout,
@@ -169,7 +172,7 @@ const Tree = struct {
     }
     pub fn measureLeaf(tr: *Tree, n: u32, inputs: lt.LayoutInput) lt.LayoutOutput {
         const node = tr.core.nodes.items[n];
-        return layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .font_px = tr.font_px[n], .weight = node.props.text.weight });
+        return layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .font_px = tr.font_px[n], .weight = node.props.text.weight, .nowrap = tr.nowrap[n] });
     }
 };
 
@@ -178,10 +181,12 @@ const TextLeaf = struct {
     text: []const u8,
     font_px: f32,
     weight: t.Weight,
+    nowrap: bool,
 
     pub fn measure(m: TextLeaf, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
         if (m.text.len == 0) return .{ .width = known.width orelse 0, .height = known.height orelse 0 };
-        const max_width: ?f32 = known.width orelse switch (available.width) {
+        // 不折行：不管给多宽都量一行（最小内容宽度也是整行）
+        const max_width: ?f32 = if (m.nowrap) null else known.width orelse switch (available.width) {
             .definite => |w| w,
             // 最小内容宽度：每个换行机会都换（宽度给 0，量出最长的不可断片段）
             .min_content => 0,
@@ -226,11 +231,14 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     // 字号和控件高度（先序：父节点总在前面）：都跟着 text.size 走，没写就继承父节点（控件高度按档位取，不只是字号的倍数）
     const font_px = try a.alloc(f32, n + 1);
     const control_px = try a.alloc(f32, n + 1);
+    const nowrap = try a.alloc(bool, n + 1);
     font_px[root] = metrics.font_size.get(.md) * metrics.scale;
     control_px[root] = metrics.control(.md) * metrics.scale;
+    nowrap[root] = false;
     for (nodes, 0..) |node, i| {
         const size = node.props.text.size;
         const p = parentOf(node, root);
+        nowrap[i] = if (node.props.text.wrap != .unset) node.props.text.wrap == .off else nowrap[p];
         font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
         control_px[i] = if (size != .unset) metrics.control(size) * metrics.scale else control_px[p];
     }
@@ -267,6 +275,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
+            h.update(std.mem.asBytes(&nowrap[i]));
             if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
         }
         for (children[child_start[i]..child_start[i + 1]]) |c| h.update(std.mem.asBytes(&hashes[c]));
@@ -322,7 +331,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 unrounded[i] = m.unrounded;
             };
         }
-        var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .font_px = font_px, .caches = caches, .unrounded = unrounded, .final = final };
+        var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .font_px = font_px, .nowrap = nowrap, .caches = caches, .unrounded = unrounded, .final = final };
         try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
         layout.roundLayout(&tr, root);
 
@@ -376,7 +385,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (stale.items) |id| _ = core.scroll_offsets.remove(id);
     const text_leaf = try a.alloc(bool, n);
     for (text_leaf, 0..) |*b, i| b.* = child_start[i + 1] == child_start[i];
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach };
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n] };
 }
 
 /// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。
@@ -482,10 +491,12 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
     s.align_items = alignItems(L.align_items) orelse .normal;
     s.align_self = alignItems(L.align_self);
     s.justify_content = switch (L.justify) {
-        .unset, .start, .stretch => .flex_start,
+        .unset, .start, .stretch, .baseline => .flex_start,
         .center => .{ .keyword = .center },
         .end => .{ .keyword = .flex_end },
         .between => .{ .keyword = .space_between },
+        .around => .{ .keyword = .space_around },
+        .evenly => .{ .keyword = .space_evenly },
     };
     if (L.grow == .on) s.flex_grow = 1;
     if (L.shrink == .off) s.flex_shrink = 0;
@@ -544,8 +555,9 @@ fn alignItems(a: t.Align) ?lt.AlignItems {
         .start => lt.AlignItems.flex_start,
         .center => lt.AlignItems.center,
         .end => lt.AlignItems.flex_end,
-        // between 对交叉轴对齐没有意义，当 stretch
-        .stretch, .between => lt.AlignItems.stretch,
+        .baseline => lt.AlignItems.baseline,
+        // between / around / evenly 对交叉轴对齐没有意义，当 stretch
+        .stretch, .between, .around, .evenly => lt.AlignItems.stretch,
     };
 }
 
