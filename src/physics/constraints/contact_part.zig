@@ -72,7 +72,7 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
             if (inv_effective_mass < std.math.floatMin(f32)) p.deactivate() else p.effective_mass = 1 / inv_effective_mass;
         }
 
-        fn applyVelocityStep(p: Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, lambda: f32) bool {
+        inline fn applyVelocityStep(p: *const Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, lambda: f32) bool {
             if (lambda == 0) return false;
             if (t1 == .dynamic) {
                 v.linear1 -= math.scale(axis, lambda * inv_mass1);
@@ -86,13 +86,13 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
         }
 
         /// 用上一步的冲量（乘上帧长比例）热启动
-        pub fn warmStart(p: *Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, ratio: f32) bool {
+        pub inline fn warmStart(p: *Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, ratio: f32) bool {
             p.total_lambda *= ratio;
             return p.applyVelocityStep(v, inv_mass1, inv_mass2, axis, p.total_lambda);
         }
 
         /// 解速度约束第一步：这次迭代后的累计冲量（还没截断）
-        pub fn totalLambda(p: Self, v: Velocities, axis: Vec3) f32 {
+        pub inline fn totalLambda(p: *const Self, v: *const Velocities, axis: Vec3) f32 {
             var acc: Vec3 = if (t1 != .static and t2 != .static)
                 axis * (v.linear1 - v.linear2)
             else if (t1 != .static)
@@ -109,14 +109,14 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
         }
 
         /// 解速度约束第二步：按截断后的累计冲量加上差值
-        pub fn applyLambda(p: *Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, total: f32) bool {
+        pub inline fn applyLambda(p: *Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, total: f32) bool {
             const delta = total - p.total_lambda;
             p.total_lambda = total;
             return p.applyVelocityStep(v, inv_mass1, inv_mass2, axis, delta);
         }
 
-        pub fn solveVelocity(p: *Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, min_lambda: f32, max_lambda: f32) bool {
-            const total = std.math.clamp(p.totalLambda(v.*, axis), min_lambda, max_lambda);
+        pub inline fn solveVelocity(p: *Self, v: *Velocities, inv_mass1: f32, inv_mass2: f32, axis: Vec3, min_lambda: f32, max_lambda: f32) bool {
+            const total = std.math.clamp(p.totalLambda(v, axis), min_lambda, max_lambda);
             return p.applyLambda(v, inv_mass1, inv_mass2, axis, total);
         }
 
@@ -175,19 +175,19 @@ pub fn AngularPart(comptime t1: MotionType, comptime t2: MotionType) type {
             if (inv_effective_mass < std.math.floatMin(f32)) p.deactivate() else p.effective_mass = 1 / inv_effective_mass;
         }
 
-        fn applyVelocityStep(p: Self, v: *Velocities, lambda: f32) bool {
+        inline fn applyVelocityStep(p: *const Self, v: *Velocities, lambda: f32) bool {
             if (lambda == 0) return false;
             if (t1 == .dynamic) v.angular1 -= math.scale(vec(p.inv_i1_axis), lambda);
             if (t2 == .dynamic) v.angular2 += math.scale(vec(p.inv_i2_axis), lambda);
             return true;
         }
 
-        pub fn warmStart(p: *Self, v: *Velocities, ratio: f32) bool {
+        pub inline fn warmStart(p: *Self, v: *Velocities, ratio: f32) bool {
             p.total_lambda *= ratio;
             return p.applyVelocityStep(v, p.total_lambda);
         }
 
-        pub fn solveVelocity(p: *Self, v: *Velocities, axis: Vec3, min_lambda: f32, max_lambda: f32) bool {
+        pub inline fn solveVelocity(p: *Self, v: *Velocities, axis: Vec3, min_lambda: f32, max_lambda: f32) bool {
             const jv: f32 = if (t1 != .static and t2 != .static)
                 math.dot(axis, v.angular1 - v.angular2)
             else if (t1 != .static)

@@ -693,13 +693,18 @@ pub const ContactManager = struct {
         std.debug.assert(math.isNormalized(manifold.world_space_normal, 1.0e-5));
         const b = ctx.bodies;
         const swap = b.idOf(in2).raw() < b.idOf(in1).raw();
-        const swapped = if (swap) manifold.swapShapes() else manifold.*;
+        // 流形带两个 64 点的数组（2 KB 多），只在要交换时才复制
+        var swapped: ContactManifold = undefined;
+        const mf: *const ContactManifold = if (swap) blk: {
+            swapped = manifold.swapShapes();
+            break :blk &swapped;
+        } else manifold;
         const body1 = if (swap) in2 else in1;
         const body2 = if (swap) in1 else in2;
         const types = b.rows.items(.motion_type);
         switch (types[body1]) {
             inline else => |a| switch (types[body2]) {
-                inline else => |c| if (comptime !(a == .static and c == .static)) m.addTyped(a, c, ctx, activate_and_link, body_pair, body1, body2, &swapped),
+                inline else => |c| if (comptime !(a == .static and c == .static)) m.addTyped(a, c, ctx, activate_and_link, body_pair, body1, body2, mf),
             },
         }
     }
@@ -842,7 +847,7 @@ pub const ContactManager = struct {
         }.lt);
     }
 
-    fn readVelocities(comptime t1: MotionType, comptime t2: MotionType, view: *const View, c: *const Constraint) Velocities {
+    inline fn readVelocities(comptime t1: MotionType, comptime t2: MotionType, view: *const View, c: *const Constraint) Velocities {
         var v: Velocities = .{};
         if (t1 != .static) {
             const m1 = view.motion[c.body1];
@@ -858,7 +863,7 @@ pub const ContactManager = struct {
     }
 
     /// 写回动态物体的速度（线速度按自由度屏蔽，上游 ApplyLinearVelocityStep / ApplyAngularVelocityStep）
-    fn writeVelocities(comptime t1: MotionType, comptime t2: MotionType, view: *const View, c: *const Constraint, v: Velocities) void {
+    inline fn writeVelocities(comptime t1: MotionType, comptime t2: MotionType, view: *const View, c: *const Constraint, v: Velocities) void {
         if (t1 == .dynamic) {
             const m1 = view.motion[c.body1];
             view.linear[m1] = bodies_impl.lockTranslation(v.linear1, view.dofs[m1]);
@@ -874,7 +879,8 @@ pub const ContactManager = struct {
     /// 用上一步的冲量热启动；steps 收集岛里物体的迭代次数覆盖（上游 WarmStartVelocityConstraints）
     pub fn warmStart(m: *ContactManager, b: *Bodies, items: []const u32, ratio: f32, steps: ?*SolverSteps) void {
         const view: View = .of(b);
-        for (items) |ci| {
+        for (items, 0..) |ci, k| {
+            if (k + 1 < items.len) prefetchConstraint(&m.constraints[items[k + 1]]);
             const c = &m.constraints[ci];
             switch (c.parts) {
                 inline else => |*p| {
@@ -903,7 +909,8 @@ pub const ContactManager = struct {
     pub fn solveVelocity(m: *ContactManager, b: *Bodies, items: []const u32) bool {
         const view: View = .of(b);
         var any_applied = false;
-        for (items) |ci| {
+        for (items, 0..) |ci, k| {
+            if (k + 1 < items.len) prefetchConstraint(&m.constraints[items[k + 1]]);
             const c = &m.constraints[ci];
             switch (c.parts) {
                 inline else => |*p| {
@@ -926,14 +933,14 @@ pub const ContactManager = struct {
                         max_angular *= c.combined_friction;
                     }
                     if (linear_active) {
-                        var l1 = p.friction1.totalLambda(v, c.tangent1Vec());
-                        var l2 = p.friction2.totalLambda(v, c.tangent2Vec());
+                        var l1 = p.friction1.totalLambda(&v, c.tangent1Vec());
+                        var l2 = p.friction2.totalLambda(&v, c.tangent2Vec());
                         // 两个切向合起来超过摩擦锥就按比例缩回去
                         const total_sq = l1 * l1 + l2 * l2;
                         if (total_sq > max_linear * max_linear + std.math.floatMin(f32)) {
-                            const k = max_linear / @sqrt(total_sq);
-                            l1 *= k;
-                            l2 *= k;
+                            const shrink = max_linear / @sqrt(total_sq);
+                            l1 *= shrink;
+                            l2 *= shrink;
                         }
                         if (p.friction1.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.tangent1Vec(), l1)) any = true;
                         if (p.friction2.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.tangent2Vec(), l2)) any = true;
@@ -941,7 +948,7 @@ pub const ContactManager = struct {
                     if (angular_active and p.angular_friction.solveVelocity(&v, c.normalVec(), -max_angular, max_angular)) any = true;
                     for (p.points[0..c.num_points]) |*wcp| {
                         // 接触只能推不能拉
-                        const total = @max(wcp.non_penetration.totalLambda(v, c.normalVec()), 0);
+                        const total = @max(wcp.non_penetration.totalLambda(&v, c.normalVec()), 0);
                         if (wcp.non_penetration.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.normalVec(), total)) any = true;
                     }
                     if (any) {
@@ -957,7 +964,8 @@ pub const ContactManager = struct {
     /// 把这一步最后的冲量存进写缓存，给下一步热启动（上游 StoreAppliedImpulses）
     pub fn storeAppliedImpulses(m: *ContactManager, items: []const u32) void {
         const write = m.writeCache();
-        for (items) |ci| {
+        for (items, 0..) |ci, k| {
+            if (k + 1 < items.len) prefetchConstraint(&m.constraints[items[k + 1]]);
             const c = &m.constraints[ci];
             switch (c.parts) {
                 inline else => |*p| {
@@ -975,7 +983,8 @@ pub const ContactManager = struct {
         const view: View = .of(b);
         var any_applied = false;
         const write = m.writeCache();
-        for (items) |ci| {
+        for (items, 0..) |ci, k| {
+            if (k + 1 < items.len) prefetchConstraint(&m.constraints[items[k + 1]]);
             const c = &m.constraints[ci];
             switch (c.parts) {
                 inline else => |*p| {
@@ -1007,6 +1016,12 @@ pub const ContactManager = struct {
         return any_applied;
     }
 };
+
+/// 预取下一个要解的约束（按排序键的顺序，在内存里是乱的；上游 PrefetchL1）。约束有几条缓存行，取前面常用的几条
+fn prefetchConstraint(c: *const Constraint) void {
+    const p: [*]const u8 = @ptrCast(c);
+    inline for (0..4) |line| @prefetch(p + line * 64, .{ .rw = .read, .locality = 3, .cache = .data });
+}
 
 /// 解约束要用的列（每次调用取一次；循环里不再算 MultiArrayList 的字段位置）
 const View = struct {

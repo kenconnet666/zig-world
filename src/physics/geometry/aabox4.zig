@@ -149,14 +149,15 @@ pub const Box4 = struct {
 };
 
 /// 把掩码为真的标识挪到前面（保持顺序），返回个数。上游的 CountAndSortTrues。
-pub fn compactTrue(mask: Mask, ids: *[4]u32) usize {
+/// 不分支：每个都写到第 n 个位置，只有为真时 n 才加一（遍历树时掩码没规律，分支预测常错；VTune 量过分支版占找碰撞对的五分之一）
+pub inline fn compactTrue(mask: Mask, ids: *[4]u32) usize {
     const m: [4]bool = mask;
     var out: [4]u32 = ids.*;
     var n: usize = 0;
-    for (0..4) |i| if (m[i]) {
+    inline for (0..4) |i| {
         out[n] = ids[i];
-        n += 1;
-    };
+        n += @intFromBool(m[i]);
+    }
     ids.* = out;
     return n;
 }
