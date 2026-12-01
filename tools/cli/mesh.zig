@@ -8,7 +8,6 @@ pub const summary = "网格（Manifold）：读 OBJ 检查流形、体积、面�
 pub const commands = .{ Info, Bool };
 
 const Manifold = manifold.Manifold;
-const MeshGL = manifold.MeshGLP(f64);
 
 /// 读 OBJ（v 和 f；多边形按扇形切三角形）成 Manifold
 fn load(c: *Ctx, path: []const u8) !Manifold {

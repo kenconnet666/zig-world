@@ -24,7 +24,6 @@ const AlignItems = types.AlignItems;
 const AlignContent = types.AlignContent;
 const LayoutInput = types.LayoutInput;
 const LayoutOutput = types.LayoutOutput;
-const Layout = types.Layout;
 const maybeMin = types.maybeMin;
 const maybeMax = types.maybeMax;
 const maybeAdd = types.maybeAdd;
@@ -153,7 +152,6 @@ const Constants = struct {
 
 // 子节点排版的便捷调用、尺寸关键字：和网格共用，在 tree.zig
 const measureChildSize = tree_mod.measureChildSize;
-const measureChildSizeBoth = tree_mod.measureChildSizeBoth;
 const performChildLayoutDefiniteness = tree_mod.performChildLayoutDefiniteness;
 const resolveSizingKeyword = tree_mod.resolveSizingKeyword;
 

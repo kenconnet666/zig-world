@@ -46,9 +46,6 @@ pub const Props = ui.PropsOf(@This());
 /// 一条目录项：标题节点的 id、文字、级别（2 级起，每深一级多缩进一档）
 pub const Entry = struct { id: u64, label: []const u8, level: u3 };
 
-/// 链接按级别缩进：2 级贴着细线留一档（0.75em），往下每级多一档（同 vue-tsx-pro 的 max(level - 1, 1) × 0.75em）
-const Indent = enum { one, two };
-
 pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{
     .root = .{ .layout = .{ .direction = .column }, .a11y = .{ .role = .navigation } },
     .title = .{ .layout = .{ .margin = .{ .bottom = .sm } }, .text = .{ .size = .sm, .weight = .semibold } },

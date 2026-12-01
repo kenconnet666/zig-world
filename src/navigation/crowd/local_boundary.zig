@@ -1,6 +1,5 @@
 //! 局部边界：角色附近的墙段（最多 8 段，按距离排），给避让当障碍用（上游 dtLocalBoundary）。
 //! 移植自 recastnavigation 9f4ce64 DetourCrowd/Include/DetourLocalBoundary.h、Source/DetourLocalBoundary.cpp（zlib）。
-const std = @import("std");
 const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");

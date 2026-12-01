@@ -1,5 +1,4 @@
 //! zw gpu：显卡和 Vulkan 设备的情况（不开窗口）
-const std = @import("std");
 const gpu = @import("gpu").vulkan;
 const Ctx = @import("main.zig").Ctx;
 
