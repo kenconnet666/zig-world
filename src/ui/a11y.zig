@@ -119,11 +119,13 @@ const Builder = struct {
             .invalid = d.a11y.invalid == .on,
             .offscreen = visible.w <= 0 or visible.h <= 0,
         };
-        if (role == .textbox and node.value == null) node.value = try a.dupe(u8, n.text);
+        // 文字框、数字框：值是文字、能设值、不算可点
+        const editable_text = role == .textbox or role == .spinbutton;
+        if (editable_text and node.value == null) node.value = try a.dupe(u8, n.text);
         node.actions = .{
             .focus = focusable,
-            .click = !disabled and role != .textbox and (focusable or d.input.cursor == .pointer),
-            .set_value = !disabled and role == .textbox,
+            .click = !disabled and !editable_text and (focusable or d.input.cursor == .pointer),
+            .set_value = !disabled and editable_text,
             .set_expanded = !disabled and d.a11y.expanded != .unset,
         };
         const this = try b.tr.add(parent, node);
@@ -145,7 +147,7 @@ const Builder = struct {
         if (n.props.a11y.label) |l| return l;
         if (role == .text) return n.text;
         const live = n.props.a11y.live == .polite or n.props.a11y.live == .assertive;
-        if (role == .textbox or !(namesFromContent(role) or live)) return "";
+        if (role == .textbox or role == .spinbutton or !(namesFromContent(role) or live)) return "";
         // 子树里的文字（有标签的用标签），空格隔开
         var out: std.ArrayList(u8) = .empty;
         try b.collectText(i, &out);

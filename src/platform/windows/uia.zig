@@ -128,6 +128,7 @@ const ControlType = struct {
     const progress_bar: i32 = 50012;
     const radio_button: i32 = 50013;
     const slider: i32 = 50015;
+    const spinner: i32 = 50016;
     const tab_item: i32 = 50019;
     const text: i32 = 50020;
     const tooltip: i32 = 50022;
@@ -403,6 +404,7 @@ fn controlType(role: model.Role) i32 {
         .textbox => ControlType.edit,
         .slider => ControlType.slider,
         .combobox => ControlType.combo_box,
+        .spinbutton => ControlType.spinner,
         .listbox => ControlType.list,
         .option => ControlType.list_item,
         .menu => ControlType.menu,
