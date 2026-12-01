@@ -12,7 +12,7 @@ pub fn demo(g: *kit.Gui) void {
         defer h.end();
         const row = g.flex(.{ .layout = .{ .justify = .between, .align_items = .center, .gap = .sm, .wrap = .on } });
         defer row.end();
-        _ = g.strong("Vue 3.5 的响应式解构", .{});
+        _ = g.strong("Zig 0.17 的 std.Io 接口", .{});
         _ = g.text(if (published.*) "已发布" else "草稿 · 3 分钟前保存", .{ .size = .sm, .tone = .muted });
     }
     {

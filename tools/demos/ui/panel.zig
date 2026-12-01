@@ -114,6 +114,8 @@ pub fn update(app: *App, ctx: *Ctx) void {
             defer header.end();
             _ = g.heading(1, info.get(page).title, .{});
             _ = g.text(info.get(page).desc, .{ .tone = .muted, .size = .lg, .layout = .{ .max_width = .page_md } });
+            // 组件页的导入（对面 DocPage 的 imports）：Zig 里组件都在 kit 下，每页都是这一行
+            if (info.get(page).vue != null) g.codeBlock("const kit = @import(\"kit\");", .{ .lang = .zig });
         }
         switch (page) {
             .material => pages.material.render(&app.material, g, ctx.force_tip),
