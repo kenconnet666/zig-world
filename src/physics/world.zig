@@ -1021,23 +1021,29 @@ const ReductionCollector = struct {
                 break m;
             }
         } else blk: {
-            const fresh: Entry = .{
-                .manifold = .{ .base_offset = c.base, .world_space_normal = normal, .penetration_depth = r.penetration_depth, .sub_shape_id1 = r.sub_shape_id1, .sub_shape_id2 = r.sub_shape_id2 },
-                .first_normal = normal,
-            };
-            if (c.count == c.manifolds.len) {
+            const slot: *Entry = if (c.count == c.manifolds.len) full: {
                 // 满了：替换穿透最浅的；这个结果更浅就不要
                 var shallowest = &c.manifolds[0];
                 for (c.manifolds[1..]) |*m| {
                     if (m.manifold.penetration_depth < shallowest.manifold.penetration_depth) shallowest = m;
                 }
                 if (r.penetration_depth < shallowest.manifold.penetration_depth) return;
-                shallowest.* = fresh;
-                break :blk shallowest;
-            }
-            c.manifolds[c.count] = fresh;
-            c.count += 1;
-            break :blk &c.manifolds[c.count - 1];
+                break :full shallowest;
+            } else new: {
+                c.count += 1;
+                break :new &c.manifolds[c.count - 1];
+            };
+            // 就地写小字段（整个 Entry 带两个 64 点的数组，赋值会复制 2 KB 多）
+            slot.first_normal = normal;
+            const m = &slot.manifold;
+            m.base_offset = c.base;
+            m.world_space_normal = normal;
+            m.penetration_depth = r.penetration_depth;
+            m.sub_shape_id1 = r.sub_shape_id1;
+            m.sub_shape_id2 = r.sub_shape_id2;
+            m.points_on1.clear();
+            m.points_on2.clear();
+            break :blk slot;
         };
         const s = c.settings;
         manifold_mod.betweenTwoFaces(r.contact_point_on1, r.contact_point_on2, r.penetration_axis, s.speculative_contact_distance + s.manifold_tolerance, &r.shape1_face, &r.shape2_face, &entry.manifold.points_on1, &entry.manifold.points_on2);

@@ -100,7 +100,13 @@ P4 的任务系统用引擎的（plan.md："引擎的任务系统，P4 做"）�
 - **对照**：C++ 版 Jolt 留在 `src/physics/oracle`（构建步骤 `test-jolt-oracle`、`test-jolt-compare`、`bench-jolt-oracle`），移植版功能对齐前不删。
   同一批场景两边各跑一遍逐步比较物体状态，按容差比（自己定的：SIMD 指令选择不同，求和顺序不同，逐位相同做不到也没必要）；
   我们自己的版本保证"同一程序、同样的输入，结果逐位相同"。
-- 性能：`bench-physics` 和 `bench-jolt-oracle` 同一个场景对比，单线程先追平（差距 ≤ 10%），再靠列存和任务系统超过。
+- 性能：`bench-jolt-oracle` 同一个场景（8000 个方块堆倒塌，600 步）跑 Jolt 和移植版（`-- port` 只跑移植版、`-- jolt` 只跑 Jolt、
+  第二个参数只跑某个物体数），移植版打印各阶段耗时（`World.timings`）。单线程先追平（差距 ≤ 10%），再靠列存和任务系统超过。
+  找热点用 VTune（`vtune -collect hotspots -knob sampling-mode=sw -- <bench.exe> port 8000`，
+  `vtune -report gprof-cc` 看调用关系、`-group-by source-line -filter function=X` 看行），两边都采样按函数对照。
+  现状（单线程，ReleaseFast，毫秒 / 步）：Jolt 54.0，移植版 58.3～58.9（差 8～9%）。速度求解已比 Jolt 快（19.3 对约 20.8），
+  差在找碰撞（23.6 对约 18：凸对凸外围的开销、宽相找对）。做过的优化和各自的收益见提交说明；
+  试过没留的：约束按求解顺序抄到第二个缓冲（慢 3 毫秒）、排序字段抽成紧凑数组（没差别）。
 
 ## 目录
 
