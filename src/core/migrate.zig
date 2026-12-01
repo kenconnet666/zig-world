@@ -735,17 +735,21 @@ test "稳定的类型名：去掉匿名类型里编译器的编号" {
 }
 
 test "副本：指到旧镜像里的字符串复制出来、其它指针搬不了，堆上的指针原样带过去" {
-    const name_literal: []const u8 = "玄武岩";
+    // 假装的旧镜像：两个静态变量（堆上的分配不会夹在它们中间；以前用栈变量 + 字符串常量的包络范围，
+    // 地址布局不巧时会把堆也圈进去，测试偶尔失败）
+    const FakeImage = struct {
+        var name: [9]u8 = "玄武岩".*;
+        var number: u32 = 7;
+    };
+    const name_literal: []const u8 = &FakeImage.name;
     var heap: std.ArrayList(u8) = .empty;
     defer heap.deinit(testing.allocator);
     try heap.appendSlice(testing.allocator, "abc");
-    var number: u32 = 7;
     const Old = struct { name: []const u8, list: std.ArrayList(u8), counter: *u32, empty: std.ArrayList(u16) };
     const New = struct { name: []const u8 = "", list: std.ArrayList(u8) = .empty, counter: ?*u32 = null, empty: std.ArrayList(u16) = .empty };
-    const old: Old = .{ .name = name_literal, .list = heap, .counter = &number, .empty = .empty };
-    // 假装旧镜像覆盖字符串常量和 number（"指到旧库里的"），不覆盖堆
-    const lo = @min(@intFromPtr(name_literal.ptr), @intFromPtr(&number), @intFromPtr(old.empty.items.ptr));
-    const hi = @max(@intFromPtr(name_literal.ptr) + name_literal.len, @intFromPtr(&number) + 4, @intFromPtr(old.empty.items.ptr) + 1);
+    const old: Old = .{ .name = name_literal, .list = heap, .counter = &FakeImage.number, .empty = .empty };
+    const lo = @min(@intFromPtr(&FakeImage.name), @intFromPtr(&FakeImage.number));
+    const hi = @max(@intFromPtr(&FakeImage.name) + FakeImage.name.len, @intFromPtr(&FakeImage.number) + 4);
     var strings: std.heap.ArenaAllocator = .init(testing.allocator);
     defer strings.deinit();
     var snap = try Snapshot.take(testing.allocator, TypeDesc.of(Old), &old, .{ .lo = lo, .hi = hi }, strings.allocator());
