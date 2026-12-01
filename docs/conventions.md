@@ -25,6 +25,15 @@
 - 子元素用作用域 + `defer x.end()`；可能不显示的内容用可空作用域 `if (ui.collapsible(..)) |s| { defer s.end(); ... }`；列表用迭代器 `while (list.next()) |row|`。
 - 双向绑定传指针；受控 / 非受控用可空指针（不传时状态按元素 id 存在内核里）。
 
+## 精度（用户 2026-12-01 定，理由见 design/precision.md）
+
+- **绝对的用 f64，相对的用 f32**：世界位置是 `math.Vec3d`（`math.Transform.position`），方向、速度、法线、旋转、缩放、物体或块内的局部坐标是 `math.Vec3`；
+  接口参数里的世界位置一律 `Vec3d`。例外：导航存绝对坐标，里外都用 f64（`navigation.Real`）。
+- f64 → f32 只在「减去就近的原点」之后转，函数名里写清楚相对谁（`relativeTo(camera)`、`matrixRelativeTo`）；不许把绝对位置直接转 f32 存下来。
+- 绝对时间（游戏时钟、动画累计时间）用 f64，每帧的 dt 用 f32。
+- 哈希和空间格子用整数格坐标（`@floor(p / cell)` 转 i64），不用浮点坐标当键。
+- 新系统的设计文档写一行：哪些是绝对量（f64）、哪些是相对量（f32）。
+
 ## 内存和生命周期
 
 - 不藏分配：要分配的函数收 `std.mem.Allocator` 参数，或明确用某个 arena。
