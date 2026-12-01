@@ -482,6 +482,8 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&nowrap[i]));
             h.update(std.mem.asBytes(&text_style[i]));
             if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
+            // 均衡的网格：列数跟着上一帧的宽度变
+            if (balanceOf(core, nodes[i], 0)) |b| h.update(std.mem.asBytes(&b.width));
         }
         for (children[child_start[i]..child_start[i + 1]]) |c| h.update(std.mem.asBytes(&hashes[c]));
         hashes[i] = h.final();
@@ -511,7 +513,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     } else {
         const styles = try a.alloc(lt.Style, n + 1);
         for (nodes, 0..) |node, i| {
-            styles[i] = try styleOf(a, node.props, .{ .font = font_px[i], .control = control_px[i], .rem = rem_px[i] }, metrics);
+            styles[i] = try styleOf(a, node.props, .{ .font = font_px[i], .control = control_px[i], .rem = rem_px[i], .balance = balanceOf(core, node, inFlowCount(nodes, children[child_start[i]..child_start[i + 1]])) }, metrics);
             // 浮层的根：绝对定位（按内容定尺寸、不占文档流），位置排完再靠父节点放
             if (Arranged.isOverlayRoot(node.props)) {
                 styles[i].position = .absolute;
@@ -597,6 +599,11 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         }
     }
     // 按 id 记下这一帧的矩形（下一帧的组件拿来算位置：本页目录的当前节、滚到某个标题）
+    // 均衡的网格：这一帧是按上一帧的宽度定的列数，宽度变了（或第一次出现）就再排一帧
+    for (nodes, boxes) |node, b| if (node.props.layout.balanced == .on) {
+        const prev = core.last_rects.get(node.id);
+        if (prev == null or prev.?[2] != b.w) core.wakeAt(core.input.time);
+    };
     core.last_rects.clearRetainingCapacity();
     try core.last_rects.ensureTotalCapacity(core.gpa, @intCast(n));
     for (nodes, boxes) |node, b| {
@@ -721,7 +728,37 @@ fn parentOf(node: core_mod.Node, root: u32) u32 {
 }
 
 /// 节点的三个尺度（物理像素）：字号（em）、这一档的控件高度、子树的基准字号（rem）
-const Em = struct { font: f32, control: f32, rem: f32 };
+/// 换算档位用的尺寸（物理像素）；balance 是均衡的网格算列数用的上一帧宽度（边框盒）和文档流里的孩子数
+const Em = struct { font: f32, control: f32, rem: f32, balance: ?Balance = null };
+const Balance = struct { width: f32, items: u32 };
+
+/// 放得下 fits 列、共 count 项时排几列：最后一行最多空一格（同 vue-tsx-pro balancedColumns）
+pub fn balancedColumns(count: u32, fits: u32) u32 {
+    var c = @min(fits, count);
+    while (c > 1) : (c -= 1) {
+        const last = count % c;
+        if (last == 0 or last >= c - 1) return c;
+    }
+    return 1;
+}
+
+/// 文档流里的孩子数（不算绝对定位、浮层）
+fn inFlowCount(nodes: []const core_mod.Node, kids: []const u32) u32 {
+    var n: u32 = 0;
+    for (kids) |c| {
+        if (nodes[c].props.layout.position == .absolute or Arranged.isOverlayRoot(nodes[c].props)) continue;
+        n += 1;
+    }
+    return n;
+}
+
+/// 均衡的网格节点这一帧用的上一帧宽度：没有就是 null（先按自动换列排）
+fn balanceOf(core: *const Core, node: core_mod.Node, items: u32) ?Balance {
+    const L = node.props.layout;
+    if (L.balanced != .on or (L.min_item == .unset and node.props.raw.min_item_em == null)) return null;
+    const r = core.last_rects.get(node.id) orelse return null;
+    return .{ .width = r[2], .items = items };
+}
 
 /// Div（档位）→ 排版样式（物理像素）。边框宽度虽然在 look 里，但占空间，所以也在这里（状态样式改不了它）。
 /// 网格的轨道列表分配在帧 arena 里
@@ -807,13 +844,30 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
 fn gridOf(a: std.mem.Allocator, s: *lt.Style, L: props.Layout, min_item_em: ?f32, sz: Em, m: *const values.Metrics) layout.Error!void {
     if (L.span == .full) s.grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } else if (L.span.value() > 1) s.grid_column.start = .{ .span = L.span.value() };
     if (L.row_span.value() > 1) s.grid_row.start = .{ .span = L.row_span.value() };
-    const min_item: ?f32 = if (min_item_em) |e| e * sz.font else if (L.min_item != .unset) sizePx(L.min_item, sz, m) else null;
+    var min_item: ?f32 = if (min_item_em) |e| e * sz.font else if (L.min_item != .unset) sizePx(L.min_item, sz, m) else null;
     if (L.columns == .unset and min_item == null) return;
     s.display = .grid;
+    var count: u16 = L.columns.value();
+    // 均衡：按上一帧的内容宽算放得下几列，再均衡成固定的列数
+    if (sz.balance) |b| if (min_item) |w| {
+        const lp = struct {
+            fn px(v: lt.LengthPercentage) f32 {
+                return switch (v) {
+                    .length => |x| x,
+                    else => 0,
+                };
+            }
+        }.px;
+        const content = b.width - lp(s.padding.left) - lp(s.padding.right) - lp(s.border.left) - lp(s.border.right);
+        const gap = lp(s.gap.width);
+        const fits: u32 = @intFromFloat(@max(1, @floor((content + gap) / (w + gap))));
+        count = @intCast(balancedColumns(@max(b.items, 1), fits));
+        min_item = null;
+    };
     const tracks = try a.alloc(lt.TrackSizing, 1);
     tracks[0] = if (min_item) |w| .{ .min = .{ .length_capped = w }, .max = .{ .fr = 1 } } else if (L.tracks == .auto) .auto else .{ .min = .{ .length = 0 }, .max = .{ .fr = 1 } };
     const template = try a.alloc(lt.GridTemplateComponent, 1);
-    template[0] = .{ .repeat = .{ .count = if (min_item != null) .auto_fit else .{ .count = L.columns.value() }, .tracks = tracks } };
+    template[0] = .{ .repeat = .{ .count = if (min_item != null) .auto_fit else .{ .count = count }, .tracks = tracks } };
     s.grid_template_columns = template;
     s.grid_auto_flow = switch (L.flow) {
         .unset, .row => .row,

@@ -141,6 +141,9 @@ pub const Layout = struct {
     /// 网格容器：按宽度自动换列，每项至少这么宽（容器更窄时单列、不溢出）；项目比放得下的列少时空列收起、各项拉宽占满。
     /// 和 columns 都写时以它为准
     min_item: t.Size = .unset,
+    /// 网格容器（min_item 自动换列时）：均衡列数，最后一行最多空一格（4 项放得下 3 列 → 2 列；6 项放得下 4 列 → 3 列，
+    /// 同 vue-tsx-pro Grid 的 balanced）。按上一帧的宽度算，宽度变了再排一帧
+    balanced: t.Switch = .unset,
     /// 网格容器：自动放置的方向
     flow: t.Flow = .unset,
     /// 网格容器：格子里行内方向的对齐（justify-items，没写是拉伸；块方向用 align_items）
