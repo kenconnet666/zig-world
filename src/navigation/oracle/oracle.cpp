@@ -67,7 +67,11 @@ void rco_free(rco_result* r) {
     delete r;
 }
 
-rco_result* rco_build(const float* verts, int nverts, const int* tris, int ntris, const rco_config* cfg) {
+// with_layers 为 0 时不建高度场分层（和 Zig 的 pipeline.buildTile 一样的步骤，基准用）
+static rco_result* build(const float* verts, int nverts, const int* tris, int ntris, const rco_config* cfg, int with_layers);
+rco_result* rco_build(const float* verts, int nverts, const int* tris, int ntris, const rco_config* cfg) { return build(verts, nverts, tris, ntris, cfg, 1); }
+
+static rco_result* build(const float* verts, int nverts, const int* tris, int ntris, const rco_config* cfg, int with_layers) {
     rcContext ctx(false);
     rco_result* r = new rco_result();
     memset(r, 0, sizeof(*r));
@@ -107,6 +111,7 @@ rco_result* rco_build(const float* verts, int nverts, const int* tris, int ntris
     r->dmesh = rcAllocPolyMeshDetail();
     if (!rcBuildPolyMeshDetail(&ctx, *r->pmesh, *r->chf, cfg->detail_sample_dist, cfg->detail_sample_max_error, *r->dmesh)) return r;
     r->stage = 5;
+    if (!with_layers) return r;
     r->lset = rcAllocHeightfieldLayerSet();
     if (!rcBuildHeightfieldLayers(&ctx, *r->chf, cfg->border_size, cfg->walkable_height, *r->lset)) return r;
     r->stage = 6;
@@ -310,7 +315,15 @@ int rcd_create_tile(const rco_result* r, const rcd_tile_params* p, unsigned char
     params.buildBvTree = true;
     const bool ok = dtCreateNavMeshData(&params, data, size);
     delete[] flags;
-    return ok ? 1 : 0;
+    return ok;
+}
+
+// 从三角形建一个瓦片的数据（不建分层；基准里和 Zig 的 pipeline.buildTile 比）；返回 0 是没有多边形或失败
+int rcd_tile_from_tris(const float* verts, int nverts, const int* tris, int ntris, const rco_config* cfg, const rcd_tile_params* p, unsigned char** data, int* size) {
+    rco_result* r = build(verts, nverts, tris, ntris, cfg, 0);
+    int ok = r->stage >= 5 && r->pmesh->npolys > 0 ? rcd_create_tile(r, p, data, size) : 0;
+    rco_free(r);
+    return ok;
 }
 
 void rcd_free_data(unsigned char* data) { dtFree(data); }

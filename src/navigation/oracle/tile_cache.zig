@@ -18,10 +18,10 @@ const sameValue = c.sameValue;
 
 // ─── C 接口 ───
 
-const CTileCache = opaque {};
+pub const CTileCache = opaque {};
 const Status = u32;
 
-const CParams = extern struct {
+pub const CParams = extern struct {
     orig: V3,
     cs: f32,
     ch: f32,
@@ -35,17 +35,17 @@ const CParams = extern struct {
     max_obstacles: c_int,
 };
 
-extern fn rcd_fastlz_compress(in: [*]const u8, len: c_int, out: [*]u8) c_int;
-extern fn rcd_tc_build_layer(h: *const tc.LayerHeader, heights: [*]const u8, areas: [*]const u8, cons: [*]const u8, data: *?[*]u8, size: *c_int) Status;
-extern fn rcd_tc_new(p: *const CParams) ?*CTileCache;
-extern fn rcd_tc_free(t: *CTileCache) void;
-extern fn rcd_tc_add_tile(t: *CTileCache, data: [*]u8, size: c_int) u32;
-extern fn rcd_tc_build_at(t: *CTileCache, tx: c_int, ty: c_int, nav: *detour.CNav) Status;
-extern fn rcd_tc_add_cylinder(t: *CTileCache, pos: *const V3, r: f32, h: f32, ref: *u32) Status;
-extern fn rcd_tc_add_box(t: *CTileCache, bmin: *const V3, bmax: *const V3, ref: *u32) Status;
-extern fn rcd_tc_add_obox(t: *CTileCache, center: *const V3, half: *const V3, yrad: f32, ref: *u32) Status;
-extern fn rcd_tc_remove_obstacle(t: *CTileCache, ref: u32) Status;
-extern fn rcd_tc_update(t: *CTileCache, nav: *detour.CNav, up_to_date: *c_int) Status;
+pub extern fn rcd_fastlz_compress(in: [*]const u8, len: c_int, out: [*]u8) c_int;
+pub extern fn rcd_tc_build_layer(h: *const tc.LayerHeader, heights: [*]const u8, areas: [*]const u8, cons: [*]const u8, data: *?[*]u8, size: *c_int) Status;
+pub extern fn rcd_tc_new(p: *const CParams) ?*CTileCache;
+pub extern fn rcd_tc_free(t: *CTileCache) void;
+pub extern fn rcd_tc_add_tile(t: *CTileCache, data: [*]u8, size: c_int) u32;
+pub extern fn rcd_tc_build_at(t: *CTileCache, tx: c_int, ty: c_int, nav: *detour.CNav) Status;
+pub extern fn rcd_tc_add_cylinder(t: *CTileCache, pos: *const V3, r: f32, h: f32, ref: *u32) Status;
+pub extern fn rcd_tc_add_box(t: *CTileCache, bmin: *const V3, bmax: *const V3, ref: *u32) Status;
+pub extern fn rcd_tc_add_obox(t: *CTileCache, center: *const V3, half: *const V3, yrad: f32, ref: *u32) Status;
+pub extern fn rcd_tc_remove_obstacle(t: *CTileCache, ref: u32) Status;
+pub extern fn rcd_tc_update(t: *CTileCache, nav: *detour.CNav, up_to_date: *c_int) Status;
 
 fn failed(s: Status) bool {
     return s & (1 << 31) != 0;
@@ -90,12 +90,12 @@ test "FastLZ：几种长度的数据压出来和 C 版逐字节一样" {
 // ─── 瓦片缓存 ───
 
 /// 建瓦片前按区域填标志（和 oracle.cpp 的 WalkFlags 一样）
-const WalkFlags = struct {
+pub const WalkFlags = struct {
     pub fn process(_: *WalkFlags, _: *dt.CreateParams, areas: []u8, flags: []u16) void {
         for (areas, flags) |a, *f| f.* = if (a == tc.walkable_area) 1 else 0;
     }
 };
-const Cache = tc.TileCache(tc.fastlz.Compressor, WalkFlags);
+pub const Cache = tc.TileCache(tc.fastlz.Compressor, WalkFlags);
 
 const tile_size = 48;
 const layers_per_tile = 4;

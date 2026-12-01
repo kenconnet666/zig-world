@@ -62,6 +62,23 @@ fn imp(name: []const u8, m: *Module) Import {
     return .{ .name = name, .module = m };
 }
 
+/// 导航对照层的模块：C++ 版 recastnavigation 的库、C 包装、FastLZ、演示网格（对照测试和基准共用）
+fn navOracleModule(c: Build, root: []const u8, navigation: *Module, core: *Module, recast_lib: *std.Build.Step.Compile) *Module {
+    const b = c.b;
+    const m = c.module(root, &.{ imp("navigation", navigation), imp("core", core) });
+    m.link_libcpp = true;
+    recast_build.configure(b, m);
+    m.addCSourceFile(.{ .file = b.path("src/navigation/oracle/oracle.cpp"), .flags = recast_build.cxx_flags });
+    // TileCache 对照用的 FastLZ（RecastDemo 的压缩器）
+    m.addIncludePath(b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz"));
+    m.addCSourceFile(.{ .file = b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz/fastlz.c"), .flags = &.{"-ffp-contract=off"} });
+    m.linkLibrary(recast_lib);
+    for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
+        m.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });
+    }
+    return m;
+}
+
 pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const force_llvm = b.option(bool, "llvm", "调试构建也用 LLVM 后端（要调试器时用）") orelse false;
@@ -156,23 +173,16 @@ pub fn build(b: *std.Build) void {
     manifold_bench.link_libc = true;
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
     // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）
-    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{}, "只跑导航的测试").module;
+    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{imp("core", core)}, "只跑导航的测试").module;
 
-    // navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照（src/navigation/oracle/），移植完成后删
-    const nav_oracle = c.module("src/navigation/oracle/root.zig", &.{imp("navigation", navigation)});
-    nav_oracle.link_libcpp = true;
-    recast_build.configure(b, nav_oracle);
-    nav_oracle.addCSourceFile(.{ .file = b.path("src/navigation/oracle/oracle.cpp"), .flags = recast_build.cxx_flags });
-    // TileCache 对照用的 FastLZ（RecastDemo 的压缩器）
-    nav_oracle.addIncludePath(b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz"));
-    nav_oracle.addCSourceFile(.{ .file = b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz/fastlz.c"), .flags = &.{"-ffp-contract=off"} });
-    nav_oracle.linkLibrary(recast_build.library(b, c.target));
-    for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
-        nav_oracle.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });
-    }
+    // navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照、比速度（src/navigation/oracle/），移植完成后删。
     // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
+    const recast_lib = recast_build.library(b, c.target);
+    const nav_oracle = navOracleModule(c, "src/navigation/oracle/root.zig", navigation, core, recast_lib);
     const run_nav_oracle = b.addRunArtifact(b.addTest(.{ .root_module = nav_oracle, .filters = c.test_filters, .use_llvm = true, .use_lld = true }));
     b.step("test-navigation-oracle", "导航和 C++ 版 recastnavigation 的对照测试").dependOn(&run_nav_oracle.step);
+    const nav_bench = b.addExecutable(.{ .name = "navigation-bench", .root_module = navOracleModule(c, "src/navigation/oracle/bench.zig", navigation, core, recast_lib), .use_llvm = true, .use_lld = true });
+    _ = c.run("bench-navigation", nav_bench, "导航和 C++ 版同输入比速度（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
 
     // ─── SIMD 和 ECS 存储的实测（tools/bench/simd_ecs.zig） ───
     _ = c.run("bench-ecs", c.exe("simd-ecs", c.module("tools/bench/simd_ecs.zig", &.{})), "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）", .{});

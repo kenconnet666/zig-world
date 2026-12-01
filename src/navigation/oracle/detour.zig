@@ -19,7 +19,7 @@ const sameValue = c.sameValue;
 
 // ─── C 接口（和 oracle.cpp 的 rcd_* 一一对应） ───
 
-const TileParams = extern struct {
+pub const TileParams = extern struct {
     tile_x: c_int,
     tile_y: c_int,
     walkable_height: f32,
@@ -34,38 +34,39 @@ const TileParams = extern struct {
     off_count: c_int,
 };
 pub const CNav = opaque {};
-const CQuery = opaque {};
+pub const CQuery = opaque {};
 const Status = u32;
 
-extern fn rcd_create_tile(r: *const c.Result, p: *const TileParams, data: *?[*]u8, size: *c_int) c_int;
-extern fn rcd_free_data(data: [*]u8) void;
+pub extern fn rcd_create_tile(r: *const c.Result, p: *const TileParams, data: *?[*]u8, size: *c_int) c_int;
+pub extern fn rcd_free_data(data: [*]u8) void;
+pub extern fn rcd_tile_from_tris(verts: [*]const f32, nverts: c_int, tris: [*]const i32, ntris: c_int, cfg: *const c.Config, p: *const TileParams, data: *?[*]u8, size: *c_int) c_int;
 pub extern fn rcd_navmesh_new(orig: *const V3, tile_width: f32, tile_height: f32, max_tiles: c_int, max_polys: c_int) ?*CNav;
-extern fn rcd_navmesh_free(nav: *CNav) void;
-extern fn rcd_add_tile(nav: *CNav, data: [*]u8, size: c_int) u32;
-extern fn rcd_remove_tile(nav: *CNav, ref: u32) Status;
-extern fn rcd_tile_data(nav: *const CNav, i: c_int, size: *c_int) ?[*]const u8;
-extern fn rcd_tile_ref_at(nav: *const CNav, x: c_int, y: c_int) u32;
-extern fn rcd_seed(s: u32) void;
-extern fn rcd_query_new(nav: *const CNav, max_nodes: c_int) ?*CQuery;
-extern fn rcd_query_free(q: *CQuery) void;
-extern fn rcd_random(q: *CQuery, ref: *u32, pt: *V3) Status;
-extern fn rcd_random_circle(q: *CQuery, start: u32, center: *const V3, r: f32, ref: *u32, pt: *V3) Status;
-extern fn rcd_nearest(q: *CQuery, center: *const V3, ext: *const V3, ref: *u32, pt: *V3, over: *c_int) Status;
-extern fn rcd_query_polys(q: *CQuery, center: *const V3, ext: *const V3, polys: [*]u32, count: *c_int, max: c_int) Status;
-extern fn rcd_closest(q: *CQuery, ref: u32, pos: *const V3, out: *V3, over: *c_int) Status;
-extern fn rcd_boundary(q: *CQuery, ref: u32, pos: *const V3, out: *V3) Status;
-extern fn rcd_height(q: *CQuery, ref: u32, pos: *const V3, h: *f32) Status;
-extern fn rcd_find_path(q: *CQuery, s: u32, e: u32, sp: *const V3, ep: *const V3, path: [*]u32, count: *c_int, max: c_int) Status;
-extern fn rcd_straight(q: *CQuery, sp: *const V3, ep: *const V3, path: [*]const u32, np: c_int, pts: [*]V3, flags: [*]u8, refs: [*]u32, count: *c_int, max: c_int, options: c_int) Status;
-extern fn rcd_raycast(q: *CQuery, ref: u32, s: *const V3, e: *const V3, options: u32, path: [*]u32, max_path: c_int, prev: u32, t: *f32, normal: *V3, edge: *c_int, count: *c_int, cost: *f32) Status;
-extern fn rcd_move(q: *CQuery, ref: u32, s: *const V3, e: *const V3, result: *V3, visited: [*]u32, count: *c_int, max: c_int) Status;
-extern fn rcd_around_circle(q: *CQuery, ref: u32, center: *const V3, r: f32, refs: [*]u32, parents: [*]u32, costs: [*]f32, count: *c_int, max: c_int) Status;
-extern fn rcd_around_shape(q: *CQuery, ref: u32, verts: [*]const f32, nverts: c_int, refs: [*]u32, parents: [*]u32, costs: [*]f32, count: *c_int, max: c_int) Status;
-extern fn rcd_dijkstra_path(q: *CQuery, end: u32, path: [*]u32, count: *c_int, max: c_int) Status;
-extern fn rcd_local(q: *CQuery, ref: u32, center: *const V3, r: f32, refs: [*]u32, parents: [*]u32, count: *c_int, max: c_int) Status;
-extern fn rcd_wall_dist(q: *CQuery, ref: u32, center: *const V3, r: f32, dist: *f32, pos: *V3, normal: *V3) Status;
-extern fn rcd_wall_segs(q: *CQuery, ref: u32, segs: [*][2]V3, refs: [*]u32, count: *c_int, max: c_int) Status;
-extern fn rcd_sliced(q: *CQuery, s: u32, e: u32, sp: *const V3, ep: *const V3, options: u32, iters: c_int, path: [*]u32, count: *c_int, max: c_int, updates: *c_int) Status;
+pub extern fn rcd_navmesh_free(nav: *CNav) void;
+pub extern fn rcd_add_tile(nav: *CNav, data: [*]u8, size: c_int) u32;
+pub extern fn rcd_remove_tile(nav: *CNav, ref: u32) Status;
+pub extern fn rcd_tile_data(nav: *const CNav, i: c_int, size: *c_int) ?[*]const u8;
+pub extern fn rcd_tile_ref_at(nav: *const CNav, x: c_int, y: c_int) u32;
+pub extern fn rcd_seed(s: u32) void;
+pub extern fn rcd_query_new(nav: *const CNav, max_nodes: c_int) ?*CQuery;
+pub extern fn rcd_query_free(q: *CQuery) void;
+pub extern fn rcd_random(q: *CQuery, ref: *u32, pt: *V3) Status;
+pub extern fn rcd_random_circle(q: *CQuery, start: u32, center: *const V3, r: f32, ref: *u32, pt: *V3) Status;
+pub extern fn rcd_nearest(q: *CQuery, center: *const V3, ext: *const V3, ref: *u32, pt: *V3, over: *c_int) Status;
+pub extern fn rcd_query_polys(q: *CQuery, center: *const V3, ext: *const V3, polys: [*]u32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_closest(q: *CQuery, ref: u32, pos: *const V3, out: *V3, over: *c_int) Status;
+pub extern fn rcd_boundary(q: *CQuery, ref: u32, pos: *const V3, out: *V3) Status;
+pub extern fn rcd_height(q: *CQuery, ref: u32, pos: *const V3, h: *f32) Status;
+pub extern fn rcd_find_path(q: *CQuery, s: u32, e: u32, sp: *const V3, ep: *const V3, path: [*]u32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_straight(q: *CQuery, sp: *const V3, ep: *const V3, path: [*]const u32, np: c_int, pts: [*]V3, flags: [*]u8, refs: [*]u32, count: *c_int, max: c_int, options: c_int) Status;
+pub extern fn rcd_raycast(q: *CQuery, ref: u32, s: *const V3, e: *const V3, options: u32, path: [*]u32, max_path: c_int, prev: u32, t: *f32, normal: *V3, edge: *c_int, count: *c_int, cost: *f32) Status;
+pub extern fn rcd_move(q: *CQuery, ref: u32, s: *const V3, e: *const V3, result: *V3, visited: [*]u32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_around_circle(q: *CQuery, ref: u32, center: *const V3, r: f32, refs: [*]u32, parents: [*]u32, costs: [*]f32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_around_shape(q: *CQuery, ref: u32, verts: [*]const f32, nverts: c_int, refs: [*]u32, parents: [*]u32, costs: [*]f32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_dijkstra_path(q: *CQuery, end: u32, path: [*]u32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_local(q: *CQuery, ref: u32, center: *const V3, r: f32, refs: [*]u32, parents: [*]u32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_wall_dist(q: *CQuery, ref: u32, center: *const V3, r: f32, dist: *f32, pos: *V3, normal: *V3) Status;
+pub extern fn rcd_wall_segs(q: *CQuery, ref: u32, segs: [*][2]V3, refs: [*]u32, count: *c_int, max: c_int) Status;
+pub extern fn rcd_sliced(q: *CQuery, s: u32, e: u32, sp: *const V3, ep: *const V3, options: u32, iters: c_int, path: [*]u32, count: *c_int, max: c_int, updates: *c_int) Status;
 
 const st_failure: Status = 1 << 31;
 const st_success: Status = 1 << 30;
@@ -567,6 +568,54 @@ fn compareOne(cq: *CQuery, zq: *dt.Query, filter: *const dt.QueryFilter, rng: *L
             try sameDetail("分片找路", zr.detail, cs);
         } else |_| {}
     }
+}
+
+test "建网格的流程：pipeline 按瓦片（三角形分桶）建的数据和 C++ 版全部三角形建的逐字节一致" {
+    const gpa = testing.allocator;
+    const dummy_f = [_]f32{0};
+    const dummy_u16 = [_]u16{0};
+    const dummy_u8 = [_]u8{0};
+    const dummy_u32 = [_]u32{0};
+    var tiles: usize = 0;
+    for (c.meshes) |entry| {
+        var m = try c.loadObj(gpa, entry.text);
+        defer m.deinit(gpa);
+        for ([_]nav.pipeline.Partition{ .watershed, .monotone, .layers }, 0..) |part, pi| {
+            var build = try nav.pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{ .partition = part });
+            defer build.deinit();
+            const b = rc.calcBounds(m.verts.items);
+            const tiling = c.Tiling.init(b.bmin, b.bmax, @intCast(pi), 32);
+            try sameValue("瓦片列数", build.tw, tiling.tw);
+            var ty: i32 = 0;
+            while (ty < tiling.th) : (ty += 1) {
+                var tx: i32 = 0;
+                while (tx < tiling.tw) : (tx += 1) {
+                    const cfg = tiling.config(tx, ty);
+                    const cr = c.rco_build(m.verts.items.ptr, @intCast(m.verts.items.len / 3), m.tris.items.ptr, @intCast(m.tris.items.len / 3), &cfg);
+                    defer c.rco_free(cr);
+                    const tp: TileParams = .{ .tile_x = tx, .tile_y = ty, .walkable_height = c.agent_height, .walkable_radius = c.agent_radius, .walkable_climb = c.agent_climb, .off_verts = &dummy_f, .off_rad = &dummy_f, .off_flags = &dummy_u16, .off_areas = &dummy_u8, .off_dir = &dummy_u8, .off_user_id = &dummy_u32, .off_count = 0 };
+                    var cdata: ?[*]u8 = null;
+                    var csize: c_int = 0;
+                    const cok = rcd_create_tile(cr, &tp, &cdata, &csize) != 0;
+                    defer if (cdata) |d| rcd_free_data(d);
+                    const zdata = try build.buildTile(gpa, tx, ty);
+                    defer if (zdata) |d| gpa.free(d);
+                    if (cok != (zdata != null)) {
+                        std.debug.print("{s} {t} 瓦片 ({d},{d})：Zig {s} / C++ {s}\n", .{ entry.name, part, tx, ty, if (zdata != null) "有" else "没有", if (cok) "有" else "没有" });
+                        return error.Mismatch;
+                    }
+                    if (zdata) |z| {
+                        sameTileData("pipeline 的瓦片", z, cdata.?[0..n(csize)]) catch |err| {
+                            std.debug.print("{s} {t} 瓦片 ({d},{d})\n", .{ entry.name, part, tx, ty });
+                            return err;
+                        };
+                        tiles += 1;
+                    }
+                }
+            }
+        }
+    }
+    try testing.expect(tiles > 300);
 }
 
 test "Detour：瓦片数据、多瓦片网格的连接、查询和 C++ 版逐位一致" {

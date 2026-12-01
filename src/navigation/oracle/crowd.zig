@@ -19,10 +19,10 @@ const sameV3 = detour.sameV3;
 
 // ─── C 接口（和 oracle.cpp 的 rcd_oa_* / rcd_crowd_* 一一对应） ───
 
-const COa = opaque {};
-const CCrowd = opaque {};
+pub const COa = opaque {};
+pub const CCrowd = opaque {};
 
-const COaParams = extern struct {
+pub const COaParams = extern struct {
     vel_bias: f32,
     weight_des_vel: f32,
     weight_cur_vel: f32,
@@ -39,7 +39,7 @@ const COaParams = extern struct {
     }
 };
 
-const CAgentParams = extern struct {
+pub const CAgentParams = extern struct {
     radius: f32,
     height: f32,
     max_acceleration: f32,
@@ -52,12 +52,12 @@ const CAgentParams = extern struct {
     query_filter_type: u8,
     user_data: ?*anyopaque = null,
 
-    fn of(p: dc.AgentParams) CAgentParams {
+    pub fn of(p: dc.AgentParams) CAgentParams {
         return .{ .radius = p.radius, .height = p.height, .max_acceleration = p.max_acceleration, .max_speed = p.max_speed, .collision_query_range = p.collision_query_range, .path_optimization_range = p.path_optimization_range, .separation_weight = p.separation_weight, .update_flags = @bitCast(p.update_flags), .obstacle_avoidance_type = p.obstacle_avoidance_type, .query_filter_type = p.query_filter_type };
     }
 };
 
-const CAgentView = extern struct {
+pub const CAgentView = extern struct {
     active: c_int,
     state: c_int,
     partial: c_int,
@@ -87,23 +87,23 @@ const CAgentView = extern struct {
     path: [*]const u32,
 };
 
-extern fn rcd_oa_new(max_circles: c_int, max_segments: c_int) ?*COa;
-extern fn rcd_oa_free(q: *COa) void;
-extern fn rcd_oa_reset(q: *COa) void;
-extern fn rcd_oa_add_circle(q: *COa, pos: *const V3, rad: f32, vel: *const V3, dvel: *const V3) void;
-extern fn rcd_oa_add_segment(q: *COa, p: *const V3, r: *const V3) void;
-extern fn rcd_oa_sample(q: *COa, adaptive: c_int, pos: *const V3, rad: f32, vmax: f32, vel: *const V3, dvel: *const V3, nvel: *V3, params: *const COaParams) c_int;
-extern fn rcd_crowd_new(max_agents: c_int, max_agent_radius: f32, nav: *detour.CNav) ?*CCrowd;
-extern fn rcd_crowd_free(cr: *CCrowd) void;
-extern fn rcd_crowd_set_oa_params(cr: *CCrowd, idx: c_int, p: *const COaParams) void;
-extern fn rcd_crowd_add(cr: *CCrowd, pos: *const V3, p: *const CAgentParams) c_int;
-extern fn rcd_crowd_remove(cr: *CCrowd, idx: c_int) void;
-extern fn rcd_crowd_request_target(cr: *CCrowd, idx: c_int, ref: u32, pos: *const V3) c_int;
-extern fn rcd_crowd_request_velocity(cr: *CCrowd, idx: c_int, vel: *const V3) c_int;
-extern fn rcd_crowd_reset_target(cr: *CCrowd, idx: c_int) c_int;
-extern fn rcd_crowd_update(cr: *CCrowd, dt: f32) void;
-extern fn rcd_crowd_sample_count(cr: *const CCrowd) c_int;
-extern fn rcd_crowd_agent(cr: *CCrowd, idx: c_int, out: *CAgentView) void;
+pub extern fn rcd_oa_new(max_circles: c_int, max_segments: c_int) ?*COa;
+pub extern fn rcd_oa_free(q: *COa) void;
+pub extern fn rcd_oa_reset(q: *COa) void;
+pub extern fn rcd_oa_add_circle(q: *COa, pos: *const V3, rad: f32, vel: *const V3, dvel: *const V3) void;
+pub extern fn rcd_oa_add_segment(q: *COa, p: *const V3, r: *const V3) void;
+pub extern fn rcd_oa_sample(q: *COa, adaptive: c_int, pos: *const V3, rad: f32, vmax: f32, vel: *const V3, dvel: *const V3, nvel: *V3, params: *const COaParams) c_int;
+pub extern fn rcd_crowd_new(max_agents: c_int, max_agent_radius: f32, nav: *detour.CNav) ?*CCrowd;
+pub extern fn rcd_crowd_free(cr: *CCrowd) void;
+pub extern fn rcd_crowd_set_oa_params(cr: *CCrowd, idx: c_int, p: *const COaParams) void;
+pub extern fn rcd_crowd_add(cr: *CCrowd, pos: *const V3, p: *const CAgentParams) c_int;
+pub extern fn rcd_crowd_remove(cr: *CCrowd, idx: c_int) void;
+pub extern fn rcd_crowd_request_target(cr: *CCrowd, idx: c_int, ref: u32, pos: *const V3) c_int;
+pub extern fn rcd_crowd_request_velocity(cr: *CCrowd, idx: c_int, vel: *const V3) c_int;
+pub extern fn rcd_crowd_reset_target(cr: *CCrowd, idx: c_int) c_int;
+pub extern fn rcd_crowd_update(cr: *CCrowd, dt: f32) void;
+pub extern fn rcd_crowd_sample_count(cr: *const CCrowd) c_int;
+pub extern fn rcd_crowd_agent(cr: *CCrowd, idx: c_int, out: *CAgentView) void;
 
 // ─── 避让采样 ───
 
@@ -262,7 +262,7 @@ const Sim = struct {
 };
 
 /// 第 i 个角色的参数：半径、速度、开关、避让档位轮着变
-fn agentParams(i: usize) dc.AgentParams {
+pub fn agentParams(i: usize) dc.AgentParams {
     const fi: f32 = @floatFromInt(i % 3);
     const radius = c.agent_radius * (0.8 + 0.2 * fi);
     const flags: dc.UpdateFlags = switch (i % 4) {

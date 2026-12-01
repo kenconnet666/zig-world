@@ -32,7 +32,8 @@
 | `dtPolyQuery` 虚类 | `queryPolygonsWith(ctx)`：任何有 `process(tile, refs)` 的对象 | 编译期展开，没有虚调用 |
 | 瓦片数据是一整块字节（`dtCreateNavMeshData` 打包，加载时修指针） | 先照搬这个布局（一块内存、视图指进去） | 存盘 / 加载、TileCache 都直接用它；不用另写序列化 |
 | `dtQueryFilter` 默认不是虚函数 | 普通结构体（区域代价、包含 / 排除标记） | 和上游默认一致；要自定义代价时再加回调 |
-| 单线程 | 先单线程写对；瓦片之间互不相干，建网格以后放到 `core.TaskPool` 上 | 和物理一样 |
+| 单线程 | 单个瓦片仍是单线程；`pipeline.TiledBuild.buildAll` 把瓦片放到 `core.TaskPool` 上并行建，再按瓦片顺序加进网格（结果和串行逐字节一样） | 瓦片之间互不相干；和物理一样用全程序一个池 |
+| 建网格的整个流程在 RecastDemo 里（不在库里），每个瓦片光栅化时用 chunky mesh 筛三角形 | `pipeline.zig`：`Settings`（世界单位和角色尺寸）换算成 `rc.Config`；三角形初始化时按瓦片分桶（xz 包围盒和含边框的瓦片相交，桶里保持原顺序） | 库自己就能从三角形建网格；不相交的三角形本来就被光栅化跳过，分桶不改结果（对照验过）、省掉遍历 |
 | 群体的更新开关是 `unsigned char` 位掩码、角色序号 `int`（满了是 −1） | `UpdateFlags` packed struct（位和上游一致）；序号 `usize`，满了是 `null`；各组件的缓冲区是切片 | 和 Detour 的写法一致 |
 | TileCache 的压缩器、建瓦片回调是虚类，临时内存由调用方给的 `dtTileCacheAlloc` 分 | `TileCache(Compressor, MeshProcess)` 编译期选定；临时内存是自带的 arena，每建一个瓦片重置；障碍是带标签的联合 | 和「编译期选定实现」的约定一致，没有虚调用 |
 | TileCache 各抄了一份 RecastMesh（字节顶点） | 轮廓直接用 Recast 的 `Contour`，三角化、合并、去顶点和建边共用 recast/mesh.zig 的 `buildPolys`、`buildEdges`、`storeAdjacency` | 少一份几百行的重复；顺带有了 Recast 后来加的「放松的三角化」兜底 |
@@ -97,6 +98,22 @@
   64 KB 以上）压出来逐字节一样；三个演示网格按 48 格瓦片分层（30～60 层），每层压缩后的数据、缓存的瓦片编号、建好的导航网格逐字节一致；
   每个网格三轮各在随机位置加 8 个障碍（圆柱 / 盒子 / 转过的盒子轮换）、再去掉一半，`update` 每走一步两边的「做完了吗」和整个导航网格逐字节一致
  （多边形数随障碍变，比如 dungeon 142 → 157 → 154）。集成测试：小场景的地面和桥两层入缓存，放盒子堵路后路径绕远、去掉后恢复。
+- **N5 性能和建网格的流程**（2026-12-01）：`pipeline.zig`（见上面的取舍），对照里三个演示网格 × 三种分区、
+  300 多个瓦片的数据和 C++ 版全部三角形建的逐字节一致；串行和并行建出的网格逐字节一样。
+  基准（`zig build bench-navigation -Doptimize=ReleaseFast`，两边同输入、都用 C 的 malloc，5 次中位数，毫秒；并行 18 线程）：
+
+  | 用例 | Zig | C++ | Zig / C++ |
+  |---|---|---|---|
+  | Recast 整网格 ×3（分水岭，含细节网格和分层） | 237～273 | 250～283 | 0.95 |
+  | 建瓦片网格 ×3（32 格，串行，含加进网格） | 169 | 249 | 0.68 |
+  | 同上，Zig 并行 | 20 | 248（串行） | 0.08 |
+  | 找路 + 拉直 1 万对（nav_test） | 143 | 148 | 0.96 |
+  | 群体 100 个角色 600 帧 | 369～390 | 430～452 | 0.84～0.88 |
+  | TileCache 建全部瓦片 + 32 个障碍 ×3 | 16.5～17.0 | 15.4～17.1 | 0.99～1.09 |
+
+  串行建瓦片快在分桶（C++ 版每个瓦片遍历全部三角形）。VTune（`vtune -collect hotspots -knob sampling-mode=sw -- navigation-bench.exe 整网格`）
+  看整网格：两边的热点一一对应（细节网格的 distPtTri / completeFacet / distToTriMesh、光栅化的 dividePoly、区域生长），
+  每项 Zig 都不慢，单线程再快要改算法（自己定的：不做，并行已经拿到大头）。
 
 ## 对照
 
@@ -109,10 +126,11 @@
 ```text
 src/navigation/
   root.zig        对外接口和测试入口
+  pipeline.zig    从三角形建导航网格的整个流程（按瓦片、三角形分桶、并行）
   tests.zig       集成测试（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）
   recast/         建导航网格（每个上游源文件一个组件文件）
   detour/         导航网格和查询（common、node、nav_mesh、builder、query）
   crowd/          群体（proximity_grid、path_queue、local_boundary、path_corridor、obstacle_avoidance、crowd）
   tile_cache/     动态障碍（fastlz、layer、layer_mesh、tile_cache）
-  oracle/         C++ 版对照层（移植完删）：oracle.cpp（C 包装）、common / recast / detour / crowd / tile_cache.zig（对照测试）
+  oracle/         C++ 版对照层（移植完删）：oracle.cpp（C 包装）、common / recast / detour / crowd / tile_cache.zig（对照测试）、bench.zig（和 C++ 比速度）
 ```
