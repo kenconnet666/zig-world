@@ -6,7 +6,15 @@
 //!
 //! 默认值同 vue-tsx-pro：soft 样式、中性色、字号 sm、圆角 sm；一行高 1.75em，不随内容的图标撑高。
 //! 样式 × 色调的色表（`status_compounds`）和 Tag、Alert 共用（同 vue-tsx-pro 的 statusToneCompound）。
-//! 未做：StatusBadge（按状态映射取名字和色调，等 createStatusMap）。
+//!
+//! 状态映射（`StatusMap(E)`，同 vue-tsx-pro createStatusMap）：一处写好每种状态的名字、色调、图标、说明，标记、表格的状态列、
+//! 筛选的选项共用，枚举的顺序就是阶段的顺序：
+//!
+//!   const tasks: kit.badge.StatusMap(Task) = .init(.{ .pending = .{ .label = "待启动", .tone = .neutral }, ... });
+//!   _ = g.statusBadge(tasks, task.status, .{ .radius = .full });    名字和色调取自映射，文字前一个同色的圆点
+//!   _ = g.select("状态", &filter, &tasks.options(), .{});
+//!
+//! 和 vue-tsx-pro 的不同：状态是枚举（对面是字符串 key，不认识的 key 显示成中性色；枚举没有不认识的）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -96,6 +104,57 @@ pub fn status_compounds(comptime P: type, comptime L: type, comptime part: P, co
         i += 1;
     };
     return list;
+}
+
+/// 一种状态的外观与文案
+pub const Status = struct {
+    label: []const u8,
+    tone: Tone = .neutral,
+    /// 名字前的图标；不写时 statusBadge 画一个同色的圆点
+    icon: ?*const ui.Vector = null,
+    /// 说明：筛选项里显示
+    description: ?[]const u8 = null,
+};
+
+/// 状态映射：E 是状态枚举，枚举的顺序就是阶段的顺序
+pub fn StatusMap(comptime E: type) type {
+    return struct {
+        defs: std.enums.EnumArray(E, Status),
+
+        const M = @This();
+        const count = @typeInfo(E).@"enum".field_names.len;
+
+        pub fn init(defs: std.enums.EnumFieldStruct(E, Status, null)) M {
+            return .{ .defs = .init(defs) };
+        }
+        pub fn get(m: M, e: E) Status {
+            return m.defs.get(e);
+        }
+        /// 在阶段里的位置（从 0 起）
+        pub fn order(_: M, e: E) usize {
+            return std.enums.EnumIndexer(E).indexOf(e);
+        }
+        /// 给 Select、筛选用的选项：value 是状态，带名字、图标与说明
+        pub fn options(m: M) [count]@import("../input/select.zig").Option(E) {
+            var out: [count]@import("../input/select.zig").Option(E) = undefined;
+            for (&out, 0..) |*o, i| {
+                const e = std.enums.EnumIndexer(E).keyForIndex(i);
+                const d = m.defs.get(e);
+                o.* = .{ .value = e, .label = d.label, .icon = d.icon, .description = d.description };
+            }
+            return out;
+        }
+    };
+}
+
+/// 按状态映射显示的标记：名字、色调、图标取自映射，没有图标时文字前一个同色的圆点（o 里可以改样式、形状）
+pub fn statusBadge(g: *Gui, map: anytype, value: anytype, o: Props) ui.Response {
+    const s = map.get(value);
+    var p = o;
+    if (p.tone == null) p.tone = s.tone;
+    if (p.icon == null) p.icon = s.icon;
+    if (p.dot == null) p.dot = true;
+    return badge(g, s.label, p);
 }
 
 pub fn badge(g: *Gui, label: []const u8, o: Props) ui.Response {

@@ -98,6 +98,65 @@ pub fn tag(g: *Gui, label: []const u8, o: Props) Result {
     return out;
 }
 
+/// 可选中的标签（筛选条件的一排短文字）：整个标签是按钮（按下状态），点一下切换 on；没选中时是描边样式，
+/// 选中时实底色、前面一个对勾（不只靠颜色），不写色调时用 accent、字号 sm。返回这一帧切换了没有。
+/// 只能选一个的分段控件用 ToggleGroup。（对面是 Tag 的 _selected）
+pub fn tagToggle(g: *Gui, label: []const u8, on: *bool, o: Props) bool {
+    var p = o;
+    if (p.tone == null) p.tone = .accent;
+    if (p.size == null) p.size = .sm;
+    const variant: Variant = if (on.*) .solid else p.variant orelse .surface;
+    p.variant = variant;
+    if (on.*) p.icon = &kit.lucide.check;
+    p.removable = false;
+    const m = g.resolve(@This(), p);
+    const look = ui.lookOf(Look, m);
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    defer el.close();
+    // 悬停：同色深一档（对面是状态叠层）
+    const hover: ui.Color = switch (look.tone) {
+        inline else => |t| if (variant == .solid) @field(ui.Color, @tagName(t) ++ "_hover") else @field(ui.Color, @tagName(t) ++ "_soft_hover"),
+    };
+    el.patchRoot(&.{
+        .input = .{ .focusable = .on, .cursor = .pointer },
+        .a11y = .{ .role = .button, .checked = if (on.*) .yes else .no, .label = label },
+        .states = .{ .hover = .{ .background = hover }, .focus = .{ .ring = .accent } },
+    });
+    if (m.icon) |v| el.vectorLeaf(.icon, v, null);
+    el.leaf(.label, label);
+    if (el.response().clicked) {
+        on.* = !on.*;
+        return true;
+    }
+    return false;
+}
+
+test "可选中的标签：是按钮、按下状态；点一下选上（实底 + 对勾）、再点取消（描边）" {
+    const D = struct {
+        on: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.tagToggle("加急", &d.on, .{});
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 100 });
+    const t = std.testing;
+    try h.frame();
+    var root = try h.get(.{ .component = "tag", .part = "root" });
+    try t.expectEqual(ui.Role.button, root.node.props.a11y.role);
+    try t.expectEqual(ui.Color.accent_soft, root.node.props.look.background);
+    try h.click(.{ .component = "tag", .part = "root" });
+    try t.expect(d.on);
+    try h.frame();
+    root = try h.get(.{ .component = "tag", .part = "root" });
+    try t.expectEqual(ui.Color.accent, root.node.props.look.background);
+    try t.expectEqual(ui.Tri.yes, root.node.props.a11y.checked);
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "tag", .part = "icon" }));
+}
+
 test "标签：默认同 Badge；可移除时有“移除 文字”按钮、点了 removed，按钮 1.5em 不撑高标签" {
     const D = struct {
         removed: u32 = 0,
