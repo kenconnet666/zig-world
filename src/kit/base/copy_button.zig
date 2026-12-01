@@ -2,7 +2,7 @@
 //! 对照 vue-tsx-pro base/CopyButton。
 //!
 //!   _ = g.copyButton(api_key, .{});
-//!   _ = g.copyButton(source, .{ .size = .sm, .label = "复制源码" });
+//!   _ = kit.copy_button.copyButtonNamed(g, source, "复制源码", .{ .size = .sm });   读屏名称自己给
 //!
 //! 剪贴板由宿主写（`Core.copyText` → 宿主画完一帧后 `takeCopy` 交给平台层），组件库不碰平台层。
 //! 和 vue-tsx-pro 的不同：value 只收现成的文字（按需加载的内容由使用方先取好）；没有异步取值时的转圈。

@@ -10,6 +10,7 @@ pub const card = @import("data/card.zig");
 pub const text_field = @import("input/text_field.zig");
 pub const collapsible = @import("data/collapsible.zig");
 pub const accordion = @import("data/accordion.zig");
+pub const descriptions = @import("data/descriptions.zig");
 pub const virtual_list = @import("data/virtual_list.zig");
 pub const data_table = @import("data/data_table.zig");
 pub const property_grid = @import("data/property_grid.zig");
@@ -67,7 +68,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -156,6 +157,7 @@ pub const Gui = struct {
     pub const collapsible = @import("data/collapsible.zig").collapsible;
     pub const collapse = @import("data/collapsible.zig").collapse;
     pub const accordion = @import("data/accordion.zig").accordion;
+    pub const descriptions = @import("data/descriptions.zig").descriptions;
     pub const virtualList = virtual_list.virtualList;
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
@@ -314,6 +316,7 @@ test {
     _ = button_group;
     _ = collapsible;
     _ = accordion;
+    _ = descriptions;
     _ = scroll_area;
     _ = resize_handle;
     _ = app_shell;
