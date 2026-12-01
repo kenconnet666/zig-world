@@ -2,7 +2,8 @@
 
 用户 2026-11-30 定：
 - Unicode 数据：同意下载 UCD（待定 2 的 A）。
-- 整形：先把几个候选库都克隆下来看过，再把对比给用户定（待定 1 还没定）。
+- 整形：看过候选库的对比后，用户定**移植 harfrust**（待定 1 的 A）。按分步做：先通用 OpenType 路径，复杂整形器后补；
+  harfrust 的测试（HarfBuzz 的整形用例）移过来当验收。
 
 plan.md Z4 原定：OpenType 解析自己写（参考 fontations）；整形移植 kb_text_shape；Unicode 数据从 UCD 生成 Zig 表。
 动手前核对本机资源（2026-11-30）发现两处要用户定。
