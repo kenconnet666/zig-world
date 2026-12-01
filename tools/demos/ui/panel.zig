@@ -23,10 +23,11 @@ const pages = struct {
     const layout = @import("pages/layout.zig");
     const checkbox = @import("pages/checkbox.zig");
     const popover = @import("pages/popover.zig");
+    const text_field = @import("pages/text_field.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, checkbox, popover };
+pub const Page = enum { material, button, icon, layout, text_field, checkbox, popover };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -37,6 +38,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
     .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
     .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "一维布局 Flex、分隔线 Separator、滚动区域 ScrollArea，以及标题 Heading 和正文 Text。", .vue = "/components/flex" },
+    .text_field = .{ .title = "TextField 文本框", .group = "输入", .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
     .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = "输入", .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
     .popover = .{ .title = "Popover 弹出框", .group = "浮层", .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
 });
@@ -126,6 +128,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .button => pages.button.render(g),
             .icon => pages.icon.render(g),
             .checkbox => pages.checkbox.render(g),
+            .text_field => pages.text_field.render(g),
             .popover => pages.popover.render(g),
             .layout => pages.layout.render(g),
         }
