@@ -2,6 +2,8 @@
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
 const recast_build = @import("third_party/recastnavigation/build_recast.zig");
+const Module = std.Build.Module;
+const Import = Module.Import;
 
 /// Slang 源码 → SPIR-V（一个文件里的所有入口编进同一个模块，入口名保留）
 fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
@@ -12,242 +14,163 @@ fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Buil
     return cmd.addOutputFileArg(b.fmt("{s}.spv", .{std.fs.path.stem(source)}));
 }
 
+/// 每个模块、程序都要的那几步（建模块、测试、check、运行步骤）收在一起，下面只写各自不同的
+const Build = struct {
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    /// 调试构建用自带后端（-Dllvm 时也走 LLVM：要调试器时用，自带后端在 Windows 上不写调试信息）
+    self_hosted: bool,
+    test_filters: []const []const u8,
+    test_step: *std.Build.Step,
+    check_step: *std.Build.Step,
+
+    fn module(c: Build, path: []const u8, imports: []const Import) *Module {
+        return c.b.createModule(.{ .root_source_file = c.b.path(path), .target = c.target, .optimize = c.optimize, .imports = imports });
+    }
+
+    fn testOf(c: Build, m: *Module) *std.Build.Step.Run {
+        return c.b.addRunArtifact(c.b.addTest(.{ .root_module = m, .filters = c.test_filters, .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted }));
+    }
+
+    /// 一个库模块：`zig build test` 跑它的测试，`test-<name>` 只跑它的，`check` 编它
+    fn lib(c: Build, name: []const u8, path: []const u8, imports: []const Import, desc: []const u8) struct { module: *Module, tests: *std.Build.Step.Run, step: *std.Build.Step } {
+        const m = c.module(path, imports);
+        const tests = c.testOf(m);
+        c.test_step.dependOn(&tests.step);
+        const step = c.b.step(c.b.fmt("test-{s}", .{name}), desc);
+        step.dependOn(&tests.step);
+        c.check_step.dependOn(&c.b.addTest(.{ .root_module = m, .use_llvm = false, .use_lld = false }).step);
+        return .{ .module = m, .tests = tests, .step = step };
+    }
+
+    fn exe(c: Build, name: []const u8, m: *Module) *std.Build.Step.Compile {
+        return c.b.addExecutable(.{ .name = name, .root_module = m, .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
+    }
+
+    /// 运行程序的步骤（`--` 之后的参数传给程序；cwd_root：在仓库根目录跑，程序按相对路径读仓库里的文件）
+    fn run(c: Build, step: []const u8, artifact: *std.Build.Step.Compile, desc: []const u8, opts: struct { cwd_root: bool = false }) *std.Build.Step.Run {
+        const r = c.b.addRunArtifact(artifact);
+        r.addPassthruArgs();
+        if (opts.cwd_root) r.setCwd(c.b.path("."));
+        c.b.step(step, desc).dependOn(&r.step);
+        return r;
+    }
+};
+
+fn imp(name: []const u8, m: *Module) Import {
+    return .{ .name = name, .module = m };
+}
+
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    // -Dllvm：调试构建也用 LLVM 后端。要用调试器时加（自带后端在 Windows 上不写调试信息），代价是编译慢、没有增量
     const force_llvm = b.option(bool, "llvm", "调试构建也用 LLVM 后端（要调试器时用）") orelse false;
-    const self_hosted = optimize == .debug and !force_llvm;
-    const test_step = b.step("test", "跑全部测试");
-    // -Dtest-filter=名字里的一段：只跑名字包含它的测试（可以给多个；物理和数学的测试用）
-    const test_filters = b.option([]const []const u8, "test-filter", "只跑名字包含这段文字的测试") orelse &.{};
-    // check：只编译不出二进制（没人要产物时编译步骤自动加 -fno-emit-bin），最快。ZLS 看到这个步骤就在保存时跑它，
-    // 编译错误直接作为语言服务器诊断报出来；mat check 默认也跑它
-    const check_step = b.step("check", "只编译纯 Zig 模块的测试，不出二进制、不运行（ZLS 保存时构建用）");
-    const check = struct {
-        fn add(bb: *std.Build, step: *std.Build.Step, module: *std.Build.Module) void {
-            step.dependOn(&bb.addTest(.{ .root_module = module, .use_llvm = false, .use_lld = false }).step);
-        }
-    }.add;
+    const c: Build = .{
+        .b = b,
+        .target = b.standardTargetOptions(.{}),
+        .optimize = optimize,
+        .self_hosted = optimize == .debug and !force_llvm,
+        // -Dtest-filter=名字里的一段：只跑名字包含它的测试（可以给多个）
+        .test_filters = b.option([]const []const u8, "test-filter", "只跑名字包含这段文字的测试") orelse &.{},
+        .test_step = b.step("test", "跑全部测试"),
+        // check：只编译不出二进制（没人要产物时编译步骤自动加 -fno-emit-bin），最快。ZLS 看到这个步骤就在保存时跑它，
+        // 编译错误直接作为语言服务器诊断报出来；mat check 默认也跑它
+        .check_step = b.step("check", "只编译纯 Zig 模块的测试，不出二进制、不运行（ZLS 保存时构建用）"),
+    };
 
-    // ─── core：句柄池、帧 arena、jsonc 和按类型读写 ───
-    const core = b.createModule(.{ .root_source_file = b.path("src/core/root.zig"), .target = target, .optimize = optimize });
-    const core_tests = b.addTest(.{ .root_module = core, .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_core_tests = b.addRunArtifact(core_tests);
-    test_step.dependOn(&run_core_tests.step);
-    b.step("test-core", "只跑 core 的测试").dependOn(&run_core_tests.step);
-    check(b, check_step, core);
-
-    // ─── kernel：插件内核（作用域、事件、编译期插件表和生命周期） ───
-    const kernel = b.createModule(.{ .root_source_file = b.path("src/kernel/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "core", .module = core }} });
-    const run_kernel_tests = b.addRunArtifact(b.addTest(.{ .root_module = kernel, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_kernel_tests.step);
-    b.step("test-kernel", "只跑 kernel 的测试").dependOn(&run_kernel_tests.step);
-    check(b, check_step, kernel);
-
-    // ─── math：向量、矩阵、四元数、双精度变换 ───
-    const math = b.createModule(.{ .root_source_file = b.path("src/math/root.zig"), .target = target, .optimize = optimize });
-    const run_math_tests = b.addRunArtifact(b.addTest(.{ .root_module = math, .filters = test_filters, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_math_tests.step);
-    b.step("test-math", "只跑 math 的测试").dependOn(&run_math_tests.step);
-    check(b, check_step, math);
+    // ─── 基础层 ───
+    const core = c.lib("core", "src/core/root.zig", &.{}, "只跑 core 的测试（句柄池、帧 arena、jsonc 和按类型读写）").module;
+    _ = c.lib("kernel", "src/kernel/root.zig", &.{imp("core", core)}, "只跑 kernel 的测试（作用域、事件、插件表和生命周期）");
+    const math = c.lib("math", "src/math/root.zig", &.{}, "只跑 math 的测试（向量、矩阵、四元数、双精度变换）").module;
 
     // ─── platform：窗口、输入、输入法、剪贴板、系统设置（现在只有 Windows） ───
-    const platform = b.createModule(.{ .root_source_file = b.path("src/platform/root.zig"), .target = target, .optimize = optimize });
-    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore" }) |lib| platform.linkSystemLibrary(lib, .{});
-    const run_platform_tests = b.addRunArtifact(b.addTest(.{ .root_module = platform, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_platform_tests.step);
-    b.step("test-platform", "只跑平台层的测试").dependOn(&run_platform_tests.step);
-    check(b, check_step, platform);
-    const window_log = b.addExecutable(.{
-        .name = "window-log",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/window_log.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "platform", .module = platform }} }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    const run_window_log = b.addRunArtifact(window_log);
-    run_window_log.addPassthruArgs();
-    b.step("run-window-log", "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）").dependOn(&run_window_log.step);
+    const platform = c.lib("platform", "src/platform/root.zig", &.{}, "只跑平台层的测试").module;
+    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore" }) |l| platform.linkSystemLibrary(l, .{});
+    _ = c.run("run-window-log", c.exe("window-log", c.module("tools/demos/window_log.zig", &.{imp("platform", platform)})), "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）", .{});
 
-    // ─── text：字体解析、整形、排版 ───
-    const text = b.createModule(.{ .root_source_file = b.path("src/text/root.zig"), .target = target, .optimize = optimize });
-    const run_text_tests = b.addRunArtifact(b.addTest(.{ .root_module = text, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_text_tests.step);
-    b.step("test-text", "只跑文字的测试").dependOn(&run_text_tests.step);
-    check(b, check_step, text);
+    const text = c.lib("text", "src/text/root.zig", &.{}, "只跑文字的测试（字体解析）").module;
 
     // ─── gpu：图形接口层（现在只有 Vulkan 1.4） ───
-    const gpu = b.createModule(.{ .root_source_file = b.path("src/gpu/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "core", .module = core } } });
-    const run_gpu_tests = b.addRunArtifact(b.addTest(.{ .root_module = gpu, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_gpu_tests.step);
-    b.step("test-gpu", "只跑图形层的测试").dependOn(&run_gpu_tests.step);
-    check(b, check_step, gpu);
-
+    const gpu = c.lib("gpu", "src/gpu/root.zig", &.{ imp("platform", platform), imp("core", core) }, "只跑图形层的测试").module;
     // 着色器：Slang 是外部工具（用户定，二进制不进仓库，位置见 docs/environment.md），构建时编成 SPIR-V 再 @embedFile
     const slangc = b.option([]const u8, "slangc", "slangc.exe 的路径") orelse "C:\\code\\tools\\slang\\bin\\slangc.exe";
-    const vk_triangle_module = b.createModule(.{ .root_source_file = b.path("tools/demos/vk_triangle.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu } } });
-    vk_triangle_module.addAnonymousImport("triangle.spv", .{ .root_source_file = compileShader(b, slangc, "tools/demos/vk_triangle.slang") });
-    const vk_triangle = b.addExecutable(.{ .name = "vk-triangle", .root_module = vk_triangle_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_vk_triangle = b.addRunArtifact(vk_triangle);
-    run_vk_triangle.addPassthruArgs();
-    b.step("run-vk-triangle", "清屏 + 三角形并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）").dependOn(&run_vk_triangle.step);
+    const vk_triangle = c.module("tools/demos/vk_triangle.zig", &.{ imp("platform", platform), imp("gpu", gpu) });
+    vk_triangle.addAnonymousImport("triangle.spv", .{ .root_source_file = compileShader(b, slangc, "tools/demos/vk_triangle.slang") });
+    _ = c.run("run-vk-triangle", c.exe("vk-triangle", vk_triangle), "清屏 + 三角形并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）", .{});
 
-    // ─── gfx2d：二维画布和它的 Vulkan 渲染 ───
-    const gfx2d = b.createModule(.{ .root_source_file = b.path("src/gfx2d/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text } } });
-    // platform 只有实机测试用（开窗口、建交换链）
-    gfx2d.addImport("platform", platform);
+    // ─── gfx2d：二维画布和它的 Vulkan 渲染（platform 只有实机测试用：开窗口、建交换链） ───
+    const gfx2d = c.lib("gfx2d", "src/gfx2d/root.zig", &.{ imp("math", math), imp("gpu", gpu), imp("text", text), imp("platform", platform) }, "只跑二维绘制的测试").module;
     gfx2d.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "src/gfx2d/canvas.slang") });
-    const run_gfx2d_tests = b.addRunArtifact(b.addTest(.{ .root_module = gfx2d, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_gfx2d_tests.step);
-    b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
-    check(b, check_step, gfx2d);
-    // ─── ui：界面内核（排版……）───
-    const ui = b.createModule(.{ .root_source_file = b.path("src/ui/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "text", .module = text }, .{ .name = "core", .module = core }, .{ .name = "platform", .module = platform } } });
-    const run_ui_tests = b.addRunArtifact(b.addTest(.{ .root_module = ui, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    // 对照用例按仓库根目录的相对路径读（third_party/taffy/fixtures）
-    run_ui_tests.setCwd(b.path("."));
-    test_step.dependOn(&run_ui_tests.step);
-    b.step("test-ui", "只跑界面内核的测试").dependOn(&run_ui_tests.step);
-    check(b, check_step, ui);
-    // ─── kit：组件库 ───
-    const kit = b.createModule(.{ .root_source_file = b.path("src/kit/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "core", .module = core } } });
-    const run_kit_tests = b.addRunArtifact(b.addTest(.{ .root_module = kit, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_kit_tests.step);
-    b.step("test-kit", "只跑组件库的测试").dependOn(&run_kit_tests.step);
-    check(b, check_step, kit);
+    _ = c.run("run-canvas-demo", c.exe("canvas-demo", c.module("tools/demos/canvas.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("math", math) })), "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）", .{ .cwd_root = true });
 
-    // ─── hot：热重载（插件的二进制接口、装库搬状态、后台增量编译）───
-    const hot = b.createModule(.{ .root_source_file = b.path("src/hot/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "core", .module = core }, .{ .name = "platform", .module = platform } } });
-    const run_hot_tests = b.addRunArtifact(b.addTest(.{ .root_module = hot, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_hot_tests.step);
-    // 验收测试：两版状态布局不同的测试插件来回换 1000 次
-    const hot_test_shared = b.createModule(.{ .root_source_file = b.path("src/hot/testdata/shared.zig"), .target = target, .optimize = optimize });
+    // ─── ui：界面内核；kit：组件库 ───
+    const ui_lib = c.lib("ui", "src/ui/root.zig", &.{ imp("gfx2d", gfx2d), imp("text", text), imp("core", core), imp("platform", platform) }, "只跑界面内核的测试");
+    // 排版对照用例按仓库根目录的相对路径读（third_party/taffy/fixtures）
+    ui_lib.tests.setCwd(b.path("."));
+    const ui = ui_lib.module;
+    const kit = c.lib("kit", "src/kit/root.zig", &.{ imp("ui", ui), imp("core", core) }, "只跑组件库的测试").module;
+    _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
+    _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gfx2d", gfx2d) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
+    _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});
+
+    // ─── hot：热重载（插件的二进制接口、装库搬状态、后台增量编译） ───
+    const hot_lib = c.lib("hot", "src/hot/root.zig", &.{ imp("core", core), imp("platform", platform) }, "只跑热重载的测试（含两版插件来回换 1000 次）");
+    const hot = hot_lib.module;
+    // 验收测试：两版状态布局不同的测试插件来回换 1000 次（插件 DLL 由这里编好，路径从构建选项传进去）
+    const hot_test_shared = c.module("src/hot/testdata/shared.zig", &.{});
     const hot_test_paths = b.addOptions();
     for ([_][]const u8{ "plugin_a", "plugin_b" }) |name| {
-        const lib = b.addLibrary(.{ .name = b.fmt("hot-test-{s}", .{name}), .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("src/hot/testdata/{s}.zig", .{name})), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-        hot_test_paths.addOptionPath(name, lib.getEmittedBin());
+        const plugin = b.addLibrary(.{ .name = b.fmt("hot-test-{s}", .{name}), .linkage = .dynamic, .root_module = c.module(b.fmt("src/hot/testdata/{s}.zig", .{name}), &.{ imp("hot", hot), imp("hot_test_shared", hot_test_shared) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
+        hot_test_paths.addOptionPath(name, plugin.getEmittedBin());
     }
-    const run_hot_swap = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/hot/tests.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared }, .{ .name = "hot_test_paths", .module = hot_test_paths.createModule() } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    const test_hot_step = b.step("test-hot", "只跑热重载的测试（含两版插件来回换 1000 次）");
-    test_hot_step.dependOn(&run_hot_tests.step);
-    test_hot_step.dependOn(&run_hot_swap.step);
-    test_step.dependOn(&run_hot_swap.step);
-    check(b, check_step, hot);
+    const hot_swap = c.testOf(c.module("src/hot/tests.zig", &.{ imp("hot", hot), imp("hot_test_shared", hot_test_shared), imp("hot_test_paths", hot_test_paths.createModule()) }));
+    c.test_step.dependOn(&hot_swap.step);
+    hot_lib.step.dependOn(&hot_swap.step);
 
+    // ─── 界面演示：界面代码是单独的模块，程序和热重载插件都导入它（两边的类型名一样，形状散列里有类型名） ───
     const hot_demo = b.option(bool, "hot", "界面演示开热重载：界面代码编成 DLL，改了源码自动换库") orelse false;
     const demo_options = b.addOptions();
     demo_options.addOption(bool, "hot", hot_demo);
     demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
-    // 演示的界面代码是单独的模块：程序和插件都导入它，两边的类型名一样（形状散列里有类型名）
-    const demo_panel_mod = b.createModule(.{ .root_source_file = b.path("tools/demos/ui/panel.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } });
-    const demo_imports: []const std.Build.Module.Import = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "core", .module = core }, .{ .name = "hot", .module = hot }, .{ .name = "panel", .module = demo_panel_mod }, .{ .name = "build_options", .module = demo_options.createModule() } };
-    const demo_plugin_imports: []const std.Build.Module.Import = &.{ .{ .name = "kit", .module = kit }, .{ .name = "hot", .module = hot }, .{ .name = "panel", .module = demo_panel_mod } };
-    const ui_demo = b.addExecutable(.{ .name = "ui-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/ui/main.zig"), .target = target, .optimize = optimize, .imports = demo_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_ui_demo = b.addRunArtifact(ui_demo);
-    run_ui_demo.addPassthruArgs();
-    run_ui_demo.setCwd(b.path("."));
-    b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）").dependOn(&run_ui_demo.step);
-    // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）
-    const demo_panel = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/ui/plugin.zig"), .target = target, .optimize = optimize, .imports = demo_plugin_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    // 插件每次编成功后打印一行 `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：
-    // 实测自己编的 exe 每次起进程 200～370 ms（刚编出的程序要被扫描）
-    const notify_demo_panel = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
-    notify_demo_panel.addArtifactArg(demo_panel);
-    b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_panel.step);
-
-    // ─── tools/gen/schemas.zig：资源文件的 JSON Schema（生成结果进仓库 docs/，类型改了手动跑） ───
-    const gen_schemas = b.addExecutable(.{ .name = "gen-schemas", .root_module = b.createModule(.{ .root_source_file = b.path("tools/gen/schemas.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "kit", .module = kit }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_gen_schemas = b.addRunArtifact(gen_schemas);
-    run_gen_schemas.setCwd(b.path("."));
-    b.step("gen-schemas", "从类型重新生成 docs/ 里的 JSON Schema（主题……）").dependOn(&run_gen_schemas.step);
-
-    const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "gfx2d", .module = gfx2d } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_bench_ui = b.addRunArtifact(bench_ui);
-    run_bench_ui.addPassthruArgs();
-    b.step("bench-ui", "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）").dependOn(&run_bench_ui.step);
-
-    const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    b.step("bench-layout", "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_layout).step);
-
-    const canvas_demo = b.addExecutable(.{ .name = "canvas-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/canvas.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "math", .module = math } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_canvas_demo = b.addRunArtifact(canvas_demo);
-    run_canvas_demo.addPassthruArgs();
-    run_canvas_demo.setCwd(b.path("."));
-    b.step("run-canvas-demo", "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）").dependOn(&run_canvas_demo.step);
+    const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit) });
+    _ = c.run("run-ui-demo", c.exe("ui-demo", c.module("tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("hot", hot), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) })), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
+    // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）。插件每次编成功后打印一行
+    // `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：实测自己编的 exe 每次起进程 200～370 ms
+    const demo_plugin = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = c.module("tools/demos/ui/plugin.zig", &.{ imp("kit", kit), imp("hot", hot), imp("panel", demo_panel) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
+    const notify_demo_plugin = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
+    notify_demo_plugin.addArtifactArg(demo_plugin);
+    b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_plugin.step);
 
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
-    const gen_vk_module = b.createModule(.{ .root_source_file = b.path("tools/gen/vk/main.zig"), .target = target, .optimize = optimize });
-    const gen_vk = b.addExecutable(.{ .name = "gen-vk", .root_module = gen_vk_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    const run_gen_vk = b.addRunArtifact(gen_vk);
+    const gen_vk = c.lib("gen-vk", "tools/gen/vk/main.zig", &.{}, "只跑 Vulkan 绑定生成器的测试").module;
     // 在仓库根目录跑，参数写相对路径（0.17.1 没有 b.pathFromRoot）
-    run_gen_vk.setCwd(b.path("."));
-    run_gen_vk.addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
-    b.step("gen-vk", "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig").dependOn(&run_gen_vk.step);
-    const run_gen_tests = b.addRunArtifact(b.addTest(.{ .root_module = gen_vk_module, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_gen_tests.step);
-    check(b, check_step, gen_vk_module);
+    c.run("gen-vk", c.exe("gen-vk", gen_vk), "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig", .{ .cwd_root = true }).addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
 
-    // ─── physics：Jolt 的 Zig 移植（docs/design/physics.md），纯 Zig，走自带后端、可以增量编译 ───
-    const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "core", .module = core } } });
-    const run_physics_tests = b.addRunArtifact(b.addTest(.{ .root_module = physics, .filters = test_filters, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_physics_tests.step);
-    b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
-    check(b, check_step, physics);
+    // ─── 移植来的库（纯 Zig） ───
+    // physics：Jolt 的 Zig 移植（docs/design/physics.md）；基准是 8000 个方块堆倒塌
+    const physics = c.lib("physics", "src/physics/root.zig", &.{ imp("math", math), imp("core", core) }, "只跑物理的测试").module;
+    _ = c.run("bench-physics", c.exe("physics-bench", c.module("src/physics/bench.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
+    // manifold：网格布尔运算的 Zig 移植（docs/design/manifold.md）；基准用 C 的 malloc，和当时比过的 C++ 版一样
+    const manifold = c.lib("manifold", "src/manifold/root.zig", &.{}, "只跑 Manifold 的测试").module;
+    const manifold_bench = c.module("src/manifold/bench.zig", &.{imp("manifold", manifold)});
+    manifold_bench.link_libc = true;
+    _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
+    // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）
+    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{}, "只跑导航的测试").module;
 
-    // 步进的基准（8000 个方块堆倒塌）
-    const physics_bench = b.addExecutable(.{
-        .name = "physics-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/bench.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "physics", .module = physics }, .{ .name = "core", .module = core } } }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    const run_physics_bench = b.addRunArtifact(physics_bench);
-    run_physics_bench.addPassthruArgs();
-    b.step("bench-physics", "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）").dependOn(&run_physics_bench.step);
-
-    // ─── manifold：Manifold（网格布尔运算）的 Zig 移植（docs/design/manifold.md），纯 Zig ───
-    const manifold = b.createModule(.{ .root_source_file = b.path("src/manifold/root.zig"), .target = target, .optimize = optimize });
-    const run_manifold_tests = b.addRunArtifact(b.addTest(.{ .root_module = manifold, .filters = test_filters, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_manifold_tests.step);
-    b.step("test-manifold", "只跑 Manifold 的测试").dependOn(&run_manifold_tests.step);
-    check(b, check_step, manifold);
-
-    // 基准（七个典型用例；用 C 的 malloc，和当时比过的 C++ 版一样）
-    const manifold_bench = b.addExecutable(.{
-        .name = "manifold-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/manifold/bench.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{.{ .name = "manifold", .module = manifold }} }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    const run_manifold_bench = b.addRunArtifact(manifold_bench);
-    run_manifold_bench.addPassthruArgs();
-    b.step("bench-manifold", "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）").dependOn(&run_manifold_bench.step);
-
-    // ─── navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md），纯 Zig ───
-    const navigation = b.createModule(.{ .root_source_file = b.path("src/navigation/root.zig"), .target = target, .optimize = optimize });
-    const run_navigation_tests = b.addRunArtifact(b.addTest(.{ .root_module = navigation, .filters = test_filters, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
-    test_step.dependOn(&run_navigation_tests.step);
-    b.step("test-navigation", "只跑导航的测试").dependOn(&run_navigation_tests.step);
-    check(b, check_step, navigation);
-
-    // ─── navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照（oracle/），移植完成后删 ───
-    const nav_oracle = b.createModule(.{ .root_source_file = b.path("src/navigation/oracle/root.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "navigation", .module = navigation }} });
+    // navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照（src/navigation/oracle/），移植完成后删
+    const nav_oracle = c.module("src/navigation/oracle/root.zig", &.{imp("navigation", navigation)});
+    nav_oracle.link_libcpp = true;
     recast_build.configure(b, nav_oracle);
     nav_oracle.addCSourceFile(.{ .file = b.path("src/navigation/oracle/oracle.cpp"), .flags = recast_build.cxx_flags });
-    nav_oracle.linkLibrary(recast_build.library(b, target));
+    nav_oracle.linkLibrary(recast_build.library(b, c.target));
     for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
         nav_oracle.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });
     }
     // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
-    const run_nav_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = nav_oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
-    b.step("test-navigation-oracle", "导航和 C++ 版 recastnavigation 的对照测试").dependOn(&run_nav_oracle_tests.step);
+    const run_nav_oracle = b.addRunArtifact(b.addTest(.{ .root_module = nav_oracle, .filters = c.test_filters, .use_llvm = true, .use_lld = true }));
+    b.step("test-navigation-oracle", "导航和 C++ 版 recastnavigation 的对照测试").dependOn(&run_nav_oracle.step);
 
     // ─── SIMD 和 ECS 存储的实测（tools/bench/simd_ecs.zig） ───
-    const ecs = b.addExecutable(.{
-        .name = "simd-ecs",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/simd_ecs.zig"), .target = target, .optimize = optimize }),
-        .use_llvm = !self_hosted,
-        .use_lld = !self_hosted,
-    });
-    b.step("bench-ecs", "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）").dependOn(&b.addRunArtifact(ecs).step);
+    _ = c.run("bench-ecs", c.exe("simd-ecs", c.module("tools/bench/simd_ecs.zig", &.{})), "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）", .{});
 }

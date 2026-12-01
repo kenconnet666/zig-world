@@ -264,4 +264,4 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 
 
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
-  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（进行中：N1 Recast 2026-12-01 完成，见 design/navigation.md）→ 组件库。
+  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（进行中：N1 Recast、N2 Detour 2026-12-01 完成，见 design/navigation.md）→ 组件库。
