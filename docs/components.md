@@ -97,7 +97,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 
 | 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
 |---|---|---|---|---|
-| [ ] | TextField、SearchField、Textarea（含字数） | `input/text/TextField.tsx`、`SearchField.tsx`、`Textarea.tsx`、`CharacterCount.tsx` | 部件、输入法组合期间不触发、清除按钮、三种绑定 | |
+| [~] | TextField、SearchField、Textarea（含字数） | `input/text/TextField.tsx`、`SearchField.tsx`、`Textarea.tsx`、`CharacterCount.tsx` | 部件、输入法组合期间不触发、清除按钮、三种绑定 | 已做 TextField（外壳尺寸和对面一致：314 × 28 / 32 / 36）、SearchField（停手 0.3 秒 / 回车 / 清空才 committed）；编辑由内核 ui/text_edit.zig；文档站页四节（视口差 6.71%）；未做：Textarea、密码框、字数、format、横向滚动 |
 | [ ] | NumberField、NumberRangeField | `input/text/NumberField.tsx`、`NumberRangeField.tsx` | 只做原生整数和浮点；拖标签微调、步进、格式、提交时机 | |
 | [ ] | InlineEdit | `input/text/InlineEdit.tsx` | 场景树里直接重命名 | |
 | [ ] | Slider（单值 / 范围） | `input/choice/Slider.tsx` | 刻度、键盘步进、拖动时撤销合并；对照后定要不要把范围合进来 | |

@@ -52,7 +52,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -69,6 +69,7 @@ pub const zh_cn: Lang = .init(.{
     .copied = "已复制",
     .show_code = "显示代码",
     .hide_code = "隐藏代码",
+    .search = "搜索",
 });
 
 pub const en_us: Lang = .init(.{
@@ -85,6 +86,7 @@ pub const en_us: Lang = .init(.{
     .copied = "Copied",
     .show_code = "Show code",
     .hide_code = "Hide code",
+    .search = "Search",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -102,6 +104,7 @@ pub const Gui = struct {
     pub const buttonGroup = button_group.buttonGroup;
     pub const card = @import("data/card.zig").card;
     pub const textField = text_field.textField;
+    pub const searchField = text_field.searchField;
     pub const collapsible = @import("data/collapsible.zig").collapsible;
     pub const virtualList = virtual_list.virtualList;
     pub const dataTable = data_table.dataTable;

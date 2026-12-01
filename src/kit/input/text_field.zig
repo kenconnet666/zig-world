@@ -239,6 +239,43 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
     return r;
 }
 
+/// 搜索框这一帧该不该查：停手 delay、回车、清空时，同一个词不重复
+const SearchState = struct { changed_at: ?f64 = null, last: u64 = 0, searched_once: bool = false };
+
+/// 搜索框：带搜索图标、清空按钮，读屏名称和占位文字默认是“搜索”。对照 vue-tsx-pro SearchField。
+/// text 每敲一个字都更新（本地过滤直接用它）；返回值的 committed 只在该查的时候为真——停手 0.3 秒、按回车、清空，
+/// 同一个词不重复（同对面的 onSearch；发请求用它）。
+///
+///   if (g.searchField(&q, .{ .placeholder = "搜索零件" }).committed) request(q.items);
+pub fn searchField(g: *Gui, text: *std.ArrayList(u8), o: Props) ui.Response {
+    var p = o;
+    if (p.icon == null) p.icon = &kit.lucide.search;
+    if (p.clearable == null) p.clearable = true;
+    if (p.placeholder == null) p.placeholder = g.t(.search);
+    const label = if (p.a11y.label) |l| l else g.t(.search);
+    var r = textField(g, label, text, p);
+    const s = g.state(SearchState, r.id ^ 0x5EA5_C000, .{});
+    const now = g.input().time;
+    const delay = 0.3;
+    if (r.changed) s.changed_at = now;
+    const h = std.hash.Wyhash.hash(0, text.items);
+    // 回车、清空（变成空）立即查；停手够久再查；同一个词不重复
+    var due = r.committed or (r.changed and text.items.len == 0);
+    if (s.changed_at) |t| {
+        if (now - t >= delay) due = true else g.core.wakeAt(t + delay);
+    }
+    r.committed = false;
+    if (due) {
+        s.changed_at = null;
+        if (!s.searched_once or h != s.last) {
+            s.last = h;
+            s.searched_once = true;
+            r.committed = true;
+        }
+    }
+    return r;
+}
+
 // ───────────── 测试 ─────────────
 
 const Demo = struct {
@@ -279,6 +316,35 @@ test "输入框：点了打字、←→ 移光标插在中间、退格；Enter �
     try h.frame();
     try h.frame();
     try std.testing.expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.input.focused);
+}
+
+test "搜索框：停手 0.3 秒才 committed、同一个词不重复；回车立即" {
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    const S = struct {
+        q: std.ArrayList(u8) = .empty,
+        searches: u32 = 0,
+        fn build(gg: *Gui, s: *@This()) void {
+            if (gg.searchField(&s.q, .{}).committed) s.searches += 1;
+        }
+    };
+    var s: S = .{};
+    defer s.q.deinit(std.testing.allocator);
+    var h = ui.Harness(Gui, *S).init(&g, &s, S.build, .{});
+    try h.frame();
+    try h.click(.{ .component = "text_field", .part = "input" });
+    try h.typeText("支");
+    try h.advance(0.1);
+    try h.typeText("架");
+    try std.testing.expectEqual(@as(u32, 0), s.searches);
+    try h.advance(0.35);
+    try std.testing.expectEqual(@as(u32, 1), s.searches);
+    try h.press(.enter);
+    try std.testing.expectEqual(@as(u32, 1), s.searches);
+    try h.typeText("座");
+    try h.press(.enter);
+    try std.testing.expectEqual(@as(u32, 2), s.searches);
 }
 
 test "输入框：键盘 Tab 进来全选，打字替换；只读的不能改但能移动光标" {
