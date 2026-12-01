@@ -37,11 +37,12 @@ const pages = struct {
     const toolbar = @import("pages/toolbar.zig");
     const drawer = @import("pages/drawer.zig");
     const popconfirm = @import("pages/popconfirm.zig");
+    const accordion = @import("pages/accordion.zig");
     const progress = @import("pages/progress.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, alert, progress, skeleton, toast, slider };
+pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, alert, progress, skeleton, toast, accordion, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -63,6 +64,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
+    .accordion = .{ .title = "Accordion 手风琴", .group = "展示", .desc = "一组可展开收起的项：单开（常见问题）或多开（设置分组）。标题是 heading 里的按钮，↑ ↓ 在标题之间移动；单个可展开的区域用 Collapsible。", .vue = "/components/accordion" },
     .popconfirm = .{ .title = "Popconfirm 气泡确认", .group = "浮层", .desc = "在触发按钮旁边问一句再执行：删除一行、撤回、移出成员这类轻量确认，比确认对话框轻。点外面、Esc 等于取消，打开时焦点在“取消”上。", .vue = "/components/popconfirm" },
     .drawer = .{ .title = "Drawer 抽屉", .group = "浮层", .desc = "贴着视口一侧滑入的模态面板：详情、编辑、筛选这类不离开当前页面的流程。内核与 Dialog 相同（焦点、Esc、关闭后焦点回到触发器），左右两侧靠正文的一边可以拖动调宽。", .vue = "/components/drawer" },
     .progress = .{ .title = "Progress 进度与加载", .group = "反馈", .desc = "进度条（Progress）、加载中的旋转指示（Spinner）、盖住一块区域的加载遮罩（LoadingOverlay）与窗口顶部的加载条（LoadingBar）；内容还没来时的占位用 Skeleton。", .vue = "/components/progress" },
@@ -171,6 +173,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .toolbar => pages.toolbar.render(g),
             .drawer => pages.drawer.render(g),
             .popconfirm => pages.popconfirm.render(g),
+            .accordion => pages.accordion.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
