@@ -14,6 +14,10 @@ const Gui = kit.Gui;
 
 pub const Part = enum {
     root,
+    /// 文字前的图标（写了 icon 时）
+    icon,
+    /// 写了 icon 时的文字（下划线只画在文字上）
+    label,
     pub const component = "link";
 };
 
@@ -24,11 +28,14 @@ pub const Look = struct { tone: Tone = .accent, underline: Underline = .always }
 pub const Own = struct {
     tone: ?Tone = null,
     underline: ?Underline = null,
+    /// 文字前的图标（整块是链接，下划线只画在文字上）
+    icon: ?*const ui.Vector = null,
 };
 
 pub const docs = .{
     .tone = "色调，默认 accent；muted 悬停时换成正文色（导航、页脚的次要链接）",
     .underline = "下划线：always 一直有（正文里，默认），hover 悬停才有（列表、卡片里），none 没有（导航菜单）",
+    .icon = "文字前的图标（整块是链接，下划线只画在文字上）",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{.role} } };
@@ -40,7 +47,11 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .input = .{ .focusable = .on, .cursor = .pointer },
         .a11y = .{ .role = .link },
         .states = .{ .focus = .{ .ring = .accent } },
-    } },
+    }, .icon = merged: {
+        var d = @import("icon.zig").box;
+        d.input.follow_parent = .on;
+        break :merged d;
+    }, .label = .{ .input = .{ .follow_parent = .on } } },
     .variants = .{
         .tone = .{
             .accent = .{ .root = .{ .look = .{ .foreground = .accent_text } } },
@@ -52,17 +63,23 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .danger = .{ .root = .{ .look = .{ .foreground = .danger_text } } },
         },
         .underline = .{
-            .always = .{ .root = .{ .look = .{ .decoration = .underline } } },
-            .hover = .{ .root = .{ .look = .{ .decoration = .none }, .states = .{ .hover = .{ .decoration = .underline } } } },
-            .none = .{ .root = .{ .look = .{ .decoration = .none } } },
+            .always = .{ .root = .{ .look = .{ .decoration = .underline } }, .label = .{ .look = .{ .decoration = .underline } } },
+            .hover = .{ .root = .{ .look = .{ .decoration = .none }, .states = .{ .hover = .{ .decoration = .underline } } }, .label = .{ .look = .{ .decoration = .none }, .states = .{ .hover = .{ .decoration = .underline } } } },
+            .none = .{ .root = .{ .look = .{ .decoration = .none } }, .label = .{ .look = .{ .decoration = .none } } },
         },
     },
 };
 
 pub fn link(g: *Gui, text: []const u8, o: Props) ui.Response {
     const m = g.resolve(@This(), o);
-    const el = g.open(@This(), text, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    const el = g.open(@This(), if (m.icon == null) text else "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
+    // 带图标：横排图标和文字，读屏名称是文字
+    if (m.icon) |v| {
+        el.patchRoot(&.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs }, .a11y = .{ .label = text } });
+        el.vectorLeaf(.icon, v, null);
+        el.leaf(.label, text);
+    }
     return el.response();
 }
 
