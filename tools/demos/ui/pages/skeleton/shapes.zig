@@ -17,7 +17,7 @@ fn stage(g: *kit.Gui) ui.Scope(kit.flex) {
 }
 
 pub fn demo(g: *kit.Gui) void {
-    const grid = g.grid(.{ .layout = .{ .min_item = .item_sm, .gap = .lg } });
+    const grid = g.grid(.{ .layout = .{ .gap = .lg }, .raw = .{ .min_item_em = 10 } });
     defer grid.end();
     for (shapes, 0..) |s, i| {
         _ = g.key(i);

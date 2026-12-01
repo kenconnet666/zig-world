@@ -29,7 +29,7 @@ pub fn demo(g: *kit.Gui) void {
     const col = column(g, .md);
     defer col.end();
     _ = g.switch_("加载中", &s.loading, .{});
-    const grid = g.grid(.{ .layout = .{ .min_item = .item_md, .gap = .md, .align_items = .start }, .a11y = .{ .busy = if (s.loading) .on else .unset } });
+    const grid = g.grid(.{ .layout = .{ .gap = .md, .align_items = .start }, .raw = .{ .min_item_em = 16 }, .a11y = .{ .busy = if (s.loading) .on else .unset } });
     defer grid.end();
     // 文章：配图、标题、段落
     {

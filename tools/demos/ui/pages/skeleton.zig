@@ -1,6 +1,6 @@
 //! Skeleton 骨架屏页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/skeleton（`zw ui diff skeleton`）。
 //!
-//! 和对面故意不同（记下）：包着内容是作用域写法（`skeletonScope`），延迟用秒；形状网格的最小宽用 item_sm（9rem，对面 10em）。
+//! 和对面故意不同（记下）：包着内容是作用域写法（`skeletonScope`），延迟用秒。
 //! 暂时不同（等组件做好再补）：“表格”一节（DataTable 的 loading）；“常见布局”里的配图（Image）、Stat 和 Card 自带的 loading
 //!（这里用包着内容的骨架代替）、内容出现时的淡入。
 const kit = @import("kit");

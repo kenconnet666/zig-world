@@ -31,10 +31,11 @@ const pages = struct {
     const select = @import("pages/select.zig");
     const skeleton = @import("pages/skeleton.zig");
     const toast = @import("pages/toast.zig");
+    const number_field = @import("pages/number_field.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, text_field, select, checkbox, popover, dialog, tabs, alert, skeleton, toast, slider };
+pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, popover, dialog, tabs, alert, skeleton, toast, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -47,6 +48,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "一维布局 Flex、分隔线 Separator、滚动区域 ScrollArea，以及标题 Heading 和正文 Text。", .vue = "/components/flex" },
     .text_field = .{ .title = "TextField 文本框", .group = "输入", .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
     .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = "输入", .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
+    .number_field = .{ .title = "NumberField 数字输入框", .group = "输入", .desc = "输入数字，方向键与按钮加减，按格式显示；失焦时夹到范围、对齐步长。", .vue = "/components/number-field" },
     .select = .{ .title = "Select 下拉选择", .group = "输入", .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
     .slider = .{ .title = "Slider 滑块", .group = "输入", .desc = "在一个范围里拖动选值：音量、进度、亮度。色调、步长；键盘与读屏同 WAI-ARIA Slider 模式。", .vue = "/components/slider" },
     .toast = .{ .title = "Toast 通知", .group = "反馈", .desc = "操作结果的短暂提示，几秒后自动消失：控制器 Toaster 在哪里都能调，g.toaster 是显示区域；可撤销、同 key 只留一条。", .vue = "/components/toast" },
@@ -151,6 +153,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .select => pages.select.render(g),
             .skeleton => pages.skeleton.render(g),
             .toast => pages.toast.render(g),
+            .number_field => pages.number_field.render(g),
             .layout => pages.layout.render(g),
         }
     }
