@@ -145,24 +145,6 @@ pub const SubShapeIdPair = extern struct {
     }
 };
 
-const BodyPairContext = struct {
-    pub fn hash(_: BodyPairContext, k: u64) u64 {
-        return hash64(k);
-    }
-    pub fn eql(_: BodyPairContext, a: u64, b: u64) bool {
-        return a == b;
-    }
-};
-
-const ManifoldContext = struct {
-    pub fn hash(_: ManifoldContext, k: SubShapeIdPair) u64 {
-        return k.hash();
-    }
-    pub fn eql(_: ManifoldContext, a: SubShapeIdPair, b: SubShapeIdPair) bool {
-        return std.meta.eql(a, b);
-    }
-};
-
 /// 接触点在两个物体本地的位置和上一步用的冲量
 const CachedContactPoint = struct {
     position1: Vec3,
@@ -193,58 +175,120 @@ const CachedBodyPair = struct {
     first_manifold: u32 = invalid_handle,
 };
 
+/// 键 → 下标（下标就是插入顺序）。桶表放每条链的第一个下标，链接在 next 里，键按插入顺序连续放
+///（上游 LockFreeHashMap 的做法）：下一步多半按差不多的顺序查，局部性好；桶数按上一步的个数取 2 的幂（至少 1024），表小。
+/// 自己定的：以前用 std.HashMap（按最大容量开表，元数据、键、值分开放，一次查找三次缓存未命中），VTune 量出来比上游慢一倍
+fn ChainIndex(comptime K: type, comptime hashFn: fn (K) u64) type {
+    return struct {
+        const Self = @This();
+        const min_buckets = 1024;
+
+        buckets: []u32,
+        mask: u32,
+        keys: std.ArrayList(K) = .empty,
+        next: std.ArrayList(u32) = .empty,
+
+        fn init(gpa: Allocator, max: u32) Allocator.Error!Self {
+            const buckets = try gpa.alloc(u32, std.math.ceilPowerOfTwoAssert(u32, @max(max, min_buckets)));
+            errdefer gpa.free(buckets);
+            var s: Self = .{ .buckets = buckets, .mask = min_buckets - 1 };
+            errdefer s.keys.deinit(gpa);
+            try s.keys.ensureTotalCapacity(gpa, max);
+            try s.next.ensureTotalCapacity(gpa, max);
+            @memset(buckets[0..min_buckets], invalid_handle);
+            return s;
+        }
+
+        fn deinit(s: *Self, gpa: Allocator) void {
+            gpa.free(s.buckets);
+            s.keys.deinit(gpa);
+            s.next.deinit(gpa);
+        }
+
+        /// 清空；桶数按预计的个数取（上游 ManifoldCache::Prepare）
+        fn reset(s: *Self, expected: u32) void {
+            const n: u32 = @intCast(@min(std.math.ceilPowerOfTwoAssert(u32, @max(expected, min_buckets)), s.buckets.len));
+            s.mask = n - 1;
+            @memset(s.buckets[0..n], invalid_handle);
+            s.keys.clearRetainingCapacity();
+            s.next.clearRetainingCapacity();
+        }
+
+        fn find(s: *const Self, key: K) ?u32 {
+            var i = s.buckets[@as(u32, @truncate(hashFn(key))) & s.mask];
+            while (i != invalid_handle) : (i = s.next.items[i]) {
+                if (std.meta.eql(s.keys.items[i], key)) return i;
+            }
+            return null;
+        }
+
+        fn full(s: *const Self) bool {
+            return s.keys.items.len == s.keys.capacity;
+        }
+
+        /// 加一个键（调用方保证没满、键不重复），返回它的下标
+        fn insert(s: *Self, key: K) u32 {
+            const idx: u32 = @intCast(s.keys.items.len);
+            const b = &s.buckets[@as(u32, @truncate(hashFn(key))) & s.mask];
+            s.next.appendAssumeCapacity(b.*);
+            b.* = idx;
+            s.keys.appendAssumeCapacity(key);
+            return idx;
+        }
+    };
+}
+
 /// 一份缓存（上游 ManifoldCache）
 const ManifoldCache = struct {
-    body_pair_map: std.HashMapUnmanaged(u64, u32, BodyPairContext, 80) = .empty,
+    body_pair_index: ChainIndex(u64, hash64),
     body_pairs: std.ArrayList(CachedBodyPair) = .empty,
-    manifold_map: std.HashMapUnmanaged(SubShapeIdPair, u32, ManifoldContext, 80) = .empty,
-    manifold_keys: std.ArrayList(SubShapeIdPair) = .empty,
+    manifold_index: ChainIndex(SubShapeIdPair, SubShapeIdPair.hash),
     manifolds: std.ArrayList(CachedManifold) = .empty,
     points: std.ArrayList(CachedContactPoint) = .empty,
 
     fn init(gpa: Allocator, max_body_pairs: u32, max_manifolds: u32) Allocator.Error!ManifoldCache {
-        var c: ManifoldCache = .{};
+        var body_pair_index: ChainIndex(u64, hash64) = try .init(gpa, max_body_pairs);
+        errdefer body_pair_index.deinit(gpa);
+        var c: ManifoldCache = .{ .body_pair_index = body_pair_index, .manifold_index = try .init(gpa, max_manifolds) };
         errdefer c.deinit(gpa);
-        try c.body_pair_map.ensureTotalCapacity(gpa, max_body_pairs);
         try c.body_pairs.ensureTotalCapacity(gpa, max_body_pairs);
-        try c.manifold_map.ensureTotalCapacity(gpa, max_manifolds);
-        try c.manifold_keys.ensureTotalCapacity(gpa, max_manifolds);
         try c.manifolds.ensureTotalCapacity(gpa, max_manifolds);
         try c.points.ensureTotalCapacity(gpa, @as(usize, max_manifolds) * max_contact_points);
         return c;
     }
 
     fn deinit(c: *ManifoldCache, gpa: Allocator) void {
-        c.body_pair_map.deinit(gpa);
+        c.body_pair_index.deinit(gpa);
         c.body_pairs.deinit(gpa);
-        c.manifold_map.deinit(gpa);
-        c.manifold_keys.deinit(gpa);
+        c.manifold_index.deinit(gpa);
         c.manifolds.deinit(gpa);
         c.points.deinit(gpa);
     }
 
-    fn clear(c: *ManifoldCache) void {
-        c.body_pair_map.clearRetainingCapacity();
+    /// 清空；桶数按上一步的物体对 / 流形个数取
+    fn clear(c: *ManifoldCache, expected_body_pairs: u32, expected_manifolds: u32) void {
+        c.body_pair_index.reset(expected_body_pairs);
         c.body_pairs.clearRetainingCapacity();
-        c.manifold_map.clearRetainingCapacity();
-        c.manifold_keys.clearRetainingCapacity();
+        c.manifold_index.reset(expected_manifolds);
         c.manifolds.clearRetainingCapacity();
         c.points.clearRetainingCapacity();
     }
 
+    fn manifoldKey(c: *const ManifoldCache, h: u32) SubShapeIdPair {
+        return c.manifold_index.keys.items[h];
+    }
+
     fn findManifold(c: *const ManifoldCache, key: SubShapeIdPair) ?u32 {
-        return c.manifold_map.get(key);
+        return c.manifold_index.find(key);
     }
 
     /// 新建一个带 num_points 个接触点的流形；满了返回 null
     fn createManifold(c: *ManifoldCache, key: SubShapeIdPair, num_points: u32, errors: *UpdateErrors) ?u32 {
-        if (c.manifolds.items.len == c.manifolds.capacity or c.points.items.len + num_points > c.points.capacity) {
+        if (c.manifold_index.full() or c.points.items.len + num_points > c.points.capacity) {
             errors.manifold_cache_full = true;
             return null;
         }
-        const h: u32 = @intCast(c.manifolds.items.len);
-        c.manifold_map.putAssumeCapacityNoClobber(key, h);
-        c.manifold_keys.appendAssumeCapacity(key);
+        const h = c.manifold_index.insert(key);
         c.manifolds.appendAssumeCapacity(.{ .first_point = @intCast(c.points.items.len), .num_points = num_points });
         c.points.appendNTimesAssumeCapacity(.{ .position1 = @splat(0), .position2 = @splat(0) }, num_points);
         return h;
@@ -256,16 +300,15 @@ const ManifoldCache = struct {
     }
 
     fn findBodyPair(c: *const ManifoldCache, key: u64) ?u32 {
-        return c.body_pair_map.get(key);
+        return c.body_pair_index.find(key);
     }
 
     fn createBodyPair(c: *ManifoldCache, key: u64, value: CachedBodyPair, errors: *UpdateErrors) ?u32 {
-        if (c.body_pairs.items.len == c.body_pairs.capacity) {
+        if (c.body_pair_index.full()) {
             errors.body_pair_cache_full = true;
             return null;
         }
-        const h: u32 = @intCast(c.body_pairs.items.len);
-        c.body_pair_map.putAssumeCapacityNoClobber(key, h);
+        const h = c.body_pair_index.insert(key);
         c.body_pairs.appendAssumeCapacity(value);
         return h;
     }
@@ -562,7 +605,7 @@ pub const ContactManager = struct {
         var input_h = first;
         var link_bodies = true;
         while (input_h != invalid_handle) {
-            const key = read.manifold_keys.items[input_h];
+            const key = read.manifoldKey(input_h);
             const input = read.manifolds.items[input_h];
             std.debug.assert(input.num_points > 0);
             const new_h = write.createManifold(key, input.num_points, &m.errors) orelse break;
@@ -819,9 +862,13 @@ pub const ContactManager = struct {
 
     /// 这一步的缓存写完了：变成下一步读的，旧的读缓存清空（上游 FinalizeContactCacheAndCallContactPointRemovedCallbacks）
     pub fn finalizeContactCache(m: *ContactManager) void {
+        const done = &m.caches[m.write_index];
+        const expected_pairs: u32 = @intCast(done.body_pairs.items.len);
+        const expected_manifolds: u32 = @intCast(done.manifolds.items.len);
         m.write_index ^= 1;
         // 接触移除回调在 P6 接上（遍历旧读缓存里 persisted 为 false 的流形）
-        m.caches[m.write_index].clear();
+        // 桶数按这一步的个数取（下一步多半差不多）
+        m.caches[m.write_index].clear(expected_pairs, expected_manifolds);
     }
 
     /// 上一步这两个物体有没有接触
