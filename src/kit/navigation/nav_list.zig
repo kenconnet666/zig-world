@@ -15,9 +15,9 @@
 //! 这边的侧栏滚动区域给焦点环留了内边距）。没做的（用到时做）：可展开的 NavGroup、紧凑（只剩图标）、计数角标 badge、
 //! 成了当前项时滚到侧栏可见范围、文字放不下时省略号（等文字截断）、小节标题的字距 letter-spacing wide（等文字整形）。
 const ui = @import("ui");
-const kit = @import("root.zig");
+const kit = @import("../root.zig");
 const Gui = kit.Gui;
-const icon_mod = @import("base/icon.zig");
+const icon_mod = @import("../base/icon.zig");
 
 // ───────────── NavList ─────────────
 

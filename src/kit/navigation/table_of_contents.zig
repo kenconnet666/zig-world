@@ -15,7 +15,7 @@
 //! （vue-tsx-pro 是 2px、盖住左边的细线，差 1px，等内核能放“相对某个节点”的浮动条再改）；链接的小圆角（只影响焦点环）。
 const std = @import("std");
 const ui = @import("ui");
-const kit = @import("root.zig");
+const kit = @import("../root.zig");
 const Gui = kit.Gui;
 
 pub const Part = enum {
