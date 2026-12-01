@@ -47,9 +47,9 @@ Segoe UI Symbol 也有 😀 等的单色字形，只按顺序会拿到它（实�
 | 用途 | 回退链 |
 |---|---|
 | 界面文字 | Segoe UI（静态字体：常规 `segoeui.ttf`、Semibold `seguisb.ttf`、粗 `segoeuib.ttf`）→ 微软雅黑 UI（`msyh.ttc`；粗 `msyhbd.ttc`）→ 等线（`Deng*.ttf`）→ 宋体-ExtB / SimSun-ExtG（`simsunb.ttf`、`SimsunExtG.ttf`，罕用汉字扩展 B～G 区）→ Segoe UI Symbol（`seguisym.ttf`）→ Segoe UI Emoji（`seguiemj.ttf`，彩色表情）→ Yu Gothic（日文）→ Malgun Gothic（韩文）→ Nirmala UI（印度文字）→ Ebrima |
-| 等宽（代码、日志） | Consolas（`consola.ttf`）→ 微软雅黑（中文按两格宽）→ Segoe UI Symbol |
+| 等宽（代码、日志） | Cascadia Code（Windows Terminal 随带）→ JetBrains Mono（装了的话）→ Consolas（`consola.ttf`）→ 微软雅黑（中文按两格宽）→ Segoe UI Symbol |
 
-Cascadia Mono / Code 没装到系统（只在 Windows Terminal 的包里，路径带版本号），不用（Chrome 显示 vue-tsx-pro 的等宽字体栈时也落到 Consolas）。系统字体的许可只允许在 Windows 上用，不进仓库。
+Cascadia Code 不在注册表里，是 Windows Terminal 应用包的共享字体（`C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_<版本>\CascadiaCode.ttf`），DirectWrite 能看到：Chrome 显示 vue-tsx-pro 的等宽字体栈时用的就是它（2026-12-01 用 CDP 的 CSS.getPlatformFontsForNode 量过，早先以为落到 Consolas 是错的）。回退链条目写 `system_family = "Cascadia Code"`，注册表里没有时平台层按家族名向 DirectWrite 现查（`FontList.findFamily`，几毫秒；一次列出 DirectWrite 全部字体要 700 ms，不这么做）。系统字体的许可只允许在 Windows 上用，不进仓库。
 
 界面字体和 Chrome 显示 vue-tsx-pro 时用的一样（用户 2026-12-01 定：文档站和网页像素级对齐；2026-12-01 用 CDP 的
 `CSS.getPlatformFontsForNode` 量过）：`system-ui` 是静态的 Segoe UI（不是 Segoe UI Variable），中文回退到微软雅黑 UI。

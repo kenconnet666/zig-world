@@ -303,6 +303,12 @@ pub const FontList = struct {
         for (l.items) |f| if (std.ascii.eqlIgnoreCase(std.Io.Dir.path.basename(f.path), file_name)) return f;
         return null;
     }
+
+    /// 列表里没有的字体按家族名（英文）向系统现查（Windows：DirectWrite 的系统字体集合，含应用包随带的共享字体），
+    /// 优先文件名是 file_name 的；结果分配在列表的 arena 里
+    pub fn findFamily(l: *FontList, family: []const u8, file_name: []const u8) error{OutOfMemory}!?SystemFont {
+        return impl.lookupFamily(l.arena.allocator(), family, file_name);
+    }
 };
 
 pub const CollationError = error{ OutOfMemory, InvalidUtf8, InvalidLocale, CollationFailed };

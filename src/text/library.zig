@@ -40,6 +40,9 @@ pub const Face = struct {
 pub const ChainEntry = struct {
     file: []const u8,
     family: ?[]const u8 = null,
+    /// 文件不在系统字体列表里时，按这个家族名向系统现查（应用包随带的共享字体，如 Windows Terminal 的 Cascadia Code）；
+    /// resolver 有 `findFamily(family, file)` 时才查
+    system_family: ?[]const u8 = null,
     /// 彩色表情字体：按表情显示的字先问它
     emoji: bool = false,
 };
@@ -104,7 +107,11 @@ const ui_chain_rest = [_]ChainEntry{
 };
 
 /// 等宽（代码、日志）的回退链
+/// 等宽链：顺序同 vue-tsx-pro 的 mono 字体栈（Cascadia Code、JetBrains Mono、Consolas），Chrome 在这台机器上用的是
+/// Windows Terminal 随带的 Cascadia Code（CDP 量过），不在注册表里，按家族名现查
 pub const default_mono_chain = [_]ChainEntry{
+    .{ .file = "CascadiaCode.ttf", .system_family = "Cascadia Code" },
+    .{ .file = "JetBrainsMono[wght].ttf", .system_family = "JetBrains Mono" },
     .{ .file = "consola.ttf" },
     .{ .file = "msyh.ttc", .family = "Microsoft YaHei UI" },
     .{ .file = "seguisym.ttf" },
@@ -153,7 +160,13 @@ pub const Library = struct {
         var emoji: std.ArrayList(bool) = .empty;
         errdefer emoji.deinit(gpa);
         for (entries) |e| {
-            const found = resolver.find(e.file) orelse {
+            const R = @typeInfo(@TypeOf(resolver)).pointer.child;
+            const found = resolver.find(e.file) orelse lookup: {
+                // 列表里没有：按家族名向系统现查（只有给了 system_family、resolver 能查时）
+                if (comptime !@hasDecl(R, "findFamily")) break :lookup null;
+                const fam = e.system_family orelse break :lookup null;
+                break :lookup try resolver.findFamily(fam, e.file);
+            } orelse {
                 log.info("fallback font {s} not installed, skipped", .{e.file});
                 continue;
             };

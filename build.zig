@@ -91,7 +91,7 @@ pub fn build(b: *std.Build) void {
 
     // ─── platform：窗口、输入、输入法、剪贴板、系统设置（现在只有 Windows） ───
     const platform = c.lib("platform", "src/platform/root.zig", &.{}, "只跑平台层的测试").module;
-    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore" }) |l| platform.linkSystemLibrary(l, .{});
+    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore", "dwrite" }) |l| platform.linkSystemLibrary(l, .{});
     _ = c.run("run-window-log", c.exe("window-log", c.module("tools/demos/window_log.zig", &.{imp("platform", platform)})), "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）", .{});
 
     const text = c.lib("text", "src/text/root.zig", &.{}, "只跑文字的测试（字体解析）").module;
