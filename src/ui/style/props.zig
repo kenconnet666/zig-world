@@ -148,7 +148,8 @@ pub const Layout = struct {
     placement: t.Placement = .unset,
 };
 
-pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset, sides: t.Sides = .unset };
+/// 边框：width 是各边的宽（借用间距的档位名）；width_bottom 单独改底边（按键的底边粗一档，同 vue-tsx-pro Kbd）
+pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset, sides: t.Sides = .unset, width_bottom: t.Space = .unset };
 
 /// 改了只重画（边框宽度例外：它占空间，所以状态样式里没有宽度）
 pub const Look = struct {
@@ -258,7 +259,7 @@ pub const States = struct {
     open: LookState = .{},
 };
 
-/// 逃生舱：具体像素和颜色。组件库的配方和主题类型里没有这一组
+/// 逃生舱：具体数值（像素、字号的倍数）和颜色。组件库的配方也能用（用户 2026-12-01 定：对面写死的值照写），尽量先用档位
 pub const Raw = struct {
     width_px: ?f32 = null,
     height_px: ?f32 = null,
@@ -270,6 +271,10 @@ pub const Raw = struct {
     gap_px: ?f32 = null,
     /// 字号（逻辑像素）：写了就盖过 text.size，子树继承
     font_px: ?f32 = null,
+    /// 字号是父级的几倍（同 vue-tsx-pro 的相对字号 0.86em 等）：写了就盖过 text.size，子树继承
+    font_scale: ?f32 = null,
+    /// 最小宽（当前字号的倍数，如按键的 1.6em）：写了就盖过 layout.min_width
+    min_width_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
 };
@@ -304,7 +309,8 @@ pub const Div = struct {
 };
 
 /// 组件库里用的盒子：没有逃生舱
-pub const KitDiv = Omit(Div, .{ .raw = .all });
+/// 组件库的配方、部件属性、主题里用的 Div：和 Div 一样（早先去掉了 raw，用户 2026-12-01 定组件库也能用）
+pub const KitDiv = Div;
 
 pub const Flags = packed struct(u8) {
     hovered: bool = false,

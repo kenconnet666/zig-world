@@ -166,7 +166,19 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             .unset, .all => true,
             else => false,
         };
-        if ((bg & 0xFF) != 0 or (bw > 0 and (bc & 0xFF) != 0)) {
+        // 四边一样宽的边框交给画布；不一样宽（底边粗一档的按键）且底色不透明时：先用边框色画整块，再按各边的宽缩进画底色，
+        // 内层圆角 = 外层减去相邻两边的宽（同 CSS 的画法）。底色透明时还是按最宽的一边画（自己定的：现在只有按键用，按键有底色）
+        const uneven = all_sides and bw > 0 and (l.border.left != bw or l.border.right != bw or l.border.top != bw or l.border.bottom != bw);
+        if (uneven and (bg & 0xFF) == 0xFF and (bc & 0xFF) != 0) {
+            canvas.rect(r, .{ .fill = .{ .solid = color(bc, alpha[i]) }, .radii = radii });
+            const inner = gfx2d.Rect.xywh(box.x + l.border.left, box.y + l.border.top, box.w - l.border.left - l.border.right, box.h - l.border.top - l.border.bottom);
+            canvas.rect(inner, .{ .fill = .{ .solid = color(bg, alpha[i]) }, .radii = .{
+                .top_left = @max(radii.top_left - @max(l.border.left, l.border.top), 0),
+                .top_right = @max(radii.top_right - @max(l.border.right, l.border.top), 0),
+                .bottom_right = @max(radii.bottom_right - @max(l.border.right, l.border.bottom), 0),
+                .bottom_left = @max(radii.bottom_left - @max(l.border.left, l.border.bottom), 0),
+            } });
+        } else if ((bg & 0xFF) != 0 or (bw > 0 and (bc & 0xFF) != 0)) {
             canvas.rect(r, .{
                 .fill = .{ .solid = color(bg, alpha[i]) },
                 .radii = radii,

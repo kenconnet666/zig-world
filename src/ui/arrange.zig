@@ -258,7 +258,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         const p = parentOf(node, root);
         nowrap[i] = if (node.props.text.wrap != .unset) node.props.text.wrap == .off else nowrap[p];
         rem_px[i] = if (node.props.text.rem != .unset) metrics.font_size.get(node.props.text.rem) * metrics.scale else rem_px[p];
-        font_px[i] = if (node.props.raw.font_px) |f| f * metrics.scale else switch (size) {
+        font_px[i] = if (node.props.raw.font_px) |f| f * metrics.scale else if (node.props.raw.font_scale) |s| font_px[p] * s else switch (size) {
             .unset => font_px[p],
             .code => font_px[p] * metrics.code_scale,
             else => metrics.font_size.get(size) * metrics.scale,
@@ -309,11 +309,13 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&d.layout));
             h.update(std.mem.asBytes(&d.text));
             h.update(std.mem.asBytes(&d.look.border.width));
+            h.update(std.mem.asBytes(&d.look.border.width_bottom));
             h.update(std.mem.asBytes(&d.look.border.sides));
             h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.gap_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.min_height_px)));
+            h.update(std.mem.asBytes(&rawBits(d.raw.min_width_em)));
             if (d.raw.padding_px) |p| h.update(std.mem.asBytes(&p));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
@@ -518,7 +520,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, sz, m),
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, sz, m),
     };
-    s.min_size = .{ .width = lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
+    s.min_size = .{ .width = if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
     s.max_size = .{ .width = lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,
@@ -539,7 +541,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     s.border = .{
         .top = .{ .length = if (sides.has(.top)) bw else 0 },
         .right = .{ .length = if (sides.has(.right)) bw else 0 },
-        .bottom = .{ .length = if (sides.has(.bottom)) bw else 0 },
+        .bottom = .{ .length = if (!sides.has(.bottom)) 0 else if (d.look.border.width_bottom != .unset) m.border_px.get(d.look.border.width_bottom) * m.scale else bw },
         .left = .{ .length = if (sides.has(.left)) bw else 0 },
     };
     // gap 是两个方向的，row_gap 单独改行之间的
