@@ -77,8 +77,8 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [x] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | `zw ui compare` 和文档站“样式”一节的 6 种样式 + 不可用、亮暗两套逐项比过（`docs/components/button/*.{light,dark}.json`）：默认 / 悬停 / 键盘焦点 / 按下各 103 项一致，只有宽度差 0.5～1.5px（字重，见下）。对齐：波纹（按下处 / 键盘从中心，300ms 扩到最远的角、松开 200ms 淡出、文字色 22%、减少动效时只是按下时变色；桌面差异：画在内容下面，Enter 是闪一下）、尺寸（md 32、xs 24、lg 36、内边距 0.25em / 1em、链接不撑高、图标按钮方形）、36 条样式 × 色调的颜色（亮色逐个和文档站的计算值比过）、焦点环 2px 离边 2px 只在键盘时画、过渡 120ms、不可用半透明 + not-allowed、`focusable_when_disabled`、加载（立即忙碌和拦点击，转圈 0.2 秒延迟、至少 0.5 秒，内容透明保留宽度）、Enter / 空格、图标按钮在按钮组里用强调色。写法不同：没有 content 部件，占满宽度、关波纹直接写 layout.width / motion.ripple。等文字整形：字重 500（简单文字后端只按默认字重画） |
 | [ ] | LinkButton、IconLinkButton | `base/LinkButton.tsx`、`IconLinkButton.tsx`、`Link.tsx` | 外部链接图标、右键菜单 | |
 | [x] | ButtonGroup | `base/ButtonGroup.tsx` | 相邻边框只占一道接缝；组就是 provider（原型已验证） | 对齐：相连（第二个起往回叠一个边框、相邻一侧没有圆角，跳过绝对定位和浮层的孩子）、横 / 竖排、组上的外观是默认值、图标按钮在组里用强调色、role group。写法不同：相连是内核的 `layout.attached`（ControlGroup 也用）；焦点环一律放在本层最后画（同 CSS outline 的绘制顺序），代替 vue-tsx-pro 的 z-index 提升 |
-| [ ] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | |
-| [ ] | CloseButton | `base/CloseButton.tsx` | Dialog、Tag、Alert、Toast 共用 | |
+| [ ] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | 做了（`kit/base/copy_button.zig`）：复制后换成对勾、读屏名称变“已复制”，2 秒复原；外观同按钮；`copyButtonNamed` 自己给读屏名称。未做：点击时才生成的值（异步，对面返回 Promise 的 value）、onCopied 失败回调 |
+| [ ] | CloseButton | `base/CloseButton.tsx` | Dialog、Tag、Alert、Toast 共用 | 做了（`kit/base/close_button.zig`）：图标按钮配 x，读屏名称取语言包的“关闭”，外观参数同按钮。ClearButton 未单独做（TextField 里的清除按钮是部件） |
 | [ ] | DragHandle | `base/DragHandle.tsx` | Workbench、Sortable、Splitter 共用 | |
 | [x] | Spinner | `base/Spinner.tsx` | 减少动效时停 | 对齐：loader-circle 匀速转 0.8 秒一圈；减少动效时**不停、转慢一倍**（1.6 秒，vue-tsx-pro 就是这样，这一行的"停"写错了）；给 label 是 role status、不给对读屏隐藏；部件 root / icon |
 | [ ] | Badge、Tag（可移除）、StatusDot | `base/Badge.tsx`、`Tag.tsx`、`StatusDot.tsx` | 色调 × 外观的色表、移除后焦点交接 | |
@@ -135,7 +135,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Tree | `display/list/Tree.tsx` | 虚拟滚动、按需加载子节点、多选、过滤、拖放、键盘、十万节点 | |
 | [ ] | Sortable | `display/list/Sortable.tsx` | 跨列表拖放、Esc 取消 | |
 | [ ] | Collapsible、Accordion | `display/disclosure/Collapsible.tsx`、`Accordion.tsx` | — | |
-| [ ] | Card、Descriptions、Stat | `display/Card.tsx`、`display/data/Descriptions.tsx`、`Stat.tsx` | — | |
+| [ ] | Card、Descriptions、Stat | `display/Card.tsx`、`display/data/Descriptions.tsx`、`Stat.tsx` | — | Card 做了（`kit/data/card.zig`）：页头 / 正文 / 页脚三段、分隔线 border_muted、页脚靠结束边横排、正文撑开；surface / outline / elevated / ghost，内边距、圆角默认 lg，padding none 时页头页脚留 sm / md；各段可传部件属性（同 propsHeader / propsFooter）。写法不同：各段按顺序开（`c.header(.{})` …），title 是页头只有一行标题的简写，不开各段时内容直接放在卡片里。未做：extra、loading 骨架、effect。Descriptions、Stat 未做 |
 | [ ] | Image | `display/media/Image.tsx` | 加载占位不跳动、失败重试；不做图集、Lightbox、动图 | |
 | [ ] | DataTable、Table、ColumnTable | `table/DataTable.tsx`、`DataTableView.tsx`、`Table.tsx`、`ColumnTable.tsx`、`ColumnResizer.tsx`、`SelectionBar.tsx` | 列宽、排序、筛选、单元格编辑、虚拟滚动；grid 和 table 两种语义；不做远程分页 | |
 | [ ] | PropertyGrid、Property | `form/PropertyGrid.tsx`、`form/property-types.ts` | 发出"路径 + 值"修改；多选时"多个值"、向量、列表、几种之一、可扩展编辑器、可选字段设回默认值时去掉、Begin / Update / Commit 三段 | |
