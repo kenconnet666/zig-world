@@ -254,7 +254,14 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         while (scopes.items.len > 0 and node.depth <= scopes.items[scopes.items.len - 1].depth) popScope(canvas, scopes);
         const look = node.props.lookFor(node.flags);
         const box = arranged.boxes[i];
-        if (alpha[i] <= 0 or box.w <= 0 or box.h <= 0) return;
+        if (alpha[i] <= 0 or box.w <= 0 or box.h <= 0) {
+            // 宽或高是 0 的裁剪容器（收起来的内容、展开动画的起点）：自己不画，但子树要裁成什么都不显示
+            if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
+                canvas.pushClip(.xywh(box.x, box.y, 0, 0));
+                try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .clip });
+            }
+            return;
+        }
 
         // 进入效果的变换（缩放、滑入）套在这个节点和它的子树上
         if (enter[i] < 1) {
