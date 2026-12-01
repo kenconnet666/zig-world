@@ -518,6 +518,62 @@ test "对照：截面、投影、射线" {
     }
 }
 
+test "对照：顺着硬边拆开的顶点法线" {
+    var s = try Pair.sphere(1, 24);
+    defer s.deinit();
+    var c = try Pair.cube(.{ 1, 1, 1 }, true);
+    defer c.deinit();
+    var cyl = try Pair.cylinder(2, 0.4, -1, 20, true);
+    defer cyl.deinit();
+    var d = try c.boolean(&cyl, .subtract);
+    defer d.deinit();
+    var pc = try propCube();
+    defer pc.deinit();
+    for ([_]*const Pair{ &s, &c, &d, &pc }) |p| {
+        for ([_]f64{ 0, 30, 60 }) |angle| {
+            var n: Pair = .{ .c = p.c.calculateNormals(0, angle), .z = try p.z.calculateNormals(0, angle) };
+            defer n.deinit();
+            try expectSameMeshGL(&n, 1e-12);
+            // 法线跟着变换和布尔走
+            var t = try n.transform(.{ 0.8, 0.6, 0, -0.6, 0.8, 0, 0, 0, 1, 0.1, 0, 0 });
+            defer t.deinit();
+            try expectSameMeshGL(&t, 1e-12);
+            var b = try t.boolean(&s, .subtract);
+            defer b.deinit();
+            try expectSameMeshGL(&b, 1e-12);
+        }
+    }
+    // 旧约定：法线不在标准位置
+    var n2: Pair = .{ .c = d.c.calculateNormals(2, 45), .z = try d.z.calculateNormals(2, 45) };
+    defer n2.deinit();
+    try expectSameMeshGL(&n2, 1e-12);
+}
+
+test "对照：凸包" {
+    var s = try Pair.sphere(1, 32);
+    defer s.deinit();
+    var sh: Pair = .{ .c = s.c.hull(), .z = try s.z.hull() };
+    defer sh.deinit();
+    try sh.expect(1e-12);
+    // 伪随机点云、有共面点的立方体网格、平面点集
+    var prng = std.Random.DefaultPrng.init(42);
+    const rnd = prng.random();
+    var cloud: [500][3]f64 = undefined;
+    for (&cloud) |*p| p.* = .{ rnd.float(f64) * 2 - 1, rnd.float(f64) * 2 - 1, rnd.float(f64) * 2 - 1 };
+    var grid: [125][3]f64 = undefined;
+    for (&grid, 0..) |*p, i| p.* = .{ @floatFromInt(i % 5), @floatFromInt((i / 5) % 5), @floatFromInt(i / 25) };
+    var flat: [20][3]f64 = undefined;
+    for (&flat, 0..) |*p, i| p.* = .{ @cos(@as(f64, @floatFromInt(i))), @sin(@as(f64, @floatFromInt(i))), 0.5 };
+    for ([_][]const [3]f64{ &cloud, &grid, &flat }) |pts| {
+        const zp = try gpa.alloc(mf.linalg.Vec3, pts.len);
+        defer gpa.free(zp);
+        for (zp, pts) |*z, p| z.* = p;
+        var h: Pair = .{ .c = cpp.Manifold.hullPoints(pts), .z = try mf.Manifold.hullPoints(gpa, zp) };
+        defer h.deinit();
+        try h.expect(1e-12);
+    }
+}
+
 fn toVec2(p: cpp.Polygons) ![][]mf.linalg.Vec2 {
     const out = try gpa.alloc([]mf.linalg.Vec2, p.len);
     for (p, out) |poly, *o| {

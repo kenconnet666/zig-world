@@ -12,6 +12,8 @@ const csg = @import("csg.zig");
 const boolean3 = @import("boolean3.zig");
 const face_op = @import("face_op.zig");
 const subdivision = @import("subdivision.zig");
+const quickhull = @import("quickhull.zig");
+const properties = @import("properties.zig");
 const trig = @import("trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
@@ -227,6 +229,19 @@ pub const Manifold = struct {
         return .{ .impl = out };
     }
 
+    /// 算顶点法线写进属性 normal_idx..normal_idx+2（上游 CalculateNormals）：折角大于 min_sharp_angle（度）的边两侧法线不共用。
+    /// normal_idx = 0 是标准位置：记下「带法线」，之后的变换和布尔会跟着更新法线，导出的分段标志位 1 也会标上
+    pub fn calculateNormals(m: *const Manifold, normal_idx: usize, min_sharp_angle: f64) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        var out = try m.impl.clone();
+        errdefer out.deinit();
+        try properties.setNormals(&out, normal_idx, min_sharp_angle);
+        if (normal_idx == 0) {
+            for (out.mesh_relation.mesh_id_transform.rels.items) |*r| r.has_normals = true;
+        }
+        return .{ .impl = out };
+    }
+
     /// 每条边切成 n 段（没有切线时新点都在原来的三角形上；上游 Refine）
     pub fn refine(m: *const Manifold, n: i32) Allocator.Error!Manifold {
         return m.refineBy(n - 1, struct {
@@ -331,6 +346,30 @@ pub const Manifold = struct {
             try out.append(gpa, .{ .impl = part });
         }
         return out.toOwnedSlice(gpa);
+    }
+
+    // ─── 凸包 ───
+
+    /// 点集的凸包（少于 4 个点或都在一个平面上时是退化的；上游 Hull(pts)）
+    pub fn hullPoints(gpa: Allocator, points: []const Vec3) Allocator.Error!Manifold {
+        return .{ .impl = try quickhull.hull(gpa, points) };
+    }
+
+    /// 自己的凸包
+    pub fn hull(m: *const Manifold) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        return hullPoints(m.impl.gpa, m.impl.vert_pos.items);
+    }
+
+    /// 一组网格合起来的凸包
+    pub fn hullOf(gpa: Allocator, manifolds: []const *const Manifold) Allocator.Error!Manifold {
+        var pts: std.ArrayList(Vec3) = .empty;
+        defer pts.deinit(gpa);
+        for (manifolds) |m| {
+            if (m.impl.status != .no_error) return m.propagateStatus();
+            try pts.appendSlice(gpa, m.impl.vert_pos.items);
+        }
+        return hullPoints(gpa, pts.items);
     }
 
     // ─── 二维和射线 ───

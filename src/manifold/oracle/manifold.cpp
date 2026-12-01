@@ -131,6 +131,7 @@ mf_manifold *mf_refine(const mf_manifold *m, int n) { return wrap(get(m).Refine(
 mf_manifold *mf_refine_to_length(const mf_manifold *m, double length) { return wrap(get(m).RefineToLength(length)); }
 mf_manifold *mf_simplify(const mf_manifold *m, double tolerance) { return wrap(get(m).Simplify(tolerance)); }
 mf_manifold *mf_hull(const mf_manifold *m) { return wrap(get(m).Hull()); }
+mf_manifold *mf_calculate_normals(const mf_manifold *m, int normal_idx, double min_sharp_angle) { return wrap(get(m).CalculateNormals(normal_idx, min_sharp_angle)); }
 mf_manifold *mf_hull_points(const double *pts, uint32_t n)
 {
 	std::vector<vec3> v;

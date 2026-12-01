@@ -389,8 +389,8 @@ fn createProperties(out: *Impl, in_p: *const Impl, in_q: *const Impl, invert_q: 
                 }
             }
             if (key[1] == id_miss_prop and key[2] >= 0) {
-                // 只看 (来自哪边, 属性顶点)
-                const entry = if (key[0] == 1) &miss_q[@intCast(key[2])] else &miss_p[@intCast(key[2])];
+                // 只看 (来自哪边, 属性顶点)：key[0] = 1 是来自 P
+                const entry = if (key[0] == 1) &miss_p[@intCast(key[2])] else &miss_q[@intCast(key[2])];
                 if (entry.* >= 0) {
                     h.setProp(3 * tri + @as(i32, @intCast(i)), entry.*);
                     continue;

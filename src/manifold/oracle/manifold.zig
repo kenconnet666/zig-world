@@ -19,6 +19,7 @@ extern fn mf_refine(m: *const Manifold, n: c_int) *Manifold;
 extern fn mf_refine_to_length(m: *const Manifold, length: f64) *Manifold;
 extern fn mf_simplify(m: *const Manifold, tolerance: f64) *Manifold;
 extern fn mf_hull(m: *const Manifold) *Manifold;
+extern fn mf_calculate_normals(m: *const Manifold, normal_idx: c_int, min_sharp_angle: f64) *Manifold;
 extern fn mf_hull_points(pts: [*]const f64, n: u32) *Manifold;
 extern fn mf_decompose(m: *const Manifold, out: [*]*Manifold, max: u32) u32;
 extern fn mf_slice(m: *const Manifold, height: f64, sizes: [*]u32, max_contours: u32, xy: [*]f64, max_points: u32) u32;
@@ -148,6 +149,9 @@ pub const Manifold = opaque {
     }
     pub fn simplify(m: *const Manifold, tolerance: f64) *Manifold {
         return mf_simplify(m, tolerance);
+    }
+    pub fn calculateNormals(m: *const Manifold, normal_idx: i32, min_sharp_angle: f64) *Manifold {
+        return mf_calculate_normals(m, normal_idx, min_sharp_angle);
     }
     pub fn hull(m: *const Manifold) *Manifold {
         return mf_hull(m);

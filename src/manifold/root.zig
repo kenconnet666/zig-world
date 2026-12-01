@@ -33,4 +33,6 @@ test {
     _ = @import("boolean_result.zig");
     _ = @import("face_op.zig");
     _ = @import("csg.zig");
+    _ = @import("quickhull.zig");
+    _ = @import("properties.zig");
 }
