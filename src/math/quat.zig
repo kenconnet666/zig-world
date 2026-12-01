@@ -25,19 +25,67 @@ pub const Quat = struct {
     }
 
     /// 先转 b 再转 a（和矩阵乘法的顺序一致）。
-    pub fn mul(a: Quat, b: Quat) Quat {
-        const av = vec.xyz(a.v);
-        const bv = vec.xyz(b.v);
-        const w = a.v[3] * b.v[3] - vec.dot(av, bv);
-        const v = vec.scale(bv, a.v[3]) + vec.scale(av, b.v[3]) + vec.cross(av, bv);
-        return .{ .v = vec.extend(v, w) };
+    /// 运算顺序和 Jolt Quat.inl 的 SSE + FMA 版一样（本机有 FMA，Jolt 按 CPU 特性开了 JPH_USE_FMADD）：
+    /// [(aw + bz) + (dx - cy), (bw + cx) + (dy - az), (cw + ay) + (dz - bx), -(ax + by) + (dw - cz)]，
+    /// 其中乘加是融合的（物理和 C++ 版对照：约束里接近限位时转动轴是两个几乎一样的方向的叉积，差一位就会发散）
+    pub fn mul(lhs: Quat, rhs: Quat) Quat {
+        const l = lhs.v;
+        const r = rhs.v;
+        const abca: Vec4 = .{ l[0], l[1], l[2], l[0] };
+        const bcab: Vec4 = .{ l[1], l[2], l[0], l[1] };
+        const cabc: Vec4 = .{ l[2], l[0], l[1], l[2] };
+        const dddd: Vec4 = @splat(l[3]);
+        const wwwx: Vec4 = .{ r[3], r[3], r[3], r[0] };
+        const zxyy: Vec4 = .{ r[2], r[0], r[1], r[1] };
+        const yzxz: Vec4 = .{ r[1], r[2], r[0], r[2] };
+        const m2 = bcab * zxyy;
+        var m3 = @mulAdd(Vec4, abca, wwwx, m2);
+        m3[3] = -m3[3];
+        const m5 = @mulAdd(Vec4, -cabc, yzxz, m3);
+        return .{ .v = @mulAdd(Vec4, dddd, r, m5) };
     }
 
-    /// 旋转一个向量（v' = v + 2w(q×v) + 2q×(q×v)）。
+    /// 旋转一个向量：v' = v + 2·(w·(q×v) + q×(q×v))。
+    /// 运算顺序和 Jolt Quat.inl 的 operator *(Vec3) 一样（叉积写成 yzx 混洗，物理和 C++ 版对照）
     pub fn rotate(q: Quat, v: Vec3) Vec3 {
-        const u = vec.xyz(q.v);
-        const t = vec.scale(vec.cross(u, v), 2);
-        return v + vec.scale(t, q.v[3]) + vec.cross(u, t);
+        const xyz_ = vec.xyz(q.v);
+        const yzx_ = yzx(xyz_);
+        const q_cross_p = yzx(yzx(v) * xyz_ - yzx_ * v);
+        const q_cross_q_cross_p = yzx(yzx(q_cross_p) * xyz_ - yzx_ * q_cross_p);
+        const t = vec.scale(q_cross_p, q.v[3]) + q_cross_q_cross_p;
+        return v + (t + t);
+    }
+
+    fn yzx(v: Vec3) Vec3 {
+        return @shuffle(f32, v, undefined, @Vector(3, i32){ 1, 2, 0 });
+    }
+
+    /// 旋转 x / y / z 轴（上游 RotateAxisX / Y / Z，展开的写法）
+    pub fn rotateAxisX(q: Quat) Vec3 {
+        const t = q.v + q.v;
+        return vec.xyz(vec.scale(q.v, t[0]) + vec.scale(Vec4{ q.v[3], q.v[2], q.v[1], q.v[0] }, t[3]) * Vec4{ 1, 1, -1, 1 } - Vec4{ 1, 0, 0, 0 });
+    }
+
+    pub fn rotateAxisY(q: Quat) Vec3 {
+        const t = q.v + q.v;
+        return vec.xyz(vec.scale(q.v, t[1]) + vec.scale(Vec4{ q.v[2], q.v[3], q.v[0], q.v[1] }, t[3]) * Vec4{ -1, 1, 1, 1 } - Vec4{ 0, 1, 0, 0 });
+    }
+
+    pub fn rotateAxisZ(q: Quat) Vec3 {
+        const t = q.v + q.v;
+        return vec.xyz(vec.scale(q.v, t[2]) + vec.scale(Vec4{ q.v[1], q.v[0], q.v[3], q.v[2] }, t[3]) * Vec4{ 1, -1, 1, 1 } - Vec4{ 0, 0, 1, 0 });
+    }
+
+    /// 摆动-扭转分解：q = swing·twist，twist 只绕 x 轴、swing.x = 0（上游 GetSwingTwist）
+    pub fn swingTwist(q: Quat) struct { swing: Quat, twist: Quat } {
+        const x = q.v[0];
+        const y = q.v[1];
+        const z = q.v[2];
+        const w = q.v[3];
+        const s = @sqrt(w * w + x * x);
+        // x 和 w 都是 0：绕 y 或 z 转 180°
+        if (s == 0) return .{ .swing = q, .twist = identity };
+        return .{ .swing = .{ .v = .{ 0, (w * y - x * z) / s, (w * z + x * y) / s, s } }, .twist = .{ .v = .{ x / s, 0, 0, w / s } } };
     }
 
     /// 虚部
@@ -90,6 +138,19 @@ pub const Quat = struct {
 };
 
 const testing = std.testing;
+
+test "四元数：转坐标轴、摆动-扭转分解、绕轴转角" {
+    const q = Quat.fromAxisAngle(vec.normalize(Vec3{ 0.3, -1, 2 }), 1.3);
+    try testing.expect(vec.approxEq(q.rotateAxisX(), q.rotate(.{ 1, 0, 0 }), 1e-6));
+    try testing.expect(vec.approxEq(q.rotateAxisY(), q.rotate(.{ 0, 1, 0 }), 1e-6));
+    try testing.expect(vec.approxEq(q.rotateAxisZ(), q.rotate(.{ 0, 0, 1 }), 1e-6));
+    const st = q.swingTwist();
+    try testing.expect(st.swing.mul(st.twist).approxEq(q, 1e-6));
+    try testing.expectEqual(@as(f32, 0), st.swing.v[0]);
+    try testing.expectEqual(@as(f32, 0), st.twist.v[1]);
+    const about_y = Quat.fromAxisAngle(.{ 0, 1, 0 }, 0.7);
+    try testing.expectApproxEqAbs(@as(f32, 0.7), about_y.rotationAngle(.{ 0, 1, 0 }), 1e-6);
+}
 
 test "四元数：绕轴旋转、复合、逆、插值" {
     const quarter = Quat.fromAxisAngle(.{ 0, 1, 0 }, std.math.pi / 2.0);
