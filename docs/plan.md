@@ -153,7 +153,7 @@ zig-world/
 - 字体：只用系统字体（用户定）。从注册表 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`（和用户字体目录）读字体名 → 文件，按 environment.md 的回退链逐字查 cmap 选字体；链在主题 jsonc 里可改，缺的字体跳过并记日志。
 - 文字缓存：`TextId`（内容哈希 + 字体 + 字号）→ 整形和排版结果，按"多少帧没用到"淘汰。
 - 验收：和 Rust 版（parley）对同一批文本比换行位置和字形；一万行文字排版有数字。
-- 待用户定：整形移植哪个、UCD 是否下载（[design/text.md](design/text.md)）。
+- UCD 下载（用户同意）；整形移植哪个待对比后用户定（[design/text.md](design/text.md)）。
 - [x] OpenType 解析第一批（`src/text/font/`）：sfnt 目录和字体集（.ttc）、head / hhea / maxp / hmtx / OS/2 / post 度量（USE_TYPO_METRICS）、name、cmap（格式 4 / 12 / 14）、glyf 轮廓（简单 + 复合）。Segoe UI、Consolas、Arial、微软雅黑、Segoe UI Emoji 每个字形都解得出来。
 - [x] 系统字体列表（`platform.systemFonts`，注册表 HKLM + HKCU）；字体库（用到才映射文件、字体集按族名挑）和回退链选字（表情样式先问表情字体）；界面和等宽两条默认链。
 - [x] 可变字体：fvar（轴）、avar（分段映射）、gvar（元组变体、共享 / 私有点号、打包增量、没引用的点按 IUP 插值、幻影点算前进宽度、复合字形的部件偏移）。Segoe UI Variable 每个字形在 wght 700 下都解得出来；用临时的扫描线光栅化画过 Regular / Bold 的 Hag 和雅黑的龍看过。
@@ -260,7 +260,6 @@ zig-world/
 
 ## 8. 待用户定（附建议）
 
-- Z4 文字：整形移植哪个（建议移植本机有的 harfrust，分步；原定的 kb_text_shape 要联网克隆）、Unicode 数据是否下载 UCD（建议下载；本机只有 JDK 带的不全的一份）。见 [design/text.md](design/text.md)。
-- P4 物体存储：照上游 / 列存 / 先照上游后列存，见 [design/physics.md](design/physics.md)。
+- Z4 文字：整形移植哪个——用户要求先克隆几个候选库看过再对比给他定（UCD 已同意下载）。见 [design/text.md](design/text.md)。
 
 - Manifold（网格布尔运算，1.7 万行 C++）和 Recast（导航）编 C++ 还是移植：三维阶段用到时再定。建议先编 C++（和 Jolt 同样的做法），热点或要改的部分再移植。

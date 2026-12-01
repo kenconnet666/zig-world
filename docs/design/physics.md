@@ -48,7 +48,9 @@
 `Clone`、叶子形状 / 子形状用户数据（`GetLeafShape`、`GetSubShapeUserData`）——用到时加。
 高度场的 GetHeights / SetHeights / GetMaterials / SetMaterials 行步长不能为负（自己定的，倒着的数据先翻过来）。
 
-## P4 物体存储（方案，待用户定）
+## P4 物体存储（用户定：一开始就列存，方案 B）
+
+用户 2026-11-30 定：P4 一开始就按列存做（下表的 B），不先照上游。对照测试照样要过：差异难定位时按子系统（积分、岛、求解器）逐步和 C++ 版比中间结果。
 
 P3 做完时的状态：宽相的树只认 `BodyId`，物体的包围盒 / 对象层 / 宽相层 / "能不能配对"从调用方的 bodies 视图读；
 窄相查询（NarrowPhaseQuery）要锁物体、取 TransformedShape，和物体怎么存绑在一起，留到 P4 一起做。
