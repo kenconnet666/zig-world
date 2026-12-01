@@ -31,6 +31,7 @@ const Common = struct {
     focus: ?[]const u8 = null,
     time: f64 = 0,
     fixed_text: bool = false,
+    dark: bool = false,
 };
 
 const common_docs = .{
@@ -44,6 +45,7 @@ const common_docs = .{
     .focus = "键盘焦点移到这个节点（查询；画焦点环）",
     .time = "交互之后再过多少秒（看过渡、波纹、延迟出现的转圈）",
     .fixed_text = "用定宽的假文字排版（同无头测试，结果确定；默认用系统字体）",
+    .dark = "暗色主题（没给 --theme 时；主题文件里写 scheme）",
 };
 
 // ───────────── 命令 ─────────────
@@ -211,6 +213,8 @@ const Compare = struct {
             const zig = try s.computed(c.arena, f.index, flags);
             try c.out.print("{s}\n", .{st.label});
             for (styles.data.object) |m| {
+                // 尺寸不随状态变：只在默认状态里比
+                if (st.key.len > 0 and (std.mem.eql(u8, m.key, "width") or std.mem.eql(u8, m.key, "height"))) continue;
                 const ours = zig.get(m.key) orelse continue;
                 const theirs = m.value.data.string;
                 const ok = cssEqual(m.key, theirs, ours);
@@ -341,12 +345,13 @@ const Scene = struct {
         s.simple = .init(gpa, &s.library, s.chain, &s.canvas);
         s.default_theme = .{};
         s.loaded = null;
-        var metrics: ui.Metrics = .{};
-        s.palette = ui.light_palette;
+        const scheme: ui.Scheme = if (o.dark) .dark else .light;
+        var metrics = scheme.metrics();
+        s.palette = scheme.palette();
         if (o.theme) |path| {
             const src = try std.Io.Dir.cwd().readFileAlloc(c.io, path, c.arena, .limited(4 << 20));
             var diag: core.jsonc.Diagnostic = .{};
-            s.loaded = kit.LoadedTheme.parse(gpa, src, .{}, &diag) catch |e| {
+            s.loaded = kit.LoadedTheme.parse(gpa, src, null, &diag) catch |e| {
                 try c.err.print("{s}: {s}\n", .{ path, diag.message() });
                 return e;
             };

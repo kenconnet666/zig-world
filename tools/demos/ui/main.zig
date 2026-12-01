@@ -1,6 +1,6 @@
 //! Z6 的手动验收：组件库（kit）的界面每帧重建 → 排版（ui.arrange）→ 画到画布（ui.paint）→ Vulkan 画出来；
 //! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
-//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc] [--page icons]`。Esc 退出。
+//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc] [--page icons] [--dark]`。Esc 退出。
 //! `--theme`：从 jsonc 读主题，文件保存后重新读、下一帧生效（热改）；写错了打印行列号，继续用原来的主题。
 //! `-Dhot=true`：界面代码（panel.zig）编成 DLL，后台 `zig build hot-ui-demo --watch -fincremental`，改了源码自动换库、状态保留；
 //! 编译失败时界面上出横幅、继续用上一版。
@@ -85,7 +85,7 @@ const ThemeWatch = struct {
         };
         defer tw.gpa.free(text_);
         var diag: @import("core").jsonc.Diagnostic = .{};
-        const loaded = kit.LoadedTheme.parse(tw.gpa, text_, .{}, &diag) catch |err| {
+        const loaded = kit.LoadedTheme.parse(tw.gpa, text_, null, &diag) catch |err| {
             if (err == error.OutOfMemory) std.log.err("theme {s}: out of memory", .{tw.path}) else std.log.err("{s}:{f}", .{ tw.path, diag });
             return false;
         };
@@ -121,6 +121,8 @@ pub fn main(init: std.process.Init) !void {
     var theme_path: ?[]const u8 = null;
     var force_tip = false;
     var page: panel.Ctx.Page = .material;
+    // `--dark`：没给主题文件时用暗色主题（主题文件里写 scheme）
+    var scheme: ui.Scheme = .light;
     // `--hold x,y`：第 5 帧起在这个位置（逻辑像素）按住主按钮（截图看按下的样子、波纹）
     var hold: ?[2]f32 = null;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -128,6 +130,7 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
+        if (std.mem.eql(u8, arg, "--dark")) scheme = .dark;
         if (std.mem.eql(u8, arg, "--hold") and i + 1 < args.len) {
             var it = std.mem.splitScalar(u8, args[i + 1], ',');
             hold = .{ try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold), try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold) };
@@ -136,7 +139,9 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
 
-    const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .logical_width = 900, .logical_height = 720, .background = .{ 249, 249, 251 } });
+    const scheme_palette = scheme.palette();
+    const bg0 = scheme_palette.get(.background);
+    const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .logical_width = 900, .logical_height = 720, .background = .{ @intCast(bg0 >> 24), @intCast((bg0 >> 16) & 0xFF), @intCast((bg0 >> 8) & 0xFF) } });
     defer w.destroy();
     var dev: gpu.Device = undefined;
     try dev.init(gpa, io, .{ .app_name = "ui-demo" });
@@ -280,9 +285,9 @@ pub fn main(init: std.process.Init) !void {
 
         const size = w.size();
         const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else null;
-        var metrics: ui.Metrics = if (loaded) |l| l.metrics else .{};
+        var metrics: ui.Metrics = if (loaded) |l| l.metrics else scheme.metrics();
         metrics.scale = w.scaleFactor();
-        const palette: *const ui.Palette = if (loaded) |l| &l.palette else &ui.light_palette;
+        const palette: *const ui.Palette = if (loaded) |l| &l.palette else &scheme_palette;
         const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
         last = arranged;
         // 有读屏等客户端在要时每帧建无障碍树交给窗口（窗口和上一棵比较、发 UIA 事件）
@@ -306,7 +311,8 @@ pub fn main(init: std.process.Init) !void {
         try ui.paint(&u.core, arranged, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion });
         if (try frames.begin(&dev, &sc, size)) |begun| {
             var f = begun;
-            f.beginRendering(gfx2d.Color.hex("#F9F9FB").premultiplied());
+            const bg = palette.get(.background);
+            f.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
             try renderer.drawCanvas(&dev, &frames, &f, &canvas);
             if (capture_path != null and frame_count == 20) frames.requestCapture();
             try frames.end(&dev, &sc, &f);

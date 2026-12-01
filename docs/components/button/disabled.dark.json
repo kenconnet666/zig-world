@@ -90,7 +90,7 @@
     "type": "button",
     "disabled": "",
     "data-disabled": "true",
-    "data-cmp": "disabled"
+    "data-cmp": "v-disabled"
    },
    "text": "",
    "size": "60.1×32",
@@ -279,7 +279,7 @@
      "type": "button",
      "disabled": "",
      "data-disabled": "true",
-     "data-cmp": "disabled"
+     "data-cmp": "v-disabled"
     },
     "text": "",
     "size": "60.1×32",
@@ -467,7 +467,7 @@
      "type": "button",
      "disabled": "",
      "data-disabled": "true",
-     "data-cmp": "disabled"
+     "data-cmp": "v-disabled"
     },
     "text": "",
     "size": "60.1×32",
@@ -655,7 +655,7 @@
      "type": "button",
      "disabled": "",
      "data-disabled": "true",
-     "data-cmp": "disabled"
+     "data-cmp": "v-disabled"
     },
     "text": "",
     "size": "60.1×32",

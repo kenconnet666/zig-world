@@ -84,6 +84,93 @@ pub const light_palette: Palette = .init(.{
     .danger_border = rgb(0xf4a9aa),
 });
 
+/// 暗色主题的颜色（vue-tsx-pro dark.ts，Radix Colors 暗色色阶）。中性色调的换法同亮色
+pub const dark_palette: Palette = .init(.{
+    .unset = 0,
+    .transparent = 0,
+    .background = rgb(0x111113),
+    .surface = rgb(0x18191b),
+    .surface_alt = rgb(0x18191b),
+    .fill = rgb(0x212225),
+    .fill_hover = rgb(0x272a2d),
+    .border = rgb(0x43484e),
+    .text = rgb(0xedeef0),
+    .text_muted = rgb(0xb0b4ba),
+    .inverse_surface = rgb(0xedeef0),
+    .inverse_text = rgb(0x111113),
+    .neutral = rgb(0xedeef0),
+    // vue-tsx-pro：color-mix(in oklab, inverseSurface 85%, background)
+    .neutral_hover = mix(0xedeef0, 0x111113, 0.85),
+    .neutral_contrast = rgb(0x111113),
+    .neutral_soft = rgb(0x212225),
+    .neutral_soft_hover = rgb(0x272a2d),
+    .neutral_text = rgb(0xedeef0),
+    .neutral_border = rgb(0x43484e),
+    .accent = rgb(0x3e63dd),
+    .accent_hover = rgb(0x4a6ddf),
+    .accent_contrast = rgb(0xffffff),
+    .accent_soft = rgb(0x182449),
+    .accent_soft_hover = rgb(0x1d2e62),
+    .accent_text = rgb(0x9eb1ff),
+    .accent_border = rgb(0x3a4f97),
+    .info = rgb(0x0090ff),
+    .info_hover = rgb(0x3d9fff),
+    .info_contrast = rgb(0x111113),
+    .info_soft = rgb(0x0d2847),
+    .info_soft_hover = rgb(0x003362),
+    .info_text = rgb(0x70b8ff),
+    .info_border = rgb(0x205d9e),
+    .success = rgb(0x30a46c),
+    .success_hover = rgb(0x52af7d),
+    .success_contrast = rgb(0x111113),
+    .success_soft = rgb(0x132d21),
+    .success_soft_hover = rgb(0x113b29),
+    .success_text = rgb(0x3dd68c),
+    .success_border = rgb(0x28684a),
+    .warning = rgb(0xffc53d),
+    .warning_hover = rgb(0xffcd5f),
+    .warning_contrast = rgb(0x111113),
+    .warning_soft = rgb(0x302008),
+    .warning_soft_hover = rgb(0x3f2700),
+    .warning_text = rgb(0xffca16),
+    .warning_border = rgb(0x714f19),
+    .danger = rgb(0xb54548),
+    .danger_hover = rgb(0xbd5356),
+    .danger_contrast = rgb(0xffffff),
+    .danger_soft = rgb(0x3b1219),
+    .danger_soft_hover = rgb(0x500f1c),
+    .danger_text = rgb(0xff9592),
+    .danger_border = rgb(0x8c333a),
+});
+
+/// 亮 / 暗：主题以哪一套为底（颜色和阴影不同，尺寸一样）
+pub const Scheme = enum {
+    light,
+    dark,
+
+    pub fn palette(s: Scheme) Palette {
+        return switch (s) {
+            .light => light_palette,
+            .dark => dark_palette,
+        };
+    }
+
+    pub fn metrics(s: Scheme) Metrics {
+        var m: Metrics = .{};
+        if (s == .dark) m.shadows = dark_shadows;
+        return m;
+    }
+};
+
+/// 暗色主题的阴影（vue-tsx-pro dark.ts：深色背景上阴影要更重才看得出层次）
+const dark_shadows: std.enums.EnumArray(t.Elevation, []const ShadowLayer) = .init(.{
+    .unset = &.{},
+    .none = &.{},
+    .sm = &.{ .{ .y = 2, .blur = 3, .spread = -2, .rgba = 0x00000026 }, .{ .y = 3, .blur = 8, .spread = -2, .rgba = 0x00000066 }, .{ .y = 4, .blur = 12, .spread = -4, .rgba = 0x00000080 } },
+    .md = &.{ .{ .y = 8, .blur = 40, .rgba = 0x00000026 }, .{ .y = 12, .blur = 32, .spread = -16, .rgba = 0x0000004d } },
+    .lg = &.{ .{ .y = 12, .blur = 60, .rgba = 0x0000004d }, .{ .y = 12, .blur = 32, .spread = -16, .rgba = 0x00000080 } },
+});
+
 /// 一层阴影（同 CSS box-shadow 的一项：x y blur spread color）
 pub const ShadowLayer = struct { x: f32 = 0, y: f32 = 0, blur: f32 = 0, spread: f32 = 0, rgba: Rgba };
 

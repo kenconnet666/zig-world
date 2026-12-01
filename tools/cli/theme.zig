@@ -70,7 +70,7 @@ const Tokens = struct {
 fn load(c: *Ctx, path: []const u8) !*kit.LoadedTheme {
     const src = try std.Io.Dir.cwd().readFileAlloc(c.io, path, c.arena, .limited(4 << 20));
     var diag: core.jsonc.Diagnostic = .{};
-    return kit.LoadedTheme.parse(c.gpa, src, .{}, &diag) catch |e| {
+    return kit.LoadedTheme.parse(c.gpa, src, null, &diag) catch |e| {
         try c.err.print("{s}: {s}\n", .{ path, diag.message() });
         return e;
     };

@@ -18,6 +18,7 @@ const Theme = @import("root.zig").Theme;
 pub const ThemeFile = struct {
     @"$schema": []const u8 = "",
     name: []const u8 = "",
+    scheme: ui.Scheme = .light,
     tokens: ui.TokenOverrides = .{},
     components: Theme = .{},
 
@@ -25,27 +26,33 @@ pub const ThemeFile = struct {
     pub const docs = .{
         .@"$schema" = "这个文件的 JSON Schema（编辑器用）",
         .name = "主题名（调试、日志用）",
-        .tokens = "在默认亮色主题的 token 取值上改其中几个",
+        .scheme = "以哪一套为底：light 亮色、dark 暗色（颜色和阴影不同）",
+        .tokens = "在底子（scheme）的 token 取值上改其中几个",
         .components = "各组件的定制：和代码里调用组件时写的参数是同一种东西",
     };
 };
 
-/// 基础取值：主题文件里没写的 token 用这里的
+/// 基础取值：主题文件里没写的 token 用这里的。不给时按文件里的 scheme 取亮色或暗色的
 pub const Base = struct {
     palette: ui.Palette = ui.light_palette,
     metrics: ui.Metrics = .{},
+
+    pub fn of(s: ui.Scheme) Base {
+        return .{ .palette = s.palette(), .metrics = s.metrics() };
+    }
 };
 
 /// 读好的一套主题：取值表和组件定制都在自己的 arena 里（文字直接切 arena 里的原文副本）
 pub const LoadedTheme = struct {
     arena: std.heap.ArenaAllocator,
     name: []const u8,
+    scheme: ui.Scheme,
     palette: ui.Palette,
     metrics: ui.Metrics,
     components: Theme,
 
     /// 从 jsonc 文本读（文本复制一份，调用方的可以马上释放）。出错时 `diag` 里有行列号和带路径的说明
-    pub fn parse(gpa: std.mem.Allocator, text: []const u8, base: Base, diag: *core.jsonc.Diagnostic) !*LoadedTheme {
+    pub fn parse(gpa: std.mem.Allocator, text: []const u8, base_override: ?Base, diag: *core.jsonc.Diagnostic) !*LoadedTheme {
         const self = try gpa.create(LoadedTheme);
         errdefer gpa.destroy(self);
         self.arena = .init(gpa);
@@ -54,6 +61,8 @@ pub const LoadedTheme = struct {
         const owned = try a.dupe(u8, text);
         const file = try core.typed.parseAs(ThemeFile, a, owned, diag);
         self.name = file.name;
+        const base = base_override orelse Base.of(file.scheme);
+        self.scheme = file.scheme;
         self.palette = base.palette;
         self.metrics = base.metrics;
         self.components = file.components;
@@ -86,7 +95,7 @@ test "主题文件：token 覆盖叠在基础取值上，组件定制进 Theme�
         \\    "text_field": { "placeholder": "请输入", "parts": { "clear": { "tone": "danger" } } },
         \\  },
         \\}
-    , .{}, &diag);
+    , null, &diag);
     defer lt.destroy();
     try std.testing.expectEqualStrings("plum", lt.name);
     try std.testing.expectEqual(@as(ui.Rgba, 0x8e4ec6ff), lt.palette.get(.accent));
@@ -96,7 +105,12 @@ test "主题文件：token 覆盖叠在基础取值上，组件定制进 Theme�
     try std.testing.expectEqualStrings("请输入", lt.components.text_field.placeholder.?);
     try std.testing.expectEqual(@as(?@TypeOf(lt.components.text_field.parts.?.clear.tone), .danger), lt.components.text_field.parts.?.clear.tone);
 
-    try std.testing.expectError(error.InvalidValue, LoadedTheme.parse(gpa, "{\n  \"components\": { \"button\": { \"radius\": \"round\" } }\n}", .{}, &diag));
+    try std.testing.expectError(error.InvalidValue, LoadedTheme.parse(gpa, "{\n  \"components\": { \"button\": { \"radius\": \"round\" } }\n}", null, &diag));
+    // scheme: dark 以暗色为底，覆盖照样叠上去
+    const dk = try LoadedTheme.parse(gpa, "{ \"scheme\": \"dark\", \"tokens\": { \"colors\": { \"accent\": \"#8e4ec6\" } } }", null, &diag);
+    defer dk.destroy();
+    try std.testing.expectEqual(ui.dark_palette.get(.background), dk.palette.get(.background));
+    try std.testing.expectEqual(@as(ui.Rgba, 0x8e4ec6ff), dk.palette.get(.accent));
     try std.testing.expectEqual(@as(u32, 2), diag.line);
     try std.testing.expect(std.mem.indexOf(u8, diag.message(), "components.button.radius") != null);
 }
