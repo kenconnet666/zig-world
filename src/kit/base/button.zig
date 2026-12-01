@@ -5,6 +5,12 @@
 //!   _ = g.button("删除", .{ .tone = .danger, .variant = .soft });
 //!   _ = g.iconButton("设置", &kit.lucide.settings, .{});            // 读屏名称必填
 //!
+//!   const b = g.buttonScope("搜索", .{ .icon = &kit.lucide.search });   // 文字旁放快捷键、角标：内容写在作用域里
+//!   defer b.end();
+//!   _ = g.text("搜索", .{});
+//!   g.kbd("Ctrl K", .{});
+//!   if (b.clicked) ...
+//!
 //! 外观 = variant（样式）× tone（色调）× size（字号档，内部尺寸按 em 跟着缩放）× radius（圆角）× shape（有文字 / 方形）。
 //! 参数叠的顺序：主题的 button → provider（含 ButtonGroup）→ 调用方写的；角色、忙碌、不可用由按钮自己管。
 //!
@@ -14,8 +20,8 @@
 //! - loading：点击无效、焦点保留、读屏得知忙碌（立即）；转圈延迟 0.2 秒出现、出现后至少 0.5 秒（防闪），
 //!   转圈时内容透明但保留宽度和读屏名称
 //!
-//! 和 vue-tsx-pro 的不同（写法）：没有包住图标和文字的 content 部件（加载时直接把各部件设成透明）；
-//! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）；关波纹写 `.motion = .{ .ripple = .off }`（不另设 ripple）。
+//! 和 vue-tsx-pro 的不同（写法）：只有作用域写法有包住内容的 content 部件（g.button 加载时直接把各部件设成透明）；
+//! 关波纹写 `.motion = .{ .ripple = .off }`（不另设 ripple）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 const icon_mod = @import("icon.zig");
@@ -27,6 +33,8 @@ pub const Part = enum {
     icon,
     label,
     icon_end,
+    /// 作用域写法里包住自定义内容的一层（横排、间距同按钮；加载时整层透明）
+    content,
     /// 转圈的容器（盖满按钮、居中）
     spinner,
     spinner_icon,
@@ -101,6 +109,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 图标是装饰：读屏只念文字
         .icon = icon_mod.box,
         .icon_end = icon_mod.box,
+        .content = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .sm } },
         .spinner = .{ .layout = .{ .position = .absolute, .inset = .{ .all = .none }, .direction = .row, .align_items = .center, .justify = .center }, .a11y = .{ .hidden = .on } },
         .spinner_icon = spin: {
             var d = icon_mod.box;
@@ -165,20 +174,55 @@ pub fn iconButton(g: *Gui, label: []const u8, v: *const ui.Vector, o: Props) ui.
     return render(g, label, m, look, v, null, null);
 }
 
+/// 内容自己写的按钮：`label` 是读屏念的名称，内容（文字、Kbd、Badge……）写在返回的作用域里；
+/// icon / icon_end 照常放在内容两侧。点击结果在返回值的 clicked（按上一帧的输入，建内容前就知道）
+pub fn buttonScope(g: *Gui, label: []const u8, o: Props) ButtonScope {
+    const m = g.resolve(@This(), o);
+    const b = begin(g, label, m, ui.lookOf(Look, m), m.icon, null, true);
+    const content = b.el.child(.content, "");
+    if (b.spinning) content.patchRoot(&hidden);
+    var r = b.el.response();
+    if (b.loading) r.clicked = false;
+    return .{ .b = b, .content = content, .trail = m.icon_end, .clicked = r.clicked, .hovered = r.hovered, .id = r.id };
+}
+
+pub const ButtonScope = struct {
+    b: Begun,
+    content: ui.El(Self),
+    trail: ?*const ui.Vector,
+    clicked: bool,
+    hovered: bool,
+    id: u64,
+
+    pub fn end(s: ButtonScope) void {
+        s.content.close();
+        _ = finish(s.b, s.trail);
+    }
+};
+
+const Self = @This();
+
+/// 开了根、放了前置图标和文字的按钮（还没放后置图标和转圈）
+const Begun = struct { el: ui.El(Self), spinning: bool, loading: bool, content: ?*const ui.KitDiv };
+
 fn render(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
+    return finish(begin(g, name, m, look, lead, text, text == null), trail);
+}
+
+/// 开根、设好受管的属性（labelled：读屏名称用 name，只有图标或内容自己写时），放前置图标和文字
+fn begin(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, labelled: bool) Begun {
     const el = g.open(@This(), name, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
-    defer el.close();
     const disabled = m.disabled orelse false;
     const loading = m.loading orelse false;
     const soft_disabled = disabled and (m.focusable_when_disabled orelse false);
     // 受管的根属性：忙碌（立即）、读屏名称（只有图标时）、不可用但可聚焦
     const full = m.full_width orelse false;
-    if (loading or soft_disabled or text == null or full) {
+    if (loading or soft_disabled or labelled or full) {
         var d: ui.KitDiv = .{};
         if (full) d.layout.width = .fill;
         if (loading) d.a11y.busy = .on;
         if (soft_disabled) d.input.focus_when_disabled = .on;
-        if (text == null) d.a11y.label = name;
+        if (labelled) d.a11y.label = name;
         el.setDisabled(disabled);
         el.patchRoot(&d);
     } else el.setDisabled(disabled);
@@ -186,15 +230,22 @@ fn render(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vect
     const content: ?*const ui.KitDiv = if (spinning) &hidden else null;
     if (lead) |v| el.vectorLeaf(.icon, v, content);
     if (text) |t| el.leafWith(.label, t, content);
-    if (trail) |v| el.vectorLeaf(.icon_end, v, content);
-    if (spinning) {
+    return .{ .el = el, .spinning = spinning, .loading = loading, .content = content };
+}
+
+/// 放后置图标、转圈，关根
+fn finish(b: Begun, trail: ?*const ui.Vector) ui.Response {
+    const el = b.el;
+    defer el.close();
+    if (trail) |v| el.vectorLeaf(.icon_end, v, b.content);
+    if (b.spinning) {
         const s = el.child(.spinner, "");
         defer s.close();
         s.vectorLeaf(.spinner_icon, &lucide.loader_circle, null);
     }
     var r = el.response();
     // 加载中：点击无效（焦点保留、悬停照常）
-    if (loading) r.clicked = false;
+    if (b.loading) r.clicked = false;
     return r;
 }
 
@@ -344,4 +395,28 @@ test "按钮：加载中点击无效、立即忙碌；转圈 0.2 秒后出现、
     try testing.expect(h.core().wake_at != null);
     try h.advance(0.5);
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "button", .part = "spinner_icon" }));
+}
+
+test "按钮作用域：内容写在 content 里，读屏名称用给的 label，图标在内容两侧" {
+    const ScopeDemo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const b = g.buttonScope("搜索", .{ .icon = &lucide.search, .variant = .surface, .tone = .neutral });
+            defer b.end();
+            _ = g.text("搜索", .{});
+            g.kbd("Ctrl K", .{});
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, ScopeDemo.build, .{ .width = 400, .height = 100 });
+    try h.frame();
+    const root = try h.get(.{ .component = "button", .part = "root" });
+    try std.testing.expectEqualStrings("搜索", root.node.props.a11y.label.?);
+    const content = try h.get(.{ .component = "button", .part = "content" });
+    const key = try h.get(.{ .component = "kbd" });
+    try std.testing.expectEqual(content.index, key.node.parent);
+    const icon = try h.get(.{ .component = "button", .part = "icon" });
+    try std.testing.expect(icon.box.x < content.box.x);
 }
