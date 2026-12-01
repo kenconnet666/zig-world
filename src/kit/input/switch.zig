@@ -11,7 +11,7 @@ const Gui = kit.Gui;
 const choice = @import("choice.zig");
 
 pub fn switch_(g: *Gui, label: []const u8, on: *bool, o: choice.Props) ui.Response {
-    return choice.build(g, .switch_, .switch_, label, on, o, null);
+    return choice.build(g, .{ .kind = .switch_, .role = .switch_ }, label, on, o);
 }
 
 // ───────────── 测试 ─────────────

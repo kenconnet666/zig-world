@@ -149,34 +149,105 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     }),
 };
 
+/// 复选组、单选组的外层（role group）：竖排间距 xs；横排放不下换行、列间距 lg、至少和单行控件一样高、竖直居中
+///（和输入框放一排时文字在一条线上）。组上的 disabled / readonly / invalid 传给组里的每一项。
+/// 和 vue-tsx-pro 的不同：主题里单独写 `choice_group`（对面是 components.Choice 的 group 部件）：组和项的档位不同，分开登记更清楚（自己定的）
+pub const Group = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "choice_group";
+    };
+    pub const Orientation = enum { vertical, horizontal };
+    pub const Look = struct { orientation: Orientation = .vertical };
+    pub const Own = struct {
+        orientation: ?Orientation = null,
+        disabled: ?bool = null,
+        readonly: ?bool = null,
+        invalid: ?bool = null,
+    };
+    pub const docs = .{
+        .orientation = "排列方向：vertical 竖排（默认），horizontal 横排、放不下换行",
+        .disabled = "整组不可用",
+        .readonly = "整组只读",
+        .invalid = "整组校验未通过",
+    };
+    pub const managed = .{ .root = .{ .a11y = .{.role} } };
+    pub const Props = ui.PropsOf(@This());
+    pub const recipe: ui.Recipe(Group.Part, Group.Look) = .{
+        .base = .{ .root = .{ .a11y = .{ .role = .group } } },
+        .variants = .{ .orientation = .{
+            .vertical = .{ .root = .{ .layout = .{ .direction = .column, .gap = .xs } } },
+            .horizontal = .{ .root = .{ .layout = .{ .direction = .row, .wrap = .on, .align_items = .center, .gap = .lg, .row_gap = .xs, .min_height = .control } } },
+        } },
+    };
+
+    /// 开一组；组上的状态传给里面的勾选类控件（它们自己写了的优先）
+    pub fn open(g: *Gui, label: []const u8, o: Group.Props, arrow_nav: ui.ArrowNav) ui.El(Group) {
+        const m = g.resolve(Group, o);
+        const look = ui.lookOf(Group.Look, m);
+        const el = g.open(Group, label, &m, g.recipeParts(@TypeOf(Group.recipe), &Group.recipe, look));
+        if (arrow_nav != .unset) el.patchRoot(&.{ .input = .{ .arrow_nav = arrow_nav } });
+        if (m.disabled != null or m.readonly != null or m.invalid != null)
+            g.core.provide(Props_, .{ .disabled = m.disabled, .readonly = m.readonly, .invalid = m.invalid });
+        return el;
+    }
+
+    /// 组里的方向键导航顺着排列方向
+    pub fn arrowOf(o: Orientation) ui.ArrowNav {
+        return if (o == .horizontal) .horizontal else .vertical;
+    }
+};
+
+const Props_ = Props;
+
 /// 开一个勾选类控件；`indicator` 是方框里画的东西（对勾、横线；圆点和滑块是 null，按配方画成圆）。
 /// 点击、空格切换（不可用、只读时不切换），返回值的 changed 表示这一帧切换了
-pub fn build(g: *Gui, kind: Kind, role: ui.Role, label: []const u8, checked: *bool, o: Props, indicator: ?*const ui.Vector) ui.Response {
+/// 哪一种控件、怎么切换
+pub const Spec = struct {
+    kind: Kind,
+    role: ui.Role,
+    /// 方框里画的东西（对勾、横线）；圆点和滑块是 null，按配方画成圆
+    indicator: ?*const ui.Vector = null,
+    /// select：只会选中不会取消（单选），方向键把焦点移过来时也选中
+    mode: enum { toggle, select } = .toggle,
+    /// 不进 Tab 顺序（单选组里没选中的项：整组一个 Tab 位置）
+    tab_skip: bool = false,
+};
+
+pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) ui.Response {
     const m = g.resolve(@This(), o);
     const disabled = m.disabled orelse false;
     const readonly = m.readonly orelse false;
     var look = ui.lookOf(Look, m);
-    look.kind = kind;
+    look.kind = spec.kind;
     // 部分勾选也算勾上（方框是实底）
     look.checked = checked.* or (m.indeterminate orelse false);
     var el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
     el.setDisabled(disabled);
     var r = el.response();
-    if (r.clicked and !readonly) {
-        checked.* = !checked.*;
+    const in = g.input();
+    const wants = switch (spec.mode) {
+        .toggle => r.clicked,
+        .select => !checked.* and (r.clicked or (in.focus_by_arrow and in.focused == r.id and !disabled)),
+    };
+    if (wants and !readonly) {
+        checked.* = if (spec.mode == .toggle) !checked.* else true;
         r.changed = true;
         // 这一帧就画新状态：后面要建的部件按新的档位取配方（根在两种状态下只差读屏的 checked，下面单独标）
         look.checked = checked.* or (m.indeterminate orelse false);
         el.parts = g.recipeParts(@TypeOf(recipe), &recipe, look);
     }
-    el.patchRoot(&.{ .a11y = .{ .role = role, .checked = if (m.indeterminate orelse false) .mixed else if (checked.*) .yes else .no } });
+    el.patchRoot(&.{
+        .a11y = .{ .role = spec.role, .checked = if (m.indeterminate orelse false) .mixed else if (checked.*) .yes else .no },
+        .input = .{ .tab_stop = if (spec.tab_skip) .skip else .unset },
+    });
     {
         const c = el.child(.control, "");
         defer c.close();
         const box = c.child(.input, "");
         defer box.close();
-        if (indicator) |v| box.vectorLeaf(.indicator, v, null) else box.leaf(.indicator, "");
+        if (spec.indicator) |v| box.vectorLeaf(.indicator, v, null) else box.leaf(.indicator, "");
     }
     if (m.description) |d| {
         const l = el.child(.label, "");

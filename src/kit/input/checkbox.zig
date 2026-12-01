@@ -12,7 +12,18 @@ const choice = @import("choice.zig");
 
 pub fn checkbox(g: *Gui, label: []const u8, checked: *bool, o: choice.Props) ui.Response {
     const icon: *const ui.Vector = if (o.indeterminate orelse false) &kit.lucide.minus else &kit.lucide.check;
-    return choice.build(g, .checkbox, .checkbox, label, checked, o, icon);
+    return choice.build(g, .{ .kind = .checkbox, .role = .checkbox, .indicator = icon }, label, checked, o);
+}
+
+/// 一组复选框的外层：排版和 role group，组上的 disabled / readonly / invalid 传给组里的每一项；每一项各自绑一个 bool。
+///
+///   const grp = g.checkboxGroup("权限", .{});
+///   defer grp.end();
+///   _ = g.checkbox("查看订单", &perm.read, .{});
+///
+/// 和 vue-tsx-pro 的不同：组不管值（对面绑字符串数组），立即模式里每项绑自己的状态更直接（自己定的）
+pub fn checkboxGroup(g: *Gui, label: []const u8, o: choice.Group.Props) ui.Scope(choice.Group) {
+    return choice.Group.open(g, label, o, .unset).scope();
 }
 
 // ───────────── 测试 ─────────────
@@ -53,6 +64,32 @@ test "复选框：点击切换、这一帧就画新状态；读屏是 checkbox �
 
     try h.click(.{ .component = "choice", .text = "只读" });
     try std.testing.expect(d.locked);
+}
+
+test "复选组：组上的 disabled 传给每一项，点了不变；横排时一行" {
+    const G = struct {
+        a: bool = false,
+        b: bool = false,
+        fn build(g: *Gui, s: *@This()) void {
+            const grp = g.checkboxGroup("通知方式", .{ .orientation = .horizontal, .disabled = true });
+            defer grp.end();
+            _ = g.checkbox("邮件", &s.a, .{});
+            _ = g.checkbox("短信", &s.b, .{});
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var s: G = .{};
+    var h = ui.Harness(Gui, *G).init(&g, &s, G.build, .{});
+    try h.frame();
+    try h.click(.{ .component = "choice", .text = "邮件" });
+    try std.testing.expect(!s.a);
+    const a = try h.get(.{ .component = "choice", .text = "邮件" });
+    const b = try h.get(.{ .component = "choice", .text = "短信" });
+    try std.testing.expect(a.node.flags.disabled);
+    try std.testing.expectEqual(a.box.y, b.box.y);
+    try std.testing.expect(b.box.x > a.box.x + a.box.w);
 }
 
 test "复选框：Tab 聚焦后空格切换、Enter 不切换；焦点环画在方框上" {
