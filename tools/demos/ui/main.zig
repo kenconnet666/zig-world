@@ -232,6 +232,8 @@ pub fn main(init: std.process.Init) !void {
                     keys.arrow[0] = 1;
                     try edits.append(gpa, .{ .key = .right, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
                 },
+                .page_up => keys.page = -1,
+                .page_down => keys.page = 1,
                 .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
                 .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift }),
                 .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
