@@ -122,6 +122,8 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Tabs | `navigation/Tabs.tsx` | 可关闭、溢出滚动、拖动排序 | |
 | [ ] | Toolbar | `navigation/Toolbar.tsx` | 方向键漫游；嵌套的 ToggleGroup 并入漫游（vue-tsx-pro 的已知局限，这边一开始就做对） | |
 | [ ] | Breadcrumb | `navigation/Breadcrumbs.tsx` | 折叠 | |
+| [ ] | NavList、NavSection、NavItem（文档站要用） | `navigation/NavList.tsx` | 当前页、分组、紧凑 | 做了 NavList / NavSection / NavItem（`kit/navigation/nav_list.zig`）：项高是控件高度、内边距 md、字重 medium、平时次要色，当前页品牌色浅底；文档站侧栏和对面逐像素比过位置。写法不同：当前页由使用方给（没有路由）。未做：NavGroup、紧凑、角标、滚到当前项、省略号 |
+| [ ] | TableOfContents、Pager（文档站要用） | `navigation/TableOfContents.tsx`、`Pager.tsx` | 滚动时高亮当前节、点了滚到标题 | |
 | [ ] | ZoomControls | `navigation/ZoomControls.tsx` | 视口、节点图、时间轴共用 | |
 | [ ] | TitleBar（桌面专有） | 没有对应（`patterns/AppShell.tsx` 只参考布局） | 拖动区、最大化按钮的命中测试 | |
 
@@ -150,6 +152,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | HistogramChart（按需） | `charts/HistogramChart.tsx` | 帧时间分布 | |
 | [ ] | GradientField、CurveField | `input/color/GradientField.tsx`、`input/CurveField.tsx` | 材质、粒子、动画曲线；拖动时撤销合并 | |
 | [ ] | TrackTimeline | `input/TrackTimeline.tsx` | 关键帧、片段、标记、播放头、按帧吸附；曲线编辑区 | |
+| [ ] | AppShell（文档站和工具类应用的整窗骨架） | `patterns/AppShell.tsx` | 顶栏、两侧栏、响应式 | 做了（`kit/layout/app_shell.zig`）：顶栏 3rem、侧栏 16rem、右栏 14rem，品牌格和侧栏同宽、竖线接到顶，64rem / 80rem 以下不显示左 / 右栏；内核配套加了页面级尺寸（rem，随范围换基准）、单边边框、视口断点、地标角色。桌面差异：整窗是外壳、各区自己滚动。未做：窄屏抽屉、收起成图标栏、全屏按钮、页脚 |
 | [ ] | Workbench（停靠工具窗口） | `patterns/Workbench.tsx` | 左右各两处、下边一处；竖条按钮；挪动、浮动、停靠；布局持久化；主内容不重建 | |
 | [ ] | Viewport（视口宿主） | 没有对应 | 渲染图输出的纹理 + 输入转发 + 指针锁定 | |
 | [ ] | Diagram（节点图） | `diagram/Diagram.tsx`、`DiagramNode.tsx`、`DiagramPortNode.tsx`、`DiagramMinimap.tsx`、`DiagramControls.tsx` | 端口连线、框选、缩放平移、小地图 | |
