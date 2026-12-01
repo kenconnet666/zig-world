@@ -34,7 +34,7 @@ pub fn demo(g: *kit.Gui) void {
     for (labels) |l| if (t.panel(l[0])) |p| {
         defer p.end();
         if (count(l[0]) == 0) {
-            _ = g.text(g.core.fmt("没有{s}的订单", .{l[1]}), .{ .tone = .muted });
+            g.empty(.{ .title = g.core.fmt("没有{s}的订单", .{l[1]}) }).end();
         } else for (orders) |o| if (l[0] == .all or o.status == l[0]) {
             const row = g.flex(.{ .layout = .{ .align_items = .center, .justify = .between, .padding = .{ .y = .sm } }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } } });
             defer row.end();

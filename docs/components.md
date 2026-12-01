@@ -89,9 +89,9 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | ScrollArea | `layout/ScrollArea.tsx` | 浮层滚动条、滚动位置记忆 | 做了：浮层滚动条成了内核给所有滚动容器的能力（ui/scrollbar.zig：粗 0.5em + 2×xs 边框、滑块最短 20、次要文字色 50% / 悬停 75%、悬停或滚动时出现、停 0.6 秒后 0.2 秒淡出、拖滑块、点轨道翻 0.9 屏、两个方向让出右下角），ScrollArea 只一个节点（axis、type）。待做：视口进 Tab 顺序和方向键滚动、实际画面对照 |
 | [x] | Separator | `layout/Separator.tsx` | — | 对齐：横 / 竖、一条边框粗的淡边框色（新增 token border_muted、尺寸档 line）、默认装饰性对读屏隐藏 / decorative=false 是 separator（读屏树和 UIA 都加了这个角色）、带文字（小一档、次要色、文字位置 start / center / end） |
 | [ ] | Splitter、ResizeHandle | `layout/Splitter.tsx`、`ResizeHandle.tsx` | 键盘调整、最小尺寸、折叠 | |
-| [ ] | Alert | `feedback/Alert.tsx` | 语气色、可关闭 | |
+| [~] | Alert | `feedback/Alert.tsx` | 语气色、可关闭 | 已做：三种样式 × 六种色调（色表同 Badge）、按色调选图标、loading、live、右侧操作、关闭、字号；文档站页三节和对面几乎一致；未做：淡出、Banner |
 | [ ] | Toast | `feedback/Toast.tsx` | 堆叠、悬停暂停、朗读 | |
-| [ ] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | |
+| [~] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | 已做 Progress 条形（确定 / 不确定、标签行）、Empty；未做：Skeleton、环形、目标线、量表区间、Progress 文档站页 |
 
 ### Z9 输入（kit/input）
 

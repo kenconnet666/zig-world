@@ -1,7 +1,7 @@
 //! Tabs 标签页页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/tabs（`zw ui diff tabs`）。
 //!
 //! 和对面故意不同（记下）：作用域写法（`g.tabs` 返回作用域，标签、面板是它的方法），值是任意类型；
-//! 订单列表用简单的行（对面是 ItemList，没有订单时是 Empty）。
+//! 订单列表用简单的行（对面是 ItemList）。
 //! 暂时不同（等组件做好再补）：“多页签：关闭、新建、拖动与全部标签页”一节；浅色底一节的 manual 激活；键盘说明表；下划线的滑动动画。
 const kit = @import("kit");
 const site = @import("../panel.zig");
