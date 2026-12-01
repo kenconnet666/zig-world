@@ -174,6 +174,7 @@ pub const Gui = struct {
     pub const popover = @import("overlay/popover.zig").popover;
     pub const hoverCard = @import("overlay/hover_card.zig").hoverCard;
     pub const menu = @import("overlay/menu.zig").menu;
+    pub const contextMenu = @import("overlay/menu.zig").contextMenu;
     pub const dialog = @import("overlay/dialog.zig").dialog;
     pub const alertDialog = @import("overlay/dialog.zig").alertDialog;
     pub const tabs = @import("navigation/tabs.zig").tabs;

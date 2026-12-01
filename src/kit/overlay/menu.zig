@@ -1,4 +1,5 @@
-//! 菜单（WAI-ARIA 的 Menu Button 模式）：按钮弹出一列操作。对照 vue-tsx-pro overlay/Menu。
+//! 菜单（WAI-ARIA 的 Menu Button 模式）：按钮弹出一列操作；右键菜单（contextMenu）是从指针位置弹出的同一套菜单。
+//! 对照 vue-tsx-pro overlay/Menu、ContextMenu。
 //!
 //!   const r = g.button("操作", .{ .icon_end = &kit.lucide.chevron_down });
 //!   if (g.menu(r, .{})) |m| {                       // 写在触发器后面，传触发器的返回值
@@ -10,17 +11,26 @@
 //!       _ = m.checkboxItem("显示网格", &app.grid, .{});
 //!       _ = m.radioItem("按名称", &app.sort, .name, .{});
 //!       if (m.item("删除", .{ .tone = .danger })) remove();
+//!       if (m.sub("移动到", .{ .icon = &kit.lucide.folder_input })) |s| {   // 子菜单
+//!           defer s.end();
+//!           if (s.item("设计稿", .{})) move(0);
+//!       }
 //!   }
+//!   if (g.contextMenu(area.id(), .{})) |m| { defer m.end(); ... }   // 右键菜单：area 是弹出范围的节点
 //!
 //! 键盘同对面：触发器上 Enter / 空格 / ↓ 打开并聚焦第一项，↑ 打开并聚焦最后一项；菜单里 ↑↓ 移动（到头绕回），Enter / 空格执行，
 //! Esc 关闭并回到触发器，Tab 关闭、焦点照常往后走；点外面关闭。执行普通项、单选项后关闭菜单并把焦点还给触发器，
 //! 复选项默认不关（常连续勾选几项），都可以用 close_on_select 改。
+//! 子菜单：指针停在那一项上 0.1 秒打开，移到同一层别的项上 0.25 秒后关闭（斜着移向子菜单时不会误关）；
+//! → / Enter / 空格打开并聚焦第一项，子菜单里 ← / Esc 关闭并回到那一项；子菜单里执行的项关掉整个菜单。
+//! 右键菜单：在范围里点右键从指针处弹出，焦点在范围里的元素上时按 Shift+F10 或菜单键从它的左下角弹出；
+//! 关闭后焦点回到原处。
 //! 外观：浮起的表面（同 Popover）、内边距 xs、最小宽 12em、正文行高；菜单项是一行（图标、文字、快捷键），悬停浅底，
 //! 危险项是危险色、悬停浅红底；复选、单选的标记占一列，没勾上时只占位。
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、菜单按它的返回值开关（立即模式）；菜单项是作用域上的方法，返回这一帧执行了没有。
-//! 未做（记下）：子菜单（MenuSub）、按字母跳到项（typeahead）、Home / End、菜单项多时限高滚动（fitHeight + ScrollArea）、
-//! 快捷键在菜单关着时也能触发（等命令和快捷键）、右键菜单（point 锚点）、链接项、说明（description）、波纹。
+//! 未做（记下）：精确的安全三角（现在是 0.25 秒的宽限）、按字母跳到项（typeahead）、Home / End、菜单项多时限高滚动、
+//! 快捷键在菜单关着时也能触发（等命令和快捷键）、链接项（桌面端用普通项）、波纹。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -32,10 +42,15 @@ pub const Part = enum {
     root,
     item,
     icon,
+    content,
     label,
+    description,
     indicator,
     shortcut,
+    chevron,
     group_label,
+    /// 子菜单的弹层（外观同根）
+    submenu,
     pub const component = "menu";
 };
 
@@ -65,22 +80,33 @@ pub const Item = struct {
     icon: ?*const ui.Vector = null,
     /// 右侧显示的快捷键（如 "Ctrl+D"；只显示，按键由命令系统负责）
     shortcut: ?[]const u8 = null,
+    /// 名称下方的一行说明（小一号、次要色；读屏作为描述念）
+    description: ?[]const u8 = null,
     tone: Tone = .neutral,
     disabled: bool = false,
     /// 执行后关不关菜单；不写时普通项、单选项关，复选项不关
     close_on_select: ?bool = null,
 };
 
+/// 菜单的弹层（根和子菜单一样）：浮起的表面、内边距 xs、最小宽 12em、正文行高；方向键在里面移动、到头绕回
+const panel_div: ui.KitDiv = .{
+    .layout = .{ .layer = .overlay, .direction = .column, .padding = .{ .all = .xs } },
+    .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .lg }, .shadow = .lg, .border = .{ .width = .xxs, .color = .border } },
+    .text = .{ .weight = .regular, .family = .ui, .@"align" = .start, .line_height = .normal },
+    .input = .{ .arrow_nav = .vertical, .arrow_loop = .on },
+    .a11y = .{ .role = .menu },
+    .motion = .{ .enter = .scale, .duration = .fast, .easing = .enter },
+    .raw = .{ .min_width_em = 12 },
+};
+
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
-        .root = .{
-            .layout = .{ .layer = .overlay, .direction = .column, .padding = .{ .all = .xs } },
-            .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .lg }, .shadow = .lg, .border = .{ .width = .xxs, .color = .border } },
-            .text = .{ .weight = .regular, .family = .ui, .@"align" = .start, .line_height = .normal },
-            .input = .{ .arrow_nav = .vertical, .arrow_loop = .on },
-            .a11y = .{ .role = .menu },
-            .motion = .{ .enter = .scale, .duration = .fast, .easing = .enter },
-            .raw = .{ .min_width_em = 12 },
+        .root = panel_div,
+        // 子菜单贴着那一项的右侧、和它顶部对齐
+        .submenu = blk: {
+            var d = panel_div;
+            d.layout.placement = .right_start;
+            break :blk d;
         },
         // 一行：图标、文字、快捷键横排（同对面 itemStyles.row）；方向键在菜单里移动，Tab 不停在项上
         .item = .{
@@ -93,18 +119,23 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .states = .{ .hover = .{ .background = .fill_hover }, .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
         .icon = icon_mod.box,
+        // 名称和说明竖排、占满剩余宽度
+        .content = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none } },
         .label = .{ .layout = .{ .grow = .on, .min_width = .none } },
+        .description = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm } },
+        .chevron = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .look = .{ .foreground = .text_muted }, .a11y = .{ .hidden = .on } },
         // 复选、单选的标记占一列，有没有勾都对齐
         .indicator = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .a11y = .{ .hidden = .on } },
         .shortcut = .{ .layout = .{ .shrink = .off, .margin = .{ .left = .lg } }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm } },
-        .group_label = .{ .layout = .{ .padding = .{ .y = .xs, .x = .sm } }, .text = .{ .weight = .medium } },
+        // 分组标题：小一号、次要色、中等字重（同对面 MenuGroup 的标题）
+        .group_label = .{ .layout = .{ .padding = .{ .y = .xs, .x = .sm } }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm, .weight = .medium } },
     },
     .variants = .{ .size = ui.axisTable(Part, .root, "text", "size", Size) },
 };
 
 const Self = @This();
 
-/// 一个菜单的状态（按触发器存）
+/// 一个菜单（或子菜单）的状态：按触发器（右键菜单按范围、子菜单按那一项）存
 const State = struct {
     open: bool = false,
     /// 打开后要聚焦哪一项（下一帧生效）
@@ -113,15 +144,31 @@ const State = struct {
     focus_inside: bool = false,
     /// 这一帧已经建了几项（菜单项按次序给 key）
     count: u32 = 0,
+    /// 指针停在哪一项上、从什么时候开始（子菜单按它延时开关）
+    hover_row: u64 = 0,
+    hover_at: f64 = 0,
+    /// 开着的子菜单是哪一项的（同一层只开一个）
+    sub_open: u64 = 0,
+    /// 右键菜单：弹出的位置、关闭后焦点回到哪
+    point: [2]f32 = .{ 0, 0 },
+    return_focus: u64 = 0,
 };
 
-/// 打开着的菜单：`defer m.end()`；菜单项是它的方法
+/// 指针停在子菜单那一项上多久打开、停在同一层别的项上多久关闭（秒）
+const sub_open_delay = 0.1;
+const sub_close_delay = 0.25;
+
+/// 打开着的菜单（或子菜单）：`defer m.end()`；菜单项是它的方法
 pub const Menu = struct {
     g: *Gui,
+    /// 这一层的弹层
     el: ui.El(Self),
     s: *State,
+    /// 整个菜单的开关、关闭后焦点回到哪（触发器，右键菜单是弹出前的焦点）
     open: *bool,
     trigger: u64,
+    /// 子菜单：它挂在哪一项上（这一项等子菜单建完才关）
+    row_el: ?ui.El(Self) = null,
 
     /// 普通项：这一帧执行了返回 true（默认随后关闭菜单）
     pub fn item(m: Menu, label: []const u8, o: Item) bool {
@@ -151,41 +198,111 @@ pub const Menu = struct {
         return r;
     }
 
-    /// 分隔线
+    /// 分隔线（1px、不加上下外边距，同对面菜单里的 Separator）
     pub fn separator(m: Menu) void {
-        _ = m.g.key(0x5E9A_0000 + @as(u64, m.s.count)).separator(.{ .layout = .{ .margin = .{ .y = .xs } } });
+        _ = m.g.key(0x5E9A_0000 + @as(u64, m.s.count)).separator(.{});
         m.s.count += 1;
     }
 
-    /// 分组的标题（中等字重，不能聚焦）
+    /// 分组的标题（小一号、次要色、中等字重，不能聚焦）
     pub fn groupLabel(m: Menu, text: []const u8) void {
         _ = m.g.core.key(0x6A0B_0000 + @as(u64, m.s.count));
         m.el.leaf(.group_label, text);
         m.s.count += 1;
     }
 
-    /// 焦点从菜单里移出去了（Tab）就关掉（不还焦点：焦点照常往后走）；关闭菜单的元素
+    /// 子菜单：一项（右端带箭头），开着时返回子菜单（`defer s.end()`，里面写菜单项）；关着时是 null
+    pub fn sub(m: Menu, label: []const u8, o: Item) ?Menu {
+        const g = m.g;
+        const in = g.input();
+        const now = in.time;
+        const it = m.openRow(label, o, null, .menuitem, null);
+        it.vectorLeaf(.chevron, &kit.lucide.chevron_right, null);
+        const row_id = it.id();
+        const ss = g.state(State, row_id ^ 0x5B5B_0000, .{});
+        const was_open = ss.open;
+        if (!o.disabled) {
+            // 点击、Enter / 空格：打开（键盘点的把焦点移进去）；焦点在这一项上按 →：打开并移进去
+            if (it.response().clicked) {
+                ss.open = true;
+                if (in.flash == row_id or in.press_keyboard or in.focus_visible) ss.focus_on_open = .first;
+            }
+            if (in.focused == row_id and in.arrow[0] > 0) {
+                ss.open = true;
+                ss.focus_on_open = .first;
+            }
+            // 指针停在这一项上一会儿：打开
+            if (m.s.hover_row == row_id) {
+                if (now - m.s.hover_at >= sub_open_delay) ss.open = true else g.core.wakeAt(m.s.hover_at + sub_open_delay);
+            }
+        }
+        // 同一层只开一个子菜单；指针停在同一层别的项上一会儿就关（指针在子菜单里不关）
+        if (ss.open and !was_open) m.s.sub_open = row_id;
+        if (ss.open and m.s.sub_open != row_id) ss.open = false;
+        if (ss.open and m.s.hover_row != 0 and m.s.hover_row != row_id and !(in.hovered != 0 and it.contains(in.hovered))) {
+            if (now - m.s.hover_at >= sub_close_delay) ss.open = false else g.core.wakeAt(m.s.hover_at + sub_close_delay);
+        }
+        var p: ui.KitDiv = .{ .a11y = .{ .expanded = if (ss.open) .yes else .no } };
+        it.patchRoot(&p);
+        if (!ss.open) {
+            ss.focus_inside = false;
+            if (m.s.sub_open == row_id) m.s.sub_open = 0;
+            it.close();
+            return null;
+        }
+        _ = g.core.key(0x5B);
+        const panel_el = it.child(.submenu, label);
+        switch (ss.focus_on_open) {
+            .none => {},
+            .first => g.core.focusFirstIn(panel_el.id()),
+            .last => g.core.focusLastIn(panel_el.id()),
+        }
+        ss.focus_on_open = .none;
+        ss.count = 0;
+        const r: Menu = .{ .g = g, .el = panel_el, .s = ss, .open = m.open, .trigger = m.trigger, .row_el = it };
+        r.settleHover();
+        // 子菜单里 Esc 或 ←：关掉它、回到那一项
+        if (g.core.takeEscape(panel_el.id()) or (ss.focus_inside and in.arrow[0] < 0)) {
+            ss.open = false;
+            g.core.requestFocus(row_id);
+        }
+        return r;
+    }
+
+    /// 关闭这一层：根菜单里焦点移出去了（Tab）就关掉（不还焦点：焦点照常往后走）
     pub fn end(m: Menu) void {
         const in = m.g.input();
         const inside = in.focused != 0 and m.el.contains(in.focused);
+        if (m.row_el) |row_el| {
+            m.s.focus_inside = inside;
+            m.el.close();
+            row_el.close();
+            return;
+        }
         if (m.s.focus_inside and !inside and in.focused != m.trigger) m.open.* = false;
         m.s.focus_inside = inside;
         m.el.close();
     }
 
-    /// 关掉菜单，焦点回到触发器
+    /// 关掉整个菜单，焦点回到触发器（右键菜单回到弹出前的地方）
     pub fn closeAndReturn(m: Menu) void {
         m.open.* = false;
-        m.g.core.requestFocus(m.trigger);
+        if (m.trigger != 0) m.g.core.requestFocus(m.trigger);
     }
 
-    /// 一行：标记（复选、单选）+ 图标 + 文字 + 快捷键；返回这一帧执行了没有
+    /// 一行：标记（复选、单选）+ 图标 + 名称（和说明）+ 快捷键；返回这一帧执行了没有
     fn row(m: Menu, label: []const u8, o: Item, mark: ?*const ui.Vector, role: ui.Role, checked: ?bool) bool {
+        const it = m.openRow(label, o, mark, role, checked);
+        defer it.close();
+        return it.response().clicked;
+    }
+
+    /// 建一行的内容（不关：子菜单还要在后面加箭头和弹层）；记下指针停在哪一项上
+    fn openRow(m: Menu, label: []const u8, o: Item, mark: ?*const ui.Vector, role: ui.Role, checked: ?bool) ui.El(Self) {
         _ = m.g.core.key(@as(u64, m.s.count) + 1);
         m.s.count += 1;
         const it = m.el.child(.item, label);
-        defer it.close();
-        var p: ui.KitDiv = .{ .a11y = .{ .role = role } };
+        var p: ui.KitDiv = .{ .a11y = .{ .role = role, .description = o.description } };
         if (checked) |c| p.a11y.checked = if (c) .yes else .no;
         // 危险操作：红色文字，悬停浅红底
         if (o.tone == .danger) {
@@ -194,13 +311,51 @@ pub const Menu = struct {
         }
         it.patchRoot(&p);
         it.setDisabled(o.disabled);
+        const in = m.g.input();
+        if (in.hovered == it.id() and m.s.hover_row != it.id()) {
+            m.s.hover_row = it.id();
+            m.s.hover_at = in.time;
+        }
         if (mark) |v| it.vectorLeaf(.indicator, v, if (checked orelse false) null else &.{ .look = .{ .opacity = .hidden } });
         if (o.icon) |v| it.vectorLeaf(.icon, v, null);
-        it.leaf(.label, label);
+        if (o.description) |d| {
+            const c = it.child(.content, "");
+            defer c.close();
+            c.leaf(.label, label);
+            c.leafWith(.description, d, &.{ .a11y = .{ .hidden = .on } });
+        } else it.leaf(.label, label);
         if (o.shortcut) |sc| it.leafWith(.shortcut, sc, &.{ .a11y = .{ .hidden = .on } });
-        return it.response().clicked;
+        return it;
+    }
+
+    /// 指针不在这一层的任何一项上：忘掉停留（子菜单不再因为停在别处而关）
+    fn settleHover(m: Menu) void {
+        const in = m.g.input();
+        if (m.s.hover_row != 0 and in.hovered != m.s.hover_row and !(in.hovered != 0 and m.el.contains(in.hovered))) m.s.hover_row = 0;
     }
 };
+
+/// 打开弹层后的共同处理：移入焦点、Esc 关闭并还焦点、点外面关闭
+fn begin(g: *Gui, el: ui.El(Self), s: *State, open: *bool, back: u64, was_open: bool, outside_also: u64) Menu {
+    const id = el.id();
+    switch (s.focus_on_open) {
+        .none => {},
+        .first => g.core.focusFirstIn(id),
+        .last => g.core.focusLastIn(id),
+    }
+    s.focus_on_open = .none;
+    s.count = 0;
+    if (!was_open) s.focus_inside = false;
+    const result: Menu = .{ .g = g, .el = el, .s = s, .open = open, .trigger = back };
+    result.settleHover();
+    // Esc 关闭并回到触发器；点外面关闭（焦点移出去在 end 里看：那时菜单项已经建了）
+    if (g.core.takeEscape(id)) {
+        result.closeAndReturn();
+    } else if (g.core.pressedOutside(&.{ id, outside_also })) {
+        open.* = false;
+    }
+    return result;
+}
 
 pub fn menu(g: *Gui, trigger: ui.Response, o: Props) ?Menu {
     const m = g.resolve(@This(), o);
@@ -226,23 +381,31 @@ pub fn menu(g: *Gui, trigger: ui.Response, o: Props) ?Menu {
     const el = g.open(@This(), if (g.core.nodeById(trigger.id)) |n| n.text else "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     el.anchorTo(trigger.id);
     placement.apply(el, look.placement);
-    const id = el.id();
-    switch (s.focus_on_open) {
-        .none => {},
-        .first => g.core.focusFirstIn(id),
-        .last => g.core.focusLastIn(id),
+    return begin(g, el, s, open, trigger.id, was_open, trigger.id);
+}
+
+/// 右键菜单：region 是弹出范围的节点（在它的子树里点右键，或焦点在里面时按 Shift+F10 / 菜单键）。
+/// 从指针处（键盘时从焦点元素的左下角）弹出、聚焦第一项；关闭后焦点回到弹出前的地方
+pub fn contextMenu(g: *Gui, region: u64, o: Props) ?Menu {
+    const m = g.resolve(@This(), o);
+    const s = g.state(State, region ^ 0xC0E7_0000_0000, .{});
+    const open = m.open orelse &s.open;
+    const in = g.input();
+    const was_open = open.*;
+    if (g.core.contextMenuIn(region)) |pt| {
+        if (!open.*) s.return_focus = in.focused;
+        open.* = true;
+        s.point = pt;
+        s.focus_on_open = .first;
+    } else if (in.context_path.len > 0) open.* = false;
+    if (!open.*) {
+        s.focus_inside = false;
+        return null;
     }
-    s.focus_on_open = .none;
-    s.count = 0;
-    if (!was_open) s.focus_inside = false;
-    const result: Menu = .{ .g = g, .el = el, .s = s, .open = open, .trigger = trigger.id };
-    // Esc 关闭并回到触发器；点外面关闭（焦点移出去在 end 里看：那时菜单项已经建了）
-    if (g.core.takeEscape(id)) {
-        result.closeAndReturn();
-    } else if (g.core.pressedOutside(&.{ id, trigger.id })) {
-        open.* = false;
-    }
-    return result;
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    el.anchorAt(s.point);
+    placement.apply(el, .bottom_start);
+    return begin(g, el, s, open, s.return_focus, was_open, 0);
 }
 
 // ───────────── 测试 ─────────────
@@ -252,6 +415,8 @@ const Sort = enum { name, date };
 const Demo = struct {
     edits: u32 = 0,
     removes: u32 = 0,
+    moved: u32 = 0,
+    downloads: u32 = 0,
     grid: bool = false,
     sort: Sort = .name,
 
@@ -267,9 +432,20 @@ const Demo = struct {
             _ = m.checkboxItem("显示网格", &d.grid, .{});
             _ = m.radioItem("按名称", &d.sort, .name, .{});
             _ = m.radioItem("按日期", &d.sort, .date, .{});
+            if (m.sub("移动到", .{ .description = "选一个文件夹" })) |s| {
+                defer s.end();
+                if (s.item("设计稿", .{})) d.moved = 1;
+                if (s.item("归档", .{})) d.moved = 2;
+            }
             if (m.item("删除", .{ .tone = .danger })) d.removes += 1;
         }
+        const area = g.flex(.{ .layout = .{ .padding = .{ .all = .lg } } });
+        defer area.end();
         _ = g.button("别处", .{});
+        if (g.contextMenu(area.el.id(), .{})) |m| {
+            defer m.end();
+            if (m.item("下载", .{})) d.downloads += 1;
+        }
     }
 };
 
@@ -338,4 +514,87 @@ test "菜单：↑↓ 移动到头绕回；空格切换复选项不关菜单；�
     try h.click(.{ .component = "button", .text = "别处" });
     try h.frame(); // 关闭从下一帧开始
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
+}
+
+test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打开、移到别的项 0.25 秒后关；子菜单里执行的项关掉整个菜单" {
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: Demo = .{};
+    var h = harness(&g, &d);
+    const t = std.testing;
+    try h.frame();
+    try h.press(.tab);
+    try h.press(.up);
+    try h.frame();
+    // 最后一项是“删除”，往上一项是“移动到”
+    try h.press(.up);
+    const row = try h.get(.{ .component = "menu", .part = "item", .text = "移动到" });
+    const row_id = row.id();
+    try t.expectEqual(row_id, h.input.focused);
+    try t.expectEqualStrings("选一个文件夹", row.node.props.a11y.description.?);
+    try h.press(.right);
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "menu", .part = "submenu" }));
+    try t.expectEqual((try h.get(.{ .component = "menu", .part = "item", .text = "设计稿" })).id(), h.input.focused);
+    // 子菜单贴着那一项的右侧
+    const sub_panel = try h.get(.{ .component = "menu", .part = "submenu" });
+    const row_box = (try h.get(.{ .component = "menu", .part = "item", .text = "移动到" })).box;
+    try t.expect(sub_panel.box.x >= row_box.x + row_box.w);
+    // ← 回到那一项
+    try h.press(.left);
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "submenu" }));
+    try t.expectEqual(row_id, h.input.focused);
+    // 指针停在“移动到”上 0.1 秒：打开
+    try h.hover(.{ .component = "menu", .part = "item", .text = "移动到" });
+    try h.advance(0.12);
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "menu", .part = "submenu" }));
+    // 移到“删除”上：立刻还开着，0.25 秒后关
+    try h.hover(.{ .component = "menu", .part = "item", .text = "删除" });
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "menu", .part = "submenu" }));
+    try h.advance(0.3);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "submenu" }));
+    // 再打开、点子菜单里的“归档”：整个菜单关掉
+    try h.hover(.{ .component = "menu", .part = "item", .text = "移动到" });
+    try h.advance(0.12);
+    try h.frame();
+    try h.click(.{ .component = "menu", .part = "item", .text = "归档" });
+    try t.expectEqual(@as(u32, 2), d.moved);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
+}
+
+test "右键菜单：在范围里点右键从指针处弹出、聚焦第一项；Esc 关闭、焦点回到原处；菜单键从焦点元素弹出" {
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: Demo = .{};
+    var h = harness(&g, &d);
+    const t = std.testing;
+    try h.frame();
+    try h.rightClick(.{ .component = "button", .text = "别处" });
+    try h.frame();
+    const panel = try h.get(.{ .component = "menu", .part = "root" });
+    // 从指针处弹出：左上角在指针附近
+    try t.expect(@abs(panel.box.x - h.pointer.x) <= 8 and panel.box.y >= h.pointer.y and panel.box.y - h.pointer.y <= 10);
+    try t.expectEqual((try h.get(.{ .component = "menu", .part = "item", .text = "下载" })).id(), h.input.focused);
+    try h.press(.escape);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
+    // 焦点在“别处”上按菜单键：从它的左下角弹出，点“下载”
+    try h.click(.{ .component = "button", .text = "别处" });
+    try h.press(.context_menu);
+    try h.frame();
+    const btn = try h.get(.{ .component = "button", .text = "别处" });
+    const p2 = try h.get(.{ .component = "menu", .part = "root" });
+    try t.expect(@abs(p2.box.x - btn.box.x) <= 8 and p2.box.y >= btn.box.y + btn.box.h);
+    try h.press(.enter);
+    try t.expectEqual(@as(u32, 1), d.downloads);
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(btn.id(), h.input.focused);
 }
