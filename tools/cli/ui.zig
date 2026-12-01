@@ -21,10 +21,11 @@ pub const commands = .{ Pages, Tree, Node, A11y, Compare, Diff, Shot };
 
 const Page = panel.Page;
 
-/// 各命令共用的参数（视口默认和 vue-tsx-pro 的截图脚本一样：1280×900、1 倍，两边直接对得上）
+/// 各命令共用的参数。视口默认 1920×1080（这台机器 4K 200% 的逻辑尺寸）：文档站带两侧栏时正文够 54rem，
+/// 示例分两列（用户 2026-12-01 定：默认用两列的宽屏）；`ui diff` 把同一个视口传给对面的截图脚本
 const Common = struct {
-    width: f32 = 1280,
-    height: f32 = 900,
+    width: f32 = 1920,
+    height: f32 = 1080,
     scale: f32 = 1,
     theme: ?[]const u8 = null,
     hover: ?[]const u8 = null,

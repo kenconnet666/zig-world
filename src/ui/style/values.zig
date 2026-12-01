@@ -32,6 +32,7 @@ pub const light_palette: Palette = .init(.{
     .background = rgb(0xf9f9fb),
     .surface = rgb(0xffffff),
     .surface_alt = rgb(0xf4f4f7),
+    .surface_translucent = 0xf9f9fbcc,
     .fill = rgb(0xf0f0f3),
     .fill_hover = rgb(0xe8e8ec),
     .border = rgb(0xcdced6),
@@ -92,6 +93,7 @@ pub const dark_palette: Palette = .init(.{
     .background = rgb(0x111113),
     .surface = rgb(0x18191b),
     .surface_alt = rgb(0x18191b),
+    .surface_translucent = 0x111113cc,
     .fill = rgb(0x212225),
     .fill_hover = rgb(0x272a2d),
     .border = rgb(0x43484e),
@@ -186,9 +188,15 @@ pub const Metrics = struct {
     border_px: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 1, .xs = 2, .sm = 3, .md = 4, .lg = 6, .xl = 6, .xxl = 6 }),
     /// 圆角（em）：vue-tsx-pro radii（sm 0.25、md 0.4、lg 0.7）；full 是全圆
     radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .sm = 0.25, .md = 0.4, .lg = 0.7, .full = 0 }),
-    /// 控件尺寸（em）：xs 是图标（1em，同 vue-tsx-pro Icon）；sm 小图标框、lg / xl 大控件是自己定的，用到的组件对照时再核对。
-    /// control 不在这张表里：按字号档位取（`control_em`、`control`）
-    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 0, .lg = 2.75, .xl = 3.5, .none = 0, .line = 0 }),
+    /// 随字号缩放的尺寸（em）：xxs 0.5 圆点（vue-tsx-pro Badge 的 dot）、xs 1 图标（Icon）、sm 1.5 行内小按钮（Tag 的移除按钮）、
+    /// md 1.75 一行标记的高（Badge、Tag 的 minHeight）；lg / xl 大控件是自己定的，用到的组件对照时再核对。
+    /// control 不在这张表里：按字号档位取（`control_em`、`control`）；页面级的在 size_rem
+    size_em: std.enums.EnumArray(t.Size, f32) = .initDefault(0, .{ .xxs = 0.5, .xs = 1, .sm = 1.5, .md = 1.75, .lg = 2.75, .xl = 3.5 }),
+    /// 根节点的基准字号档（rem）：lg 是 16px，同浏览器默认，和 vue-tsx-pro 的页面尺寸对得上；子树用 `text.rem` 换
+    rem: t.TextSize = .lg,
+    /// 页面级的尺寸（rem 的倍数；rem 是所在子树的基准字号，默认 16 逻辑像素）：vue-tsx-pro AppShell 的 HEADER_HEIGHT 3、RAIL_WIDTH 3.5、右栏 14、SIDEBAR_WIDTH 16，
+    /// sizes 的 xs 30、sm 40、md 48、lg 64、xl 80、xxl 96（Container 的最大宽、响应式的宽度档）
+    size_rem: std.enums.EnumArray(t.Size, f32) = .initDefault(0, .{ .bar = 3, .rail = 3.5, .aside = 14, .sidebar = 16, .page_xs = 30, .page_sm = 40, .page_md = 48, .page_lg = 64, .page_xl = 80, .page_xxl = 96 }),
     /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
     control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25 }),
     /// 可点击区域的最小尺寸（逻辑像素，vue-tsx-pro sizes.minTarget，WCAG 2.2 目标尺寸）：控件高度取和它的较大值

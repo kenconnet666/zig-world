@@ -159,15 +159,28 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
         // 底色和边框
         const l = arranged.layouts[i];
-        const bw = l.border.left;
+        const bw = @max(@max(l.border.left, l.border.right), @max(l.border.top, l.border.bottom));
         const bg = shown(core, o, node, .background, o.palette.get(look.background));
         const bc = shown(core, o, node, .border, o.palette.get(look.border.color));
+        const all_sides = switch (look.border.sides) {
+            .unset, .all => true,
+            else => false,
+        };
         if ((bg & 0xFF) != 0 or (bw > 0 and (bc & 0xFF) != 0)) {
             canvas.rect(r, .{
                 .fill = .{ .solid = color(bg, alpha[i]) },
                 .radii = radii,
-                .border = if (bw > 0) .{ .width = bw, .color = color(bc, alpha[i]) } else null,
+                .border = if (bw > 0 and all_sides) .{ .width = bw, .color = color(bc, alpha[i]) } else null,
             });
+            // 只有几边的边框：每边一条实底矩形（这类边框用在直角的栏、行上，不处理圆角）
+            if (bw > 0 and !all_sides and (bc & 0xFF) != 0) {
+                const c = color(bc, alpha[i]);
+                const fill: gfx2d.RectStyle = .{ .fill = .{ .solid = c } };
+                if (l.border.top > 0) canvas.rect(.xywh(box.x, box.y, box.w, l.border.top), fill);
+                if (l.border.bottom > 0) canvas.rect(.xywh(box.x, box.y + box.h - l.border.bottom, box.w, l.border.bottom), fill);
+                if (l.border.left > 0) canvas.rect(.xywh(box.x, box.y, l.border.left, box.h), fill);
+                if (l.border.right > 0) canvas.rect(.xywh(box.x + box.w - l.border.right, box.y, l.border.right, box.h), fill);
+            }
         }
 
         // 波纹：从按下处（键盘从中心）扩到最远的角，按宿主的圆角裁，颜色是文字色的 22%（同 vue-tsx-pro utils/dom/ripple）。

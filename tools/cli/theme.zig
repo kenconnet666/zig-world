@@ -56,7 +56,7 @@ const Tokens = struct {
                 try c.out.print("{s}.{s:<16} {d}px\n", .{ t[0], n, v });
             };
         }
-        inline for (.{ .{ "space_em", "em" }, .{ "radius_em", "em" }, .{ "size_em", "em" }, .{ "border_px", "px" }, .{ "opacity", "" }, .{ "stroke", "" } }) |t| {
+        inline for (.{ .{ "space_em", "em" }, .{ "radius_em", "em" }, .{ "size_em", "em" }, .{ "size_rem", "rem" }, .{ "border_px", "px" }, .{ "opacity", "" }, .{ "stroke", "" } }) |t| {
             const table = @field(metrics, t[0]);
             const E = @TypeOf(table).Key;
             inline for (@typeInfo(E).@"enum".field_names[1..]) |n| if (show(a.only, t[0] ++ "." ++ n)) {

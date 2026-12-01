@@ -2,9 +2,15 @@
 //! 具体数值（像素、RGBA）只在 `raw` 分组里出现，组件库里不允许用。
 
 pub const Space = enum(u4) { unset, none, xxs, xs, sm, md, lg, xl, xxl };
-/// none 是 0（如 Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）；
-/// line 是一条细边框的宽（和 border 的 xxs 一样，不随字号缩放）：分隔线的粗细
-pub const Size = enum(u4) { unset, auto, fill, xs, sm, control, lg, xl, none, line };
+/// 尺寸档位，三类：
+/// - 随字号缩放的（em，`Metrics.size_em`）：xxs～xl 是控件里的小件（圆点、图标、行内小按钮、标记的高），
+///   control 是单行控件的高（按字号档取，`Metrics.control`）；
+/// - 页面级的（rem 的倍数，`Metrics.size_rem`；rem 是子树的基准字号 `text.rem`，不随所在文字变，
+///   但哪个容器写了 text.rem 就从那里往下换；根默认 lg 16px）：bar 顶栏高、rail 图标栏宽、aside / sidebar 两侧栏宽、
+///   page_xs～page_xxl 内容的最大宽（同 vue-tsx-pro 的 sizes 和 AppShell 的常量）；
+/// - 特殊的：auto、fill（占满父级）、none（0：Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）、
+///   line（一条细边框的宽，和 border 的 xxs 一样，不随字号缩放：分隔线的粗细）。
+pub const Size = enum(u5) { unset, auto, fill, none, line, control, xxs, xs, sm, md, lg, xl, bar, rail, aside, sidebar, page_xs, page_sm, page_md, page_lg, page_xl, page_xxl };
 pub const Radius = enum(u4) { unset, none, sm, md, lg, full };
 pub const Direction = enum(u4) { unset, row, column };
 /// 交叉轴对齐（align_items / align_self）和主轴分布（justify）共用：baseline 只对交叉轴、between / around / evenly 只对主轴有意义
@@ -27,6 +33,29 @@ pub const TextAlign = enum(u4) { unset, start, center, end };
 pub const Elevation = enum(u4) { unset, none, sm, md, lg };
 pub const Opacity = enum(u4) { unset, full, muted, disabled, hidden };
 pub const Decoration = enum(u4) { unset, none, underline, strikethrough };
+/// 边框画在哪几边（没写是四边）：x 是左右、y 是上下；只有一边的：顶栏的下边线、侧栏的竖线、表格的行线
+pub const Sides = enum(u4) {
+    unset,
+    all,
+    top,
+    right,
+    bottom,
+    left,
+    x,
+    y,
+
+    pub fn has(s: Sides, comptime side: enum { top, right, bottom, left }) bool {
+        return switch (s) {
+            .unset, .all => true,
+            .x => side == .left or side == .right,
+            .y => side == .top or side == .bottom,
+            .top => side == .top,
+            .right => side == .right,
+            .bottom => side == .bottom,
+            .left => side == .left,
+        };
+    }
+};
 /// 滚动容器的浮层滚动条什么时候显示（见 scrollbar.zig）：没写就是 hover
 pub const ScrollbarMode = enum(u4) { unset, hover, scroll, always, none };
 /// 矢量图标的线宽档（图标画布的单位，同 vue-tsx-pro strokeWidths）
@@ -38,6 +67,8 @@ pub const Color = enum(u8) {
     background,
     surface,
     surface_alt,
+    /// 半透明表面：吸顶的顶栏（页面背景加 80% 不透明，同 vue-tsx-pro surfaceTranslucent）
+    surface_translucent,
     fill,
     fill_hover,
     border,
@@ -99,8 +130,9 @@ pub const TabStop = enum(u4) { unset, skip, first, normal, last };
 pub const FocusScope = enum(u4) { unset, none, modal, select };
 pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
 
-/// 读屏角色（同 ARIA）。text 是静态文字（没写角色的文字叶子在无障碍树里就是它），window 只给无障碍树的根
-pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window };
+/// 读屏角色（同 ARIA）。text 是静态文字（没写角色的文字叶子在无障碍树里就是它），window 只给无障碍树的根；
+/// banner / navigation / main / complementary 是地标（顶栏、导航、正文、辅助栏，读屏能按地标跳）
+pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
 pub const Live = enum(u4) { unset, off, polite, assertive };
 /// 三态（读屏的勾选、展开、选中）
 pub const Tri = enum(u4) { unset, no, yes, mixed };

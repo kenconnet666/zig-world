@@ -234,13 +234,17 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     const font_px = try a.alloc(f32, n + 1);
     const control_px = try a.alloc(f32, n + 1);
     const nowrap = try a.alloc(bool, n + 1);
+    const rem_px = try a.alloc(f32, n + 1);
     font_px[root] = metrics.font_size.get(.md) * metrics.scale;
     control_px[root] = metrics.control(.md) * metrics.scale;
     nowrap[root] = false;
+    rem_px[root] = metrics.font_size.get(metrics.rem) * metrics.scale;
+    core.media = .{ .width_rem = viewport.width / rem_px[root], .height_rem = viewport.height / rem_px[root], .size_rem = metrics.size_rem };
     for (nodes, 0..) |node, i| {
         const size = node.props.text.size;
         const p = parentOf(node, root);
         nowrap[i] = if (node.props.text.wrap != .unset) node.props.text.wrap == .off else nowrap[p];
+        rem_px[i] = if (node.props.text.rem != .unset) metrics.font_size.get(node.props.text.rem) * metrics.scale else rem_px[p];
         font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
         control_px[i] = if (size != .unset) metrics.control(size) * metrics.scale else control_px[p];
     }
@@ -256,6 +260,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         h.update(std.mem.asBytes(&metrics.space_em));
         h.update(std.mem.asBytes(&metrics.border_px));
         h.update(std.mem.asBytes(&metrics.size_em));
+        h.update(std.mem.asBytes(&metrics.size_rem));
         h.update(std.mem.asBytes(&metrics.control_em));
         h.update(std.mem.asBytes(&metrics.min_target));
         break :blk h.final();
@@ -273,10 +278,12 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&d.layout));
             h.update(std.mem.asBytes(&d.text));
             h.update(std.mem.asBytes(&d.look.border.width));
+            h.update(std.mem.asBytes(&d.look.border.sides));
             h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
+            h.update(std.mem.asBytes(&rem_px[i]));
             h.update(std.mem.asBytes(&nowrap[i]));
             if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
         }
@@ -308,7 +315,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     } else {
         const styles = try a.alloc(lt.Style, n + 1);
         for (nodes, 0..) |node, i| {
-            styles[i] = styleOf(node.props, .{ .font = font_px[i], .control = control_px[i] }, metrics);
+            styles[i] = styleOf(node.props, .{ .font = font_px[i], .control = control_px[i], .rem = rem_px[i] }, metrics);
             // 浮层的根：绝对定位（按内容定尺寸、不占文档流），位置排完再靠父节点放
             if (Arranged.isOverlayRoot(node.props)) {
                 styles[i].position = .absolute;
@@ -455,8 +462,8 @@ fn parentOf(node: core_mod.Node, root: u32) u32 {
     return if (node.parent == core_mod.no_parent) root else node.parent;
 }
 
-/// 节点的两个尺度（物理像素）：字号（em）和这一档的控件高度
-const Em = struct { font: f32, control: f32 };
+/// 节点的三个尺度（物理像素）：字号（em）、这一档的控件高度、子树的基准字号（rem）
+const Em = struct { font: f32, control: f32, rem: f32 };
 
 /// Div（档位）→ 排版样式（物理像素）。边框宽度虽然在 look 里，但占空间，所以也在这里（状态样式改不了它）
 fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
@@ -484,7 +491,13 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
         s.inset = insets(L.inset, em, m);
     }
     const bw = m.border_px.get(d.look.border.width) * m.scale;
-    s.border = .splat(.{ .length = bw });
+    const sides = d.look.border.sides;
+    s.border = .{
+        .top = .{ .length = if (sides.has(.top)) bw else 0 },
+        .right = .{ .length = if (sides.has(.right)) bw else 0 },
+        .bottom = .{ .length = if (sides.has(.bottom)) bw else 0 },
+        .left = .{ .length = if (sides.has(.left)) bw else 0 },
+    };
     // gap 是两个方向的，row_gap 单独改行之间的
     const gap = m.space_em.get(L.gap) * em;
     s.gap = .{ .width = .{ .length = gap }, .height = .{ .length = if (L.row_gap != .unset) m.space_em.get(L.row_gap) * em else gap } };
@@ -516,6 +529,7 @@ fn sizePx(v: t.Size, sz: Em, m: *const values.Metrics) f32 {
     return switch (v) {
         .control => sz.control,
         .line => m.border_px.get(.xxs) * m.scale,
+        .bar, .rail, .aside, .sidebar, .page_xs, .page_sm, .page_md, .page_lg, .page_xl, .page_xxl => m.size_rem.get(v) * sz.rem,
         else => m.size_em.get(v) * sz.font,
     };
 }

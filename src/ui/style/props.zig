@@ -135,7 +135,7 @@ pub const Layout = struct {
     placement: t.Placement = .unset,
 };
 
-pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset };
+pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset, sides: t.Sides = .unset };
 
 /// 改了只重画（边框宽度例外：它占空间，所以状态样式里没有宽度）
 pub const Look = struct {
@@ -175,6 +175,9 @@ pub const LookState = struct {
 /// 改了要重新排文字
 pub const Text = struct {
     size: t.TextSize = .unset,
+    /// 这棵子树的基准字号（页面级尺寸 bar、sidebar、page_* 按它的倍数算，相当于 CSS 的 rem）。
+    /// 和网页不同：不是固定在根节点，哪个容器（provider 的范围）写了就从那里往下换基准；没写继承父节点，根是 `Metrics.rem`
+    rem: t.TextSize = .unset,
     weight: t.Weight = .unset,
     family: t.Family = .unset,
     line_height: t.LineHeight = .unset,

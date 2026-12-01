@@ -86,6 +86,14 @@ const Prop = struct {
     const toggle_state: i32 = 30086;
     const is_data_valid_for_form: i32 = 30103;
     const live_setting: i32 = 30135;
+    const landmark_type: i32 = 30157;
+    const localized_landmark_type: i32 = 30158;
+};
+
+const Landmark = struct {
+    const custom: i32 = 80000;
+    const main: i32 = 80002;
+    const navigation: i32 = 80003;
 };
 
 const Event = struct {
@@ -407,6 +415,18 @@ fn controlType(role: model.Role) i32 {
         .progressbar => ControlType.progress_bar,
         .tooltip => ControlType.tooltip,
         .separator => ControlType.separator,
+        .banner, .navigation, .main, .complementary => ControlType.group,
+    };
+}
+
+/// 地标角色 → UIA 的 LandmarkType；banner、complementary 没有对应的，用 Custom 加本地化的类型名（同 Chromium 的做法）
+fn landmark(role: model.Role) ?struct { type: i32, name: ?[]const u8 = null } {
+    return switch (role) {
+        .main => .{ .type = Landmark.main },
+        .navigation => .{ .type = Landmark.navigation },
+        .banner => .{ .type = Landmark.custom, .name = "banner" },
+        .complementary => .{ .type = Landmark.custom, .name = "complementary" },
+        else => null,
     };
 }
 
@@ -581,6 +601,8 @@ const Provider = struct {
         const n = r.node;
         return switch (id) {
             Prop.control_type => .int(controlType(n.role)),
+            Prop.landmark_type => if (landmark(n.role)) |l| .int(l.type) else .empty,
+            Prop.localized_landmark_type => if (landmark(n.role)) |l| (if (l.name) |s| .string(s) else .empty) else .empty,
             Prop.name => if (n.name.len > 0) .string(n.name) else .empty,
             Prop.help_text => if (n.description.len > 0) .string(n.description) else .empty,
             Prop.automation_id => blk: {

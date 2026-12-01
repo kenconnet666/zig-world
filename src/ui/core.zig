@@ -17,6 +17,7 @@ const layout = @import("layout/root.zig");
 pub const Div = props.Div;
 pub const Flags = props.Flags;
 const Cursor = @import("style/tokens.zig").Cursor;
+const Size = @import("style/tokens.zig").Size;
 
 /// 节点不可用：组件按状态设的（`setDisabled`）或者属性里写的（`input.disabled`）
 pub fn isDisabled(n: *const Node) bool {
@@ -120,6 +121,15 @@ pub const Core = struct {
     wake_at: ?f64 = null,
     /// 滚动容器的浮层滚动条显隐（按节点 id，见 scrollbar.zig）
     scrollbars: std.AutoHashMapUnmanaged(u64, @import("scrollbar.zig").State) = .empty,
+    /// 上一帧排版时的视口（响应式的组件按它决定显示什么，见 `viewportAtLeast`）
+    media: Media = .{},
+
+    /// 视口按根的 rem 算的宽高和页面级尺寸表（同 CSS 媒体查询的 min-width: 64rem）。还没排过版时是无穷大：先按最宽的来
+    pub const Media = struct {
+        width_rem: f32 = std.math.inf(f32),
+        height_rem: f32 = std.math.inf(f32),
+        size_rem: std.enums.EnumArray(Size, f32) = .initFill(0),
+    };
 
     pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
 
@@ -161,6 +171,12 @@ pub const Core = struct {
         ui.input = input;
         ui.frame_index += 1;
         ui.wake_at = null;
+    }
+
+    /// 视口宽度不窄于页面级尺寸 size（page_lg、page_xl…）：响应式布局的断点（同 vue-tsx-pro 的 breakpoints）。
+    /// 按上一帧的视口算；窗口改大小时宿主本来就要重画，改变在下一帧生效
+    pub fn viewportAtLeast(ui: *const Core, size: Size) bool {
+        return ui.media.width_rem >= ui.media.size_rem.get(size);
     }
 
     /// 要求最晚在 time 秒（`Input.time` 的时钟）再跑一帧：延迟显示的加载指示、定时消失的提示这类

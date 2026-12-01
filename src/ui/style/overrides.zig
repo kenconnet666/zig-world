@@ -85,6 +85,8 @@ pub const TokenOverrides = struct {
     border: Partial(t.Space, f32) = .{},
     radius: Partial(t.Radius, f32) = .{},
     size: Partial(t.Size, f32) = .{},
+    /// 页面级尺寸（rem）
+    size_rem: Partial(t.Size, f32) = .{},
     control: Partial(t.TextSize, f32) = .{},
     min_target: ?f32 = null,
     opacity: Partial(t.Opacity, f32) = .{},
@@ -116,6 +118,7 @@ pub const TokenOverrides = struct {
         applyTable(t.Space, f32, &o.border, &metrics.border_px, same);
         applyTable(t.Radius, f32, &o.radius, &metrics.radius_em, same);
         applyTable(t.Size, f32, &o.size, &metrics.size_em, same);
+        applyTable(t.Size, f32, &o.size_rem, &metrics.size_rem, same);
         applyTable(t.TextSize, f32, &o.control, &metrics.control_em, same);
         if (o.min_target) |v| metrics.min_target = v;
         applyTable(t.Opacity, f32, &o.opacity, &metrics.opacity, same);
