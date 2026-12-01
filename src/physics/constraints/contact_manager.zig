@@ -995,14 +995,21 @@ pub const ContactManager = struct {
                     const rot1 = view.rotation[c.body1];
                     const rot2 = view.rotation[c.body2];
                     const delta_com = math.cast(f32, view.position[c.body1] - view.position[c.body2]);
+                    // 逆惯量只和这两个旋转有关：一个约束只算一次（上游每个点重算，结果一样），第一个要推开的点才算
+                    var inv_i1 = zero_mat;
+                    var inv_i2 = zero_mat;
+                    var have_inertia = false;
                     for (write.manifoldPoints(c.cached_manifold), p.points[0..c.num_points]) |ccp, *wcp| {
                         const r1 = rot1.rotate(ccp.position1);
                         const r2 = rot2.rotate(ccp.position2);
                         // 允许一点穿透（不然接触 / 不接触来回跳，缓存和热启动白费），一次最多修正 max_penetration_distance
                         const separation = @max(math.dot(r2 - r1 - delta_com, c.normalVec()) + settings.penetration_slop, -settings.max_penetration_distance);
                         if (separation >= 0) continue;
-                        const inv_i1 = if (t1 == .dynamic) scaledMat(view.inverseInertia(c.body1, rot1), c.inv_inertia_scale1) else zero_mat;
-                        const inv_i2 = if (t2 == .dynamic) scaledMat(view.inverseInertia(c.body2, rot2), c.inv_inertia_scale2) else zero_mat;
+                        if (!have_inertia) {
+                            have_inertia = true;
+                            if (t1 == .dynamic) inv_i1 = scaledMat(view.inverseInertia(c.body1, rot1), c.inv_inertia_scale1);
+                            if (t2 == .dynamic) inv_i2 = scaledMat(view.inverseInertia(c.body2, rot2), c.inv_inertia_scale2);
+                        }
                         wcp.non_penetration.calculateProperties(c.inv_mass1, inv_i1, r1, c.inv_mass2, inv_i2, r2, c.normalVec(), 0);
                         if (wcp.non_penetration.positionStep(c.inv_mass1, c.inv_mass2, c.normalVec(), separation, settings.baumgarte)) |s| {
                             if (t1 == .dynamic) view.applyPositionStep(c.body1, s.position1, s.rotation1);
