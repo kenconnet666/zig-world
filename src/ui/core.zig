@@ -217,11 +217,11 @@ pub const Core = struct {
             };
             gop.value_ptr.* = .{ .ptr = p, .deinit = if (has_deinit) &struct {
                 fn f(ptr: *anyopaque, gpa: std.mem.Allocator) void {
-                    @as(*T, @ptrCast(@alignCast(ptr))).deinit(gpa);
+                    @as(*T, @ptrCast(@alignCast(ptr))).deinit(gpa); // 安全：这个函数只和上面创建的 *T 配对存
                 }
             }.f else null };
         }
-        return @ptrCast(@alignCast(gop.value_ptr.ptr));
+        return @ptrCast(@alignCast(gop.value_ptr.ptr)); // 安全：键里混了 typeId(T)，同一个键存的只有 *T
     }
 
     // ─── 上下文和 provider ───
@@ -253,7 +253,7 @@ pub const Core = struct {
         while (i > 0) {
             i -= 1;
             const e = ui.provided.items[i];
-            if (e.type_id == typeId(T)) return @ptrCast(@alignCast(e.ptr));
+            if (e.type_id == typeId(T)) return @ptrCast(@alignCast(e.ptr)); // 安全：type_id 是 T 的才指向 T
         }
         return null;
     }
@@ -269,7 +269,7 @@ pub const Core = struct {
             n += 1;
         }
         for (ui.provided.items) |e| if (e.type_id == id and n < layers.len) {
-            layers[n] = @ptrCast(@alignCast(e.ptr));
+            layers[n] = @ptrCast(@alignCast(e.ptr)); // 安全：同上，只取 type_id 对得上的
             n += 1;
         };
         // 没有主题定制、也没有 provider 时（最常见），调用方写的就是结果
@@ -290,7 +290,7 @@ pub const Core = struct {
 
     pub fn recipeParts(ui: *Core, comptime R: type, comptime r: *const R, sel: R.Selection) *const std.enums.EnumArray(R.Part, Div) {
         const k: CacheKey = .{ .recipe = @intFromPtr(r), .selection = R.key(sel) };
-        if (ui.recipe_cache.get(k)) |p| return @ptrCast(@alignCast(p));
+        if (ui.recipe_cache.get(k)) |p| return @ptrCast(@alignCast(p)); // 安全：键含配方的地址（配方决定 R），存的就是下面建的 EnumArray
         const out = ui.retained_arena.allocator().create(std.enums.EnumArray(R.Part, Div)) catch @panic("OOM");
         out.* = r.compose(sel);
         ui.recipe_cache.put(ui.gpa, k, out) catch @panic("OOM");

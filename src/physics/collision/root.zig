@@ -27,7 +27,6 @@ test {
     _ = manifold;
     _ = active_edges;
     _ = @import("tests.zig");
-    _ = @import("triangle_tests.zig");
-    _ = @import("transformed_shape_tests.zig");
+    _ = transformed_shape;
     _ = collision_group;
 }

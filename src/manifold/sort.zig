@@ -81,7 +81,7 @@ fn sortedOrder(gpa: Allocator, keys: []const u32) Allocator.Error![]i32 {
     for (idx, 0..) |*v, i| v.* = @intCast(i);
     errdefer gpa.free(idx);
     try radixSort(gpa, k64, idx);
-    return @ptrCast(idx);
+    return @ptrCast(idx); // 安全：序号 < keys.len（i32 范围内），u32 和 i32 同大小
 }
 
 /// 有效的个数：排好序后第一个 no_code 之前

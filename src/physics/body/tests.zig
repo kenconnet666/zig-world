@@ -19,9 +19,7 @@ const TwoLayers = struct {
 };
 
 fn expectVec(want: Vec3, got: Vec3) !void {
-    const w: [3]f32 = want;
-    const g: [3]f32 = got;
-    for (w, g) |x, y| try testing.expectApproxEqAbs(x, y, 1e-5);
+    return @import("../testutil.zig").expectVec(want, got, 1e-5);
 }
 
 test "物体：增删、槽位复用时序号加一、旧编号失效、物体数上限" {

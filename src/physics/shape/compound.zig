@@ -417,7 +417,7 @@ pub const MutableCompound = struct {
         const sub = self.sub_shapes.orderedRemove(index);
         sub.shape.release();
         // 后面的往前挪了一格，从这里起重算（组数可能变少）
-        self.updateBounds(index, self.sub_shapes.items.len - index) catch unreachable;
+        self.updateBounds(index, self.sub_shapes.items.len - index) catch unreachable; // 组数只会变少，不分配
     }
 
     /// 改一个子形状的位置和旋转（new_shape 不为 null 时连形状一起换）。
@@ -429,14 +429,14 @@ pub const MutableCompound = struct {
             sub.shape = ns;
         }
         sub.setTransform(position, rotation, self.center_of_mass);
-        self.updateBounds(index, 1) catch unreachable;
+        self.updateBounds(index, 1) catch unreachable; // 子形状数不变，不分配
     }
 
     /// 批量改从 start 起的位置和旋转（只重算一次包围盒）。
     pub fn modifyShapes(self: *MutableCompound, start: u32, positions: []const Vec3, rotations: []const Quat) void {
         std.debug.assert(positions.len == rotations.len and start + positions.len <= self.sub_shapes.items.len);
         for (self.sub_shapes.items[start..][0..positions.len], positions, rotations) |*sub, p, r| sub.setTransform(p, r, self.center_of_mass);
-        self.updateBounds(start, positions.len) catch unreachable;
+        self.updateBounds(start, positions.len) catch unreachable; // 子形状数不变，不分配
     }
 
     /// 重算质心，所有子形状挪到以它为原点。

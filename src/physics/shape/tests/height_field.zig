@@ -16,12 +16,7 @@ const gpa = testing.allocator;
 const no_coll = hfm.no_collision_value;
 const Face = @import("../../geometry/root.zig").convex_support.Face;
 
-fn expectVec(expected: Vec3, actual: Vec3, tol: f32) !void {
-    if (!math.approxEq(expected, actual, tol)) {
-        std.debug.print("expected {any}, got {any}\n", .{ expected, actual });
-        return error.TestExpectedApproxEq;
-    }
-}
+const expectVec = @import("../../testutil.zig").expectVec;
 
 fn flatSamples(comptime n: usize, h: f32) [n * n]f32 {
     return @splat(h);
@@ -267,7 +262,7 @@ test "高度场：改一块高度，周围受影响的块重新量化，更远�
 fn cellCollides(shp: *const Shape, heights: []const f32, n: usize, x: usize, y: usize) bool {
     const top = @max(@max(heights[y * n + x], heights[y * n + x + 1]), @max(heights[(y + 1) * n + x], heights[(y + 1) * n + x + 1]));
     const sphere_pos: Vec3 = .{ @as(f32, @floatFromInt(x)) + 0.5, top + 0.5 - 0.25, @as(f32, @floatFromInt(y)) + 0.5 };
-    const sphere = Shape.create(gpa, .{ .sphere = .{ .radius = 0.5 } }) catch unreachable;
+    const sphere = Shape.create(gpa, .{ .sphere = .{ .radius = 0.5 } }) catch @panic("OOM");
     defer sphere.release();
     var col: query.AnyHit(collision.CollideShapeResult) = .{};
     collision.collideShapeVsShape(sphere, shp, @splat(1), @splat(1), Mat4.translation(sphere_pos), Mat4.identity, .{}, .{}, .{}, &col, root.no_filter);

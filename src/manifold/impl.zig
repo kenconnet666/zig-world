@@ -661,7 +661,7 @@ pub const Impl = struct {
         }
         // 稳定排序：同一个键按序号
         try sort.radixSort(gpa, keys, ids_u);
-        const ids: []i32 = @ptrCast(ids_u);
+        const ids: []i32 = @ptrCast(ids_u); // 安全：序号都 < num_he（i32 范围内），u32 和 i32 同大小
 
         // 正好相对的三角形标成删除（可能留下没人引用的顶点，之后去掉）
         const num_edge: i32 = @intCast(num_he / 2);

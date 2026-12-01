@@ -233,7 +233,7 @@ test "四叉树：找物体对和暴力算的一样（静态不和静态配对�
     const Pairs = struct {
         list: std.ArrayList(u64) = .empty,
         pub fn addHit(p: *@This(), pair: root.BodyPair) void {
-            p.list.append(gpa, (@as(u64, pair.a.index) << 32) | pair.b.index) catch unreachable;
+            p.list.append(gpa, (@as(u64, pair.a.index) << 32) | pair.b.index) catch @panic("OOM");
         }
     };
     var pairs: Pairs = .{};
@@ -278,7 +278,7 @@ test "四叉树：放弃准备好的一批、多个线程同时加物体" {
             var i: usize = 0;
             while (i < part.len) : (i += 10) {
                 const p = part[i..@min(i + 10, part.len)];
-                const st = fx.tree.addBodiesPrepare(gpa, &fx.bodies, fx.tracking, p) catch unreachable;
+                const st = fx.tree.addBodiesPrepare(gpa, &fx.bodies, fx.tracking, p) catch @panic("OOM");
                 fx.tree.addBodiesFinalize(fx.tracking, @intCast(p.len), st);
             }
         }

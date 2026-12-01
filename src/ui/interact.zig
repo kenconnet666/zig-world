@@ -481,7 +481,7 @@ fn buildMenu(c: *Core, input: core_mod.Input, modal: bool) [3]u64 {
     el.leaf(.item, "按钮里的字");
     const menu = el.child(.menu, "");
     if (modal) menu.node().props = blk: {
-        const d = c.arena().create(core_mod.Div) catch unreachable;
+        const d = c.arena().create(core_mod.Div) catch @panic("OOM");
         d.* = menu.node().props.*;
         d.input.scope = .modal;
         d.layout.placement = .center;

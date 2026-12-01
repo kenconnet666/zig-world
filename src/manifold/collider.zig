@@ -275,7 +275,7 @@ test "碰撞树：建树、包围盒、和查询盒子重叠的叶子" {
     const q = [_]Box{.{ .min = .{ 3.5, 0.2, 0.2 }, .max = .{ 5.5, 0.8, 0.8 } }};
     c.collisions(false, &q, Ctx{ .list = &hits, .gpa = gpa }, struct {
         fn f(ctx: Ctx, _: i32, leaf: i32) void {
-            ctx.list.append(ctx.gpa, leaf) catch unreachable;
+            ctx.list.append(ctx.gpa, leaf) catch @panic("OOM");
         }
     }.f);
     std.mem.sort(i32, hits.items, {}, std.sort.asc(i32));

@@ -54,12 +54,7 @@ const UnitSphere = struct {
     }
 };
 
-fn expectVec(expected: Vec3, actual: Vec3, tol: f32) !void {
-    if (!math.approxEq(expected, actual, tol)) {
-        std.debug.print("expected {any}, got {any}\n", .{ expected, actual });
-        return error.TestExpectedApproxEq;
-    }
-}
+const expectVec = @import("../../testutil.zig").expectVec;
 
 test "形状：盒子的凸包——质心、质量、惯性、内切半径" {
     const density = 1.5;

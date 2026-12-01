@@ -279,7 +279,9 @@ fn addLink(tile: *MeshTile, poly: *Poly, ref: PolyRef, edge: u8, side: u8, bmin:
     poly.first_link = idx;
 }
 
-/// 解析瓦片数据：各段切片指进 data（头里的数量决定各段的位置；建数据和加瓦片共用）
+/// 解析瓦片数据：各段切片指进 data（头里的数量决定各段的位置；建数据和加瓦片共用）。
+/// 安全：数据 4 字节对齐、各段按 4 字节对齐排（DataLayout），结构体都是 extern 且对齐 ≤ 4；数据由 createNavMeshData
+/// 或 C++ 版 dtCreateNavMeshData 建，addTile 先核对 magic 和版本。本文件其他把数据当头 / 状态读的地方同理
 pub fn bindTileData(tile: *MeshTile, data: []align(4) u8) void {
     const header: *MeshHeader = @ptrCast(data.ptr);
     const l = DataLayout.of(header.*);

@@ -583,7 +583,7 @@ const Provider = struct {
             Prop.help_text => if (n.description.len > 0) .string(n.description) else .empty,
             Prop.automation_id => blk: {
                 var buf: [16]u8 = undefined;
-                break :blk .string(std.fmt.bufPrint(&buf, "{x:0>16}", .{n.id}) catch unreachable);
+                break :blk .string(std.fmt.bufPrint(&buf, "{x:0>16}", .{n.id}) catch unreachable); // u64 的十六进制正好 16 位
             },
             Prop.class_name => .string("ZigWorldElement"),
             Prop.framework_id => .string("ZigWorld"),

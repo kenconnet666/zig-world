@@ -36,7 +36,7 @@ pub const Descriptor = extern struct {
     deinit: *const fn (state: *anyopaque, ctx: *anyopaque) callconv(.c) void,
 
     fn typeDesc(d: *const Descriptor) *const core.TypeDesc {
-        return @ptrCast(@alignCast(d.state_desc));
+        return @ptrCast(@alignCast(d.state_desc)); // 安全：插件导出描述时存的就是 *const TypeDesc（跨 DLL 边界用 *const anyopaque 传）
     }
 };
 
@@ -57,6 +57,7 @@ pub fn exportPlugin(comptime State: type, comptime Ctx: type, comptime update: f
         fn get() callconv(.c) *const Descriptor {
             return &descriptor;
         }
+        // 安全：宿主只拿这个插件自己分配的状态（*State）和宿主的上下文（*Ctx）来调
         fn initFn(s: *anyopaque) callconv(.c) void {
             @as(*State, @ptrCast(@alignCast(s))).* = .{};
         }

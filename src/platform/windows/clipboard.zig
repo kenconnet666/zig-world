@@ -42,7 +42,7 @@ pub fn fromClipboardText(gpa: std.mem.Allocator, units: []const u16) error{OutOf
         }
         if (cp == '\r' and i < units.len and units[i] == '\n') continue;
         var buf: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(cp, &buf) catch unreachable;
+        const n = std.unicode.utf8Encode(cp, &buf) catch unreachable; // 安全：落单的代理上面已经换成 U+FFFD
         try out.appendSlice(gpa, buf[0..n]);
     }
     return out.toOwnedSlice(gpa);

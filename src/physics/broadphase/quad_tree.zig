@@ -607,6 +607,7 @@ pub const QuadTree = struct {
         for (ids) |id| _ = NodeId.fromBody(id); // 断言物体编号能直接当 NodeId 用
         var s: AddState = .{};
         // 节点都标成没改过：这批物体在重建时整体搬，便宜
+        // 安全：NodeId 和 BodyId 都是 u32 大小的 extern 编号，上面断言了编号能直接当 NodeId 用
         s.leaf = try t.buildTree(gpa, bodies, tracking, @ptrCast(ids), 0, &s.leaf_bounds);
         return s;
     }

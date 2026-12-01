@@ -60,6 +60,6 @@ pub fn waitEvents(timeout_ns: ?u64) void {
 
 /// 没有高精度计时器时：毫秒超时，往上取整（宁可晚醒不早醒）
 fn waitMs(wake_h: win.HANDLE, ns: u64) void {
-    const ms = std.math.divCeil(u64, ns, std.time.ns_per_ms) catch unreachable;
+    const ms = std.math.divCeil(u64, ns, std.time.ns_per_ms) catch unreachable; // 除数是常量、不为 0
     _ = win.WaitForSingleObject(wake_h, @intCast(@min(ms, win.INFINITE - 1)));
 }

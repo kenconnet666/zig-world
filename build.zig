@@ -127,7 +127,7 @@ pub fn build(b: *std.Build) void {
         const lib = b.addLibrary(.{ .name = b.fmt("hot-test-{s}", .{name}), .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("src/hot/testdata/{s}.zig", .{name})), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
         hot_test_paths.addOptionPath(name, lib.getEmittedBin());
     }
-    const run_hot_swap = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/hot/swap_test.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared }, .{ .name = "hot_test_paths", .module = hot_test_paths.createModule() } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    const run_hot_swap = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/hot/tests.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared }, .{ .name = "hot_test_paths", .module = hot_test_paths.createModule() } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     const test_hot_step = b.step("test-hot", "只跑热重载的测试（含两版插件来回换 1000 次）");
     test_hot_step.dependOn(&run_hot_tests.step);
     test_hot_step.dependOn(&run_hot_swap.step);

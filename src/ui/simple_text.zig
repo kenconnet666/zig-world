@@ -130,7 +130,7 @@ pub const SimpleText = struct {
     }
 
     fn measureFn(ctx: *anyopaque, str: []const u8, font_px: f32, _: t.Weight, max_width: ?f32) lt.Size(f32) {
-        const s: *SimpleText = @ptrCast(@alignCast(ctx));
+        const s: *SimpleText = @ptrCast(@alignCast(ctx)); // 安全：ctx 只由 backend() 设成 *SimpleText
         var widest: f32 = 0;
         const n = s.lines(str, font_px, max_width, &widest, struct {
             fn f(w: *f32, _: []const u8, line_w: f32) void {
@@ -141,7 +141,7 @@ pub const SimpleText = struct {
     }
 
     fn drawFn(ctx: *anyopaque, canvas: *gfx2d.Canvas, str: []const u8, content: arrange.Box, font_px: f32, _: t.Weight, color: gfx2d.Color) void {
-        const s: *SimpleText = @ptrCast(@alignCast(ctx));
+        const s: *SimpleText = @ptrCast(@alignCast(ctx)); // 安全：同上
         const Ctx = struct { s: *SimpleText, canvas: *gfx2d.Canvas, x: f32, y: f32, font_px: f32, color: gfx2d.Color };
         var c: Ctx = .{ .s = s, .canvas = canvas, .x = content.x, .y = content.y, .font_px = font_px, .color = color };
         _ = s.lines(str, font_px, content.w + 0.5, &c, struct {

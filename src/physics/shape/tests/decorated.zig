@@ -12,12 +12,7 @@ const Quat = math.Quat;
 const testing = std.testing;
 const gpa = testing.allocator;
 
-fn expectVec(expected: Vec3, actual: Vec3, tol: f32) !void {
-    if (!math.approxEq(expected, actual, tol)) {
-        std.debug.print("expected {any}, got {any}\n", .{ expected, actual });
-        return error.TestExpectedApproxEq;
-    }
-}
+const expectVec = @import("../../testutil.zig").expectVec;
 
 fn axisAngle(axis: Vec3, angle: f32) Quat {
     return Quat.fromAxisAngle(math.normalize(axis), angle);

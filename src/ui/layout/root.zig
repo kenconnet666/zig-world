@@ -28,5 +28,5 @@ test {
     _ = types;
     _ = tree;
     _ = flex;
-    _ = @import("fixtures_test.zig");
+    _ = @import("tests.zig");
 }
