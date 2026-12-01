@@ -8,7 +8,7 @@ const flex = @import("flex.zig");
 const Style = types.Style;
 const Size = types.Size;
 const AvailableSpace = types.AvailableSpace;
-const NodeId = flex.NodeId;
+const NodeId = tree_mod.NodeId;
 
 const fixtures_dir = "third_party/taffy/fixtures/flex";
 
@@ -214,7 +214,7 @@ const TestTree = struct {
     pub fn allocator(t: *TestTree) std.mem.Allocator {
         return t.arena;
     }
-    pub fn computeChildLayout(t: *TestTree, n: NodeId, inputs: types.LayoutInput) flex.Error!types.LayoutOutput {
+    pub fn computeChildLayout(t: *TestTree, n: NodeId, inputs: types.LayoutInput) tree_mod.Error!types.LayoutOutput {
         return tree_mod.computeCachedLayout(t, n, inputs);
     }
     pub fn measureLeaf(t: *TestTree, n: NodeId, inputs: types.LayoutInput) types.LayoutOutput {

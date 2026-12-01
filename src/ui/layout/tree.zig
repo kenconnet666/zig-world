@@ -15,8 +15,10 @@ const Size = types.Size;
 const AvailableSpace = types.AvailableSpace;
 const LayoutInput = types.LayoutInput;
 const LayoutOutput = types.LayoutOutput;
-const NodeId = flex.NodeId;
-const Error = flex.Error;
+/// 节点号（树自己定义的下标）
+pub const NodeId = u32;
+/// 排版只会因为分配临时数组失败
+pub const Error = error{OutOfMemory};
 
 // ─── 缓存 ───
 

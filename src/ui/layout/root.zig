@@ -20,13 +20,14 @@ pub const computeHiddenLayout = tree.computeHiddenLayout;
 pub const computeLeaf = tree.computeLeaf;
 pub const computeRootLayout = tree.computeRootLayout;
 pub const roundLayout = tree.roundLayout;
-const flex = @import("flex.zig");
-pub const NodeId = flex.NodeId;
-pub const Error = flex.Error;
+pub const NodeId = tree.NodeId;
+pub const Error = tree.Error;
 
 test {
     _ = types;
     _ = tree;
-    _ = flex;
+    _ = @import("flex.zig");
+    _ = @import("alignment.zig");
+    _ = @import("absolute.zig");
     _ = @import("tests.zig");
 }
