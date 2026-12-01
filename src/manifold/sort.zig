@@ -11,7 +11,6 @@ const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Box = la.Box;
 const Vec3 = la.Vec3;
-const nextHalfedge = impl_mod.nextHalfedge;
 
 /// 标成删除的顶点 / 三角形的莫顿码：排到最后（正常的码只用 30 位）
 const no_code: u32 = 0xFFFFFFFF;

@@ -22,7 +22,6 @@ const OrientedBox = geometry.OrientedBox;
 const Allocator = std.mem.Allocator;
 const Atomic = std.atomic.Value;
 const Vec3 = math.Vec3;
-const Vec4 = math.Vec4;
 const Aabb = math.Aabb;
 const ObjectLayer = layers.ObjectLayer;
 const BroadPhaseLayer = layers.BroadPhaseLayer;

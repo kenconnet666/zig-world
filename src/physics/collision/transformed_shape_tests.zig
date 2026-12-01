@@ -5,7 +5,6 @@ const root = @import("root.zig");
 const shape_root = @import("../shape/root.zig");
 const Shape = shape_root.Shape;
 const query = shape_root.query;
-const BodyId = query.BodyId;
 const TransformedShape = root.TransformedShape;
 const Vec3 = math.Vec3;
 const Vec3d = math.Vec3d;

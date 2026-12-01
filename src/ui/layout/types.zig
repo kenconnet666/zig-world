@@ -111,10 +111,6 @@ pub fn Point(comptime T: type) type {
     };
 }
 
-pub fn Line(comptime T: type) type {
-    return struct { start: T, end: T };
-}
-
 pub const AbsoluteAxis = enum { horizontal, vertical };
 
 pub const zero_size: Size(f32) = .{ .width = 0, .height = 0 };

@@ -162,10 +162,6 @@ fn measureChildSizeBoth(tree: anytype, node: NodeId, known: Size(?f32), parent: 
     return out.size;
 }
 
-fn performChildLayout(tree: anytype, node: NodeId, known: Size(?f32), parent: Size(?f32), available: Size(AvailableSpace), sizing_mode: types.SizingMode) Error!LayoutOutput {
-    return tree.computeChildLayout(node, .{ .known_dimensions = known, .parent_size = parent, .available_space = available, .sizing_mode = sizing_mode, .axis = .both, .run_mode = .perform_layout });
-}
-
 fn performChildLayoutDefiniteness(tree: anytype, node: NodeId, known: Size(?f32), definite: Size(bool), parent: Size(?f32), available: Size(AvailableSpace), sizing_mode: types.SizingMode) Error!LayoutOutput {
     return tree.computeChildLayout(node, .{ .known_dimensions = known, .known_dimensions_are_definite = definite, .parent_size = parent, .available_space = available, .sizing_mode = sizing_mode, .axis = .both, .run_mode = .perform_layout });
 }

@@ -197,15 +197,6 @@ pub fn onTriangle(a_in: Vec3, b: Vec3, c_in: Vec3, comptime must_include_c: bool
     return .{ .point = math.scale(n, math.dot(a + b + c, n) / (3 * n_len_sq)), .set = 0b0111 };
 }
 
-/// 原点是否在三角形 (a, b, c) 所在平面的外侧（d 所在的一侧是内侧）。
-pub fn originOutsideOfPlane(a: Vec3, b: Vec3, c: Vec3, d: Vec3) bool {
-    const n = math.crossPrecise(b - a, c - a);
-    const signp = math.dot(a, n);
-    const signd = math.dot(d - a, n);
-    // 省掉了 signp 的负号，所以是 > 而不是 <；留一点负的余量
-    return signp * signd > -flt_eps;
-}
-
 /// 原点在四面体每个面的外侧吗：[abc, acd, adb, bdc]。四面体退化时全是 true。
 pub fn originOutsideOfTetrahedronPlanes(a: Vec3, b: Vec3, c: Vec3, d: Vec3) [4]bool {
     const ab = b - a;

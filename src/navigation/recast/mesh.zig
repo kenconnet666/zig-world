@@ -129,41 +129,14 @@ fn addVertex(x: u16, y: u16, z: u16, verts: []u16, first_vert: []i32, next_vert:
     return @intCast(ni);
 }
 
-fn prev(i: usize, n: usize) usize {
-    return if (i >= 1) i - 1 else n - 1;
-}
-fn next(i: usize, n: usize) usize {
-    return if (i + 1 < n) i + 1 else 0;
-}
-
-fn area2(a: []const i32, b: []const i32, c: []const i32) i32 {
-    return (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
-}
-fn left(a: []const i32, b: []const i32, c: []const i32) bool {
-    return area2(a, b, c) < 0;
-}
-fn leftOn(a: []const i32, b: []const i32, c: []const i32) bool {
-    return area2(a, b, c) <= 0;
-}
-fn collinear(a: []const i32, b: []const i32, c: []const i32) bool {
-    return area2(a, b, c) == 0;
-}
-fn intersectProp(a: []const i32, b: []const i32, c: []const i32, d: []const i32) bool {
-    if (collinear(a, b, c) or collinear(a, b, d) or collinear(c, d, a) or collinear(c, d, b)) return false;
-    return (left(a, b, c) != left(a, b, d)) and (left(c, d, a) != left(c, d, b));
-}
-fn between(a: []const i32, b: []const i32, c: []const i32) bool {
-    if (!collinear(a, b, c)) return false;
-    if (a[0] != b[0]) return (a[0] <= c[0] and c[0] <= b[0]) or (a[0] >= c[0] and c[0] >= b[0]);
-    return (a[2] <= c[2] and c[2] <= b[2]) or (a[2] >= c[2] and c[2] >= b[2]);
-}
-fn intersect(a: []const i32, b: []const i32, c: []const i32, d: []const i32) bool {
-    if (intersectProp(a, b, c, d)) return true;
-    return between(a, b, c) or between(a, b, d) or between(c, d, a) or between(c, d, b);
-}
-fn vequal(a: []const i32, b: []const i32) bool {
-    return a[0] == b[0] and a[2] == b[2];
-}
+// 二维整数几何判断：和 contour.zig（合并轮廓里的洞）共用一份（上游两个文件各抄了一份）
+const prev = contour.prev;
+const next = contour.next;
+const left = contour.left;
+const leftOn = contour.leftOn;
+const intersectProp = contour.intersectProp;
+const intersect = contour.intersect;
+const vequal = contour.vequal;
 
 /// 下标的低 28 位是顶点序号，最高位标「可以切掉」
 const index_mask: u32 = 0x0fffffff;

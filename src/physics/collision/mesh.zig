@@ -9,7 +9,6 @@ const shape_root = @import("../shape/root.zig");
 const cd = @import("collide.zig");
 const triangles = @import("triangles.zig");
 const Shape = shape_root.Shape;
-const Mesh = shape_root.Mesh;
 const query = shape_root.query;
 const Box4 = geometry.Box4;
 const aabox4 = geometry.aabox4;

@@ -1,6 +1,5 @@
 //! 高度场的过滤（上游 RecastFilter.cpp）：能跨过去的低矮障碍标成可走、悬崖边的区间标成不可走、头顶太低的区间标成不可走。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastFilter.cpp（zlib）。
-const std = @import("std");
 const hf_mod = @import("heightfield.zig");
 const Heightfield = hf_mod.Heightfield;
 const null_area = hf_mod.null_area;

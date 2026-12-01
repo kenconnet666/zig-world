@@ -1,5 +1,4 @@
 //! 盒子（中心在原点，轴对齐）。移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/BoxShape.cpp（MIT）。
-const std = @import("std");
 const math = @import("math");
 const ray_mod = @import("../../geometry/ray.zig");
 const Face = @import("../../geometry/convex_support.zig").Face;

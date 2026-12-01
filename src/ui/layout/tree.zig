@@ -15,7 +15,6 @@ const Size = types.Size;
 const AvailableSpace = types.AvailableSpace;
 const LayoutInput = types.LayoutInput;
 const LayoutOutput = types.LayoutOutput;
-const Layout = types.Layout;
 const NodeId = flex.NodeId;
 const Error = flex.Error;
 

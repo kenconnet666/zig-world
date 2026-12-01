@@ -22,7 +22,6 @@ const Aabb = math.Aabb;
 const QuadTree = qt.QuadTree;
 const Tracking = qt.Tracking;
 const BroadPhaseLayer = layers.BroadPhaseLayer;
-const ObjectLayer = layers.ObjectLayer;
 
 pub const BroadPhase = struct {
     gpa: Allocator,

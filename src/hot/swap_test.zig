@@ -19,7 +19,6 @@ test "热重载：两版插件来回换 1000 次，状态一直搬过去，不�
     defer host.deinit(&ctx);
 
     const swaps = 1000;
-    const t0 = std.Io.Clock.awake.now(io);
     for (0..swaps) |i| {
         try std.testing.expect(try host.load(if (i % 2 == 0) paths.plugin_a else paths.plugin_b, &ctx));
         host.update(&ctx);
@@ -31,6 +30,4 @@ test "热重载：两版插件来回换 1000 次，状态一直搬过去，不�
     try std.testing.expectEqual(@as(u32, swaps - 1), host.reloads);
     // 同一版再装一次：不换
     try std.testing.expect(!try host.load(paths.plugin_b, &ctx));
-    const ms = @as(f64, @floatFromInt(t0.untilNow(io, .awake).nanoseconds)) / 1e6;
-    std.debug.print("hot swap test: {d} swaps in {d:.0} ms ({d:.2} ms per swap)\n", .{ swaps, ms, ms / swaps });
 }

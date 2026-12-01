@@ -399,7 +399,12 @@ test "和 Chrome 对照：Taffy 的弹性盒用例" {
             if (failed <= 40) std.debug.print("FAIL {s}: {s}\n", .{ name, why });
         } else passed += 1;
     }
-    std.debug.print("taffy flex fixtures: {d} passed, {d} failed, {d} skipped (of {d}); scroll sizes checked on {d} nodes\n", .{ passed, failed, skipped, names.items.len, scroll_checks });
-    for (skip_counts.keys(), skip_counts.values()) |k, v| std.debug.print("  skipped {d}: {s}\n", .{ v, k });
+    if (failed > 0) {
+        std.debug.print("taffy flex fixtures: {d} passed, {d} failed, {d} skipped (of {d}); scroll sizes checked on {d} nodes\n", .{ passed, failed, skipped, names.items.len, scroll_checks });
+        for (skip_counts.keys(), skip_counts.values()) |k, v| std.debug.print("  skipped {d}: {s}\n", .{ v, k });
+    }
     try std.testing.expectEqual(0, failed);
+    // 通过和跳过的个数也锁住：跳过的少了说明新支持了一类用例，改这里的数字
+    try std.testing.expectEqual(2552, passed);
+    try std.testing.expectEqual(208, skipped);
 }

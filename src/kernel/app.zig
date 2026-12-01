@@ -603,10 +603,18 @@ const NeedsFlakyPlugin = struct {
 // 声明顺序故意打乱：激活顺序由依赖决定
 const TestApp = App(&.{ UiPlugin, NeedsFlakyPlugin, RendererPlugin, FlakyPlugin, LoggerPlugin });
 
+/// 启动测试应用：flaky 故意启动失败，它和等它的插件打的警告是预期的，不往测试输出里写
+fn startQuiet(app: *TestApp) void {
+    const saved = testing.log_level;
+    testing.log_level = .err;
+    defer testing.log_level = saved;
+    app.start();
+}
+
 test "内核：按依赖排激活顺序，反向停止，可选依赖缺席也能激活" {
     var app: TestApp = .init(testing.allocator);
     defer app.deinit();
-    app.start();
+    startQuiet(&app);
     try testing.expectEqualStrings("L+R+U+", traced());
     try testing.expectEqual(.active, app.statusOf(UiPlugin));
     try testing.expect(!app.state(UiPlugin).?.has_audio);
@@ -622,7 +630,7 @@ test "内核：按依赖排激活顺序，反向停止，可选依赖缺席也�
 test "内核：init 失败回滚已做的注册，依赖它的等着；改配置后再试并拉起等着的" {
     var app: TestApp = .init(testing.allocator);
     defer app.deinit();
-    app.start();
+    startQuiet(&app);
     _ = traced();
     try testing.expectEqual(.failed, app.statusOf(FlakyPlugin));
     try testing.expectEqual(error.Boom, app.errorOf(FlakyPlugin).?);
@@ -637,7 +645,7 @@ test "内核：init 失败回滚已做的注册，依赖它的等着；改配置
 test "内核：重启提供者时依赖者先停后起；reconfigure 能就地更新就不重启" {
     var app: TestApp = .init(testing.allocator);
     defer app.deinit();
-    app.start();
+    startQuiet(&app);
     _ = traced();
     app.restart(LoggerPlugin);
     try testing.expectEqualStrings("U-R-L-L+R+U+", traced());
@@ -662,7 +670,7 @@ test "内核：jsonc 分层配置：后面的层按 id 覆盖，关掉的插件�
         \\  { "id": "flaky", "config": { "fail": false } }, // 注释和尾逗号
         \\]
     , &diag);
-    app.start();
+    startQuiet(&app);
     _ = traced();
     try testing.expectEqual(2, app.state(RendererPlugin).?.config.msaa);
     try testing.expectEqual(.active, app.statusOf(NeedsFlakyPlugin));
@@ -686,7 +694,7 @@ test "内核：jsonc 分层配置：后面的层按 id 覆盖，关掉的插件�
 test "内核：副作用树和配置 Schema" {
     var app: TestApp = .init(testing.allocator);
     defer app.deinit();
-    app.start();
+    startQuiet(&app);
     _ = traced();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();

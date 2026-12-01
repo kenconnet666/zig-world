@@ -17,6 +17,33 @@ const Type = std.lang.Type;
 
 // ───────────── 组合值：每条边 / 每个角 ─────────────
 
+/// 简写组：组名和它盖住的两个具体字段（四条边的 x 盖住 left、right；四个角的 top 盖住 top_left、top_right）
+const Group = struct { []const u8, [2][]const u8 };
+
+/// 按 CSS 简写的规则合并：后写的 all 盖掉之前更具体的写法，后写的组盖掉之前组里的具体字段
+fn mergeShorthand(comptime groups: [2]Group, self: anytype, o: @TypeOf(self.*)) void {
+    if (isSet(o.all)) self.* = .{ .all = o.all };
+    inline for (groups) |g| if (isSet(@field(o, g[0]))) {
+        @field(self, g[0]) = @field(o, g[0]);
+        inline for (g[1]) |s| @field(self, s) = .unset;
+    };
+    inline for (groups) |g| inline for (g[1]) |s| if (isSet(@field(o, s))) {
+        @field(self, s) = @field(o, s);
+    };
+}
+
+/// 整组按字节合并之后的修正（同 mergeShorthand 的规则）
+fn fixShorthand(comptime groups: [2]Group, self: anytype, o: @TypeOf(self.*)) void {
+    if (isSet(o.all)) inline for (@typeInfo(@TypeOf(o)).@"struct".field_names) |name| {
+        if (comptime !std.mem.eql(u8, name, "all")) {
+            if (!isSet(@field(o, name))) @field(self, name) = .unset;
+        }
+    };
+    inline for (groups) |g| if (isSet(@field(o, g[0]))) inline for (g[1]) |s| {
+        if (!isSet(@field(o, s))) @field(self, s) = .unset;
+    };
+}
+
 /// 四条边：`.{ .all = .md }`、`.{ .x = .lg, .y = .sm }`、`.{ .top = .xs }`。
 /// 合并按 CSS 简写的规则：后写的 all 盖掉之前更具体的写法，后写的 x 盖掉之前的 left / right。
 pub fn Edges(comptime T: type) type {
@@ -30,37 +57,14 @@ pub fn Edges(comptime T: type) type {
         left: T = .unset,
 
         const Self = @This();
+        const groups: [2]Group = .{ .{ "x", .{ "left", "right" } }, .{ "y", .{ "top", "bottom" } } };
 
         pub fn mergeFrom(self: *Self, o: Self) void {
-            if (isSet(o.all)) self.* = .{ .all = o.all };
-            if (isSet(o.x)) {
-                self.x = o.x;
-                self.left = .unset;
-                self.right = .unset;
-            }
-            if (isSet(o.y)) {
-                self.y = o.y;
-                self.top = .unset;
-                self.bottom = .unset;
-            }
-            inline for (.{ "top", "right", "bottom", "left" }) |s| if (isSet(@field(o, s))) {
-                @field(self, s) = @field(o, s);
-            };
+            mergeShorthand(groups, self, o);
         }
 
-        /// 整组按字节合并之后的修正（同 mergeFrom 的规则）
         pub fn fixAfterMerge(self: *Self, o: Self) void {
-            if (isSet(o.all)) inline for (.{ "x", "y", "top", "right", "bottom", "left" }) |f| {
-                if (!isSet(@field(o, f))) @field(self, f) = .unset;
-            };
-            if (isSet(o.x)) {
-                if (!isSet(o.left)) self.left = .unset;
-                if (!isSet(o.right)) self.right = .unset;
-            }
-            if (isSet(o.y)) {
-                if (!isSet(o.top)) self.top = .unset;
-                if (!isSet(o.bottom)) self.bottom = .unset;
-            }
+            fixShorthand(groups, self, o);
         }
 
         /// 某一边最终的值：这一边 > 所在的轴 > all
@@ -88,36 +92,14 @@ pub fn Corners(comptime T: type) type {
         bottom_right: T = .unset,
 
         const Self = @This();
+        const groups: [2]Group = .{ .{ "top", .{ "top_left", "top_right" } }, .{ "bottom", .{ "bottom_left", "bottom_right" } } };
 
         pub fn mergeFrom(self: *Self, o: Self) void {
-            if (isSet(o.all)) self.* = .{ .all = o.all };
-            if (isSet(o.top)) {
-                self.top = o.top;
-                self.top_left = .unset;
-                self.top_right = .unset;
-            }
-            if (isSet(o.bottom)) {
-                self.bottom = o.bottom;
-                self.bottom_left = .unset;
-                self.bottom_right = .unset;
-            }
-            inline for (.{ "top_left", "top_right", "bottom_left", "bottom_right" }) |s| if (isSet(@field(o, s))) {
-                @field(self, s) = @field(o, s);
-            };
+            mergeShorthand(groups, self, o);
         }
 
         pub fn fixAfterMerge(self: *Self, o: Self) void {
-            if (isSet(o.all)) inline for (.{ "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right" }) |f| {
-                if (!isSet(@field(o, f))) @field(self, f) = .unset;
-            };
-            if (isSet(o.top)) {
-                if (!isSet(o.top_left)) self.top_left = .unset;
-                if (!isSet(o.top_right)) self.top_right = .unset;
-            }
-            if (isSet(o.bottom)) {
-                if (!isSet(o.bottom_left)) self.bottom_left = .unset;
-                if (!isSet(o.bottom_right)) self.bottom_right = .unset;
-            }
+            fixShorthand(groups, self, o);
         }
     };
 }

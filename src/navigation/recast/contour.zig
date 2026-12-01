@@ -348,10 +348,10 @@ fn calcAreaOfPolygon2D(verts: []const i32) i32 {
     return @divTrunc(area + 1, 2);
 }
 
-fn prev(i: usize, n: usize) usize {
+pub fn prev(i: usize, n: usize) usize {
     return if (i >= 1) i - 1 else n - 1;
 }
-fn next(i: usize, n: usize) usize {
+pub fn next(i: usize, n: usize) usize {
     return if (i + 1 < n) i + 1 else 0;
 }
 
@@ -359,10 +359,10 @@ fn area2(a: []const i32, b: []const i32, c: []const i32) i32 {
     return (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
 }
 /// c 严格在 a→b 的左边
-fn left(a: []const i32, b: []const i32, c: []const i32) bool {
+pub fn left(a: []const i32, b: []const i32, c: []const i32) bool {
     return area2(a, b, c) < 0;
 }
-fn leftOn(a: []const i32, b: []const i32, c: []const i32) bool {
+pub fn leftOn(a: []const i32, b: []const i32, c: []const i32) bool {
     return area2(a, b, c) <= 0;
 }
 fn collinear(a: []const i32, b: []const i32, c: []const i32) bool {
@@ -370,7 +370,7 @@ fn collinear(a: []const i32, b: []const i32, c: []const i32) bool {
 }
 
 /// ab 和 cd 真相交（交点在两条线段内部）
-fn intersectProp(a: []const i32, b: []const i32, c: []const i32, d: []const i32) bool {
+pub fn intersectProp(a: []const i32, b: []const i32, c: []const i32, d: []const i32) bool {
     if (collinear(a, b, c) or collinear(a, b, d) or collinear(c, d, a) or collinear(c, d, b)) return false;
     return (left(a, b, c) != left(a, b, d)) and (left(c, d, a) != left(c, d, b));
 }
@@ -382,12 +382,12 @@ fn between(a: []const i32, b: []const i32, c: []const i32) bool {
     return (a[2] <= c[2] and c[2] <= b[2]) or (a[2] >= c[2] and c[2] >= b[2]);
 }
 
-fn intersect(a: []const i32, b: []const i32, c: []const i32, d: []const i32) bool {
+pub fn intersect(a: []const i32, b: []const i32, c: []const i32, d: []const i32) bool {
     if (intersectProp(a, b, c, d)) return true;
     return between(a, b, c) or between(a, b, d) or between(c, d, a) or between(c, d, b);
 }
 
-fn vequal(a: []const i32, b: []const i32) bool {
+pub fn vequal(a: []const i32, b: []const i32) bool {
     return a[0] == b[0] and a[2] == b[2];
 }
 

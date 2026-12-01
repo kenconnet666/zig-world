@@ -10,7 +10,6 @@ pub const Vec4 = @Vector(4, f64);
 pub const IVec3 = [3]i32;
 
 pub const pi: f64 = 3.14159265358979323846264338327950288;
-pub const two_pi: f64 = 6.28318530717958647692528676655900576;
 /// 相对精度：epsilon 至少是包围盒尺度的这么多倍（上游 kPrecision）
 pub const precision: f64 = 1e-12;
 
@@ -28,11 +27,6 @@ pub fn dot2(a: Vec2, b: Vec2) f64 {
 
 pub fn cross(a: Vec3, b: Vec3) Vec3 {
     return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-}
-
-/// 二维叉积（z 分量）
-pub fn cross2(a: Vec2, b: Vec2) f64 {
-    return a[0] * b[1] - a[1] * b[0];
 }
 
 pub fn length2(a: Vec3) f64 {
@@ -60,10 +54,6 @@ pub fn safeNormalize(a: Vec3) Vec3 {
 
 pub fn isFinite(a: Vec3) bool {
     return std.math.isFinite(a[0]) and std.math.isFinite(a[1]) and std.math.isFinite(a[2]);
-}
-
-pub fn absV(a: Vec3) Vec3 {
-    return @abs(a);
 }
 
 /// 3×3 矩阵，列主序
@@ -294,10 +284,6 @@ pub fn spectralNorm(a: Mat3) f64 {
 
 pub fn next3(i: u32) u32 {
     return if (i == 2) 0 else i + 1;
-}
-
-pub fn prev3(i: u32) u32 {
-    return if (i == 0) 2 else i - 1;
 }
 
 const testing = std.testing;
