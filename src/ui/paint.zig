@@ -409,11 +409,17 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             if (side > 0) {
                 const x = box.x + l.padding.left + l.border.left + (cw - side) / 2;
                 const y = box.y + l.padding.top + l.border.top + (ch - side) / 2;
+                const turned: f32 = switch (look.rotate) {
+                    .unset, .none => 0,
+                    .quarter => std.math.pi / 2.0,
+                    .half => std.math.pi,
+                    .three_quarters => std.math.pi * 1.5,
+                };
                 const angle: f32 = if (node.props.motion.spin == .on) blk: {
                     core.motion.animating = true;
                     const period: f64 = if (o.reduced_motion) spin_period * 2 else spin_period;
                     break :blk @floatCast(@mod(o.now, period) / period * std.math.tau);
-                } else 0;
+                } else core.motion.angle(core.gpa, node.id, turned, o.now, o.reduced_motion);
                 const stroke = o.metrics.stroke.get(look.stroke);
                 canvas.vector(v, .xywh(x, y, side, side), stroke, color(fg[i], alpha[i]), angle);
             }

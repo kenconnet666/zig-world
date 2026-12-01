@@ -96,7 +96,37 @@ pub const Animator = struct {
         waves: [max_waves]?Wave = @splat(null),
         /// 上一帧是不是按着（按下的那一帧开新波纹）
         held: bool = false,
+        /// 图标的旋转（弧度）
+        turn: ?struct { from: f32, to: f32, start: f64 } = null,
     };
+
+    /// 旋转过渡的时长（vue-tsx-pro durations.sm）
+    pub const turn_duration = 0.12;
+
+    /// 节点 id 的图标这一帧转多少（弧度）：目标变了就从当前角度过渡；第一次见到直接是目标；减少动效时不过渡
+    pub fn angle(a: *Animator, gpa: std.mem.Allocator, id: u64, target: f32, now: f64, reduced: bool) f32 {
+        if (id == 0 or reduced) return target;
+        const existing = a.entries.getPtr(id);
+        // 不转、也没转过的：不建条目
+        if (target == 0 and (existing == null or existing.?.turn == null)) return 0;
+        const gop = a.entries.getOrPut(gpa, id) catch return target;
+        if (!gop.found_existing) gop.value_ptr.* = .{};
+        const e = gop.value_ptr;
+        e.seen = a.frame;
+        const tr = e.turn orelse {
+            e.turn = .{ .from = target, .to = target, .start = now };
+            return target;
+        };
+        const x: f32 = @floatCast((now - tr.start) / turn_duration);
+        const current = if (x >= 1) tr.to else tr.from + (tr.to - tr.from) * ease(.standard, x);
+        if (tr.to != target) {
+            e.turn = .{ .from = current, .to = target, .start = now };
+            a.animating = true;
+            return current;
+        }
+        if (x < 1) a.animating = true;
+        return current;
+    }
 
     /// 同时存在的波纹最多几圈（连续点击时旧的还在淡出）
     pub const max_waves = 3;

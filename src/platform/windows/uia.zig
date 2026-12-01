@@ -425,7 +425,7 @@ fn controlType(role: model.Role) i32 {
         .progressbar, .meter => ControlType.progress_bar,
         .tooltip => ControlType.tooltip,
         .separator => ControlType.separator,
-        .banner, .navigation, .main, .complementary => ControlType.group,
+        .banner, .navigation, .main, .complementary, .region => ControlType.group,
     };
 }
 

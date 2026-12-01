@@ -174,6 +174,8 @@ pub const Look = struct {
     decoration: t.Decoration = .unset,
     /// 矢量图标的线宽
     stroke: t.Stroke = .unset,
+    /// 矢量图标转多少（变化时 120ms 过渡，同 vue-tsx-pro disclosureStyles）
+    rotate: t.Rotate = .unset,
     /// 滚动容器的浮层滚动条什么时候显示（没写是 hover）
     scrollbar: t.ScrollbarMode = .unset,
 
@@ -195,6 +197,8 @@ pub const LookState = struct {
     ring: t.Color = .unset,
     opacity: t.Opacity = .unset,
     decoration: t.Decoration = .unset,
+    /// 展开时箭头翻转（open 状态）
+    rotate: t.Rotate = .unset,
 };
 
 /// 改了要重新排文字
