@@ -41,11 +41,12 @@ const pages = struct {
     const descriptions = @import("pages/descriptions.zig");
     const stat = @import("pages/stat.zig");
     const timeline = @import("pages/timeline.zig");
+    const breadcrumbs = @import("pages/breadcrumbs.zig");
     const progress = @import("pages/progress.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, alert, progress, skeleton, toast, accordion, descriptions, stat, timeline, slider };
+pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, accordion, descriptions, stat, timeline, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -67,6 +68,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
+    .breadcrumbs = .{ .title = "Breadcrumbs 面包屑与步骤条", .group = "导航", .desc = "面包屑（Breadcrumbs）表示当前页在层级里的位置；步骤条（Steps）表示多步流程里的位置，已完成的步骤可以点回去。", .vue = "/components/breadcrumbs" },
     .timeline = .{ .title = "Timeline 时间线", .group = "展示", .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
     .stat = .{ .title = "Stat 统计数值", .group = "展示", .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
     .descriptions = .{ .title = "Descriptions 描述列表", .group = "展示", .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
@@ -183,6 +185,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .descriptions => pages.descriptions.render(g),
             .stat => pages.stat.render(g),
             .timeline => pages.timeline.render(g),
+            .breadcrumbs => pages.breadcrumbs.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
