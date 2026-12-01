@@ -13,6 +13,7 @@ const core_lib = @import("core");
 const gfx2d = @import("gfx2d");
 const props = @import("style/props.zig");
 const layout = @import("layout/root.zig");
+const text_edit = @import("text_edit.zig");
 
 pub const Div = props.Div;
 pub const Flags = props.Flags;
@@ -41,11 +42,19 @@ pub const Node = struct {
     vector: ?*const gfx2d.Vector = null,
     /// 浮层的根贴着哪个节点定位（元素 id；0 是逻辑上的父节点）：提示、菜单贴着触发器，而它们不是触发器的孩子（`El.anchorTo`）
     anchor: u64 = 0,
+    /// 可编辑的文字（输入框的输入区）：绘制画选区底色和光标，并记下字符边界的位置（下一帧点击定位光标用，`Core.textIndexAt`）
+    edit: ?EditMark = null,
     /// 多数节点直接指向配方缓存里的属性（8 字节、不复制）；有覆盖时才在帧 arena 里合成一份
     props: *const Div,
 };
 
 pub const no_parent = std.math.maxInt(u32);
+
+/// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）
+pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false };
+
+/// 上一帧画出来的可编辑文字：各码点边界的字节偏移和屏幕 x（物理像素）
+pub const TextHit = struct { offsets: []const u32, xs: []const f32 };
 
 /// 以元素 id 为键的表：id 已经是均匀的散列值，直接当桶的散列用
 const IdContext = struct {
@@ -89,6 +98,9 @@ pub const Input = struct {
     arrow: [2]i2 = .{ 0, 0 },
     /// 焦点是这一帧按方向键移过来的（单选组：方向键移到哪个就选哪个，Tab 进来不选，同原生 radio）
     focus_by_arrow: bool = false,
+    /// 这一帧的编辑键（←→ Home End 退格 Delete Ctrl+A/C/X/V）和粘贴的文字：焦点所在的输入框用（ui/text_edit.zig）
+    edits: []const text_edit.Press = &.{},
+    paste: []const u8 = "",
     /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
     escape: bool = false,
 
@@ -146,6 +158,9 @@ pub const Core = struct {
     /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
     escape_owner: u64 = 0,
     escape_next: u64 = 0,
+    /// 上一帧画出来的可编辑文字的字符边界（按节点 id）：绘制时记下，内存在 text_hit_arena 里，每次绘制重来
+    text_hits: std.AutoHashMapUnmanaged(u64, TextHit) = .empty,
+    text_hit_arena: ?std.heap.ArenaAllocator = null,
     /// 组件要把焦点移到哪（弹层打开时进去、关闭后回到触发器）：这一帧构建时记下，下一帧算输入时按这一帧的树生效
     focus_request: FocusRequest = .none,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
@@ -188,6 +203,7 @@ pub const Core = struct {
         ui.motion.deinit(ui.gpa);
         ui.scrollbars.deinit(ui.gpa);
         ui.last_rects.deinit(ui.gpa);
+        if (ui.text_hit_arena) |*a| a.deinit();
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }
@@ -228,6 +244,25 @@ pub const Core = struct {
     /// 按上一帧的视口算；窗口改大小时宿主本来就要重画，改变在下一帧生效
     pub fn viewportAtLeast(ui: *const Core, size: Size) bool {
         return ui.media.width_rem >= ui.media.size_rem.get(size);
+    }
+
+    /// 屏幕 x（物理像素）落在节点 id 的可编辑文字的哪个字节偏移（最近的码点边界）；上一帧没画过它时是 null
+    pub fn textIndexAt(ui: *const Core, id: u64, x: f32) ?u32 {
+        const h = ui.text_hits.get(id) orelse return null;
+        if (h.offsets.len == 0) return null;
+        var best: usize = 0;
+        for (h.xs, 0..) |bx, i| if (@abs(bx - x) < @abs(h.xs[best] - x)) {
+            best = i;
+        };
+        return h.offsets[best];
+    }
+
+    /// 绘制开始时调：清掉上一次记下的字符边界，返回这次记录用的分配器
+    pub fn beginTextHits(ui: *Core) std.mem.Allocator {
+        if (ui.text_hit_arena == null) ui.text_hit_arena = .init(ui.gpa);
+        _ = ui.text_hit_arena.?.reset(.retain_capacity);
+        ui.text_hits = .empty;
+        return ui.text_hit_arena.?.allocator();
     }
 
     pub const FocusRequest = union(enum) { none, node: u64, first_in: u64, last_in: u64 };
@@ -707,6 +742,15 @@ pub fn El(comptime C: type) type {
                 if (n.id == target) return true;
             }
             return false;
+        }
+
+        /// 子树里有节点悬停 / 有焦点时，自己也算悬停 / 显示焦点环（同 CSS 的 :hover 冒泡和 :focus-within：输入框的外壳跟着里面的输入区）。
+        /// 建完子树、关闭之前调
+        pub fn reflectChildren(el: Self) void {
+            const in = el.core.input;
+            var n = el.node();
+            if (in.hovered != 0 and el.contains(in.hovered)) n.flags.hovered = true;
+            if (in.focused != 0 and el.contains(in.focused)) n.flags.focus_visible = true;
         }
 
         pub fn setDisabled(el: Self, disabled: bool) void {

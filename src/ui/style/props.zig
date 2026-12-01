@@ -168,6 +168,8 @@ pub const Look = struct {
     radius: Corners(t.Radius) = .{},
     shadow: t.Elevation = .unset,
     ring: t.Color = .unset,
+    /// 焦点环画在哪（没写是 outside）
+    ring_place: t.RingPlace = .unset,
     opacity: t.Opacity = .unset,
     decoration: t.Decoration = .unset,
     /// 矢量图标的线宽

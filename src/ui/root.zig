@@ -43,6 +43,8 @@ pub const Placement = tokens.Placement;
 pub const Layer = tokens.Layer;
 /// 浮层贴锚点定位的纯函数（自己画贴着东西的浮层、测试看箭头的一侧时用）
 pub const floating = @import("floating.zig");
+/// 单行文字的编辑（光标、选区、编辑键）：输入框组件用
+pub const text_edit = @import("text_edit.zig");
 pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
@@ -129,4 +131,5 @@ test {
     _ = @import("line_break.zig");
     _ = @import("inline_flow.zig");
     _ = floating;
+    _ = text_edit;
 }

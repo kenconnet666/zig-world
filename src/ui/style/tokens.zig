@@ -95,6 +95,9 @@ pub const LineHeight = enum(u4) { unset, none, tight, snug, normal, relaxed };
 pub const TextAlign = enum(u4) { unset, start, center, end };
 
 pub const Elevation = enum(u4) { unset, none, sm, md, lg };
+/// 焦点环画在哪（同 vue-tsx-pro focusRingStyles）：outside 离边框 2px（默认，visible / tight），within 压住 1px 的边框（输入框外壳），
+/// inset 画在元素里面（外层会裁掉外面的环：滚动区、标签页面板）
+pub const RingPlace = enum(u4) { unset, outside, within, inset };
 pub const Opacity = enum(u4) { unset, full, muted, disabled, hidden };
 pub const Decoration = enum(u4) { unset, none, underline, strikethrough };
 /// 边框画在哪几边（没写是四边）：x 是左右、y 是上下；只有一边的：顶栏的下边线、侧栏的竖线、表格的行线

@@ -55,6 +55,22 @@ fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").typ
     canvas.fillVector(&.{ .size = 2 * h, .cmds = &inner }, sq, bg, angle);
 }
 
+/// 记下可编辑文字各码点边界的字节偏移和 x（下一帧点击定位光标：`Core.textIndexAt`）
+fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
+    const a = (core.text_hit_arena orelse return).allocator();
+    var offsets: std.ArrayList(u32) = .empty;
+    var xs: std.ArrayList(f32) = .empty;
+    var i: usize = 0;
+    while (true) {
+        offsets.append(a, @intCast(i)) catch return;
+        xs.append(a, x0 + text.width(node.text[0..i], style)) catch return;
+        if (i >= node.text.len) break;
+        i += std.unicode.utf8ByteSequenceLength(node.text[i]) catch 1;
+        i = @min(i, node.text.len);
+    }
+    core.text_hits.put(a, node.id, .{ .offsets = offsets.items, .xs = xs.items }) catch {};
+}
+
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
     const nodes = core.nodes.items;
@@ -71,6 +87,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好；文字色继承的是父节点这一帧显示的颜色
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
     core.motion.beginFrame();
+    _ = core.beginTextHits();
     defer core.motion.endFrame(a);
     defer scrollbar.sweep(core, a);
     for (nodes, 0..) |node, i| {
@@ -271,8 +288,13 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
         // 焦点环：边框外 offset 处一圈 width 宽的描边
         if (look.ring != .unset) {
-            const off = o.metrics.focus_ring_offset * scale;
             const w = o.metrics.focus_ring_width * scale;
+            const off = switch (look.ring_place) {
+                .unset, .outside => o.metrics.focus_ring_offset * scale,
+                // 压住 1px 的边框（同对面 within 的 outline-offset: -1px）
+                .within => -1 * scale,
+                .inset => -w,
+            };
             const grow = off + w;
             var rr = radii;
             inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| {
@@ -296,7 +318,18 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             // 排版把尺寸取整到像素，内容宽可能比量文字时窄不到 1 像素：多给 1 像素，免得折出量的时候没有的行（同行内段落的余量）
             draw_box.w += 1;
             if (arranged.nowrap[i]) draw_box.w = std.math.floatMax(f32) / 4;
-            o.text.draw(canvas, node.text, draw_box, arranged.text_style[i], text_color);
+            const style = arranged.text_style[i];
+            // 可编辑的文字：选区底色在文字下面，光标在上面；记下各码点边界的 x（单行）
+            if (node.edit) |e| {
+                const line = style.size * style.line_height;
+                const top = content.y + @max(0, (content.h - line) / 2);
+                const xa = content.x + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
+                const xc = content.x + o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
+                if (e.anchor != e.caret) canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.accent), alpha[i] * 0.3), 0);
+                o.text.draw(canvas, node.text, draw_box, style, text_color);
+                if (e.caret_visible) canvas.fillRect(.xywh(@round(xc), top, @max(1, scale), line), text_color, 0);
+                recordTextHit(core, node, content.x, style, o.text);
+            } else o.text.draw(canvas, node.text, draw_box, style, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
                 const size = o.text.measure(node.text, arranged.text_style[i], content.w);
                 const y = content.y + (if (look.decoration == .underline) size.height * 0.92 else size.height * 0.55);

@@ -113,7 +113,7 @@ pub const Found = struct {
     }
 };
 
-pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down, escape };
+pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down, escape, backspace, delete, home, end, select_all };
 
 pub const Options = struct {
     /// 视口（物理像素）
@@ -268,6 +268,11 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             try h.frameWith(.{ .typed = s });
         }
 
+        /// 粘贴（同 Ctrl+V）：一帧
+        pub fn paste(h: *Self, s: []const u8) !void {
+            return h.frameWith(.{ .edits = &.{.{ .key = .paste }}, .paste = s });
+        }
+
         /// 按一下键：一帧；空格是按下、松开两帧（松开那一帧触发，同原生按钮）
         pub fn press(h: *Self, key: Key) !void {
             if (key == .space) {
@@ -279,8 +284,14 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .shift_tab => .{ .tab = -1 },
                 .enter => .{ .enter = true },
                 .space => unreachable,
-                .left => .{ .arrow = .{ -1, 0 } },
-                .right => .{ .arrow = .{ 1, 0 } },
+                // ←→ 同时是焦点导航和编辑键（同宿主）
+                .left => .{ .arrow = .{ -1, 0 }, .edits = &.{.{ .key = .left }} },
+                .right => .{ .arrow = .{ 1, 0 }, .edits = &.{.{ .key = .right }} },
+                .backspace => .{ .edits = &.{.{ .key = .backspace }} },
+                .delete => .{ .edits = &.{.{ .key = .delete }} },
+                .home => .{ .edits = &.{.{ .key = .home }} },
+                .end => .{ .edits = &.{.{ .key = .end }} },
+                .select_all => .{ .edits = &.{.{ .key = .select_all }} },
                 .up => .{ .arrow = .{ 0, -1 } },
                 .down => .{ .arrow = .{ 0, 1 } },
                 .escape => .{ .escape = true },
