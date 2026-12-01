@@ -268,6 +268,8 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
      （静态形状按瓦片喂给 pipeline，物体动了只重建覆盖到的瓦片）。
   3. 组件库：先做编辑器要用的核心集，每个和 vue-tsx-pro 一一对照（写法不同），注意网页里 attr、DOM、CSS 这些隐藏的属性；
      样式用截图并排比对齐；清单按 components.md 的推荐做（用户看过同意，实际用起来不够再加）。
+     不照抄 Rust 版，按 Zig 的长处做；发现 vue-tsx-pro 的问题一起改。
+  4. 要做正式的桌面文档站：和 vue-tsx-pro 一样只用组件库的组件搭，不自己画基础组件和样式（可以先临时、后期改）。
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
   顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（2026-12-01：
   N1～N5 完成，见 design/navigation.md）→ 组件库。

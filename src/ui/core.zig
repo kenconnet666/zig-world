@@ -70,6 +70,11 @@ pub const Input = struct {
     assign: Assign = .{},
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
     time: f64 = 0,
+    /// 按下的位置（物理像素）；按着的是键盘（空格）时 press_keyboard 为真。波纹从这里（键盘从中心）开始
+    press_point: [2]f32 = .{ 0, 0 },
+    press_keyboard: bool = false,
+    /// 这一帧被 Enter 激活的节点：没有按着的状态，波纹从中心闪一下
+    flash: u64 = 0,
 
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };

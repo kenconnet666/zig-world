@@ -222,6 +222,8 @@ pub const Motion = struct {
     exit: t.Effect = .unset,
     /// 一直匀速转（加载指示）；减少动效时转慢一倍（不停：转本身就是“还在加载”）
     spin: t.Switch = .unset,
+    /// 按下时的波纹（从按下处扩散、松开后淡出）；不可用时没有
+    ripple: t.Switch = .unset,
 };
 
 /// 状态样式：只能改 look 的子集，悬停、按下不会重新排版

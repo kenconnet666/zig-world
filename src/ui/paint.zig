@@ -126,6 +126,20 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             });
         }
 
+        // 波纹：从按下处（键盘从中心）扩到最远的角，按宿主的圆角裁，颜色是文字色的 22%（同 vue-tsx-pro utils/dom/ripple）。
+        // 画在底色上、内容下（网页里波纹是定位元素，盖在文字上；同色的 22% 叠在文字上看不出差别，自己定的）
+        if (node.props.motion.ripple == .on and !node.flags.disabled) {
+            const in = &core.input;
+            const held = node.flags.pressed and (in.press_keyboard or node.flags.hovered);
+            const flash = in.flash == node.id and node.id != 0;
+            const origin: [2]f32 = if (in.press_keyboard or flash) .{ box.w / 2, box.h / 2 } else .{ in.press_point[0] - box.x, in.press_point[1] - box.y };
+            var buf: [motion.Animator.max_waves]motion.Animator.RippleSample = undefined;
+            for (core.motion.ripples(core.gpa, node.id, o.now, held, flash, origin, o.reduced_motion, &buf)) |w| {
+                const far = @sqrt(@max(w.origin[0], box.w - w.origin[0]) * @max(w.origin[0], box.w - w.origin[0]) + @max(w.origin[1], box.h - w.origin[1]) * @max(w.origin[1], box.h - w.origin[1]));
+                canvas.ripple(r, radii, w.origin, far * w.progress, color(fg[i], alpha[i] * 0.22 * w.opacity));
+            }
+        }
+
         // 焦点环：边框外 offset 处一圈 width 宽的描边
         if (look.ring != .unset) {
             const off = o.metrics.focus_ring_offset * scale;
@@ -321,6 +335,46 @@ test "进入效果：第一次画到时看不见，200 ms 里淡入并从 95% �
     try tst.expect(mw < dw and mw > dw * 0.94);
     try tst.expectApproxEqAbs((mid.rect[0] + mid.rect[2]) / 2, (done.rect[0] + done.rect[2]) / 2, 0.01);
     try tst.expect(!c.motion.animating);
+}
+
+test "波纹：按住时从按下处画出一圈（文字色 22%），半径随时间变大；松开后淡出消失" {
+    const gpa = std.testing.allocator;
+    var c: Core = .init(gpa);
+    defer c.deinit();
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    const m: values.Metrics = .{};
+    const backend = FixedText.backend;
+    const Frame = struct {
+        /// 画一帧，返回波纹图元的半径（没画返回 null）
+        fn run(core: *Core, cv: *gfx2d.Canvas, mm: *const values.Metrics, be: arrange_mod.TextBackend, held: bool, now: f64) !?f32 {
+            var id: u64 = 0;
+            for (0..2) |pass| {
+                const on = held and pass == 1;
+                core.beginFrame(.{ .hovered = if (on) id else 0, .pressed = if (on) id else 0, .press_point = .{ 10, 10 } });
+                const p: TestHover.Props = .{ .motion = .{ .ripple = .on }, .look = .{ .foreground = .text } };
+                const el = core.open(TestHover, "box", &p, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+                id = el.id();
+                el.close();
+                core.endFrame();
+            }
+            const r = try arrange_mod.arrange(core, .{ .width = 200, .height = 200 }, mm, be);
+            cv.begin(200, 200);
+            try paint(core, r, cv, .{ .metrics = mm, .text = be, .now = now });
+            // 波纹是 rect 图元里 info[3] == 1 的那种（params[2] 是半径）
+            for (cv.prims.items) |pr| if (pr.info[3] == 1 and pr.params[2] > 0) return pr.params[2];
+            return null;
+        }
+    };
+    const tst = std.testing;
+    try tst.expectEqual(@as(?f32, null), try Frame.run(&c, &canvas, &m, backend, false, 0));
+    _ = try Frame.run(&c, &canvas, &m, backend, true, 1.0); // 按下的那一帧半径是 0
+    const early = (try Frame.run(&c, &canvas, &m, backend, true, 1.05)).?;
+    const late = (try Frame.run(&c, &canvas, &m, backend, true, 1.4)).?;
+    try tst.expect(early < late);
+    try tst.expect(c.motion.animating == false);
+    _ = (try Frame.run(&c, &canvas, &m, backend, false, 1.5)).?; // 刚松开：还在，开始淡出
+    try tst.expectEqual(@as(?f32, null), try Frame.run(&c, &canvas, &m, backend, false, 1.8));
 }
 
 test "圆角：档位按字号换算，full 是短边的一半，具体的角盖过边和全部" {

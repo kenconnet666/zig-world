@@ -86,12 +86,70 @@ pub const Animator = struct {
     frame: u64 = 0,
 
     const Track = struct { from: Rgba, to: Rgba, start: f64, duration: f32, easing: t.Easing };
+    /// 一圈波纹：origin 是节点局部坐标（物理像素）
+    const Wave = struct { origin: [2]f32, start: f64, released: ?f64 = null };
     const Entry = struct {
         tracks: [4]?Track = @splat(null),
         /// 第一次画到的时间（进入效果从这时开始）
         appeared: ?f64 = null,
         seen: u64 = 0,
+        waves: [max_waves]?Wave = @splat(null),
+        /// 上一帧是不是按着（按下的那一帧开新波纹）
+        held: bool = false,
     };
+
+    /// 同时存在的波纹最多几圈（连续点击时旧的还在淡出）
+    pub const max_waves = 3;
+    /// 扩散时长（vue-tsx-pro durations.lg，标准缓动）、松开后淡出时长（durations.md，退出缓动）
+    pub const ripple_expand = 0.3;
+    pub const ripple_fade = 0.2;
+
+    /// 这一帧要画的一圈波纹：progress 0～1 是半径占最大半径的比例（已按缓动），opacity 是淡出的系数
+    pub const RippleSample = struct { origin: [2]f32, progress: f32, opacity: f32 };
+
+    /// 节点 id 的波纹：held 由假变真时在 origin 开一圈（flash 时开一圈马上松开：Enter 激活），松开后淡出、淡完去掉。
+    /// 减少动效时没有扩散和淡出过程（按下时直接铺满、松开就没有，同 vue-tsx-pro 的时长 token 变 0）。写进 out，返回要画的那几圈
+    pub fn ripples(a: *Animator, gpa: std.mem.Allocator, id: u64, now: f64, held: bool, flash: bool, origin: [2]f32, reduced: bool, out: *[max_waves]RippleSample) []RippleSample {
+        if (id == 0) return out[0..0];
+        const existing = a.entries.getPtr(id);
+        // 没按、也没有正在淡出的：不建条目（绝大多数节点走这里）
+        if (existing == null and !held and !flash) return out[0..0];
+        const gop = a.entries.getOrPut(gpa, id) catch return out[0..0];
+        if (!gop.found_existing) gop.value_ptr.* = .{};
+        const e = gop.value_ptr;
+        e.seen = a.frame;
+        if ((held and !e.held) or flash) {
+            // 空位，没有就替掉最早的
+            var slot: usize = 0;
+            for (e.waves, 0..) |w, i| {
+                if (w == null) {
+                    slot = i;
+                    break;
+                }
+                if (w.?.start < e.waves[slot].?.start) slot = i;
+            }
+            e.waves[slot] = .{ .origin = origin, .start = now, .released = if (flash and !held) now else null };
+        }
+        e.held = held;
+        var n: usize = 0;
+        for (&e.waves) |*slot| {
+            const w = &(slot.* orelse continue);
+            if (!held and w.released == null) w.released = now;
+            const progress: f32 = if (reduced) 1 else ease(.standard, @floatCast((now - w.start) / ripple_expand));
+            var opacity: f32 = 1;
+            if (w.released) |r| {
+                if (reduced or now - r >= ripple_fade) {
+                    slot.* = null;
+                    continue;
+                }
+                opacity = 1 - ease(.exit, @floatCast((now - r) / ripple_fade));
+            }
+            out[n] = .{ .origin = w.origin, .progress = progress, .opacity = opacity };
+            n += 1;
+            if (progress < 1 or w.released != null) a.animating = true;
+        }
+        return out[0..n];
+    }
 
     /// 进入效果的进度（0～1，已按缓动曲线）：节点第一次画到时从 0 开始
     pub fn enterProgress(a: *Animator, gpa: std.mem.Allocator, id: u64, now: f64, duration: f32, easing: t.Easing) f32 {
@@ -155,6 +213,33 @@ pub const Animator = struct {
         for (stale.items) |id| _ = a.entries.remove(id);
     }
 };
+
+test "波纹：按下的那一帧开一圈，300ms 扩到头；松开后 200ms 淡完去掉；减少动效时没有过程；Enter 闪一下" {
+    const gpa = std.testing.allocator;
+    var a: Animator = .{};
+    defer a.deinit(gpa);
+    var out: [Animator.max_waves]Animator.RippleSample = undefined;
+    try std.testing.expectEqual(@as(usize, 0), a.ripples(gpa, 9, 0, false, false, .{ 0, 0 }, false, &out).len);
+    var s = a.ripples(gpa, 9, 1.0, true, false, .{ 5, 6 }, false, &out);
+    try std.testing.expectEqual(@as(usize, 1), s.len);
+    try std.testing.expectEqual(@as(f32, 0), s[0].progress);
+    s = a.ripples(gpa, 9, 1.15, true, false, .{ 99, 99 }, false, &out);
+    try std.testing.expect(s[0].progress > 0.5 and s[0].progress < 1); // 按着不开新的，原点不变
+    try std.testing.expectEqual([2]f32{ 5, 6 }, s[0].origin);
+    s = a.ripples(gpa, 9, 1.4, false, false, .{ 0, 0 }, false, &out);
+    try std.testing.expectEqual(@as(f32, 1), s[0].progress);
+    try std.testing.expectEqual(@as(f32, 1), s[0].opacity); // 刚松开
+    s = a.ripples(gpa, 9, 1.5, false, false, .{ 0, 0 }, false, &out);
+    try std.testing.expect(s[0].opacity < 1 and s[0].opacity > 0);
+    try std.testing.expectEqual(@as(usize, 0), a.ripples(gpa, 9, 1.61, false, false, .{ 0, 0 }, false, &out).len);
+    // 减少动效：按下就铺满，松开就没有
+    try std.testing.expectEqual(@as(f32, 1), a.ripples(gpa, 9, 2, true, false, .{ 0, 0 }, true, &out)[0].progress);
+    try std.testing.expectEqual(@as(usize, 0), a.ripples(gpa, 9, 2.01, false, false, .{ 0, 0 }, true, &out).len);
+    // Enter：开一圈马上松开，淡出完了就没有
+    try std.testing.expectEqual(@as(usize, 1), a.ripples(gpa, 9, 3, false, true, .{ 0, 0 }, false, &out).len);
+    try std.testing.expectEqual(@as(usize, 1), a.ripples(gpa, 9, 3.1, false, false, .{ 0, 0 }, false, &out).len);
+    try std.testing.expectEqual(@as(usize, 0), a.ripples(gpa, 9, 3.21, false, false, .{ 0, 0 }, false, &out).len);
+}
 
 test "缓动：两端固定、单调；standard 先快后慢" {
     try std.testing.expectEqual(@as(f32, 0), ease(.standard, 0));

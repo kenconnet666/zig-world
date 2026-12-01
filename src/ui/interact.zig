@@ -66,6 +66,9 @@ pub const Interaction = struct {
     pressed: u64 = 0,
     /// 空格按着时的焦点节点（显示按下状态，松开时焦点还在它上面就是一次点击）
     key_pressed: u64 = 0,
+    /// 最近一次按下的位置（物理像素）和是不是键盘按的（波纹从按下处或者中心开始）
+    press_point: [2]f32 = .{ 0, 0 },
+    press_keyboard: bool = false,
     focused: u64 = 0,
     /// 焦点是键盘移过来的（显示焦点环）
     focus_visible: bool = false,
@@ -140,6 +143,8 @@ pub const Interaction = struct {
         var clicked: u64 = 0;
         if (p.down and !p.was_down) {
             s.pressed = hovered;
+            s.press_point = .{ p.x, p.y };
+            s.press_keyboard = false;
             // 按下即聚焦（点不可聚焦的地方取消焦点）；鼠标点出来的焦点不显示焦点环
             s.focused = if (findFocusable(core, hovered) != null) hovered else 0;
             s.focus_visible = false;
@@ -152,18 +157,23 @@ pub const Interaction = struct {
         // 键盘激活只对非文字框的焦点节点（文字框自己处理 Enter、空格是字）
         const activatable = s.focused != 0 and if (findFocusable(core, s.focused)) |n| n.props.a11y.role != .textbox else false;
         if (s.key_pressed != 0 and s.key_pressed != s.focused) s.key_pressed = 0;
+        var flash: u64 = 0;
         if (keys.enter and activatable) {
             clicked = s.focused;
             enter = false;
+            flash = s.focused;
         }
-        if (keys.space_down and activatable) s.key_pressed = s.focused;
+        if (keys.space_down and activatable) {
+            s.key_pressed = s.focused;
+            s.press_keyboard = true;
+        }
         if (keys.space_up) {
             if (s.key_pressed != 0 and s.key_pressed == s.focused) clicked = s.focused;
             s.key_pressed = 0;
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash };
     }
 };
 

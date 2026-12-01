@@ -15,7 +15,7 @@
 //!   转圈时内容透明但保留宽度和读屏名称
 //!
 //! 和 vue-tsx-pro 的不同（写法）：没有包住图标和文字的 content 部件（加载时直接把各部件设成透明）；
-//! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）。还没做：按下的波纹。
+//! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）；关波纹写 `.motion = .{ .ripple = .off }`（不另设 ripple）。
 const ui = @import("ui");
 const Ui = @import("root.zig").Ui;
 const icon_mod = @import("icon.zig");
@@ -92,7 +92,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .text = .{ .weight = .medium, .line_height = .tight, .wrap = .off },
             .input = .{ .focusable = .on, .cursor = .pointer },
             .a11y = .{ .role = .button },
-            .motion = .{ .transition = .colors, .duration = .fast },
+            // 按下的波纹默认开（同 vue-tsx-pro）；全站关掉在主题里写 button.motion.ripple = off，单个按钮同样写在参数里
+            .motion = .{ .transition = .colors, .duration = .fast, .ripple = .on },
             .states = .{ .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
         // 图标是装饰：读屏只念文字

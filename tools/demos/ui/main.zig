@@ -121,11 +121,17 @@ pub fn main(init: std.process.Init) !void {
     var theme_path: ?[]const u8 = null;
     var force_tip = false;
     var page: panel.Ctx.Page = .material;
+    // `--hold x,y`：第 5 帧起在这个位置（逻辑像素）按住主按钮（截图看按下的样子、波纹）
+    var hold: ?[2]f32 = null;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
+        if (std.mem.eql(u8, arg, "--hold") and i + 1 < args.len) {
+            var it = std.mem.splitScalar(u8, args[i + 1], ',');
+            hold = .{ try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold), try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold) };
+        }
         if (std.mem.eql(u8, arg, "--page") and i + 1 < args.len) page = std.meta.stringToEnum(panel.Ctx.Page, args[i + 1]) orelse return error.UnknownPage;
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
@@ -236,6 +242,11 @@ pub fn main(init: std.process.Init) !void {
                 .pixels => |px| px[1] / 40,
             },
             else => {},
+        };
+        if (hold) |hp| if (frame_count >= 5) {
+            pointer.x = hp[0] * w.scaleFactor();
+            pointer.y = hp[1] * w.scaleFactor();
+            pointer.down = true;
         };
         const now = std.Io.Clock.awake.now(io);
         const elapsed = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
