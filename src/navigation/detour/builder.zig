@@ -271,7 +271,8 @@ pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) 
         for (0..poly_count) |i| detail_tri_count += polyVertCount(params.polys[i * nvp * 2 ..], nvp) - 2;
     }
 
-    const bv_node_count: usize = if (params.build_bv_tree) poly_count * 2 else 0;
+    // n 个叶子的满二叉树正好 2n − 1 个节点（上游留 2n 个，多出的全 0 节点遍历时是「多边形 0、包围盒在瓦片原点」的叶子）
+    const bv_node_count: usize = if (params.build_bv_tree and poly_count > 0) poly_count * 2 - 1 else 0;
     const header_value: nm.MeshHeader = .{
         .magic = nm.navmesh_magic,
         .version = nm.navmesh_version,
@@ -408,7 +409,10 @@ pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) 
         }
     }
 
-    if (params.build_bv_tree) _ = try createBVTree(gpa, params, tile.bv_tree);
+    if (bv_node_count > 0) {
+        const built = try createBVTree(gpa, params, tile.bv_tree);
+        std.debug.assert(built == bv_node_count);
+    }
 
     // 离网连接
     n = 0;

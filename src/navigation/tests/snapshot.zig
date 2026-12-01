@@ -22,11 +22,12 @@ const Snapshot = struct {
     tile_cache: u64,
 };
 
-/// 2026-12-01 删对照层前算的（各部分当时都和 C++ 版逐位一致）
+/// 2026-12-01 删对照层前算的（各部分当时都和 C++ 版逐位一致）。
+/// 同日 BV 树不再多留一个节点：只有 tiles 变了（数据少 16 字节），查询、群体、TileCache（不建 BV 树）的结果没变
 const expected = [_]Snapshot{
-    .{ .tiles = 0xa8c8effa0f7b135, .queries = 0xc44da1461b834d60, .crowd = 0x7eb560699b9446aa, .tile_cache = 0xd60ff9789da147b2 }, // dungeon
-    .{ .tiles = 0xeacd2bd3a8b0cea3, .queries = 0xf187b91f2c465017, .crowd = 0xc9f5e835280bec4c, .tile_cache = 0xb57e85074522ae32 }, // nav_test
-    .{ .tiles = 0x399d17bffd80dfe2, .queries = 0xa37768ea0d604e50, .crowd = 0x2ce37655f55d7952, .tile_cache = 0xe6e663cdad2c60ab }, // undulating
+    .{ .tiles = 0x5aae4ba56e8515d, .queries = 0xc44da1461b834d60, .crowd = 0x7eb560699b9446aa, .tile_cache = 0xd60ff9789da147b2 }, // dungeon
+    .{ .tiles = 0xc787125e8922d263, .queries = 0xf187b91f2c465017, .crowd = 0xc9f5e835280bec4c, .tile_cache = 0xb57e85074522ae32 }, // nav_test
+    .{ .tiles = 0xdd6a3a8373c43862, .queries = 0xa37768ea0d604e50, .crowd = 0x2ce37655f55d7952, .tile_cache = 0xe6e663cdad2c60ab }, // undulating
 };
 
 /// 按值的字节累进哈希（只给没有填充的类型用：数、数组、切片）

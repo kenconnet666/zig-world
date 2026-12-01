@@ -161,7 +161,7 @@ test "Detour：建瓦片数据、加载成单瓦片网格，连接和多边形�
     defer nav.deinit();
     const tile = &nav.tiles[0];
     try testing.expectEqual(m.pmesh.npolys, tile.polys.len);
-    try testing.expectEqual(2 * m.pmesh.npolys, tile.bv_tree.len);
+    try testing.expectEqual(2 * m.pmesh.npolys - 1, tile.bv_tree.len);
     const base = nav.polyRefBase(tile);
     for (tile.polys, 0..) |*p, i| {
         // 每条内部边恰好一条连接，指向那个邻居
@@ -257,8 +257,9 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     try testing.expect(sh.count >= 1);
     const local = try q.findLocalNeighbourhood(a.ref, a.pt, 3, &filter, &refs, null);
     try testing.expect(local.count >= 1);
-    // 整个瓦片：每个多边形都在（上游的 BV 树多留了一个全 0 节点，查询框盖到瓦片原点时多边形 0 会出现两次）
+    // 整个瓦片：每个多边形正好一次（上游的 BV 树多一个全 0 节点，查询框盖到瓦片原点时多边形 0 会出现两次）
     const qp = try q.queryPolygons(.{ 10, 0, 10 }, .{ 20, 5, 20 }, &filter, &refs);
+    try testing.expectEqual(nav.tiles[0].polys.len, qp.count);
     for (0..nav.tiles[0].polys.len) |i| try testing.expect(std.mem.indexOfScalar(dt.PolyRef, refs[0..qp.count], nav.polyRefBase(&nav.tiles[0]) | @as(dt.PolyRef, @intCast(i))) != null);
 
     // 墙
