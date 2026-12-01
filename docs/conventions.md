@@ -43,7 +43,7 @@
   - **帧内**：节点、帧内字符串（`ui.fmt`）、上下文的值，放帧 arena，下一帧开始整体释放。**帧内拿到的切片不能留到下一帧。**
   - **跨帧**：元素状态（`ui.state`）、配方缓存、文字缓存，放跨帧 arena 或各自的池。
   - **长期**：资源、实体，用**句柄（下标 + 代数）**引用，不存裸指针；过期句柄在调试构建里报错。
-- 调试构建用 `std.heap.DebugAllocator` 查泄漏、越界、二次释放；测试里用 `std.testing.allocator`。
+- 调试构建用 `std.heap.SafeAllocator`（0.17 里 `DebugAllocator` 已弃用；程序入口的 `init.gpa` 调试构建自带泄漏检查）查泄漏、越界、二次释放；测试里用 `std.testing.allocator`。
 - 界面稳定时每帧不分配：数组保留容量，arena `reset(.retain_capacity)`。
 
 ## 错误处理
