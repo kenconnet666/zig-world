@@ -4,9 +4,9 @@
 //!   _ = g.textField("名称", &name, .{ .clearable = true, .parts = .{ .clear = .{ .tone = .danger } } });
 const std = @import("std");
 const ui = @import("ui");
-const Gui = @import("root.zig").Gui;
-const button = @import("base/button.zig");
-const lucide = @import("base/lucide.zig");
+const Gui = @import("../root.zig").Gui;
+const button = @import("../base/button.zig");
+const lucide = @import("../base/lucide.zig");
 
 pub const Part = enum {
     root,
