@@ -28,6 +28,7 @@ pub const State = struct {
     material: Material = .{},
     sort: kit.data_table.Sort(Entity) = .{},
     saved: u32 = 0,
+    params_open: bool = true,
 };
 
 /// 演示浮层用的最小提示组件（正式的 Tooltip 在组件库里按 vue-tsx-pro 做，临时的）
@@ -85,7 +86,8 @@ pub fn render(st: *State, g: *kit.Gui, force_tip: bool) void {
         _ = g.button("成功", .{ .tone = .success });
         _ = g.button("警告", .{ .tone = .warning });
     }
-    if (g.collapsible("全部参数", .{ .default_open = true })) |s| {
+    const params = g.button("全部参数", .{ .variant = .ghost, .tone = .neutral, .icon_end = &kit.lucide.chevron_down, .parts = &.{ .icon_end = .{ .look = .{ .rotate = if (st.params_open) .half else .none } } } });
+    if (g.collapsible(params, &st.params_open, .{})) |s| {
         defer s.end();
         _ = g.propertyGrid("参数", &st.material, .{});
     }

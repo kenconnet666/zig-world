@@ -153,6 +153,7 @@ pub const Gui = struct {
     pub const textField = text_field.textField;
     pub const searchField = text_field.searchField;
     pub const collapsible = @import("data/collapsible.zig").collapsible;
+    pub const collapse = @import("data/collapsible.zig").collapse;
     pub const virtualList = virtual_list.virtualList;
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
