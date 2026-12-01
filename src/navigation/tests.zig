@@ -4,6 +4,7 @@ const std = @import("std");
 const rc = @import("recast/root.zig");
 const dt = @import("detour/root.zig");
 const dc = @import("crowd/root.zig");
+const tc = @import("tile_cache/root.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -293,6 +294,116 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     try testing.expectEqual(dt.SlicedState.success, st.state);
     const sliced = try q.finalizeSlicedFindPath(&path);
     try testing.expectEqual(b.ref, path[sliced.count - 1]);
+}
+
+/// TileCache 建瓦片前按区域填标志：可走的是 1
+const WalkFlags = struct {
+    pub fn process(_: *WalkFlags, _: *dt.CreateParams, areas: []u8, flags: []u16) void {
+        for (areas, flags) |a, *f| f.* = if (a == tc.walkable_area) 1 else 0;
+    }
+};
+
+/// a 到 b 拉直后的路径长度（走不到时 null）
+fn pathLength(q: *dt.Query, a: dt.V3, b: dt.V3) !?f32 {
+    const filter: dt.QueryFilter = .{};
+    const ext: dt.V3 = .{ 0.5, 1, 0.5 };
+    const na = try q.findNearestPoly(a, ext, &filter);
+    const nb = try q.findNearestPoly(b, ext, &filter);
+    if (na.ref == 0 or nb.ref == 0) return null;
+    var path: [64]dt.PolyRef = undefined;
+    const pr = try q.findPath(na.ref, nb.ref, na.pt, nb.pt, &filter, &path);
+    if (pr.detail.partial_result) return null;
+    var pts: [32]dt.V3 = undefined;
+    const sp = try q.findStraightPath(na.pt, nb.pt, path[0..pr.count], .{ .points = &pts }, 0);
+    var len: f32 = 0;
+    for (1..sp.count) |i| len += dt.common.vdist(pts[i - 1], pts[i]);
+    return len;
+}
+
+test "TileCache：场景的两层（地面和桥）压缩存进缓存、建出导航网格；放个盒子挡路后绕远，去掉后恢复" {
+    const gpa = testing.allocator;
+    var chf = try buildTestChf(gpa, .watershed);
+    defer chf.deinit(gpa);
+    var lset = try rc.buildHeightfieldLayers(gpa, &chf, 0, walkable_height);
+    defer lset.deinit(gpa);
+    try testing.expect(lset.layers.len >= 2);
+    const l0 = lset.layers[0];
+    const tw = @as(f32, @floatFromInt(l0.width)) * cs;
+    const th = @as(f32, @floatFromInt(l0.height)) * cs;
+    var nav = try dt.NavMesh.init(gpa, .{ .orig = chf.bmin, .tile_width = tw, .tile_height = th, .max_tiles = 8, .max_polys = 1 << 12 });
+    defer nav.deinit();
+    const Cache = tc.TileCache(tc.fastlz.Compressor, WalkFlags);
+    var cache = try Cache.init(gpa, .{
+        .orig = chf.bmin,
+        .cs = cs,
+        .ch = ch,
+        .width = l0.width,
+        .height = l0.height,
+        .walkable_height = walkable_height * ch,
+        .walkable_radius = 2 * cs,
+        .walkable_climb = walkable_climb * ch,
+        .max_simplification_error = 1.3,
+        .max_tiles = 8,
+        .max_obstacles = 8,
+    }, .{}, .{});
+    defer cache.deinit();
+    for (lset.layers, 0..) |l, i| {
+        const header: tc.LayerHeader = .{
+            .tx = 0,
+            .ty = 0,
+            .tlayer = @intCast(i),
+            .bmin = l.bmin,
+            .bmax = l.bmax,
+            .hmin = @intCast(l.hmin),
+            .hmax = @intCast(l.hmax),
+            .width = @intCast(l.width),
+            .height = @intCast(l.height),
+            .minx = @intCast(l.minx),
+            .maxx = @intCast(l.maxx),
+            .miny = @intCast(l.miny),
+            .maxy = @intCast(l.maxy),
+        };
+        const data = try tc.buildCompressedLayer(gpa, tc.fastlz.Compressor{}, header, l.heights, l.areas, l.cons);
+        // 压缩了
+        try testing.expect(data.len < tc.layer_header_size + l.heights.len * 3);
+        _ = cache.addTile(data, true) catch |err| {
+            gpa.free(data);
+            return err;
+        };
+    }
+    try cache.buildNavMeshTilesAt(0, 0, &nav);
+    var tiles: usize = 0;
+    for (nav.tiles) |*t| {
+        if (t.header != null) tiles += 1;
+    }
+    try testing.expectEqual(lset.layers.len, tiles);
+
+    var q = try dt.Query.init(gpa, &nav, 512);
+    defer q.deinit();
+    // 地面下边那条（z 0..5，台子在 5..9）从左走到右，差不多是直线
+    const a: dt.V3 = .{ 3, 0, 2 };
+    const b: dt.V3 = .{ 17, 0, 2 };
+    const direct = (try pathLength(&q, a, b)).?;
+    try testing.expect(direct < 14.5);
+    // 盒子堵住下边那条：只能从台子上边绕
+    const box = try cache.addBoxObstacle(.{ 9, -1, -1 }, .{ 10.5, 2, 5.5 });
+    try testing.expect(cache.obstacleByRef(box) != null);
+    var steps: usize = 0;
+    while (!try cache.update(&nav)) steps += 1;
+    try testing.expectEqual(tc.ObstacleState.processed, cache.obstacleByRef(box).?.state);
+    const around = (try pathLength(&q, a, b)).?;
+    try testing.expect(around > direct + 4);
+    // 去掉盒子：又是直线，旧编号失效
+    try cache.removeObstacle(box);
+    while (!try cache.update(&nav)) {}
+    try testing.expect(cache.obstacleByRef(box) == null);
+    const back = (try pathLength(&q, a, b)).?;
+    try testing.expectApproxEqAbs(direct, back, 1e-4);
+    // 转过的盒子和圆柱也能挡
+    _ = try cache.addOrientedBoxObstacle(.{ 9.75, 0, 2.5 }, .{ 0.8, 2, 3 }, 0.2);
+    _ = try cache.addObstacle(.{ 9.75, -0.5, 0.2 }, 1.0, 3);
+    while (!try cache.update(&nav)) {}
+    try testing.expect((try pathLength(&q, a, b)).? > direct + 4);
 }
 
 test "群体：两队角色隔着台子互相走到对面，绕开台子、不重叠；按速度走的角色在边上停住" {

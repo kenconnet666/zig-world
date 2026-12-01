@@ -163,6 +163,9 @@ pub fn build(b: *std.Build) void {
     nav_oracle.link_libcpp = true;
     recast_build.configure(b, nav_oracle);
     nav_oracle.addCSourceFile(.{ .file = b.path("src/navigation/oracle/oracle.cpp"), .flags = recast_build.cxx_flags });
+    // TileCache 对照用的 FastLZ（RecastDemo 的压缩器）
+    nav_oracle.addIncludePath(b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz"));
+    nav_oracle.addCSourceFile(.{ .file = b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz/fastlz.c"), .flags = &.{"-ffp-contract=off"} });
     nav_oracle.linkLibrary(recast_build.library(b, c.target));
     for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
         nav_oracle.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });

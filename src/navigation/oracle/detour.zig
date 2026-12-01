@@ -39,7 +39,7 @@ const Status = u32;
 
 extern fn rcd_create_tile(r: *const c.Result, p: *const TileParams, data: *?[*]u8, size: *c_int) c_int;
 extern fn rcd_free_data(data: [*]u8) void;
-extern fn rcd_navmesh_new(orig: *const V3, tile_width: f32, tile_height: f32, max_tiles: c_int, max_polys: c_int) ?*CNav;
+pub extern fn rcd_navmesh_new(orig: *const V3, tile_width: f32, tile_height: f32, max_tiles: c_int, max_polys: c_int) ?*CNav;
 extern fn rcd_navmesh_free(nav: *CNav) void;
 extern fn rcd_add_tile(nav: *CNav, data: [*]u8, size: c_int) u32;
 extern fn rcd_remove_tile(nav: *CNav, ref: u32) Status;
@@ -295,7 +295,7 @@ pub fn buildPair(gpa: Allocator, m: *const c.Mesh, off: *const OffMesh) !Pair {
 }
 
 /// 两边网格里每个瓦片的数据（含连接）一样
-fn sameNavMesh(what: []const u8, p: *const Pair) !void {
+pub fn sameNavMesh(what: []const u8, p: *const Pair) !void {
     for (p.znav.tiles, 0..) |*t, i| {
         var csize: c_int = 0;
         const cdata = rcd_tile_data(p.cnav, @intCast(i), &csize);

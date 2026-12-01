@@ -11,6 +11,9 @@
 #include "DetourCrowd.h"
 #include "DetourObstacleAvoidance.h"
 #include "DetourCommon.h"
+#include "DetourTileCache.h"
+#include "DetourTileCacheBuilder.h"
+#include "fastlz.h"
 
 extern "C" {
 
@@ -524,6 +527,66 @@ void rcd_crowd_agent(dtCrowd* c, int idx, rcd_agent_view* out) {
     }
     for (int i = 0; i < out->nsegs; ++i) memcpy(&out->segs[i * 6], a->boundary.getSegment(i), sizeof(float) * 6);
     dtVcopy(out->boundary_center, a->boundary.getCenter());
+}
+
+} // extern "C"
+
+// ─── DetourTileCache（压缩器和建瓦片的回调和 RecastDemo 的 Sample_TempObstacles 一样，标志只分可走 / 不可走） ───
+
+namespace {
+struct FastLZCompressor : dtTileCacheCompressor {
+    int maxCompressedSize(const int bufferSize) override { return (int)(bufferSize * 1.05f) + 66; }
+    dtStatus compress(const unsigned char* buffer, const int bufferSize, unsigned char* compressed, const int, int* compressedSize) override {
+        *compressedSize = fastlz_compress(buffer, bufferSize, compressed);
+        return DT_SUCCESS;
+    }
+    dtStatus decompress(const unsigned char* compressed, const int compressedSize, unsigned char* buffer, const int maxBufferSize, int* bufferSize) override {
+        *bufferSize = fastlz_decompress(compressed, compressedSize, buffer, maxBufferSize);
+        return *bufferSize < 0 ? DT_FAILURE : DT_SUCCESS;
+    }
+};
+struct WalkFlags : dtTileCacheMeshProcess {
+    void process(dtNavMeshCreateParams* params, unsigned char* polyAreas, unsigned short* polyFlags) override {
+        for (int i = 0; i < params->polyCount; ++i) polyFlags[i] = polyAreas[i] == DT_TILECACHE_WALKABLE_AREA ? 1 : 0;
+    }
+};
+FastLZCompressor g_comp;
+WalkFlags g_proc;
+dtTileCacheAlloc g_talloc;
+} // namespace
+
+extern "C" {
+
+int rcd_fastlz_compress(const unsigned char* in, int n, unsigned char* out) { return fastlz_compress(in, n, out); }
+unsigned int rcd_tc_build_layer(const dtTileCacheLayerHeader* h, const unsigned char* heights, const unsigned char* areas, const unsigned char* cons, unsigned char** data, int* size) {
+    // 直接用传进来的头（它的填充字节是 0；拷一份不保证填充的内容）
+    return dtBuildTileCacheLayer(&g_comp, const_cast<dtTileCacheLayerHeader*>(h), heights, areas, cons, data, size);
+}
+dtTileCache* rcd_tc_new(const dtTileCacheParams* p) {
+    dtTileCache* tc = dtAllocTileCache();
+    if (dtStatusFailed(tc->init(p, &g_talloc, &g_comp, &g_proc))) {
+        dtFreeTileCache(tc);
+        return 0;
+    }
+    return tc;
+}
+void rcd_tc_free(dtTileCache* tc) { dtFreeTileCache(tc); }
+// 数据归缓存；失败时返回 0（数据还归调用方）
+unsigned int rcd_tc_add_tile(dtTileCache* tc, unsigned char* data, int size) {
+    dtCompressedTileRef ref = 0;
+    if (dtStatusFailed(tc->addTile(data, size, DT_COMPRESSEDTILE_FREE_DATA, &ref))) return 0;
+    return ref;
+}
+unsigned int rcd_tc_build_at(dtTileCache* tc, int tx, int ty, dtNavMesh* nav) { return tc->buildNavMeshTilesAt(tx, ty, nav); }
+unsigned int rcd_tc_add_cylinder(dtTileCache* tc, const float* pos, float r, float h, unsigned int* ref) { return tc->addObstacle(pos, r, h, ref); }
+unsigned int rcd_tc_add_box(dtTileCache* tc, const float* bmin, const float* bmax, unsigned int* ref) { return tc->addBoxObstacle(bmin, bmax, ref); }
+unsigned int rcd_tc_add_obox(dtTileCache* tc, const float* center, const float* half, float yrad, unsigned int* ref) { return tc->addBoxObstacle(center, half, yrad, ref); }
+unsigned int rcd_tc_remove_obstacle(dtTileCache* tc, unsigned int ref) { return tc->removeObstacle(ref); }
+unsigned int rcd_tc_update(dtTileCache* tc, dtNavMesh* nav, int* up_to_date) {
+    bool up = false;
+    const unsigned int st = tc->update(0, nav, &up);
+    *up_to_date = up;
+    return st;
 }
 
 } // extern "C"

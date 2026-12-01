@@ -34,6 +34,9 @@
 | `dtQueryFilter` 默认不是虚函数 | 普通结构体（区域代价、包含 / 排除标记） | 和上游默认一致；要自定义代价时再加回调 |
 | 单线程 | 先单线程写对；瓦片之间互不相干，建网格以后放到 `core.TaskPool` 上 | 和物理一样 |
 | 群体的更新开关是 `unsigned char` 位掩码、角色序号 `int`（满了是 −1） | `UpdateFlags` packed struct（位和上游一致）；序号 `usize`，满了是 `null`；各组件的缓冲区是切片 | 和 Detour 的写法一致 |
+| TileCache 的压缩器、建瓦片回调是虚类，临时内存由调用方给的 `dtTileCacheAlloc` 分 | `TileCache(Compressor, MeshProcess)` 编译期选定；临时内存是自带的 arena，每建一个瓦片重置；障碍是带标签的联合 | 和「编译期选定实现」的约定一致，没有虚调用 |
+| TileCache 各抄了一份 RecastMesh（字节顶点） | 轮廓直接用 Recast 的 `Contour`，三角化、合并、去顶点和建边共用 recast/mesh.zig 的 `buildPolys`、`buildEdges`、`storeAdjacency` | 少一份几百行的重复；顺带有了 Recast 后来加的「放松的三角化」兜底 |
+| 压缩用 RecastDemo 里的 FastLZ（C） | 移植成 Zig（`tile_cache/fastlz.zig`），压出来和 C 版逐字节一样；解压每个读写都查边界 | 层数据大片重复，LZ77 快而够用；不引新的库 |
 | 几何输入是三角形 | 同样三角形 + 每个三角形的区域；另写从物理世界取三角形的适配（N5） | Recast 本身和来源无关 |
 
 ## 阶段
@@ -58,8 +61,13 @@
 | `findPolysAroundCircle` / `Shape`、`findLocalNeighbourhood`、`findRandomPointAroundCircle` | `if (!getPortalPoints(...)) continue;` 永远不跳过（`dtStatus` 不会是 0），失败时用了没初始化的端点 | 失败就跳过 |
 | `findDistanceToWall` 范围里没有墙时 | 墙上的点没初始化 | 取中心点（文档说这时没意义） |
 | `sampleVelocityAdaptive` 方向数是偶数时 | 样式的最后一个点写到了下一个位置（中间留个没初始化的点） | 写在当前位置。默认是 7（奇数），对照里只用奇数 |
+| TileCache 的 `removeVertex` | 临时顶点数组按 `48×3` 开、按 `×4` 写，洞大时越界；边、洞定长 48，超了不去顶点或报错 | 用 Recast 的版本（按需分配） |
+| TileCache 的单调分区 | 区域的邻居数组 16 个、加的时候不查，会越界 | 满了不再加 |
+| `dtTileCache::buildNavMeshTile` | 瓦片序号检查用 `>`，等于 maxTiles 时越界读 | 用 `>=` |
+| FastLZ 解压 | 匹配长度 / 距离字节读不查边界，空输入读 `input[0]` | 都查，坏数据报 `error.Corrupt`，空输入返回 0 |
 
-除了最后一条，这些在对照的用例里都没碰到（结果逐位一致）。
+除了 `sampleVelocityAdaptive` 那条，这些在对照的用例里都没碰到（结果逐位一致）。TileCache 共用 Recast 的三角化后多了「放松的三角化」兜底，
+只在轮廓乱了（C++ 版会出不完整的三角形）时和 C++ 版不同，对照里也没碰到。
 
 还没修、留到 N5 删对照层后修的（改了瓦片数据就和 C++ 版不再逐字节一样）：`dtCreateNavMeshData` 给 BV 树留 2n 个节点、只用 2n−1 个，
 多出的全 0 节点在遍历时是「多边形 0、包围盒在瓦片原点」的叶子，查询框盖到瓦片原点时多边形 0 会出现两次。
@@ -84,6 +92,11 @@
   起点走到另一头、其余去随机目标或按速度走），走 600 帧，中途换目标、去掉和加回角色、取消目标；每帧后每个角色的位置、
   各种速度、走廊、拐点、邻居、附近的墙、请求状态和计时、采样总数全部逐位一致（共 150 角色帧在走离网连接，nav_test 上 13 个角色的
   路径是不完整的）。
+- **N4 DetourTileCache 完成**（2026-12-01）：`src/navigation/tile_cache/`：fastlz（压缩）、layer（层的头、压缩 / 解压、盖障碍）、
+  layer_mesh（单调分区、轮廓、多边形网格和门口）、tile_cache（瓦片、障碍、请求队列、重建）。对照：FastLZ 九种长度（含走 2 级的
+  64 KB 以上）压出来逐字节一样；三个演示网格按 48 格瓦片分层（30～60 层），每层压缩后的数据、缓存的瓦片编号、建好的导航网格逐字节一致；
+  每个网格三轮各在随机位置加 8 个障碍（圆柱 / 盒子 / 转过的盒子轮换）、再去掉一半，`update` 每走一步两边的「做完了吗」和整个导航网格逐字节一致
+ （多边形数随障碍变，比如 dungeon 142 → 157 → 154）。集成测试：小场景的地面和桥两层入缓存，放盒子堵路后路径绕远、去掉后恢复。
 
 ## 对照
 
@@ -96,10 +109,10 @@
 ```text
 src/navigation/
   root.zig        对外接口和测试入口
-  tests.zig       集成测试（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子）
+  tests.zig       集成测试（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）
   recast/         建导航网格（每个上游源文件一个组件文件）
   detour/         导航网格和查询（common、node、nav_mesh、builder、query）
   crowd/          群体（proximity_grid、path_queue、local_boundary、path_corridor、obstacle_avoidance、crowd）
-  tile_cache/     动态障碍
-  oracle/         C++ 版对照层（移植完删）：oracle.cpp（C 包装）、common / recast / detour / crowd.zig（对照测试）
+  tile_cache/     动态障碍（fastlz、layer、layer_mesh、tile_cache）
+  oracle/         C++ 版对照层（移植完删）：oracle.cpp（C 包装）、common / recast / detour / crowd / tile_cache.zig（对照测试）
 ```
