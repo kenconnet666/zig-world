@@ -26,11 +26,11 @@
 | fontations、stb_truetype | OpenType 解析 | Rust、C | 只读参考，自己写 | Z4 | `C:\code\refs\fontations` |
 | Unicode 数据文件（UCD） | 字素、换行、双向、东亚宽度 | 文本 | 数据进仓库，生成 Zig 表 | Z4 | 待下载 |
 | Slug | GPU 矢量文字 | C++ / 着色器 | 移植（算法和着色器） | Z5 | `C:\code\refs\Slug` |
-| Taffy | 布局（flexbox、grid） | Rust | **弹性盒已移植成 Zig**（`src/ui/layout`，v0.16.0）；上游在 Chrome 里量好期望值的 XML 用例进 `third_party/taffy/fixtures`（见其 UPSTREAM.md） | Z6 | `C:\code\refs\taffy` |
+| Taffy | 布局（flexbox、grid） | Rust | **弹性盒和网格已移植成 Zig**（`src/ui/layout`，v0.16.0；网格没有具名网格线和区域）；上游在 Chrome 里量好期望值的 XML 用例（flex、grid、gridflex）进 `third_party/taffy/fixtures`（见其 UPSTREAM.md） | Z6 | `C:\code\refs\taffy` |
 | Yoga、Clay | 布局 | C++、C | 只读参考 | Z6 | `C:\code\refs\yoga` |
 | floating-ui | 浮层定位 | TS | 移植成 Zig | Z9 | `C:\code\refs\floating-ui` |
 | TanStack Virtual | 虚拟列表（行高不等） | TS | 只读参考 | Z10 | `C:\code\refs\tanstack-virtual` |
-| lucide | 图标 | SVG | **数据已生成进仓库**：`tools/gen/icons` 读 SVG（圆弧、圆、矩形换成三次曲线）写出 `src/kit/base/lucide.zig`（文件头带 ISC 许可和上游版本）；版本跟 vue-tsx-pro 用的 @lucide/icons 一致（1.69.0），只生成组件库用到的（现在 98 个）。描边转填充在 `gfx2d/vector.zig`（做法参考 kurbo 的 stroke） | Z8 | `C:\code\refs\lucide`（主线）、`C:\code\refs\lucide-1.69.0`（同一仓库检出 1.69.0 的 worktree，生成器默认读它）、`C:\code\refs\kurbo` |
+| lucide | 图标 | SVG | **数据已生成进仓库**：`tools/gen/icons` 读 SVG（圆弧、圆、矩形换成三次曲线）写出 `src/kit/base/lucide.zig`（文件头带 ISC 许可和上游版本）；版本跟 vue-tsx-pro 用的 @lucide/icons 一致（1.69.0），全部生成（2024 个，加 293 个旧名别名；用户 2026-12-01 定）。描边转填充在 `gfx2d/vector.zig`（做法参考 kurbo 的 stroke） | Z8 | `C:\code\refs\lucide`（主线）、`C:\code\refs\lucide-1.69.0`（同一仓库检出 1.69.0 的 worktree，生成器默认读它）、`C:\code\refs\kurbo` |
 | Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
 | AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
 | meshoptimizer | 网格优化 | C++ | 移植成 Zig（用户定；src 1.4 万行） | 三维阶段 | `C:\code\refs\meshoptimizer` |
