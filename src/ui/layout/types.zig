@@ -871,6 +871,8 @@ pub const Layout = struct {
     border: Rect(f32) = zero_rect,
     padding: Rect(f32) = zero_rect,
     margin: Rect(f32) = zero_rect,
+    /// 第一条基线离边框盒顶多远：只有树自己排孩子的节点（界面的行内段落）给盒子孩子填，弹性盒、网格不填
+    first_baseline: ?f32 = null,
 
     pub fn withOrder(order: u32) Layout {
         return .{ .order = order };

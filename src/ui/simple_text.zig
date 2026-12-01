@@ -1,5 +1,5 @@
 //! 简单的文字后端（临时实现，整形做好后换掉：整形的来源待用户定，见 docs/design/text.md）。
-//! 逐码点按回退链选字体、按字形前进宽度排；在空格后和中日韩字符前后换行（贪心）；
+//! 逐码点按回退链选字体、按字形前进宽度排；按 line_break.zig 的换行机会贪心换行（和行内排版一致）；
 //! 字形轮廓第一次画时加进画布的路径库（Slug），之后每帧直接引用。
 //!
 //! 字重和字体：每种字重档（常规 / medium / 半粗 / 粗）和等宽各一条回退链（`text.uiChain`），用的是系统的静态字体文件，
@@ -12,6 +12,7 @@ const text = @import("text");
 const gfx2d = @import("gfx2d");
 const arrange = @import("arrange.zig");
 const lt = @import("layout/root.zig").types;
+const line_break = @import("line_break.zig");
 
 const TextStyle = arrange.TextStyle;
 
@@ -82,7 +83,7 @@ pub const SimpleText = struct {
     }
 
     pub fn backend(s: *SimpleText) arrange.TextBackend {
-        return .{ .ctx = s, .measure_fn = measureFn, .draw_fn = drawFn };
+        return .{ .ctx = s, .measure_fn = measureFn, .width_fn = widthFn, .metrics_fn = metricsFn, .draw_fn = drawFn };
     }
 
     /// 这条链的首选字体（链里第一个打得开的）：行框和基线按它的度量算
@@ -112,28 +113,6 @@ pub const SimpleText = struct {
         return g.glyph.advance_em * style.size;
     }
 
-    /// 两个码点之间能不能换行：中日韩字符前后都能断、空格后面能断；
-    /// 禁则（同浏览器的 line-break: normal）：句号、逗号、右括号这类不放行首，左括号、左引号不放行尾
-    fn breakBetween(prev: u21, cp: u21) bool {
-        if (noLineEnd(prev) or noLineStart(cp)) return false;
-        return prev == ' ' or isCjk(prev) or isCjk(cp);
-    }
-    fn noLineStart(cp: u21) bool {
-        return switch (cp) {
-            0x3001, 0x3002, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF01, 0xFF1F, 0xFF09, 0x300D, 0x300F, 0x3011, 0x300B, 0x3009, 0x3015, 0x3017, 0xFF3D, 0xFF5D, 0x201D, 0x2019, 0x2026, 0x2014, 0x30FC, 0x3005, 0xFF05 => true,
-            else => false,
-        };
-    }
-    fn noLineEnd(cp: u21) bool {
-        return switch (cp) {
-            0xFF08, 0x300C, 0x300E, 0x3010, 0x300A, 0x3008, 0x3014, 0x3016, 0xFF3B, 0xFF5B, 0x201C, 0x2018 => true,
-            else => false,
-        };
-    }
-    fn isCjk(cp: u21) bool {
-        return (cp >= 0x2E80 and cp <= 0x9FFF) or (cp >= 0xAC00 and cp <= 0xD7AF) or (cp >= 0xF900 and cp <= 0xFAFF) or (cp >= 0xFF00 and cp <= 0xFFEF) or (cp >= 0x20000 and cp <= 0x3FFFF);
-    }
-
     /// 贪心折行：对每一行调用 visit(行的字节范围, 行宽)；返回行数。max_width 为 null 不折行
     fn lines(s: *SimpleText, str: []const u8, style: TextStyle, max_width: ?f32, ctx: anytype, comptime visit: fn (@TypeOf(ctx), []const u8, f32) void) usize {
         var count: usize = 0;
@@ -155,7 +134,7 @@ pub const SimpleText = struct {
                 brk = null;
                 continue;
             }
-            if (pos > line_start and breakBetween(prev, cp)) brk = .{ .end = pos, .w = line_w };
+            if (pos > line_start and line_break.canBreak(prev, cp)) brk = .{ .end = pos, .w = line_w };
             const adv = s.advance(cp, style);
             if (max_width) |mw| if (line_w + adv > mw and pos > line_start) {
                 if (brk) |b| {
@@ -196,6 +175,19 @@ pub const SimpleText = struct {
             }
         }.f);
         return .{ .width = @ceil(widest), .height = @as(f32, @floatFromInt(n)) * style.size * style.line_height };
+    }
+
+    fn widthFn(ctx: *anyopaque, str: []const u8, style: TextStyle) f32 {
+        const s: *SimpleText = @ptrCast(@alignCast(ctx)); // 安全：ctx 只由 backend() 设成 *SimpleText
+        return s.width(str, style);
+    }
+
+    /// 首选字体的上伸、下伸（画字的基线也按它算，见 drawLine）
+    fn metricsFn(ctx: *anyopaque, style: TextStyle) arrange.LineMetrics {
+        const s: *SimpleText = @ptrCast(@alignCast(ctx)); // 安全：同上
+        const pf = s.primary(Slot.of(style)) orelse return .{ .ascent = 0.8 * style.size, .descent = 0.2 * style.size };
+        const k = style.size / @as(f32, @floatFromInt(pf.metrics.units_per_em));
+        return .{ .ascent = @as(f32, @floatFromInt(pf.metrics.ascent)) * k, .descent = @as(f32, @floatFromInt(-pf.metrics.descent)) * k };
     }
 
     fn drawFn(ctx: *anyopaque, canvas: *gfx2d.Canvas, str: []const u8, content: arrange.Box, style: TextStyle, color: gfx2d.Color) void {

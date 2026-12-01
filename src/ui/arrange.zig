@@ -17,6 +17,7 @@ const Core = core_mod.Core;
 const Div = props.Div;
 const lt = layout.types;
 const gfx2d = @import("gfx2d");
+const inline_flow = @import("inline_flow.zig");
 
 /// 一段文字按什么样式量和画（沿树继承过的，同 CSS 的 font-size / font-weight / line-height / font-family 继承）
 pub const TextStyle = struct {
@@ -28,16 +29,34 @@ pub const TextStyle = struct {
     family: t.Family = .unset,
 };
 
+/// 一种文字样式的行内度量（物理像素）：基线以上、以下的高（首选字体的上伸、下伸）。
+/// 行框里文字的基线 = 行框顶 + (行高 - (上伸 + 下伸)) / 2 + 上伸（CSS 的半行距）
+pub const LineMetrics = struct { ascent: f32, descent: f32 };
+
 /// 文字的量和画（使用方实现；整形做好之前可以用字形前进宽度的简单实现）。坐标都是物理像素。
 /// measure：给定最大宽度返回文字块尺寸（null 不换行；0 是每个换行机会都换）；
-/// draw：在内容盒里画（左上对齐，按内容盒宽换行）
+/// width：一段文字不换行的精确宽度（不取整；行内排版逐段累加）；metrics：这种样式的上伸、下伸；
+/// draw：在内容盒里画（左上对齐，按内容盒宽换行；只画一行时给足宽度）
 pub const TextBackend = struct {
     ctx: *anyopaque,
     measure_fn: *const fn (ctx: *anyopaque, text: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32),
+    width_fn: *const fn (ctx: *anyopaque, text: []const u8, style: TextStyle) f32,
+    metrics_fn: *const fn (ctx: *anyopaque, style: TextStyle) LineMetrics,
     draw_fn: *const fn (ctx: *anyopaque, canvas: *gfx2d.Canvas, text: []const u8, content: Box, style: TextStyle, color: gfx2d.Color) void,
 
     pub fn measure(m: TextBackend, text: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32) {
         return m.measure_fn(m.ctx, text, style, max_width);
+    }
+    pub fn width(m: TextBackend, text: []const u8, style: TextStyle) f32 {
+        return m.width_fn(m.ctx, text, style);
+    }
+    pub fn metrics(m: TextBackend, style: TextStyle) LineMetrics {
+        return m.metrics_fn(m.ctx, style);
+    }
+    /// 行框里第一行文字的基线离行框顶多远
+    pub fn baseline(m: TextBackend, style: TextStyle) f32 {
+        const lm = m.metrics(style);
+        return (style.size * style.line_height - (lm.ascent + lm.descent)) / 2 + lm.ascent;
     }
     pub fn draw(m: TextBackend, canvas: *gfx2d.Canvas, text: []const u8, content: Box, style: TextStyle, color: gfx2d.Color) void {
         m.draw_fn(m.ctx, canvas, text, content, style, color);
@@ -70,6 +89,19 @@ pub const Arranged = struct {
     nowrap: []bool,
     /// 浮层滚动条的尺寸（交互拿上一帧的排版算滚动条在哪）
     scrollbar: @import("scrollbar.zig").Sizes = .{},
+    /// 行内段落里文字孩子排出的各块（屏幕坐标）：run_range[i] 是节点 i 的块在 runs 里的范围（不是这种孩子的为空）
+    runs: []const Run = &.{},
+    run_range: []const [2]u32 = &.{},
+
+    /// 行内段落里一个文字孩子在一行里的那一块：x、宽含装饰的内边距（first / last 时）；top 是这块文字行框的顶
+    pub const Run = struct { x: f32, w: f32, top: f32, baseline: f32, start: u32, end: u32, first: bool, last: bool };
+
+    /// 节点 i 排出的文字块（不在行内段落里的文字没有）
+    pub fn runsOf(r: *const Arranged, i: usize) []const Run {
+        if (r.run_range.len == 0) return &.{};
+        const rg = r.run_range[i];
+        return r.runs[rg[0]..rg[1]];
+    }
 
     /// start：前面还有兄弟（去掉起始一侧的圆角、往回叠一个边框）；end：后面还有兄弟；vertical：容器是竖排
     pub const Attach = packed struct(u8) { start: bool = false, end: bool = false, vertical: bool = false, _pad: u5 = 0 };
@@ -184,9 +216,135 @@ const Tree = struct {
     pub fn computeChildLayout(tr: *Tree, n: u32, inputs: lt.LayoutInput) layout.Error!lt.LayoutOutput {
         return layout.computeCachedLayout(tr, n, inputs);
     }
+    /// 行内段落（layout.inline_flow）：有孩子也当叶子量，孩子由段落自己排（见 measureInline）
+    pub fn measuresChildren(tr: *Tree, n: u32) bool {
+        return n < tr.core.nodes.items.len and tr.core.nodes.items[n].props.layout.inline_flow == .on;
+    }
     pub fn measureLeaf(tr: *Tree, n: u32, inputs: lt.LayoutInput) lt.LayoutOutput {
+        if (tr.measuresChildren(n)) return tr.measureInline(n, inputs) catch @panic("OOM");
         const node = tr.core.nodes.items[n];
-        return layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n] });
+        var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n] });
+        // 文字叶子的第一条基线：内边距 + 边框 + 首行的半行距 + 上伸（弹性盒按基线对齐、行内段落放盒子都用它）
+        if (node.text.len > 0 and tr.childCount(n) == 0) {
+            const inset = tr.contentInset(n, inputs.parent_size.width);
+            out.baselines.first = inset.top + tr.text.baseline(tr.text_style[n]);
+        }
+        return out;
+    }
+
+    /// 内边距 + 边框（物理像素）
+    fn contentInset(tr: *Tree, n: u32, parent_width: ?f32) lt.Rect(f32) {
+        const st = &tr.styles[n];
+        return lt.resolveRectOrZero(st.padding, parent_width).add(lt.resolveRectOrZero(st.border, parent_width));
+    }
+
+    /// 段落的孩子 → 行内条目：只有文字的叶子是文字片段（有底色、内边距的是带装饰的片段，如行内代码），
+    /// 别的孩子是盒子（先按最大内容量出尺寸和基线，外边距算在盒子里）。display: none 的孩子置零、不进条目
+    fn inlineItems(tr: *Tree, n: u32, parent_width: ?f32) !InlineItems {
+        const kids = tr.children[tr.child_start[n]..tr.child_start[n + 1]];
+        const items = try tr.arena.alloc(inline_flow.Item, kids.len);
+        const owner = try tr.arena.alloc(u32, kids.len);
+        var count: usize = 0;
+        for (kids) |c| {
+            const st = &tr.styles[c];
+            if (st.display == .none) {
+                _ = try layout.computeHiddenLayout(tr, c);
+                continue;
+            }
+            const node = tr.core.nodes.items[c];
+            if (tr.childCount(c) == 0 and node.text.len > 0) {
+                const inset = tr.contentInset(c, parent_width);
+                items[count] = .{ .text = .{ .text = node.text, .style = tr.text_style[c], .pad_start = inset.left, .pad_end = inset.right } };
+            } else {
+                const out = try layout.computeCachedLayout(tr, c, .{ .known_dimensions = lt.none_size, .parent_size = .{ .width = parent_width, .height = null }, .available_space = lt.max_content_size, .sizing_mode = .inherent_size, .axis = .both, .run_mode = .perform_layout });
+                const m = lt.resolveRectOrZero(st.margin, parent_width);
+                items[count] = .{ .box = .{ .w = out.size.width + m.left + m.right, .h = out.size.height + m.top + m.bottom, .baseline = if (out.baselines.first) |b| b + m.top else null } };
+            }
+            owner[count] = c;
+            count += 1;
+        }
+        return .{ .items = items[0..count], .owner = owner[0..count] };
+    }
+
+    /// 行内段落：按孩子排出的行量尺寸；正式排版时给每个孩子设好位置（盒子孩子还要按量出的尺寸排它自己的子树）
+    fn measureInline(tr: *Tree, n: u32, inputs: lt.LayoutInput) !lt.LayoutOutput {
+        const node = tr.core.nodes.items[n];
+        const inset = tr.contentInset(n, inputs.parent_size.width);
+        // 孩子的百分比按段落的内容盒宽解析（宽度确定时）
+        const content_width: ?f32 = if (inputs.known_dimensions.width) |w| w - inset.left - inset.right else null;
+        const ii = try tr.inlineItems(n, content_width);
+        const m: InlineMeasure = .{ .tree = tr, .items = ii.items, .strut = tr.text_style[n], .text_align = node.props.text.@"align" };
+        var out = layout.computeLeaf(inputs, &tr.styles[n], m);
+        const width = out.size.width - inset.left - inset.right;
+        var pieces: std.ArrayList(inline_flow.Piece) = .empty;
+        const perform = inputs.run_mode == .perform_layout;
+        const r = try inline_flow.flow(tr.arena, tr.text, ii.items, m.strut, width, m.text_align, if (perform) &pieces else null);
+        if (r.first_baseline) |b| out.baselines.first = inset.top + b;
+        if (!perform) return out;
+
+        // 文字孩子的布局是它各块的外包围（命中、读屏用；画的时候按块画），盒子孩子按块的位置排
+        const Bounds = struct { x0: f32 = std.math.inf(f32), y0: f32 = std.math.inf(f32), x1: f32 = -std.math.inf(f32), y1: f32 = -std.math.inf(f32) };
+        const bounds = try tr.arena.alloc(Bounds, ii.items.len);
+        @memset(bounds, .{});
+        for (pieces.items) |p| switch (ii.items[p.item]) {
+            .text => |tx| {
+                const b = &bounds[p.item];
+                b.x0 = @min(b.x0, p.x);
+                b.x1 = @max(b.x1, p.x + p.w);
+                b.y0 = @min(b.y0, p.top);
+                b.y1 = @max(b.y1, p.top + tx.style.size * tx.style.line_height);
+            },
+            .box => |bx| {
+                const c = ii.owner[p.item];
+                const st = &tr.styles[c];
+                const mg = lt.resolveRectOrZero(st.margin, width);
+                const size: lt.Size(f32) = .{ .width = bx.w - mg.left - mg.right, .height = bx.h - mg.top - mg.bottom };
+                const co = try layout.computeCachedLayout(tr, c, .{ .known_dimensions = .{ .width = size.width, .height = size.height }, .parent_size = .{ .width = width, .height = null }, .available_space = .{ .width = .{ .definite = size.width }, .height = .{ .definite = size.height } }, .sizing_mode = .inherent_size, .axis = .both, .run_mode = .perform_layout });
+                tr.setUnroundedLayout(c, .{
+                    .order = p.item,
+                    .location = .{ .x = inset.left + p.x + mg.left, .y = inset.top + p.top + mg.top },
+                    .size = size,
+                    .scrollable_overflow = co.scrollable_overflow,
+                    .scrollbar_size = .{ .width = if (st.overflow.y == .scroll) st.scrollbar_width else 0, .height = if (st.overflow.x == .scroll) st.scrollbar_width else 0 },
+                    .padding = lt.resolveRectOrZero(st.padding, width),
+                    .border = lt.resolveRectOrZero(st.border, width),
+                    .margin = mg,
+                    .first_baseline = if (bx.baseline) |b| b - mg.top else null,
+                });
+            },
+        };
+        for (ii.items, ii.owner, bounds, 0..) |it, c, b, k| if (it == .text) {
+            const has = b.x1 >= b.x0;
+            const pad = tr.contentInset(c, width);
+            tr.setUnroundedLayout(c, .{
+                .order = @intCast(k),
+                .location = if (has) .{ .x = inset.left + b.x0, .y = inset.top + b.y0 } else .{ .x = inset.left, .y = inset.top },
+                .size = if (has) .{ .width = b.x1 - b.x0, .height = b.y1 - b.y0 } else lt.zero_size,
+                // 装饰片段的左右内边距记在这里（画之前重排段落时要用）
+                .padding = .{ .left = pad.left, .right = pad.right, .top = 0, .bottom = 0 },
+            });
+        };
+        return out;
+    }
+};
+
+const InlineItems = struct { items: []inline_flow.Item, owner: []u32 };
+
+/// 段落的内容尺寸：按可用宽度（最小内容是 0、最大内容不折行）排一遍
+const InlineMeasure = struct {
+    tree: *Tree,
+    items: []const inline_flow.Item,
+    strut: TextStyle,
+    text_align: t.TextAlign,
+
+    pub fn measure(m: InlineMeasure, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
+        const max_width: ?f32 = known.width orelse switch (available.width) {
+            .definite => |w| w,
+            .min_content => 0,
+            .max_content => null,
+        };
+        const r = inline_flow.flow(m.tree.arena, m.tree.text, m.items, m.strut, max_width, m.text_align, null) catch @panic("OOM");
+        return .{ .width = known.width orelse r.width, .height = known.height orelse r.height };
     }
 };
 
@@ -438,7 +596,40 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (stale.items) |id| _ = core.scroll_offsets.remove(id);
     const text_leaf = try a.alloc(bool, n);
     for (text_leaf, 0..) |*b, i| b.* = child_start[i + 1] == child_start[i];
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics) };
+    // 行内段落按最终的内容宽度再排一遍，记下文字孩子各块的位置（段落命中缓存时排版没有重排，这里总能算出来）
+    const run_range = try a.alloc([2]u32, n);
+    @memset(run_range, .{ 0, 0 });
+    var runs: std.ArrayList(Arranged.Run) = .empty;
+    for (nodes, 0..) |node, i| if (node.props.layout.inline_flow == .on) try inlineRuns(a, text, nodes, children, child_start, final, boxes, text_style, @intCast(i), &runs, run_range);
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
+}
+
+/// 行内段落 i 的文字孩子在屏幕上的各块：条目和排版时一样（文字用继承的样式和记下的装饰内边距，盒子用最终尺寸和记下的基线），
+/// 宽度用最终的内容宽（取整可能比排版时窄零点几像素，多给半像素免得折出不同的行）
+fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.Node, children: []const u32, child_start: []const u32, final: []const lt.Layout, boxes: []const Box, text_style: []const TextStyle, i: u32, runs: *std.ArrayList(Arranged.Run), run_range: [][2]u32) !void {
+    const kids = children[child_start[i]..child_start[i + 1]];
+    const items = try a.alloc(inline_flow.Item, kids.len);
+    for (kids, items) |c, *it| {
+        const l = final[c];
+        it.* = if (child_start[c + 1] == child_start[c] and nodes[c].text.len > 0)
+            .{ .text = .{ .text = nodes[c].text, .style = text_style[c], .pad_start = l.padding.left, .pad_end = l.padding.right } }
+        else
+            .{ .box = .{ .w = l.size.width + l.margin.left + l.margin.right, .h = l.size.height + l.margin.top + l.margin.bottom, .baseline = if (l.first_baseline) |b| b + l.margin.top else null } };
+    }
+    const l = final[i];
+    const b = boxes[i];
+    const cx = b.x + l.padding.left + l.border.left;
+    const cy = b.y + l.padding.top + l.border.top;
+    const cw = b.w - l.padding.left - l.padding.right - l.border.left - l.border.right;
+    var pieces: std.ArrayList(inline_flow.Piece) = .empty;
+    _ = try inline_flow.flow(a, text, items, text_style[i], cw + 0.5, nodes[i].props.text.@"align", &pieces);
+    for (pieces.items) |p| {
+        if (items[p.item] != .text) continue;
+        const c = kids[p.item];
+        if (run_range[c][1] == 0) run_range[c] = .{ @intCast(runs.items.len), @intCast(runs.items.len) };
+        try runs.append(a, .{ .x = cx + p.x, .w = p.w, .top = cy + p.top, .baseline = cy + p.baseline, .start = p.start, .end = p.end, .first = p.first, .last = p.last });
+        run_range[c][1] = @intCast(runs.items.len);
+    }
 }
 
 /// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。
@@ -686,7 +877,7 @@ const CountingText = struct {
         if (std.mem.eql(u8, text, "OK")) ok_calls += 1;
         return FixedText.measure(ctx, text, style, mw);
     }
-    pub const backend: TextBackend = .{ .ctx = &FixedText.dummy, .measure_fn = measure, .draw_fn = FixedText.draw };
+    pub const backend: TextBackend = .{ .ctx = &FixedText.dummy, .measure_fn = measure, .width_fn = FixedText.width, .metrics_fn = FixedText.metrics, .draw_fn = FixedText.draw };
 };
 
 fn buildCard(c: *Core, title: []const u8) void {

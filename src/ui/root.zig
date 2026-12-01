@@ -87,6 +87,7 @@ pub const ShadowLayer = values.ShadowLayer;
 pub const TokenOverrides = overrides.TokenOverrides;
 pub const Hex = overrides.Hex;
 pub const TextBackend = arrange_mod.TextBackend;
+pub const LineMetrics = arrange_mod.LineMetrics;
 pub const Box = arrange_mod.Box;
 pub const Arranged = arrange_mod.Arranged;
 pub const arrange = arrange_mod.arrange;
@@ -116,4 +117,6 @@ test {
     _ = headless;
     _ = a11y;
     _ = scrollbar;
+    _ = @import("line_break.zig");
+    _ = @import("inline_flow.zig");
 }

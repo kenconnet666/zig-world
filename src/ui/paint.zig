@@ -109,6 +109,37 @@ fn paintScrollbars(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *
     }
 }
 
+/// 行内段落里一个文字孩子的各块：带底色的（行内代码）每块一段底色，高度是字的上伸到下伸（同 CSS 行内元素的内容区），
+/// 圆角和左右内边距只在开头、结尾的那块（box-decoration-break: slice）；文字画在块的行框里
+fn paintRuns(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, look: props.Look, i: usize, runs: []const arrange_mod.Arranged.Run, text_color: gfx2d.Color, alpha: f32) void {
+    const style = arranged.text_style[i];
+    const lm = o.text.metrics(style);
+    const pad = arranged.layouts[i].padding;
+    const bg = shown(core, o, node, .background, o.palette.get(look.background));
+    for (runs) |run| {
+        const area: Box = .{ .x = run.x, .y = run.baseline - lm.ascent, .w = run.w, .h = lm.ascent + lm.descent };
+        if ((bg & 0xFF) != 0) {
+            var rr = cornerRadii(look.radius, area, arranged.font_px[i], o.metrics);
+            if (!run.first) {
+                rr.top_left = 0;
+                rr.bottom_left = 0;
+            }
+            if (!run.last) {
+                rr.top_right = 0;
+                rr.bottom_right = 0;
+            }
+            canvas.rect(.xywh(area.x, area.y, area.w, area.h), .{ .fill = .{ .solid = color(bg, alpha) }, .radii = rr });
+        }
+        const x = run.x + (if (run.first) pad.left else 0);
+        const w = run.w - (if (run.first) pad.left else 0) - (if (run.last) pad.right else 0);
+        o.text.draw(canvas, node.text[run.start..run.end], .{ .x = x, .y = run.top, .w = std.math.floatMax(f32) / 4, .h = style.size * style.line_height }, style, text_color);
+        if (look.decoration == .underline or look.decoration == .strikethrough) {
+            const y = if (look.decoration == .underline) run.baseline + lm.descent * 0.5 else run.baseline - lm.ascent * 0.35;
+            canvas.line(.{ x, y }, .{ x + w, y }, @max(1, o.metrics.scale), text_color);
+        }
+    }
+}
+
 /// 推迟到本层最后画的焦点环：都换算成画布的物理像素（画的时候变换已经弹完），带着当时的裁剪
 const Ring = struct { rect: gfx2d.Rect, radii: gfx2d.Radii, width: f32, color: gfx2d.Color, clip: gfx2d.Rect };
 
@@ -146,6 +177,10 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 else => {},
             }
         }
+
+        // 行内段落里的文字孩子：按排出的各块画（见 paintRuns），不按自己的外包围画底色和文字
+        const runs = arranged.runsOf(i);
+        if (runs.len > 0) return paintRuns(core, arranged, canvas, o, node, look, i, runs, color(fg[i], alpha[i]), alpha[i]);
 
         const r: gfx2d.Rect = .xywh(box.x, box.y, box.w, box.h);
         const radii = attachedRadii(cornerRadii(look.radius, box, arranged.font_px[i], o.metrics), arranged.attach[i]);

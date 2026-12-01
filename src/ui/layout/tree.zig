@@ -1,10 +1,11 @@
-//! 排版树的公共部分：每个节点的结果缓存、按 display 分派（弹性 / 叶子 / 隐藏）、根节点入口、取整到像素。
+//! 排版树的公共部分：每个节点的结果缓存、按 display 分派（弹性 / 网格 / 叶子 / 隐藏）、根节点入口、取整到像素。
 //! 移植自 Taffy 0.16 `tree/cache.rs`、`compute/mod.rs`、`compute/leaf.rs`、`tree/taffy_tree.rs` 的分派部分。
 //!
 //! 树要提供（`tree: anytype`，传指针）：
 //! - flex.zig 要的那些（childCount、childAt、style、setUnroundedLayout、computeChildLayout、allocator）
 //! - `cache(node) *Cache`
-//! - `measureLeaf(node, LayoutInput) LayoutOutput`：没有子节点的节点（文字、图片）怎么量；一般在里面调 `computeLeaf`
+//! - `measureLeaf(node, LayoutInput) LayoutOutput`：没有子节点的节点（文字、图片）怎么量；一般在里面调 `computeLeaf`）
+//! - 可选 `measuresChildren(node) bool`：为真的节点有孩子也走 measureLeaf（界面的行内段落：自己量、自己给孩子设布局）
 //! - 取整：`unroundedLayout(node) Layout`、`setFinalLayout(node, Layout)`
 //!
 //! 树的 `computeChildLayout` 一般直接转给 `computeCachedLayout`。
@@ -159,7 +160,7 @@ pub fn computeCachedLayout(tree: anytype, node: NodeId, inputs: LayoutInput) Err
     const style = tree.style(node);
     const out: LayoutOutput = if (style.display == .none)
         try computeHiddenLayout(tree, node)
-    else if (tree.childCount(node) > 0) switch (style.display) {
+    else if (tree.childCount(node) > 0 and !measuresChildren(tree, node)) switch (style.display) {
         .grid => try grid.compute(tree, node, inputs),
         else => try flex.compute(tree, node, inputs),
     }
@@ -167,6 +168,12 @@ pub fn computeCachedLayout(tree: anytype, node: NodeId, inputs: LayoutInput) Err
         tree.measureLeaf(node, inputs);
     tree.cache(node).store(&inputs, out);
     return out;
+}
+
+/// 树可以声明某些有孩子的节点自己量、自己排孩子（界面的行内段落）：这些节点走 measureLeaf，孩子的布局由树在里面设好
+fn measuresChildren(tree: anytype, node: NodeId) bool {
+    const T = @typeInfo(@TypeOf(tree)).pointer.child;
+    return @hasDecl(T, "measuresChildren") and tree.measuresChildren(node);
 }
 
 /// 隐藏的节点和整棵子树：清缓存、尺寸和位置置零

@@ -131,6 +131,9 @@ pub const Layout = struct {
     overflow: t.Overflow = .unset,
     /// 孩子相连（按钮组、输入框 + 按钮）：相邻一侧没有圆角、边框叠成一条
     attached: t.Switch = .unset,
+    /// 段落：孩子按行内排（文字片段跨片段折行、按基线对齐，有自己排版的孩子当一个字），见 ui/inline_flow.zig。
+    /// 方向、对齐、间距这些弹性盒的属性对孩子不起作用
+    inline_flow: t.Switch = .unset,
     /// 网格容器：等宽的列数。写了它或 min_item 就是网格容器（direction、wrap 不再起作用）
     columns: t.Count = .unset,
     /// 网格容器：按宽度自动换列，每项至少这么宽（容器更窄时单列、不溢出）；项目比放得下的列少时空列收起、各项拉宽占满。

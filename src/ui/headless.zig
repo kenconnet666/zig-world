@@ -54,10 +54,22 @@ pub const FixedText = struct {
         return .{ .width = widest, .height = lines * font_px * style.line_height };
     }
 
+    pub fn width(_: *anyopaque, s: []const u8, style: arrange_mod.TextStyle) f32 {
+        var w: f32 = 0;
+        var it = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
+        while (it.nextCodepoint()) |cp| w += advanceEm(cp) * style.size;
+        return w;
+    }
+
+    /// 上伸 0.8em、下伸 0.2em（同 Ahem）
+    pub fn metrics(_: *anyopaque, style: arrange_mod.TextStyle) arrange_mod.LineMetrics {
+        return .{ .ascent = 0.8 * style.size, .descent = 0.2 * style.size };
+    }
+
     pub fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: arrange_mod.TextStyle, _: gfx2d.Color) void {}
 
     pub var dummy: u8 = 0;
-    pub const backend: arrange_mod.TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
+    pub const backend: arrange_mod.TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .width_fn = width, .metrics_fn = metrics, .draw_fn = draw };
 };
 
 /// 查节点的条件：没写的不限。多个节点满足时取先序里的第 `nth` 个
