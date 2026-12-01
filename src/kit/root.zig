@@ -27,7 +27,7 @@ pub const badge = @import("base/badge.zig");
 pub const kbd = @import("base/kbd.zig");
 pub const code = @import("base/code.zig");
 pub const table = @import("data/table.zig");
-pub const tooltip = @import("tooltip.zig");
+pub const tooltip = @import("overlay/tooltip.zig");
 pub const code_block = @import("base/code_block.zig");
 pub const table_of_contents = @import("table_of_contents.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
@@ -125,7 +125,7 @@ pub const Gui = struct {
     pub const table = @import("data/table.zig").table;
     pub const tableHeaderCell = @import("data/table.zig").tableHeaderCell;
     pub const tableCell = @import("data/table.zig").tableCell;
-    pub const tooltip = @import("tooltip.zig").tooltip;
+    pub const tooltip = @import("overlay/tooltip.zig").tooltip;
     pub const codeBlock = @import("base/code_block.zig").codeBlock;
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;

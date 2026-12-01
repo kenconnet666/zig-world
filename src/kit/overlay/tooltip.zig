@@ -11,14 +11,15 @@
 //! 和 vue-tsx-pro 的不同：是函数不是包住触发器的组件（立即模式：触发器先建，提示按它的返回值决定显示不显示、贴着它定位）；
 //! 未做（记下）：箭头（arrow）、触发器上的 aria-describedby（读屏树还没有“描述”的关系）。
 const ui = @import("ui");
-const Gui = @import("root.zig").Gui;
+const Gui = @import("../root.zig").Gui;
+const placement = @import("placement.zig");
 
 pub const Part = enum {
     root,
     pub const component = "tooltip";
 };
 
-pub const Placement = enum { top, top_start, top_end, bottom, bottom_start, bottom_end, left, left_start, left_end, right, right_start, right_end };
+pub const Placement = placement.Placement;
 pub const Look = struct { placement: Placement = .top };
 
 pub const Own = struct {
@@ -120,9 +121,7 @@ pub fn tooltip(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) void 
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
     el.anchorTo(trigger.id);
-    el.patchRoot(&.{ .layout = .{ .placement = switch (look.placement) {
-        inline else => |p| @field(ui.Placement, @tagName(p)),
-    } } });
+    placement.apply(el, look.placement);
     s.over_panel = el.response().over;
 }
 
@@ -131,7 +130,7 @@ pub fn tooltip(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) void 
 const std = @import("std");
 
 test "提示：停 0.5 秒后显示、贴着触发器上方；离开 0.1 秒后隐藏" {
-    const kit = @import("root.zig");
+    const kit = @import("../root.zig");
     const Demo = struct {
         fn build(g: *Gui, _: *u8) void {
             // 上面留出放提示的地方（放不下会翻到下方）
