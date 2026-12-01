@@ -2,7 +2,7 @@
 //! 组件和应用的测试用它点按钮、打字、按 Tab，然后断言节点的属性、状态和位置。
 //!
 //! ```zig
-//! var h = ui.Harness(kit.Ui, *App).init(&u, &app, build, .{});
+//! var h = ui.Harness(kit.Context, *App).init(&u, &app, build, .{});
 //! try h.frame();
 //! try h.click(.{ .component = "button", .text = "保存" });
 //! try std.testing.expectEqual(1, app.saved);
@@ -111,7 +111,7 @@ pub const Options = struct {
     text: arrange_mod.TextBackend = FixedText.backend,
 };
 
-/// `U` 是 `Core`，或者有 `core: Core` 字段和 beginFrame / endFrame 的界面类型（如 `kit.Ui`）；
+/// `U` 是 `Core`，或者有 `core: Core` 字段和 beginFrame / endFrame 的界面类型（如 `kit.Context`）；
 /// `build` 每帧调一次，在里面写界面（不用自己 beginFrame / endFrame）
 pub fn Harness(comptime U: type, comptime Ctx: type) type {
     return struct {

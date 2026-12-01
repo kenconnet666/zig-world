@@ -3,7 +3,7 @@
 //! 第一次见到时已经在加载就立即显示（没有内容可看，空白比指示更糟）。
 //!
 //!   const shown = delayed_loading.shown(u, el.id(), loading);   // 渲染里用它决定显示转圈、骨架
-const Ui = @import("root.zig").Ui;
+const Context = @import("root.zig").Context;
 
 /// 开始加载后过多久才显示（秒）
 pub const delay = 0.2;
@@ -19,7 +19,7 @@ const State = struct {
 };
 
 /// id 的加载指示这一帧要不要显示；要在某个时刻变化时请内核到时再跑一帧
-pub fn shown(u: *Ui, id: u64, loading: bool) bool {
+pub fn shown(u: *Context, id: u64, loading: bool) bool {
     const now = u.input().time;
     const s = u.state(State, id ^ 0x6c6f6164, .{ .shown = loading, .shown_at = now, .started = if (loading) now else null });
     if (loading) {

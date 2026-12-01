@@ -8,7 +8,7 @@
 //! 组件参数随行类型变（`Table(Row)` 是按行类型生成的组件），所以不进主题的登记表；部件覆盖照常用 `.parts`。
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -86,7 +86,7 @@ fn SortCache(comptime Row: type) type {
     };
 }
 
-pub fn dataTable(u: *Ui, comptime Row: type, label: []const u8, rows: []const Row, o: Table(Row).Props) ui.Response {
+pub fn dataTable(u: *Context, comptime Row: type, label: []const u8, rows: []const Row, o: Table(Row).Props) ui.Response {
     const C = Table(Row);
     const F = std.meta.FieldEnum(Row);
     const m = u.resolve(C, o);
@@ -139,7 +139,7 @@ pub fn dataTable(u: *Ui, comptime Row: type, label: []const u8, rows: []const Ro
     return el.response();
 }
 
-fn cellText(u: *Ui, v: anytype) []const u8 {
+fn cellText(u: *Context, v: anytype) []const u8 {
     const T = @TypeOf(v);
     if (T == []const u8) return v;
     return switch (@typeInfo(T)) {
@@ -150,7 +150,7 @@ fn cellText(u: *Ui, v: anytype) []const u8 {
     };
 }
 
-fn sortedIndices(comptime Row: type, u: *Ui, id: u64, rows: []const Row, sort: Sort(Row)) []const u32 {
+fn sortedIndices(comptime Row: type, u: *Context, id: u64, rows: []const Row, sort: Sort(Row)) []const u32 {
     const cache = u.state(SortCache(Row), id, .{});
     if (cache.valid and cache.rows_ptr == @intFromPtr(rows.ptr) and cache.rows_len == rows.len and std.meta.eql(cache.sort, sort))
         return cache.indices.items;

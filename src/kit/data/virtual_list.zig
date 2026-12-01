@@ -8,7 +8,7 @@
 //!   }
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 /// 这个文件本身就是组件（Part、Own、Props……都在这里）
 const Component = @This();
 
@@ -72,7 +72,7 @@ pub const Row = struct {
     }
 };
 
-pub fn virtualList(u: *Ui, label: []const u8, count: usize, o: Props) VirtualList {
+pub fn virtualList(u: *Context, label: []const u8, count: usize, o: Props) VirtualList {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, .{}));
     const row_height = m.row_height orelse 24;

@@ -4,7 +4,7 @@
 //!   _ = ui.textField("名称", &name, .{ .clearable = true, .parts = .{ .clear = .{ .tone = .danger } } });
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Context = @import("root.zig").Context;
 const button = @import("base/button.zig");
 const lucide = @import("base/lucide.zig");
 
@@ -59,7 +59,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
 
-pub fn textField(u: *Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
+pub fn textField(u: *Context, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();

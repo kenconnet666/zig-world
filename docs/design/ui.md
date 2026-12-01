@@ -9,7 +9,7 @@ src/ui/core.zig  内核 Core：节点树、合并的各层、provider、配方�
 src/ui/layout/   排版（弹性盒，移植自 Taffy）
 src/kit/theme_file.zig  主题文件（jsonc）：token 覆盖（src/ui/style/overrides.zig）+ 组件定制；Schema 在 docs/theme.schema.json
 src/ui/headless.zig  无头测试：`ui.Harness` 按帧跑交互 → 构建 → 排版，模拟点击 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；文字用定宽的 `FixedText` 量
-src/kit/       组件：一个组件一个文件；root.zig 是登记表、主题类型和带组件方法的 Ui；tests.zig 是合并规则的测试
+src/kit/       组件：一个组件一个文件；root.zig 是登记表、主题类型和带组件方法的 Context；tests.zig 是合并规则的测试
 tools/bench/ui_build.zig  构建阶段基准
 ```
 
@@ -76,7 +76,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .compound = &tone_compounds,   // 样式 × 色调 36 条按 token 命名规律编译期生成，少一个 token 编译不过
 };
 
-pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
+pub fn button(u: *kit.Context, label: []const u8, o: Props) ui.Response {
     const m = u.resolve(@This(), o);                       // 主题 → provider → 调用方
     const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
@@ -89,7 +89,7 @@ pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。
-原型里量的和搬进正式模块后（2026-11-30，kit.Ui 多一层转发）的：
+原型里量的和搬进正式模块后（2026-11-30，kit.Context 多一层转发）的：
 
 | 场景 | 节点 | 构建 ms（原型） | 构建 ms（正式） | 每帧分配 |
 |---|---|---|---|---|
@@ -121,7 +121,7 @@ pub fn button(u: *ui.Ui, label: []const u8, o: Props) ui.Response {
 
 - **没有闭包**：渲染回调写成作用域或迭代器。
 - **生成的类型不带声明**：属性说明放在组件模块的 `docs`，透传分组的说明在 props.zig 里写一次。
-- **组件挂到 `Ui` 上要登记一行**（没有 `usingnamespace`）；能在主题里定制的组件还要进 `kit/root.zig` 的登记表。按行类型生成的组件（数据表）不进主题。
+- **组件挂到 `Context` 上要登记一行**（没有 `usingnamespace`）；能在主题里定制的组件还要进 `kit/root.zig` 的登记表。按行类型生成的组件（数据表）不进主题。
 - **部件覆盖要写 `&`**：`.parts = &.{ ... }`，换来参数小、判空快。嵌套在 `el.sub` 里的子组件部件覆盖按整体替换（不逐字段合并）。
 - **IDE 补全**：分组结构体是手写的，`Omit` / `PropsOf` 生成的类型 ZLS 能不能补全还没验证（要配 0.17.1 的 ZLS）。
 - **内存安全靠约定**：节点、帧 arena 里的东西只活一帧；跨帧的放 `u.state`。

@@ -9,7 +9,7 @@
 //! 大字号收紧字距、balance 换行等文字整形做好再接。
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 const text = @import("text.zig");
 
 pub const Part = enum {
@@ -47,7 +47,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 };
 
 /// level：1～6
-pub fn heading(u: *Ui, comptime level: u3, s: []const u8, o: Props) ui.Response {
+pub fn heading(u: *Context, comptime level: u3, s: []const u8, o: Props) ui.Response {
     comptime std.debug.assert(level >= 1 and level <= 6);
     const m = u.resolve(@This(), o);
     var look = ui.lookOf(Look, m);

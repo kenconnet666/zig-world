@@ -6,7 +6,7 @@
 //!   ui.separator(.{ .label = "或者" });
 //!   ui.separator(.{ .label = "更改后", .label_align = .start });
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -63,7 +63,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
-pub fn separator(u: *Ui, o: Props) void {
+pub fn separator(u: *Context, o: Props) void {
     const m = u.resolve(@This(), o);
     const orientation = m.orientation orelse .horizontal;
     const label = if (orientation == .horizontal) m.label else null;

@@ -6,7 +6,7 @@
 //!       ...
 //!   }
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -38,7 +38,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
-pub fn collapsible(u: *Ui, title: []const u8, o: Props) ?ui.Scope(@This()) {
+pub fn collapsible(u: *Context, title: []const u8, o: Props) ?ui.Scope(@This()) {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), title, &m, u.recipeParts(@TypeOf(recipe), &recipe, .{}));
     const open = m.open orelse u.state(bool, el.id(), m.default_open orelse false);

@@ -10,7 +10,7 @@
 //! - 实底（solid）的相邻按钮之间没有分隔，连成一条时用 outline、surface 更清楚。
 //! 只是排一排、不相连的按钮用 Flex；选中其中一项用 ToggleGroup。
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 const button = @import("button.zig");
 
 pub const Part = enum {
@@ -45,7 +45,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .variants = .{ .orientation = .{ .vertical = .{ .root = .{ .layout = .{ .direction = .column } } } } },
 };
 
-pub fn buttonGroup(u: *Ui, o: Props) ui.Scope(@This()) {
+pub fn buttonGroup(u: *Context, o: Props) ui.Scope(@This()) {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     u.provide(button.Props, .{ .variant = m.variant, .tone = m.tone, .size = m.size, .radius = m.radius });
@@ -61,10 +61,10 @@ const lucide = @import("lucide.zig");
 
 test "按钮组：相连（第二个起往回叠一个边框、相邻一侧没有圆角），组上的外观是默认值" {
     const theme: kit.Theme = .{};
-    var u: Ui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var u: Context = .init(std.testing.allocator, &theme, &kit.zh_cn);
     defer u.deinit();
-    var h = ui.Harness(Ui, void).init(&u, {}, struct {
-        fn f(x: *Ui, _: void) void {
+    var h = ui.Harness(Context, void).init(&u, {}, struct {
+        fn f(x: *Context, _: void) void {
             const g = x.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .align_self = .start } });
             defer g.end();
             _ = x.button("上一页", .{});

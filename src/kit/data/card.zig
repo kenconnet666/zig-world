@@ -3,7 +3,7 @@
 //!   const c = ui.card(.{ .title = "岩石材质" });
 //!   defer c.end();
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -42,7 +42,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
-pub fn card(u: *Ui, o: Props) ui.Scope(@This()) {
+pub fn card(u: *Context, o: Props) ui.Scope(@This()) {
     const m = u.resolve(@This(), o);
     const title = m.title orelse "";
     const el = u.open(@This(), title, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));

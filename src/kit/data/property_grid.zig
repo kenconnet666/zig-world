@@ -3,7 +3,7 @@
 //!   _ = ui.propertyGrid("材质", &material, .{});
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -20,7 +20,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{ .root = .{ .layout = .{ .direction = .column, .gap = .xs }, .a11y = .{ .role = .group } }, .row = .{ .layout = .{ .direction = .row, .gap = .sm } } },
 };
 
-pub fn propertyGrid(u: *Ui, title: []const u8, value: anytype, o: Props) ui.Response {
+pub fn propertyGrid(u: *Context, title: []const u8, value: anytype, o: Props) ui.Response {
     const T = @typeInfo(@TypeOf(value)).pointer.child;
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), title, &m, u.recipeParts(@TypeOf(recipe), &recipe, .{}));

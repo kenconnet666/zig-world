@@ -4,7 +4,7 @@
 //!   ui.spinner(.{});                          装饰性：旁边已经有"加载中"之类的文字
 //!   ui.spinner(.{ .label = "正在加载订单" }); 单独出现：读屏念出 label（role status）
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 const icon = @import("icon.zig");
 const lucide = @import("lucide.zig");
 
@@ -45,7 +45,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const status: ui.KitDiv = .{ .a11y = .{ .role = .status, .live = .polite } };
 
-pub fn spinner(u: *Ui, o: Props) void {
+pub fn spinner(u: *Context, o: Props) void {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), m.label orelse "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();

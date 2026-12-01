@@ -6,7 +6,7 @@
 //! 和 vue-tsx-pro 的不同（写法）：图标数据是编译期常量（生成的 `kit.lucide`），不按名字查；
 //! 数字像素的 size 不做（组件库里只用档位），描线动画（draw）等用到再加。
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -70,7 +70,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const labelled: ui.KitDiv = .{ .a11y = .{ .role = .image, .hidden = .off } };
 
-pub fn icon(u: *Ui, v: *const ui.Vector, o: Props) void {
+pub fn icon(u: *Context, v: *const ui.Vector, o: Props) void {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), m.label orelse "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();

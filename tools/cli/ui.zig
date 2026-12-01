@@ -311,7 +311,7 @@ const Driver = struct {
     app: panel.App = .{},
     pctx: panel.Ctx,
 
-    fn build(_: *kit.Ui, d: *Driver) void {
+    fn build(_: *kit.Context, d: *Driver) void {
         panel.update(&d.app, &d.pctx);
     }
 };
@@ -325,9 +325,9 @@ const Scene = struct {
     simple: ui.SimpleText,
     loaded: ?*kit.LoadedTheme = null,
     default_theme: kit.Theme = .{},
-    u: kit.Ui,
+    u: kit.Context,
     driver: Driver,
-    h: ui.Harness(kit.Ui, *Driver),
+    h: ui.Harness(kit.Context, *Driver),
     palette: ui.Palette,
     scale: f32,
 

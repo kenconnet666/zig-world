@@ -8,7 +8,7 @@
 //! 和 vue-tsx-pro 的不同：没有 Paragraph（段落之间的距离交给 Flex 的 gap，换行方式 pretty 等整形）、Em / Sub / Sup / Del / Ins（编辑器用不上，
 //! 用到再加）；truncate、lineClamp、numeric、mono 等文字整形做好再接（属性里已有位置：text.truncate / tabular / family）。
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 
 pub const Part = enum {
     root,
@@ -64,7 +64,7 @@ pub fn toneTable(comptime P: type) std.enums.EnumFieldStruct(Tone, ui.PartDivs(P
 
 const std = @import("std");
 
-fn show(u: *Ui, s: []const u8, o: Props, comptime defaults: Look) ui.Response {
+fn show(u: *Context, s: []const u8, o: Props, comptime defaults: Look) ui.Response {
     const m = u.resolve(@This(), o);
     var look = ui.lookOf(Look, m);
     if (m.size == null) look.size = defaults.size;
@@ -75,16 +75,16 @@ fn show(u: *Ui, s: []const u8, o: Props, comptime defaults: Look) ui.Response {
 }
 
 /// 文字：不加任何默认样式，全部继承上下文
-pub fn text(u: *Ui, s: []const u8, o: Props) ui.Response {
+pub fn text(u: *Context, s: []const u8, o: Props) ui.Response {
     return show(u, s, o, .{});
 }
 
 /// 重要的内容：默认字重 semibold
-pub fn strong(u: *Ui, s: []const u8, o: Props) ui.Response {
+pub fn strong(u: *Context, s: []const u8, o: Props) ui.Response {
     return show(u, s, o, .{ .weight = .semibold });
 }
 
 /// 附注、版权、细则：默认字号 xs
-pub fn small(u: *Ui, s: []const u8, o: Props) ui.Response {
+pub fn small(u: *Context, s: []const u8, o: Props) ui.Response {
     return show(u, s, o, .{ .size = .xs });
 }

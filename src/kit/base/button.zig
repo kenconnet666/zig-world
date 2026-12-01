@@ -17,7 +17,7 @@
 //! 和 vue-tsx-pro 的不同（写法）：没有包住图标和文字的 content 部件（加载时直接把各部件设成透明）；
 //! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）；关波纹写 `.motion = .{ .ripple = .off }`（不另设 ripple）。
 const ui = @import("ui");
-const Ui = @import("../root.zig").Ui;
+const Context = @import("../root.zig").Context;
 const icon_mod = @import("icon.zig");
 const delayed_loading = @import("../delayed_loading.zig");
 const lucide = @import("lucide.zig");
@@ -147,14 +147,14 @@ pub const tone_compounds = blk: {
 const hidden: ui.KitDiv = .{ .look = .{ .opacity = .hidden } };
 
 /// 有文字的按钮
-pub fn button(u: *Ui, label: []const u8, o: Props) ui.Response {
+pub fn button(u: *Context, label: []const u8, o: Props) ui.Response {
     const m = u.resolve(@This(), o);
     return render(u, label, m, ui.lookOf(Look, m), m.icon, label, m.icon_end);
 }
 
 /// 只有图标的按钮：方形，`label` 是读屏念的名称（必填）。默认 ghost + 中性色（工具栏、卡片角上的次要操作：
 /// 一排图标不会满屏品牌色）；在 ButtonGroup 里用 Button 的默认色调
-pub fn iconButton(u: *Ui, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
+pub fn iconButton(u: *Context, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
     const m = u.resolve(@This(), o);
     var look = ui.lookOf(Look, m);
     look.shape = .square;
@@ -163,7 +163,7 @@ pub fn iconButton(u: *Ui, label: []const u8, v: *const ui.Vector, o: Props) ui.R
     return render(u, label, m, look, v, null, null);
 }
 
-fn render(u: *Ui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
+fn render(u: *Context, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
     const el = u.open(@This(), name, &m, u.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
     const disabled = m.disabled orelse false;
@@ -205,7 +205,7 @@ const Demo = struct {
     blocked: u32 = 0,
     loading: bool = false,
 
-    fn build(u: *Ui, d: *Demo) void {
+    fn build(u: *Context, d: *Demo) void {
         // 横排，不拉伸（无头工具的根是纵向弹性盒，直接放在根下的按钮会被拉满宽，同 CSS 的 flex 项）
         const row_props: Row.Props = .{};
         const row = u.open(Row, "", &row_props, u.recipeParts(@TypeOf(Row.recipe), &Row.recipe, .{}));
@@ -243,10 +243,10 @@ fn q(text: []const u8) ui.Query {
 }
 
 test "按钮：尺寸和 vue-tsx-pro 一致（md 32 高、内边距 3.5 / 14、xs 24、lg 36、链接不撑高、图标按钮方形）" {
-    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
     defer u.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
     try h.frame();
     // 无头工具的字：中文 1em 宽、行高 1.25em；"取消" 28 + 左右内边距 14 × 2 + 边框 1 × 2 = 58（文档站量到 58×32）
     const cancel = try h.get(q("取消"));
@@ -268,10 +268,10 @@ test "按钮：尺寸和 vue-tsx-pro 一致（md 32 高、内边距 3.5 / 14、x
 }
 
 test "按钮：外观（outline 中性的悬停是填充悬停色、图标按钮默认 ghost 中性、在按钮组里用强调色）" {
-    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
     defer u.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
     try h.frame();
     const cancel = (try h.get(q("取消"))).node.props;
     try testing.expectEqual(ui.Color.transparent, cancel.look.background);
@@ -285,10 +285,10 @@ test "按钮：外观（outline 中性的悬停是填充悬停色、图标按钮
 }
 
 test "按钮：键盘（Enter 按下触发、空格松开触发且按着时是按下状态）、不可用（不能聚焦 / 可聚焦但点了无效、光标 not-allowed）" {
-    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
     defer u.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
     try h.frame();
     try h.press(.tab);
     try testing.expectEqualStrings("取消", h.focused().?.node.text);
@@ -315,10 +315,10 @@ test "按钮：键盘（Enter 按下触发、空格松开触发且按着时是�
 }
 
 test "按钮：加载中点击无效、立即忙碌；转圈 0.2 秒后出现、至少显示 0.5 秒，转圈时内容透明" {
-    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
     defer u.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
     try h.frame();
     d.loading = true;
     try h.advance(0.1);
