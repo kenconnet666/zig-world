@@ -307,6 +307,7 @@ pub const Impl = struct {
     pub const gatherFaces = sort.gatherFaces;
     pub const gatherFacesFrom = sort.gatherFacesFrom;
     pub const reorderHalfedges = sort.reorderHalfedges;
+    pub const reindexVerts = sort.reindexVerts;
     // 拓扑清理和简化（edge_op.zig）
     pub const cleanupTopology = edge_op.cleanupTopology;
     pub const simplifyTopology = edge_op.simplifyTopology;

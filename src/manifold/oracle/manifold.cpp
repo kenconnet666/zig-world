@@ -119,6 +119,70 @@ mf_manifold *mf_transform(const mf_manifold *m, const double *mat)
 	return wrap(get(m).Transform(t));
 }
 
+/// 用平面切成两半（out[0] 在法线一侧）
+void mf_split_by_plane(const mf_manifold *m, double nx, double ny, double nz, double offset, mf_manifold **out)
+{
+	auto r = get(m).SplitByPlane(vec3(nx, ny, nz), offset);
+	out[0] = wrap(r.first);
+	out[1] = wrap(r.second);
+}
+mf_manifold *mf_trim_by_plane(const mf_manifold *m, double nx, double ny, double nz, double offset) { return wrap(get(m).TrimByPlane(vec3(nx, ny, nz), offset)); }
+mf_manifold *mf_refine(const mf_manifold *m, int n) { return wrap(get(m).Refine(n)); }
+mf_manifold *mf_refine_to_length(const mf_manifold *m, double length) { return wrap(get(m).RefineToLength(length)); }
+mf_manifold *mf_simplify(const mf_manifold *m, double tolerance) { return wrap(get(m).Simplify(tolerance)); }
+mf_manifold *mf_hull(const mf_manifold *m) { return wrap(get(m).Hull()); }
+mf_manifold *mf_hull_points(const double *pts, uint32_t n)
+{
+	std::vector<vec3> v;
+	for (uint32_t i = 0; i < n; ++i) v.push_back(vec3(pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]));
+	return wrap(Manifold::Hull(v));
+}
+
+/// 拆成不连通的几块：返回块数，最多写 max 个句柄
+uint32_t mf_decompose(const mf_manifold *m, mf_manifold **out, uint32_t max)
+{
+	auto parts = get(m).Decompose();
+	for (size_t i = 0; i < parts.size() && i < max; ++i) out[i] = wrap(parts[i]);
+	return uint32_t(parts.size());
+}
+
+/// 多边形平铺写出：返回轮廓数；sizes 每条轮廓的点数、xy 点（各最多 max_contours / max_points）
+static uint32_t flatten(const Polygons &polys, uint32_t *sizes, uint32_t max_contours, double *xy, uint32_t max_points)
+{
+	size_t k = 0;
+	for (size_t c = 0; c < polys.size(); ++c)
+	{
+		if (c < max_contours) sizes[c] = uint32_t(polys[c].size());
+		for (const vec2 &p : polys[c])
+		{
+			if (k < max_points)
+			{
+				xy[2 * k] = p.x;
+				xy[2 * k + 1] = p.y;
+			}
+			++k;
+		}
+	}
+	return uint32_t(polys.size());
+}
+uint32_t mf_slice(const mf_manifold *m, double height, uint32_t *sizes, uint32_t max_contours, double *xy, uint32_t max_points) { return flatten(get(m).Slice(height), sizes, max_contours, xy, max_points); }
+uint32_t mf_project(const mf_manifold *m, uint32_t *sizes, uint32_t max_contours, double *xy, uint32_t max_points) { return flatten(get(m).Project(), sizes, max_contours, xy, max_points); }
+
+/// 射线：返回交点数；每个交点 5 个数（三角形、距离、xyz）
+uint32_t mf_ray_cast(const mf_manifold *m, const double *origin, const double *end, double *out, uint32_t max)
+{
+	auto hits = get(m).RayCast(vec3(origin[0], origin[1], origin[2]), vec3(end[0], end[1], end[2]));
+	for (size_t i = 0; i < hits.size() && i < max; ++i)
+	{
+		out[5 * i] = double(hits[i].faceID);
+		out[5 * i + 1] = hits[i].distance;
+		out[5 * i + 2] = hits[i].position.x;
+		out[5 * i + 3] = hits[i].position.y;
+		out[5 * i + 4] = hits[i].position.z;
+	}
+	return uint32_t(hits.size());
+}
+
 int mf_status(const mf_manifold *m) { return int(get(m).Status()); }
 uint32_t mf_num_vert(const mf_manifold *m) { return uint32_t(get(m).NumVert()); }
 uint32_t mf_num_tri(const mf_manifold *m) { return uint32_t(get(m).NumTri()); }

@@ -13,6 +13,17 @@ extern fn mf_boolean(a: *const Manifold, b: *const Manifold, op: c_int) *Manifol
 extern fn mf_batch_boolean(list: [*]const *const Manifold, n: u32, op: c_int) *Manifold;
 extern fn mf_from_meshgl(num_prop: u32, props: [*]const f64, num_verts: u32, tris: [*]const u32, num_tris: u32, merge_from: [*]const u32, merge_to: [*]const u32, num_merge: u32) *Manifold;
 extern fn mf_meshgl_sizes(m: *const Manifold, sizes: *[5]u32) void;
+extern fn mf_split_by_plane(m: *const Manifold, nx: f64, ny: f64, nz: f64, offset: f64, out: *[2]*Manifold) void;
+extern fn mf_trim_by_plane(m: *const Manifold, nx: f64, ny: f64, nz: f64, offset: f64) *Manifold;
+extern fn mf_refine(m: *const Manifold, n: c_int) *Manifold;
+extern fn mf_refine_to_length(m: *const Manifold, length: f64) *Manifold;
+extern fn mf_simplify(m: *const Manifold, tolerance: f64) *Manifold;
+extern fn mf_hull(m: *const Manifold) *Manifold;
+extern fn mf_hull_points(pts: [*]const f64, n: u32) *Manifold;
+extern fn mf_decompose(m: *const Manifold, out: [*]*Manifold, max: u32) u32;
+extern fn mf_slice(m: *const Manifold, height: f64, sizes: [*]u32, max_contours: u32, xy: [*]f64, max_points: u32) u32;
+extern fn mf_project(m: *const Manifold, sizes: [*]u32, max_contours: u32, xy: [*]f64, max_points: u32) u32;
+extern fn mf_ray_cast(m: *const Manifold, origin: *const [3]f64, end: *const [3]f64, out: [*]f64, max: u32) u32;
 extern fn mf_get_meshgl(m: *const Manifold, props: [*]f64, tris: [*]u32, merge_from: [*]u32, merge_to: [*]u32, run_index: [*]u32, run_original_id: [*]u32) void;
 extern fn mf_transform(m: *const Manifold, mat: *const [12]f64) *Manifold;
 extern fn mf_status(m: *const Manifold) c_int;
@@ -121,6 +132,55 @@ pub const Manifold = opaque {
     pub fn boolean(a: *const Manifold, b: *const Manifold, op: OpType) *Manifold {
         return mf_boolean(a, b, @intFromEnum(op));
     }
+    pub fn splitByPlane(m: *const Manifold, n: [3]f64, offset: f64) [2]*Manifold {
+        var out: [2]*Manifold = undefined;
+        mf_split_by_plane(m, n[0], n[1], n[2], offset, &out);
+        return out;
+    }
+    pub fn trimByPlane(m: *const Manifold, n: [3]f64, offset: f64) *Manifold {
+        return mf_trim_by_plane(m, n[0], n[1], n[2], offset);
+    }
+    pub fn refine(m: *const Manifold, n: i32) *Manifold {
+        return mf_refine(m, n);
+    }
+    pub fn refineToLength(m: *const Manifold, length: f64) *Manifold {
+        return mf_refine_to_length(m, length);
+    }
+    pub fn simplify(m: *const Manifold, tolerance: f64) *Manifold {
+        return mf_simplify(m, tolerance);
+    }
+    pub fn hull(m: *const Manifold) *Manifold {
+        return mf_hull(m);
+    }
+    pub fn hullPoints(pts: []const [3]f64) *Manifold {
+        return mf_hull_points(@ptrCast(pts.ptr), @intCast(pts.len));
+    }
+    /// 拆开的每块（调用方 destroy 每个、释放切片）
+    pub fn decompose(m: *const Manifold, gpa: std.mem.Allocator) ![]*Manifold {
+        var buf: [64]*Manifold = undefined;
+        const n = mf_decompose(m, &buf, buf.len);
+        std.debug.assert(n <= buf.len);
+        return gpa.dupe(*Manifold, buf[0..n]);
+    }
+    /// 截面 / 投影：每条轮廓的点（调用方释放）
+    pub fn slice(m: *const Manifold, gpa: std.mem.Allocator, height: f64) ![][][2]f64 {
+        var sizes: [256]u32 = undefined;
+        var xy: [2 * 8192]f64 = undefined;
+        const n = mf_slice(m, height, &sizes, sizes.len, &xy, xy.len / 2);
+        return unflatten(gpa, sizes[0..n], &xy);
+    }
+    pub fn project(m: *const Manifold, gpa: std.mem.Allocator) ![][][2]f64 {
+        var sizes: [256]u32 = undefined;
+        var xy: [2 * 8192]f64 = undefined;
+        const n = mf_project(m, &sizes, sizes.len, &xy, xy.len / 2);
+        return unflatten(gpa, sizes[0..n], &xy);
+    }
+    /// 射线交点：三角形、距离、xyz
+    pub fn rayCast(m: *const Manifold, gpa: std.mem.Allocator, origin: [3]f64, end: [3]f64) ![][5]f64 {
+        var buf: [256][5]f64 = undefined;
+        const n = mf_ray_cast(m, &origin, &end, @ptrCast(&buf), buf.len);
+        return gpa.dupe([5]f64, buf[0..n]);
+    }
     pub fn batchBoolean(list: []const *const Manifold, op: OpType) *Manifold {
         return mf_batch_boolean(list.ptr, @intCast(list.len), @intFromEnum(op));
     }
@@ -176,6 +236,19 @@ pub const Manifold = opaque {
         return .{ .verts = verts, .tris = tris };
     }
 };
+
+fn unflatten(gpa: std.mem.Allocator, sizes: []const u32, xy: []const f64) ![][][2]f64 {
+    const out = try gpa.alloc([][2]f64, sizes.len);
+    var k: usize = 0;
+    for (sizes, out) |s, *o| {
+        o.* = try gpa.alloc([2]f64, s);
+        for (o.*) |*p| {
+            p.* = .{ xy[2 * k], xy[2 * k + 1] };
+            k += 1;
+        }
+    }
+    return out;
+}
 
 /// 多边形三角化（上游 Triangulate），返回的三角形下标是所有轮廓连起来的点序号
 pub fn triangulate(gpa: std.mem.Allocator, polys: Polygons, epsilon: f64) ![][3]u32 {

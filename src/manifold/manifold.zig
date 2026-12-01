@@ -9,6 +9,9 @@ const impl_mod = @import("impl.zig");
 const mesh_gl = @import("mesh_gl.zig");
 const constructors = @import("constructors.zig");
 const csg = @import("csg.zig");
+const boolean3 = @import("boolean3.zig");
+const face_op = @import("face_op.zig");
+const subdivision = @import("subdivision.zig");
 const trig = @import("trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
@@ -18,6 +21,10 @@ const Mat3x4 = la.Mat3x4;
 pub const Error = impl_mod.Error;
 /// 布尔运算：并、差、交
 pub const OpType = @import("boolean3.zig").OpType;
+pub const RayHit = @import("boolean3.zig").RayHit;
+/// 多边形结果（切片、投影），用 freePolygons 释放
+pub const OwnedPolygons = face_op.OwnedPolygons;
+pub const freePolygons = face_op.freePolygons;
 
 pub const Manifold = struct {
     impl: Impl,
@@ -113,6 +120,236 @@ pub const Manifold = struct {
         return .{ .impl = try csg.batchBoolean(gpa, impls, op) };
     }
 
+    /// 用 cutter 把它切成两半：交和差（比分别算快，相交只算一次；上游 Split）
+    pub fn split(m: *const Manifold, cutter: *const Manifold) Allocator.Error![2]Manifold {
+        var b: boolean3.Boolean3 = try .init(m.impl.gpa, &m.impl, &cutter.impl, .subtract);
+        defer b.deinit();
+        var inside = try b.result(.intersect);
+        errdefer inside.deinit();
+        const outside = try b.result(.subtract);
+        return .{ .{ .impl = inside }, .{ .impl = outside } };
+    }
+
+    /// 用平面切成两半：第一个在法线指向的一侧；平面沿法线离原点 origin_offset（上游 SplitByPlane）
+    pub fn splitByPlane(m: *const Manifold, normal: Vec3, origin_offset: f64) Allocator.Error![2]Manifold {
+        const gpa = m.impl.gpa;
+        if (m.impl.status != .no_error) return .{ m.propagateStatus(), m.propagateStatus() };
+        if (m.isEmpty()) return .{ empty(gpa), empty(gpa) };
+        var cutter = try halfspace(gpa, m.impl.bbox, normal, origin_offset);
+        defer cutter.deinit();
+        return m.split(&cutter);
+    }
+
+    /// 只留平面法线指向的一侧（上游 TrimByPlane）
+    pub fn trimByPlane(m: *const Manifold, normal: Vec3, origin_offset: f64) Allocator.Error!Manifold {
+        var cutter = try halfspace(m.impl.gpa, m.impl.bbox, normal, origin_offset);
+        defer cutter.deinit();
+        return m.boolean(&cutter, .intersect);
+    }
+
+    // ─── 简化、变形、属性、细分 ───
+
+    /// 按 tolerance 简化（结果的顶点是原来的子集、表面移动不超过 tolerance），容差值本身不变；
+    /// tolerance 为 0 或比现在小时用现在的（上游 Simplify）
+    pub fn simplify(m: *const Manifold, tolerance_in: f64) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        var out = try m.impl.clone();
+        errdefer out.deinit();
+        const old = out.tolerance;
+        const tol = if (tolerance_in == 0) old else tolerance_in;
+        if (tol > old) {
+            out.tolerance = tol;
+            try out.setNormalsAndCoplanar();
+        }
+        try out.simplifyTopology(0);
+        try out.sortGeometry();
+        out.tolerance = old;
+        return .{ .impl = out };
+    }
+
+    /// 换容差；变大时顺便简化，变小时不小于 epsilon（上游 SetTolerance）
+    pub fn setTolerance(m: *const Manifold, tol: f64) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        var out = try m.impl.clone();
+        errdefer out.deinit();
+        if (tol > out.tolerance) {
+            out.tolerance = tol;
+            try out.setNormalsAndCoplanar();
+            try out.simplifyTopology(0);
+            try out.sortGeometry();
+        } else {
+            out.tolerance = @max(out.epsilon, tol);
+        }
+        return .{ .impl = out };
+    }
+
+    /// 按回调移动每个顶点（不改拓扑，变形后自相交不查；上游 Warp）。f(ctx, &位置)
+    pub fn warp(m: *const Manifold, ctx: anytype, comptime f: fn (@TypeOf(ctx), *Vec3) void) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        var out = try m.impl.clone();
+        errdefer out.deinit();
+        for (out.vert_pos.items) |*v| f(ctx, v);
+        out.calculateBBox();
+        if (!out.isFinite()) {
+            out.makeEmpty(.non_finite_vertex);
+            return .{ .impl = out };
+        }
+        out.setEpsilon(-1, false);
+        try out.sortGeometry();
+        try out.setNormalsAndCoplanar();
+        out.mesh_relation.original_id = -1;
+        return .{ .impl = out };
+    }
+
+    /// 换一套顶点属性（num_prop 个）：f(ctx, 新属性, 位置, 旧属性)；没有回调（f 是 null）时全是 0（上游 SetProperties）
+    pub fn setProperties(m: *const Manifold, num_prop: usize, ctx: anytype, comptime f: ?fn (@TypeOf(ctx), []f64, Vec3, []const f64) void) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        const gpa = m.impl.gpa;
+        var out = try m.impl.clone();
+        errdefer out.deinit();
+        const old_num = m.impl.num_prop;
+        const old = m.impl.properties.items;
+        out.properties.clearRetainingCapacity();
+        if (num_prop > 0) {
+            try out.properties.resize(gpa, num_prop * m.impl.numPropVert());
+            @memset(out.properties.items, 0);
+            if (f) |func| {
+                for (0..out.numTri()) |t| {
+                    for (0..3) |i| {
+                        const e: i32 = @intCast(3 * t + i);
+                        const pv: usize = @intCast(out.halfedge.prop(e));
+                        func(ctx, out.properties.items[num_prop * pv ..][0..num_prop], out.vert_pos.items[@intCast(out.halfedge.startOf(e))], old[old_num * pv ..][0..old_num]);
+                    }
+                }
+            }
+        }
+        out.num_prop = num_prop;
+        return .{ .impl = out };
+    }
+
+    /// 每条边切成 n 段（没有切线时新点都在原来的三角形上；上游 Refine）
+    pub fn refine(m: *const Manifold, n: i32) Allocator.Error!Manifold {
+        return m.refineBy(n - 1, struct {
+            fn f(added: i32, _: Vec3) i32 {
+                return added;
+            }
+        }.f, n > 1);
+    }
+
+    /// 每条边切成大约 length 长的段（上游 RefineToLength）
+    pub fn refineToLength(m: *const Manifold, length: f64) Allocator.Error!Manifold {
+        return m.refineBy(@abs(length), struct {
+            fn f(len: f64, edge: Vec3) i32 {
+                return @intFromFloat(la.length(edge) / len);
+            }
+        }.f, true);
+    }
+
+    fn refineBy(m: *const Manifold, ctx: anytype, comptime divisions: fn (@TypeOf(ctx), Vec3) i32, run: bool) Allocator.Error!Manifold {
+        if (m.impl.status != .no_error) return m.propagateStatus();
+        var out = try m.impl.clone();
+        errdefer out.deinit();
+        if (!run or out.isEmpty()) return .{ .impl = out };
+        const bary = try subdivision.subdivide(&out, ctx, divisions, false);
+        defer out.gpa.free(bary);
+        if (bary.len == 0) return .{ .impl = out };
+        try out.calculateVertNormals();
+        try out.sortGeometry();
+        out.mesh_relation.original_id = -1;
+        return .{ .impl = out };
+    }
+
+    /// 拆成拓扑上不连通的几块（上游 Decompose），调用方 deinit 每一块并释放切片
+    pub fn decompose(m: *const Manifold) Allocator.Error![]Manifold {
+        const gpa = m.impl.gpa;
+        if (m.impl.status != .no_error) {
+            const out = try gpa.alloc(Manifold, 1);
+            out[0] = m.propagateStatus();
+            return out;
+        }
+        const n_vert = m.numVert();
+        const uf: impl_mod.DisjointSets = try .init(gpa, n_vert);
+        defer uf.deinit(gpa);
+        const h = &m.impl.halfedge;
+        for (0..h.size()) |e| {
+            if (h.isForward(@intCast(e))) uf.unite(h.startOf(@intCast(e)), h.endOf(@intCast(e)));
+        }
+        // 分量按第一个顶点出现的顺序编号
+        const label = try gpa.alloc(i32, n_vert);
+        defer gpa.free(label);
+        const root_label = try gpa.alloc(i32, n_vert);
+        defer gpa.free(root_label);
+        @memset(root_label, -1);
+        var n_comp: i32 = 0;
+        for (label, 0..) |*l, v| {
+            const r: usize = @intCast(uf.find(@intCast(v)));
+            if (root_label[r] < 0) {
+                root_label[r] = n_comp;
+                n_comp += 1;
+            }
+            l.* = root_label[r];
+        }
+        var out: std.ArrayList(Manifold) = .empty;
+        errdefer {
+            for (out.items) |*o| o.deinit();
+            out.deinit(gpa);
+        }
+        if (n_comp == 1) {
+            try out.append(gpa, try m.clone());
+            return out.toOwnedSlice(gpa);
+        }
+        var vert_new2old: std.ArrayList(i32) = .empty;
+        defer vert_new2old.deinit(gpa);
+        var face_new2old: std.ArrayList(i32) = .empty;
+        defer face_new2old.deinit(gpa);
+        for (0..@intCast(n_comp)) |ci| {
+            const c: i32 = @intCast(ci);
+            vert_new2old.clearRetainingCapacity();
+            for (label, 0..) |l, v| {
+                if (l == c) try vert_new2old.append(gpa, @intCast(v));
+            }
+            face_new2old.clearRetainingCapacity();
+            for (0..m.numTri()) |t| {
+                if (label[@intCast(h.startOf(@intCast(3 * t)))] == c) try face_new2old.append(gpa, @intCast(t));
+            }
+            if (face_new2old.items.len == 0) continue;
+            var part: Impl = .init(gpa);
+            errdefer part.deinit();
+            // 继承原来的精度
+            part.epsilon = m.impl.epsilon;
+            part.tolerance = m.impl.tolerance;
+            try part.vert_pos.ensureTotalCapacity(gpa, vert_new2old.items.len);
+            try part.vert_normal.ensureTotalCapacity(gpa, vert_new2old.items.len);
+            for (vert_new2old.items) |v| {
+                part.vert_pos.appendAssumeCapacity(m.impl.vert_pos.items[@intCast(v)]);
+                part.vert_normal.appendAssumeCapacity(m.impl.vert_normal.items[@intCast(v)]);
+            }
+            try part.gatherFacesFrom(&m.impl, face_new2old.items);
+            try part.reindexVerts(vert_new2old.items, n_vert);
+            part.calculateBBox();
+            try part.sortGeometry();
+            try out.append(gpa, .{ .impl = part });
+        }
+        return out.toOwnedSlice(gpa);
+    }
+
+    // ─── 二维和射线 ───
+
+    /// 高度 height 处和 xy 平面平行的截面（上游 Slice）
+    pub fn slice(m: *const Manifold, height: f64) Allocator.Error!OwnedPolygons {
+        return face_op.slice(&m.impl, height);
+    }
+
+    /// 沿 z 投影的轮廓（常常自相交，要再正填充；上游 Project）
+    pub fn project(m: *const Manifold) Allocator.Error!OwnedPolygons {
+        return face_op.project(&m.impl);
+    }
+
+    /// 射线段 origin → endpoint 和网格的交点，按距离排好（调用方释放）
+    pub fn rayCast(m: *const Manifold, origin: Vec3, endpoint: Vec3) Allocator.Error![]RayHit {
+        return boolean3.rayCast(m.impl.gpa, &m.impl, origin, endpoint);
+    }
+
     // ─── 变换 ───
 
     /// 仿射变换（3×4，列主序：三列线性部分 + 平移）
@@ -161,6 +398,24 @@ pub const Manifold = struct {
         return .{ .impl = out };
     }
 };
+
+/// 半空间（一个足够大的立方体）：法线指向的一侧（上游 Halfspace）。上游的变换是惰性合并的，
+/// 这里也先把平移、缩放、平移、旋转乘成一个矩阵再变换一次，结果和上游一致
+fn halfspace(gpa: Allocator, bbox: la.Box, normal_in: Vec3, origin_offset: f64) Allocator.Error!Manifold {
+    const normal = la.normalize(normal_in);
+    const size = la.length(bbox.center() - normal * la.splat(origin_offset)) + 0.5 * la.length(bbox.size());
+    var t1: Mat3x4 = .identity;
+    t1.cols[3] = .{ 1, 0, 0 };
+    const s: Mat3x4 = .{ .cols = .{ .{ size, 0, 0 }, .{ 0, size, 0 }, .{ 0, 0, size }, .{ 0, 0, 0 } } };
+    var t2: Mat3x4 = .identity;
+    t2.cols[3] = .{ origin_offset, 0, 0 };
+    const y_deg = -trig.asin(normal[2]) * 180.0 / la.pi;
+    const z_deg = trig.atan2(normal[1], normal[0]) * 180.0 / la.pi;
+    const t = rotation(0, y_deg, z_deg).mul(t2.mul(s.mul(t1)));
+    var cube = try Manifold.cube(gpa, .{ 2, 2, 2 }, true);
+    defer cube.deinit();
+    return cube.transform(t);
+}
 
 /// 绕 x、y、z 轴依次旋转的矩阵（上游 CsgNode::Rotate：rZ · rY · rX）
 pub fn rotation(x_degrees: f64, y_degrees: f64, z_degrees: f64) Mat3x4 {

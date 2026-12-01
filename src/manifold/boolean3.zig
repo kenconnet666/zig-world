@@ -347,6 +347,62 @@ fn winding03(gpa: Allocator, comptime expand_p: bool, comptime forward: bool, in
     return w03;
 }
 
+/// 射线段和网格的一个交点
+pub const RayHit = struct {
+    /// 击中的三角形
+    face_id: usize,
+    /// 沿射线段的参数 [0, 1]（0 是起点、1 是终点，正好在端点上的也算）
+    distance: f64,
+    position: Vec3,
+    /// 三角形的法线
+    normal: Vec3,
+};
+
+/// 射线段和网格的所有交点，按距离排好（上游 Impl::RayCast）。拿射线当成只有一条边的网格走边对面的核，
+/// 射线一侧不做符号扰动（法线是 0），共用的边和顶点上只靠网格自己的法线保证一致。调用方释放
+pub fn rayCast(gpa: Allocator, m: *const Impl, origin: Vec3, endpoint: Vec3) Allocator.Error![]RayHit {
+    if (m.isEmpty()) return &.{};
+    const dir = endpoint - origin;
+    if (la.dot(dir, dir) == 0) return &.{};
+    // 只有一条边的网格：边 0 是射线、边 1 是反向，边 2 只是补齐三条
+    var ray: Impl = .init(gpa);
+    defer ray.deinit();
+    try ray.vert_pos.appendSlice(gpa, &.{ origin, endpoint });
+    try ray.vert_normal.appendSlice(gpa, &.{ la.splat(0), la.splat(0) });
+    try ray.halfedge.resize(gpa, 3);
+    ray.halfedge.set(0, 0, 1, 0);
+    ray.halfedge.set(1, 1, 0, 0);
+    ray.halfedge.set(2, -1, -1, 0);
+    try ray.face_normal.append(gpa, la.splat(0));
+    // 用分量最大的轴算参数，稳
+    const ad = @abs(dir);
+    const t_axis: usize = if (ad[0] > ad[1] and ad[0] > ad[2]) 0 else if (ad[1] > ad[2]) 1 else 2;
+    var hits: std.ArrayList(RayHit) = .empty;
+    errdefer hits.deinit(gpa);
+    const Ctx = struct { ray: *const Impl, m: *const Impl, origin: Vec3, dir: Vec3, axis: usize, hits: *std.ArrayList(RayHit), gpa: Allocator, err: ?Allocator.Error = null };
+    var ctx: Ctx = .{ .ray = &ray, .m = m, .origin = origin, .dir = dir, .axis = t_axis, .hits = &hits, .gpa = gpa };
+    m.collider.collisions(false, &[_]Box{Box.fromPoints(origin, endpoint)}, &ctx, struct {
+        fn f(c: *Ctx, _: i32, tri: i32) void {
+            const r = kernel12(false, true, c.ray, c.m, c.ray, c.m, 0, tri);
+            if (r.x == 0 or !std.math.isFinite(r.v[0])) return;
+            const v: [3]f64 = r.v;
+            const o: [3]f64 = c.origin;
+            const d: [3]f64 = c.dir;
+            const t = (v[c.axis] - o[c.axis]) / d[c.axis];
+            if (t >= 0 and t <= 1) c.hits.append(c.gpa, .{ .face_id = @intCast(tri), .distance = t, .position = r.v, .normal = c.m.face_normal.items[@intCast(tri)] }) catch |e| {
+                c.err = e;
+            };
+        }
+    }.f);
+    if (ctx.err) |e| return e;
+    std.sort.block(RayHit, hits.items, {}, struct {
+        fn lt(_: void, a: RayHit, b: RayHit) bool {
+            return a.distance < b.distance;
+        }
+    }.lt);
+    return hits.toOwnedSlice(gpa);
+}
+
 /// 两个网格的相交信息（上游 Boolean3 的构造），之后由 boolean_result.result 组装结果
 pub const Boolean3 = struct {
     gpa: Allocator,

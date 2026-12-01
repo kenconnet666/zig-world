@@ -223,6 +223,14 @@ pub fn acos(x: f64) f64 {
     return 2 * (df + w);
 }
 
+pub fn asin(x: f64) f64 {
+    const half_pi = 1.57079632679489661923132169163975144;
+    if (!std.math.isFinite(x) or x < -1.0 or x > 1.0) return std.math.nan(f64);
+    if (x == 1.0) return half_pi;
+    if (x == -1.0) return -half_pi;
+    return half_pi - acos(x);
+}
+
 pub fn atan(x_in: f64) f64 {
     const atanhi = [_]f64{ 4.63647609000806093515e-01, 7.85398163397448278999e-01, 9.82793723247329054082e-01, 1.57079632679489655800e+00 };
     const atanlo = [_]f64{ 2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17, 6.12323399573676603587e-17 };

@@ -1,7 +1,8 @@
 //! 多边形面三角化（上游 face_op.cpp 的 Face2Tri）：布尔运算组装出来的结果是一般的多边形面（每个面一串半边），
 //! 三条边的直接成三角形，四条边的选好对角线分两个，更多的投影到最接近法线的坐标平面上三角化；
 //! 然后把面和面之间的配对接回去。
-//! 移植自 Manifold v3.5.2 src/face_op.cpp（Apache-2.0）。按平面切片 / 投影（Slice / Project）在 M3。
+//! 另外有按水平面切片（slice）和沿 z 投影的轮廓（project）。
+//! 移植自 Manifold v3.5.2 src/face_op.cpp（Apache-2.0）。
 const std = @import("std");
 const la = @import("linalg.zig");
 const impl_mod = @import("impl.zig");
@@ -256,4 +257,118 @@ pub fn face2Tri(m: *Impl, face_edge: []const i32, face_halfedge: []const Halfedg
     }
     m.face_normal.deinit(gpa);
     m.face_normal = tri_normal;
+}
+
+/// 多边形（每条轮廓一个点数组），调用方用 freePolygons 释放
+pub const OwnedPolygons = [][]la.Vec2;
+
+pub fn freePolygons(gpa: Allocator, polys: OwnedPolygons) void {
+    for (polys) |p| gpa.free(p);
+    gpa.free(polys);
+}
+
+/// 在高度 height 处和 xy 平面平行的截面（上游 Slice）。等于包围盒底面时给出底面，等于顶面时为空。
+/// 和上游不同（自己定的）：上游从 unordered_set 里取起始三角形（轮廓的先后和起点不确定），这里从序号最小的开始
+pub fn slice(m: *const Impl, height: f64) Allocator.Error!OwnedPolygons {
+    const gpa = m.gpa;
+    var plane = m.bbox;
+    plane.min[2] = height;
+    plane.max[2] = height;
+    // 跨过这个高度的三角形
+    var hit: std.ArrayList(i32) = .empty;
+    defer hit.deinit(gpa);
+    const Ctx = struct { m: *const Impl, height: f64, hit: *std.ArrayList(i32), gpa: Allocator, err: ?Allocator.Error = null };
+    var ctx: Ctx = .{ .m = m, .height = height, .hit = &hit, .gpa = gpa };
+    m.collider.collisions(false, &[_]la.Box{plane}, &ctx, struct {
+        fn f(c: *Ctx, _: i32, tri: i32) void {
+            var lo = std.math.inf(f64);
+            var hi = -std.math.inf(f64);
+            for (0..3) |j| {
+                const z = c.m.vert_pos.items[@intCast(c.m.halfedge.startOf(3 * tri + @as(i32, @intCast(j))))][2];
+                lo = @min(lo, z);
+                hi = @max(hi, z);
+            }
+            if (lo <= c.height and hi > c.height) c.hit.append(c.gpa, tri) catch |e| {
+                c.err = e;
+            };
+        }
+    }.f);
+    if (ctx.err) |e| return e;
+    std.sort.pdq(i32, hit.items, {}, std.sort.asc(i32));
+    const remaining = try gpa.alloc(bool, m.numTri());
+    defer gpa.free(remaining);
+    @memset(remaining, false);
+    for (hit.items) |t| remaining[@intCast(t)] = true;
+
+    var polys: std.ArrayList([]la.Vec2) = .empty;
+    errdefer {
+        for (polys.items) |p| gpa.free(p);
+        polys.deinit(gpa);
+    }
+    var poly: std.ArrayList(la.Vec2) = .empty;
+    defer poly.deinit(gpa);
+    const h = &m.halfedge;
+    const pos = m.vert_pos.items;
+    for (hit.items) |start_tri| {
+        if (!remaining[@intCast(start_tri)]) continue;
+        poly.clearRetainingCapacity();
+        // 从上往下穿过这个高度的边开始
+        var k: i32 = 0;
+        for (0..3) |j| {
+            const jj: i32 = @intCast(j);
+            if (pos[@intCast(h.startOf(3 * start_tri + jj))][2] > height and pos[@intCast(h.startOf(3 * start_tri + @mod(jj + 1, 3)))][2] <= height) {
+                k = @mod(jj + 1, 3);
+                break;
+            }
+        }
+        var tri = start_tri;
+        while (true) {
+            remaining[@intCast(tri)] = false;
+            if (pos[@intCast(h.endOf(3 * tri + k))][2] <= height) k = @mod(k + 1, 3);
+            const up = 3 * tri + k;
+            const below = pos[@intCast(h.startOf(up))];
+            const above = pos[@intCast(h.endOf(up))];
+            const a = (height - below[2]) / (above[2] - below[2]);
+            const p = below * la.splat(1 - a) + above * la.splat(a);
+            try poly.append(gpa, .{ p[0], p[1] });
+            const pair = h.pair(up);
+            tri = @divTrunc(pair, 3);
+            k = @mod(@mod(pair, 3) + 1, 3);
+            if (tri == start_tri) break;
+        }
+        try polys.append(gpa, try gpa.dupe(la.Vec2, poly.items));
+    }
+    return polys.toOwnedSlice(gpa);
+}
+
+/// 沿 z 投影到 xy 平面的轮廓（上游 Project）：朝上和朝下的面交界的边连成环；结果常常自相交，要再做一次正填充
+pub fn project(m: *const Impl) Allocator.Error!OwnedPolygons {
+    const gpa = m.gpa;
+    const h = &m.halfedge;
+    var cusps: std.ArrayList(Halfedge) = .empty;
+    defer cusps.deinit(gpa);
+    for (0..h.size()) |i| {
+        const pair = h.pair(@intCast(i));
+        if (m.face_normal.items[@intCast(@divTrunc(h.pair(pair), 3))][2] >= 0 and m.face_normal.items[@intCast(@divTrunc(pair, 3))][2] < 0) {
+            try cusps.append(gpa, h.get(@intCast(i)));
+        }
+    }
+    var loops = try assembleHalfedges(gpa, cusps.items, 0);
+    defer {
+        for (loops.items) |*l| l.deinit(gpa);
+        loops.deinit(gpa);
+    }
+    const proj = la.axisAlignedProjection(.{ 0, 0, 1 });
+    const out = try gpa.alloc([]la.Vec2, loops.items.len);
+    var done: usize = 0;
+    errdefer {
+        for (out[0..done]) |p| gpa.free(p);
+        gpa.free(out);
+    }
+    for (loops.items, out) |l, *o| {
+        o.* = try gpa.alloc(la.Vec2, l.items.len);
+        done += 1;
+        for (l.items, o.*) |e, *p| p.* = proj.apply(m.vert_pos.items[@intCast(cusps.items[@intCast(e)].start_vert)]);
+    }
+    return out;
 }

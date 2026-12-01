@@ -395,6 +395,129 @@ test "对照：带属性的镜像（FlipTris）" {
     try testing.expectEqual(@as(usize, 0), z_bad);
 }
 
+test "对照：平面切割、细分、简化、拆分" {
+    var s = try Pair.sphere(1, 32);
+    defer s.deinit();
+    var c = try Pair.cube(.{ 1, 2, 3 }, true);
+    defer c.deinit();
+    const planes = [_]struct { n: [3]f64, o: f64 }{ .{ .n = .{ 0, 0, 1 }, .o = 0 }, .{ .n = .{ 1, 1, 0.3 }, .o = 0.2 }, .{ .n = .{ -0.2, 1, 0 }, .o = -0.4 } };
+    for ([_]*const Pair{ &s, &c }) |p| {
+        for (planes) |pl| {
+            const cs = p.c.splitByPlane(pl.n, pl.o);
+            const zs = try p.z.splitByPlane(pl.n, pl.o);
+            var first: Pair = .{ .c = cs[0], .z = zs[0] };
+            defer first.deinit();
+            var second: Pair = .{ .c = cs[1], .z = zs[1] };
+            defer second.deinit();
+            try first.expect(1e-12);
+            try second.expect(1e-12);
+            var trim: Pair = .{ .c = p.c.trimByPlane(pl.n, pl.o), .z = try p.z.trimByPlane(pl.n, pl.o) };
+            defer trim.deinit();
+            try trim.expect(1e-12);
+        }
+    }
+    // 细分：立方体每条边切 3 段、按长度切；再简化回去
+    var r3: Pair = .{ .c = c.c.refine(3), .z = try c.z.refine(3) };
+    defer r3.deinit();
+    try r3.expect(1e-12);
+    var rl: Pair = .{ .c = c.c.refineToLength(0.3), .z = try c.z.refineToLength(0.3) };
+    defer rl.deinit();
+    try rl.expect(1e-12);
+    var simp: Pair = .{ .c = rl.c.simplify(0.01), .z = try rl.z.simplify(0.01) };
+    defer simp.deinit();
+    try simp.expect(1e-12);
+    // 拆分：三个不相交的合成再拆开
+    var b = try c.translate(.{ 5, 0, 0 });
+    defer b.deinit();
+    var u = try c.boolean(&b, .add);
+    defer u.deinit();
+    var merged = try u.boolean(&s, .add);
+    defer merged.deinit();
+    const cparts = try merged.c.decompose(gpa);
+    defer {
+        for (cparts) |p| p.destroy();
+        gpa.free(cparts);
+    }
+    const zparts = try merged.z.decompose();
+    defer {
+        for (zparts) |*p| p.deinit();
+        gpa.free(zparts);
+    }
+    try testing.expectEqual(cparts.len, zparts.len);
+    for (cparts, zparts) |cp, *zp| try expectSame(cp, zp, 1e-12);
+}
+
+/// 两组多边形一样（轮廓先后和起点可以不同）
+fn expectSamePolygons(c: [][][2]f64, z: mf.OwnedPolygons, tol: f64) !void {
+    try testing.expectEqual(c.len, z.len);
+    const used = try gpa.alloc(bool, z.len);
+    defer gpa.free(used);
+    @memset(used, false);
+    outer: for (c) |cp| {
+        for (z, 0..) |zp, zi| {
+            if (used[zi] or zp.len != cp.len) continue;
+            for (0..zp.len) |shift| {
+                const ok = for (cp, 0..) |p, i| {
+                    const q = zp[(i + shift) % zp.len];
+                    if (@abs(p[0] - q[0]) > tol or @abs(p[1] - q[1]) > tol) break false;
+                } else true;
+                if (ok) {
+                    used[zi] = true;
+                    continue :outer;
+                }
+            }
+        }
+        std.debug.print("C++ 的轮廓（{d} 个点）在 Zig 里没找到\n", .{cp.len});
+        return error.TestExpectedEqual;
+    }
+}
+
+fn freeCppPolys(p: [][][2]f64) void {
+    for (p) |x| gpa.free(x);
+    gpa.free(p);
+}
+
+test "对照：截面、投影、射线" {
+    var s = try Pair.sphere(1, 24);
+    defer s.deinit();
+    var c = try Pair.cube(.{ 1, 1, 1 }, true);
+    defer c.deinit();
+    var hole = try Pair.cylinder(3, 0.25, -1, 16, true);
+    defer hole.deinit();
+    var shape = try c.boolean(&hole, .subtract);
+    defer shape.deinit();
+    var rot = try shape.transform(.{ 1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8, 0, 0, 0 });
+    defer rot.deinit();
+    for ([_]*const Pair{ &s, &shape, &rot }) |p| {
+        for ([_]f64{ -0.3, 0, 0.1, 0.45 }) |hgt| {
+            const cs = try p.c.slice(gpa, hgt);
+            defer freeCppPolys(cs);
+            const zs = try p.z.slice(hgt);
+            defer mf.freePolygons(gpa, zs);
+            try expectSamePolygons(cs, zs, 1e-12);
+        }
+        const cp = try p.c.project(gpa);
+        defer freeCppPolys(cp);
+        const zp = try p.z.project();
+        defer mf.freePolygons(gpa, zp);
+        try expectSamePolygons(cp, zp, 0);
+        const rays = [_][2][3]f64{ .{ .{ -2, 0.1, 0.05 }, .{ 2, 0.1, 0.05 } }, .{ .{ 0.3, -0.2, -3 }, .{ 0.3, -0.2, 3 } }, .{ .{ -1, -1, -1 }, .{ 1, 1, 1 } } };
+        for (rays) |ray| {
+            const ch = try p.c.rayCast(gpa, ray[0], ray[1]);
+            defer gpa.free(ch);
+            const zh = try p.z.rayCast(ray[0], ray[1]);
+            defer gpa.free(zh);
+            try testing.expectEqual(ch.len, zh.len);
+            for (ch, zh) |a, b| {
+                try testing.expectEqual(@as(usize, @intFromFloat(a[0])), b.face_id);
+                try testing.expectApproxEqAbs(a[1], b.distance, 1e-15);
+                const bp: [3]f64 = b.position;
+                for (0..3) |k| try testing.expectApproxEqAbs(a[2 + k], bp[k], 1e-15);
+            }
+        }
+    }
+}
+
 fn toVec2(p: cpp.Polygons) ![][]mf.linalg.Vec2 {
     const out = try gpa.alloc([]mf.linalg.Vec2, p.len);
     for (p, out) |poly, *o| {

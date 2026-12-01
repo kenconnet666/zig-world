@@ -86,7 +86,7 @@ fn sortVerts(m: *Impl) Allocator.Error!void {
 }
 
 /// 半边改指新的顶点序号（上游 ReindexVerts）；没有属性时属性顶点跟着顶点
-fn reindexVerts(m: *Impl, new2old: []const i32, old_num_vert: usize) Allocator.Error!void {
+pub fn reindexVerts(m: *Impl, new2old: []const i32, old_num_vert: usize) Allocator.Error!void {
     const old2new = try m.gpa.alloc(i32, old_num_vert);
     defer m.gpa.free(old2new);
     for (new2old, 0..) |o, i| old2new[@intCast(o)] = @intCast(i);
