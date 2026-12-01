@@ -9,6 +9,10 @@ pub const Ctx = struct {
     ui: *kit.Ui,
     /// `--tip`：一直显示提示（截图看浮层用）
     force_tip: bool = false,
+    /// `--page <名字>`：显示哪一页（组件对照页和 vue-tsx-pro 文档站同一节的示例一致，截图并排比）
+    page: Page = .material,
+
+    pub const Page = enum { material, icons };
 
     /// 热重载卸旧插件之前（宿主调）：清掉界面内核里指着插件代码和常量的东西
     pub fn pluginUnloading(c: *Ctx) void {
@@ -65,7 +69,62 @@ const Tip = struct {
     }
 };
 
+/// 演示用的排列容器（正式的 Flex 在组件库里按 vue-tsx-pro 做）
+const Row = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "demo_row";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = ui.PropsOf(@This());
+    pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{ .layout = .{ .direction = .row, .align_items = .end, .gap = .md } } } };
+
+    fn begin(u: *kit.Ui, p: Props) ui.Scope(Row) {
+        return u.open(@This(), "", &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).scope();
+    }
+};
+
 pub fn update(app: *App, ctx: *Ctx) void {
+    switch (ctx.page) {
+        .material => material(app, ctx),
+        .icons => icons(ctx),
+    }
+}
+
+/// 对照 vue-tsx-pro 文档站 /components/icon 的"基础用法"和"尺寸与线宽"
+fn icons(ctx: *Ctx) void {
+    const u = ctx.ui;
+    const c = u.card(.{ .title = "图标", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto, .gap = .lg } });
+    defer c.end();
+    const L = kit.lucide;
+    {
+        const r = Row.begin(u, .{});
+        defer r.end();
+        inline for (.{ &L.search, &L.bell, &L.settings, &L.house, &L.user, &L.download, &L.star, &L.trash_2, &L.copy, &L.eye, &L.circle_check, &L.triangle_alert, &L.loader_circle, &L.x }) |v| u.icon(v, .{});
+    }
+    {
+        const r = Row.begin(u, .{});
+        defer r.end();
+        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| u.icon(&L.star, .{ .size = s });
+        _ = u.text("星标", .{ .size = .xl });
+    }
+    {
+        const r = Row.begin(u, .{ .text = .{ .size = .xxl } });
+        defer r.end();
+        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| u.icon(&L.star, .{ .stroke = s });
+    }
+    {
+        const r = Row.begin(u, .{});
+        defer r.end();
+        inline for (.{ .neutral, .muted, .accent, .success, .warning, .danger, .info }) |t| u.icon(&L.circle_check, .{ .tone = t, .size = .lg });
+        u.spinner(.{ .size = .lg });
+        u.spinner(.{ .label = "正在加载" });
+    }
+}
+
+fn material(app: *App, ctx: *Ctx) void {
     const u = ctx.ui;
     const c = u.card(.{ .title = "岩石材质", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
     defer c.end();

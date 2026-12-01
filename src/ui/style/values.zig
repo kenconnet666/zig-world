@@ -104,6 +104,8 @@ pub const Metrics = struct {
     control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25 }),
     /// 可点击区域的最小尺寸（逻辑像素，vue-tsx-pro sizes.minTarget，WCAG 2.2 目标尺寸）：控件高度取和它的较大值
     min_target: f32 = 24,
+    /// 矢量图标的线宽（图标画布的单位）：vue-tsx-pro strokeWidths（xs 1、sm 1.5、md 2 即 lucide 默认、lg 2.5、xl 3）；没写是 md
+    stroke: std.enums.EnumArray(t.Stroke, f32) = .init(.{ .unset = 2, .xs = 1, .sm = 1.5, .md = 2, .lg = 2.5, .xl = 3 }),
     /// 不透明度：disabled 0.5 同 vue-tsx-pro；muted 0.7 是自己定的
     opacity: std.enums.EnumArray(t.Opacity, f32) = .init(.{ .unset = 1, .full = 1, .muted = 0.7, .disabled = 0.5, .hidden = 0 }),
     /// 焦点环：宽 2、离边框 2（逻辑像素，vue-tsx-pro focusRingStyles.visible）

@@ -212,6 +212,36 @@ test "按钮组就是 provider：组里的按钮继承外观，自己写的优�
     try expectEqual(ui.Color.accent, find(&u, "button", "root", "组外").props.look.background);
 }
 
+test "图标和转圈：没有 label 时对读屏隐藏；给了 label 是图片 / 状态；默认 1em 见方、转圈的部件在转" {
+    const gpa = std.testing.allocator;
+    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    defer u.deinit();
+    var h = ui.Harness(kit.Ui, void).init(&u, {}, struct {
+        fn f(x: *kit.Ui, _: void) void {
+            x.icon(&kit.lucide.search, .{});
+            x.icon(&kit.lucide.trash_2, .{ .label = "删除", .tone = .danger });
+            x.spinner(.{ .label = "正在加载" });
+        }
+    }.f, .{});
+    try h.frame();
+    const plain = try h.get(.{ .component = "icon" });
+    try expectEqual(ui.Switch.on, plain.node.props.a11y.hidden);
+    try std.testing.expect(plain.node.vector == &kit.lucide.search);
+    // 1em：默认字号 14（无头工具的 scale 是 1）
+    try expectEqual(@as(f32, 14), plain.box.w);
+    try expectEqual(@as(f32, 14), plain.box.h);
+    const named = try h.get(.{ .component = "icon", .text = "删除" });
+    try expectEqual(ui.Role.image, named.node.props.a11y.role);
+    try expectEqual(ui.Switch.off, named.node.props.a11y.hidden);
+    try expectEqual(ui.Color.danger_text, named.node.props.look.foreground);
+    const sp = try h.get(.{ .component = "spinner", .part = "root" });
+    try expectEqual(ui.Role.status, sp.node.props.a11y.role);
+    try std.testing.expectEqualStrings("正在加载", sp.node.props.a11y.label.?);
+    const spin = try h.get(.{ .component = "spinner", .part = "icon" });
+    try expectEqual(ui.Switch.on, spin.node.props.motion.spin);
+    try std.testing.expect(spin.node.vector == &kit.lucide.loader_circle);
+}
+
 test "部件透传到子组件：输入框的 clear 是 Button，能一路改到按钮的 icon 部件" {
     var u: kit.Ui = .init(std.testing.allocator, &theme, &kit.zh_cn);
     defer u.deinit();

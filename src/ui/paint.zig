@@ -155,6 +155,25 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             }
         }
 
+        // 矢量图标：画在内容盒里（取较短的边、居中），颜色跟文字色（同 SVG 的 currentColor）；
+        // motion.spin 时匀速转：旋转本身就是“还在加载”的信息，减少动效时不停、转慢一倍（同 vue-tsx-pro Spinner）
+        if (node.vector) |v| {
+            const cw = box.w - l.padding.left - l.padding.right - l.border.left - l.border.right;
+            const ch = box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom;
+            const side = @min(cw, ch);
+            if (side > 0) {
+                const x = box.x + l.padding.left + l.border.left + (cw - side) / 2;
+                const y = box.y + l.padding.top + l.border.top + (ch - side) / 2;
+                const angle: f32 = if (node.props.motion.spin == .on) blk: {
+                    core.motion.animating = true;
+                    const period: f64 = if (o.reduced_motion) spin_period * 2 else spin_period;
+                    break :blk @floatCast(@mod(o.now, period) / period * std.math.tau);
+                } else 0;
+                const stroke = o.metrics.stroke.get(look.stroke);
+                canvas.vector(v, .xywh(x, y, side, side), stroke, color(fg[i], alpha[i]), angle);
+            }
+        }
+
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
             canvas.pushClip(.xywh(box.x + l.border.left, box.y + l.border.top, box.w - l.border.left - l.border.right, box.h - l.border.top - l.border.bottom));
@@ -162,6 +181,9 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         }
     }
 }
+
+/// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）
+const spin_period: f64 = 0.8;
 
 /// 四个角的半径（物理像素）：em 档位乘字号；full 是全圆
 fn cornerRadii(c: props.Corners(t.Radius), box: Box, font_px: f32, m: *const values.Metrics) gfx2d.Radii {

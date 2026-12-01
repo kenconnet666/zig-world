@@ -16,6 +16,9 @@ pub const Texture = canvas.Texture;
 pub const ImageFit = canvas.ImageFit;
 pub const ImageView = canvas.ImageView;
 pub const path = @import("path.zig");
+/// 矢量图标（描边路径）和描边转填充
+pub const vector = @import("vector.zig");
+pub const Vector = vector.Vector;
 const outline = @import("outline.zig");
 pub const OutlineStore = outline.OutlineStore;
 pub const OutlineId = outline.OutlineId;
@@ -28,5 +31,6 @@ test {
     _ = geometry;
     _ = canvas;
     _ = path;
+    _ = vector;
     _ = outline;
 }

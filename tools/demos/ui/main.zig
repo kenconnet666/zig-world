@@ -1,6 +1,6 @@
 //! Z6 的手动验收：组件库（kit）的界面每帧重建 → 排版（ui.arrange）→ 画到画布（ui.paint）→ Vulkan 画出来；
 //! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
-//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc]`。Esc 退出。
+//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc] [--page icons]`。Esc 退出。
 //! `--theme`：从 jsonc 读主题，文件保存后重新读、下一帧生效（热改）；写错了打印行列号，继续用原来的主题。
 //! `-Dhot=true`：界面代码（panel.zig）编成 DLL，后台 `zig build hot-ui-demo --watch -fincremental`，改了源码自动换库、状态保留；
 //! 编译失败时界面上出横幅、继续用上一版。
@@ -120,11 +120,13 @@ pub fn main(init: std.process.Init) !void {
     var capture_path: ?[]const u8 = null;
     var theme_path: ?[]const u8 = null;
     var force_tip = false;
+    var page: panel.Ctx.Page = .material;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
+        if (std.mem.eql(u8, arg, "--page") and i + 1 < args.len) page = std.meta.stringToEnum(panel.Ctx.Page, args[i + 1]) orelse return error.UnknownPage;
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
 
@@ -165,7 +167,7 @@ pub fn main(init: std.process.Init) !void {
     // 主题文件改了之后的第一帧：量从发现变化到画出来的时间
     var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
 
-    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip };
+    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip, .page = page };
     // 不开热重载：界面代码编在程序里，状态在这里；开了：状态归热重载会话（换库时按字段名搬）
     var app: panel.App = .{};
     defer if (!build_options.hot) panel.deinit(&app, &ctx);

@@ -30,7 +30,7 @@
 | Yoga、Clay | 布局 | C++、C | 只读参考 | Z6 | `C:\code\refs\yoga` |
 | floating-ui | 浮层定位 | TS | 移植成 Zig | Z9 | `C:\code\refs\floating-ui` |
 | TanStack Virtual | 虚拟列表（行高不等） | TS | 只读参考 | Z10 | `C:\code\refs\tanstack-virtual` |
-| lucide | 图标 | SVG | 数据进仓库，生成图标表 | Z8 | `C:\code\refs\lucide` |
+| lucide | 图标 | SVG | **数据已生成进仓库**：`tools/gen/icons` 读 SVG（圆弧、圆、矩形换成三次曲线）写出 `src/kit/lucide.zig`（文件头带 ISC 许可和上游版本）；版本跟 vue-tsx-pro 用的 @lucide/icons 一致（1.69.0），只生成组件库用到的（现在 98 个）。描边转填充在 `gfx2d/vector.zig`（做法参考 kurbo 的 stroke） | Z8 | `C:\code\refs\lucide`（主线）、`C:\code\refs\lucide-1.69.0`（同一仓库检出 1.69.0 的 worktree，生成器默认读它）、`C:\code\refs\kurbo` |
 | Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
 | AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
 | meshoptimizer | 网格优化 | C++ | 移植成 Zig（用户定；src 1.4 万行） | 三维阶段 | `C:\code\refs\meshoptimizer` |

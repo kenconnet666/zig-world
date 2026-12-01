@@ -10,6 +10,7 @@
 //! 移自原型 `prototypes/ui-sketch/src/ui/tree.zig`。
 const std = @import("std");
 const core_lib = @import("core");
+const gfx2d = @import("gfx2d");
 const props = @import("style/props.zig");
 const layout = @import("layout/root.zig");
 
@@ -35,6 +36,8 @@ pub const Node = struct {
     component: []const u8,
     part: []const u8,
     text: []const u8 = "",
+    /// 矢量图标（叶子节点画在内容盒里，尺寸由 layout 定）
+    vector: ?*const gfx2d.Vector = null,
     /// 多数节点直接指向配方缓存里的属性（8 字节、不复制）；有覆盖时才在帧 arena 里合成一份
     props: *const Div,
 };
@@ -454,6 +457,15 @@ pub fn El(comptime C: type) type {
         }
 
         pub fn leafId(el: Self, comptime p: P, text: []const u8, extra: ?*const props.KitDiv) u64 {
+            return el.addLeaf(p, text, null, extra);
+        }
+
+        /// 矢量图标的叶子（部件的 layout 给尺寸，颜色跟文字色）
+        pub fn vectorLeaf(el: Self, comptime p: P, v: *const gfx2d.Vector, extra: ?*const props.KitDiv) void {
+            _ = el.addLeaf(p, "", v, extra);
+        }
+
+        fn addLeaf(el: Self, comptime p: P, text: []const u8, v: ?*const gfx2d.Vector, extra: ?*const props.KitDiv) u64 {
             const ui = el.core;
             const id_ = el.childId(p);
             const props_ = el.partProps(p, extra);
@@ -464,6 +476,7 @@ pub fn El(comptime C: type) type {
                 .component = P.component,
                 .part = @tagName(p),
                 .text = text,
+                .vector = v,
                 .props = props_,
                 .flags = ui.flagsFor(id_, props_),
             }) catch @panic("OOM");
@@ -504,6 +517,17 @@ pub fn El(comptime C: type) type {
             const salt = ui.next_key orelse (ui.nodes.items.len - el.index);
             ui.next_key = null;
             return std.hash.Wyhash.hash(el.id() ^ salt, @tagName(p));
+        }
+
+        /// 组件按状态改根的属性（叠在已合并的根上：配方 ← 透传 ← 这里），组件自己管的属性（角色、读屏名称……）用它写。
+        /// extra 当场复制，可以指向局部变量
+        pub fn patchRoot(el: Self, extra: *const props.KitDiv) void {
+            const n = el.node();
+            const p = el.core.arena().create(Div) catch @panic("OOM");
+            p.* = n.props.*;
+            props.apply(p, extra.*);
+            n.props = p;
+            n.flags = el.core.flagsFor(n.id, p);
         }
 
         pub fn setDisabled(el: Self, disabled: bool) void {

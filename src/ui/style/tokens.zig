@@ -24,6 +24,8 @@ pub const TextAlign = enum(u4) { unset, start, center, end };
 pub const Elevation = enum(u4) { unset, none, sm, md, lg };
 pub const Opacity = enum(u4) { unset, full, muted, disabled, hidden };
 pub const Decoration = enum(u4) { unset, none, underline, strikethrough };
+/// 矢量图标的线宽档（图标画布的单位，同 vue-tsx-pro strokeWidths）
+pub const Stroke = enum(u4) { unset, xs, sm, md, lg, xl };
 
 pub const Color = enum(u8) {
     unset,

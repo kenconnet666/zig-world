@@ -13,9 +13,13 @@ pub const virtual_list = @import("virtual_list.zig");
 pub const data_table = @import("data_table.zig");
 pub const property_grid = @import("property_grid.zig");
 pub const text = @import("text.zig");
+pub const icon = @import("icon.zig");
+pub const spinner = @import("spinner.zig");
+/// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
+pub const lucide = @import("lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -67,6 +71,8 @@ pub const Ui = struct {
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
     pub const text = @import("text.zig").text;
+    pub const icon = @import("icon.zig").icon;
+    pub const spinner = @import("spinner.zig").spinner;
 
     pub fn init(allocator: std.mem.Allocator, theme: *const Theme, lang: *const Lang) Ui {
         var u: Ui = .{ .core = .init(allocator), .theme = theme, .lang = lang };

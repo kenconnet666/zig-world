@@ -76,10 +76,10 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | |
 | [ ] | CloseButton | `base/CloseButton.tsx` | Dialog、Tag、Alert、Toast 共用 | |
 | [ ] | DragHandle | `base/DragHandle.tsx` | Workbench、Sortable、Splitter 共用 | |
-| [ ] | Spinner | `base/Spinner.tsx` | 减少动效时停 | |
+| [x] | Spinner | `base/Spinner.tsx` | 减少动效时停 | 对齐：loader-circle 匀速转 0.8 秒一圈；减少动效时**不停、转慢一倍**（1.6 秒，vue-tsx-pro 就是这样，这一行的"停"写错了）；给 label 是 role status、不给对读屏隐藏；部件 root / icon |
 | [ ] | Badge、Tag（可移除）、StatusDot | `base/Badge.tsx`、`Tag.tsx`、`StatusDot.tsx` | 色调 × 外观的色表、移除后焦点交接 | |
 | [ ] | Kbd | `base/Kbd.tsx` | 和命令系统共用快捷键格式化 | |
-| [ ] | Text、Heading、Icon、List | `base/Text.tsx`、`Heading.tsx`、`Icon.tsx`、`List.tsx` | 字号档位、截断、可选中复制 | |
+| [ ] | Text、Heading、Icon、List | `base/Text.tsx`、`Heading.tsx`、`Icon.tsx`、`List.tsx` | 字号档位、截断、可选中复制 | Icon 做完：对齐 1em 见方、不被挤压、线宽五档（xs 1～xl 3，默认 2）、色调同 TextTone、给 label 是图片否则对读屏隐藏；数据是生成的编译期常量（`kit.lucide`，和 vue-tsx-pro 同版本 1.69.0），描边转填充后走 Slug，任意大小都清楚。桌面差异：不做 flipInRtl（不做从右到左）、数字像素的 size；描线动画 draw 用到再加。Text / Heading / List 未对照 |
 | [ ] | CodeBlock | `base/CodeBlock.tsx` | 只读、可复制；显示日志和着色器报错 | |
 | [ ] | Flex、Grid、AspectRatio | `layout/Flex.tsx`、`Grid.tsx`、`AspectRatio.tsx` | 默认值；`min_width: 0` 的语义和 CSS 一致 | |
 | [ ] | ScrollArea | `layout/ScrollArea.tsx` | 浮层滚动条、滚动位置记忆 | |

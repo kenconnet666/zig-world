@@ -145,6 +145,8 @@ pub const Look = struct {
     ring: t.Color = .unset,
     opacity: t.Opacity = .unset,
     decoration: t.Decoration = .unset,
+    /// 矢量图标的线宽
+    stroke: t.Stroke = .unset,
 
     /// 叠上某个状态的样式
     pub fn withState(self: Look, s: LookState) Look {
@@ -218,6 +220,8 @@ pub const Motion = struct {
     easing: t.Easing = .unset,
     enter: t.Effect = .unset,
     exit: t.Effect = .unset,
+    /// 一直匀速转（加载指示）；减少动效时转慢一倍（不停：转本身就是“还在加载”）
+    spin: t.Switch = .unset,
 };
 
 /// 状态样式：只能改 look 的子集，悬停、按下不会重新排版

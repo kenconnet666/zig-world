@@ -10,6 +10,8 @@ const geometry = @import("geometry.zig");
 const Rect = geometry.Rect;
 const Color = geometry.Color;
 const outline = @import("outline.zig");
+const path_mod = @import("path.zig");
+const vector_mod = @import("vector.zig");
 
 /// 四个圆角半径（像素）：左上、右上、右下、左下
 pub const Radii = struct {
@@ -188,6 +190,9 @@ pub const Canvas = struct {
     outlines: outline.OutlineStore,
     /// 录制中第一次分配失败（之后的图元丢掉）；渲染器看到就记日志
     out_of_memory: bool = false,
+    /// 描好边的矢量图标在路径库里的 id：键是图标数据的内容散列和线宽（不用地址：热重载的插件卸掉后新版装在同一地址）。
+    /// 空路径存 null，不再重描
+    vectors: std.AutoHashMapUnmanaged(u64, ?outline.OutlineId) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) Canvas {
         return .{ .gpa = gpa, .outlines = .init(gpa) };
@@ -198,6 +203,7 @@ pub const Canvas = struct {
         c.clips.deinit(c.gpa);
         c.transforms.deinit(c.gpa);
         c.outlines.deinit();
+        c.vectors.deinit(c.gpa);
     }
 
     /// 开始新一帧：清空图元，记下画面尺寸（物理像素）。缓冲保留容量，稳定后每帧不分配
@@ -417,6 +423,32 @@ pub const Canvas = struct {
         const a = m.apply(id.bounds.min);
         const b = m.apply(id.bounds.max);
         c.push(.{ .rect = (Rect{ .min = @min(a, b), .max = @max(a, b) }).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = .{ m.scale[0], m.scale[1], m.translate[0], m.translate[1] }, .info = .{ kind_path, id.word, 0, 0 } });
+    }
+
+    /// 矢量图标：画布（v.size 见方）缩放到 box，线宽 stroke_width 是图标画布的单位（lucide 默认 2）；
+    /// angle 不为 0 时绕 box 中心旋转（转圈）。第一次画某个图标、某个线宽时描边加进路径库，之后直接引用
+    pub fn vector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: f32, color: Color, angle: f32) void {
+        var h: std.hash.Wyhash = .init(0);
+        h.update(std.mem.sliceAsBytes(v.cmds));
+        h.update(std.mem.asBytes(&v.size));
+        h.update(std.mem.asBytes(&stroke_width));
+        const gop = c.vectors.getOrPut(c.gpa, h.final()) catch {
+            c.out_of_memory = true;
+            return;
+        };
+        if (!gop.found_existing) {
+            gop.value_ptr.* = null;
+            var b: path_mod.Builder = .init(c.gpa, 0.01);
+            defer b.deinit();
+            vector_mod.stroke(&b, v.cmds, stroke_width, 0.01) catch {};
+            if (b.finish()) |curves| {
+                gop.value_ptr.* = c.outlines.add(curves) catch null;
+            } else |_| {}
+        }
+        const id = gop.value_ptr.* orelse return;
+        const k = box.width() / v.size;
+        const xf: PathTransform = .{ .scale = .{ k, k }, .translate = box.min };
+        if (angle == 0) c.path(id, xf, color) else c.rotatedPath(id, xf, color, (box.min + box.max) * @as(Vec2, @splat(0.5)), angle);
     }
 
     /// 缩放后的路径绕画布坐标系里的支点旋转（加载转圈的图标）
