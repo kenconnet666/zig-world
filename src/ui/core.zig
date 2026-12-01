@@ -82,6 +82,9 @@ pub const Input = struct {
     pointer: [2]f32 = .{ -1, -1 },
     /// 正在拖滑块的滚动容器（0 是没有）
     scroll_drag: u64 = 0,
+    /// 指针这一帧刚按下（不在滚动条上）和按到的节点连同祖先的 id（上一帧的树，从里到外）：浮层判断点在了外面用（`pressedOutside`）
+    press_started: bool = false,
+    press_path: []const u64 = &.{},
     /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
     escape: bool = false,
 
@@ -139,6 +142,8 @@ pub const Core = struct {
     /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
     escape_owner: u64 = 0,
     escape_next: u64 = 0,
+    /// 组件要把焦点移到哪（弹层打开时进去、关闭后回到触发器）：这一帧构建时记下，下一帧算输入时按这一帧的树生效
+    focus_request: FocusRequest = .none,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
     last_rects: std.AutoHashMapUnmanaged(u64, [4]f32) = .empty,
 
@@ -219,6 +224,36 @@ pub const Core = struct {
     /// 按上一帧的视口算；窗口改大小时宿主本来就要重画，改变在下一帧生效
     pub fn viewportAtLeast(ui: *const Core, size: Size) bool {
         return ui.media.width_rem >= ui.media.size_rem.get(size);
+    }
+
+    pub const FocusRequest = union(enum) { none, node: u64, first_in: u64 };
+
+    /// 下一帧把焦点移到 id（不可聚焦就不动）；焦点环显不显示沿用现在的（键盘打开的显示、鼠标打开的不显示，同浏览器的 :focus-visible）
+    pub fn requestFocus(ui: *Core, id: u64) void {
+        ui.focus_request = .{ .node = id };
+    }
+
+    /// 下一帧把焦点移到 id 这棵子树里第一个可聚焦的节点；没有就是 id 自己（同 vue-tsx-pro 的 focusFirst）
+    pub fn focusFirstIn(ui: *Core, id: u64) void {
+        ui.focus_request = .{ .first_in = id };
+    }
+
+    /// 指针这一帧按在了 ids 这几棵子树外面（按在空白处也算）：点外面关闭弹层用。
+    /// 按节点树算不按矩形：嵌套的弹层写在外层里面，点子弹层不会关掉外层（同原生 popover 的嵌套）
+    pub fn pressedOutside(ui: *const Core, ids: []const u64) bool {
+        if (!ui.input.press_started) return false;
+        for (ui.input.press_path) |p| for (ids) |id| if (p == id) return false;
+        return true;
+    }
+
+    /// 这一帧已经建了的节点（从后往前找：刚建的触发器很快就找到）：弹层给触发器标上展开状态用
+    pub fn nodeById(ui: *Core, id: u64) ?*Node {
+        var i = ui.nodes.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (ui.nodes.items[i].id == id) return &ui.nodes.items[i];
+        }
+        return null;
     }
 
     /// 打开着、按 Esc 关掉的东西（提示、菜单、对话框）每帧调一次：登记 id 想接 Esc，返回这一帧的 Esc 是不是给它的。

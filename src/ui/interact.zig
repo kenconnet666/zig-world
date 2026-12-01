@@ -75,6 +75,10 @@ pub const Interaction = struct {
     focus_visible: bool = false,
     /// 正在拖的滚动条滑块
     drag: ?scrollbar.Drag = null,
+    /// 这一帧按到的节点连同祖先的 id（`Input.press_path` 指向这里，下一帧前有效）；比这更深的只记里面这些层
+    press_path: [max_press_depth]u64 = undefined,
+
+    pub const max_press_depth = 128;
 
     /// 这一帧的键盘输入
     pub const Keys = struct {
@@ -133,6 +137,17 @@ pub const Interaction = struct {
             s.focused = 0;
             s.focus_visible = false;
         }
+        // 组件上一帧要求的焦点移动（弹层打开时进去、关闭后回到触发器）
+        switch (core.focus_request) {
+            .none => {},
+            .node => |id| if (findFocusable(core, id) != null) {
+                s.focused = id;
+            },
+            .first_in => |id| if (firstFocusableIn(core, id)) |f| {
+                s.focused = f;
+            },
+        }
+        core.focus_request = .none;
         if (keys.tab != 0) {
             s.focused = tabNext(core, s.focused, keys.tab);
             s.focus_visible = s.focused != 0;
@@ -155,6 +170,11 @@ pub const Interaction = struct {
         };
         var clicked: u64 = 0;
         const bar_press = p.down and !p.was_down and bar != null;
+        const press_started = p.down and !p.was_down and !bar_press;
+        var path_len: usize = 0;
+        if (press_started) if (arranged) |*a| if (deepestHit(core, a, p.x, p.y)) |i| {
+            path_len = pathOf(core, i, &s.press_path);
+        };
         if (bar_press) {
             // 按在滑块上开始拖；按在轨道空白处朝那边翻 0.9 屏（焦点和按下状态不变）
             const b = bar.?;
@@ -169,7 +189,7 @@ pub const Interaction = struct {
                 core.scrollTo(id, @intFromEnum(b.axis), off + page);
             }
         }
-        if (p.down and !p.was_down and !bar_press) {
+        if (press_started) {
             s.pressed = hovered;
             s.press_point = .{ p.x, p.y };
             s.press_keyboard = false;
@@ -201,7 +221,7 @@ pub const Interaction = struct {
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len] };
     }
 };
 
@@ -210,6 +230,34 @@ fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
     if (id == 0) return null;
     for (core.nodes.items) |*n| if (n.id == id) return if (focusable(n)) n else null;
     return null;
+}
+
+/// 上一帧里 id 这棵子树先序第一个可聚焦的节点（可以是它自己）
+fn firstFocusableIn(core: *const Core, id: u64) ?u64 {
+    const nodes = core.nodes.items;
+    for (nodes, 0..) |*root, i| if (root.id == id) {
+        if (focusable(root)) return id;
+        for (nodes[i + 1 ..]) |*n| {
+            if (n.depth <= root.depth) break;
+            if (focusable(n)) return n.id;
+        }
+        return null;
+    };
+    return null;
+}
+
+/// 上一帧里下标 i 的节点连同祖先的 id（从里到外）写进 out，返回个数
+fn pathOf(core: *const Core, i: u32, out: []u64) usize {
+    const nodes = core.nodes.items;
+    var k: usize = 0;
+    var j = i;
+    while (k < out.len) {
+        out[k] = nodes[j].id;
+        k += 1;
+        if (nodes[j].parent == core_mod.no_parent) break;
+        j = nodes[j].parent;
+    }
+    return k;
 }
 
 fn focusable(n: *const core_mod.Node) bool {

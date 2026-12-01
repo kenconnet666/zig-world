@@ -166,8 +166,8 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             const k = enter[i];
             const slide = 8 * o.metrics.scale * (1 - k);
             switch (node.props.motion.enter) {
-                // 从 95% 放大到原大（vue-tsx-pro 浮层的进入缩放）
-                .scale => canvas.pushScaleAbout(.{ box.x + box.w / 2, box.y + box.h / 2 }, 0.95 + 0.05 * k),
+                // 从 96% 放大到原大（vue-tsx-pro transitions.scale / pop 的 scale(0.96)）
+                .scale => canvas.pushScaleAbout(.{ box.x + box.w / 2, box.y + box.h / 2 }, 0.96 + 0.04 * k),
                 .slide_up => canvas.pushOffset(.{ 0, slide }),
                 .slide_down => canvas.pushOffset(.{ 0, -slide }),
                 else => {},
@@ -429,7 +429,7 @@ const TestPop = struct {
     } } };
 };
 
-test "进入效果：第一次画到时看不见，200 ms 里淡入并从 95% 放大到原大" {
+test "进入效果：第一次画到时看不见，200 ms 里淡入并从 96% 放大到原大" {
     const gpa = std.testing.allocator;
     var c: Core = .init(gpa);
     defer c.deinit();
@@ -459,7 +459,7 @@ test "进入效果：第一次画到时看不见，200 ms 里淡入并从 95% �
     // 缩放：中间那帧的矩形比最终的小、中心不变
     const mw = mid.rect[2] - mid.rect[0];
     const dw = done.rect[2] - done.rect[0];
-    try tst.expect(mw < dw and mw > dw * 0.94);
+    try tst.expect(mw < dw and mw > dw * 0.95);
     try tst.expectApproxEqAbs((mid.rect[0] + mid.rect[2]) / 2, (done.rect[0] + done.rect[2]) / 2, 0.01);
     try tst.expect(!c.motion.animating);
 }
