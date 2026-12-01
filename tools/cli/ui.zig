@@ -745,7 +745,9 @@ fn diff(w: *std.Io.Writer, comptime prefix: []const u8, v: anytype, d: @TypeOf(v
             const p = if (prefix.len == 0) f else prefix ++ "." ++ f;
             try diff(w, p, @field(v, f), @field(d, f));
         },
-        .@"enum" => if (v != d) try w.print("{s}={t} ", .{ prefix, v }),
+        .@"enum" => if (v != d) {
+            if (std.enums.tagName(T, v)) |tag| try w.print("{s}={s} ", .{ prefix, tag }) else try w.print("{s}={d} ", .{ prefix, @intFromEnum(v) });
+        },
         .optional => if (v) |x| {
             const P = @TypeOf(x);
             if (P == []const u8) try w.print("{s}=「{s}」 ", .{ prefix, x }) else try w.print("{s}={any} ", .{ prefix, x });

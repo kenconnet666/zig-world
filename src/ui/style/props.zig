@@ -131,6 +131,19 @@ pub const Layout = struct {
     overflow: t.Overflow = .unset,
     /// 孩子相连（按钮组、输入框 + 按钮）：相邻一侧没有圆角、边框叠成一条
     attached: t.Switch = .unset,
+    /// 网格容器：等宽的列数。写了它或 min_item 就是网格容器（direction、wrap 不再起作用）
+    columns: t.Count = .unset,
+    /// 网格容器：按宽度自动换列，每项至少这么宽（容器更窄时单列、不溢出）；项目比放得下的列少时空列收起、各项拉宽占满。
+    /// 和 columns 都写时以它为准
+    min_item: t.Size = .unset,
+    /// 网格容器：自动放置的方向
+    flow: t.Flow = .unset,
+    /// 网格容器：格子里行内方向的对齐（justify-items，没写是拉伸；块方向用 align_items）
+    justify_items: t.Align = .unset,
+    /// 网格项目：跨几列
+    span: t.Span = .unset,
+    /// 网格项目：跨几行
+    row_span: t.Count = .unset,
     layer: t.Layer = .unset,
     placement: t.Placement = .unset,
 };

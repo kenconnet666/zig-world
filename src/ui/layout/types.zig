@@ -470,6 +470,9 @@ pub const MinTrackSizing = union(enum) {
     length: f32,
     /// 0～1
     percent: f32,
+    /// min(长度, 100%)：不超过容器（容器尺寸不确定时就是这个长度）。自己定的扩展：界面的按宽度自动换列要它，
+    /// 别的 calc() 没做
+    length_capped: f32,
     auto,
     min_content,
     max_content,
@@ -495,6 +498,7 @@ pub const MinTrackSizing = union(enum) {
         return switch (m) {
             .length => |v| v,
             .percent => |p| if (parent) |s| p * s else null,
+            .length_capped => |v| if (parent) |s| @min(v, s) else v,
             else => null,
         };
     }
@@ -589,7 +593,7 @@ pub const TrackSizing = struct {
 
     /// 至少有一边是固定长度或百分比（规范的 fixed sizing function）
     pub fn hasFixedComponent(t: TrackSizing) bool {
-        return t.min == .length or t.min == .percent or t.max == .length or t.max == .percent;
+        return t.min == .length or t.min == .percent or t.min == .length_capped or t.max == .length or t.max == .percent;
     }
     pub fn length(v: f32) TrackSizing {
         return .{ .min = .{ .length = v }, .max = .{ .length = v } };

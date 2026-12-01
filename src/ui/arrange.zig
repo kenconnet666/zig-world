@@ -350,7 +350,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     } else {
         const styles = try a.alloc(lt.Style, n + 1);
         for (nodes, 0..) |node, i| {
-            styles[i] = styleOf(node.props, .{ .font = font_px[i], .control = control_px[i], .rem = rem_px[i] }, metrics);
+            styles[i] = try styleOf(a, node.props, .{ .font = font_px[i], .control = control_px[i], .rem = rem_px[i] }, metrics);
             // 浮层的根：绝对定位（按内容定尺寸、不占文档流），位置排完再靠父节点放
             if (Arranged.isOverlayRoot(node.props)) {
                 styles[i].position = .absolute;
@@ -507,8 +507,9 @@ fn parentOf(node: core_mod.Node, root: u32) u32 {
 /// 节点的三个尺度（物理像素）：字号（em）、这一档的控件高度、子树的基准字号（rem）
 const Em = struct { font: f32, control: f32, rem: f32 };
 
-/// Div（档位）→ 排版样式（物理像素）。边框宽度虽然在 look 里，但占空间，所以也在这里（状态样式改不了它）
-fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
+/// Div（档位）→ 排版样式（物理像素）。边框宽度虽然在 look 里，但占空间，所以也在这里（状态样式改不了它）。
+/// 网格的轨道列表分配在帧 arena 里
+fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics) layout.Error!lt.Style {
     const L = d.layout;
     const em = sz.font;
     var s: lt.Style = .{};
@@ -565,15 +566,38 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
         .scroll_y => .{ .x = .clip, .y = .scroll },
         .scroll => .{ .x = .scroll, .y = .scroll },
     };
+    try gridOf(a, &s, L, sz, m);
     return s;
+}
+
+/// 网格的字段（同 vue-tsx-pro Grid / GridItem）：columns 是 repeat(n, minmax(0, 1fr))，
+/// min_item 是 repeat(auto-fit, minmax(min(宽, 100%), 1fr))；span 是 span n，full 是 1 / -1
+fn gridOf(a: std.mem.Allocator, s: *lt.Style, L: props.Layout, sz: Em, m: *const values.Metrics) layout.Error!void {
+    if (L.span == .full) s.grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } else if (L.span.value() > 1) s.grid_column.start = .{ .span = L.span.value() };
+    if (L.row_span.value() > 1) s.grid_row.start = .{ .span = L.row_span.value() };
+    if (L.columns == .unset and L.min_item == .unset) return;
+    s.display = .grid;
+    const tracks = try a.alloc(lt.TrackSizing, 1);
+    tracks[0] = .{ .min = if (L.min_item != .unset) .{ .length_capped = sizePx(L.min_item, sz, m) } else .{ .length = 0 }, .max = .{ .fr = 1 } };
+    const template = try a.alloc(lt.GridTemplateComponent, 1);
+    template[0] = .{ .repeat = .{ .count = if (L.min_item != .unset) .auto_fit else .{ .count = L.columns.value() }, .tracks = tracks } };
+    s.grid_template_columns = template;
+    s.grid_auto_flow = switch (L.flow) {
+        .unset, .row => .row,
+        .column => .column,
+        .row_dense => .row_dense,
+        .column_dense => .column_dense,
+    };
+    s.justify_items = alignItems(L.justify_items) orelse .normal;
+    // 网格的 justify（列在容器里的分布）没写时是 normal（拉伸 auto 列），不是弹性盒的靠起点
+    if (L.justify == .unset) s.justify_content = .normal;
 }
 
 fn sizePx(v: t.Size, sz: Em, m: *const values.Metrics) f32 {
     return switch (v) {
         .control => sz.control,
         .line => m.border_px.get(.xxs) * m.scale,
-        .bar, .rail, .aside, .sidebar, .page_xs, .page_sm, .page_md, .page_lg, .page_xl, .page_xxl => m.size_rem.get(v) * sz.rem,
-        else => m.size_em.get(v) * sz.font,
+        else => if (v.isRem()) m.size_rem.get(v) * sz.rem else m.size_em.get(v) * sz.font,
     };
 }
 

@@ -1,0 +1,100 @@
+//! 二维布局（网格）。对照 vue-tsx-pro layout/Grid：
+//!
+//!   const gr = g.grid(.{ .layout = .{ .columns = .of(3), .gap = .md } });          固定列数，等宽
+//!   const gr = g.grid(.{ .layout = .{ .min_item = .item_md, .gap = .md } });       按宽度自动换列：容器多宽就放几列
+//!   defer gr.end();
+//!   任何孩子写 `.layout = .{ .span = .of(2) }` 跨两列，`.span = .full` 占满一整行，`.row_span = .of(2)` 跨两行。
+//!
+//! 和 vue-tsx-pro 的不同（写法）：同 Flex，列数、最小宽、对齐、放置方向、间距都写在 `layout` 分组里（每个 Div 写了
+//! columns / min_item 就是网格容器），这个组件只给一个名字和默认的列数；不另做 GridItem（跨列是孩子自己的 layout 字段）。
+//! align → layout.align_items，justify → layout.justify_items，flow → layout.flow，rowGap → layout.row_gap。
+//! 未做（记下，用到再加）：balanced（按项数均衡列数，要先量宽度）、自动换列窄到放不下时 span 缩到当前列数、GridList（列表语义）。
+const ui = @import("ui");
+const Gui = @import("../root.zig").Gui;
+
+pub const Part = enum {
+    root,
+    pub const component = "grid";
+};
+
+pub const Look = struct {};
+
+pub const Own = struct {};
+
+pub const docs = .{};
+
+pub const Props = ui.PropsOf(@This());
+
+/// 没写列数也没写最小宽时一列（仍是网格容器，跨列、间距照常）
+pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{ .layout = .{ .columns = .of(1) } } } };
+
+pub fn grid(g: *Gui, o: Props) ui.Scope(@This()) {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    return el.scope();
+}
+
+// ───────────── 测试 ─────────────
+
+const std = @import("std");
+const testing = std.testing;
+const kit = @import("../root.zig");
+
+const Demo = struct {
+    props: Props = .{},
+    span_second: ui.Span = .unset,
+
+    fn build(g: *Gui, d: *Demo) void {
+        const box = g.flex(.{ .layout = .{ .direction = .column, .width = .page_md } });
+        defer box.end();
+        const gr = g.grid(d.props);
+        defer gr.end();
+        const names = [_][]const u8{ "a", "b", "c", "d" };
+        for (names, 0..) |n, i| {
+            const cell = g.flex(.{ .layout = .{ .height = .md, .span = if (i == 1) d.span_second else .unset } });
+            defer cell.end();
+            _ = g.text(n, .{});
+        }
+    }
+};
+
+const test_theme: kit.Theme = .{};
+
+fn cellBox(h: anytype, text: []const u8) !ui.Box {
+    const f = try h.get(.{ .text = text });
+    return h.arranged.?.boxes[f.node.parent];
+}
+
+test "网格：固定列数等宽、跨列；按最小宽自动换列，项目少时空列收起" {
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
+
+    // 768 宽（48rem）、3 列、间距 md：每列 (768 - 2 × gap) / 3
+    var d: Demo = .{ .props = .{ .layout = .{ .columns = .of(3), .gap = .md } } };
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{ .width = 1000, .height = 600 });
+    try h.frame();
+    const a = try cellBox(&h, "a");
+    const b = try cellBox(&h, "b");
+    const dd = try cellBox(&h, "d");
+    const gap = b.x - (a.x + a.w);
+    try testing.expect(gap > 0);
+    try testing.expectApproxEqAbs(@as(f32, 768), a.w * 3 + gap * 2, 1);
+    try testing.expectApproxEqAbs(a.w, b.w, 1);
+    // 第四个换到第二行第一列
+    try testing.expectApproxEqAbs(a.x, dd.x, 0.5);
+    try testing.expect(dd.y > a.y);
+
+    // 第二个跨两列：宽 = 两列 + 一个间距，第三个换行
+    d.span_second = .of(2);
+    try h.frame();
+    const b2 = try cellBox(&h, "b");
+    try testing.expectApproxEqAbs(a.w * 2 + gap, b2.w, 1);
+    try testing.expect((try cellBox(&h, "c")).y > b2.y);
+
+    // 按最小宽 9rem 自动换列：768 放得下 5 列（含间距），只有 4 项时空列收起、4 项平分整行
+    d = .{ .props = .{ .layout = .{ .min_item = .item_sm } } };
+    try h.frame();
+    const a3 = try cellBox(&h, "a");
+    try testing.expectApproxEqAbs(@as(f32, 768 / 4), a3.w, 1);
+    try testing.expectApproxEqAbs(a3.y, (try cellBox(&h, "d")).y, 0.5);
+}

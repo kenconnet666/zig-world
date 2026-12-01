@@ -7,10 +7,68 @@ pub const Space = enum(u4) { unset, none, xxs, xs, sm, md, lg, xl, xxl };
 ///   control 是单行控件的高（按字号档取，`Metrics.control`）；
 /// - 页面级的（rem 的倍数，`Metrics.size_rem`；rem 是子树的基准字号 `text.rem`，不随所在文字变，
 ///   但哪个容器写了 text.rem 就从那里往下换；根默认 lg 16px）：bar 顶栏高、rail 图标栏宽、aside / sidebar 两侧栏宽、
-///   page_xs～page_xxl 内容的最大宽（同 vue-tsx-pro 的 sizes 和 AppShell 的常量）；
+///   page_xs～page_xxl 内容的最大宽（同 vue-tsx-pro 的 sizes 和 AppShell 的常量）；item_sm / item_md 是网格自动换列时
+///   一项的最小宽（layout.min_item；9rem、14rem，同 vue-tsx-pro 文档和 Grid 示例里的值）；
 /// - 特殊的：auto、fill（占满父级）、none（0：Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）、
 ///   line（一条细边框的宽，和 border 的 xxs 一样，不随字号缩放：分隔线的粗细）。
-pub const Size = enum(u5) { unset, auto, fill, none, line, control, xxs, xs, sm, md, lg, xl, bar, rail, aside, sidebar, page_xs, page_sm, page_md, page_lg, page_xl, page_xxl };
+pub const Size = enum(u5) {
+    unset,
+    auto,
+    fill,
+    none,
+    line,
+    control,
+    xxs,
+    xs,
+    sm,
+    md,
+    lg,
+    xl,
+    bar,
+    rail,
+    aside,
+    sidebar,
+    page_xs,
+    page_sm,
+    page_md,
+    page_lg,
+    page_xl,
+    page_xxl,
+    item_sm,
+    item_md,
+
+    /// 页面级的档（rem 的倍数）：bar 往后都是
+    pub fn isRem(s: Size) bool {
+        return @intFromEnum(s) >= @intFromEnum(Size.bar);
+    }
+};
+/// 个数（网格的列数、跨几行）：`.of(n)`，0 是没写
+pub const Count = enum(u8) {
+    unset = 0,
+    _,
+
+    pub fn of(n: u8) Count {
+        return @enumFromInt(n);
+    }
+    pub fn value(c: Count) u8 {
+        return @intFromEnum(c);
+    }
+};
+/// 网格项目跨几列：`.of(n)`，或 full 占满一整行（从第一列到最后一列）
+pub const Span = enum(u8) {
+    unset = 0,
+    full = 255,
+    _,
+
+    pub fn of(n: u8) Span {
+        return @enumFromInt(n);
+    }
+    pub fn value(s: Span) u8 {
+        return @intFromEnum(s);
+    }
+};
+/// 网格自动放置的方向（grid-auto-flow）；dense 回填前面留下的空位（顺序可能变）
+pub const Flow = enum(u4) { unset, row, column, row_dense, column_dense };
 pub const Radius = enum(u4) { unset, none, sm, md, lg, full };
 pub const Direction = enum(u4) { unset, row, column };
 /// 交叉轴对齐（align_items / align_self）和主轴分布（justify）共用：baseline 只对交叉轴、between / around / evenly 只对主轴有意义

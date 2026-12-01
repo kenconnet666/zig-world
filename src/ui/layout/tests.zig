@@ -187,6 +187,7 @@ const TrackParser = struct {
             .auto => .auto,
             .min_content => .min_content,
             .max_content => .max_content,
+            .length_capped => unreachable,
         };
     }
     fn track(p: *TrackParser) types.TrackSizing {
@@ -213,6 +214,7 @@ const TrackParser = struct {
             .auto => .auto,
             .min_content => .min_content,
             .max_content => .max_content,
+            .length_capped => unreachable,
         };
     }
     fn tracks(p: *TrackParser, a: std.mem.Allocator) ![]const types.TrackSizing {
