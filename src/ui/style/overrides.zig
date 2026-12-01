@@ -85,6 +85,8 @@ pub const TokenOverrides = struct {
     border: Partial(t.Space, f32) = .{},
     radius: Partial(t.Radius, f32) = .{},
     size: Partial(t.Size, f32) = .{},
+    control: Partial(t.TextSize, f32) = .{},
+    min_target: ?f32 = null,
     opacity: Partial(t.Opacity, f32) = .{},
     shadows: Partial(t.Elevation, []const Shadow) = .{},
     focus_ring_width: ?f32 = null,
@@ -97,7 +99,9 @@ pub const TokenOverrides = struct {
         .space = "间距（em，随字号缩放）",
         .border = "边框宽度（逻辑像素；边框的宽度档位借用间距的档位名）",
         .radius = "圆角（em）",
-        .size = "控件尺寸（em）",
+        .size = "控件尺寸（em；control 不在这里改，见 control）",
+        .control = "各字号档的控件高度：字号的几倍（再取整到 4 像素）",
+        .min_target = "可点击区域的最小尺寸（逻辑像素），控件高度不小于它",
         .opacity = "不透明度（0～1）",
         .shadows = "阴影：每档一组阴影层",
         .focus_ring_width = "焦点环宽（逻辑像素）",
@@ -112,6 +116,8 @@ pub const TokenOverrides = struct {
         applyTable(t.Space, f32, &o.border, &metrics.border_px, same);
         applyTable(t.Radius, f32, &o.radius, &metrics.radius_em, same);
         applyTable(t.Size, f32, &o.size, &metrics.size_em, same);
+        applyTable(t.TextSize, f32, &o.control, &metrics.control_em, same);
+        if (o.min_target) |v| metrics.min_target = v;
         applyTable(t.Opacity, f32, &o.opacity, &metrics.opacity, same);
         inline for (@typeInfo(t.Elevation).@"enum".field_names[1..]) |name| if (@field(o.shadows, name)) |layers| {
             const out = try arena.alloc(values.ShadowLayer, layers.len);

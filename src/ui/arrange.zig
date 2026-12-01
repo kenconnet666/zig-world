@@ -218,12 +218,16 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         }
     }
 
-    // 字号（先序：父节点总在前面）
+    // 字号和控件高度（先序：父节点总在前面）：都跟着 text.size 走，没写就继承父节点（控件高度按档位取，不只是字号的倍数）
     const font_px = try a.alloc(f32, n + 1);
+    const control_px = try a.alloc(f32, n + 1);
     font_px[root] = metrics.font_size.get(.md) * metrics.scale;
+    control_px[root] = metrics.control(.md) * metrics.scale;
     for (nodes, 0..) |node, i| {
         const size = node.props.text.size;
-        font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[parentOf(node, root)];
+        const p = parentOf(node, root);
+        font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
+        control_px[i] = if (size != .unset) metrics.control(size) * metrics.scale else control_px[p];
     }
 
     // 跨帧复用：子树散列和上一帧同一个 id 的一样，就接着用它的缓存和布局。
@@ -237,6 +241,8 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         h.update(std.mem.asBytes(&metrics.space_em));
         h.update(std.mem.asBytes(&metrics.border_px));
         h.update(std.mem.asBytes(&metrics.size_em));
+        h.update(std.mem.asBytes(&metrics.control_em));
+        h.update(std.mem.asBytes(&metrics.min_target));
         break :blk h.final();
     };
     var i_rev: usize = n + 1;
@@ -255,6 +261,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
             h.update(std.mem.asBytes(&font_px[i]));
+            h.update(std.mem.asBytes(&control_px[i]));
             if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
         }
         for (children[child_start[i]..child_start[i + 1]]) |c| h.update(std.mem.asBytes(&hashes[c]));
@@ -268,7 +275,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     } else {
         const styles = try a.alloc(lt.Style, n + 1);
         for (nodes, 0..) |node, i| {
-            styles[i] = styleOf(node.props, font_px[i], metrics);
+            styles[i] = styleOf(node.props, .{ .font = font_px[i], .control = control_px[i] }, metrics);
             // 浮层的根：绝对定位（按内容定尺寸、不占文档流），位置排完再靠父节点放
             if (Arranged.isOverlayRoot(node.props)) {
                 styles[i].position = .absolute;
@@ -410,18 +417,21 @@ fn parentOf(node: core_mod.Node, root: u32) u32 {
     return if (node.parent == core_mod.no_parent) root else node.parent;
 }
 
+/// 节点的两个尺度（物理像素）：字号（em）和这一档的控件高度
+const Em = struct { font: f32, control: f32 };
+
 /// Div（档位）→ 排版样式（物理像素）。边框宽度虽然在 look 里，但占空间，所以也在这里（状态样式改不了它）
-pub fn styleOf(d: *const Div, font_px: f32, m: *const values.Metrics) lt.Style {
+fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
     const L = d.layout;
-    const em = font_px;
+    const em = sz.font;
     var s: lt.Style = .{};
     // 逃生舱里的像素宽高优先
     s.size = .{
-        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, em, m),
-        .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, em, m),
+        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, sz, m),
+        .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, sz, m),
     };
-    s.min_size = .{ .width = lengthAuto(L.min_width, em, m), .height = lengthAuto(L.min_height, em, m) };
-    s.max_size = .{ .width = lengthAuto(L.max_width, em, m), .height = lengthAuto(L.max_height, em, m) };
+    s.min_size = .{ .width = lengthAuto(L.min_width, sz, m), .height = lengthAuto(L.min_height, sz, m) };
+    s.max_size = .{ .width = lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,
         .square => 1,
@@ -462,23 +472,23 @@ pub fn styleOf(d: *const Div, font_px: f32, m: *const values.Metrics) lt.Style {
     return s;
 }
 
-fn sizePx(v: t.Size, em: f32, m: *const values.Metrics) f32 {
-    return if (v == .control) m.control(em / m.scale) * m.scale else m.size_em.get(v) * em;
+fn sizePx(v: t.Size, sz: Em, m: *const values.Metrics) f32 {
+    return if (v == .control) sz.control else m.size_em.get(v) * sz.font;
 }
 
-fn dimension(v: t.Size, em: f32, m: *const values.Metrics) lt.Dimension {
+fn dimension(v: t.Size, sz: Em, m: *const values.Metrics) lt.Dimension {
     return switch (v) {
         .unset, .auto => .auto,
         .fill => .{ .percent = 1 },
-        else => .{ .length = sizePx(v, em, m) },
+        else => .{ .length = sizePx(v, sz, m) },
     };
 }
 
-fn lengthAuto(v: t.Size, em: f32, m: *const values.Metrics) lt.LengthPercentageAuto {
+fn lengthAuto(v: t.Size, sz: Em, m: *const values.Metrics) lt.LengthPercentageAuto {
     return switch (v) {
         .unset, .auto => .auto,
         .fill => .{ .percent = 1 },
-        else => .{ .length = sizePx(v, em, m) },
+        else => .{ .length = sizePx(v, sz, m) },
     };
 }
 

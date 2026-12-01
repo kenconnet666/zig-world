@@ -97,9 +97,13 @@ pub const Metrics = struct {
     border_px: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 1, .xs = 2, .sm = 3, .md = 4, .lg = 6, .xl = 6, .xxl = 6 }),
     /// 圆角（em）：vue-tsx-pro radii（sm 0.25、md 0.4、lg 0.7）；full 是全圆
     radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .sm = 0.25, .md = 0.4, .lg = 0.7, .full = 0 }),
-    /// 控件尺寸（em）。control 是字号的 2.25 倍取整到 4 像素（vue-tsx-pro sizes.control）；
-    /// 其余档位（xs 图标、sm 小图标框、lg / xl 大控件）是自己定的，Z8 按 vue-tsx-pro 的组件规格再核对
-    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 2.25, .lg = 2.75, .xl = 3.5 }),
+    /// 控件尺寸（em）：xs 是图标（1em，同 vue-tsx-pro Icon）；sm 小图标框、lg / xl 大控件是自己定的，用到的组件对照时再核对。
+    /// control 不在这张表里：按字号档位取（`control_em`、`control`）
+    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 0, .lg = 2.75, .xl = 3.5 }),
+    /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
+    control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25 }),
+    /// 可点击区域的最小尺寸（逻辑像素，vue-tsx-pro sizes.minTarget，WCAG 2.2 目标尺寸）：控件高度取和它的较大值
+    min_target: f32 = 24,
     /// 不透明度：disabled 0.5 同 vue-tsx-pro；muted 0.7 是自己定的
     opacity: std.enums.EnumArray(t.Opacity, f32) = .init(.{ .unset = 1, .full = 1, .muted = 0.7, .disabled = 0.5, .hidden = 0 }),
     /// 焦点环：宽 2、离边框 2（逻辑像素，vue-tsx-pro focusRingStyles.visible）
@@ -116,17 +120,20 @@ pub const Metrics = struct {
     /// 逻辑像素 → 物理像素（DPI / 96）
     scale: f32 = 1,
 
-    /// 控件高度：round(2.25em 到 4 逻辑像素)
-    pub fn control(m: *const Metrics, font_px: f32) f32 {
-        return @round(font_px * m.size_em.get(.control) / 4) * 4;
+    /// 字号档 size 的控件高度（逻辑像素）：max(round(字号 × 倍数 到 4 像素), 最小目标)，同 vue-tsx-pro 的 `max(sizes.control, sizes.minTarget)`
+    pub fn control(m: *const Metrics, size: t.TextSize) f32 {
+        const px = if (size == .unset) m.font_size.get(.md) else m.font_size.get(size);
+        return @max(@round(px * m.control_em.get(size) / 4) * 4, m.min_target);
     }
 };
 
-test "取值：控件高度按 vue-tsx-pro 的规则取整到 4 像素" {
+test "取值：控件高度按 vue-tsx-pro 的规则（xs 2 倍、其余 2.25 倍，取整到 4 像素）" {
     const m: Metrics = .{};
-    try std.testing.expectEqual(@as(f32, 28), m.control(13));
-    try std.testing.expectEqual(@as(f32, 32), m.control(14));
-    try std.testing.expectEqual(@as(f32, 36), m.control(16));
-    try std.testing.expectEqual(@as(f32, 40), m.control(18));
+    // 和 vue-tsx-pro 文档站量到的一致（docs/components/button/size_xs、solid、size_lg）
+    try std.testing.expectEqual(@as(f32, 24), m.control(.xs));
+    try std.testing.expectEqual(@as(f32, 28), m.control(.sm));
+    try std.testing.expectEqual(@as(f32, 32), m.control(.md));
+    try std.testing.expectEqual(@as(f32, 36), m.control(.lg));
+    try std.testing.expectEqual(@as(f32, 40), m.control(.xl));
     try std.testing.expectEqual(@as(Rgba, 0x3e63ddff), light_palette.get(.accent));
 }
