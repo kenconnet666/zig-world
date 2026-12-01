@@ -31,7 +31,13 @@
 | TBB 并行 / 串行两套 `parallel.h` | 串行写对，热点用 `core.TaskPool` 并行（和物理一样） | 一套线程池 |
 | `Vec<T>`、`std::map` 等容器 | `std.ArrayList`、显式分配器 | 和引擎一致 |
 | 2D 的 CrossSection 靠 Clipper2 | 后面做（上游有不依赖 Clipper2 的实验后端 `cross_section_boolean2.cpp` 可以参考） | 先做三维 |
-| 光滑 / 细分（smoothing、subdivision）、SDF 等值面、闵可夫斯基和、OBJ 读写 | 后面用到时做 | 核心先做对 |
+| 光滑（smoothing、半边切线）、SDF 等值面、闵可夫斯基和、OBJ 读写、`MeshGL::Merge` | 后面用到时做 | 核心先做对 |
+| 细分里的「四边形」（靠半边切线标记） | 只移植三角形的划分 | 没有切线就没有四边形；球和以后的 Refine 够用 |
+| `math.h` 里的确定性三角函数；球的顶点映射上游用 libm 的 `cos` | `trig.zig` 移植同一套（来自 musl），球也用它 | `@sin` / `@cos` 在 LLVM 后端可能变成 libc 调用，各家末位不同；要结果和平台、后端无关 |
+| `SpectralNorm` 走完整 SVD | AᵀA 的最大特征值（循环 Jacobi）开方 | 只用来缩放 epsilon，不需要和上游逐位一致 |
+| `FlipTris`（镜像变换时三角形翻面）把旧半边的属性顶点留在反向后的半边上 | 属性顶点跟着起点走 | 半边的属性顶点属于它的起点（`CreateHalfedges`、`GetMeshGL` 都这么用），上游翻面后对不上，是上游的问题（带属性的镜像才会遇到） |
+| 稳定排序 | 「键 << 32 \| 序号」的整数排序 | 结果和稳定排序一样，快 |
+| 三角化的耳朵队列 `std::multiset` | 带插入序号的堆 + 惰性删除 | 等价（同代价先插入的先出），不用平衡树 |
 
 ## 阶段
 
@@ -52,8 +58,24 @@ Zig 构建系统编成静态库（不带 TBB、不带 CrossSection），包一�
 
 ```text
 src/manifold/
-  root.zig            对外接口：Manifold、MeshGL、OpType、构造、布尔、属性
-  impl.zig            半边网格（上游 Manifold::Impl、shared.h）
-  ...                 各阶段按组件一个文件
-  oracle/             C++ 版对照层（移植完删）
+  root.zig            对外接口（Manifold、MeshGL、Quality、三角化）和测试入口
+  manifold.zig        Manifold 类型：查询、变换（平移 / 缩放 / 旋转 / 镜像）、AsOriginal
+  impl.zig            半边网格（上游 Impl、shared.h）：建半边、法线和共面分组、变换、体积 / 面积
+  mesh_gl.zig         MeshGL 格式和导入 / 导出
+  sort.zig            按莫顿码排序、去掉删除的顶点和三角形、压缩属性
+  edge_op.zig         拓扑清理：捏点、重复边、折叠短边 / 共线边、翻转退化三角形
+  collider.zig        碰撞树（莫顿码基数树）
+  polygon.zig         多边形三角化（凸快速路径 + 耳切法）
+  subdivision.zig     细分（球用）
+  constructors.zig    构造：四面体、立方体、圆柱 / 圆锥、球、拉伸、旋转体；默认段数
+  linalg.zig          双精度向量、矩阵、包围盒、投影、CCW
+  trig.zig            确定性的三角函数
+  oracle/             C++ 版对照层和对照测试 compare.zig（移植完删）
 ```
+
+## 进度
+
+- M1 完成（2026-12-01）：对照测试（`zig build test-manifold-oracle`）里四面体、立方体、圆柱 / 圆锥、球（4～64 段）、
+  拉伸（带洞、扭转、尖顶）、旋转体（整圈 / 半圈）、三种变换、五组多边形三角化和 C++ 版比：
+  顶点和三角形的顺序完全一致，位置差 ≤ 1e-14（球的 cos 两边不是同一个实现）。
+  没做的：Decompose 和 properties.cpp 里的自相交 / 曲率 / 最小间距等检查（归到 M3）。

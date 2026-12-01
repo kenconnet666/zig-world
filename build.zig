@@ -205,9 +205,16 @@ pub fn build(b: *std.Build) void {
     run_physics_bench.addPassthruArgs();
     b.step("bench-physics", "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）").dependOn(&run_physics_bench.step);
 
-    // ─── manifold-oracle：C++ 版 Manifold（third_party/manifold）+ C 包装 + Zig 绑定，只用来和移植版对照，移植完成后删 ───
+    // ─── manifold：Manifold（网格布尔运算）的 Zig 移植（docs/design/manifold.md），纯 Zig ───
+    const manifold = b.createModule(.{ .root_source_file = b.path("src/manifold/root.zig"), .target = target, .optimize = optimize });
+    const run_manifold_tests = b.addRunArtifact(b.addTest(.{ .root_module = manifold, .filters = test_filters, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_manifold_tests.step);
+    b.step("test-manifold", "只跑 Manifold 的测试").dependOn(&run_manifold_tests.step);
+    check(b, check_step, manifold);
+
+    // ─── manifold-oracle：C++ 版 Manifold（third_party/manifold）+ C 包装 + Zig 绑定，和移植版对照（compare.zig），移植完成后删 ───
     const manifold_lib = manifold_build.library(b, target);
-    const manifold_oracle = b.createModule(.{ .root_source_file = b.path("src/manifold/oracle/manifold.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    const manifold_oracle = b.createModule(.{ .root_source_file = b.path("src/manifold/oracle/compare.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "manifold", .module = manifold }} });
     manifold_build.configure(b, manifold_oracle);
     manifold_oracle.addCSourceFile(.{ .file = b.path("src/manifold/oracle/manifold.cpp"), .flags = manifold_build.cxx_flags });
     manifold_oracle.linkLibrary(manifold_lib);
