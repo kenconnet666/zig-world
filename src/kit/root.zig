@@ -160,4 +160,5 @@ test {
     _ = @import("tests.zig");
     _ = theme_file;
     _ = button;
+    _ = button_group;
 }

@@ -129,6 +129,8 @@ pub const Layout = struct {
     position: t.Position = .unset,
     inset: Edges(t.Space) = .{},
     overflow: t.Overflow = .unset,
+    /// 孩子相连（按钮组、输入框 + 按钮）：相邻一侧没有圆角、边框叠成一条
+    attached: t.Switch = .unset,
     layer: t.Layer = .unset,
     placement: t.Placement = .unset,
 };

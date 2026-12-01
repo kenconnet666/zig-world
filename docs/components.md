@@ -75,7 +75,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 |---|---|---|---|---|
 | [x] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | 对齐：波纹（按下处 / 键盘从中心，300ms 扩到最远的角、松开 200ms 淡出、文字色 22%、减少动效时只是按下时变色；桌面差异：画在内容下面，Enter 是闪一下）、尺寸（md 32、xs 24、lg 36、内边距 0.25em / 1em、链接不撑高、图标按钮方形）、36 条样式 × 色调的颜色（亮色逐个和文档站的计算值比过）、焦点环 2px 离边 2px 只在键盘时画、过渡 120ms、不可用半透明 + not-allowed、`focusable_when_disabled`、加载（立即忙碌和拦点击，转圈 0.2 秒延迟、至少 0.5 秒，内容透明保留宽度）、Enter / 空格、图标按钮在按钮组里用强调色。写法不同：没有 content 部件，占满宽度、关波纹直接写 layout.width / motion.ripple。等文字整形：字重 500（简单文字后端只按默认字重画） |
 | [ ] | LinkButton、IconLinkButton | `base/LinkButton.tsx`、`IconLinkButton.tsx`、`Link.tsx` | 外部链接图标、右键菜单 | |
-| [ ] | ButtonGroup | `base/ButtonGroup.tsx` | 相邻边框只占一道接缝；组就是 provider（原型已验证） | |
+| [x] | ButtonGroup | `base/ButtonGroup.tsx` | 相邻边框只占一道接缝；组就是 provider（原型已验证） | 对齐：相连（第二个起往回叠一个边框、相邻一侧没有圆角，跳过绝对定位和浮层的孩子）、横 / 竖排、组上的外观是默认值、图标按钮在组里用强调色、role group。写法不同：相连是内核的 `layout.attached`（ControlGroup 也用）；焦点环一律放在本层最后画（同 CSS outline 的绘制顺序），代替 vue-tsx-pro 的 z-index 提升 |
 | [ ] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | |
 | [ ] | CloseButton | `base/CloseButton.tsx` | Dialog、Tag、Alert、Toast 共用 | |
 | [ ] | DragHandle | `base/DragHandle.tsx` | Workbench、Sortable、Splitter 共用 | |

@@ -52,6 +52,11 @@ pub const Arranged = struct {
     modal: ?u32 = null,
     /// 节点在排版里没有子节点（只有浮层孩子的也算）：这样的节点按自己的文字量尺寸、画文字
     text_leaf: []bool,
+    /// 在相连的容器（layout.attached）里的位置：绘制时去掉相邻一侧的圆角
+    attach: []Attach,
+
+    /// start：前面还有兄弟（去掉起始一侧的圆角、往回叠一个边框）；end：后面还有兄弟；vertical：容器是竖排
+    pub const Attach = packed struct(u8) { start: bool = false, end: bool = false, vertical: bool = false, _pad: u5 = 0 };
 
     /// 命中测试的次序：高层在前，同层里画在上面的（先序靠后的）在前
     pub fn hitOrder(r: *const Arranged) HitOrder {
@@ -268,6 +273,23 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         hashes[i] = h.final();
     }
 
+    // 相连的容器：文档流里的孩子（不算绝对定位、浮层）按前后有没有兄弟记下位置（同 vue-tsx-pro utils/style/attached）
+    const attach = try a.alloc(Arranged.Attach, n);
+    @memset(attach, .{});
+    for (nodes, 0..) |node, p| if (node.props.layout.attached == .on) {
+        const vertical = node.props.layout.direction == .column;
+        var prev: ?u32 = null;
+        for (children[child_start[p]..child_start[p + 1]]) |c| {
+            if (nodes[c].props.layout.position == .absolute or Arranged.isOverlayRoot(nodes[c].props)) continue;
+            attach[c].vertical = vertical;
+            if (prev) |q| {
+                attach[q].end = true;
+                attach[c].start = true;
+            }
+            prev = c;
+        }
+    };
+
     const final = try a.alloc(lt.Layout, n + 1);
     if (hashes[root] == core.last_tree_hash and core.last_final.items.len == n + 1) {
         // 整棵树和上一帧一样（界面稳定时的常见情况）：直接用上一帧的最终布局，不换算样式、不排版、不取整
@@ -280,6 +302,11 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             if (Arranged.isOverlayRoot(node.props)) {
                 styles[i].position = .absolute;
                 styles[i].inset = .splat(.auto);
+            }
+            // 相连：不是第一个的往回叠自己的一个边框宽（两条边框叠成一条，不显得加粗）
+            if (attach[i].start) {
+                const bw: lt.LengthPercentageAuto = .{ .length = -metrics.border_px.get(node.props.look.border.width) * metrics.scale };
+                if (attach[i].vertical) styles[i].margin.top = bw else styles[i].margin.left = bw;
             }
         }
         styles[root] = .{ .flex_direction = .column, .size = .{ .width = .{ .length = viewport.width }, .height = .{ .length = viewport.height } } };
@@ -349,7 +376,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (stale.items) |id| _ = core.scroll_offsets.remove(id);
     const text_leaf = try a.alloc(bool, n);
     for (text_leaf, 0..) |*b, i| b.* = child_start[i + 1] == child_start[i];
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf };
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach };
 }
 
 /// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。

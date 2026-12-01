@@ -173,12 +173,18 @@ fn material(app: *App, ctx: *Ctx) void {
     _ = u.textField("名称", &app.material.name, .{ .placeholder = "输入名称", .clearable = true });
 
     {
-        const g = u.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .gap = .sm } });
-        defer g.end();
-        const save = u.button("保存", .{ .variant = .solid, .tone = .accent });
+        const r = Row.begin(u, .{});
+        defer r.end();
+        const save = u.button("保存", .{});
         if (save.clicked) app.saved += 1;
-        _ = u.button("另存为", .{});
-        _ = u.button("导出", .{ .loading = true });
+        {
+            // 相连的一组：组上的 outline + neutral 是组里按钮的默认值
+            const g = u.buttonGroup(.{ .variant = .outline, .tone = .neutral });
+            defer g.end();
+            _ = u.button("另存为", .{});
+            _ = u.button("导出", .{ .loading = true });
+            _ = u.iconButton("更多", &kit.lucide.chevron_down, .{});
+        }
         // 悬停在“保存”上时在按钮组下方弹出提示（浮层：不占文档流、画在最上面）
         if (save.hovered or ctx.force_tip) Tip.show(u, "保存到材质库（Ctrl+S）");
     }
@@ -186,7 +192,7 @@ fn material(app: *App, ctx: *Ctx) void {
         const p = u.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
         defer p.end();
         _ = u.text(u.fmt("已保存 {d} 次；下面的按钮由 provider 统一成浅底", .{app.saved}), .{});
-        const row = u.buttonGroup(.{ .layout = .{ .gap = .sm } });
+        const row = Row.begin(u, .{});
         defer row.end();
         _ = u.button("删除", .{ .tone = .danger });
         _ = u.button("信息", .{ .tone = .info });

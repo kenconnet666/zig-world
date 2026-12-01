@@ -58,15 +58,27 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1) * enter[i];
     }
 
-    // 按层从低到高各画一遍（浮层画在下层上面，不受下层祖先的裁剪）
+    // 按层从低到高各画一遍（浮层画在下层上面，不受下层祖先的裁剪）。
+    // 焦点环放在这一层最后画（同 CSS 的 outline 在内容之后画）：相连的按钮、挤在一起的控件不会把它盖住
+    var rings: std.ArrayList(Ring) = .empty;
+    defer rings.deinit(a);
     for (1..5) |layer| {
-        defer while (scopes.items.len > 0) popScope(canvas, &scopes);
         for (nodes, 0..) |node, i| {
             if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
-            try paintNode(core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes);
+            try paintNode(core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
         }
+        while (scopes.items.len > 0) popScope(canvas, &scopes);
+        for (rings.items) |r| {
+            canvas.pushClip(r.clip);
+            canvas.rect(r.rect, .{ .fill = .{ .solid = .transparent }, .radii = r.radii, .border = .{ .width = r.width, .color = r.color } });
+            canvas.popClip();
+        }
+        rings.clearRetainingCapacity();
     }
 }
+
+/// 推迟到本层最后画的焦点环：都换算成画布的物理像素（画的时候变换已经弹完），带着当时的裁剪
+const Ring = struct { rect: gfx2d.Rect, radii: gfx2d.Radii, width: f32, color: gfx2d.Color, clip: gfx2d.Rect };
 
 /// 一个节点给它的子树打开的裁剪或变换
 const Scope = struct { depth: u16, kind: enum { clip, transform } };
@@ -79,7 +91,7 @@ fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
     }
 }
 
-fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope)) error{OutOfMemory}!void {
+fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) error{OutOfMemory}!void {
     {
         while (scopes.items.len > 0 and node.depth <= scopes.items[scopes.items.len - 1].depth) popScope(canvas, scopes);
         const look = node.props.lookFor(node.flags);
@@ -104,7 +116,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         }
 
         const r: gfx2d.Rect = .xywh(box.x, box.y, box.w, box.h);
-        const radii = cornerRadii(look.radius, box, arranged.font_px[i], o.metrics);
+        const radii = attachedRadii(cornerRadii(look.radius, box, arranged.font_px[i], o.metrics), arranged.attach[i]);
         const scale = o.metrics.scale;
 
         // 阴影（从最底下一层开始画）
@@ -149,7 +161,8 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| {
                 if (@field(rr, f) > 0) @field(rr, f) += grow;
             }
-            canvas.rect(r.inflate(grow), .{ .fill = .{ .solid = .transparent }, .radii = rr, .border = .{ .width = w, .color = color(o.palette.get(look.ring), alpha[i]) } });
+            inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| @field(rr, f) *= canvas.scale;
+            try rings.append(core.arena(), .{ .rect = canvas.mapRect(r.inflate(grow)), .radii = rr, .width = w * canvas.scale, .color = color(o.palette.get(look.ring), alpha[i]), .clip = canvas.clip() });
         }
 
         // 文字：只有没有子节点的节点显示自己的文字（有子节点的文字是标识）
@@ -198,6 +211,20 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
 /// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）
 const spin_period: f64 = 0.8;
+
+/// 相连的控件：去掉和兄弟相邻一侧的圆角（两端照样保留自己的圆角）
+fn attachedRadii(r: gfx2d.Radii, at: arrange_mod.Arranged.Attach) gfx2d.Radii {
+    var out = r;
+    if (at.start) {
+        out.top_left = 0;
+        if (at.vertical) out.top_right = 0 else out.bottom_left = 0;
+    }
+    if (at.end) {
+        out.bottom_right = 0;
+        if (at.vertical) out.bottom_left = 0 else out.top_right = 0;
+    }
+    return out;
+}
 
 /// 四个角的半径（物理像素）：em 档位乘字号；full 是全圆
 fn cornerRadii(c: props.Corners(t.Radius), box: Box, font_px: f32, m: *const values.Metrics) gfx2d.Radii {
