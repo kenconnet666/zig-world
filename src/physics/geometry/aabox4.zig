@@ -149,18 +149,31 @@ pub const Box4 = struct {
 };
 
 /// 把掩码为真的标识挪到前面（保持顺序），返回个数。上游的 CountAndSortTrues。
-/// 不分支：每个都写到第 n 个位置，只有为真时 n 才加一（遍历树时掩码没规律，分支预测常错；VTune 量过分支版占找碰撞对的五分之一）
+/// 查表：掩码的 4 位直接得出重排的下标（上游 sSort4True 也是查表加洗牌）。不分支，也不按可变下标写栈上的数组
+///（上一版"都写到第 n 个、为真才加一"存进去又马上读，VTune 仍量到占找物体对的五分之一）。为假的按原顺序排在后面
 pub inline fn compactTrue(mask: Mask, ids: *[4]u32) usize {
-    const m: [4]bool = mask;
-    var out: [4]u32 = ids.*;
-    var n: usize = 0;
-    inline for (0..4) |i| {
-        out[n] = ids[i];
-        n += @intFromBool(m[i]);
-    }
-    ids.* = out;
-    return n;
+    const bits: u4 = @bitCast(mask);
+    const p = compact_table[bits];
+    const src = ids.*;
+    ids.* = .{ src[p[0]], src[p[1]], src[p[2]], src[p[3]] };
+    return @popCount(bits);
 }
+
+const compact_table: [16][4]u8 = blk: {
+    var t: [16][4]u8 = undefined;
+    for (0..16) |bits| {
+        var n: usize = 0;
+        for (0..4) |i| if (bits & (1 << i) != 0) {
+            t[bits][n] = i;
+            n += 1;
+        };
+        for (0..4) |i| if (bits & (1 << i) == 0) {
+            t[bits][n] = i;
+            n += 1;
+        };
+    }
+    break :blk t;
+};
 
 /// 按值从大到小排（标识跟着动），只留小于 max 的，把它们和值放到最前面，返回个数。
 /// 遍历栈从顶往下弹，大的先压、近的后压，就先处理近的。上游的 SortReverseAndStore。
@@ -219,4 +232,16 @@ test "四个盒子：重叠、点、球、缩放、射线、定向盒、排序" 
     var ids2 = [4]u32{ 1, 2, 3, 4 };
     try testing.expectEqual(2, compactTrue(.{ false, true, false, true }, &ids2));
     try testing.expectEqualSlices(u32, &.{ 2, 4 }, ids2[0..2]);
+    // 16 种掩码都对：为真的按原顺序在前
+    for (0..16) |bits| {
+        var ids3 = [4]u32{ 10, 11, 12, 13 };
+        const m: Mask = @bitCast(@as(u4, @intCast(bits)));
+        const k = compactTrue(m, &ids3);
+        try testing.expectEqual(@popCount(@as(u4, @intCast(bits))), k);
+        var j: usize = 0;
+        for (0..4) |i| if (bits & (@as(usize, 1) << @intCast(i)) != 0) {
+            try testing.expectEqual(@as(u32, @intCast(10 + i)), ids3[j]);
+            j += 1;
+        };
+    }
 }
