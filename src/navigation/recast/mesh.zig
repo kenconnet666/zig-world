@@ -47,16 +47,18 @@ pub const PolyMesh = struct {
     }
 };
 
-const Edge = struct { vert: [2]u16, poly_edge: [2]u16, poly: [2]u16 };
+/// 多边形的边：poly[0] == poly[1] 是只有一个多边形的开放边，这时 poly_edge[1] 是 0xff 或（TileCache 标的）门口方向
+pub const Edge = struct { vert: [2]u16, poly_edge: [2]u16, poly: [2]u16 };
 
-/// 多边形之间的邻接（Eric Lengyel 的建边法；上游 buildMeshAdjacency）
-fn buildMeshAdjacency(gpa: Allocator, polys: []u16, npolys: usize, nverts: usize, nvp: usize) Allocator.Error!void {
+/// 建边表（Eric Lengyel 的建边法；上游 buildMeshAdjacency 的前半）。keep_open：反向没配上的边也当开放边加进来
+///（TileCache 要在开放边上标门口）。返回的切片调用方释放
+pub fn buildEdges(gpa: Allocator, polys: []const u16, npolys: usize, nverts: usize, nvp: usize, comptime keep_open: bool) Allocator.Error![]Edge {
     const max_edges = npolys * nvp;
     const first_edge = try gpa.alloc(u16, nverts + max_edges);
     defer gpa.free(first_edge);
     const next_edge = first_edge[nverts..];
     const edges = try gpa.alloc(Edge, max_edges);
-    defer gpa.free(edges);
+    errdefer gpa.free(edges);
     @memset(first_edge[0..nverts], mesh_null_idx);
     var edge_count: usize = 0;
     for (0..npolys) |i| {
@@ -66,7 +68,7 @@ fn buildMeshAdjacency(gpa: Allocator, polys: []u16, npolys: usize, nverts: usize
             const v0 = t[j];
             const v1 = if (j + 1 >= nvp or t[j + 1] == mesh_null_idx) t[0] else t[j + 1];
             if (v0 < v1) {
-                edges[edge_count] = .{ .vert = .{ v0, v1 }, .poly = .{ @intCast(i), @intCast(i) }, .poly_edge = .{ @intCast(j), 0 } };
+                edges[edge_count] = .{ .vert = .{ v0, v1 }, .poly = .{ @intCast(i), @intCast(i) }, .poly_edge = .{ @intCast(j), 0xff } };
                 next_edge[edge_count] = first_edge[v0];
                 first_edge[v0] = @intCast(edge_count);
                 edge_count += 1;
@@ -80,24 +82,47 @@ fn buildMeshAdjacency(gpa: Allocator, polys: []u16, npolys: usize, nverts: usize
             const v0 = t[j];
             const v1 = if (j + 1 >= nvp or t[j + 1] == mesh_null_idx) t[0] else t[j + 1];
             if (v0 > v1) {
+                var found = false;
                 var e = first_edge[v1];
                 while (e != mesh_null_idx) : (e = next_edge[e]) {
                     const edge = &edges[e];
                     if (edge.vert[1] == v0 and edge.poly[0] == edge.poly[1]) {
                         edge.poly[1] = @intCast(i);
                         edge.poly_edge[1] = @intCast(j);
+                        found = true;
                         break;
                     }
+                }
+                if (keep_open and !found) {
+                    edges[edge_count] = .{ .vert = .{ v1, v0 }, .poly = .{ @intCast(i), @intCast(i) }, .poly_edge = .{ @intCast(j), 0xff } };
+                    next_edge[edge_count] = first_edge[v1];
+                    first_edge[v1] = @intCast(edge_count);
+                    edge_count += 1;
                 }
             }
         }
     }
-    for (edges[0..edge_count]) |e| {
+    // 缩到实际长度（原地缩不了时会拷一份），调用方按这个长度释放
+    return gpa.realloc(edges, edge_count);
+}
+
+/// 邻接写进多边形的后 nvp 个槽；开放边上标了门口的写 0x8000 | 方向（上游 buildMeshAdjacency 的后半）
+pub fn storeAdjacency(polys: []u16, nvp: usize, edges: []const Edge) void {
+    for (edges) |e| {
         if (e.poly[0] != e.poly[1]) {
             polys[@as(usize, e.poly[0]) * nvp * 2 + nvp + e.poly_edge[0]] = e.poly[1];
             polys[@as(usize, e.poly[1]) * nvp * 2 + nvp + e.poly_edge[1]] = e.poly[0];
+        } else if (e.poly_edge[1] != 0xff) {
+            polys[@as(usize, e.poly[0]) * nvp * 2 + nvp + e.poly_edge[0]] = 0x8000 | e.poly_edge[1];
         }
     }
+}
+
+/// 多边形之间的邻接（上游 buildMeshAdjacency）
+fn buildMeshAdjacency(gpa: Allocator, polys: []u16, npolys: usize, nverts: usize, nvp: usize) Allocator.Error!void {
+    const edges = try buildEdges(gpa, polys, npolys, nverts, nvp, false);
+    defer gpa.free(edges);
+    storeAdjacency(polys, nvp, edges);
 }
 
 const vertex_bucket_count = 1 << 12;
@@ -604,14 +629,16 @@ fn removeVertex(gpa: Allocator, mesh: *PolyMesh, rem: u16, max_tris: usize) Erro
     }
 }
 
-/// 从轮廓建多边形网格（上游 rcBuildPolyMesh）。nvp：每个多边形最多几个顶点（给 Detour 用时 ≤ 6）
-pub fn buildPolyMesh(gpa: Allocator, cset: *const contour.ContourSet, nvp: usize) Error!PolyMesh {
-    var mesh: PolyMesh = .{ .bmin = cset.bmin, .bmax = cset.bmax, .cs = cset.cs, .ch = cset.ch, .border_size = cset.border_size, .max_edge_error = cset.max_error, .nvp = nvp };
+/// 从轮廓建多边形：每个轮廓三角化、顶点合并、三角形合成凸多边形，去掉标了 removable_flag 的顶点；不算邻接。
+/// rcBuildPolyMesh 和 TileCache 的 dtBuildTileCachePolyMesh 前半段一样（上游各抄了一份），这里共用。
+/// 轮廓顶点的第四个数里带标志；网格的 flags 和边界、格大小由调用方填
+pub fn buildPolys(gpa: Allocator, conts: []const contour.Contour, nvp: usize, removable_flag: i32) Error!PolyMesh {
+    var mesh: PolyMesh = .{ .nvp = nvp };
     errdefer mesh.deinit(gpa);
     var max_vertices: usize = 0;
     var max_tris: usize = 0;
     var max_verts_per_cont: usize = 0;
-    for (cset.conts.items) |c| {
+    for (conts) |c| {
         // 跳过空的轮廓
         if (c.nverts() < 3) continue;
         max_vertices += c.nverts();
@@ -647,7 +674,7 @@ pub fn buildPolyMesh(gpa: Allocator, cset: *const contour.ContourSet, nvp: usize
     defer gpa.free(polys);
     const tmp_poly = polys[max_verts_per_cont * nvp ..];
 
-    for (cset.conts.items) |cont| {
+    for (conts) |cont| {
         if (cont.nverts() < 3) continue;
         const nv = cont.nverts();
         // 三角化
@@ -662,7 +689,7 @@ pub fn buildPolyMesh(gpa: Allocator, cset: *const contour.ContourSet, nvp: usize
             const ix = addVertex(@truncate(@as(u32, @bitCast(v[0]))), @truncate(@as(u32, @bitCast(v[1]))), @truncate(@as(u32, @bitCast(v[2]))), mesh.verts, first_vert, next_vert, &mesh.nverts);
             indices[j] = ix;
             // 瓦片边上的顶点之后要去掉
-            if (v[3] & hf_mod.border_vertex != 0) vflags[ix] = 1;
+            if (v[3] & removable_flag != 0) vflags[ix] = 1;
         }
         // 初始的多边形（三角形）
         var npolys: usize = 0;
@@ -699,6 +726,19 @@ pub fn buildPolyMesh(gpa: Allocator, cset: *const contour.ContourSet, nvp: usize
         }
         i += 1;
     }
+    return mesh;
+}
+
+/// 从轮廓建多边形网格（上游 rcBuildPolyMesh）。nvp：每个多边形最多几个顶点（给 Detour 用时 ≤ 6）
+pub fn buildPolyMesh(gpa: Allocator, cset: *const contour.ContourSet, nvp: usize) Error!PolyMesh {
+    var mesh = try buildPolys(gpa, cset.conts.items, nvp, hf_mod.border_vertex);
+    errdefer mesh.deinit(gpa);
+    mesh.bmin = cset.bmin;
+    mesh.bmax = cset.bmax;
+    mesh.cs = cset.cs;
+    mesh.ch = cset.ch;
+    mesh.border_size = cset.border_size;
+    mesh.max_edge_error = cset.max_error;
 
     // 邻接
     try buildMeshAdjacency(gpa, mesh.polys, mesh.npolys, mesh.nverts, nvp);
