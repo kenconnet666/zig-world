@@ -246,4 +246,6 @@ pub const Tri = enum(u4) { unset, no, yes, mixed };
 pub const Transition = enum(u4) { unset, none, colors, all };
 pub const Duration = enum(u4) { unset, instant, fast, normal, slow };
 pub const Easing = enum(u4) { unset, standard, enter, exit };
-pub const Effect = enum(u4) { unset, none, fade, scale, slide_up, slide_down };
+/// 进入效果：fade 淡入、scale 从 96% 放大、slide_up / slide_down 滑动 8 像素（弹层）；
+/// from_start / from_end / from_top / from_bottom 是整块从那一边外滑进来（贴边的抽屉）
+pub const Effect = enum(u4) { unset, none, fade, scale, slide_up, slide_down, from_start, from_end, from_top, from_bottom };

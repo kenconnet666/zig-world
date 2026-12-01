@@ -265,10 +265,15 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 .scale => canvas.pushScaleAbout(.{ box.x + box.w / 2, box.y + box.h / 2 }, 0.96 + 0.04 * k),
                 .slide_up => canvas.pushOffset(.{ 0, slide }),
                 .slide_down => canvas.pushOffset(.{ 0, -slide }),
+                // 整块从一边外滑进来（同 vue-tsx-pro Drawer 的 translate: ±100%）
+                .from_start => canvas.pushOffset(.{ -box.w * (1 - k), 0 }),
+                .from_end => canvas.pushOffset(.{ box.w * (1 - k), 0 }),
+                .from_top => canvas.pushOffset(.{ 0, -box.h * (1 - k) }),
+                .from_bottom => canvas.pushOffset(.{ 0, box.h * (1 - k) }),
                 else => {},
             }
             switch (node.props.motion.enter) {
-                .scale, .slide_up, .slide_down => try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .transform }),
+                .scale, .slide_up, .slide_down, .from_start, .from_end, .from_top, .from_bottom => try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .transform }),
                 else => {},
             }
         }
