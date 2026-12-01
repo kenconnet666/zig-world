@@ -1,5 +1,5 @@
 //! zw：zig-world 的调试命令行（`zig build zw -- <组> <命令> [参数]`，开发构建不走安装）。
-//! 命令按包分组：ui（无头跑界面：节点树、属性、读屏树、和 vue-tsx-pro 对照、离屏截图）、gpu、theme……
+//! 命令按包分组：ui（无头跑界面：节点树、属性、读屏树、和 vue-tsx-pro 对照、离屏截图）、theme、text、gpu、phys、nav、mesh。
 //! `zw` 列出组，`zw <组>` 列出命令，`zw <组> <命令> --help` 看参数。设计见 docs/design/cli.md。
 //!
 //! 加命令：在组的文件里加一个结构体（name、summary、Args、docs、run），放进那个组的 `commands`；
@@ -9,8 +9,12 @@ const args = @import("args.zig");
 
 const groups = .{
     @import("ui.zig"),
-    @import("gpu.zig"),
     @import("theme.zig"),
+    @import("text.zig"),
+    @import("gpu.zig"),
+    @import("phys.zig"),
+    @import("nav.zig"),
+    @import("mesh.zig"),
 };
 
 /// 命令运行时拿到的东西

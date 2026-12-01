@@ -21,8 +21,12 @@ zig build zw -- ui shot buttons --crop "button:outline" --press "button:outline"
 | 组 | 命令 | 做什么 |
 |---|---|---|
 | ui | pages / tree / node / a11y / compare / shot | 不开窗口跑演示（以后是文档站）的某一页：节点树、某节点的全部信息（盒子、换算成 CSS 写法的计算样式、和默认不同的属性）、读屏树、和 vue-tsx-pro 导出的计算样式逐项对照、离屏截图出 PNG |
-| gpu | info | 建设备，打印型号、驱动、显存、可选功能、验证层 |
 | theme | check / tokens | 检查主题文件（报行列号和路径）；打印 token 取值（可叠主题文件、按名字筛） |
+| text | fonts / glyph / measure | 回退链里的字体；每个字选到哪个字体、字形号、前进宽度；用界面的文字后端量宽高 |
+| gpu | info | 建设备，打印型号、驱动、显存、可选功能、验证层 |
+| phys | drop | 方块堆倒塌（同 bench-physics，可调物体数、步数、线程数）：每步耗时、各阶段、醒着的物体、步进的错误 |
+| nav | build / path | 读 OBJ 或演示网格建瓦片导航网格、统计；两点找路（最近多边形、拉直路点、总长） |
+| mesh | info / bool | 读 OBJ 检查流形、体积面积亏格；两个网格做并 / 差 / 交并写出 OBJ |
 
 `ui` 各命令共用的参数：视口（逻辑像素）、缩放（默认 2，同这台机器）、主题文件、交互（`--hover` / `--press` / `--focus` 某个节点，
 `--time` 再过多少秒）、`--fixed-text`（用无头测试的定宽假文字，结果确定）。节点查询写成 `组件[.部件][:文字][#第几个]`。
@@ -30,8 +34,8 @@ zig build zw -- ui shot buttons --crop "button:outline" --press "button:outline"
 `ui compare` 是组件对照的主要工具：浏览器 MCP 的 `states` 工具在 vue-tsx-pro 文档站导出 JSON（`docs/components/<组件>/*.json`），
 这里把同一个组件节点在默认、悬停、键盘焦点、按下下的样式换算成 CSS 的名字和写法逐项比，只列不同的（`--all` 全列）。
 
-还没做、按需要加的组：`text`（字体、回退链选到的字形、量文字）、`nav`（读 obj 建导航网格、统计、找路）、`mesh`（网格布尔、检查流形）、
-`phys`（跑场景、统计）、`live`（开发构建开命名管道，连正在跑的程序看实时节点树、点击打字、截图、帧时间和 GPU 时间）。
+还没做、按需要加的：`live` 组（开发构建开命名管道，连正在跑的程序看实时节点树、点击打字、截图、帧时间和 GPU 时间）；
+各组用到什么加什么（三维渲染开始后加 `render`，编辑器有场景后加 `scene`）。
 
 ## 写法（自己定的）
 
