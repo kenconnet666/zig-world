@@ -2,7 +2,7 @@
 //! 每个示例一个文件（`button/*.zig`：效果和源码同一份）。
 //!
 //! 和对面故意不同（记下）：导入那一行是 Zig 的（`const kit = @import("kit");`）；示例里的话题换成 Zig 的（基础用法卡片的文章标题）；没有“表单里的按钮与波纹”（桌面没有 HTML 表单的 submit / reset）和“链接按钮”（没有路由和 a 元素）两节。
-//! 暂时不同（等组件做好再补）：不可用的按钮外面还没套 Tooltip；图标一节按钮里的快捷键（Kbd）和角标（Badge）；
+//! 暂时不同（等组件做好再补）：不可用的按钮外面还没套 Tooltip；
 //! 复制一节点击时才生成的值（异步）；按钮组外面的 Toolbar（方向键漫游）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
@@ -25,7 +25,7 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "图标", "icon 在文字前，icon_end 在文字后。只有图标时用 IconButton，见下一节。", @import("button/with_icon.zig"));
+            site.example(g, "图标", "icon 在文字前，icon_end 在文字后；文字旁也可以放快捷键、计数（buttonScope 里自己写内容）。只有图标时用 IconButton，见下一节。", @import("button/with_icon.zig"));
             site.example(g, "图标按钮", "IconButton 宽高相等，默认 ghost 样式、中性色（一排图标不会满屏品牌色）；样式、色调、尺寸、圆角同 Button。没有文字，读屏名称是必填的第一个参数。", @import("button/icon_buttons.zig"));
             site.example(g, "关闭与复制", "常用的几种按钮带好了图标与读屏名称，直接用：closeButton 关掉对话框、提示条、标签，读屏名称“关闭”取语言包；copyButton 复制一段文字，成功时换成对勾、读屏播报“已复制”。", @import("button/presets.zig"));
             site.example(g, "占满宽度", "full_width 让按钮占满容器宽度，并排的几个平分：登录框、底部的操作。", @import("button/full_width.zig"));

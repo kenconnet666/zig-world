@@ -17,8 +17,19 @@ pub fn demo(g: *kit.Gui) void {
     {
         const row = g.flex(.{ .layout = .{ .gap = .sm, .wrap = .on, .align_items = .center } });
         defer row.end();
-        _ = g.button("搜索", .{ .variant = .surface, .tone = .neutral, .icon = &L.search });
-        _ = g.button("未读消息", .{ .variant = .soft, .tone = .neutral });
+        {
+            // 文字旁放快捷键、计数：内容写在按钮的作用域里，读屏名称单独给
+            const b = g.buttonScope("搜索", .{ .variant = .surface, .tone = .neutral, .icon = &L.search });
+            defer b.end();
+            _ = g.text("搜索", .{});
+            g.kbd("Ctrl K", .{});
+        }
+        {
+            const b = g.buttonScope("未读消息 12", .{ .variant = .soft, .tone = .neutral });
+            defer b.end();
+            _ = g.text("未读消息", .{});
+            _ = g.badge("12", .{ .variant = .solid, .tone = .danger, .radius = .full });
+        }
         _ = g.iconButton("编辑", &L.pencil, .{});
         _ = g.iconButton("分享", &L.share_2, .{});
         _ = g.iconButton("删除", &L.trash_2, .{ .tone = .danger });
