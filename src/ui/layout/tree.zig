@@ -11,6 +11,7 @@
 const std = @import("std");
 const types = @import("types.zig");
 const flex = @import("flex.zig");
+const grid = @import("grid/root.zig");
 const Size = types.Size;
 const AvailableSpace = types.AvailableSpace;
 const LayoutInput = types.LayoutInput;
@@ -158,8 +159,10 @@ pub fn computeCachedLayout(tree: anytype, node: NodeId, inputs: LayoutInput) Err
     const style = tree.style(node);
     const out: LayoutOutput = if (style.display == .none)
         try computeHiddenLayout(tree, node)
-    else if (tree.childCount(node) > 0)
-        try flex.compute(tree, node, inputs)
+    else if (tree.childCount(node) > 0) switch (style.display) {
+        .grid => try grid.compute(tree, node, inputs),
+        else => try flex.compute(tree, node, inputs),
+    }
     else
         tree.measureLeaf(node, inputs);
     tree.cache(node).store(&inputs, out);

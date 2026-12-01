@@ -85,7 +85,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Kbd | `base/Kbd.tsx` | 和命令系统共用快捷键格式化 | |
 | [ ] | Text、Heading、Icon、List | `base/Text.tsx`、`Heading.tsx`、`Icon.tsx`、`List.tsx` | 字号档位、截断、可选中复制 | Text（含 Strong、Small）和 Heading 做完：全部继承上下文、Strong semibold、Small xs、标题按级别 xxxl～sm（新增字号 xxxl 30px）、semibold、紧凑行高、读屏 heading；截断、行数限制、等宽数字 / 字体、标题字距等文字整形；List 未做。Icon 做完：对齐 1em 见方、不被挤压、线宽五档（xs 1～xl 3，默认 2）、色调同 TextTone、给 label 是图片否则对读屏隐藏；数据是生成的编译期常量（`kit.lucide`，和 vue-tsx-pro 同版本 1.69.0），描边转填充后走 Slug，任意大小都清楚。桌面差异：不做 flipInRtl（不做从右到左）、数字像素的 size；描线动画 draw 用到再加。Text / Heading / List 未对照 |
 | [ ] | CodeBlock | `base/CodeBlock.tsx` | 只读、可复制；显示日志和着色器报错 | |
-| [ ] | Flex、Grid、AspectRatio | `layout/Flex.tsx`、`Grid.tsx`、`AspectRatio.tsx` | 默认值；`min_width: 0` 的语义和 CSS 一致 | Flex 做完：默认横排、拉伸、靠起点，grow = 占满剩余 + 最小宽高 0（同 vue-tsx-pro），对齐补了 baseline、around、evenly。写法不同：方向 / 对齐 / 间距直接写 layout（每个盒子本来就是弹性盒）；不做 inline、FlexList。Grid（排版还没有网格）、AspectRatio 未做 |
+| [ ] | Flex、Grid、AspectRatio | `layout/Flex.tsx`、`Grid.tsx`、`AspectRatio.tsx` | 默认值；`min_width: 0` 的语义和 CSS 一致 | Flex 做完：默认横排、拉伸、靠起点，grow = 占满剩余 + 最小宽高 0（同 vue-tsx-pro），对齐补了 baseline、around、evenly。写法不同：方向 / 对齐 / 间距直接写 layout（每个盒子本来就是弹性盒）；不做 inline、FlexList。Grid（排版的网格已有，组件未做）、AspectRatio 未做 |
 | [ ] | ScrollArea | `layout/ScrollArea.tsx` | 浮层滚动条、滚动位置记忆 | 做了：浮层滚动条成了内核给所有滚动容器的能力（ui/scrollbar.zig：粗 0.5em + 2×xs 边框、滑块最短 20、次要文字色 50% / 悬停 75%、悬停或滚动时出现、停 0.6 秒后 0.2 秒淡出、拖滑块、点轨道翻 0.9 屏、两个方向让出右下角），ScrollArea 只一个节点（axis、type）。待做：视口进 Tab 顺序和方向键滚动、实际画面对照 |
 | [x] | Separator | `layout/Separator.tsx` | — | 对齐：横 / 竖、一条边框粗的淡边框色（新增 token border_muted、尺寸档 line）、默认装饰性对读屏隐藏 / decorative=false 是 separator（读屏树和 UIA 都加了这个角色）、带文字（小一档、次要色、文字位置 start / center / end） |
 | [ ] | Splitter、ResizeHandle | `layout/Splitter.tsx`、`ResizeHandle.tsx` | 键盘调整、最小尺寸、折叠 | |

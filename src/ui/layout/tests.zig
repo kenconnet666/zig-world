@@ -1,16 +1,15 @@
-//! 和 Chrome 对照：读 Taffy 的 XML 用例（third_party/taffy/fixtures/flex，期望值是 Chrome 量的），建树、排版、取整，
+//! 和 Chrome 对照：读 Taffy 的 XML 用例（third_party/taffy/fixtures/ 下的 flex、grid、gridflex，期望值是 Chrome 量的），建树、排版、取整，
 //! 逐节点比位置和尺寸（误差 0.1 像素，同上游 `tests/xml.rs`）。文字节点按 Ahem 字体量（每个字 10×10，
 //! 零宽空格是换行机会），同上游 `tests/common`。
 const std = @import("std");
 const types = @import("types.zig");
 const tree_mod = @import("tree.zig");
-const flex = @import("flex.zig");
 const Style = types.Style;
 const Size = types.Size;
 const AvailableSpace = types.AvailableSpace;
 const NodeId = tree_mod.NodeId;
 
-const fixtures_dir = "third_party/taffy/fixtures/flex";
+const fixtures_root = "third_party/taffy/fixtures";
 
 // ─── 极简 XML ───
 
@@ -131,7 +130,7 @@ fn dimension(s: ?[]const u8) types.Dimension {
 fn keyword(comptime E: type, s: []const u8) E {
     var buf: [32]u8 = undefined;
     const name = buf[0..s.len];
-    for (s, 0..) |c, i| name[i] = if (c == '-') '_' else c;
+    for (s, 0..) |c, i| name[i] = if (c == '-' or c == ' ') '_' else c;
     return std.meta.stringToEnum(E, name) orelse std.debug.panic("bad {s} value {s}", .{ @typeName(E), s });
 }
 
@@ -141,7 +140,123 @@ fn alignment(comptime T: type, comptime K: type, s: []const u8) T {
     return .{ .keyword = keyword(K, s) };
 }
 
-fn styleOf(e: *const Element) Style {
+// ─── 网格属性 ───
+
+/// 轨道列表的极简解析器：长度、百分比、fr、auto、min-content、max-content、fit-content()、minmax()、repeat()。
+/// 具名网格线（[name]）不支持，用例在 skipReason 里跳过
+const TrackParser = struct {
+    s: []const u8,
+    i: usize = 0,
+
+    fn skipWs(p: *TrackParser) void {
+        while (p.i < p.s.len and (p.s[p.i] == ' ' or p.s[p.i] == ',')) p.i += 1;
+    }
+    fn done(p: *TrackParser) bool {
+        p.skipWs();
+        return p.i >= p.s.len or p.s[p.i] == ')';
+    }
+    /// 下一个词（到空白、逗号或括号为止，含左括号）
+    fn word(p: *TrackParser) []const u8 {
+        p.skipWs();
+        const s0 = p.i;
+        while (p.i < p.s.len and p.s[p.i] != ' ' and p.s[p.i] != ',' and p.s[p.i] != ')') {
+            p.i += 1;
+            if (p.s[p.i - 1] == '(') break;
+        }
+        return p.s[s0..p.i];
+    }
+    fn close(p: *TrackParser) void {
+        p.skipWs();
+        std.debug.assert(p.s[p.i] == ')');
+        p.i += 1;
+    }
+    fn minValue(w: []const u8) types.MinTrackSizing {
+        if (std.mem.eql(u8, w, "auto")) return .auto;
+        if (std.mem.eql(u8, w, "min-content")) return .min_content;
+        if (std.mem.eql(u8, w, "max-content")) return .max_content;
+        return switch (lengthPercentage(w)) {
+            .length => |l| .{ .length = l },
+            .percent => |v| .{ .percent = v },
+        };
+    }
+    fn maxValue(w: []const u8) types.MaxTrackSizing {
+        if (std.mem.endsWith(u8, w, "fr")) return .{ .fr = num(w[0 .. w.len - 2]) };
+        return switch (minValue(w)) {
+            .length => |l| .{ .length = l },
+            .percent => |v| .{ .percent = v },
+            .auto => .auto,
+            .min_content => .min_content,
+            .max_content => .max_content,
+        };
+    }
+    fn track(p: *TrackParser) types.TrackSizing {
+        const w = p.word();
+        if (std.mem.eql(u8, w, "minmax(")) {
+            const mn = minValue(p.word());
+            const mx = maxValue(p.word());
+            p.close();
+            return .{ .min = mn, .max = mx };
+        }
+        if (std.mem.eql(u8, w, "fit-content(")) {
+            const v = lengthPercentage(p.word());
+            p.close();
+            return switch (v) {
+                .length => |l| .fitContentPx(l),
+                .percent => |x| .fitContentPercent(x),
+            };
+        }
+        if (std.mem.endsWith(u8, w, "fr")) return .fr(num(w[0 .. w.len - 2]));
+        // 单个值：min 和 max 相同
+        return switch (minValue(w)) {
+            .length => |l| .length(l),
+            .percent => |v| .percent(v),
+            .auto => .auto,
+            .min_content => .min_content,
+            .max_content => .max_content,
+        };
+    }
+    fn tracks(p: *TrackParser, a: std.mem.Allocator) ![]const types.TrackSizing {
+        var list: std.ArrayList(types.TrackSizing) = .empty;
+        while (!p.done()) try list.append(a, p.track());
+        return list.items;
+    }
+    fn template(p: *TrackParser, a: std.mem.Allocator) ![]const types.GridTemplateComponent {
+        var list: std.ArrayList(types.GridTemplateComponent) = .empty;
+        while (!p.done()) {
+            const save = p.i;
+            if (std.mem.eql(u8, p.word(), "repeat(")) {
+                const c = p.word();
+                const count: types.RepetitionCount = if (std.mem.eql(u8, c, "auto-fill")) .auto_fill else if (std.mem.eql(u8, c, "auto-fit")) .auto_fit else .{ .count = std.fmt.parseInt(u16, c, 10) catch unreachable };
+                const ts = try p.tracks(a);
+                p.close();
+                try list.append(a, .{ .repeat = .{ .count = count, .tracks = ts } });
+            } else {
+                p.i = save;
+                try list.append(a, .{ .single = p.track() });
+            }
+        }
+        return list.items;
+    }
+};
+
+fn parseTemplate(a: std.mem.Allocator, s: []const u8) ![]const types.GridTemplateComponent {
+    var p: TrackParser = .{ .s = s };
+    return p.template(a);
+}
+fn parseTracks(a: std.mem.Allocator, s: []const u8) ![]const types.TrackSizing {
+    var p: TrackParser = .{ .s = s };
+    return p.tracks(a);
+}
+
+/// grid-row-start 等：auto、线号（超出 i16 的夹住）、span N
+fn gridPlacement(s: ?[]const u8) types.GridPlacement {
+    const v = s orelse return .auto;
+    if (std.mem.eql(u8, v, "auto")) return .auto;
+    if (std.mem.startsWith(u8, v, "span ")) return .{ .span = @intCast(std.math.clamp(std.fmt.parseInt(i32, v[5..], 10) catch unreachable, 1, std.math.maxInt(u16))) };
+    return .{ .line = @intCast(std.math.clamp(std.fmt.parseInt(i32, v, 10) catch unreachable, std.math.minInt(i16), std.math.maxInt(i16))) };
+}
+
+fn styleOf(a: std.mem.Allocator, e: *const Element) !Style {
     var s: Style = .{};
     if (e.attr("display")) |v| s.display = keyword(types.Display, v);
     if (e.attr("box-sizing")) |v| s.box_sizing = keyword(types.BoxSizing, v);
@@ -170,6 +285,17 @@ fn styleOf(e: *const Element) Style {
     if (e.attr("flex-grow")) |v| s.flex_grow = num(v);
     if (e.attr("flex-shrink")) |v| s.flex_shrink = num(v);
     s.flex_basis = dimension(e.attr("flex-basis"));
+    if (e.attr("grid-template-columns")) |v| s.grid_template_columns = try parseTemplate(a, v);
+    if (e.attr("grid-template-rows")) |v| s.grid_template_rows = try parseTemplate(a, v);
+    if (e.attr("grid-auto-columns")) |v| s.grid_auto_columns = try parseTracks(a, v);
+    if (e.attr("grid-auto-rows")) |v| s.grid_auto_rows = try parseTracks(a, v);
+    if (e.attr("grid-auto-flow")) |v| s.grid_auto_flow = keyword(types.GridAutoFlow, v);
+    if (e.attr("justify-items")) |v| s.justify_items = alignment(types.AlignItems, types.AlignItemsKeyword, v);
+    if (e.attr("justify-self")) |v| if (!std.mem.eql(u8, v, "auto")) {
+        s.justify_self = alignment(types.AlignItems, types.AlignItemsKeyword, v);
+    };
+    s.grid_row = .{ .start = gridPlacement(e.attr("grid-row-start")), .end = gridPlacement(e.attr("grid-row-end")) };
+    s.grid_column = .{ .start = gridPlacement(e.attr("grid-column-start")), .end = gridPlacement(e.attr("grid-column-end")) };
     return s;
 }
 
@@ -275,7 +401,7 @@ const Ahem = struct {
 
 fn build(t: *TestTree, e: *const Element) !NodeId {
     const id: NodeId = @intCast(t.nodes.items.len);
-    try t.nodes.append(t.arena, .{ .style = styleOf(e), .children = &.{}, .text = null, .vertical = false });
+    try t.nodes.append(t.arena, .{ .style = try styleOf(t.arena, e), .children = &.{}, .text = null, .vertical = false });
     if (e.children.len > 0) {
         const kids = try t.arena.alloc(NodeId, e.children.len);
         for (e.children, 0..) |c, i| kids[i] = try build(t, c);
@@ -325,7 +451,7 @@ fn compare(t: *TestTree, n: NodeId, x: *const Element, rounding: bool, path: []c
     return true;
 }
 
-/// 用不到的用例：块布局、网格、flex-wrap: balance / flex-line-count 没有实现；
+/// 用不到的用例：块布局、flex-wrap: balance / flex-line-count、具名网格线和区域没有实现；
 /// 有节点没写 position（Taffy 里是 static）的：我们的绝对定位包含块总是父节点（见 flex.zig 开头）
 fn skipReason(src: []const u8) ?[]const u8 {
     const input = src[std.mem.indexOf(u8, src, "<input>").?..std.mem.indexOf(u8, src, "</input>").?];
@@ -335,9 +461,31 @@ fn skipReason(src: []const u8) ?[]const u8 {
         if ((std.mem.startsWith(u8, tag, "<div") or std.mem.startsWith(u8, tag, "<text")) and std.mem.indexOf(u8, tag, "position=") == null) return "static position";
     }
     if (std.mem.indexOf(u8, src, "display=\"block\"") != null) return "block layout";
-    if (std.mem.indexOf(u8, src, "display=\"grid\"") != null) return "grid layout";
+    if (namedGridLines(input)) return "named grid lines";
     if (std.mem.indexOf(u8, src, "flex-line-count") != null or std.mem.indexOf(u8, src, "balance") != null) return "flex-wrap: balance";
     return null;
+}
+
+/// 用了具名网格线：轨道列表里有 [name]，或放置属性的值不是 auto / 数字 / span 数字
+fn namedGridLines(input: []const u8) bool {
+    if (std.mem.indexOf(u8, input, "grid-template-areas") != null) return true;
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, input, i, "grid-")) |k| {
+        i = k + 5;
+        const eq = std.mem.indexOfScalarPos(u8, input, k, '=') orelse break;
+        const name = input[k..eq];
+        if (std.mem.indexOfScalar(u8, name, ' ') != null) continue;
+        const v0 = eq + 2;
+        const v1 = std.mem.indexOfScalarPos(u8, input, v0, '"') orelse break;
+        const v = input[v0..v1];
+        if (std.mem.startsWith(u8, name, "grid-template")) {
+            if (std.mem.indexOfScalar(u8, v, '[') != null) return true;
+        } else if (std.mem.endsWith(u8, name, "-start") or std.mem.endsWith(u8, name, "-end")) {
+            const rest = if (std.mem.startsWith(u8, v, "span ")) v[5..] else v;
+            if (!std.mem.eql(u8, rest, "auto") and (std.fmt.parseInt(i32, rest, 10) catch null) == null) return true;
+        }
+    }
+    return false;
 }
 
 /// 跑一个用例：返回 null 是通过，否则是失败说明
@@ -359,9 +507,22 @@ fn runOne(a: std.mem.Allocator, src: []const u8) !?[]const u8 {
 }
 
 test "和 Chrome 对照：Taffy 的弹性盒用例" {
+    try runFixtures("flex", 2572, 188);
+}
+
+test "和 Chrome 对照：Taffy 的网格用例" {
+    try runFixtures("grid", 2292, 76);
+}
+
+test "和 Chrome 对照：Taffy 的网格套弹性盒用例" {
+    try runFixtures("gridflex", 44, 0);
+}
+
+/// 跑一个目录的全部用例。通过和跳过的个数也锁住：跳过的少了说明新支持了一类用例，改调用处的数字
+fn runFixtures(comptime sub: []const u8, expect_passed: usize, expect_skipped: usize) !void {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    var dir = std.Io.Dir.cwd().openDir(io, fixtures_dir, .{ .iterate = true }) catch return error.SkipZigTest;
+    var dir = std.Io.Dir.cwd().openDir(io, fixtures_root ++ "/" ++ sub, .{ .iterate = true }) catch return error.SkipZigTest;
     defer dir.close(io);
 
     var names: std.ArrayList([]const u8) = .empty;
@@ -400,11 +561,14 @@ test "和 Chrome 对照：Taffy 的弹性盒用例" {
         } else passed += 1;
     }
     if (failed > 0) {
-        std.debug.print("taffy flex fixtures: {d} passed, {d} failed, {d} skipped (of {d}); scroll sizes checked on {d} nodes\n", .{ passed, failed, skipped, names.items.len, scroll_checks });
+        std.debug.print("taffy " ++ sub ++ " fixtures: {d} passed, {d} failed, {d} skipped (of {d}); scroll sizes checked on {d} nodes\n", .{ passed, failed, skipped, names.items.len, scroll_checks });
+        for (skip_counts.keys(), skip_counts.values()) |k, v| std.debug.print("  skipped {d}: {s}\n", .{ v, k });
+    }
+    if (passed != expect_passed or skipped != expect_skipped) {
+        std.debug.print("taffy " ++ sub ++ " fixtures: {d} passed, {d} skipped\n", .{ passed, skipped });
         for (skip_counts.keys(), skip_counts.values()) |k, v| std.debug.print("  skipped {d}: {s}\n", .{ v, k });
     }
     try std.testing.expectEqual(0, failed);
-    // 通过和跳过的个数也锁住：跳过的少了说明新支持了一类用例，改这里的数字
-    try std.testing.expectEqual(2552, passed);
-    try std.testing.expectEqual(208, skipped);
+    try std.testing.expectEqual(expect_passed, passed);
+    try std.testing.expectEqual(expect_skipped, skipped);
 }

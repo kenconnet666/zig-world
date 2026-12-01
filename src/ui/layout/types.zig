@@ -4,7 +4,7 @@
 //!
 //! 和 Taffy 不同（自己定的）：
 //! - 样式是一个具体结构（`Style`），不走"每种布局一个样式 trait"；界面内核把 Div 的 layout 分组换算成它。
-//! - 没有 calc()、没有网格和块布局的字段；绝对定位的包含块总是父节点（见 flex.zig 开头）。
+//! - 没有 calc()、块布局、具名网格线和区域；绝对定位的包含块总是父节点（见 flex.zig 开头）。
 const std = @import("std");
 
 // ─── 几何 ───
@@ -46,6 +46,9 @@ pub fn Size(comptime T: type) type {
         }
         pub fn get(s: Self, axis: AbsoluteAxis) T {
             return if (axis == .horizontal) s.width else s.height;
+        }
+        pub fn set(s: *Self, axis: AbsoluteAxis, v: T) void {
+            if (axis == .horizontal) s.width = v else s.height = v;
         }
         pub fn transpose(s: Self) Self {
             return .{ .width = s.height, .height = s.width };
@@ -108,10 +111,20 @@ pub fn Point(comptime T: type) type {
         pub fn transpose(p: Self) Self {
             return .{ .x = p.y, .y = p.x };
         }
+        pub fn get(p: Self, axis: AbsoluteAxis) T {
+            return if (axis == .horizontal) p.x else p.y;
+        }
     };
 }
 
-pub const AbsoluteAxis = enum { horizontal, vertical };
+pub const AbsoluteAxis = enum {
+    horizontal,
+    vertical,
+
+    pub fn other(a: AbsoluteAxis) AbsoluteAxis {
+        return if (a == .horizontal) .vertical else .horizontal;
+    }
+};
 
 pub const zero_size: Size(f32) = .{ .width = 0, .height = 0 };
 pub const none_size: Size(?f32) = .{ .width = null, .height = null };
@@ -450,6 +463,210 @@ pub const AlignContent = struct {
 };
 pub const JustifyContent = AlignContent;
 
+// ─── 网格的样式（移植自 Taffy 0.16 `style/grid.rs`；具名网格线和区域没做，见 grid/root.zig 开头） ───
+
+/// 轨道尺寸的下限（minmax 的第一个参数）
+pub const MinTrackSizing = union(enum) {
+    length: f32,
+    /// 0～1
+    percent: f32,
+    auto,
+    min_content,
+    max_content,
+
+    /// 自动、min-content、max-content
+    pub fn isIntrinsic(m: MinTrackSizing) bool {
+        return switch (m) {
+            .auto, .min_content, .max_content => true,
+            else => false,
+        };
+    }
+    pub fn isMinOrMaxContent(m: MinTrackSizing) bool {
+        return m == .min_content or m == .max_content;
+    }
+    pub fn usesPercentage(m: MinTrackSizing) bool {
+        return m == .percent;
+    }
+    /// 自动，或者是百分比但基准不确定
+    pub fn behavesAsAuto(m: MinTrackSizing, parent: ?f32) bool {
+        return m == .auto or (parent == null and m.usesPercentage());
+    }
+    pub fn definiteValue(m: MinTrackSizing, parent: ?f32) ?f32 {
+        return switch (m) {
+            .length => |v| v,
+            .percent => |p| if (parent) |s| p * s else null,
+            else => null,
+        };
+    }
+    pub fn resolvedPercentageSize(m: MinTrackSizing, parent: f32) ?f32 {
+        return switch (m) {
+            .percent => |p| p * parent,
+            else => null,
+        };
+    }
+};
+
+/// 轨道尺寸的上限（minmax 的第二个参数）
+pub const MaxTrackSizing = union(enum) {
+    length: f32,
+    percent: f32,
+    auto,
+    min_content,
+    max_content,
+    fit_content_px: f32,
+    fit_content_percent: f32,
+    fr: f32,
+
+    /// 自动、min-content、max-content、fit-content
+    pub fn isIntrinsic(m: MaxTrackSizing) bool {
+        return switch (m) {
+            .auto, .min_content, .max_content, .fit_content_px, .fit_content_percent => true,
+            else => false,
+        };
+    }
+    /// 当 max-content 处理的：自动、max-content、fit-content（规范：除了特别说明的地方，auto 和 fit-content 都按 max-content）
+    pub fn isMaxContentAlike(m: MaxTrackSizing) bool {
+        return switch (m) {
+            .auto, .max_content, .fit_content_px, .fit_content_percent => true,
+            else => false,
+        };
+    }
+    pub fn isMaxOrFitContent(m: MaxTrackSizing) bool {
+        return switch (m) {
+            .max_content, .fit_content_px, .fit_content_percent => true,
+            else => false,
+        };
+    }
+    pub fn isFitContent(m: MaxTrackSizing) bool {
+        return m == .fit_content_px or m == .fit_content_percent;
+    }
+    pub fn usesPercentage(m: MaxTrackSizing) bool {
+        return m == .percent or m == .fit_content_percent;
+    }
+    pub fn hasDefiniteValue(m: MaxTrackSizing, parent: ?f32) bool {
+        return switch (m) {
+            .length => true,
+            .percent => parent != null,
+            else => false,
+        };
+    }
+    pub fn definiteValue(m: MaxTrackSizing, parent: ?f32) ?f32 {
+        return switch (m) {
+            .length => |v| v,
+            .percent => |p| if (parent) |s| p * s else null,
+            else => null,
+        };
+    }
+    /// fit-content() 的上限；不是 fit-content 或百分比基准不确定时是 null
+    pub fn fitContentLimit(m: MaxTrackSizing, parent: ?f32) ?f32 {
+        return switch (m) {
+            .fit_content_px => |v| v,
+            .fit_content_percent => |p| if (parent) |s| p * s else null,
+            else => null,
+        };
+    }
+    /// 固定长度、确定的百分比、fit-content 的上限；其余是 null
+    pub fn definiteLimit(m: MaxTrackSizing, parent: ?f32) ?f32 {
+        return switch (m) {
+            .fit_content_px, .fit_content_percent => m.fitContentLimit(parent),
+            else => m.definiteValue(parent),
+        };
+    }
+    pub fn resolvedPercentageSize(m: MaxTrackSizing, parent: f32) ?f32 {
+        return switch (m) {
+            .percent => |p| p * parent,
+            else => null,
+        };
+    }
+};
+
+/// 一条轨道的尺寸函数：minmax(min, max)；写成单个值时两边按 CSS 的规则展开（见 `track`）
+pub const TrackSizing = struct {
+    min: MinTrackSizing,
+    max: MaxTrackSizing,
+
+    pub const auto: TrackSizing = .{ .min = .auto, .max = .auto };
+
+    /// 至少有一边是固定长度或百分比（规范的 fixed sizing function）
+    pub fn hasFixedComponent(t: TrackSizing) bool {
+        return t.min == .length or t.min == .percent or t.max == .length or t.max == .percent;
+    }
+    pub fn length(v: f32) TrackSizing {
+        return .{ .min = .{ .length = v }, .max = .{ .length = v } };
+    }
+    pub fn percent(v: f32) TrackSizing {
+        return .{ .min = .{ .percent = v }, .max = .{ .percent = v } };
+    }
+    /// `Nfr`：下限是 auto
+    pub fn fr(v: f32) TrackSizing {
+        return .{ .min = .auto, .max = .{ .fr = v } };
+    }
+    pub fn fitContentPx(v: f32) TrackSizing {
+        return .{ .min = .auto, .max = .{ .fit_content_px = v } };
+    }
+    pub fn fitContentPercent(v: f32) TrackSizing {
+        return .{ .min = .auto, .max = .{ .fit_content_percent = v } };
+    }
+    pub const min_content: TrackSizing = .{ .min = .min_content, .max = .min_content };
+    pub const max_content: TrackSizing = .{ .min = .max_content, .max = .max_content };
+};
+
+/// repeat() 的次数
+pub const RepetitionCount = union(enum) {
+    auto_fill,
+    auto_fit,
+    count: u16,
+};
+
+/// grid-template-* 的一项：一条轨道，或者 repeat(次数, 轨道…)
+pub const GridTemplateComponent = union(enum) {
+    single: TrackSizing,
+    repeat: struct { count: RepetitionCount, tracks: []const TrackSizing },
+
+    pub fn isAutoRepetition(c: GridTemplateComponent) bool {
+        return switch (c) {
+            .single => false,
+            .repeat => |r| r.count == .auto_fill or r.count == .auto_fit,
+        };
+    }
+};
+
+/// 自动放置先按行还是先按列，稀疏还是紧凑
+pub const GridAutoFlow = enum {
+    row,
+    column,
+    row_dense,
+    column_dense,
+
+    pub fn isDense(f: GridAutoFlow) bool {
+        return f == .row_dense or f == .column_dense;
+    }
+    /// 先填满的那个方向（按行放就是横向）
+    pub fn primaryAxis(f: GridAutoFlow) AbsoluteAxis {
+        return if (f == .row or f == .row_dense) .horizontal else .vertical;
+    }
+};
+
+/// 一端的位置：自动、第几条线（CSS 的线号：1 起，负数从末尾数，0 无效当自动）、跨几条轨道
+pub const GridPlacement = union(enum) {
+    auto,
+    line: i16,
+    span: u16,
+};
+
+/// 一个方向上起止两端
+pub fn Line(comptime T: type) type {
+    return struct {
+        start: T,
+        end: T,
+
+        const Self = @This();
+        pub fn map(l: Self, comptime U: type, f: anytype) Line(U) {
+            return .{ .start = f(l.start), .end = f(l.end) };
+        }
+    };
+}
+
 pub const Style = struct {
     display: Display = .flex,
     box_sizing: BoxSizing = .border_box,
@@ -479,7 +696,31 @@ pub const Style = struct {
     flex_grow: f32 = 0,
     flex_shrink: f32 = 1,
 
+    // 网格容器
+    grid_template_rows: []const GridTemplateComponent = &.{},
+    grid_template_columns: []const GridTemplateComponent = &.{},
+    grid_auto_rows: []const TrackSizing = &.{},
+    grid_auto_columns: []const TrackSizing = &.{},
+    grid_auto_flow: GridAutoFlow = .row,
+    /// 网格项目在格子里的横向对齐（normal 按 stretch）
+    justify_items: AlignItems = .normal,
+    // 网格项目
+    grid_row: Line(GridPlacement) = .{ .start = .auto, .end = .auto },
+    grid_column: Line(GridPlacement) = .{ .start = .auto, .end = .auto },
+    /// null 跟随父节点的 justify-items
+    justify_self: ?AlignSelf = null,
+
     pub const default: Style = .{};
+
+    pub fn gridTemplateTracks(s: *const Style, axis: AbsoluteAxis) []const GridTemplateComponent {
+        return if (axis == .horizontal) s.grid_template_columns else s.grid_template_rows;
+    }
+    pub fn gridAutoTracks(s: *const Style, axis: AbsoluteAxis) []const TrackSizing {
+        return if (axis == .horizontal) s.grid_auto_columns else s.grid_auto_rows;
+    }
+    pub fn gridPlacement(s: *const Style, axis: AbsoluteAxis) Line(GridPlacement) {
+        return if (axis == .horizontal) s.grid_column else s.grid_row;
+    }
 };
 
 // ─── 排版的输入输出 ───
