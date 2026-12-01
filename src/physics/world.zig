@@ -85,9 +85,11 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         pool: ?*TaskPool = null,
         /// 求解阶段下一个没人领的岛
         next_island: Atomic(u32) align(std.atomic.cache_line) = .init(0),
-        /// 位置阶段各线程放进来的要睡的物体（阶段结束后一起入睡）
-        sleep_list: []BodyId = &.{},
-        sleep_count: Atomic(u32) align(std.atomic.cache_line) = .init(0),
+        /// 位置阶段要睡的物体（阶段结束后一起入睡）：拆开的大岛的、其余的岛的
+        split_sleep: SleepList = .{},
+        island_sleep: SleepList = .{},
+        /// 分块更新大岛时：到现在为止的物体都能睡
+        all_can_sleep: Atomic(bool) align(std.atomic.cache_line) = .init(true),
         /// 每步的临时内存（岛的数组等），每步开始时整体重置
         step_arena: std.heap.ArenaAllocator,
         /// 找碰撞：每个任务一个物体对队列（找到、还没做窄相的），每个 pairs_per_queue 个，都在 pair_buffer 里
@@ -96,6 +98,9 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         pairs_per_queue: u32 = 0,
         /// 找碰撞：下一个没人领的活动物体
         next_active: Atomic(u32) align(std.atomic.cache_line) = .init(0),
+        /// 找碰撞阶段里顺便做的宽相更新准备的结果
+        bp_update: broadphase.BroadPhase.UpdateState = .{},
+        bp_error: ?Allocator.Error = null,
         /// 上一次 step 里出的问题（缓存或约束满了，多出来的接触被丢掉）
         last_errors: UpdateErrors = .{},
         /// 各阶段累计的耗时（基准和以后的性能面板用；调用方自己清零）
@@ -280,22 +285,23 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 const ctx: contacts_mod.StepContext = .{ .bodies = &w.bodies, .islands = &w.islands, .settings = &w.settings, .dt = step_dt, .gravity = w.gravity };
 
                 var lap: Lap = .start(w.broad_phase.io);
-                // 宽相的更新先准备（建新树），找碰撞对还在旧树上找，之后再换树（对的顺序和上游一样）
                 w.broad_phase.lockModifications();
-                const bp_state = w.broad_phase.updatePrepare(&w.bodies) catch |e| {
-                    w.broad_phase.unlockModifications();
-                    return e;
-                };
-                w.timings.broad_phase_update += lap.next();
                 // 这一步开始时活动的物体才受重力（这一步里被唤醒的不受）；重力在找碰撞之前（弹性要用新速度）
-                w.applyGravity(step_dt, w.bodies.num_active);
+                w.parallelRange(f32, step_dt, w.bodies.num_active, 256, applyGravityRange);
                 w.timings.gravity += lap.next();
+                // 宽相的更新准备（建新树）在找碰撞阶段里由一个任务顺便做，找碰撞对还在旧树上找，之后再换树
+                w.bp_update = .{};
+                w.bp_error = null;
                 w.findCollisions(arena, ctx) catch |e| {
                     w.broad_phase.unlockModifications();
                     return e;
                 };
+                if (w.bp_error) |e| {
+                    w.broad_phase.unlockModifications();
+                    return e;
+                }
                 w.timings.collisions += lap.next();
-                w.broad_phase.updateFinalize(bp_state);
+                w.broad_phase.updateFinalize(w.bp_update);
                 w.broad_phase.unlockModifications();
                 w.timings.broad_phase_update += lap.next();
 
@@ -310,19 +316,23 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 w.timings.solve_velocity += lap.next();
                 // 做连续碰撞检测的物体先不移动，扫掠找到最早的碰撞后再移
                 const ccd = try CcdStep.init(arena, w.bodies.num_active_ccd, w.bodies.num_active);
-                w.integrateVelocity(step_dt, ccd);
+                w.parallelRange(IntegrateArgs, .{ .dt = step_dt, .ccd = ccd }, w.bodies.num_active, 256, integrateVelocityRange);
                 w.timings.integrate += lap.next();
                 w.findCcdContacts(ctx, ccd);
                 try w.resolveCcdContacts(arena, ccd);
                 w.contacts.finalizeContactCache();
                 w.timings.ccd_and_cache += lap.next();
-                w.sleep_list = try arena.alloc(BodyId, w.bodies.num_active);
-                w.sleep_count.store(0, .monotonic);
+                try w.split_sleep.reset(arena, w.bodies.num_active);
+                try w.island_sleep.reset(arena, w.bodies.num_active);
                 w.next_island.store(0, .monotonic);
                 w.splitter.prepareForSolvePositions();
-                w.runJobs(PositionArgs, .{ .dt = step_dt, .is_last = i == collision_steps - 1 }, solvePositionJob);
-                // 阶段做完了：一起入睡（会挪运动行）
-                w.bodies.deactivate(w.sleep_list[0..w.sleep_count.load(.monotonic)]);
+                const pa: PositionArgs = .{ .dt = step_dt, .is_last = i == collision_steps - 1 };
+                w.runJobs(PositionArgs, pa, solvePositionJob);
+                w.updateSplitIslands(pa);
+                // 一起入睡（会挪运动行）：拆开的大岛在前，单线程时先后和上游一样
+                //（上游先做完拆开的岛再做小岛；小岛都不到 128 个物体，只走缓冲，所以接在后面和上游一个缓冲的先后一样）
+                w.bodies.deactivate(w.split_sleep.items());
+                w.bodies.deactivate(w.island_sleep.items());
                 w.timings.solve_position += lap.next();
             }
             w.timings.steps += 1;
@@ -348,6 +358,12 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             var batch: [batch_size]BodyId = undefined;
             var collector: PairCollector = .{ .w = w, .ctx = ctx, .queue = job };
             const num_queues: u32 = @intCast(w.pair_queues.len);
+            // 最后一个任务先做宽相更新准备（建新树，不碰旧树，和找对可以同时做；上游是单独的任务）
+            if (job == num_queues - 1) {
+                var lap: Lap = .start(w.broad_phase.io);
+                if (w.broad_phase.updatePrepare(&w.bodies)) |s| w.bp_update = s else |e| w.bp_error = e;
+                w.timings.broad_phase_update += lap.next();
+            }
             var read_queue = (job + 1) % num_queues;
             while (true) {
                 const begin = w.next_active.load(.monotonic);
@@ -568,14 +584,27 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             }
         }
 
-        /// 重力、累积的力和力矩、阻尼、陀螺力（上游 JobApplyGravity / MotionProperties::ApplyForceTorqueAndDragInternal）
-        fn applyGravity(w: *Self, dt: f32, num_active: u32) void {
+        /// 把 0..count 切成 grain 大的块并行调 f（没有池时一次调完）
+        fn parallelRange(w: *Self, comptime A: type, args: A, count: usize, grain: usize, comptime f: fn (*Self, A, usize, usize) void) void {
+            const pool = w.pool orelse return f(w, args, 0, count);
+            const Ctx = struct {
+                w: *Self,
+                args: A,
+                fn run(c: @This(), begin: usize, end: usize, _: u32) void {
+                    f(c.w, c.args, begin, end);
+                }
+            };
+            pool.parallelFor(count, grain, Ctx{ .w = w, .args = args }, Ctx.run);
+        }
+
+        /// 重力、累积的力和力矩、阻尼、陀螺力（上游 JobApplyGravity / MotionProperties::ApplyForceTorqueAndDragInternal）：活动行 begin..end
+        fn applyGravityRange(w: *Self, dt: f32, begin: usize, end: usize) void {
             const rows = w.bodies.rows.slice();
             const ms = w.bodies.motions.slice();
             const types = rows.items(.motion_type);
             const rotations = rows.items(.rotation);
             const flags = rows.items(.flags);
-            for (ms.items(.body)[0..num_active], 0..) |id, m| {
+            for (ms.items(.body)[begin..end], begin..) |id, m| {
                 if (types[id.index] != .dynamic) continue;
                 const rot = rotations[id.index];
                 const dofs = ms.items(.allowed_dofs)[m];
@@ -596,11 +625,15 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         /// 辛欧拉：先转（角速度拆成轴和角），再按新速度平移（上游 JobIntegrateVelocity）。
         /// 线性扫掠的物体一步移动超过内切半径的一定比例时先不平移，记为连续碰撞检测的物体
         ///（先转再扫：细长的物体碰到远离质心的地方时能转开，不会像被粘住一样停在斜着的姿势）
-        fn integrateVelocity(w: *Self, dt: f32, ccd: CcdStep) void {
+        const IntegrateArgs = struct { dt: f32, ccd: CcdStep };
+
+        fn integrateVelocityRange(w: *Self, a: IntegrateArgs, begin: usize, end: usize) void {
+            const dt = a.dt;
+            const ccd = a.ccd;
             const rows = w.bodies.rows.slice();
             const ms = w.bodies.motions.slice();
             const types = rows.items(.motion_type);
-            for (ms.items(.body)[0..w.bodies.num_active], 0..) |id, m| {
+            for (ms.items(.body)[begin..end], begin..) |id, m| {
                 const i = id.index;
                 const lv = &ms.items(.linear_velocity)[m];
                 const av = &ms.items(.angular_velocity)[m];
@@ -619,13 +652,15 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                     std.debug.assert(inner > 0); // 没有内切半径的形状不能做线性扫掠
                     const threshold = w.settings.linear_cast_threshold * inner;
                     if (math.lengthSq(delta) > threshold * threshold) {
-                        ccd.active_to_ccd[m] = @intCast(ccd.list.items.len);
-                        ccd.list.appendAssumeCapacity(.{
+                        // 顺序和线程有关：处理时按碰撞时刻和编号排序
+                        const k = ccd.len.fetchAdd(1, .monotonic);
+                        ccd.active_to_ccd[m] = @intCast(k);
+                        ccd.list[k] = .{
                             .body1 = id,
                             .delta_position = delta,
                             .linear_cast_threshold_sq = threshold * threshold,
                             .max_penetration = @min(w.settings.penetration_slop, w.settings.linear_cast_max_penetration * inner),
-                        });
+                        };
                         continue;
                     }
                 }
@@ -644,7 +679,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 .collect_faces_mode = .collect_faces,
                 .active_edge_mode = if (w.settings.check_active_edges) .collide_only_with_active else .collide_with_all,
             };
-            for (ccd.list.items) |*cb| {
+            for (ccd.items()) |*cb| {
                 const i = cb.body1.index;
                 const rows = b.rows.slice();
                 const shape = rows.items(.shape)[i].?;
@@ -680,7 +715,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
         /// 按碰撞时刻从早到晚处理：解一次接触（法向 + 摩擦）、移到碰撞位置（上游 JobResolveCCDContacts）
         fn resolveCcdContacts(w: *Self, arena: Allocator, ccd: CcdStep) Allocator.Error!void {
-            const list = ccd.list.items;
+            const list = ccd.items();
             if (list.len == 0) return;
             const b = &w.bodies;
             // 先处理早的碰撞（确定性；并且更早的碰撞能取消另一个物体更晚的碰撞）
@@ -852,10 +887,10 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
         const PositionArgs = struct { dt: f32, is_last: bool };
 
-        /// 解位置约束、更新包围盒和睡眠的任务循环（上游 JobSolvePositionConstraints）：拆开的大岛按批做，
-        /// 最后一批的线程更新整个岛；其余的岛整个领
+        /// 解位置约束、更新包围盒和睡眠的任务循环（上游 JobSolvePositionConstraints）：拆开的大岛按批解（包围盒和睡眠
+        /// 之后在 updateSplitIslands 里分块并行更新；上游是做最后一批的线程整个岛更新），其余的岛整个领
         fn solvePositionJob(w: *Self, a: PositionArgs, _: u32) void {
-            var sleeper: Sleeper = .{ .w = w };
+            var sleeper: Sleeper = .{ .list = &w.island_sleep };
             defer sleeper.flush();
             const use_splitter = w.settings.use_large_island_splitter;
             var check_islands = true;
@@ -864,7 +899,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (check_split) switch (w.splitter.fetchNextBatch()) {
                     .batch => |batch| {
                         _ = w.contacts.solvePosition(&w.bodies, &w.settings, batch.contacts);
-                        if (w.splitter.markBatchProcessed(batch).final_batch) w.checkSleepAndUpdateBounds(w.splitter.islandIndex(batch.split_island), a.dt, a.is_last, &sleeper);
+                        _ = w.splitter.markBatchProcessed(batch);
                         continue;
                     },
                     .waiting => {},
@@ -890,57 +925,109 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             }
         }
 
-        /// 要睡的岛先攒在每个线程自己的缓冲里，满了再放进共用的入睡列表（上游 BodiesToSleep：
-        /// 大于 128 个物体的岛直接放，小岛攒起来、放不下 512 个就先放一批；单线程时入睡先后和上游一样）
-        const Sleeper = struct {
-            w: *Self,
-            buffer: [512]BodyId = undefined,
-            len: usize = 0,
-
-            fn put(s: *Sleeper, ids: []const BodyId) void {
-                if (ids.len > 128) return s.w.queueSleep(ids);
-                if (s.len + ids.len > s.buffer.len) s.flush();
-                @memcpy(s.buffer[s.len..][0..ids.len], ids);
-                s.len += ids.len;
-            }
-
-            fn flush(s: *Sleeper) void {
-                if (s.len > 0) s.w.queueSleep(s.buffer[0..s.len]);
-                s.len = 0;
-            }
-        };
-
-        fn queueSleep(w: *Self, ids: []const BodyId) void {
-            const at = w.sleep_count.fetchAdd(@intCast(ids.len), .monotonic);
-            @memcpy(w.sleep_list[at..][0..ids.len], ids);
-        }
-
         /// 更新岛里物体的包围盒；最后一个子步再检测睡眠、清掉累积的力，整岛都能睡就放进入睡列表
         ///（上游 CheckSleepAndUpdateBounds）
         fn checkSleepAndUpdateBounds(w: *Self, island: u32, dt: f32, is_last: bool, sleeper: *Sleeper) void {
             const ids = w.islands.bodiesInIsland(island);
-            if (is_last) {
-                var all_can_sleep = w.settings.allow_sleeping;
-                const max_movement = w.settings.point_velocity_sleep_threshold * w.settings.time_before_sleep;
-                for (ids) |id| {
-                    w.bodies.updateBounds(id.index);
-                    if (!w.bodies.updateSleepState(id.index, dt, max_movement, w.settings.time_before_sleep)) all_can_sleep = false;
-                    const m = w.bodies.rows.items(.motion)[id.index];
-                    w.bodies.motions.items(.force)[m] = @splat(0);
-                    w.bodies.motions.items(.torque)[m] = @splat(0);
-                }
-                if (all_can_sleep) sleeper.put(ids);
-            } else {
-                for (ids) |id| w.bodies.updateBounds(id.index);
-            }
-            // 通知宽相包围盒变了（会打乱数组）
+            if (w.updateBoundsAndSleep(ids, dt, is_last) and w.settings.allow_sleeping) sleeper.put(ids);
+            // 通知宽相包围盒变了（会打乱数组，所以在放进入睡列表之后）
             w.broad_phase.notifyBodiesAabbChanged(&w.bodies, ids, false);
+        }
+
+        /// 更新物体的包围盒；最后一个子步再更新睡眠检测、清掉累积的力。返回是不是都能睡（不是最后一个子步时是 false）
+        fn updateBoundsAndSleep(w: *Self, ids: []const BodyId, dt: f32, is_last: bool) bool {
+            if (!is_last) {
+                for (ids) |id| w.bodies.updateBounds(id.index);
+                return false;
+            }
+            var all_can_sleep = true;
+            const max_movement = w.settings.point_velocity_sleep_threshold * w.settings.time_before_sleep;
+            const motion = w.bodies.rows.items(.motion);
+            const ms = w.bodies.motions.slice();
+            for (ids) |id| {
+                w.bodies.updateBounds(id.index);
+                if (!w.bodies.updateSleepState(id.index, dt, max_movement, w.settings.time_before_sleep)) all_can_sleep = false;
+                const m = motion[id.index];
+                ms.items(.force)[m] = @splat(0);
+                ms.items(.torque)[m] = @splat(0);
+            }
+            return all_can_sleep;
+        }
+
+        const BoundsArgs = struct { ids: []const BodyId, dt: f32, is_last: bool };
+
+        /// 拆开的大岛：位置约束解完了，各线程分块更新包围盒和睡眠，整岛都能睡就放进入睡列表（按拆的先后）
+        fn updateSplitIslands(w: *Self, a: PositionArgs) void {
+            var sleeper: Sleeper = .{ .list = &w.split_sleep };
+            for (0..w.splitter.islands.len) |s| {
+                const island = w.splitter.islandIndex(@intCast(s));
+                // 位置迭代数是 0 的在岛循环里更新过了
+                if (w.islands.numPositionSteps(island) == 0) continue;
+                const ids = w.islands.bodiesInIsland(island);
+                w.all_can_sleep.store(true, .monotonic);
+                w.parallelRange(BoundsArgs, .{ .ids = ids, .dt = a.dt, .is_last = a.is_last }, ids.len, 64, updateBoundsRange);
+                if (a.is_last and w.settings.allow_sleeping and w.all_can_sleep.load(.monotonic)) sleeper.put(ids);
+            }
+            sleeper.flush();
+        }
+
+        fn updateBoundsRange(w: *Self, a: BoundsArgs, begin: usize, end: usize) void {
+            var start = begin;
+            while (start < end) {
+                const n = @min(end - start, 64);
+                // 通知宽相会打乱数组：用一份拷贝（岛里的顺序还要用来入睡）
+                var copy: [64]BodyId = undefined;
+                @memcpy(copy[0..n], a.ids[start..][0..n]);
+                if (!w.updateBoundsAndSleep(copy[0..n], a.dt, a.is_last)) w.all_can_sleep.store(false, .monotonic);
+                w.broad_phase.notifyBodiesAabbChanged(&w.bodies, copy[0..n], false);
+                start += n;
+            }
         }
     };
 }
 
 /// 和上游 Vec3::IsNearZero 的默认阈值一样
 const near_zero: f32 = 1.0e-12;
+
+/// 一个阶段里各线程放进来的要睡的物体（阶段结束后一起入睡）
+const SleepList = struct {
+    ids: []BodyId = &.{},
+    count: Atomic(u32) align(std.atomic.cache_line) = .init(0),
+
+    fn reset(l: *SleepList, arena: Allocator, capacity: u32) Allocator.Error!void {
+        l.ids = try arena.alloc(BodyId, capacity);
+        l.count.store(0, .monotonic);
+    }
+
+    fn push(l: *SleepList, ids: []const BodyId) void {
+        const at = l.count.fetchAdd(@intCast(ids.len), .monotonic);
+        @memcpy(l.ids[at..][0..ids.len], ids);
+    }
+
+    fn items(l: *const SleepList) []const BodyId {
+        return l.ids[0..l.count.load(.monotonic)];
+    }
+};
+
+/// 要睡的岛先攒在每个线程自己的缓冲里，满了再放进共用的入睡列表（上游 BodiesToSleep：
+/// 大于 128 个物体的岛直接放，小岛攒起来、放不下 512 个就先放一批；单线程时入睡先后和上游一样）
+const Sleeper = struct {
+    list: *SleepList,
+    buffer: [512]BodyId = undefined,
+    len: usize = 0,
+
+    fn put(s: *Sleeper, ids: []const BodyId) void {
+        if (ids.len > 128) return s.list.push(ids);
+        if (s.len + ids.len > s.buffer.len) s.flush();
+        @memcpy(s.buffer[s.len..][0..ids.len], ids);
+        s.len += ids.len;
+    }
+
+    fn flush(s: *Sleeper) void {
+        if (s.len > 0) s.list.push(s.buffer[0..s.len]);
+        s.len = 0;
+    }
+};
 
 /// 一个找碰撞任务的物体对队列（上游 PhysicsUpdateContext::Step::BodyPairQueue）：只有任务自己写，谁都可以拿走；
 /// 在 pair_buffer 里是环形的（下标取余）
@@ -1006,14 +1093,20 @@ const CcdBody = struct {
 
 /// 一个子步的连续碰撞检测数据（每步 arena 分配）
 const CcdStep = struct {
-    list: *std.ArrayList(CcdBody),
+    /// 容量是活动的线性扫掠物体数，前 len 个在用（积分时各线程原子地领下标）
+    list: []CcdBody,
+    len: *Atomic(u32),
     /// 活动序号 → CcdBody 下标（-1 是没有）；只覆盖积分时的活动物体
     active_to_ccd: []i32,
 
     fn init(arena: Allocator, max_ccd: u32, num_active: u32) Allocator.Error!CcdStep {
-        const list = try arena.create(std.ArrayList(CcdBody));
-        list.* = try .initCapacity(arena, max_ccd);
-        return .{ .list = list, .active_to_ccd = try arena.alloc(i32, num_active) };
+        const len = try arena.create(Atomic(u32));
+        len.* = .init(0);
+        return .{ .list = try arena.alloc(CcdBody, max_ccd), .len = len, .active_to_ccd = try arena.alloc(i32, num_active) };
+    }
+
+    fn items(s: CcdStep) []CcdBody {
+        return s.list[0..s.len.load(.monotonic)];
     }
 
     /// 物体的 CcdBody（不活动、积分后才唤醒的、没做扫掠的是 null）（上游 sGetCCDBody）
@@ -1021,7 +1114,7 @@ const CcdStep = struct {
         const active = b.activeIndex(index);
         if (active == body_mod.none or active >= s.active_to_ccd.len) return null;
         const k = s.active_to_ccd[active];
-        return if (k < 0) null else &s.list.items[@intCast(k)];
+        return if (k < 0) null else &s.list[@intCast(k)];
     }
 };
 
