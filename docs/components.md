@@ -116,7 +116,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 |---|---|---|---|---|
 | [ ] | Menu、SubMenu、ContextMenu | `overlay/Menu.tsx`、`ContextMenu.tsx` | 显示快捷键、首字母跳转、子菜单展开收起 | |
 | [ ] | Dialog、AlertDialog | `overlay/Dialog.tsx`、`AlertDialog.tsx`、`ModalCore.tsx` | 焦点循环、关闭后还焦点、内嵌按钮是部件 | |
-| [ ] | Popover | `overlay/Popover.tsx` | 定位、翻转、跟随 | |
+| [~] | Popover | `overlay/Popover.tsx` | 定位、翻转、点外面关闭、焦点进出 | 行为同对面（打开时焦点进第一个可聚焦的、Esc 关闭还焦点、点外面关闭、嵌套按节点树），无头测试覆盖；未做：文档站页、箭头、fitHeight |
 | [~] | Tooltip | `overlay/Tooltip.tsx` | 延迟、暖启动、按下隐藏、离开留 0.1 秒、不可用仍可聚焦的按钮也显示 | 文档站按钮页「不可用」一节和对面位置、大小一致（349,492 117×26）；Esc 只关最上面的一层（`Core.takeEscape`）；未做：箭头、aria-describedby |
 | [ ] | Popconfirm | `overlay/Popconfirm.tsx` | 删除前确认 | |
 | [ ] | 命令和快捷键、CommandPalette | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx`、`utils/data/history.ts` | 一份命令表给菜单、工具栏、命令面板、MCP 共用 | |
