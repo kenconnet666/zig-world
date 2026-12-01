@@ -1,36 +1,11 @@
-//! lucide 图标 → src/kit/base/lucide.zig（生成结果进仓库；加图标时在 `names` 里加一行，再 `zig build gen-icons`）。
+//! lucide 图标 → src/kit/base/lucide.zig（生成结果进仓库；换 lucide 版本后 `zig build gen-icons`）。
 //!
 //! 输入是 lucide 仓库的 icons/*.svg（版本跟 vue-tsx-pro 用的 @lucide/icons 一致，现在是 1.69.0，
 //! 本机在 C:\code\refs\lucide-1.69.0）。每个 SVG 的 path / circle / ellipse / rect / line / polyline / polygon
 //! 换成 gfx2d.vector.Cmd（移动、直线、三次曲线、闭合）：二次曲线升成三次，圆弧按 SVG 规范 F.6.5 换成圆心参数再切成
-//! 不超过 90° 的三次曲线。名字是 vue-tsx-pro 导入的名字转成蛇形（Trash2 → trash_2）；已改名的旧名按 icons/*.json 的 aliases 找。
+//! 不超过 90° 的三次曲线。全部图标都生成（用户 2026-12-01 定），名字是文件名转成蛇形（trash-2 → trash_2，和 vue-tsx-pro 导入的
+//! Trash2 一一对应）；icons/*.json 里的旧名（aliases，如 more-horizontal → ellipsis）生成成别名。没用到的声明 Zig 不分析，不拖慢编译。
 const std = @import("std");
-
-/// 组件库用到的图标：vue-tsx-pro packages/ui/src 里从 @lucide/icons 导入的全部（2026-12-01 统计，98 个），
-/// 写成 lucide 的文件名（短横线）。生成的标识符把短横线换成下划线
-const names = [_][]const u8{
-    "arrow-down",          "arrow-left",          "arrow-right",       "arrow-up",           "arrow-up-down",   "arrow-up-right",
-    "asterisk",            "ban",                 "bell",              "book-open",          "boxes",           "briefcase-business",
-    "building",            "calendar-days",       "calendar-range",    "captions",           "check",           "chevron-down",
-    "chevron-left",        "chevron-right",       "chevrons-down-up",  "chevrons-right",     "chevrons-up-down", "chevron-up",
-    "circle-alert",        "circle-check",        "circle-dashed",     "circle-minus",       "circle-x",        "clipboard-list",
-    "clock",               "code",                "columns-3",         "copy",               "dot",             "download",
-    "ellipsis",            "ellipsis-vertical",   "eraser",            "eye",                "eye-off",         "file",
-    "file-question-mark",  "file-spreadsheet",    "file-text",         "funnel",             "gauge",           "globe",
-    "grip-vertical",       "hash",                "house",             "image-down",         "image-off",       "image-plus",
-    "inbox",               "info",                "list-filter",       "list-tree",          "loader-circle",   "maximize",
-    "menu",                "message-circle",      "minimize",          "minus",              "package",         "panel-left-close",
-    "panel-left-open",     "paperclip",           "pause",             "pencil-line",        "pipette",         "plane",
-    "play",                "plus",                "refresh-cw",        "rotate-ccw",         "rotate-cw",       "rows-3",
-    "scan",                "scroll-text",         "search",            "server-crash",       "settings",        "shield-x",
-    "sliders-horizontal",  "star",                "trash-2",           "trending-down",      "trending-up",     "triangle-alert",
-    "truck",               "undo-2",              "upload",            "user",               "users-round",     "volume-2",
-    "volume-x",            "x",
-    // 文档站用的（vue-tsx-pro apps/docs 的外壳和示例里导入的）
-    "box",                 "database-zap",        "square-pen",        "type",               "heart",           "share-2",
-    "send",                "external-link",       "bold",              "italic",             "underline",       "link",
-    "align-left",          "align-center",        "align-right",
-};
 
 const V = [2]f64;
 const Cmd = union(enum) { move: V, line: V, cubic: [3]V, close };
@@ -50,14 +25,19 @@ pub fn main(init: std.process.Init) !void {
     const w = &out.writer;
     try w.writeAll(
         \\//! lucide 图标（ISC 许可，Copyright (c) Lucide Icons and Contributors；上游 https://github.com/lucide-icons/lucide 1.69.0）。
-        \\//! 由 tools/gen/icons 生成，不要手改：加图标在生成器的 names 里加一行，再 `zig build gen-icons`。
+        \\//! 由 tools/gen/icons 生成，不要手改：换 lucide 版本后 `zig build gen-icons`。全部图标，另有旧名的别名（文件末尾）。
         \\//! 坐标在 24 × 24 的画布上，按描边画（圆头、圆角连接，线宽默认 2）。
         \\const Vector = @import("ui").Vector;
         \\
         \\
     );
-    for (names) |name| {
-        const text = try readIcon(io, arena, dir, name);
+    // 全部 *.svg，按名字排（生成的文件稳定）
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (try it.next(io)) |e| if (std.mem.endsWith(u8, e.name, ".svg")) try names.append(arena, try arena.dupe(u8, e.name[0 .. e.name.len - 4]));
+    std.mem.sort([]const u8, names.items, {}, lessThan);
+    for (names.items) |name| {
+        const text = try dir.readFileAlloc(io, try arena.print("{s}.svg", .{name}), arena, .limited(1 << 20));
         var cmds: std.ArrayList(Cmd) = .empty;
         try parseSvg(arena, text, &cmds);
         // 和关键字、原始类型同名的（type）写成 @"type"
@@ -70,8 +50,39 @@ pub fn main(init: std.process.Init) !void {
         };
         try w.writeAll(" } };\n");
     }
+    // 旧名：json 的 aliases 里每个 "name"（和现有图标重名的跳过）
+    try w.writeAll("\n// ─── 旧名（lucide 改过名的，vue-tsx-pro 等还在用旧名导入） ───\n\n");
+    var aliases: usize = 0;
+    for (names.items) |name| {
+        const json = dir.readFileAlloc(io, try arena.print("{s}.json", .{name}), arena, .limited(1 << 20)) catch continue;
+        const block = json[(std.mem.find(u8, json, "\"aliases\"") orelse continue)..];
+        const end = std.mem.findScalar(u8, block, ']') orelse continue;
+        var rest = block[0..end];
+        while (std.mem.find(u8, rest, "\"name\": \"")) |at| {
+            rest = rest[at + 9 ..];
+            const q = std.mem.findScalar(u8, rest, '"') orelse break;
+            const old = rest[0..q];
+            rest = rest[q..];
+            if (contains(names.items, old)) continue;
+            try w.print("pub const {f} = {f};\n", .{ std.zig.fmtId(try ident(arena, old)), std.zig.fmtId(try ident(arena, name)) });
+            aliases += 1;
+        }
+    }
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[2], .data = out.written() });
-    std.debug.print("{d} icons -> {s}\n", .{ names.len, args[2] });
+    std.debug.print("{d} icons + {d} aliases -> {s}\n", .{ names.items.len, aliases, args[2] });
+}
+
+fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
+/// 已排好序的名字里有没有 x
+fn contains(sorted: []const []const u8, x: []const u8) bool {
+    return std.sort.binarySearch([]const u8, sorted, x, struct {
+        fn order(k: []const u8, v: []const u8) std.math.Order {
+            return std.mem.order(u8, k, v);
+        }
+    }.order) != null;
 }
 
 /// 保留 4 位小数（去掉 f64 运算的尾巴，生成的文件稳定、可读）
@@ -83,23 +94,6 @@ fn ident(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     const s = try a.dupe(u8, name);
     std.mem.replaceScalar(u8, s, '-', '_');
     return s;
-}
-
-/// 按文件名读；没有这个文件就在 *.json 的 aliases 里找改了名的
-fn readIcon(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8) ![]const u8 {
-    const file = try a.print("{s}.svg", .{name});
-    if (dir.readFileAlloc(io, file, a, .limited(1 << 20))) |t| return t else |err| if (err != error.FileNotFound) return err;
-    const needle = try a.print("\"name\": \"{s}\"", .{name});
-    var it = dir.iterate();
-    while (try it.next(io)) |e| {
-        if (!std.mem.endsWith(u8, e.name, ".json")) continue;
-        const json = try dir.readFileAlloc(io, e.name, a, .limited(1 << 20));
-        if (std.mem.find(u8, json, needle) == null) continue;
-        const svg = try a.print("{s}.svg", .{e.name[0 .. e.name.len - 5]});
-        return dir.readFileAlloc(io, svg, a, .limited(1 << 20));
-    }
-    std.debug.print("icon not found: {s}\n", .{name});
-    return error.IconNotFound;
 }
 
 // ───────────── SVG ─────────────
