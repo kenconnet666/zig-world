@@ -139,6 +139,8 @@ pub const Color = enum(u8) {
     surface_raised,
     /// 半透明表面：吸顶的顶栏（页面背景加 80% 不透明，同 vue-tsx-pro surfaceTranslucent）
     surface_translucent,
+    /// 罩在内容上的表面：表面色 70% 不透明（加载遮罩，同 vue-tsx-pro LoadingOverlay 的 color-mix(surface 70%)）
+    surface_veil,
     fill,
     fill_hover,
     border,
@@ -218,7 +220,7 @@ pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
 
 /// 读屏角色（同 ARIA）。text 是静态文字（没写角色的文字叶子在无障碍树里就是它），window 只给无障碍树的根；
 /// banner / navigation / main / complementary 是地标（顶栏、导航、正文、辅助栏，读屏能按地标跳）
-pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, spinbutton, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, toolbar, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
+pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, spinbutton, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, toolbar, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, meter, tooltip, separator, text, window, banner, navigation, main, complementary };
 pub const Live = enum(u4) { unset, off, polite, assertive };
 /// 标题的级别（h1～h6）：读屏按级别跳、本页目录按它收集和缩进
 pub const Level = enum(u4) {

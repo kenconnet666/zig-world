@@ -421,7 +421,8 @@ fn controlType(role: model.Role) i32 {
         .columnheader => ControlType.header_item,
         .heading, .text, .status, .alert => ControlType.text,
         .image => ControlType.image,
-        .progressbar => ControlType.progress_bar,
+        // 量表同 Chromium：UIA 没有专门的类型，用 ProgressBar
+        .progressbar, .meter => ControlType.progress_bar,
         .tooltip => ControlType.tooltip,
         .separator => ControlType.separator,
         .banner, .navigation, .main, .complementary => ControlType.group,

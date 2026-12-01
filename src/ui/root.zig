@@ -110,6 +110,8 @@ pub const radiiOf = paint_mod.radiiOf;
 pub const hitTest = interact.hitTest;
 pub const Interaction = interact.Interaction;
 pub const focusable = interact.focusable;
+/// 缓动曲线（组件自己按时间算位置的动画用：不确定进度的色块）
+pub const ease = motion.ease;
 pub const ownsArrows = interact.ownsArrows;
 pub const SimpleText = simple_text.SimpleText;
 
