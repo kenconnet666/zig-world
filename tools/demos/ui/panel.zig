@@ -30,10 +30,11 @@ const pages = struct {
     const slider = @import("pages/slider.zig");
     const select = @import("pages/select.zig");
     const skeleton = @import("pages/skeleton.zig");
+    const toast = @import("pages/toast.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, text_field, select, checkbox, popover, dialog, tabs, alert, skeleton, slider };
+pub const Page = enum { material, button, icon, layout, text_field, select, checkbox, popover, dialog, tabs, alert, skeleton, toast, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -48,6 +49,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = "输入", .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
     .select = .{ .title = "Select 下拉选择", .group = "输入", .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
     .slider = .{ .title = "Slider 滑块", .group = "输入", .desc = "在一个范围里拖动选值：音量、进度、亮度。色调、步长；键盘与读屏同 WAI-ARIA Slider 模式。", .vue = "/components/slider" },
+    .toast = .{ .title = "Toast 通知", .group = "反馈", .desc = "操作结果的短暂提示，几秒后自动消失：控制器 Toaster 在哪里都能调，g.toaster 是显示区域；可撤销、同 key 只留一条。", .vue = "/components/toast" },
     .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
@@ -148,6 +150,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .slider => pages.slider.render(g),
             .select => pages.select.render(g),
             .skeleton => pages.skeleton.render(g),
+            .toast => pages.toast.render(g),
             .layout => pages.layout.render(g),
         }
     }

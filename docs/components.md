@@ -90,7 +90,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [x] | Separator | `layout/Separator.tsx` | — | 对齐：横 / 竖、一条边框粗的淡边框色（新增 token border_muted、尺寸档 line）、默认装饰性对读屏隐藏 / decorative=false 是 separator（读屏树和 UIA 都加了这个角色）、带文字（小一档、次要色、文字位置 start / center / end） |
 | [ ] | Splitter、ResizeHandle | `layout/Splitter.tsx`、`ResizeHandle.tsx` | 键盘调整、最小尺寸、折叠 | |
 | [~] | Alert | `feedback/Alert.tsx` | 语气色、可关闭 | 已做：三种样式 × 六种色调（色表同 Badge）、按色调选图标、loading、live、右侧操作、关闭、字号；文档站页三节和对面几乎一致；未做：淡出、Banner |
-| [ ] | Toast | `feedback/Toast.tsx` | 堆叠、悬停暂停、朗读 | |
+| [~] | Toast | `feedback/Toast.tsx` | 堆叠、悬停暂停、朗读 | 做了（`kit/feedback/toast.zig`）：控制器 `kit.Toaster`（show / success / error / warning / info / loading / update / dismiss、同 key 只留一条、关闭事件队列）+ 显示区域 `g.toaster`（贴视口六个位置、每条是 surface 的 Alert 加阴影、悬停和聚焦暂停、max 排队不计时、剩余时间条、Esc 关闭、进场滑入、离场淡出并收起高度）；一条的尺寸和对面一致（336 × 68）；文档站页四节；未做：叠成一摘、滑动关闭、F8、关闭后焦点交接、页面后台暂停 |
 | [~] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | 已做 Progress 条形（确定 / 不确定、标签行）、Empty、Skeleton（`kit/feedback/skeleton.zig`：七种形状、`skeletonScope` 包着内容（内容 opacity hidden + 内核 input.inert）、`skeletonText` 多行；扫光是内核 motion.shimmer + 画布的 highlight_band，节奏同对面 2 秒一轮；底色 token skeleton = 正文色 9%；文档站页三节）；未做：环形、目标线、量表区间、Progress 文档站页、骨架换成内容时的淡入 |
 
 ### Z9 输入（kit/input）
