@@ -483,6 +483,32 @@ pub fn worldInverseInertiaTimes(rotation: Quat, inertia_rotation: Quat, inv_iner
     return lockRotation(r.rotate(inv_inertia_diagonal * local), dofs);
 }
 
+/// 世界逆惯量矩阵 R·D·Rᵀ（R = 物体旋转·惯量旋转），不允许的转动自由度的行和列置零；只用左上 3×3
+///（上游 MotionProperties::GetInverseInertiaForRotation）
+pub fn worldInverseInertia(rotation: Quat, inertia_rotation: Quat, inv_inertia_diagonal: Vec3, dofs: AllowedDofs) Mat4 {
+    const r = Mat4.fromQuat(rotation.mul(inertia_rotation));
+    const mask: [3]f32 = .{ @floatFromInt(@intFromBool(dofs.rotation_x)), @floatFromInt(@intFromBool(dofs.rotation_y)), @floatFromInt(@intFromBool(dofs.rotation_z)) };
+    const d: [3]f32 = inv_inertia_diagonal;
+    var out: Mat4 = .{ .cols = .{ @splat(0), @splat(0), @splat(0), .{ 0, 0, 0, 1 } } };
+    // out = Σₖ dₖ·rₖ·rₖᵀ（rₖ 是 R 的第 k 列）
+    inline for (0..3) |k| {
+        const rk = r.cols[k];
+        inline for (0..3) |c| out.cols[c] += math.scale(rk, d[k] * rk[c]);
+    }
+    inline for (0..3) |c| {
+        out.cols[c] *= @Vector(4, f32){ mask[0], mask[1], mask[2], 0 };
+        out.cols[c] = math.scale(out.cols[c], mask[c]);
+    }
+    return out;
+}
+
+/// 旋转一小步：角速度乘时长拆成轴和角，做一个四元数乘上去再单位化（上游 Body::AddRotationStep）
+pub fn addRotationStep(q: Quat, w_dt: Vec3) Quat {
+    const len = math.length(w_dt);
+    if (len <= 1.0e-6) return q;
+    return Quat.fromAxisAngle(math.scale(w_dt, 1 / len), len).mul(q).normalize();
+}
+
 pub fn clampLength(v: Vec3, max: f32) Vec3 {
     const len_sq = math.dot(v, v);
     if (len_sq > max * max) return math.scale(v, max / @sqrt(len_sq));

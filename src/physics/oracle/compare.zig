@@ -249,3 +249,52 @@ test "对照：静态物体、给定质量" {
     for (bodies[5..10]) |*d| d.mass = 3;
     _ = try run(.{ .desc = no_collisions, .bodies = &bodies, .steps = 90 });
 }
+
+// ─── 有碰撞的场景（P4c） ───
+
+/// 静态地面（顶面在 y = 0）
+const ground: jolt.BodyDesc = .{ .position = .{ 0, -1, 0 }, .size = .{ 50, 1, 50 }, .motion = .static, .layer = jolt.Layer.static };
+
+
+test "对照：球落到地面上停稳、入睡" {
+    const bodies = [_]jolt.BodyDesc{ ground, .{ .position = .{ 0, 3, 0 }, .shape = .sphere, .size = .{ 0.5, 0, 0 } } };
+    // 实测最大偏差：位置 3e-7 米、速度 5e-7 m/s
+    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 180, .tolerance = 1e-5 });
+    try testing.expectEqual(0, r.active_at_end);
+}
+
+test "对照：弹性球弹几下" {
+    var ball: jolt.BodyDesc = .{ .position = .{ 0, 4, 0 }, .shape = .sphere, .size = .{ 0.5, 0, 0 }, .restitution = 0.8 };
+    ball.linear_velocity = .{ 1, 0, 0 };
+    const bodies = [_]jolt.BodyDesc{ ground, ball };
+    // 实测最大偏差：位置 8e-7 米、速度 2e-6 m/s
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 180, .tolerance = 1e-5 });
+}
+
+test "对照：斜着的盒子、胶囊、圆柱落地翻倒停稳" {
+    var bodies: [7]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    const shapes = [_]jolt.Shape{ .box, .capsule, .cylinder, .box, .capsule, .cylinder };
+    for (bodies[1..], shapes, 0..) |*d, sh, i| {
+        const q = math.Quat.fromAxisAngle(math.normalize(math.Vec3{ 1, 0.3, 0.5 }), 0.7 + @as(f32, @floatFromInt(i)) * 0.4);
+        d.* = .{ .position = .{ @as(f64, @floatFromInt(i)) * 3 - 7.5, 2, 0 }, .rotation = q.v, .shape = sh, .size = if (sh == .box) .{ 0.6, 0.3, 0.4 } else .{ 0.4, 0.3, 0 }, .friction = 0.5 };
+    }
+    // 翻倒时接触点来回变，浮点误差会被放大：实测位置 3e-5 米、线速度 5e-4 m/s、角速度 1.3e-3 rad/s
+    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 240, .tolerance = 1e-2 });
+    try testing.expectEqual(0, r.active_at_end);
+}
+
+test "对照：一小堆方块" {
+    var bodies: [21]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    var prng: std.Random.DefaultPrng = .init(42);
+    const rnd = prng.random();
+    for (bodies[1..], 0..) |*d, i| d.* = .{
+        .position = .{ rnd.float(f64) * 2 - 1, 1 + @as(f64, @floatFromInt(i)) * 0.6, rnd.float(f64) * 2 - 1 },
+        .rotation = math.Quat.fromAxisAngle(.{ 0, 1, 0 }, rnd.float(f32) * 3).v,
+        .size = .{ 0.25, 0.25, 0.25 },
+    };
+    // 堆叠是混沌的：偏差从浮点误差起指数增长（实测 30 步 2e-7 米、60 步 6e-6 米 / 角速度 1.6e-3、90 步 7.6e-4 米），
+    // 活动顺序 100 步内每步都一样。只比前 60 步
+    _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-2 });
+}

@@ -6,15 +6,26 @@
 //! - 没有 BodyInterface / 锁接口：物体的增删和读写直接是世界的方法，只在两步之间调（物体存储没有逐物体的锁）。
 //! - 物体按列存（`body/bodies.zig`），一步里的循环直接走运动列的活动段。
 //!
-//! 进度：P4b 只有积分（重力、阻尼、力、陀螺力、限速、位置和旋转、包围盒、睡眠）；接触、岛、求解器是 P4c。
+//! - 单线程：一步里各阶段按上游单线程时的顺序依次做（任务系统是 P4e）；大岛拆分（LargeIslandSplitter）还没移植，
+//!   `use_large_island_splitter` 暂时不起作用（有 128 个以上约束的岛求解顺序和上游不同）。
+//!
+//! 进度：P4c 有重力、找碰撞对、窄相和接触约束、岛、速度 / 位置求解、积分、睡眠；连续碰撞检测和传感器是 P4d。
 const std = @import("std");
 const math = @import("math");
 const body_mod = @import("body/root.zig");
 const broadphase = @import("broadphase/root.zig");
+const collision = @import("collision/root.zig");
+const query = @import("shape/query.zig");
+const manifold_mod = @import("collision/manifold.zig");
+const contacts_mod = @import("constraints/contact_manager.zig");
+const IslandBuilder = @import("constraints/island_builder.zig").IslandBuilder;
 const PhysicsSettings = @import("settings.zig").PhysicsSettings;
 const BodyId = @import("body/id.zig").BodyId;
 const bodies_impl = @import("body/bodies.zig");
+const ContactManager = contacts_mod.ContactManager;
+const ContactManifold = contacts_mod.ContactManifold;
 const Allocator = std.mem.Allocator;
+const Mat4 = math.Mat4;
 const Bodies = body_mod.Bodies;
 const CreationSettings = body_mod.CreationSettings;
 const Vec3 = math.Vec3;
@@ -29,7 +40,13 @@ pub const WorldSettings = struct {
     max_bodies: u32 = 65536,
     /// 宽相层数（每层一棵树）
     num_broad_phase_layers: u32 = 2,
+    /// 一步里最多处理多少对物体（包围盒重叠的对，远多于真正接触的）；多出来的会穿过去
+    max_body_pairs: u32 = 65536,
+    /// 一步里最多多少个接触约束；多出来的会穿过去
+    max_contact_constraints: u32 = 10240,
 };
+
+pub const UpdateErrors = contacts_mod.UpdateErrors;
 
 /// 物理世界。BpInterface：`broadPhaseLayer(ObjectLayer) BroadPhaseLayer`；
 /// ObjectVsBp：`shouldCollide(ObjectLayer, BroadPhaseLayer) bool`；PairFilter：`shouldCollide(ObjectLayer, ObjectLayer) bool`
@@ -48,34 +65,54 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         gravity: Vec3 = .{ 0, -9.81, 0 },
         /// 上一步子步的时长（算热启动的冲量比例）
         previous_step_delta_time: f32 = 0,
-        /// 这一步热启动的冲量比例（P4c 的求解器用）
+        /// 这一步热启动的冲量比例
         warm_start_impulse_ratio: f32 = 0,
-        /// 步进里复用的物体编号缓冲（活动物体的副本、要睡的物体）
-        scratch: std.ArrayList(BodyId) = .empty,
+        contacts: ContactManager,
+        islands: IslandBuilder,
+        /// 每步的临时内存（岛的数组等），每步开始时整体重置
+        step_arena: std.heap.ArenaAllocator,
+        /// 找到、还没做窄相的物体对
+        pair_queue: std.ArrayList(broadphase.BodyPair) = .empty,
+        /// 要睡的物体（整岛放进来，放满或者一步结束时入睡）
         to_sleep: std.ArrayList(BodyId) = .empty,
+        /// 上一次 step 里出的问题（缓存或约束满了，多出来的接触被丢掉）
+        last_errors: UpdateErrors = .{},
 
         /// 原地初始化（宽相里有指回自己的指针）
         pub fn init(w: *Self, gpa: Allocator, io: std.Io, s: WorldSettings, bp_interface: BpInterface, ovb_filter: ObjectVsBp, pair_filter: PairFilter) !void {
+            var bodies = try Bodies.init(gpa, s.max_bodies);
+            errdefer bodies.deinit();
+            var contacts = try ContactManager.init(gpa, s.max_body_pairs, s.max_contact_constraints);
+            errdefer contacts.deinit();
+            var islands = try IslandBuilder.init(gpa, s.max_bodies);
+            errdefer islands.deinit();
             w.* = .{
                 .gpa = gpa,
-                .bodies = try .init(gpa, s.max_bodies),
+                .bodies = bodies,
                 .broad_phase = undefined,
                 .bp_interface = bp_interface,
                 .ovb_filter = ovb_filter,
                 .pair_filter = pair_filter,
+                .contacts = contacts,
+                .islands = islands,
+                .step_arena = .init(gpa),
             };
-            errdefer w.bodies.deinit();
+            errdefer w.step_arena.deinit();
             try w.broad_phase.init(gpa, io, s.max_bodies, s.num_broad_phase_layers);
             errdefer w.broad_phase.deinit();
-            try w.scratch.ensureTotalCapacity(gpa, s.max_bodies);
             try w.to_sleep.ensureTotalCapacity(gpa, s.max_bodies);
+            errdefer w.to_sleep.deinit(gpa);
+            try w.pair_queue.ensureTotalCapacity(gpa, w.settings.max_in_flight_body_pairs);
         }
 
         /// 连同剩下的物体一起释放
         pub fn deinit(w: *Self) void {
             w.broad_phase.deinit();
             w.bodies.deinit();
-            w.scratch.deinit(w.gpa);
+            w.contacts.deinit();
+            w.islands.deinit();
+            w.step_arena.deinit();
+            w.pair_queue.deinit(w.gpa);
             w.to_sleep.deinit(w.gpa);
             w.* = undefined;
         }
@@ -203,30 +240,216 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         pub fn step(w: *Self, dt: f32, collision_steps: u32) !void {
             std.debug.assert(collision_steps > 0 and dt >= 0);
             w.broad_phase.frameSync();
-            // 没有活动物体或者时间没走：只整理宽相
+            w.last_errors = .{};
+            // 没有活动物体或者时间没走：只整理宽相；时间走了的话上一步的接触都算没了
             if (w.bodies.num_active == 0 or dt <= 0) {
                 try w.updateBroadPhase();
+                if (dt > 0) w.contacts.finalizeContactCache();
                 return;
             }
             const step_dt = dt / @as(f32, @floatFromInt(collision_steps));
             // 和上一步子步时长的比例给热启动用；限到 4 倍以内，防止帧长突变时冲量过大
             w.warm_start_impulse_ratio = if (w.previous_step_delta_time > 0) @min(step_dt / w.previous_step_delta_time, 4) else 0;
             w.previous_step_delta_time = step_dt;
+            _ = w.step_arena.reset(.retain_capacity);
+            const arena = w.step_arena.allocator();
+            w.contacts.errors = .{};
+            defer w.last_errors = w.contacts.errors;
+            defer w.islands.resetIslands();
             for (0..collision_steps) |i| {
-                // 上游在找物体对的同时准备宽相的更新，积分前完成
-                try w.updateBroadPhase();
-                // 这一步开始时活动的物体才受重力（这一步里被唤醒的不受）
+                if (i > 0) w.islands.resetIslands();
+                try w.islands.prepareContactConstraints(arena, w.contacts.maxConstraints());
+                w.contacts.prepareStep();
+                const ctx: contacts_mod.StepContext = .{ .bodies = &w.bodies, .islands = &w.islands, .settings = &w.settings, .dt = step_dt, .gravity = w.gravity };
+
+                // 宽相的更新先准备（建新树），找碰撞对还在旧树上找，之后再换树（对的顺序和上游一样）
+                w.broad_phase.lockModifications();
+                const bp_state = w.broad_phase.updatePrepare(&w.bodies) catch |e| {
+                    w.broad_phase.unlockModifications();
+                    return e;
+                };
+                // 这一步开始时活动的物体才受重力（这一步里被唤醒的不受）；重力在找碰撞之前（弹性要用新速度）
                 w.applyGravity(step_dt, w.bodies.num_active);
+                w.findCollisions(ctx);
+                w.broad_phase.updateFinalize(bp_state);
+                w.broad_phase.unlockModifications();
+
+                try w.islands.finalize(arena, w.bodies.activeBodies(), w.contacts.num_constraints);
+                w.setIslandIndices();
+                // 热启动比例只在第一个子步补帧长变化
+                const ratio: f32 = if (!w.settings.constraint_warm_start) 0 else if (i == 0) w.warm_start_impulse_ratio else 1;
+                w.solveVelocityConstraints(ratio);
                 w.integrateVelocity(step_dt);
-                w.checkSleepAndUpdateBounds(step_dt, i == collision_steps - 1);
+                w.contacts.finalizeContactCache();
+                w.solvePositionConstraints(step_dt, i == collision_steps - 1);
             }
         }
+
+        /// 找碰撞（上游 JobFindCollisions 单线程时的顺序）：活动物体每 16 个一批到宽相里找物体对放进队列，
+        /// 活动物体都过完了再一对一对做窄相；窄相唤醒了物体时，先去找新活动的物体的对
+        fn findCollisions(w: *Self, ctx: contacts_mod.StepContext) void {
+            const batch_size = 16;
+            var batch: [batch_size]BodyId = undefined;
+            var read_index: u32 = 0;
+            var collector: PairCollector = .{ .w = w, .ctx = ctx };
+            w.pair_queue.clearRetainingCapacity();
+            while (true) {
+                if (read_index < w.bodies.num_active) {
+                    const end = @min(w.bodies.num_active, read_index + batch_size);
+                    const n = end - read_index;
+                    // 宽相会按层重排传进去的数组，先抄一份
+                    @memcpy(batch[0..n], w.bodies.activeBodies()[read_index..end]);
+                    read_index = end;
+                    w.broad_phase.findCollidingPairs(&w.bodies, batch[0..n], w.settings.speculative_contact_distance, w.ovb_filter, w.pair_filter, &collector);
+                } else if (collector.read < w.pair_queue.items.len) {
+                    const pair = w.pair_queue.items[collector.read];
+                    collector.read += 1;
+                    w.processBodyPair(ctx, pair);
+                } else break;
+            }
+        }
+
+        /// 宽相找到的对放进队列；队列满了就当场做窄相（上游 MyBodyPairCallback）
+        const PairCollector = struct {
+            w: *Self,
+            ctx: contacts_mod.StepContext,
+            read: usize = 0,
+
+            pub fn addHit(c: *PairCollector, pair: broadphase.BodyPair) void {
+                const q = &c.w.pair_queue;
+                if (q.items.len - c.read >= c.w.settings.max_in_flight_body_pairs) {
+                    c.w.processBodyPair(c.ctx, pair);
+                    return;
+                }
+                // 数组尾部满了：把没处理的挪到前面（相当于环形队列）
+                if (q.items.len == q.capacity) {
+                    const rest = q.items.len - c.read;
+                    std.mem.copyForwards(broadphase.BodyPair, q.items[0..rest], q.items[c.read..]);
+                    q.items.len = rest;
+                    c.read = 0;
+                }
+                q.appendAssumeCapacity(pair);
+            }
+        };
+
+        /// 一对物体的窄相（上游 ProcessBodyPair）：缓存还能用就直接用，否则形状对形状碰撞、合并流形、加接触约束
+        fn processBodyPair(w: *Self, ctx: contacts_mod.StepContext, pair: broadphase.BodyPair) void {
+            const b = &w.bodies;
+            var b1: u32 = pair.a.index;
+            var b2: u32 = pair.b.index;
+            std.debug.assert(b.isActive(b1));
+            const rows = b.rows.slice();
+            const types = rows.items(.motion_type);
+            // 运动方式高的做物体 1（在运动物体的坐标里算，避免大静态物体对小动态物体的精度问题）；一样时编号小的做物体 1
+            if (@intFromEnum(types[b1]) < @intFromEnum(types[b2]) or (types[b1] == types[b2] and pair.b.raw() < pair.a.raw())) std.mem.swap(u32, &b1, &b2);
+            const flags = rows.items(.flags);
+            if (w.settings.use_body_pair_contact_cache and !(flags[b1].invalidate_contact_cache or flags[b2].invalidate_contact_cache)) {
+                if (w.contacts.getContactsFromCache(ctx, b1, b2)) return;
+            }
+            // 没碰到也要记一条（下一步知道这对没有接触）
+            const body_pair = w.contacts.addBodyPair(b, b1, b2) orelse return;
+            const is_sensor = flags[b1].is_sensor or flags[b2].is_sensor;
+            const settings: collision.CollideShapeSettings = .{
+                .collect_faces_mode = .collect_faces,
+                .active_edge_mode = if (w.settings.check_active_edges) .collide_only_with_active else .collide_with_all,
+                .max_separation_distance = if (is_sensor) 0 else w.settings.speculative_contact_distance,
+                .active_edge_movement_direction = velocityOf(b, b1) - velocityOf(b, b2),
+                .internal_edge_removal_vertex_tolerance_sq = w.settings.internal_edge_removal_vertex_tolerance_sq,
+            };
+            // 相对物体 1 的质心算
+            const offset = rows.items(.position)[b1];
+            const transform1 = Mat4.fromQuat(rows.items(.rotation)[b1]);
+            var transform2 = Mat4.fromQuat(rows.items(.rotation)[b2]);
+            const t2 = math.cast(f32, rows.items(.position)[b2] - offset);
+            transform2.cols[3] = .{ t2[0], t2[1], t2[2], 1 };
+            const shape1 = rows.items(.shape)[b1].?;
+            const shape2 = rows.items(.shape)[b2].?;
+            const one: Vec3 = @splat(1);
+            // 强化的去内部边（InternalEdgeRemovingCollector）还没移植，开了也先按普通碰撞做
+            var link_and_activate = true;
+            if (w.settings.use_manifold_reduction and flags[b1].use_manifold_reduction and flags[b2].use_manifold_reduction) {
+                var collector: ReductionCollector = .{ .settings = &w.settings, .base = offset, .body2 = b.idOf(b2) };
+                collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
+                for (collector.manifolds[0..collector.count]) |*m| {
+                    // 合并过的法线是几个法线之和
+                    m.manifold.world_space_normal = math.normalize(m.manifold.world_space_normal);
+                    if (m.manifold.points_on1.len > 4) manifold_mod.prune(m.manifold.world_space_normal, &m.manifold.points_on1, &m.manifold.points_on2);
+                    w.contacts.addContactConstraint(ctx, &link_and_activate, body_pair, b1, b2, &m.manifold);
+                }
+            } else {
+                var collector: DirectCollector = .{ .w = w, .ctx = ctx, .base = offset, .body_pair = body_pair, .b1 = b1, .b2 = b2, .link_and_activate = &link_and_activate };
+                collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
+            }
+        }
+
+        /// 不合并流形：每个碰撞结果各是一个流形，当场加约束
+        const DirectCollector = struct {
+            w: *Self,
+            ctx: contacts_mod.StepContext,
+            base: Vec3d,
+            body_pair: u32,
+            b1: u32,
+            b2: u32,
+            link_and_activate: *bool,
+
+            pub fn addHit(c: *DirectCollector, r: collision.CollideShapeResult) void {
+                const s = &c.w.settings;
+                var m: ContactManifold = .{
+                    .base_offset = c.base,
+                    .world_space_normal = math.normalize(r.penetration_axis),
+                    .penetration_depth = r.penetration_depth,
+                    .sub_shape_id1 = r.sub_shape_id1,
+                    .sub_shape_id2 = r.sub_shape_id2,
+                };
+                manifold_mod.betweenTwoFaces(r.contact_point_on1, r.contact_point_on2, r.penetration_axis, s.speculative_contact_distance + s.manifold_tolerance, &r.shape1_face, &r.shape2_face, &m.points_on1, &m.points_on2);
+                if (m.points_on1.len > 4) manifold_mod.prune(m.world_space_normal, &m.points_on1, &m.points_on2);
+                c.w.contacts.addContactConstraint(c.ctx, c.link_and_activate, c.body_pair, c.b1, c.b2, &m);
+            }
+            pub fn earlyOutFraction(_: *const DirectCollector) f32 {
+                return std.math.floatMax(f32);
+            }
+            pub fn shouldEarlyOut(_: *const DirectCollector) bool {
+                return false;
+            }
+            pub fn bodyId(c: *const DirectCollector) BodyId {
+                return c.w.bodies.idOf(c.b2);
+            }
+        };
 
         fn updateBroadPhase(w: *Self) !void {
             w.broad_phase.lockModifications();
             defer w.broad_phase.unlockModifications();
             const state = try w.broad_phase.updatePrepare(&w.bodies);
             w.broad_phase.updateFinalize(state);
+        }
+
+        /// 给岛里的物体记下岛号（上游 JobBodySetIslandIndex）
+        fn setIslandIndices(w: *Self) void {
+            const motion = w.bodies.rows.items(.motion);
+            const island_index = w.bodies.motions.items(.island_index);
+            var island: u32 = 0;
+            while (island < w.islands.num_islands) : (island += 1) {
+                for (w.islands.bodiesInIsland(island)) |id| island_index[motion[id.index]] = island;
+            }
+        }
+
+        /// 按岛解速度约束（上游 JobSolveVelocityConstraints）：岛里的接触按键排序、热启动、迭代、存下冲量
+        fn solveVelocityConstraints(w: *Self, ratio: f32) void {
+            var island: u32 = 0;
+            while (island < w.islands.num_islands) : (island += 1) {
+                const items = w.islands.contactsInIsland(island);
+                // 岛按约束数从多到少排：遇到第一个没有的，后面都没有
+                if (items.len == 0) break;
+                w.contacts.sortContacts(&w.bodies, items);
+                var steps: contacts_mod.SolverSteps = .{ .settings = &w.settings };
+                w.contacts.warmStart(&w.bodies, items, ratio, &steps);
+                steps.finalize();
+                w.islands.setNumPositionSteps(island, steps.num_position_steps);
+                for (0..steps.num_velocity_steps) |_| {
+                    if (!w.contacts.solveVelocity(&w.bodies, items)) break;
+                }
+                w.contacts.storeAppliedImpulses(items);
+            }
         }
 
         /// 重力、累积的力和力矩、阻尼、陀螺力（上游 JobApplyGravity / MotionProperties::ApplyForceTorqueAndDragInternal）
@@ -269,32 +492,58 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                     av.* = bodies_impl.clampLength(av.*, ms.items(.max_angular_velocity)[m]);
                 }
                 const rot = &rows.items(.rotation)[i];
-                rot.* = addRotationStep(rot.*, math.scale(av.*, dt));
+                rot.* = bodies_impl.addRotationStep(rot.*, math.scale(av.*, dt));
                 const delta = bodies_impl.lockTranslation(math.scale(lv.*, dt), ms.items(.allowed_dofs)[m]);
                 rows.items(.position)[i] += math.cast(f64, delta);
             }
         }
 
-        /// 更新包围盒；最后一个子步再检测睡眠、清掉累积的力（上游 CheckSleepAndUpdateBounds）。
-        /// 没有接触时每个活动物体自成一个岛，按活动顺序处理；能睡的攒起来，最后按顺序入睡（和上游单线程的顺序一样）
-        fn checkSleepAndUpdateBounds(w: *Self, dt: f32, is_last: bool) void {
-            const active = w.bodies.activeBodies();
-            w.scratch.clearRetainingCapacity();
-            w.scratch.appendSliceAssumeCapacity(active);
+        /// 按岛解位置约束、更新包围盒和睡眠（上游 JobSolvePositionConstraints）
+        fn solvePositionConstraints(w: *Self, dt: f32, is_last: bool) void {
             w.to_sleep.clearRetainingCapacity();
-            const max_movement = w.settings.point_velocity_sleep_threshold * w.settings.time_before_sleep;
-            for (w.scratch.items) |id| {
-                w.bodies.updateBounds(id.index);
-                if (!is_last) continue;
-                const can_sleep = w.bodies.updateSleepState(id.index, dt, max_movement, w.settings.time_before_sleep);
-                const m = w.bodies.rows.items(.motion)[id.index];
-                w.bodies.motions.items(.force)[m] = @splat(0);
-                w.bodies.motions.items(.torque)[m] = @splat(0);
-                if (can_sleep and w.settings.allow_sleeping) w.to_sleep.appendAssumeCapacity(id);
+            var island: u32 = 0;
+            while (island < w.islands.num_islands) : (island += 1) {
+                const items = w.islands.contactsInIsland(island);
+                if (items.len > 0) {
+                    for (0..w.islands.numPositionSteps(island)) |_| {
+                        if (!w.contacts.solvePosition(&w.bodies, &w.settings, items)) break;
+                    }
+                }
+                w.checkSleepAndUpdateBounds(island, dt, is_last);
+            }
+            w.bodies.deactivate(w.to_sleep.items);
+        }
+
+        /// 更新岛里物体的包围盒；最后一个子步再检测睡眠、清掉累积的力，整岛都能睡就放进入睡列表
+        ///（上游 CheckSleepAndUpdateBounds + BodiesToSleep：大于 128 个物体的岛立刻睡，小岛攒起来、放不下 512 个就先睡一批）
+        fn checkSleepAndUpdateBounds(w: *Self, island: u32, dt: f32, is_last: bool) void {
+            const ids = w.islands.bodiesInIsland(island);
+            if (is_last) {
+                var all_can_sleep = w.settings.allow_sleeping;
+                const max_movement = w.settings.point_velocity_sleep_threshold * w.settings.time_before_sleep;
+                for (ids) |id| {
+                    w.bodies.updateBounds(id.index);
+                    if (!w.bodies.updateSleepState(id.index, dt, max_movement, w.settings.time_before_sleep)) all_can_sleep = false;
+                    const m = w.bodies.rows.items(.motion)[id.index];
+                    w.bodies.motions.items(.force)[m] = @splat(0);
+                    w.bodies.motions.items(.torque)[m] = @splat(0);
+                }
+                if (all_can_sleep) {
+                    if (ids.len > 128) {
+                        w.bodies.deactivate(ids);
+                    } else {
+                        if (w.to_sleep.items.len + ids.len > 512) {
+                            w.bodies.deactivate(w.to_sleep.items);
+                            w.to_sleep.clearRetainingCapacity();
+                        }
+                        w.to_sleep.appendSliceAssumeCapacity(ids);
+                    }
+                }
+            } else {
+                for (ids) |id| w.bodies.updateBounds(id.index);
             }
             // 通知宽相包围盒变了（会打乱数组）
-            w.broad_phase.notifyBodiesAabbChanged(&w.bodies, w.scratch.items, false);
-            w.bodies.deactivate(w.to_sleep.items);
+            w.broad_phase.notifyBodiesAabbChanged(&w.bodies, ids, false);
         }
     };
 }
@@ -302,12 +551,75 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 /// 和上游 Vec3::IsNearZero 的默认阈值一样
 const near_zero: f32 = 1.0e-12;
 
-/// 旋转一小步：角速度乘时长拆成轴和角，做一个四元数乘上去再单位化（上游 Body::AddRotationStep）
-fn addRotationStep(q: Quat, w_dt: Vec3) Quat {
-    const len = math.length(w_dt);
-    if (len <= 1.0e-6) return q;
-    return Quat.fromAxisAngle(math.scale(w_dt, 1 / len), len).mul(q).normalize();
+/// 物体的线速度（静态物体是 0）
+fn velocityOf(b: *const Bodies, index: u32) Vec3 {
+    const m = b.rows.items(.motion)[index];
+    if (m == body_mod.none or b.rows.items(.motion_type)[index] == .static) return @splat(0);
+    return b.motions.items(.linear_velocity)[m];
 }
+
+/// 子形状不过滤
+const allow_all_shapes = struct {
+    pub fn shouldCollidePair(_: @This(), _: *const @import("shape/root.zig").Shape, _: query.SubShapeId, _: *const @import("shape/root.zig").Shape, _: query.SubShapeId) bool {
+        return true;
+    }
+}{};
+
+/// 合并流形的收集器（上游 ReductionCollideShapeCollector）：法线夹角小于阈值的碰撞结果合进同一个流形，最多 32 个流形
+const ReductionCollector = struct {
+    const Entry = struct {
+        manifold: ContactManifold,
+        first_normal: Vec3,
+    };
+    settings: *const PhysicsSettings,
+    base: Vec3d,
+    body2: BodyId,
+    manifolds: [32]Entry = undefined,
+    count: usize = 0,
+
+    pub fn addHit(c: *ReductionCollector, r: collision.CollideShapeResult) void {
+        const normal = math.normalize(r.penetration_axis);
+        const cos_max = c.settings.contact_normal_cos_max_delta_rotation;
+        const entry: *Entry = for (c.manifolds[0..c.count]) |*m| {
+            if (math.dot(normal, m.first_normal) >= cos_max) {
+                m.manifold.world_space_normal += normal;
+                m.manifold.penetration_depth = @max(m.manifold.penetration_depth, r.penetration_depth);
+                break m;
+            }
+        } else blk: {
+            const fresh: Entry = .{
+                .manifold = .{ .base_offset = c.base, .world_space_normal = normal, .penetration_depth = r.penetration_depth, .sub_shape_id1 = r.sub_shape_id1, .sub_shape_id2 = r.sub_shape_id2 },
+                .first_normal = normal,
+            };
+            if (c.count == c.manifolds.len) {
+                // 满了：替换穿透最浅的；这个结果更浅就不要
+                var shallowest = &c.manifolds[0];
+                for (c.manifolds[1..]) |*m| {
+                    if (m.manifold.penetration_depth < shallowest.manifold.penetration_depth) shallowest = m;
+                }
+                if (r.penetration_depth < shallowest.manifold.penetration_depth) return;
+                shallowest.* = fresh;
+                break :blk shallowest;
+            }
+            c.manifolds[c.count] = fresh;
+            c.count += 1;
+            break :blk &c.manifolds[c.count - 1];
+        };
+        const s = c.settings;
+        manifold_mod.betweenTwoFaces(r.contact_point_on1, r.contact_point_on2, r.penetration_axis, s.speculative_contact_distance + s.manifold_tolerance, &r.shape1_face, &r.shape2_face, &entry.manifold.points_on1, &entry.manifold.points_on2);
+        // 多于 32 个点先精简（下一次可能放不下）
+        if (entry.manifold.points_on1.len > 32) manifold_mod.prune(entry.first_normal, &entry.manifold.points_on1, &entry.manifold.points_on2);
+    }
+    pub fn earlyOutFraction(_: *const ReductionCollector) f32 {
+        return std.math.floatMax(f32);
+    }
+    pub fn shouldEarlyOut(_: *const ReductionCollector) bool {
+        return false;
+    }
+    pub fn bodyId(c: *const ReductionCollector) BodyId {
+        return c.body2;
+    }
+};
 
 /// 陀螺力 T = -ω × Iω，一步欧拉后把角动量的大小拉回原来的，免得凭空加能量（上游 MotionProperties::ApplyGyroscopicForceInternal）
 fn gyroscopic(av: Vec3, rot: Quat, inertia_rotation: Quat, inv_diag: Vec3, dt: f32) Vec3 {
@@ -398,10 +710,44 @@ test "世界：角速度积分成旋转、力和力矩用完清零、静止半�
     try w.step(1.0 / 60.0, 1);
     try testing.expectApproxEqRel(vz * (1 - 0.05 / 60.0), w.linearVelocity(rest)[2], 1e-5);
 
-    // 设速度会唤醒，删掉时先入睡
+    // 删掉时先入睡
     var ids = [_]BodyId{ spin, rest };
     w.removeBodies(&ids);
     try testing.expectEqual(@as(u32, 0), w.bodies.num_active);
     w.destroyBody(spin);
     w.destroyBody(rest);
+}
+
+test "世界：球和盒子落到静态地面上停稳（穿透不超过允许值）、入睡；四个盒子叠起来不散" {
+    const ground_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 50, 1, 50 } } });
+    defer ground_shape.release();
+    const ball_shape = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 0.5 } });
+    defer ball_shape.release();
+    const box_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.5) } });
+    defer box_shape.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 16);
+    defer w.deinit();
+
+    _ = try w.createAndAddBody(.{ .shape = ground_shape, .position = .{ 0, -1, 0 }, .motion_type = .static, .object_layer = 0 }, .dont_activate);
+    const ball = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ -5, 3, 0 }, .object_layer = 1 }, .activate);
+    const box = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 5, 2, 0 }, .object_layer = 1 }, .activate);
+    var stack: [4]BodyId = undefined;
+    for (&stack, 0..) |*id, i| id.* = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 0, 0.5 + @as(f64, @floatFromInt(i)) * 1.05, 0 }, .object_layer = 1 }, .activate);
+
+    for (0..300) |_| try w.step(1.0 / 60.0, 1); // 5 秒
+    try testing.expect(!w.last_errors.any());
+    // 允许 0.02 米穿透（penetration_slop）
+    const ball_y = w.position(ball)[1];
+    try testing.expect(ball_y > 0.47 and ball_y < 0.505);
+    const box_y = w.position(box)[1];
+    try testing.expect(box_y > 0.47 and box_y < 0.505);
+    try testing.expect(!w.isActive(ball) and !w.isActive(box));
+    // 叠起来的盒子：每层在下一层上面约 1 米，水平没散开
+    for (stack, 0..) |id, i| {
+        const p = w.position(id);
+        try testing.expectApproxEqAbs(@as(f64, 0.5) + @as(f64, @floatFromInt(i)), p[1], 0.05);
+        try testing.expect(@abs(p[0]) < 0.05 and @abs(p[2]) < 0.05);
+    }
+    try testing.expectEqual(@as(u32, 0), w.bodies.num_active);
 }

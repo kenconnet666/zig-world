@@ -5,6 +5,7 @@ pub const collision = @import("collision/root.zig");
 pub const broadphase = @import("broadphase/root.zig");
 pub const BodyId = @import("body/id.zig").BodyId;
 pub const body = @import("body/root.zig");
+pub const constraints = @import("constraints/root.zig");
 pub const world = @import("world.zig");
 pub const World = world.World;
 pub const PhysicsSettings = settings.PhysicsSettings;
@@ -16,6 +17,7 @@ test {
     _ = collision;
     _ = broadphase;
     _ = body;
+    _ = constraints;
     _ = world;
     _ = @import("quick_sort.zig");
 }
