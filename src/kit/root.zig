@@ -19,6 +19,7 @@ pub const heading = @import("base/heading.zig");
 pub const flex = @import("layout/flex.zig");
 pub const separator = @import("layout/separator.zig");
 pub const scroll_area = @import("layout/scroll_area.zig");
+pub const resize_handle = @import("layout/resize_handle.zig");
 pub const app_shell = @import("layout/app_shell.zig");
 pub const grid = @import("layout/grid.zig");
 pub const nav_list = @import("navigation/nav_list.zig");
@@ -32,6 +33,7 @@ pub const popover = @import("overlay/popover.zig");
 pub const hover_card = @import("overlay/hover_card.zig");
 pub const menu = @import("overlay/menu.zig");
 pub const dialog = @import("overlay/dialog.zig");
+pub const drawer = @import("overlay/drawer.zig");
 pub const tabs = @import("navigation/tabs.zig");
 pub const alert = @import("feedback/alert.zig");
 pub const empty = @import("feedback/empty.zig");
@@ -63,7 +65,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -74,7 +76,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -102,6 +104,7 @@ pub const zh_cn: Lang = .init(.{
     .number_decrement = "减少",
     .number_increment = "增加",
     .progress_target = "，目标 ",
+    .drawer_resize = "调整抽屉宽度",
 });
 
 pub const en_us: Lang = .init(.{
@@ -129,6 +132,7 @@ pub const en_us: Lang = .init(.{
     .number_decrement = "Decrease",
     .number_increment = "Increase",
     .progress_target = ", target ",
+    .drawer_resize = "Resize drawer",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -158,6 +162,7 @@ pub const Gui = struct {
     pub const flex = @import("layout/flex.zig").flex;
     pub const separator = @import("layout/separator.zig").separator;
     pub const scrollArea = @import("layout/scroll_area.zig").scrollArea;
+    pub const resizeHandle = @import("layout/resize_handle.zig").resizeHandle;
     pub const appShell = @import("layout/app_shell.zig").appShell;
     pub const appShellBrand = @import("layout/app_shell.zig").appShellBrand;
     pub const grid = @import("layout/grid.zig").grid;
@@ -185,6 +190,7 @@ pub const Gui = struct {
     pub const contextMenu = @import("overlay/menu.zig").contextMenu;
     pub const dialog = @import("overlay/dialog.zig").dialog;
     pub const alertDialog = @import("overlay/dialog.zig").alertDialog;
+    pub const drawer = @import("overlay/drawer.zig").drawer;
     pub const tabs = @import("navigation/tabs.zig").tabs;
     pub const alert = @import("feedback/alert.zig").alert;
     pub const empty = @import("feedback/empty.zig").empty;
@@ -302,6 +308,7 @@ test {
     _ = button;
     _ = button_group;
     _ = scroll_area;
+    _ = resize_handle;
     _ = app_shell;
     _ = grid;
     _ = nav_list;
@@ -317,6 +324,7 @@ test {
     _ = hover_card;
     _ = menu;
     _ = dialog;
+    _ = drawer;
     _ = tabs;
     _ = alert;
     _ = empty;
