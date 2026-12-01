@@ -261,4 +261,4 @@ zig-world/
 ## 8. 待用户定（附建议）
 
 
-- Manifold（网格布尔运算，1.7 万行 C++）和 Recast（导航）编 C++ 还是移植：三维阶段用到时再定。建议先编 C++（和 Jolt 同样的做法），热点或要改的部分再移植。
+- Recast（导航）编 C++ 还是移植：三维阶段用到时再定。（Manifold 已定：移植成 Zig，见 third-party.md。）
