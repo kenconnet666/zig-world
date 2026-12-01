@@ -353,9 +353,12 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.bodies.commitDeferredActivation();
         }
 
-        fn findCollisionsJob(w: *Self, ctx: contacts_mod.StepContext, job: u32) void {
+        fn findCollisionsJob(w: *Self, step_ctx: contacts_mod.StepContext, job: u32) void {
             const batch_size = 16;
             var batch: [batch_size]BodyId = undefined;
+            var cache_alloc: contacts_mod.CacheAllocator = .{};
+            var ctx = step_ctx;
+            ctx.cache_alloc = &cache_alloc;
             var collector: PairCollector = .{ .w = w, .ctx = ctx, .queue = job };
             const num_queues: u32 = @intCast(w.pair_queues.len);
             // 最后一个任务先做宽相更新准备（建新树，不碰旧树，和找对可以同时做；上游是单独的任务）
@@ -432,7 +435,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (w.contacts.getContactsFromCache(ctx, b1, b2)) return;
             }
             // 没碰到也要记一条（下一步知道这对没有接触）
-            const body_pair = w.contacts.addBodyPair(b, b1, b2) orelse return;
+            const body_pair = w.contacts.addBodyPair(ctx, b1, b2) orelse return;
             const is_sensor = flags[b1].is_sensor or flags[b2].is_sensor;
             const settings: collision.CollideShapeSettings = .{
                 .collect_faces_mode = .collect_faces,

@@ -114,13 +114,16 @@ pub const UpdateErrors = packed struct(u8) {
     }
 };
 
-/// 从计数里领 n 个连续的下标（多个线程同时领）；放不下返回 null，计数不动
+/// 从计数里领 n 个连续的下标（多个线程同时领）；放不下返回 null。
+/// 用一次原子加（比较交换的循环在争抢时会反复重试）：放不下时计数会超过容量，读的时候用 `clamped`
 fn reserve(counter: *Atomic(u32), n: u32, capacity: usize) ?u32 {
-    var cur = counter.load(.monotonic);
-    while (true) {
-        if (cur + n > capacity) return null;
-        cur = counter.cmpxchgWeak(cur, cur + n, .monotonic, .monotonic) orelse return cur;
-    }
+    const first = counter.fetchAdd(n, .monotonic);
+    return if (first + n <= capacity) first else null;
+}
+
+/// 计数（不超过容量）
+fn clamped(counter: *const Atomic(u32), capacity: usize) u32 {
+    return @intCast(@min(counter.load(.monotonic), capacity));
 }
 
 // ─── 缓存 ───
@@ -233,7 +236,7 @@ fn ChainIndex(comptime K: type, comptime hashFn: fn (K) u64) type {
         }
 
         fn count(s: *const Self) u32 {
-            return s.len.load(.monotonic);
+            return clamped(&s.len, s.keys.len);
         }
 
         fn find(s: *const Self, key: K) ?u32 {
@@ -244,9 +247,9 @@ fn ChainIndex(comptime K: type, comptime hashFn: fn (K) u64) type {
             return null;
         }
 
-        /// 加一个键，返回它的下标；满了返回 null
-        fn insert(s: *Self, key: K) ?u32 {
-            const idx = reserve(&s.len, 1, s.keys.len) orelse return null;
+        /// 加一个键（下标从任务的块里领），返回它的下标；满了返回 null
+        fn insert(s: *Self, key: K, block: *CacheBlock, block_size: u32) ?u32 {
+            const idx = block.take(&s.len, 1, s.keys.len, block_size) orelse return null;
             s.keys[idx] = key;
             // 挂到链头（和单线程时一样，后插的在前）
             const b = &s.buckets[@as(u32, @truncate(hashFn(key))) & s.mask];
@@ -305,12 +308,12 @@ const ManifoldCache = struct {
     }
 
     /// 新建一个带 num_points 个接触点的流形；满了返回 null
-    fn createManifold(c: *ManifoldCache, key: SubShapeIdPair, num_points: u32, errors: *UpdateErrors) ?u32 {
-        const first = reserve(&c.num_points, num_points, c.points.len) orelse {
+    fn createManifold(c: *ManifoldCache, key: SubShapeIdPair, num_points: u32, errors: *UpdateErrors, alloc: *CacheAllocator) ?u32 {
+        const first = alloc.points.take(&c.num_points, num_points, c.points.len, 128) orelse {
             errors.set("manifold_cache_full");
             return null;
         };
-        const h = c.manifold_index.insert(key) orelse {
+        const h = c.manifold_index.insert(key, &alloc.manifolds, 32) orelse {
             errors.set("manifold_cache_full");
             return null;
         };
@@ -328,8 +331,8 @@ const ManifoldCache = struct {
         return c.body_pair_index.find(key);
     }
 
-    fn createBodyPair(c: *ManifoldCache, key: u64, value: CachedBodyPair, errors: *UpdateErrors) ?u32 {
-        const h = c.body_pair_index.insert(key) orelse {
+    fn createBodyPair(c: *ManifoldCache, key: u64, value: CachedBodyPair, errors: *UpdateErrors, alloc: *CacheAllocator) ?u32 {
+        const h = c.body_pair_index.insert(key, &alloc.body_pairs, 32) orelse {
             errors.set("body_pair_cache_full");
             return null;
         };
@@ -410,6 +413,36 @@ pub const StepContext = struct {
     settings: *const PhysicsSettings,
     dt: f32,
     gravity: Vec3,
+    /// 找碰撞任务自己的缓存分配（写缓存的地方要有）
+    cache_alloc: ?*CacheAllocator = null,
+};
+
+/// 任务手里一块连续的下标
+const CacheBlock = struct {
+    next: u32 = 0,
+    end: u32 = 0,
+
+    /// 领 n 个连续的；块里不够就从共用计数再领一块
+    fn take(b: *CacheBlock, counter: *Atomic(u32), n: u32, capacity: usize, block_size: u32) ?u32 {
+        if (b.next + n > b.end) {
+            const size = @max(block_size, n);
+            const first = reserve(counter, size, capacity) orelse return null;
+            b.* = .{ .next = first, .end = first + size };
+        }
+        const r = b.next;
+        b.next += n;
+        return r;
+    }
+};
+
+/// 一个找碰撞任务的缓存分配（上游 ContactAllocator）：物体对、流形、接触点的下标一次从共用计数领一块，
+/// 各线程写各自连续的一段：共用计数争抢少，相邻的项也不会被不同线程写在同一个缓存行里
+///（自己定的：逐个原子地领时，VTune 量出 7 个线程找碰撞的总 CPU 时间比单线程多一半）。
+/// 块的尾巴可能没用完：缓存只通过桶的链和句柄访问，不按下标遍历
+pub const CacheAllocator = struct {
+    body_pairs: CacheBlock = .{},
+    manifolds: CacheBlock = .{},
+    points: CacheBlock = .{},
 };
 
 /// 物体在接触计算里要用的运动数据（静态物体全是 0）
@@ -561,7 +594,7 @@ pub const ContactManager = struct {
     }
 
     pub fn numConstraints(m: *const ContactManager) u32 {
-        return m.num_constraints.load(.monotonic);
+        return clamped(&m.num_constraints, m.constraints.len);
     }
 
     fn readCache(m: *ContactManager) *ManifoldCache {
@@ -605,7 +638,7 @@ pub const ContactManager = struct {
         if (@abs(math.dot(delta_rotation.v, old_rotation.v)) < ctx.settings.body_pair_cache_cos_max_delta_rotation_div2) return false;
 
         // 可以用：把物体对抄到这一步
-        const output_h = m.writeCache().createBodyPair(key, input, &m.errors) orelse return true;
+        const output_h = m.writeCache().createBodyPair(key, input, &m.errors, ctx.cache_alloc.?) orelse return true;
         if (input.first_manifold == invalid_handle) return true;
         const t1 = rows.items(.motion_type)[body1];
         const t2 = rows.items(.motion_type)[body2];
@@ -637,7 +670,7 @@ pub const ContactManager = struct {
             const key = read.manifoldKey(input_h);
             const input = read.manifolds[input_h];
             std.debug.assert(input.num_points > 0);
-            const new_h = write.createManifold(key, input.num_points, &m.errors) orelse break;
+            const new_h = write.createManifold(key, input.num_points, &m.errors, ctx.cache_alloc.?) orelse break;
             {
                 const out = &write.manifolds[new_h];
                 const first_point = out.first_point;
@@ -744,7 +777,8 @@ pub const ContactManager = struct {
     }
 
     /// 这一步第一次处理这对物体：在写缓存里建物体对，记下相对位置和旋转（上游 AddBodyPair）
-    pub fn addBodyPair(m: *ContactManager, b: *const Bodies, in1: u32, in2: u32) ?u32 {
+    pub fn addBodyPair(m: *ContactManager, ctx: StepContext, in1: u32, in2: u32) ?u32 {
+        const b = ctx.bodies;
         const swap = b.idOf(in2).raw() < b.idOf(in1).raw();
         const body1 = if (swap) in2 else in1;
         const body2 = if (swap) in1 else in2;
@@ -755,7 +789,7 @@ pub const ContactManager = struct {
         return m.writeCache().createBodyPair(bodyPairKey(b.idOf(body1), b.idOf(body2)), .{
             .delta_position = delta_position,
             .delta_rotation = storeRotation(delta_rotation),
-        }, &m.errors);
+        }, &m.errors, ctx.cache_alloc.?);
     }
 
     /// 加一个流形的约束（上游 AddContactConstraint）；activate_and_link 一对物体只用一次
@@ -787,7 +821,7 @@ pub const ContactManager = struct {
         const num_points: u32 = @intCast(manifold.points_on1.len);
         std.debug.assert(num_points <= max_contact_points and num_points == manifold.points_on2.len);
         const write = m.writeCache();
-        const new_h = write.createManifold(key, num_points, &m.errors) orelse return;
+        const new_h = write.createManifold(key, num_points, &m.errors, ctx.cache_alloc.?) orelse return;
 
         const rot1 = rows.items(.rotation)[body1];
         const rot2 = rows.items(.rotation)[body2];

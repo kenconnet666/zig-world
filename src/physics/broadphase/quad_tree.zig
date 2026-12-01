@@ -140,13 +140,34 @@ pub const Node = extern struct {
     /// 放大到包住 b，有变化返回 true
     fn encapsulateChildBounds(n: *Node, i: usize, b: Aabb) bool {
         var changed = false;
-        changed = (@atomicRmw(f32, &n.min_x[i], .Min, b.min[0], .seq_cst) > b.min[0]) or changed;
-        changed = (@atomicRmw(f32, &n.min_y[i], .Min, b.min[1], .seq_cst) > b.min[1]) or changed;
-        changed = (@atomicRmw(f32, &n.min_z[i], .Min, b.min[2], .seq_cst) > b.min[2]) or changed;
-        changed = (@atomicRmw(f32, &n.max_x[i], .Max, b.max[0], .seq_cst) < b.max[0]) or changed;
-        changed = (@atomicRmw(f32, &n.max_y[i], .Max, b.max[1], .seq_cst) < b.max[1]) or changed;
-        changed = (@atomicRmw(f32, &n.max_z[i], .Max, b.max[2], .seq_cst) < b.max[2]) or changed;
+        changed = atomicMin(&n.min_x[i], b.min[0]) or changed;
+        changed = atomicMin(&n.min_y[i], b.min[1]) or changed;
+        changed = atomicMin(&n.min_z[i], b.min[2]) or changed;
+        changed = atomicMax(&n.max_x[i], b.max[0]) or changed;
+        changed = atomicMax(&n.max_y[i], b.max[1]) or changed;
+        changed = atomicMax(&n.max_z[i], b.max[2]) or changed;
         return changed;
+    }
+
+    /// 变小才写（上游 AtomicMin：先普通地读，多数时候不用变，就没有加锁的指令去抢缓存行；
+    /// @atomicRmw .Min 每次都是一次比较交换，多线程更新同一个节点时 VTune 量出来比上游慢 6 倍）
+    fn atomicMin(p: *f32, v: f32) bool {
+        return atomicReplace(p, v, .lt);
+    }
+
+    fn atomicMax(p: *f32, v: f32) bool {
+        return atomicReplace(p, v, .gt);
+    }
+
+    /// v 比现在的值更 op 时换成 v（@cmpxchgWeak 不接受浮点，按位交换）
+    fn atomicReplace(p: *f32, v: f32, comptime op: std.math.CompareOperator) bool {
+        const bits: *u32 = @ptrCast(p);
+        const new: u32 = @bitCast(v);
+        var cur = @atomicLoad(u32, bits, .monotonic);
+        while (std.math.compare(v, op, @as(f32, @bitCast(cur)))) {
+            cur = @cmpxchgWeak(u32, bits, cur, new, .seq_cst, .monotonic) orelse return true;
+        }
+        return false;
     }
 
     /// 4 个子节点的包围盒（不加锁的 SIMD 读，见文件头）
