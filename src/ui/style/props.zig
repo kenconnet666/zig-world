@@ -219,6 +219,8 @@ pub const Input = struct {
     autofocus: t.Switch = .unset,
     tab_stop: t.TabStop = .unset,
     arrow_nav: t.ArrowNav = .unset,
+    /// 方向键导航到头时绕到另一头（菜单、单选组；工具栏不绕，同 WAI-ARIA 的习惯）
+    arrow_loop: t.Switch = .unset,
     cursor: t.Cursor = .unset,
     cursor_pressed: t.Cursor = .unset,
     passthrough: t.Switch = .unset,

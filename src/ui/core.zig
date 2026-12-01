@@ -85,6 +85,8 @@ pub const Input = struct {
     /// 指针这一帧刚按下（不在滚动条上）和按到的节点连同祖先的 id（上一帧的树，从里到外）：浮层判断点在了外面用（`pressedOutside`）
     press_started: bool = false,
     press_path: []const u64 = &.{},
+    /// 这一帧按的方向键（右 / 下是 +1）：组件自己响应的用（菜单的触发器上 ↓ / ↑ 打开）；焦点在导航范围里移动由内核做
+    arrow: [2]i2 = .{ 0, 0 },
     /// 焦点是这一帧按方向键移过来的（单选组：方向键移到哪个就选哪个，Tab 进来不选，同原生 radio）
     focus_by_arrow: bool = false,
     /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
@@ -228,7 +230,12 @@ pub const Core = struct {
         return ui.media.width_rem >= ui.media.size_rem.get(size);
     }
 
-    pub const FocusRequest = union(enum) { none, node: u64, first_in: u64 };
+    pub const FocusRequest = union(enum) { none, node: u64, first_in: u64, last_in: u64 };
+
+    /// 下一帧把焦点移到 id 这棵子树里最后一个可聚焦的节点（菜单用 ↑ 打开时聚焦最后一项）
+    pub fn focusLastIn(ui: *Core, id: u64) void {
+        ui.focus_request = .{ .last_in = id };
+    }
 
     /// 下一帧把焦点移到 id（不可聚焦就不动）；焦点环显不显示沿用现在的（键盘打开的显示、鼠标打开的不显示，同浏览器的 :focus-visible）
     pub fn requestFocus(ui: *Core, id: u64) void {

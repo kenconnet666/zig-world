@@ -404,7 +404,8 @@ fn controlType(role: model.Role) i32 {
         .listbox => ControlType.list,
         .option => ControlType.list_item,
         .menu => ControlType.menu,
-        .menuitem => ControlType.menu_item,
+        // UIA 里勾选、单选的菜单项也是 MenuItem（勾选状态另外报）
+        .menuitem, .menuitemcheckbox, .menuitemradio => ControlType.menu_item,
         .tab => ControlType.tab_item,
         .tabpanel => ControlType.pane,
         .tree => ControlType.tree,

@@ -143,7 +143,10 @@ pub const Interaction = struct {
             .node => |id| if (findFocusable(core, id) != null) {
                 s.focused = id;
             },
-            .first_in => |id| if (firstFocusableIn(core, id)) |f| {
+            .first_in => |id| if (firstFocusableIn(core, id, .first)) |f| {
+                s.focused = f;
+            },
+            .last_in => |id| if (firstFocusableIn(core, id, .last)) |f| {
                 s.focused = f;
             },
         }
@@ -228,7 +231,7 @@ pub const Interaction = struct {
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow };
     }
 };
 
@@ -239,16 +242,19 @@ fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
     return null;
 }
 
-/// 上一帧里 id 这棵子树先序第一个可聚焦的节点（可以是它自己）
-fn firstFocusableIn(core: *const Core, id: u64) ?u64 {
+/// 上一帧里 id 这棵子树先序第一个（last：最后一个）可聚焦的节点；子树里没有时是它自己（能聚焦的话）
+fn firstFocusableIn(core: *const Core, id: u64, which: enum { first, last }) ?u64 {
     const nodes = core.nodes.items;
     for (nodes, 0..) |*root, i| if (root.id == id) {
-        if (focusable(root)) return id;
+        var found: ?u64 = null;
         for (nodes[i + 1 ..]) |*n| {
             if (n.depth <= root.depth) break;
-            if (focusable(n)) return n.id;
+            if (focusable(n)) {
+                found = n.id;
+                if (which == .first) break;
+            }
         }
-        return null;
+        return found orelse if (focusable(root)) id else null;
     };
     return null;
 }
@@ -305,13 +311,23 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
     };
     if (mode != .both) {
         if (d == 0) return null;
-        // 范围里的可聚焦节点：先序里 scope 之后、深度大于 scope 的连续一段
+        // 范围里的可聚焦节点：先序里 scope 之后、深度大于 scope 的连续一段。
+        // 到头时范围设了 arrow_loop 就绕到另一头（菜单、单选组）
         var best: ?u64 = null;
+        var first: ?u64 = null;
+        var last: ?u64 = null;
         var i = scope + 1;
         while (i < nodes.len and nodes[i].depth > nodes[scope].depth) : (i += 1) {
-            if (!focusable(&nodes[i]) or i == c) continue;
+            if (!focusable(&nodes[i])) continue;
+            if (first == null) first = nodes[i].id;
+            last = nodes[i].id;
+            if (i == c) continue;
             if (d > 0 and i > c) return nodes[i].id;
             if (d < 0 and i < c) best = nodes[i].id;
+        }
+        if (best == null and nodes[scope].props.input.arrow_loop == .on) {
+            const wrap = if (d > 0) first else last;
+            if (wrap != null and wrap.? != current) return wrap;
         }
         return best;
     }
