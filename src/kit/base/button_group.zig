@@ -4,7 +4,7 @@
 //!   const g = ui.buttonGroup(.{ .variant = .outline, .tone = .neutral });
 //!   defer g.end();
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 const button = @import("button.zig");
 
 pub const Part = enum {

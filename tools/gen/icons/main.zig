@@ -1,4 +1,4 @@
-//! lucide 图标 → src/kit/lucide.zig（生成结果进仓库；加图标时在 `names` 里加一行，再 `zig build gen-icons`）。
+//! lucide 图标 → src/kit/base/lucide.zig（生成结果进仓库；加图标时在 `names` 里加一行，再 `zig build gen-icons`）。
 //!
 //! 输入是 lucide 仓库的 icons/*.svg（版本跟 vue-tsx-pro 用的 @lucide/icons 一致，现在是 1.69.0，
 //! 本机在 C:\code\refs\lucide-1.69.0）。每个 SVG 的 path / circle / ellipse / rect / line / polyline / polygon

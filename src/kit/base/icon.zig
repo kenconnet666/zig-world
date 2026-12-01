@@ -6,7 +6,7 @@
 //! 和 vue-tsx-pro 的不同（写法）：图标数据是编译期常量（生成的 `kit.lucide`），不按名字查；
 //! 数字像素的 size 不做（组件库里只用档位），描线动画（draw）等用到再加。
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 
 pub const Part = enum {
     root,

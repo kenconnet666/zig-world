@@ -17,9 +17,9 @@
 //! 和 vue-tsx-pro 的不同（写法）：没有包住图标和文字的 content 部件（加载时直接把各部件设成透明）；
 //! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）；关波纹写 `.motion = .{ .ripple = .off }`（不另设 ripple）。
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 const icon_mod = @import("icon.zig");
-const delayed_loading = @import("delayed_loading.zig");
+const delayed_loading = @import("../delayed_loading.zig");
 const lucide = @import("lucide.zig");
 
 pub const Part = enum {
@@ -197,7 +197,7 @@ fn render(u: *Ui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vecto
 // ───────────── 测试（数字和 vue-tsx-pro 文档站量到的对照：docs/components/button/*.json） ─────────────
 
 const std = @import("std");
-const kit = @import("root.zig");
+const kit = @import("../root.zig");
 const testing = std.testing;
 
 const Demo = struct {

@@ -151,10 +151,10 @@ pub fn build(b: *std.Build) void {
     const gen_vk = c.lib("gen-vk", "tools/gen/vk/main.zig", &.{}, "只跑 Vulkan 绑定生成器的测试").module;
     // 在仓库根目录跑，参数写相对路径（0.17.1 没有 b.pathFromRoot）
     c.run("gen-vk", c.exe("gen-vk", gen_vk), "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig", .{ .cwd_root = true }).addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
-    // ─── tools/gen/icons：lucide 的 SVG → src/kit/lucide.zig（生成结果进仓库；版本跟 vue-tsx-pro 用的 @lucide/icons 一致） ───
+    // ─── tools/gen/icons：lucide 的 SVG → src/kit/base/lucide.zig（生成结果进仓库；版本跟 vue-tsx-pro 用的 @lucide/icons 一致） ───
     const gen_icons = c.lib("gen-icons", "tools/gen/icons/main.zig", &.{}, "只跑图标生成器的测试").module;
     const lucide_dir = b.option([]const u8, "lucide", "lucide 仓库 icons 目录（默认 C:/code/refs/lucide-1.69.0/icons）") orelse "C:/code/refs/lucide-1.69.0/icons";
-    c.run("gen-icons", c.exe("gen-icons", gen_icons), "从 lucide 的 SVG 重新生成 src/kit/lucide.zig", .{ .cwd_root = true }).addArgs(&.{ lucide_dir, "src/kit/lucide.zig" });
+    c.run("gen-icons", c.exe("gen-icons", gen_icons), "从 lucide 的 SVG 重新生成 src/kit/base/lucide.zig", .{ .cwd_root = true }).addArgs(&.{ lucide_dir, "src/kit/base/lucide.zig" });
 
     // ─── 移植来的库（纯 Zig） ───
     // physics：Jolt 的 Zig 移植（docs/design/physics.md）；基准是 8000 个方块堆倒塌

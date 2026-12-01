@@ -3,7 +3,7 @@
 //!   const c = ui.card(.{ .title = "岩石材质" });
 //!   defer c.end();
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 
 pub const Part = enum {
     root,

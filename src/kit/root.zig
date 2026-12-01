@@ -4,19 +4,19 @@
 const std = @import("std");
 const ui = @import("ui");
 
-pub const button = @import("button.zig");
-pub const button_group = @import("button_group.zig");
-pub const card = @import("card.zig");
+pub const button = @import("base/button.zig");
+pub const button_group = @import("base/button_group.zig");
+pub const card = @import("data/card.zig");
 pub const text_field = @import("text_field.zig");
-pub const collapsible = @import("collapsible.zig");
-pub const virtual_list = @import("virtual_list.zig");
-pub const data_table = @import("data_table.zig");
-pub const property_grid = @import("property_grid.zig");
-pub const text = @import("text.zig");
-pub const icon = @import("icon.zig");
-pub const spinner = @import("spinner.zig");
+pub const collapsible = @import("data/collapsible.zig");
+pub const virtual_list = @import("data/virtual_list.zig");
+pub const data_table = @import("data/data_table.zig");
+pub const property_grid = @import("data/property_grid.zig");
+pub const text = @import("base/text.zig");
+pub const icon = @import("base/icon.zig");
+pub const spinner = @import("base/spinner.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
-pub const lucide = @import("lucide.zig");
+pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
 pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner };
@@ -62,18 +62,18 @@ pub const Ui = struct {
     lang: *const Lang,
 
     // ─── 组件 ───
-    pub const button = @import("button.zig").button;
-    pub const iconButton = @import("button.zig").iconButton;
+    pub const button = @import("base/button.zig").button;
+    pub const iconButton = @import("base/button.zig").iconButton;
     pub const buttonGroup = button_group.buttonGroup;
-    pub const card = @import("card.zig").card;
+    pub const card = @import("data/card.zig").card;
     pub const textField = text_field.textField;
-    pub const collapsible = @import("collapsible.zig").collapsible;
+    pub const collapsible = @import("data/collapsible.zig").collapsible;
     pub const virtualList = virtual_list.virtualList;
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
-    pub const text = @import("text.zig").text;
-    pub const icon = @import("icon.zig").icon;
-    pub const spinner = @import("spinner.zig").spinner;
+    pub const text = @import("base/text.zig").text;
+    pub const icon = @import("base/icon.zig").icon;
+    pub const spinner = @import("base/spinner.zig").spinner;
 
     pub fn init(allocator: std.mem.Allocator, theme: *const Theme, lang: *const Lang) Ui {
         var u: Ui = .{ .core = .init(allocator), .theme = theme, .lang = lang };

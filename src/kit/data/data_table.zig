@@ -8,7 +8,7 @@
 //! 组件参数随行类型变（`Table(Row)` 是按行类型生成的组件），所以不进主题的登记表；部件覆盖照常用 `.parts`。
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 
 pub const Part = enum {
     root,

@@ -4,7 +4,7 @@
 //!   ui.spinner(.{});                          装饰性：旁边已经有"加载中"之类的文字
 //!   ui.spinner(.{ .label = "正在加载订单" }); 单独出现：读屏念出 label（role status）
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 const icon = @import("icon.zig");
 const lucide = @import("lucide.zig");
 

@@ -5,8 +5,8 @@
 const std = @import("std");
 const ui = @import("ui");
 const Ui = @import("root.zig").Ui;
-const button = @import("button.zig");
-const lucide = @import("lucide.zig");
+const button = @import("base/button.zig");
+const lucide = @import("base/lucide.zig");
 
 pub const Part = enum {
     root,

@@ -8,7 +8,7 @@
 //!   }
 const std = @import("std");
 const ui = @import("ui");
-const Ui = @import("root.zig").Ui;
+const Ui = @import("../root.zig").Ui;
 /// 这个文件本身就是组件（Part、Own、Props……都在这里）
 const Component = @This();
 
