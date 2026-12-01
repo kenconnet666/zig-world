@@ -6,7 +6,7 @@
 - 显卡：AMD Radeon RX 9070 GRE（RDNA 4，gfx1201），驱动 26.11.2，Vulkan 1.4：光线查询、加速结构、mesh shader、描述符索引、描述符缓冲、`VK_EXT_descriptor_heap`、shader_object、device_generated_commands、host_image_copy 都有；可调整大小的 BAR 开着。
 - 屏：4K 120 Hz（量帧时间前在 AMD 软件里关 FreeSync，否则 FIFO_LATEST_READY 的节奏会掉到约 12 ms）。
 - AMD Radeon Software 的覆盖层会注入开无边框（WS_POPUP）窗口的进程，它用的 libpng16 往我们的 stderr 打
-  `libpng warning: iCCP: known incorrect sRGB profile`（平台层「无边框窗口」的测试会碰到，构建摘要里多一行 failed command）。
+  `libpng warning: iCCP: known incorrect sRGB profile`（平台层「无边框窗口」的测试、gfx2d 开实机窗口和交换链的测试会碰到，构建摘要里多一行 failed command）。
   和我们的代码无关，在 Radeon 设置里关掉覆盖层就没了（2026-12-01 查的：`tasklist /m libpng*` 只有 RadeonSoftware.exe、AMDRSSrcExt.exe）。
 - 系统：Windows 11 Pro。
 - 详细的踩坑记录（任务着色器让 GPU 挂起、没有 MAILBOX 呈现模式等）见 `C:\code\world_engine\docs\environment.md`，用到时搬过来。
