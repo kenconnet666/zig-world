@@ -76,25 +76,25 @@
 
 ## 进度
 
-- **N1 Recast 完成**（2026-12-01）：`src/navigation/recast/` 九个组件文件（heightfield、rasterization、filter、area、region、contour、mesh、mesh_detail、layers），
+- **N1 Recast 完成**（2026-12-01）：`src/sim/navigation/recast/` 九个组件文件（heightfield、rasterization、filter、area、region、contour、mesh、mesh_detail、layers），
   `recast/root.zig` 是对外接口。对照（C++ 对照层，N5 已删）：三个演示网格 × 三种分区，整网格和
   32 格瓦片（带边框，和 Sample_TileMesh 一样）两种建法，高度场区间、紧凑高度场（格、区间、区域类型、距离场、区域）、轮廓、
   多边形网格、细节网格（f32 逐位）、高度场分层全部和 C++ 版一致。
-- **N2 Detour 完成**（2026-12-01）：`src/navigation/detour/`：common（向量和几何）、node（节点池、开放表）、nav_mesh（瓦片、连接、
+- **N2 Detour 完成**（2026-12-01）：`src/sim/navigation/detour/`：common（向量和几何）、node（节点池、开放表）、nav_mesh（瓦片、连接、
   离网连接、编号、瓦片状态）、builder（建瓦片数据、BV 树）、query（全部查询）。瓦片数据是 extern 布局，和 C++ 版逐字节一样。
   对照：三个演示网格按 32 格瓦片建（41～121 个瓦片、每个网格 5～6 个离网连接、136～497 条跨瓦片连接），
   新建的瓦片数据、连好后的瓦片数据（连接、离网连接端点）、去掉一个瓦片再加回来都逐字节一致；每个网格 200 + 30 组随机起终点
   （同一个 LCG）上的随机点、最近多边形、范围查询、最近点 / 边界点 / 高度、A* 找路（平均 13～18 个多边形，含走不到的）、
   拉直路径（三种选项）、射线（带代价）、沿表面移动、圆 / 形状内 Dijkstra 和由它取路径、局部邻域、到墙距离、墙段、
   圆内随机点、分片找路（普通和任意角度）全部逐位一致（含状态的细节位）。
-- **N3 DetourCrowd 完成**（2026-12-01）：`src/navigation/crowd/`：proximity_grid（邻近格）、path_queue（寻路队列）、
+- **N3 DetourCrowd 完成**（2026-12-01）：`src/sim/navigation/crowd/`：proximity_grid（邻近格）、path_queue（寻路队列）、
   local_boundary（附近的墙）、path_corridor（路径走廊）、obstacle_avoidance（速度采样避让）、crowd（群体）。
   对照：避让采样 300 组随机的圆 / 墙段 / 参数，网格和自适应采样的速度、采样数逐位一致（`@cos` / `@sin` 和 C 的
   `cosf` / `sinf` 在这些角度上也一样）；群体在三个演示网格上各放 18 个半径 / 速度 / 开关 / 避让档位轮换的角色（几个从离网连接
   起点走到另一头、其余去随机目标或按速度走），走 600 帧，中途换目标、去掉和加回角色、取消目标；每帧后每个角色的位置、
   各种速度、走廊、拐点、邻居、附近的墙、请求状态和计时、采样总数全部逐位一致（共 150 角色帧在走离网连接，nav_test 上 13 个角色的
   路径是不完整的）。
-- **N4 DetourTileCache 完成**（2026-12-01）：`src/navigation/tile_cache/`：fastlz（压缩）、layer（层的头、压缩 / 解压、盖障碍）、
+- **N4 DetourTileCache 完成**（2026-12-01）：`src/sim/navigation/tile_cache/`：fastlz（压缩）、layer（层的头、压缩 / 解压、盖障碍）、
   layer_mesh（单调分区、轮廓、多边形网格和门口）、tile_cache（瓦片、障碍、请求队列、重建）。对照：FastLZ 九种长度（含走 2 级的
   64 KB 以上）压出来逐字节一样；三个演示网格按 48 格瓦片分层（30～60 层），每层压缩后的数据、缓存的瓦片编号、建好的导航网格逐字节一致；
   每个网格三轮各在随机位置加 8 个障碍（圆柱 / 盒子 / 转过的盒子轮换）、再去掉一半，`update` 每走一步两边的「做完了吗」和整个导航网格逐字节一致
@@ -125,14 +125,14 @@
 ## 对照
 
 和 Manifold 一样：上游源码拷进 `third_party/recastnavigation`（见其 UPSTREAM.md），移植期间用 Zig 构建系统编成静态库、
-包一层 C 接口（当时的 `src/navigation/oracle/`），同样的输入两边各算一遍比结果；编译参数 `-ffp-contract=off`
+包一层 C 接口（当时的 `src/sim/navigation/oracle/`），同样的输入两边各算一遍比结果；编译参数 `-ffp-contract=off`
 （和 Zig 一样不合并乘加），这样 f32 的结果能逐位比。N5（2026-12-01）删了对照层和 C++ 构建，上游源码留作参考；
 之后靠 `tests/snapshot.zig` 的回归快照（删前算的哈希）发现结果变化。
 
 ## 目录
 
 ```text
-src/navigation/
+src/sim/navigation/
   root.zig        对外接口和测试入口
   pipeline.zig    从三角形建导航网格的整个流程（按瓦片、三角形分桶、并行）
   bench.zig       基准（bench-navigation）

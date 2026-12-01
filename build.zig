@@ -153,21 +153,24 @@ pub fn build(b: *std.Build) void {
     c.run("gen-vk", c.exe("gen-vk", gen_vk), "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig", .{ .cwd_root = true }).addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
 
     // ─── 移植来的库（纯 Zig） ───
+    // ─── sim：世界模拟（用户 2026-12-01 定：物理和导航合成一个包、里面分层）───
+    // 物理、导航各是一个模块（导航引用不到物理，构建图保证），sim 把它们和适配层放在一起对外
     // physics：Jolt 的 Zig 移植（docs/design/physics.md）；基准是 8000 个方块堆倒塌
-    const physics = c.lib("physics", "src/physics/root.zig", &.{ imp("math", math), imp("core", core) }, "只跑物理的测试").module;
-    _ = c.run("bench-physics", c.exe("physics-bench", c.module("src/physics/bench.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
+    const physics = c.lib("physics", "src/sim/physics/root.zig", &.{ imp("math", math), imp("core", core) }, "只跑物理的测试").module;
+    _ = c.run("bench-physics", c.exe("physics-bench", c.module("src/sim/physics/bench.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
+    // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）
+    const navigation = c.lib("navigation", "src/sim/navigation/root.zig", &.{imp("core", core)}, "只跑导航的测试").module;
+    addNavDemoMeshes(b, navigation);
+    const nav_bench = c.module("src/sim/navigation/bench.zig", &.{ imp("navigation", navigation), imp("core", core) });
+    nav_bench.link_libc = true;
+    _ = c.run("bench-navigation", c.exe("navigation-bench", nav_bench), "导航的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
+    _ = c.lib("sim", "src/sim/root.zig", &.{ imp("physics", physics), imp("navigation", navigation), imp("math", math), imp("core", core) }, "只跑 sim 的测试（适配层；物理、导航各自的测试是 test-physics、test-navigation）");
+
     // manifold：网格布尔运算的 Zig 移植（docs/design/manifold.md）；基准用 C 的 malloc，和当时比过的 C++ 版一样
     const manifold = c.lib("manifold", "src/manifold/root.zig", &.{}, "只跑 Manifold 的测试").module;
     const manifold_bench = c.module("src/manifold/bench.zig", &.{imp("manifold", manifold)});
     manifold_bench.link_libc = true;
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
-    // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）
-    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{imp("core", core)}, "只跑导航的测试").module;
-    addNavDemoMeshes(b, navigation);
-
-    const nav_bench = c.module("src/navigation/bench.zig", &.{ imp("navigation", navigation), imp("core", core) });
-    nav_bench.link_libc = true;
-    _ = c.run("bench-navigation", c.exe("navigation-bench", nav_bench), "导航的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
 
     // ─── SIMD 和 ECS 存储的实测（tools/bench/simd_ecs.zig） ───
     _ = c.run("bench-ecs", c.exe("simd-ecs", c.module("tools/bench/simd_ecs.zig", &.{})), "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）", .{});

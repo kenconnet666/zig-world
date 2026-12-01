@@ -15,7 +15,7 @@
 - **建 GitHub 仓库，开源，Apache-2.0 协议**。
 - **插件化**：参考 deepseek-harness（Cordis）的"一切皆插件"，做法见 [design/plugins.md](design/plugins.md)；生命周期、性能做法、语言边界的结论见 [design/](design/)。
 - **Jolt 移植成 Zig**（用户 2026-11-30 定，取代早先的"先搬进仓库编 C++"）：不必和上游完全一致、更适配我们，做完删 C++ 版。
-  已做完（`src/physics`，见 [design/physics.md](design/physics.md)）；其他按推荐做。
+  已做完（`src/sim/physics`，见 [design/physics.md](design/physics.md)）；其他按推荐做。
 
 沿用 world_engine 时期用户定的（用户没有改，2026-11-26～30）：
 - 组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库**，做到编辑器要用的为止。
@@ -82,7 +82,7 @@ pub const Buffer = impl.Buffer;
 | 层 | 模块 | 内容 |
 |---|---|---|
 | L0 | `core`、`math`、`kernel` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)） |
-| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；物理（Jolt 的 Zig 移植） |
+| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`sim`、`manifold` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；世界模拟（`sim` 里分层：`physics` 是 Jolt 的 Zig 移植、`navigation` 是 recastnavigation 的 Zig 移植、不引用物理，再加一层适配；用户 2026-12-01 定）；网格布尔运算（Manifold 的 Zig 移植） |
 | L2 | `gfx2d`、`ecs` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS |
 | L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
 | L4 | `kit`、`hot` | 组件库（定义带组件方法的 `Ui` 外观类型和主题结构）；热重载宿主 |
@@ -97,7 +97,7 @@ zig-world/
   build.zig  build.zig.zon  AGENTS.md
   docs/          plan.md third-party.md conventions.md environment.md design/ research/
   src/           core/ math/ platform/ gpu/ text/ image/ gfx2d/ ecs/ ui/ kit/ kernel/ scene/ render/ hot/
-                 physics/ manifold/ navigation/（移植来的库）
+                 sim/（physics/ navigation/ 和适配层） manifold/（移植来的库）
   apps/          editor/ docs/
   tools/         demos/（手动验收的演示） bench/ gen/（vk.xml → Zig 绑定、类型 → JSON Schema）
   third_party/   克隆进来的源码和数据，每个目录一个 UPSTREAM.md

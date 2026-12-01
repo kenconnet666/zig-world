@@ -16,9 +16,9 @@
 | `src/platform` | 窗口、输入、输入法、剪贴板、拖放、文件监视、读屏（Windows 实现） |
 | `src/gpu` `src/gfx2d` `src/text` | Vulkan 设备层；二维画布和它的渲染；字体解析 |
 | `src/ui` `src/kit` `src/kernel` `src/hot` | 界面内核、组件库、应用内核、热重载 |
-| `src/physics` | Jolt 的 Zig 移植（[docs/design/physics.md](docs/design/physics.md)） |
+| `src/sim/physics` | Jolt 的 Zig 移植（[docs/design/physics.md](docs/design/physics.md)） |
 | `src/manifold` | Manifold（网格布尔运算）的 Zig 移植（[docs/design/manifold.md](docs/design/manifold.md)） |
-| `src/navigation` | recastnavigation 的 Zig 移植，进行中（[docs/design/navigation.md](docs/design/navigation.md)） |
+| `src/sim/navigation` | recastnavigation 的 Zig 移植，进行中（[docs/design/navigation.md](docs/design/navigation.md)） |
 | `tools/demos` `tools/bench` `tools/gen` | 演示（手动验收）、基准、生成器 |
 | [docs/conventions.md](docs/conventions.md) | Zig 写法约定 |
 | [docs/third-party.md](docs/third-party.md) | 第三方代码的规矩和清单 |
