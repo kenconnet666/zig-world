@@ -114,11 +114,44 @@ pub fn build(b: *std.Build) void {
     b.step("test-kit", "只跑组件库的测试").dependOn(&run_kit_tests.step);
     check(b, check_step, kit);
 
-    const ui_demo = b.addExecutable(.{ .name = "ui-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "core", .module = core } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    // ─── hot：热重载（插件的二进制接口、装库搬状态、后台增量编译）───
+    const hot = b.createModule(.{ .root_source_file = b.path("src/hot/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "core", .module = core }, .{ .name = "platform", .module = platform } } });
+    const run_hot_tests = b.addRunArtifact(b.addTest(.{ .root_module = hot, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_hot_tests.step);
+    // 验收测试：两版状态布局不同的测试插件来回换 1000 次
+    const hot_test_shared = b.createModule(.{ .root_source_file = b.path("src/hot/testdata/shared.zig"), .target = target, .optimize = optimize });
+    const hot_test_paths = b.addOptions();
+    for ([_][]const u8{ "plugin_a", "plugin_b" }) |name| {
+        const lib = b.addLibrary(.{ .name = b.fmt("hot-test-{s}", .{name}), .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("src/hot/testdata/{s}.zig", .{name})), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+        hot_test_paths.addOptionPath(name, lib.getEmittedBin());
+    }
+    const run_hot_swap = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/hot/swap_test.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "hot", .module = hot }, .{ .name = "hot_test_shared", .module = hot_test_shared }, .{ .name = "hot_test_paths", .module = hot_test_paths.createModule() } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    const test_hot_step = b.step("test-hot", "只跑热重载的测试（含两版插件来回换 1000 次）");
+    test_hot_step.dependOn(&run_hot_tests.step);
+    test_hot_step.dependOn(&run_hot_swap.step);
+    test_step.dependOn(&run_hot_swap.step);
+    check(b, check_step, hot);
+
+    const hot_demo = b.option(bool, "hot", "界面演示开热重载：界面代码编成 DLL，改了源码自动换库") orelse false;
+    const demo_options = b.addOptions();
+    demo_options.addOption(bool, "hot", hot_demo);
+    demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+    // 演示的界面代码是单独的模块：程序和插件都导入它，两边的类型名一样（形状散列里有类型名）
+    const demo_panel_mod = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/panel.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } });
+    const demo_imports: []const std.Build.Module.Import = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "core", .module = core }, .{ .name = "hot", .module = hot }, .{ .name = "panel", .module = demo_panel_mod }, .{ .name = "build_options", .module = demo_options.createModule() } };
+    const demo_plugin_imports: []const std.Build.Module.Import = &.{ .{ .name = "kit", .module = kit }, .{ .name = "hot", .module = hot }, .{ .name = "panel", .module = demo_panel_mod } };
+    const ui_demo = b.addExecutable(.{ .name = "ui-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/main.zig"), .target = target, .optimize = optimize, .imports = demo_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_ui_demo = b.addRunArtifact(ui_demo);
     run_ui_demo.addPassthruArgs();
     run_ui_demo.setCwd(b.path("."));
-    b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/ui-demo/theme.jsonc）").dependOn(&run_ui_demo.step);
+    b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/ui-demo/theme.jsonc；-Dhot=true 开热重载）").dependOn(&run_ui_demo.step);
+    // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）
+    const demo_panel = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/plugin.zig"), .target = target, .optimize = optimize, .imports = demo_plugin_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    // 插件每次编成功后打印一行 `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：
+    // 实测自己编的 exe 每次起进程 200～370 ms（刚编出的程序要被扫描）
+    const notify_demo_panel = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
+    notify_demo_panel.addArtifactArg(demo_panel);
+    b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_panel.step);
 
     // ─── tools/gen/schemas.zig：资源文件的 JSON Schema（生成结果进仓库 docs/schemas，类型改了手动跑） ───
     const gen_schemas = b.addExecutable(.{ .name = "gen-schemas", .root_module = b.createModule(.{ .root_source_file = b.path("tools/gen/schemas.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "kit", .module = kit }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });

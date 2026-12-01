@@ -97,12 +97,14 @@ const Builder = struct {
         const box = b.a.boxes[i];
         const visible = arrange_mod.intersect(box, b.a.clips[i]);
         const disabled = n.flags.disabled or d.input.disabled == .on;
+        // 文字都复制进树自己的 arena：树交给别的线程（UIA）读，而节点里的文字可能是热重载插件里的常量（插件会卸）
+        const a = b.tr.allocator();
         var node: model.Node = .{
             .id = n.id,
             .role = role,
-            .name = try b.nameOf(i, role),
-            .description = d.a11y.description orelse "",
-            .value = d.a11y.value_text,
+            .name = try a.dupe(u8, try b.nameOf(i, role)),
+            .description = try a.dupe(u8, d.a11y.description orelse ""),
+            .value = if (d.a11y.value_text) |v| try a.dupe(u8, v) else null,
             .bounds = .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h },
             .visible = .{ .x = visible.x, .y = visible.y, .w = visible.w, .h = visible.h },
             .checked = triOf(d.a11y.checked),
@@ -116,7 +118,7 @@ const Builder = struct {
             .invalid = d.a11y.invalid == .on,
             .offscreen = visible.w <= 0 or visible.h <= 0,
         };
-        if (role == .textbox and node.value == null) node.value = n.text;
+        if (role == .textbox and node.value == null) node.value = try a.dupe(u8, n.text);
         node.actions = .{
             .focus = focusable,
             .click = !disabled and role != .textbox and (focusable or d.input.cursor == .pointer),

@@ -9,6 +9,7 @@
 //! 部件本身是另一个组件时，这一部件的覆盖就是那个组件的参数，原样交给它，它再按同样的规则叠下去。
 //! 移自原型 `prototypes/ui-sketch/src/ui/tree.zig`。
 const std = @import("std");
+const core_lib = @import("core");
 const props = @import("style/props.zig");
 const layout = @import("layout/root.zig");
 
@@ -184,6 +185,25 @@ pub const Core = struct {
         return if (ui.stack.items.len > 0) ui.stack.items[ui.stack.items.len - 1] else no_parent;
     }
 
+    // ─── 热重载 ───
+
+    /// 插件（热重载的界面代码）要卸掉了：清掉可能指着插件代码和常量的东西——配方缓存（键是配方的地址、值里有配方写的字符串）、
+    /// 带 deinit 的状态（deinit 是插件里的函数，先调它释放再丢掉）、上一帧的节点（文字和组件名是插件里的常量）。
+    /// 纯数据的状态留着（标识按类型名和布局算，新插件接着用）
+    pub fn forgetPluginData(ui: *Core) void {
+        ui.recipe_cache.clearRetainingCapacity();
+        var it = ui.states.iterator();
+        var stale: std.ArrayList(u64) = .empty;
+        defer stale.deinit(ui.gpa);
+        while (it.next()) |e| if (e.value_ptr.deinit) |f| {
+            f(e.value_ptr.ptr, ui.gpa);
+            stale.append(ui.gpa, e.key_ptr.*) catch {};
+        };
+        for (stale.items) |k| _ = ui.states.remove(k);
+        ui.nodes.clearRetainingCapacity();
+        ui.provided.clearRetainingCapacity();
+    }
+
     // ─── 按 id 保存的状态 ───
 
     pub fn state(ui: *Core, comptime T: type, id: u64, init_value: T) *T {
@@ -351,13 +371,10 @@ const CacheKey = struct { recipe: usize, selection: u64 };
 const Provided = struct { type_id: usize, ptr: *const anyopaque, owner: u32 };
 const StateSlot = struct { ptr: *anyopaque, deinit: ?*const fn (*anyopaque, std.mem.Allocator) void };
 
+/// 类型的标识：类型名 + 形状散列（不用静态变量的地址：热重载的插件和宿主、新旧两版插件里同一个类型得到同一个标识，
+/// 状态接得上；布局变了标识就变，不会拿新类型去读旧布局的状态）
 fn typeId(comptime T: type) usize {
-    return @intFromPtr(&struct {
-        comptime {
-            _ = T;
-        }
-        var byte: u8 = 0;
-    }.byte);
+    return comptime std.hash.Wyhash.hash(core_lib.shapeHash(T), core_lib.stableName(T));
 }
 
 /// 组件元素句柄：部件名写错在编译期报错

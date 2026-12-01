@@ -2,6 +2,8 @@
 //! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
 //! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/ui-demo/theme.jsonc]`。Esc 退出。
 //! `--theme`：从 jsonc 读主题，文件保存后重新读、下一帧生效（热改）；写错了打印行列号，继续用原来的主题。
+//! `-Dhot=true`：界面代码（panel.zig）编成 DLL，后台 `zig build hot-ui-demo --watch -fincremental`，改了源码自动换库、状态保留；
+//! 编译失败时界面上出横幅、继续用上一版。
 const std = @import("std");
 const platform = @import("platform");
 const gpu = @import("gpu").vulkan;
@@ -9,42 +11,26 @@ const text = @import("text");
 const gfx2d = @import("gfx2d");
 const ui = @import("ui");
 const kit = @import("kit");
+const hot = @import("hot");
+const build_options = @import("build_options");
+const panel = @import("panel");
 
 pub const std_options: std.Options = .{ .log_level = .info };
 
-const Blend = enum { opaque_, masked, translucent };
-const Material = struct {
-    name: std.ArrayList(u8) = .empty,
-    roughness: f32 = 0.5,
-    metallic: bool = false,
-    blend: Blend = .opaque_,
-    pub const labels = .{ .name = "名称", .roughness = "粗糙度", .metallic = "金属", .blend = "混合" };
-};
-const Kind = enum { mesh, light, camera };
-const Entity = struct { id: u32, name: []const u8, kind: Kind };
-
-const App = struct {
-    material: Material = .{},
-    entities: []const Entity,
-    sort: kit.data_table.Sort(Entity) = .{},
-    saved: u32 = 0,
-};
-
-/// 演示浮层用的最小提示组件（正式的 Tooltip 在组件库里按 vue-tsx-pro 做）
-const Tip = struct {
+/// 热重载的横幅（编译失败、要重启、第一次在编）：画在最上层、视口中间，宿主自己画（不在插件里）
+const Banner = struct {
     pub const Part = enum {
         root,
-        pub const component = "demo_tip";
+        pub const component = "demo_banner";
     };
     pub const Look = struct {};
     pub const Own = struct {};
     pub const docs = .{};
     pub const Props = ui.PropsOf(@This());
     pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
-        .layout = .{ .layer = .overlay, .placement = .bottom_start, .padding = .{ .x = .sm, .y = .xs } },
-        .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm }, .shadow = .md },
+        .layout = .{ .layer = .top, .placement = .center, .padding = .{ .x = .lg, .y = .md }, .max_width = .xl },
+        .look = .{ .background = .danger_soft, .foreground = .danger_text, .border = .{ .width = .xxs, .color = .danger_border }, .radius = .{ .all = .md }, .shadow = .lg },
         .text = .{ .size = .sm },
-        .motion = .{ .enter = .scale, .duration = .fast },
     } } };
 
     fn show(u: *kit.Ui, s: []const u8) void {
@@ -52,8 +38,6 @@ const Tip = struct {
         u.open(@This(), s, &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
     }
 };
-
-var force_tip = false;
 
 /// 主题热改：盯住主题文件所在的目录，这个文件改了就重新读。
 /// 换下来的主题晚一帧释放：上一帧的节点可能还借着它的文字（如 placeholder），交互要读上一帧的节点
@@ -118,44 +102,6 @@ const ThemeWatch = struct {
     }
 };
 
-fn build(u: *kit.Ui, app: *App) void {
-    const c = u.card(.{ .title = "岩石材质", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
-    defer c.end();
-
-    _ = u.textField("名称", &app.material.name, .{ .placeholder = "输入名称", .clearable = true });
-
-    {
-        const g = u.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .gap = .sm } });
-        defer g.end();
-        const save = u.button("保存", .{ .variant = .solid, .tone = .accent });
-        if (save.clicked) app.saved += 1;
-        _ = u.button("另存为", .{});
-        _ = u.button("导出", .{ .loading = true });
-        // 悬停在“保存”上时在按钮组下方弹出提示（浮层：不占文档流、画在最上面）
-        if (save.hovered or force_tip) Tip.show(u, "保存到材质库（Ctrl+S）");
-    }
-    {
-        const p = u.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
-        defer p.end();
-        _ = u.text(u.fmt("已保存 {d} 次；下面的按钮由 provider 统一成浅底", .{app.saved}), .{});
-        const row = u.buttonGroup(.{ .layout = .{ .gap = .sm } });
-        defer row.end();
-        _ = u.button("删除", .{ .tone = .danger });
-        _ = u.button("信息", .{ .tone = .info });
-        _ = u.button("成功", .{ .tone = .success });
-        _ = u.button("警告", .{ .tone = .warning });
-    }
-    if (u.collapsible("全部参数", .{ .default_open = true })) |s| {
-        defer s.end();
-        _ = u.propertyGrid("参数", &app.material, .{});
-    }
-    _ = u.dataTable(Entity, "实体", app.entities, .{
-        .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true }, .kind = .{ .title = "类型" } },
-        .sort = &app.sort,
-        .viewport = 3 * 28,
-    });
-}
-
 fn cursorOf(c: ui.Cursor) platform.Cursor {
     return switch (c) {
         .pointer => .pointer,
@@ -173,6 +119,7 @@ pub fn main(init: std.process.Init) !void {
     var seconds: ?f64 = null;
     var capture_path: ?[]const u8 = null;
     var theme_path: ?[]const u8 = null;
+    var force_tip = false;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
@@ -218,15 +165,12 @@ pub fn main(init: std.process.Init) !void {
     // 主题文件改了之后的第一帧：量从发现变化到画出来的时间
     var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
 
-    const entities = [_]Entity{
-        .{ .id = 3, .name = "地面", .kind = .mesh },
-        .{ .id = 1, .name = "太阳光", .kind = .light },
-        .{ .id = 2, .name = "主相机", .kind = .camera },
-        .{ .id = 4, .name = "岩石 01", .kind = .mesh },
-        .{ .id = 5, .name = "补光", .kind = .light },
-    };
-    var app: App = .{ .entities = &entities };
-    defer app.material.name.deinit(gpa);
+    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip };
+    // 不开热重载：界面代码编在程序里，状态在这里；开了：状态归热重载会话（换库时按字段名搬）
+    var app: panel.App = .{};
+    defer if (!build_options.hot) panel.deinit(&app, &ctx);
+    var reloader: ?hot.Reloader(panel.Ctx) = if (build_options.hot) try .start(gpa, io, &.{ build_options.zig_exe, "build", "hot-ui-demo", "--watch", "-fincremental", "--color", "off" }, ".zig-cache/hot") else null;
+    defer if (reloader) |*r| r.stop(&ctx);
 
     var interaction: ui.Interaction = .{};
     var pointer: ui.Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
@@ -306,7 +250,15 @@ pub fn main(init: std.process.Init) !void {
         keys.typed = typed.items;
         const input = interaction.next(&u.core, last, pointer, keys);
         u.beginFrame(input);
-        build(&u, &app);
+        if (reloader) |*r| {
+            if (r.poll(&ctx)) {
+                const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
+                std.log.info("plugin reloaded ({d} swaps, swap {d:.1} ms, state: {d} added / {d} dropped / {d} reset) at unix ms {d}", .{ r.host.reloads, ms, r.host.report.added, r.host.report.dropped, r.host.report.reset, std.Io.Clock.real.now(io).toMilliseconds() });
+            }
+            r.update(&ctx);
+            if (r.host.current == null and r.banner.items.len == 0) Banner.show(&u, "正在编译界面插件……");
+            if (r.banner.items.len > 0) Banner.show(&u, r.banner.items);
+        } else panel.update(&app, &ctx);
         u.endFrame();
 
         const size = w.size();

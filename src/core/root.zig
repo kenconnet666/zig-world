@@ -12,9 +12,13 @@ pub const typed = @import("typed.zig");
 const migration = @import("migrate.zig");
 pub const migrate = migration.migrate;
 pub const migrateDyn = migration.migrateDyn;
+pub const migrateFrom = migration.migrateFrom;
+pub const Snapshot = migration.Snapshot;
+pub const Image = migration.Image;
 pub const MigrateReport = migration.Report;
 pub const TypeDesc = migration.TypeDesc;
 pub const shapeHash = migration.shapeHash;
+pub const stableName = migration.stableName;
 
 test {
     _ = handle;

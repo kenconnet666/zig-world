@@ -221,6 +221,12 @@ zig-world/
 - 界面代码编成 DLL（`export fn update(state, ui) callconv(.c)`），换库时状态按字段名搬迁；编译失败保留旧代码并出横幅。
 - 监视源码、增量编译（不走安装步骤）、换库；着色器进程内 Slang 重编；主题文件热改。
 - 验收：改界面代码到看到 < 0.5 s、状态保留；换 1000 次不泄漏不崩溃。
+- [x] 跨 DLL 的按字段名搬状态（`core.TypeDesc` / `Snapshot` / `migrateFrom`，和编译期版本同一套规则、同样的用例）。
+- [x] 热重载宿主（`src/hot`，设计和取舍见 [design/hot.md](design/hot.md)）：后台 `zig build <步骤> --watch -fincremental`、认出编好和编译错误、
+  换库（自带链接器的 DLL 只能装在固定地址：状态先抄成副本、卸旧库再装新库，装不上就装回旧库）。
+  演示 `zig build run-ui-demo -Dhot=true`：改一行到换上 350～476 ms、状态保留，编译失败出横幅、修好自动换上；
+  两版状态布局不同的测试插件来回换 1000 次不泄漏不崩溃（`zig build test-hot`，每次 59 ms）。主题热改在 Z6 做了。
+- [ ] 着色器进程内用 Slang 重编：现在只有二维画布一个着色器（构建时编好），等三维渲染开始时一起做（自己定的）。
 
 ### Z8～Z11 组件库（约 16 天）
 - 组件范围、对照流程和进度见 [components.md](components.md)（从 world_engine `docs/overhaul-plan.md` §4 搬过来，标"删"的不做），逐个打勾。

@@ -8,6 +8,9 @@ pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
 pub const Collator = @import("collation.zig").Collator;
 pub const FileWatcher = @import("watch.zig").FileWatcher;
 pub const systemFonts = @import("fonts.zig").systemFonts;
+pub const DynLib = @import("process.zig").DynLib;
+pub const ProcessGroup = @import("process.zig").ProcessGroup;
+pub const copyFile = @import("process.zig").copyFile;
 
 test {
     _ = @import("win32.zig");
@@ -23,5 +26,6 @@ test {
     _ = @import("drop.zig");
     _ = @import("fonts.zig");
     _ = @import("uia.zig");
+    _ = @import("process.zig");
     _ = @import("tests.zig");
 }
