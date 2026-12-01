@@ -105,6 +105,7 @@ const Builder = struct {
             .name = try a.dupe(u8, try b.nameOf(i, role)),
             .description = try a.dupe(u8, d.a11y.description orelse ""),
             .value = if (d.a11y.value_text) |v| try a.dupe(u8, v) else null,
+            .level = d.a11y.level.number(),
             .bounds = .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h },
             .visible = .{ .x = visible.x, .y = visible.y, .w = visible.w, .h = visible.h },
             .checked = triOf(d.a11y.checked),

@@ -89,9 +89,13 @@ pub fn update(app: *App, ctx: *Ctx) void {
             }
         }
     }
+    var toc: []const kit.table_of_contents.Entry = &.{};
     {
         const main = shell.main();
         defer main.end();
+        // 正文里的 2、3 级标题进右栏的本页目录（同对面 App.tsx 的 useHeadings）
+        const start = kit.table_of_contents.mark(g);
+        defer toc = kit.table_of_contents.collect(g, start);
         // 内容限宽 96rem 居中（同对面 DocPage 的 Container size="xxl"）
         const content = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .max_width = .page_xxl, .align_self = .center, .gap = .lg } });
         defer content.end();
@@ -103,6 +107,10 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .icon => pages.icon.render(g),
             .layout => pages.layout.render(g),
         }
+    }
+    if (shell.aside()) |aside| {
+        defer aside.end();
+        g.tableOfContents(toc, .{ .scroll_root = shell.mainId() });
     }
 }
 

@@ -218,6 +218,8 @@ pub const A11y = struct {
     selected: t.Tri = .unset,
     checked: t.Tri = .unset,
     value_text: ?[]const u8 = null,
+    /// 标题的级别（角色是 heading 时）
+    level: t.Level = .unset,
 };
 
 /// 动画；减少动效时内核把时长当 instant

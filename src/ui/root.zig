@@ -33,6 +33,7 @@ pub const Cursor = tokens.Cursor;
 pub const Tri = tokens.Tri;
 pub const Stroke = tokens.Stroke;
 pub const Sides = tokens.Sides;
+pub const Level = tokens.Level;
 pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用

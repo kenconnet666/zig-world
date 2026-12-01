@@ -33,7 +33,7 @@ pub const docs = .{
     .@"align" = "水平对齐；不写时继承",
 };
 
-pub const managed = .{ .root = .{ .a11y = .{.role} } };
+pub const managed = .{ .root = .{ .a11y = .{ .role, .level } } };
 pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
@@ -60,6 +60,9 @@ pub fn heading(g: *Gui, comptime level: u3, s: []const u8, o: Props) ui.Response
         else => .sm,
     };
     const el = g.open(@This(), s, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    // 级别给读屏（按级别跳）和本页目录（收集 2、3 级）
+    const d: ui.KitDiv = .{ .a11y = .{ .level = comptime ui.Level.of(level) } };
+    el.patchRoot(&d);
     el.close();
     return el.response();
 }

@@ -123,6 +123,8 @@ pub const Core = struct {
     scrollbars: std.AutoHashMapUnmanaged(u64, @import("scrollbar.zig").State) = .empty,
     /// 上一帧排版时的视口（响应式的组件按它决定显示什么，见 `viewportAtLeast`）
     media: Media = .{},
+    /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
+    last_rects: std.AutoHashMapUnmanaged(u64, [4]f32) = .empty,
 
     /// 视口按根的 rem 算的宽高和页面级尺寸表（同 CSS 媒体查询的 min-width: 64rem）。还没排过版时是无穷大：先按最宽的来
     pub const Media = struct {
@@ -131,7 +133,8 @@ pub const Core = struct {
         size_rem: std.enums.EnumArray(Size, f32) = .initFill(0),
     };
 
-    pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
+    /// 滚动容器的状态：偏移、最大偏移（上一次排版算的）、哪一帧还在
+    pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, max: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
 
     /// 一个节点跨帧留下的排版结果
     pub const LayoutMemo = struct {
@@ -159,6 +162,7 @@ pub const Core = struct {
         ui.last_final.deinit(ui.gpa);
         ui.motion.deinit(ui.gpa);
         ui.scrollbars.deinit(ui.gpa);
+        ui.last_rects.deinit(ui.gpa);
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }
@@ -171,6 +175,16 @@ pub const Core = struct {
         ui.input = input;
         ui.frame_index += 1;
         ui.wake_at = null;
+    }
+
+    /// 节点 id 上一帧的屏幕矩形（x / y / w / h，物理像素）；上一帧没有它时是 null
+    pub fn lastRect(ui: *const Core, id: u64) ?[4]f32 {
+        return ui.last_rects.get(id);
+    }
+
+    /// 滚动容器 id 现在的偏移和最大偏移（物理像素）；还没排过版时是 null
+    pub fn scrollState(ui: *const Core, id: u64) ?ScrollState {
+        return ui.scroll_offsets.get(id);
     }
 
     /// 视口宽度不窄于页面级尺寸 size（page_lg、page_xl…）：响应式布局的断点（同 vue-tsx-pro 的 breakpoints）。

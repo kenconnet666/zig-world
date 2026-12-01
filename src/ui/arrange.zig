@@ -407,9 +407,16 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             if (!gop.found_existing) gop.value_ptr.* = .{};
             const max: [2]f32 = .{ if (axes[0]) l.scrollWidth() else 0, if (axes[1]) l.scrollHeight() else 0 };
             for (0..2) |k| gop.value_ptr.offset[k] = std.math.clamp(gop.value_ptr.offset[k], 0, max[k]);
+            gop.value_ptr.max = max;
             gop.value_ptr.seen = core.frame_index;
             offsets[i] = gop.value_ptr.offset;
         }
+    }
+    // 按 id 记下这一帧的矩形（下一帧的组件拿来算位置：本页目录的当前节、滚到某个标题）
+    core.last_rects.clearRetainingCapacity();
+    try core.last_rects.ensureTotalCapacity(core.gpa, @intCast(n));
+    for (nodes, boxes) |node, b| {
+        if (node.id != 0) core.last_rects.putAssumeCapacity(node.id, .{ b.x, b.y, b.w, b.h });
     }
     // 这一帧没出现的滚动容器不再记它的偏移
     var stale: std.ArrayList(u64) = .empty;

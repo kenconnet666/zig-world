@@ -41,6 +41,8 @@ pub const Node = struct {
     description: []const u8 = "",
     /// 输入框里的文字、滑块的读数等
     value: ?[]const u8 = null,
+    /// 标题的级别 1～6（0 是不是标题）
+    level: u3 = 0,
     /// 窗口客户区里的边框（物理像素）
     bounds: Rect,
     /// 裁掉祖先（滚动容器等）以外后看得见的部分

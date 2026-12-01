@@ -135,6 +135,24 @@ pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
 /// banner / navigation / main / complementary 是地标（顶栏、导航、正文、辅助栏，读屏能按地标跳）
 pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
 pub const Live = enum(u4) { unset, off, polite, assertive };
+/// 标题的级别（h1～h6）：读屏按级别跳、本页目录按它收集和缩进
+pub const Level = enum(u4) {
+    unset,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+
+    pub fn of(n: u3) Level {
+        return @enumFromInt(@min(@max(n, 1), 6));
+    }
+    /// 1～6；没写是 0
+    pub fn number(l: Level) u3 {
+        return @intCast(@intFromEnum(l));
+    }
+};
 /// 三态（读屏的勾选、展开、选中）
 pub const Tri = enum(u4) { unset, no, yes, mixed };
 

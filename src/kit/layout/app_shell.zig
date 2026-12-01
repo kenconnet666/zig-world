@@ -93,6 +93,7 @@ pub const Shell = struct {
     open: ?ui.El(Self) = null,
     stage: enum { start, header, body } = .start,
     wide: bool,
+    main_id: u64 = 0,
 
     /// 顶栏里的品牌格
     pub fn brand(s: *Shell) ui.Scope(Self) {
@@ -112,7 +113,14 @@ pub const Shell = struct {
 
     /// 正文：自己滚动
     pub fn main(s: *Shell) ui.Scope(Self) {
-        return s.section(.body, .main);
+        const sc = s.section(.body, .main);
+        s.main_id = sc.el.id();
+        return sc;
+    }
+
+    /// 正文这个滚动容器的节点 id（本页目录按它算当前节、点了滚它）；`main()` 之后才有
+    pub fn mainId(s: *const Shell) u64 {
+        return s.main_id;
     }
 
     /// 右侧栏：窗口窄于 80rem 时不显示，返回 null

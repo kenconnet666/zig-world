@@ -87,6 +87,8 @@ const Prop = struct {
     const is_data_valid_for_form: i32 = 30103;
     const live_setting: i32 = 30135;
     const landmark_type: i32 = 30157;
+    /// 标题级别：HeadingLevel_None 80050，1～9 级是 80051～80059
+    const heading_level: i32 = 30173;
     const localized_landmark_type: i32 = 30158;
 };
 
@@ -602,6 +604,7 @@ const Provider = struct {
         return switch (id) {
             Prop.control_type => .int(controlType(n.role)),
             Prop.landmark_type => if (landmark(n.role)) |l| .int(l.type) else .empty,
+            Prop.heading_level => if (n.level > 0) .int(80050 + @as(i32, n.level)) else .empty,
             Prop.localized_landmark_type => if (landmark(n.role)) |l| (if (l.name) |s| .string(s) else .empty) else .empty,
             Prop.name => if (n.name.len > 0) .string(n.name) else .empty,
             Prop.help_text => if (n.description.len > 0) .string(n.description) else .empty,
