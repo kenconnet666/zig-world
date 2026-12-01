@@ -12,19 +12,20 @@ const platform = @import("platform");
 const core = @import("core");
 const panel = @import("panel");
 const args = @import("args.zig");
+const image_diff = @import("image_diff.zig");
 const Ctx = @import("main.zig").Ctx;
 
 pub const name = "ui";
-pub const summary = "无头跑界面的某一页：节点树、属性、读屏树、和 vue-tsx-pro 对照、离屏截图";
-pub const commands = .{ Pages, Tree, Node, A11y, Compare, Shot };
+pub const summary = "无头跑界面的某一页：节点树、属性、读屏树、和 vue-tsx-pro 对照（计算样式、逐像素）、离屏截图";
+pub const commands = .{ Pages, Tree, Node, A11y, Compare, Diff, Shot };
 
 const Page = panel.Page;
 
-/// 各命令共用的参数
+/// 各命令共用的参数（视口默认和 vue-tsx-pro 的截图脚本一样：1280×900、1 倍，两边直接对得上）
 const Common = struct {
-    width: f32 = 900,
-    height: f32 = 720,
-    scale: f32 = 2,
+    width: f32 = 1280,
+    height: f32 = 900,
+    scale: f32 = 1,
     theme: ?[]const u8 = null,
     hover: ?[]const u8 = null,
     press: ?[]const u8 = null,
@@ -242,29 +243,7 @@ const Shot = struct {
         defer s.destroy();
         const w: u32 = @intFromFloat(@round(a.width * a.scale));
         const h: u32 = @intFromFloat(@round(a.height * a.scale));
-        var dev: gpu.Device = undefined;
-        try dev.init(c.gpa, c.io, .{ .app_name = "zw" });
-        defer dev.deinit();
-        var frames = try gpu.FrameLoop.init(&dev);
-        defer frames.deinit(&dev);
-        const format: gpu.vk.Format = .b8g8r8a8_srgb;
-        var renderer = try gfx2d.Renderer.init(&dev, .{ .color_format = format });
-        defer {
-            dev.waitIdle();
-            renderer.deinit(&dev);
-        }
-        var target = try gpu.Image.init(&dev, .{ .width = w, .height = h, .format = format, .usage = .{ .color_attachment = true, .transfer_src = true }, .name = "zw shot" });
-        defer target.deinit(&dev);
-
-        s.canvas.begin(w, h);
-        try ui.paint(s.ui_core(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time });
-        var frame = try frames.beginOffscreen(&dev, &target);
-        const bg = s.palette.get(.background);
-        frame.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
-        try renderer.drawCanvas(&dev, &frames, &frame, &s.canvas);
-        var cap = try frames.endOffscreen(&dev, &frame);
-        defer cap.deinit(c.gpa);
-        if (dev.validationErrors() > 0) try c.err.print("验证层报了 {d} 个错误\n", .{dev.validationErrors()});
+        const full = try render(c, s, w, h);
 
         // 裁剪范围（物理像素）
         var x0: u32 = 0;
@@ -282,13 +261,8 @@ const Shot = struct {
         const cw = x1 - x0;
         const ch = y1 - y0;
         const rgba = try c.arena.alloc(u8, @as(usize, cw) * ch * 4);
-        for (0..ch) |yy| for (0..cw) |xx| {
-            const px_ = cap.rgba(@intCast(x0 + xx), @intCast(y0 + yy));
-            @memcpy(rgba[(yy * cw + xx) * 4 ..][0..4], &px_);
-        };
-        const png = try core.png.encode(c.gpa, cw, ch, rgba);
-        defer c.gpa.free(png);
-        try std.Io.Dir.cwd().writeFile(c.io, .{ .sub_path = a.out, .data = png });
+        for (0..ch) |yy| @memcpy(rgba[yy * cw * 4 ..][0 .. cw * 4], full[((y0 + yy) * w + x0) * 4 ..][0 .. cw * 4]);
+        try writePng(c, a.out, cw, ch, rgba);
         try c.out.print("{s}  {d}×{d}（物理像素，{d} 个节点）\n", .{ a.out, cw, ch, s.ui_core().nodes.items.len });
     }
 
@@ -296,6 +270,133 @@ const Shot = struct {
         return @intFromFloat(std.math.clamp(@round(v), 0, @as(f32, @floatFromInt(max))));
     }
 };
+
+const Diff = struct {
+    pub const name = "diff";
+    pub const summary = "和 vue-tsx-pro 文档站同尺寸逐像素比：出“我们 | 对面 | 差异”三联图和差异最大的区域";
+    pub const details =
+        \\  对面的截图由 vue-tsx-pro 的 scripts/docs/shot.mjs 截视口（Playwright，固定时钟、减少动效、按 --dark 选主题），
+        \\  先开着它的文档站开发服务器（pnpm -C apps/docs dev，端口 5174）；给了 --ref 时直接用那张截图。
+        \\  两边用同一个视口（--width、--height，逻辑像素）和缩放（--scale 就是浏览器的 deviceScaleFactor）。
+        \\  一个像素任一通道差超过 --tolerance 算不同；差异图里红是我们这边更深（多画了、偏深），
+        \\  蓝是对面更深（我们缺了、偏浅），其余是对面截图的淡灰底。区域：按 --cell 的格子统计，相连的差异格合成一块，
+        \\  按差异像素数从多到少列出（逻辑像素坐标）。大块的是整体错位或缺东西，零散的小块多半是字形。
+    ;
+    pub const Args = args.Merge(struct {
+        page: Page = .button,
+        url: ?[]const u8 = null,
+        ref: ?[]const u8 = null,
+        out: []const u8 = "zw-diff.png",
+        vue_root: []const u8 = "C:/Users/lionheart/IdeaProjects/vue-tsx-pro",
+        tolerance: u8 = 40,
+        cell: u16 = 16,
+        regions: u16 = 12,
+    }, Common);
+    pub const positional = .{"page"};
+    pub const docs = .{
+        .url = "对面文档站的路径（默认取这一页登记的，如 /components/button）",
+        .ref = "直接用这张截图当对面（PNG，尺寸要和视口 × 缩放一致）",
+        .out = "三联图的 PNG 路径",
+        .vue_root = "vue-tsx-pro 仓库的根目录（跑它的截图脚本）",
+        .tolerance = "一个通道差多少以内算相同（0～255）",
+        .cell = "统计区域的格子大小（物理像素）",
+        .regions = "最多列出几块区域",
+    };
+    pub const common_docs = ui_common_docs;
+    pub fn run(c: *Ctx, a: Args) !void {
+        const s = try Scene.create(c, a.page, common(a));
+        defer s.destroy();
+        const w: u32 = @intFromFloat(@round(a.width * a.scale));
+        const h: u32 = @intFromFloat(@round(a.height * a.scale));
+
+        // 对面：给了截图就用，没给就让 vue-tsx-pro 的脚本截一张视口
+        const ref_path = a.ref orelse blk: {
+            const url = a.url orelse panel.vuePath(a.page) orelse {
+                try c.err.print("这一页在 vue-tsx-pro 没有对应的页，用 --url 或 --ref 给\n", .{});
+                return error.NoReference;
+            };
+            const file = try std.fmt.allocPrint(c.arena, "{s}.ref.png", .{a.out[0 .. std.mem.lastIndexOf(u8, a.out, ".png") orelse a.out.len]});
+            const script = try std.fmt.allocPrint(c.arena, "{s}/scripts/docs/shot.mjs", .{a.vue_root});
+            const r = try std.process.run(c.gpa, c.io, .{ .argv = &.{
+                "node",
+                script,
+                url,
+                "viewport",
+                if (a.dark) "--themes=dark" else "--themes=light",
+                try std.fmt.allocPrint(c.arena, "--width={d}", .{a.width}),
+                try std.fmt.allocPrint(c.arena, "--height={d}", .{a.height}),
+                try std.fmt.allocPrint(c.arena, "--scale={d}", .{a.scale}),
+                try std.fmt.allocPrint(c.arena, "--file={s}", .{file}),
+            }, .cwd = .{ .path = a.vue_root } });
+            defer c.gpa.free(r.stdout);
+            defer c.gpa.free(r.stderr);
+            if (!r.term.success()) {
+                try c.err.print("vue-tsx-pro 的截图脚本失败（开发服务器开着吗？）：\n{s}{s}\n", .{ r.stdout, r.stderr });
+                return error.ReferenceShotFailed;
+            }
+            break :blk file;
+        };
+        const png_bytes = try std.Io.Dir.cwd().readFileAlloc(c.io, ref_path, c.arena, .limited(256 << 20));
+        const theirs = try core.png.decode(c.gpa, png_bytes);
+        defer theirs.deinit(c.gpa);
+        if (theirs.width != w or theirs.height != h) {
+            try c.err.print("尺寸不一致：对面 {d}×{d}，这边 {d}×{d}（视口 × 缩放）\n", .{ theirs.width, theirs.height, w, h });
+            return error.SizeMismatch;
+        }
+
+        const ours = try render(c, s, w, h);
+        const r = try image_diff.compare(c.gpa, .{ .width = w, .height = h, .rgba = ours }, .{ .width = w, .height = h, .rgba = theirs.rgba }, a.tolerance, a.cell);
+        defer image_diff.deinit(r, c.gpa);
+        try writePng(c, a.out, r.triptych_width, h, r.triptych);
+        // 我们这边也单独存一张（三联图太宽，看细节时和 .ref.png 并排看）
+        const ours_path = try std.fmt.allocPrint(c.arena, "{s}.ours.png", .{a.out[0 .. std.mem.lastIndexOf(u8, a.out, ".png") orelse a.out.len]});
+        try writePng(c, ours_path, w, h, ours);
+        const pct = @as(f64, @floatFromInt(r.differing)) * 100 / @as(f64, @floatFromInt(r.total));
+        try c.out.print("{s}  我们 | 对面（{s}）| 差异\n", .{ a.out, ref_path });
+        try c.out.print("不同的像素 {d} / {d}（{d:.2}%），{d} 块区域\n", .{ r.differing, r.total, pct, r.regions.len });
+        for (r.regions[0..@min(r.regions.len, a.regions)]) |g| {
+            try c.out.print("  {d},{d} {d}×{d}  {d} 像素\n", .{ px(@floatFromInt(g.x), a.scale), px(@floatFromInt(g.y), a.scale), px(@floatFromInt(g.w), a.scale), px(@floatFromInt(g.h), a.scale), g.pixels });
+        }
+    }
+};
+
+/// 离屏画这一页（不开窗口，Vulkan 画到离屏图像再读回），返回整帧 RGBA（物理像素，在 arena 里）
+fn render(c: *Ctx, s: *Scene, w: u32, h: u32) ![]u8 {
+    var dev: gpu.Device = undefined;
+    try dev.init(c.gpa, c.io, .{ .app_name = "zw" });
+    defer dev.deinit();
+    var frames = try gpu.FrameLoop.init(&dev);
+    defer frames.deinit(&dev);
+    const format: gpu.vk.Format = .b8g8r8a8_srgb;
+    var renderer = try gfx2d.Renderer.init(&dev, .{ .color_format = format });
+    defer {
+        dev.waitIdle();
+        renderer.deinit(&dev);
+    }
+    var target = try gpu.Image.init(&dev, .{ .width = w, .height = h, .format = format, .usage = .{ .color_attachment = true, .transfer_src = true }, .name = "zw shot" });
+    defer target.deinit(&dev);
+
+    s.canvas.begin(w, h);
+    try ui.paint(s.ui_core(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time });
+    var frame = try frames.beginOffscreen(&dev, &target);
+    const bg = s.palette.get(.background);
+    frame.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
+    try renderer.drawCanvas(&dev, &frames, &frame, &s.canvas);
+    var cap = try frames.endOffscreen(&dev, &frame);
+    defer cap.deinit(c.gpa);
+    if (dev.validationErrors() > 0) try c.err.print("验证层报了 {d} 个错误\n", .{dev.validationErrors()});
+    const rgba = try c.arena.alloc(u8, @as(usize, w) * h * 4);
+    for (0..h) |yy| for (0..w) |xx| {
+        rgba[(yy * w + xx) * 4 ..][0..4].* = cap.rgba(@intCast(xx), @intCast(yy));
+    };
+    return rgba;
+}
+
+fn writePng(c: *Ctx, path: []const u8, w: u32, h: u32, rgba: []const u8) !void {
+    const png = try core.png.encode(c.gpa, w, h, rgba);
+    defer c.gpa.free(png);
+    try std.Io.Dir.cwd().writeFile(c.io, .{ .sub_path = path, .data = png });
+}
 
 const ui_common_docs = common_docs;
 

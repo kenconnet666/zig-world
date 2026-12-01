@@ -20,17 +20,23 @@ const pages = struct {
 /// 文档站的页
 pub const Page = enum { material, button, icon, layout };
 
-const Info = struct { title: []const u8, group: []const u8, desc: []const u8 };
+/// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
+const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
 
 /// 每页的标题、分组、一句说明（导航按分组的先后排）
 const info = std.enums.EnumArray(Page, Info).init(.{
     .material = .{ .title = "材质面板（演示）", .group = "演示", .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
-    .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。" },
-    .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。" },
-    .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "一维布局 Flex、分隔线 Separator、滚动区域 ScrollArea，以及标题 Heading 和正文 Text。" },
+    .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
+    .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
+    .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "一维布局 Flex、分隔线 Separator、滚动区域 ScrollArea，以及标题 Heading 和正文 Text。", .vue = "/components/flex" },
 });
 
 const groups = [_][]const u8{ "基础", "布局", "演示" };
+
+/// 这一页在 vue-tsx-pro 文档站里的路径（没有对应页时是 null）
+pub fn vuePath(p: Page) ?[]const u8 {
+    return info.get(p).vue;
+}
 
 /// 宿主每帧传进来的上下文（它的形状决定新编的 DLL 能不能换上）
 pub const Ctx = struct {

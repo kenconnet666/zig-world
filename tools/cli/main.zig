@@ -84,5 +84,6 @@ fn isHelp(a: []const u8) bool {
 
 test {
     _ = args;
+    _ = @import("image_diff.zig");
     inline for (groups) |G| _ = G;
 }
