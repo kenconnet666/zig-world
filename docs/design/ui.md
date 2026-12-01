@@ -7,7 +7,7 @@
 src/ui/style/  属性模型：tokens.zig（取值）props.zig（Div 和分组、合并、类型运算）recipe.zig（配方）meta.zig（组件参数、主题类型、文档）
 src/ui/core.zig  内核 Core：节点树、合并的各层、provider、配方缓存、状态（不知道有哪些组件）
 src/ui/layout/   排版（弹性盒，移植自 Taffy）
-src/kit/theme_file.zig  主题文件（jsonc）：token 覆盖（src/ui/style/overrides.zig）+ 组件定制；Schema 在 docs/schemas
+src/kit/theme_file.zig  主题文件（jsonc）：token 覆盖（src/ui/style/overrides.zig）+ 组件定制；Schema 在 docs/theme.schema.json
 src/ui/headless.zig  无头测试：`ui.Harness` 按帧跑交互 → 构建 → 排版，模拟点击 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；文字用定宽的 `FixedText` 量
 src/kit/       组件：一个组件一个文件；root.zig 是登记表、主题类型和带组件方法的 Ui；tests.zig 是合并规则的测试
 tools/bench/ui_build.zig  构建阶段基准

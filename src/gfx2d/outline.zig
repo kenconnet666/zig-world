@@ -1,5 +1,5 @@
 //! 路径的 GPU 数据（Slug 算法，Eric Lengyel，MIT / Apache-2.0，专利已捐给公有领域；参考实现 C:\code\refs\Slug）：
-//! 曲线表（每条曲线 6 个 float）和每条路径的条带记录（格式见 shaders/canvas.slang 的 `pathCoverage`）。
+//! 曲线表（每条曲线 6 个 float）和每条路径的条带记录（格式见 canvas.slang 的 `pathCoverage`）。
 //! 只追加不删除：字形、图标加进来一次，之后每帧直接引用；渲染器每帧把新追加的尾部同步到 GPU。
 //! 移植自 world_engine `crates/canvas/src/outline.rs`。
 const std = @import("std");

@@ -1,4 +1,4 @@
-//! Z3 的手动验收和量帧：开窗口、每帧清屏（颜色随时间变）再画一个转的三角形（shaders/triangle.slang），
+//! Z3 的手动验收和量帧：开窗口、每帧清屏（颜色随时间变）再画一个转的三角形（vk_triangle.slang），
 //! 每秒打印帧率、GPU 时间、等待时间。`zig build run-vk-triangle -- [--fullscreen] [--immediate] [--seconds N] [--instances N]`；
 //! `--instances` 画 N 个三角形（每帧把实例数据写进上传环，着色器按设备地址读）。Esc 退出，F11 切全屏。
 //! 退出时打印汇总和验证层错误条数（调试构建默认开验证层 + 同步验证）。

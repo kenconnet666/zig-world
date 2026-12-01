@@ -61,7 +61,7 @@ pub fn build(b: *std.Build) void {
     check(b, check_step, platform);
     const window_log = b.addExecutable(.{
         .name = "window-log",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/window-log/main.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "platform", .module = platform }} }),
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/window_log.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "platform", .module = platform }} }),
         .use_llvm = !self_hosted,
         .use_lld = !self_hosted,
     });
@@ -85,8 +85,8 @@ pub fn build(b: *std.Build) void {
 
     // 着色器：Slang 是外部工具（用户定，二进制不进仓库，位置见 docs/environment.md），构建时编成 SPIR-V 再 @embedFile
     const slangc = b.option([]const u8, "slangc", "slangc.exe 的路径") orelse "C:\\code\\tools\\slang\\bin\\slangc.exe";
-    const vk_triangle_module = b.createModule(.{ .root_source_file = b.path("tools/vk-triangle/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu } } });
-    vk_triangle_module.addAnonymousImport("triangle.spv", .{ .root_source_file = compileShader(b, slangc, "shaders/triangle.slang") });
+    const vk_triangle_module = b.createModule(.{ .root_source_file = b.path("tools/demos/vk_triangle.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu } } });
+    vk_triangle_module.addAnonymousImport("triangle.spv", .{ .root_source_file = compileShader(b, slangc, "tools/demos/vk_triangle.slang") });
     const vk_triangle = b.addExecutable(.{ .name = "vk-triangle", .root_module = vk_triangle_module, .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_vk_triangle = b.addRunArtifact(vk_triangle);
     run_vk_triangle.addPassthruArgs();
@@ -96,7 +96,7 @@ pub fn build(b: *std.Build) void {
     const gfx2d = b.createModule(.{ .root_source_file = b.path("src/gfx2d/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text } } });
     // platform 只有实机测试用（开窗口、建交换链）
     gfx2d.addImport("platform", platform);
-    gfx2d.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "shaders/canvas.slang") });
+    gfx2d.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "src/gfx2d/canvas.slang") });
     const run_gfx2d_tests = b.addRunArtifact(b.addTest(.{ .root_module = gfx2d, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_gfx2d_tests.step);
     b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
@@ -139,27 +139,27 @@ pub fn build(b: *std.Build) void {
     demo_options.addOption(bool, "hot", hot_demo);
     demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
     // 演示的界面代码是单独的模块：程序和插件都导入它，两边的类型名一样（形状散列里有类型名）
-    const demo_panel_mod = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/panel.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } });
+    const demo_panel_mod = b.createModule(.{ .root_source_file = b.path("tools/demos/ui/panel.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit } } });
     const demo_imports: []const std.Build.Module.Import = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "core", .module = core }, .{ .name = "hot", .module = hot }, .{ .name = "panel", .module = demo_panel_mod }, .{ .name = "build_options", .module = demo_options.createModule() } };
     const demo_plugin_imports: []const std.Build.Module.Import = &.{ .{ .name = "kit", .module = kit }, .{ .name = "hot", .module = hot }, .{ .name = "panel", .module = demo_panel_mod } };
-    const ui_demo = b.addExecutable(.{ .name = "ui-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/main.zig"), .target = target, .optimize = optimize, .imports = demo_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const ui_demo = b.addExecutable(.{ .name = "ui-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/ui/main.zig"), .target = target, .optimize = optimize, .imports = demo_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_ui_demo = b.addRunArtifact(ui_demo);
     run_ui_demo.addPassthruArgs();
     run_ui_demo.setCwd(b.path("."));
-    b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/ui-demo/theme.jsonc；-Dhot=true 开热重载）").dependOn(&run_ui_demo.step);
+    b.step("run-ui-demo", "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）").dependOn(&run_ui_demo.step);
     // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）
-    const demo_panel = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path("tools/ui-demo/plugin.zig"), .target = target, .optimize = optimize, .imports = demo_plugin_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const demo_panel = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/ui/plugin.zig"), .target = target, .optimize = optimize, .imports = demo_plugin_imports }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     // 插件每次编成功后打印一行 `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：
     // 实测自己编的 exe 每次起进程 200～370 ms（刚编出的程序要被扫描）
     const notify_demo_panel = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
     notify_demo_panel.addArtifactArg(demo_panel);
     b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_panel.step);
 
-    // ─── tools/gen/schemas.zig：资源文件的 JSON Schema（生成结果进仓库 docs/schemas，类型改了手动跑） ───
+    // ─── tools/gen/schemas.zig：资源文件的 JSON Schema（生成结果进仓库 docs/，类型改了手动跑） ───
     const gen_schemas = b.addExecutable(.{ .name = "gen-schemas", .root_module = b.createModule(.{ .root_source_file = b.path("tools/gen/schemas.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "kit", .module = kit }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_gen_schemas = b.addRunArtifact(gen_schemas);
     run_gen_schemas.setCwd(b.path("."));
-    b.step("gen-schemas", "从类型重新生成 docs/schemas 里的 JSON Schema（主题……）").dependOn(&run_gen_schemas.step);
+    b.step("gen-schemas", "从类型重新生成 docs/ 里的 JSON Schema（主题……）").dependOn(&run_gen_schemas.step);
 
     const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "gfx2d", .module = gfx2d } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_bench_ui = b.addRunArtifact(bench_ui);
@@ -169,7 +169,7 @@ pub fn build(b: *std.Build) void {
     const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     b.step("bench-layout", "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_layout).step);
 
-    const canvas_demo = b.addExecutable(.{ .name = "canvas-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/canvas-demo/main.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "math", .module = math } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
+    const canvas_demo = b.addExecutable(.{ .name = "canvas-demo", .root_module = b.createModule(.{ .root_source_file = b.path("tools/demos/canvas.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "platform", .module = platform }, .{ .name = "gpu", .module = gpu }, .{ .name = "text", .module = text }, .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "math", .module = math } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     const run_canvas_demo = b.addRunArtifact(canvas_demo);
     run_canvas_demo.addPassthruArgs();
     run_canvas_demo.setCwd(b.path("."));
@@ -242,10 +242,10 @@ pub fn build(b: *std.Build) void {
     const run_nav_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = nav_oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
     b.step("test-navigation-oracle", "导航和 C++ 版 recastnavigation 的对照测试").dependOn(&run_nav_oracle_tests.step);
 
-    // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
+    // ─── SIMD 和 ECS 存储的实测（tools/bench/simd_ecs.zig） ───
     const ecs = b.addExecutable(.{
         .name = "simd-ecs",
-        .root_module = b.createModule(.{ .root_source_file = b.path("prototypes/simd-ecs/main.zig"), .target = target, .optimize = optimize }),
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/simd_ecs.zig"), .target = target, .optimize = optimize }),
         .use_llvm = !self_hosted,
         .use_lld = !self_hosted,
     });

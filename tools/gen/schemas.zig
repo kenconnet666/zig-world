@@ -4,7 +4,7 @@ const std = @import("std");
 const kit = @import("kit");
 
 const outputs = .{
-    .{ "docs/schemas/theme.schema.json", kit.theme_file.writeSchema },
+    .{ "docs/theme.schema.json", kit.theme_file.writeSchema },
 };
 
 pub fn main(init: std.process.Init) !void {

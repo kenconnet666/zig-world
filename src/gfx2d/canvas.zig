@@ -136,7 +136,7 @@ pub const ImageView = struct {
     }
 };
 
-/// 一个图元，和着色器 shaders/canvas.slang 里的 `Prim` 一一对应（128 字节）。渲染器整块上传，不读里面的值
+/// 一个图元，和着色器 canvas.slang 里的 `Prim` 一一对应（128 字节）。渲染器整块上传，不读里面的值
 pub const Prim = extern struct {
     rect: [4]f32 = @splat(0),
     clip: [4]f32 = @splat(0),

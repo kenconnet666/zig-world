@@ -1,0 +1,13 @@
+// 界面演示的主题：`zig build run-ui-demo -- --theme tools/demos/ui/theme.jsonc`，演示开着时改这里、保存就生效。
+{
+  "$schema": "../../../docs/theme.schema.json",
+  "name": "demo",
+  "tokens": {
+    "colors": {
+      "accent": "#3e63dd",
+    },
+  },
+  "components": {
+    "card": { "look": { "radius": { "all": "lg" } } },
+  },
+}

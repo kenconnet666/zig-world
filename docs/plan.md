@@ -32,7 +32,7 @@
 | 组件写法原型（`prototypes/ui-sketch`，约 1650 行） | 配方、档位、组合档位、默认值层、上下文、主题定制、虚拟化都用参数结构体 + 编译期反射做到，不需要宏；写错部件名、档位、token、漏写文档都是编译错误 |
 | 构建阶段性能（同一原型，ReleaseFast） | 1000 个按钮 0.09 ms、1 万行文字 0.48 ms，每帧 0 次分配（Rust 版 1.83 ms / 8.97 ms，口径不同，见原型 DESIGN.md §3.1） |
 | ECS 列存储（`C:\code\lang-bench\zig\ecs-storage`） | 和 Rust 一样快（同一个 LLVM）；快慢主要取决于分配方式 |
-| 原型式 ECS + SIMD（`prototypes/simd-ecs`） | 组件集合编译期已知时完全列存、没有类型擦除；`@Vector` 剔除比普通循环快 2.7 倍，积分受内存带宽限制（约 33 GB/s） |
+| 原型式 ECS + SIMD（`tools/bench/simd_ecs.zig`） | 组件集合编译期已知时完全列存、没有类型擦除；`@Vector` 剔除比普通循环快 2.7 倍，积分受内存带宽限制（约 33 GB/s） |
 
 已知的代价：没有内存安全保证（靠约定、句柄加代数、调试分配器）；语言和标准库每个版本都有破坏性变化（锁 0.17.1）；Windows 上安装步骤复制 exe 很慢（开发时绕开）。
 
@@ -96,14 +96,15 @@ pub const Buffer = impl.Buffer;
 zig-world/
   build.zig  build.zig.zon  AGENTS.md
   docs/          plan.md third-party.md conventions.md environment.md design/ research/
-  src/           core/ math/ platform/ gpu/ text/ image/ gfx2d/ ecs/ ui/ kit/ scene/ render/ hot/
+  src/           core/ math/ platform/ gpu/ text/ image/ gfx2d/ ecs/ ui/ kit/ kernel/ scene/ render/ hot/
+                 physics/ manifold/ navigation/（移植来的库）
   apps/          editor/ docs/
-  tools/         bench/ gen/（vk.xml → Zig 绑定、Unicode 数据 → 表、Taffy 用例 → 测试）
-  shaders/       Slang 源码
+  tools/         demos/（手动验收的演示） bench/ gen/（vk.xml → Zig 绑定、类型 → JSON Schema）
   third_party/   克隆进来的源码和数据，每个目录一个 UPSTREAM.md
   assets/        主题、字体、图标
-  prototypes/    原型（simd-ecs），对应的正式模块做完后删（ui-sketch 已搬进 src/ui、src/kit 并删掉）
 ```
+
+Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），构建时用 slangc 编成 SPIR-V 嵌进去（自己定的：一个组件一个文件夹讲完）。
 
 ## 4. 阶段（天数都是估计）
 
@@ -142,7 +143,7 @@ zig-world/
 - 验收：4K 全屏 120 Hz 清屏 + 三角形，帧时间稳定；验证层 0 报错。
 - [x] 绑定：`tools/gen/vk`（自己写的 XML 解析 + 选取 + 生成）从 `third_party/vulkan/vk.xml` 生成 `src/gpu/vulkan/vk.zig`（核心 1.4 + 20 个扩展，1 万行，生成结果进仓库、两次生成完全一致）；结构体大小对照 C 头文件；加载器（vulkan-1.dll → vkGetInstanceProcAddr → 三张函数表）在真驱动上建了实例。
 - [x] 设备（调试构建默认开验证层 + 同步验证、错误计数）、交换链（FIFO_LATEST_READY）、帧循环（两帧并行、时间线信号量、GPU 时间戳）。实测（`run-vk-clear -- --fullscreen`，调试构建、开验证层）：4K 全屏稳定 120 fps，帧间隔中位数 8.320 ms、p99 8.953 ms，清屏 GPU 0.024 ms，验证层 0 报错。
-- [x] 三角形：`shaders/triangle.slang` 构建时用 slangc 编 SPIR-V（一个模块两个入口）、`@embedFile`；管线不建 ShaderModule（maintenance5），共用设备的管线布局（128 字节推送常量）。实测（`run-vk-triangle -Doptimize=fast -- --fullscreen --seconds 25`）：4K 帧间隔中位数 8.334 ms、p99 9.218 ms，GPU 0.031 ms；开局约 7 秒处有一次掉帧（112 fps，调试 / 发布、开关验证层都在同一时刻，推测是 DWM 把全屏窗口切到独立翻转，待用 PresentMon 核实），之后稳定 120 fps；量的时候 IDE、QQ、微信开着，偶尔掉单帧。调试构建开验证层（含同步验证）0 报错。
+- [x] 三角形：`tools/demos/vk_triangle.slang` 构建时用 slangc 编 SPIR-V（一个模块两个入口）、`@embedFile`；管线不建 ShaderModule（maintenance5），共用设备的管线布局（128 字节推送常量）。实测（`run-vk-triangle -Doptimize=fast -- --fullscreen --seconds 25`）：4K 帧间隔中位数 8.334 ms、p99 9.218 ms，GPU 0.031 ms；开局约 7 秒处有一次掉帧（112 fps，调试 / 发布、开关验证层都在同一时刻，推测是 DWM 把全屏窗口切到独立翻转，待用 PresentMon 核实），之后稳定 120 fps；量的时候 IDE、QQ、微信开着，偶尔掉单帧。调试构建开验证层（含同步验证）0 报错。
 - [x] 显存分配（`core.OffsetAllocator` 切 256 MiB 块、超过半块单独分配、留一个空块、排除 AMD 特殊内存）、缓冲（都能取设备地址）、`submitAndWait`、帧上传环（用超了临时开块、下一轮翻倍）、按时间线值的延迟销毁。实测（发布构建）：40 万个三角形、每帧上传 12.5 MB 到 CPU 可写的显存，稳定 120 fps，GPU 0.19 ms。
 - [x] bindless 表（用户 2026-11-24 定先用描述符索引：一个集、采样图像 / 采样器 / 存储图像三个大数组，并进共用管线布局，释放的槽位走延迟销毁）、图像和贴图上传（中转缓冲）、采样器；演示里的三角形按下标采样棋盘贴图（截图看过）。
 - [x] 管线缓存（核对头里的厂商 / 设备 / 驱动 UUID，写临时文件再改名；实测第一次存 6 KiB、第二次启动读回）、截图（`FrameLoop.requestCapture` → 回读缓冲 → BGRA，演示 `--capture x.bmp`）。进程内 Slang 在 Z7。Z3 完成。
@@ -166,7 +167,7 @@ zig-world/
 - 渲染：从 `world-render2d` 移植（实例化矩形、圆角 SDF、边框、阴影、图片），Slug 矢量文字（参考 `C:\code\refs\Slug` 和 C# 版着色器）。
 - 验收：截图和 Rust 版逐像素比较（容差内）；一万行文字绘制录制 < 1 ms。
 - [x] 画布（`src/gfx2d/`）：矩形（圆角、边框、线性渐变、光带）、水波纹、线段、横 / 竖条带、扇区和圆弧、阴影、路径（Slug）、旋转路径、位图（object-fit、缩放平移、直角旋转、圆角）；变换和裁剪栈、录制时剔除、`visible` 整行剔除。
-- [x] 渲染（`render.zig` + `shaders/canvas.slang`）：一次实例化绘制；路径数据只追加同步、放不下翻倍换缓冲。位图改成 bindless sRGB 贴图 + 硬件采样（自己定的：贴图存“线性预乘后编码成 sRGB”，解码即线性预乘色，和 Rust 版手算的结果一致，省掉着色器里的四次取像素和 pow）。
+- [x] 渲染（`render.zig` + `canvas.slang`）：一次实例化绘制；路径数据只追加同步、放不下翻倍换缓冲。位图改成 bindless sRGB 贴图 + 硬件采样（自己定的：贴图存“线性预乘后编码成 sRGB”，解码即线性预乘色，和 Rust 版手算的结果一致，省掉着色器里的四次取像素和 pow）。
 - [x] 验收（本机）：world_engine `render2d` 的三个实机像素测试（图表图元和条带接缝、位图、水波纹）移植过来，断言的像素值和 Rust 版一致，全过、验证层 0 报错；一万行文字在滚动区里录制（按行剔除）中位数 0.198 ms（ReleaseFast，`zig build run-canvas-demo -- --bench`；不按行、逐字形剔除是 16.7 ms，花在演示里逐字查哈希表上，整形做完后字形串会缓存）。演示场景 2560×1400 下 GPU 0.2 ms。
 - [ ] 离屏快照（Rust 版的 `capture_offscreen` / `render_snapshot`，导出图片用）、COLR v1 要的径向 / 锥形渐变：用到时加。
 
@@ -202,7 +203,7 @@ zig-world/
 - [x] 无头测试工具（`ui.Harness`）：不开窗口按帧跑交互 → 构建 → 排版，模拟悬停 / 点击 / 滚轮 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；
   文字用定宽的 `FixedText` 量（位置确定）。第一个用例就抓到输入框点清除时节点读到已清掉的文字（已修）。
 - [x] 主题 jsonc（`kit.LoadedTheme`）：token 覆盖（颜色、字号、间距、圆角、阴影……只写要改的档位，同 vue-tsx-pro 的 defineTheme）+ 组件定制（就是 `kit.Theme`）；
-  写错报路径和行列号；JSON Schema 由类型生成（`zig build gen-schemas` → docs/schemas）。演示 `--theme` 热改：解析 0.5～0.8 ms，发现文件变化到画出来 8.5 ms（一帧）。
+  写错报路径和行列号；JSON Schema 由类型生成（`zig build gen-schemas` → docs/theme.schema.json）。演示 `--theme` 热改：解析 0.5～0.8 ms，发现文件变化到画出来 8.5 ms（一帧）。
   换了取值表时跨帧复用的排版全部失效（散列种子带着排版用到的取值表）。
 - [x] 无障碍树（`ui.a11y`，平台无关）：有语义的节点进树（角色、标签、实时区域、能聚焦、文字叶子），纯布局容器折叠；按钮这类名字取自内容；
   浮层挂在窗口后面、模态时只留模态和更高层；可见范围和 offscreen、动作、命中；`diff` 给出增删改和焦点变化（移植自 world_engine 的规则）。
@@ -263,4 +264,4 @@ zig-world/
 
 
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
-  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航 → 组件库。
+  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（进行中：N1 Recast 2026-12-01 完成，见 design/navigation.md）→ 组件库。
