@@ -95,11 +95,14 @@ pub fn checkPart(comptime P: type) void {
     if (!@hasDecl(P, "component")) @compileError(@typeName(P) ++ ": 缺少 pub const component");
 }
 
-/// 从合并好的组件参数里取出档位选择：参数里的外观字段是可空的，没写的用 Look 的默认值
+/// 从合并好的组件参数里取出档位选择：参数里的外观字段是可空的，没写的用 Look 的默认值。
+/// 参数里没有的档位是组件自己定的（如按钮的 shape：由调的是 Button 还是 IconButton 决定），取默认值、由组件再改
 pub fn lookOf(comptime Look: type, merged: anytype) Look {
     var out: Look = .{};
     inline for (@typeInfo(Look).@"struct".field_names) |name| {
-        if (@field(merged, name)) |v| @field(out, name) = v;
+        if (@hasField(@TypeOf(merged), name)) {
+            if (@field(merged, name)) |v| @field(out, name) = v;
+        }
     }
     return out;
 }

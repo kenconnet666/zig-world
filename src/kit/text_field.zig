@@ -6,6 +6,7 @@ const std = @import("std");
 const ui = @import("ui");
 const Ui = @import("root.zig").Ui;
 const button = @import("button.zig");
+const lucide = @import("lucide.zig");
 
 pub const Part = enum {
     root,
@@ -100,8 +101,8 @@ pub fn textField(u: *Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     if ((m.clearable orelse false) and text.items.len > 0) {
         // 组件给清除按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；
         // button 再叠它自己的主题、provider 和配方
-        const clear_props = el.sub(.clear, .{ .variant = .ghost, .tone = .neutral, .icon = .close, .size = .sm });
-        ids.clear = u.button(u.t(.clear), clear_props).id;
+        const clear_props = el.sub(.clear, .{ .size = .sm });
+        ids.clear = u.iconButton(u.t(.clear), &lucide.x, clear_props).id;
     }
     return r;
 }

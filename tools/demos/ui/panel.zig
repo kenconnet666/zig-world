@@ -12,7 +12,7 @@ pub const Ctx = struct {
     /// `--page <名字>`：显示哪一页（组件对照页和 vue-tsx-pro 文档站同一节的示例一致，截图并排比）
     page: Page = .material,
 
-    pub const Page = enum { material, icons };
+    pub const Page = enum { material, icons, buttons };
 
     /// 热重载卸旧插件之前（宿主调）：清掉界面内核里指着插件代码和常量的东西
     pub fn pluginUnloading(c: *Ctx) void {
@@ -90,6 +90,47 @@ pub fn update(app: *App, ctx: *Ctx) void {
     switch (ctx.page) {
         .material => material(app, ctx),
         .icons => icons(ctx),
+        .buttons => buttons(ctx),
+    }
+}
+
+/// 对照 vue-tsx-pro 文档站 /components/button 的"样式""色调""尺寸""不可用""加载中""图标按钮"
+fn buttons(ctx: *Ctx) void {
+    const u = ctx.ui;
+    const c = u.card(.{ .title = "按钮", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto, .gap = .lg } });
+    defer c.end();
+    const L = kit.lucide;
+    const variants = .{ .solid, .soft, .surface, .outline, .ghost, .link };
+    {
+        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        defer r.end();
+        inline for (variants) |v| _ = u.button(@tagName(v), .{ .variant = v });
+    }
+    inline for (.{ .neutral, .accent, .info, .success, .warning, .danger }) |t| {
+        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        defer r.end();
+        inline for (variants) |v| _ = u.button(@tagName(t), .{ .variant = v, .tone = t });
+    }
+    {
+        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        defer r.end();
+        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| _ = u.button(@tagName(s), .{ .size = s, .icon = &L.plus });
+        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| _ = u.iconButton("设置", &L.settings, .{ .size = s, .variant = .soft });
+    }
+    {
+        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        defer r.end();
+        inline for (variants) |v| _ = u.button(@tagName(v), .{ .variant = v, .disabled = true });
+        _ = u.button("提交", .{ .disabled = true, .focusable_when_disabled = true });
+        _ = u.button("保存", .{ .loading = true });
+        _ = u.button("下载", .{ .icon = &L.download, .icon_end = &L.chevron_down, .variant = .outline, .tone = .neutral });
+    }
+    {
+        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        defer r.end();
+        inline for (.{ &L.pencil_line, &L.copy, &L.settings, &L.ellipsis, &L.star, &L.trash_2 }) |v| _ = u.iconButton("图标", v, .{});
+        _ = u.iconButton("编辑", &L.pencil_line, .{ .variant = .solid, .tone = .accent });
+        _ = u.iconButton("删除", &L.trash_2, .{ .tone = .danger });
     }
 }
 

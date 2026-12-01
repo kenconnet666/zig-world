@@ -527,7 +527,12 @@ pub fn El(comptime C: type) type {
             p.* = n.props.*;
             props.apply(p, extra.*);
             n.props = p;
+            // 交互状态按新属性重算，组件设的（不可用、选中、打开）保留
+            const keep = n.flags;
             n.flags = el.core.flagsFor(n.id, p);
+            n.flags.disabled = keep.disabled;
+            n.flags.selected = keep.selected;
+            n.flags.open = keep.open;
         }
 
         pub fn setDisabled(el: Self, disabled: bool) void {

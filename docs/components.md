@@ -70,7 +70,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 
 | 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
 |---|---|---|---|---|
-| [ ] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | |
+| [ ] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | 对齐（除波纹）：尺寸（md 32、xs 24、lg 36、内边距 0.25em / 1em、链接不撑高、图标按钮方形）、36 条样式 × 色调的颜色（亮色逐个和文档站的计算值比过）、焦点环 2px 离边 2px 只在键盘时画、过渡 120ms、不可用半透明 + not-allowed、`focusable_when_disabled`、加载（立即忙碌和拦点击，转圈 0.2 秒延迟、至少 0.5 秒，内容透明保留宽度）、Enter / 空格、图标按钮在按钮组里用强调色。写法不同：没有 content 部件、占满宽度直接写 layout.width。待做：波纹；字重 500 等整形（简单文字后端只按默认字重画） |
 | [ ] | LinkButton、IconLinkButton | `base/LinkButton.tsx`、`IconLinkButton.tsx`、`Link.tsx` | 外部链接图标、右键菜单 | |
 | [ ] | ButtonGroup | `base/ButtonGroup.tsx` | 相邻边框只占一道接缝；组就是 provider（原型已验证） | |
 | [ ] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | |

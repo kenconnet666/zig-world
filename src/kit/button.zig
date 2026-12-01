@@ -1,33 +1,52 @@
-//! 按钮。外观 = variant × tone × size × radius，对应 vue-tsx-pro 的 Button。
+//! 按钮家族：Button（有文字）和 IconButton（只有图标，宽高相等）。对照 vue-tsx-pro base/Button、IconButton、button-core
+//!（各状态的计算样式和属性导出在 docs/components/button/）。
 //!
-//!   if (ui.button("保存", .{ .icon = .save }).clicked) save();
-//!   _ = ui.button("删除", .{ .tone = .danger, .variant = .soft, .layout = .{ .padding = .{ .x = .xl } } });
+//!   if (ui.button("保存", .{ .icon = &kit.lucide.check }).clicked) save();
+//!   _ = ui.button("删除", .{ .tone = .danger, .variant = .soft });
+//!   _ = ui.iconButton("设置", &kit.lucide.settings, .{});            // 读屏名称必填
 //!
-//! 参数叠的顺序：主题的 button → provider（含 ButtonGroup）→ 调用方写的；角色、忙碌、禁用由按钮自己管。
+//! 外观 = variant（样式）× tone（色调）× size（字号档，内部尺寸按 em 跟着缩放）× radius（圆角）× shape（有文字 / 方形）。
+//! 参数叠的顺序：主题的 button → provider（含 ButtonGroup）→ 调用方写的；角色、忙碌、不可用由按钮自己管。
+//!
+//! 行为（和网页的原生按钮一致，内核实现）：Enter 按下就触发、空格松开才触发；键盘移来的焦点才画焦点环；
+//! 不可用时光标是 not-allowed。按钮自己管的：
+//! - disabled：不可用，不能聚焦（原生 disabled）；focusable_when_disabled 时仍可聚焦、点击无效（aria-disabled）
+//! - loading：点击无效、焦点保留、读屏得知忙碌（立即）；转圈延迟 0.2 秒出现、出现后至少 0.5 秒（防闪），
+//!   转圈时内容透明但保留宽度和读屏名称
+//!
+//! 和 vue-tsx-pro 的不同（写法）：没有包住图标和文字的 content 部件（加载时直接把各部件设成透明）；
+//! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）。还没做：按下的波纹。
 const ui = @import("ui");
 const Ui = @import("root.zig").Ui;
+const icon_mod = @import("icon.zig");
+const delayed_loading = @import("delayed_loading.zig");
+const lucide = @import("lucide.zig");
 
 pub const Part = enum {
     root,
     icon,
     label,
     icon_end,
+    /// 转圈的容器（盖满按钮、居中）
     spinner,
+    spinner_icon,
     pub const component = "button";
 };
 
 pub const Variant = enum { solid, soft, surface, outline, ghost, link };
 pub const Tone = enum { neutral, accent, info, success, warning, danger };
 /// 字号档位；inherit 表示跟着上下文
-pub const Size = enum { inherit, xs, sm, md, lg };
-pub const Icon = enum { save, close, search, play, plus, trash };
+pub const Size = enum { inherit, xs, sm, md, lg, xl };
+/// 有文字的按钮 / 只有图标的方形按钮
+pub const Shape = enum { text, square };
 
-/// 档位（配方的选择）：字段的默认值就是组件自己的默认外观
+/// 档位（配方的选择）：字段的默认值就是 Button 的默认外观（IconButton 另给 ghost + neutral）
 pub const Look = struct {
     variant: Variant = .solid,
     tone: Tone = .accent,
     size: Size = .inherit,
     radius: ui.Radius = .md,
+    shape: Shape = .text,
 };
 
 pub const Own = struct {
@@ -35,54 +54,69 @@ pub const Own = struct {
     tone: ?Tone = null,
     size: ?Size = null,
     radius: ?ui.Radius = null,
-    icon: ?Icon = null,
-    icon_end: ?Icon = null,
+    /// 文字前的图标
+    icon: ?*const ui.Vector = null,
+    /// 文字后的图标
+    icon_end: ?*const ui.Vector = null,
     disabled: ?bool = null,
+    focusable_when_disabled: ?bool = null,
     loading: ?bool = null,
 };
 
 pub const docs = .{
-    .variant = "样式：solid 实底、soft 浅底、surface 浅底加描边、outline 描边、ghost 悬停才有底、link 像链接",
+    .variant = "样式：solid 实底（一组里最多一个）、soft 浅底、surface 浅底加描边、outline 描边、ghost 悬停才有底、link 像链接",
     .tone = "色调，与 Badge、Alert 同一套",
     .size = "字号档位，内部尺寸随之缩放；不写时跟上下文",
     .radius = "圆角",
-    .icon = "文字前的图标",
+    .icon = "文字前的图标（`&kit.lucide.plus`）",
     .icon_end = "文字后的图标",
-    .disabled = "禁用：不响应点击",
-    .loading = "加载中：显示转圈、文字透明但保留宽度，点击无效",
+    .disabled = "不可用：不能聚焦、点击无效",
+    .focusable_when_disabled = "不可用时仍可聚焦（点击无效）：要用 Tooltip 说明为什么不能点，或者在一组键盘导航里不希望焦点跳过它",
+    .loading = "加载中：点击无效、焦点保留、读屏得知忙碌；转圈延迟出现，内容透明但保留宽度",
 };
 
-/// 按钮自己管的：角色、忙碌（跟着 loading）、禁用（跟着 disabled / loading）
-pub const managed = .{ .root = .{ .a11y = .{ .role, .busy }, .input = .{.disabled} } };
+/// 按钮自己管的：角色、忙碌（跟着 loading）、读屏名称、不可用（跟着 disabled）
+pub const managed = .{ .root = .{ .a11y = .{ .role, .busy, .label }, .input = .{ .disabled, .focus_when_disabled } } };
 
 pub const Props = ui.PropsOf(@This());
+
+/// ButtonGroup 提供的标记：组里的按钮外观要一致，IconButton 在组里也用 Button 的默认色调（拆分按钮的两半同色）
+pub const InGroup = struct {};
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = .{
-            .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .gap = .sm, .height = .control, .padding = .{ .x = .lg } },
+            // 高度：控件高度（和最小可点区域取大）；上下 0.25em、左右 1em；超出圆角的部分裁掉（波纹）
+            .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .gap = .sm, .min_height = .control, .padding = .{ .y = .xs, .x = .lg }, .overflow = .clip },
             .look = .{ .border = .{ .width = .xxs, .color = .transparent } },
-            .text = .{ .weight = .medium },
+            .text = .{ .weight = .medium, .line_height = .tight, .wrap = .off },
             .input = .{ .focusable = .on, .cursor = .pointer },
             .a11y = .{ .role = .button },
             .motion = .{ .transition = .colors, .duration = .fast },
             .states = .{ .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
-        // 图标是装饰：读屏只念文字（不然清除按钮会念成“close 清除”）
-        .icon = .{ .layout = .{ .height = .sm }, .a11y = .{ .hidden = .on } },
-        .icon_end = .{ .layout = .{ .height = .sm }, .a11y = .{ .hidden = .on } },
-        .spinner = .{ .layout = .{ .height = .sm } },
+        // 图标是装饰：读屏只念文字
+        .icon = icon_mod.box,
+        .icon_end = icon_mod.box,
+        .spinner = .{ .layout = .{ .position = .absolute, .inset = .{ .all = .none }, .direction = .row, .align_items = .center, .justify = .center }, .a11y = .{ .hidden = .on } },
+        .spinner_icon = spin: {
+            var d = icon_mod.box;
+            d.motion.spin = .on;
+            break :spin d;
+        },
     },
     .variants = .{
-        .variant = .{ .link = .{ .root = .{ .layout = .{ .height = .auto, .padding = .{ .x = .none } }, .states = .{ .hover = .{ .decoration = .underline } } } } },
+        .variant = .{ .link = .{ .root = .{ .layout = .{ .min_height = .auto, .padding = .{ .x = .none } }, .states = .{ .hover = .{ .decoration = .underline } } } } },
         .size = ui.axisTable(Part, .root, "text", "size", Size),
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
+        .shape = .{ .square = .{ .root = .{ .layout = .{ .width = .control, .padding = .{ .x = .none }, .shrink = .off } } } },
     },
     .compound = &tone_compounds,
 };
 
-/// 样式 × 色调 36 条：按 token 命名规律编译期生成（vue-tsx-pro 里手写 36 条）；少一个 token 编译不过
-const tone_compounds = blk: {
+/// 样式 × 色调 36 条：按 token 命名规律编译期生成（vue-tsx-pro 里手写 36 条）；少一个 token 编译不过。
+/// 中性色调没有自己的一组：实底用反色表面、浅底用填充；surface 的底是表面色，outline / ghost 悬停用填充的悬停色
+pub const tone_compounds = blk: {
     const C = ui.Recipe(Part, Look).Compound;
     var list: [@typeInfo(Variant).@"enum".field_names.len * @typeInfo(Tone).@"enum".field_names.len]C = undefined;
     var i = 0;
@@ -92,12 +126,14 @@ const tone_compounds = blk: {
                 return @field(ui.Color, t ++ suffix);
             }
         }.c;
+        const neutral = @field(Tone, t) == .neutral;
+        const hover_over_nothing: ui.Color = if (neutral) .fill_hover else tok("_soft");
         const root: ui.KitDiv = switch (@field(Variant, v)) {
             .solid => .{ .look = .{ .background = tok(""), .foreground = tok("_contrast") }, .states = .{ .hover = .{ .background = tok("_hover") } } },
             .soft => .{ .look = .{ .background = tok("_soft"), .foreground = tok("_text") }, .states = .{ .hover = .{ .background = tok("_soft_hover") } } },
-            .surface => .{ .look = .{ .background = tok("_soft"), .foreground = tok("_text"), .border = .{ .color = tok("_border") } }, .states = .{ .hover = .{ .background = tok("_soft_hover") } } },
-            .outline => .{ .look = .{ .background = .transparent, .foreground = tok("_text"), .border = .{ .color = tok("_border") } }, .states = .{ .hover = .{ .background = tok("_soft") } } },
-            .ghost => .{ .look = .{ .background = .transparent, .foreground = tok("_text") }, .states = .{ .hover = .{ .background = tok("_soft") } } },
+            .surface => .{ .look = .{ .background = if (neutral) .surface else tok("_soft"), .foreground = tok("_text"), .border = .{ .color = tok("_border") } }, .states = .{ .hover = .{ .background = tok("_soft_hover") } } },
+            .outline => .{ .look = .{ .background = .transparent, .foreground = tok("_text"), .border = .{ .color = tok("_border") } }, .states = .{ .hover = .{ .background = hover_over_nothing } } },
+            .ghost => .{ .look = .{ .background = .transparent, .foreground = tok("_text") }, .states = .{ .hover = .{ .background = hover_over_nothing } } },
             .link => .{ .look = .{ .foreground = tok("_text") } },
         };
         list[i] = .{ .when = .{ .variant = @field(Variant, v), .tone = @field(Tone, t) }, .parts = .{ .root = root } };
@@ -106,18 +142,201 @@ const tone_compounds = blk: {
     break :blk list;
 };
 
-/// 加载中：文字透明但保留占位
-const hidden_label: ui.KitDiv = .{ .look = .{ .opacity = .hidden } };
+/// 转圈时内容透明但保留占位和读屏名称（不用"隐藏"，那样读屏也读不到）
+const hidden: ui.KitDiv = .{ .look = .{ .opacity = .hidden } };
 
+/// 有文字的按钮
 pub fn button(u: *Ui, label: []const u8, o: Props) ui.Response {
     const m = u.resolve(@This(), o);
-    const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    return render(u, label, m, ui.lookOf(Look, m), m.icon, label, m.icon_end);
+}
+
+/// 只有图标的按钮：方形，`label` 是读屏念的名称（必填）。默认 ghost + 中性色（工具栏、卡片角上的次要操作：
+/// 一排图标不会满屏品牌色）；在 ButtonGroup 里用 Button 的默认色调
+pub fn iconButton(u: *Ui, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
+    const m = u.resolve(@This(), o);
+    var look = ui.lookOf(Look, m);
+    look.shape = .square;
+    if (m.variant == null) look.variant = .ghost;
+    if (m.tone == null and u.core.inject(InGroup) == null) look.tone = .neutral;
+    return render(u, label, m, look, v, null, null);
+}
+
+fn render(u: *Ui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
+    const el = u.open(@This(), name, &m, u.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
+    const disabled = m.disabled orelse false;
     const loading = m.loading orelse false;
-    el.setDisabled((m.disabled orelse false) or loading);
-    if (m.icon) |i| el.leaf(.icon, @tagName(i));
-    el.leafWith(.label, label, if (loading) &hidden_label else null);
-    if (m.icon_end) |i| el.leaf(.icon_end, @tagName(i));
-    if (loading) el.leaf(.spinner, u.t(.loading));
-    return el.response();
+    const soft_disabled = disabled and (m.focusable_when_disabled orelse false);
+    // 受管的根属性：忙碌（立即）、读屏名称（只有图标时）、不可用但可聚焦
+    if (loading or soft_disabled or text == null) {
+        var d: ui.KitDiv = .{};
+        if (loading) d.a11y.busy = .on;
+        if (soft_disabled) d.input.focus_when_disabled = .on;
+        if (text == null) d.a11y.label = name;
+        el.setDisabled(disabled);
+        el.patchRoot(&d);
+    } else el.setDisabled(disabled);
+    const spinning = delayed_loading.shown(u, el.id(), loading);
+    const content: ?*const ui.KitDiv = if (spinning) &hidden else null;
+    if (lead) |v| el.vectorLeaf(.icon, v, content);
+    if (text) |t| el.leafWith(.label, t, content);
+    if (trail) |v| el.vectorLeaf(.icon_end, v, content);
+    if (spinning) {
+        const s = el.child(.spinner, "");
+        defer s.close();
+        s.vectorLeaf(.spinner_icon, &lucide.loader_circle, null);
+    }
+    var r = el.response();
+    // 加载中：点击无效（焦点保留、悬停照常）
+    if (loading) r.clicked = false;
+    return r;
+}
+
+// ───────────── 测试（数字和 vue-tsx-pro 文档站量到的对照：docs/components/button/*.json） ─────────────
+
+const std = @import("std");
+const kit = @import("root.zig");
+const testing = std.testing;
+
+const Demo = struct {
+    clicks: u32 = 0,
+    blocked: u32 = 0,
+    loading: bool = false,
+
+    fn build(u: *Ui, d: *Demo) void {
+        // 横排，不拉伸（无头工具的根是纵向弹性盒，直接放在根下的按钮会被拉满宽，同 CSS 的 flex 项）
+        const row_props: Row.Props = .{};
+        const row = u.open(Row, "", &row_props, u.recipeParts(@TypeOf(Row.recipe), &Row.recipe, .{}));
+        defer row.close();
+        if (u.button("取消", .{ .variant = .outline, .tone = .neutral }).clicked) d.clicks += 1;
+        if (u.button("提交", .{ .disabled = true }).clicked) d.blocked += 1;
+        if (u.button("注销", .{ .disabled = true, .focusable_when_disabled = true }).clicked) d.blocked += 1;
+        if (u.button("保存", .{ .loading = d.loading, .icon = &lucide.check }).clicked) d.clicks += 1;
+        _ = u.button("link", .{ .variant = .link });
+        _ = u.button("xs", .{ .size = .xs });
+        _ = u.button("lg", .{ .size = .lg });
+        _ = u.iconButton("设置", &lucide.settings, .{});
+        const g = u.buttonGroup(.{});
+        defer g.end();
+        _ = u.iconButton("更多", &lucide.ellipsis, .{});
+    }
+};
+
+const test_theme: kit.Theme = .{};
+
+const Row = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "test_row";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {};
+    pub const docs = .{};
+    pub const Props = ui.PropsOf(@This());
+    pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{ .base = .{ .root = .{ .layout = .{ .direction = .row, .align_items = .start, .gap = .sm } } } };
+};
+
+fn q(text: []const u8) ui.Query {
+    return .{ .component = "button", .part = "root", .text = text };
+}
+
+test "按钮：尺寸和 vue-tsx-pro 一致（md 32 高、内边距 3.5 / 14、xs 24、lg 36、链接不撑高、图标按钮方形）" {
+    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer u.deinit();
+    var d: Demo = .{};
+    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    try h.frame();
+    // 无头工具的字：中文 1em 宽、行高 1.25em；"取消" 28 + 左右内边距 14 × 2 + 边框 1 × 2 = 58（文档站量到 58×32）
+    const cancel = try h.get(q("取消"));
+    try testing.expectEqual(@as(f32, 58), cancel.box.w);
+    try testing.expectEqual(@as(f32, 32), cancel.box.h);
+    try testing.expectEqual(@as(f32, 24), (try h.get(q("xs"))).box.h);
+    try testing.expectEqual(@as(f32, 36), (try h.get(q("lg"))).box.h);
+    // 链接：没有最小高度、没有左右内边距：17.5 + 3.5 × 2 + 2 = 26.5（文档站 24.8×26.5，宽度差在字形）。
+    // 排版把盒子取整到物理像素（无头工具缩放 1 → 27；这台机器 200% 缩放时是正好 53），浏览器保留小数、绘制时再对齐
+    const link = try h.get(q("link"));
+    try testing.expectEqual(@as(f32, 27), link.box.h);
+    try testing.expectEqual(@as(f32, 4 * 7 + 2), link.box.w);
+    const gear = try h.get(q("设置"));
+    try testing.expectEqual(@as(f32, 32), gear.box.w);
+    try testing.expectEqual(@as(f32, 32), gear.box.h);
+    // 图标 1em
+    const icon = try h.get(.{ .component = "button", .part = "icon" });
+    try testing.expectEqual(@as(f32, 14), icon.box.w);
+}
+
+test "按钮：外观（outline 中性的悬停是填充悬停色、图标按钮默认 ghost 中性、在按钮组里用强调色）" {
+    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer u.deinit();
+    var d: Demo = .{};
+    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    try h.frame();
+    const cancel = (try h.get(q("取消"))).node.props;
+    try testing.expectEqual(ui.Color.transparent, cancel.look.background);
+    try testing.expectEqual(ui.Color.fill_hover, cancel.states.hover.background);
+    try testing.expectEqual(ui.Color.neutral_border, cancel.look.border.color);
+    const gear = (try h.get(q("设置"))).node.props;
+    try testing.expectEqual(ui.Color.neutral_text, gear.look.foreground);
+    try testing.expectEqual(ui.Color.transparent, gear.look.background);
+    try testing.expectEqualStrings("设置", gear.a11y.label.?);
+    try testing.expectEqual(ui.Color.accent_text, (try h.get(q("更多"))).node.props.look.foreground);
+}
+
+test "按钮：键盘（Enter 按下触发、空格松开触发且按着时是按下状态）、不可用（不能聚焦 / 可聚焦但点了无效、光标 not-allowed）" {
+    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer u.deinit();
+    var d: Demo = .{};
+    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    try h.frame();
+    try h.press(.tab);
+    try testing.expectEqualStrings("取消", h.focused().?.node.text);
+    try h.press(.enter);
+    try testing.expectEqual(@as(u32, 1), d.clicks);
+    try h.frameWith(.{ .space_down = true });
+    try testing.expectEqual(@as(u32, 1), d.clicks);
+    try testing.expect((try h.get(q("取消"))).node.flags.pressed);
+    try h.frameWith(.{ .space_up = true });
+    try testing.expectEqual(@as(u32, 2), d.clicks);
+    // Tab 跳过原生不可用的"提交"，停在可聚焦的"注销"上，并画焦点环
+    try h.press(.tab);
+    try testing.expectEqualStrings("注销", h.focused().?.node.text);
+    const soft = try h.get(q("注销"));
+    try testing.expect(soft.node.flags.focus_visible and soft.node.flags.disabled);
+    try testing.expectEqual(ui.Color.accent, soft.node.props.lookFor(soft.node.flags).ring);
+    try h.press(.enter);
+    try h.click(q("提交"));
+    try testing.expectEqual(@as(u32, 0), d.blocked);
+    try h.hover(q("提交"));
+    try testing.expectEqual(ui.Cursor.not_allowed, h.core().cursor());
+    try h.hover(q("取消"));
+    try testing.expectEqual(ui.Cursor.pointer, h.core().cursor());
+}
+
+test "按钮：加载中点击无效、立即忙碌；转圈 0.2 秒后出现、至少显示 0.5 秒，转圈时内容透明" {
+    var u: Ui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer u.deinit();
+    var d: Demo = .{};
+    var h = ui.Harness(Ui, *Demo).init(&u, &d, Demo.build, .{});
+    try h.frame();
+    d.loading = true;
+    try h.advance(0.1);
+    const save = try h.get(q("保存"));
+    try testing.expectEqual(ui.Switch.on, save.node.props.a11y.busy);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "button", .part = "spinner_icon" }));
+    try h.click(q("保存"));
+    try testing.expectEqual(@as(u32, 0), d.clicks);
+    // 从 t = 0.1 开始加载：0.25 时还没到 0.2 秒，0.35 时出现
+    try h.advance(0.15);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "button", .part = "spinner_icon" }));
+    try h.advance(0.1);
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "button", .part = "spinner_icon" }));
+    try testing.expectEqual(ui.Opacity.hidden, (try h.get(.{ .component = "button", .part = "label", .text = "保存" })).node.props.look.opacity);
+    // 0.1 秒后加载完：转圈还要留到出现后 0.5 秒
+    d.loading = false;
+    try h.advance(0.1);
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "button", .part = "spinner_icon" }));
+    try testing.expect(h.core().wake_at != null);
+    try h.advance(0.5);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "button", .part = "spinner_icon" }));
 }

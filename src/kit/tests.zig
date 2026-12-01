@@ -262,6 +262,6 @@ test "部件透传到子组件：输入框的 clear 是 Button，能一路改到
     try expectEqual(ui.Space.xs, clear.layout.padding.get(.left)); // 输入框配方里 clear 部件的 Div 盖过主题的 sm
     try expectEqual(ui.Radius.full, clear.look.radius.all); // 按钮自己的主题照样生效
     try expectEqual(ui.Role.button, clear.a11y.role);
-    const icon = find(&u, "button", "icon", "close").props;
+    const icon = find(&u, "button", "icon", "").props;
     try expectEqual(ui.Color.danger_text, icon.look.foreground); // 透传了两层
 }

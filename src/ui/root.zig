@@ -30,6 +30,7 @@ pub const Role = tokens.Role;
 pub const Cursor = tokens.Cursor;
 pub const Tri = tokens.Tri;
 pub const Stroke = tokens.Stroke;
+pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
 pub const Vector = @import("gfx2d").Vector;
 

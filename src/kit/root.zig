@@ -63,6 +63,7 @@ pub const Ui = struct {
 
     // ─── 组件 ───
     pub const button = @import("button.zig").button;
+    pub const iconButton = @import("button.zig").iconButton;
     pub const buttonGroup = button_group.buttonGroup;
     pub const card = @import("card.zig").card;
     pub const textField = text_field.textField;
@@ -158,4 +159,5 @@ pub const Ui = struct {
 test {
     _ = @import("tests.zig");
     _ = theme_file;
+    _ = button;
 }

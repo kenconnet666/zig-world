@@ -133,7 +133,8 @@ pub const Decoder = struct {
     fn fixedArray(d: *Decoder, comptime T: type, comptime Child: type, comptime len: usize, v: Value) DecodeError!T {
         if (v.data != .array) return d.mismatch("an array", v);
         if (v.data.array.len != len) return d.fail(v, "expected {d} items, found {d}", .{ len, v.data.array.len });
-        var out: T = undefined;
+        // 先解进数组：向量（@Vector）不能用运行期下标写，最后整个转过去
+        var out: [len]Child = undefined;
         for (v.data.array, 0..) |item, i| {
             d.push(.{ .index = i });
             defer d.pop();

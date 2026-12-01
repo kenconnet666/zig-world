@@ -43,5 +43,6 @@ pub fn buttonGroup(u: *Ui, o: Props) ui.Scope(@This()) {
     const m = u.resolve(@This(), o);
     const el = u.open(@This(), "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     u.provide(button.Props, .{ .variant = m.variant, .tone = m.tone, .size = m.size, .radius = m.radius });
+    u.provide(button.InGroup, .{});
     return el.scope();
 }
