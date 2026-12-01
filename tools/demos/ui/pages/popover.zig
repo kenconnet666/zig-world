@@ -2,7 +2,7 @@
 //!
 //! 和对面故意不同（记下）：触发器先建、浮层按它的返回值开关（立即模式），不是把属性展开到触发器上（没有 mergeProps）；
 //! 提示里放快捷键用 `tooltipScope`。
-//! 暂时不同（等组件做好再补）：“自己算位置”一节（computePlacement 的可视化演示）；工具栏最后一个按钮同时打开菜单（等 Menu）；
+//! 暂时不同（等组件做好再补）：“自己算位置”一节（computePlacement 的可视化演示）；
 //! 分享链接的输入框只读（等 TextField 按对面重写）；资料卡的链接写在段落里跟着文字折行（等段落里的链接）；键盘说明表。
 const kit = @import("kit");
 const site = @import("../panel.zig");

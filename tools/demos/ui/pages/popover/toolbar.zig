@@ -37,5 +37,13 @@ pub fn demo(g: *kit.Gui) void {
         }
     }
     _ = g.separator(.{ .orientation = .vertical });
-    g.tooltip(g.iconButton("更多格式", &L.ellipsis, .{}), "更多格式", .{});
+    // 同一个按钮既有提示又打开菜单：两个都传它的返回值
+    const more = g.iconButton("更多格式", &L.ellipsis, .{});
+    g.tooltip(more, "更多格式", .{});
+    if (g.menu(more, .{})) |m| {
+        defer m.end();
+        _ = m.item("上标", .{});
+        _ = m.item("下标", .{});
+        _ = m.item("清除格式", .{});
+    }
 }
