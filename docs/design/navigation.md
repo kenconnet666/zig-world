@@ -127,7 +127,7 @@
 src/navigation/
   root.zig        对外接口和测试入口
   pipeline.zig    从三角形建导航网格的整个流程（按瓦片、三角形分桶、并行）
-  tests.zig       集成测试（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）
+  tests/          集成测试：scene.zig（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）
   recast/         建导航网格（每个上游源文件一个组件文件）
   detour/         导航网格和查询（common、node、nav_mesh、builder、query）
   crowd/          群体（proximity_grid、path_queue、local_boundary、path_corridor、obstacle_avoidance、crowd）

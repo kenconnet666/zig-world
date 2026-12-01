@@ -1,10 +1,10 @@
 //! 导航的集成测试：同一个小场景（地面 + 爬不上的台子 + 地面上方的桥）跑 Recast 的整个流程（和上游 Sample_SoloMesh 的顺序一样），
-//! 再建 Detour 的瓦片和导航网格。和 C++ 版逐位对照的在 oracle/compare.zig。
+//! 再建 Detour 的瓦片和导航网格、跑各种查询、群体和 TileCache。
 const std = @import("std");
-const rc = @import("recast/root.zig");
-const dt = @import("detour/root.zig");
-const dc = @import("crowd/root.zig");
-const tc = @import("tile_cache/root.zig");
+const rc = @import("../recast/root.zig");
+const dt = @import("../detour/root.zig");
+const dc = @import("../crowd/root.zig");
+const tc = @import("../tile_cache/root.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 

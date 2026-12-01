@@ -12,5 +12,5 @@ test {
     _ = crowd;
     _ = tile_cache;
     _ = pipeline;
-    _ = @import("tests.zig");
+    _ = @import("tests/scene.zig");
 }
