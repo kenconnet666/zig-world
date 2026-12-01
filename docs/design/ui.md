@@ -32,6 +32,8 @@ tools/bench/ui_build.zig  构建阶段基准
 
 - **每个属性都能表示"没写"**：档位枚举的 0 号成员 `unset`、可空、或者是分组 / 组合值。所以合并只有一个函数 `ui.apply(&目标, 覆盖)`，按字段名递归，两边类型可以不同（只处理同名字段）。
 - **组合值**：`.padding = .{ .x = .lg }`、`.radius = .{ .top = .md }`；合并按 CSS 简写的规则（后写的 `all` 盖掉之前的 `x`）。
+- **组件自己的参数平铺在顶层**（用户 2026-11-30 定，同 vue-tsx-pro）：`.variant`、`.tone`、`.size`、`.loading`、`.icon` 这类不分组，分组只用于透传给盒子的 Div 属性。
+  和 Div 重复的（按钮的 `size` / `radius` / `disabled` 对 `text.size` / `look.radius` / `input.disabled`）保留，组件参数优先。
 - **组件参数由类型运算拼出来**：`PropsOf(组件)` = 组件自己的字段（`Own`）+ 去掉受管属性的 Div 分组（`Omit(Div, managed.root)`）+ `parts`。写了受管属性（如按钮的 `a11y.role`）是编译错误。
 
 ```zig
