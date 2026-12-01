@@ -1368,11 +1368,7 @@ fn velocityOf(b: *const Bodies, index: u32) Vec3 {
 }
 
 /// 子形状不过滤
-const allow_all_shapes = struct {
-    pub fn shouldCollidePair(_: @This(), _: *const @import("shape/root.zig").Shape, _: query.SubShapeId, _: *const @import("shape/root.zig").Shape, _: query.SubShapeId) bool {
-        return true;
-    }
-}{};
+const allow_all_shapes = @import("shape/root.zig").no_filter;
 
 /// 窄相里逐个碰撞结果问监听器（上游 ProcessBodyPair 里收集器的 mValidateBodyPair 那段）
 const PairValidator = struct {

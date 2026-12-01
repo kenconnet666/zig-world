@@ -422,7 +422,6 @@ test "对照：静态物体、给定质量" {
 /// 静态地面（顶面在 y = 0）
 const ground: jolt.BodyDesc = .{ .position = .{ 0, -1, 0 }, .size = .{ 50, 1, 50 }, .motion = .static, .layer = jolt.Layer.static };
 
-
 test "对照：球落到地面上停稳、入睡" {
     const bodies = [_]jolt.BodyDesc{ ground, .{ .position = .{ 0, 3, 0 }, .shape = .sphere, .size = .{ 0.5, 0, 0 } } };
     // 实测最大偏差：位置 3e-7 米、速度 5e-7 m/s
