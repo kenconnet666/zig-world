@@ -78,7 +78,7 @@ pub const PhysicsNavMesh = struct {
     fn wanted(self: *const PhysicsNavMesh, v: Bodies.View) bool {
         if (v.motion_type != .static) return false;
         const ls = self.options.layers orelse return true;
-        return std.mem.indexOfScalar(ObjectLayer, ls, v.object_layer) != null;
+        return std.mem.findScalar(ObjectLayer, ls, v.object_layer) != null;
     }
 
     /// 重新取全部静态三角形，记下每个物体的样子和包围盒（new_entries 由调用方释放）

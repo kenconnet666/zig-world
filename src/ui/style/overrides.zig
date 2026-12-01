@@ -167,6 +167,6 @@ test "token 覆盖：只改写了的档位，阴影换算颜色；不认识的�
     try std.testing.expectEqual(@as(f32, 3), metrics.focus_ring_width);
 
     try std.testing.expectError(error.InvalidValue, typed.parseAs(TokenOverrides, a, "{ \"colors\": { \"acent\": \"#fff\" } }", &diag));
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "colors") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "colors") != null);
     try std.testing.expectError(error.InvalidValue, typed.parseAs(TokenOverrides, a, "{ \"colors\": { \"accent\": \"red\" } }", &diag));
 }

@@ -83,7 +83,7 @@ pub const ProximityGrid = struct {
                 while (idx != 0xffff) : (idx = g.pool[idx].next) {
                     const item = g.pool[idx];
                     if (item.x != x or item.y != y) continue;
-                    if (std.mem.indexOfScalar(u16, ids[0..n], item.id) != null) continue;
+                    if (std.mem.findScalar(u16, ids[0..n], item.id) != null) continue;
                     if (n >= ids.len) return n;
                     ids[n] = item.id;
                     n += 1;

@@ -803,7 +803,7 @@ pub const HeightField = struct {
         if (material_list) |list| {
             try self.materials.ensureTotalCapacity(gpa, @max(self.materials.items.len, list.len));
             for (list, 0..) |m, i| {
-                if (std.mem.indexOfScalar(shape.Material, self.materials.items, m)) |at| {
+                if (std.mem.findScalar(shape.Material, self.materials.items, m)) |at| {
                     remap[i] = @intCast(at);
                 } else {
                     if (self.materials.items.len >= 256) return error.TooManyMaterials;

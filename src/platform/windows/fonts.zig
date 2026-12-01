@@ -18,7 +18,7 @@ pub fn systemFonts(gpa: std.mem.Allocator) error{OutOfMemory}!root.FontList {
     var fonts_dir: []const u8 = "C:\\Windows\\Fonts";
     if (n > 0 and n < windir_w.len) {
         const windir = std.unicode.utf16LeToUtf8Alloc(a, windir_w[0..n]) catch return error.OutOfMemory;
-        fonts_dir = try std.fmt.allocPrint(a, "{s}\\Fonts", .{windir});
+        fonts_dir = try a.print("{s}\\Fonts", .{windir});
     }
     try collect(a, &items, win.HKEY_LOCAL_MACHINE, fonts_dir);
     try collect(a, &items, win.HKEY_CURRENT_USER, fonts_dir);
@@ -45,7 +45,7 @@ fn collect(a: std.mem.Allocator, items: *std.ArrayList(root.SystemFont), hive: w
         if (units.len == 0) continue;
         const value = std.unicode.wtf16LeToWtf8Alloc(a, units) catch return error.OutOfMemory;
         // 只有文件名的在系统字体目录下
-        const path = if (std.mem.indexOfAny(u8, value, "\\/:") == null) try std.fmt.allocPrint(a, "{s}\\{s}", .{ fonts_dir, value }) else value;
+        const path = if (std.mem.findAny(u8, value, "\\/:") == null) try a.print("{s}\\{s}", .{ fonts_dir, value }) else value;
         try items.append(a, .{ .name = std.unicode.wtf16LeToWtf8Alloc(a, name[0..name_len]) catch return error.OutOfMemory, .path = path });
     }
 }
@@ -55,7 +55,7 @@ test "系统字体：列表里有微软雅黑和 Segoe UI，路径是完整的" 
     defer list.deinit();
     try std.testing.expect(list.items.len > 50);
     const yahei = list.find("msyh.ttc") orelse return error.TestExpectedYaHei;
-    try std.testing.expect(std.mem.indexOf(u8, yahei.name, "Microsoft YaHei") != null);
+    try std.testing.expect(std.mem.find(u8, yahei.name, "Microsoft YaHei") != null);
     try std.testing.expect(std.mem.endsWith(u8, yahei.path, "\\Fonts\\msyh.ttc"));
     try std.testing.expect(list.find("SEGOEUI.TTF") != null); // 文件名不分大小写
     try std.testing.expectEqual(null, list.find("no-such-font.ttf"));

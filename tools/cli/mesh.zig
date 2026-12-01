@@ -26,7 +26,7 @@ fn load(c: *Ctx, path: []const u8) !Manifold {
             var n: usize = 0;
             while (it.next()) |tok| : (n += 1) {
                 if (n == face.len) return error.BadObj;
-                const end = std.mem.indexOfScalar(u8, tok, '/') orelse tok.len;
+                const end = std.mem.findScalar(u8, tok, '/') orelse tok.len;
                 const vi = try std.fmt.parseInt(i64, tok[0..end], 10);
                 const nv: i64 = @intCast(verts.items.len / 3);
                 face[n] = @intCast(if (vi < 0) vi + nv else vi - 1);

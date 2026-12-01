@@ -25,7 +25,7 @@ const FaceGlyphs = struct {
     glyf: text.Glyf,
 
     fn load(io: std.Io, gpa: std.mem.Allocator, file: []const u8) !FaceGlyphs {
-        const path = try std.fmt.allocPrint(gpa, "C:\\Windows\\Fonts\\{s}", .{file});
+        const path = try gpa.print("C:\\Windows\\Fonts\\{s}", .{file});
         defer gpa.free(path);
         const data = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(64 << 20));
         errdefer gpa.free(data);
@@ -165,7 +165,7 @@ fn scene(c: *Canvas, g: *Glyphs, img: gfx2d.Texture, spinner: gfx2d.OutlineId, t
     var y: f32 = 440;
     for (sizes) |s| {
         var buf: [96]u8 = undefined;
-        const line_text = try std.fmt.bufPrint(&buf, "{d}px The quick brown fox 敏捷的狐狸 0123", .{s});
+        const line_text = try std.mem.print(&buf, "{d}px The quick brown fox 敏捷的狐狸 0123", .{s});
         _ = try g.draw(c, line_text, .{ 660, y }, s, ink);
         y += s * 1.5 + 4;
     }

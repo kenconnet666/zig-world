@@ -208,7 +208,7 @@ fn demoSource(comptime src: []const u8) []const u8 {
     var out: []const u8 = "";
     var it = std.mem.splitScalar(u8, src, '\n');
     while (it.next()) |line| {
-        if (std.mem.indexOf(u8, line, "@embedFile") != null) continue;
+        if (std.mem.find(u8, line, "@embedFile") != null) continue;
         out = out ++ line ++ "\n";
     }
     return std.mem.trimEnd(u8, out, "\n") ++ "\n";
@@ -244,7 +244,7 @@ pub fn propsTable(g: *kit.Gui, comptime C: type, comptime title: []const u8) voi
 
 fn shortType(comptime T: type) []const u8 {
     const name = @typeName(T);
-    const full = name[0 .. std.mem.indexOfScalar(u8, name, '(') orelse name.len];
-    const dot = std.mem.lastIndexOfScalar(u8, full, '.') orelse return full;
+    const full = name[0 .. std.mem.findScalar(u8, name, '(') orelse name.len];
+    const dot = std.mem.findScalarLast(u8, full, '.') orelse return full;
     return full[dot + 1 ..];
 }

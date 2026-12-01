@@ -236,7 +236,7 @@ fn pickIndex(data: []const u8, family: ?[]const u8) !u32 {
 const TestResolver = struct {
     buf: [260]u8 = undefined,
     fn find(r: *TestResolver, file: []const u8) ?struct { path: []const u8 } {
-        const p = std.fmt.bufPrint(&r.buf, "C:\\Windows\\Fonts\\{s}", .{file}) catch return null;
+        const p = std.mem.print(&r.buf, "C:\\Windows\\Fonts\\{s}", .{file}) catch return null;
         std.Io.Dir.cwd().access(std.testing.io, p, .{}) catch return null;
         return .{ .path = p };
     }

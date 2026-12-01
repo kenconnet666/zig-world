@@ -304,7 +304,7 @@ const DependsParser = struct {
         const start = p.i;
         while (p.i < p.src.len and p.src[p.i] != ',' and p.src[p.i] != '+' and p.src[p.i] != ')') p.i += 1;
         var n = p.src[start..p.i];
-        if (std.mem.indexOf(u8, n, "::")) |k| n = n[0..k];
+        if (std.mem.find(u8, n, "::")) |k| n = n[0..k];
         return p.s.enabled.contains(n);
     }
 };

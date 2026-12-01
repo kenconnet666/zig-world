@@ -270,7 +270,7 @@ pub const Core = struct {
     }
 
     pub fn fmt(ui: *Core, comptime f: []const u8, args: anytype) []const u8 {
-        return std.fmt.allocPrint(ui.arena(), f, args) catch "…";
+        return ui.arena().print(f, args) catch "…";
     }
 
     pub fn key(ui: *Core, k: anytype) *Core {

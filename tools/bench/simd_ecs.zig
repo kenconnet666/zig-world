@@ -52,7 +52,7 @@ fn Row(comptime comps: anytype) type {
 
 fn shortName(comptime C: type) [:0]const u8 {
     const full = @typeName(C);
-    return full[(std.mem.lastIndexOfScalar(u8, full, '.') orelse return full) + 1 ..];
+    return full[(std.mem.findScalarLast(u8, full, '.') orelse return full) + 1 ..];
 }
 
 fn Table(comptime comps: anytype) type {

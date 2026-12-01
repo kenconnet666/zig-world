@@ -644,7 +644,7 @@ fn expectDecodeError(comptime T: type, text: []const u8, line: u32, column: u32,
     try testing.expectError(error.InvalidValue, parseAs(T, arena.allocator(), text, &diag));
     try testing.expectEqual(line, diag.line);
     try testing.expectEqual(column, diag.column);
-    if (std.mem.indexOf(u8, diag.message(), contains) == null) {
+    if (std.mem.find(u8, diag.message(), contains) == null) {
         std.debug.print("message: {s}\n", .{diag.message()});
         return error.TestUnexpectedResult;
     }
@@ -772,6 +772,6 @@ test "typed：类型自己定义读写和 Schema" {
     try testing.expectEqualStrings("{\"bg\":\"#ff8000\"}", out.written());
     out.clearRetainingCapacity();
     try writeSchema(Style, &out.writer, .{ .indent = 0 });
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"pattern\":\"^#[0-9a-fA-F]{6}$\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"default\":\"#102030\"") != null);
+    try testing.expect(std.mem.find(u8, out.written(), "\"pattern\":\"^#[0-9a-fA-F]{6}$\"") != null);
+    try testing.expect(std.mem.find(u8, out.written(), "\"default\":\"#102030\"") != null);
 }

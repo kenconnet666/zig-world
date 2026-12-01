@@ -92,7 +92,7 @@ test "Recast 整个流程：三种分区都能建出多边形网格和细节网�
                 if (p[j] == rc.mesh_null_idx) break;
                 const nb = p[6 + j];
                 if (nb & 0x8000 != 0) continue;
-                try testing.expect(std.mem.indexOfScalar(u16, pmesh.poly(nb)[6..12], @intCast(i)) != null);
+                try testing.expect(std.mem.findScalar(u16, pmesh.poly(nb)[6..12], @intCast(i)) != null);
             }
         }
         try testing.expectEqual(pmesh.npolys, dmesh.nmeshes());
@@ -261,7 +261,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     // 整个瓦片：每个多边形正好一次（上游的 BV 树多一个全 0 节点，查询框盖到瓦片原点时多边形 0 会出现两次）
     const qp = try q.queryPolygons(.{ 10, 0, 10 }, .{ 20, 5, 20 }, &filter, &refs);
     try testing.expectEqual(nav.tiles[0].polys.len, qp.count);
-    for (0..nav.tiles[0].polys.len) |i| try testing.expect(std.mem.indexOfScalar(dt.PolyRef, refs[0..qp.count], nav.polyRefBase(&nav.tiles[0]) | @as(dt.PolyRef, @intCast(i))) != null);
+    for (0..nav.tiles[0].polys.len) |i| try testing.expect(std.mem.findScalar(dt.PolyRef, refs[0..qp.count], nav.polyRefBase(&nav.tiles[0]) | @as(dt.PolyRef, @intCast(i))) != null);
 
     // 墙
     var segs: [16][2]dt.V3 = undefined;

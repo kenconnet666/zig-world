@@ -234,7 +234,7 @@ pub const FileWatcher = struct {
             };
             if (kind) |k| {
                 // 文件名可能不是合法的 UTF-16（落单的代理），按 WTF-8 转，和 std.Io 的路径一致
-                var buf: [std.fs.max_path_bytes]u8 = undefined;
+                var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
                 if (name.len * 3 <= buf.len) {
                     const n = std.unicode.wtf16LeToWtf8(&buf, name);
                     for (buf[0..n]) |*c| if (c.* == '\\') {
@@ -252,7 +252,7 @@ pub const FileWatcher = struct {
         self.lock.lock();
         defer self.lock.unlock();
         // 紧挨着的同一个文件的"改了"合并
-        if (kind == .modified) if (self.pending.getLastOrNull()) |last| {
+        if (kind == .modified) if (self.pending.last()) |last| {
             if (last.watch == id and last.kind == .modified and std.mem.eql(u8, self.pending_text.items[last.start..][0..last.len], path)) return;
         };
         const start: u32 = @intCast(self.pending_text.items.len);
@@ -367,10 +367,10 @@ test "文件监视：不递归时看不到子目录里的变化；路径不存�
     try testing.expect(has(events.items, .added, "top.txt"));
     for (events.items) |e| try testing.expect(!std.mem.startsWith(u8, e.path, "sub/"));
 
-    const missing = try std.fmt.allocPrint(gpa, "{s}/nope", .{abs});
+    const missing = try gpa.print("{s}/nope", .{abs});
     defer gpa.free(missing);
     try testing.expectError(error.FileNotFound, w.add(missing, .{}));
-    const file = try std.fmt.allocPrint(gpa, "{s}/file.txt", .{abs});
+    const file = try gpa.print("{s}/file.txt", .{abs});
     defer gpa.free(file);
     try testing.expectError(error.NotDir, w.add(file, .{}));
 }

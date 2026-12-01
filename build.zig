@@ -10,14 +10,14 @@ fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Buil
     cmd.addFileArg(b.path(source));
     // 41012：用到导数、贴图查询等能力时 Slang 自动升 profile 的提示（本机都支持），关掉免得每次构建刷屏
     cmd.addArgs(&.{ "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-warnings-disable", "41012", "-o" });
-    return cmd.addOutputFileArg(b.fmt("{s}.spv", .{std.fs.path.stem(source)}));
+    return cmd.addOutputFileArg(b.fmt("{s}.spv", .{std.Io.Dir.path.stem(source)}));
 }
 
 /// 每个模块、程序都要的那几步（建模块、测试、check、运行步骤）收在一起，下面只写各自不同的
 const Build = struct {
     b: *std.Build,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     /// 调试构建用自带后端（-Dllvm 时也走 LLVM：要调试器时用，自带后端在 Windows 上不写调试信息）
     self_hosted: bool,
     test_filters: []const []const u8,

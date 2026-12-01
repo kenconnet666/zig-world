@@ -282,7 +282,7 @@ pub const Canvas = struct {
     }
 
     pub fn clip(c: *const Canvas) Rect {
-        return c.clips.getLastOrNull() orelse .{ .max = c.size };
+        return c.clips.last() orelse .{ .max = c.size };
     }
 
     /// 局部矩形有没有部分落在当前裁剪区里：一行字、一个节点整体在屏外时调用方整个跳过（比逐个图元剔除省得多）

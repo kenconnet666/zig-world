@@ -648,7 +648,7 @@ pub const ConvexHullBuilder = struct {
     }
 
     fn markAffected(b: *Self, f: u32, affected: *std.ArrayList(u32)) Allocator.Error!void {
-        if (std.mem.indexOfScalar(u32, affected.items, f) == null) try affected.append(b.gpa, f);
+        if (std.mem.findScalar(u32, affected.items, f) == null) try affected.append(b.gpa, f);
     }
 
     /// 去掉无效的边：和同一个面共用两条边的合并（说明不凸或边共线）；两侧都是自己的内部边删掉。
@@ -746,7 +746,7 @@ pub const ConvexHullBuilder = struct {
         for (b.faces.items) |f| {
             const first = b.face(f).first_edge;
             var e = first;
-            var at = std.mem.indexOfScalar(u32, indices, b.edge(e).start) orelse continue;
+            var at = std.mem.findScalar(u32, indices, b.edge(e).start) orelse continue;
             var matches: usize = 0;
             while (true) {
                 if (indices[at] != b.edge(e).start) break;

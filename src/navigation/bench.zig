@@ -160,7 +160,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("并行的线程数：{d}\n{s:<40} {s:>9} {s:>10}\n", .{ pool.?.threads(), "用例（中位数，毫秒）", "Zig", "结果" });
     for (cases) |cs| {
         if (filter) |f| {
-            if (std.mem.indexOf(u8, cs.name, f) == null) continue;
+            if (std.mem.find(u8, cs.name, f) == null) continue;
         }
         var t: [runs]u64 = undefined;
         var n: usize = 0;

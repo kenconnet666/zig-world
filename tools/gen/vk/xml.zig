@@ -94,9 +94,9 @@ const Parser = struct {
         while (true) {
             p.skipWs();
             if (p.peek("<?")) {
-                p.i = (std.mem.indexOfPos(u8, p.src, p.i, "?>") orelse p.src.len) + 2;
+                p.i = (std.mem.findPos(u8, p.src, p.i, "?>") orelse p.src.len) + 2;
             } else if (p.peek("<!--")) {
-                p.i = (std.mem.indexOfPos(u8, p.src, p.i, "-->") orelse p.src.len) + 3;
+                p.i = (std.mem.findPos(u8, p.src, p.i, "-->") orelse p.src.len) + 3;
             } else return;
         }
     }
@@ -137,7 +137,7 @@ const Parser = struct {
             const q = p.src[p.i];
             if (q != '"' and q != '\'') return error.InvalidXml;
             p.i += 1;
-            const end = std.mem.indexOfScalarPos(u8, p.src, p.i, q) orelse return error.InvalidXml;
+            const end = std.mem.findScalarPos(u8, p.src, p.i, q) orelse return error.InvalidXml;
             try attrs.append(p.arena, .{ .name = an, .value = try decode(p.arena, p.src[p.i..end]) });
             p.i = end + 1;
         }
@@ -156,14 +156,14 @@ const Parser = struct {
                 return e;
             }
             if (p.peek("<!--")) {
-                p.i = (std.mem.indexOfPos(u8, p.src, p.i, "-->") orelse return error.InvalidXml) + 3;
+                p.i = (std.mem.findPos(u8, p.src, p.i, "-->") orelse return error.InvalidXml) + 3;
                 continue;
             }
             if (p.peek("<")) {
                 try children.append(p.arena, .{ .element = try p.element() });
                 continue;
             }
-            const end = std.mem.indexOfScalarPos(u8, p.src, p.i, '<') orelse return error.InvalidXml;
+            const end = std.mem.findScalarPos(u8, p.src, p.i, '<') orelse return error.InvalidXml;
             try children.append(p.arena, .{ .text = try decode(p.arena, p.src[p.i..end]) });
             p.i = end;
         }
@@ -172,7 +172,7 @@ const Parser = struct {
 
 /// 实体和字符引用 → 原文；没有 `&` 时直接返回原切片
 fn decode(arena: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    if (std.mem.indexOfScalar(u8, s, '&') == null) return s;
+    if (std.mem.findScalar(u8, s, '&') == null) return s;
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < s.len) {
@@ -181,7 +181,7 @@ fn decode(arena: std.mem.Allocator, s: []const u8) Error![]const u8 {
             i += 1;
             continue;
         }
-        const semi = std.mem.indexOfScalarPos(u8, s, i, ';') orelse return error.InvalidXml;
+        const semi = std.mem.findScalarPos(u8, s, i, ';') orelse return error.InvalidXml;
         const ent = s[i + 1 .. semi];
         const table = [_]struct { []const u8, u8 }{ .{ "lt", '<' }, .{ "gt", '>' }, .{ "amp", '&' }, .{ "quot", '"' }, .{ "apos", '\'' } };
         const ch: ?u8 = for (table) |t| {

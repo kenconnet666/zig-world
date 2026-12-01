@@ -71,7 +71,7 @@ const LayerRegion = struct {
 };
 
 fn contains(a: []const u8, v: u8) bool {
-    return std.mem.indexOfScalar(u8, a, v) != null;
+    return std.mem.findScalar(u8, a, v) != null;
 }
 
 /// 不在里面就加；满了返回 false

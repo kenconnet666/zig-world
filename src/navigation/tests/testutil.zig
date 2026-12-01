@@ -46,7 +46,7 @@ pub fn loadObj(gpa: Allocator, text: []const u8) !Mesh {
             var nf: usize = 0;
             while (it.next()) |tok| {
                 if (nf == face.len) return error.BadObj;
-                const end = std.mem.indexOfScalar(u8, tok, '/') orelse tok.len;
+                const end = std.mem.findScalar(u8, tok, '/') orelse tok.len;
                 const vi = try std.fmt.parseInt(i32, tok[0..end], 10);
                 const nv: i32 = @intCast(m.verts.items.len / 3);
                 face[nf] = if (vi < 0) vi + nv else vi - 1;

@@ -112,7 +112,7 @@ test "主题文件：token 覆盖叠在基础取值上，组件定制进 Theme�
     try std.testing.expectEqual(ui.dark_palette.get(.background), dk.palette.get(.background));
     try std.testing.expectEqual(@as(ui.Rgba, 0x8e4ec6ff), dk.palette.get(.accent));
     try std.testing.expectEqual(@as(u32, 2), diag.line);
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "components.button.radius") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "components.button.radius") != null);
 }
 
 test "主题文件：读出来再写回（只写改过的），写回的再读一遍结果不变" {
@@ -141,7 +141,7 @@ test "主题文件：JSON Schema 能生成，带组件和 token 的键" {
     defer buf.deinit();
     try writeSchema(&buf.writer);
     const s = buf.written();
-    try std.testing.expect(std.mem.indexOf(u8, s, "\"text_field\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, s, "\"accent_hover\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, s, "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})") != null);
+    try std.testing.expect(std.mem.find(u8, s, "\"text_field\"") != null);
+    try std.testing.expect(std.mem.find(u8, s, "\"accent_hover\"") != null);
+    try std.testing.expect(std.mem.find(u8, s, "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})") != null);
 }

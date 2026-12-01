@@ -410,7 +410,7 @@ fn build(t: *TestTree, e: *const Element) !NodeId {
         t.nodes.items[id].children = kids;
     } else {
         if (e.text.len > 0) t.nodes.items[id].text = e.text;
-        if (e.attr("writing-mode")) |wm| t.nodes.items[id].vertical = std.mem.indexOf(u8, wm, "vertical") != null;
+        if (e.attr("writing-mode")) |wm| t.nodes.items[id].vertical = std.mem.find(u8, wm, "vertical") != null;
     }
     return id;
 }
@@ -447,7 +447,7 @@ fn compare(t: *TestTree, n: NodeId, x: *const Element, rounding: bool, path: []c
     const kids = t.nodes.items[n].children;
     if (kids.len != x.children.len) return error.ShapeMismatch;
     for (kids, x.children, 0..) |k, xc, i| {
-        const sub = try std.fmt.allocPrint(a, "{s}/{d}", .{ path, i });
+        const sub = try a.print("{s}/{d}", .{ path, i });
         if (!try compare(t, k, xc, rounding, sub, msg, a)) return false;
     }
     return true;
@@ -456,32 +456,32 @@ fn compare(t: *TestTree, n: NodeId, x: *const Element, rounding: bool, path: []c
 /// 用不到的用例：块布局、flex-wrap: balance / flex-line-count、具名网格线和区域没有实现；
 /// 有节点没写 position（Taffy 里是 static）的：我们的绝对定位包含块总是父节点（见 flex.zig 开头）
 fn skipReason(src: []const u8) ?[]const u8 {
-    const input = src[std.mem.indexOf(u8, src, "<input>").?..std.mem.indexOf(u8, src, "</input>").?];
+    const input = src[std.mem.find(u8, src, "<input>").?..std.mem.find(u8, src, "</input>").?];
     var lines = std.mem.splitScalar(u8, input, '\n');
     while (lines.next()) |line| {
         const tag = std.mem.trimStart(u8, line, " ");
-        if ((std.mem.startsWith(u8, tag, "<div") or std.mem.startsWith(u8, tag, "<text")) and std.mem.indexOf(u8, tag, "position=") == null) return "static position";
+        if ((std.mem.startsWith(u8, tag, "<div") or std.mem.startsWith(u8, tag, "<text")) and std.mem.find(u8, tag, "position=") == null) return "static position";
     }
-    if (std.mem.indexOf(u8, src, "display=\"block\"") != null) return "block layout";
+    if (std.mem.find(u8, src, "display=\"block\"") != null) return "block layout";
     if (namedGridLines(input)) return "named grid lines";
-    if (std.mem.indexOf(u8, src, "flex-line-count") != null or std.mem.indexOf(u8, src, "balance") != null) return "flex-wrap: balance";
+    if (std.mem.find(u8, src, "flex-line-count") != null or std.mem.find(u8, src, "balance") != null) return "flex-wrap: balance";
     return null;
 }
 
 /// 用了具名网格线：轨道列表里有 [name]，或放置属性的值不是 auto / 数字 / span 数字
 fn namedGridLines(input: []const u8) bool {
-    if (std.mem.indexOf(u8, input, "grid-template-areas") != null) return true;
+    if (std.mem.find(u8, input, "grid-template-areas") != null) return true;
     var i: usize = 0;
-    while (std.mem.indexOfPos(u8, input, i, "grid-")) |k| {
+    while (std.mem.findPos(u8, input, i, "grid-")) |k| {
         i = k + 5;
-        const eq = std.mem.indexOfScalarPos(u8, input, k, '=') orelse break;
+        const eq = std.mem.findScalarPos(u8, input, k, '=') orelse break;
         const name = input[k..eq];
-        if (std.mem.indexOfScalar(u8, name, ' ') != null) continue;
+        if (std.mem.findScalar(u8, name, ' ') != null) continue;
         const v0 = eq + 2;
-        const v1 = std.mem.indexOfScalarPos(u8, input, v0, '"') orelse break;
+        const v1 = std.mem.findScalarPos(u8, input, v0, '"') orelse break;
         const v = input[v0..v1];
         if (std.mem.startsWith(u8, name, "grid-template")) {
-            if (std.mem.indexOfScalar(u8, v, '[') != null) return true;
+            if (std.mem.findScalar(u8, v, '[') != null) return true;
         } else if (std.mem.endsWith(u8, name, "-start") or std.mem.endsWith(u8, name, "-end")) {
             const rest = if (std.mem.startsWith(u8, v, "span ")) v[5..] else v;
             if (!std.mem.eql(u8, rest, "auto") and (std.fmt.parseInt(i32, rest, 10) catch null) == null) return true;
@@ -542,7 +542,7 @@ fn runFixtures(comptime sub: []const u8, expect_passed: usize, expect_skipped: u
 
     var passed: usize = 0;
     var skipped: usize = 0;
-    var skip_counts: std.StringArrayHashMapUnmanaged(usize) = .empty;
+    var skip_counts: std.array_hash_map.String(usize) = .empty;
     defer skip_counts.deinit(gpa);
     var failed: usize = 0;
     var arena_state: std.heap.ArenaAllocator = .init(gpa);

@@ -10,12 +10,12 @@ const win = @import("win32.zig");
 /// 只把明确的网页和邮件地址交给外壳；本地路径、`file:`、`javascript:` 之类一律拒绝（不能借链接执行程序）
 pub fn validUrl(url: []const u8) bool {
     for (url) |c| if (c < 0x20 or c == 0x7F or c == ' ' or c == '"' or c == '\\') return false;
-    const colon = std.mem.indexOfScalar(u8, url, ':') orelse return false;
+    const colon = std.mem.findScalar(u8, url, ':') orelse return false;
     const scheme = url[0..colon];
     const rest = url[colon + 1 ..];
     if (std.ascii.eqlIgnoreCase(scheme, "http") or std.ascii.eqlIgnoreCase(scheme, "https")) {
         if (!std.mem.startsWith(u8, rest, "//")) return false;
-        const host_end = std.mem.indexOfAny(u8, rest[2..], "/?#") orelse (rest.len - 2);
+        const host_end = std.mem.findAny(u8, rest[2..], "/?#") orelse (rest.len - 2);
         return host_end > 0;
     }
     return std.ascii.eqlIgnoreCase(scheme, "mailto") and rest.len > 0 and rest[0] != '/';
@@ -40,7 +40,7 @@ pub fn suggestedName(buf: []u8, stem: []const u8, extension: []const u8) error{ 
     var count: usize = 0;
     while (it.nextCodepointSlice()) |s| : (count += 1) {
         if (count == 96) break;
-        const bad = s.len == 1 and (s[0] < 0x20 or std.mem.indexOfScalar(u8, "<>:\"/\\|?*", s[0]) != null);
+        const bad = s.len == 1 and (s[0] < 0x20 or std.mem.findScalar(u8, "<>:\"/\\|?*", s[0]) != null);
         if (bad) {
             clean[n] = '_';
             n += 1;
@@ -52,7 +52,7 @@ pub fn suggestedName(buf: []u8, stem: []const u8, extension: []const u8) error{ 
     var leaf = std.mem.trim(u8, clean[0..n], " .");
     if (leaf.len == 0) leaf = "export";
     // 设备名看第一个点之前的部分（"NUL.chart" 也不行）
-    const first = std.mem.trimEnd(u8, leaf[0 .. std.mem.indexOfScalar(u8, leaf, '.') orelse leaf.len], " ");
+    const first = std.mem.trimEnd(u8, leaf[0 .. std.mem.findScalar(u8, leaf, '.') orelse leaf.len], " ");
     const reserved = for ([_][]const u8{ "CON", "NUL", "PRN", "AUX", "CONIN$", "CONOUT$" }) |r| {
         if (std.ascii.eqlIgnoreCase(first, r)) break true;
     } else for ([_][]const u8{ "COM", "LPT" }) |prefix| {
@@ -61,7 +61,7 @@ pub fn suggestedName(buf: []u8, stem: []const u8, extension: []const u8) error{ 
             if ((tail.len == 1 and tail[0] >= '1' and tail[0] <= '9') or std.mem.eql(u8, tail, "¹") or std.mem.eql(u8, tail, "²") or std.mem.eql(u8, tail, "³")) break true;
         }
     } else false;
-    return std.fmt.bufPrint(buf, "{s}{s}.{s}", .{ if (reserved) "_" else "", leaf, extension });
+    return std.mem.print(buf, "{s}{s}.{s}", .{ if (reserved) "_" else "", leaf, extension });
 }
 
 pub const SaveResult = union(enum) {
@@ -83,7 +83,7 @@ pub fn chooseSavePath(gpa: std.mem.Allocator, owner: win.HWND, stem: []const u8,
     defer gpa.free(ext_w);
     // 过滤器："CSV 文件 (*.csv)\0*.csv\0\0"
     var upper_buf: [16]u8 = undefined;
-    const filter_utf8 = std.fmt.allocPrint(gpa, "{s} 文件 (*.{s})\x00*.{s}\x00", .{ std.ascii.upperString(&upper_buf, extension), extension, extension }) catch return .failed;
+    const filter_utf8 = gpa.print("{s} 文件 (*.{s})\x00*.{s}\x00", .{ std.ascii.upperString(&upper_buf, extension), extension, extension }) catch return .failed;
     defer gpa.free(filter_utf8);
     const filter = std.unicode.utf8ToUtf16LeAllocZ(gpa, filter_utf8) catch return .failed;
     defer gpa.free(filter);
@@ -99,7 +99,7 @@ pub fn chooseSavePath(gpa: std.mem.Allocator, owner: win.HWND, stem: []const u8,
         .Flags = win.OFN_EXPLORER | win.OFN_PATHMUSTEXIST | win.OFN_OVERWRITEPROMPT | win.OFN_NOCHANGEDIR,
     };
     if (win.GetSaveFileNameW(&dialog) == 0) return if (win.CommDlgExtendedError() == 0) .cancelled else .failed;
-    const end = std.mem.indexOfScalar(u16, file, 0) orelse return .failed;
+    const end = std.mem.findScalar(u16, file, 0) orelse return .failed;
     return .{ .chosen = std.unicode.wtf16LeToWtf8Alloc(gpa, file[0..end]) catch return .failed };
 }
 

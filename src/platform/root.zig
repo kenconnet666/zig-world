@@ -300,7 +300,7 @@ pub const FontList = struct {
 
     /// 按文件名找（不分大小写，只比路径的最后一段）
     pub fn find(l: *const FontList, file_name: []const u8) ?SystemFont {
-        for (l.items) |f| if (std.ascii.eqlIgnoreCase(std.fs.path.basename(f.path), file_name)) return f;
+        for (l.items) |f| if (std.ascii.eqlIgnoreCase(std.Io.Dir.path.basename(f.path), file_name)) return f;
         return null;
     }
 };

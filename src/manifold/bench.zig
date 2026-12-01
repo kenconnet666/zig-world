@@ -93,7 +93,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("分配器：{s}\n{s:<28} {s:>10} {s:>9}\n", .{ if (use_smp) "smp_allocator" else "c_allocator", "用例（中位数，毫秒）", "Zig", "三角形" });
     for (cases) |c| {
         if (filter) |f| {
-            if (std.mem.indexOf(u8, c.name, f) == null) continue;
+            if (std.mem.find(u8, c.name, f) == null) continue;
         }
         var t: [runs]u64 = undefined;
         var n: usize = 0;

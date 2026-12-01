@@ -27,7 +27,7 @@ pub fn parse(comptime C: type, arena: std.mem.Allocator, argv: []const []const u
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return error.Help;
         if (std.mem.startsWith(u8, arg, "--")) {
             const body = arg[2..];
-            const eq = std.mem.indexOfScalar(u8, body, '=');
+            const eq = std.mem.findScalar(u8, body, '=');
             const key = if (eq) |e| body[0..e] else body;
             var matched = false;
             inline for (info.field_names, info.field_types, 0..) |name, T, k| if (sameName(name, key)) {

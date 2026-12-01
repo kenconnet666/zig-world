@@ -282,7 +282,7 @@ pub fn toMeshGL(gpa: Allocator, m: *const Impl, comptime F: type, normal_idx: i3
         if (ref.mesh_id != last_id) {
             const ids = m.mesh_relation.mesh_id_transform.ids.items;
             var rel: impl_mod.Relation = .{};
-            if (std.mem.indexOfScalar(i32, ids, ref.mesh_id)) |k| {
+            if (std.mem.findScalar(i32, ids, ref.mesh_id)) |k| {
                 if (!used[k]) rel = m.mesh_relation.mesh_id_transform.rels.items[k];
                 used[k] = true;
             }

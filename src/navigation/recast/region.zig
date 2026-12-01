@@ -404,8 +404,8 @@ fn mergeRegions(gpa: Allocator, a: *Region, b: *Region) Allocator.Error!bool {
     const acon = try gpa.dupe(i32, a.connections.items);
     defer gpa.free(acon);
     const bcon = b.connections.items;
-    const insa = std.mem.indexOfScalar(i32, acon, bid) orelse return false;
-    const insb = std.mem.indexOfScalar(i32, bcon, aid) orelse return false;
+    const insa = std.mem.findScalar(i32, acon, bid) orelse return false;
+    const insb = std.mem.findScalar(i32, bcon, aid) orelse return false;
     a.connections.clearRetainingCapacity();
     if (acon.len > 1) {
         for (0..acon.len - 1) |i| try a.connections.append(gpa, acon[(insa + 1 + i) % acon.len]);
@@ -422,7 +422,7 @@ fn mergeRegions(gpa: Allocator, a: *Region, b: *Region) Allocator.Error!bool {
 }
 
 fn isRegionConnectedToBorder(reg: *const Region) bool {
-    return std.mem.indexOfScalar(i32, reg.connections.items, 0) != null;
+    return std.mem.findScalar(i32, reg.connections.items, 0) != null;
 }
 
 /// 这个方向的邻居不是同一个区域
@@ -704,7 +704,7 @@ fn mergeAndFilterLayerRegions(gpa: Allocator, min_region_area: i32, max_region_i
                 // 不同区域类型的不连
                 if (reg.area_type != regn.area_type) continue;
                 // 和根重叠的不连
-                if (std.mem.indexOfScalar(i32, root.floors.items, nei) != null) continue;
+                if (std.mem.findScalar(i32, root.floors.items, nei) != null) continue;
                 try stack.append(gpa, nei);
                 regn.id = layer_id;
                 for (regn.floors.items) |f| try addUniqueFloorRegion(gpa, root, f);

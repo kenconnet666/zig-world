@@ -116,7 +116,7 @@ pub fn propsDoc(comptime C: type) []const u8 {
 
 fn shortTypeName(comptime T: type) []const u8 {
     const name = @typeName(T);
-    const full = name[0 .. std.mem.indexOfScalar(u8, name, '(') orelse name.len];
-    const dot = std.mem.lastIndexOfScalar(u8, full, '.') orelse return full;
+    const full = name[0 .. std.mem.findScalar(u8, name, '(') orelse name.len];
+    const dot = std.mem.findScalarLast(u8, full, '.') orelse return full;
     return if (full[0] == '?') "?" ++ full[dot + 1 ..] else full[dot + 1 ..];
 }

@@ -131,7 +131,7 @@ pub fn Host(comptime Ctx: type) type {
             const st = cwd.statFile(h.io, path, .{}) catch return error.FileAccess;
             const version = std.hash.Wyhash.hash(st.size, std.mem.asBytes(&st.mtime.nanoseconds));
             if (h.current) |c| if (c.hash == version) return false;
-            const copy = std.fmt.allocPrint(h.gpa, "{s}/{s}-{d}.dll", .{ h.copy_dir, std.fs.path.stem(path), h.copies }) catch return error.OutOfMemory;
+            const copy = h.gpa.print("{s}/{s}-{d}.dll", .{ h.copy_dir, std.Io.Dir.path.stem(path), h.copies }) catch return error.OutOfMemory;
             defer h.gpa.free(copy);
             h.copies += 1;
             cwd.createDirPath(h.io, h.copy_dir) catch return error.FileAccess;

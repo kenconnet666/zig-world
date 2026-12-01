@@ -101,7 +101,7 @@ pub const NoProcess = struct {
 };
 
 fn contains(a: []const TileRef, v: TileRef) bool {
-    return std.mem.indexOfScalar(TileRef, a, v) != null;
+    return std.mem.findScalar(TileRef, a, v) != null;
 }
 
 fn tileHash(x: i32, y: i32, mask: usize) usize {

@@ -18,7 +18,7 @@ pub const Collator = struct {
     pub fn init(locale: ?[]const u8) root.CollationError!Collator {
         const tag = locale orelse return .{};
         var buf: [win.LOCALE_NAME_MAX_LENGTH:0]u16 = @splat(0);
-        if (tag.len >= buf.len or std.mem.indexOfScalar(u8, tag, 0) != null) return error.InvalidLocale;
+        if (tag.len >= buf.len or std.mem.findScalar(u8, tag, 0) != null) return error.InvalidLocale;
         const n = std.unicode.utf8ToUtf16Le(&buf, tag) catch return error.InvalidLocale;
         buf[n] = 0;
         if (win.IsValidLocaleName(&buf) == 0) return error.InvalidLocale;

@@ -43,7 +43,7 @@ const Tokens = struct {
         }
         const show = struct {
             fn f(only: ?[]const u8, n: []const u8) bool {
-                return if (only) |o| std.mem.indexOf(u8, n, o) != null else true;
+                return if (only) |o| std.mem.find(u8, n, o) != null else true;
             }
         }.f;
         inline for (@typeInfo(ui.Color).@"enum".field_names[1..]) |n| if (show(a.only, n)) {

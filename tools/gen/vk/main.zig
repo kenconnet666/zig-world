@@ -142,9 +142,9 @@ const Gen = struct {
 
     fn typeIdent(g: *Gen, c: []const u8) ![]const u8 {
         for (c_types) |m| if (std.mem.eql(u8, c, m[0])) return m[1];
-        if (std.mem.startsWith(u8, c, "PFN_vk")) return std.fmt.allocPrint(g.arena, "Pfn{s}", .{c[6..]});
+        if (std.mem.startsWith(u8, c, "PFN_vk")) return g.arena.print("Pfn{s}", .{c[6..]});
         const base = if (std.mem.startsWith(u8, c, "Vk")) c[2..] else c;
-        if (std.mem.indexOf(u8, base, "FlagBits")) |i| return std.fmt.allocPrint(g.arena, "{s}Flags{s}", .{ base[0..i], base[i + 8 ..] });
+        if (std.mem.find(u8, base, "FlagBits")) |i| return g.arena.print("{s}Flags{s}", .{ base[0..i], base[i + 8 ..] });
         return base;
     }
 
@@ -174,7 +174,7 @@ const Gen = struct {
         }
         base = base[0 .. base.len - tag.len];
         var digits: []const u8 = "";
-        if (std.mem.indexOf(u8, base, "FlagBits")) |i| {
+        if (std.mem.find(u8, base, "FlagBits")) |i| {
             digits = base[i + 8 ..];
             base = base[0..i];
         }
@@ -201,9 +201,9 @@ const Gen = struct {
         if (bitmask) {
             if (std.mem.endsWith(u8, v, "_BIT")) {
                 v = v[0 .. v.len - 4];
-            } else if (std.mem.lastIndexOf(u8, v, "_BIT_")) |k| {
+            } else if (std.mem.findLast(u8, v, "_BIT_")) |k| {
                 // `_BIT_EXT` 这种：去掉 _BIT 留下厂商后缀
-                if (std.mem.indexOfScalar(u8, v[k + 5 ..], '_') == null) v = try std.fmt.allocPrint(g.arena, "{s}{s}", .{ v[0..k], v[k + 4 ..] });
+                if (std.mem.findScalar(u8, v[k + 5 ..], '_') == null) v = try g.arena.print("{s}{s}", .{ v[0..k], v[k + 4 ..] });
             }
         }
         return std.ascii.allocLowerString(g.arena, v);
@@ -257,7 +257,7 @@ const Gen = struct {
         if (std.mem.eql(u8, cat, "basetype")) {
             try g.emitted.put(g.arena, zig_name, {});
             if (t.childText("type")) |base| {
-                const ptr = std.mem.indexOfScalar(u8, textAfter(t, "type"), '*') != null;
+                const ptr = std.mem.findScalar(u8, textAfter(t, "type"), '*') != null;
                 try g.print("pub const {s} = {s}{s};\n", .{ zig_name, if (ptr) "?*" else "", try g.typeIdent(base) });
             } else try g.print("pub const {s} = opaque {{}};\n", .{zig_name});
         } else if (std.mem.eql(u8, cat, "handle")) {
@@ -474,7 +474,7 @@ const Gen = struct {
         const cat = resolved.attr("category") orelse return null;
         if (std.mem.eql(u8, cat, "bitmask")) return ".{}";
         if (std.mem.eql(u8, cat, "handle")) return ".null_handle";
-        if (std.mem.eql(u8, cat, "basetype") and resolved.child("type") != null) return if (std.mem.indexOfScalar(u8, textAfter(resolved, "type"), '*') != null) "null" else "0";
+        if (std.mem.eql(u8, cat, "basetype") and resolved.child("type") != null) return if (std.mem.findScalar(u8, textAfter(resolved, "type"), '*') != null) "null" else "0";
         if (std.mem.eql(u8, cat, "enum")) {
             const block = g.reg.enums.get(c) orelse return null;
             if (std.mem.eql(u8, block.attr("type") orelse "", "bitmask")) return ".{}";
@@ -488,10 +488,10 @@ const Gen = struct {
         const before = textBefore(m, "type");
         const between = textAfter(m, "type");
         const after_name = textAfter(m, "name");
-        const is_const = std.mem.indexOf(u8, before, "const") != null;
+        const is_const = std.mem.find(u8, before, "const") != null;
         const stars = std.mem.count(u8, between, "*");
         // 第二级是不是 const：`const char* const*`
-        const inner_const = stars == 2 and std.mem.indexOf(u8, between, "const") != null;
+        const inner_const = stars == 2 and std.mem.find(u8, between, "const") != null;
         var base = try g.typeIdent(c);
         // 函数指针：成员总可空，参数看 optional
         const is_pfn = std.mem.startsWith(u8, c, "PFN_");
@@ -507,30 +507,30 @@ const Gen = struct {
         const opt_outer = !is_param or is_array_param or std.mem.startsWith(u8, optional, "true");
         var ty: []const u8 = base;
         if (stars == 0) {
-            if (is_pfn) ty = try std.fmt.allocPrint(g.arena, "{s}{s}", .{ if (opt_outer) "?" else "", base });
+            if (is_pfn) ty = try g.arena.print("{s}{s}", .{ if (opt_outer) "?" else "", base });
         } else {
             if (std.mem.eql(u8, base, "anyopaque") and stars == 1) {
-                ty = try std.fmt.allocPrint(g.arena, "{s}*{s}anyopaque", .{ if (opt_outer) "?" else "", if (is_const) "const " else "" });
+                ty = try g.arena.print("{s}*{s}anyopaque", .{ if (opt_outer) "?" else "", if (is_const) "const " else "" });
             } else if (stars == 1) {
                 const kind = ptrKind(lens[0], c);
-                ty = try std.fmt.allocPrint(g.arena, "{s}{s}{s}{s}", .{ if (opt_outer) "?" else "", kind, if (is_const) "const " else "", base });
+                ty = try g.arena.print("{s}{s}{s}{s}", .{ if (opt_outer) "?" else "", kind, if (is_const) "const " else "", base });
             } else {
                 // 两级：外层按 len[0]，内层按 len[1]
                 const inner_kind = ptrKind(lens[1], c);
                 if (std.mem.eql(u8, base, "anyopaque")) base = "anyopaque";
                 // 第二级不是 const 的是输出（`void** ppData`）：驱动写进来的指针可能是空的
-                const inner = try std.fmt.allocPrint(g.arena, "{s}{s}{s}{s}", .{ if (inner_const) "" else "?", inner_kind, if (is_const) "const " else "", base });
+                const inner = try g.arena.print("{s}{s}{s}{s}", .{ if (inner_const) "" else "?", inner_kind, if (is_const) "const " else "", base });
                 const outer_kind = ptrKind(lens[0], "");
-                ty = try std.fmt.allocPrint(g.arena, "{s}{s}{s}{s}", .{ if (opt_outer) "?" else "", outer_kind, if (inner_const) "const " else "", inner });
+                ty = try g.arena.print("{s}{s}{s}{s}", .{ if (opt_outer) "?" else "", outer_kind, if (inner_const) "const " else "", inner });
             }
         }
         // 数组：`[N]`、`[<enum>X</enum>]`、`[3][4]`
-        if (std.mem.indexOfScalar(u8, after_name, '[') != null or m.child("enum") != null) {
+        if (std.mem.findScalar(u8, after_name, '[') != null or m.child("enum") != null) {
             var dims: std.ArrayList([]const u8) = .empty;
             if (m.childText("enum")) |e| try dims.append(g.arena, try g.constIdent(e));
             var rest = after_name;
-            while (std.mem.indexOfScalar(u8, rest, '[')) |open| {
-                const close = std.mem.indexOfScalarPos(u8, rest, open, ']') orelse break;
+            while (std.mem.findScalar(u8, rest, '[')) |open| {
+                const close = std.mem.findScalarPos(u8, rest, open, ']') orelse break;
                 const d = std.mem.trim(u8, rest[open + 1 .. close], " ");
                 if (d.len > 0) try dims.append(g.arena, d);
                 rest = rest[close + 1 ..];
@@ -548,8 +548,8 @@ const Gen = struct {
         const stars = std.mem.count(u8, textAfter(proto, "type"), "*");
         if (std.mem.eql(u8, c, "void") and stars == 0) return "void";
         const base = try g.typeIdent(c);
-        if (stars > 0) return std.fmt.allocPrint(g.arena, "?*{s}", .{base});
-        if (std.mem.startsWith(u8, c, "PFN_")) return std.fmt.allocPrint(g.arena, "?{s}", .{base});
+        if (stars > 0) return g.arena.print("?*{s}", .{base});
+        if (std.mem.startsWith(u8, c, "PFN_")) return g.arena.print("?{s}", .{base});
         return base;
     }
 
@@ -578,7 +578,7 @@ const Gen = struct {
             const level: Level = if (std.mem.eql(u8, name, "vkGetDeviceProcAddr")) .instance else if (std.mem.eql(u8, first, "VkInstance") or std.mem.eql(u8, first, "VkPhysicalDevice")) .instance else if (std.mem.eql(u8, first, "VkDevice") or std.mem.eql(u8, first, "VkQueue") or std.mem.eql(u8, first, "VkCommandBuffer")) .device else .base;
             _ = proto;
             try g.pfn(name, cmd);
-            const field = try std.fmt.allocPrint(g.arena, "{c}{s}", .{ std.ascii.toLower(name[2]), name[3..] });
+            const field = try g.arena.print("{c}{s}", .{ std.ascii.toLower(name[2]), name[3..] });
             const optional = g.sel.command_extension.contains(name);
             try tables[@intFromEnum(level)].print(g.arena, "    {s}: {s}Pfn{s}{s},\n", .{ field, if (optional) "?" else "", name[2..], if (optional) " = null" else "" });
         }

@@ -485,7 +485,7 @@ fn removeVertex(gpa: Allocator, mesh: *PolyMesh, rem: u16, max_tris: usize) Erro
     while (i < mesh.npolys) {
         const p = mesh.poly(i);
         const nv = countPolyVerts(p, nvp);
-        const has_rem = std.mem.indexOfScalar(u16, p[0..nv], rem) != null;
+        const has_rem = std.mem.findScalar(u16, p[0..nv], rem) != null;
         if (!has_rem) {
             i += 1;
             continue;

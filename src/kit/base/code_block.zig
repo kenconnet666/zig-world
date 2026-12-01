@@ -142,7 +142,7 @@ pub fn highlight(a: std.mem.Allocator, code: []const u8, lang: Lang) ![]const []
     for (segs.items) |s| {
         var start = s.start;
         while (start <= s.end) {
-            const nl = std.mem.indexOfScalarPos(u8, code[0..s.end], start, '\n');
+            const nl = std.mem.findScalarPos(u8, code[0..s.end], start, '\n');
             const end = nl orelse s.end;
             if (end > start) {
                 const text = code[start..end];
@@ -165,12 +165,12 @@ pub fn highlight(a: std.mem.Allocator, code: []const u8, lang: Lang) ![]const []
 fn gap(a: std.mem.Allocator, segs: anytype, code: []const u8, from: usize, to: usize) !void {
     var i = from;
     while (i < to) {
-        const c = std.mem.indexOfPos(u8, code[0..to], i, "//") orelse {
+        const c = std.mem.findPos(u8, code[0..to], i, "//") orelse {
             try segs.append(a, .{ .start = i, .end = to, .color = .unset });
             return;
         };
         if (c > i) try segs.append(a, .{ .start = i, .end = c, .color = .unset });
-        const eol = std.mem.indexOfScalarPos(u8, code[0..to], c, '\n') orelse to;
+        const eol = std.mem.findScalarPos(u8, code[0..to], c, '\n') orelse to;
         try segs.append(a, .{ .start = c, .end = eol, .color = .code_comment });
         i = eol;
     }

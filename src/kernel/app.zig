@@ -685,10 +685,10 @@ test "内核：jsonc 分层配置：后面的层按 id 覆盖，关掉的插件�
     try testing.expectEqual(.active, app.statusOf(RendererPlugin));
 
     try testing.expectError(error.InvalidValue, app.applyConfig(arena.allocator(), "[{ \"id\": \"rendr\" }]", &diag));
-    try testing.expect(std.mem.indexOf(u8, diag.message(), "unknown plugin \"rendr\"; plugins: ui, needs_flaky, renderer") != null);
+    try testing.expect(std.mem.find(u8, diag.message(), "unknown plugin \"rendr\"; plugins: ui, needs_flaky, renderer") != null);
     try testing.expectError(error.InvalidValue, app.applyConfig(arena.allocator(), "[{ \"id\": \"renderer\", \"config\": { \"msaa\": 999 } }]", &diag));
     try testing.expectEqual(1, diag.line);
-    try testing.expect(std.mem.indexOf(u8, diag.message(), "msaa: 999 is out of range for u8") != null);
+    try testing.expect(std.mem.find(u8, diag.message(), "msaa: 999 is out of range for u8") != null);
 }
 
 test "内核：副作用树和配置 Schema" {
@@ -700,8 +700,8 @@ test "内核：副作用树和配置 Schema" {
     defer out.deinit();
     try app.dump(&out.writer);
     const text = out.written();
-    try testing.expect(std.mem.indexOf(u8, text, "flaky: failed") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "  renderer (2)\n    - on test/frame\n    - provide ") != null);
+    try testing.expect(std.mem.find(u8, text, "flaky: failed") != null);
+    try testing.expect(std.mem.find(u8, text, "  renderer (2)\n    - on test/frame\n    - provide ") != null);
 
     out.clearRetainingCapacity();
     try TestApp.writeConfigSchema(&out.writer);
@@ -710,5 +710,5 @@ test "内核：副作用树和配置 Schema" {
     var diag: jsonc.Diagnostic = .{};
     const schema = try jsonc.parse(arena.allocator(), out.written(), &diag);
     try testing.expectEqualStrings("array", schema.get("type").?.data.string);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"msaa\"") != null);
+    try testing.expect(std.mem.find(u8, out.written(), "\"msaa\"") != null);
 }

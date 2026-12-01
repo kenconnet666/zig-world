@@ -69,7 +69,7 @@ pub const Diagnostic = struct {
         const loc = locate(text, at);
         d.line = loc.line;
         d.column = loc.column;
-        if (std.fmt.bufPrint(&d.buffer, fmt, args)) |s| {
+        if (std.mem.print(&d.buffer, fmt, args)) |s| {
             d.len = s.len;
         } else |_| {
             // 太长了：缓冲已写满，末尾换成省略号（可能切断一个多字节字符，只影响显示）
@@ -90,7 +90,7 @@ pub const Location = struct { line: u32, column: u32 };
 /// 字节偏移 → 行列号（都从 1 开始，列按 Unicode 字符数）。
 pub fn locate(text: []const u8, at: usize) Location {
     const before = text[0..@min(at, text.len)];
-    const line_start = if (std.mem.lastIndexOfScalar(u8, before, '\n')) |i| i + 1 else 0;
+    const line_start = if (std.mem.findScalarLast(u8, before, '\n')) |i| i + 1 else 0;
     const column = std.unicode.utf8CountCodepoints(before[line_start..]) catch before.len - line_start;
     return .{ .line = @intCast(std.mem.countScalar(u8, before, '\n') + 1), .column = @intCast(column + 1) };
 }
@@ -124,7 +124,8 @@ fn firstInvalidUtf8(text: []const u8) usize {
     while (i < text.len) {
         const n = std.unicode.utf8ByteSequenceLength(text[i]) catch return i;
         if (i + n > text.len) return i;
-        _ = std.unicode.utf8Decode(text[i..][0..n]) catch return i;
+        // 单个序列也要查：过长编码、代理项、超出范围
+        if (!std.unicode.utf8ValidateSlice(text[i..][0..n])) return i;
         i += n;
     }
     return text.len;
@@ -159,9 +160,9 @@ const Parser = struct {
                 const start = p.pos;
                 p.pos += 1;
                 if (p.eat('/')) {
-                    p.pos = std.mem.indexOfScalarPos(u8, p.text, p.pos, '\n') orelse p.text.len;
+                    p.pos = std.mem.findScalarPos(u8, p.text, p.pos, '\n') orelse p.text.len;
                 } else if (p.eat('*')) {
-                    const end = std.mem.indexOfPos(u8, p.text, p.pos, "*/") orelse return p.fail(start, "unterminated block comment", .{});
+                    const end = std.mem.findPos(u8, p.text, p.pos, "*/") orelse return p.fail(start, "unterminated block comment", .{});
                     p.pos = end + 2;
                 } else return p.fail(start, "unexpected `/`", .{});
             },
@@ -217,7 +218,7 @@ const Parser = struct {
 
     fn badNumber(p: *Parser, start: usize) ParseError {
         var end = p.pos;
-        while (end < p.text.len and (std.ascii.isAlphanumeric(p.text[end]) or std.mem.indexOfScalar(u8, ".+-", p.text[end]) != null)) end += 1;
+        while (end < p.text.len and (std.ascii.isAlphanumeric(p.text[end]) or std.mem.findScalar(u8, ".+-", p.text[end]) != null)) end += 1;
         return p.fail(start, "invalid number `{s}`", .{p.text[start..end]});
     }
 
@@ -367,7 +368,7 @@ fn expectError(text: []const u8, line: u32, column: u32, contains: []const u8) !
         try testing.expectEqual(line, diag.line);
         try testing.expectEqual(column, diag.column);
     }
-    if (std.mem.indexOf(u8, diag.message(), contains) == null) {
+    if (std.mem.find(u8, diag.message(), contains) == null) {
         std.debug.print("message: {s}\n", .{diag.message()});
         return error.TestUnexpectedResult;
     }

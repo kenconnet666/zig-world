@@ -39,7 +39,7 @@ const Fonts_ = struct {
 
     fn label(s: *Fonts_, id: text.FaceId) []const u8 {
         const f = &s.library.faces.items[@intFromEnum(id)];
-        return std.fs.path.basename(f.path);
+        return std.Io.Dir.path.basename(f.path);
     }
 };
 
@@ -74,8 +74,10 @@ const Glyph = struct {
         try f.init(c, a.chain);
         defer f.deinit(c.gpa);
         var it = std.unicode.Utf8Iterator{ .bytes = a.text, .i = 0 };
-        while (it.nextCodepointSlice()) |s| {
-            const cp = std.unicode.utf8Decode(s) catch continue;
+        while (true) {
+            const start = it.i;
+            const cp = it.nextCodepoint() orelse break;
+            const s = a.text[start..it.i];
             const p = f.library.pick(f.chain, cp, if (a.emoji) .emoji else .text) orelse {
                 try c.out.print("U+{X:0>4} {s}  没有字体\n", .{ cp, s });
                 continue;

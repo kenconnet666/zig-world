@@ -87,15 +87,15 @@ fn ident(a: std.mem.Allocator, name: []const u8) ![]const u8 {
 
 /// 按文件名读；没有这个文件就在 *.json 的 aliases 里找改了名的
 fn readIcon(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8) ![]const u8 {
-    const file = try std.fmt.allocPrint(a, "{s}.svg", .{name});
+    const file = try a.print("{s}.svg", .{name});
     if (dir.readFileAlloc(io, file, a, .limited(1 << 20))) |t| return t else |err| if (err != error.FileNotFound) return err;
-    const needle = try std.fmt.allocPrint(a, "\"name\": \"{s}\"", .{name});
+    const needle = try a.print("\"name\": \"{s}\"", .{name});
     var it = dir.iterate();
     while (try it.next(io)) |e| {
         if (!std.mem.endsWith(u8, e.name, ".json")) continue;
         const json = try dir.readFileAlloc(io, e.name, a, .limited(1 << 20));
-        if (std.mem.indexOf(u8, json, needle) == null) continue;
-        const svg = try std.fmt.allocPrint(a, "{s}.svg", .{e.name[0 .. e.name.len - 5]});
+        if (std.mem.find(u8, json, needle) == null) continue;
+        const svg = try a.print("{s}.svg", .{e.name[0 .. e.name.len - 5]});
         return dir.readFileAlloc(io, svg, a, .limited(1 << 20));
     }
     std.debug.print("icon not found: {s}\n", .{name});
@@ -107,12 +107,12 @@ fn readIcon(io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8)
 /// 取元素 `<tag ...>` 里的属性值
 fn attr(el: []const u8, name: []const u8) ?[]const u8 {
     var i: usize = 0;
-    while (std.mem.indexOfPos(u8, el, i, name)) |at| {
+    while (std.mem.findPos(u8, el, i, name)) |at| {
         i = at + name.len;
         // 前面是空白、后面紧跟 ="
         if (at == 0 or !std.ascii.isWhitespace(el[at - 1])) continue;
         if (i + 1 >= el.len or el[i] != '=' or el[i + 1] != '"') continue;
-        const end = std.mem.indexOfScalarPos(u8, el, i + 2, '"') orelse return null;
+        const end = std.mem.findScalarPos(u8, el, i + 2, '"') orelse return null;
         return el[i + 2 .. end];
     }
     return null;
@@ -125,8 +125,8 @@ fn num(el: []const u8, name: []const u8) !f64 {
 
 fn parseSvg(a: std.mem.Allocator, text: []const u8, out: *std.ArrayList(Cmd)) !void {
     var i: usize = 0;
-    while (std.mem.indexOfScalarPos(u8, text, i, '<')) |lt| {
-        const gt = std.mem.indexOfScalarPos(u8, text, lt, '>') orelse break;
+    while (std.mem.findScalarPos(u8, text, i, '<')) |lt| {
+        const gt = std.mem.findScalarPos(u8, text, lt, '>') orelse break;
         i = gt + 1;
         const el = text[lt + 1 .. gt];
         var tag_end: usize = 0;

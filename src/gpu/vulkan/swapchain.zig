@@ -84,7 +84,7 @@ pub const Swapchain = struct {
         try check(ivk.getPhysicalDeviceSurfacePresentModesKHR.?(dev.physical, self.surface, &mcount, &modes), "vkGetPhysicalDeviceSurfacePresentModesKHR");
         const has = struct {
             fn f(list: []const vk.PresentModeKHR, m: vk.PresentModeKHR) bool {
-                return std.mem.indexOfScalar(vk.PresentModeKHR, list, m) != null;
+                return std.mem.findScalar(vk.PresentModeKHR, list, m) != null;
             }
         }.f;
         const mode: vk.PresentModeKHR = switch (self.present) {

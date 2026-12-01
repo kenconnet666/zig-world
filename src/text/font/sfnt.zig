@@ -105,7 +105,7 @@ pub const Font = struct {
 
 /// 测试用：读系统字体（不在就跳过）
 pub fn loadSystemFontForTest(name: []const u8) ![]u8 {
-    const path = try std.fmt.allocPrint(std.testing.allocator, "C:\\Windows\\Fonts\\{s}", .{name});
+    const path = try std.testing.allocator.print("C:\\Windows\\Fonts\\{s}", .{name});
     defer std.testing.allocator.free(path);
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(64 << 20)) catch return error.SkipZigTest;
 }

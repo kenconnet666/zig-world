@@ -53,8 +53,8 @@ const ThemeWatch = struct {
     fn init(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !ThemeWatch {
         const abs = try std.Io.Dir.cwd().realPathFileAlloc(io, path, gpa);
         const watcher = try platform.FileWatcher.create(gpa);
-        _ = try watcher.add(std.fs.path.dirname(abs).?, .{});
-        var tw: ThemeWatch = .{ .gpa = gpa, .io = io, .path = abs, .name = std.fs.path.basename(abs), .watcher = watcher };
+        _ = try watcher.add(std.Io.Dir.path.dirname(abs).?, .{});
+        var tw: ThemeWatch = .{ .gpa = gpa, .io = io, .path = abs, .name = std.Io.Dir.path.basename(abs), .watcher = watcher };
         _ = tw.reload();
         return tw;
     }

@@ -320,18 +320,18 @@ const Diff = struct {
                 try c.err.print("这一页在 vue-tsx-pro 没有对应的页，用 --url 或 --ref 给\n", .{});
                 return error.NoReference;
             };
-            const file = try std.fmt.allocPrint(c.arena, "{s}.ref.png", .{a.out[0 .. std.mem.lastIndexOf(u8, a.out, ".png") orelse a.out.len]});
-            const script = try std.fmt.allocPrint(c.arena, "{s}/scripts/docs/shot.mjs", .{a.vue_root});
+            const file = try c.arena.print("{s}.ref.png", .{a.out[0 .. std.mem.findLast(u8, a.out, ".png") orelse a.out.len]});
+            const script = try c.arena.print("{s}/scripts/docs/shot.mjs", .{a.vue_root});
             const r = try std.process.run(c.gpa, c.io, .{ .argv = &.{
                 "node",
                 script,
                 url,
                 "viewport",
                 if (a.dark) "--themes=dark" else "--themes=light",
-                try std.fmt.allocPrint(c.arena, "--width={d}", .{a.width}),
-                try std.fmt.allocPrint(c.arena, "--height={d}", .{a.height}),
-                try std.fmt.allocPrint(c.arena, "--scale={d}", .{a.scale}),
-                try std.fmt.allocPrint(c.arena, "--file={s}", .{file}),
+                try c.arena.print("--width={d}", .{a.width}),
+                try c.arena.print("--height={d}", .{a.height}),
+                try c.arena.print("--scale={d}", .{a.scale}),
+                try c.arena.print("--file={s}", .{file}),
             }, .cwd = .{ .path = a.vue_root } });
             defer c.gpa.free(r.stdout);
             defer c.gpa.free(r.stderr);
@@ -374,9 +374,9 @@ const Diff = struct {
         }
         try writePng(c, a.out, r.triptych_width, area[3], r.triptych);
         // 两边也各存一张（三联图太宽，看细节时并排看）
-        const stem = a.out[0 .. std.mem.lastIndexOf(u8, a.out, ".png") orelse a.out.len];
-        try writePng(c, try std.fmt.allocPrint(c.arena, "{s}.ours.png", .{stem}), area[2], area[3], ours);
-        if (a.region != null) try writePng(c, try std.fmt.allocPrint(c.arena, "{s}.theirs.png", .{stem}), area[2], area[3], ref);
+        const stem = a.out[0 .. std.mem.findLast(u8, a.out, ".png") orelse a.out.len];
+        try writePng(c, try c.arena.print("{s}.ours.png", .{stem}), area[2], area[3], ours);
+        if (a.region != null) try writePng(c, try c.arena.print("{s}.theirs.png", .{stem}), area[2], area[3], ref);
         const pct = @as(f64, @floatFromInt(r.differing)) * 100 / @as(f64, @floatFromInt(r.total));
         try c.out.print("{s}  我们 | 对面（{s}）| 差异\n", .{ a.out, ref_path });
         try c.out.print("不同的像素 {d} / {d}（{d:.2}%），{d} 块区域\n", .{ r.differing, r.total, pct, r.regions.len });
@@ -549,8 +549,8 @@ const Scene = struct {
     }
 
     /// 节点在给定交互状态下、按 CSS 计算样式的名字和写法换算出来的值（和 vue-tsx-pro 导出的对照用）
-    fn computed(s: *Scene, a: std.mem.Allocator, i: usize, flags: ui.Flags) !std.StringArrayHashMapUnmanaged([]const u8) {
-        var out: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    fn computed(s: *Scene, a: std.mem.Allocator, i: usize, flags: ui.Flags) !std.array_hash_map.String([]const u8) {
+        var out: std.array_hash_map.String([]const u8) = .empty;
         const nodes = s.ui_core().nodes.items;
         const n = &nodes[i];
         const arr = s.h.arranged.?;
@@ -560,8 +560,8 @@ const Scene = struct {
         const l = arr.layouts[i];
         const k = s.scale;
         const put = struct {
-            fn f(o: *std.StringArrayHashMapUnmanaged([]const u8), al: std.mem.Allocator, key: []const u8, comptime fmt: []const u8, v: anytype) !void {
-                try o.put(al, key, try std.fmt.allocPrint(al, fmt, v));
+            fn f(o: *std.array_hash_map.String([]const u8), al: std.mem.Allocator, key: []const u8, comptime fmt: []const u8, v: anytype) !void {
+                try o.put(al, key, try al.print(fmt, v));
             }
         }.f;
         try put(&out, a, "width", "{d}px", .{px(b.w, k)});
@@ -657,8 +657,8 @@ fn cssColor(a: std.mem.Allocator, c: ui.Rgba) ![]const u8 {
     const g = (c >> 16) & 0xFF;
     const b = (c >> 8) & 0xFF;
     const al = c & 0xFF;
-    if (al == 255) return std.fmt.allocPrint(a, "rgb({d}, {d}, {d})", .{ r, g, b });
-    return std.fmt.allocPrint(a, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, @round(@as(f32, @floatFromInt(al)) / 255 * 100) / 100 });
+    if (al == 255) return a.print("rgb({d}, {d}, {d})", .{ r, g, b });
+    return a.print("rgba({d}, {d}, {d}, {d})", .{ r, g, b, @round(@as(f32, @floatFromInt(al)) / 255 * 100) / 100 });
 }
 
 /// 物理像素 → 逻辑像素（保留一位小数）
@@ -669,17 +669,17 @@ fn px(v: f32, scale: f32) f32 {
 fn parseQuery(s: []const u8) !ui.Query {
     var q: ui.Query = .{};
     var rest = s;
-    if (std.mem.lastIndexOfScalar(u8, rest, '#')) |h| {
+    if (std.mem.findScalarLast(u8, rest, '#')) |h| {
         if (std.fmt.parseInt(usize, rest[h + 1 ..], 10)) |nth| {
             q.nth = nth;
             rest = rest[0..h];
         } else |_| {}
     }
-    if (std.mem.indexOfScalar(u8, rest, ':')) |colon| {
+    if (std.mem.findScalar(u8, rest, ':')) |colon| {
         q.text = rest[colon + 1 ..];
         rest = rest[0..colon];
     }
-    if (std.mem.indexOfScalar(u8, rest, '.')) |dot| {
+    if (std.mem.findScalar(u8, rest, '.')) |dot| {
         if (dot + 1 < rest.len) q.part = rest[dot + 1 ..];
         rest = rest[0..dot];
     }
@@ -690,10 +690,10 @@ fn parseQuery(s: []const u8) !ui.Query {
 // ───────────── 对照的比较 ─────────────
 
 fn cssEqual(key: []const u8, theirs: []const u8, ours: []const u8) bool {
-    if (std.mem.indexOf(u8, key, "color") != null) return colorClose(theirs, ours);
+    if (std.mem.find(u8, key, "color") != null) return colorClose(theirs, ours);
     if (std.mem.endsWith(u8, theirs, "px") or (std.mem.endsWith(u8, theirs, "s") and std.mem.startsWith(u8, key, "transition"))) {
         // 多个值的（transition-duration: 0.12s, 0.12s）只比第一个
-        const first = theirs[0 .. std.mem.indexOfScalar(u8, theirs, ',') orelse theirs.len];
+        const first = theirs[0 .. std.mem.findScalar(u8, theirs, ',') orelse theirs.len];
         return numberClose(first, ours);
     }
     if (std.mem.eql(u8, key, "opacity") or std.mem.eql(u8, key, "font-weight")) return numberClose(theirs, ours);
@@ -724,8 +724,8 @@ fn colorClose(a: []const u8, b: []const u8) bool {
 }
 
 fn parseColor(s: []const u8) ?[4]f64 {
-    const open = std.mem.indexOfScalar(u8, s, '(') orelse return null;
-    const close = std.mem.lastIndexOfScalar(u8, s, ')') orelse return null;
+    const open = std.mem.findScalar(u8, s, '(') orelse return null;
+    const close = std.mem.findScalarLast(u8, s, ')') orelse return null;
     var out: [4]f64 = .{ 0, 0, 0, 1 };
     var it = std.mem.splitScalar(u8, s[open + 1 .. close], ',');
     var k: usize = 0;

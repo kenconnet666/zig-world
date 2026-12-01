@@ -72,8 +72,8 @@ fn headerMatches(data: []const u8, props: *const vk.PhysicalDeviceProperties) bo
 
 /// 先写 `<path>.tmp` 再改名；目录不在就建
 fn writeAtomic(gpa: std.mem.Allocator, io: std.Io, path: []const u8, data: []const u8) !void {
-    if (std.fs.path.dirname(path)) |dir| try std.Io.Dir.cwd().createDirPath(io, dir);
-    const tmp = try std.fmt.allocPrint(gpa, "{s}.tmp", .{path});
+    if (std.Io.Dir.path.dirname(path)) |dir| try std.Io.Dir.cwd().createDirPath(io, dir);
+    const tmp = try gpa.print("{s}.tmp", .{path});
     defer gpa.free(tmp);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = tmp, .data = data });
     try std.Io.Dir.rename(.cwd(), tmp, .cwd(), path, io);
