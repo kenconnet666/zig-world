@@ -173,10 +173,16 @@ pub fn section(g: *kit.Gui, title: []const u8, desc: []const u8) Section {
 /// 同一个文件，效果和源码永远一致（对面用 Vite 的 ?raw 导入同一个文件）。
 /// 故意不同：没有“在演练场里编辑”和示例工具菜单（宽度、从右到左、反色、缩放），桌面文档站没有演练场。
 pub fn example(g: *kit.Gui, title: []const u8, desc: []const u8, comptime Demo: type) void {
+    exampleWith(g, title, desc, Demo, null);
+}
+
+/// 同 example，说明下面再放一段内容（对面 Example 的 details：对照表之类）
+pub fn exampleWith(g: *kit.Gui, title: []const u8, desc: []const u8, comptime Demo: type, details: ?*const fn (*kit.Gui) void) void {
     const outer = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .min_width = .none } });
     defer outer.end();
     _ = g.heading(2, title, .{ .size = .xl });
     if (desc.len > 0) g.prose(desc, .{ .tone = .muted });
+    if (details) |d| d(g);
     // 卡片：细边框、大圆角，裁掉溢出（对面 Card variant=outline、padding=none）
     var card = g.card(.{ .variant = .outline, .padding = .none, .layout = .{ .gap = .none, .min_width = .none, .overflow = .clip }, .look = .{ .radius = .{ .all = .lg } } });
     defer card.end();
@@ -230,23 +236,69 @@ pub fn row(g: *kit.Gui, p: kit.flex.Props) ui.Scope(kit.flex) {
     return g.flex(q);
 }
 
-/// 组件的属性表：自己的参数逐个列出（名字、类型、说明，取自组件的 Own 和 docs），透传的分组一行
+/// 组件的属性表（对面 PropsTable）：名称、类型、默认值、说明四列，紧凑密度。取自组件的 Own（参数）、docs（说明）和
+/// Look（档位的默认值：Own 里同名的参数不写时就是它）
 pub fn propsTable(g: *kit.Gui, comptime C: type, comptime title: []const u8) void {
     _ = g.heading(3, title, .{ .size = .lg });
-    const tbl = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs } });
-    defer tbl.end();
+    const tb = g.table(.{ .columns = 4, .density = .compact });
+    defer tb.end();
+    inline for (.{ "名称", "类型", "默认值", "说明" }) |h| g.tableHeaderCell(h, .{});
     inline for (@typeInfo(C.Own).@"struct".field_names, @typeInfo(C.Own).@"struct".field_types) |name, T| {
-        const r = g.flex(.{ .layout = .{ .gap = .md, .align_items = .start } });
-        defer r.end();
-        _ = g.strong(name, .{ .raw = .{ .width_px = 180 }, .layout = .{ .shrink = .off } });
-        _ = g.text(comptime shortType(T), .{ .tone = .muted, .raw = .{ .width_px = 120 }, .layout = .{ .shrink = .off } });
-        _ = g.text(@field(C.docs, name), .{ .layout = .{ .grow = .on, .min_width = .none } });
+        {
+            const c = g.tableCell(.{ .nowrap = true });
+            defer c.end();
+            g.code(name, .{});
+        }
+        {
+            const c = g.tableCell(.{});
+            defer c.end();
+            g.code(comptime shortType(T), .{ .look = .{ .foreground = .code_type } });
+        }
+        {
+            const c = g.tableCell(.{ .nowrap = true });
+            defer c.end();
+            if (comptime defaultOf(C, name)) |v| g.code(v, .{}) else _ = g.text("—", .{ .tone = .muted });
+        }
+        {
+            // 说明是最长的一列：至少留出一段可读的宽度（对面 18rem）
+            const c = g.tableCell(.{ .raw = .{ .min_width_px = 18 * 16 } });
+            defer c.end();
+            g.prose(@field(C.docs, name), .{});
+        }
     }
 }
 
+/// 参数的类型名：去掉可空和模块路径（?kit.base.button.Variant → Variant）
 fn shortType(comptime T: type) []const u8 {
-    const name = @typeName(T);
+    const U = switch (@typeInfo(T)) {
+        .optional => |o| o.child,
+        else => T,
+    };
+    const name = @typeName(U);
     const full = name[0 .. std.mem.findScalar(u8, name, '(') orelse name.len];
     const dot = std.mem.findScalarLast(u8, full, '.') orelse return full;
     return full[dot + 1 ..];
+}
+
+/// 参数不写时的值：Look 里同名档位的默认值（`.solid`），没有就是 null（显示“—”）
+fn defaultOf(comptime C: type, comptime name: []const u8) ?[]const u8 {
+    if (!@hasField(C.Look, name)) return null;
+    const v = @field(C.Look{}, name);
+    return switch (@typeInfo(@TypeOf(v))) {
+        .@"enum" => "." ++ @tagName(v),
+        .bool => if (v) "true" else "false",
+        else => null,
+    };
+}
+
+/// 说明里的对照表（对面 docs-kit TextTable）：表头和单元格都是文字，反引号里的是行内代码；第一列不折行
+pub fn textTable(g: *kit.Gui, comptime head: []const []const u8, comptime rows: []const []const []const u8) void {
+    const tb = g.table(.{ .columns = head.len });
+    defer tb.end();
+    inline for (head) |h| g.tableHeaderCell(h, .{});
+    inline for (rows) |r| inline for (r, 0..) |cell, k| {
+        const c = g.tableCell(.{ .nowrap = k == 0 });
+        defer c.end();
+        g.prose(cell, .{});
+    };
 }
