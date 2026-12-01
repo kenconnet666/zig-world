@@ -1,7 +1,10 @@
-//! 构建阶段的基准：和 world_engine 的 tools/ui-bench 同样的场景，量每帧"执行界面代码、建出节点树"的耗时和堆分配次数。
-//! 只有构建阶段（原型没有排版和绘制）；Rust 那边的"构建"列也只是这一段，但节点里的东西更多，见 README。
+//! 界面的基准：和 world_engine 的 tools/ui-bench 同样的场景，量每帧"执行界面代码、建出节点树"的耗时和堆分配次数，
+//! 以及界面稳定时每帧构建 + 排版的开销（文字用定宽的假量法）。
 //!
-//!   zig build bench-ui -Doptimize=ReleaseFast
+//!   zig build bench-ui -Doptimize=ReleaseFast [-- --check]
+//!
+//! `--check` 按 plan.md §2 的指标做回归：构建 + 排版超过 0.3 ms × max(节点数, 1000) / 1000、或界面稳定时每帧有堆分配就失败（退出码 1）。
+//! 一万行不虚拟化的文字是压力场景，超出指标的规模，不按时间指标检查（自己定的）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("kit");
@@ -48,6 +51,8 @@ const State = struct {
 const Scenario = struct {
     name: []const u8,
     build: *const fn (*kit.Ui, *State) void,
+    /// `--check` 时按「每 1000 个节点 0.3 ms」检查构建 + 排版的时间
+    time_checked: bool = true,
 };
 
 const log_line = "2026-11-30 12:00:00 [info] 资源加载完成：textures/ground_albedo.png";
@@ -85,6 +90,7 @@ const scenarios = [_]Scenario{
                 for (0..10_000) |i| _ = u.key(i).text(log_line, .{});
             }
         }.f,
+        .time_checked = false,
     },
     .{ .name = "text-10000-virtual", .build = struct {
         fn f(u: *kit.Ui, _: *State) void {
@@ -146,8 +152,13 @@ pub fn main(init: std.process.Init) !void {
     }
     defer for (&state.text) |*t| t.deinit(gpa);
 
-    std.debug.print("构建阶段基准（中位数，200 帧；要加 -Doptimize=ReleaseFast）\n", .{});
-    std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12} {s:>14}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns", "构建+排版 ms" });
+    var check = false;
+    for (try init.minimal.args.toSlice(init.arena.allocator())) |a| if (std.mem.eql(u8, a, "--check")) {
+        check = true;
+    };
+    var failures: usize = 0;
+    std.debug.print("界面基准（中位数，200 帧；要加 -Doptimize=ReleaseFast）\n", .{});
+    std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12} {s:>14} {s:>12} {s:>10}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns", "构建+排版 ms", "每千节点 ms", "稳定分配" });
     const theme: kit.Theme = .{};
     for (scenarios) |s| {
         var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
@@ -174,20 +185,42 @@ pub fn main(init: std.process.Init) !void {
         // 构建 + 排版（缓存跨帧保留，界面没变）：界面稳定时每帧的实际开销
         const metrics: ui.Metrics = .{ .scale = 1.5 };
         var full: [200]u64 = undefined;
+        var full_allocs: [200]u64 = undefined;
         for (0..30) |_| {
             u.beginFrame(.{});
             s.build(&u, &state);
             u.endFrame();
             _ = try ui.arrange(&u.core, .{ .width = 1600, .height = 1000 }, &metrics, ui.FixedText.backend);
         }
-        for (&full) |*t| {
+        for (&full, &full_allocs) |*t, *a| {
+            const before = counting.count;
             const t0 = std.Io.Clock.awake.now(io);
             u.beginFrame(.{});
             s.build(&u, &state);
             u.endFrame();
             _ = try ui.arrange(&u.core, .{ .width = 1600, .height = 1000 }, &metrics, ui.FixedText.backend);
             t.* = @intCast(t0.untilNow(io, .awake).nanoseconds);
+            a.* = counting.count - before;
         }
-        std.debug.print("{s:<20} {d:>7} {d:>10.3} {d:>10} {d:>12.1} {d:>14.3}\n", .{ s.name, nodes, @as(f64, @floatFromInt(ns)) / 1e6, median(&allocs), @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(nodes)), @as(f64, @floatFromInt(median(&full))) / 1e6 });
+        const full_ms = @as(f64, @floatFromInt(median(&full))) / 1e6;
+        const per_1000 = full_ms * 1000 / @as(f64, @floatFromInt(nodes));
+        const stable_allocs = median(&full_allocs);
+        std.debug.print("{s:<20} {d:>7} {d:>10.3} {d:>10} {d:>12.1} {d:>14.3} {d:>12.3} {d:>10}\n", .{ s.name, nodes, @as(f64, @floatFromInt(ns)) / 1e6, median(&allocs), @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(nodes)), full_ms, per_1000, stable_allocs });
+        if (check) {
+            // 指标是「1000 个节点的界面 < 0.3 ms」：大的按节点数等比放宽，小于 1000 个的就按 0.3 ms 绝对值（小树按节点折算会被每帧的固定开销放大）
+            const limit = 0.3 * @as(f64, @floatFromInt(@max(nodes, 1000))) / 1000;
+            if (s.time_checked and full_ms > limit) {
+                std.debug.print("  FAIL {s}: build + arrange {d:.3} ms > {d:.3} ms\n", .{ s.name, full_ms, limit });
+                failures += 1;
+            }
+            if (stable_allocs != 0) {
+                std.debug.print("  FAIL {s}: {d} heap allocations per stable frame (want 0)\n", .{ s.name, stable_allocs });
+                failures += 1;
+            }
+        }
+    }
+    if (check) {
+        if (failures > 0) std.process.exit(1);
+        std.debug.print("check passed\n", .{});
     }
 }

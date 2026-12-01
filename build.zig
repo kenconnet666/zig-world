@@ -127,7 +127,9 @@ pub fn build(b: *std.Build) void {
     b.step("gen-schemas", "从类型重新生成 docs/schemas 里的 JSON Schema（主题……）").dependOn(&run_gen_schemas.step);
 
     const bench_ui = b.addExecutable(.{ .name = "bench-ui", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/ui_build.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "ui", .module = ui }, .{ .name = "kit", .module = kit }, .{ .name = "gfx2d", .module = gfx2d } } }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
-    b.step("bench-ui", "界面构建阶段基准（配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_ui).step);
+    const run_bench_ui = b.addRunArtifact(bench_ui);
+    run_bench_ui.addPassthruArgs();
+    b.step("bench-ui", "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）").dependOn(&run_bench_ui.step);
 
     const bench_layout = b.addExecutable(.{ .name = "bench-layout", .root_module = b.createModule(.{ .root_source_file = b.path("tools/bench/layout.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "ui", .module = ui }} }), .use_llvm = !self_hosted, .use_lld = !self_hosted });
     b.step("bench-layout", "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）").dependOn(&b.addRunArtifact(bench_layout).step);
