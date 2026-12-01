@@ -12,6 +12,7 @@
 //! - 没有 contain、flex-wrap: balance / flex-line-count、visibility: collapse。
 const std = @import("std");
 const types = @import("types.zig");
+const tree_mod = @import("tree.zig");
 const Size = types.Size;
 const Rect = types.Rect;
 const Point = types.Point;
@@ -150,45 +151,11 @@ const Constants = struct {
     }
 };
 
-// ─── 子节点排版的便捷调用 ───
-
-fn measureChildSize(tree: anytype, node: NodeId, known: Size(?f32), parent: Size(?f32), available: Size(AvailableSpace), sizing_mode: types.SizingMode, axis: types.AbsoluteAxis) Error!f32 {
-    const out = try tree.computeChildLayout(node, .{ .known_dimensions = known, .parent_size = parent, .available_space = available, .sizing_mode = sizing_mode, .axis = .fromAbsolute(axis), .run_mode = .compute_size });
-    return out.size.get(axis);
-}
-
-fn measureChildSizeBoth(tree: anytype, node: NodeId, known: Size(?f32), parent: Size(?f32), available: Size(AvailableSpace), sizing_mode: types.SizingMode) Error!Size(f32) {
-    const out = try tree.computeChildLayout(node, .{ .known_dimensions = known, .parent_size = parent, .available_space = available, .sizing_mode = sizing_mode, .axis = .both, .run_mode = .compute_size });
-    return out.size;
-}
-
-fn performChildLayoutDefiniteness(tree: anytype, node: NodeId, known: Size(?f32), definite: Size(bool), parent: Size(?f32), available: Size(AvailableSpace), sizing_mode: types.SizingMode) Error!LayoutOutput {
-    return tree.computeChildLayout(node, .{ .known_dimensions = known, .known_dimensions_are_definite = definite, .parent_size = parent, .available_space = available, .sizing_mode = sizing_mode, .axis = .both, .run_mode = .perform_layout });
-}
-
-// ─── 尺寸关键字 ───
-
-const KeywordResolution = union(enum) {
-    /// 在这个可用空间约束下量出来
-    measure: AvailableSpace,
-    /// 直接就是这个尺寸
-    exact: f32,
-};
-
-/// 尺寸样式是 min-content / max-content / fit-content / fit-content(...) / stretch 时怎么解析；
-/// stretch_size 是拉满可用空间（减掉外边距）的尺寸。不是关键字或解析不了时返回 null（当 auto）
-fn resolveSizingKeyword(style: types.Dimension, stretch_size: ?f32, percent_basis: ?f32) ?KeywordResolution {
-    return switch (style) {
-        .min_content => .{ .measure = .min_content },
-        .max_content => .{ .measure = .max_content },
-        .fit_content => |arg| if (arg) |lp| switch (lp) {
-            .length => |l| .{ .measure = .{ .definite = l } },
-            .percent => |p| if (percent_basis) |b| .{ .measure = .{ .definite = b * p } } else null,
-        } else if (stretch_size) |s| .{ .measure = .{ .definite = s } } else null,
-        .stretch => if (stretch_size) |s| .{ .exact = s } else null,
-        else => null,
-    };
-}
+// 子节点排版的便捷调用、尺寸关键字：和网格共用，在 tree.zig
+const measureChildSize = tree_mod.measureChildSize;
+const measureChildSizeBoth = tree_mod.measureChildSizeBoth;
+const performChildLayoutDefiniteness = tree_mod.performChildLayoutDefiniteness;
+const resolveSizingKeyword = tree_mod.resolveSizingKeyword;
 
 // ─── 对齐 ───
 
