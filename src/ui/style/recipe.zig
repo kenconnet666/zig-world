@@ -27,12 +27,19 @@ pub fn Partial(comptime T: type) type {
     return @Struct(.auto, null, info.field_names, &types, &attrs);
 }
 
+/// 布尔档位的档位表按 false / true 两个取值写（同 vue-tsx-pro 的 `arrow: { true: ... }`）
+const BoolAxis = enum { @"false", @"true" };
+
+fn AxisEnum(comptime Axis: type) type {
+    return if (Axis == bool) BoolAxis else Axis;
+}
+
 fn Variants(comptime P: type, comptime Look: type) type {
     const info = @typeInfo(Look).@"struct";
     var types: [info.field_names.len]type = undefined;
     var attrs: [info.field_names.len]std.lang.Type.Struct.FieldAttributes = undefined;
     for (info.field_types, 0..) |Axis, i| {
-        const Table = std.enums.EnumFieldStruct(Axis, PartDivs(P), .{});
+        const Table = std.enums.EnumFieldStruct(AxisEnum(Axis), PartDivs(P), .{});
         types[i] = Table;
         attrs[i] = .{ .default_value_ptr = @ptrCast(&Table{}) };
     }
@@ -56,7 +63,8 @@ pub fn Recipe(comptime P: type, comptime Look: type) type {
         pub fn key(sel: Look) u64 {
             var k: u64 = 0;
             inline for (@typeInfo(Look).@"struct".field_names, 0..) |name, i| {
-                k |= @as(u64, @backingInt(@field(sel, name))) << (8 * i);
+                const v = @field(sel, name);
+                k |= @as(u64, if (@TypeOf(v) == bool) @intFromBool(v) else @backingInt(v)) << (8 * i);
             }
             return k;
         }
@@ -67,8 +75,11 @@ pub fn Recipe(comptime P: type, comptime Look: type) type {
             applyParts(&out, r.base);
             inline for (@typeInfo(Look).@"struct".field_names) |name| {
                 const table = @field(r.variants, name);
-                switch (@field(sel, name)) {
-                    inline else => |v| applyParts(&out, @field(table, @tagName(v))),
+                const v = @field(sel, name);
+                if (@TypeOf(v) == bool) {
+                    applyParts(&out, if (v) table.@"true" else table.@"false");
+                } else switch (v) {
+                    inline else => |e| applyParts(&out, @field(table, @tagName(e))),
                 }
             }
             for (r.compound) |c| if (matches(c.when, sel)) applyParts(&out, c.parts);

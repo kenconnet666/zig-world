@@ -93,6 +93,11 @@ pub const Arranged = struct {
     /// 行内段落里文字孩子排出的各块（屏幕坐标）：run_range[i] 是节点 i 的块在 runs 里的范围（不是这种孩子的为空）
     runs: []const Run = &.{},
     run_range: []const [2]u32 = &.{},
+    /// 带箭头的浮层（layout.arrow）：箭头在哪一边、沿边离浮层起点多远、边长（物理像素）
+    arrows: []const Arrow = &.{},
+
+    /// side 是浮层在锚点的哪一侧（箭头画在对着锚点的那条边上）；offset 是箭头方块的起点（上下弹出时是横向、左右时是纵向）
+    pub const Arrow = struct { index: u32, side: floating.Side, offset: f32, size: f32 };
 
     /// 行内段落里一个文字孩子在一行里的那一块：x、宽含装饰的内边距（first / last 时）；top 是这块文字行框的顶
     pub const Run = struct { x: f32, w: f32, top: f32, baseline: f32, start: u32, end: u32, first: bool, last: bool };
@@ -561,6 +566,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     const view: Box = .{ .x = 0, .y = 0, .w = viewport.width, .h = viewport.height };
     // 指定了锚点的浮层根：锚点的 id → 下标（锚点先建，算到浮层时它的盒子已经有了）
     var anchors: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+    var arrows: std.ArrayList(Arranged.Arrow) = .empty;
     for (nodes) |node| if (node.anchor != 0) {
         try anchors.put(a, node.anchor, std.math.maxInt(u32));
     };
@@ -574,8 +580,10 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             // 浮层的根：靠锚点（没指定是逻辑上的父节点，没有父节点是视口）放，可见范围是整个视口（不被下层祖先裁掉）
             const pinned: ?u32 = if (node.anchor != 0) if (anchors.get(node.anchor)) |k| (if (k < i) k else null) else null else null;
             const anchor = if (pinned) |k| boxes[k] else if (p == root) view else boxes[p];
-            const pos = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale);
-            boxes[i] = .{ .x = pos[0], .y = pos[1], .w = l.size.width, .h = l.size.height };
+            const arrow_px: ?f32 = if (node.props.layout.arrow == .on) arrow_em * font_px[i] else null;
+            const r = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale, arrow_px);
+            boxes[i] = .{ .x = r.x, .y = r.y, .w = l.size.width, .h = l.size.height };
+            if (r.arrow) |off| try arrows.append(a, .{ .index = @intCast(i), .side = r.side, .offset = off, .size = arrow_px.? });
             clips[i] = view;
         } else {
             const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x - offsets[p][0], boxes[p].y - offsets[p][1] };
@@ -613,7 +621,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     @memset(run_range, .{ 0, 0 });
     var runs: std.ArrayList(Arranged.Run) = .empty;
     for (nodes, 0..) |node, i| if (node.props.layout.inline_flow == .on) try inlineRuns(a, text, nodes, children, child_start, final, boxes, text_style, @intCast(i), &runs, run_range);
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
+    return .{ .arrows = arrows.items, .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
 }
 
 /// 行内段落 i 的文字孩子在屏幕上的各块：条目和排版时一样（文字用继承的样式和记下的装饰内边距，盒子用最终尺寸和记下的基线），
@@ -644,10 +652,14 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.N
     }
 }
 
+/// 箭头边长（浮层字号的倍数，同 vue-tsx-pro floatingStyles.arrow 的 0.625em）
+pub const arrow_em = 0.625;
+
 /// 浮层靠锚点放（ui/floating.zig，同 vue-tsx-pro 的 computePlacement）：离锚点 6、离视口边缘 8 逻辑像素（同对面的默认值），
-/// 放不下翻到对侧再挪回视口；没写 placement 是 bottom_start；center 在视口里居中（对话框）
-pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32) [2]f32 {
-    if (pl == .center) return .{ @round(view.x + (view.w - w) / 2), @round(view.y + (view.h - h) / 2) };
+/// 放不下翻到对侧再挪回视口；没写 placement 是 bottom_start；center 在视口里居中（对话框）。
+/// 有箭头（arrow 是边长）时离锚点多留 0.7 倍边长、箭头离浮层两端至少一个边长（同对面 anchorFloating）
+pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32, arrow: ?f32) floating.Result {
+    if (pl == .center) return .{ .x = @round(view.x + (view.w - w) / 2), .y = @round(view.y + (view.h - h) / 2), .side = .bottom, .@"align" = .center, .available_height = view.h };
     const p: floating.Placement = switch (pl) {
         .unset, .bottom_start => .{ .side = .bottom, .@"align" = .start },
         .bottom => .{ .side = .bottom },
@@ -669,10 +681,11 @@ pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32
         .h = h,
         .viewport = .{ .x = view.x, .y = view.y, .w = view.w, .h = view.h },
         .placement = p,
-        .gap = 6 * scale,
+        .gap = 6 * scale + (if (arrow) |s| s * 0.7 else 0),
         .padding = 8 * scale,
+        .arrow = if (arrow) |s| .{ .size = s, .padding = s } else null,
     });
-    return .{ r.x, r.y };
+    return r;
 }
 /// 排版里的父节点：浮层的根挂在看不见的根下面
 fn layoutParent(node: core_mod.Node, root: u32) u32 {

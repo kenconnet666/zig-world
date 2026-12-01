@@ -25,6 +25,16 @@ pub const Vector = struct {
     cmds: []const Cmd,
 };
 
+/// 填充：把 cmds 原样写进 b（闭合的子路径围出的区域，非零环绕；浮层的箭头这类实心形状用）
+pub fn fill(b: *path.Builder, cmds: []const Cmd) void {
+    for (cmds) |c| switch (c) {
+        .move => |p| b.moveTo(p[0], p[1]),
+        .line => |p| b.lineTo(p[0], p[1]),
+        .cubic => |k| b.cubicTo(k[0], k[1], k[2]),
+        .close => b.close(),
+    };
+}
+
 /// 描边：把 cmds 的每条子路径按线宽 width 转成闭合轮廓写进 b（坐标和 cmds 同单位）。
 /// tolerance 是拍平曲线、逼近圆弧时允许的偏差（同单位；24 格的图标用 0.01～0.02）
 pub fn stroke(b: *path.Builder, cmds: []const Cmd, width: f32, tolerance: f32) error{OutOfMemory}!void {

@@ -151,6 +151,8 @@ pub const Layout = struct {
     row_span: t.Count = .unset,
     layer: t.Layer = .unset,
     placement: t.Placement = .unset,
+    /// 浮层的根：画一个指向锚点的小箭头（0.625em，底色、边框跟着浮层；离锚点多留出箭头的高度）
+    arrow: t.Switch = .unset,
 };
 
 /// 边框：width 是各边的宽（借用间距的档位名）；width_bottom 单独改底边（按键的底边粗一档，同 vue-tsx-pro Kbd）

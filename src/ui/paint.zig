@@ -32,6 +32,29 @@ fn shown(core: *Core, o: PaintOptions, node: core_mod.Node, channel: motion.Chan
     return core.motion.color(core.gpa, node.id, channel, target, o.now, motion.durationSeconds(m.duration), m.easing);
 }
 
+/// 浮层指向锚点的箭头（同 vue-tsx-pro floatingStyles.arrow：边长 s 的方块转 45°，中心在对着锚点那条边的内边距盒边上，
+/// 底色跟浮层、只有朝外的两条边画边框）。画法：朝外的半个菱形用边框色填满，再把缩进一个边框宽的菱形用底色盖上
+///（也盖住浮层这一段自己的边框）。按“浮层在下、箭头朝上”的形状画，其他三边绕中心转。尖角的 2px 小圆角省了（自己定的）
+fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").types.Layout, ar: arrange_mod.Arranged.Arrow, bg: gfx2d.Color, border: ?gfx2d.Color) void {
+    const h = ar.size / std.math.sqrt2;
+    // 菱形中心：沿边方向在内边距盒里的 offset + s/2（同对面的 left / top 相对内边距盒），垂直方向在那条边的内边距盒边上
+    const along = ar.offset + ar.size / 2;
+    const center: [2]f32, const angle: f32, const bw: f32 = switch (ar.side) {
+        .bottom => .{ .{ box.x + l.border.left + along, box.y + l.border.top }, 0, l.border.top },
+        .top => .{ .{ box.x + l.border.left + along, box.y + box.h - l.border.bottom }, std.math.pi, l.border.bottom },
+        .right => .{ .{ box.x + l.border.left, box.y + l.border.top + along }, -std.math.pi / 2.0, l.border.left },
+        .left => .{ .{ box.x + box.w - l.border.right, box.y + l.border.top + along }, std.math.pi / 2.0, l.border.right },
+    };
+    const sq = gfx2d.Rect.xywh(center[0] - h, center[1] - h, 2 * h, 2 * h);
+    if (border) |bc| if (bw > 0) {
+        const outer = [_]gfx2d.vector.Cmd{ .{ .move = .{ h, 0 } }, .{ .line = .{ 2 * h, h } }, .{ .line = .{ 0, h } }, .close };
+        canvas.fillVector(&.{ .size = 2 * h, .cmds = &outer }, sq, bc, angle);
+    };
+    const d = h - (if (border != null) bw * std.math.sqrt2 else 0);
+    const inner = [_]gfx2d.vector.Cmd{ .{ .move = .{ h, h - d } }, .{ .line = .{ h + d, h } }, .{ .line = .{ h, h + d } }, .{ .line = .{ h - d, h } }, .close };
+    canvas.fillVector(&.{ .size = 2 * h, .cmds = &inner }, sq, bg, angle);
+}
+
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
     const nodes = core.nodes.items;
@@ -229,6 +252,8 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 if (l.border.right > 0) canvas.rect(.xywh(box.x + box.w - l.border.right, box.y, l.border.right, box.h), fill);
             }
         }
+
+        for (arranged.arrows) |ar| if (ar.index == i) paintArrow(canvas, box, l, ar, color(bg, alpha[i]), if (bw > 0) color(bc, alpha[i]) else null);
 
         // 波纹：从按下处（键盘从中心）扩到最远的角，按宿主的圆角裁，颜色是文字色的 22%（同 vue-tsx-pro utils/dom/ripple）。
         // 画在底色上、内容下（网页里波纹是定位元素，盖在文字上；同色的 22% 叠在文字上看不出差别，自己定的）

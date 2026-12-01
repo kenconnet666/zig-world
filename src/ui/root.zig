@@ -41,6 +41,8 @@ pub const Flow = tokens.Flow;
 pub const Tracks = tokens.Tracks;
 pub const Placement = tokens.Placement;
 pub const Layer = tokens.Layer;
+/// 浮层贴锚点定位的纯函数（自己画贴着东西的浮层、测试看箭头的一侧时用）
+pub const floating = @import("floating.zig");
 pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
@@ -122,5 +124,5 @@ test {
     _ = scrollbar;
     _ = @import("line_break.zig");
     _ = @import("inline_flow.zig");
-    _ = @import("floating.zig");
+    _ = floating;
 }
