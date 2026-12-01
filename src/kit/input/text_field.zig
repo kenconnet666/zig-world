@@ -128,15 +128,6 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
 
-/// 跨帧的状态：输入区和清空按钮上一帧的 id、光标和选区、上次编辑的时刻（光标闪烁从那时算）、上一帧有没有焦点
-const State = struct {
-    input: u64 = 0,
-    clear: u64 = 0,
-    edit: ui.text_edit.Edit = .{},
-    active_at: f64 = 0,
-    focused: bool = false,
-};
-
 /// 光标闪烁：亮 0.53 秒、灭 0.53 秒（同 Windows 的默认）
 const blink = 0.53;
 
@@ -147,6 +138,123 @@ fn readonlyKey(p: ui.text_edit.Press) bool {
         else => false,
     };
 }
+
+/// 单行输入区的编辑（TextField、NumberField 共用，同对面 control 里的原生 input）：光标和选区、闪烁、
+/// 点击定位和拖动选择、编辑键、程序设值（读屏的 SetValue）。节点只借用文字，建了输入区之后不能再改 text：
+/// 先 `update`（按上一帧的 id 处理输入、改好文字），再建部件、`leaf` 建输入区
+pub const Editor = struct {
+    /// 上一帧输入区的 id
+    input: u64 = 0,
+    edit: ui.text_edit.Edit = .{},
+    /// 上次编辑的时刻（光标闪烁从那时算）
+    active_at: f64 = 0,
+    /// 上一帧有没有焦点
+    focused: bool = false,
+
+    pub const Frame = struct {
+        focused: bool = false,
+        /// 这一帧刚拿到 / 刚失去焦点
+        gained: bool = false,
+        lost: bool = false,
+        changed: bool = false,
+        /// 按了 Enter
+        enter: bool = false,
+    };
+
+    pub const Options = struct {
+        disabled: bool = false,
+        readonly: bool = false,
+        /// Home / End 交给文字（移光标）；false 时组件自己用（数字框的到 min / max）
+        home_end: bool = true,
+    };
+
+    /// 处理这一帧对输入区的输入，改 text
+    pub fn update(e: *Editor, g: *Gui, text: *std.ArrayList(u8), o: Options) Frame {
+        const in = g.input();
+        const now = in.time;
+        const focused = in.focused == e.input and e.input != 0 and !o.disabled;
+        const editable = !o.disabled and !o.readonly;
+        var f: Frame = .{ .focused = focused, .gained = focused and !e.focused, .lost = !focused and e.focused };
+        e.edit.clamp(text.items.len);
+        if (f.gained) {
+            // 刚拿到焦点：键盘移来的全选（同浏览器 Tab 进输入框），点出来的光标在点的地方（下面按按下处定）
+            if (in.focus_visible) {
+                e.edit.anchor = 0;
+                e.edit.caret = @intCast(text.items.len);
+            } else e.edit.collapse(@intCast(text.items.len));
+            e.active_at = now;
+        }
+        // 点在输入区上定位光标、按着拖动扩展选区
+        if (e.input != 0 and in.pressed == e.input and !o.disabled) {
+            if (g.core.textIndexAt(e.input, in.pointer[0])) |at| {
+                const idx = @min(at, @as(u32, @intCast(text.items.len)));
+                if (in.press_started) e.edit.collapse(idx) else e.edit.caret = idx;
+                e.active_at = now;
+            }
+        }
+        if (focused) {
+            var keys: [32]ui.text_edit.Press = undefined;
+            var n: usize = 0;
+            for (in.edits) |p| {
+                if (!o.home_end and (p.key == .home or p.key == .end)) continue;
+                if ((editable or readonlyKey(p)) and n < keys.len) {
+                    keys[n] = p;
+                    n += 1;
+                }
+            }
+            const res = ui.text_edit.apply(&e.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable) in.paste else "") catch @panic("OOM");
+            if (res.copied) |c| g.core.copyText(c);
+            if (res.changed) f.changed = true;
+            if (res.changed or res.moved) e.active_at = now;
+            f.enter = in.enter;
+        }
+        if (editable and in.assign.target == e.input and e.input != 0) {
+            e.set(g, text, in.assign.text);
+            f.changed = true;
+        }
+        if (!focused) e.edit.anchor = e.edit.caret;
+        e.focused = focused;
+        return f;
+    }
+
+    /// 整个换掉文字，光标到末尾
+    pub fn set(e: *Editor, g: *Gui, text: *std.ArrayList(u8), value: []const u8) void {
+        text.clearRetainingCapacity();
+        text.appendSlice(g.gpa(), value) catch @panic("OOM");
+        e.edit.collapse(@intCast(text.items.len));
+        e.active_at = g.input().time;
+    }
+
+    /// 全选（数字框键盘改值后）
+    pub fn selectAll(e: *Editor, len: usize) void {
+        e.edit.anchor = 0;
+        e.edit.caret = @intCast(len);
+    }
+
+    /// 建输入区的叶子：空的时候显示提示文字（次要色）；读屏的名字是 label、值是 value_text（不写就是文字；提示文字不是值）；
+    /// 光标和选区交给绘制，光标闪烁按上次编辑的时刻算、下一次亮灭时要再画一帧。extra 叠在部件上（角色、对齐）
+    pub fn leaf(e: *Editor, g: *Gui, el: anytype, comptime part: anytype, text: []const u8, o: struct { placeholder: []const u8 = "", label: []const u8, value_text: ?[]const u8 = null, extra: ui.KitDiv = .{} }) void {
+        const now = g.input().time;
+        const empty = text.len == 0;
+        const extra = g.core.arena().create(ui.KitDiv) catch @panic("OOM");
+        extra.* = o.extra;
+        if (empty and o.placeholder.len > 0) extra.look.foreground = placeholder_look.look.foreground;
+        extra.a11y.label = o.label;
+        extra.a11y.value_text = o.value_text orelse text;
+        e.input = el.leafId(part, if (empty) o.placeholder else text, extra);
+        if (g.core.nodeById(e.input)) |node| {
+            const phase = @mod(now - e.active_at, 2 * blink);
+            node.edit = .{ .caret = if (empty) 0 else e.edit.caret, .anchor = if (empty) 0 else e.edit.anchor, .caret_visible = e.focused and phase < blink };
+            if (e.focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
+        }
+    }
+};
+
+/// 跨帧的状态：输入区的编辑、清空按钮上一帧的 id
+const State = struct {
+    editor: Editor = .{},
+    clear: u64 = 0,
+};
 
 pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     var m = g.resolve(@This(), o);
@@ -160,77 +268,23 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
     el.setDisabled(disabled);
 
     var r = el.response();
-    // 节点只借用文字，建了输入区之后不能再改 text：先用上一帧的 id 处理输入、改好文字，再建部件
     const s = g.state(State, r.id, .{});
     const in = g.input();
-    const now = in.time;
-    const focused = in.focused == s.input and s.input != 0 and !disabled;
     const editable = !disabled and !readonly;
-    s.edit.clamp(text.items.len);
-    if (focused and !s.focused) {
-        // 刚拿到焦点：键盘移来的全选（同浏览器 Tab 进输入框），点出来的光标在点的地方（下面按按下处定）
-        if (in.focus_visible) {
-            s.edit.anchor = 0;
-            s.edit.caret = @intCast(text.items.len);
-        } else s.edit.collapse(@intCast(text.items.len));
-        s.active_at = now;
-    }
-    // 点在输入区上定位光标、按着拖动扩展选区
-    if (s.input != 0 and in.pressed == s.input and !disabled) {
-        if (g.core.textIndexAt(s.input, in.pointer[0])) |at| {
-            const idx = @min(at, @as(u32, @intCast(text.items.len)));
-            if (in.press_started) s.edit.collapse(idx) else s.edit.caret = idx;
-            s.active_at = now;
-        }
-    }
+    const f = s.editor.update(g, text, .{ .disabled = disabled, .readonly = readonly });
+    if (f.changed) r.changed = true;
     // 点在外壳的空白处（内边距、图标、前后缀）：焦点交给输入区
-    if (r.clicked and !focused and s.input != 0) g.core.requestFocus(s.input);
-    if (focused) {
-        var keys: [32]ui.text_edit.Press = undefined;
-        var n: usize = 0;
-        for (in.edits) |p| if ((editable or readonlyKey(p)) and n < keys.len) {
-            keys[n] = p;
-            n += 1;
-        };
-        const res = ui.text_edit.apply(&s.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable) in.paste else "") catch @panic("OOM");
-        if (res.copied) |c| g.core.copyText(c);
-        if (res.changed) r.changed = true;
-        if (res.changed or res.moved) s.active_at = now;
-    }
-    if (editable and in.assign.target == s.input and s.input != 0) {
-        text.clearRetainingCapacity();
-        text.appendSlice(g.gpa(), in.assign.text) catch @panic("OOM");
-        s.edit.collapse(@intCast(text.items.len));
-        r.changed = true;
-    }
+    if (r.clicked and !f.focused and s.editor.input != 0) g.core.requestFocus(s.editor.input);
     if (editable and in.clicked == s.clear and s.clear != 0 and text.items.len > 0) {
-        text.clearRetainingCapacity();
-        s.edit.collapse(0);
-        g.core.requestFocus(s.input);
+        s.editor.set(g, text, "");
+        g.core.requestFocus(s.editor.input);
         r.changed = true;
     }
-    r.committed = focused and in.enter;
-    if (!focused) s.edit.anchor = s.edit.caret;
-    s.focused = focused;
+    r.committed = f.focused and f.enter;
 
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (m.prefix) |p| el.leaf(.prefix, p);
-    // 空的时候输入区里显示提示文字（次要色）；读屏：名字是 label、值是现在的文字（提示文字不是值）
-    const placeholder = m.placeholder orelse "";
-    const empty = text.items.len == 0;
-    const extra = g.core.arena().create(ui.KitDiv) catch @panic("OOM");
-    extra.* = if (empty and placeholder.len > 0) placeholder_look else .{};
-    extra.a11y.label = label;
-    extra.a11y.value_text = text.items;
-    const shown = if (empty) placeholder else text.items;
-    s.input = el.leafId(.input, shown, extra);
-    // 光标和选区交给绘制；光标闪烁按上次编辑的时刻算，下一次亮灭时要再画一帧
-    if (g.core.nodeById(s.input)) |node| {
-        const phase = @mod(now - s.active_at, 2 * blink);
-        const caret: u32 = if (empty) 0 else s.edit.caret;
-        node.edit = .{ .caret = caret, .anchor = if (empty) 0 else s.edit.anchor, .caret_visible = focused and phase < blink };
-        if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
-    }
+    s.editor.leaf(g, el, .input, text.items, .{ .placeholder = m.placeholder orelse "", .label = label });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
     if ((m.clearable orelse false) and text.items.len > 0 and editable) {
