@@ -13,6 +13,7 @@
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 const placement = @import("placement.zig");
+const hover_intent = @import("hover_intent.zig");
 
 pub const Part = enum {
     root,
@@ -43,8 +44,6 @@ pub const Props = ui.PropsOf(@This());
 
 /// 指针离开后多久隐藏（秒）：留出移到提示上的时间
 pub const close_delay = 0.1;
-/// 刚关掉一个提示多久内，下一个不用等 delay（同 Radix 的 skipDelayDuration）
-pub const skip_delay = 0.3;
 
 pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true" = .{ .root = .{ .layout = .{ .arrow = .on } } } } }, .base = .{ .root = .{
     .layout = .{ .layer = .overlay, .padding = .{ .y = .xs, .x = .sm } },
@@ -56,76 +55,20 @@ pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true"
     .raw = .{ .max_width_em = 20 },
 } } };
 
-/// 一个提示的状态（按触发器的 id 存）
-const State = struct {
-    open: bool = false,
-    /// 指针开始停在触发器上的时刻
-    hover_start: ?f64 = null,
-    /// 指针离开后要隐藏的时刻
-    leave_at: ?f64 = null,
-    /// 按过触发器或者 Esc：指针离开、焦点移走前不再显示
-    suppressed: bool = false,
-    /// 上一帧指针在提示上
-    over_panel: bool = false,
-};
-
-/// 所有提示一组：现在显示的是哪个、上次关掉的时刻
-const Group = struct { shown: u64 = 0, last_closed: f64 = -1000 };
-
 pub fn tooltip(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) void {
     const m = g.resolve(@This(), o);
-    const now = g.input().time;
-    const group = g.state(Group, 0x7001_7001, .{});
-    const s = g.state(State, trigger.id ^ 0x7001_0000_0000, .{});
-    const delay: f64 = m.delay orelse 0.5;
+    // 所有提示一组；状态按触发器存
+    const group = g.state(hover_intent.Group, 0x7001_7001, .{});
+    const key = trigger.id ^ 0x7001_0000_0000;
+    const s = g.state(hover_intent.State, key, .{});
+    if (!hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = m.disabled orelse false })) return;
 
-    // Esc 关掉最上面的那个提示（上一帧登记的是它才收得到）
-    if (s.open and g.core.takeEscape(trigger.id ^ 0x7001_0000_0000)) s.suppressed = true;
-    if (trigger.pressed) s.suppressed = true;
-    if (!trigger.over and !trigger.focus_visible) s.suppressed = false;
-    const wants = !(m.disabled orelse false) and !s.suppressed and (trigger.over or trigger.focus_visible or s.over_panel);
-    if (wants) {
-        s.leave_at = null;
-        if (!s.open) {
-            const warm = group.shown != 0 or now - group.last_closed < skip_delay;
-            if (trigger.focus_visible or warm) {
-                s.open = true;
-            } else {
-                const start = s.hover_start orelse now;
-                s.hover_start = start;
-                if (now - start >= delay) s.open = true else g.core.wakeAt(start + delay);
-            }
-        }
-    } else {
-        s.hover_start = null;
-        if (s.open) {
-            // 按下触发器时立即隐藏，指针离开时稍后隐藏
-            const at = if (s.suppressed) now else s.leave_at orelse (now + close_delay);
-            s.leave_at = at;
-            if (now >= at) {
-                s.open = false;
-                s.leave_at = null;
-                group.last_closed = now;
-                if (group.shown == trigger.id) group.shown = 0;
-            } else g.core.wakeAt(at);
-        }
-    }
-    // 同一时间只显示一个：后打开的顶替前一个
-    if (s.open and group.shown != trigger.id) {
-        if (group.shown != 0 and !trigger.over and !trigger.focus_visible) {
-            s.open = false;
-        } else group.shown = trigger.id;
-    }
-    if (!s.open) {
-        s.over_panel = false;
-        return;
-    }
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
     el.anchorTo(trigger.id);
     placement.apply(el, look.placement);
-    s.over_panel = el.response().over;
+    s.inside = hover_intent.inside(g, el);
 }
 
 // ───────────── 测试 ─────────────
