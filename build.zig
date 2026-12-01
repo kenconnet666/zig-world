@@ -100,7 +100,7 @@ pub fn build(b: *std.Build) void {
     b.step("test-gfx2d", "只跑二维绘制的测试").dependOn(&run_gfx2d_tests.step);
     check(b, check_step, gfx2d);
     // ─── ui：界面内核（排版……）───
-    const ui = b.createModule(.{ .root_source_file = b.path("src/ui/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "text", .module = text }, .{ .name = "core", .module = core } } });
+    const ui = b.createModule(.{ .root_source_file = b.path("src/ui/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "gfx2d", .module = gfx2d }, .{ .name = "text", .module = text }, .{ .name = "core", .module = core }, .{ .name = "platform", .module = platform } } });
     const run_ui_tests = b.addRunArtifact(b.addTest(.{ .root_module = ui, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     // 对照用例按仓库根目录的相对路径读（third_party/taffy/fixtures）
     run_ui_tests.setCwd(b.path("."));

@@ -44,6 +44,8 @@ pub const FileWatcher = impl.FileWatcher;
 pub const systemFonts: fn (std.mem.Allocator) error{OutOfMemory}!FontList = impl.systemFonts;
 pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
+/// 无障碍树的数据模型（界面建、读屏接口读）
+pub const a11y = @import("a11y.zig");
 
 /// 物理像素尺寸
 pub const PhysicalSize = struct { width: u32 = 0, height: u32 = 0 };
@@ -307,4 +309,5 @@ pub const ClipboardError = error{
 test {
     _ = keys;
     _ = impl;
+    _ = a11y;
 }
