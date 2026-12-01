@@ -13,4 +13,5 @@ test {
     _ = tile_cache;
     _ = pipeline;
     _ = @import("tests/scene.zig");
+    _ = @import("tests/snapshot.zig");
 }

@@ -11,10 +11,11 @@ const std = @import("std");
 const core = @import("core");
 const rc = @import("recast/root.zig");
 const dt = @import("detour/root.zig");
+const tc = @import("tile_cache/root.zig");
 const Allocator = std.mem.Allocator;
 const V3 = [3]f32;
 
-pub const Error = Allocator.Error || dt.Error || error{ RegionIdOverflow, TooManyVertices, TooManyPolygons };
+pub const Error = Allocator.Error || dt.Error || error{ RegionIdOverflow, TooManyVertices, TooManyPolygons, LayerOverflow };
 
 pub const Partition = enum { watershed, monotone, layers };
 
@@ -123,9 +124,10 @@ pub const TiledBuild = struct {
         return @intCast(self.tw * self.th);
     }
 
-    /// 导航网格的参数（瓦片和多边形编号的位数和 Sample_TileMesh 一样）
-    pub fn navMeshParams(self: *const TiledBuild) dt.Params {
-        const tile_bits: u32 = @min(dt.common.ilog2(dt.common.nextPow2(@intCast(self.tileCount()))), 14);
+    /// 导航网格的参数（瓦片和多边形编号的位数和 Sample_TileMesh / Sample_TempObstacles 一样）。
+    /// layers_per_tile：每个瓦片预计几层（直接建瓦片是 1；TileCache 按层建，上游示例用 4）
+    pub fn navMeshParams(self: *const TiledBuild, layers_per_tile: u32) dt.Params {
+        const tile_bits: u32 = @min(dt.common.ilog2(dt.common.nextPow2(@as(u32, @intCast(self.tileCount())) * layers_per_tile)), 14);
         const tcs = @as(f32, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
         return .{ .orig = self.bmin, .tile_width = tcs, .tile_height = tcs, .max_tiles = @as(u32, 1) << @intCast(tile_bits), .max_polys = @as(u32, 1) << @intCast(22 - tile_bits) };
     }
@@ -217,8 +219,45 @@ pub const TiledBuild = struct {
         }.f);
     }
 
-    /// 同 buildTile，多边形标志由 setFlags(ctx, areas, flags) 填（areas 可以改）
-    pub fn buildTileWith(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, ctx: anytype, comptime setFlags: fn (@TypeOf(ctx), []u8, []u16) void) Error!?[]align(4) u8 {
+    /// TileCache 的参数（瓦片大小、角色尺寸和这里一样；每个瓦片预计 layers_per_tile 层）
+    pub fn tileCacheParams(self: *const TiledBuild, layers_per_tile: u32, max_obstacles: usize) tc.Params {
+        const s = &self.settings;
+        return .{ .orig = self.bmin, .cs = s.cs, .ch = s.ch, .width = s.tile_size, .height = s.tile_size, .walkable_height = s.agent_height, .walkable_radius = s.agent_radius, .walkable_climb = s.agent_climb, .max_simplification_error = s.max_simplification_error, .max_tiles = self.tileCount() * layers_per_tile, .max_obstacles = max_obstacles };
+    }
+
+    /// 一个瓦片的高度场分层，每层压缩成 TileCache 的层数据追加到 out（最多 max_layers 层；
+    /// 上游 Sample_TempObstacles::rasterizeTileLayers）。comp 是压缩器，见 tile_cache/layer.zig
+    pub fn buildTileLayers(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, comp: anytype, max_layers: usize, out: *std.ArrayList([]align(4) u8)) Error!void {
+        var t = (try self.compactTile(gpa, tx, ty)) orelse return;
+        defer t.chf.deinit(gpa);
+        var lset = try rc.buildHeightfieldLayers(gpa, &t.chf, t.cfg.border_size, t.cfg.walkable_height);
+        defer lset.deinit(gpa);
+        for (lset.layers[0..@min(lset.layers.len, max_layers)], 0..) |l, i| {
+            const header: tc.LayerHeader = .{
+                .tx = tx,
+                .ty = ty,
+                .tlayer = @intCast(i),
+                .bmin = l.bmin,
+                .bmax = l.bmax,
+                .hmin = @intCast(l.hmin),
+                .hmax = @intCast(l.hmax),
+                .width = @intCast(l.width),
+                .height = @intCast(l.height),
+                .minx = @intCast(l.minx),
+                .maxx = @intCast(l.maxx),
+                .miny = @intCast(l.miny),
+                .maxy = @intCast(l.maxy),
+            };
+            const data = try tc.buildCompressedLayer(gpa, comp, header, l.heights, l.areas, l.cons);
+            out.append(gpa, data) catch |err| {
+                gpa.free(data);
+                return err;
+            };
+        }
+    }
+
+    /// 光栅化到腐蚀、中值为止（建瓦片和分层共用）；桶是空的时 null
+    fn compactTile(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32) Error!?struct { cfg: rc.Config, chf: rc.CompactHeightfield } {
         var cfg = self.cfg;
         const b = self.tileBounds(tx, ty);
         cfg.bmin = b[0];
@@ -243,23 +282,32 @@ pub const TiledBuild = struct {
         rc.filterLedgeSpans(cfg.walkable_height, cfg.walkable_climb, &hf);
         rc.filterWalkableLowHeightSpans(cfg.walkable_height, &hf);
         var chf = try rc.CompactHeightfield.build(gpa, cfg.walkable_height, cfg.walkable_climb, &hf);
-        defer chf.deinit(gpa);
+        errdefer chf.deinit(gpa);
         try rc.erodeWalkableArea(gpa, cfg.walkable_radius, &chf);
         if (self.settings.median_filter) try rc.medianFilterWalkableArea(gpa, &chf);
+        return .{ .cfg = cfg, .chf = chf };
+    }
+
+    /// 同 buildTile，多边形标志由 setFlags(ctx, areas, flags) 填（areas 可以改）
+    pub fn buildTileWith(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, ctx: anytype, comptime setFlags: fn (@TypeOf(ctx), []u8, []u16) void) Error!?[]align(4) u8 {
+        var t = (try self.compactTile(gpa, tx, ty)) orelse return null;
+        const cfg = t.cfg;
+        const chf = &t.chf;
+        defer chf.deinit(gpa);
         switch (self.settings.partition) {
             .watershed => {
-                try rc.buildDistanceField(gpa, &chf);
-                try rc.buildRegions(gpa, &chf, cfg.border_size, cfg.min_region_area, cfg.merge_region_area);
+                try rc.buildDistanceField(gpa, chf);
+                try rc.buildRegions(gpa, chf, cfg.border_size, cfg.min_region_area, cfg.merge_region_area);
             },
-            .monotone => try rc.buildRegionsMonotone(gpa, &chf, cfg.border_size, cfg.min_region_area, cfg.merge_region_area),
-            .layers => try rc.buildLayerRegions(gpa, &chf, cfg.border_size, cfg.min_region_area),
+            .monotone => try rc.buildRegionsMonotone(gpa, chf, cfg.border_size, cfg.min_region_area, cfg.merge_region_area),
+            .layers => try rc.buildLayerRegions(gpa, chf, cfg.border_size, cfg.min_region_area),
         }
-        var cset = try rc.buildContours(gpa, &chf, cfg.max_simplification_error, cfg.max_edge_len, rc.contour_tess_wall_edges);
+        var cset = try rc.buildContours(gpa, chf, cfg.max_simplification_error, cfg.max_edge_len, rc.contour_tess_wall_edges);
         defer cset.deinit(gpa);
         var pmesh = try rc.buildPolyMesh(gpa, &cset, @intCast(cfg.max_verts_per_poly));
         defer pmesh.deinit(gpa);
         if (pmesh.npolys == 0) return null;
-        var dmesh = try rc.buildPolyMeshDetail(gpa, &pmesh, &chf, cfg.detail_sample_dist, cfg.detail_sample_max_error);
+        var dmesh = try rc.buildPolyMeshDetail(gpa, &pmesh, chf, cfg.detail_sample_dist, cfg.detail_sample_max_error);
         defer dmesh.deinit(gpa);
 
         setFlags(ctx, pmesh.areas[0..pmesh.npolys], pmesh.flags[0..pmesh.npolys]);
@@ -366,14 +414,14 @@ test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并�
         try std.testing.expectEqualSlices(u32, expected.items, build.tile_tris[build.bucket_start[i]..build.bucket_start[i + 1]]);
     }
 
-    var serial = try dt.NavMesh.init(gpa, build.navMeshParams());
+    var serial = try dt.NavMesh.init(gpa, build.navMeshParams(1));
     defer serial.deinit();
     const added = try build.buildAll(gpa, null, &serial);
     try std.testing.expect(added >= 20);
 
     const pool = try core.TaskPool.create(gpa, std.testing.io, .{ .workers = 3 });
     defer pool.destroy();
-    var parallel = try dt.NavMesh.init(gpa, build.navMeshParams());
+    var parallel = try dt.NavMesh.init(gpa, build.navMeshParams(1));
     defer parallel.deinit();
     try std.testing.expectEqual(added, try build.buildAll(gpa, pool, &parallel));
     for (serial.tiles, parallel.tiles) |*a, *b| try std.testing.expectEqualSlices(u8, a.data, b.data);

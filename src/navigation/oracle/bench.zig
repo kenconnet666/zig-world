@@ -134,7 +134,7 @@ fn pipelineZig(parallel: bool) !usize {
     for (&meshes) |*m| {
         var build = try nav.pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{});
         defer build.deinit();
-        var znav = try dt.NavMesh.init(gpa, build.navMeshParams());
+        var znav = try dt.NavMesh.init(gpa, build.navMeshParams(1));
         defer znav.deinit();
         tiles += try build.buildAll(gpa, if (parallel) pool else null, &znav);
     }

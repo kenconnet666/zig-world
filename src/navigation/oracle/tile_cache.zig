@@ -134,31 +134,23 @@ test "TileCache：分层压缩、建瓦片、加减障碍后的导航网格和 C
         var m = try c.loadObj(gpa, entry.text);
         defer m.deinit(gpa);
         const b = rc.calcBounds(m.verts.items);
+        // Zig 这边用 pipeline 分层、取参数；C++ 这边用 rco_build 自己的分层、按 Sample_TempObstacles 的写法算参数
+        var build = try nav.pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{ .tile_size = tile_size });
+        defer build.deinit();
         const tiling = c.Tiling.init(b.bmin, b.bmax, 0, tile_size);
-        const max_tiles: u32 = @intCast(tiling.tw * tiling.th * layers_per_tile);
-        // 编号的位数（和 Sample_TempObstacles 一样）
-        const tile_bits: u32 = @min(dt.common.ilog2(dt.common.nextPow2(max_tiles)), 14);
+        try sameValue("瓦片列数", build.tw, tiling.tw);
+        const nav_params = build.navMeshParams(layers_per_tile);
+        const params = build.tileCacheParams(layers_per_tile, 128);
+        const tile_bits: u32 = @min(dt.common.ilog2(dt.common.nextPow2(@intCast(tiling.tw * tiling.th * layers_per_tile))), 14);
         const tcs = tiling.tileWorldSize();
-        const nav_params: dt.Params = .{ .orig = b.bmin, .tile_width = tcs, .tile_height = tcs, .max_tiles = @as(u32, 1) << @intCast(tile_bits), .max_polys = @as(u32, 1) << @intCast(22 - tile_bits) };
-        const params: tc.Params = .{
-            .orig = b.bmin,
-            .cs = tiling.base.cs,
-            .ch = tiling.base.ch,
-            .width = tile_size,
-            .height = tile_size,
-            .walkable_height = c.agent_height,
-            .walkable_radius = c.agent_radius,
-            .walkable_climb = c.agent_climb,
-            .max_simplification_error = tiling.base.max_simplification_error,
-            .max_tiles = max_tiles,
-            .max_obstacles = 128,
-        };
+        try sameValue("网格的最多瓦片数", nav_params.max_tiles, @as(u32, 1) << @intCast(tile_bits));
+        try sameValue("瓦片边长", nav_params.tile_width, tcs);
         const cparams: CParams = .{ .orig = params.orig, .cs = params.cs, .ch = params.ch, .width = params.width, .height = params.height, .walkable_height = params.walkable_height, .walkable_radius = params.walkable_radius, .walkable_climb = params.walkable_climb, .max_simplification_error = params.max_simplification_error, .max_tiles = @intCast(params.max_tiles), .max_obstacles = @intCast(params.max_obstacles) };
         var sim: Sim = .{
             .ct = rcd_tc_new(&cparams).?,
             .zc = try Cache.init(gpa, params, .{}, .{}),
             .pair = .{
-                .cnav = detour.rcd_navmesh_new(&b.bmin, tcs, tcs, @intCast(nav_params.max_tiles), @intCast(nav_params.max_polys)).?,
+                .cnav = detour.rcd_navmesh_new(&b.bmin, tcs, tcs, @intCast(@as(u32, 1) << @intCast(tile_bits)), @intCast(@as(u32, 1) << @intCast(22 - tile_bits))).?,
                 .znav = try dt.NavMesh.init(gpa, nav_params),
             },
         };
@@ -171,13 +163,24 @@ test "TileCache：分层压缩、建瓦片、加减障碍后的导航网格和 C
 
         // 每个瓦片的每一层压缩后加进两边的缓存
         var layer_count: usize = 0;
+        var zlayers: std.ArrayList([]align(4) u8) = .empty;
+        defer {
+            for (zlayers.items) |l| gpa.free(l);
+            zlayers.deinit(gpa);
+        }
         var ty: i32 = 0;
         while (ty < tiling.th) : (ty += 1) {
             var tx: i32 = 0;
             while (tx < tiling.tw) : (tx += 1) {
-                var z = try c.zigBuild(gpa, &m, tiling.config(tx, ty));
-                defer z.deinit(gpa);
-                for (z.lset.layers[0..@min(z.lset.layers.len, layers_per_tile)], 0..) |l, i| {
+                try build.buildTileLayers(gpa, tx, ty, tc.fastlz.Compressor{}, layers_per_tile, &zlayers);
+                const cfg = tiling.config(tx, ty);
+                const cr = c.rco_build(m.verts.items.ptr, @intCast(m.verts.items.len / 3), m.tris.items.ptr, @intCast(m.tris.items.len / 3), &cfg);
+                defer c.rco_free(cr);
+                const nl = @min(n(c.rco_nlayers(cr)), layers_per_tile);
+                try sameValue("层数", zlayers.items.len, nl);
+                for (0..nl) |i| {
+                    var v: c.LayerView = undefined;
+                    c.rco_layer(cr, @intCast(i), &v);
                     // 填充字节是 0（C++ 版按 sizeof 整个拷头）
                     var h = std.mem.zeroes(tc.LayerHeader);
                     h.magic = tc.layer_magic;
@@ -185,32 +188,30 @@ test "TileCache：分层压缩、建瓦片、加减障碍后的导航网格和 C
                     h.tx = tx;
                     h.ty = ty;
                     h.tlayer = @intCast(i);
-                    h.bmin = l.bmin;
-                    h.bmax = l.bmax;
-                    h.hmin = @intCast(l.hmin);
-                    h.hmax = @intCast(l.hmax);
-                    h.width = @intCast(l.width);
-                    h.height = @intCast(l.height);
-                    h.minx = @intCast(l.minx);
-                    h.maxx = @intCast(l.maxx);
-                    h.miny = @intCast(l.miny);
-                    h.maxy = @intCast(l.maxy);
-                    const zdata = try tc.buildCompressedLayer(gpa, tc.fastlz.Compressor{}, h, l.heights, l.areas, l.cons);
+                    h.bmin = v.bmin;
+                    h.bmax = v.bmax;
+                    h.hmin = @intCast(v.hmin);
+                    h.hmax = @intCast(v.hmax);
+                    h.width = @intCast(v.width);
+                    h.height = @intCast(v.height);
+                    h.minx = @intCast(v.minx);
+                    h.maxx = @intCast(v.maxx);
+                    h.miny = @intCast(v.miny);
+                    h.maxy = @intCast(v.maxy);
                     var cdata: ?[*]u8 = null;
                     var csize: c_int = 0;
-                    try testing.expect(!failed(rcd_tc_build_layer(&h, l.heights.ptr, l.areas.ptr, l.cons.ptr, &cdata, &csize)));
-                    same(u8, "压缩的层", zdata, cdata.?[0..n(csize)]) catch |err| {
+                    try testing.expect(!failed(rcd_tc_build_layer(&h, v.heights, v.areas, v.cons, &cdata, &csize)));
+                    same(u8, "压缩的层", zlayers.items[i], cdata.?[0..n(csize)]) catch |err| {
                         std.debug.print("瓦片 ({d},{d}) 第 {d} 层\n", .{ tx, ty, i });
-                        gpa.free(zdata);
                         return err;
                     };
-                    const zref = sim.zc.addTile(zdata, true) catch |err| {
-                        gpa.free(zdata);
-                        return err;
-                    };
+                    // 数据交给缓存
+                    const zref = try sim.zc.addTile(zlayers.items[i], true);
+                    zlayers.items[i] = &.{};
                     try sameValue("缓存的瓦片编号", zref, rcd_tc_add_tile(sim.ct, cdata.?, csize));
                     layer_count += 1;
                 }
+                zlayers.clearRetainingCapacity();
             }
         }
         try testing.expect(layer_count > 0);

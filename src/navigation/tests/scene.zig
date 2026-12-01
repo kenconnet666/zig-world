@@ -194,14 +194,7 @@ test "Detour：建瓦片数据、加载成单瓦片网格，连接和多边形�
     try testing.expect(found_ground and found_bridge);
 }
 
-/// 测试用的随机数（LCG，和对照层的 C++ 版同一个序列）
-const Lcg = struct {
-    state: u32 = 1,
-    pub fn next(r: *Lcg) f32 {
-        r.state = r.state *% 1664525 +% 1013904223;
-        return @as(f32, @floatFromInt(r.state >> 8)) / 16777216.0;
-    }
-};
+const Lcg = @import("testutil.zig").Lcg;
 
 test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜索和随机点" {
     const gpa = testing.allocator;
@@ -296,12 +289,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     try testing.expectEqual(b.ref, path[sliced.count - 1]);
 }
 
-/// TileCache 建瓦片前按区域填标志：可走的是 1
-const WalkFlags = struct {
-    pub fn process(_: *WalkFlags, _: *dt.CreateParams, areas: []u8, flags: []u16) void {
-        for (areas, flags) |a, *f| f.* = if (a == tc.walkable_area) 1 else 0;
-    }
-};
+const WalkFlags = @import("testutil.zig").WalkFlags;
 
 /// a 到 b 拉直后的路径长度（走不到时 null）
 fn pathLength(q: *dt.Query, a: dt.V3, b: dt.V3) !?f32 {

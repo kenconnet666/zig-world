@@ -234,7 +234,7 @@ void rco_dmesh(const rco_result* r, rco_dmesh_view* v) {
     v->ntris = d.ntris;
 }
 
-int rco_nlayers(const rco_result* r) { return r->lset->nlayers; }
+int rco_nlayers(const rco_result* r) { return r->lset ? r->lset->nlayers : 0; }
 
 struct rco_layer_view {
     float bmin[3], bmax[3];

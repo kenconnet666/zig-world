@@ -73,10 +73,15 @@ fn navOracleModule(c: Build, root: []const u8, navigation: *Module, core: *Modul
     m.addIncludePath(b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz"));
     m.addCSourceFile(.{ .file = b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz/fastlz.c"), .flags = &.{"-ffp-contract=off"} });
     m.linkLibrary(recast_lib);
+    addNavDemoMeshes(b, m);
+    return m;
+}
+
+/// RecastDemo 的三个演示网格（`@embedFile("dungeon.obj")` 这样用；导航的回归快照和对照层用）
+fn addNavDemoMeshes(b: *std.Build, m: *Module) void {
     for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
         m.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });
     }
-    return m;
 }
 
 pub fn build(b: *std.Build) void {
@@ -174,6 +179,7 @@ pub fn build(b: *std.Build) void {
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
     // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）
     const navigation = c.lib("navigation", "src/navigation/root.zig", &.{imp("core", core)}, "只跑导航的测试").module;
+    addNavDemoMeshes(b, navigation);
 
     // navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照、比速度（src/navigation/oracle/），移植完成后删。
     // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
