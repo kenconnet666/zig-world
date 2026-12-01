@@ -3,7 +3,7 @@ pub const geometry = @import("geometry/root.zig");
 pub const shape = @import("shape/root.zig");
 pub const collision = @import("collision/root.zig");
 pub const broadphase = @import("broadphase/root.zig");
-pub const BodyId = @import("body_id.zig").BodyId;
+pub const BodyId = @import("body/id.zig").BodyId;
 pub const body = @import("body/root.zig");
 pub const world = @import("world.zig");
 pub const World = world.World;
@@ -16,7 +16,6 @@ test {
     _ = collision;
     _ = broadphase;
     _ = body;
-    _ = @import("world_test.zig");
+    _ = world;
     _ = @import("quick_sort.zig");
-    _ = @import("body_id.zig");
 }

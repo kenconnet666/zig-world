@@ -99,7 +99,7 @@ src/physics/
   shape/          P2
   broadphase/     P3（查询也在这里）
   collision/      P2 形状间碰撞
-  body/           P4 物体（创建设置、列存）
+  body/           物体编号（P3 起宽相就用）、创建设置和列存（P4）
   world.zig       P4 物理世界和步进（上游 PhysicsSystem）
   settings.zig    常数和 PhysicsSettings
   quick_sort.zig  上游的排序（等值顺序和上游一样）

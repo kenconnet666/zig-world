@@ -6,7 +6,7 @@
 const std = @import("std");
 const math = @import("math");
 const Vec3 = math.Vec3;
-pub const BodyId = @import("../body_id.zig").BodyId;
+pub const BodyId = @import("../body/id.zig").BodyId;
 
 /// 子形状编号：从根形状到叶子（一般是三角形）的路径，每一层只占自己需要的位。
 /// 例：复合形状 A（5 个子形状，3 位）→ 复合形状 B（3 个，2 位）→ 网格 C（7 位），编号是 CCCCCCCBBAAA。

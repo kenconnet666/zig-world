@@ -2,6 +2,7 @@
 const settings = @import("settings.zig");
 const bodies = @import("bodies.zig");
 
+pub const BodyId = @import("id.zig").BodyId;
 pub const MotionType = settings.MotionType;
 pub const MotionQuality = settings.MotionQuality;
 pub const AllowedDofs = settings.AllowedDofs;
@@ -18,5 +19,6 @@ pub const boundsOf = bodies.boundsOf;
 test {
     _ = settings;
     _ = bodies;
+    _ = @import("id.zig");
     _ = @import("tests.zig");
 }
