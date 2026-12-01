@@ -1,108 +1,314 @@
-//! 输入框：直接改调用方的缓冲区（`*std.ArrayList(u8)`）。清除按钮这个部件本身是 Button：
-//! `.parts.clear` 的类型就是 `button.Props`，调用方能一路改到按钮的图标部件。
+//! 单行文本框：外壳里放输入区，前后可以带图标和固定文字，可以一键清空。直接改调用方的缓冲区（`*std.ArrayList(u8)`）。
+//! 对照 vue-tsx-pro input/text/TextField 和 input/control（输入框外壳）。
 //!
-//!   _ = g.textField("名称", &name, .{ .clearable = true, .parts = .{ .clear = .{ .tone = .danger } } });
+//!   _ = g.textField("名称", &name, .{ .placeholder = "输入名称", .clearable = true });
+//!   _ = g.textField("预算", &budget, .{ .prefix = "¥", .suffix = "万元" });
+//!   _ = g.textField("搜索", &q, .{ .icon = &kit.lucide.search, .radius = .full });
+//!
+//! 第一个参数是读屏名称（看得见的标签用 Field）。编辑键位同浏览器的 input（ui/text_edit.zig）：←→ Home End、Shift 选区、
+//! Ctrl 按词、退格 / Delete、Ctrl+A / C / X / V；点击定位光标、拖动选择；键盘聚焦时全选（同浏览器 Tab 进输入框）。
+//! 返回值：changed 文字改了，committed 按了 Enter。在 Field 里时沿用它的出错、不可用、只读。
+//!
+//! 外观同对面：外壳是表面色加 1px 描边、悬停描边加深、圆角 md、左右内边距 md、至少一个控件高；焦点在框里时外壳画焦点环；
+//! soft 样式是浅色底没有描边；只读底色变浅、不显示悬停；出错是危险色描边和焦点环；不可用变淡。
+//! 清空按钮这个部件本身是 Button：`.parts.clear` 的类型就是 `button.Props`，调用方能一路改到按钮的图标部件。
+//!
+//! 和 vue-tsx-pro 的不同：没有原生 input，编辑、光标、选区由内核画（ui/text_edit.zig、paint.zig）。
+//! 未做（记下）：文字比框宽时横向滚动（现在裁掉）、密码框（显示 / 隐藏）、字数计数（showCount）、输入格式（format）、
+//! 输入法组合中的预编辑文字、撤销、双击选词、占位文字专用的 textPlaceholder 色（现在用 text_muted）。
 const std = @import("std");
 const ui = @import("ui");
-const Gui = @import("../root.zig").Gui;
+const kit = @import("../root.zig");
+const Gui = kit.Gui;
 const button = @import("../base/button.zig");
-const lucide = @import("../base/lucide.zig");
+const icon_mod = @import("../base/icon.zig");
+const field_mod = @import("field.zig");
 
 pub const Part = enum {
     root,
-    label,
     input,
-    placeholder,
+    icon,
+    icon_end,
+    prefix,
+    suffix,
     clear,
     pub const component = "text_field";
 };
 
-pub const Look = struct { size: ui.Size = .control };
+pub const Variant = enum { surface, soft };
+pub const Size = enum { inherit, xs, sm, md, lg, xl };
+pub const Look = struct { variant: Variant = .surface, size: Size = .inherit, radius: ui.Radius = .md, readonly: bool = false, invalid: bool = false };
 
 pub const Own = struct {
     placeholder: ?[]const u8 = null,
     clearable: ?bool = null,
     disabled: ?bool = null,
-    size: ?ui.Size = null,
+    readonly: ?bool = null,
+    invalid: ?bool = null,
+    variant: ?Variant = null,
+    size: ?Size = null,
+    radius: ?ui.Radius = null,
+    /// 前置图标
+    icon: ?*const ui.Vector = null,
+    /// 后置图标
+    icon_end: ?*const ui.Vector = null,
+    /// 输入区前的固定文字（如 https://、¥），不算在值里
+    prefix: ?[]const u8 = null,
+    /// 输入区后的固定文字（如 .com、元），不算在值里
+    suffix: ?[]const u8 = null,
 };
 
 pub const docs = .{
     .placeholder = "空的时候显示的提示",
-    .clearable = "有内容时显示清除按钮",
-    .disabled = "禁用：不能聚焦和输入",
-    .size = "控件高度档位",
+    .clearable = "有内容时显示清空按钮",
+    .disabled = "不可用：不能聚焦和输入",
+    .readonly = "只读：可以选中、复制，不能修改",
+    .invalid = "校验未通过：危险色描边和焦点环",
+    .variant = "样式：surface 表面色加描边（默认），soft 浅色底没有描边",
+    .size = "字号档位，内部尺寸随之缩放；inherit 跟着上下文",
+    .radius = "圆角，默认 md；搜索框常用 full",
+    .icon = "前置图标",
+    .icon_end = "后置图标",
+    .prefix = "输入区前的固定文字（如 https://、¥），不算在值里",
+    .suffix = "输入区后的固定文字（如 .com、元），不算在值里",
 };
 
-/// 输入区的角色由组件管
-pub const managed = .{ .input = .{ .a11y = .{.role} } };
-/// 清除按钮是 Button 组件
+/// 输入区的角色、名称、值由组件管
+pub const managed = .{ .input = .{ .a11y = .{ .role, .label, .value_text } } };
+/// 清空按钮是 Button 组件
 pub const sub = .{ .clear = button };
 pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
-        .root = .{ .layout = .{ .direction = .row, .gap = .sm, .align_items = .center }, .a11y = .{ .role = .group } },
-        .label = .{ .look = .{ .foreground = .text_muted } },
+        // 外壳：边框、悬停、焦点环、出错都画在这里，输入区透明（同对面 inputRecipe 的 root）
+        .root = .{
+            .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .min_width = .none, .min_height = .control, .padding = .{ .x = .md } },
+            // 焦点在框里时外壳的焦点环压住边框（对面 focusRingStyles.within）
+            .look = .{ .background = .surface, .foreground = .text, .border = .{ .width = .xxs, .color = .border }, .ring_place = .within },
+            .text = .{ .line_height = .normal },
+            .input = .{ .cursor = .text },
+            .motion = .{ .transition = .colors, .duration = .fast },
+            .states = .{ .hover = .{ .border_color = .border_strong }, .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
+        },
+        // 输入区：占满剩余宽度，窄的时候至少留几个字（对面 min-width 4ch）；单行、超出裁掉
         .input = .{
-            .layout = .{ .padding = .{ .x = .sm }, .grow = .on },
-            .look = .{ .radius = .{ .all = .sm }, .background = .surface_alt, .border = .{ .width = .xxs, .color = .border } },
+            .layout = .{ .grow = .on, .padding = .{ .y = .xs }, .overflow = .clip },
+            .text = .{ .wrap = .off },
             .input = .{ .focusable = .on, .cursor = .text },
             .a11y = .{ .role = .textbox },
-            .states = .{ .hover = .{ .border_color = .accent }, .focus = .{ .ring = .accent } },
+            .raw = .{ .min_width_em = 2 },
         },
-        .placeholder = .{ .look = .{ .foreground = .text_muted } },
-        // 清除按钮：配方给它的是 Div 属性，按同名分组叠到 button.Props 上
-        .clear = .{ .layout = .{ .padding = .{ .x = .xs } } },
+        .icon = .{ .layout = icon_mod.box.layout, .look = .{ .foreground = .text_muted }, .a11y = .{ .hidden = .on } },
+        .icon_end = .{ .layout = icon_mod.box.layout, .look = .{ .foreground = .text_muted }, .a11y = .{ .hidden = .on } },
+        // 前后缀：次要颜色、不换行；放不下时它先缩
+        .prefix = .{ .look = .{ .foreground = .text_muted }, .text = .{ .wrap = .off }, .layout = .{ .min_width = .none, .overflow = .clip } },
+        .suffix = .{ .look = .{ .foreground = .text_muted }, .text = .{ .wrap = .off }, .layout = .{ .min_width = .none, .overflow = .clip } },
+        // 框里的小按钮：比独立的图标按钮紧凑（对面 width / min-height max(1.5em, 24px)、左右外边距 -xs）
+        .clear = .{ .layout = .{ .padding = .{ .x = .xs } }, .look = .{ .foreground = .text_muted } },
     },
-    .variants = .{ .size = ui.axisTable(Part, .input, "layout", "height", ui.Size) },
+    .variants = .{
+        .variant = .{
+            .surface = .{},
+            // 浅色底、没有描边；悬停时底色加深一档
+            .soft = .{ .root = .{ .look = .{ .background = .fill, .border = .{ .color = .transparent } }, .states = .{ .hover = .{ .border_color = .transparent, .background = .fill_hover } } } },
+        },
+        .size = ui.axisTable(Part, .root, "text", "size", Size),
+        .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
+        // 只读：底色变浅、描边变淡、不显示悬停
+        .readonly = .{ .@"true" = .{ .root = .{ .look = .{ .background = .fill, .border = .{ .color = .border_muted } }, .states = .{ .hover = .{ .border_color = .border_muted } } } } },
+        // 出错：危险色描边和焦点环（排在样式、只读之后）
+        .invalid = .{ .@"true" = .{ .root = .{ .look = .{ .border = .{ .color = .danger } }, .states = .{ .hover = .{ .border_color = .danger }, .focus = .{ .ring = .danger } } } } },
+    },
 };
 
 const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
 
+/// 跨帧的状态：输入区和清空按钮上一帧的 id、光标和选区、上次编辑的时刻（光标闪烁从那时算）、上一帧有没有焦点
+const State = struct {
+    input: u64 = 0,
+    clear: u64 = 0,
+    edit: ui.text_edit.Edit = .{},
+    active_at: f64 = 0,
+    focused: bool = false,
+};
+
+/// 光标闪烁：亮 0.53 秒、灭 0.53 秒（同 Windows 的默认）
+const blink = 0.53;
+
+/// 只读时还能用的编辑键：移动、选择、复制
+fn readonlyKey(p: ui.text_edit.Press) bool {
+    return switch (p.key) {
+        .left, .right, .home, .end, .select_all, .copy => true,
+        else => false,
+    };
+}
+
 pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
-    const m = g.resolve(@This(), o);
+    var m = g.resolve(@This(), o);
+    const fs = field_mod.stateOf(g);
+    if (m.invalid == null and fs.invalid) m.invalid = true;
+    const disabled = m.disabled orelse fs.disabled;
+    const readonly = m.readonly orelse fs.readonly;
+    if (m.readonly == null and readonly) m.readonly = true;
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
-    const disabled = m.disabled orelse false;
     el.setDisabled(disabled);
-    el.leaf(.label, label);
 
     var r = el.response();
-    // 节点只借用文字，建了输入区部件之后不能再改 text：输入区和清除按钮的 id 记在状态里，
-    // 先用上一帧的 id 判断焦点和点击、改好文字，再建部件
-    const ids = g.state(struct { input: u64 = 0, clear: u64 = 0 }, r.id, .{});
+    // 节点只借用文字，建了输入区之后不能再改 text：先用上一帧的 id 处理输入、改好文字，再建部件
+    const s = g.state(State, r.id, .{});
     const in = g.input();
-    const focused = in.focused == ids.input and ids.input != 0 and !disabled;
-    if (focused and in.typed.len > 0) {
-        text.appendSlice(g.gpa(), in.typed) catch @panic("OOM");
-        r.changed = true;
+    const now = in.time;
+    const focused = in.focused == s.input and s.input != 0 and !disabled;
+    const editable = !disabled and !readonly;
+    s.edit.clamp(text.items.len);
+    if (focused and !s.focused) {
+        // 刚拿到焦点：键盘移来的全选（同浏览器 Tab 进输入框），点出来的光标在点的地方（下面按按下处定）
+        if (in.focus_visible) {
+            s.edit.anchor = 0;
+            s.edit.caret = @intCast(text.items.len);
+        } else s.edit.collapse(@intCast(text.items.len));
+        s.active_at = now;
     }
-    if (in.assign.target == ids.input and ids.input != 0 and !disabled) {
+    // 点在输入区上定位光标、按着拖动扩展选区
+    if (s.input != 0 and in.pressed == s.input and !disabled) {
+        if (g.core.textIndexAt(s.input, in.pointer[0])) |at| {
+            const idx = @min(at, @as(u32, @intCast(text.items.len)));
+            if (in.press_started) s.edit.collapse(idx) else s.edit.caret = idx;
+            s.active_at = now;
+        }
+    }
+    // 点在外壳的空白处（内边距、图标、前后缀）：焦点交给输入区
+    if (r.clicked and !focused and s.input != 0) g.core.requestFocus(s.input);
+    if (focused) {
+        var keys: [32]ui.text_edit.Press = undefined;
+        var n: usize = 0;
+        for (in.edits) |p| if ((editable or readonlyKey(p)) and n < keys.len) {
+            keys[n] = p;
+            n += 1;
+        };
+        const res = ui.text_edit.apply(&s.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable) in.paste else "") catch @panic("OOM");
+        if (res.copied) |c| g.core.copyText(c);
+        if (res.changed) r.changed = true;
+        if (res.changed or res.moved) s.active_at = now;
+    }
+    if (editable and in.assign.target == s.input and s.input != 0) {
         text.clearRetainingCapacity();
         text.appendSlice(g.gpa(), in.assign.text) catch @panic("OOM");
+        s.edit.collapse(@intCast(text.items.len));
         r.changed = true;
     }
-    if (in.clicked == ids.clear and ids.clear != 0 and text.items.len > 0) {
+    if (editable and in.clicked == s.clear and s.clear != 0 and text.items.len > 0) {
         text.clearRetainingCapacity();
+        s.edit.collapse(0);
+        g.core.requestFocus(s.input);
         r.changed = true;
     }
     r.committed = focused and in.enter;
+    if (!focused) s.edit.anchor = s.edit.caret;
+    s.focused = focused;
 
-    // 空的时候输入区里显示提示文字（次要色）
+    if (m.icon) |v| el.vectorLeaf(.icon, v, null);
+    if (m.prefix) |p| el.leaf(.prefix, p);
+    // 空的时候输入区里显示提示文字（次要色）；读屏：名字是 label、值是现在的文字（提示文字不是值）
     const placeholder = m.placeholder orelse "";
-    const empty = text.items.len == 0 and placeholder.len > 0;
-    // 读屏：输入区的名字是标签、值是现在的文字（显示的提示文字不是值）
+    const empty = text.items.len == 0;
     const extra = g.core.arena().create(ui.KitDiv) catch @panic("OOM");
-    extra.* = if (empty) placeholder_look else .{};
+    extra.* = if (empty and placeholder.len > 0) placeholder_look else .{};
     extra.a11y.label = label;
     extra.a11y.value_text = text.items;
-    ids.input = el.leafId(.input, if (empty) placeholder else text.items, extra);
-
-    if ((m.clearable orelse false) and text.items.len > 0) {
-        // 组件给清除按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；
-        // button 再叠它自己的主题、provider 和配方
-        const clear_props = el.sub(.clear, .{ .size = .sm });
-        ids.clear = g.iconButton(g.t(.clear), &lucide.x, clear_props).id;
+    const shown = if (empty) placeholder else text.items;
+    s.input = el.leafId(.input, shown, extra);
+    // 光标和选区交给绘制；光标闪烁按上次编辑的时刻算，下一次亮灭时要再画一帧
+    if (g.core.nodeById(s.input)) |node| {
+        const phase = @mod(now - s.active_at, 2 * blink);
+        const caret: u32 = if (empty) 0 else s.edit.caret;
+        node.edit = .{ .caret = caret, .anchor = if (empty) 0 else s.edit.anchor, .caret_visible = focused and phase < blink };
+        if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
     }
+    if (m.suffix) |sx| el.leaf(.suffix, sx);
+    s.clear = 0;
+    if ((m.clearable orelse false) and text.items.len > 0 and editable) {
+        // 组件给清空按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；button 再叠它自己的主题、provider 和配方
+        const clear_props = el.sub(.clear, .{ .size = .sm, .radius = .full });
+        s.clear = g.clearButton(clear_props).id;
+    }
+    if (m.icon_end) |v| el.vectorLeaf(.icon_end, v, null);
+    el.reflectChildren();
     return r;
+}
+
+// ───────────── 测试 ─────────────
+
+const Demo = struct {
+    text: std.ArrayList(u8) = .empty,
+    commits: u32 = 0,
+
+    fn build(g: *Gui, d: *Demo) void {
+        const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
+        defer col.end();
+        if (g.textField("名称", &d.text, .{ .placeholder = "输入名称", .clearable = true }).committed) d.commits += 1;
+        _ = g.button("别处", .{});
+    }
+};
+
+test "输入框：点了打字、←→ 移光标插在中间、退格；Enter 是 committed；清空按钮清掉并把焦点留在输入区" {
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: Demo = .{};
+    defer d.text.deinit(std.testing.allocator);
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
+    try h.frame();
+    try h.click(.{ .component = "text_field", .part = "input" });
+    try h.typeText("玄武");
+    try h.press(.left);
+    try h.typeText("x");
+    try std.testing.expectEqualStrings("玄x武", d.text.items);
+    try h.press(.end);
+    try h.press(.backspace);
+    try std.testing.expectEqualStrings("玄x", d.text.items);
+    try h.press(.enter);
+    try std.testing.expectEqual(@as(u32, 1), d.commits);
+    // 外壳跟着输入区显示焦点环
+    try h.frame();
+    try std.testing.expect((try h.get(.{ .component = "text_field", .part = "root" })).node.flags.focus_visible);
+    try h.click(.{ .component = "button", .text = "清空" });
+    try std.testing.expectEqualStrings("", d.text.items);
+    try h.frame();
+    try h.frame();
+    try std.testing.expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.input.focused);
+}
+
+test "输入框：键盘 Tab 进来全选，打字替换；只读的不能改但能移动光标" {
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    const R = struct {
+        a: std.ArrayList(u8) = .empty,
+        b: std.ArrayList(u8) = .empty,
+        fn build(gg: *Gui, s: *@This()) void {
+            const col = gg.flex(.{ .layout = .{ .direction = .column } });
+            defer col.end();
+            _ = gg.textField("可改", &s.a, .{});
+            _ = gg.textField("只读", &s.b, .{ .readonly = true });
+        }
+    };
+    var s: R = .{};
+    defer s.a.deinit(std.testing.allocator);
+    defer s.b.deinit(std.testing.allocator);
+    try s.a.appendSlice(std.testing.allocator, "旧的");
+    try s.b.appendSlice(std.testing.allocator, "不能改");
+    var h = ui.Harness(Gui, *R).init(&g, &s, R.build, .{});
+    try h.frame();
+    try h.press(.tab);
+    try h.frame();
+    try h.typeText("新");
+    try std.testing.expectEqualStrings("新", s.a.items);
+    try h.press(.tab);
+    try h.frame();
+    try h.typeText("x");
+    try h.press(.backspace);
+    try std.testing.expectEqualStrings("不能改", s.b.items);
 }

@@ -318,12 +318,13 @@ test "部件透传到子组件：输入框的 clear 是 Button，能一路改到
         fn f(x: *kit.Gui, n: *std.ArrayList(u8)) void {
             _ = x.textField("名称", n, .{
                 .clearable = true,
-                .parts = &.{ .clear = .{ .tone = .danger, .parts = &.{ .icon = .{ .look = .{ .foreground = .danger_text } } } } },
+                // 输入框给清空按钮的是次要色（同 vue-tsx-pro），调用方要换颜色就直接改它的 look
+                .parts = &.{ .clear = .{ .tone = .danger, .look = .{ .foreground = .danger_text }, .parts = &.{ .icon = .{ .look = .{ .foreground = .danger_text } } } } },
             });
         }
     }.f);
     const clear = find(&g, "button", "root", "清空").props;
-    try expectEqual(ui.Color.danger_text, clear.look.foreground); // 调用方：tone = danger（组件默认 ghost）
+    try expectEqual(ui.Color.danger_text, clear.look.foreground); // 调用方的 look 盖过输入框给的次要色
     try expectEqual(ui.Color.transparent, clear.look.background); // 组件给的默认：ghost
     try expectEqual(ui.Space.xs, clear.layout.padding.get(.left)); // 输入框配方里 clear 部件的 Div 盖过主题的 sm
     try expectEqual(ui.Radius.full, clear.look.radius.all); // 按钮自己的主题照样生效
