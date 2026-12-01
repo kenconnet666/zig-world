@@ -1,6 +1,7 @@
 //! 构建脚本。开发构建用自带后端（增量编译要它），发布构建走 LLVM；开发时用 `zig build <步骤> -fincremental --watch`，
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
+const manifold_build = @import("third_party/manifold/build_manifold.zig");
 
 /// Slang 源码 → SPIR-V（一个文件里的所有入口编进同一个模块，入口名保留）
 fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
@@ -203,6 +204,16 @@ pub fn build(b: *std.Build) void {
     const run_physics_bench = b.addRunArtifact(physics_bench);
     run_physics_bench.addPassthruArgs();
     b.step("bench-physics", "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）").dependOn(&run_physics_bench.step);
+
+    // ─── manifold-oracle：C++ 版 Manifold（third_party/manifold）+ C 包装 + Zig 绑定，只用来和移植版对照，移植完成后删 ───
+    const manifold_lib = manifold_build.library(b, target);
+    const manifold_oracle = b.createModule(.{ .root_source_file = b.path("src/manifold/oracle/manifold.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
+    manifold_build.configure(b, manifold_oracle);
+    manifold_oracle.addCSourceFile(.{ .file = b.path("src/manifold/oracle/manifold.cpp"), .flags = manifold_build.cxx_flags });
+    manifold_oracle.linkLibrary(manifold_lib);
+    // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
+    const run_manifold_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = manifold_oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
+    b.step("test-manifold-oracle", "只跑 C++ 版 Manifold 对照层的测试").dependOn(&run_manifold_oracle_tests.step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{

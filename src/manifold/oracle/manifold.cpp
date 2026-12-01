@@ -1,0 +1,104 @@
+// Manifold（C++ 版）的 C 接口：只给移植版做对照用（docs/design/manifold.md），移植完删。
+// 网格用 MeshGL64（双精度顶点、只带位置），句柄是堆上的 manifold::Manifold。
+#include <cstdint>
+#include <vector>
+
+#include "manifold/manifold.h"
+#include "manifold/polygon.h"
+
+using namespace manifold;
+
+extern "C" {
+
+typedef struct mf_manifold mf_manifold;
+
+static mf_manifold *wrap(Manifold m) { return reinterpret_cast<mf_manifold *>(new Manifold(std::move(m))); }
+static const Manifold &get(const mf_manifold *m) { return *reinterpret_cast<const Manifold *>(m); }
+
+void mf_destroy(mf_manifold *m) { delete reinterpret_cast<Manifold *>(m); }
+
+/// 三角形网格（顶点 xyz 双精度、三角形逆时针）建流形；坏的输入看 mf_status
+mf_manifold *mf_from_mesh(const double *verts, uint32_t num_verts, const uint32_t *tris, uint32_t num_tris)
+{
+	MeshGL64 mesh;
+	mesh.numProp = 3;
+	mesh.vertProperties.assign(verts, verts + 3 * size_t(num_verts));
+	mesh.triVerts.assign(tris, tris + 3 * size_t(num_tris));
+	return wrap(Manifold(mesh));
+}
+
+mf_manifold *mf_tetrahedron(void) { return wrap(Manifold::Tetrahedron()); }
+mf_manifold *mf_cube(double x, double y, double z, int center) { return wrap(Manifold::Cube(vec3(x, y, z), center != 0)); }
+mf_manifold *mf_sphere(double radius, int segments) { return wrap(Manifold::Sphere(radius, segments)); }
+mf_manifold *mf_cylinder(double height, double radius_low, double radius_high, int segments, int center)
+{
+	return wrap(Manifold::Cylinder(height, radius_low, radius_high, segments, center != 0));
+}
+
+/// 多边形（xy 成对，contour_sizes 是各条轮廓的点数）
+static Polygons polygons(const double *xy, const uint32_t *contour_sizes, uint32_t num_contours)
+{
+	Polygons polys;
+	size_t k = 0;
+	for (uint32_t c = 0; c < num_contours; ++c)
+	{
+		SimplePolygon poly;
+		for (uint32_t i = 0; i < contour_sizes[c]; ++i, ++k)
+			poly.push_back(vec2(xy[2 * k], xy[2 * k + 1]));
+		polys.push_back(poly);
+	}
+	return polys;
+}
+
+mf_manifold *mf_extrude(const double *xy, const uint32_t *contour_sizes, uint32_t num_contours, double height, int divisions, double twist_degrees, double scale_x, double scale_y)
+{
+	return wrap(Manifold::Extrude(polygons(xy, contour_sizes, num_contours), height, divisions, twist_degrees, vec2(scale_x, scale_y)));
+}
+
+mf_manifold *mf_revolve(const double *xy, const uint32_t *contour_sizes, uint32_t num_contours, int segments, double degrees)
+{
+	return wrap(Manifold::Revolve(polygons(xy, contour_sizes, num_contours), segments, degrees));
+}
+
+/// 0 并、1 差、2 交
+mf_manifold *mf_boolean(const mf_manifold *a, const mf_manifold *b, int op) { return wrap(get(a).Boolean(get(b), OpType(op))); }
+
+/// 3×4 列主序变换（12 个数：三列旋转缩放 + 平移）
+mf_manifold *mf_transform(const mf_manifold *m, const double *mat)
+{
+	mat3x4 t;
+	for (int c = 0; c < 4; ++c)
+		for (int r = 0; r < 3; ++r)
+			t[c][r] = mat[3 * c + r];
+	return wrap(get(m).Transform(t));
+}
+
+int mf_status(const mf_manifold *m) { return int(get(m).Status()); }
+uint32_t mf_num_vert(const mf_manifold *m) { return uint32_t(get(m).NumVert()); }
+uint32_t mf_num_tri(const mf_manifold *m) { return uint32_t(get(m).NumTri()); }
+int mf_genus(const mf_manifold *m) { return get(m).Genus(); }
+double mf_volume(const mf_manifold *m) { return get(m).Volume(); }
+double mf_surface_area(const mf_manifold *m) { return get(m).SurfaceArea(); }
+
+/// 导出网格（只带位置）：verts 要 3·mf_num_vert 个、tris 要 3·mf_num_tri 个
+void mf_get_mesh(const mf_manifold *m, double *verts, uint32_t *tris)
+{
+	MeshGL64 mesh = get(m).GetMeshGL64();
+	for (size_t v = 0; v < mesh.NumVert(); ++v)
+		for (int k = 0; k < 3; ++k)
+			verts[3 * v + k] = mesh.vertProperties[mesh.numProp * v + k];
+	for (size_t i = 0; i < mesh.triVerts.size(); ++i)
+		tris[i] = uint32_t(mesh.triVerts[i]);
+}
+
+/// 多边形三角化（上游 Triangulate）：返回三角形数，写进 out（3 个下标一组，最多 max_tris 个）
+uint32_t mf_triangulate(const double *xy, const uint32_t *contour_sizes, uint32_t num_contours, double epsilon, uint32_t *out, uint32_t max_tris)
+{
+	std::vector<ivec3> tris = Triangulate(polygons(xy, contour_sizes, num_contours), epsilon);
+	for (size_t i = 0; i < tris.size() && i < max_tris; ++i)
+		for (int k = 0; k < 3; ++k)
+			out[3 * i + k] = uint32_t(tris[i][k]);
+	return uint32_t(tris.size());
+}
+
+} // extern "C"
