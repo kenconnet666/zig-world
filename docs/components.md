@@ -2,6 +2,8 @@
 
 用户定（plan.md §0）：组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库，做到编辑器要用的为止**。
 范围沿用 world_engine `docs/overhaul-plan.md` §4 的"留 / 新"清单（标"删"的不做），这里是 Zig 版的清单，做一个勾一个。
+用户 2026-12-01 定：**不照抄 Rust 版**（world_engine）的写法，按 Zig 的长处做得更好（编译期生成和检查、数据布局、不分配、显式的生命周期）；
+对照的是 vue-tsx-pro 的**行为和外观**，不是任何一版的代码结构。
 vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\packages\ui\src\`（1.0.0，2026-11-30 核对过清单里引用的 114 个文件都在）。
 
 ## 1. 前置
