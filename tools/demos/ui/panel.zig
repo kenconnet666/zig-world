@@ -165,6 +165,55 @@ pub fn section(g: *kit.Gui, title: []const u8, desc: []const u8) Section {
     return .{ .card = card, .outer = outer };
 }
 
+/// 一节示例（对面 Example：DocSection + CodePreview）：二级标题、说明，下面是示例卡片——
+/// 上面是运行中的效果（页面底色衬底、界面默认字号），下面一条工具栏（显示代码、复制），展开后是示例的 Zig 源码。
+/// `Demo` 是示例文件（`pages/<页>/<示例>.zig`）：`pub fn demo(g)` 画效果，`pub const source = @embedFile(本文件)` 给源码，
+/// 同一个文件，效果和源码永远一致（对面用 Vite 的 ?raw 导入同一个文件）。
+/// 故意不同：没有“在演练场里编辑”和示例工具菜单（宽度、从右到左、反色、缩放），桌面文档站没有演练场。
+pub fn example(g: *kit.Gui, title: []const u8, desc: []const u8, comptime Demo: type) void {
+    const outer = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .min_width = .none } });
+    defer outer.end();
+    _ = g.heading(2, title, .{ .size = .xl });
+    if (desc.len > 0) _ = g.text(desc, .{ .tone = .muted });
+    // 卡片：细边框、大圆角，裁掉溢出（对面 Card variant=outline、padding=none）
+    const card = g.card(.{ .variant = .outline, .padding = .none, .layout = .{ .gap = .none, .min_width = .none, .overflow = .clip }, .look = .{ .radius = .{ .all = .lg } } });
+    defer card.end();
+    {
+        // 效果区：页面底色衬底、字号行高改回界面默认、最小高度 7rem、效果上下居中，内边距 xl
+        const preview = g.flex(.{
+            .layout = .{ .direction = .column, .justify = .center, .padding = .{ .all = .xl } },
+            .look = .{ .background = .background },
+            .text = .{ .size = .md, .line_height = .normal },
+            .raw = .{ .min_height_px = 112 },
+        });
+        defer preview.end();
+        Demo.demo(g);
+    }
+    const code = comptime demoSource(Demo.source);
+    const shown = g.state(bool, g.core.scopeId(std.hash.Wyhash.hash(0, title)), false);
+    {
+        // 工具栏：靠右，ghost 中性色的小按钮
+        const bar = g.flex(.{ .layout = .{ .direction = .row, .justify = .end, .align_items = .center, .gap = .xs, .padding = .{ .all = .xs } }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } } });
+        defer bar.end();
+        if (g.button(if (shown.*) g.t(.hide_code) else g.t(.show_code), .{ .variant = .ghost, .tone = .neutral, .size = .sm, .icon = &kit.lucide.code }).clicked) shown.* = !shown.*;
+        _ = g.copyButton(code, .{ .size = .sm });
+    }
+    // 源码贴着卡片：去掉代码块自己的外框，只留和工具栏之间的分隔线
+    if (shown.*) g.codeBlock(code, .{ .lang = .zig, .copyable = false, .flush = true, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } } });
+}
+
+/// 示例文件的源码去掉 `@embedFile` 那一行（那是给文档站取源码用的，不是示例的内容）
+fn demoSource(comptime src: []const u8) []const u8 {
+    @setEvalBranchQuota(src.len * 20);
+    var out: []const u8 = "";
+    var it = std.mem.splitScalar(u8, src, '\n');
+    while (it.next()) |line| {
+        if (std.mem.indexOf(u8, line, "@embedFile") != null) continue;
+        out = out ++ line ++ "\n";
+    }
+    return std.mem.trimEnd(u8, out, "\n") ++ "\n";
+}
+
 /// API 小节的标题（对面 ApiReference：二级标题“API”，下面每个组件一组表）
 pub fn apiHeading(g: *kit.Gui) void {
     _ = g.heading(2, "API", .{ .size = .xl });
