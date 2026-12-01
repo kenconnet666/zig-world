@@ -173,7 +173,7 @@ P4 的任务系统用引擎的（plan.md："引擎的任务系统，P4 做"）�
 ## 目录
 
 ```text
-src/sim/physics/
+src/physics/
   root.zig        对外接口
   geometry/       P1
   shape/          P2

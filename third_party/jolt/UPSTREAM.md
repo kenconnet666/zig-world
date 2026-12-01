@@ -3,7 +3,7 @@
 - 上游：https://github.com/jrouwe/JoltPhysics
 - 提交：`56d450906bb3774ddd0261a6af0a1c8b089cc835`（2026-11-21，"Replaced tan(asin(x)) with x/sqrt(1-x^2)"）
 - 许可：MIT（`LICENSE`，原文保留；移植来的文件头都写 `移植自 JoltPhysics 56d45090 <原文件>（MIT）`）
-- 用法：**已移植成 Zig**（`src/sim/physics`，用户 2026-11-30 定：把 Jolt 移植成 Zig、移植完删 C++ 版）。
+- 用法：**已移植成 Zig**（`src/physics`，用户 2026-11-30 定：把 Jolt 移植成 Zig、移植完删 C++ 版）。
   这里的 `Jolt/` 只作移植和同步上游时的对照源码（docs/third-party.md 第 1 条），**不再编译**。
 
 ## 拷了什么
@@ -19,7 +19,7 @@
 ## C++ 版（已删）
 
 移植时 C++ 版 Jolt 用 Zig 构建系统编成静态库、包一层 C 接口，和移植版逐步对照（`test-jolt-compare`）、跑同一个基准（`bench-jolt-oracle`）。
-移植完成后删掉（提交 `28d5723` 是最后一个带对照层的版本：`src/sim/physics/oracle/`、`third_party/jolt/build_jolt.zig`；
+移植完成后删掉（提交 `28d5723` 是最后一个带对照层的版本：`src/physics/oracle/`、`third_party/jolt/build_jolt.zig`；
 要重新对照同步来的上游改动时从那里拿回来）。对照和基准的结论记在 docs/design/physics.md。
 
 当时量的 C++ 版自身（2026-11-30，ReleaseFast，方块堆，600 步 × 1/60 秒，平均毫秒/步，工作线程数不含调用线程）：
