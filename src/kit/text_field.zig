@@ -76,6 +76,11 @@ pub fn textField(u: *Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
         text.appendSlice(u.gpa(), in.typed) catch @panic("OOM");
         r.changed = true;
     }
+    if (in.assign.target == ids.input and ids.input != 0 and !disabled) {
+        text.clearRetainingCapacity();
+        text.appendSlice(u.gpa(), in.assign.text) catch @panic("OOM");
+        r.changed = true;
+    }
     if (in.clicked == ids.clear and ids.clear != 0 and text.items.len > 0) {
         text.clearRetainingCapacity();
         r.changed = true;

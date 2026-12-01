@@ -1,0 +1,985 @@
+//! UI Automation 提供者：把界面生成的无障碍树（`root.a11y.Tree`）交给系统，读屏（讲述人、NVDA）、语音控制和自动化测试
+//! 都经它读界面、操作界面。移植自 world_engine 的 crates/platform/src/windows/uia（接口的方法顺序、GUID 和常量照
+//! Windows SDK 的 UIAutomationCore.h / UIAutomationClient.h 核对过）。
+//!
+//! - 窗口线程收到 `WM_GETOBJECT`（UIA 来要根元素）时返回根提供者，并发一次 `accessibility_requested`，界面从此开始每帧建树；
+//! - 引擎线程把新树交进来（`Hub.update`）：换掉共享的快照，再把和上一棵树的差别变成 UIA 事件（焦点、属性、结构）；
+//! - 提供者对象只带节点 id，属性每次调用时从最新的快照现读，界面换了以后旧的提供者不会读到过期的数据
+//!   （节点不在了返回 UIA_E_ELEMENTNOTAVAILABLE）；读屏请求的操作变成 `accessibility_action` 事件交给引擎线程，
+//!   界面当普通输入处理，不让别的线程直接改界面状态。
+//!
+//! 设计（自己定的）：
+//! - 共享状态（`Hub`）在堆上、带引用计数，每个提供者都拿一份：UIA 客户端可能在窗口关掉后还握着提供者，
+//!   窗口销毁时断开所有提供者、把窗口的回调清掉，之后来的调用都返回"元素不可用"；
+//! - 调 UIA（发事件）时不拿锁：发事件时系统可能同步回调提供者，拿着锁会死锁；
+//! - 一个提供者对象同时实现几个接口，接口指针就是对象里对应虚表字段的地址，回调里用 `@fieldParentPtr` 找回对象。
+//!
+//! 还没做的（组件用到时再加）：Selection / SelectionItem、RangeValue、Grid / Table、Text、ScrollItem、虚拟化的项、通知事件。
+const std = @import("std");
+const win = @import("win32.zig");
+const root = @import("../root.zig");
+const model = root.a11y;
+const Atomic = std.atomic.Value;
+
+// ─── 绑定 ───
+
+/// 编译期解析 "d6dd68d1-86fd-4332-8666-9abedea2d24c"（直接抄头文件里的写法，免得手拆字节抄错）
+fn guid(comptime s: []const u8) win.GUID {
+    comptime {
+        std.debug.assert(s.len == 36 and s[8] == '-' and s[13] == '-' and s[18] == '-' and s[23] == '-');
+        const tail = ((std.fmt.parseInt(u64, s[19..23], 16) catch unreachable) << 48) | (std.fmt.parseInt(u64, s[24..36], 16) catch unreachable);
+        var d4: [8]u8 = undefined;
+        std.mem.writeInt(u64, &d4, tail, .big);
+        return .{
+            .Data1 = std.fmt.parseInt(u32, s[0..8], 16) catch unreachable,
+            .Data2 = std.fmt.parseInt(u16, s[9..13], 16) catch unreachable,
+            .Data3 = std.fmt.parseInt(u16, s[14..18], 16) catch unreachable,
+            .Data4 = d4,
+        };
+    }
+}
+
+const IID_IUnknown = guid("00000000-0000-0000-c000-000000000046");
+const IID_IRawElementProviderSimple = guid("d6dd68d1-86fd-4332-8666-9abedea2d24c");
+const IID_IRawElementProviderFragment = guid("f7063da8-8359-439c-9297-bbc5299a7d87");
+const IID_IRawElementProviderFragmentRoot = guid("620ce2a5-ab8f-40a9-86cb-de3c75599b58");
+const IID_IInvokeProvider = guid("54fcb24b-e18e-47a2-b4d3-eccbe77599a2");
+const IID_IValueProvider = guid("c7935180-6fb3-4201-b174-7df73adbf64a");
+const IID_IToggleProvider = guid("56d00bd0-c4f4-433c-a836-1a52a57e0892");
+const IID_IExpandCollapseProvider = guid("d847d3a5-cab0-4a98-8c32-ecb45c59ad24");
+
+const E_POINTER: win.HRESULT = @bitCast(@as(u32, 0x80004003));
+const E_INVALIDARG: win.HRESULT = @bitCast(@as(u32, 0x80070057));
+const UIA_E_ELEMENTNOTENABLED: win.HRESULT = @bitCast(@as(u32, 0x80040200));
+const UIA_E_ELEMENTNOTAVAILABLE: win.HRESULT = @bitCast(@as(u32, 0x80040201));
+const UIA_E_NOTSUPPORTED: win.HRESULT = @bitCast(@as(u32, 0x80040204));
+
+const UiaRootObjectId: i32 = -25;
+const UiaAppendRuntimeId: i32 = 3;
+const ProviderOptions_ServerSideProvider: i32 = 0x2;
+
+const Pattern = struct {
+    const invoke: i32 = 10000;
+    const value: i32 = 10002;
+    const expand_collapse: i32 = 10005;
+    const toggle: i32 = 10015;
+};
+
+const Prop = struct {
+    const control_type: i32 = 30003;
+    const name: i32 = 30005;
+    const has_keyboard_focus: i32 = 30008;
+    const is_keyboard_focusable: i32 = 30009;
+    const is_enabled: i32 = 30010;
+    const automation_id: i32 = 30011;
+    const class_name: i32 = 30012;
+    const help_text: i32 = 30013;
+    const is_control_element: i32 = 30016;
+    const is_content_element: i32 = 30017;
+    const is_password: i32 = 30019;
+    const is_offscreen: i32 = 30022;
+    const framework_id: i32 = 30024;
+    const is_required_for_form: i32 = 30025;
+    const item_status: i32 = 30026;
+    const value_value: i32 = 30045;
+    const expand_state: i32 = 30070;
+    const toggle_state: i32 = 30086;
+    const is_data_valid_for_form: i32 = 30103;
+    const live_setting: i32 = 30135;
+};
+
+const Event = struct {
+    const focus_changed: i32 = 20005;
+    const live_region_changed: i32 = 20024;
+};
+
+const StructureChangeType_ChildrenInvalidated: i32 = 2;
+
+const Navigate = struct {
+    const parent: i32 = 0;
+    const next_sibling: i32 = 1;
+    const previous_sibling: i32 = 2;
+    const first_child: i32 = 3;
+    const last_child: i32 = 4;
+};
+
+const ControlType = struct {
+    const button: i32 = 50000;
+    const checkbox: i32 = 50002;
+    const edit: i32 = 50004;
+    const hyperlink: i32 = 50005;
+    const image: i32 = 50006;
+    const list_item: i32 = 50007;
+    const list: i32 = 50008;
+    const menu: i32 = 50009;
+    const menu_item: i32 = 50011;
+    const progress_bar: i32 = 50012;
+    const radio_button: i32 = 50013;
+    const slider: i32 = 50015;
+    const tab_item: i32 = 50019;
+    const text: i32 = 50020;
+    const tooltip: i32 = 50022;
+    const tree: i32 = 50023;
+    const tree_item: i32 = 50024;
+    const custom: i32 = 50025;
+    const group: i32 = 50026;
+    const data_item: i32 = 50029;
+    const window: i32 = 50032;
+    const pane: i32 = 50033;
+    const header_item: i32 = 50035;
+    const table: i32 = 50036;
+};
+
+const UiaRect = extern struct { left: f64 = 0, top: f64 = 0, width: f64 = 0, height: f64 = 0 };
+
+const VT_EMPTY: u16 = 0;
+const VT_I4: u16 = 3;
+const VT_BSTR: u16 = 8;
+const VT_BOOL: u16 = 11;
+
+/// 64 位下 VARIANT 是 24 字节：类型标记 + 保留 + 16 字节联合体
+const VARIANT = extern struct {
+    vt: u16 = VT_EMPTY,
+    reserved: [3]u16 = .{ 0, 0, 0 },
+    val: [2]u64 = .{ 0, 0 },
+
+    const empty: VARIANT = .{};
+
+    fn int(v: i32) VARIANT {
+        return .{ .vt = VT_I4, .val = .{ @as(u32, @bitCast(v)), 0 } };
+    }
+    /// VARIANT_BOOL：真是 -1（0xFFFF）
+    fn boolean(v: bool) VARIANT {
+        return .{ .vt = VT_BOOL, .val = .{ if (v) 0xFFFF else 0, 0 } };
+    }
+    /// 字符串（BSTR 由系统分配，交给接收方或 VariantClear 释放）；分配失败是空 VARIANT
+    fn string(s: []const u8) VARIANT {
+        const b = bstr(s) orelse return empty;
+        return .{ .vt = VT_BSTR, .val = .{ @intFromPtr(b), 0 } };
+    }
+};
+
+extern "oleaut32" fn SysAllocStringLen(s: ?[*]const u16, len: u32) callconv(.winapi) ?[*]u16;
+extern "oleaut32" fn SysFreeString(s: ?[*]u16) callconv(.winapi) void;
+extern "oleaut32" fn VariantClear(v: *VARIANT) callconv(.winapi) win.HRESULT;
+extern "oleaut32" fn SafeArrayCreateVector(vt: u16, lower: i32, count: u32) callconv(.winapi) ?*anyopaque;
+extern "oleaut32" fn SafeArrayPutElement(psa: *anyopaque, indices: *const i32, value: *const anyopaque) callconv(.winapi) win.HRESULT;
+extern "uiautomationcore" fn UiaClientsAreListening() callconv(.winapi) win.BOOL;
+extern "uiautomationcore" fn UiaReturnRawElementProvider(hwnd: win.HWND, wparam: win.WPARAM, lparam: win.LPARAM, provider: ?*anyopaque) callconv(.winapi) win.LRESULT;
+extern "uiautomationcore" fn UiaHostProviderFromHwnd(hwnd: win.HWND, provider: *?*anyopaque) callconv(.winapi) win.HRESULT;
+extern "uiautomationcore" fn UiaRaiseAutomationEvent(provider: *anyopaque, event_id: i32) callconv(.winapi) win.HRESULT;
+extern "uiautomationcore" fn UiaRaiseAutomationPropertyChangedEvent(provider: *anyopaque, property_id: i32, old: VARIANT, new: VARIANT) callconv(.winapi) win.HRESULT;
+extern "uiautomationcore" fn UiaRaiseStructureChangedEvent(provider: *anyopaque, change: i32, runtime_id: ?[*]i32, len: i32) callconv(.winapi) win.HRESULT;
+extern "user32" fn ClientToScreen(hwnd: win.HWND, point: *win.POINT) callconv(.winapi) win.BOOL;
+
+/// UTF-8 → 系统分配的 BSTR（UTF-16）。按长度分配再原地转，不经临时缓冲
+fn bstr(s: []const u8) ?[*]u16 {
+    const len = std.unicode.calcUtf16LeLen(s) catch return null;
+    const out = SysAllocStringLen(null, @intCast(len)) orelse return null;
+    _ = std.unicode.utf8ToUtf16Le(out[0..len], s) catch {
+        SysFreeString(out);
+        return null;
+    };
+    return out;
+}
+
+fn safeArrayI32(values: []const i32) ?*anyopaque {
+    const psa = SafeArrayCreateVector(VT_I4, 0, @intCast(values.len)) orelse return null;
+    for (values, 0..) |*v, i| {
+        const index: i32 = @intCast(i);
+        _ = SafeArrayPutElement(psa, &index, v);
+    }
+    return psa;
+}
+
+/// UIA 认识的运行时 id：接在宿主窗口的后面，加上自己的 64 位 id
+fn runtimeId(id: u64) [3]i32 {
+    return .{ UiaAppendRuntimeId, @bitCast(@as(u32, @truncate(id))), @bitCast(@as(u32, @truncate(id >> 32))) };
+}
+
+// ─── 共享状态 ───
+
+/// 提供者往窗口回报事件、取窗口句柄（窗口实现；窗口销毁后清掉）
+pub const Sink = struct {
+    ctx: *anyopaque,
+    emit: *const fn (ctx: *anyopaque, e: root.Event) void,
+    emitText: *const fn (ctx: *anyopaque, e: root.Event, text: []const u8) void,
+    hwnd: *const fn (ctx: *anyopaque) ?win.HWND,
+};
+
+/// 窗口、引擎线程和 UIA 调用线程共享的状态（带引用计数：窗口一份，每个提供者一份）
+pub const Hub = struct {
+    gpa: std.mem.Allocator,
+    refs: Atomic(u32) = .init(1),
+    lock: win.Lock = .{},
+    /// 下面两个在锁里
+    tree: ?*model.Tree = null,
+    sink: ?Sink,
+    /// 已经发过 accessibility_requested
+    requested: Atomic(bool) = .init(false),
+
+    pub fn create(gpa: std.mem.Allocator, sink: Sink) !*Hub {
+        const h = try gpa.create(Hub);
+        h.* = .{ .gpa = gpa, .sink = sink };
+        return h;
+    }
+
+    fn retain(h: *Hub) void {
+        _ = h.refs.fetchAdd(1, .monotonic);
+    }
+
+    pub fn release(h: *Hub) void {
+        if (h.refs.fetchSub(1, .acq_rel) != 1) return;
+        if (h.tree) |t| t.release();
+        h.gpa.destroy(h);
+    }
+
+    /// 窗口销毁：清掉回调和快照，放掉窗口的那份引用（还握着提供者的客户端之后的调用都返回"不可用"）
+    pub fn detach(h: *Hub) void {
+        h.lock.lock();
+        h.sink = null;
+        const t = h.tree;
+        h.tree = null;
+        h.lock.unlock();
+        if (t) |x| x.release();
+        h.release();
+    }
+
+    /// 最新的树（多拿一份引用，用完 release）
+    fn snapshot(h: *Hub) ?*model.Tree {
+        h.lock.lock();
+        defer h.lock.unlock();
+        return if (h.tree) |t| t.retain() else null;
+    }
+
+    fn currentSink(h: *Hub) ?Sink {
+        h.lock.lock();
+        defer h.lock.unlock();
+        return h.sink;
+    }
+
+    fn hwnd(h: *Hub) ?win.HWND {
+        const s = h.currentSink() orelse return null;
+        return s.hwnd(s.ctx);
+    }
+
+    /// 窗口线程收到 WM_GETOBJECT：是 UIA 要根元素就返回根提供者；不是返回 null（交给默认处理）
+    pub fn getObject(h: *Hub, hwnd_: win.HWND, wparam: win.WPARAM, lparam: win.LPARAM) ?win.LRESULT {
+        if (@as(i32, @truncate(lparam)) != UiaRootObjectId) return null;
+        if (!h.requested.swap(true, .acq_rel)) if (h.currentSink()) |s| s.emit(s.ctx, .accessibility_requested);
+        const p = Provider.create(h, model.root_id) orelse return null;
+        defer _ = p.release();
+        return UiaReturnRawElementProvider(hwnd_, wparam, lparam, p.iface("simple"));
+    }
+
+    /// 窗口销毁前断开所有提供者（系统要求）
+    pub fn disconnect(hwnd_: win.HWND) void {
+        _ = UiaReturnRawElementProvider(hwnd_, 0, 0, null);
+    }
+
+    /// 引擎线程交来新的树（拿走调用方的那份引用）：换掉快照，有读屏在听时把变化变成 UIA 事件
+    pub fn update(h: *Hub, tree: *model.Tree) void {
+        h.lock.lock();
+        if (h.sink == null) {
+            h.lock.unlock();
+            tree.release();
+            return;
+        }
+        const old = h.tree;
+        h.tree = tree.retain();
+        h.lock.unlock();
+        defer tree.release();
+        const o = old orelse return;
+        defer o.release();
+        if (UiaClientsAreListening() == 0) return;
+        h.raiseEvents(o, tree);
+    }
+
+    fn raiseEvents(h: *Hub, old: *const model.Tree, new: *const model.Tree) void {
+        var changes: std.ArrayList(model.Change) = .empty;
+        defer changes.deinit(h.gpa);
+        model.diff(old, new, h.gpa, &changes) catch return;
+        for (changes.items) |c| switch (c) {
+            .focus => |f| if (f.to) |id| h.raise(id, Event.focus_changed),
+            .added => |id| if (new.get(id)) |n| if (n.isLive()) h.raise(id, Event.live_region_changed),
+            .removed => {},
+            .updated => |u| {
+                const o = old.get(u.id).?;
+                const n = new.get(u.id).?;
+                if (u.what.name) {
+                    h.propertyChanged(u.id, Prop.name, .string(o.name), .string(n.name));
+                    if (n.isLive()) h.raise(u.id, Event.live_region_changed);
+                }
+                if (u.what.description) h.propertyChanged(u.id, Prop.help_text, .string(o.description), .string(n.description));
+                if (u.what.value) h.propertyChanged(u.id, Prop.value_value, optString(o.value), optString(n.value));
+                if (o.offscreen != n.offscreen) h.propertyChanged(u.id, Prop.is_offscreen, .boolean(o.offscreen), .boolean(n.offscreen));
+                if (o.disabled != n.disabled) h.propertyChanged(u.id, Prop.is_enabled, .boolean(!o.disabled), .boolean(!n.disabled));
+                if (o.focusable != n.focusable) h.propertyChanged(u.id, Prop.is_keyboard_focusable, .boolean(o.focusable), .boolean(n.focusable));
+                if (o.required != n.required) h.propertyChanged(u.id, Prop.is_required_for_form, .boolean(o.required), .boolean(n.required));
+                if (o.invalid != n.invalid) h.propertyChanged(u.id, Prop.is_data_valid_for_form, .boolean(!o.invalid), .boolean(!n.invalid));
+                if (o.busy != n.busy) h.propertyChanged(u.id, Prop.item_status, itemStatus(o.busy), itemStatus(n.busy));
+                if (toggleState(o)) |a| if (toggleState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.toggle_state, .int(a), .int(b));
+                if (expandState(o)) |a| if (expandState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.expand_state, .int(a), .int(b));
+                if (u.what.children) h.structureChanged(u.id);
+            },
+        };
+    }
+
+    fn raise(h: *Hub, id: u64, event: i32) void {
+        const p = Provider.create(h, id) orelse return;
+        defer _ = p.release();
+        _ = UiaRaiseAutomationEvent(p.iface("simple"), event);
+    }
+
+    fn propertyChanged(h: *Hub, id: u64, property: i32, old: VARIANT, new: VARIANT) void {
+        var o = old;
+        var n = new;
+        defer _ = VariantClear(&o);
+        defer _ = VariantClear(&n);
+        const p = Provider.create(h, id) orelse return;
+        defer _ = p.release();
+        _ = UiaRaiseAutomationPropertyChangedEvent(p.iface("simple"), property, o, n);
+    }
+
+    fn structureChanged(h: *Hub, id: u64) void {
+        const p = Provider.create(h, id) orelse return;
+        defer _ = p.release();
+        var rid = runtimeId(id);
+        // 根的运行时 id 由宿主窗口给
+        _ = if (id == model.root_id) UiaRaiseStructureChangedEvent(p.iface("simple"), StructureChangeType_ChildrenInvalidated, null, 0) else UiaRaiseStructureChangedEvent(p.iface("simple"), StructureChangeType_ChildrenInvalidated, &rid, rid.len);
+    }
+};
+
+fn optString(s: ?[]const u8) VARIANT {
+    return if (s) |x| .string(x) else .empty;
+}
+
+fn itemStatus(busy: bool) VARIANT {
+    return if (busy) .string("忙碌") else .empty;
+}
+
+/// UIA 的 ToggleState：0 关、1 开、2 半选；没有勾选状态的控件是 null
+fn toggleState(n: *const model.Node) ?i32 {
+    return switch (n.checked) {
+        .unset => null,
+        .no => 0,
+        .yes => 1,
+        .mixed => 2,
+    };
+}
+
+/// UIA 的 ExpandCollapseState：0 收起、1 展开、2 部分展开
+fn expandState(n: *const model.Node) ?i32 {
+    return switch (n.expanded) {
+        .unset => null,
+        .no => 0,
+        .yes => 1,
+        .mixed => 2,
+    };
+}
+
+/// 角色 → UIA 控件类型（读屏据此念"按钮""编辑框"）
+fn controlType(role: model.Role) i32 {
+    return switch (role) {
+        .generic => ControlType.custom,
+        .group => ControlType.group,
+        .window, .dialog => ControlType.window,
+        .button, .switch_ => ControlType.button,
+        .link => ControlType.hyperlink,
+        .checkbox => ControlType.checkbox,
+        .radio => ControlType.radio_button,
+        .textbox => ControlType.edit,
+        .slider => ControlType.slider,
+        .listbox => ControlType.list,
+        .option => ControlType.list_item,
+        .menu => ControlType.menu,
+        .menuitem => ControlType.menu_item,
+        .tab => ControlType.tab_item,
+        .tabpanel => ControlType.pane,
+        .tree => ControlType.tree,
+        .treeitem => ControlType.tree_item,
+        .grid => ControlType.table,
+        .row, .cell => ControlType.data_item,
+        .columnheader => ControlType.header_item,
+        .heading, .text, .status, .alert => ControlType.text,
+        .image => ControlType.image,
+        .progressbar => ControlType.progress_bar,
+        .tooltip => ControlType.tooltip,
+    };
+}
+
+// ─── 提供者 ───
+
+const QiFn = *const fn (*anyopaque, ?*const win.GUID, ?*?*anyopaque) callconv(.winapi) win.HRESULT;
+const RefFn = *const fn (*anyopaque) callconv(.winapi) u32;
+const OutPtrFn = *const fn (*anyopaque, ?*?*anyopaque) callconv(.winapi) win.HRESULT;
+const VoidFn = *const fn (*anyopaque) callconv(.winapi) win.HRESULT;
+const OutI32Fn = *const fn (*anyopaque, ?*i32) callconv(.winapi) win.HRESULT;
+
+const SimpleVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    get_ProviderOptions: OutI32Fn,
+    GetPatternProvider: *const fn (*anyopaque, i32, ?*?*anyopaque) callconv(.winapi) win.HRESULT,
+    GetPropertyValue: *const fn (*anyopaque, i32, ?*VARIANT) callconv(.winapi) win.HRESULT,
+    get_HostRawElementProvider: OutPtrFn,
+};
+
+const FragmentVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    Navigate: *const fn (*anyopaque, i32, ?*?*anyopaque) callconv(.winapi) win.HRESULT,
+    GetRuntimeId: OutPtrFn,
+    get_BoundingRectangle: *const fn (*anyopaque, ?*UiaRect) callconv(.winapi) win.HRESULT,
+    GetEmbeddedFragmentRoots: OutPtrFn,
+    SetFocus: VoidFn,
+    get_FragmentRoot: OutPtrFn,
+};
+
+const RootVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    ElementProviderFromPoint: *const fn (*anyopaque, f64, f64, ?*?*anyopaque) callconv(.winapi) win.HRESULT,
+    GetFocus: OutPtrFn,
+};
+
+const InvokeVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Invoke: VoidFn };
+
+const ValueVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    SetValue: *const fn (*anyopaque, ?[*:0]const u16) callconv(.winapi) win.HRESULT,
+    get_Value: *const fn (*anyopaque, ?*?[*]u16) callconv(.winapi) win.HRESULT,
+    get_IsReadOnly: OutI32Fn,
+};
+
+const ToggleVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Toggle: VoidFn, get_ToggleState: OutI32Fn };
+
+const ExpandVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Expand: VoidFn, Collapse: VoidFn, get_ExpandCollapseState: OutI32Fn };
+
+/// 一个节点的提供者：前几个字段是各接口的虚表指针（接口指针就是字段地址）
+const Provider = struct {
+    simple: *const SimpleVtbl = &simple_vtbl,
+    fragment: *const FragmentVtbl = &fragment_vtbl,
+    root: *const RootVtbl = &root_vtbl,
+    invoke: *const InvokeVtbl = &invoke_vtbl,
+    value: *const ValueVtbl = &value_vtbl,
+    toggle: *const ToggleVtbl = &toggle_vtbl,
+    expand: *const ExpandVtbl = &expand_vtbl,
+    refs: Atomic(u32) = .init(1),
+    hub: *Hub,
+    id: u64,
+
+    fn create(hub: *Hub, id: u64) ?*Provider {
+        const p = hub.gpa.create(Provider) catch return null;
+        hub.retain();
+        p.* = .{ .hub = hub, .id = id };
+        return p;
+    }
+
+    fn addRef(p: *Provider) u32 {
+        return p.refs.fetchAdd(1, .monotonic) + 1;
+    }
+
+    fn release(p: *Provider) u32 {
+        const left = p.refs.fetchSub(1, .acq_rel) - 1;
+        if (left == 0) {
+            const hub = p.hub;
+            hub.gpa.destroy(p);
+            hub.release();
+        }
+        return left;
+    }
+
+    /// 某个接口的指针（虚表字段的地址；不加引用）
+    fn iface(p: *Provider, comptime field: []const u8) *anyopaque {
+        return @ptrCast(&@field(p, field));
+    }
+
+    /// 接口指针（字段地址）→ 提供者
+    fn of(comptime field: []const u8, this: *anyopaque) *Provider {
+        const f: *@FieldType(Provider, field) = @ptrCast(@alignCast(this));
+        return @fieldParentPtr(field, f);
+    }
+
+    /// 某个接口的 IUnknown 三个方法
+    fn Unknown(comptime field: []const u8) type {
+        return struct {
+            fn qi(this: *anyopaque, riid: ?*const win.GUID, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+                return of(field, this).queryInterface(riid orelse return E_POINTER, out orelse return E_POINTER);
+            }
+            fn addRef(this: *anyopaque) callconv(.winapi) u32 {
+                return of(field, this).addRef();
+            }
+            fn release(this: *anyopaque) callconv(.winapi) u32 {
+                return of(field, this).release();
+            }
+        };
+    }
+
+    fn queryInterface(p: *Provider, riid: *const win.GUID, out: *?*anyopaque) win.HRESULT {
+        const eql = std.meta.eql;
+        const ptr = if (eql(riid.*, IID_IUnknown) or eql(riid.*, IID_IRawElementProviderSimple))
+            p.iface("simple")
+        else if (eql(riid.*, IID_IRawElementProviderFragment))
+            p.iface("fragment")
+        else if (eql(riid.*, IID_IRawElementProviderFragmentRoot) and p.id == model.root_id)
+            p.iface("root")
+        else {
+            const pat: i32 = if (eql(riid.*, IID_IInvokeProvider)) Pattern.invoke else if (eql(riid.*, IID_IValueProvider)) Pattern.value else if (eql(riid.*, IID_IToggleProvider)) Pattern.toggle else if (eql(riid.*, IID_IExpandCollapseProvider)) Pattern.expand_collapse else -1;
+            out.* = p.pattern(pat);
+            return if (out.* == null) win.E_NOINTERFACE else win.S_OK;
+        };
+        _ = p.addRef();
+        out.* = ptr;
+        return win.S_OK;
+    }
+
+    /// 读自己这个节点：节点不在最新的树里就是"元素不可用"。返回的树多拿了一份引用，用完 release
+    fn node(p: *Provider) ?struct { tree: *model.Tree, node: *const model.Node } {
+        const t = p.hub.snapshot() orelse return null;
+        const n = t.get(p.id) orelse {
+            t.release();
+            return null;
+        };
+        return .{ .tree = t, .node = n };
+    }
+
+    /// 某个模式的接口指针（已加引用）；不支持返回 null
+    fn pattern(p: *Provider, id: i32) ?*anyopaque {
+        const r = p.node() orelse return null;
+        defer r.tree.release();
+        const n = r.node;
+        const supported = switch (id) {
+            Pattern.invoke => n.actions.click,
+            Pattern.value => n.value != null,
+            Pattern.toggle => n.checked != .unset,
+            Pattern.expand_collapse => n.expanded != .unset,
+            else => false,
+        };
+        if (!supported) return null;
+        _ = p.addRef();
+        return switch (id) {
+            Pattern.invoke => p.iface("invoke"),
+            Pattern.value => p.iface("value"),
+            Pattern.toggle => p.iface("toggle"),
+            else => p.iface("expand"),
+        };
+    }
+
+    /// 属性值；不认识或不适用的返回空 VARIANT（系统用默认值）。根的属性由宿主窗口提供
+    fn property(p: *Provider, id: i32) VARIANT {
+        if (p.id == model.root_id) return .empty;
+        const r = p.node() orelse return .empty;
+        defer r.tree.release();
+        const n = r.node;
+        return switch (id) {
+            Prop.control_type => .int(controlType(n.role)),
+            Prop.name => if (n.name.len > 0) .string(n.name) else .empty,
+            Prop.help_text => if (n.description.len > 0) .string(n.description) else .empty,
+            Prop.automation_id => blk: {
+                var buf: [16]u8 = undefined;
+                break :blk .string(std.fmt.bufPrint(&buf, "{x:0>16}", .{n.id}) catch unreachable);
+            },
+            Prop.class_name => .string("ZigWorldElement"),
+            Prop.framework_id => .string("ZigWorld"),
+            Prop.is_enabled => .boolean(!n.disabled),
+            Prop.is_keyboard_focusable => .boolean(n.focusable),
+            Prop.has_keyboard_focus => .boolean(r.tree.focus == n.id),
+            Prop.is_control_element, Prop.is_content_element => .boolean(true),
+            Prop.is_password => .boolean(false),
+            Prop.is_offscreen => .boolean(n.offscreen),
+            Prop.is_required_for_form => if (n.role == .textbox or n.required) .boolean(n.required) else .empty,
+            Prop.is_data_valid_for_form => if (n.role == .textbox or n.invalid) .boolean(!n.invalid) else .empty,
+            Prop.item_status => itemStatus(n.busy),
+            Prop.value_value => optString(n.value),
+            Prop.toggle_state => if (toggleState(n)) |s| .int(s) else .empty,
+            Prop.expand_state => if (expandState(n)) |s| .int(s) else .empty,
+            // LiveSetting：1 Polite、2 Assertive
+            Prop.live_setting => switch (n.live) {
+                .polite => .int(1),
+                .assertive => .int(2),
+                else => .empty,
+            },
+            else => .empty,
+        };
+    }
+
+    /// 客户区左上角的屏幕坐标（窗口会动，每次现取）
+    fn clientOrigin(p: *Provider) [2]f64 {
+        var pt: win.POINT = .{};
+        if (p.hub.hwnd()) |h| _ = ClientToScreen(h, &pt);
+        return .{ @floatFromInt(pt.x), @floatFromInt(pt.y) };
+    }
+
+    fn navigate(p: *Provider, direction: i32) error{Gone}!?u64 {
+        const r = p.node() orelse return error.Gone;
+        defer r.tree.release();
+        const t = r.tree;
+        const n = r.node;
+        const items = t.nodes.items;
+        const target: u32 = switch (direction) {
+            Navigate.parent => if (p.id == model.root_id) return null else n.parent,
+            Navigate.first_child => n.first_child,
+            Navigate.last_child => n.last_child,
+            Navigate.next_sibling => if (p.id == model.root_id) return null else n.next_sibling,
+            Navigate.previous_sibling => blk: {
+                if (p.id == model.root_id) return null;
+                var c = items[n.parent].first_child;
+                var prev: u32 = model.none;
+                while (c != model.none and items[c].id != n.id) : (c = items[c].next_sibling) prev = c;
+                break :blk prev;
+            },
+            else => return null,
+        };
+        return if (target == model.none) null else items[target].id;
+    }
+
+    /// 把读屏请求的操作交给引擎线程；节点要支持这个操作
+    fn request(p: *Provider, action: model.Action) win.HRESULT {
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        const n = r.node;
+        const supported = switch (action) {
+            .click => n.actions.click,
+            .focus => n.actions.focus,
+            .set_value => n.actions.set_value,
+            .set_expanded => n.actions.set_expanded,
+            .scroll_into_view => n.actions.scroll_into_view,
+        };
+        const disabled = n.disabled;
+        r.tree.release();
+        if (disabled) return UIA_E_ELEMENTNOTENABLED;
+        if (!supported) return UIA_E_NOTSUPPORTED;
+        const s = p.hub.currentSink() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        const e: root.Event = .{ .accessibility_action = .{ .target = p.id, .action = action } };
+        switch (action) {
+            .set_value => |text| s.emitText(s.ctx, e, text),
+            else => s.emit(s.ctx, e),
+        }
+        return win.S_OK;
+    }
+
+    fn outProvider(p: *Provider, id: ?u64, comptime field: []const u8) ?*anyopaque {
+        const target = Provider.create(p.hub, id orelse return null) orelse return null;
+        return @ptrCast(&@field(target, field));
+    }
+
+    // ── IRawElementProviderSimple ──
+
+    fn providerOptions(_: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        (out orelse return E_POINTER).* = ProviderOptions_ServerSideProvider;
+        return win.S_OK;
+    }
+    fn patternProvider(this: *anyopaque, id: i32, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        (out orelse return E_POINTER).* = of("simple", this).pattern(id);
+        return win.S_OK;
+    }
+    fn propertyValue(this: *anyopaque, id: i32, out: ?*VARIANT) callconv(.winapi) win.HRESULT {
+        (out orelse return E_POINTER).* = of("simple", this).property(id);
+        return win.S_OK;
+    }
+    /// 只有根（窗口的客户区）有宿主窗口提供者，系统借它补上标题、焦点等窗口级的属性
+    fn hostProvider(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = null;
+        const p = of("simple", this);
+        if (p.id == model.root_id) if (p.hub.hwnd()) |h| return UiaHostProviderFromHwnd(h, o);
+        return win.S_OK;
+    }
+
+    // ── IRawElementProviderFragment ──
+
+    fn navigateFn(this: *anyopaque, direction: i32, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const p = of("fragment", this);
+        const target = p.navigate(direction) catch return UIA_E_ELEMENTNOTAVAILABLE;
+        o.* = p.outProvider(target, "fragment");
+        return win.S_OK;
+    }
+    fn runtimeIdFn(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const p = of("fragment", this);
+        // 根的运行时 id 由宿主窗口决定
+        o.* = if (p.id == model.root_id) null else safeArrayI32(&runtimeId(p.id));
+        return win.S_OK;
+    }
+    fn boundingRectangle(this: *anyopaque, out: ?*UiaRect) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const p = of("fragment", this);
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        const origin = p.clientOrigin();
+        const b = r.node.bounds;
+        o.* = .{ .left = origin[0] + b.x, .top = origin[1] + b.y, .width = b.w, .height = b.h };
+        return win.S_OK;
+    }
+    fn embeddedRoots(_: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        (out orelse return E_POINTER).* = null;
+        return win.S_OK;
+    }
+    fn setFocus(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return of("fragment", this).request(.focus);
+    }
+    fn fragmentRoot(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = of("fragment", this).outProvider(model.root_id, "root");
+        return win.S_OK;
+    }
+
+    // ── IRawElementProviderFragmentRoot ──
+
+    fn elementFromPoint(this: *anyopaque, x: f64, y: f64, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const p = of("root", this);
+        const origin = p.clientOrigin();
+        var hit: u64 = model.root_id;
+        if (p.hub.snapshot()) |t| {
+            defer t.release();
+            hit = t.hitTest(@floatCast(x - origin[0]), @floatCast(y - origin[1])) orelse model.root_id;
+        }
+        o.* = p.outProvider(hit, "fragment");
+        return win.S_OK;
+    }
+    fn getFocus(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const p = of("root", this);
+        var focus: ?u64 = null;
+        if (p.hub.snapshot()) |t| {
+            defer t.release();
+            focus = t.focus;
+        }
+        o.* = p.outProvider(focus, "fragment");
+        return win.S_OK;
+    }
+
+    // ── 模式 ──
+
+    fn invokeFn(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return of("invoke", this).request(.click);
+    }
+
+    fn setValue(this: *anyopaque, text: ?[*:0]const u16) callconv(.winapi) win.HRESULT {
+        const p = of("value", this);
+        const w = std.mem.span(text orelse return E_POINTER);
+        const utf8 = std.unicode.utf16LeToUtf8Alloc(p.hub.gpa, w) catch return E_INVALIDARG;
+        defer p.hub.gpa.free(utf8);
+        return p.request(.{ .set_value = utf8 });
+    }
+    fn getValue(this: *anyopaque, out: ?*?[*]u16) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("value", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        o.* = bstr(r.node.value orelse "");
+        return win.S_OK;
+    }
+    fn isReadOnly(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("value", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        o.* = @intFromBool(!r.node.actions.set_value);
+        return win.S_OK;
+    }
+
+    /// 切换和点击是一回事（界面按自己的逻辑改状态，新状态随下一棵树回来）
+    fn toggleFn(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return of("toggle", this).request(.click);
+    }
+    fn toggleStateFn(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("toggle", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        o.* = toggleState(r.node) orelse return UIA_E_NOTSUPPORTED;
+        return win.S_OK;
+    }
+
+    fn expandFn(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return of("expand", this).request(.{ .set_expanded = true });
+    }
+    fn collapseFn(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return of("expand", this).request(.{ .set_expanded = false });
+    }
+    fn expandStateFn(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("expand", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        o.* = expandState(r.node) orelse return UIA_E_NOTSUPPORTED;
+        return win.S_OK;
+    }
+
+    const simple_vtbl: SimpleVtbl = .{
+        .QueryInterface = Unknown("simple").qi,
+        .AddRef = Unknown("simple").addRef,
+        .Release = Unknown("simple").release,
+        .get_ProviderOptions = providerOptions,
+        .GetPatternProvider = patternProvider,
+        .GetPropertyValue = propertyValue,
+        .get_HostRawElementProvider = hostProvider,
+    };
+    const fragment_vtbl: FragmentVtbl = .{
+        .QueryInterface = Unknown("fragment").qi,
+        .AddRef = Unknown("fragment").addRef,
+        .Release = Unknown("fragment").release,
+        .Navigate = navigateFn,
+        .GetRuntimeId = runtimeIdFn,
+        .get_BoundingRectangle = boundingRectangle,
+        .GetEmbeddedFragmentRoots = embeddedRoots,
+        .SetFocus = setFocus,
+        .get_FragmentRoot = fragmentRoot,
+    };
+    const root_vtbl: RootVtbl = .{
+        .QueryInterface = Unknown("root").qi,
+        .AddRef = Unknown("root").addRef,
+        .Release = Unknown("root").release,
+        .ElementProviderFromPoint = elementFromPoint,
+        .GetFocus = getFocus,
+    };
+    const invoke_vtbl: InvokeVtbl = .{ .QueryInterface = Unknown("invoke").qi, .AddRef = Unknown("invoke").addRef, .Release = Unknown("invoke").release, .Invoke = invokeFn };
+    const value_vtbl: ValueVtbl = .{ .QueryInterface = Unknown("value").qi, .AddRef = Unknown("value").addRef, .Release = Unknown("value").release, .SetValue = setValue, .get_Value = getValue, .get_IsReadOnly = isReadOnly };
+    const toggle_vtbl: ToggleVtbl = .{ .QueryInterface = Unknown("toggle").qi, .AddRef = Unknown("toggle").addRef, .Release = Unknown("toggle").release, .Toggle = toggleFn, .get_ToggleState = toggleStateFn };
+    const expand_vtbl: ExpandVtbl = .{ .QueryInterface = Unknown("expand").qi, .AddRef = Unknown("expand").addRef, .Release = Unknown("expand").release, .Expand = expandFn, .Collapse = collapseFn, .get_ExpandCollapseState = expandStateFn };
+};
+
+// ─── 测试：不经 UIA，直接调提供者的接口 ───
+
+const testing = std.testing;
+
+const Recorder = struct {
+    events: std.ArrayList(root.Event) = .empty,
+    texts: std.ArrayList([]u8) = .empty,
+
+    fn sink(r: *Recorder) Sink {
+        return .{ .ctx = r, .emit = emit, .emitText = emitText, .hwnd = noHwnd };
+    }
+    fn emit(ctx: *anyopaque, e: root.Event) void {
+        const r: *Recorder = @ptrCast(@alignCast(ctx));
+        r.events.append(testing.allocator, e) catch {};
+    }
+    fn emitText(ctx: *anyopaque, e: root.Event, text: []const u8) void {
+        const r: *Recorder = @ptrCast(@alignCast(ctx));
+        const copy = testing.allocator.dupe(u8, text) catch return;
+        r.texts.append(testing.allocator, copy) catch {};
+        var ev = e;
+        ev.accessibility_action.action = .{ .set_value = copy };
+        r.events.append(testing.allocator, ev) catch {};
+    }
+    fn noHwnd(_: *anyopaque) ?win.HWND {
+        return null;
+    }
+    fn deinit(r: *Recorder) void {
+        for (r.texts.items) |t| testing.allocator.free(t);
+        r.texts.deinit(testing.allocator);
+        r.events.deinit(testing.allocator);
+    }
+};
+
+fn testTree() !*model.Tree {
+    const t = try model.Tree.create(testing.allocator);
+    errdefer t.release();
+    try t.addRoot(.{ .w = 400, .h = 300 });
+    _ = try t.add(0, .{ .id = 10, .role = .button, .name = "保存", .focusable = true, .actions = .{ .click = true, .focus = true }, .bounds = .{ .x = 10, .y = 10, .w = 80, .h = 30 }, .visible = .{ .x = 10, .y = 10, .w = 80, .h = 30 } });
+    _ = try t.add(0, .{ .id = 11, .role = .textbox, .name = "名称", .value = "玄武岩", .focusable = true, .actions = .{ .focus = true, .set_value = true }, .bounds = .{ .y = 50, .w = 200, .h = 30 }, .visible = .{ .y = 50, .w = 200, .h = 30 } });
+    _ = try t.add(0, .{ .id = 12, .role = .checkbox, .name = "金属", .checked = .yes, .disabled = true, .bounds = .{}, .visible = .{} });
+    try t.finish(11);
+    return t;
+}
+
+fn bstrToUtf8(b: ?[*]u16, buf: []u8) []const u8 {
+    const p = b orelse return "";
+    var n: usize = 0;
+    while (p[n] != 0) n += 1;
+    const len = std.unicode.utf16LeToUtf8(buf, p[0..n]) catch return "";
+    return buf[0..len];
+}
+
+test "UIA 提供者：属性、导航、模式、读屏的操作变成事件；节点没了返回不可用" {
+    var rec: Recorder = .{};
+    defer rec.deinit();
+    const hub = try Hub.create(testing.allocator, rec.sink());
+    defer hub.detach();
+    hub.update(try testTree());
+
+    // 根 → 第一个孩子是按钮，名字、控件类型、运行时 id
+    const rootp = Provider.create(hub, model.root_id).?;
+    defer _ = rootp.release();
+    var child: ?*anyopaque = null;
+    try testing.expectEqual(win.S_OK, rootp.fragment.Navigate(rootp.iface("fragment"), Navigate.first_child, &child));
+    const save = Provider.of("fragment", child.?);
+    defer _ = save.release();
+    try testing.expectEqual(@as(u64, 10), save.id);
+    var v: VARIANT = .{};
+    _ = save.simple.GetPropertyValue(save.iface("simple"), Prop.name, &v);
+    var buf: [64]u8 = undefined;
+    try testing.expectEqual(VT_BSTR, v.vt);
+    try testing.expectEqualStrings("保存", bstrToUtf8(@ptrFromInt(v.val[0]), &buf));
+    _ = VariantClear(&v);
+    _ = save.simple.GetPropertyValue(save.iface("simple"), Prop.control_type, &v);
+    try testing.expectEqual(ControlType.button, @as(i32, @bitCast(@as(u32, @truncate(v.val[0])))));
+    // 下一个兄弟是输入框，再往前回到按钮
+    var next: ?*anyopaque = null;
+    _ = save.fragment.Navigate(save.iface("fragment"), Navigate.next_sibling, &next);
+    const input = Provider.of("fragment", next.?);
+    defer _ = input.release();
+    try testing.expectEqual(@as(u64, 11), input.id);
+    var prev: ?*anyopaque = null;
+    _ = input.fragment.Navigate(input.iface("fragment"), Navigate.previous_sibling, &prev);
+    try testing.expectEqual(@as(u64, 10), Provider.of("fragment", prev.?).id);
+    _ = Provider.of("fragment", prev.?).release();
+
+    // 模式：按钮能 Invoke、不能 Value；输入框有 Value
+    var iface: ?*anyopaque = null;
+    _ = save.simple.GetPatternProvider(save.iface("simple"), Pattern.invoke, &iface);
+    try testing.expect(iface != null);
+    const inv: *const *const InvokeVtbl = @ptrCast(@alignCast(iface.?));
+    try testing.expectEqual(win.S_OK, inv.*.Invoke(iface.?));
+    _ = inv.*.Release(iface.?);
+    _ = save.simple.GetPatternProvider(save.iface("simple"), Pattern.value, &iface);
+    try testing.expect(iface == null);
+    _ = input.simple.GetPatternProvider(input.iface("simple"), Pattern.value, &iface);
+    const val: *const *const ValueVtbl = @ptrCast(@alignCast(iface.?));
+    var got: ?[*]u16 = null;
+    _ = val.*.get_Value(iface.?, &got);
+    try testing.expectEqualStrings("玄武岩", bstrToUtf8(got, &buf));
+    SysFreeString(got);
+    const w = std.unicode.utf8ToUtf16LeStringLiteral("花岗岩");
+    try testing.expectEqual(win.S_OK, val.*.SetValue(iface.?, w));
+    _ = val.*.Release(iface.?);
+    // 焦点
+    var focus: ?*anyopaque = null;
+    _ = rootp.root.GetFocus(rootp.iface("root"), &focus);
+    try testing.expectEqual(@as(u64, 11), Provider.of("fragment", focus.?).id);
+    _ = Provider.of("fragment", focus.?).release();
+
+    // 读屏的操作变成事件：点击按钮、给输入框设值
+    try testing.expectEqual(@as(usize, 2), rec.events.items.len);
+    try testing.expectEqual(@as(u64, 10), rec.events.items[0].accessibility_action.target);
+    try testing.expect(rec.events.items[0].accessibility_action.action == .click);
+    try testing.expectEqualStrings("花岗岩", rec.events.items[1].accessibility_action.action.set_value);
+
+    // 禁用的勾选框：切换被拒
+    const cb = Provider.create(hub, 12).?;
+    defer _ = cb.release();
+    _ = cb.simple.GetPatternProvider(cb.iface("simple"), Pattern.toggle, &iface);
+    const tg: *const *const ToggleVtbl = @ptrCast(@alignCast(iface.?));
+    var state: i32 = -1;
+    _ = tg.*.get_ToggleState(iface.?, &state);
+    try testing.expectEqual(@as(i32, 1), state);
+    try testing.expectEqual(UIA_E_ELEMENTNOTENABLED, tg.*.Toggle(iface.?));
+    _ = tg.*.Release(iface.?);
+
+    // 新树里按钮没了：旧的提供者返回"不可用"
+    const t2 = try model.Tree.create(testing.allocator);
+    try t2.addRoot(.{ .w = 400, .h = 300 });
+    try t2.finish(null);
+    hub.update(t2);
+    var r: UiaRect = .{};
+    try testing.expectEqual(UIA_E_ELEMENTNOTAVAILABLE, save.fragment.get_BoundingRectangle(save.iface("fragment"), &r));
+}
+
+test "UIA：GUID 按头文件的写法解析，VARIANT 是 24 字节" {
+    try testing.expectEqual(win.GUID{ .Data1 = 0xd6dd68d1, .Data2 = 0x86fd, .Data3 = 0x4332, .Data4 = .{ 0x86, 0x66, 0x9a, 0xbe, 0xde, 0xa2, 0xd2, 0x4c } }, IID_IRawElementProviderSimple);
+    try testing.expectEqual(24, @sizeOf(VARIANT));
+}

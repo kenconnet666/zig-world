@@ -22,5 +22,6 @@ test {
     _ = @import("shell.zig");
     _ = @import("drop.zig");
     _ = @import("fonts.zig");
+    _ = @import("uia.zig");
     _ = @import("tests.zig");
 }

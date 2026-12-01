@@ -14,6 +14,7 @@ const clipboard = @import("clipboard.zig");
 const cursors = @import("cursors.zig");
 const shell = @import("shell.zig");
 const drop = @import("drop.zig");
+const uia = @import("uia.zig");
 const wake = @import("wake.zig").wake;
 const root = @import("../root.zig");
 const Allocator = std.mem.Allocator;
@@ -58,6 +59,10 @@ const EventBuffer = struct {
                 .dropped => |*d| switch (d.data) {
                     .files => |*paths| paths.* = s,
                     .text => |*x| x.* = s,
+                },
+                .accessibility_action => |*r| switch (r.action) {
+                    .set_value => |*v| v.* = s,
+                    else => unreachable,
                 },
                 else => unreachable,
             }
@@ -125,6 +130,8 @@ pub const Window = struct {
     /// 拖放的接收方（窗口线程回调；引擎线程只经 setDropEffect 写它的原子量）
     drop_target: drop.DropTarget = undefined,
     drop_registered: bool = false,
+    /// 无障碍（UIA）的共享状态：窗口、引擎线程和 UIA 的调用线程都碰，提供者可能比窗口活得久（带引用计数）
+    a11y: *uia.Hub = undefined,
     /// 排队的保存对话框（在锁里）
     saves: std.ArrayList(SaveRequest) = .empty,
     /// 无边框窗口的拖动区域和最大化按钮（引擎线程写、窗口线程命中测试时读，都在锁里）
@@ -179,6 +186,8 @@ pub const Window = struct {
             .min_width = .init(if (options.min_logical_size) |m| m[0] else 0),
             .min_height = .init(if (options.min_logical_size) |m| m[1] else 0),
         };
+        self.a11y = uia.Hub.create(gpa, .{ .ctx = self, .emit = dropEmit, .emitText = dropEmitText, .hwnd = a11yHwnd }) catch return error.OutOfMemory;
+        errdefer self.a11y.detach();
         // 标题转宽字符给窗口线程（线程函数参数里带着）
         const title = std.unicode.utf8ToUtf16LeAllocZ(gpa, options.title) catch return error.OutOfMemory;
         defer gpa.free(title);
@@ -199,6 +208,7 @@ pub const Window = struct {
     pub fn destroy(self: *Window) void {
         self.send(.close);
         if (self.thread) |t| t.join();
+        self.a11y.detach();
         _ = win.CloseHandle(self.ready);
         self.pending.deinit(self.gpa);
         self.consumed.deinit(self.gpa);
@@ -269,6 +279,17 @@ pub const Window = struct {
         };
         self.lock.unlock();
         _ = win.PostMessageW(self.hwndPtr(), wm_save_dialog, 0, 0);
+    }
+
+    /// 无障碍：交一棵新的树（拿走调用方的那份引用）。和上一棵比较，有读屏在听时发 UIA 事件。
+    /// 收到 accessibility_requested 之后才需要调（没人要时不用每帧建树）
+    pub fn setAccessibilityTree(self: *Window, tree: *root.a11y.Tree) void {
+        self.a11y.update(tree);
+    }
+
+    /// 有无障碍客户端来要过界面（之后要每帧建树）
+    pub fn accessibilityActive(self: *const Window) bool {
+        return self.a11y.requested.load(.acquire);
     }
 
     /// 拖放：界面对当前拖进来的东西的决定（收到 drag_entered / drag_moved 时调；一次新的拖动开始时清回 none）
@@ -471,6 +492,10 @@ pub const Window = struct {
         const self: *Window = @ptrCast(@alignCast(ctx));
         self.emitText(e, text);
     }
+    fn a11yHwnd(ctx: *anyopaque) ?win.HWND {
+        const self: *Window = @ptrCast(@alignCast(ctx));
+        return self.hwndPtr();
+    }
     fn dropToClient(ctx: *anyopaque, x: i32, y: i32) [2]f32 {
         const self: *Window = @ptrCast(@alignCast(ctx));
         var p: win.POINT = .{ .x = x, .y = y };
@@ -550,6 +575,7 @@ pub const Window = struct {
                 return 0;
             },
             win.WM_DESTROY => {
+                uia.Hub.disconnect(hwnd);
                 _ = win.RevokeDragDrop(hwnd);
                 _ = win.SetWindowLongPtrW(hwnd, win.GWLP_USERDATA, 0);
                 self.hwnd.store(0, .release);
@@ -739,6 +765,8 @@ pub const Window = struct {
                 self.emit(.{ .ime = .end });
                 return 0;
             },
+            // UIA 来要根元素（其它对象 id 交给默认处理）
+            win.WM_GETOBJECT => return self.a11y.getObject(hwnd, wparam, lparam) orelse win.DefWindowProcW(hwnd, msg, wparam, lparam),
             else => return win.DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }

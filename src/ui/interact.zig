@@ -77,6 +77,12 @@ pub const Interaction = struct {
         tab: i2 = 0,
         /// 方向键：右 / 下为 +1，左 / 上为 -1
         arrow: [2]i2 = .{ 0, 0 },
+        /// 程序发起的操作（读屏、自动化）：把焦点移到这个节点（显示焦点环）
+        focus: u64 = 0,
+        /// 点击这个节点（和键盘的 Enter 一样走 clicked）
+        activate: u64 = 0,
+        /// 给输入框设值（组件自己改它的文字，见 `Input.assign`）
+        assign: core_mod.Input.Assign = .{},
     };
 
     pub const Pointer = struct {
@@ -109,6 +115,10 @@ pub const Interaction = struct {
             s.focused = tabNext(core, s.focused, keys.tab);
             s.focus_visible = s.focused != 0;
         }
+        if (keys.focus != 0 and findFocusable(core, keys.focus) != null) {
+            s.focused = keys.focus;
+            s.focus_visible = true;
+        }
         if ((keys.arrow[0] != 0 or keys.arrow[1] != 0) and s.focused != 0) {
             if (arrowNext(core, arranged, s.focused, keys.arrow)) |id| {
                 s.focused = id;
@@ -139,7 +149,8 @@ pub const Interaction = struct {
                 enter = false;
             };
         }
-        return .{ .hovered = hovered, .pressed = if (p.down) s.pressed else 0, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll };
+        if (keys.activate != 0) clicked = keys.activate;
+        return .{ .hovered = hovered, .pressed = if (p.down) s.pressed else 0, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign };
     }
 };
 

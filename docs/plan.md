@@ -131,7 +131,8 @@ zig-world/
 - [x] 高精度等待（`waitEvents` 超时改纳秒、高精度可等待计时器：要 2 ms 实睡 2.3 ms，改前 15.9 ms）、文件监视（`FileWatcher`：ReadDirectoryChangesW + 完成端口的后台线程，有事件叫醒 `waitEvents`）；`run-window-log -- --watch <目录>` 手动验收。
 - [x] 触摸屏捏合（WM_GESTURE → `pinch`；精确式触控板的捏合系统翻成 Ctrl+滚轮）、打开链接（只放行 http / https / mailto）、保存对话框（只选路径、事件交回）；窗口线程开 OLE 单线程套间。
 - [x] OLE 拖放的接收方（文件、文字；drag_entered / drag_moved / drag_left / dropped，界面用 `setDropEffect` 决定接不接）。从资源管理器真拖一次待手动验收（`run-window-log`）。
-- [ ] 读屏（UIA）：等 Z6 界面内核有了无障碍树再做（Rust 版的 `uia/` 也是吃 world_a11y 的树）；从窗口往外拖（拖放的发起方）等组件库用到时再做（自己定的）。
+- [x] 读屏（UIA）：在 Z6 和界面内核的无障碍树一起做了（见 Z6）。
+- [ ] 从窗口往外拖（拖放的发起方）等组件库用到时再做（自己定的）。
 
 ### Z3 GPU 接口和 Vulkan 1.4（约 3 天）
 - 绑定：用 vk.xml（Vulkan SDK 1.4.363 自带）**生成**，生成器参考 vulkan-zig（Zig 写的，克隆进 `third_party` 后按需裁剪）；加载用自己的 volk 式函数表。
@@ -184,7 +185,8 @@ zig-world/
 - [x] 滚动容器（偏移按 id 存在内核、按排版的滚动范围夹紧、滚轮找最内层还能滚的容器、命中尊重裁剪）、键盘焦点（Tab 顺序按档位 + 文档顺序、:focus-visible 的焦点环、Enter / 空格激活）。
 - [x] 跨帧复用排版：每个节点算子树散列（layout / text 分组、边框宽、像素宽高、字号、叶子文字、孩子的散列），和上一帧同 id 的一样就接着用它的缓存和布局；
   整棵树没变时直接复制上一帧的最终布局。look / states 变了不影响散列，所以悬停、按下、换色调不重排。
-  量过（`zig build bench-ui -Doptimize=ReleaseFast`，文字用假的定宽量法）：1000 个按钮（2001 个节点）构建 + 排版 0.322 ms，1 万行文字（不虚拟化） 2.86 ms。
+  量过（`zig build bench-ui -Doptimize=ReleaseFast`，文字用假的定宽量法）：1000 个按钮（2001 个节点）构建 + 排版 0.37～0.45 ms，1 万行文字（不虚拟化） 3.0～3.5 ms
+  （含元素 id 去重：同标签的兄弟原来共用一个 id，状态、焦点、读屏会串；去重让构建多了每个元素约 70 ns，1000 个按钮 0.143 → 0.17 ms）。
 - [x] 浮层：layer 为 raised / overlay / top 的节点脱离文档流、按 placement 靠父节点放（放不下翻到对面、挪进视口；简单版，Z9 换 floating-ui 的移植），
   按层分遍绘制、命中从高层往下、不被下层祖先裁掉；模态浮层（input.scope = modal）挡住下层的命中。演示里的提示截图看过。
 - [x] 颜色过渡（motion.transition = colors / all）：底色、文字色、边框色从当前显示的颜色缓到新颜色，途中改目标从途中接着过渡；
@@ -200,7 +202,12 @@ zig-world/
   换了取值表时跨帧复用的排版全部失效（散列种子带着排版用到的取值表）。
 - [x] 无障碍树（`ui.a11y`，平台无关）：有语义的节点进树（角色、标签、实时区域、能聚焦、文字叶子），纯布局容器折叠；按钮这类名字取自内容；
   浮层挂在窗口后面、模态时只留模态和更高层；可见范围和 offscreen、动作、命中；`diff` 给出增删改和焦点变化（移植自 world_engine 的规则）。
-- [ ] Windows 读屏接口（UIA 提供者，platform 层）：吃 `ui.a11y.Tree`，读屏的操作变成普通输入。
+- [x] Windows 读屏接口（`platform/windows/uia.zig`，移植自 world_engine）：WM_GETOBJECT 返回根提供者并发 accessibility_requested，
+  界面从此每帧交树（`Window.setAccessibilityTree`）；提供者按 id 现读最新快照，实现 Simple / Fragment / FragmentRoot / Invoke / Value / Toggle / ExpandCollapse，
+  前后两棵树的差别变成焦点、属性、结构事件；读屏的点击 / 聚焦 / 设值变成 accessibility_action 事件，界面当普通输入（Keys.activate / focus / assign）。
+  用系统的 UI Automation 客户端（Windows PowerShell 的 UIAutomationClient）对演示实测：列出的控件和界面一致，
+  Invoke「保存」后文字变「已保存 1 次」，SetValue 把输入框改成「花岗岩」，边框是屏幕坐标。
+  还没做的模式（Selection、RangeValue、Grid / Table、Text、ScrollItem）等组件库用到时加。
 - [x] 排版基准（`zig build bench-layout -Doptimize=ReleaseFast`，典型列表行：图标 + 伸缩标题 + 次要文字 + 按钮，都有固有尺寸）：
   缓存跨帧保留、每帧一行变了：1000 个节点 0.105 ms、1 万个 1.07 ms（含取整）；冷缓存从头排：1000 个 2.2 ms、1 万个 21 ms
   （每个容器平均被量 6.5 次、叶子 7 次，是弹性算法本身的多遍测量；Taffy 自己的基准树没有固有尺寸、不可直接比）。

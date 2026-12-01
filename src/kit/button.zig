@@ -68,8 +68,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .motion = .{ .transition = .colors, .duration = .fast },
             .states = .{ .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
-        .icon = .{ .layout = .{ .height = .sm } },
-        .icon_end = .{ .layout = .{ .height = .sm } },
+        // 图标是装饰：读屏只念文字（不然清除按钮会念成“close 清除”）
+        .icon = .{ .layout = .{ .height = .sm }, .a11y = .{ .hidden = .on } },
+        .icon_end = .{ .layout = .{ .height = .sm }, .a11y = .{ .hidden = .on } },
         .spinner = .{ .layout = .{ .height = .sm } },
     },
     .variants = .{

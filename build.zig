@@ -52,7 +52,7 @@ pub fn build(b: *std.Build) void {
 
     // ─── platform：窗口、输入、输入法、剪贴板、系统设置（现在只有 Windows） ───
     const platform = b.createModule(.{ .root_source_file = b.path("src/platform/root.zig"), .target = target, .optimize = optimize });
-    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32" }) |lib| platform.linkSystemLibrary(lib, .{});
+    for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore" }) |lib| platform.linkSystemLibrary(lib, .{});
     const run_platform_tests = b.addRunArtifact(b.addTest(.{ .root_module = platform, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_platform_tests.step);
     b.step("test-platform", "只跑平台层的测试").dependOn(&run_platform_tests.step);

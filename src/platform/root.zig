@@ -215,6 +215,10 @@ pub const Event = union(enum) {
     /// 拖出去了、取消了、或者放在了不接的地方
     drag_left,
     dropped: struct { x: f32, y: f32, data: DropData },
+    /// 读屏等无障碍客户端第一次来要界面：界面从此每帧建无障碍树交给 `setAccessibilityTree`
+    accessibility_requested,
+    /// 读屏请求的操作（点击、聚焦、设值……），界面当普通输入处理
+    accessibility_action: a11y.ActionRequest,
 };
 
 pub const DragKind = enum { files, text };

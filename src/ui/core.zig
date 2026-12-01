@@ -28,6 +28,16 @@ pub const Node = struct {
 };
 
 pub const no_parent = std.math.maxInt(u32);
+
+/// 以元素 id 为键的表：id 已经是均匀的散列值，直接当桶的散列用
+const IdContext = struct {
+    pub fn hash(_: IdContext, k: u64) u64 {
+        return k;
+    }
+    pub fn eql(_: IdContext, a: u64, b: u64) bool {
+        return a == b;
+    }
+};
 /// provider 不挂在元素上，由作用域结束时撤掉
 const no_owner = std.math.maxInt(u32) - 1;
 
@@ -41,6 +51,10 @@ pub const Input = struct {
     typed: []const u8 = "",
     enter: bool = false,
     scroll: f32 = 0,
+    /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
+    assign: Assign = .{},
+
+    pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
 
 pub const Response = struct {
@@ -62,6 +76,8 @@ pub const Core = struct {
     states: std.AutoHashMapUnmanaged(u64, StateSlot) = .empty,
     input: Input = .{},
     next_key: ?u64 = null,
+    /// 这一帧用过的元素 id → 重复的次数（见 `open`）。id 本来就是散列值，表里不再散列一遍
+    used_ids: std.HashMapUnmanaged(u64, u32, IdContext, std.hash_map.default_max_load_percentage) = .empty,
     /// 滚动容器的偏移（按节点 id）：排版时按滚动范围夹紧，这一帧没出现的容器清掉
     scroll_offsets: std.AutoHashMapUnmanaged(u64, ScrollState) = .empty,
     /// 第几帧（清理过期的滚动偏移用）
@@ -98,6 +114,7 @@ pub const Core = struct {
         while (it.next()) |slot| if (slot.deinit) |f| f(slot.ptr, ui.gpa);
         ui.states.deinit(ui.gpa);
         ui.scroll_offsets.deinit(ui.gpa);
+        ui.used_ids.deinit(ui.gpa);
         for (&ui.layout_memo) |*m| m.deinit(ui.gpa);
         ui.last_final.deinit(ui.gpa);
         ui.motion.deinit(ui.gpa);
@@ -109,6 +126,7 @@ pub const Core = struct {
         _ = ui.frame_arena.reset(.retain_capacity);
         ui.nodes.clearRetainingCapacity();
         ui.provided.clearRetainingCapacity();
+        ui.used_ids.clearRetainingCapacity();
         ui.input = input;
         ui.frame_index += 1;
     }
@@ -265,7 +283,14 @@ pub const Core = struct {
     pub fn open(ui: *Core, comptime C: type, label: []const u8, m: *const C.Props, parts: *const std.enums.EnumArray(C.Part, Div)) El(C) {
         const salt = ui.next_key orelse std.hash.Wyhash.hash(0, label);
         ui.next_key = null;
-        const id = std.hash.Wyhash.hash(ui.currentId() ^ salt, C.Part.component);
+        var id = std.hash.Wyhash.hash(ui.currentId() ^ salt, C.Part.component);
+        // 同一个父节点下同组件、同标签（或同 key）的兄弟会得到同一个 id：按这一帧里出现的次序混进序号（次序不变 id 就不变；
+        // 会增删、换序的列表要用 key）。不然状态、焦点、滚动、动画、排版缓存、读屏都会把两个元素当成一个
+        const gop = ui.used_ids.getOrPut(ui.gpa, id) catch @panic("OOM");
+        if (gop.found_existing) {
+            gop.value_ptr.* += 1;
+            id = std.hash.Wyhash.hash(id, std.mem.asBytes(gop.value_ptr));
+        } else gop.value_ptr.* = 0;
         const index: u32 = @intCast(ui.nodes.items.len);
         // 根：配方的根 ← 参数里透传给根的分组
         const root: *const Div = if (props.isEmptyLike(Div, m.*)) parts.getPtrConst(.root) else blk: {

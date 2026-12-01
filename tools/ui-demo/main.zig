@@ -260,6 +260,14 @@ pub fn main(init: std.process.Init) !void {
             },
             .text => |s| try typed.appendSlice(gpa, s),
             .settings_changed => |s| reduced_motion = s.reduce_motion,
+            .accessibility_requested => std.log.info("accessibility client connected, building the a11y tree every frame", .{}),
+            // 读屏的操作当普通输入（设值的文字活到下一次 poll，这一帧里用完）
+            .accessibility_action => |r| switch (r.action) {
+                .click, .set_expanded => keys.activate = r.target,
+                .focus => keys.focus = r.target,
+                .set_value => |v| keys.assign = .{ .target = r.target, .text = v },
+                .scroll_into_view => {},
+            },
             .pointer_moved => |p| {
                 pointer.x = p[0];
                 pointer.y = p[1];
@@ -308,6 +316,15 @@ pub fn main(init: std.process.Init) !void {
         const palette: *const ui.Palette = if (loaded) |l| &l.palette else &ui.light_palette;
         const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
         last = arranged;
+        // 有读屏等客户端在要时每帧建无障碍树交给窗口（窗口和上一棵比较、发 UIA 事件）
+        if (w.accessibilityActive()) {
+            const tree = try ui.a11y.Tree.create(gpa);
+            ui.a11y.build(tree, &u.core, &arranged, .{ @floatFromInt(size.width), @floatFromInt(size.height) }, interaction.focused) catch |err| {
+                tree.release();
+                return err;
+            };
+            w.setAccessibilityTree(tree);
+        }
 
         // 光标跟着悬停的节点
         var want: platform.Cursor = .arrow;

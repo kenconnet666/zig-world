@@ -95,6 +95,42 @@ test "无障碍树：按钮名字取自文字、里面的文字不重复进树�
     try expectEqual(@as(usize, 0), changes.items.len);
 }
 
+test "同标签的兄弟（两个没有标签的按钮组）id 不同、跨帧不变；无障碍树里按 id 都找得到" {
+    const gpa = std.testing.allocator;
+    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    defer u.deinit();
+    var h = ui.Harness(kit.Ui, void).init(&u, {}, struct {
+        fn f(x: *kit.Ui, _: void) void {
+            const c = x.card(.{ .title = "岩石材质" });
+            defer c.end();
+            {
+                const g = x.buttonGroup(.{ .variant = .outline, .tone = .neutral });
+                defer g.end();
+                _ = x.button("保存", .{ .variant = .solid, .tone = .accent });
+                _ = x.button("导出", .{ .loading = true });
+            }
+            _ = x.text("已保存", .{});
+            {
+                const g = x.buttonGroup(.{});
+                defer g.end();
+                _ = x.button("删除", .{});
+            }
+        }
+    }.f, .{});
+    try h.frame();
+    const g1 = (try h.get(.{ .component = "button_group" })).id();
+    const g2 = (try h.get(.{ .component = "button_group", .nth = 1 })).id();
+    try std.testing.expect(g1 != g2);
+    try h.frame();
+    try expectEqual(g1, (try h.get(.{ .component = "button_group" })).id());
+    try expectEqual(g2, (try h.get(.{ .component = "button_group", .nth = 1 })).id());
+    const tr = try ui.a11y.Tree.create(gpa);
+    defer tr.release();
+    try ui.a11y.build(tr, h.core(), &h.arranged.?, .{ 800, 600 }, 0);
+    try std.testing.expectEqualStrings("保存", tr.nodes.items[tr.get(g1).?.first_child].name);
+    try std.testing.expectEqualStrings("删除", tr.nodes.items[tr.get(g2).?.first_child].name);
+}
+
 test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激活、点清除" {
     const gpa = std.testing.allocator;
     var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
