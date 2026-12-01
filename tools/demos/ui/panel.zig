@@ -35,10 +35,11 @@ const pages = struct {
     const menu = @import("pages/menu.zig");
     const toggle_group = @import("pages/toggle_group.zig");
     const toolbar = @import("pages/toolbar.zig");
+    const progress = @import("pages/progress.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, menu, dialog, tabs, toolbar, alert, skeleton, toast, slider };
+pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, menu, dialog, tabs, toolbar, alert, progress, skeleton, toast, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -60,6 +61,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
+    .progress = .{ .title = "Progress 进度与加载", .group = "反馈", .desc = "进度条（Progress）、加载中的旋转指示（Spinner）、盖住一块区域的加载遮罩（LoadingOverlay）与窗口顶部的加载条（LoadingBar）；内容还没来时的占位用 Skeleton。", .vue = "/components/progress" },
     .toolbar = .{ .title = "Toolbar 工具栏", .group = "导航", .desc = "一组相关的按钮：整组只占一个 Tab 位置，组内用方向键移动（WAI-ARIA Toolbar 模式），键盘用户不必一个个 Tab 过去。", .vue = "/components/toolbar" },
     .dialog = .{ .title = "Dialog 对话框", .group = "浮层", .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
     .popover = .{ .title = "Popover 弹出框", .group = "浮层", .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
@@ -163,6 +165,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .menu => pages.menu.render(g),
             .toggle_group => pages.toggle_group.render(g),
             .toolbar => pages.toolbar.render(g),
+            .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
     }

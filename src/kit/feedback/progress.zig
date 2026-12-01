@@ -151,7 +151,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .bar = .{ .root = .{ .layout = .{ .direction = .column, .gap = .xs, .width = .fill } } },
             .circle = .{
                 .root = .{ .layout = .{ .direction = .column, .align_items = .center, .gap = .xs }, .text = .{ .@"align" = .center } },
-                .value_label = .{ .look = .{ .foreground = .unset }, .text = .{ .weight = .semibold }, .raw = .{ .font_scale = 0.93 } },
+                .value_label = .{ .look = .{ .foreground = .text }, .text = .{ .weight = .semibold }, .raw = .{ .font_scale = 0.93 } },
                 .label = .{ .look = .{ .foreground = .text_muted }, .raw = .{ .font_scale = 0.93 } },
             },
         },
