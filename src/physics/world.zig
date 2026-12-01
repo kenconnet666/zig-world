@@ -90,8 +90,12 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         sleep_count: Atomic(u32) align(std.atomic.cache_line) = .init(0),
         /// 每步的临时内存（岛的数组等），每步开始时整体重置
         step_arena: std.heap.ArenaAllocator,
-        /// 找到、还没做窄相的物体对
-        pair_queue: std.ArrayList(broadphase.BodyPair) = .empty,
+        /// 找碰撞：每个任务一个物体对队列（找到、还没做窄相的），每个 pairs_per_queue 个，都在 pair_buffer 里
+        pair_queues: []PairQueue = &.{},
+        pair_buffer: []broadphase.BodyPair = &.{},
+        pairs_per_queue: u32 = 0,
+        /// 找碰撞：下一个没人领的活动物体
+        next_active: Atomic(u32) align(std.atomic.cache_line) = .init(0),
         /// 上一次 step 里出的问题（缓存或约束满了，多出来的接触被丢掉）
         last_errors: UpdateErrors = .{},
         /// 各阶段累计的耗时（基准和以后的性能面板用；调用方自己清零）
@@ -118,8 +122,6 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             };
             errdefer w.step_arena.deinit();
             try w.broad_phase.init(gpa, io, s.max_bodies, s.num_broad_phase_layers);
-            errdefer w.broad_phase.deinit();
-            try w.pair_queue.ensureTotalCapacity(gpa, w.settings.max_in_flight_body_pairs);
         }
 
         /// 连同剩下的物体一起释放
@@ -129,7 +131,6 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.contacts.deinit();
             w.islands.deinit();
             w.step_arena.deinit();
-            w.pair_queue.deinit(w.gpa);
             w.* = undefined;
         }
 
@@ -289,7 +290,10 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 // 这一步开始时活动的物体才受重力（这一步里被唤醒的不受）；重力在找碰撞之前（弹性要用新速度）
                 w.applyGravity(step_dt, w.bodies.num_active);
                 w.timings.gravity += lap.next();
-                w.findCollisions(ctx);
+                w.findCollisions(arena, ctx) catch |e| {
+                    w.broad_phase.unlockModifications();
+                    return e;
+                };
                 w.timings.collisions += lap.next();
                 w.broad_phase.updateFinalize(bp_state);
                 w.broad_phase.unlockModifications();
@@ -324,50 +328,76 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.timings.steps += 1;
         }
 
-        /// 找碰撞（上游 JobFindCollisions 单线程时的顺序）：活动物体每 16 个一批到宽相里找物体对放进队列，
-        /// 活动物体都过完了再一对一对做窄相；窄相唤醒了物体时，先去找新活动的物体的对
-        fn findCollisions(w: *Self, ctx: contacts_mod.StepContext) void {
+        /// 找碰撞（上游 JobFindCollisions）：每个任务领 16 个一批的活动物体到宽相里找物体对，放进自己的队列；
+        /// 活动物体都领完了再从各队列一对一对拿来做窄相（先拿下一个任务的）；窄相唤醒了物体时先去找新活动的物体的对。
+        /// 唤醒延迟到阶段结束才挪行（见 Bodies）。单线程时是一个任务，顺序和上游单线程一样
+        fn findCollisions(w: *Self, arena: Allocator, ctx: contacts_mod.StepContext) Allocator.Error!void {
+            const jobs: u32 = if (w.pool) |p| p.threads() else 1;
+            w.pair_queues = try arena.alloc(PairQueue, jobs);
+            for (w.pair_queues) |*q| q.* = .{};
+            w.pairs_per_queue = w.settings.max_in_flight_body_pairs / jobs;
+            w.pair_buffer = try arena.alloc(broadphase.BodyPair, @as(usize, w.pairs_per_queue) * jobs);
+            w.next_active.store(0, .monotonic);
+            w.bodies.beginDeferredActivation();
+            w.runJobs(contacts_mod.StepContext, ctx, findCollisionsJob);
+            w.bodies.commitDeferredActivation();
+        }
+
+        fn findCollisionsJob(w: *Self, ctx: contacts_mod.StepContext, job: u32) void {
             const batch_size = 16;
             var batch: [batch_size]BodyId = undefined;
-            var read_index: u32 = 0;
-            var collector: PairCollector = .{ .w = w, .ctx = ctx };
-            w.pair_queue.clearRetainingCapacity();
+            var collector: PairCollector = .{ .w = w, .ctx = ctx, .queue = job };
+            const num_queues: u32 = @intCast(w.pair_queues.len);
+            var read_queue = (job + 1) % num_queues;
             while (true) {
-                if (read_index < w.bodies.num_active) {
-                    const end = @min(w.bodies.num_active, read_index + batch_size);
-                    const n = end - read_index;
+                const begin = w.next_active.load(.monotonic);
+                const count = w.bodies.activeCount();
+                if (begin < count) {
+                    const end = @min(count, begin + batch_size);
+                    if (w.next_active.cmpxchgWeak(begin, end, .monotonic, .monotonic) != null) continue;
                     // 宽相会按层重排传进去的数组，先抄一份
-                    @memcpy(batch[0..n], w.bodies.activeBodies()[read_index..end]);
-                    read_index = end;
-                    w.broad_phase.findCollidingPairs(&w.bodies, batch[0..n], w.settings.speculative_contact_distance, w.ovb_filter, w.pair_filter, &collector);
-                } else if (collector.read < w.pair_queue.items.len) {
-                    const pair = w.pair_queue.items[collector.read];
-                    collector.read += 1;
-                    w.processBodyPair(ctx, pair);
-                } else break;
+                    const ids = batch[0 .. end - begin];
+                    for (ids, begin..) |*id, k| id.* = w.bodies.activeBodyAt(@intCast(k));
+                    w.broad_phase.findCollidingPairs(&w.bodies, ids, w.settings.speculative_contact_distance, w.ovb_filter, w.pair_filter, &collector);
+                    continue;
+                }
+                // 从各队列拿一对；都空了就结束
+                const first = read_queue;
+                while (true) {
+                    const q = &w.pair_queues[read_queue];
+                    const r = q.read.load(.monotonic);
+                    if (r >= q.write.load(.acquire)) {
+                        read_queue = (read_queue + 1) % num_queues;
+                        if (read_queue == first) return;
+                        continue;
+                    }
+                    // 先拷出来再抢：抢到了说明拷的时候写的人还没绕回来覆盖它（上游一样）
+                    const pair = w.pair_buffer[read_queue * w.pairs_per_queue + r % w.pairs_per_queue];
+                    if (q.read.cmpxchgStrong(r, r + 1, .monotonic, .monotonic) == null) {
+                        w.processBodyPair(ctx, pair);
+                        break;
+                    }
+                }
             }
         }
 
-        /// 宽相找到的对放进队列；队列满了就当场做窄相（上游 MyBodyPairCallback）
+        /// 宽相找到的对放进自己的队列；队列满了就当场做窄相（上游 MyBodyPairCallback）
         const PairCollector = struct {
             w: *Self,
             ctx: contacts_mod.StepContext,
-            read: usize = 0,
+            queue: u32,
 
             pub fn addHit(c: *PairCollector, pair: broadphase.BodyPair) void {
-                const q = &c.w.pair_queue;
-                if (q.items.len - c.read >= c.w.settings.max_in_flight_body_pairs) {
-                    c.w.processBodyPair(c.ctx, pair);
+                const w = c.w;
+                const q = &w.pair_queues[c.queue];
+                // 只有自己写
+                const wr = q.write.load(.monotonic);
+                if (wr - q.read.load(.monotonic) >= w.pairs_per_queue) {
+                    w.processBodyPair(c.ctx, pair);
                     return;
                 }
-                // 数组尾部满了：把没处理的挪到前面（相当于环形队列）
-                if (q.items.len == q.capacity) {
-                    const rest = q.items.len - c.read;
-                    std.mem.copyForwards(broadphase.BodyPair, q.items[0..rest], q.items[c.read..]);
-                    q.items.len = rest;
-                    c.read = 0;
-                }
-                q.appendAssumeCapacity(pair);
+                w.pair_buffer[c.queue * w.pairs_per_queue + wr % w.pairs_per_queue] = pair;
+                q.write.store(wr + 1, .release);
             }
         };
 
@@ -478,14 +508,14 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.splitter.reset();
         }
 
-        /// 在任务池的每个线程上跑一个任务循环（各自领活，领不到就退出）；没有池时在这个线程上跑一个
-        fn runJobs(w: *Self, comptime A: type, args: A, comptime job: fn (*Self, A) void) void {
-            const pool = w.pool orelse return job(w, args);
+        /// 在任务池的每个线程上跑一个任务循环（各自领活，领不到就退出），任务号 0..threads()；没有池时在这个线程上跑一个
+        fn runJobs(w: *Self, comptime A: type, args: A, comptime job: fn (*Self, A, u32) void) void {
+            const pool = w.pool orelse return job(w, args, 0);
             const Ctx = struct {
                 w: *Self,
                 args: A,
-                fn run(c: @This(), _: usize, _: usize, _: u32) void {
-                    job(c.w, c.args);
+                fn run(c: @This(), index: usize, _: usize, _: u32) void {
+                    job(c.w, c.args, @intCast(index));
                 }
             };
             pool.parallelFor(pool.threads(), 1, Ctx{ .w = w, .args = args }, Ctx.run);
@@ -493,7 +523,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
         /// 解速度约束的任务循环（上游 JobSolveVelocityConstraints）：先从拆开的大岛领批（第 0 次迭代热启动，
         /// 最后一次迭代存冲量）；领不到就领下一个岛：接触按键排序，大岛拆开，小岛当场热启动、迭代、存冲量
-        fn solveVelocityJob(w: *Self, ratio: f32) void {
+        fn solveVelocityJob(w: *Self, ratio: f32, _: u32) void {
             const use_splitter = w.settings.use_large_island_splitter;
             var check_islands = true;
             var check_split = use_splitter;
@@ -824,7 +854,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
         /// 解位置约束、更新包围盒和睡眠的任务循环（上游 JobSolvePositionConstraints）：拆开的大岛按批做，
         /// 最后一批的线程更新整个岛；其余的岛整个领
-        fn solvePositionJob(w: *Self, a: PositionArgs) void {
+        fn solvePositionJob(w: *Self, a: PositionArgs, _: u32) void {
             var sleeper: Sleeper = .{ .w = w };
             defer sleeper.flush();
             const use_splitter = w.settings.use_large_island_splitter;
@@ -911,6 +941,13 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
 /// 和上游 Vec3::IsNearZero 的默认阈值一样
 const near_zero: f32 = 1.0e-12;
+
+/// 一个找碰撞任务的物体对队列（上游 PhysicsUpdateContext::Step::BodyPairQueue）：只有任务自己写，谁都可以拿走；
+/// 在 pair_buffer 里是环形的（下标取余）
+const PairQueue = struct {
+    write: Atomic(u32) align(std.atomic.cache_line) = .init(0),
+    read: Atomic(u32) align(std.atomic.cache_line) = .init(0),
+};
 
 /// 一步里各阶段累计的耗时（纳秒）
 pub const StepTimings = struct {

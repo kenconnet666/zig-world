@@ -6,6 +6,8 @@
 //!   唤醒时换到分界处、入睡时和最后一个活动行交换（和上游"活动物体数组"用最后一个填洞的顺序一样，便于对照）。
 //!   上游的"在活动物体数组里的下标"就是运动行号（< num_active 时）。
 //! - 不加逐物体的锁（自己定的）：应用在两步之间改物体，步进里的并行任务按岛 / 按行段分数据。
+//! - 并行找碰撞时唤醒的物体先不挪行（别的线程可能正在读不活动的行）：只发一个活动序号（num_active + 唤醒的先后），
+//!   阶段结束时按先后挪进活动段，和当场唤醒的结果一样（`beginDeferredActivation` / `commitDeferredActivation`）。
 //! - 也是宽相要的 bodies 视图：`worldBounds`、`objectLayer`、`broadPhaseLayer`、`canCollidePair`、`setInBroadPhase`。
 const std = @import("std");
 const math = @import("math");
@@ -15,6 +17,7 @@ const layers = @import("../broadphase/layers.zig");
 const CollisionGroup = @import("../collision/collision_group.zig").CollisionGroup;
 const BodyId = @import("id.zig").BodyId;
 const Allocator = std.mem.Allocator;
+const Atomic = std.atomic.Value;
 const Shape = shape_mod.Shape;
 const MassProperties = shape_mod.MassProperties;
 const Vec3 = math.Vec3;
@@ -135,10 +138,27 @@ pub const Bodies = struct {
     /// 活动物体里做连续碰撞检测的个数
     num_active_ccd: u32 = 0,
     free_head: u32 = none,
+    deferred: Deferred,
+
+    /// 延迟唤醒的物体（按唤醒先后）
+    const Deferred = struct {
+        on: bool = false,
+        ids: []BodyId,
+        count: Atomic(u32) = .init(0),
+        /// 每个物体（按下标）的活动序号；none 是没在这里
+        active_index: []Atomic(u32),
+        /// 唤醒很少，用自旋锁
+        lock: Atomic(bool) = .init(false),
+    };
 
     pub fn init(gpa: Allocator, max_bodies: u32) Error!Bodies {
         std.debug.assert(max_bodies < BodyId.max_index);
-        var b: Bodies = .{ .gpa = gpa, .max_bodies = max_bodies };
+        const ids = try gpa.alloc(BodyId, max_bodies);
+        errdefer gpa.free(ids);
+        const active_index = try gpa.alloc(Atomic(u32), max_bodies);
+        errdefer gpa.free(active_index);
+        @memset(active_index, .init(none));
+        var b: Bodies = .{ .gpa = gpa, .max_bodies = max_bodies, .deferred = .{ .ids = ids, .active_index = active_index } };
         try b.rows.ensureTotalCapacity(gpa, max_bodies);
         return b;
     }
@@ -148,6 +168,8 @@ pub const Bodies = struct {
         for (b.rows.items(.shape)) |s| if (s) |x| x.release();
         b.rows.deinit(b.gpa);
         b.motions.deinit(b.gpa);
+        b.gpa.free(b.deferred.ids);
+        b.gpa.free(b.deferred.active_index);
         b.* = undefined;
     }
 
@@ -281,20 +303,33 @@ pub const Bodies = struct {
         return .init(index, b.rows.items(.sequence)[index]);
     }
 
-    /// 物体是不是活动的（运动行在活动段里）
+    /// 物体是不是活动的（运动行在活动段里，或者刚延迟唤醒）
     pub fn isActive(b: *const Bodies, index: u32) bool {
-        const m = b.rows.items(.motion)[index];
-        return m != none and m < b.num_active and b.rows.items(.motion_type)[index] != .static;
+        return b.activeIndex(index) != none;
     }
 
     /// 在活动物体里的序号（上游 GetIndexInActiveBodies）；不活动是 none
     pub fn activeIndex(b: *const Bodies, index: u32) u32 {
-        return if (b.isActive(index)) b.rows.items(.motion)[index] else none;
+        const m = b.rows.items(.motion)[index];
+        if (m == none or b.rows.items(.motion_type)[index] == .static) return none;
+        if (m < b.num_active) return m;
+        return if (b.deferred.on) b.deferred.active_index[index].load(.acquire) else none;
     }
 
-    /// 活动物体的编号（按活动顺序）
+    /// 活动物体的编号（按活动顺序；不含延迟唤醒的）
     pub fn activeBodies(b: *const Bodies) []const BodyId {
         return b.motions.items(.body)[0..b.num_active];
+    }
+
+    /// 活动物体数，含延迟唤醒的
+    pub fn activeCount(b: *const Bodies) u32 {
+        return b.num_active + if (b.deferred.on) b.deferred.count.load(.acquire) else 0;
+    }
+
+    /// 第 k 个活动物体（k < activeCount()）
+    pub fn activeBodyAt(b: *const Bodies, k: u32) BodyId {
+        if (k < b.num_active) return b.motions.items(.body)[k];
+        return b.deferred.ids[k - b.num_active];
     }
 
     /// 物体原点（不是质心）的世界位置
@@ -305,8 +340,10 @@ pub const Bodies = struct {
 
     // ── 激活和入睡 ──
 
-    /// 唤醒（要已经在宽相里）：静态物体忽略；重置睡眠检测；新活动的排在活动段末尾
+    /// 唤醒（要已经在宽相里）：静态物体忽略；重置睡眠检测；新活动的排在活动段末尾。
+    /// 延迟唤醒期间（多个线程可以同时调）已经活动的不管，不活动的只发活动序号
     pub fn activate(b: *Bodies, ids: []const BodyId) void {
+        if (b.deferred.on) return b.activateDeferred(ids);
         for (ids) |id| {
             if (id.isInvalid()) continue;
             std.debug.assert(b.isValid(id));
@@ -321,6 +358,40 @@ pub const Bodies = struct {
                 if (b.motions.items(.motion_quality)[b.num_active - 1] == .linear_cast) b.num_active_ccd += 1;
             }
         }
+    }
+
+    fn activateDeferred(b: *Bodies, ids: []const BodyId) void {
+        const d = &b.deferred;
+        for (ids) |id| {
+            if (id.isInvalid()) continue;
+            const i = id.index;
+            if (b.rows.items(.motion_type)[i] == .static or b.isActive(i)) continue;
+            while (d.lock.swap(true, .acquire)) std.atomic.spinLoopHint();
+            defer d.lock.store(false, .release);
+            // 别的线程刚唤醒了它
+            if (d.active_index[i].load(.monotonic) != none) continue;
+            // 先写好编号再加计数：看到计数的线程一定读得到编号
+            const k = d.count.load(.monotonic);
+            d.ids[k] = id;
+            d.active_index[i].store(b.num_active + k, .release);
+            d.count.store(k + 1, .release);
+        }
+    }
+
+    /// 开始延迟唤醒（并行找碰撞之前）
+    pub fn beginDeferredActivation(b: *Bodies) void {
+        std.debug.assert(!b.deferred.on and b.deferred.count.load(.monotonic) == 0);
+        b.deferred.on = true;
+    }
+
+    /// 结束延迟唤醒：这期间唤醒的按先后挪进活动段（活动序号和发出去的一样）
+    pub fn commitDeferredActivation(b: *Bodies) void {
+        const d = &b.deferred;
+        d.on = false;
+        const n = d.count.load(.monotonic);
+        for (d.ids[0..n]) |id| d.active_index[id.index].store(none, .monotonic);
+        d.count.store(0, .monotonic);
+        b.activate(d.ids[0..n]);
     }
 
     /// 入睡：用最后一个活动的填洞，速度清零，岛编号清掉
