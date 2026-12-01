@@ -18,7 +18,7 @@ pub const name = "ui";
 pub const summary = "无头跑界面的某一页：节点树、属性、读屏树、和 vue-tsx-pro 对照、离屏截图";
 pub const commands = .{ Pages, Tree, Node, A11y, Compare, Shot };
 
-const Page = panel.Ctx.Page;
+const Page = panel.Page;
 
 /// 各命令共用的参数
 const Common = struct {

@@ -120,7 +120,7 @@ pub fn main(init: std.process.Init) !void {
     var capture_path: ?[]const u8 = null;
     var theme_path: ?[]const u8 = null;
     var force_tip = false;
-    var page: panel.Ctx.Page = .material;
+    var page: panel.Page = .material;
     // `--dark`：没给主题文件时用暗色主题（主题文件里写 scheme）
     var scheme: ui.Scheme = .light;
     // `--hold x,y`：第 5 帧起在这个位置（逻辑像素）按住主按钮（截图看按下的样子、波纹）
@@ -135,7 +135,7 @@ pub fn main(init: std.process.Init) !void {
             var it = std.mem.splitScalar(u8, args[i + 1], ',');
             hold = .{ try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold), try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold) };
         }
-        if (std.mem.eql(u8, arg, "--page") and i + 1 < args.len) page = std.meta.stringToEnum(panel.Ctx.Page, args[i + 1]) orelse return error.UnknownPage;
+        if (std.mem.eql(u8, arg, "--page") and i + 1 < args.len) page = std.meta.stringToEnum(panel.Page, args[i + 1]) orelse return error.UnknownPage;
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
 

@@ -1,18 +1,44 @@
-//! 演示的界面代码（单独的模块 `panel`）。`zig build run-ui-demo -Dhot=true` 时由 plugin.zig 编成 DLL
-//! （改了这个文件、组件库的代码，后台增量编译、换库，状态按字段名搬过去）；不开热重载时直接编进程序。两种方式都走 `update`。
+//! 桌面文档站的界面（单独的模块 `panel`）：左边按分类的组件导航，右边当前页（每页一个文件，在 pages/）。
+//! 用户 2026-12-01 定：和 vue-tsx-pro 的文档站一样，只用组件库的组件搭，不自己画基础组件和样式；缺的组件先临时凑、记下来：
+//! - 导航项暂时是 ghost 按钮（选中的是 soft 强调色），等 NavList 对照好换掉；
+//! - 属性表暂时是 Flex 排的三列文字，等 DataTable 对照好换掉；
+//! - 侧栏宽度、属性表的列宽是应用层的像素宽度（raw，组件库里不许用），等 AsideLayout / 表格的列宽做好换掉。
+//!
+//! `zig build run-ui-demo -Dhot=true` 时由 plugin.zig 编成 DLL（改了这个模块、组件库的代码，后台增量编译、换库，
+//! 状态按字段名搬过去）；不开热重载时直接编进程序。两种方式都走 `update`。`zw ui` 也用这里的页面（无头、截图、对照）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("kit");
+
+const pages = struct {
+    const material = @import("pages/material.zig");
+    const button = @import("pages/button.zig");
+    const icon = @import("pages/icon.zig");
+    const layout = @import("pages/layout.zig");
+};
+
+/// 文档站的页
+pub const Page = enum { material, button, icon, layout };
+
+const Info = struct { title: []const u8, group: []const u8, desc: []const u8 };
+
+/// 每页的标题、分组、一句说明（导航按分组的先后排）
+const info = std.enums.EnumArray(Page, Info).init(.{
+    .material = .{ .title = "材质面板（演示）", .group = "演示", .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
+    .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。" },
+    .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。" },
+    .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "一维布局 Flex、分隔线 Separator、滚动区域 ScrollArea，以及标题 Heading 和正文 Text。" },
+});
+
+const groups = [_][]const u8{ "基础", "布局", "演示" };
 
 /// 宿主每帧传进来的上下文（它的形状决定新编的 DLL 能不能换上）
 pub const Ctx = struct {
     ui: *kit.Gui,
     /// `--tip`：一直显示提示（截图看浮层用）
     force_tip: bool = false,
-    /// `--page <名字>`：显示哪一页（组件对照页和 vue-tsx-pro 文档站同一节的示例一致，截图并排比）
+    /// `--page <名字>`：一开始显示哪一页
     page: Page = .material,
-
-    pub const Page = enum { material, icons, buttons };
 
     /// 热重载卸旧插件之前（宿主调）：清掉界面内核里指着插件代码和常量的东西
     pub fn pluginUnloading(c: *Ctx) void {
@@ -20,187 +46,90 @@ pub const Ctx = struct {
     }
 };
 
-const Blend = enum { opaque_, masked, translucent };
-const Material = struct {
-    name: std.ArrayList(u8) = .empty,
-    roughness: f32 = 0.5,
-    metallic: bool = false,
-    blend: Blend = .opaque_,
-    pub const labels = .{ .name = "名称", .roughness = "粗糙度", .metallic = "金属", .blend = "混合" };
-};
-const Kind = enum { mesh, light, camera };
-const Entity = struct { id: u32, name: []const u8, kind: Kind };
-
-const entities = [_]Entity{
-    .{ .id = 3, .name = "地面", .kind = .mesh },
-    .{ .id = 1, .name = "太阳光", .kind = .light },
-    .{ .id = 2, .name = "主相机", .kind = .camera },
-    .{ .id = 4, .name = "岩石 01", .kind = .mesh },
-    .{ .id = 5, .name = "补光", .kind = .light },
-};
-
-/// 演示的状态（每个字段都要有默认值：换库时新字段用默认值）
+/// 文档站的状态（每个字段都要有默认值：换库时新字段用默认值）
 pub const App = struct {
-    material: Material = .{},
-    sort: kit.data_table.Sort(Entity) = .{},
-    saved: u32 = 0,
+    /// 在导航里选过的页（没选过用 Ctx.page）
+    page: ?Page = null,
+    material: pages.material.State = .{},
 };
-
-/// 演示浮层用的最小提示组件（正式的 Tooltip 在组件库里按 vue-tsx-pro 做）
-const Tip = struct {
-    pub const Part = enum {
-        root,
-        pub const component = "demo_tip";
-    };
-    pub const Look = struct {};
-    pub const Own = struct {};
-    pub const docs = .{};
-    pub const Props = ui.PropsOf(@This());
-    pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
-        .layout = .{ .layer = .overlay, .placement = .bottom_start, .padding = .{ .x = .sm, .y = .xs } },
-        .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm }, .shadow = .md },
-        .text = .{ .size = .sm },
-        .motion = .{ .enter = .scale, .duration = .fast },
-    } } };
-
-    fn show(u: *kit.Gui, s: []const u8) void {
-        const p: Props = .{};
-        u.open(@This(), s, &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
-    }
-};
-
-/// 一排示例：横排、底部对齐、间距 md（参数里写的盖过这些）
-fn row(u: *kit.Gui, p: kit.flex.Props) ui.Scope(kit.flex) {
-    var q = p;
-    if (q.layout.align_items == .unset) q.layout.align_items = .end;
-    if (q.layout.gap == .unset) q.layout.gap = .md;
-    return u.flex(q);
-}
 
 pub fn update(app: *App, ctx: *Ctx) void {
-    switch (ctx.page) {
-        .material => material(app, ctx),
-        .icons => icons(ctx),
-        .buttons => buttons(ctx),
-    }
-}
-
-/// 对照 vue-tsx-pro 文档站 /components/button 的"样式""色调""尺寸""不可用""加载中""图标按钮"
-fn buttons(ctx: *Ctx) void {
-    const u = ctx.ui;
-    const c = u.card(.{ .title = "按钮", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto, .gap = .lg } });
-    defer c.end();
-    const L = kit.lucide;
-    const variants = .{ .solid, .soft, .surface, .outline, .ghost, .link };
+    const g = ctx.ui;
+    const page = app.page orelse ctx.page;
+    const shell = g.flex(.{ .layout = .{ .width = .fill, .height = .fill } });
+    defer shell.end();
     {
-        const r = row(u, .{ .layout = .{ .align_items = .center } });
-        defer r.end();
-        inline for (variants) |v| _ = u.button(@tagName(v), .{ .variant = v });
-    }
-    inline for (.{ .neutral, .accent, .info, .success, .warning, .danger }) |t| {
-        const r = row(u, .{ .layout = .{ .align_items = .center } });
-        defer r.end();
-        inline for (variants) |v| _ = u.button(@tagName(t), .{ .variant = v, .tone = t });
-    }
-    {
-        const r = row(u, .{ .layout = .{ .align_items = .center } });
-        defer r.end();
-        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| _ = u.button(@tagName(s), .{ .size = s, .icon = &L.plus });
-        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| _ = u.iconButton("设置", &L.settings, .{ .size = s, .variant = .soft });
-    }
-    {
-        const r = row(u, .{ .layout = .{ .align_items = .center } });
-        defer r.end();
-        inline for (variants) |v| _ = u.button(@tagName(v), .{ .variant = v, .disabled = true });
-        _ = u.button("提交", .{ .disabled = true, .focusable_when_disabled = true });
-        _ = u.button("保存", .{ .loading = true });
-        _ = u.button("下载", .{ .icon = &L.download, .icon_end = &L.chevron_down, .variant = .outline, .tone = .neutral });
-    }
-    {
-        const r = row(u, .{ .layout = .{ .align_items = .center } });
-        defer r.end();
-        inline for (.{ &L.pencil_line, &L.copy, &L.settings, &L.ellipsis, &L.star, &L.trash_2 }) |v| _ = u.iconButton("图标", v, .{});
-        _ = u.iconButton("编辑", &L.pencil_line, .{ .variant = .solid, .tone = .accent });
-        _ = u.iconButton("删除", &L.trash_2, .{ .tone = .danger });
-    }
-}
-
-/// 对照 vue-tsx-pro 文档站 /components/icon 的"基础用法"和"尺寸与线宽"
-fn icons(ctx: *Ctx) void {
-    const u = ctx.ui;
-    const c = u.card(.{ .title = "图标", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto, .gap = .lg } });
-    defer c.end();
-    const L = kit.lucide;
-    {
-        const r = row(u, .{});
-        defer r.end();
-        inline for (.{ &L.search, &L.bell, &L.settings, &L.house, &L.user, &L.download, &L.star, &L.trash_2, &L.copy, &L.eye, &L.circle_check, &L.triangle_alert, &L.loader_circle, &L.x }) |v| u.icon(v, .{});
-    }
-    {
-        const r = row(u, .{});
-        defer r.end();
-        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| u.icon(&L.star, .{ .size = s });
-        _ = u.text("星标", .{ .size = .xl });
-    }
-    {
-        const r = row(u, .{ .text = .{ .size = .xxl } });
-        defer r.end();
-        inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| u.icon(&L.star, .{ .stroke = s });
-    }
-    {
-        const r = row(u, .{});
-        defer r.end();
-        inline for (.{ .neutral, .muted, .accent, .success, .warning, .danger, .info }) |t| u.icon(&L.circle_check, .{ .tone = t, .size = .lg });
-        u.spinner(.{ .size = .lg });
-        u.spinner(.{ .label = "正在加载" });
-    }
-}
-
-fn material(app: *App, ctx: *Ctx) void {
-    const u = ctx.ui;
-    const c = u.card(.{ .title = "岩石材质", .layout = .{ .margin = .{ .all = .lg }, .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
-    defer c.end();
-
-    _ = u.textField("名称", &app.material.name, .{ .placeholder = "输入名称", .clearable = true });
-
-    {
-        const r = row(u, .{});
-        defer r.end();
-        const save = u.button("保存", .{});
-        if (save.clicked) app.saved += 1;
-        {
-            // 相连的一组：组上的 outline + neutral 是组里按钮的默认值
-            const g = u.buttonGroup(.{ .variant = .outline, .tone = .neutral });
-            defer g.end();
-            _ = u.button("另存为", .{});
-            _ = u.button("导出", .{ .loading = true });
-            _ = u.iconButton("更多", &kit.lucide.chevron_down, .{});
+        const side = g.scrollArea(.{ .raw = .{ .width_px = 220 }, .layout = .{ .padding = .{ .all = .md }, .gap = .xxs, .shrink = .off } });
+        defer side.end();
+        _ = g.strong("zig-world 组件", .{ .layout = .{ .padding = .{ .x = .sm, .y = .xs } } });
+        for (groups) |group| {
+            _ = g.key(group.ptr).small(group, .{ .weight = .semibold, .tone = .muted, .layout = .{ .padding = .{ .x = .sm, .top = .md, .bottom = .xs } } });
+            for (std.enums.values(Page)) |p| {
+                if (!std.mem.eql(u8, info.get(p).group, group)) continue;
+                const selected = p == page;
+                const r = g.key(@intFromEnum(p)).button(info.get(p).title, .{
+                    .variant = if (selected) .soft else .ghost,
+                    .tone = if (selected) .accent else .neutral,
+                    .layout = .{ .width = .fill, .justify = .start },
+                });
+                if (r.clicked) app.page = p;
+            }
         }
-        // 悬停在“保存”上时在按钮组下方弹出提示（浮层：不占文档流、画在最上面）
-        if (save.hovered or ctx.force_tip) Tip.show(u, "保存到材质库（Ctrl+S）");
     }
+    g.separator(.{ .orientation = .vertical });
     {
-        const p = u.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
-        defer p.end();
-        _ = u.text(u.fmt("已保存 {d} 次；下面的按钮由 provider 统一成浅底", .{app.saved}), .{});
-        const r = row(u, .{});
-        defer r.end();
-        _ = u.button("删除", .{ .tone = .danger });
-        _ = u.button("信息", .{ .tone = .info });
-        _ = u.button("成功", .{ .tone = .success });
-        _ = u.button("警告", .{ .tone = .warning });
+        const content = g.scrollArea(.{ .layout = .{ .grow = .on, .min_width = .none, .padding = .{ .x = .xl, .y = .lg }, .gap = .lg } });
+        defer content.end();
+        _ = g.heading(1, info.get(page).title, .{});
+        _ = g.text(info.get(page).desc, .{ .tone = .muted });
+        switch (page) {
+            .material => pages.material.render(&app.material, g, ctx.force_tip),
+            .button => pages.button.render(g),
+            .icon => pages.icon.render(g),
+            .layout => pages.layout.render(g),
+        }
     }
-    if (u.collapsible("全部参数", .{ .default_open = true })) |s| {
-        defer s.end();
-        _ = u.propertyGrid("参数", &app.material, .{});
-    }
-    _ = u.dataTable(Entity, "实体", &entities, .{
-        .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true }, .kind = .{ .title = "类型" } },
-        .sort = &app.sort,
-        .viewport = 3 * 28,
-    });
 }
 
 pub fn deinit(app: *App, ctx: *Ctx) void {
-    app.material.name.deinit(ctx.ui.gpa());
+    pages.material.deinit(&app.material, ctx.ui);
+}
+
+// ───────────── 页面共用 ─────────────
+
+/// 一节：二级标题 + 一句说明 + 放示例的框（暂时用 Card 当示例框）
+pub fn section(g: *kit.Gui, title: []const u8, desc: []const u8) ui.Scope(kit.card) {
+    _ = g.heading(2, title, .{});
+    if (desc.len > 0) _ = g.text(desc, .{ .tone = .muted });
+    return g.card(.{ .layout = .{ .padding = .{ .all = .lg }, .gap = .md, .width = .auto } });
+}
+
+/// 一排示例：横排、居中对齐、间距 md、放不下换行（参数里写的盖过这些）
+pub fn row(g: *kit.Gui, p: kit.flex.Props) ui.Scope(kit.flex) {
+    var q = p;
+    if (q.layout.align_items == .unset) q.layout.align_items = .center;
+    if (q.layout.gap == .unset) q.layout.gap = .md;
+    if (q.layout.wrap == .unset) q.layout.wrap = .on;
+    return g.flex(q);
+}
+
+/// 组件的属性表：自己的参数逐个列出（名字、类型、说明，取自组件的 Own 和 docs），透传的分组一行
+pub fn propsTable(g: *kit.Gui, comptime C: type, comptime title: []const u8) void {
+    _ = g.heading(3, title, .{});
+    const tbl = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs } });
+    defer tbl.end();
+    inline for (@typeInfo(C.Own).@"struct".field_names, @typeInfo(C.Own).@"struct".field_types) |name, T| {
+        const r = g.flex(.{ .layout = .{ .gap = .md, .align_items = .start } });
+        defer r.end();
+        _ = g.strong(name, .{ .raw = .{ .width_px = 180 }, .layout = .{ .shrink = .off } });
+        _ = g.text(comptime shortType(T), .{ .tone = .muted, .raw = .{ .width_px = 120 }, .layout = .{ .shrink = .off } });
+        _ = g.text(@field(C.docs, name), .{ .layout = .{ .grow = .on, .min_width = .none } });
+    }
+}
+
+fn shortType(comptime T: type) []const u8 {
+    const name = @typeName(T);
+    const full = name[0 .. std.mem.indexOfScalar(u8, name, '(') orelse name.len];
+    const dot = std.mem.lastIndexOfScalar(u8, full, '.') orelse return full;
+    return full[dot + 1 ..];
 }

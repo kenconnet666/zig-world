@@ -5,8 +5,9 @@
 用户 2026-12-01 定：**不照抄 Rust 版**（world_engine）的写法，按 Zig 的长处做得更好（编译期生成和检查、数据布局、不分配、显式的生命周期）；
 对照的是 vue-tsx-pro 的**行为和外观**，不是任何一版的代码结构。
 用户 2026-12-01 定：要做**正式的桌面文档站**，组件和 vue-tsx-pro 对齐；规矩和 vue-tsx-pro 一样：文档站用组件库的组件搭，
-不自己画基础组件和样式（缺的先临时做、记下来，组件做好后换掉）。现在演示里的 `--page icons`、`--page buttons` 是文档页的雏形，
-里面的 `Row` 是临时的（Flex 做好后换掉）。
+不自己画基础组件和样式（缺的先临时做、记下来，组件做好后换掉）。文档站在 `tools/demos/ui`（`panel.zig` 是外壳：侧栏按分组导航 +
+滚动的内容区；`pages/` 每页一个文件，示例分节和 vue-tsx-pro 文档站同名；属性表由组件的 `Own` 和 `docs` 编译期生成）。
+临时件记在 `panel.zig` 文件头：导航项是 ghost 按钮（等 NavList）、属性表是 Flex 排的文字（等 DataTable）、侧栏和列宽用了像素宽度（等 AsideLayout / 表格列宽）。
 vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\packages\ui\src\`（1.0.0，2026-11-30 核对过清单里引用的 114 个文件都在）。
 
 ## 1. 前置
