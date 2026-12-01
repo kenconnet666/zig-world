@@ -1,0 +1,520 @@
+//! 通知（toast）：操作结果的短暂提示，几秒后自动消失。控制器 + 显示区域（同 vue-tsx-pro feedback/Toast，参考 Sonner、Radix Toast）：
+//!
+//!   var toaster: kit.Toaster = .init(gpa, .{});            // 应用里建一次（普通结构体，哪里都能调）
+//!   defer toaster.deinit();
+//!   _ = toaster.success("已保存", .{});                    // 或 toaster.show(.{ .tone = .success, .title = "已保存" })
+//!   const id = toaster.show(.{ .title = "已删除 3 个文件", .action = "撤销" });
+//!   _ = toaster.loading("正在导出", .{ .key = "export" }); …; _ = toaster.success("导出完成", .{ .key = "export" });  // 同一个 key 换掉那条
+//!   // 界面里放一个显示区域（不管建在哪里，都贴着窗口的角）；点了哪条的操作在返回值里
+//!   if (g.toaster(&toaster, .{ .placement = .bottom_end }).action) |hit| if (hit == id) undo();
+//!   while (toaster.nextClosed()) |c| log(c.reason);         // 关闭的通知（到时 / 被关掉）
+//!
+//! 同对面：每条通知就是 Alert（surface 外观加阴影 lg）；默认 5 秒消失，指针停在通知上、焦点在里面时暂停；
+//! 加载中的、duration 为无穷大的不自动消失；写了 key 的通知只有一条（再 show 时换掉那条、重新计时）；
+//! max 限制同时显示的条数（默认 3），没轮到的不计时；progress 在底部显示剩余时间；焦点在一条通知里时 Esc 关闭它。
+//! 区域宽 26em、内边距 lg、贴着视口（内核 placement screen_*），空白处不挡下面的点击；新通知靠近所在的边，
+//! 进场从那一边滑进来，离场先淡出、高度收起，下面的补上来。
+//!
+//! 和 vue-tsx-pro 的不同：操作是一个按钮的文字（action），点了哪条在 g.toaster 的返回值里；onClose 是控制器里的事件队列（nextClosed）；
+//! 没有 promise（调用方先 loading、完成后用同一个 key 换成结果）。key 最长 32 字节。
+//! 未做（记下）：叠成一摘（stack）、横向滑动关闭、F8 跳到通知区域、关闭后焦点交给相邻的通知、页面切到后台时暂停、模态打开时移进模态。
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("../root.zig");
+const Gui = kit.Gui;
+const alert_mod = @import("alert.zig");
+const button = @import("../base/button.zig");
+
+pub const Tone = alert_mod.Tone;
+
+/// 一条通知的内容和行为（文字当场复制，可以是临时拼出来的）
+pub const Options = struct {
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    tone: Tone = .neutral,
+    /// 图标；不写时按色调选
+    icon: ?*const ui.Vector = null,
+    no_icon: bool = false,
+    /// 进行中：图标换成转圈，不自动消失
+    loading: bool = false,
+    /// 右侧操作按钮的文字（如“撤销”）；点了在 g.toaster 的返回值里
+    action: ?[]const u8 = null,
+    /// 操作按钮的色调，默认 accent
+    action_tone: ?button.Tone = null,
+    /// 显示关闭按钮，默认 true
+    closable: bool = true,
+    /// 显示多久（秒）后自动消失；无穷大不自动消失；不写用控制器的默认值
+    duration: ?f32 = null,
+    /// 重要：读屏立即打断播报（出错、要马上处理的）
+    important: bool = false,
+    /// 同一个 key 的通知只有一条，再 show 时换掉它（最长 32 字节）
+    key: ?[]const u8 = null,
+};
+
+/// 快捷方法的选项：标题是第一个参数、色调由方法定
+pub const Shortcut = struct {
+    description: ?[]const u8 = null,
+    icon: ?*const ui.Vector = null,
+    action: ?[]const u8 = null,
+    action_tone: ?button.Tone = null,
+    closable: ?bool = null,
+    duration: ?f32 = null,
+    important: ?bool = null,
+    key: ?[]const u8 = null,
+};
+
+pub const Reason = enum { timeout, dismissed };
+
+/// 关闭了的一条（nextClosed 取走）
+pub const Closed = struct {
+    id: Toaster.Id,
+    reason: Reason,
+    key_buf: [32]u8 = undefined,
+    key_len: u8 = 0,
+    pub fn key(c: *const Closed) []const u8 {
+        return c.key_buf[0..c.key_len];
+    }
+};
+
+/// 开始关闭后：淡出、高度收起的时长（秒；同对面 durations.sm 的淡出、Collapse 的收起）
+const fade_s = 0.15;
+const collapse_s = 0.2;
+
+/// 通知控制器：应用建一次、交给 g.toaster 显示，在任何地方调用
+pub const Toaster = struct {
+    gpa: std.mem.Allocator,
+    toasts: std.ArrayList(Record) = .empty,
+    closed: std.ArrayList(Closed) = .empty,
+    seq: Id = 0,
+    /// 默认显示时长（秒）
+    duration: f32 = 5,
+    /// 计时暂停中（指针在通知上、焦点在里面）
+    paused: bool = false,
+    /// 上一次计时的时刻
+    last_time: ?f64 = null,
+
+    pub const Id = u32;
+
+    pub const Record = struct {
+        id: Id,
+        key_buf: [32]u8 = undefined,
+        key_len: u8 = 0,
+        /// 文字的副本（标题、正文、操作拼在一起）
+        text: []u8 = &.{},
+        title: ?[]const u8 = null,
+        description: ?[]const u8 = null,
+        action: ?[]const u8 = null,
+        action_tone: ?button.Tone = null,
+        tone: Tone = .neutral,
+        icon: ?*const ui.Vector = null,
+        no_icon: bool = false,
+        loading: bool = false,
+        closable: bool = true,
+        important: bool = false,
+        /// 本轮计时的总时长和剩余（秒）；不自动消失时 total 是 null
+        total: ?f32 = null,
+        remaining: f32 = 0,
+        /// 重新计时一次加一（剩余时间条换一根）
+        countdown: u32 = 0,
+        /// 已关闭、正在离场；离场从 closing_at 开始（下一帧计时时记下）
+        closing: bool = false,
+        closing_at: ?f64 = null,
+        /// 开始离场时的高度（物理像素）：收起从它开始
+        height: ?f32 = null,
+
+        pub fn key(r: *const Record) []const u8 {
+            return r.key_buf[0..r.key_len];
+        }
+    };
+
+    pub fn init(gpa: std.mem.Allocator, o: struct { duration: f32 = 5 }) Toaster {
+        return .{ .gpa = gpa, .duration = o.duration };
+    }
+
+    pub fn deinit(t: *Toaster) void {
+        for (t.toasts.items) |r| t.gpa.free(r.text);
+        t.toasts.deinit(t.gpa);
+        t.closed.deinit(t.gpa);
+    }
+
+    fn indexOf(t: *const Toaster, id: Id) ?usize {
+        for (t.toasts.items, 0..) |r, i| if (r.id == id) return i;
+        return null;
+    }
+
+    /// 写了 key 的那条（没关的）
+    pub fn find(t: *const Toaster, k: []const u8) ?Id {
+        for (t.toasts.items) |*r| if (!r.closing and std.mem.eql(u8, r.key(), k)) return r.id;
+        return null;
+    }
+
+    /// 内容和计时按 o 重新设（不和原来的合并）
+    fn fill(t: *Toaster, r: *Record, o: Options) void {
+        t.gpa.free(r.text);
+        const parts = [_][]const u8{ o.title orelse "", o.description orelse "", o.action orelse "" };
+        r.text = std.mem.concat(t.gpa, u8, &parts) catch @panic("OOM");
+        var at: usize = 0;
+        var slices: [3]?[]const u8 = undefined;
+        for (parts, [_]bool{ o.title != null, o.description != null, o.action != null }, 0..) |p, present, k| {
+            slices[k] = if (present) r.text[at..][0..p.len] else null;
+            at += p.len;
+        }
+        r.title = slices[0];
+        r.description = slices[1];
+        r.action = slices[2];
+        r.action_tone = o.action_tone;
+        r.tone = o.tone;
+        r.icon = o.icon;
+        r.no_icon = o.no_icon;
+        r.loading = o.loading;
+        r.closable = o.closable;
+        r.important = o.important;
+        if (o.key) |k| {
+            r.key_len = @intCast(@min(k.len, r.key_buf.len));
+            @memcpy(r.key_buf[0..r.key_len], k[0..r.key_len]);
+        }
+        const d = if (o.loading) std.math.inf(f32) else o.duration orelse t.duration;
+        r.total = if (std.math.isFinite(d)) d else null;
+        r.remaining = d;
+        r.countdown +%= 1;
+    }
+
+    /// 显示一条通知，返回它的编号；key 已有时换掉那一条（重新计时）
+    pub fn show(t: *Toaster, o: Options) Id {
+        if (o.key) |k| if (t.find(k)) |id| {
+            t.update(id, o);
+            return id;
+        };
+        t.seq += 1;
+        var r: Record = .{ .id = t.seq };
+        t.fill(&r, o);
+        t.toasts.append(t.gpa, r) catch @panic("OOM");
+        return r.id;
+    }
+
+    fn shortcut(t: *Toaster, title: []const u8, s: Shortcut, tone: Tone, defaults: struct { important: bool = false, closable: bool = true, loading: bool = false }) Id {
+        return t.show(.{
+            .title = title,
+            .tone = tone,
+            .description = s.description,
+            .icon = s.icon,
+            .action = s.action,
+            .action_tone = s.action_tone,
+            .closable = s.closable orelse defaults.closable,
+            .duration = s.duration,
+            .important = s.important orelse defaults.important,
+            .key = s.key,
+            .loading = defaults.loading,
+        });
+    }
+
+    pub fn success(t: *Toaster, title: []const u8, s: Shortcut) Id {
+        return t.shortcut(title, s, .success, .{});
+    }
+    /// 出错：读屏立即播报
+    pub fn @"error"(t: *Toaster, title: []const u8, s: Shortcut) Id {
+        return t.shortcut(title, s, .danger, .{ .important = true });
+    }
+    pub fn warning(t: *Toaster, title: []const u8, s: Shortcut) Id {
+        return t.shortcut(title, s, .warning, .{});
+    }
+    pub fn info(t: *Toaster, title: []const u8, s: Shortcut) Id {
+        return t.shortcut(title, s, .info, .{});
+    }
+    /// 进行中（不自动消失、默认不能关）：完成后用同一个 key 调 success / error 换掉它，或 dismiss
+    pub fn loading(t: *Toaster, title: []const u8, s: Shortcut) Id {
+        return t.shortcut(title, s, .neutral, .{ .closable = false, .loading = true });
+    }
+
+    /// 换掉一条通知的内容；计时按新的 duration 重新开始
+    pub fn update(t: *Toaster, id: Id, o: Options) void {
+        const i = t.indexOf(id) orelse return;
+        const r = &t.toasts.items[i];
+        if (r.closing) return;
+        t.fill(r, o);
+    }
+
+    fn close(t: *Toaster, r: *Record, reason: Reason) void {
+        if (r.closing) return;
+        r.closing = true;
+        r.total = null;
+        var c: Closed = .{ .id = r.id, .reason = reason, .key_len = r.key_len };
+        @memcpy(c.key_buf[0..r.key_len], r.key_buf[0..r.key_len]);
+        t.closed.append(t.gpa, c) catch @panic("OOM");
+    }
+
+    /// 关闭一条通知（离场后移除）；null 关闭全部
+    pub fn dismiss(t: *Toaster, id: ?Id) void {
+        for (t.toasts.items) |*r| if (id == null or r.id == id.?) t.close(r, .dismissed);
+    }
+
+    /// 取走一条关闭事件（按关闭的顺序）
+    pub fn nextClosed(t: *Toaster) ?Closed {
+        if (t.closed.items.len == 0) return null;
+        return t.closed.orderedRemove(0);
+    }
+
+    /// 从列表里移除（没有离场动画）
+    pub fn remove(t: *Toaster, id: Id) void {
+        const i = t.indexOf(id) orelse return;
+        t.gpa.free(t.toasts.items[i].text);
+        _ = t.toasts.orderedRemove(i);
+    }
+
+    /// 走表：显示出来的（最新的 limit 条）在计时、暂停时都停；到时的关闭；离场完的移除，没轮到就被关掉的直接移除。
+    /// 返回下一次要重画的时刻
+    pub fn tick(t: *Toaster, now: f64, limit: usize) ?f64 {
+        const dt: f32 = if (t.last_time) |l| @floatCast(@max(now - l, 0)) else 0;
+        t.last_time = now;
+        var wake: ?f64 = null;
+        var i: usize = t.toasts.items.len;
+        while (i > 0) {
+            i -= 1;
+            const r = &t.toasts.items[i];
+            const shown = t.toasts.items.len - i <= limit;
+            if (r.closing) {
+                if (!shown) {
+                    t.remove(r.id);
+                    continue;
+                }
+                if (r.closing_at == null) r.closing_at = now;
+                if (now - r.closing_at.? >= collapse_s) {
+                    t.remove(r.id);
+                    continue;
+                }
+                wake = now;
+                continue;
+            }
+            if (r.total == null or !shown or t.paused) continue;
+            r.remaining -= dt;
+            if (r.remaining <= 0) {
+                t.close(r, .timeout);
+                r.closing_at = now;
+                wake = now;
+                continue;
+            }
+            const at = now + r.remaining;
+            wake = if (wake) |w| @min(w, at) else at;
+        }
+        return wake;
+    }
+};
+
+// ───────────── 显示区域 ─────────────
+
+pub const Part = enum {
+    root,
+    item,
+    toast,
+    progress,
+    bar,
+    pub const component = "toaster";
+};
+
+/// 视口里的六个位置
+pub const Placement = enum { top_start, top, top_end, bottom_start, bottom, bottom_end };
+pub const Look = struct { placement: Placement = .bottom_end };
+
+pub const Own = struct {
+    placement: ?Placement = null,
+    /// 最多同时显示几条，更早的先排队；默认 3
+    max: ?u32 = null,
+    /// 在自动关闭的通知底部显示剩余时间条（暂停时一起停）
+    progress: ?bool = null,
+};
+
+pub const docs = .{
+    .placement = "显示位置：视口的六个位置，默认 bottom_end",
+    .max = "最多同时显示几条，更早的先排队、不计时；默认 3",
+    .progress = "在自动关闭的通知底部显示剩余时间条（暂停时一起停）",
+};
+
+pub const managed = .{ .root = .{ .a11y = .{ .role, .label, .live } } };
+/// 每条通知本身是 Alert
+pub const sub = .{ .toast = alert_mod };
+pub const Props = ui.PropsOf(@This());
+
+fn placements() std.enums.EnumFieldStruct(Placement, ui.PartDivs(Part), .{}) {
+    var out: std.enums.EnumFieldStruct(Placement, ui.PartDivs(Part), .{}) = .{};
+    for (@typeInfo(Placement).@"enum".field_names) |name| {
+        @field(out, name) = .{ .root = .{ .layout = .{ .placement = @field(ui.Placement, "screen_" ++ name) } } };
+        // 在顶部：进场从上方滑进来
+        if (std.mem.startsWith(u8, name, "top")) @field(out, name).item = .{ .motion = .{ .enter = .slide_down } };
+    }
+    return out;
+}
+
+pub const recipe: ui.Recipe(Part, Look) = .{
+    .base = .{
+        // 区域：贴着视口、宽 26em、内边距 lg；本身不挡下面的点击（只有通知能点）
+        .root = .{
+            .layout = .{ .layer = .top, .direction = .column, .padding = .{ .all = .lg } },
+            .text = .{ .weight = .regular, .family = .ui, .@"align" = .start },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .role = .group },
+            .raw = .{ .width_em = 26 },
+        },
+        // 一项：间距放在里面（离场收起高度时间距一起收掉）；进场从所在的边滑进来
+        .item = .{
+            .layout = .{ .direction = .column, .padding = .{ .y = .xs }, .overflow = .clip },
+            .input = .{ .passthrough = .on },
+            .motion = .{ .enter = .slide_up, .duration = .normal, .easing = .enter },
+        },
+        .toast = .{ .look = .{ .shadow = .lg } },
+        // 剩余时间条：贴着通知底边，左右缩进 md，2px 高、次要文字色的一半，从满到空
+        .progress = .{ .layout = .{ .position = .absolute, .inset = .{ .x = .md, .bottom = .xs } }, .input = .{ .passthrough = .on }, .raw = .{ .height_px = 2, .margin_px = .{ 0, 0, 1, 0 } } },
+        .bar = .{ .layout = .{ .height = .fill }, .look = .{ .background = .text_muted, .radius = .{ .all = .full } }, .raw = .{ .opacity = 0.5 } },
+    },
+    .variants = .{ .placement = placements() },
+};
+
+const Self = @This();
+
+pub const Result = struct {
+    /// 这一帧点了操作按钮的那条通知
+    action: ?Toaster.Id = null,
+};
+
+/// 通知的显示区域：放一个即可（不管建在哪里，都贴着视口）
+pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
+    const m = g.resolve(@This(), o);
+    const look = ui.lookOf(Look, m);
+    const in = g.input();
+    const max: usize = m.max orelse 3;
+    if (t.tick(in.time, max)) |w| g.core.wakeAt(w);
+    var out: Result = .{};
+    // 节点文字留空（没有通知时区域是空的叶子，会把文字画出来），名称只给读屏
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    defer el.close();
+    el.patchRoot(&.{ .a11y = .{ .label = g.t(.toaster_label), .live = .polite } });
+    const items = t.toasts.items;
+    const first = items.len - @min(items.len, max);
+    const from_top = switch (look.placement) {
+        .top_start, .top, .top_end => true,
+        else => false,
+    };
+    var hovered = false;
+    // 新通知靠近所在的边：在顶部时最新的在最上面
+    for (0..items.len - first) |k| {
+        const i = if (from_top) items.len - 1 - k else first + k;
+        const r = &t.toasts.items[i];
+        _ = g.core.key(r.id);
+        const it = el.child(.item, "");
+        defer it.close();
+        if (r.closing) {
+            // 离场：先淡出，同时高度收起（从开始离场时的高度收到 0）
+            const since: f32 = if (r.closing_at) |c| @floatCast(in.time - c) else 0;
+            if (r.height == null) r.height = if (g.core.lastRect(it.id())) |rect| rect[3] else null;
+            const k_fade = std.math.clamp(since / fade_s, 0, 1);
+            const k_col = std.math.clamp(since / collapse_s, 0, 1);
+            const eased = k_col * k_col * (3 - 2 * k_col);
+            it.patchRoot(&.{ .raw = .{
+                .opacity = 1 - k_fade,
+                .max_height_px = if (r.height) |h| h * (1 - eased) / g.core.media.scale else null,
+            } });
+        }
+        var a = g.alert(el.sub(.toast, .{
+            .variant = .surface,
+            .tone = r.tone,
+            .icon = r.icon,
+            .no_icon = r.no_icon,
+            .loading = r.loading,
+            .title = r.title,
+            .description = r.description,
+            .closable = r.closable,
+            .live = if (r.important) .assertive else .off,
+        }));
+        if (a.closed) t.close(r, .dismissed);
+        if (r.action) |label| {
+            a.action();
+            if (g.button(label, .{ .size = .sm, .variant = .soft, .tone = r.action_tone orelse .accent }).clicked) out.action = r.id;
+        }
+        a.end();
+        // 焦点在这条通知里：Esc 关闭它（不能关的不处理）
+        if (r.closable and !r.closing and in.focused != 0 and it.contains(in.focused) and g.core.takeEscape(it.id())) t.close(r, .dismissed);
+        if ((m.progress orelse false) and r.total != null and !r.closing) {
+            _ = g.core.key(0x9F0 + @as(u64, r.countdown));
+            const track = it.child(.progress, "");
+            defer track.close();
+            track.leafWith(.bar, "", &.{ .raw = .{ .width_pct = std.math.clamp(r.remaining / r.total.?, 0, 1) * 100 } });
+            if (!t.paused) g.core.wakeAt(in.time + 1.0 / 60.0);
+        }
+        if (g.core.lastRect(it.id())) |rect| {
+            const p = in.pointer;
+            if (p[0] >= rect[0] and p[0] < rect[0] + rect[2] and p[1] >= rect[1] and p[1] < rect[1] + rect[3]) hovered = true;
+        }
+    }
+    // 指针停在通知上、焦点在区域里：暂停计时
+    t.paused = hovered or (in.focused != 0 and el.contains(in.focused));
+    return out;
+}
+
+// ───────────── 测试 ─────────────
+
+test "通知：贴着视口右下角；5 秒后到时关闭并离场移除；指针停在上面暂停；同一个 key 只有一条；操作按钮在返回值里；max 限制条数" {
+    const B = struct {
+        t: *Toaster,
+        acted: ?Toaster.Id = null,
+        fn build(g: *Gui, d: *@This()) void {
+            const r = g.toaster(d.t, .{});
+            if (r.action) |id| d.acted = id;
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var t: Toaster = .init(std.testing.allocator, .{});
+    defer t.deinit();
+    var d: B = .{ .t = &t };
+    var h = ui.Harness(Gui, *B).init(&g, &d, B.build, .{ .width = 800, .height = 600 });
+    const tst = std.testing;
+    const id = t.show(.{ .title = "已删除 3 个文件", .action = "撤销" });
+    try h.frame();
+    const alert = try h.get(.{ .component = "alert", .part = "root" });
+    // 右下角：区域内边距 lg，通知贴着右边和底边（加上项的 xs 间距）
+    try tst.expect(alert.box.x + alert.box.w > 800 - 30 and alert.box.x + alert.box.w <= 800);
+    try tst.expect(alert.box.y + alert.box.h > 600 - 40 and alert.box.y + alert.box.h <= 600);
+    try tst.expectEqual(ui.Color.surface, alert.node.props.look.background);
+    // 点操作
+    try h.click(.{ .component = "button", .text = "撤销" });
+    try tst.expectEqual(@as(?Toaster.Id, id), d.acted);
+    // 指针停在上面：过了 6 秒也还在
+    try h.hover(.{ .component = "alert", .part = "root" });
+    try h.advance(3);
+    try h.advance(3);
+    try tst.expectEqual(@as(usize, 1), h.count(.{ .component = "alert", .part = "root" }));
+    // 移开、在空白处点一下（焦点还在“撤销”上时计时也暂停）：5 秒后到时关闭、离场后移除，关闭事件是 timeout
+    try tst.expect(t.paused);
+    h.pointer.x = 10;
+    h.pointer.y = 10;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try h.frame();
+    try tst.expect(!t.paused);
+    try h.advance(5.1);
+    try tst.expect(t.toasts.items[0].closing);
+    try h.advance(0.3);
+    try h.frame();
+    try tst.expectEqual(@as(usize, 0), t.toasts.items.len);
+    try tst.expectEqual(Reason.timeout, t.nextClosed().?.reason);
+    // 同一个 key：只有一条，内容换成新的；loading 不自动消失
+    _ = t.loading("正在导出", .{ .key = "export" });
+    try h.advance(10);
+    try tst.expectEqual(@as(usize, 1), t.toasts.items.len);
+    _ = t.success("已导出", .{ .key = "export" });
+    try h.frame();
+    try tst.expectEqual(@as(usize, 1), t.toasts.items.len);
+    try tst.expectEqualStrings("已导出", (try h.get(.{ .component = "alert", .part = "title" })).node.text);
+    // max 3：再来四条，只显示最新的三条
+    for (0..4) |_| _ = t.info("新消息", .{});
+    try h.frame();
+    try tst.expectEqual(@as(usize, 3), h.count(.{ .component = "alert", .part = "root" }));
+    // 全部关闭
+    t.dismiss(null);
+    try h.frame();
+    try h.advance(0.3);
+    try h.frame();
+    try tst.expectEqual(@as(usize, 0), t.toasts.items.len);
+}
