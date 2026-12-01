@@ -11,6 +11,8 @@
 
 ## 组件写法（摘要，详见原型 DESIGN.md）
 
+- 命名（用户 2026-12-01 定）：组件库的界面类型叫 `kit.Gui`，组件函数的第一个参数叫 `g`（`pub fn button(g: *Gui, label, o)`，用的时候 `g.button(...)`）；
+  和内核模块 `ui` 不要只差大小写。
 - 所有组件从 Div 搭起来；属性分组 layout / look / text / input / a11y / motion / states / raw，按"改了要付什么代价"归组。
 - 每个属性都能表示"没写"：档位枚举的 0 号成员是 `unset`、可空、或者是分组；组件自己的字段（`Own`）也一样（bool 写成 `?bool`）。
 - 组件声明 `Part`、`Own`、`docs`、`managed`（受管属性）、`sub`（哪些部件本身是组件），参数写 `pub const Props = ui.PropsOf(@This())`。
