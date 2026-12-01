@@ -232,6 +232,14 @@ pub fn main(init: std.process.Init) !void {
                     keys.arrow[0] = 1;
                     try edits.append(gpa, .{ .key = .right, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
                 },
+                .arrow_up => {
+                    keys.arrow[1] = -1;
+                    try edits.append(gpa, .{ .key = .up, .shift = k.modifiers.shift });
+                },
+                .arrow_down => {
+                    keys.arrow[1] = 1;
+                    try edits.append(gpa, .{ .key = .down, .shift = k.modifiers.shift });
+                },
                 .page_up => keys.page = -1,
                 .page_down => keys.page = 1,
                 .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
@@ -248,8 +256,6 @@ pub fn main(init: std.process.Init) !void {
                         try pasted.appendSlice(gpa, s);
                     } else |_| {}
                 },
-                .arrow_up => keys.arrow[1] = -1,
-                .arrow_down => keys.arrow[1] = 1,
                 else => {},
             },
             .text => |s| try typed.appendSlice(gpa, s),

@@ -734,8 +734,8 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else if (d.raw.width_em) |e| .{ .length = e * em } else if (d.raw.width_pct) |p| .{ .percent = p / 100 } else dimension(L.width, sz, m),
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else if (d.raw.height_em) |e| .{ .length = e * em } else dimension(L.height, sz, m),
     };
-    s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
-    s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = if (d.raw.max_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.max_height, sz, m) };
+    s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else if (d.raw.min_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_height, sz, m) };
+    s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = if (d.raw.max_height_px) |h| .{ .length = h * m.scale } else if (d.raw.max_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,
         .square => 1,

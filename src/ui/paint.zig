@@ -10,6 +10,7 @@ const props = @import("style/props.zig");
 const t = @import("style/tokens.zig");
 const motion = @import("motion.zig");
 const scrollbar = @import("scrollbar.zig");
+const inline_flow = @import("inline_flow.zig");
 const Core = core_mod.Core;
 const Box = arrange_mod.Box;
 
@@ -55,21 +56,70 @@ fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").typ
     canvas.fillVector(&.{ .size = 2 * h, .cmds = &inner }, sq, bg, angle);
 }
 
-/// 记下可编辑文字各码点边界的字节偏移和 x（下一帧点击定位光标：`Core.textIndexAt`）
-fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
+/// 记下可编辑文字各码点边界的字节偏移、x 和行顶（下一帧点击定位、上下移光标：`Core.textIndexAtPoint` 等）。
+/// 单行时 lines 只有一行（整段文字）
+fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []const inline_flow.Line, line_h: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
     const a = (core.text_hit_arena orelse return).allocator();
     var offsets: std.ArrayList(u32) = .empty;
     var xs: std.ArrayList(f32) = .empty;
-    var i: usize = 0;
-    while (true) {
-        offsets.append(a, @intCast(i)) catch return;
-        xs.append(a, x0 + text.width(node.text[0..i], style)) catch return;
-        if (i >= node.text.len) break;
-        i += std.unicode.utf8ByteSequenceLength(node.text[i]) catch 1;
-        i = @min(i, node.text.len);
+    var ys: std.ArrayList(f32) = .empty;
+    for (lines) |ln| {
+        var i: usize = ln.start;
+        while (true) {
+            offsets.append(a, @intCast(i)) catch return;
+            xs.append(a, x0 + ln.x + text.width(node.text[ln.start..i], style)) catch return;
+            ys.append(a, y0 + ln.top) catch return;
+            if (i >= ln.end) break;
+            i += std.unicode.utf8ByteSequenceLength(node.text[i]) catch 1;
+            i = @min(i, ln.end);
+        }
     }
-    core.text_hits.put(a, node.id, .{ .offsets = offsets.items, .xs = xs.items }) catch {};
+    core.text_hits.put(a, node.id, .{ .offsets = offsets.items, .xs = xs.items, .ys = ys.items, .line_h = line_h }) catch {};
 }
+
+/// 行内排版容器里的可编辑文字（多行文本框）：按容器最终的内容宽再排一遍（和排版量高同一套折行），
+/// 一行一行画选区、文字和光标，记下各边界的位置。空行、空文字也有行（光标要画在那里）
+fn paintEditableFlow(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, e: core_mod.EditMark, text_color: gfx2d.Color, alpha: f32) error{OutOfMemory}!void {
+    const p = node.parent;
+    const pl = arranged.layouts[p];
+    const pb = arranged.boxes[p];
+    // 容器自己滚动时内容跟着平移
+    const off = core.scrollOffset(core.nodes.items[p].id);
+    const cx = pb.x + pl.padding.left + pl.border.left - off[0];
+    const cy = pb.y + pl.padding.top + pl.border.top - off[1];
+    const cw = pb.w - pl.padding.left - pl.padding.right - pl.border.left - pl.border.right - pl.scrollbar_size.width;
+    const style = arranged.text_style[i];
+    const a = core.arena();
+    var lines: std.ArrayList(inline_flow.Line) = .empty;
+    const items = [_]inline_flow.Item{.{ .text = .{ .text = node.text, .style = style } }};
+    _ = try inline_flow.flowLines(a, o.text, &items, arranged.text_style[p], cw + 0.5, core.nodes.items[p].props.text.@"align", null, &lines);
+    const lo = @min(e.caret, e.anchor);
+    const hi = @max(e.caret, e.anchor);
+    const sel = color(o.palette.get(.selection), alpha);
+    // 光标在哪一行：折行处同一个偏移取后一行
+    var caret_line: usize = 0;
+    for (lines.items, 0..) |ln, k| if (e.caret >= ln.start and e.caret <= ln.end) {
+        caret_line = k;
+    };
+    for (lines.items, 0..) |ln, k| {
+        const x = cx + ln.x;
+        const y = cy + ln.top;
+        if (hi > lo and hi > ln.start and lo < ln.end) {
+            const s = @max(lo, ln.start);
+            const t_ = @min(hi, ln.end);
+            const xa = x + o.text.width(node.text[ln.start..s], style);
+            const xb = x + o.text.width(node.text[ln.start..t_], style);
+            canvas.fillRect(.xywh(xa, y, xb - xa, ln.height), sel, 0);
+        }
+        if (ln.end > ln.start) o.text.draw(canvas, node.text[ln.start..ln.end], .{ .x = x, .y = y, .w = std.math.floatMax(f32) / 4, .h = ln.height }, style, text_color);
+        if (e.caret_visible and k == caret_line) {
+            const xc = x + o.text.width(node.text[ln.start..@min(e.caret, ln.end)], style);
+            canvas.fillRect(.xywh(@round(xc), y, @max(1, o.metrics.scale), ln.height), text_color, 0);
+        }
+    }
+    recordTextHit(core, node, cx, cy, lines.items, style.size * style.line_height, style, o.text);
+}
+
 
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
@@ -223,6 +273,9 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             }
         }
 
+        // 行内排版容器里的可编辑文字（多行文本框）：一行一行画，空文字也要画光标
+        if (node.edit) |e| if (node.parent != core_mod.no_parent and core.nodes.items[node.parent].props.layout.inline_flow == .on)
+            return paintEditableFlow(core, arranged, canvas, o, node, i, e, color(fg[i], alpha[i]), alpha[i]);
         // 行内段落里的文字孩子：按排出的各块画（见 paintRuns），不按自己的外包围画底色和文字
         const runs = arranged.runsOf(i);
         if (runs.len > 0) return paintRuns(core, arranged, canvas, o, node, look, i, runs, color(fg[i], alpha[i]), alpha[i]);
@@ -333,7 +386,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 if (e.anchor != e.caret) canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
                 o.text.draw(canvas, node.text, draw_box, style, text_color);
                 if (e.caret_visible) canvas.fillRect(.xywh(@round(xc), top, @max(1, scale), line), text_color, 0);
-                recordTextHit(core, node, content.x, style, o.text);
+                recordTextHit(core, node, content.x, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else o.text.draw(canvas, node.text, draw_box, style, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
                 const size = o.text.measure(node.text, arranged.text_style[i], content.w);

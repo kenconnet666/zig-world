@@ -304,8 +304,9 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .select_all => .{ .edits = &.{.{ .key = .select_all }} },
                 .page_up => .{ .page = -1 },
                 .page_down => .{ .page = 1 },
-                .up => .{ .arrow = .{ 0, -1 } },
-                .down => .{ .arrow = .{ 0, 1 } },
+                // ↑↓ 同时是焦点导航和多行文本框的编辑键（同宿主）
+                .up => .{ .arrow = .{ 0, -1 }, .edits = &.{.{ .key = .up }} },
+                .down => .{ .arrow = .{ 0, 1 }, .edits = &.{.{ .key = .down }} },
                 .escape => .{ .escape = true },
             });
         }

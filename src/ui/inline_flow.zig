@@ -53,6 +53,10 @@ pub const Piece = struct {
 
 pub const Result = struct { width: f32, height: f32, first_baseline: ?f32 };
 
+/// 一行（可编辑的文字用：只有一个文字条目时）：字节范围 start..end（不含换行符；空行 start == end）、
+/// 行框的顶和高、对齐后的起点。折行处跳过的行首空格不在任何一行里
+pub const Line = struct { start: u32, end: u32, top: f32, height: f32, x: f32 };
+
 /// 折行和排行用到的一个单位：文字的一个码点，或一个盒子
 const Unit = struct {
     item: u32,
@@ -71,6 +75,20 @@ pub fn flow(
     max_width: ?f32,
     text_align: t.TextAlign,
     pieces: ?*std.ArrayList(Piece),
+) std.mem.Allocator.Error!Result {
+    return flowLines(a, backend, items, strut, max_width, text_align, pieces, null);
+}
+
+/// 同 flow，另外把每一行（含空行）追加进 lines：可编辑的多行文字画选区、光标和记下字符位置用（只有一个文字条目时字节范围才有意义）
+pub fn flowLines(
+    a: std.mem.Allocator,
+    backend: TextBackend,
+    items: []const Item,
+    strut: TextStyle,
+    max_width: ?f32,
+    text_align: t.TextAlign,
+    pieces: ?*std.ArrayList(Piece),
+    out_lines: ?*std.ArrayList(Line),
 ) std.mem.Allocator.Error!Result {
     // 拆成单位（码点 / 盒子）；装饰的内边距加在条目的第一个、最后一个单位上
     var units: std.ArrayList(Unit) = .empty;
@@ -93,8 +111,8 @@ pub fn flow(
     };
 
     // 贪心折行：先求出每一行的单位范围
-    const Line = struct { start: usize, end: usize };
-    var lines: std.ArrayList(Line) = .empty;
+    const Span = struct { start: usize, end: usize };
+    var lines: std.ArrayList(Span) = .empty;
     var line_start: usize = 0;
     var line_w: f32 = 0;
     var brk: ?struct { at: usize, w: f32 } = null;
@@ -161,12 +179,18 @@ pub fn flow(
         };
         const baseline = y + above;
         if (first_baseline == null) first_baseline = baseline;
+        const offset: f32 = switch (text_align) {
+            .unset, .start => 0,
+            .center => @max(avail - lw, 0) / 2,
+            .end => @max(avail - lw, 0),
+        };
+        if (out_lines) |ol| {
+            const total: u32 = if (items.len > 0 and items[0] == .text) @intCast(items[0].text.text.len) else 0;
+            const s: u32 = if (ln.start < units.items.len) units.items[ln.start].start else total;
+            const e: u32 = if (ln.end > ln.start) units.items[ln.end - 1].end else s;
+            try ol.append(a, .{ .start = s, .end = e, .top = y, .height = above + below, .x = offset });
+        }
         if (pieces) |out| {
-            const offset: f32 = switch (text_align) {
-                .unset, .start => 0,
-                .center => @max(avail - lw, 0) / 2,
-                .end => @max(avail - lw, 0),
-            };
             var x = offset;
             // 行首的空格不占位置（折行时已跳过；强制换行后的行首空格照常占）
             var p = ln.start;

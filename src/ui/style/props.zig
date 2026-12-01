@@ -292,6 +292,9 @@ pub const Raw = struct {
     min_height_px: ?f32 = null,
     /// 最大高度（逻辑像素）：写了就盖过 layout.max_height（下拉弹层按视口剩余的空间限高）
     max_height_px: ?f32 = null,
+    /// 最小、最大高度（当前字号的倍数：多行文本框的 rows / max_rows 行）：写了就盖过 layout 的（像素的优先）
+    min_height_em: ?f32 = null,
+    max_height_em: ?f32 = null,
     /// 四边的内边距（上、右、下、左，逻辑像素）：写了就盖过 layout.padding
     padding_px: ?[4]f32 = null,
     /// 间距（两个方向，逻辑像素）：写了就盖过 layout.gap

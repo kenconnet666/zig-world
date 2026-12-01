@@ -53,8 +53,9 @@ pub const no_parent = std.math.maxInt(u32);
 /// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）
 pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false };
 
-/// 上一帧画出来的可编辑文字：各码点边界的字节偏移和屏幕 x（物理像素）
-pub const TextHit = struct { offsets: []const u32, xs: []const f32 };
+/// 上一帧画出来的可编辑文字：各码点边界的字节偏移、屏幕 x 和所在行的顶 y（物理像素），行高。
+/// 多行时一行的边界从行首到行尾（含），折行处同一个偏移可能出现两次（上一行末、下一行首）
+pub const TextHit = struct { offsets: []const u32, xs: []const f32, ys: []const f32, line_h: f32 };
 
 /// 以元素 id 为键的表：id 已经是均匀的散列值，直接当桶的散列用
 const IdContext = struct {
@@ -254,13 +255,75 @@ pub const Core = struct {
 
     /// 屏幕 x（物理像素）落在节点 id 的可编辑文字的哪个字节偏移（最近的码点边界）；上一帧没画过它时是 null
     pub fn textIndexAt(ui: *const Core, id: u64, x: f32) ?u32 {
+        return ui.textIndexAtPoint(id, x, null);
+    }
+
+    /// 同 textIndexAt，多行时先按 y 选行（指针在哪一行里，超出第一行 / 最后一行的算那一行），再按 x 选最近的边界
+    pub fn textIndexAtPoint(ui: *const Core, id: u64, x: f32, y: ?f32) ?u32 {
         const h = ui.text_hits.get(id) orelse return null;
         if (h.offsets.len == 0) return null;
-        var best: usize = 0;
-        for (h.xs, 0..) |bx, i| if (@abs(bx - x) < @abs(h.xs[best] - x)) {
-            best = i;
+        const line_y: ?f32 = if (y) |py| nearestLine(h, py) else null;
+        var best: ?usize = null;
+        for (h.xs, 0..) |bx, i| {
+            if (line_y) |ly| if (h.ys[i] != ly) continue;
+            if (best == null or @abs(bx - x) < @abs(h.xs[best.?] - x)) best = i;
+        }
+        return h.offsets[best orelse return null];
+    }
+
+    /// 离 y 最近的一行的顶（y 落在行里就是那一行）
+    fn nearestLine(h: TextHit, y: f32) f32 {
+        var best = h.ys[0];
+        for (h.ys) |ly| {
+            const d = if (y < ly) ly - y else if (y > ly + h.line_h) y - ly - h.line_h else 0;
+            const bd = if (y < best) best - y else if (y > best + h.line_h) y - best - h.line_h else 0;
+            if (d < bd) best = ly;
+        }
+        return best;
+    }
+
+    /// 偏移 caret 在上一帧是第几个边界（折行处出现两次时取后一个：光标画在下一行首，同浏览器的默认）
+    fn hitIndex(h: TextHit, caret: u32) ?usize {
+        var found: ?usize = null;
+        for (h.offsets, 0..) |o, i| if (o == caret) {
+            found = i;
         };
-        return h.offsets[best];
+        return found;
+    }
+
+    /// 光标在上一帧的位置：x、行顶 y、行高（滚到光标处用）
+    pub fn caretRect(ui: *const Core, id: u64, caret: u32) ?[3]f32 {
+        const h = ui.text_hits.get(id) orelse return null;
+        const i = hitIndex(h, caret) orelse return null;
+        return .{ h.xs[i], h.ys[i], h.line_h };
+    }
+
+    /// 多行文字里光标往上（dir < 0）、往下一行：那一行里 x 最近的边界；已经在第一行 / 最后一行时到文字的开头 / 末尾（同浏览器）。
+    /// goal_x 给了就按它找（连续按 ↑↓ 时保持最初的列）；上一帧没画过时是 null
+    pub fn textIndexVertical(ui: *const Core, id: u64, caret: u32, dir: i2, goal_x: ?f32) ?u32 {
+        const h = ui.text_hits.get(id) orelse return null;
+        const i = hitIndex(h, caret) orelse return null;
+        const y = h.ys[i];
+        var target: ?f32 = null;
+        for (h.ys) |ly| {
+            if (dir < 0 and ly < y and (target == null or ly > target.?)) target = ly;
+            if (dir > 0 and ly > y and (target == null or ly < target.?)) target = ly;
+        }
+        const ty = target orelse return if (dir < 0) h.offsets[0] else h.offsets[h.offsets.len - 1];
+        return ui.textIndexAtPoint(id, goal_x orelse h.xs[i], ty + h.line_h / 2);
+    }
+
+    /// 光标所在的一行的行首、行尾偏移（多行文字里 Home / End 用）
+    pub fn textLineBounds(ui: *const Core, id: u64, caret: u32) ?[2]u32 {
+        const h = ui.text_hits.get(id) orelse return null;
+        const i = hitIndex(h, caret) orelse return null;
+        var lo: u32 = std.math.maxInt(u32);
+        var hi: u32 = 0;
+        for (h.offsets, h.ys) |o, ly| if (ly == h.ys[i]) {
+            lo = @min(lo, o);
+            hi = @max(hi, o);
+        };
+        return .{ lo, hi };
     }
 
     /// 绘制开始时调：清掉上一次记下的字符边界，返回这次记录用的分配器
