@@ -208,7 +208,98 @@ pub fn sinCos(v: f32) struct { sin: f32, cos: f32 } {
     return .{ .sin = @bitCast(@as(u32, @bitCast(s)) ^ sin_sign), .cos = @bitCast(@as(u32, @bitCast(c)) ^ cos_sign) };
 }
 
+// ── 反三角函数：移植自 JoltPhysics 56d45090 Jolt/Math/Vec4.inl 的 ASin / ACos / ATan / sATan2（MIT；基于 cephes 的
+// asinf.c / atanf.c，Stephen L. Moshier），运算顺序和上游一样（物理和 C++ 版对照）。误差约 1e-7，acos 用 π/2 - asin，精度低一些 ──
+
+const sign_mask32: u32 = 0x8000_0000;
+
+fn flipSign(x: f32, bits: u32) f32 {
+    return @bitCast(@as(u32, @bitCast(x)) ^ bits);
+}
+
+/// 反正弦（输入稍大于 1 时夹到 1）
+pub fn asin(v: f32) f32 {
+    const sv = @as(u32, @bitCast(v)) & sign_mask32;
+    const a = @min(flipSign(v, sv), 1);
+    // |x| ≤ 0.5 直接用多项式；否则 asin(x) = π/2 - 2·asin(√((1 - x) / 2))
+    const greater = a > 0.5;
+    const z2 = 0.5 * (1 - a);
+    var z = if (greater) z2 else a * a;
+    const x = if (greater) @sqrt(z2) else a;
+    z = ((((4.2163199048e-2 * z + 2.4181311049e-2) * z + 4.5470025998e-2) * z + 7.4953002686e-2) * z + 1.6666752422e-1) * z * x + x;
+    if (greater) z = 0.5 * std.math.pi - (z + z);
+    return flipSign(z, sv);
+}
+
+pub fn acos(v: f32) f32 {
+    return 0.5 * std.math.pi - asin(v);
+}
+
+/// 反正切（[-π/2, π/2]）
+pub fn atan(v: f32) f32 {
+    const sv = @as(u32, @bitCast(v)) & sign_mask32;
+    var x = flipSign(v, sv);
+    var y: f32 = 0;
+    // x > tan(π/8) 和 x > tan(3π/8) 时换元（上游两边都算再选，结果一样）
+    if (x > 2.414213562373095) {
+        x = -1 / x;
+        y = 0.5 * std.math.pi;
+    } else if (x > 0.4142135623730950) {
+        x = (x - 1) / (x + 1);
+        y = 0.25 * std.math.pi;
+    }
+    const z = x * x;
+    y += (((8.05374449538e-2 * z - 1.38776856032e-1) * z + 1.99777106478e-1) * z - 3.33329491539e-1) * z * x + x;
+    return flipSign(y, sv);
+}
+
+/// y / x 的反正切，按符号取象限（[-π, π]）
+pub fn atan2(y: f32, x: f32) f32 {
+    const y_sign = @as(u32, @bitCast(y)) & sign_mask32;
+    const x_sign = @as(u32, @bitCast(x)) & sign_mask32;
+    const y_abs = flipSign(y, y_sign);
+    const x_abs = flipSign(x, x_sign);
+    // 总是小的除以大的（不会除以 0）；算的是 x / y 时结果是 π/2 - 结果
+    const x_is_numerator = x_abs < y_abs;
+    const num = if (x_is_numerator) x_abs else y_abs;
+    const den = if (x_is_numerator) y_abs else x_abs;
+    var r = atan(num / den);
+    if (x_is_numerator) r = 0.5 * std.math.pi - r;
+    // 映射到象限：x_sign·y_sign·(atan - (x < 0 ? π : 0))
+    if (x_sign != 0) r -= std.math.pi;
+    return flipSign(r, x_sign ^ y_sign);
+}
+
+/// 角度换到 [-π, π]（上游 CenterAngleAroundZero）
+pub fn centerAngleAroundZero(v: f32) f32 {
+    var a = v;
+    if (a < -std.math.pi) {
+        while (a < -std.math.pi) a += 2 * std.math.pi;
+    } else if (a > std.math.pi) {
+        while (a > std.math.pi) a -= 2 * std.math.pi;
+    }
+    return a;
+}
+
 const testing = std.testing;
+
+test "反三角：和 std 差不到 3e-7（含负数、各象限、夹到 [-1, 1]）" {
+    var x: f32 = -1;
+    while (x <= 1) : (x += 0.01) {
+        try testing.expectApproxEqAbs(std.math.asin(x), asin(x), 3e-7);
+        try testing.expectApproxEqAbs(std.math.acos(x), acos(x), 3e-7);
+    }
+    try testing.expectEqual(@as(f32, std.math.pi / 2.0), asin(1.0000001));
+    x = -50;
+    while (x < 50) : (x += 0.37) try testing.expectApproxEqAbs(std.math.atan(x), atan(x), 3e-7);
+    var a: f32 = -3.1;
+    while (a < 3.1) : (a += 0.1) {
+        const s = sinCos(a);
+        try testing.expectApproxEqAbs(a, atan2(s.sin * 2, s.cos * 2), 5e-7);
+    }
+    try testing.expectApproxEqAbs(@as(f32, 0.5), centerAngleAroundZero(0.5 + 4 * std.math.pi), 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, -0.5), centerAngleAroundZero(-0.5 - 2 * std.math.pi), 1e-6);
+}
 
 test "sinCos：和 libm 差不到 2e-7（含负数、各象限、很小的角）" {
     var x: f32 = -20;

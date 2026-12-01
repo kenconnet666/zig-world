@@ -31,6 +31,11 @@ pub const minComponentIndex = vec.minComponentIndex;
 pub const reduceMin = vec.reduceMin;
 pub const reduceMax = vec.reduceMax;
 pub const sinCos = vec.sinCos;
+pub const asin = vec.asin;
+pub const acos = vec.acos;
+pub const atan = vec.atan;
+pub const atan2 = vec.atan2;
+pub const centerAngleAroundZero = vec.centerAngleAroundZero;
 pub const Scalar = vec.Scalar;
 
 pub const Quat = @import("quat.zig").Quat;

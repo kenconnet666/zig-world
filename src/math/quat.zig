@@ -45,6 +45,11 @@ pub const Quat = struct {
         return vec.xyz(q.v);
     }
 
+    /// 绕 axis 的转角（摆动-扭转分解取扭转部分，q(axis, θ) = [axis·sin(θ/2), cos(θ/2)]；上游 GetRotationAngle）
+    pub fn rotationAngle(q: Quat, axis: Vec3) f32 {
+        return if (q.v[3] == 0) std.math.pi else 2 * vec.atan(vec.dot(q.xyz(), axis) / q.v[3]);
+    }
+
     /// w < 0 时取反（同一个旋转）（上游 EnsureWPositive）
     pub fn ensureWPositive(q: Quat) Quat {
         return if (std.math.signbit(q.v[3])) .{ .v = -q.v } else q;
