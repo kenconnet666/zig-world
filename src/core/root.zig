@@ -1,4 +1,4 @@
-//! core：最底层（L0），不依赖任何引擎模块。句柄池、帧 arena、偏移分配器、jsonc 和按类型读写。
+//! core：最底层（L0），不依赖任何引擎模块。句柄池、帧 arena、偏移分配器、jsonc 和按类型读写、按字段名搬状态（含跨 DLL 的运行时类型描述）。
 pub const handle = @import("handle.zig");
 pub const Handle = handle.Handle;
 pub const Pool = handle.Pool;
@@ -11,7 +11,10 @@ pub const typed = @import("typed.zig");
 
 const migration = @import("migrate.zig");
 pub const migrate = migration.migrate;
+pub const migrateDyn = migration.migrateDyn;
 pub const MigrateReport = migration.Report;
+pub const TypeDesc = migration.TypeDesc;
+pub const shapeHash = migration.shapeHash;
 
 test {
     _ = handle;
