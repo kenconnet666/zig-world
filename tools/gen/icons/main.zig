@@ -26,6 +26,10 @@ const names = [_][]const u8{
     "sliders-horizontal",  "star",                "trash-2",           "trending-down",      "trending-up",     "triangle-alert",
     "truck",               "undo-2",              "upload",            "user",               "users-round",     "volume-2",
     "volume-x",            "x",
+    // 文档站用的（vue-tsx-pro apps/docs 的外壳和示例里导入的）
+    "box",                 "database-zap",        "square-pen",        "type",               "heart",           "share-2",
+    "send",                "external-link",       "bold",              "italic",             "underline",       "link",
+    "align-left",          "align-center",        "align-right",
 };
 
 const V = [2]f64;
@@ -56,7 +60,8 @@ pub fn main(init: std.process.Init) !void {
         const text = try readIcon(io, arena, dir, name);
         var cmds: std.ArrayList(Cmd) = .empty;
         try parseSvg(arena, text, &cmds);
-        try w.print("pub const {s}: Vector = .{{ .cmds = &.{{", .{try ident(arena, name)});
+        // 和关键字、原始类型同名的（type）写成 @"type"
+        try w.print("pub const {f}: Vector = .{{ .cmds = &.{{", .{std.zig.fmtId(try ident(arena, name))});
         for (cmds.items) |c| switch (c) {
             .move => |p| try w.print(" .{{ .move = .{{ {d}, {d} }} }},", .{ round(p[0]), round(p[1]) }),
             .line => |p| try w.print(" .{{ .line = .{{ {d}, {d} }} }},", .{ round(p[0]), round(p[1]) }),

@@ -19,11 +19,12 @@ pub const heading = @import("base/heading.zig");
 pub const flex = @import("layout/flex.zig");
 pub const separator = @import("layout/separator.zig");
 pub const scroll_area = @import("layout/scroll_area.zig");
+pub const app_shell = @import("layout/app_shell.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, separator, scroll_area };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, separator, scroll_area, app_shell, app_shell.Brand };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -82,6 +83,8 @@ pub const Gui = struct {
     pub const flex = @import("layout/flex.zig").flex;
     pub const separator = @import("layout/separator.zig").separator;
     pub const scrollArea = @import("layout/scroll_area.zig").scrollArea;
+    pub const appShell = @import("layout/app_shell.zig").appShell;
+    pub const appShellBrand = @import("layout/app_shell.zig").appShellBrand;
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;
 
@@ -172,4 +175,5 @@ test {
     _ = button;
     _ = button_group;
     _ = scroll_area;
+    _ = app_shell;
 }
