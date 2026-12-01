@@ -15,6 +15,8 @@ const simple_text = @import("simple_text.zig");
 const motion = @import("motion.zig");
 const headless = @import("headless.zig");
 pub const a11y = @import("a11y.zig");
+/// 滚动容器的浮层滚动条（几何、显隐、拖动）
+pub const scrollbar = @import("scrollbar.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -104,4 +106,5 @@ test {
     _ = motion;
     _ = headless;
     _ = a11y;
+    _ = scrollbar;
 }

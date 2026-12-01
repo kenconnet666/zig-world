@@ -149,6 +149,8 @@ pub const Look = struct {
     decoration: t.Decoration = .unset,
     /// 矢量图标的线宽
     stroke: t.Stroke = .unset,
+    /// 滚动容器的浮层滚动条什么时候显示（没写是 hover）
+    scrollbar: t.ScrollbarMode = .unset,
 
     /// 叠上某个状态的样式
     pub fn withState(self: Look, s: LookState) Look {

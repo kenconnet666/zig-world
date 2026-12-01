@@ -9,6 +9,7 @@ const std = @import("std");
 const core_mod = @import("core.zig");
 const arrange_mod = @import("arrange.zig");
 const Core = core_mod.Core;
+const scrollbar = @import("scrollbar.zig");
 
 /// 命中测试：返回指针下的可交互节点的 id（没有返回 0）
 pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32) u64 {
@@ -72,6 +73,8 @@ pub const Interaction = struct {
     focused: u64 = 0,
     /// 焦点是键盘移过来的（显示焦点环）
     focus_visible: bool = false,
+    /// 正在拖的滚动条滑块
+    drag: ?scrollbar.Drag = null,
 
     /// 这一帧的键盘输入
     pub const Keys = struct {
@@ -114,7 +117,15 @@ pub const Interaction = struct {
     /// 聚焦的不是文字框时 Enter 按下、空格松开等于点击（空格按着时是按下状态；焦点移走就取消）。
     /// time 是这一帧的时间（秒，单调），原样交给组件（延迟显示、计时用）
     pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, keys: Keys, time: f64) core_mod.Input {
-        const hovered = if (arranged) |a| hitTest(core, a, p.x, p.y) else 0;
+        // 浮层滚动条盖在内容上面：拖动中按指针位移设偏移；指针在轨道上时不算悬停在下面的内容上
+        if (s.drag) |d| {
+            if (p.down) {
+                const at = if (d.axis == .y) p.y else p.x;
+                core.scrollTo(d.id, @intFromEnum(d.axis), d.start_offset + (at - d.start_pointer) * d.ratio);
+            } else s.drag = null;
+        }
+        const bar = if (arranged) |*a| scrollbar.hit(core, a, .{ p.x, p.y }) else null;
+        const hovered = if (bar != null or s.drag != null) 0 else if (arranged) |a| hitTest(core, a, p.x, p.y) else 0;
         // 焦点节点上一帧不见了（或变成不可聚焦）就放掉焦点
         if (s.focused != 0 and findFocusable(core, s.focused) == null) {
             s.focused = 0;
@@ -141,7 +152,22 @@ pub const Interaction = struct {
             }
         };
         var clicked: u64 = 0;
-        if (p.down and !p.was_down) {
+        const bar_press = p.down and !p.was_down and bar != null;
+        if (bar_press) {
+            // 按在滑块上开始拖；按在轨道空白处朝那边翻 0.9 屏（焦点和按下状态不变）
+            const b = bar.?;
+            const id = core.nodes.items[b.index].id;
+            const off = core.scrollOffset(id)[@intFromEnum(b.axis)];
+            const at = if (b.axis == .y) p.y else p.x;
+            if (scrollbar.inside(b.g.thumb, .{ p.x, p.y })) {
+                s.drag = .{ .id = id, .axis = b.axis, .start_pointer = at, .start_offset = off, .ratio = b.g.ratio };
+            } else {
+                const thumb_start = if (b.axis == .y) b.g.thumb.y else b.g.thumb.x;
+                const page = (if (at < thumb_start) -b.g.view else b.g.view) * 0.9;
+                core.scrollTo(id, @intFromEnum(b.axis), off + page);
+            }
+        }
+        if (p.down and !p.was_down and !bar_press) {
             s.pressed = hovered;
             s.press_point = .{ p.x, p.y };
             s.press_keyboard = false;
@@ -173,7 +199,7 @@ pub const Interaction = struct {
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0 };
     }
 };
 

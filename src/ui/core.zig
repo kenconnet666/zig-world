@@ -75,6 +75,10 @@ pub const Input = struct {
     press_keyboard: bool = false,
     /// 这一帧被 Enter 激活的节点：没有按着的状态，波纹从中心闪一下
     flash: u64 = 0,
+    /// 指针位置（物理像素；不在窗口里是负数）：浮层滚动条按它判断指针在不在容器上
+    pointer: [2]f32 = .{ -1, -1 },
+    /// 正在拖滑块的滚动容器（0 是没有）
+    scroll_drag: u64 = 0,
 
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
@@ -114,6 +118,8 @@ pub const Core = struct {
     motion: @import("motion.zig").Animator = .{},
     /// 组件要求最晚在这个时刻（`Input.time` 的时钟）再跑一帧；宿主等事件时不要睡过它。每帧清空
     wake_at: ?f64 = null,
+    /// 滚动容器的浮层滚动条显隐（按节点 id，见 scrollbar.zig）
+    scrollbars: std.AutoHashMapUnmanaged(u64, @import("scrollbar.zig").State) = .empty,
 
     pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
 
@@ -142,6 +148,7 @@ pub const Core = struct {
         for (&ui.layout_memo) |*m| m.deinit(ui.gpa);
         ui.last_final.deinit(ui.gpa);
         ui.motion.deinit(ui.gpa);
+        ui.scrollbars.deinit(ui.gpa);
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }
@@ -189,6 +196,13 @@ pub const Core = struct {
     /// 滚动容器现在的偏移（没滚过是 0）
     pub fn scrollOffset(ui: *const Core, id: u64) [2]f32 {
         return if (ui.scroll_offsets.get(id)) |s| s.offset else .{ 0, 0 };
+    }
+
+    /// 把一个容器某个方向的滚动偏移设成 value（物理像素；下一次排版时按滚动范围夹紧）
+    pub fn scrollTo(ui: *Core, id: u64, axis: u1, value: f32) void {
+        const gop = ui.scroll_offsets.getOrPut(ui.gpa, id) catch return;
+        if (!gop.found_existing) gop.value_ptr.* = .{ .seen = ui.frame_index };
+        gop.value_ptr.offset[axis] = value;
     }
 
     /// 滚动一个容器（物理像素；下一次排版时按滚动范围夹紧）

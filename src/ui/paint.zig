@@ -9,6 +9,7 @@ const values = @import("style/values.zig");
 const props = @import("style/props.zig");
 const t = @import("style/tokens.zig");
 const motion = @import("motion.zig");
+const scrollbar = @import("scrollbar.zig");
 const Core = core_mod.Core;
 const Box = arrange_mod.Box;
 
@@ -48,6 +49,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
     core.motion.beginFrame();
     defer core.motion.endFrame(a);
+    defer scrollbar.sweep(core, a);
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
         const has_parent = node.parent != core_mod.no_parent;
@@ -68,12 +70,42 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             try paintNode(core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
         }
         while (scopes.items.len > 0) popScope(canvas, &scopes);
+        // 浮层滚动条：盖在这一层的内容上面（焦点环下面）
+        for (nodes, 0..) |node, i| {
+            if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
+            paintScrollbars(core, &arranged, canvas, o, node, i, alpha[i]);
+        }
         for (rings.items) |r| {
             canvas.pushClip(r.clip);
             canvas.rect(r.rect, .{ .fill = .{ .solid = .transparent }, .radii = r.radii, .border = .{ .width = r.width, .color = r.color } });
             canvas.popClip();
         }
         rings.clearRetainingCapacity();
+    }
+}
+
+/// 滚动容器的浮层滚动条（见 scrollbar.zig）：指针在容器看得见的部分里、刚滚动过、正在拖时显示；
+/// 滑块是次要文字色的 50%，指针在滑块上（或正在拖）时 75%
+fn paintScrollbars(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, alpha: f32) void {
+    const axes = arrange_mod.Arranged.scrollAxes(node.props);
+    if (!axes[0] and !axes[1]) return;
+    const mode: t.ScrollbarMode = if (node.props.look.scrollbar == .unset) .hover else node.props.look.scrollbar;
+    const off = core.scrollOffset(node.id);
+    const gy = scrollbar.geometry(arranged, node.props, i, .y, off);
+    const gx = scrollbar.geometry(arranged, node.props, i, .x, off);
+    if (gy == null and gx == null) return;
+    const visible = arrange_mod.intersect(arranged.boxes[i], arranged.clips[i]);
+    const p = core.input.pointer;
+    const dragging = core.input.scroll_drag == node.id and node.id != 0;
+    const k = scrollbar.opacity(core, node.id, mode, off, scrollbar.inside(visible, p), dragging, o.now, o.reduced_motion);
+    if (k <= 0) return;
+    canvas.pushClip(.xywh(visible.x, visible.y, visible.w, visible.h));
+    defer canvas.popClip();
+    for ([_]?scrollbar.Geometry{ gy, gx }) |g_| {
+        const g = g_ orelse continue;
+        const strong: f32 = if (dragging or scrollbar.inside(g.thumb, p)) 0.75 else 0.5;
+        const r = @min(g.thumb.w, g.thumb.h) / 2;
+        canvas.rect(.xywh(g.thumb.x, g.thumb.y, g.thumb.w, g.thumb.h), .{ .fill = .{ .solid = color(o.palette.get(.text_muted), alpha * k * strong) }, .radii = .all(r) });
     }
 }
 

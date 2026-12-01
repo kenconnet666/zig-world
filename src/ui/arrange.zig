@@ -56,6 +56,8 @@ pub const Arranged = struct {
     attach: []Attach,
     /// 文字不折行（text.wrap = off，沿树继承，同 CSS 的 white-space: nowrap）
     nowrap: []bool,
+    /// 浮层滚动条的尺寸（交互拿上一帧的排版算滚动条在哪）
+    scrollbar: @import("scrollbar.zig").Sizes = .{},
 
     /// start：前面还有兄弟（去掉起始一侧的圆角、往回叠一个边框）；end：后面还有兄弟；vertical：容器是竖排
     pub const Attach = packed struct(u8) { start: bool = false, end: bool = false, vertical: bool = false, _pad: u5 = 0 };
@@ -385,7 +387,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (stale.items) |id| _ = core.scroll_offsets.remove(id);
     const text_leaf = try a.alloc(bool, n);
     for (text_leaf, 0..) |*b, i| b.* = child_start[i + 1] == child_start[i];
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n] };
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics) };
 }
 
 /// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。
