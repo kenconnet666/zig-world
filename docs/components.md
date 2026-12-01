@@ -101,7 +101,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | NumberField、NumberRangeField | `input/text/NumberField.tsx`、`NumberRangeField.tsx` | 只做原生整数和浮点；拖标签微调、步进、格式、提交时机 | |
 | [ ] | InlineEdit | `input/text/InlineEdit.tsx` | 场景树里直接重命名 | |
 | [ ] | Slider（单值 / 范围） | `input/choice/Slider.tsx` | 刻度、键盘步进、拖动时撤销合并；对照后定要不要把范围合进来 | |
-| [ ] | Checkbox（组）、Radio（组）、Switch、ToggleGroup | `input/choice/Checkbox.tsx`、`Radio.tsx`、`Switch.tsx`、`ToggleGroup.tsx` | 三态、漫游焦点、只读 | |
+| [~] | Checkbox（组）、Radio（组）、Switch、ToggleGroup | `input/choice/Checkbox.tsx`、`Radio.tsx`、`Switch.tsx`、`ToggleGroup.tsx` | 三态、漫游焦点、只读 | 已做 Checkbox、Switch（共用配方 choice，尺寸、颜色同对面；部件用 follow_parent 跟着根的悬停和焦点）；未做：Radio、组、卡片外观、动画、loading、文档站页 |
 | [ ] | Select（单选、多选） | `input/select/Select.tsx`、`ListPopover.tsx`、`SelectedTags.tsx` | 搜索、分组、标签折叠、虚拟滚动；不做远程分页 | |
 | [ ] | Combobox、Autocomplete | `input/select/Combobox.tsx`、`Autocomplete.tsx` | 只做本地搜索；高亮移动时焦点留在输入框 | |
 | [ ] | Listbox | `input/select/Listbox.tsx` | 单选、多选、虚拟化 | |

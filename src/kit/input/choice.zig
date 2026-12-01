@@ -1,0 +1,188 @@
+//! 勾选类控件（Checkbox、Switch，以后的 Radio）共用的配方和结构，对照 vue-tsx-pro input/choice/choice-styles：
+//!
+//!   root（整块可点、可聚焦）> control（和第一行文字一样高，竖直居中）> input（方框 / 轨道）> indicator（对勾 / 滑块）
+//!                            > label（文字；有说明时文字在上、说明在下）> text、description
+//!
+//! 方框、轨道、滑块的交互状态跟着根（`input.follow_parent`）：指针停在文字上时轨道也是悬停的样子、键盘聚焦时焦点环画在方框上
+//!（同网页里 label 悬停时它的控件也是 :hover）。形状（kind）、勾选、出错是档位，由组件按自己的状态给；色调、字号是参数。
+//! 主题里定制写 `choice`（同对面的 components.Choice）。
+//!
+//! 和 vue-tsx-pro 的不同：没有原生 input，键盘（空格切换）、读屏的角色和勾选状态由内核给；Enter 不切换（同原生）。
+//! 未做（记下）：卡片外观（card）和结束边的内容（end）、复选组 / 单选组、勾上时对勾的描线动画、开关滑块的滑动动画
+//!（内核还没有排版属性的过渡）、开关轨道里的文字（checkedContent）和加载中（loading）、在 Field 里关联说明和错误。
+const std = @import("std");
+const ui = @import("ui");
+const Gui = @import("../root.zig").Gui;
+
+pub const Part = enum {
+    root,
+    control,
+    input,
+    indicator,
+    label,
+    text,
+    description,
+    pub const component = "choice";
+};
+
+pub const Kind = enum { checkbox, radio, switch_ };
+pub const Tone = enum { neutral, accent, info, success, warning, danger };
+pub const Size = enum { inherit, xs, sm, md, lg, xl };
+
+/// kind、checked 由组件给（不是参数）
+pub const Look = struct { kind: Kind = .checkbox, checked: bool = false, tone: Tone = .accent, size: Size = .inherit, invalid: bool = false };
+
+pub const Own = struct {
+    tone: ?Tone = null,
+    size: ?Size = null,
+    invalid: ?bool = null,
+    disabled: ?bool = null,
+    /// 只读：能聚焦、读屏照常念，勾选状态不能改（查看详情、审批时）；外观照常
+    readonly: ?bool = null,
+    /// 文字下方的说明（次要颜色、小一号）
+    description: ?[]const u8 = null,
+    /// 复选框：部分勾选（“全选”下面只选了一部分），显示横线，读屏念“部分选中”
+    indeterminate: ?bool = null,
+};
+
+pub const docs = .{
+    .tone = "勾选 / 打开时的色调（同 Button、Badge 那一套），默认 accent",
+    .size = "字号档位（方框、轨道随之缩放）；inherit 跟着上下文",
+    .invalid = "校验未通过：方框描边和焦点环变成危险色",
+    .disabled = "不可用",
+    .readonly = "只读：能聚焦，勾选状态不能改；外观照常",
+    .description = "文字下方的说明",
+    .indeterminate = "复选框的部分勾选：显示横线",
+};
+
+pub const managed = .{ .root = .{ .a11y = .{ .role, .checked } } };
+pub const Props = ui.PropsOf(@This());
+
+/// 色调 × 形状的勾选样式：方框 / 轨道是色调的实底，对勾用色调的对比色描、圆点和滑块用它填
+fn toneCompounds() [@typeInfo(Tone).@"enum".field_names.len * 3]ui.Recipe(Part, Look).Compound {
+    @setEvalBranchQuota(10_000);
+    var list: [@typeInfo(Tone).@"enum".field_names.len * 3]ui.Recipe(Part, Look).Compound = undefined;
+    var i = 0;
+    for (@typeInfo(Tone).@"enum".field_names) |name| {
+        const tone = @field(Tone, name);
+        const fill = @field(ui.Color, name);
+        const contrast = @field(ui.Color, name ++ "_contrast");
+        const hover = @field(ui.Color, name ++ "_hover");
+        const input: ui.KitDiv = .{ .look = .{ .background = fill, .border = .{ .color = fill } } };
+        list[i] = .{ .when = .{ .tone = tone, .checked = true, .kind = .checkbox }, .parts = .{ .input = input, .indicator = .{ .look = .{ .foreground = contrast } } } };
+        list[i + 1] = .{ .when = .{ .tone = tone, .checked = true, .kind = .radio }, .parts = .{ .input = input, .indicator = .{ .look = .{ .background = contrast } } } };
+        // 打开的开关悬停：对面是色调色混 12% 正文色，这里用色调的悬停色（实底按钮的悬停，同样是加深 / 调亮一档；自己定的）
+        list[i + 2] = .{ .when = .{ .tone = tone, .checked = true, .kind = .switch_ }, .parts = .{
+            .input = .{ .look = .{ .background = fill, .border = .{ .color = .transparent } }, .states = .{ .hover = .{ .background = hover } } },
+            .indicator = .{ .look = .{ .background = contrast } },
+        } };
+        i += 3;
+    }
+    return list;
+}
+
+const em = struct {
+    fn box(comptime w: f32, comptime h: f32) ui.Raw {
+        return .{ .width_em = w, .height_em = h };
+    }
+};
+
+pub const recipe: ui.Recipe(Part, Look) = .{
+    .base = .{
+        // 控件和文字一行，整块可点；点击区域不小于 24px（WCAG 2.5.8）
+        .root = .{
+            .layout = .{ .direction = .row, .gap = .sm, .align_items = .start },
+            .look = .{ .foreground = .text },
+            .text = .{ .line_height = .normal },
+            .input = .{ .focusable = .on, .cursor = .pointer },
+            .states = .{ .disabled = .{ .opacity = .disabled } },
+            .raw = .{ .min_height_px = 24 },
+        },
+        // 和第一行文字一样高（行高 1.5em），方框、轨道在里面竖直居中
+        .control = .{ .layout = .{ .direction = .column, .align_items = .center, .justify = .center, .shrink = .off }, .input = .{ .follow_parent = .on }, .raw = .{ .height_em = 1.5 } },
+        .input = .{
+            .layout = .{ .direction = .column, .align_items = .center, .justify = .center },
+            .look = .{ .background = .surface, .border = .{ .width = .xs, .color = .border_strong } },
+            .input = .{ .follow_parent = .on },
+            .motion = .{ .transition = .colors, .duration = .fast },
+            .states = .{ .focus = .{ .ring = .accent } },
+        },
+        .indicator = .{ .input = .{ .follow_parent = .on }, .a11y = .{ .hidden = .on } },
+        .label = .{ .layout = .{ .direction = .column, .min_width = .none } },
+        // 次要颜色、小一号（对面 relativeFontSizes.xs）
+        .description = .{ .look = .{ .foreground = .text_muted }, .raw = .{ .font_scale = 0.86 } },
+    },
+    .variants = .{
+        .kind = .{
+            .checkbox = .{
+                .input = .{ .look = .{ .radius = .{ .all = .sm } }, .raw = em.box(1.125, 1.125) },
+                .indicator = .{ .look = .{ .stroke = .xl }, .raw = em.box(0.875, 0.875) },
+            },
+            .radio = .{
+                .input = .{ .look = .{ .radius = .{ .all = .full } }, .raw = em.box(1.125, 1.125) },
+                .indicator = .{ .look = .{ .radius = .{ .all = .full } }, .raw = em.box(0.45, 0.45) },
+            },
+            // 轨道：滑块靠起始边，打开后移到结束边（离两端都是 0.1875em）
+            .switch_ = .{
+                .input = .{
+                    .layout = .{ .direction = .row, .justify = .start },
+                    .look = .{ .radius = .{ .all = .full }, .background = .border_strong, .border = .{ .color = .transparent } },
+                    .states = .{ .hover = .{ .background = .border_strong_hover } },
+                    .raw = .{ .width_em = 2.25, .height_em = 1.25, .padding_x_em = 0.1875 },
+                },
+                .indicator = .{ .look = .{ .radius = .{ .all = .full }, .background = .background, .shadow = .sm }, .raw = em.box(0.875, 0.875) },
+            },
+        },
+        .checked = .{
+            .@"false" = .{ .root = .{ .a11y = .{ .checked = .no } } },
+            .@"true" = .{ .root = .{ .a11y = .{ .checked = .yes } } },
+        },
+        .size = ui.axisTable(Part, .root, "text", "size", Size),
+    },
+    .compound = &(toneCompounds() ++ [_]ui.Recipe(Part, Look).Compound{
+        // 没勾上：对勾、圆点不显示
+        .{ .when = .{ .kind = .checkbox, .checked = false }, .parts = .{ .indicator = .{ .look = .{ .opacity = .hidden } } } },
+        .{ .when = .{ .kind = .radio, .checked = false }, .parts = .{ .indicator = .{ .look = .{ .opacity = .hidden } } } },
+        .{ .when = .{ .kind = .switch_, .checked = true }, .parts = .{ .input = .{ .layout = .{ .justify = .end } } } },
+        // 出错排在最后：开关的轨道描边是透明的，红色描边要盖过它
+        .{ .when = .{ .invalid = true }, .parts = .{ .input = .{ .look = .{ .border = .{ .color = .danger } }, .states = .{ .focus = .{ .ring = .danger } } } } },
+    }),
+};
+
+/// 开一个勾选类控件；`indicator` 是方框里画的东西（对勾、横线；圆点和滑块是 null，按配方画成圆）。
+/// 点击、空格切换（不可用、只读时不切换），返回值的 changed 表示这一帧切换了
+pub fn build(g: *Gui, kind: Kind, role: ui.Role, label: []const u8, checked: *bool, o: Props, indicator: ?*const ui.Vector) ui.Response {
+    const m = g.resolve(@This(), o);
+    const disabled = m.disabled orelse false;
+    const readonly = m.readonly orelse false;
+    var look = ui.lookOf(Look, m);
+    look.kind = kind;
+    // 部分勾选也算勾上（方框是实底）
+    look.checked = checked.* or (m.indeterminate orelse false);
+    var el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    defer el.close();
+    el.setDisabled(disabled);
+    var r = el.response();
+    if (r.clicked and !readonly) {
+        checked.* = !checked.*;
+        r.changed = true;
+        // 这一帧就画新状态：后面要建的部件按新的档位取配方（根在两种状态下只差读屏的 checked，下面单独标）
+        look.checked = checked.* or (m.indeterminate orelse false);
+        el.parts = g.recipeParts(@TypeOf(recipe), &recipe, look);
+    }
+    el.patchRoot(&.{ .a11y = .{ .role = role, .checked = if (m.indeterminate orelse false) .mixed else if (checked.*) .yes else .no } });
+    {
+        const c = el.child(.control, "");
+        defer c.close();
+        const box = c.child(.input, "");
+        defer box.close();
+        if (indicator) |v| box.vectorLeaf(.indicator, v, null) else box.leaf(.indicator, "");
+    }
+    if (m.description) |d| {
+        const l = el.child(.label, "");
+        defer l.close();
+        l.leaf(.text, label);
+        l.leaf(.description, d);
+    } else if (label.len > 0) el.leaf(.text, label);
+    return r;
+}
