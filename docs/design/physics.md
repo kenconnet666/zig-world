@@ -44,8 +44,11 @@
 | 断言 | 能出错的返回错误，内部不变量 `std.debug.assert` | |
 
 修掉的上游问题：扁平凸包的射线测试读了面末尾之后的顶点下标（越界）；三角形包围盒在缩放为负时把半径扩展变成收缩；缩放形状在缩放为负时内切半径变负（改成取绝对值）。
-还没移植的形状功能：浮力用的浸没体积（`GetSubmergedVolume`）、软体顶点碰撞、取三角形（`GetTrianglesStart`）、高度场和可变复合形状的
+还没移植的形状功能：浮力用的浸没体积（`GetSubmergedVolume`）、软体顶点碰撞、高度场和可变复合形状的
 `Clone`、叶子形状 / 子形状用户数据（`GetLeafShape`、`GetSubShapeUserData`）——用到时加。
+取三角形（`GetTrianglesStart`）导航用到时加了（2026-12-01，`shape/triangles.zig`、`Shape.triangles`），写法自己定的：一次追加到列表、
+不分批不裁剪；球、胶囊、圆柱、凸包都用单位球经支撑函数映射（Jolt 给胶囊、圆柱、凸包另写了三角化）。
+物体加了只读的 `Bodies.slotCount` / `view`（遍历在场的物体、取形状和质心变换）。
 高度场的 GetHeights / SetHeights / GetMaterials / SetMaterials 行步长不能为负（自己定的，倒着的数据先翻过来）。
 
 ## P4 物体存储（用户定：一开始就列存，方案 B）

@@ -332,6 +332,36 @@ pub const Bodies = struct {
         return b.deferred.ids[k - b.num_active];
     }
 
+    /// 槽位数（含空槽位）；配合 `view` 遍历全部物体
+    pub fn slotCount(b: *const Bodies) u32 {
+        return @intCast(b.rows.len);
+    }
+
+    /// 一个物体对外看得见的东西（只读；导航从物理世界取几何、编辑器列物体用）
+    pub const View = struct {
+        id: BodyId,
+        shape: *const Shape,
+        motion_type: MotionType,
+        object_layer: ObjectLayer,
+        /// 质心的世界位置和旋转（形状的三角形、包围盒都相对它）
+        position_com: Vec3d,
+        rotation: Quat,
+    };
+
+    /// 槽位 index 上在世界里（加进了宽相）的物体；空槽位、建了还没加的是 null
+    pub fn view(b: *const Bodies, index: u32) ?View {
+        const shape = b.rows.items(.shape)[index] orelse return null;
+        if (!b.rows.items(.flags)[index].in_broad_phase) return null;
+        return .{
+            .id = b.idOf(index),
+            .shape = shape,
+            .motion_type = b.rows.items(.motion_type)[index],
+            .object_layer = b.rows.items(.object_layer)[index],
+            .position_com = b.rows.items(.position)[index],
+            .rotation = b.rows.items(.rotation)[index],
+        };
+    }
+
     /// 物体原点（不是质心）的世界位置
     pub fn position(b: *const Bodies, index: u32) Vec3d {
         const r = b.rows.items(.rotation)[index];

@@ -240,6 +240,12 @@ pub const Shape = struct {
         }
     }
 
+    /// 形状的三角形（世界坐标，每 3 个顶点一个，外法线 = cross(v1 − v0, v2 − v0)）追加到 out；m、scale 同 worldBounds。
+    /// 建导航网格、导出、调试画用（上游 GetTrianglesStart / GetTrianglesNext，见 triangles.zig）
+    pub fn triangles(self: *const Shape, gpa: Allocator, m: Mat4, scale: Vec3, out: *std.ArrayList(Vec3)) Allocator.Error!void {
+        return @import("triangles.zig").append(self, gpa, m, scale, out);
+    }
+
     /// 凸形状的支撑函数（只对 isConvex() 的形状调）。buf 要活得比返回值久。
     pub fn convexSupport(self: *const Shape, mode: cvx.Mode, scale: Vec3, buf: *cvx.Buffer) cvx.Support {
         switch (self.kind) {

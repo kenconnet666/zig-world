@@ -41,4 +41,5 @@ test {
     _ = @import("tests/decorated.zig");
     _ = @import("tests/compound.zig");
     _ = @import("tests/height_field.zig");
+    _ = @import("triangles.zig");
 }
