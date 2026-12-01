@@ -323,6 +323,8 @@ pub const Raw = struct {
     foreground_rgba: ?u32 = null,
     /// 扫光的延迟（秒）：几块骨架依次扫过、连成一道波
     shimmer_delay: ?f32 = null,
+    /// 不透明度（0～1），乘在 look.opacity 上、子树继承：组件自己做的淡出（通知离场）、半透明的细条
+    opacity: ?f32 = null,
 };
 
 /// 所有组件的根：一个盒子能有的全部属性

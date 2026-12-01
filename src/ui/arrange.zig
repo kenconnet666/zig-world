@@ -653,6 +653,19 @@ pub const arrow_em = 0.625;
 /// 有箭头（arrow 是边长）时离锚点多留 0.7 倍边长、箭头离浮层两端至少一个边长（同对面 anchorFloating）
 pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32, arrow: ?f32) floating.Result {
     if (pl == .center) return .{ .x = @round(view.x + (view.w - w) / 2), .y = @round(view.y + (view.h - h) / 2), .side = .bottom, .@"align" = .center, .available_height = view.h };
+    // 贴着视口：角上或边的中间（间距由浮层自己的内边距给）
+    switch (pl) {
+        .screen_top_start, .screen_top, .screen_top_end, .screen_bottom_start, .screen_bottom, .screen_bottom_end => {
+            const x = switch (pl) {
+                .screen_top_start, .screen_bottom_start => view.x,
+                .screen_top, .screen_bottom => @round(view.x + (view.w - w) / 2),
+                else => view.x + view.w - w,
+            };
+            const top = pl == .screen_top_start or pl == .screen_top or pl == .screen_top_end;
+            return .{ .x = x, .y = if (top) view.y else view.y + view.h - h, .side = if (top) .bottom else .top, .@"align" = .center, .available_height = view.h };
+        },
+        else => {},
+    }
     const p: floating.Placement = switch (pl) {
         .unset, .bottom_start => .{ .side = .bottom, .@"align" = .start },
         .bottom => .{ .side = .bottom },
@@ -666,7 +679,7 @@ pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32
         .left_start => .{ .side = .left, .@"align" = .start },
         .left => .{ .side = .left },
         .left_end => .{ .side = .left, .@"align" = .end },
-        .center => unreachable,
+        .center, .screen_top_start, .screen_top, .screen_top_end, .screen_bottom_start, .screen_bottom, .screen_bottom_end => unreachable,
     };
     const r = floating.computePlacement(.{
         .anchor = .{ .x = anchor.x, .y = anchor.y, .w = anchor.w, .h = anchor.h },

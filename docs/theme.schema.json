@@ -211,7 +211,7 @@
       }
     },
     "components": {
-      "$ref": "#/$defs/style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__input.choice__input.choice.Group__input.field__input.slider__input.select___false_",
+      "$ref": "#/$defs/style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__feedback.toast__input.choice__input.choice.Group__input.field__input.slider__input.select___false_",
       "description": "各组件的定制：和代码里调用组件时写的参数是同一种东西",
       "default": {
         "button": {
@@ -438,7 +438,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -665,7 +666,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -892,7 +894,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -1127,7 +1130,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -1352,7 +1356,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -1579,7 +1584,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -1805,7 +1811,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -2028,7 +2035,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -2252,7 +2260,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -2474,7 +2483,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -2699,7 +2709,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -2923,7 +2934,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -3146,7 +3158,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -3370,7 +3383,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -3595,7 +3609,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -3819,7 +3834,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -4040,7 +4056,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -4261,7 +4278,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -4485,7 +4503,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -4709,7 +4728,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -4932,7 +4952,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -5158,7 +5179,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -5387,7 +5409,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -5610,7 +5633,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -5833,7 +5857,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -6060,7 +6085,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -6286,7 +6312,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -6509,7 +6536,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -6733,7 +6761,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -6960,7 +6989,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -7186,7 +7216,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -7414,7 +7445,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -7639,7 +7671,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -7869,7 +7902,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -8096,7 +8130,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -8327,7 +8362,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -8555,7 +8591,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -8786,7 +8823,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -9010,7 +9048,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -9236,7 +9275,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -9466,7 +9506,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -9691,7 +9732,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -9916,7 +9958,232 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
+          },
+          "parts": null
+        },
+        "toaster": {
+          "placement": null,
+          "max": null,
+          "progress": null,
+          "layout": {
+            "width": "unset",
+            "height": "unset",
+            "min_width": "unset",
+            "min_height": "unset",
+            "max_width": "unset",
+            "max_height": "unset",
+            "aspect": "unset",
+            "padding": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "margin": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "gap": "unset",
+            "row_gap": "unset",
+            "direction": "unset",
+            "align_items": "unset",
+            "justify": "unset",
+            "wrap": "unset",
+            "align_self": "unset",
+            "grow": "unset",
+            "shrink": "unset",
+            "position": "unset",
+            "inset": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "overflow": "unset",
+            "attached": "unset",
+            "inline_flow": "unset",
+            "columns": "unset",
+            "tracks": "unset",
+            "min_item": "unset",
+            "flow": "unset",
+            "justify_items": "unset",
+            "span": "unset",
+            "row_span": "unset",
+            "layer": "unset",
+            "placement": "unset",
+            "push_end": "unset",
+            "arrow": "unset"
+          },
+          "look": {
+            "background": "unset",
+            "foreground": "unset",
+            "border": {
+              "width": "unset",
+              "color": "unset",
+              "sides": "unset",
+              "width_bottom": "unset"
+            },
+            "radius": {
+              "all": "unset",
+              "top": "unset",
+              "bottom": "unset",
+              "top_left": "unset",
+              "top_right": "unset",
+              "bottom_left": "unset",
+              "bottom_right": "unset"
+            },
+            "shadow": "unset",
+            "ring": "unset",
+            "ring_place": "unset",
+            "opacity": "unset",
+            "decoration": "unset",
+            "stroke": "unset",
+            "scrollbar": "unset"
+          },
+          "text": {
+            "size": "unset",
+            "rem": "unset",
+            "weight": "unset",
+            "family": "unset",
+            "line_height": "unset",
+            "align": "unset",
+            "wrap": "unset",
+            "truncate": "unset",
+            "tabular": "unset",
+            "selectable": "unset"
+          },
+          "input": {
+            "focusable": "unset",
+            "focus_when_disabled": "unset",
+            "focus_on_press": "unset",
+            "autofocus": "unset",
+            "tab_stop": "unset",
+            "arrow_nav": "unset",
+            "arrow_loop": "unset",
+            "cursor": "unset",
+            "cursor_pressed": "unset",
+            "passthrough": "unset",
+            "follow_parent": "unset",
+            "inert": "unset",
+            "disabled": "unset",
+            "scope": "unset",
+            "window": "unset"
+          },
+          "a11y": {
+            "description": null,
+            "hidden": "unset",
+            "required": "unset",
+            "invalid": "unset",
+            "busy": "unset",
+            "expanded": "unset",
+            "selected": "unset",
+            "checked": "unset",
+            "value_text": null,
+            "level": "unset"
+          },
+          "motion": {
+            "transition": "unset",
+            "duration": "unset",
+            "easing": "unset",
+            "enter": "unset",
+            "exit": "unset",
+            "spin": "unset",
+            "ripple": "unset",
+            "shimmer": "unset"
+          },
+          "states": {
+            "hover": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "pressed": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "focus": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "selected": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "disabled": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "open": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            }
+          },
+          "raw": {
+            "width_px": null,
+            "height_px": null,
+            "min_width_px": null,
+            "min_height_px": null,
+            "max_height_px": null,
+            "padding_px": null,
+            "gap_px": null,
+            "font_px": null,
+            "font_scale": null,
+            "min_width_em": null,
+            "max_width_em": null,
+            "width_em": null,
+            "height_em": null,
+            "margin_left_em": null,
+            "margin_x_em": null,
+            "width_pct": null,
+            "left_pct": null,
+            "margin_px": null,
+            "padding_x_em": null,
+            "background_rgba": null,
+            "foreground_rgba": null,
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -10146,7 +10413,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -10373,7 +10641,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -10602,7 +10871,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -10834,7 +11104,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         },
@@ -11066,7 +11337,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           },
           "parts": null
         }
@@ -12774,7 +13046,7 @@
       ],
       "additionalProperties": false
     },
-    "style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__input.choice__input.choice.Group__input.field__input.slider__input.select___false_": {
+    "style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__feedback.toast__input.choice__input.choice.Group__input.field__input.slider__input.select___false_": {
       "type": "object",
       "properties": {
         "button": {
@@ -13003,7 +13275,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -13233,7 +13506,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -13463,7 +13737,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -13701,7 +13976,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -13929,7 +14205,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -14159,7 +14436,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -14388,7 +14666,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -14614,7 +14893,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -14841,7 +15121,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -15066,7 +15347,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -15294,7 +15576,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -15521,7 +15804,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -15747,7 +16031,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -15974,7 +16259,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -16202,7 +16488,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -16429,7 +16716,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -16653,7 +16941,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -16877,7 +17166,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -17104,7 +17394,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -17331,7 +17622,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -17557,7 +17849,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -17786,7 +18079,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -18018,7 +18312,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -18244,7 +18539,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -18470,7 +18766,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -18700,7 +18997,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -18929,7 +19227,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -19155,7 +19454,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -19382,7 +19682,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -19612,7 +19913,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -19841,7 +20143,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -20072,7 +20375,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -20300,7 +20604,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -20533,7 +20838,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -20763,7 +21069,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -20997,7 +21304,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -21228,7 +21536,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -21462,7 +21771,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -21689,7 +21999,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -21918,7 +22229,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -22151,7 +22463,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -22379,7 +22692,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -22607,13 +22921,241 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
+            },
+            "parts": null
+          }
+        },
+        "toaster": {
+          "$ref": "#/$defs/style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__",
+          "default": {
+            "placement": null,
+            "max": null,
+            "progress": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
         },
         "choice": {
-          "$ref": "#/$defs/style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_820__",
+          "$ref": "#/$defs/style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_824__",
           "default": {
             "tone": null,
             "size": null,
@@ -22840,7 +23382,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -23070,13 +23613,14 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
         },
         "field": {
-          "$ref": "#/$defs/style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_823__",
+          "$ref": "#/$defs/style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_827__",
           "default": {
             "description": null,
             "err": null,
@@ -23302,13 +23846,14 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
         },
         "slider": {
-          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_826__",
+          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_830__",
           "default": {
             "tone": null,
             "size": null,
@@ -23537,13 +24082,14 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
         },
         "select": {
-          "$ref": "#/$defs/style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_830__",
+          "$ref": "#/$defs/style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_834__",
           "default": {
             "placeholder": null,
             "clearable": null,
@@ -23772,7 +24318,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -24129,7 +24676,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -24615,7 +25163,13 @@
         "left_start",
         "left",
         "left_end",
-        "center"
+        "center",
+        "screen_top_start",
+        "screen_top",
+        "screen_top_end",
+        "screen_bottom_start",
+        "screen_bottom",
+        "screen_bottom_end"
       ]
     },
     "style.props.Look": {
@@ -25603,6 +26157,17 @@
             }
           ],
           "default": null
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "additionalProperties": false
@@ -25831,7 +26396,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -26056,7 +26622,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -26281,7 +26848,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -26506,7 +27074,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -26731,7 +27300,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -26956,7 +27526,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -27207,7 +27778,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         }
       },
@@ -27700,7 +28272,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -28091,7 +28664,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -28350,7 +28924,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -28575,7 +29150,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -28800,7 +29376,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -29025,7 +29602,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -29408,7 +29986,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -29662,7 +30241,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -29887,7 +30467,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -30112,7 +30693,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -30337,7 +30919,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -30562,7 +31145,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -30792,7 +31376,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -31041,7 +31626,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         }
       },
@@ -31366,7 +31952,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -31605,7 +32192,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -31830,7 +32418,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -32079,7 +32668,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         }
       },
@@ -32444,7 +33034,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -32781,7 +33372,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -33022,7 +33614,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -33246,7 +33839,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -33471,7 +34065,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -33721,7 +34316,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         }
       },
@@ -33971,7 +34567,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -34212,7 +34809,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -34504,7 +35102,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -34867,7 +35466,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -35168,7 +35768,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -35461,7 +36062,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -35804,7 +36406,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -36065,7 +36668,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -36367,7 +36971,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -36621,7 +37226,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -36846,7 +37452,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -37071,7 +37678,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -37344,7 +37952,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -37630,7 +38239,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -37871,7 +38481,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -38096,7 +38707,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -38321,7 +38933,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -38546,7 +39159,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -38771,7 +39385,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -38996,7 +39611,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -39221,7 +39837,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -39470,7 +40087,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -39775,7 +40393,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -40000,7 +40619,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -40249,7 +40869,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -40521,7 +41142,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -40762,7 +41384,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -40987,7 +41610,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -41212,7 +41836,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -41437,7 +42062,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -41719,7 +42345,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -42031,7 +42658,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -42256,7 +42884,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -42529,7 +43158,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -42770,7 +43400,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -42995,7 +43626,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -43220,7 +43852,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -43504,7 +44137,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -43751,7 +44385,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -43976,7 +44611,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -44201,7 +44837,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -44426,7 +45063,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -44743,7 +45381,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -45012,7 +45651,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -45237,7 +45877,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -45462,7 +46103,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -45748,7 +46390,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -46033,7 +46676,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -46338,7 +46982,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -46648,7 +47293,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -46964,7 +47610,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -47257,7 +47904,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -47508,7 +48156,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -47733,7 +48382,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -47958,7 +48608,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -48183,7 +48834,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -48408,7 +49060,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -48633,7 +49286,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -48981,7 +49635,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -49241,7 +49896,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -49466,7 +50122,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -49696,7 +50353,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -49922,7 +50580,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -50147,7 +50806,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -50372,7 +51032,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -50602,7 +51263,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -50833,7 +51495,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -51129,7 +51792,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -51391,7 +52055,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -51614,7 +52279,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -51839,7 +52505,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -52064,7 +52731,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -52288,7 +52956,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -52537,7 +53206,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         }
       },
@@ -52905,7 +53575,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -53220,7 +53891,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -53445,7 +54117,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -53670,7 +54343,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -53895,7 +54569,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -54120,7 +54795,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -54350,7 +55026,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -54657,7 +55334,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -54908,7 +55586,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -55133,7 +55812,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -55358,7 +56038,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -55583,7 +56264,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -55922,7 +56604,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -56173,7 +56856,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -56398,7 +57082,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -56623,7 +57308,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -56845,7 +57531,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -57070,7 +57757,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -57342,7 +58030,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -57674,7 +58363,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -58014,7 +58704,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -58342,7 +59033,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -58583,7 +59275,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -58808,7 +59501,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -59038,7 +59732,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -59312,7 +60007,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -59565,7 +60261,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -59840,7 +60537,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -60081,14 +60779,1238 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_820__": {
+    "style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__": {
+      "type": "object",
+      "properties": {
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/feedback.toast.Placement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layout": {
+          "$ref": "#/$defs/style.props.Layout",
+          "default": {
+            "width": "unset",
+            "height": "unset",
+            "min_width": "unset",
+            "min_height": "unset",
+            "max_width": "unset",
+            "max_height": "unset",
+            "aspect": "unset",
+            "padding": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "margin": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "gap": "unset",
+            "row_gap": "unset",
+            "direction": "unset",
+            "align_items": "unset",
+            "justify": "unset",
+            "wrap": "unset",
+            "align_self": "unset",
+            "grow": "unset",
+            "shrink": "unset",
+            "position": "unset",
+            "inset": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "overflow": "unset",
+            "attached": "unset",
+            "inline_flow": "unset",
+            "columns": "unset",
+            "tracks": "unset",
+            "min_item": "unset",
+            "flow": "unset",
+            "justify_items": "unset",
+            "span": "unset",
+            "row_span": "unset",
+            "layer": "unset",
+            "placement": "unset",
+            "push_end": "unset",
+            "arrow": "unset"
+          }
+        },
+        "look": {
+          "$ref": "#/$defs/style.props.Look",
+          "default": {
+            "background": "unset",
+            "foreground": "unset",
+            "border": {
+              "width": "unset",
+              "color": "unset",
+              "sides": "unset",
+              "width_bottom": "unset"
+            },
+            "radius": {
+              "all": "unset",
+              "top": "unset",
+              "bottom": "unset",
+              "top_left": "unset",
+              "top_right": "unset",
+              "bottom_left": "unset",
+              "bottom_right": "unset"
+            },
+            "shadow": "unset",
+            "ring": "unset",
+            "ring_place": "unset",
+            "opacity": "unset",
+            "decoration": "unset",
+            "stroke": "unset",
+            "scrollbar": "unset"
+          }
+        },
+        "text": {
+          "$ref": "#/$defs/style.props.Text",
+          "default": {
+            "size": "unset",
+            "rem": "unset",
+            "weight": "unset",
+            "family": "unset",
+            "line_height": "unset",
+            "align": "unset",
+            "wrap": "unset",
+            "truncate": "unset",
+            "tabular": "unset",
+            "selectable": "unset"
+          }
+        },
+        "input": {
+          "$ref": "#/$defs/style.props.Input",
+          "default": {
+            "focusable": "unset",
+            "focus_when_disabled": "unset",
+            "focus_on_press": "unset",
+            "autofocus": "unset",
+            "tab_stop": "unset",
+            "arrow_nav": "unset",
+            "arrow_loop": "unset",
+            "cursor": "unset",
+            "cursor_pressed": "unset",
+            "passthrough": "unset",
+            "follow_parent": "unset",
+            "inert": "unset",
+            "disabled": "unset",
+            "scope": "unset",
+            "window": "unset"
+          }
+        },
+        "a11y": {
+          "$ref": "#/$defs/style.props.OmitFields_style.props.A11y_.__.role__.label__.live___",
+          "default": {
+            "description": null,
+            "hidden": "unset",
+            "required": "unset",
+            "invalid": "unset",
+            "busy": "unset",
+            "expanded": "unset",
+            "selected": "unset",
+            "checked": "unset",
+            "value_text": null,
+            "level": "unset"
+          }
+        },
+        "motion": {
+          "$ref": "#/$defs/style.props.Motion",
+          "default": {
+            "transition": "unset",
+            "duration": "unset",
+            "easing": "unset",
+            "enter": "unset",
+            "exit": "unset",
+            "spin": "unset",
+            "ripple": "unset",
+            "shimmer": "unset"
+          }
+        },
+        "states": {
+          "$ref": "#/$defs/style.props.States",
+          "default": {
+            "hover": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "pressed": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "focus": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "selected": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "disabled": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "open": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            }
+          }
+        },
+        "raw": {
+          "$ref": "#/$defs/style.props.Raw",
+          "default": {
+            "width_px": null,
+            "height_px": null,
+            "min_width_px": null,
+            "min_height_px": null,
+            "max_height_px": null,
+            "padding_px": null,
+            "gap_px": null,
+            "font_px": null,
+            "font_scale": null,
+            "min_width_em": null,
+            "max_width_em": null,
+            "width_em": null,
+            "height_em": null,
+            "margin_left_em": null,
+            "margin_x_em": null,
+            "width_pct": null,
+            "left_pct": null,
+            "margin_px": null,
+            "padding_x_em": null,
+            "background_rgba": null,
+            "foreground_rgba": null,
+            "shimmer_delay": null,
+            "opacity": null
+          }
+        },
+        "parts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/style.meta.PartProps_feedback.toast_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "feedback.toast.Placement": {
+      "enum": [
+        "top_start",
+        "top",
+        "top_end",
+        "bottom_start",
+        "bottom",
+        "bottom_end"
+      ]
+    },
+    "style.meta.PartProps_feedback.toast_": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "toast": {
+          "$ref": "#/$defs/style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_804__",
+          "default": {
+            "variant": null,
+            "tone": null,
+            "radius": null,
+            "size": null,
+            "title": null,
+            "description": null,
+            "icon": null,
+            "no_icon": null,
+            "loading": null,
+            "live": null,
+            "closable": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "label": null,
+              "description": null,
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            },
+            "parts": null
+          }
+        },
+        "progress": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "bar": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_824__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -60429,7 +62351,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -60761,7 +62684,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -60986,7 +62910,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -61211,7 +63136,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -61436,7 +63362,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -61661,7 +63588,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -61886,7 +63814,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -62111,7 +64040,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
@@ -62416,7 +64346,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -62439,7 +64370,7 @@
         "horizontal"
       ]
     },
-    "style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_823__": {
+    "style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_827__": {
       "type": "object",
       "properties": {
         "description": {
@@ -62749,7 +64680,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -62990,7 +64922,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -63215,7 +65148,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -63440,7 +65374,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -63665,7 +65600,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -63890,7 +65826,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -64115,14 +66052,15 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_826__": {
+    "style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_830__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -64465,7 +66403,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -64726,7 +66665,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -64951,7 +66891,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -65176,7 +67117,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -65398,14 +67340,15 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_830__": {
+    "style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_834__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -65790,7 +67733,8 @@
             "padding_x_em": null,
             "background_rgba": null,
             "foreground_rgba": null,
-            "shimmer_delay": null
+            "shimmer_delay": null,
+            "opacity": null
           }
         },
         "parts": {
@@ -66080,7 +68024,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -66305,7 +68250,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -66530,7 +68476,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -66762,7 +68709,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -66995,7 +68943,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -67226,7 +69175,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -67452,7 +69402,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -67677,7 +69628,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -67902,7 +69854,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -68139,7 +70092,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             },
             "parts": null
           }
@@ -68365,7 +70319,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -68590,7 +70545,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -68815,7 +70771,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -69040,7 +70997,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -69265,7 +71223,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -69490,7 +71449,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -69715,7 +71675,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         },
@@ -69940,7 +71901,8 @@
               "padding_x_em": null,
               "background_rgba": null,
               "foreground_rgba": null,
-              "shimmer_delay": null
+              "shimmer_delay": null,
+              "opacity": null
             }
           }
         }

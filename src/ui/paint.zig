@@ -97,7 +97,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         // 进入效果：第一次画到时从 0 开始，所有效果都带淡入
         const m = node.props.motion;
         enter[i] = if (o.reduced_motion or m.enter == .unset or m.enter == .none) 1 else core.motion.enterProgress(core.gpa, node.id, o.now, motion.durationSeconds(if (m.duration == .unset) .normal else m.duration), if (m.easing == .unset) .enter else m.easing);
-        alpha[i] = o.metrics.opacity.get(look.opacity) * (if (has_parent) alpha[node.parent] else 1) * enter[i];
+        alpha[i] = o.metrics.opacity.get(look.opacity) * (node.props.raw.opacity orelse 1) * (if (has_parent) alpha[node.parent] else 1) * enter[i];
     }
 
     // 按层从低到高各画一遍（浮层画在下层上面，不受下层祖先的裁剪）。
