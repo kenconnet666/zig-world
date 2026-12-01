@@ -1,6 +1,7 @@
 //! 构建脚本。开发构建用自带后端（增量编译要它），发布构建走 LLVM；开发时用 `zig build <步骤> -fincremental --watch`，
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
+const recast_build = @import("third_party/recastnavigation/build_recast.zig");
 
 /// Slang 源码 → SPIR-V（一个文件里的所有入口编进同一个模块，入口名保留）
 fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
@@ -221,6 +222,25 @@ pub fn build(b: *std.Build) void {
     const run_manifold_bench = b.addRunArtifact(manifold_bench);
     run_manifold_bench.addPassthruArgs();
     b.step("bench-manifold", "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）").dependOn(&run_manifold_bench.step);
+
+    // ─── navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md），纯 Zig ───
+    const navigation = b.createModule(.{ .root_source_file = b.path("src/navigation/root.zig"), .target = target, .optimize = optimize });
+    const run_navigation_tests = b.addRunArtifact(b.addTest(.{ .root_module = navigation, .filters = test_filters, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
+    test_step.dependOn(&run_navigation_tests.step);
+    b.step("test-navigation", "只跑导航的测试").dependOn(&run_navigation_tests.step);
+    check(b, check_step, navigation);
+
+    // ─── navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照（compare.zig），移植完成后删 ───
+    const nav_oracle = b.createModule(.{ .root_source_file = b.path("src/navigation/oracle/compare.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "navigation", .module = navigation }} });
+    recast_build.configure(b, nav_oracle);
+    nav_oracle.addCSourceFile(.{ .file = b.path("src/navigation/oracle/recast.cpp"), .flags = recast_build.cxx_flags });
+    nav_oracle.linkLibrary(recast_build.library(b, target));
+    for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
+        nav_oracle.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });
+    }
+    // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
+    const run_nav_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = nav_oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
+    b.step("test-navigation-oracle", "导航和 C++ 版 recastnavigation 的对照测试").dependOn(&run_nav_oracle_tests.step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{
