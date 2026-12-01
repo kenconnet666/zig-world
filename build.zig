@@ -221,11 +221,13 @@ pub fn build(b: *std.Build) void {
     b.step("test-jolt-compare", "移植版和 C++ 版 Jolt 逐步对照").dependOn(&run_compare_tests.step);
     const oracle_bench = b.addExecutable(.{
         .name = "jolt-oracle-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "physics", .module = oracle }} }),
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "jolt", .module = oracle }, .{ .name = "physics", .module = physics } } }),
         .use_llvm = true,
         .use_lld = true,
     });
-    b.step("bench-jolt-oracle", "C++ 版 Jolt 步进的基准（加 -Doptimize=fast）").dependOn(&b.addRunArtifact(oracle_bench).step);
+    const run_oracle_bench = b.addRunArtifact(oracle_bench);
+    run_oracle_bench.addPassthruArgs();
+    b.step("bench-jolt-oracle", "C++ 版 Jolt 和移植版步进的基准（加 -Doptimize=ReleaseFast；-- port 只量移植版）").dependOn(&run_oracle_bench.step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{

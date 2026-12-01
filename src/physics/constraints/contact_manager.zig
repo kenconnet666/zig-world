@@ -312,9 +312,9 @@ pub const Constraint = struct {
     body2: u32,
     /// 排序键（子形状对的哈希），求解顺序按它定
     sort_key: u64,
-    normal: Vec3,
-    tangent1: Vec3,
-    tangent2: Vec3,
+    normal: parts.F3,
+    tangent1: parts.F3,
+    tangent2: parts.F3,
     combined_friction: f32,
     inv_mass1: f32 = 0,
     inv_inertia_scale1: f32,
@@ -324,6 +324,16 @@ pub const Constraint = struct {
     cached_manifold: u32,
     num_points: u32,
     parts: Parts,
+
+    fn normalVec(c: *const Constraint) Vec3 {
+        return c.normal;
+    }
+    fn tangent1Vec(c: *const Constraint) Vec3 {
+        return c.tangent1;
+    }
+    fn tangent2Vec(c: *const Constraint) Vec3 {
+        return c.tangent2;
+    }
 };
 
 /// 一步里约束要用的世界状态
@@ -438,13 +448,13 @@ fn calculateFriction(comptime t1: MotionType, comptime t2: MotionType, c: *Const
     fp2 = math.scale(fp2, inv_n);
     for (r1, 0..) |r, i| {
         const d = r - fp1;
-        p.points[i].distance_to_friction_center = math.length(d - math.scale(c.normal, math.dot(d, c.normal)));
+        p.points[i].distance_to_friction_center = math.length(d - math.scale(c.normalVec(), math.dot(d, c.normalVec())));
     }
     const surface = settings.relative_linear_surface_velocity + math.cross(settings.relative_angular_surface_velocity, fp1);
-    p.friction1.calculateProperties(c.inv_mass1, inv_i1, fp1, c.inv_mass2, inv_i2, fp2, c.tangent1, math.dot(c.tangent1, surface));
-    p.friction2.calculateProperties(c.inv_mass1, inv_i1, fp1, c.inv_mass2, inv_i2, fp2, c.tangent2, math.dot(c.tangent2, surface));
+    p.friction1.calculateProperties(c.inv_mass1, inv_i1, fp1, c.inv_mass2, inv_i2, fp2, c.tangent1Vec(), math.dot(c.tangent1Vec(), surface));
+    p.friction2.calculateProperties(c.inv_mass1, inv_i1, fp1, c.inv_mass2, inv_i2, fp2, c.tangent2Vec(), math.dot(c.tangent2Vec(), surface));
     if (c.num_points > 1)
-        p.angular_friction.calculateProperties(inv_i1, inv_i2, c.normal, math.dot(settings.relative_angular_surface_velocity, c.normal))
+        p.angular_friction.calculateProperties(inv_i1, inv_i2, c.normalVec(), math.dot(settings.relative_angular_surface_velocity, c.normalVec()))
     else
         p.angular_friction.deactivate();
 }
@@ -832,41 +842,38 @@ pub const ContactManager = struct {
         }.lt);
     }
 
-    fn readVelocities(comptime t1: MotionType, comptime t2: MotionType, b: *const Bodies, c: *const Constraint) Velocities {
+    fn readVelocities(comptime t1: MotionType, comptime t2: MotionType, view: *const View, c: *const Constraint) Velocities {
         var v: Velocities = .{};
-        const s = b.motions.slice();
-        const motion = b.rows.items(.motion);
         if (t1 != .static) {
-            const m1 = motion[c.body1];
-            v.linear1 = s.items(.linear_velocity)[m1];
-            v.angular1 = s.items(.angular_velocity)[m1];
+            const m1 = view.motion[c.body1];
+            v.linear1 = view.linear[m1];
+            v.angular1 = view.angular[m1];
         }
         if (t2 != .static) {
-            const m2 = motion[c.body2];
-            v.linear2 = s.items(.linear_velocity)[m2];
-            v.angular2 = s.items(.angular_velocity)[m2];
+            const m2 = view.motion[c.body2];
+            v.linear2 = view.linear[m2];
+            v.angular2 = view.angular[m2];
         }
         return v;
     }
 
     /// 写回动态物体的速度（线速度按自由度屏蔽，上游 ApplyLinearVelocityStep / ApplyAngularVelocityStep）
-    fn writeVelocities(comptime t1: MotionType, comptime t2: MotionType, b: *Bodies, c: *const Constraint, v: Velocities) void {
-        const s = b.motions.slice();
-        const motion = b.rows.items(.motion);
+    fn writeVelocities(comptime t1: MotionType, comptime t2: MotionType, view: *const View, c: *const Constraint, v: Velocities) void {
         if (t1 == .dynamic) {
-            const m1 = motion[c.body1];
-            s.items(.linear_velocity)[m1] = bodies_impl.lockTranslation(v.linear1, s.items(.allowed_dofs)[m1]);
-            s.items(.angular_velocity)[m1] = v.angular1;
+            const m1 = view.motion[c.body1];
+            view.linear[m1] = bodies_impl.lockTranslation(v.linear1, view.dofs[m1]);
+            view.angular[m1] = v.angular1;
         }
         if (t2 == .dynamic) {
-            const m2 = motion[c.body2];
-            s.items(.linear_velocity)[m2] = bodies_impl.lockTranslation(v.linear2, s.items(.allowed_dofs)[m2]);
-            s.items(.angular_velocity)[m2] = v.angular2;
+            const m2 = view.motion[c.body2];
+            view.linear[m2] = bodies_impl.lockTranslation(v.linear2, view.dofs[m2]);
+            view.angular[m2] = v.angular2;
         }
     }
 
     /// 用上一步的冲量热启动；steps 收集岛里物体的迭代次数覆盖（上游 WarmStartVelocityConstraints）
     pub fn warmStart(m: *ContactManager, b: *Bodies, items: []const u32, ratio: f32, steps: ?*SolverSteps) void {
+        const view: View = .of(b);
         for (items) |ci| {
             const c = &m.constraints[ci];
             switch (c.parts) {
@@ -874,18 +881,18 @@ pub const ContactManager = struct {
                     const T = @TypeOf(p.*);
                     const t1 = T.type1;
                     const t2 = T.type2;
-                    var v = readVelocities(t1, t2, b, c);
+                    var v = readVelocities(t1, t2, &view, c);
                     var any = false;
-                    if (p.friction1.isActive() and p.friction1.warmStart(&v, c.inv_mass1, c.inv_mass2, c.tangent1, ratio)) any = true;
-                    if (p.friction2.isActive() and p.friction2.warmStart(&v, c.inv_mass1, c.inv_mass2, c.tangent2, ratio)) any = true;
+                    if (p.friction1.isActive() and p.friction1.warmStart(&v, c.inv_mass1, c.inv_mass2, c.tangent1Vec(), ratio)) any = true;
+                    if (p.friction2.isActive() and p.friction2.warmStart(&v, c.inv_mass1, c.inv_mass2, c.tangent2Vec(), ratio)) any = true;
                     if (p.angular_friction.isActive() and p.angular_friction.warmStart(&v, ratio)) any = true;
                     for (p.points[0..c.num_points]) |*wcp| {
-                        if (wcp.non_penetration.warmStart(&v, c.inv_mass1, c.inv_mass2, c.normal, ratio)) any = true;
+                        if (wcp.non_penetration.warmStart(&v, c.inv_mass1, c.inv_mass2, c.normalVec(), ratio)) any = true;
                     }
-                    if (any) writeVelocities(t1, t2, b, c, v);
+                    if (any) writeVelocities(t1, t2, &view, c, v);
                     if (steps) |st| {
-                        if (t1 == .dynamic) st.addBody(b, c.body1);
-                        if (t2 == .dynamic) st.addBody(b, c.body2);
+                        if (t1 == .dynamic) st.addBody(&view, c.body1);
+                        if (t2 == .dynamic) st.addBody(&view, c.body2);
                     }
                 },
             }
@@ -894,6 +901,7 @@ pub const ContactManager = struct {
 
     /// 一次速度迭代：先摩擦（上限用上一次迭代的法向冲量）、再转动摩擦、最后法向不穿透（最后解的最重要）。返回有没有加冲量
     pub fn solveVelocity(m: *ContactManager, b: *Bodies, items: []const u32) bool {
+        const view: View = .of(b);
         var any_applied = false;
         for (items) |ci| {
             const c = &m.constraints[ci];
@@ -902,7 +910,7 @@ pub const ContactManager = struct {
                     const T = @TypeOf(p.*);
                     const t1 = T.type1;
                     const t2 = T.type2;
-                    var v = readVelocities(t1, t2, b, c);
+                    var v = readVelocities(t1, t2, &view, c);
                     var any = false;
                     const linear_active = p.friction1.isActive() or p.friction2.isActive();
                     const angular_active = p.angular_friction.isActive();
@@ -918,8 +926,8 @@ pub const ContactManager = struct {
                         max_angular *= c.combined_friction;
                     }
                     if (linear_active) {
-                        var l1 = p.friction1.totalLambda(v, c.tangent1);
-                        var l2 = p.friction2.totalLambda(v, c.tangent2);
+                        var l1 = p.friction1.totalLambda(v, c.tangent1Vec());
+                        var l2 = p.friction2.totalLambda(v, c.tangent2Vec());
                         // 两个切向合起来超过摩擦锥就按比例缩回去
                         const total_sq = l1 * l1 + l2 * l2;
                         if (total_sq > max_linear * max_linear + std.math.floatMin(f32)) {
@@ -927,17 +935,17 @@ pub const ContactManager = struct {
                             l1 *= k;
                             l2 *= k;
                         }
-                        if (p.friction1.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.tangent1, l1)) any = true;
-                        if (p.friction2.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.tangent2, l2)) any = true;
+                        if (p.friction1.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.tangent1Vec(), l1)) any = true;
+                        if (p.friction2.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.tangent2Vec(), l2)) any = true;
                     }
-                    if (angular_active and p.angular_friction.solveVelocity(&v, c.normal, -max_angular, max_angular)) any = true;
+                    if (angular_active and p.angular_friction.solveVelocity(&v, c.normalVec(), -max_angular, max_angular)) any = true;
                     for (p.points[0..c.num_points]) |*wcp| {
                         // 接触只能推不能拉
-                        const total = @max(wcp.non_penetration.totalLambda(v, c.normal), 0);
-                        if (wcp.non_penetration.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.normal, total)) any = true;
+                        const total = @max(wcp.non_penetration.totalLambda(v, c.normalVec()), 0);
+                        if (wcp.non_penetration.applyLambda(&v, c.inv_mass1, c.inv_mass2, c.normalVec(), total)) any = true;
                     }
                     if (any) {
-                        writeVelocities(t1, t2, b, c, v);
+                        writeVelocities(t1, t2, &view, c, v);
                         any_applied = true;
                     }
                 },
@@ -964,6 +972,7 @@ pub const ContactManager = struct {
 
     /// 一次位置迭代：按当前位姿重算穿透，超过允许的穿透才推开（Baumgarte）；返回有没有动（上游 SolvePositionConstraints）
     pub fn solvePosition(m: *ContactManager, b: *Bodies, settings: *const PhysicsSettings, items: []const u32) bool {
+        const view: View = .of(b);
         var any_applied = false;
         const write = m.writeCache();
         for (items) |ci| {
@@ -973,23 +982,22 @@ pub const ContactManager = struct {
                     const T = @TypeOf(p.*);
                     const t1 = T.type1;
                     const t2 = T.type2;
-                    const rows = b.rows.slice();
                     // 位姿每个约束读一次（和上游一样：同一个流形里前面的点把物体挪了，后面的点仍按挪之前的算）
-                    const rot1 = rows.items(.rotation)[c.body1];
-                    const rot2 = rows.items(.rotation)[c.body2];
-                    const delta_com = math.cast(f32, rows.items(.position)[c.body1] - rows.items(.position)[c.body2]);
+                    const rot1 = view.rotation[c.body1];
+                    const rot2 = view.rotation[c.body2];
+                    const delta_com = math.cast(f32, view.position[c.body1] - view.position[c.body2]);
                     for (write.manifoldPoints(c.cached_manifold), p.points[0..c.num_points]) |ccp, *wcp| {
                         const r1 = rot1.rotate(ccp.position1);
                         const r2 = rot2.rotate(ccp.position2);
                         // 允许一点穿透（不然接触 / 不接触来回跳，缓存和热启动白费），一次最多修正 max_penetration_distance
-                        const separation = @max(math.dot(r2 - r1 - delta_com, c.normal) + settings.penetration_slop, -settings.max_penetration_distance);
+                        const separation = @max(math.dot(r2 - r1 - delta_com, c.normalVec()) + settings.penetration_slop, -settings.max_penetration_distance);
                         if (separation >= 0) continue;
-                        const inv_i1 = if (t1 == .dynamic) scaledMat(BodyMotion.of(b, c.body1).inverseInertia(rot1), c.inv_inertia_scale1) else zero_mat;
-                        const inv_i2 = if (t2 == .dynamic) scaledMat(BodyMotion.of(b, c.body2).inverseInertia(rot2), c.inv_inertia_scale2) else zero_mat;
-                        wcp.non_penetration.calculateProperties(c.inv_mass1, inv_i1, r1, c.inv_mass2, inv_i2, r2, c.normal, 0);
-                        if (wcp.non_penetration.positionStep(c.inv_mass1, c.inv_mass2, c.normal, separation, settings.baumgarte)) |s| {
-                            if (t1 == .dynamic) applyPositionStep(b, c.body1, s.position1, s.rotation1);
-                            if (t2 == .dynamic) applyPositionStep(b, c.body2, s.position2, s.rotation2);
+                        const inv_i1 = if (t1 == .dynamic) scaledMat(view.inverseInertia(c.body1, rot1), c.inv_inertia_scale1) else zero_mat;
+                        const inv_i2 = if (t2 == .dynamic) scaledMat(view.inverseInertia(c.body2, rot2), c.inv_inertia_scale2) else zero_mat;
+                        wcp.non_penetration.calculateProperties(c.inv_mass1, inv_i1, r1, c.inv_mass2, inv_i2, r2, c.normalVec(), 0);
+                        if (wcp.non_penetration.positionStep(c.inv_mass1, c.inv_mass2, c.normalVec(), separation, settings.baumgarte)) |s| {
+                            if (t1 == .dynamic) view.applyPositionStep(c.body1, s.position1, s.rotation1);
+                            if (t2 == .dynamic) view.applyPositionStep(c.body2, s.position2, s.rotation2);
                             any_applied = true;
                         }
                     }
@@ -1000,14 +1008,49 @@ pub const ContactManager = struct {
     }
 };
 
-/// 物体走一步：平移按自由度屏蔽，旋转按轴角（上游 AddPositionStep / AddRotationStep）
-fn applyPositionStep(b: *Bodies, index: u32, dp: Vec3, dr: Vec3) void {
-    const rows = b.rows.slice();
-    const m = rows.items(.motion)[index];
-    const dofs = b.motions.items(.allowed_dofs)[m];
-    rows.items(.position)[index] += math.cast(f64, bodies_impl.lockTranslation(dp, dofs));
-    rows.items(.rotation)[index] = bodies_impl.addRotationStep(rows.items(.rotation)[index], dr);
-}
+/// 解约束要用的列（每次调用取一次；循环里不再算 MultiArrayList 的字段位置）
+const View = struct {
+    /// 物体 → 运动行
+    motion: []const u32,
+    position: []Vec3d,
+    rotation: []Quat,
+    linear: []Vec3,
+    angular: []Vec3,
+    dofs: []const body_mod.AllowedDofs,
+    inertia_rotation: []const Quat,
+    inv_inertia_diagonal: []const Vec3,
+    velocity_steps: []const u8,
+    position_steps: []const u8,
+
+    fn of(b: *Bodies) View {
+        const rows = b.rows.slice();
+        const ms = b.motions.slice();
+        return .{
+            .motion = rows.items(.motion),
+            .position = rows.items(.position),
+            .rotation = rows.items(.rotation),
+            .linear = ms.items(.linear_velocity),
+            .angular = ms.items(.angular_velocity),
+            .dofs = ms.items(.allowed_dofs),
+            .inertia_rotation = ms.items(.inertia_rotation),
+            .inv_inertia_diagonal = ms.items(.inv_inertia_diagonal),
+            .velocity_steps = ms.items(.num_velocity_steps_override),
+            .position_steps = ms.items(.num_position_steps_override),
+        };
+    }
+
+    fn inverseInertia(v: *const View, body: u32, rotation: Quat) Mat4 {
+        const m = v.motion[body];
+        return bodies_impl.worldInverseInertia(rotation, v.inertia_rotation[m], v.inv_inertia_diagonal[m], v.dofs[m]);
+    }
+
+    /// 物体走一步：平移按自由度屏蔽，旋转按轴角（上游 AddPositionStep / AddRotationStep）
+    fn applyPositionStep(v: *const View, body: u32, dp: Vec3, dr: Vec3) void {
+        const m = v.motion[body];
+        v.position[body] += math.cast(f64, bodies_impl.lockTranslation(dp, v.dofs[m]));
+        v.rotation[body] = bodies_impl.addRotationStep(v.rotation[body], dr);
+    }
+};
 
 /// 只存 xyz 的旋转（先让 w ≥ 0）（上游 Quat::StoreFloat3）
 fn storeRotation(q: Quat) Vec3 {
@@ -1029,13 +1072,12 @@ pub const SolverSteps = struct {
     apply_default_velocity: bool = false,
     apply_default_position: bool = false,
 
-    pub fn addBody(s: *SolverSteps, b: *const Bodies, index: u32) void {
-        const m = b.rows.items(.motion)[index];
-        const ms = b.motions.slice();
-        const v = ms.items(.num_velocity_steps_override)[m];
+    fn addBody(s: *SolverSteps, view: *const View, index: u32) void {
+        const m = view.motion[index];
+        const v = view.velocity_steps[m];
         s.num_velocity_steps = @max(s.num_velocity_steps, v);
         s.apply_default_velocity = s.apply_default_velocity or v == 0;
-        const p = ms.items(.num_position_steps_override)[m];
+        const p = view.position_steps[m];
         s.num_position_steps = @max(s.num_position_steps, p);
         s.apply_default_position = s.apply_default_position or p == 0;
     }

@@ -14,6 +14,17 @@ fn If(comptime cond: bool, comptime T: type) type {
     return if (cond) T else void;
 }
 
+/// 存储用的三分量（12 字节；@Vector(3, f32) 占 16 字节。求解器每次迭代把所有约束读一遍，字节数直接决定速度）
+pub const F3 = [3]f32;
+
+pub inline fn vec(a: F3) Vec3 {
+    return a;
+}
+
+pub inline fn f3(v: Vec3) F3 {
+    return v;
+}
+
 /// 沿 world_space_axis 的约束（上游 ContactConstraintPart<Type1, Type2>）
 pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
     return struct {
@@ -22,10 +33,10 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
         effective_mass: f32 = 0,
         total_lambda: f32 = 0,
         bias: f32 = 0,
-        r1_plus_u_x_axis: If(t1 != .static, Vec3) = undefined,
-        inv_i1_r1_plus_u_x_axis: If(t1 == .dynamic, Vec3) = undefined,
-        r2_x_axis: If(t2 != .static, Vec3) = undefined,
-        inv_i2_r2_x_axis: If(t2 == .dynamic, Vec3) = undefined,
+        r1_plus_u_x_axis: If(t1 != .static, F3) = undefined,
+        inv_i1_r1_plus_u_x_axis: If(t1 == .dynamic, F3) = undefined,
+        r2_x_axis: If(t2 != .static, F3) = undefined,
+        inv_i2_r2_x_axis: If(t2 == .dynamic, F3) = undefined,
 
         pub fn deactivate(p: *Self) void {
             p.effective_mass = 0;
@@ -41,17 +52,21 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
             p.bias = bias;
             var inv_effective_mass: f32 = 0;
             if (t1 != .static) {
-                p.r1_plus_u_x_axis = math.cross(r1_plus_u, axis);
+                const a = math.cross(r1_plus_u, axis);
+                p.r1_plus_u_x_axis = a;
                 if (t1 == .dynamic) {
-                    p.inv_i1_r1_plus_u_x_axis = inv_i1.mulDir(p.r1_plus_u_x_axis);
-                    inv_effective_mass = inv_mass1 + math.dot(p.inv_i1_r1_plus_u_x_axis, p.r1_plus_u_x_axis);
+                    const ia = inv_i1.mulDir(a);
+                    p.inv_i1_r1_plus_u_x_axis = ia;
+                    inv_effective_mass = inv_mass1 + math.dot(ia, a);
                 }
             }
             if (t2 != .static) {
-                p.r2_x_axis = math.cross(r2, axis);
+                const a = math.cross(r2, axis);
+                p.r2_x_axis = a;
                 if (t2 == .dynamic) {
-                    p.inv_i2_r2_x_axis = inv_i2.mulDir(p.r2_x_axis);
-                    inv_effective_mass += inv_mass2 + math.dot(p.inv_i2_r2_x_axis, p.r2_x_axis);
+                    const ia = inv_i2.mulDir(a);
+                    p.inv_i2_r2_x_axis = ia;
+                    inv_effective_mass += inv_mass2 + math.dot(ia, a);
                 }
             }
             if (inv_effective_mass < std.math.floatMin(f32)) p.deactivate() else p.effective_mass = 1 / inv_effective_mass;
@@ -61,11 +76,11 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
             if (lambda == 0) return false;
             if (t1 == .dynamic) {
                 v.linear1 -= math.scale(axis, lambda * inv_mass1);
-                v.angular1 -= math.scale(p.inv_i1_r1_plus_u_x_axis, lambda);
+                v.angular1 -= math.scale(vec(p.inv_i1_r1_plus_u_x_axis), lambda);
             }
             if (t2 == .dynamic) {
                 v.linear2 += math.scale(axis, lambda * inv_mass2);
-                v.angular2 += math.scale(p.inv_i2_r2_x_axis, lambda);
+                v.angular2 += math.scale(vec(p.inv_i2_r2_x_axis), lambda);
             }
             return true;
         }
@@ -86,8 +101,8 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
                 axis * -v.linear2
             else
                 @compileError("static vs static");
-            if (t1 != .static) acc += p.r1_plus_u_x_axis * v.angular1;
-            if (t2 != .static) acc -= p.r2_x_axis * v.angular2;
+            if (t1 != .static) acc += vec(p.r1_plus_u_x_axis) * v.angular1;
+            if (t2 != .static) acc -= vec(p.r2_x_axis) * v.angular2;
             const jv = acc[0] + acc[1] + acc[2];
             // λ = -K⁻¹·(J·v + b)
             return p.total_lambda + p.effective_mass * (jv - p.bias);
@@ -112,11 +127,11 @@ pub fn AxisPart(comptime t1: MotionType, comptime t2: MotionType) type {
             var s: PositionStep = .{};
             if (t1 == .dynamic) {
                 s.position1 = math.scale(axis, -lambda * inv_mass1);
-                s.rotation1 = math.scale(p.inv_i1_r1_plus_u_x_axis, -lambda);
+                s.rotation1 = math.scale(vec(p.inv_i1_r1_plus_u_x_axis), -lambda);
             }
             if (t2 == .dynamic) {
                 s.position2 = math.scale(axis, lambda * inv_mass2);
-                s.rotation2 = math.scale(p.inv_i2_r2_x_axis, lambda);
+                s.rotation2 = math.scale(vec(p.inv_i2_r2_x_axis), lambda);
             }
             return s;
         }
@@ -131,8 +146,8 @@ pub fn AngularPart(comptime t1: MotionType, comptime t2: MotionType) type {
         effective_mass: f32 = 0,
         total_lambda: f32 = 0,
         bias: f32 = 0,
-        inv_i1_axis: If(t1 == .dynamic, Vec3) = undefined,
-        inv_i2_axis: If(t2 == .dynamic, Vec3) = undefined,
+        inv_i1_axis: If(t1 == .dynamic, F3) = undefined,
+        inv_i2_axis: If(t2 == .dynamic, F3) = undefined,
 
         pub fn deactivate(p: *Self) void {
             p.effective_mass = 0;
@@ -145,14 +160,16 @@ pub fn AngularPart(comptime t1: MotionType, comptime t2: MotionType) type {
 
         pub fn calculateProperties(p: *Self, inv_i1: Mat4, inv_i2: Mat4, axis: Vec3, bias: f32) void {
             p.bias = bias;
-            if (t1 == .dynamic) p.inv_i1_axis = inv_i1.mulDir(axis);
-            if (t2 == .dynamic) p.inv_i2_axis = inv_i2.mulDir(axis);
+            const ia1: Vec3 = if (t1 == .dynamic) inv_i1.mulDir(axis) else @splat(0);
+            const ia2: Vec3 = if (t2 == .dynamic) inv_i2.mulDir(axis) else @splat(0);
+            if (t1 == .dynamic) p.inv_i1_axis = ia1;
+            if (t2 == .dynamic) p.inv_i2_axis = ia2;
             const inv_effective_mass: f32 = if (t1 == .dynamic and t2 == .dynamic)
-                math.dot(axis, p.inv_i1_axis + p.inv_i2_axis)
+                math.dot(axis, ia1 + ia2)
             else if (t1 == .dynamic)
-                math.dot(axis, p.inv_i1_axis)
+                math.dot(axis, ia1)
             else if (t2 == .dynamic)
-                math.dot(axis, p.inv_i2_axis)
+                math.dot(axis, ia2)
             else
                 @compileError("static vs static");
             if (inv_effective_mass < std.math.floatMin(f32)) p.deactivate() else p.effective_mass = 1 / inv_effective_mass;
@@ -160,8 +177,8 @@ pub fn AngularPart(comptime t1: MotionType, comptime t2: MotionType) type {
 
         fn applyVelocityStep(p: Self, v: *Velocities, lambda: f32) bool {
             if (lambda == 0) return false;
-            if (t1 == .dynamic) v.angular1 -= math.scale(p.inv_i1_axis, lambda);
-            if (t2 == .dynamic) v.angular2 += math.scale(p.inv_i2_axis, lambda);
+            if (t1 == .dynamic) v.angular1 -= math.scale(vec(p.inv_i1_axis), lambda);
+            if (t2 == .dynamic) v.angular2 += math.scale(vec(p.inv_i2_axis), lambda);
             return true;
         }
 

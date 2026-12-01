@@ -82,6 +82,8 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         to_sleep: std.ArrayList(BodyId) = .empty,
         /// 上一次 step 里出的问题（缓存或约束满了，多出来的接触被丢掉）
         last_errors: UpdateErrors = .{},
+        /// 各阶段累计的耗时（基准和以后的性能面板用；调用方自己清零）
+        timings: StepTimings = .{},
 
         /// 原地初始化（宽相里有指回自己的指针）
         pub fn init(w: *Self, gpa: Allocator, io: std.Io, s: WorldSettings, bp_interface: BpInterface, ovb_filter: ObjectVsBp, pair_filter: PairFilter) !void {
@@ -267,31 +269,42 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 w.contacts.prepareStep();
                 const ctx: contacts_mod.StepContext = .{ .bodies = &w.bodies, .islands = &w.islands, .settings = &w.settings, .dt = step_dt, .gravity = w.gravity };
 
+                var lap: Lap = .start(w.broad_phase.io);
                 // 宽相的更新先准备（建新树），找碰撞对还在旧树上找，之后再换树（对的顺序和上游一样）
                 w.broad_phase.lockModifications();
                 const bp_state = w.broad_phase.updatePrepare(&w.bodies) catch |e| {
                     w.broad_phase.unlockModifications();
                     return e;
                 };
+                w.timings.broad_phase_update += lap.next();
                 // 这一步开始时活动的物体才受重力（这一步里被唤醒的不受）；重力在找碰撞之前（弹性要用新速度）
                 w.applyGravity(step_dt, w.bodies.num_active);
+                w.timings.gravity += lap.next();
                 w.findCollisions(ctx);
+                w.timings.collisions += lap.next();
                 w.broad_phase.updateFinalize(bp_state);
                 w.broad_phase.unlockModifications();
+                w.timings.broad_phase_update += lap.next();
 
                 try w.islands.finalize(arena, w.bodies.activeBodies(), w.contacts.num_constraints);
                 w.setIslandIndices();
+                w.timings.islands += lap.next();
                 // 热启动比例只在第一个子步补帧长变化
                 const ratio: f32 = if (!w.settings.constraint_warm_start) 0 else if (i == 0) w.warm_start_impulse_ratio else 1;
                 w.solveVelocityConstraints(ratio);
+                w.timings.solve_velocity += lap.next();
                 // 做连续碰撞检测的物体先不移动，扫掠找到最早的碰撞后再移
                 const ccd = try CcdStep.init(arena, w.bodies.num_active_ccd, w.bodies.num_active);
                 w.integrateVelocity(step_dt, ccd);
+                w.timings.integrate += lap.next();
                 w.findCcdContacts(ctx, ccd);
                 try w.resolveCcdContacts(arena, ccd);
                 w.contacts.finalizeContactCache();
+                w.timings.ccd_and_cache += lap.next();
                 w.solvePositionConstraints(step_dt, i == collision_steps - 1);
+                w.timings.solve_position += lap.next();
             }
+            w.timings.steps += 1;
         }
 
         /// 找碰撞（上游 JobFindCollisions 单线程时的顺序）：活动物体每 16 个一批到宽相里找物体对放进队列，
@@ -795,6 +808,41 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
 /// 和上游 Vec3::IsNearZero 的默认阈值一样
 const near_zero: f32 = 1.0e-12;
+
+/// 一步里各阶段累计的耗时（纳秒）
+pub const StepTimings = struct {
+    /// 宽相树的增量重建和换树
+    broad_phase_update: u64 = 0,
+    gravity: u64 = 0,
+    /// 找碰撞对 + 窄相 + 建接触约束
+    collisions: u64 = 0,
+    islands: u64 = 0,
+    solve_velocity: u64 = 0,
+    integrate: u64 = 0,
+    /// 连续碰撞检测和接触缓存轮换
+    ccd_and_cache: u64 = 0,
+    /// 位置求解、包围盒、睡眠
+    solve_position: u64 = 0,
+    steps: u32 = 0,
+};
+
+/// 分段计时
+const Lap = struct {
+    io: std.Io,
+    last: std.Io.Timestamp,
+
+    fn start(io: std.Io) Lap {
+        return .{ .io = io, .last = std.Io.Clock.awake.now(io) };
+    }
+
+    /// 上次到现在的纳秒数
+    fn next(l: *Lap) u64 {
+        const now = std.Io.Clock.awake.now(l.io);
+        const ns = l.last.durationTo(now).nanoseconds;
+        l.last = now;
+        return @intCast(@max(ns, 0));
+    }
+};
 
 /// 一个做连续碰撞检测的物体（上游 PhysicsUpdateContext::Step::CCDBody）
 const CcdBody = struct {
