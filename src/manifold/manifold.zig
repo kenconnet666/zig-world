@@ -8,6 +8,7 @@ const la = @import("linalg.zig");
 const impl_mod = @import("impl.zig");
 const mesh_gl = @import("mesh_gl.zig");
 const constructors = @import("constructors.zig");
+const csg = @import("csg.zig");
 const trig = @import("trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
@@ -15,6 +16,8 @@ const Vec3 = la.Vec3;
 const Mat3x4 = la.Mat3x4;
 
 pub const Error = impl_mod.Error;
+/// 布尔运算：并、差、交
+pub const OpType = @import("boolean3.zig").OpType;
 
 pub const Manifold = struct {
     impl: Impl,
@@ -93,6 +96,21 @@ pub const Manifold = struct {
     /// 是原始网格时它的网格编号，否则 -1
     pub fn originalId(m: *const Manifold) i32 {
         return m.impl.mesh_relation.original_id;
+    }
+
+    // ─── 布尔 ───
+
+    /// a op b（并时包围盒不重叠就直接合成）
+    pub fn boolean(a: *const Manifold, b: *const Manifold, op: OpType) Allocator.Error!Manifold {
+        return .{ .impl = try csg.batchBoolean(a.impl.gpa, &.{ &a.impl, &b.impl }, op) };
+    }
+
+    /// 一组网格做同一种布尔；差是第一个减去其余的。不相交的直接合成，相交的两两做
+    pub fn batchBoolean(gpa: Allocator, manifolds: []const *const Manifold, op: OpType) Allocator.Error!Manifold {
+        const impls = try gpa.alloc(*const Impl, manifolds.len);
+        defer gpa.free(impls);
+        for (impls, manifolds) |*p, m| p.* = &m.impl;
+        return .{ .impl = try csg.batchBoolean(gpa, impls, op) };
     }
 
     // ─── 变换 ───
@@ -181,4 +199,42 @@ test "Manifold：变换、镜像、旋转 90° 精确" {
     var o = try s.asOriginal();
     defer o.deinit();
     try testing.expect(o.originalId() > 0);
+}
+
+test "Manifold：布尔（并、差、交、不相交的合成、批量）" {
+    const gpa = testing.allocator;
+    var a = try Manifold.cube(gpa, .{ 1, 1, 1 }, true);
+    defer a.deinit();
+    var b0 = try Manifold.cube(gpa, .{ 1, 1, 1 }, true);
+    defer b0.deinit();
+    var b = try b0.translate(.{ 0.5, 0.5, 0.5 });
+    defer b.deinit();
+    var u = try a.boolean(&b, .add);
+    defer u.deinit();
+    try testing.expectEqual(Error.no_error, u.status());
+    try testing.expect(u.impl.isManifold());
+    try testing.expectApproxEqAbs(@as(f64, 2 - 0.125), u.volume(), 1e-12);
+    var d = try a.boolean(&b, .subtract);
+    defer d.deinit();
+    try testing.expectApproxEqAbs(@as(f64, 1 - 0.125), d.volume(), 1e-12);
+    try testing.expect(d.impl.isManifold());
+    var x = try a.boolean(&b, .intersect);
+    defer x.deinit();
+    try testing.expectApproxEqAbs(@as(f64, 0.125), x.volume(), 1e-12);
+    try testing.expectEqual(@as(usize, 8), x.numVert());
+    // 不相交：合成
+    var far = try b0.translate(.{ 5, 0, 0 });
+    defer far.deinit();
+    var two = try a.boolean(&far, .add);
+    defer two.deinit();
+    try testing.expectEqual(@as(usize, 16), two.numVert());
+    try testing.expectApproxEqAbs(@as(f64, 2), two.volume(), 1e-12);
+    // 批量：三个重叠的立方体并起来
+    var c = try b0.translate(.{ 0.25, -0.25, 0 });
+    defer c.deinit();
+    var all = try Manifold.batchBoolean(gpa, &.{ &a, &b, &c, &far }, .add);
+    defer all.deinit();
+    try testing.expect(all.impl.isManifold());
+    // 两块（far 不相交）：χ = 4，亏格 = 1 - 4 / 2 = -1
+    try testing.expectEqual(@as(i32, -1), all.genus());
 }

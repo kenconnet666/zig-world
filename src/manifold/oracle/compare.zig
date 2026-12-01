@@ -171,6 +171,230 @@ test "对照：三角化" {
     }
 }
 
+/// 两边各自按同样的步骤建一个网格
+const Pair = struct {
+    c: *cpp.Manifold,
+    z: mf.Manifold,
+
+    fn deinit(p: *Pair) void {
+        p.c.destroy();
+        p.z.deinit();
+    }
+    fn cube(size: [3]f64, center: bool) !Pair {
+        return .{ .c = cpp.Manifold.cube(size, center), .z = try mf.Manifold.cube(gpa, size, center) };
+    }
+    fn sphere(r: f64, seg: i32) !Pair {
+        return .{ .c = cpp.Manifold.sphere(r, seg), .z = try mf.Manifold.sphere(gpa, r, seg) };
+    }
+    fn cylinder(h: f64, lo: f64, hi: f64, seg: i32, center: bool) !Pair {
+        return .{ .c = cpp.Manifold.cylinder(h, lo, hi, seg, center), .z = try mf.Manifold.cylinder(gpa, h, lo, hi, seg, center) };
+    }
+    fn transform(p: *const Pair, t: [12]f64) !Pair {
+        return .{ .c = p.c.transform(t), .z = try p.z.transform(mf.linalg.Mat3x4.fromArray(t)) };
+    }
+    fn translate(p: *const Pair, v: [3]f64) !Pair {
+        return p.transform(.{ 1, 0, 0, 0, 1, 0, 0, 0, 1, v[0], v[1], v[2] });
+    }
+    fn boolean(a: *const Pair, b: *const Pair, op: mf.OpType) !Pair {
+        return .{ .c = a.c.boolean(b.c, @enumFromInt(@intFromEnum(op))), .z = try a.z.boolean(&b.z, op) };
+    }
+    fn expect(p: *const Pair, tol: f64) !void {
+        try expectSame(p.c, &p.z, tol);
+    }
+};
+
+test "对照：布尔（立方体、球、圆柱）" {
+    var a = try Pair.cube(.{ 1, 1, 1 }, true);
+    defer a.deinit();
+    var b0 = try Pair.cube(.{ 1, 1, 1 }, true);
+    defer b0.deinit();
+    var b = try b0.translate(.{ 0.5, 0.5, 0.5 });
+    defer b.deinit();
+    var s = try Pair.sphere(0.6, 32);
+    defer s.deinit();
+    var cyl = try Pair.cylinder(3, 0.3, -1, 24, true);
+    defer cyl.deinit();
+    var far = try b0.translate(.{ 5, 0, 0 });
+    defer far.deinit();
+    const cases = [_]struct { a: *const Pair, b: *const Pair }{
+        .{ .a = &a, .b = &b },
+        .{ .a = &a, .b = &s },
+        .{ .a = &s, .b = &cyl },
+        .{ .a = &a, .b = &cyl },
+        .{ .a = &a, .b = &far },
+        .{ .a = &a, .b = &a },
+    };
+    for (cases, 0..) |k, i| {
+        for ([_]mf.OpType{ .add, .subtract, .intersect }) |op| {
+            var r = try k.a.boolean(k.b, op);
+            defer r.deinit();
+            r.expect(1e-12) catch |e| {
+                std.debug.print("第 {d} 组、{t} 不一致\n", .{ i, op });
+                return e;
+            };
+        }
+    }
+}
+
+test "对照：布尔（旋转、链式）" {
+    var a = try Pair.cube(.{ 2, 2, 2 }, true);
+    defer a.deinit();
+    var b0 = try Pair.cube(.{ 1, 1, 3 }, true);
+    defer b0.deinit();
+    // 绕 z 转 30°，再绕 x 转一点
+    const c = @cos(std.math.pi / 6.0);
+    const sn = @sin(std.math.pi / 6.0);
+    var b = try b0.transform(.{ c, sn, 0, -sn, c, 0, 0, 0, 1, 0.3, 0.1, 0 });
+    defer b.deinit();
+    var d1 = try a.boolean(&b, .subtract);
+    defer d1.deinit();
+    try d1.expect(1e-12);
+    var s = try Pair.sphere(1.2, 48);
+    defer s.deinit();
+    var d2 = try d1.boolean(&s, .intersect);
+    defer d2.deinit();
+    try d2.expect(1e-12);
+    var d3 = try d2.boolean(&b, .add);
+    defer d3.deinit();
+    try d3.expect(1e-12);
+}
+
+test "对照：批量布尔" {
+    var a = try Pair.cube(.{ 1, 1, 1 }, true);
+    defer a.deinit();
+    var bs: [6]Pair = undefined;
+    var n: usize = 0;
+    defer for (bs[0..n]) |*p| p.deinit();
+    const offs = [_][3]f64{ .{ 0.5, 0.5, 0.5 }, .{ -0.4, 0.3, 0 }, .{ 3, 0, 0 }, .{ 3.5, 0.2, 0 }, .{ 0, -3, 0 }, .{ 0.1, 0.1, -0.6 } };
+    for (offs) |o| {
+        bs[n] = try a.translate(o);
+        n += 1;
+    }
+    var c_list: [7]*const cpp.Manifold = undefined;
+    var z_list: [7]*const mf.Manifold = undefined;
+    c_list[0] = a.c;
+    z_list[0] = &a.z;
+    for (bs[0..n], 1..) |*p, i| {
+        c_list[i] = p.c;
+        z_list[i] = &p.z;
+    }
+    for ([_]mf.OpType{ .add, .subtract, .intersect }) |op| {
+        const count: usize = if (op == .intersect) 3 else 7;
+        var r: Pair = .{ .c = cpp.Manifold.batchBoolean(c_list[0..count], @enumFromInt(@intFromEnum(op))), .z = try mf.Manifold.batchBoolean(gpa, z_list[0..count], op) };
+        defer r.deinit();
+        r.expect(1e-12) catch |e| {
+            std.debug.print("批量 {t} 不一致\n", .{op});
+            return e;
+        };
+    }
+}
+
+/// 带属性的立方体：每个三角形的角各一份属性（面编号、x / 2），合并表把位置一样的连起来
+fn propCube() !Pair {
+    var plain = try mf.Manifold.cube(gpa, .{ 1, 1, 1 }, true);
+    defer plain.deinit();
+    const m = try plain.meshGL(f64, -1);
+    defer m.deinit(gpa);
+    var props: std.ArrayList(f64) = .empty;
+    defer props.deinit(gpa);
+    var tris: std.ArrayList(u32) = .empty;
+    defer tris.deinit(gpa);
+    var from: std.ArrayList(u32) = .empty;
+    defer from.deinit(gpa);
+    var to: std.ArrayList(u32) = .empty;
+    defer to.deinit(gpa);
+    for (0..m.numVert()) |v| {
+        const p = m.position(v);
+        try props.appendSlice(gpa, &.{ p[0], p[1], p[2], -1, -1 });
+    }
+    for (0..m.numTri()) |t| {
+        const v = m.tri_verts[3 * t ..][0..3];
+        const n = mf.linalg.cross(m.position(v[1]) - m.position(v[0]), m.position(v[2]) - m.position(v[0]));
+        const face = n[0] + 2 * n[1] + 3 * n[2];
+        for (v) |vi| {
+            const idx: u32 = @intCast(props.items.len / 5);
+            const p = m.position(vi);
+            try props.appendSlice(gpa, &.{ p[0], p[1], p[2], face, p[0] / 2 });
+            try tris.append(gpa, idx);
+            try from.append(gpa, idx);
+            try to.append(gpa, vi);
+        }
+    }
+    const mesh: mf.MeshGL64 = .{ .num_prop = 5, .vert_properties = props.items, .tri_verts = tris.items, .merge_from_vert = from.items, .merge_to_vert = to.items };
+    return .{ .c = cpp.Manifold.fromMeshGL(5, props.items, tris.items, from.items, to.items), .z = try mf.Manifold.fromMeshGL(gpa, f64, mesh) };
+}
+
+/// 导出的 MeshGL 一样（属性、三角形、合并表、分段；原始网格编号两边不是同一个计数器，只比个数）
+fn expectSameMeshGL(p: *const Pair, tol: f64) !void {
+    try p.expect(tol);
+    const cm = try p.c.meshGL(gpa);
+    defer cm.deinit(gpa);
+    const zm = try p.z.meshGL(f64, -1);
+    defer zm.deinit(gpa);
+    try testing.expectEqual(cm.num_prop, zm.num_prop);
+    try testing.expectEqual(cm.props.len, zm.vert_properties.len);
+    for (cm.props, zm.vert_properties, 0..) |a, b, i| {
+        if (@abs(a - b) > tol) {
+            std.debug.print("属性 {d}（顶点 {d}）不同：C++ {d}，Zig {d}\n", .{ i, i / cm.num_prop, a, b });
+            return error.TestExpectedEqual;
+        }
+    }
+    try testing.expectEqualSlices(u32, cm.tris, zm.tri_verts);
+    try testing.expectEqualSlices(u32, cm.merge_from, zm.merge_from_vert);
+    try testing.expectEqualSlices(u32, cm.merge_to, zm.merge_to_vert);
+    try testing.expectEqualSlices(u32, cm.run_index, zm.run_index);
+    try testing.expectEqual(cm.run_original_id.len, zm.run_original_id.len);
+}
+
+test "对照：属性（导入、布尔、变换）" {
+    var a = try propCube();
+    defer a.deinit();
+    try expectSameMeshGL(&a, 0);
+    var s = try Pair.sphere(0.65, 24);
+    defer s.deinit();
+    for ([_]mf.OpType{ .add, .subtract, .intersect }) |op| {
+        var r = try a.boolean(&s, op);
+        defer r.deinit();
+        expectSameMeshGL(&r, 1e-12) catch |e| {
+            std.debug.print("属性 + {t} 不一致\n", .{op});
+            return e;
+        };
+    }
+    // 两个都带属性
+    var b = try a.translate(.{ 0.3, 0.4, 0.2 });
+    defer b.deinit();
+    var u = try a.boolean(&b, .add);
+    defer u.deinit();
+    try expectSameMeshGL(&u, 1e-12);
+    // 旋转（行列式为正）
+    var r = try a.transform(.{ 0, 1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0 });
+    defer r.deinit();
+    try expectSameMeshGL(&r, 0);
+}
+
+test "对照：带属性的镜像（FlipTris）" {
+    var a = try propCube();
+    defer a.deinit();
+    var m = try a.transform(.{ -1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
+    defer m.deinit();
+    // 镜像后每个属性顶点的位置属性（第 5 个数是原来的 x / 2）应该等于 -镜像后的 x / 2
+    const cm = try m.c.meshGL(gpa);
+    defer cm.deinit(gpa);
+    const zm = try m.z.meshGL(f64, -1);
+    defer zm.deinit(gpa);
+    var c_bad: usize = 0;
+    var z_bad: usize = 0;
+    for (0..cm.props.len / 5) |v| {
+        if (cm.props[5 * v + 4] != -cm.props[5 * v] / 2) c_bad += 1;
+    }
+    for (0..zm.numVert()) |v| {
+        if (zm.vert_properties[5 * v + 4] != -zm.vert_properties[5 * v] / 2) z_bad += 1;
+    }
+    // 上游的 FlipTris 把属性顶点留在反向后的半边上，对不上（实测 16 个）；我们修了
+    try testing.expect(c_bad > 0);
+    try testing.expectEqual(@as(usize, 0), z_bad);
+}
+
 fn toVec2(p: cpp.Polygons) ![][]mf.linalg.Vec2 {
     const out = try gpa.alloc([]mf.linalg.Vec2, p.len);
     for (p, out) |poly, *o| {

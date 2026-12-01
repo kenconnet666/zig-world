@@ -60,8 +60,54 @@ mf_manifold *mf_revolve(const double *xy, const uint32_t *contour_sizes, uint32_
 	return wrap(Manifold::Revolve(polygons(xy, contour_sizes, num_contours), segments, degrees));
 }
 
+/// 带属性的 MeshGL64（每个顶点 num_prop 个数，前三个是位置）+ 合并表
+mf_manifold *mf_from_meshgl(uint32_t num_prop, const double *props, uint32_t num_verts, const uint32_t *tris, uint32_t num_tris, const uint32_t *merge_from, const uint32_t *merge_to, uint32_t num_merge)
+{
+	MeshGL64 mesh;
+	mesh.numProp = num_prop;
+	mesh.vertProperties.assign(props, props + size_t(num_prop) * num_verts);
+	mesh.triVerts.assign(tris, tris + 3 * size_t(num_tris));
+	mesh.mergeFromVert.assign(merge_from, merge_from + num_merge);
+	mesh.mergeToVert.assign(merge_to, merge_to + num_merge);
+	return wrap(Manifold(mesh));
+}
+
+/// 导出的 MeshGL64 各数组的长度：属性个数、顶点、三角形、合并对、段数
+void mf_meshgl_sizes(const mf_manifold *m, uint32_t *sizes)
+{
+	MeshGL64 mesh = get(m).GetMeshGL64();
+	sizes[0] = uint32_t(mesh.numProp);
+	sizes[1] = uint32_t(mesh.NumVert());
+	sizes[2] = uint32_t(mesh.NumTri());
+	sizes[3] = uint32_t(mesh.mergeFromVert.size());
+	sizes[4] = uint32_t(mesh.runOriginalID.size());
+}
+
+/// 导出 MeshGL64（数组长度见 mf_meshgl_sizes；run_index 比段数多一个）
+void mf_get_meshgl(const mf_manifold *m, double *props, uint32_t *tris, uint32_t *merge_from, uint32_t *merge_to, uint32_t *run_index, uint32_t *run_original_id)
+{
+	MeshGL64 mesh = get(m).GetMeshGL64();
+	for (size_t i = 0; i < mesh.vertProperties.size(); ++i) props[i] = mesh.vertProperties[i];
+	for (size_t i = 0; i < mesh.triVerts.size(); ++i) tris[i] = uint32_t(mesh.triVerts[i]);
+	for (size_t i = 0; i < mesh.mergeFromVert.size(); ++i)
+	{
+		merge_from[i] = uint32_t(mesh.mergeFromVert[i]);
+		merge_to[i] = uint32_t(mesh.mergeToVert[i]);
+	}
+	for (size_t i = 0; i < mesh.runIndex.size(); ++i) run_index[i] = uint32_t(mesh.runIndex[i]);
+	for (size_t i = 0; i < mesh.runOriginalID.size(); ++i) run_original_id[i] = uint32_t(mesh.runOriginalID[i]);
+}
+
 /// 0 并、1 差、2 交
 mf_manifold *mf_boolean(const mf_manifold *a, const mf_manifold *b, int op) { return wrap(get(a).Boolean(get(b), OpType(op))); }
+
+/// 一组网格做同一种布尔（差：第一个减去其余的）
+mf_manifold *mf_batch_boolean(const mf_manifold *const *list, uint32_t n, int op)
+{
+	std::vector<Manifold> ms;
+	for (uint32_t i = 0; i < n; ++i) ms.push_back(get(list[i]));
+	return wrap(Manifold::BatchBoolean(ms, OpType(op)));
+}
 
 /// 3×4 列主序变换（12 个数：三列旋转缩放 + 平移）
 mf_manifold *mf_transform(const mf_manifold *m, const double *mat)

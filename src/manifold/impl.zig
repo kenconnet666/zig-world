@@ -244,6 +244,11 @@ pub fn reserveIds(n: u32) i32 {
     return @intCast(mesh_id_counter.fetchAdd(n, .monotonic));
 }
 
+/// 下一个要发的网格编号（比现有的都大；布尔和合成用它做偏移，把不同输入的编号分开）
+pub fn peekNextId() i32 {
+    return @intCast(mesh_id_counter.load(.monotonic));
+}
+
 /// 并查集（路径减半）
 pub const DisjointSets = struct {
     parent: []i32,

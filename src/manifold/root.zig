@@ -3,6 +3,7 @@
 pub const linalg = @import("linalg.zig");
 pub const Manifold = @import("manifold.zig").Manifold;
 pub const Error = @import("manifold.zig").Error;
+pub const OpType = @import("manifold.zig").OpType;
 pub const rotation = @import("manifold.zig").rotation;
 pub const MeshGL = @import("mesh_gl.zig").MeshGL;
 pub const MeshGL64 = @import("mesh_gl.zig").MeshGL64;
@@ -25,4 +26,8 @@ test {
     _ = @import("subdivision.zig");
     _ = @import("constructors.zig");
     _ = @import("manifold.zig");
+    _ = @import("boolean3.zig");
+    _ = @import("boolean_result.zig");
+    _ = @import("face_op.zig");
+    _ = @import("csg.zig");
 }

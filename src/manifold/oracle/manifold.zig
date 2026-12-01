@@ -10,6 +10,10 @@ extern fn mf_cylinder(height: f64, radius_low: f64, radius_high: f64, segments: 
 extern fn mf_extrude(xy: [*]const f64, contour_sizes: [*]const u32, num_contours: u32, height: f64, divisions: c_int, twist_degrees: f64, scale_x: f64, scale_y: f64) *Manifold;
 extern fn mf_revolve(xy: [*]const f64, contour_sizes: [*]const u32, num_contours: u32, segments: c_int, degrees: f64) *Manifold;
 extern fn mf_boolean(a: *const Manifold, b: *const Manifold, op: c_int) *Manifold;
+extern fn mf_batch_boolean(list: [*]const *const Manifold, n: u32, op: c_int) *Manifold;
+extern fn mf_from_meshgl(num_prop: u32, props: [*]const f64, num_verts: u32, tris: [*]const u32, num_tris: u32, merge_from: [*]const u32, merge_to: [*]const u32, num_merge: u32) *Manifold;
+extern fn mf_meshgl_sizes(m: *const Manifold, sizes: *[5]u32) void;
+extern fn mf_get_meshgl(m: *const Manifold, props: [*]f64, tris: [*]u32, merge_from: [*]u32, merge_to: [*]u32, run_index: [*]u32, run_original_id: [*]u32) void;
 extern fn mf_transform(m: *const Manifold, mat: *const [12]f64) *Manifold;
 extern fn mf_status(m: *const Manifold) c_int;
 extern fn mf_num_vert(m: *const Manifold) u32;
@@ -65,6 +69,26 @@ pub const Mesh = struct {
     }
 };
 
+/// 导出的 MeshGL64（带属性、合并表、分段）
+pub const MeshGL = struct {
+    num_prop: u32,
+    props: []f64,
+    tris: []u32,
+    merge_from: []u32,
+    merge_to: []u32,
+    run_index: []u32,
+    run_original_id: []u32,
+
+    pub fn deinit(m: MeshGL, gpa: std.mem.Allocator) void {
+        gpa.free(m.props);
+        gpa.free(m.tris);
+        gpa.free(m.merge_from);
+        gpa.free(m.merge_to);
+        gpa.free(m.run_index);
+        gpa.free(m.run_original_id);
+    }
+};
+
 pub const Manifold = opaque {
     pub fn destroy(m: *Manifold) void {
         mf_destroy(m);
@@ -97,6 +121,28 @@ pub const Manifold = opaque {
     pub fn boolean(a: *const Manifold, b: *const Manifold, op: OpType) *Manifold {
         return mf_boolean(a, b, @intFromEnum(op));
     }
+    pub fn batchBoolean(list: []const *const Manifold, op: OpType) *Manifold {
+        return mf_batch_boolean(list.ptr, @intCast(list.len), @intFromEnum(op));
+    }
+    /// 带属性的网格：props 每 num_prop 个一个顶点
+    pub fn fromMeshGL(num_prop: u32, props: []const f64, tris: []const u32, merge_from: []const u32, merge_to: []const u32) *Manifold {
+        return mf_from_meshgl(num_prop, props.ptr, @intCast(props.len / num_prop), tris.ptr, @intCast(tris.len / 3), merge_from.ptr, merge_to.ptr, @intCast(merge_from.len));
+    }
+    pub fn meshGL(m: *const Manifold, gpa: std.mem.Allocator) !MeshGL {
+        var s: [5]u32 = undefined;
+        mf_meshgl_sizes(m, &s);
+        const out: MeshGL = .{
+            .num_prop = s[0],
+            .props = try gpa.alloc(f64, @as(usize, s[0]) * s[1]),
+            .tris = try gpa.alloc(u32, 3 * @as(usize, s[2])),
+            .merge_from = try gpa.alloc(u32, s[3]),
+            .merge_to = try gpa.alloc(u32, s[3]),
+            .run_index = try gpa.alloc(u32, s[4] + 1),
+            .run_original_id = try gpa.alloc(u32, s[4]),
+        };
+        mf_get_meshgl(m, out.props.ptr, out.tris.ptr, out.merge_from.ptr, out.merge_to.ptr, out.run_index.ptr, out.run_original_id.ptr);
+        return out;
+    }
     /// 3×4 列主序（三列旋转缩放 + 平移）
     pub fn transform(m: *const Manifold, mat: [12]f64) *Manifold {
         return mf_transform(m, &mat);
@@ -119,10 +165,13 @@ pub const Manifold = opaque {
     pub fn surfaceArea(m: *const Manifold) f64 {
         return mf_surface_area(m);
     }
+    /// 导出的网格只带位置（有属性时是 MeshGL 的顶点：位置一样、属性不同的拆开）
     pub fn mesh(m: *const Manifold, gpa: std.mem.Allocator) !Mesh {
-        const verts = try gpa.alloc([3]f64, m.numVert());
+        var s: [5]u32 = undefined;
+        mf_meshgl_sizes(m, &s);
+        const verts = try gpa.alloc([3]f64, s[1]);
         errdefer gpa.free(verts);
-        const tris = try gpa.alloc([3]u32, m.numTri());
+        const tris = try gpa.alloc([3]u32, s[2]);
         mf_get_mesh(m, @ptrCast(verts.ptr), @ptrCast(tris.ptr));
         return .{ .verts = verts, .tris = tris };
     }
