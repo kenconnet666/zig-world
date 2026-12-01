@@ -210,38 +210,64 @@ const Report = struct {
     contact_events: usize = 0,
 };
 
+/// 两边同样的世界：物体按同样的顺序建，编号一样。desc 要比 Worlds 活得久（过滤器引用它）
+const Worlds = struct {
+    cw: *jolt.World,
+    zw: ZigWorld,
+    cids: []jolt.Body,
+    zids: []BodyId,
+
+    fn init(ws: *Worlds, desc: *const jolt.WorldDesc, bodies: []const jolt.BodyDesc) !void {
+        try jolt.init(.{ .allocator = gpa, .worker_threads = 0 });
+        errdefer jolt.deinit();
+        ws.cw = try jolt.World.create(desc.*);
+        errdefer ws.cw.destroy();
+        const n = bodies.len;
+        ws.cids = try gpa.alloc(jolt.Body, n);
+        errdefer gpa.free(ws.cids);
+        try testing.expectEqual(n, ws.cw.addBodies(bodies, ws.cids));
+
+        try ws.zw.init(gpa, testing.io, .{ .max_bodies = desc.max_bodies, .num_broad_phase_layers = desc.broad_phase_layer_count }, .{ .desc = desc }, .{ .desc = desc }, .{ .desc = desc });
+        errdefer ws.zw.deinit();
+        ws.zw.gravity = desc.gravity;
+        ws.zids = try gpa.alloc(BodyId, n);
+        errdefer gpa.free(ws.zids);
+        // 和 jw_world_add_bodies 一样：按顺序建，静态的一批不唤醒，其余的一批唤醒
+        var fixed: std.ArrayList(BodyId) = .empty;
+        defer fixed.deinit(gpa);
+        var moving: std.ArrayList(BodyId) = .empty;
+        defer moving.deinit(gpa);
+        for (bodies, ws.zids) |d, *id| {
+            const shape = try shapeOf(d);
+            defer shape.release();
+            id.* = try ws.zw.createBody(settingsOf(d, shape));
+            try (if (d.motion == .static) &fixed else &moving).append(gpa, id.*);
+        }
+        try ws.zw.addBodies(fixed.items, .dont_activate);
+        try ws.zw.addBodies(moving.items, .activate);
+        // 编号（下标 + 序号）两边一样
+        for (ws.cids, ws.zids) |c, z| try testing.expectEqual(@intFromEnum(c), z.raw());
+    }
+
+    fn deinit(ws: *Worlds) void {
+        gpa.free(ws.zids);
+        ws.zw.deinit();
+        gpa.free(ws.cids);
+        ws.cw.destroy();
+        jolt.deinit();
+    }
+};
+
 /// 两边各建一个世界跑同样的场景，每步比较
 fn run(s: Scenario) !Report {
-    try jolt.init(.{ .allocator = gpa, .worker_threads = 0 });
-    defer jolt.deinit();
-    const cw = try jolt.World.create(s.desc);
-    defer cw.destroy();
+    var ws: Worlds = undefined;
+    try ws.init(&s.desc, s.bodies);
+    defer ws.deinit();
+    const cw = ws.cw;
+    const zw = &ws.zw;
+    const cids = ws.cids;
+    const zids = ws.zids;
     const n = s.bodies.len;
-    const cids = try gpa.alloc(jolt.Body, n);
-    defer gpa.free(cids);
-    try testing.expectEqual(n, cw.addBodies(s.bodies, cids));
-
-    var zw: ZigWorld = undefined;
-    try zw.init(gpa, testing.io, .{ .max_bodies = s.desc.max_bodies, .num_broad_phase_layers = s.desc.broad_phase_layer_count }, .{ .desc = &s.desc }, .{ .desc = &s.desc }, .{ .desc = &s.desc });
-    defer zw.deinit();
-    zw.gravity = s.desc.gravity;
-    const zids = try gpa.alloc(BodyId, n);
-    defer gpa.free(zids);
-    // 和 jw_world_add_bodies 一样：按顺序建，静态的一批不唤醒，其余的一批唤醒
-    var fixed: std.ArrayList(BodyId) = .empty;
-    defer fixed.deinit(gpa);
-    var moving: std.ArrayList(BodyId) = .empty;
-    defer moving.deinit(gpa);
-    for (s.bodies, zids) |d, *id| {
-        const shape = try shapeOf(d);
-        defer shape.release();
-        id.* = try zw.createBody(settingsOf(d, shape));
-        try (if (d.motion == .static) &fixed else &moving).append(gpa, id.*);
-    }
-    try zw.addBodies(fixed.items, .dont_activate);
-    try zw.addBodies(moving.items, .activate);
-    // 编号（下标 + 序号）两边一样
-    for (cids, zids) |c, z| try testing.expectEqual(@intFromEnum(c), z.raw());
     for (s.constraints) |c| {
         _ = try cw.addConstraint(c.desc, if (c.body1) |i| cids[i] else .invalid, cids[c.body2]);
         const id = try zw.addConstraint(constraintOf(c.desc), if (c.body1) |i| zids[i] else .invalid, zids[c.body2]);
@@ -698,4 +724,96 @@ test "对照：大堆方块（一个大岛，拆分求解）" {
     }
     // 实测：前 3 步逐位相同（拆成 6 组 + 不并行的一组），之后位置最多 6.9e-6 米、速度 6.5e-5，约 35 步整堆入睡，活动顺序每步一样
     _ = try run(.{ .desc = .{ .max_bodies = 300 }, .bodies = &bodies, .steps = 60, .tolerance = 2e-5, .velocity_tolerance = 1e-3 });
+}
+
+test "对照：世界查询（最近的射线命中、球扫掠、球碰撞的全部命中）" {
+    const npq = physics.narrow_phase_query;
+    const query = physics.shape.query;
+    var bodies: [65]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    randomBodies(bodies[1..], 5, 2, 2);
+    for (bodies[1..]) |*d| d.position[1] += 2;
+    const desc: jolt.WorldDesc = .{ .max_bodies = 128 };
+    var ws: Worlds = undefined;
+    try ws.init(&desc, &bodies);
+    defer ws.deinit();
+    // 走几步，物体有了旋转和移动（两边的位姿差 1e-6 量级）
+    for (0..10) |_| {
+        try ws.cw.step(1.0 / 60.0, 1);
+        try ws.zw.step(1.0 / 60.0, 1);
+    }
+    const q = ws.zw.narrowPhaseQuery();
+    var prng: std.Random.DefaultPrng = .init(9);
+    const rnd = prng.random();
+    var counts: [3]usize = .{ 0, 0, 0 };
+    var c_hits: [64]jolt.QueryHit = undefined;
+    for (0..400) |_| {
+        const origin: [3]f64 = .{ rnd.float(f64) * 40 - 5, rnd.float(f64) * 30, rnd.float(f64) * 40 - 5 };
+        const dir: [3]f32 = math.scale(math.normalize(math.Vec3{ rnd.float(f32) - 0.5, rnd.float(f32) - 0.5, rnd.float(f32) - 0.5 }), 40);
+
+        // 射线
+        const cr = ws.cw.castRay(origin, dir);
+        var zr: query.RayCastResult = .{};
+        const zhit = q.castRay(.{ .origin = origin, .direction = dir }, &zr, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies);
+        try testing.expectEqual(cr != null, zhit);
+        if (cr) |c| {
+            counts[0] += 1;
+            try testing.expectEqual(c.body, zr.body.raw());
+            try testing.expectEqual(c.sub_shape, zr.sub_shape_id.value);
+            try testing.expectApproxEqAbs(c.fraction, zr.fraction, 1e-5);
+        }
+
+        // 球扫掠
+        const radius = 0.3 + rnd.float(f32) * 0.7;
+        const sphere = try Shape.create(gpa, .{ .sphere = .{ .radius = radius } });
+        defer sphere.release();
+        const cs = ws.cw.castSphere(radius, origin, dir);
+        var zs: query.ClosestHit(physics.collision.ShapeCastResult) = .{};
+        q.castShape(.{ .shape = sphere, .position_com = origin, .direction = dir }, .{}, origin, &zs, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies, physics.shape.no_filter);
+        try testing.expectEqual(cs != null, zs.hit != null);
+        if (cs) |c| {
+            counts[1] += 1;
+            const z = zs.hit.?;
+            try testing.expectEqual(c.body, z.contact.body2.raw());
+            try testing.expectEqual(c.sub_shape, z.contact.sub_shape_id2.value);
+            try testing.expectApproxEqAbs(c.fraction, z.fraction, 1e-4);
+            try expectHitClose(c, z.contact);
+        }
+
+        // 球碰撞（放在射线中点附近，大一点好碰到东西）
+        const center: [3]f64 = .{ origin[0] + dir[0] * 0.5, origin[1] + dir[1] * 0.5, origin[2] + dir[2] * 0.5 };
+        const big = try Shape.create(gpa, .{ .sphere = .{ .radius = radius * 4 } });
+        defer big.release();
+        const n = ws.cw.collideSphere(radius * 4, center, 0.1, &c_hits);
+        try testing.expect(n <= c_hits.len);
+        var all: query.AllHits(physics.collision.CollideShapeResult) = .init(gpa);
+        defer all.deinit();
+        q.collideShape(big, @splat(1), center, .identity, .{ .max_separation_distance = 0.1 }, center, &all, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies, physics.shape.no_filter);
+        std.sort.pdq(physics.collision.CollideShapeResult, all.hits.items, {}, struct {
+            fn lt(_: void, a: physics.collision.CollideShapeResult, b: physics.collision.CollideShapeResult) bool {
+                if (a.body2.raw() != b.body2.raw()) return a.body2.raw() < b.body2.raw();
+                return a.sub_shape_id2.value < b.sub_shape_id2.value;
+            }
+        }.lt);
+        try testing.expectEqual(n, all.hits.items.len);
+        for (c_hits[0..n], all.hits.items) |c, z| {
+            counts[2] += 1;
+            try testing.expectEqual(c.body, z.body2.raw());
+            try testing.expectEqual(c.sub_shape, z.sub_shape_id2.value);
+            try expectHitClose(c, z);
+        }
+    }
+    // 实测命中数：射线 135、扫掠 159、碰撞 90，物体和子形状逐个相同
+    for (counts) |c| try testing.expect(c > 50);
+}
+
+/// 碰撞 / 扫掠命中的几何：穿透深度、法线、物体表面上的接触点
+fn expectHitClose(c: jolt.QueryHit, z: physics.collision.CollideShapeResult) !void {
+    try testing.expectApproxEqAbs(c.penetration_depth, z.penetration_depth, 1e-3);
+    const n: [3]f32 = -math.normalize(z.penetration_axis);
+    const p: [3]f32 = z.contact_point_on2;
+    for (0..3) |k| {
+        try testing.expectApproxEqAbs(c.normal[k], n[k], 1e-3);
+        try testing.expectApproxEqAbs(c.point[k], p[k], 1e-3);
+    }
 }

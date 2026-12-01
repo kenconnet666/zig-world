@@ -39,6 +39,7 @@ const bodies_impl = @import("body/bodies.zig");
 const ContactManager = contacts_mod.ContactManager;
 const ContactManifold = contacts_mod.ContactManifold;
 const ContactListener = contacts_mod.ContactListener;
+const NarrowPhaseQuery = @import("narrow_phase_query.zig").NarrowPhaseQuery;
 const contact_listener_mod = @import("constraints/contact_listener.zig");
 const Allocator = std.mem.Allocator;
 const Mat4 = math.Mat4;
@@ -270,6 +271,23 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         /// 句柄还有效时的约束（改开关、马达、限位等；指针在下一次 addConstraint 前有效）
         pub fn constraint(w: *Self, id: ConstraintId) ?*Constraint {
             return w.constraints.get(id);
+        }
+
+        // ── 查询 ──
+
+        /// 世界查询（射线、点、形状碰撞、形状扫掠）；在两步之间用
+        pub fn narrowPhaseQuery(w: *const Self) NarrowPhaseQuery {
+            return .{ .broad_phase = &w.broad_phase, .bodies = &w.bodies };
+        }
+
+        /// 对象层 layer 能碰的宽相层（上游 DefaultBroadPhaseLayerFilter）
+        pub fn broadPhaseLayerFilter(w: *const Self, layer: broadphase.ObjectLayer) LayerBpFilter {
+            return .{ .ovb = w.ovb_filter, .layer = layer };
+        }
+
+        /// 对象层 layer 能碰的对象层（上游 DefaultObjectLayerFilter）
+        pub fn objectLayerFilter(w: *const Self, layer: broadphase.ObjectLayer) LayerObjectFilter {
+            return .{ .pair = w.pair_filter, .layer = layer };
         }
 
         // ── 接触事件 ──
@@ -1768,6 +1786,70 @@ test "世界：接触事件（落地报添加、之后持续、弹开报移除�
     }
     try testing.expect(w.position(ghost)[1] < -2);
     try testing.expect(bounced and bouncy_top > 2.7);
+}
+
+test "世界：查询（射线最近 / 全部、点、形状碰撞、形状扫掠、按层和物体过滤）" {
+    const npq = @import("narrow_phase_query.zig");
+    const shape_mod = @import("shape/root.zig");
+    const box_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.5) } });
+    defer box_shape.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 16);
+    defer w.deinit();
+    // x 轴上一排盒子：静态层 0 在 x = 2，动态层 1 在 x = 4、6
+    const a = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 2, 0, 0 }, .motion_type = .static, .object_layer = 0 }, .dont_activate);
+    const b = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 4, 0, 0 }, .object_layer = 1 }, .dont_activate);
+    const c = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 6, 0, 0 }, .object_layer = 1 }, .dont_activate);
+    const q = w.narrowPhaseQuery();
+    const ray: collision.RayCastD = .{ .origin = .{ 0, 0, 0 }, .direction = .{ 10, 0, 0 } };
+
+    // 最近的是 a，进入点 x = 1.5
+    var hit: query.RayCastResult = .{};
+    try testing.expect(q.castRay(ray, &hit, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies));
+    try testing.expect(hit.body.eql(a));
+    try testing.expectApproxEqAbs(@as(f32, 0.15), hit.fraction, 1e-6);
+    // 只要层 1：是 b；再忽略 b：是 c
+    const only_moving = struct {
+        pub fn shouldCollide(_: @This(), layer: broadphase.ObjectLayer) bool {
+            return layer == 1;
+        }
+    }{};
+    hit = .{};
+    _ = q.castRay(ray, &hit, npq.all_broad_phase_layers, only_moving, npq.all_bodies);
+    try testing.expect(hit.body.eql(b));
+    hit = .{};
+    _ = q.castRay(ray, &hit, npq.all_broad_phase_layers, only_moving, npq.IgnoreSingleBody{ .body = b });
+    try testing.expect(hit.body.eql(c));
+
+    // 全部命中：三个
+    var all: query.AllHits(query.RayCastResult) = .init(testing.allocator);
+    defer all.deinit();
+    q.castRayAll(ray, .{}, &all, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies, shape_mod.no_filter);
+    try testing.expectEqual(@as(usize, 3), all.hits.items.len);
+
+    // 点在 b 里
+    var points: query.AllHits(query.CollidePointResult) = .init(testing.allocator);
+    defer points.deinit();
+    q.collidePoint(.{ 4.2, 0.1, 0 }, &points, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies, shape_mod.no_filter);
+    try testing.expectEqual(@as(usize, 1), points.hits.items.len);
+    try testing.expect(points.hits.items[0].body.eql(b));
+
+    // 半径 1.2 的球放在 x = 3：碰到 a、b，穿透 0.7
+    const sphere = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 1.2 } });
+    defer sphere.release();
+    var overlaps: query.AllHits(collision.CollideShapeResult) = .init(testing.allocator);
+    defer overlaps.deinit();
+    q.collideShape(sphere, @splat(1), .{ 3, 0, 0 }, .identity, .{}, .{ 3, 0, 0 }, &overlaps, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies, shape_mod.no_filter);
+    try testing.expectEqual(@as(usize, 2), overlaps.hits.items.len);
+    for (overlaps.hits.items) |r| try testing.expectApproxEqAbs(@as(f32, 0.7), r.penetration_depth, 1e-4);
+
+    // 半径 0.25 的球从原点扫向 +x：在 x = 1.25 碰到 a
+    const small = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 0.25 } });
+    defer small.release();
+    var first: query.ClosestHit(collision.ShapeCastResult) = .{};
+    q.castShape(.{ .shape = small, .position_com = .{ 0, 0, 0 }, .direction = .{ 10, 0, 0 } }, .{}, .{ 0, 0, 0 }, &first, npq.all_broad_phase_layers, npq.all_object_layers, npq.all_bodies, shape_mod.no_filter);
+    try testing.expect(first.hit.?.contact.body2.eql(a));
+    try testing.expectApproxEqAbs(@as(f32, 0.125), first.hit.?.fraction, 1e-4);
 }
 
 test "世界：六自由度约束当滑动（只放开 x 平移、限在 ±0.5）和当带速度马达的铰链（只放开绕 x 转）" {

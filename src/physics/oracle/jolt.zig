@@ -30,6 +30,9 @@ extern fn jw_world_set_gravity(w: *World, gravity: *const [3]f32) void;
 extern fn jw_world_optimize_broad_phase(w: *World) void;
 extern fn jw_world_step(w: *World, dt: f32, collision_steps: u32) u32;
 extern fn jw_world_record_contacts(w: *World) void;
+extern fn jw_world_cast_ray(w: *const World, origin: *const [3]f64, direction: *const [3]f32, out: *QueryHit) u32;
+extern fn jw_world_cast_sphere(w: *const World, radius: f32, start: *const [3]f64, direction: *const [3]f32, out: *QueryHit) u32;
+extern fn jw_world_collide_sphere(w: *const World, radius: f32, center: *const [3]f64, max_separation: f32, out: [*]QueryHit, max: u32) u32;
 extern fn jw_world_take_contact_events(w: *World, out: [*]ContactEvent, max: u32) u32;
 extern fn jw_world_body_count(w: *const World) u32;
 extern fn jw_world_active_body_count(w: *const World) u32;
@@ -109,6 +112,16 @@ pub const ContactEvent = extern struct {
     normal: [3]f32,
     penetration_depth: f32,
     is_sensor: u32,
+};
+
+/// 世界查询的一个命中（和 jolt.cpp 的 jw_query_hit 一致）
+pub const QueryHit = extern struct {
+    body: u32,
+    sub_shape: u32,
+    fraction: f32,
+    penetration_depth: f32,
+    normal: [3]f32,
+    point: [3]f32,
 };
 
 pub const ConstraintType = enum(u32) { fixed, point, distance, hinge, slider, cone, swing_twist, six_dof };
@@ -231,6 +244,23 @@ pub const World = opaque {
     /// 大量加了静态物体后调一次（重建宽相的树），不要每帧调。
     pub fn optimizeBroadPhase(w: *World) void {
         jw_world_optimize_broad_phase(w);
+    }
+
+    /// 最近的射线命中
+    pub fn castRay(w: *const World, origin: [3]f64, direction: [3]f32) ?QueryHit {
+        var hit: QueryHit = undefined;
+        return if (jw_world_cast_ray(w, &origin, &direction, &hit) != 0) hit else null;
+    }
+
+    /// 球扫过世界的最近命中（接触点相对 start）
+    pub fn castSphere(w: *const World, radius: f32, start: [3]f64, direction: [3]f32) ?QueryHit {
+        var hit: QueryHit = undefined;
+        return if (jw_world_cast_sphere(w, radius, &start, &direction, &hit) != 0) hit else null;
+    }
+
+    /// 球和世界碰撞的全部命中（按物体、子形状排好，接触点相对 center）；返回总数
+    pub fn collideSphere(w: *const World, radius: f32, center: [3]f64, max_separation: f32, out: []QueryHit) usize {
+        return jw_world_collide_sphere(w, radius, &center, max_separation, out.ptr, @intCast(out.len));
     }
 
     /// 开始记接触回调（对照移植版的接触事件）

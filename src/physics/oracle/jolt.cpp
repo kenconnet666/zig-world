@@ -20,6 +20,13 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Core/QuickSort.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
@@ -285,6 +292,83 @@ void jw_world_set_gravity(jw_world *w, const float *gravity)
 void jw_world_optimize_broad_phase(jw_world *w)
 {
 	w->system.OptimizeBroadPhase();
+}
+
+static RVec3 rvec3(const double *v);
+
+/// 世界查询的一个命中（射线：只有 body / sub_shape / fraction）
+typedef struct jw_query_hit
+{
+	uint32_t body;
+	uint32_t sub_shape;
+	float fraction;
+	float penetration_depth;
+	float normal[3];		///< 接触法线（-normalize(penetration_axis)，指向查询的形状）
+	float point[3];			///< 物体表面上的接触点（相对查询的基点）
+} jw_query_hit;
+
+static void fill_hit(const CollideShapeResult &r, jw_query_hit *out)
+{
+	out->body = r.mBodyID2.GetIndexAndSequenceNumber();
+	out->sub_shape = r.mSubShapeID2.GetValue();
+	out->penetration_depth = r.mPenetrationDepth;
+	Vec3 n = -r.mPenetrationAxis.NormalizedOr(Vec3::sZero());
+	out->normal[0] = n.GetX(); out->normal[1] = n.GetY(); out->normal[2] = n.GetZ();
+	out->point[0] = r.mContactPointOn2.GetX(); out->point[1] = r.mContactPointOn2.GetY(); out->point[2] = r.mContactPointOn2.GetZ();
+}
+
+/// 最近的射线命中；没有时返回 0
+uint32_t jw_world_cast_ray(const jw_world *w, const double *origin, const float *direction, jw_query_hit *out)
+{
+	RRayCast ray { rvec3(origin), Vec3(direction[0], direction[1], direction[2]) };
+	RayCastResult hit;
+	if (!w->system.GetNarrowPhaseQuery().CastRay(ray, hit))
+		return 0;
+	*out = {};
+	out->body = hit.mBodyID.GetIndexAndSequenceNumber();
+	out->sub_shape = hit.mSubShapeID2.GetValue();
+	out->fraction = hit.mFraction;
+	return 1;
+}
+
+/// 球从 start 扫 direction，最近的命中（接触点相对 start）；没有时返回 0
+uint32_t jw_world_cast_sphere(const jw_world *w, float radius, const double *start, const float *direction, jw_query_hit *out)
+{
+	SphereShape sphere(radius);
+	sphere.SetEmbedded();
+	RVec3 s = rvec3(start);
+	RShapeCast cast(&sphere, Vec3::sOne(), RMat44::sTranslation(s), Vec3(direction[0], direction[1], direction[2]));
+	ShapeCastSettings settings;
+	ClosestHitCollisionCollector<CastShapeCollector> c;
+	w->system.GetNarrowPhaseQuery().CastShape(cast, settings, s, c);
+	if (!c.HadHit())
+		return 0;
+	fill_hit(c.mHit, out);
+	out->fraction = c.mHit.mFraction;
+	return 1;
+}
+
+/// 球和世界碰撞：全部命中（接触点相对 center）按物体、子形状排好写进 out，返回总数（可能大于 max）
+uint32_t jw_world_collide_sphere(const jw_world *w, float radius, const double *center, float max_separation, jw_query_hit *out, uint32_t max)
+{
+	SphereShape sphere(radius);
+	sphere.SetEmbedded();
+	RVec3 c0 = rvec3(center);
+	CollideShapeSettings settings;
+	settings.mMaxSeparationDistance = max_separation;
+	AllHitCollisionCollector<CollideShapeCollector> c;
+	w->system.GetNarrowPhaseQuery().CollideShape(&sphere, Vec3::sOne(), RMat44::sTranslation(c0), settings, c0, c);
+	QuickSort(c.mHits.begin(), c.mHits.end(), [](const CollideShapeResult &a, const CollideShapeResult &b) {
+		if (a.mBodyID2 != b.mBodyID2) return a.mBodyID2 < b.mBodyID2;
+		return a.mSubShapeID2.GetValue() < b.mSubShapeID2.GetValue();
+	});
+	uint32_t n = uint32_t(c.mHits.size());
+	for (uint32_t i = 0; i < n && i < max; ++i)
+	{
+		out[i] = {};
+		fill_hit(c.mHits[i], &out[i]);
+	}
+	return n;
 }
 
 /// 开始记接触回调（之后用 jw_world_take_contact_events 取）

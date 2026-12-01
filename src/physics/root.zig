@@ -8,6 +8,8 @@ pub const body = @import("body/root.zig");
 pub const constraints = @import("constraints/root.zig");
 pub const world = @import("world.zig");
 pub const World = world.World;
+pub const narrow_phase_query = @import("narrow_phase_query.zig");
+pub const NarrowPhaseQuery = narrow_phase_query.NarrowPhaseQuery;
 pub const PhysicsSettings = settings.PhysicsSettings;
 pub const settings = @import("settings.zig");
 
