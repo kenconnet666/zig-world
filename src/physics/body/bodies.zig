@@ -354,6 +354,37 @@ pub const Bodies = struct {
         if (active and quality == .linear_cast) b.num_active_ccd += 1;
     }
 
+    /// 按当前位置和旋转重算世界包围盒（上游 CalculateWorldSpaceBoundsInternal）
+    pub fn updateBounds(b: *Bodies, index: u32) void {
+        const s = b.rows.slice();
+        s.items(.bounds)[index] = boundsOf(s.items(.shape)[index].?, s.items(.position)[index], s.items(.rotation)[index]);
+    }
+
+    /// 更新睡眠检测：三个点各扩进自己的球，有一个球大过 max_movement 就重新开始；否则累计时间，够了返回能睡
+    ///（上游 Body::UpdateSleepStateInternal）
+    pub fn updateSleepState(b: *Bodies, index: u32, dt: f32, max_movement: f32, time_before_sleep: f32) bool {
+        const rows = b.rows.slice();
+        const m = rows.items(.motion)[index];
+        const ms = b.motions.slice();
+        // 传感器不睡（睡了就查不到和睡着的物体的碰撞）
+        if (!ms.items(.allow_sleeping)[m] or rows.items(.flags)[index].is_sensor) return false;
+        const points = sleepTestPoints(rows.items(.shape)[index].?, rows.items(.position)[index], rows.items(.rotation)[index]);
+        const offset = ms.items(.sleep_test_offset)[m];
+        const spheres = &ms.items(.sleep_test_spheres)[m];
+        for (spheres, points) |*sphere, p| {
+            encapsulate(sphere, math.cast(f32, p - offset));
+            if (sphere.radius > max_movement) {
+                var row = b.motions.get(m);
+                resetSleepSpheres(&row, points);
+                b.motions.set(m, row);
+                return false;
+            }
+        }
+        const timer = &ms.items(.sleep_test_timer)[m];
+        timer.* += dt;
+        return timer.* >= time_before_sleep;
+    }
+
     /// 重置睡眠检测（不唤醒）
     pub fn resetSleepTimer(b: *Bodies, index: u32) void {
         const m = b.rows.items(.motion)[index];
@@ -404,12 +435,11 @@ pub fn boundsOf(shape: *const Shape, position: Vec3d, rotation: Quat) Aabb {
 /// 睡眠检测的三个点：质心，质心加包围盒最长的两个半轴
 fn sleepTestPoints(shape: *const Shape, position: Vec3d, rotation: Quat) [3]Vec3d {
     const lb = shape.localBounds();
-    const extent: [3]f32 = (lb.max - lb.min) * @as(Vec3, @splat(0.5));
+    const half = (lb.max - lb.min) * @as(Vec3, @splat(0.5));
+    const extent: [3]f32 = half;
     const m = Mat4.fromQuat(rotation);
-    var lowest: usize = 0;
-    if (extent[1] < extent[lowest]) lowest = 1;
-    if (extent[2] < extent[lowest]) lowest = 2;
-    const axes: [2]usize = switch (lowest) {
+    // 最短的轴不要；相等时的取法要和上游一样（球三轴相等，上游丢掉的是 y）
+    const axes: [2]usize = switch (math.minComponentIndex(half)) {
         0 => .{ 1, 2 },
         1 => .{ 0, 2 },
         else => .{ 0, 1 },
@@ -433,16 +463,36 @@ fn resetSleepSpheres(m: *Motion, points: [3]Vec3d) void {
     m.sleep_test_timer = 0;
 }
 
-fn clampLength(v: Vec3, max: f32) Vec3 {
+/// 把点包进球里：在球外时把球扩到刚好包住原来的球和这个点（上游 Sphere::EncapsulatePoint）
+fn encapsulate(s: *SleepSphere, p: Vec3) void {
+    const d = p - s.center;
+    const dist_sq = math.dot(d, d);
+    if (dist_sq > s.radius * s.radius) {
+        const dist = @sqrt(dist_sq);
+        const new_radius = 0.5 * (s.radius + dist);
+        s.center += math.scale(d, (new_radius - s.radius) / dist);
+        s.radius = new_radius;
+    }
+}
+
+/// v 乘世界逆惯量（R·D·R⁻¹，R = 物体旋转·惯量旋转），不允许的转动自由度的行和列都屏蔽掉
+///（上游 MotionProperties::MultiplyWorldSpaceInverseInertiaByVector）
+pub fn worldInverseInertiaTimes(rotation: Quat, inertia_rotation: Quat, inv_inertia_diagonal: Vec3, dofs: AllowedDofs, v: Vec3) Vec3 {
+    const r = rotation.mul(inertia_rotation);
+    const local = r.conjugate().rotate(lockRotation(v, dofs));
+    return lockRotation(r.rotate(inv_inertia_diagonal * local), dofs);
+}
+
+pub fn clampLength(v: Vec3, max: f32) Vec3 {
     const len_sq = math.dot(v, v);
     if (len_sq > max * max) return math.scale(v, max / @sqrt(len_sq));
     return v;
 }
 
-fn lockTranslation(v: Vec3, d: AllowedDofs) Vec3 {
+pub fn lockTranslation(v: Vec3, d: AllowedDofs) Vec3 {
     return .{ if (d.translation_x) v[0] else 0, if (d.translation_y) v[1] else 0, if (d.translation_z) v[2] else 0 };
 }
 
-fn lockRotation(v: Vec3, d: AllowedDofs) Vec3 {
+pub fn lockRotation(v: Vec3, d: AllowedDofs) Vec3 {
     return .{ if (d.rotation_x) v[0] else 0, if (d.rotation_y) v[1] else 0, if (d.rotation_z) v[2] else 0 };
 }

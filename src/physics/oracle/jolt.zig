@@ -34,6 +34,8 @@ extern fn jw_world_active_body_count(w: *const World) u32;
 extern fn jw_world_add_bodies(w: *World, descs: [*]const BodyDesc, count: u32, out_ids: [*]Body) u32;
 extern fn jw_world_remove_bodies(w: *World, ids: [*]const Body, count: u32) u32;
 extern fn jw_world_get_poses(w: *const World, ids: [*]const Body, count: u32, positions: [*][3]f64, rotations: [*][4]f32, valid: ?[*]u8) u32;
+extern fn jw_world_get_velocities(w: *const World, ids: [*]const Body, count: u32, linear: [*][3]f32, angular: [*][3]f32) u32;
+extern fn jw_world_get_active_bodies(w: *const World, out: [*]Body, capacity: u32) u32;
 extern fn jw_world_set_linear_velocities(w: *World, ids: [*]const Body, count: u32, velocities: [*]const [3]f32) void;
 extern fn jw_sizeof(type: u32) usize;
 extern fn jw_double_precision() bool;
@@ -76,6 +78,7 @@ pub const BodyDesc = extern struct {
     /// xyzw
     rotation: [4]f32 = .{ 0, 0, 0, 1 },
     linear_velocity: [3]f32 = .{ 0, 0, 0 },
+    angular_velocity: [3]f32 = .{ 0, 0, 0 },
     /// 盒子：半边长；球：[0] 半径；胶囊、圆柱（沿本地 Y）：[0] 半高（不含球头）、[1] 半径
     size: [3]f32 = .{ 0.5, 0.5, 0.5 },
     shape: Shape = .box,
@@ -199,10 +202,21 @@ pub const World = opaque {
         return jw_world_get_poses(w, bodies.ptr, @intCast(bodies.len), positions.ptr, rotations.ptr, null);
     }
 
+    /// 批量读线速度、角速度。过期的编号不写。返回有效的个数。
+    pub fn velocities(w: *const World, bodies: []const Body, linear: [][3]f32, angular: [][3]f32) usize {
+        std.debug.assert(linear.len == bodies.len and angular.len == bodies.len);
+        return jw_world_get_velocities(w, bodies.ptr, @intCast(bodies.len), linear.ptr, angular.ptr);
+    }
+
+    /// 活动物体（按 Jolt 内部活动数组的顺序）写进 out，返回总数（可能大于 out.len）。
+    pub fn activeBodies(w: *const World, out: []Body) usize {
+        return jw_world_get_active_bodies(w, out.ptr, @intCast(out.len));
+    }
+
     /// 设线速度并唤醒；过期的编号、静态物体忽略。
-    pub fn setLinearVelocities(w: *World, bodies: []const Body, velocities: []const [3]f32) void {
-        std.debug.assert(velocities.len == bodies.len);
-        jw_world_set_linear_velocities(w, bodies.ptr, @intCast(bodies.len), velocities.ptr);
+    pub fn setLinearVelocities(w: *World, bodies: []const Body, linear: []const [3]f32) void {
+        std.debug.assert(linear.len == bodies.len);
+        jw_world_set_linear_velocities(w, bodies.ptr, @intCast(bodies.len), linear.ptr);
     }
 };
 

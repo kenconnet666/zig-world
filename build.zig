@@ -210,6 +210,15 @@ pub fn build(b: *std.Build) void {
     const run_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = oracle, .use_llvm = true, .use_lld = true }));
     test_step.dependOn(&run_oracle_tests.step);
     b.step("test-jolt-oracle", "只跑 C++ 版 Jolt 对照层的测试").dependOn(&run_oracle_tests.step);
+    // 移植版和 C++ 版逐步对照（同样的场景两边各跑一遍，比活动顺序、位姿、速度）
+    const compare = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/compare.zig"), .target = target, .optimize = optimize, .imports = &.{
+        .{ .name = "jolt", .module = oracle },
+        .{ .name = "physics", .module = physics },
+        .{ .name = "math", .module = math },
+    } });
+    const run_compare_tests = b.addRunArtifact(b.addTest(.{ .root_module = compare, .use_llvm = true, .use_lld = true }));
+    test_step.dependOn(&run_compare_tests.step);
+    b.step("test-jolt-compare", "移植版和 C++ 版 Jolt 逐步对照").dependOn(&run_compare_tests.step);
     const oracle_bench = b.addExecutable(.{
         .name = "jolt-oracle-bench",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "physics", .module = oracle }} }),

@@ -74,11 +74,18 @@ P4 的任务系统用引擎的（plan.md："引擎的任务系统，P4 做"）�
   P4d 连续碰撞检测、传感器 → P4e 任务系统、多线程。
 - P4a 做完：`body/settings.zig`（创建设置、运动类型 / 质量 / 自由度、质量和惯量怎么来）、`body/bodies.zig`（两组列、增删、唤醒 / 入睡、逆质量和逆惯量、睡眠检测的球、
   宽相要的物体视图）。宽相找物体对会按层重排传进去的活动物体数组，和上游一样先抄到临时数组（不能直接传运动列的回指列）。
+- P4b 做完：`world.zig`（上游 PhysicsSystem + BodyInterface，三个层过滤器是编译期类型参数）、`settings.zig` 的 `PhysicsSettings`。
+  步进现在是：宽相更新 → 重力 / 力 / 阻尼 / 陀螺力 → 限速、转、平移 → 包围盒、最后一个子步检测睡眠和清力。
+  和 C++ 版逐步对照（`test-jolt-compare`，单线程）：随机四种形状、含运动学和静态物体、给定质量、两个子步、慢物体陆续入睡，
+  每步活动物体的顺序逐个相同；两秒内位置最大差 2×10⁻⁶ 米、速度 2×10⁻⁶ m/s、旋转 1 - |q₁·q₂| ≤ 1.5×10⁻⁷。
+  对上顺序要的两处：宽相按层排序改用移植来的上游 QuickSort（`quick_sort.zig`；std 的 pdq 排等值的顺序不一样，而一层里全是等值，
+  排完的顺序就是唤醒顺序）；睡眠检测丢掉哪个轴用 `math.minComponentIndex`（和上游的相等取法一样）。
+  对照场景的位置要加随机偏移：规整格子里各轴跨度只差浮点噪声，建树按哪个轴分取决于包围盒的最后一位（C++ 版开了 FMA）。
 
 ## 正确性
 
 - 上游的单元测试（656 个，其中 Physics 280、Math 243、Geometry 30）按阶段移植成 Zig 测试，是每段的验收。
-- **对照**：C++ 版 Jolt 留在 `src/physics/oracle`（构建步骤 `test-jolt-oracle`、`bench-jolt-oracle`），移植版功能对齐前不删。
+- **对照**：C++ 版 Jolt 留在 `src/physics/oracle`（构建步骤 `test-jolt-oracle`、`test-jolt-compare`、`bench-jolt-oracle`），移植版功能对齐前不删。
   同一批场景两边各跑一遍逐步比较物体状态，按容差比（自己定的：SIMD 指令选择不同，求和顺序不同，逐位相同做不到也没必要）；
   我们自己的版本保证"同一程序、同样的输入，结果逐位相同"。
 - 性能：`bench-physics` 和 `bench-jolt-oracle` 同一个场景对比，单线程先追平（差距 ≤ 10%），再靠列存和任务系统超过。
@@ -91,6 +98,10 @@ src/physics/
   geometry/       P1
   shape/          P2
   broadphase/     P3（查询也在这里）
-  body/ ...       P4 起
-  oracle/         C++ 版 Jolt 的对照层（移植完成后删）
+  collision/      P2 形状间碰撞
+  body/           P4 物体（创建设置、列存）
+  world.zig       P4 物理世界和步进（上游 PhysicsSystem）
+  settings.zig    常数和 PhysicsSettings
+  quick_sort.zig  上游的排序（等值顺序和上游一样）
+  oracle/         C++ 版 Jolt 的对照层和逐步对照测试（移植完成后删）
 ```

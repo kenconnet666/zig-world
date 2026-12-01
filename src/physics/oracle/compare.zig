@@ -1,0 +1,251 @@
+//! 移植版（physics）和 C++ 版 Jolt（jolt）逐步对照：同样的场景两边各跑一遍，每步比
+//! 活动物体的顺序（逐个相同）、位姿和速度（允许浮点误差：Jolt 的三角函数是自己的多项式近似、编译器可能用 FMA）。
+//! 移植完成、删掉 C++ 版时一起删。
+const std = @import("std");
+const math = @import("math");
+const jolt = @import("jolt");
+const physics = @import("physics");
+const Shape = physics.shape.Shape;
+const BodyId = physics.BodyId;
+const testing = std.testing;
+const gpa = testing.allocator;
+
+// ─── 层：按 jolt.WorldDesc 的同一套表实现三个过滤器 ───
+
+const Layers = struct {
+    desc: *const jolt.WorldDesc,
+
+    pub fn broadPhaseLayer(l: Layers, layer: u16) u8 {
+        return l.desc.broad_phase_of_layer[layer];
+    }
+};
+
+const PairFilter = struct {
+    desc: *const jolt.WorldDesc,
+
+    pub fn shouldCollide(f: PairFilter, a: u16, b: u16) bool {
+        return (f.desc.collision_masks[a] >> @intCast(b)) & 1 != 0 or (f.desc.collision_masks[b] >> @intCast(a)) & 1 != 0;
+    }
+};
+
+/// 对象层和宽相层能碰：这个宽相层里有一个对象层和它能碰（和 ObjectVsBroadPhaseLayerFilterTable 的建表方法一样）
+const ObjectVsBpFilter = struct {
+    desc: *const jolt.WorldDesc,
+
+    pub fn shouldCollide(f: ObjectVsBpFilter, layer: u16, bp: u8) bool {
+        const pairs: PairFilter = .{ .desc = f.desc };
+        for (0..f.desc.layer_count) |other| {
+            if (f.desc.broad_phase_of_layer[other] == bp and pairs.shouldCollide(layer, @intCast(other))) return true;
+        }
+        return false;
+    }
+};
+
+const ZigWorld = physics.World(Layers, ObjectVsBpFilter, PairFilter);
+
+fn shapeOf(d: jolt.BodyDesc) !*Shape {
+    const s = d.size;
+    return switch (d.shape) {
+        .box => Shape.create(gpa, .{ .box = .{ .half_extent = s, .convex_radius = @min(0.05, @min(s[0], @min(s[1], s[2]))) } }),
+        .sphere => Shape.create(gpa, .{ .sphere = .{ .radius = s[0] } }),
+        .capsule => Shape.create(gpa, .{ .capsule = .{ .half_height = s[0], .radius = s[1] } }),
+        .cylinder => Shape.create(gpa, .{ .cylinder = .{ .half_height = s[0], .radius = s[1], .convex_radius = @min(0.05, @min(s[0], s[1])) } }),
+    };
+}
+
+fn settingsOf(d: jolt.BodyDesc, shape: *Shape) physics.body.CreationSettings {
+    return .{
+        .shape = shape,
+        .position = d.position,
+        .rotation = math.Quat.fromArray(d.rotation).normalize(),
+        .linear_velocity = d.linear_velocity,
+        .angular_velocity = d.angular_velocity,
+        .motion_type = switch (d.motion) {
+            .static => .static,
+            .kinematic => .kinematic,
+            .dynamic => .dynamic,
+        },
+        .object_layer = d.layer,
+        .friction = d.friction,
+        .restitution = d.restitution,
+        .override_mass_properties = if (d.mass > 0) .calculate_inertia else .calculate_mass_and_inertia,
+        .mass_properties_override = .{ .mass = d.mass },
+    };
+}
+
+const Scenario = struct {
+    desc: jolt.WorldDesc,
+    bodies: []const jolt.BodyDesc,
+    steps: u32,
+    dt: f32 = 1.0 / 60.0,
+    collision_steps: u32 = 1,
+    /// 位置、速度允许的最大偏差（米、米每秒），旋转是 1 - |q₁·q₂| 的上限
+    tolerance: f64 = 1e-4,
+};
+
+/// 整个过程里的最大偏差和最后的活动物体数
+const Report = struct {
+    position: f64 = 0,
+    rotation: f64 = 0,
+    linear: f64 = 0,
+    angular: f64 = 0,
+    active_at_end: usize = 0,
+};
+
+/// 两边各建一个世界跑同样的场景，每步比较
+fn run(s: Scenario) !Report {
+    try jolt.init(.{ .allocator = gpa, .worker_threads = 0 });
+    defer jolt.deinit();
+    const cw = try jolt.World.create(s.desc);
+    defer cw.destroy();
+    const n = s.bodies.len;
+    const cids = try gpa.alloc(jolt.Body, n);
+    defer gpa.free(cids);
+    try testing.expectEqual(n, cw.addBodies(s.bodies, cids));
+
+    var zw: ZigWorld = undefined;
+    try zw.init(gpa, testing.io, .{ .max_bodies = s.desc.max_bodies, .num_broad_phase_layers = s.desc.broad_phase_layer_count }, .{ .desc = &s.desc }, .{ .desc = &s.desc }, .{ .desc = &s.desc });
+    defer zw.deinit();
+    zw.gravity = s.desc.gravity;
+    const zids = try gpa.alloc(BodyId, n);
+    defer gpa.free(zids);
+    // 和 jw_world_add_bodies 一样：按顺序建，静态的一批不唤醒，其余的一批唤醒
+    var fixed: std.ArrayList(BodyId) = .empty;
+    defer fixed.deinit(gpa);
+    var moving: std.ArrayList(BodyId) = .empty;
+    defer moving.deinit(gpa);
+    for (s.bodies, zids) |d, *id| {
+        const shape = try shapeOf(d);
+        defer shape.release();
+        id.* = try zw.createBody(settingsOf(d, shape));
+        try (if (d.motion == .static) &fixed else &moving).append(gpa, id.*);
+    }
+    try zw.addBodies(fixed.items, .dont_activate);
+    try zw.addBodies(moving.items, .activate);
+    // 编号（下标 + 序号）两边一样
+    for (cids, zids) |c, z| try testing.expectEqual(@intFromEnum(c), z.raw());
+
+    const c_active = try gpa.alloc(jolt.Body, n);
+    defer gpa.free(c_active);
+    const positions = try gpa.alloc([3]f64, n);
+    defer gpa.free(positions);
+    const rotations = try gpa.alloc([4]f32, n);
+    defer gpa.free(rotations);
+    const linear = try gpa.alloc([3]f32, n);
+    defer gpa.free(linear);
+    const angular = try gpa.alloc([3]f32, n);
+    defer gpa.free(angular);
+
+    var worst: Report = .{};
+    for (0..s.steps) |step| {
+        try cw.step(s.dt, s.collision_steps);
+        try zw.step(s.dt, s.collision_steps);
+
+        // 活动物体：个数和顺序都一样（唤醒排末尾、入睡用最后一个填洞）
+        const na = cw.activeBodies(c_active);
+        const za = zw.bodies.activeBodies();
+        if (na != za.len) {
+            std.debug.print("step {d}: active count jolt {d} zig {d}\n", .{ step, na, za.len });
+            return error.ActiveCountMismatch;
+        }
+        for (c_active[0..na], za) |c, z| if (@intFromEnum(c) != z.raw()) {
+            std.debug.print("step {d}: active order differs\n jolt:", .{step});
+            for (c_active[0..na]) |x| std.debug.print(" {d}", .{@intFromEnum(x) & 0x7fffff});
+            std.debug.print("\n zig: ", .{});
+            for (za) |x| std.debug.print(" {d}", .{x.index});
+            std.debug.print("\n", .{});
+            return error.ActiveOrderMismatch;
+        };
+
+        _ = cw.poses(cids, positions, rotations);
+        _ = cw.velocities(cids, linear, angular);
+        for (zids, positions, rotations, linear, angular) |id, p, r, lv, av| {
+            const zp: [3]f64 = zw.position(id);
+            const zr: [4]f32 = zw.rotation(id).v;
+            const zl: [3]f32 = zw.linearVelocity(id);
+            const zav: [3]f32 = zw.angularVelocity(id);
+            for (0..3) |k| {
+                worst.position = @max(worst.position, @abs(zp[k] - p[k]));
+                worst.linear = @max(worst.linear, @abs(@as(f64, zl[k]) - lv[k]));
+                worst.angular = @max(worst.angular, @abs(@as(f64, zav[k]) - av[k]));
+            }
+            const dot = @as(f64, zr[0]) * r[0] + @as(f64, zr[1]) * r[1] + @as(f64, zr[2]) * r[2] + @as(f64, zr[3]) * r[3];
+            worst.rotation = @max(worst.rotation, 1 - @abs(dot));
+        }
+        if (worst.position > s.tolerance or worst.linear > s.tolerance or worst.angular > s.tolerance or worst.rotation > s.tolerance) {
+            std.debug.print("step {d}: deviation too large {any}\n", .{ step, worst });
+            return error.Diverged;
+        }
+        worst.active_at_end = na;
+    }
+    return worst;
+}
+
+/// 随机形状、位姿、速度的物体，摆在格子上互不相碰。
+/// 格点加随机偏移：规整的格子里各轴跨度只差浮点噪声，建树时按哪个轴分取决于包围盒的最后一位
+///（Jolt 的 C++ 开了 FMA，和我们差一个 ulp 很常见），活动顺序就对不上
+fn randomBodies(buf: []jolt.BodyDesc, seed: u64, max_speed: f32, max_spin: f32) void {
+    var prng: std.Random.DefaultPrng = .init(seed);
+    const rnd = prng.random();
+    const side: usize = @intFromFloat(@ceil(std.math.cbrt(@as(f64, @floatFromInt(buf.len)))));
+    for (buf, 0..) |*d, i| {
+        const axis = math.normalize(math.Vec3{ rnd.float(f32) - 0.5, rnd.float(f32) - 0.5, rnd.float(f32) - 0.5 });
+        const q = math.Quat.fromAxisAngle(axis, rnd.float(f32) * 6.28);
+        const shape: jolt.Shape = @enumFromInt(i % 4);
+        d.* = .{
+            .position = .{
+                @as(f64, @floatFromInt((i % side) * 10)) + (rnd.float(f64) - 0.5) * 4,
+                @as(f64, @floatFromInt((i / side % side) * 10)) + (rnd.float(f64) - 0.5) * 4,
+                @as(f64, @floatFromInt(i / (side * side) * 10)) + (rnd.float(f64) - 0.5) * 4,
+            },
+            .rotation = q.v,
+            .linear_velocity = .{ (rnd.float(f32) - 0.5) * 2 * max_speed, (rnd.float(f32) - 0.5) * 2 * max_speed, (rnd.float(f32) - 0.5) * 2 * max_speed },
+            .angular_velocity = .{ (rnd.float(f32) - 0.5) * 2 * max_spin, (rnd.float(f32) - 0.5) * 2 * max_spin, (rnd.float(f32) - 0.5) * 2 * max_spin },
+            .shape = shape,
+            .size = switch (shape) {
+                .box => .{ 0.2 + rnd.float(f32), 0.2 + rnd.float(f32), 0.2 + rnd.float(f32) },
+                .sphere => .{ 0.2 + rnd.float(f32), 0, 0 },
+                else => .{ 0.2 + rnd.float(f32), 0.2 + rnd.float(f32) * 0.5, 0 },
+            },
+            .motion = if (i % 7 == 6) .kinematic else .dynamic,
+        };
+    }
+}
+
+/// 谁也不和谁碰（P4c 之前只对照积分）
+const no_collisions: jolt.WorldDesc = .{ .max_bodies = 1024, .collision_masks = @splat(0) };
+
+test "对照：随机形状自由落体加旋转（含运动学物体），两秒内位姿和速度一致" {
+    var bodies: [64]jolt.BodyDesc = undefined;
+    randomBodies(&bodies, 1, 5, 6);
+    _ = try run(.{ .desc = no_collisions, .bodies = &bodies, .steps = 120 });
+}
+
+test "对照：一帧两个子步、帧长 1/30" {
+    var bodies: [40]jolt.BodyDesc = undefined;
+    randomBodies(&bodies, 2, 3, 3);
+    _ = try run(.{ .desc = no_collisions, .bodies = &bodies, .steps = 60, .dt = 1.0 / 30.0, .collision_steps = 2 });
+}
+
+test "对照：没有重力时慢的物体陆续入睡，活动顺序一步步一样" {
+    var desc = no_collisions;
+    desc.gravity = .{ 0, 0, 0 };
+    var bodies: [50]jolt.BodyDesc = undefined;
+    // 速度 0～0.12 m/s：一半左右在阈值以下，阻尼让快的也慢慢停下
+    randomBodies(&bodies, 3, 0.07, 0.05);
+    for (&bodies) |*d| d.motion = .dynamic;
+    const r = try run(.{ .desc = desc, .bodies = &bodies, .steps = 240 });
+    // 真的有物体睡了，也还有没睡的（入睡和填洞都走到了）
+    try testing.expect(r.active_at_end > 0 and r.active_at_end < bodies.len);
+}
+
+test "对照：静态物体、给定质量" {
+    var bodies: [20]jolt.BodyDesc = undefined;
+    randomBodies(&bodies, 4, 2, 2);
+    for (bodies[0..5]) |*d| {
+        d.motion = .static;
+        d.layer = jolt.Layer.static;
+    }
+    for (bodies[5..10]) |*d| d.mass = 3;
+    _ = try run(.{ .desc = no_collisions, .bodies = &bodies, .steps = 90 });
+}

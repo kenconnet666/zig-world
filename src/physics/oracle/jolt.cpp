@@ -269,6 +269,7 @@ typedef struct jw_body_desc
 	double position[3];
 	float rotation[4];			///< xyzw
 	float linear_velocity[3];
+	float angular_velocity[3];
 	/// 盒子：半边长；球：[0] 半径；胶囊、圆柱（沿本地 Y）：[0] 半高（不含球头）、[1] 半径
 	float size[3];
 	uint8_t shape;				///< JW_SHAPE_*
@@ -331,6 +332,7 @@ uint32_t jw_world_add_bodies(jw_world *w, const jw_body_desc *descs, uint32_t co
 		BodyCreationSettings s(shape, RVec3(Real(d.position[0]), Real(d.position[1]), Real(d.position[2])),
 			Quat(d.rotation[0], d.rotation[1], d.rotation[2], d.rotation[3]).Normalized(), EMotionType(d.motion), ObjectLayer(d.layer));
 		s.mLinearVelocity = Vec3(d.linear_velocity[0], d.linear_velocity[1], d.linear_velocity[2]);
+	s.mAngularVelocity = Vec3(d.angular_velocity[0], d.angular_velocity[1], d.angular_velocity[2]);
 		s.mFriction = d.friction;
 		s.mRestitution = d.restitution;
 		if (d.mass > 0.0f)
@@ -405,6 +407,34 @@ uint32_t jw_world_get_poses(const jw_world *w, const uint32_t *ids, uint32_t cou
 		++n;
 	}
 	return n;
+}
+
+/// 读速度：每个物体线速度、角速度各 3 个 float。过期的编号不写。返回有效的个数。
+uint32_t jw_world_get_velocities(const jw_world *w, const uint32_t *ids, uint32_t count, float *linear, float *angular)
+{
+	const BodyLockInterfaceNoLock &locks = w->system.GetBodyLockInterfaceNoLock();
+	uint32_t n = 0;
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		BodyID id(ids[i]);
+		const Body *body = id.IsInvalid() ? nullptr : locks.TryGetBody(id);
+		if (body == nullptr)
+			continue;
+		body->GetLinearVelocity().StoreFloat3(reinterpret_cast<Float3 *>(linear + 3 * i));
+		body->GetAngularVelocity().StoreFloat3(reinterpret_cast<Float3 *>(angular + 3 * i));
+		++n;
+	}
+	return n;
+}
+
+/// 活动物体的编号，按 Jolt 内部活动数组的顺序（对照唤醒 / 入睡的顺序）。写最多 capacity 个，返回总数。
+uint32_t jw_world_get_active_bodies(const jw_world *w, uint32_t *out, uint32_t capacity)
+{
+	BodyIDVector ids;
+	w->system.GetActiveBodies(EBodyType::RigidBody, ids);
+	for (size_t i = 0; i < ids.size() && i < capacity; ++i)
+		out[i] = ids[i].GetIndexAndSequenceNumber();
+	return uint32_t(ids.size());
 }
 
 /// 设线速度并唤醒；过期的编号、静态物体忽略。

@@ -12,6 +12,7 @@ const geometry = @import("../geometry/root.zig");
 const layers = @import("layers.zig");
 const qt = @import("quad_tree.zig");
 const BodyId = @import("../body_id.zig").BodyId;
+const quick_sort = @import("../quick_sort.zig");
 const query = @import("../shape/query.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -376,10 +377,10 @@ pub const BroadPhase = struct {
     }
 };
 
-/// 按 key(ctx, id) 排序（不稳定，和上游的 QuickSort 一样）
+/// 按 key(ctx, id) 排序（用上游的 QuickSort：等值元素排完的顺序也和上游一样）
 fn sortBy(ctx: anytype, ids: []BodyId, comptime key: anytype) void {
     const C = @TypeOf(ctx);
-    std.sort.pdq(BodyId, ids, ctx, struct {
+    quick_sort.quickSort(BodyId, ids, ctx, struct {
         fn lt(c: C, a: BodyId, b: BodyId) bool {
             return key(c, a) < key(c, b);
         }
