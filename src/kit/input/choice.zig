@@ -223,7 +223,8 @@ pub const Group = struct {
         const m = g.resolve(Group, o);
         const look = ui.lookOf(Group.Look, m);
         const el = g.open(Group, label, &m, g.recipeParts(@TypeOf(Group.recipe), &Group.recipe, look));
-        if (arrow_nav != .unset) el.patchRoot(&.{ .input = .{ .arrow_nav = arrow_nav } });
+        // 单选组的方向键到头绕回（同原生 radio）
+        if (arrow_nav != .unset) el.patchRoot(&.{ .input = .{ .arrow_nav = arrow_nav, .arrow_loop = .on } });
         if (m.disabled != null or m.readonly != null or m.invalid != null or m.card != null)
             g.core.provide(Props_, .{ .disabled = m.disabled, .readonly = m.readonly, .invalid = m.invalid, .card = m.card });
         return el;

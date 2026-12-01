@@ -77,7 +77,7 @@ pub fn popover(g: *Gui, trigger: ui.Response, open: *bool, o: Props) ?Popover {
     const was_open = open.*;
     if (trigger.clicked) open.* = !open.*;
     // 触发器标上展开状态（最后再标：中间可能关掉；节点表会变长，指针不能留着）
-    defer markTrigger(g, trigger.id, open.*);
+    defer placement.markTrigger(g, trigger.id, open.*);
     if (!open.*) return null;
 
     const look = ui.lookOf(Look, m);
@@ -98,15 +98,6 @@ pub fn popover(g: *Gui, trigger: ui.Response, open: *bool, o: Props) ?Popover {
     return .{ .g = g, .el = el, .open = open, .trigger = trigger.id };
 }
 
-/// 触发器的展开状态：配方的 open 样式、读屏的 expanded
-fn markTrigger(g: *Gui, id: u64, open: bool) void {
-    const n = g.core.nodeById(id) orelse return;
-    n.flags.open = open;
-    const a = g.core.arena().create(ui.Div) catch @panic("OOM");
-    a.* = n.props.*;
-    a.a11y.expanded = if (open) .yes else .no;
-    n.props = a;
-}
 
 // ───────────── 测试 ─────────────
 
