@@ -83,6 +83,38 @@ pub const Mat4 = struct {
         } };
     }
 
+    /// 旋转部分（左上 3×3，要是正交的）转成四元数。移植自 JoltPhysics 56d45090 Jolt/Math/Mat44.inl 的 GetQuaternion（MIT）
+    pub fn toQuat(m: Mat4) Quat {
+        const c = m.cols;
+        const tr = c[0][0] + c[1][1] + c[2][2];
+        if (tr >= 0) {
+            const s = @sqrt(tr + 1);
+            const is = 0.5 / s;
+            return .{ .v = .{ (c[1][2] - c[2][1]) * is, (c[2][0] - c[0][2]) * is, (c[0][1] - c[1][0]) * is, 0.5 * s } };
+        }
+        const diag = [3]f32{ c[0][0], c[1][1], c[2][2] };
+        var i: usize = 0;
+        if (diag[1] > diag[0]) i = 1;
+        if (diag[2] > diag[i]) i = 2;
+        return switch (i) {
+            0 => blk: {
+                const s = @sqrt(c[0][0] - (c[1][1] + c[2][2]) + 1);
+                const is = 0.5 / s;
+                break :blk .{ .v = .{ 0.5 * s, (c[1][0] + c[0][1]) * is, (c[0][2] + c[2][0]) * is, (c[1][2] - c[2][1]) * is } };
+            },
+            1 => blk: {
+                const s = @sqrt(c[1][1] - (c[2][2] + c[0][0]) + 1);
+                const is = 0.5 / s;
+                break :blk .{ .v = .{ (c[1][0] + c[0][1]) * is, 0.5 * s, (c[2][1] + c[1][2]) * is, (c[2][0] - c[0][2]) * is } };
+            },
+            else => blk: {
+                const s = @sqrt(c[2][2] - (c[0][0] + c[1][1]) + 1);
+                const is = 0.5 / s;
+                break :blk .{ .v = .{ (c[0][2] + c[2][0]) * is, (c[2][1] + c[1][2]) * is, 0.5 * s, (c[0][1] - c[1][0]) * is } };
+            },
+        };
+    }
+
     /// 平移 · 旋转 · 缩放（先缩放、再旋转、最后平移）。
     pub fn fromTrs(t: Vec3, r: Quat, s: Vec3) Mat4 {
         var m = fromQuat(r);
