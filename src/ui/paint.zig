@@ -293,6 +293,8 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             const text_color = color(fg[i], alpha[i]);
             // 不折行的按一行画（内容盒窄了就溢出去，同 CSS）
             var draw_box = content;
+            // 排版把尺寸取整到像素，内容宽可能比量文字时窄不到 1 像素：多给 1 像素，免得折出量的时候没有的行（同行内段落的余量）
+            draw_box.w += 1;
             if (arranged.nowrap[i]) draw_box.w = std.math.floatMax(f32) / 4;
             o.text.draw(canvas, node.text, draw_box, arranged.text_style[i], text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {

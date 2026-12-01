@@ -737,6 +737,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         s.padding.right = .{ .length = e * em };
     }
     s.margin = edges(lt.LengthPercentageAuto, L.margin, em, m);
+    if (L.push_end == .on) s.margin.left = .auto;
     if (L.position == .absolute) {
         s.position = .absolute;
         s.inset = insets(L.inset, em, m);

@@ -151,6 +151,8 @@ pub const Layout = struct {
     row_span: t.Count = .unset,
     layer: t.Layer = .unset,
     placement: t.Placement = .unset,
+    /// 把自己推到主轴的结束边（同 CSS 的 margin-inline-start: auto：勾选项结束边的价格、工具栏右侧的一组）
+    push_end: t.Switch = .unset,
     /// 浮层的根：画一个指向锚点的小箭头（0.625em，底色、边框跟着浮层；离锚点多留出箭头的高度）
     arrow: t.Switch = .unset,
 };
