@@ -15,11 +15,14 @@ pub const property_grid = @import("data/property_grid.zig");
 pub const text = @import("base/text.zig");
 pub const icon = @import("base/icon.zig");
 pub const spinner = @import("base/spinner.zig");
+pub const heading = @import("base/heading.zig");
+pub const flex = @import("layout/flex.zig");
+pub const separator = @import("layout/separator.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, separator };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -72,6 +75,11 @@ pub const Ui = struct {
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
     pub const text = @import("base/text.zig").text;
+    pub const strong = @import("base/text.zig").strong;
+    pub const small = @import("base/text.zig").small;
+    pub const heading = @import("base/heading.zig").heading;
+    pub const flex = @import("layout/flex.zig").flex;
+    pub const separator = @import("layout/separator.zig").separator;
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;
 

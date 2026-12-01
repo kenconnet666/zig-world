@@ -69,22 +69,13 @@ const Tip = struct {
     }
 };
 
-/// 演示用的排列容器（正式的 Flex 在组件库里按 vue-tsx-pro 做）
-const Row = struct {
-    pub const Part = enum {
-        root,
-        pub const component = "demo_row";
-    };
-    pub const Look = struct {};
-    pub const Own = struct {};
-    pub const docs = .{};
-    pub const Props = ui.PropsOf(@This());
-    pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{ .layout = .{ .direction = .row, .align_items = .end, .gap = .md } } } };
-
-    fn begin(u: *kit.Ui, p: Props) ui.Scope(Row) {
-        return u.open(@This(), "", &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).scope();
-    }
-};
+/// 一排示例：横排、底部对齐、间距 md（参数里写的盖过这些）
+fn row(u: *kit.Ui, p: kit.flex.Props) ui.Scope(kit.flex) {
+    var q = p;
+    if (q.layout.align_items == .unset) q.layout.align_items = .end;
+    if (q.layout.gap == .unset) q.layout.gap = .md;
+    return u.flex(q);
+}
 
 pub fn update(app: *App, ctx: *Ctx) void {
     switch (ctx.page) {
@@ -102,23 +93,23 @@ fn buttons(ctx: *Ctx) void {
     const L = kit.lucide;
     const variants = .{ .solid, .soft, .surface, .outline, .ghost, .link };
     {
-        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        const r = row(u, .{ .layout = .{ .align_items = .center } });
         defer r.end();
         inline for (variants) |v| _ = u.button(@tagName(v), .{ .variant = v });
     }
     inline for (.{ .neutral, .accent, .info, .success, .warning, .danger }) |t| {
-        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        const r = row(u, .{ .layout = .{ .align_items = .center } });
         defer r.end();
         inline for (variants) |v| _ = u.button(@tagName(t), .{ .variant = v, .tone = t });
     }
     {
-        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        const r = row(u, .{ .layout = .{ .align_items = .center } });
         defer r.end();
         inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| _ = u.button(@tagName(s), .{ .size = s, .icon = &L.plus });
         inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| _ = u.iconButton("设置", &L.settings, .{ .size = s, .variant = .soft });
     }
     {
-        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        const r = row(u, .{ .layout = .{ .align_items = .center } });
         defer r.end();
         inline for (variants) |v| _ = u.button(@tagName(v), .{ .variant = v, .disabled = true });
         _ = u.button("提交", .{ .disabled = true, .focusable_when_disabled = true });
@@ -126,7 +117,7 @@ fn buttons(ctx: *Ctx) void {
         _ = u.button("下载", .{ .icon = &L.download, .icon_end = &L.chevron_down, .variant = .outline, .tone = .neutral });
     }
     {
-        const r = Row.begin(u, .{ .layout = .{ .align_items = .center } });
+        const r = row(u, .{ .layout = .{ .align_items = .center } });
         defer r.end();
         inline for (.{ &L.pencil_line, &L.copy, &L.settings, &L.ellipsis, &L.star, &L.trash_2 }) |v| _ = u.iconButton("图标", v, .{});
         _ = u.iconButton("编辑", &L.pencil_line, .{ .variant = .solid, .tone = .accent });
@@ -141,23 +132,23 @@ fn icons(ctx: *Ctx) void {
     defer c.end();
     const L = kit.lucide;
     {
-        const r = Row.begin(u, .{});
+        const r = row(u, .{});
         defer r.end();
         inline for (.{ &L.search, &L.bell, &L.settings, &L.house, &L.user, &L.download, &L.star, &L.trash_2, &L.copy, &L.eye, &L.circle_check, &L.triangle_alert, &L.loader_circle, &L.x }) |v| u.icon(v, .{});
     }
     {
-        const r = Row.begin(u, .{});
+        const r = row(u, .{});
         defer r.end();
         inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| u.icon(&L.star, .{ .size = s });
         _ = u.text("星标", .{ .size = .xl });
     }
     {
-        const r = Row.begin(u, .{ .text = .{ .size = .xxl } });
+        const r = row(u, .{ .text = .{ .size = .xxl } });
         defer r.end();
         inline for (.{ .xs, .sm, .md, .lg, .xl }) |s| u.icon(&L.star, .{ .stroke = s });
     }
     {
-        const r = Row.begin(u, .{});
+        const r = row(u, .{});
         defer r.end();
         inline for (.{ .neutral, .muted, .accent, .success, .warning, .danger, .info }) |t| u.icon(&L.circle_check, .{ .tone = t, .size = .lg });
         u.spinner(.{ .size = .lg });
@@ -173,7 +164,7 @@ fn material(app: *App, ctx: *Ctx) void {
     _ = u.textField("名称", &app.material.name, .{ .placeholder = "输入名称", .clearable = true });
 
     {
-        const r = Row.begin(u, .{});
+        const r = row(u, .{});
         defer r.end();
         const save = u.button("保存", .{});
         if (save.clicked) app.saved += 1;
@@ -192,8 +183,8 @@ fn material(app: *App, ctx: *Ctx) void {
         const p = u.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
         defer p.end();
         _ = u.text(u.fmt("已保存 {d} 次；下面的按钮由 provider 统一成浅底", .{app.saved}), .{});
-        const row = Row.begin(u, .{});
-        defer row.end();
+        const r = row(u, .{});
+        defer r.end();
         _ = u.button("删除", .{ .tone = .danger });
         _ = u.button("信息", .{ .tone = .info });
         _ = u.button("成功", .{ .tone = .success });

@@ -2,8 +2,9 @@
 //! 具体数值（像素、RGBA）只在 `raw` 分组里出现，组件库里不允许用。
 
 pub const Space = enum(u4) { unset, none, xxs, xs, sm, md, lg, xl, xxl };
-/// none 是 0（如 Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）
-pub const Size = enum(u4) { unset, auto, fill, xs, sm, control, lg, xl, none };
+/// none 是 0（如 Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）；
+/// line 是一条细边框的宽（和 border 的 xxs 一样，不随字号缩放）：分隔线的粗细
+pub const Size = enum(u4) { unset, auto, fill, xs, sm, control, lg, xl, none, line };
 pub const Radius = enum(u4) { unset, none, sm, md, lg, full };
 pub const Direction = enum(u4) { unset, row, column };
 /// 交叉轴对齐（align_items / align_self）和主轴分布（justify）共用：baseline 只对交叉轴、between / around / evenly 只对主轴有意义
@@ -38,6 +39,8 @@ pub const Color = enum(u8) {
     fill,
     fill_hover,
     border,
+    /// 淡一档的边框：分隔线、卡片里的分区
+    border_muted,
     text,
     text_muted,
     inverse_surface,
@@ -95,7 +98,7 @@ pub const FocusScope = enum(u4) { unset, none, modal, select };
 pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
 
 /// 读屏角色（同 ARIA）。text 是静态文字（没写角色的文字叶子在无障碍树里就是它），window 只给无障碍树的根
-pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, text, window };
+pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window };
 pub const Live = enum(u4) { unset, off, polite, assertive };
 /// 三态（读屏的勾选、展开、选中）
 pub const Tri = enum(u4) { unset, no, yes, mixed };

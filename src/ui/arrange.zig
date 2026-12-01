@@ -511,7 +511,11 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
 }
 
 fn sizePx(v: t.Size, sz: Em, m: *const values.Metrics) f32 {
-    return if (v == .control) sz.control else m.size_em.get(v) * sz.font;
+    return switch (v) {
+        .control => sz.control,
+        .line => m.border_px.get(.xxs) * m.scale,
+        else => m.size_em.get(v) * sz.font,
+    };
 }
 
 fn dimension(v: t.Size, sz: Em, m: *const values.Metrics) lt.Dimension {

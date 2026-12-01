@@ -242,6 +242,72 @@ test "图标和转圈：没有 label 时对读屏隐藏；给了 label 是图片
     try std.testing.expect(spin.node.vector == &kit.lucide.loader_circle);
 }
 
+test "排版和文字：Flex 的 grow / 分布，Separator 一条线和带文字的，Heading 按级别的字号，Text 继承、Strong / Small 的默认" {
+    const gpa = std.testing.allocator;
+    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    defer u.deinit();
+    var h = ui.Harness(kit.Ui, void).init(&u, {}, struct {
+        fn f(x: *kit.Ui, _: void) void {
+            const col = x.flex(.{ .layout = .{ .direction = .column, .gap = .sm, .width = .fill } });
+            defer col.end();
+            _ = x.heading(1, "标题一", .{});
+            _ = x.heading(3, "标题三", .{ .size = .lg });
+            {
+                const row = x.flex(.{ .layout = .{ .justify = .evenly } });
+                defer row.end();
+                _ = x.text("左", .{});
+                _ = x.text("右", .{});
+            }
+            {
+                const row = x.flex(.{});
+                defer row.end();
+                const g = x.flex(.{ .grow = true });
+                g.end();
+                _ = x.strong("粗", .{});
+            }
+            x.separator(.{});
+            x.separator(.{ .label = "或者" });
+            {
+                // 父容器写了字号：Text 继承，Small 自己是 xs
+                const p = x.flex(.{ .text = .{ .size = .lg } });
+                defer p.end();
+                _ = x.small("小", .{});
+                _ = x.text("继承", .{});
+            }
+        }
+    }.f, .{});
+    try h.frame();
+    const t = std.testing;
+    const arr = h.arranged.?;
+    // 字号：H1 30、H3 改成 lg 16；Strong semibold；Small xs 12；Text 继承父容器的 lg 16
+    try t.expectEqual(@as(f32, 30), arr.font_px[(try h.get(.{ .component = "heading", .text = "标题一" })).index]);
+    try t.expectEqual(@as(f32, 16), arr.font_px[(try h.get(.{ .component = "heading", .text = "标题三" })).index]);
+    try t.expectEqual(ui.Role.heading, (try h.get(.{ .component = "heading", .text = "标题一" })).node.props.a11y.role);
+    try t.expectEqual(ui.Weight.semibold, (try h.get(.{ .component = "text", .text = "粗" })).node.props.text.weight);
+    try t.expectEqual(@as(f32, 12), arr.font_px[(try h.get(.{ .component = "text", .text = "小" })).index]);
+    try t.expectEqual(@as(f32, 16), arr.font_px[(try h.get(.{ .component = "text", .text = "继承" })).index]);
+    // evenly：三段空隙一样大
+    const l = try h.get(.{ .component = "text", .text = "左" });
+    const r = try h.get(.{ .component = "text", .text = "右" });
+    const row_box = arr.boxes[l.node.parent];
+    const gap0 = l.box.x - row_box.x;
+    const gap1 = r.box.x - (l.box.x + l.box.w);
+    try t.expect(@abs(gap0 - gap1) <= 1);
+    // grow：占满剩余，把"粗"推到最右
+    const s = try h.get(.{ .component = "text", .text = "粗" });
+    try t.expect(@abs((s.box.x + s.box.w) - (arr.boxes[s.node.parent].x + arr.boxes[s.node.parent].w)) <= 1);
+    // 分隔线：1 像素高、占满宽、对读屏隐藏；带文字的两段线夹着文字
+    const line = try h.get(.{ .component = "separator", .part = "root", .text = "" });
+    try t.expectEqual(@as(f32, 1), line.box.h);
+    try t.expectEqual(ui.Switch.on, line.node.props.a11y.hidden);
+    const labelled = try h.get(.{ .component = "separator", .part = "root", .text = "或者" });
+    try t.expect(labelled.box.h > 1);
+    const before = try h.get(.{ .component = "separator", .part = "line_before" });
+    const label = try h.get(.{ .component = "separator", .part = "label" });
+    try t.expectEqual(@as(f32, 1), before.box.h);
+    try t.expect(before.box.x + before.box.w <= label.box.x);
+}
+
 test "部件透传到子组件：输入框的 clear 是 Button，能一路改到按钮的 icon 部件" {
     var u: kit.Ui = .init(std.testing.allocator, &theme, &kit.zh_cn);
     defer u.deinit();

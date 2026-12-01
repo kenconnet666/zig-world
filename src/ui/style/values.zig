@@ -35,6 +35,7 @@ pub const light_palette: Palette = .init(.{
     .fill = rgb(0xf0f0f3),
     .fill_hover = rgb(0xe8e8ec),
     .border = rgb(0xcdced6),
+    .border_muted = rgb(0xd9d9e0),
     .text = rgb(0x1c2024),
     .text_muted = rgb(0x60646c),
     .inverse_surface = rgb(0x1c2024),
@@ -94,6 +95,7 @@ pub const dark_palette: Palette = .init(.{
     .fill = rgb(0x212225),
     .fill_hover = rgb(0x272a2d),
     .border = rgb(0x43484e),
+    .border_muted = rgb(0x363a3f),
     .text = rgb(0xedeef0),
     .text_muted = rgb(0xb0b4ba),
     .inverse_surface = rgb(0xedeef0),
@@ -186,7 +188,7 @@ pub const Metrics = struct {
     radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .sm = 0.25, .md = 0.4, .lg = 0.7, .full = 0 }),
     /// 控件尺寸（em）：xs 是图标（1em，同 vue-tsx-pro Icon）；sm 小图标框、lg / xl 大控件是自己定的，用到的组件对照时再核对。
     /// control 不在这张表里：按字号档位取（`control_em`、`control`）
-    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 0, .lg = 2.75, .xl = 3.5, .none = 0 }),
+    size_em: std.enums.EnumArray(t.Size, f32) = .init(.{ .unset = 0, .auto = 0, .fill = 0, .xs = 1, .sm = 1.25, .control = 0, .lg = 2.75, .xl = 3.5, .none = 0, .line = 0 }),
     /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
     control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25 }),
     /// 可点击区域的最小尺寸（逻辑像素，vue-tsx-pro sizes.minTarget，WCAG 2.2 目标尺寸）：控件高度取和它的较大值

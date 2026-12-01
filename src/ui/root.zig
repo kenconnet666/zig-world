@@ -49,6 +49,7 @@ pub const Recipe = recipe.Recipe;
 pub const Partial = recipe.Partial;
 pub const lookOf = recipe.lookOf;
 pub const axisTable = recipe.axisTable;
+pub const PartDivs = recipe.PartDivs;
 pub const PropsOf = meta.PropsOf;
 pub const ThemeOf = meta.ThemeOf;
 pub const PatchOf = meta.PatchOf;

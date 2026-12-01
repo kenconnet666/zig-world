@@ -104,6 +104,7 @@ const Navigate = struct {
 };
 
 const ControlType = struct {
+    const separator: i32 = 50038;
     const button: i32 = 50000;
     const checkbox: i32 = 50002;
     const edit: i32 = 50004;
@@ -405,6 +406,7 @@ fn controlType(role: model.Role) i32 {
         .image => ControlType.image,
         .progressbar => ControlType.progress_bar,
         .tooltip => ControlType.tooltip,
+        .separator => ControlType.separator,
     };
 }
 
