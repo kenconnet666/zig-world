@@ -112,57 +112,70 @@ const Self = @This();
 const State = struct { open: bool = false, return_to: u64 = 0, cancel: u64 = 0, confirm: u64 = 0 };
 
 /// 打开着的对话框：正文写在作用域里，`defer d.end()`
-pub const Dialog = struct {
-    g: *Gui,
-    el: ui.El(Self),
-    m: Props,
-    s: *State,
-    open: *bool,
-    alert: bool,
-    /// 这一帧点了确认（随后关闭）
-    confirmed: bool,
-    /// 现在开着的段（正文 / 页脚）
-    section: ?ui.El(Self),
+pub const Dialog = Modal(Self);
 
-    /// 开页脚（靠结束边排列）；确认 / 取消按钮在 end 里放在页脚最后
-    pub fn footer(d: *Dialog) void {
-        if (d.section) |sec| sec.close();
-        _ = d.g.core.key(0xF007);
-        d.section = d.el.child(.footer, "");
-    }
+/// 模态面板的内核（Dialog、AlertDialog、Drawer 共用，同 vue-tsx-pro ModalCore）：C 是组件，部件同本文件的 Part、
+/// 参数里有本文件 Own 的那些字段；各自只给外观（居中或贴边）
+pub fn Modal(comptime C: type) type {
+    return struct {
+        g: *Gui,
+        el: ui.El(C),
+        m: C.Props,
+        s: *State,
+        open: *bool,
+        alert: bool,
+        /// 这一帧点了确认（随后关闭）
+        confirmed: bool,
+        /// 现在开着的段（正文 / 页脚）
+        section: ?ui.El(C),
 
-    /// 从里面关掉（“保存”按钮成功后）
-    pub fn close(d: Dialog) void {
-        d.open.* = false;
-    }
+        const M = @This();
 
-    pub fn end(d: Dialog) void {
-        const g = d.g;
-        const pending = d.m.pending orelse false;
-        const with_buttons = d.alert or (d.m.confirm orelse false);
-        var footer_el = d.section;
-        if (with_buttons) {
-            if (footer_el == null or !std.mem.eql(u8, footer_el.?.node().part, "footer")) {
-                if (footer_el) |sec| sec.close();
-                _ = g.core.key(0xF007);
-                footer_el = d.el.child(.footer, "");
-            }
-            _ = g.core.key(0xCA2C);
-            d.s.cancel = g.button(d.m.cancel_text orelse g.t(.cancel), d.el.sub(.cancel, .{ .variant = .soft, .tone = .neutral, .disabled = pending })).id;
-            const tone: kit.button.Tone = switch (d.m.tone orelse .accent) {
-                inline else => |t| @field(kit.button.Tone, @tagName(t)),
-            };
-            _ = g.core.key(0xC0F1);
-            d.s.confirm = g.button(d.m.confirm_text orelse g.t(.confirm), d.el.sub(.confirm, .{ .tone = tone, .loading = pending })).id;
-            // AlertDialog 刚打开：焦点落在“取消”上（误按 Enter 不会执行破坏性操作）
-            if (d.alert and !d.s.open) g.core.requestFocus(d.s.cancel);
+        /// 开页脚（靠结束边排列）；确认 / 取消按钮在 end 里放在页脚最后
+        pub fn footer(d: *M) void {
+            if (d.section) |sec| sec.close();
+            _ = d.g.core.key(0xF007);
+            d.section = d.el.child(.footer, "");
         }
-        if (footer_el) |sec| sec.close();
-        // 这一帧开着（这一帧里关掉的，下一帧才知道刚关上、把焦点还回去）
-        d.s.open = true;
-        d.el.close();
-    }
-};
+
+        /// 从里面关掉（“保存”按钮成功后）
+        pub fn close(d: M) void {
+            d.open.* = false;
+        }
+
+        pub fn end(d: M) void {
+            d.finish();
+            d.el.close();
+        }
+
+        /// 收尾（关掉正文 / 页脚、放确认 / 取消按钮），根还开着：组件在根里再放自己的东西（抽屉的拖动手柄）后关根
+        pub fn finish(d: M) void {
+            const g = d.g;
+            const pending = d.m.pending orelse false;
+            const with_buttons = d.alert or (d.m.confirm orelse false);
+            var footer_el = d.section;
+            if (with_buttons) {
+                if (footer_el == null or !std.mem.eql(u8, footer_el.?.node().part, "footer")) {
+                    if (footer_el) |sec| sec.close();
+                    _ = g.core.key(0xF007);
+                    footer_el = d.el.child(.footer, "");
+                }
+                _ = g.core.key(0xCA2C);
+                d.s.cancel = g.button(d.m.cancel_text orelse g.t(.cancel), d.el.sub(.cancel, .{ .variant = .soft, .tone = .neutral, .disabled = pending })).id;
+                const tone: kit.button.Tone = switch (d.m.tone orelse .accent) {
+                    inline else => |t| @field(kit.button.Tone, @tagName(t)),
+                };
+                _ = g.core.key(0xC0F1);
+                d.s.confirm = g.button(d.m.confirm_text orelse g.t(.confirm), d.el.sub(.confirm, .{ .tone = tone, .loading = pending })).id;
+                // AlertDialog 刚打开：焦点落在“取消”上（误按 Enter 不会执行破坏性操作）
+                if (d.alert and !d.s.open) g.core.requestFocus(d.s.cancel);
+            }
+            if (footer_el) |sec| sec.close();
+            // 这一帧开着（这一帧里关掉的，下一帧才知道刚关上、把焦点还回去）
+            d.s.open = true;
+        }
+    };
+}
 
 fn openDialog(g: *Gui, title: []const u8, open: *bool, o: Props, alert: bool) ?Dialog {
     var m = g.resolve(@This(), o);
@@ -170,6 +183,12 @@ fn openDialog(g: *Gui, title: []const u8, open: *bool, o: Props, alert: bool) ?D
         m.closable = false;
         if (m.dismissible == null) m.dismissible = false;
     }
+    return openModal(Self, g, title, open, m, ui.lookOf(Look, m), alert);
+}
+
+/// 打开模态面板（m 是已经合并好的参数，look 是 C 的档位）；关着时返回 null（刚关上的那一帧把焦点还回去）
+pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in: C.Props, look: C.Look, alert: bool) ?Modal(C) {
+    var m = m_in;
     const s = g.state(State, std.hash.Wyhash.hash(0x0D1A_1061, title) ^ @intFromPtr(open), .{});
     const in = g.input();
     const pending = m.pending orelse false;
@@ -186,8 +205,7 @@ fn openDialog(g: *Gui, title: []const u8, open: *bool, o: Props, alert: bool) ?D
     if (!pending and s.cancel != 0 and in.clicked == s.cancel) open.* = false;
     if (confirmed) open.* = false;
 
-    const look = ui.lookOf(Look, m);
-    const el = g.open(@This(), title, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    const el = g.open(C, title, &m, g.recipeParts(@TypeOf(C.recipe), &C.recipe, look));
     el.patchRoot(&.{ .a11y = .{ .role = if (alert) .alertdialog else .dialog, .label = title } });
     const id = el.id();
     if (just_opened and !alert) g.core.focusFirstIn(id);
