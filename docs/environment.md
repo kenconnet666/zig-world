@@ -56,6 +56,8 @@ Cascadia Code 不在注册表里，是 Windows Terminal 应用包的共享字体
 字重由 DirectWrite 在每个家族里取最接近的、一样近取粗的：500 是 Segoe UI Semibold + 雅黑 UI 常规体，600 是 Segoe UI Semibold + 雅黑 UI 粗体，
 700 是两边的粗体（`text.uiWeight`、`text.uiChain`，每档一条链）。浏览器在 sRGB 空间混合文字边缘，这边在线性空间，
 画布的着色器按文字颜色的亮度把覆盖率换算成 sRGB 混合的等效值（`canvas.slang` 的 `browserCoverage`），字的深浅才对得上。
+半透明的底色、边框、波纹也一样（`Color.browserBlended`，在 `Canvas.rect` / `ripple` 里换算）：正文色 9% 的骨架底色叠在白底上，
+不换算是 245、换算后 233，浏览器 235。阴影没换（各层参数当时按线性混合对照调过）。
 
 ## 图形和着色器
 

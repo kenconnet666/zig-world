@@ -79,6 +79,22 @@ pub const Color = struct {
         return .{ c.r * c.a, c.g * c.a, c.b * c.a, c.a };
     }
 
+    /// 半透明色换成“在 sRGB 空间混合”的等效不透明度：浏览器在 sRGB 空间混合半透明的底色、边框、遮罩，
+    /// 这边的帧缓冲在线性空间混合，同样的 9% 正文色叠在白底上会浅很多。和文字边缘同一个换算（canvas.slang 的
+    /// browserCoverage）：深色叠在浅底上是 1 - lin(1 - a)、浅色叠在深底上是 lin(a)，中间按颜色的亮度插值（不知道底色；
+    /// 黑底、白底时和浏览器完全一致）
+    pub fn browserBlended(c: Color) Color {
+        if (c.a <= 0 or c.a >= 1) return c;
+        const lum = std.math.clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0, 1);
+        const dark = 1 - linear(1 - c.a);
+        const light = linear(c.a);
+        return c.withAlpha(dark + (light - dark) * lum);
+    }
+
+    fn linear(x: f32) f32 {
+        return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
+    }
+
     fn toLinear(v: u8) f32 {
         const x = @as(f32, @floatFromInt(v)) / 255;
         return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);

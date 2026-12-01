@@ -307,22 +307,23 @@ pub const Canvas = struct {
         var color2: [4]f32 = @splat(0);
         var gradient: u32 = 0;
         var param: f32 = 0;
+        // 半透明的底色、边框按 sRGB 空间混合的等效不透明度（Color.browserBlended）
         switch (style.fill) {
-            .solid => |col| color = col.premultiplied(),
+            .solid => |col| color = col.browserBlended().premultiplied(),
             .linear => |l| {
-                color = l.from.premultiplied();
-                color2 = l.to.premultiplied();
+                color = l.from.browserBlended().premultiplied();
+                color2 = l.to.browserBlended().premultiplied();
                 gradient = 1;
                 param = l.angle;
             },
             .highlight_band => |h| {
-                color = h.base.premultiplied();
-                color2 = h.highlight.premultiplied();
+                color = h.base.browserBlended().premultiplied();
+                color2 = h.highlight.browserBlended().premultiplied();
                 gradient = 2;
                 param = h.center;
             },
         }
-        const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, b.color.premultiplied() } else .{ 0, @splat(0) };
+        const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, b.color.browserBlended().premultiplied() } else .{ 0, @splat(0) };
         const m = c.mapRect(r);
         const max_r = @max(@min(m.width(), m.height()) * 0.5, 0);
         var radii = style.radii.array();
@@ -340,7 +341,7 @@ pub const Canvas = struct {
         const max = @min(bounds.width(), bounds.height()) * 0.5;
         var rr = radii.array();
         for (&rr) |*x| x.* = std.math.clamp(x.*, 0, max) * c.scale;
-        c.push(.{ .rect = c.mapRect(bounds).toArray(), .clip = c.clip().toArray(), .color = color.premultiplied(), .radii = rr, .params = .{ origin[0] * c.scale, origin[1] * c.scale, radius * c.scale, 0 }, .info = .{ kind_rect, 0, 0, 1 } });
+        c.push(.{ .rect = c.mapRect(bounds).toArray(), .clip = c.clip().toArray(), .color = color.browserBlended().premultiplied(), .radii = rr, .params = .{ origin[0] * c.scale, origin[1] * c.scale, radius * c.scale, 0 }, .info = .{ kind_rect, 0, 0, 1 } });
     }
 
     /// 圆端线段（图表里不断更新的线，只进本帧图元缓冲）
