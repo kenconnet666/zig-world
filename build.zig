@@ -186,7 +186,7 @@ pub fn build(b: *std.Build) void {
     check(b, check_step, gen_vk_module);
 
     // ─── physics：Jolt 的 Zig 移植（docs/design/physics.md），纯 Zig，走自带后端、可以增量编译 ───
-    const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "math", .module = math }} });
+    const physics = b.createModule(.{ .root_source_file = b.path("src/physics/root.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "core", .module = core } } });
     const run_physics_tests = b.addRunArtifact(b.addTest(.{ .root_module = physics, .use_llvm = !self_hosted, .use_lld = !self_hosted }));
     test_step.dependOn(&run_physics_tests.step);
     b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
@@ -221,7 +221,7 @@ pub fn build(b: *std.Build) void {
     b.step("test-jolt-compare", "移植版和 C++ 版 Jolt 逐步对照").dependOn(&run_compare_tests.step);
     const oracle_bench = b.addExecutable(.{
         .name = "jolt-oracle-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "jolt", .module = oracle }, .{ .name = "physics", .module = physics } } }),
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "jolt", .module = oracle }, .{ .name = "physics", .module = physics }, .{ .name = "core", .module = core } } }),
         .use_llvm = true,
         .use_lld = true,
     });

@@ -341,3 +341,20 @@ test "对照：一小堆方块" {
     // 活动顺序 100 步内每步都一样。只比前 60 步
     _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
 }
+
+test "对照：大堆方块（一个大岛，拆分求解）" {
+    // 8 × 8 × 4 个方块紧挨着落下：几步之后连成一个几百个接触的岛（超过 128 个就拆分）
+    var bodies: [257]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    var prng: std.Random.DefaultPrng = .init(3);
+    const rnd = prng.random();
+    for (bodies[1..], 0..) |*d, i| {
+        const x: f64 = @floatFromInt(i % 8);
+        const z: f64 = @floatFromInt((i / 8) % 8);
+        const y: f64 = @floatFromInt(i / 64);
+        // 横向间隙 0.002～0.018（不重叠、在推测接触距离 0.02 里），前后左右也连着
+        d.* = .{ .position = .{ x * 1.01 - 4 + rnd.float(f64) * 0.008, 0.52 + y * 1.02, z * 1.01 - 4 + rnd.float(f64) * 0.008 }, .size = .{ 0.5, 0.5, 0.5 } };
+    }
+    // 实测：前 3 步逐位相同（拆成 6 组 + 不并行的一组），之后位置最多 6.9e-6 米、速度 6.5e-5，约 35 步整堆入睡，活动顺序每步一样
+    _ = try run(.{ .desc = .{ .max_bodies = 300 }, .bodies = &bodies, .steps = 60, .tolerance = 2e-5, .velocity_tolerance = 1e-3 });
+}

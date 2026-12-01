@@ -6,10 +6,13 @@
 //! - 没有 BodyInterface / 锁接口：物体的增删和读写直接是世界的方法，只在两步之间调（物体存储没有逐物体的锁）。
 //! - 物体按列存（`body/bodies.zig`），一步里的循环直接走运动列的活动段。
 //!
-//! - 单线程：一步里各阶段按上游单线程时的顺序依次做（任务系统是 P4e）；大岛拆分（LargeIslandSplitter）还没移植，
-//!   `use_large_island_splitter` 暂时不起作用（有 128 个以上约束的岛求解顺序和上游不同）。
+//! - 多线程（`pool` 不是 null 时）：各阶段之间有屏障（parallelFor 返回就是都做完了），不像上游那样按依赖建任务图。
+//!   求解阶段的每个线程跑和上游一样的循环：先从拆开的大岛领批，领不到再领下一个岛。
+//!   运动行按活动顺序放（入睡会挪行），所以位置阶段只记下要睡的物体，阶段结束后一起入睡
+//!  （单线程时入睡的先后和上游一样，活动物体的顺序也就一样）。
 //!
-//! 进度：P4c 有重力、找碰撞对、窄相和接触约束、岛、速度 / 位置求解、积分、睡眠；连续碰撞检测和传感器是 P4d。
+//! 进度：P4c 有重力、找碰撞对、窄相和接触约束、岛、速度 / 位置求解、积分、睡眠；连续碰撞检测和传感器是 P4d；
+//! 大岛拆分和多线程是 P4e。
 const std = @import("std");
 const math = @import("math");
 const body_mod = @import("body/root.zig");
@@ -22,6 +25,9 @@ const contact_part = @import("constraints/contact_part.zig");
 const geometry = @import("geometry/root.zig");
 const quick_sort = @import("quick_sort.zig");
 const IslandBuilder = @import("constraints/island_builder.zig").IslandBuilder;
+const splitter_mod = @import("constraints/large_island_splitter.zig");
+const TaskPool = @import("core").TaskPool;
+const Atomic = std.atomic.Value;
 const PhysicsSettings = @import("settings.zig").PhysicsSettings;
 const BodyId = @import("body/id.zig").BodyId;
 const bodies_impl = @import("body/bodies.zig");
@@ -74,12 +80,18 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         warm_start_impulse_ratio: f32 = 0,
         contacts: ContactManager,
         islands: IslandBuilder,
+        splitter: splitter_mod.LargeIslandSplitter = .{},
+        /// 任务池（应用全程序一个）；null 时单线程。结果和线程数无关
+        pool: ?*TaskPool = null,
+        /// 求解阶段下一个没人领的岛
+        next_island: Atomic(u32) align(std.atomic.cache_line) = .init(0),
+        /// 位置阶段各线程放进来的要睡的物体（阶段结束后一起入睡）
+        sleep_list: []BodyId = &.{},
+        sleep_count: Atomic(u32) align(std.atomic.cache_line) = .init(0),
         /// 每步的临时内存（岛的数组等），每步开始时整体重置
         step_arena: std.heap.ArenaAllocator,
         /// 找到、还没做窄相的物体对
         pair_queue: std.ArrayList(broadphase.BodyPair) = .empty,
-        /// 要睡的物体（整岛放进来，放满或者一步结束时入睡）
-        to_sleep: std.ArrayList(BodyId) = .empty,
         /// 上一次 step 里出的问题（缓存或约束满了，多出来的接触被丢掉）
         last_errors: UpdateErrors = .{},
         /// 各阶段累计的耗时（基准和以后的性能面板用；调用方自己清零）
@@ -107,8 +119,6 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             errdefer w.step_arena.deinit();
             try w.broad_phase.init(gpa, io, s.max_bodies, s.num_broad_phase_layers);
             errdefer w.broad_phase.deinit();
-            try w.to_sleep.ensureTotalCapacity(gpa, s.max_bodies);
-            errdefer w.to_sleep.deinit(gpa);
             try w.pair_queue.ensureTotalCapacity(gpa, w.settings.max_in_flight_body_pairs);
         }
 
@@ -120,7 +130,6 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.islands.deinit();
             w.step_arena.deinit();
             w.pair_queue.deinit(w.gpa);
-            w.to_sleep.deinit(w.gpa);
             w.* = undefined;
         }
 
@@ -262,9 +271,9 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             const arena = w.step_arena.allocator();
             w.contacts.errors = .{};
             defer w.last_errors = w.contacts.errors;
-            defer w.islands.resetIslands();
+            defer w.resetSubStep();
             for (0..collision_steps) |i| {
-                if (i > 0) w.islands.resetIslands();
+                if (i > 0) w.resetSubStep();
                 try w.islands.prepareContactConstraints(arena, w.contacts.maxConstraints());
                 w.contacts.prepareStep();
                 const ctx: contacts_mod.StepContext = .{ .bodies = &w.bodies, .islands = &w.islands, .settings = &w.settings, .dt = step_dt, .gravity = w.gravity };
@@ -286,12 +295,14 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 w.broad_phase.unlockModifications();
                 w.timings.broad_phase_update += lap.next();
 
-                try w.islands.finalize(arena, w.bodies.activeBodies(), w.contacts.num_constraints);
+                try w.islands.finalize(arena, w.bodies.activeBodies(), w.contacts.numConstraints());
+                if (w.settings.use_large_island_splitter) try w.splitter.prepare(arena, &w.islands, w.bodies.num_active);
                 w.setIslandIndices();
                 w.timings.islands += lap.next();
                 // 热启动比例只在第一个子步补帧长变化
                 const ratio: f32 = if (!w.settings.constraint_warm_start) 0 else if (i == 0) w.warm_start_impulse_ratio else 1;
-                w.solveVelocityConstraints(ratio);
+                w.next_island.store(0, .monotonic);
+                w.runJobs(f32, ratio, solveVelocityJob);
                 w.timings.solve_velocity += lap.next();
                 // 做连续碰撞检测的物体先不移动，扫掠找到最早的碰撞后再移
                 const ccd = try CcdStep.init(arena, w.bodies.num_active_ccd, w.bodies.num_active);
@@ -301,7 +312,13 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 try w.resolveCcdContacts(arena, ccd);
                 w.contacts.finalizeContactCache();
                 w.timings.ccd_and_cache += lap.next();
-                w.solvePositionConstraints(step_dt, i == collision_steps - 1);
+                w.sleep_list = try arena.alloc(BodyId, w.bodies.num_active);
+                w.sleep_count.store(0, .monotonic);
+                w.next_island.store(0, .monotonic);
+                w.splitter.prepareForSolvePositions();
+                w.runJobs(PositionArgs, .{ .dt = step_dt, .is_last = i == collision_steps - 1 }, solvePositionJob);
+                // 阶段做完了：一起入睡（会挪运动行）
+                w.bodies.deactivate(w.sleep_list[0..w.sleep_count.load(.monotonic)]);
                 w.timings.solve_position += lap.next();
             }
             w.timings.steps += 1;
@@ -455,22 +472,69 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             }
         }
 
-        /// 按岛解速度约束（上游 JobSolveVelocityConstraints）：岛里的接触按键排序、热启动、迭代、存下冲量
-        fn solveVelocityConstraints(w: *Self, ratio: f32) void {
-            var island: u32 = 0;
-            while (island < w.islands.num_islands) : (island += 1) {
-                const items = w.islands.contactsInIsland(island);
-                // 岛按约束数从多到少排：遇到第一个没有的，后面都没有
-                if (items.len == 0) break;
-                w.contacts.sortContacts(&w.bodies, items);
-                var steps: contacts_mod.SolverSteps = .{ .settings = &w.settings };
-                w.contacts.warmStart(&w.bodies, items, ratio, &steps);
-                steps.finalize();
-                w.islands.setNumPositionSteps(island, steps.num_position_steps);
-                for (0..steps.num_velocity_steps) |_| {
-                    if (!w.contacts.solveVelocity(&w.bodies, items)) break;
+        /// 一个子步结束（或出错退出）：清掉岛和拆分的每步数据（内存在每步 arena 里）
+        fn resetSubStep(w: *Self) void {
+            w.islands.resetIslands();
+            w.splitter.reset();
+        }
+
+        /// 在任务池的每个线程上跑一个任务循环（各自领活，领不到就退出）；没有池时在这个线程上跑一个
+        fn runJobs(w: *Self, comptime A: type, args: A, comptime job: fn (*Self, A) void) void {
+            const pool = w.pool orelse return job(w, args);
+            const Ctx = struct {
+                w: *Self,
+                args: A,
+                fn run(c: @This(), _: usize, _: usize, _: u32) void {
+                    job(c.w, c.args);
                 }
-                w.contacts.storeAppliedImpulses(items);
+            };
+            pool.parallelFor(pool.threads(), 1, Ctx{ .w = w, .args = args }, Ctx.run);
+        }
+
+        /// 解速度约束的任务循环（上游 JobSolveVelocityConstraints）：先从拆开的大岛领批（第 0 次迭代热启动，
+        /// 最后一次迭代存冲量）；领不到就领下一个岛：接触按键排序，大岛拆开，小岛当场热启动、迭代、存冲量
+        fn solveVelocityJob(w: *Self, ratio: f32) void {
+            const use_splitter = w.settings.use_large_island_splitter;
+            var check_islands = true;
+            var check_split = use_splitter;
+            while (true) {
+                if (check_split) switch (w.splitter.fetchNextBatch()) {
+                    .batch => |batch| {
+                        if (batch.first_iteration) {
+                            w.contacts.warmStart(&w.bodies, batch.contacts, ratio, null);
+                        } else _ = w.contacts.solveVelocity(&w.bodies, batch.contacts);
+                        if (w.splitter.markBatchProcessed(batch).last_iteration) w.contacts.storeAppliedImpulses(batch.contacts);
+                        continue;
+                    },
+                    .waiting => {},
+                    .done => check_split = false,
+                };
+                if (check_islands) {
+                    const island = w.next_island.fetchAdd(1, .monotonic);
+                    // 岛按约束数从多到少排：遇到第一个没有的，后面都没有
+                    const items: []u32 = if (island < w.islands.num_islands) w.islands.contactsInIsland(island) else &.{};
+                    if (items.len == 0) {
+                        check_islands = false;
+                        continue;
+                    }
+                    w.contacts.sortContacts(&w.bodies, items);
+                    var steps: contacts_mod.SolverSteps = .{ .settings = &w.settings };
+                    if (use_splitter and w.splitter.splitIsland(island, &w.islands, &w.bodies, &w.contacts, &steps)) {
+                        // 位置阶段看它判断这个岛走不走拆分的批
+                        w.islands.setNumPositionSteps(island, steps.num_position_steps);
+                        continue;
+                    }
+                    w.contacts.warmStart(&w.bodies, items, ratio, &steps);
+                    steps.finalize();
+                    w.islands.setNumPositionSteps(island, steps.num_position_steps);
+                    for (0..steps.num_velocity_steps) |_| {
+                        if (!w.contacts.solveVelocity(&w.bodies, items)) break;
+                    }
+                    w.contacts.storeAppliedImpulses(items);
+                } else if (check_split) {
+                    // 大岛还有活但这会儿领不到（别的线程在做这组最后几批）
+                    std.Thread.yield() catch {};
+                } else break;
             }
         }
 
@@ -756,25 +820,74 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             }
         };
 
-        /// 按岛解位置约束、更新包围盒和睡眠（上游 JobSolvePositionConstraints）
-        fn solvePositionConstraints(w: *Self, dt: f32, is_last: bool) void {
-            w.to_sleep.clearRetainingCapacity();
-            var island: u32 = 0;
-            while (island < w.islands.num_islands) : (island += 1) {
-                const items = w.islands.contactsInIsland(island);
-                if (items.len > 0) {
-                    for (0..w.islands.numPositionSteps(island)) |_| {
+        const PositionArgs = struct { dt: f32, is_last: bool };
+
+        /// 解位置约束、更新包围盒和睡眠的任务循环（上游 JobSolvePositionConstraints）：拆开的大岛按批做，
+        /// 最后一批的线程更新整个岛；其余的岛整个领
+        fn solvePositionJob(w: *Self, a: PositionArgs) void {
+            var sleeper: Sleeper = .{ .w = w };
+            defer sleeper.flush();
+            const use_splitter = w.settings.use_large_island_splitter;
+            var check_islands = true;
+            var check_split = use_splitter;
+            while (true) {
+                if (check_split) switch (w.splitter.fetchNextBatch()) {
+                    .batch => |batch| {
+                        _ = w.contacts.solvePosition(&w.bodies, &w.settings, batch.contacts);
+                        if (w.splitter.markBatchProcessed(batch).final_batch) w.checkSleepAndUpdateBounds(w.splitter.islandIndex(batch.split_island), a.dt, a.is_last, &sleeper);
+                        continue;
+                    },
+                    .waiting => {},
+                    .done => check_split = false,
+                };
+                if (check_islands) {
+                    const island = w.next_island.fetchAdd(1, .monotonic);
+                    if (island >= w.islands.num_islands) {
+                        check_islands = false;
+                        continue;
+                    }
+                    const items = w.islands.contactsInIsland(island);
+                    const steps = if (items.len > 0) w.islands.numPositionSteps(island) else 0;
+                    // 拆开的大岛走上面领批；位置迭代数是 0 的没有批，在这里更新
+                    if (use_splitter and items.len >= splitter_mod.large_island_threshold and steps > 0) continue;
+                    for (0..steps) |_| {
                         if (!w.contacts.solvePosition(&w.bodies, &w.settings, items)) break;
                     }
-                }
-                w.checkSleepAndUpdateBounds(island, dt, is_last);
+                    w.checkSleepAndUpdateBounds(island, a.dt, a.is_last, &sleeper);
+                } else if (check_split) {
+                    std.Thread.yield() catch {};
+                } else break;
             }
-            w.bodies.deactivate(w.to_sleep.items);
+        }
+
+        /// 要睡的岛先攒在每个线程自己的缓冲里，满了再放进共用的入睡列表（上游 BodiesToSleep：
+        /// 大于 128 个物体的岛直接放，小岛攒起来、放不下 512 个就先放一批；单线程时入睡先后和上游一样）
+        const Sleeper = struct {
+            w: *Self,
+            buffer: [512]BodyId = undefined,
+            len: usize = 0,
+
+            fn put(s: *Sleeper, ids: []const BodyId) void {
+                if (ids.len > 128) return s.w.queueSleep(ids);
+                if (s.len + ids.len > s.buffer.len) s.flush();
+                @memcpy(s.buffer[s.len..][0..ids.len], ids);
+                s.len += ids.len;
+            }
+
+            fn flush(s: *Sleeper) void {
+                if (s.len > 0) s.w.queueSleep(s.buffer[0..s.len]);
+                s.len = 0;
+            }
+        };
+
+        fn queueSleep(w: *Self, ids: []const BodyId) void {
+            const at = w.sleep_count.fetchAdd(@intCast(ids.len), .monotonic);
+            @memcpy(w.sleep_list[at..][0..ids.len], ids);
         }
 
         /// 更新岛里物体的包围盒；最后一个子步再检测睡眠、清掉累积的力，整岛都能睡就放进入睡列表
-        ///（上游 CheckSleepAndUpdateBounds + BodiesToSleep：大于 128 个物体的岛立刻睡，小岛攒起来、放不下 512 个就先睡一批）
-        fn checkSleepAndUpdateBounds(w: *Self, island: u32, dt: f32, is_last: bool) void {
+        ///（上游 CheckSleepAndUpdateBounds）
+        fn checkSleepAndUpdateBounds(w: *Self, island: u32, dt: f32, is_last: bool, sleeper: *Sleeper) void {
             const ids = w.islands.bodiesInIsland(island);
             if (is_last) {
                 var all_can_sleep = w.settings.allow_sleeping;
@@ -786,17 +899,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                     w.bodies.motions.items(.force)[m] = @splat(0);
                     w.bodies.motions.items(.torque)[m] = @splat(0);
                 }
-                if (all_can_sleep) {
-                    if (ids.len > 128) {
-                        w.bodies.deactivate(ids);
-                    } else {
-                        if (w.to_sleep.items.len + ids.len > 512) {
-                            w.bodies.deactivate(w.to_sleep.items);
-                            w.to_sleep.clearRetainingCapacity();
-                        }
-                        w.to_sleep.appendSliceAssumeCapacity(ids);
-                    }
-                }
+                if (all_can_sleep) sleeper.put(ids);
             } else {
                 for (ids) |id| w.bodies.updateBounds(id.index);
             }
@@ -1220,4 +1323,58 @@ test "世界：高速小球撞薄板，离散的穿过去、线性扫掠的挡�
     // 穿过传感器板（在 y = 3）继续往下，没减速
     try testing.expect(w.position(sensor_ball)[1] < 0);
     try testing.expectApproxEqAbs(@as(f32, -10), w.linearVelocity(sensor_ball)[1], 1e-4);
+}
+
+/// 一大堆（会拆分的大岛）加几小堆方块和几个球，跑 steps 步，返回每个物体的位姿和速度（按创建顺序）
+fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
+    const ground_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 50, 1, 50 } } });
+    defer ground_shape.release();
+    const box = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.5) } });
+    defer box.release();
+    const ball = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 0.4 } });
+    defer ball.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 512);
+    defer w.deinit();
+    w.pool = pool;
+    _ = try w.createAndAddBody(.{ .shape = ground_shape, .position = .{ 0, -1, 0 }, .motion_type = .static, .object_layer = 0 }, .dont_activate);
+    var prng: std.Random.DefaultPrng = .init(11);
+    const rnd = prng.random();
+    var ids: [300]BodyId = undefined;
+    for (&ids, 0..) |*id, i| {
+        const pos: Vec3d = if (i < 256)
+            .{ @as(f64, @floatFromInt(i % 8)) * 1.01 - 4 + rnd.float(f64) * 0.008, 0.52 + @as(f64, @floatFromInt(i / 64)) * 1.02, @as(f64, @floatFromInt((i / 8) % 8)) * 1.01 - 4 + rnd.float(f64) * 0.008 }
+        else
+            .{ 10 + @as(f64, @floatFromInt(i % 4)) * 3 + rnd.float(f64), 0.6 + @as(f64, @floatFromInt((i - 256) / 4)) * 1.1, 10 + rnd.float(f64) };
+        const shape = if (i >= 256 and i % 5 == 0) ball else box;
+        id.* = try w.createAndAddBody(.{ .shape = shape, .position = pos, .object_layer = 1, .angular_velocity = .{ 0, rnd.float(f32), 0 } }, .activate);
+    }
+    for (0..90) |_| try w.step(1.0 / 60.0, 1);
+    for (ids, 0..) |id, i| {
+        const p: [3]f64 = w.position(id);
+        const q: [4]f32 = w.rotation(id).v;
+        const lv: [3]f32 = w.linearVelocity(id);
+        const av: [3]f32 = w.angularVelocity(id);
+        for (0..3) |k| {
+            out[i * 13 + k] = p[k];
+            out[i * 13 + 7 + k] = lv[k];
+            out[i * 13 + 10 + k] = av[k];
+        }
+        for (0..4) |k| out[i * 13 + 3 + k] = q[k];
+    }
+}
+
+test "世界：多线程和单线程结果逐位相同（大岛拆分 + 小岛）" {
+    const single = try testing.allocator.alloc(f64, 300 * 13);
+    defer testing.allocator.free(single);
+    const multi = try testing.allocator.alloc(f64, 300 * 13);
+    defer testing.allocator.free(multi);
+    try runPileScene(null, single);
+    const pool = try TaskPool.create(testing.allocator, testing.io, .{ .workers = 7 });
+    defer pool.destroy();
+    // 多跑几次：线程怎么抢活都一样
+    for (0..3) |_| {
+        try runPileScene(pool, multi);
+        try testing.expectEqualSlices(f64, single, multi);
+    }
 }

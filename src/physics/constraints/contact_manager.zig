@@ -3,7 +3,8 @@
 //!（ContactManifold、ContactSettings）（MIT）。数学见上游头文件的注释（Erin Catto, GDC 2009 "Modeling and Solving Constraints"）。
 //!
 //! 和上游不同（自己定的）：
-//! - 缓存是两份（读上一步的、写这一步的）普通哈希表 + 数组，句柄是数组下标；单线程版，并行时（P4e）再换无锁的。
+//! - 缓存是两份（读上一步的、写这一步的）桶表 + 定长数组，句柄是数组下标。找碰撞时多个线程同时写：
+//!   下标用原子计数领，挂进桶的链用比较交换；写缓存只在这一阶段之后查，所以不用上游那样边写边读的无锁表。
 //!   键的哈希和上游一样（物体对 Thomas Wang 64 位、子形状对 FNV-1a），约束的排序键就是它，求解顺序和上游一致。
 //! - 约束存在定长数组里，按两个物体的运动方式特化的部分放在 tagged union 里（上游是变长字节缓冲 + 函数指针表）；
 //!   只有至少一边是动态的组合才会有约束。
@@ -21,6 +22,7 @@ const PhysicsSettings = @import("../settings.zig").PhysicsSettings;
 const IslandBuilder = @import("island_builder.zig").IslandBuilder;
 const parts = @import("contact_part.zig");
 const Allocator = std.mem.Allocator;
+const Atomic = std.atomic.Value;
 const Bodies = body_mod.Bodies;
 const BodyId = body_mod.BodyId;
 const MotionType = body_mod.MotionType;
@@ -103,7 +105,23 @@ pub const UpdateErrors = packed struct(u8) {
     pub fn any(e: UpdateErrors) bool {
         return @as(u8, @bitCast(e)) != 0;
     }
+
+    /// 记下一个问题（多个线程可以同时记）
+    fn set(e: *UpdateErrors, comptime field: []const u8) void {
+        var bit: UpdateErrors = .{};
+        @field(bit, field) = true;
+        _ = @atomicRmw(u8, @as(*u8, @ptrCast(e)), .Or, @bitCast(bit), .monotonic);
+    }
 };
+
+/// 从计数里领 n 个连续的下标（多个线程同时领）；放不下返回 null，计数不动
+fn reserve(counter: *Atomic(u32), n: u32, capacity: usize) ?u32 {
+    var cur = counter.load(.monotonic);
+    while (true) {
+        if (cur + n > capacity) return null;
+        cur = counter.cmpxchgWeak(cur, cur + n, .monotonic, .monotonic) orelse return cur;
+    }
+}
 
 // ─── 缓存 ───
 
@@ -175,9 +193,10 @@ const CachedBodyPair = struct {
     first_manifold: u32 = invalid_handle,
 };
 
-/// 键 → 下标（下标就是插入顺序）。桶表放每条链的第一个下标，链接在 next 里，键按插入顺序连续放
+/// 键 → 下标（下标就是领到的顺序）。桶表放每条链的第一个下标，链接在 next 里，键按领到的顺序连续放
 ///（上游 LockFreeHashMap 的做法）：下一步多半按差不多的顺序查，局部性好；桶数按上一步的个数取 2 的幂（至少 1024），表小。
-/// 自己定的：以前用 std.HashMap（按最大容量开表，元数据、键、值分开放，一次查找三次缓存未命中），VTune 量出来比上游慢一倍
+/// 自己定的：以前用 std.HashMap（按最大容量开表，元数据、键、值分开放，一次查找三次缓存未命中），VTune 量出来比上游慢一倍。
+/// 插入可以多线程同时做（调用方保证键不重复）；查找要等插入都做完（中间隔一个阶段）。
 fn ChainIndex(comptime K: type, comptime hashFn: fn (K) u64) type {
     return struct {
         const Self = @This();
@@ -185,24 +204,24 @@ fn ChainIndex(comptime K: type, comptime hashFn: fn (K) u64) type {
 
         buckets: []u32,
         mask: u32,
-        keys: std.ArrayList(K) = .empty,
-        next: std.ArrayList(u32) = .empty,
+        keys: []K,
+        next: []u32,
+        len: Atomic(u32) = .init(0),
 
         fn init(gpa: Allocator, max: u32) Allocator.Error!Self {
             const buckets = try gpa.alloc(u32, std.math.ceilPowerOfTwoAssert(u32, @max(max, min_buckets)));
             errdefer gpa.free(buckets);
-            var s: Self = .{ .buckets = buckets, .mask = min_buckets - 1 };
-            errdefer s.keys.deinit(gpa);
-            try s.keys.ensureTotalCapacity(gpa, max);
-            try s.next.ensureTotalCapacity(gpa, max);
+            const keys = try gpa.alloc(K, max);
+            errdefer gpa.free(keys);
+            const next = try gpa.alloc(u32, max);
             @memset(buckets[0..min_buckets], invalid_handle);
-            return s;
+            return .{ .buckets = buckets, .mask = min_buckets - 1, .keys = keys, .next = next };
         }
 
         fn deinit(s: *Self, gpa: Allocator) void {
             gpa.free(s.buckets);
-            s.keys.deinit(gpa);
-            s.next.deinit(gpa);
+            gpa.free(s.keys);
+            gpa.free(s.next);
         }
 
         /// 清空；桶数按预计的个数取（上游 ManifoldCache::Prepare）
@@ -210,72 +229,75 @@ fn ChainIndex(comptime K: type, comptime hashFn: fn (K) u64) type {
             const n: u32 = @intCast(@min(std.math.ceilPowerOfTwoAssert(u32, @max(expected, min_buckets)), s.buckets.len));
             s.mask = n - 1;
             @memset(s.buckets[0..n], invalid_handle);
-            s.keys.clearRetainingCapacity();
-            s.next.clearRetainingCapacity();
+            s.len.store(0, .monotonic);
+        }
+
+        fn count(s: *const Self) u32 {
+            return s.len.load(.monotonic);
         }
 
         fn find(s: *const Self, key: K) ?u32 {
             var i = s.buckets[@as(u32, @truncate(hashFn(key))) & s.mask];
-            while (i != invalid_handle) : (i = s.next.items[i]) {
-                if (std.meta.eql(s.keys.items[i], key)) return i;
+            while (i != invalid_handle) : (i = s.next[i]) {
+                if (std.meta.eql(s.keys[i], key)) return i;
             }
             return null;
         }
 
-        fn full(s: *const Self) bool {
-            return s.keys.items.len == s.keys.capacity;
-        }
-
-        /// 加一个键（调用方保证没满、键不重复），返回它的下标
-        fn insert(s: *Self, key: K) u32 {
-            const idx: u32 = @intCast(s.keys.items.len);
+        /// 加一个键，返回它的下标；满了返回 null
+        fn insert(s: *Self, key: K) ?u32 {
+            const idx = reserve(&s.len, 1, s.keys.len) orelse return null;
+            s.keys[idx] = key;
+            // 挂到链头（和单线程时一样，后插的在前）
             const b = &s.buckets[@as(u32, @truncate(hashFn(key))) & s.mask];
-            s.next.appendAssumeCapacity(b.*);
-            b.* = idx;
-            s.keys.appendAssumeCapacity(key);
-            return idx;
+            var head = @atomicLoad(u32, b, .monotonic);
+            while (true) {
+                s.next[idx] = head;
+                head = @cmpxchgWeak(u32, b, head, idx, .monotonic, .monotonic) orelse return idx;
+            }
         }
     };
 }
 
-/// 一份缓存（上游 ManifoldCache）
+/// 一份缓存（上游 ManifoldCache）：物体对和流形的值按各自索引的下标放
 const ManifoldCache = struct {
     body_pair_index: ChainIndex(u64, hash64),
-    body_pairs: std.ArrayList(CachedBodyPair) = .empty,
+    body_pairs: []CachedBodyPair,
     manifold_index: ChainIndex(SubShapeIdPair, SubShapeIdPair.hash),
-    manifolds: std.ArrayList(CachedManifold) = .empty,
-    points: std.ArrayList(CachedContactPoint) = .empty,
+    manifolds: []CachedManifold,
+    points: []CachedContactPoint,
+    num_points: Atomic(u32) = .init(0),
 
     fn init(gpa: Allocator, max_body_pairs: u32, max_manifolds: u32) Allocator.Error!ManifoldCache {
         var body_pair_index: ChainIndex(u64, hash64) = try .init(gpa, max_body_pairs);
         errdefer body_pair_index.deinit(gpa);
-        var c: ManifoldCache = .{ .body_pair_index = body_pair_index, .manifold_index = try .init(gpa, max_manifolds) };
-        errdefer c.deinit(gpa);
-        try c.body_pairs.ensureTotalCapacity(gpa, max_body_pairs);
-        try c.manifolds.ensureTotalCapacity(gpa, max_manifolds);
-        try c.points.ensureTotalCapacity(gpa, @as(usize, max_manifolds) * max_contact_points);
-        return c;
+        var manifold_index: ChainIndex(SubShapeIdPair, SubShapeIdPair.hash) = try .init(gpa, max_manifolds);
+        errdefer manifold_index.deinit(gpa);
+        const body_pairs = try gpa.alloc(CachedBodyPair, max_body_pairs);
+        errdefer gpa.free(body_pairs);
+        const manifolds = try gpa.alloc(CachedManifold, max_manifolds);
+        errdefer gpa.free(manifolds);
+        const points = try gpa.alloc(CachedContactPoint, @as(usize, max_manifolds) * max_contact_points);
+        return .{ .body_pair_index = body_pair_index, .body_pairs = body_pairs, .manifold_index = manifold_index, .manifolds = manifolds, .points = points };
     }
 
     fn deinit(c: *ManifoldCache, gpa: Allocator) void {
         c.body_pair_index.deinit(gpa);
-        c.body_pairs.deinit(gpa);
+        gpa.free(c.body_pairs);
         c.manifold_index.deinit(gpa);
-        c.manifolds.deinit(gpa);
-        c.points.deinit(gpa);
+        gpa.free(c.manifolds);
+        gpa.free(c.points);
     }
 
     /// 清空；桶数按上一步的物体对 / 流形个数取
     fn clear(c: *ManifoldCache, expected_body_pairs: u32, expected_manifolds: u32) void {
         c.body_pair_index.reset(expected_body_pairs);
-        c.body_pairs.clearRetainingCapacity();
         c.manifold_index.reset(expected_manifolds);
-        c.manifolds.clearRetainingCapacity();
-        c.points.clearRetainingCapacity();
+        c.num_points.store(0, .monotonic);
     }
 
     fn manifoldKey(c: *const ManifoldCache, h: u32) SubShapeIdPair {
-        return c.manifold_index.keys.items[h];
+        return c.manifold_index.keys[h];
     }
 
     fn findManifold(c: *const ManifoldCache, key: SubShapeIdPair) ?u32 {
@@ -284,19 +306,22 @@ const ManifoldCache = struct {
 
     /// 新建一个带 num_points 个接触点的流形；满了返回 null
     fn createManifold(c: *ManifoldCache, key: SubShapeIdPair, num_points: u32, errors: *UpdateErrors) ?u32 {
-        if (c.manifold_index.full() or c.points.items.len + num_points > c.points.capacity) {
-            errors.manifold_cache_full = true;
+        const first = reserve(&c.num_points, num_points, c.points.len) orelse {
+            errors.set("manifold_cache_full");
             return null;
-        }
-        const h = c.manifold_index.insert(key);
-        c.manifolds.appendAssumeCapacity(.{ .first_point = @intCast(c.points.items.len), .num_points = num_points });
-        c.points.appendNTimesAssumeCapacity(.{ .position1 = @splat(0), .position2 = @splat(0) }, num_points);
+        };
+        const h = c.manifold_index.insert(key) orelse {
+            errors.set("manifold_cache_full");
+            return null;
+        };
+        c.manifolds[h] = .{ .first_point = first, .num_points = num_points };
+        @memset(c.points[first..][0..num_points], .{ .position1 = @splat(0), .position2 = @splat(0) });
         return h;
     }
 
     fn manifoldPoints(c: *ManifoldCache, h: u32) []CachedContactPoint {
-        const m = c.manifolds.items[h];
-        return c.points.items[m.first_point..][0..m.num_points];
+        const m = c.manifolds[h];
+        return c.points[m.first_point..][0..m.num_points];
     }
 
     fn findBodyPair(c: *const ManifoldCache, key: u64) ?u32 {
@@ -304,12 +329,11 @@ const ManifoldCache = struct {
     }
 
     fn createBodyPair(c: *ManifoldCache, key: u64, value: CachedBodyPair, errors: *UpdateErrors) ?u32 {
-        if (c.body_pair_index.full()) {
-            errors.body_pair_cache_full = true;
+        const h = c.body_pair_index.insert(key) orelse {
+            errors.set("body_pair_cache_full");
             return null;
-        }
-        const h = c.body_pair_index.insert(key);
-        c.body_pairs.appendAssumeCapacity(value);
+        };
+        c.body_pairs[h] = value;
         return h;
     }
 };
@@ -511,7 +535,8 @@ pub const ContactManager = struct {
     read: u1 = 1,
     write: u1 = 0,
     constraints: []Constraint,
-    num_constraints: u32 = 0,
+    /// 这一步建了多少约束（找碰撞时各线程原子地领下标）
+    num_constraints: Atomic(u32) = .init(0),
     combine_friction: CombineFn = combineFrictionDefault,
     combine_restitution: CombineFn = combineRestitutionDefault,
     errors: UpdateErrors = .{},
@@ -535,6 +560,10 @@ pub const ContactManager = struct {
         return @intCast(m.constraints.len);
     }
 
+    pub fn numConstraints(m: *const ContactManager) u32 {
+        return m.num_constraints.load(.monotonic);
+    }
+
     fn readCache(m: *ContactManager) *ManifoldCache {
         return &m.caches[m.read];
     }
@@ -545,7 +574,7 @@ pub const ContactManager = struct {
 
     /// 每个子步开始时（上游 PrepareConstraintBuffer / RecycleConstraintBuffer）
     pub fn prepareStep(m: *ContactManager) void {
-        m.num_constraints = 0;
+        m.num_constraints.store(0, .monotonic);
         m.read = m.write_index ^ 1;
         m.write = m.write_index;
     }
@@ -562,7 +591,7 @@ pub const ContactManager = struct {
         const key = bodyPairKey(b.idOf(body1), b.idOf(body2));
         const read = m.readCache();
         const input_h = read.findBodyPair(key) orelse return false;
-        const input = read.body_pairs.items[input_h];
+        const input = read.body_pairs[input_h];
 
         const rows = b.rows.slice();
         const rot1 = rows.items(.rotation)[body1];
@@ -606,11 +635,11 @@ pub const ContactManager = struct {
         var link_bodies = true;
         while (input_h != invalid_handle) {
             const key = read.manifoldKey(input_h);
-            const input = read.manifolds.items[input_h];
+            const input = read.manifolds[input_h];
             std.debug.assert(input.num_points > 0);
             const new_h = write.createManifold(key, input.num_points, &m.errors) orelse break;
             {
-                const out = &write.manifolds.items[new_h];
+                const out = &write.manifolds[new_h];
                 const first_point = out.first_point;
                 out.* = input;
                 out.first_point = first_point;
@@ -627,12 +656,12 @@ pub const ContactManager = struct {
                 .combined_restitution = m.combine_restitution(b, body1, sub1, body2, sub2),
                 .is_sensor = is_sensor,
             };
-            const normal = math.normalize(rot2.rotate(write.manifolds.items[new_h].contact_normal));
+            const normal = math.normalize(rot2.rotate(write.manifolds[new_h].contact_normal));
 
             if (comptime (t1 == .dynamic or t2 == .dynamic)) {
                 if (!settings.is_sensor and ((t1 == .dynamic and settings.inv_mass_scale1 != 0) or (t2 == .dynamic and settings.inv_mass_scale2 != 0))) {
                     const c = m.createConstraint(t1, t2, ctx, &link_bodies, body1, body2, key.hash(), new_h, normal, settings, input.num_points) orelse {
-                        m.errors.contact_constraints_full = true;
+                        m.errors.set("contact_constraints_full");
                         break;
                     };
                     const p = &@field(c.parts, tagOf(t1, t2));
@@ -657,7 +686,7 @@ pub const ContactManager = struct {
                         p.points[i].non_penetration.total_lambda = ccp.non_penetration_lambda;
                         calculateNonPenetration(t1, t2, &p.points[i], ctx, m1, m2, c.inv_mass1, c.inv_mass2, inv_i1, inv_i2, p1, p2, penetration, normal, settings);
                     }
-                    const cm = write.manifolds.items[new_h];
+                    const cm = write.manifolds[new_h];
                     p.friction1.total_lambda = cm.friction_lambda[0];
                     p.friction2.total_lambda = cm.friction_lambda[1];
                     p.angular_friction.total_lambda = cm.angular_friction_lambda;
@@ -665,17 +694,15 @@ pub const ContactManager = struct {
                 }
             }
             // 还在：不报"移除"
-            read.manifolds.items[input_h].persisted = true;
+            read.manifolds[input_h].persisted = true;
             input_h = input.next_with_same_body_pair;
         }
-        write.body_pairs.items[output_pair].first_manifold = output_h;
+        write.body_pairs[output_pair].first_manifold = output_h;
     }
 
     /// 新建约束（上游 CreateConstraint）：第一次时唤醒睡着的动态物体、两个都动态时连进同一个岛；约束挂到第一个动态物体的岛
     fn createConstraint(m: *ContactManager, comptime t1: MotionType, comptime t2: MotionType, ctx: StepContext, activate_and_link: *bool, body1: u32, body2: u32, sort_key: u64, manifold: u32, normal: Vec3, settings: ContactSettings, num_points: u32) ?*Constraint {
-        if (m.num_constraints >= m.constraints.len) return null;
-        const index = m.num_constraints;
-        m.num_constraints += 1;
+        const index = reserve(&m.num_constraints, 1, m.constraints.len) orelse return null;
         const b = ctx.bodies;
         const dynamic1 = t1 == .dynamic;
         const dynamic2 = t2 == .dynamic;
@@ -767,7 +794,7 @@ pub const ContactManager = struct {
         const body1_com_minus_base = math.cast(f32, rows.items(.position)[body1] - manifold.base_offset);
         const body2_com_minus_base = math.cast(f32, rows.items(.position)[body2] - manifold.base_offset);
         // 法线存到物体 2（通常是静态的那个）的本地
-        write.manifolds.items[new_h].contact_normal = math.normalize(rot2.conjugate().rotate(manifold.world_space_normal));
+        write.manifolds[new_h].contact_normal = math.normalize(rot2.conjugate().rotate(manifold.world_space_normal));
 
         const sub1 = manifold.sub_shape_id1;
         const sub2 = manifold.sub_shape_id2;
@@ -781,7 +808,7 @@ pub const ContactManager = struct {
         const read = m.readCache();
         const old_h = read.findManifold(key);
         const old_points: []const CachedContactPoint = if (old_h) |h| blk: {
-            read.manifolds.items[h].persisted = true;
+            read.manifolds[h].persisted = true;
             break :blk read.manifoldPoints(h);
         } else &.{};
 
@@ -834,16 +861,16 @@ pub const ContactManager = struct {
                         calculateNonPenetration(t1, t2, wcp, ctx, m1, m2, c.inv_mass1, c.inv_mass2, inv_i1, inv_i2, p1, p2, penetration, manifold.world_space_normal, settings);
                     }
                     if (old_h) |h| {
-                        const old = read.manifolds.items[h];
+                        const old = read.manifolds[h];
                         p.friction1.total_lambda = old.friction_lambda[0];
                         p.friction2.total_lambda = old.friction_lambda[1];
                         p.angular_friction.total_lambda = old.angular_friction_lambda;
                     }
                     calculateFriction(t1, t2, c, p, inv_i1, inv_i2, r1[0..num_points], r2[0..num_points], settings);
                 } else {
-                    m.errors.contact_constraints_full = true;
+                    m.errors.set("contact_constraints_full");
                     // 流形已经建了但不填：点数清零，也不挂到物体对下（下一步不当缓存用）
-                    write.manifolds.items[new_h].num_points = 0;
+                    write.manifolds[new_h].num_points = 0;
                     return;
                 }
             }
@@ -855,16 +882,16 @@ pub const ContactManager = struct {
                 .position2 = inv_r2.rotate(manifold.points_on2.items()[i] - body2_com_minus_base),
             };
         }
-        const pair = &write.body_pairs.items[body_pair];
-        write.manifolds.items[new_h].next_with_same_body_pair = pair.first_manifold;
+        const pair = &write.body_pairs[body_pair];
+        write.manifolds[new_h].next_with_same_body_pair = pair.first_manifold;
         pair.first_manifold = new_h;
     }
 
     /// 这一步的缓存写完了：变成下一步读的，旧的读缓存清空（上游 FinalizeContactCacheAndCallContactPointRemovedCallbacks）
     pub fn finalizeContactCache(m: *ContactManager) void {
         const done = &m.caches[m.write_index];
-        const expected_pairs: u32 = @intCast(done.body_pairs.items.len);
-        const expected_manifolds: u32 = @intCast(done.manifolds.items.len);
+        const expected_pairs: u32 = done.body_pair_index.count();
+        const expected_manifolds: u32 = done.manifold_index.count();
         m.write_index ^= 1;
         // 接触移除回调在 P6 接上（遍历旧读缓存里 persisted 为 false 的流形）
         // 桶数按这一步的个数取（下一步多半差不多）
@@ -876,7 +903,7 @@ pub const ContactManager = struct {
         const key = if (a.raw() < b.raw()) bodyPairKey(a, b) else bodyPairKey(b, a);
         const read = &m.caches[m.write_index ^ 1];
         const h = read.findBodyPair(key) orelse return false;
-        return read.body_pairs.items[h].first_manifold != invalid_handle;
+        return read.body_pairs[h].first_manifold != invalid_handle;
     }
 
     /// 按排序键（再按物体编号）排岛里的接触，求解顺序确定（上游 SortContacts）
@@ -944,8 +971,8 @@ pub const ContactManager = struct {
                     }
                     if (any) writeVelocities(t1, t2, &view, c, v);
                     if (steps) |st| {
-                        if (t1 == .dynamic) st.addBody(&view, c.body1);
-                        if (t2 == .dynamic) st.addBody(&view, c.body2);
+                        if (t1 == .dynamic) st.addMotion(&view, c.body1);
+                        if (t2 == .dynamic) st.addMotion(&view, c.body2);
                     }
                 },
             }
@@ -1016,7 +1043,7 @@ pub const ContactManager = struct {
             const c = &m.constraints[ci];
             switch (c.parts) {
                 inline else => |*p| {
-                    const cm = &write.manifolds.items[c.cached_manifold];
+                    const cm = &write.manifolds[c.cached_manifold];
                     for (write.manifoldPoints(c.cached_manifold), p.points[0..c.num_points]) |*ccp, wcp| ccp.non_penetration_lambda = wcp.non_penetration.total_lambda;
                     cm.friction_lambda = .{ p.friction1.total_lambda, p.friction2.total_lambda };
                     cm.angular_friction_lambda = p.angular_friction.total_lambda;
@@ -1141,12 +1168,21 @@ pub const SolverSteps = struct {
     apply_default_velocity: bool = false,
     apply_default_position: bool = false,
 
-    fn addBody(s: *SolverSteps, view: *const View, index: u32) void {
+    fn addMotion(s: *SolverSteps, view: *const View, index: u32) void {
         const m = view.motion[index];
-        const v = view.velocity_steps[m];
+        s.addOverrides(view.velocity_steps[m], view.position_steps[m]);
+    }
+
+    /// 加一个动态物体（大岛拆分时用；热启动里走 addMotion）
+    pub fn addBody(s: *SolverSteps, b: *const Bodies, index: u32) void {
+        const m = b.rows.items(.motion)[index];
+        const ms = b.motions.slice();
+        s.addOverrides(ms.items(.num_velocity_steps_override)[m], ms.items(.num_position_steps_override)[m]);
+    }
+
+    fn addOverrides(s: *SolverSteps, v: u8, p: u8) void {
         s.num_velocity_steps = @max(s.num_velocity_steps, v);
         s.apply_default_velocity = s.apply_default_velocity or v == 0;
-        const p = view.position_steps[m];
         s.num_position_steps = @max(s.num_position_steps, p);
         s.apply_default_position = s.apply_default_position or p == 0;
     }

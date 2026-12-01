@@ -3,6 +3,7 @@
 const std = @import("std");
 const jolt = @import("jolt");
 const physics = @import("physics");
+const core = @import("core");
 
 const steps = 600; // 10 秒（60 Hz）
 
@@ -73,11 +74,15 @@ const OvbFilter = struct {
     }
 };
 
-fn runPort(io: std.Io, gpa: std.mem.Allocator, count: usize) !void {
+/// threads：工作线程数（和 Jolt 的 worker_threads 一样不含调用的线程），0 是单线程
+fn runPort(io: std.Io, gpa: std.mem.Allocator, count: usize, threads: u32) !void {
     const n: u32 = @intCast(count);
     var world: physics.World(Layers, OvbFilter, PairFilter) = undefined;
     try world.init(gpa, io, .{ .max_bodies = n + 1, .max_body_pairs = n * 8, .max_contact_constraints = n * 4 }, .{}, .{}, .{});
     defer world.deinit();
+    const pool: ?*core.TaskPool = if (threads > 0) try core.TaskPool.create(gpa, io, .{ .workers = threads }) else null;
+    defer if (pool) |p| p.destroy();
+    world.pool = pool;
     const ground = try physics.shape.Shape.create(gpa, .{ .box = .{ .half_extent = .{ 100, 1, 100 } } });
     defer ground.release();
     const box = try physics.shape.Shape.create(gpa, .{ .box = .{ .half_extent = @splat(0.5) } });
@@ -97,7 +102,7 @@ fn runPort(io: std.Io, gpa: std.mem.Allocator, count: usize) !void {
         t.* = @intCast(t0.untilNow(io, .awake).nanoseconds);
     }
     if (world.last_errors.any()) std.debug.print("port: step errors {any}\n", .{world.last_errors});
-    report("zig", count, 0, &times, world.bodies.num_active);
+    report("zig", count, threads, &times, world.bodies.num_active);
     // 各阶段平均每步的毫秒数
     const t = world.timings;
     const k = 1e6 * @as(f64, @floatFromInt(t.steps));
@@ -118,13 +123,15 @@ pub fn main(init: std.process.Init) !void {
     const port_only = args.len > 1 and std.mem.eql(u8, args[1], "port");
     // jolt：只跑单线程的 Jolt（给 VTune 采样对照用）
     const jolt_only = args.len > 1 and std.mem.eql(u8, args[1], "jolt");
-    // 第二个参数是物体数时只跑这一种（给 VTune 采样用）
+    // 第二个参数是物体数时只跑这一种，第三个是工作线程数时只跑这一种（给 VTune 采样用）
     const only: ?usize = if (args.len > 2) try std.fmt.parseInt(usize, args[2], 10) else null;
+    const only_threads: ?u32 = if (args.len > 3) try std.fmt.parseInt(u32, args[3], 10) else null;
     for ([_]usize{ 2000, 8000 }) |count| {
         if (only) |o| if (o != count) continue;
-        if (!port_only) try runJolt(io, gpa, count, 0);
-        if (jolt_only) continue;
-        try runPort(io, gpa, count);
-        if (!port_only) for ([_]u32{ 7, 17, 35 }) |threads| try runJolt(io, gpa, count, threads);
+        for ([_]u32{ 0, 7, 17, 35 }) |threads| {
+            if (only_threads) |t| if (t != threads) continue;
+            if (!port_only) try runJolt(io, gpa, count, threads);
+            if (!jolt_only) try runPort(io, gpa, count, threads);
+        }
     }
 }
