@@ -690,6 +690,18 @@ pub fn El(comptime C: type) type {
             el.node().anchor = target;
         }
 
+        /// 节点 id 在这个元素的子树里（含自己；这一帧已经建了的部分，关闭前调）：焦点在不在浮层里
+        pub fn contains(el: Self, target: u64) bool {
+            const nodes = el.core.nodes.items;
+            const depth = nodes[el.index].depth;
+            if (nodes[el.index].id == target) return true;
+            for (nodes[el.index + 1 ..]) |n| {
+                if (n.depth <= depth) break;
+                if (n.id == target) return true;
+            }
+            return false;
+        }
+
         pub fn setDisabled(el: Self, disabled: bool) void {
             el.node().flags.disabled = disabled;
         }
