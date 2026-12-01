@@ -9,7 +9,7 @@
 //! 外观：反色底、圆角 sm、字号 sm、正文行高、最大宽 20em，淡入。
 //!
 //! 和 vue-tsx-pro 的不同：是函数不是包住触发器的组件（立即模式：触发器先建，提示按它的返回值决定显示不显示、贴着它定位）；
-//! 未做（记下）：箭头（arrow）、触发器上的 aria-describedby（读屏树还没有“描述”的关系）。
+//! 未做（记下）：触发器上的 aria-describedby（读屏树还没有“描述”的关系）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 const placement = @import("placement.zig");
@@ -20,10 +20,12 @@ pub const Part = enum {
 };
 
 pub const Placement = placement.Placement;
-pub const Look = struct { placement: Placement = .top };
+pub const Look = struct { placement: Placement = .top, arrow: bool = false };
 
 pub const Own = struct {
     placement: ?Placement = null,
+    /// 显示指向触发器的箭头
+    arrow: ?bool = null,
     /// 指针停留多久后显示（秒）
     delay: ?f32 = null,
     /// 不显示（触发器照常）
@@ -32,6 +34,7 @@ pub const Own = struct {
 
 pub const docs = .{
     .placement = "显示位置；空间不够时自动翻转。默认 top",
+    .arrow = "显示指向触发器的箭头",
     .delay = "指针停留多久后显示（秒），默认 0.5",
     .disabled = "不显示（触发器照常）",
 };
@@ -43,7 +46,7 @@ pub const close_delay = 0.1;
 /// 刚关掉一个提示多久内，下一个不用等 delay（同 Radix 的 skipDelayDuration）
 pub const skip_delay = 0.3;
 
-pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
+pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true" = .{ .root = .{ .layout = .{ .arrow = .on } } } } }, .base = .{ .root = .{
     .layout = .{ .layer = .overlay, .padding = .{ .y = .xs, .x = .sm } },
     .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm } },
     .text = .{ .size = .sm, .line_height = .normal },
@@ -128,6 +131,34 @@ pub fn tooltip(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) void 
 // ───────────── 测试 ─────────────
 
 const std = @import("std");
+
+test "提示：带箭头时离触发器多留出箭头的高度，箭头对着触发器中间" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const box = g.flex(.{ .raw = .{ .padding_px = .{ 100, 20, 20, 20 } } });
+            defer box.end();
+            const r = g.button("复制", .{});
+            g.tooltip(r, "复制（Ctrl+C）", .{ .arrow = true, .delay = 0 });
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 600, .height = 300 });
+    try h.frame();
+    try h.hover(.{ .component = "button", .text = "复制" });
+    try h.frame();
+    const tip = try h.get(.{ .component = "tooltip" });
+    const button = try h.get(.{ .component = "button", .text = "复制" });
+    const arrows = h.arranged.?.arrows;
+    try std.testing.expectEqual(@as(usize, 1), arrows.len);
+    const size = arrows[0].size;
+    try std.testing.expectApproxEqAbs(button.box.y - 6 - size * 0.7, tip.box.y + tip.box.h, 1);
+    try std.testing.expectEqual(ui.floating.Side.top, arrows[0].side);
+    try std.testing.expectApproxEqAbs(button.box.x + button.box.w / 2, tip.box.x + arrows[0].offset + size / 2, 1);
+}
 
 test "提示：停 0.5 秒后显示、贴着触发器上方；离开 0.1 秒后隐藏" {
     const kit = @import("../root.zig");

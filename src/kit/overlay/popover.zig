@@ -13,7 +13,7 @@
 //! 进场从 96% 放大并淡入（120 ms）。默认在触发器下方、起始边对齐，放不下翻到上方。
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、弹出框按它的返回值开关和定位（立即模式），不是传给弹出框的渲染函数。
-//! 未做（记下）：箭头（arrow）、alertdialog 角色（Popconfirm 做时加）、面板高度按可用高度限制（fitHeight）。
+//! 未做（记下）：alertdialog 角色（Popconfirm 做时加）、面板高度按可用高度限制（fitHeight）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -25,22 +25,25 @@ pub const Part = enum {
 };
 
 pub const Placement = placement.Placement;
-pub const Look = struct { placement: Placement = .bottom_start };
+pub const Look = struct { placement: Placement = .bottom_start, arrow: bool = false };
 
 pub const Own = struct {
     placement: ?Placement = null,
+    /// 显示指向触发器的箭头
+    arrow: ?bool = null,
     /// 读屏名称（不写用触发器的文字）
     label: ?[]const u8 = null,
 };
 
 pub const docs = .{
     .placement = "弹出位置；空间不够时自动翻转。默认 bottom-start",
+    .arrow = "显示指向触发器的箭头",
     .label = "读屏名称；不写用触发器的文字",
 };
 
 pub const Props = ui.PropsOf(@This());
 
-pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
+pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true" = .{ .root = .{ .layout = .{ .arrow = .on } } } } }, .base = .{ .root = .{
     .layout = .{ .layer = .overlay, .direction = .column, .padding = .{ .all = .md } },
     // 浮起的表面（同对面 floatingStyles.surface）：面板写在触发器旁边，标题、粗体里打开时不跟着粗
     .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .lg }, .shadow = .lg, .border = .{ .width = .xxs, .color = .border } },
