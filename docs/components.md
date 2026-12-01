@@ -100,7 +100,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [~] | TextField、SearchField、Textarea（含字数） | `input/text/TextField.tsx`、`SearchField.tsx`、`Textarea.tsx`、`CharacterCount.tsx` | 部件、输入法组合期间不触发、清除按钮、三种绑定 | 已做 TextField（外壳尺寸和对面一致：314 × 28 / 32 / 36）、SearchField（停手 0.3 秒 / 回车 / 清空才 committed）；编辑由内核 ui/text_edit.zig；文档站页四节（视口差 6.71%）；未做：Textarea、密码框、字数、format、横向滚动 |
 | [ ] | NumberField、NumberRangeField | `input/text/NumberField.tsx`、`NumberRangeField.tsx` | 只做原生整数和浮点；拖标签微调、步进、格式、提交时机 | |
 | [ ] | InlineEdit | `input/text/InlineEdit.tsx` | 场景树里直接重命名 | |
-| [ ] | Slider（单值 / 范围） | `input/choice/Slider.tsx` | 刻度、键盘步进、拖动时撤销合并；对照后定要不要把范围合进来 | |
+| [~] | Slider（单值 / 范围） | `input/choice/Slider.tsx` | 刻度、键盘步进、拖动时撤销合并；对照后定要不要把范围合进来 | 已做单值：点轨道跳过去并拖动、松手 committed、←→ / Page / Home / End、色调、只读 / 不可用；尺寸和对面一致（轨道 0.375em、滑块 1.25em）；文档站页两节；未做：范围、刻度、竖向 |
 | [~] | Checkbox（组）、Radio（组）、Switch、ToggleGroup | `input/choice/Checkbox.tsx`、`Radio.tsx`、`Switch.tsx`、`ToggleGroup.tsx` | 三态、漫游焦点、只读 | 已做 Checkbox、Switch、Radio、复选组 / 单选组（共用配方 choice，尺寸、颜色同对面；部件用 follow_parent 跟着根的悬停和焦点；单选组整组一个 Tab 位置、方向键移动并选中）；写法不同：复选组不管值（每项绑自己的 bool）、单选组绑任意类型的 `*T`、主题里组单独写 choice_group；卡片外观、end；文档站 Checkbox 页六节和对面对照过（方框 15.75、轨道 31.5 × 17.5、项占满整行、end 贴右）；未做：动画、loading、轨道里的图标、方向键绕回、“统一定制”一节 |
 | [ ] | Select（单选、多选） | `input/select/Select.tsx`、`ListPopover.tsx`、`SelectedTags.tsx` | 搜索、分组、标签折叠、虚拟滚动；不做远程分页 | |
 | [ ] | Combobox、Autocomplete | `input/select/Combobox.tsx`、`Autocomplete.tsx` | 只做本地搜索；高亮移动时焦点留在输入框 | |
