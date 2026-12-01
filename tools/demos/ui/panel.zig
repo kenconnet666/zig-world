@@ -95,12 +95,26 @@ pub fn update(app: *App, ctx: *Ctx) void {
         defer main.end();
         // 正文里的 2、3 级标题进右栏的本页目录（同对面 App.tsx 的 useHeadings）
         const start = kit.table_of_contents.mark(g);
-        defer toc = kit.table_of_contents.collect(g, start);
-        // 内容限宽 96rem 居中（同对面 DocPage 的 Container size="xxl"）
-        const content = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .max_width = .page_xxl, .align_self = .center, .gap = .lg } });
-        defer content.end();
-        _ = g.heading(1, info.get(page).title, .{});
-        _ = g.text(info.get(page).desc, .{ .tone = .muted, .size = .lg });
+        // 示例框（暂时是 Card）里的标题是示例内容，不进目录
+        defer toc = kit.table_of_contents.collect(g, start, kit.card.Part.component);
+        // 正文的上下距：同对面 App.tsx 的 styles.main（上 2.5rem、下 4rem）；外壳的正文已有 xl（21px），这里补上差的
+        const page_pad = g.flex(.{ .layout = .{ .direction = .column, .width = .fill }, .raw = .{ .padding_px = .{ 40 - 21, 0, 64 - 21, 0 } } });
+        defer page_pad.end();
+        // 文章：限宽 96rem 居中（对面 DocPage 的 Container size="xxl"）；字号 15px、行距宽松，头部和正文之间、节与节之间 3rem
+        //（对面 DocArticle 的 article：calc(md × 15 / 14)、relaxed、BLOCK_GAP）
+        const article = g.flex(.{
+            .layout = .{ .direction = .column, .width = .fill, .max_width = .page_xxl, .align_self = .center, .min_width = .none },
+            .text = .{ .line_height = .relaxed },
+            .raw = .{ .gap_px = 48, .font_px = 15 },
+        });
+        defer article.end();
+        {
+            // 头部：一级标题、简介（lg、次要色、限宽 48rem、宽松行距），间距 lg
+            const header = g.flex(.{ .layout = .{ .direction = .column, .gap = .lg } });
+            defer header.end();
+            _ = g.heading(1, info.get(page).title, .{});
+            _ = g.text(info.get(page).desc, .{ .tone = .muted, .size = .lg, .layout = .{ .max_width = .page_md } });
+        }
         switch (page) {
             .material => pages.material.render(&app.material, g, ctx.force_tip),
             .button => pages.button.render(g),
@@ -120,11 +134,40 @@ pub fn deinit(app: *App, ctx: *Ctx) void {
 
 // ───────────── 页面共用 ─────────────
 
-/// 一节：二级标题 + 一句说明 + 放示例的框（暂时用 Card 当示例框）
-pub fn section(g: *kit.Gui, title: []const u8, desc: []const u8) ui.Scope(kit.card) {
-    _ = g.heading(2, title, .{});
+/// 示例分左右两列（对面 Examples：列间距 2rem、上下两个示例 3rem，每页在代码里写定哪些示例在哪一列）：
+///   { const cols = site.columns(g); defer cols.end(); { const c = site.column(g); defer c.end(); ... } ... }
+/// 临时：一直是两列（对面窄于 54rem 时上下排，等容器查询 / 网格做好再接）
+pub fn columns(g: *kit.Gui) ui.Scope(kit.flex) {
+    return g.flex(.{ .layout = .{ .direction = .row, .align_items = .start, .width = .fill }, .raw = .{ .gap_px = 32 } });
+}
+
+/// 两列里的一列：两列平分宽度
+pub fn column(g: *kit.Gui) ui.Scope(kit.flex) {
+    return g.flex(.{ .grow = true, .layout = .{ .direction = .column, .width = .none }, .raw = .{ .gap_px = 48 } });
+}
+
+/// 一节示例的作用域：结束时先关示例框再关这一节
+pub const Section = struct {
+    card: ui.Scope(kit.card),
+    outer: ui.Scope(kit.flex),
+    pub fn end(s: Section) void {
+        s.card.end();
+        s.outer.end();
+    }
+};
+
+/// 一节示例（对面 Example = DocSection：二级标题 xl、说明、示例卡片，间距 md）。示例框暂时用 Card（等 CodePreview）
+pub fn section(g: *kit.Gui, title: []const u8, desc: []const u8) Section {
+    const outer = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .min_width = .none } });
+    _ = g.heading(2, title, .{ .size = .xl });
     if (desc.len > 0) _ = g.text(desc, .{ .tone = .muted });
-    return g.card(.{ .layout = .{ .padding = .{ .all = .lg }, .gap = .md, .width = .auto } });
+    const card = g.card(.{ .layout = .{ .padding = .{ .all = .lg }, .gap = .md, .width = .auto } });
+    return .{ .card = card, .outer = outer };
+}
+
+/// API 小节的标题（对面 ApiReference：二级标题“API”，下面每个组件一组表）
+pub fn apiHeading(g: *kit.Gui) void {
+    _ = g.heading(2, "API", .{ .size = .xl });
 }
 
 /// 一排示例：横排、居中对齐、间距 md、放不下换行（参数里写的盖过这些）
@@ -138,7 +181,7 @@ pub fn row(g: *kit.Gui, p: kit.flex.Props) ui.Scope(kit.flex) {
 
 /// 组件的属性表：自己的参数逐个列出（名字、类型、说明，取自组件的 Own 和 docs），透传的分组一行
 pub fn propsTable(g: *kit.Gui, comptime C: type, comptime title: []const u8) void {
-    _ = g.heading(3, title, .{});
+    _ = g.heading(3, title, .{ .size = .lg });
     const tbl = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs } });
     defer tbl.end();
     inline for (@typeInfo(C.Own).@"struct".field_names, @typeInfo(C.Own).@"struct".field_types) |name, T| {

@@ -66,6 +66,8 @@ pub const Core = core.Core;
 pub const El = core.El;
 pub const Scope = core.Scope;
 pub const Node = core.Node;
+/// 节点没有父节点（是根）时 `parent` 的值
+pub const no_parent = core.no_parent;
 pub const Input = core.Input;
 pub const Response = core.Response;
 pub const ProviderScope = core.ProviderScope;

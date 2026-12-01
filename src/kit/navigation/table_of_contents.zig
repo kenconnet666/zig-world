@@ -3,7 +3,7 @@
 //!
 //!   const start = kit.table_of_contents.mark(g);           // 正文开始前记个位置
 //!   ...正文（里面用 g.heading(2, ...) / g.heading(3, ...)）...
-//!   const items = kit.table_of_contents.collect(g, start); // 正文结束后收集 2、3 级标题
+//!   const items = kit.table_of_contents.collect(g, start, null); // 正文结束后收集 2、3 级标题
 //!   g.tableOfContents(items, .{ .scroll_root = main_id });
 //!
 //! 当前节（同 vue-tsx-pro 的 useScrollSpy）：顶部已经越过阅读线的最后一个标题；阅读线是滚动容器的顶边，
@@ -77,15 +77,26 @@ pub fn mark(g: *Gui) usize {
     return g.core.nodes.items.len;
 }
 
-/// 收集 `from`（`mark` 记的位置）之后建的 2、3 级标题（`g.heading` 建的）；放在帧 arena 里
-pub fn collect(g: *Gui, from: usize) []const Entry {
+/// 收集 `from`（`mark` 记的位置）之后建的 2、3 级标题（`g.heading` 建的）；放在帧 arena 里。
+/// `skip_inside`：这个组件里面的标题不收（文档页的示例框：示例里的标题是示例内容，同对面跳过 data-demo 里的）
+pub fn collect(g: *Gui, from: usize, skip_inside: ?[]const u8) []const Entry {
     var list: std.ArrayList(Entry) = .empty;
-    for (g.core.nodes.items[from..]) |n| {
+    const nodes = g.core.nodes.items;
+    for (nodes[from..]) |n| {
         const level = n.props.a11y.level.number();
         if (n.props.a11y.role != .heading or level < 2 or level > 3) continue;
+        if (skip_inside) |comp| if (insideComponent(nodes, n, comp)) continue;
         list.append(g.core.arena(), .{ .id = n.id, .label = n.text, .level = level }) catch break;
     }
     return list.items;
+}
+
+fn insideComponent(nodes: []const ui.Node, n: ui.Node, comp: []const u8) bool {
+    var p = n.parent;
+    while (p != ui.no_parent) : (p = nodes[p].parent) {
+        if (std.mem.eql(u8, nodes[p].component, comp)) return true;
+    }
+    return false;
 }
 
 /// 当前节的下标（按上一帧的位置）；还没滚到第一节时是 null
@@ -152,7 +163,7 @@ const Demo = struct {
                 _ = g.heading(3, name ++ "细节", .{});
                 for (0..8) |k| _ = g.key(i * 100 + k).text("一行正文", .{});
             }
-            items = collect(g, start);
+            items = collect(g, start, null);
         }
         g.tableOfContents(items, .{ .scroll_root = d.main });
     }

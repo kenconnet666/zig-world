@@ -258,7 +258,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         const p = parentOf(node, root);
         nowrap[i] = if (node.props.text.wrap != .unset) node.props.text.wrap == .off else nowrap[p];
         rem_px[i] = if (node.props.text.rem != .unset) metrics.font_size.get(node.props.text.rem) * metrics.scale else rem_px[p];
-        font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
+        font_px[i] = if (node.props.raw.font_px) |f| f * metrics.scale else if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
         control_px[i] = if (size != .unset) metrics.control(size) * metrics.scale else control_px[p];
         // 字重、行高、字体：没写就继承父节点（按钮的文字叶子拿到按钮根上写的 medium）
         const tx = node.props.text;
@@ -304,6 +304,8 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&d.look.border.sides));
             h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
+            h.update(std.mem.asBytes(&rawBits(d.raw.gap_px)));
+            if (d.raw.padding_px) |p| h.update(std.mem.asBytes(&p));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
             h.update(std.mem.asBytes(&rem_px[i]));
@@ -516,6 +518,7 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
         .wide => 21.0 / 9.0,
     };
     s.padding = edges(lt.LengthPercentage, L.padding, em, m);
+    if (d.raw.padding_px) |p| s.padding = .{ .top = .{ .length = p[0] * m.scale }, .right = .{ .length = p[1] * m.scale }, .bottom = .{ .length = p[2] * m.scale }, .left = .{ .length = p[3] * m.scale } };
     s.margin = edges(lt.LengthPercentageAuto, L.margin, em, m);
     if (L.position == .absolute) {
         s.position = .absolute;
@@ -530,7 +533,7 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
         .left = .{ .length = if (sides.has(.left)) bw else 0 },
     };
     // gap 是两个方向的，row_gap 单独改行之间的
-    const gap = m.space_em.get(L.gap) * em;
+    const gap = if (d.raw.gap_px) |g| g * m.scale else m.space_em.get(L.gap) * em;
     s.gap = .{ .width = .{ .length = gap }, .height = .{ .length = if (L.row_gap != .unset) m.space_em.get(L.row_gap) * em else gap } };
     s.flex_direction = if (L.direction == .column) .column else .row;
     if (L.wrap == .on) s.flex_wrap = .wrap;

@@ -113,12 +113,23 @@ pub const SimpleText = struct {
         return g.glyph.advance_em * style.size;
     }
 
-    /// 能不能在这个码点前面换行（中日韩字符前后都能断；空格在后面断）
-    fn breakBefore(cp: u21) bool {
-        return isCjk(cp);
+    /// 两个码点之间能不能换行：中日韩字符前后都能断、空格后面能断；
+    /// 禁则（同浏览器的 line-break: normal）：句号、逗号、右括号这类不放行首，左括号、左引号不放行尾
+    fn breakBetween(prev: u21, cp: u21) bool {
+        if (noLineEnd(prev) or noLineStart(cp)) return false;
+        return prev == ' ' or isCjk(prev) or isCjk(cp);
     }
-    fn breakAfter(cp: u21) bool {
-        return cp == ' ' or isCjk(cp);
+    fn noLineStart(cp: u21) bool {
+        return switch (cp) {
+            0x3001, 0x3002, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF01, 0xFF1F, 0xFF09, 0x300D, 0x300F, 0x3011, 0x300B, 0x3009, 0x3015, 0x3017, 0xFF3D, 0xFF5D, 0x201D, 0x2019, 0x2026, 0x2014, 0x30FC, 0x3005, 0xFF05 => true,
+            else => false,
+        };
+    }
+    fn noLineEnd(cp: u21) bool {
+        return switch (cp) {
+            0xFF08, 0x300C, 0x300E, 0x3010, 0x300A, 0x3008, 0x3014, 0x3016, 0xFF3B, 0xFF5B, 0x201C, 0x2018 => true,
+            else => false,
+        };
     }
     fn isCjk(cp: u21) bool {
         return (cp >= 0x2E80 and cp <= 0x9FFF) or (cp >= 0xAC00 and cp <= 0xD7AF) or (cp >= 0xF900 and cp <= 0xFAFF) or (cp >= 0xFF00 and cp <= 0xFFEF) or (cp >= 0x20000 and cp <= 0x3FFFF);
@@ -131,10 +142,12 @@ pub const SimpleText = struct {
         var line_w: f32 = 0;
         // 最近一个可断点：断在这里时这一行的结束位置和宽度
         var brk: ?struct { end: usize, w: f32 } = null;
+        var prev: u21 = 0;
         var it = std.unicode.Utf8Iterator{ .bytes = str, .i = 0 };
         while (true) {
             const pos = it.i;
             const cp = it.nextCodepoint() orelse break;
+            defer prev = cp;
             if (cp == '\n') {
                 visit(ctx, str[line_start..pos], line_w);
                 count += 1;
@@ -143,7 +156,7 @@ pub const SimpleText = struct {
                 brk = null;
                 continue;
             }
-            if (breakBefore(cp) and pos > line_start) brk = .{ .end = pos, .w = line_w };
+            if (pos > line_start and breakBetween(prev, cp)) brk = .{ .end = pos, .w = line_w };
             const adv = s.advance(cp, style);
             if (max_width) |mw| if (line_w + adv > mw and pos > line_start) {
                 if (brk) |b| {
@@ -163,7 +176,6 @@ pub const SimpleText = struct {
                 }
             };
             line_w += adv;
-            if (breakAfter(cp)) brk = .{ .end = it.i, .w = line_w };
         }
         visit(ctx, str[line_start..], line_w);
         return count + 1;

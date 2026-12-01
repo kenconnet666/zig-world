@@ -249,6 +249,12 @@ pub const States = struct {
 pub const Raw = struct {
     width_px: ?f32 = null,
     height_px: ?f32 = null,
+    /// 四边的内边距（上、右、下、左，逻辑像素）：写了就盖过 layout.padding
+    padding_px: ?[4]f32 = null,
+    /// 间距（两个方向，逻辑像素）：写了就盖过 layout.gap
+    gap_px: ?f32 = null,
+    /// 字号（逻辑像素）：写了就盖过 text.size，子树继承
+    font_px: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
 };
