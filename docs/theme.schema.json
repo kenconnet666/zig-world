@@ -30,6 +30,7 @@
           "surface_alt": null,
           "surface_raised": null,
           "surface_translucent": null,
+          "surface_veil": null,
           "fill": null,
           "fill_hover": null,
           "border": null,
@@ -211,7 +212,7 @@
       }
     },
     "components": {
-      "$ref": "#/$defs/style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__feedback.toast__input.choice__input.choice.Group__input.field__input.slider__input.select__input.textarea__input.textarea.Count__input.number_field__input.toggle_group__navigation.toolbar___false_",
+      "$ref": "#/$defs/style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__feedback.loading_overlay__feedback.loading_bar__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__feedback.toast__input.choice__input.choice.Group__input.field__input.slider__input.select__input.textarea__input.textarea.Count__input.number_field__input.toggle_group__navigation.toolbar___false_",
       "description": "各组件的定制：和代码里调用组件时写的参数是同一种东西",
       "default": {
         "button": {
@@ -8708,10 +8709,14 @@
           "parts": null
         },
         "progress": {
+          "shape": null,
           "tone": null,
+          "size": null,
           "radius": null,
           "value": null,
           "max": null,
+          "target": null,
+          "bands": null,
           "label": null,
           "value_label": null,
           "value_text": null,
@@ -8844,6 +8849,455 @@
             "selected": "unset",
             "checked": "unset",
             "value_text": null,
+            "level": "unset"
+          },
+          "motion": {
+            "transition": "unset",
+            "duration": "unset",
+            "easing": "unset",
+            "enter": "unset",
+            "exit": "unset",
+            "spin": "unset",
+            "ripple": "unset",
+            "shimmer": "unset"
+          },
+          "states": {
+            "hover": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "pressed": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "focus": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "selected": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "disabled": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "open": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            }
+          },
+          "raw": {
+            "width_px": null,
+            "height_px": null,
+            "min_width_px": null,
+            "min_height_px": null,
+            "max_height_px": null,
+            "min_height_em": null,
+            "max_height_em": null,
+            "min_item_em": null,
+            "padding_px": null,
+            "gap_px": null,
+            "font_px": null,
+            "font_scale": null,
+            "min_width_em": null,
+            "max_width_em": null,
+            "width_em": null,
+            "height_em": null,
+            "margin_left_em": null,
+            "margin_x_em": null,
+            "width_pct": null,
+            "left_pct": null,
+            "margin_px": null,
+            "padding_x_em": null,
+            "background_rgba": null,
+            "foreground_rgba": null,
+            "shimmer_delay": null,
+            "opacity": null
+          },
+          "parts": null
+        },
+        "loading_overlay": {
+          "label": null,
+          "layout": {
+            "width": "unset",
+            "height": "unset",
+            "min_width": "unset",
+            "min_height": "unset",
+            "max_width": "unset",
+            "max_height": "unset",
+            "aspect": "unset",
+            "padding": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "margin": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "gap": "unset",
+            "row_gap": "unset",
+            "direction": "unset",
+            "align_items": "unset",
+            "justify": "unset",
+            "wrap": "unset",
+            "align_self": "unset",
+            "grow": "unset",
+            "shrink": "unset",
+            "position": "unset",
+            "inset": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "overflow": "unset",
+            "attached": "unset",
+            "inline_flow": "unset",
+            "columns": "unset",
+            "tracks": "unset",
+            "min_item": "unset",
+            "flow": "unset",
+            "justify_items": "unset",
+            "span": "unset",
+            "row_span": "unset",
+            "layer": "unset",
+            "placement": "unset",
+            "push_end": "unset",
+            "arrow": "unset"
+          },
+          "look": {
+            "background": "unset",
+            "foreground": "unset",
+            "border": {
+              "width": "unset",
+              "color": "unset",
+              "sides": "unset",
+              "width_bottom": "unset"
+            },
+            "radius": {
+              "all": "unset",
+              "top": "unset",
+              "bottom": "unset",
+              "top_left": "unset",
+              "top_right": "unset",
+              "bottom_left": "unset",
+              "bottom_right": "unset"
+            },
+            "shadow": "unset",
+            "ring": "unset",
+            "ring_place": "unset",
+            "opacity": "unset",
+            "decoration": "unset",
+            "stroke": "unset",
+            "scrollbar": "unset"
+          },
+          "text": {
+            "size": "unset",
+            "rem": "unset",
+            "weight": "unset",
+            "family": "unset",
+            "line_height": "unset",
+            "align": "unset",
+            "wrap": "unset",
+            "truncate": "unset",
+            "tabular": "unset",
+            "selectable": "unset"
+          },
+          "input": {
+            "focusable": "unset",
+            "focus_when_disabled": "unset",
+            "focus_on_press": "unset",
+            "autofocus": "unset",
+            "tab_stop": "unset",
+            "arrow_nav": "unset",
+            "arrow_loop": "unset",
+            "cursor": "unset",
+            "cursor_pressed": "unset",
+            "passthrough": "unset",
+            "follow_parent": "unset",
+            "inert": "unset",
+            "disabled": "unset",
+            "scope": "unset",
+            "window": "unset"
+          },
+          "a11y": {
+            "role": "unset",
+            "label": null,
+            "description": null,
+            "live": "unset",
+            "hidden": "unset",
+            "required": "unset",
+            "invalid": "unset",
+            "expanded": "unset",
+            "selected": "unset",
+            "checked": "unset",
+            "value_text": null,
+            "level": "unset"
+          },
+          "motion": {
+            "transition": "unset",
+            "duration": "unset",
+            "easing": "unset",
+            "enter": "unset",
+            "exit": "unset",
+            "spin": "unset",
+            "ripple": "unset",
+            "shimmer": "unset"
+          },
+          "states": {
+            "hover": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "pressed": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "focus": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "selected": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "disabled": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "open": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            }
+          },
+          "raw": {
+            "width_px": null,
+            "height_px": null,
+            "min_width_px": null,
+            "min_height_px": null,
+            "max_height_px": null,
+            "min_height_em": null,
+            "max_height_em": null,
+            "min_item_em": null,
+            "padding_px": null,
+            "gap_px": null,
+            "font_px": null,
+            "font_scale": null,
+            "min_width_em": null,
+            "max_width_em": null,
+            "width_em": null,
+            "height_em": null,
+            "margin_left_em": null,
+            "margin_x_em": null,
+            "width_pct": null,
+            "left_pct": null,
+            "margin_px": null,
+            "padding_x_em": null,
+            "background_rgba": null,
+            "foreground_rgba": null,
+            "shimmer_delay": null,
+            "opacity": null
+          },
+          "parts": null
+        },
+        "loading_bar": {
+          "layout": {
+            "width": "unset",
+            "height": "unset",
+            "min_width": "unset",
+            "min_height": "unset",
+            "max_width": "unset",
+            "max_height": "unset",
+            "aspect": "unset",
+            "padding": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "margin": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "gap": "unset",
+            "row_gap": "unset",
+            "direction": "unset",
+            "align_items": "unset",
+            "justify": "unset",
+            "wrap": "unset",
+            "align_self": "unset",
+            "grow": "unset",
+            "shrink": "unset",
+            "position": "unset",
+            "inset": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "overflow": "unset",
+            "attached": "unset",
+            "inline_flow": "unset",
+            "columns": "unset",
+            "tracks": "unset",
+            "min_item": "unset",
+            "flow": "unset",
+            "justify_items": "unset",
+            "span": "unset",
+            "row_span": "unset",
+            "layer": "unset",
+            "placement": "unset",
+            "push_end": "unset",
+            "arrow": "unset"
+          },
+          "look": {
+            "background": "unset",
+            "foreground": "unset",
+            "border": {
+              "width": "unset",
+              "color": "unset",
+              "sides": "unset",
+              "width_bottom": "unset"
+            },
+            "radius": {
+              "all": "unset",
+              "top": "unset",
+              "bottom": "unset",
+              "top_left": "unset",
+              "top_right": "unset",
+              "bottom_left": "unset",
+              "bottom_right": "unset"
+            },
+            "shadow": "unset",
+            "ring": "unset",
+            "ring_place": "unset",
+            "opacity": "unset",
+            "decoration": "unset",
+            "stroke": "unset",
+            "scrollbar": "unset"
+          },
+          "text": {
+            "size": "unset",
+            "rem": "unset",
+            "weight": "unset",
+            "family": "unset",
+            "line_height": "unset",
+            "align": "unset",
+            "wrap": "unset",
+            "truncate": "unset",
+            "tabular": "unset",
+            "selectable": "unset"
+          },
+          "input": {
+            "focusable": "unset",
+            "focus_when_disabled": "unset",
+            "focus_on_press": "unset",
+            "autofocus": "unset",
+            "tab_stop": "unset",
+            "arrow_nav": "unset",
+            "arrow_loop": "unset",
+            "cursor": "unset",
+            "cursor_pressed": "unset",
+            "passthrough": "unset",
+            "follow_parent": "unset",
+            "inert": "unset",
+            "disabled": "unset",
+            "scope": "unset",
+            "window": "unset"
+          },
+          "a11y": {
+            "description": null,
+            "live": "unset",
+            "required": "unset",
+            "invalid": "unset",
+            "expanded": "unset",
+            "selected": "unset",
+            "checked": "unset",
             "level": "unset"
           },
           "motion": {
@@ -12693,6 +13147,7 @@
             "surface_alt": null,
             "surface_raised": null,
             "surface_translucent": null,
+            "surface_veil": null,
             "fill": null,
             "fill_hover": null,
             "border": null,
@@ -13002,6 +13457,17 @@
           "default": null
         },
         "surface_translucent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/style.overrides.Hex"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "surface_veil": {
           "anyOf": [
             {
               "$ref": "#/$defs/style.overrides.Hex"
@@ -14372,7 +14838,7 @@
       ],
       "additionalProperties": false
     },
-    "style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__feedback.toast__input.choice__input.choice.Group__input.field__input.slider__input.select__input.textarea__input.textarea.Count__input.number_field__input.toggle_group__navigation.toolbar___false_": {
+    "style.meta.Table_.__base.button__base.button_group__data.card__input.text_field__data.collapsible__base.text__data.virtual_list__data.property_grid__base.icon__base.spinner__base.heading__layout.flex__layout.grid__layout.separator__layout.scroll_area__layout.app_shell__layout.app_shell.Brand__navigation.nav_list__navigation.nav_list.Section__navigation.nav_list.Item__navigation.table_of_contents__base.code_block__base.badge__base.kbd__base.code__base.text.Paragraph__data.table__data.table.HeaderCell__data.table.Cell__overlay.tooltip__overlay.popover__overlay.hover_card__overlay.menu__overlay.dialog__navigation.tabs__feedback.alert__feedback.empty__feedback.progress__feedback.loading_overlay__feedback.loading_bar__base.link__base.avatar__base.tag__feedback.skeleton__feedback.skeleton.Text__feedback.toast__input.choice__input.choice.Group__input.field__input.slider__input.select__input.textarea__input.textarea.Count__input.number_field__input.toggle_group__navigation.toolbar___false_": {
       "type": "object",
       "properties": {
         "button": {
@@ -22980,12 +23446,16 @@
           }
         },
         "progress": {
-          "$ref": "#/$defs/style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_808__",
+          "$ref": "#/$defs/style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_809__",
           "default": {
+            "shape": null,
             "tone": null,
+            "size": null,
             "radius": null,
             "value": null,
             "max": null,
+            "target": null,
+            "bands": null,
             "label": null,
             "value_label": null,
             "value_text": null,
@@ -23118,6 +23588,461 @@
               "selected": "unset",
               "checked": "unset",
               "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            },
+            "parts": null
+          }
+        },
+        "loading_overlay": {
+          "$ref": "#/$defs/style.props.Extend_feedback.loading_overlay.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_813__",
+          "default": {
+            "label": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            },
+            "parts": null
+          }
+        },
+        "loading_bar": {
+          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_816_",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "live": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
               "level": "unset"
             },
             "motion": {
@@ -23449,7 +24374,7 @@
           }
         },
         "avatar": {
-          "$ref": "#/$defs/style.props.Extend_base.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_813__",
+          "$ref": "#/$defs/style.props.Extend_base.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__",
           "default": {
             "variant": null,
             "tone": null,
@@ -23682,7 +24607,7 @@
           }
         },
         "tag": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_815__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_823__",
           "default": {
             "variant": null,
             "tone": null,
@@ -23919,7 +24844,7 @@
           }
         },
         "skeleton": {
-          "$ref": "#/$defs/style.props.Extend_feedback.skeleton.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_816__",
+          "$ref": "#/$defs/style.props.Extend_feedback.skeleton.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_824__",
           "default": {
             "shape": null,
             "delay": null,
@@ -24151,7 +25076,7 @@
           }
         },
         "skeleton_text": {
-          "$ref": "#/$defs/style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_817__",
+          "$ref": "#/$defs/style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_825__",
           "default": {
             "lines": null,
             "delay": null,
@@ -24383,7 +25308,7 @@
           }
         },
         "toaster": {
-          "$ref": "#/$defs/style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__",
+          "$ref": "#/$defs/style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_829__",
           "default": {
             "placement": null,
             "max": null,
@@ -24613,7 +25538,7 @@
           }
         },
         "choice": {
-          "$ref": "#/$defs/style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_824__",
+          "$ref": "#/$defs/style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_832__",
           "default": {
             "tone": null,
             "size": null,
@@ -25084,7 +26009,7 @@
           }
         },
         "field": {
-          "$ref": "#/$defs/style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_827__",
+          "$ref": "#/$defs/style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_835__",
           "default": {
             "description": null,
             "err": null,
@@ -25320,7 +26245,7 @@
           }
         },
         "slider": {
-          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_830__",
+          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_838__",
           "default": {
             "tone": null,
             "size": null,
@@ -25559,7 +26484,7 @@
           }
         },
         "select": {
-          "$ref": "#/$defs/style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_834__",
+          "$ref": "#/$defs/style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_842__",
           "default": {
             "placeholder": null,
             "clearable": null,
@@ -25798,7 +26723,7 @@
           }
         },
         "textarea": {
-          "$ref": "#/$defs/style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_838__",
+          "$ref": "#/$defs/style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_846__",
           "default": {
             "placeholder": null,
             "rows": null,
@@ -26271,7 +27196,7 @@
           }
         },
         "number_field": {
-          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_842__",
+          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_850__",
           "default": {
             "min": null,
             "max": null,
@@ -26524,7 +27449,7 @@
           }
         },
         "toggle_group": {
-          "$ref": "#/$defs/style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_846__",
+          "$ref": "#/$defs/style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_854__",
           "default": {
             "orientation": null,
             "size": null,
@@ -27914,6 +28839,7 @@
         "surface_alt",
         "surface_raised",
         "surface_translucent",
+        "surface_veil",
         "fill",
         "fill_hover",
         "border",
@@ -30690,6 +31616,7 @@
         "status",
         "alert",
         "progressbar",
+        "meter",
         "tooltip",
         "separator",
         "text",
@@ -60244,13 +61171,35 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_808__": {
+    "style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_809__": {
       "type": "object",
       "properties": {
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/feedback.progress.Shape"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "tone": {
           "anyOf": [
             {
               "$ref": "#/$defs/feedback.progress.Tone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/feedback.progress.Size"
             },
             {
               "type": "null"
@@ -60284,6 +61233,31 @@
           "anyOf": [
             {
               "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bands": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/feedback.progress.Band"
+              }
             },
             {
               "type": "null"
@@ -60597,6 +61571,12 @@
       },
       "additionalProperties": false
     },
+    "feedback.progress.Shape": {
+      "enum": [
+        "bar",
+        "circle"
+      ]
+    },
     "feedback.progress.Tone": {
       "enum": [
         "neutral",
@@ -60606,6 +61586,32 @@
         "warning",
         "danger"
       ]
+    },
+    "feedback.progress.Size": {
+      "enum": [
+        "inherit",
+        "xs",
+        "sm",
+        "md",
+        "lg",
+        "xl"
+      ]
+    },
+    "feedback.progress.Band": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "number"
+        },
+        "tone": {
+          "$ref": "#/$defs/feedback.progress.Tone"
+        }
+      },
+      "required": [
+        "to",
+        "tone"
+      ],
+      "additionalProperties": false
     },
     "style.meta.PartProps_feedback.progress_": {
       "type": "object",
@@ -61751,6 +62757,2502 @@
               "opacity": null
             }
           }
+        },
+        "target": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "circle": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.__.a11y___.__..._____",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "ring_track": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "ring_indicator": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "ring_target": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.props.Extend_feedback.loading_overlay.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_813__": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layout": {
+          "$ref": "#/$defs/style.props.Layout",
+          "default": {
+            "width": "unset",
+            "height": "unset",
+            "min_width": "unset",
+            "min_height": "unset",
+            "max_width": "unset",
+            "max_height": "unset",
+            "aspect": "unset",
+            "padding": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "margin": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "gap": "unset",
+            "row_gap": "unset",
+            "direction": "unset",
+            "align_items": "unset",
+            "justify": "unset",
+            "wrap": "unset",
+            "align_self": "unset",
+            "grow": "unset",
+            "shrink": "unset",
+            "position": "unset",
+            "inset": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "overflow": "unset",
+            "attached": "unset",
+            "inline_flow": "unset",
+            "columns": "unset",
+            "tracks": "unset",
+            "min_item": "unset",
+            "flow": "unset",
+            "justify_items": "unset",
+            "span": "unset",
+            "row_span": "unset",
+            "layer": "unset",
+            "placement": "unset",
+            "push_end": "unset",
+            "arrow": "unset"
+          }
+        },
+        "look": {
+          "$ref": "#/$defs/style.props.Look",
+          "default": {
+            "background": "unset",
+            "foreground": "unset",
+            "border": {
+              "width": "unset",
+              "color": "unset",
+              "sides": "unset",
+              "width_bottom": "unset"
+            },
+            "radius": {
+              "all": "unset",
+              "top": "unset",
+              "bottom": "unset",
+              "top_left": "unset",
+              "top_right": "unset",
+              "bottom_left": "unset",
+              "bottom_right": "unset"
+            },
+            "shadow": "unset",
+            "ring": "unset",
+            "ring_place": "unset",
+            "opacity": "unset",
+            "decoration": "unset",
+            "stroke": "unset",
+            "scrollbar": "unset"
+          }
+        },
+        "text": {
+          "$ref": "#/$defs/style.props.Text",
+          "default": {
+            "size": "unset",
+            "rem": "unset",
+            "weight": "unset",
+            "family": "unset",
+            "line_height": "unset",
+            "align": "unset",
+            "wrap": "unset",
+            "truncate": "unset",
+            "tabular": "unset",
+            "selectable": "unset"
+          }
+        },
+        "input": {
+          "$ref": "#/$defs/style.props.Input",
+          "default": {
+            "focusable": "unset",
+            "focus_when_disabled": "unset",
+            "focus_on_press": "unset",
+            "autofocus": "unset",
+            "tab_stop": "unset",
+            "arrow_nav": "unset",
+            "arrow_loop": "unset",
+            "cursor": "unset",
+            "cursor_pressed": "unset",
+            "passthrough": "unset",
+            "follow_parent": "unset",
+            "inert": "unset",
+            "disabled": "unset",
+            "scope": "unset",
+            "window": "unset"
+          }
+        },
+        "a11y": {
+          "$ref": "#/$defs/style.props.OmitFields_style.props.A11y_._.busy__",
+          "default": {
+            "role": "unset",
+            "label": null,
+            "description": null,
+            "live": "unset",
+            "hidden": "unset",
+            "required": "unset",
+            "invalid": "unset",
+            "expanded": "unset",
+            "selected": "unset",
+            "checked": "unset",
+            "value_text": null,
+            "level": "unset"
+          }
+        },
+        "motion": {
+          "$ref": "#/$defs/style.props.Motion",
+          "default": {
+            "transition": "unset",
+            "duration": "unset",
+            "easing": "unset",
+            "enter": "unset",
+            "exit": "unset",
+            "spin": "unset",
+            "ripple": "unset",
+            "shimmer": "unset"
+          }
+        },
+        "states": {
+          "$ref": "#/$defs/style.props.States",
+          "default": {
+            "hover": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "pressed": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "focus": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "selected": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "disabled": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "open": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            }
+          }
+        },
+        "raw": {
+          "$ref": "#/$defs/style.props.Raw",
+          "default": {
+            "width_px": null,
+            "height_px": null,
+            "min_width_px": null,
+            "min_height_px": null,
+            "max_height_px": null,
+            "min_height_em": null,
+            "max_height_em": null,
+            "min_item_em": null,
+            "padding_px": null,
+            "gap_px": null,
+            "font_px": null,
+            "font_scale": null,
+            "min_width_em": null,
+            "max_width_em": null,
+            "width_em": null,
+            "height_em": null,
+            "margin_left_em": null,
+            "margin_x_em": null,
+            "width_pct": null,
+            "left_pct": null,
+            "margin_px": null,
+            "padding_x_em": null,
+            "background_rgba": null,
+            "foreground_rgba": null,
+            "shimmer_delay": null,
+            "opacity": null
+          }
+        },
+        "parts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/style.meta.PartProps_feedback.loading_overlay_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.props.OmitFields_style.props.A11y_._.busy__": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/style.tokens.Role",
+          "default": "unset"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "live": {
+          "$ref": "#/$defs/style.tokens.Live",
+          "default": "unset"
+        },
+        "hidden": {
+          "$ref": "#/$defs/style.tokens.Switch",
+          "default": "unset"
+        },
+        "required": {
+          "$ref": "#/$defs/style.tokens.Switch",
+          "default": "unset"
+        },
+        "invalid": {
+          "$ref": "#/$defs/style.tokens.Switch",
+          "default": "unset"
+        },
+        "expanded": {
+          "$ref": "#/$defs/style.tokens.Tri",
+          "default": "unset"
+        },
+        "selected": {
+          "$ref": "#/$defs/style.tokens.Tri",
+          "default": "unset"
+        },
+        "checked": {
+          "$ref": "#/$defs/style.tokens.Tri",
+          "default": "unset"
+        },
+        "value_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "level": {
+          "$ref": "#/$defs/style.tokens.Level",
+          "default": "unset"
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.meta.PartProps_feedback.loading_overlay_": {
+      "type": "object",
+      "properties": {
+        "overlay": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
+        },
+        "spinner": {
+          "$ref": "#/$defs/style.props.Extend_base.spinner.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_768__",
+          "default": {
+            "size": null,
+            "label": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            },
+            "parts": null
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_816_": {
+      "type": "object",
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/style.props.Layout",
+          "default": {
+            "width": "unset",
+            "height": "unset",
+            "min_width": "unset",
+            "min_height": "unset",
+            "max_width": "unset",
+            "max_height": "unset",
+            "aspect": "unset",
+            "padding": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "margin": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "gap": "unset",
+            "row_gap": "unset",
+            "direction": "unset",
+            "align_items": "unset",
+            "justify": "unset",
+            "wrap": "unset",
+            "align_self": "unset",
+            "grow": "unset",
+            "shrink": "unset",
+            "position": "unset",
+            "inset": {
+              "all": "unset",
+              "x": "unset",
+              "y": "unset",
+              "top": "unset",
+              "right": "unset",
+              "bottom": "unset",
+              "left": "unset"
+            },
+            "overflow": "unset",
+            "attached": "unset",
+            "inline_flow": "unset",
+            "columns": "unset",
+            "tracks": "unset",
+            "min_item": "unset",
+            "flow": "unset",
+            "justify_items": "unset",
+            "span": "unset",
+            "row_span": "unset",
+            "layer": "unset",
+            "placement": "unset",
+            "push_end": "unset",
+            "arrow": "unset"
+          }
+        },
+        "look": {
+          "$ref": "#/$defs/style.props.Look",
+          "default": {
+            "background": "unset",
+            "foreground": "unset",
+            "border": {
+              "width": "unset",
+              "color": "unset",
+              "sides": "unset",
+              "width_bottom": "unset"
+            },
+            "radius": {
+              "all": "unset",
+              "top": "unset",
+              "bottom": "unset",
+              "top_left": "unset",
+              "top_right": "unset",
+              "bottom_left": "unset",
+              "bottom_right": "unset"
+            },
+            "shadow": "unset",
+            "ring": "unset",
+            "ring_place": "unset",
+            "opacity": "unset",
+            "decoration": "unset",
+            "stroke": "unset",
+            "scrollbar": "unset"
+          }
+        },
+        "text": {
+          "$ref": "#/$defs/style.props.Text",
+          "default": {
+            "size": "unset",
+            "rem": "unset",
+            "weight": "unset",
+            "family": "unset",
+            "line_height": "unset",
+            "align": "unset",
+            "wrap": "unset",
+            "truncate": "unset",
+            "tabular": "unset",
+            "selectable": "unset"
+          }
+        },
+        "input": {
+          "$ref": "#/$defs/style.props.Input",
+          "default": {
+            "focusable": "unset",
+            "focus_when_disabled": "unset",
+            "focus_on_press": "unset",
+            "autofocus": "unset",
+            "tab_stop": "unset",
+            "arrow_nav": "unset",
+            "arrow_loop": "unset",
+            "cursor": "unset",
+            "cursor_pressed": "unset",
+            "passthrough": "unset",
+            "follow_parent": "unset",
+            "inert": "unset",
+            "disabled": "unset",
+            "scope": "unset",
+            "window": "unset"
+          }
+        },
+        "a11y": {
+          "$ref": "#/$defs/style.props.OmitFields_style.props.A11y_.__.role__.label__.value_text__.busy__.hidden___",
+          "default": {
+            "description": null,
+            "live": "unset",
+            "required": "unset",
+            "invalid": "unset",
+            "expanded": "unset",
+            "selected": "unset",
+            "checked": "unset",
+            "level": "unset"
+          }
+        },
+        "motion": {
+          "$ref": "#/$defs/style.props.Motion",
+          "default": {
+            "transition": "unset",
+            "duration": "unset",
+            "easing": "unset",
+            "enter": "unset",
+            "exit": "unset",
+            "spin": "unset",
+            "ripple": "unset",
+            "shimmer": "unset"
+          }
+        },
+        "states": {
+          "$ref": "#/$defs/style.props.States",
+          "default": {
+            "hover": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "pressed": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "focus": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "selected": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "disabled": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            },
+            "open": {
+              "background": "unset",
+              "foreground": "unset",
+              "border_color": "unset",
+              "shadow": "unset",
+              "ring": "unset",
+              "opacity": "unset",
+              "decoration": "unset"
+            }
+          }
+        },
+        "raw": {
+          "$ref": "#/$defs/style.props.Raw",
+          "default": {
+            "width_px": null,
+            "height_px": null,
+            "min_width_px": null,
+            "min_height_px": null,
+            "max_height_px": null,
+            "min_height_em": null,
+            "max_height_em": null,
+            "min_item_em": null,
+            "padding_px": null,
+            "gap_px": null,
+            "font_px": null,
+            "font_scale": null,
+            "min_width_em": null,
+            "max_width_em": null,
+            "width_em": null,
+            "height_em": null,
+            "margin_left_em": null,
+            "margin_x_em": null,
+            "width_pct": null,
+            "left_pct": null,
+            "margin_px": null,
+            "padding_x_em": null,
+            "background_rgba": null,
+            "foreground_rgba": null,
+            "shimmer_delay": null,
+            "opacity": null
+          }
+        },
+        "parts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/style.meta.PartProps_feedback.loading_bar_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.props.OmitFields_style.props.A11y_.__.role__.label__.value_text__.busy__.hidden___": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "live": {
+          "$ref": "#/$defs/style.tokens.Live",
+          "default": "unset"
+        },
+        "required": {
+          "$ref": "#/$defs/style.tokens.Switch",
+          "default": "unset"
+        },
+        "invalid": {
+          "$ref": "#/$defs/style.tokens.Switch",
+          "default": "unset"
+        },
+        "expanded": {
+          "$ref": "#/$defs/style.tokens.Tri",
+          "default": "unset"
+        },
+        "selected": {
+          "$ref": "#/$defs/style.tokens.Tri",
+          "default": "unset"
+        },
+        "checked": {
+          "$ref": "#/$defs/style.tokens.Tri",
+          "default": "unset"
+        },
+        "level": {
+          "$ref": "#/$defs/style.tokens.Level",
+          "default": "unset"
+        }
+      },
+      "additionalProperties": false
+    },
+    "style.meta.PartProps_feedback.loading_bar_": {
+      "type": "object",
+      "properties": {
+        "bar": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "truncate": "unset",
+              "tabular": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset"
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "padding_px": null,
+              "gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "left_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "shimmer_delay": null,
+              "opacity": null
+            }
+          }
         }
       },
       "additionalProperties": false
@@ -62059,7 +65561,7 @@
         "none"
       ]
     },
-    "style.props.Extend_base.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_813__": {
+    "style.props.Extend_base.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -62711,7 +66213,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_815__": {
+    "style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_823__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -63752,7 +67254,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.skeleton.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_816__": {
+    "style.props.Extend_feedback.skeleton.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_824__": {
       "type": "object",
       "properties": {
         "shape": {
@@ -64286,7 +67788,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_817__": {
+    "style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_825__": {
       "type": "object",
       "properties": {
         "lines": {
@@ -64810,7 +68312,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__": {
+    "style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_829__": {
       "type": "object",
       "properties": {
         "placement": {
@@ -66048,7 +69550,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_824__": {
+    "style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_832__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -68435,7 +71937,7 @@
         "horizontal"
       ]
     },
-    "style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_827__": {
+    "style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_835__": {
       "type": "object",
       "properties": {
         "description": {
@@ -70146,7 +73648,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_830__": {
+    "style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_838__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -71449,7 +74951,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_834__": {
+    "style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_842__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -72595,7 +76097,7 @@
           }
         },
         "tag": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_815__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_823__",
           "default": {
             "variant": null,
             "tone": null,
@@ -72832,7 +76334,7 @@
           }
         },
         "more": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_815__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_823__",
           "default": {
             "variant": null,
             "tone": null,
@@ -76067,7 +79569,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_838__": {
+    "style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_846__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -77636,7 +81138,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_842__": {
+    "style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_850__": {
       "type": "object",
       "properties": {
         "min": {
@@ -79788,7 +83290,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_846__": {
+    "style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_854__": {
       "type": "object",
       "properties": {
         "orientation": {

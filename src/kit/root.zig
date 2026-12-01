@@ -36,6 +36,10 @@ pub const tabs = @import("navigation/tabs.zig");
 pub const alert = @import("feedback/alert.zig");
 pub const empty = @import("feedback/empty.zig");
 pub const progress = @import("feedback/progress.zig");
+pub const loading_overlay = @import("feedback/loading_overlay.zig");
+pub const loading_bar = @import("feedback/loading_bar.zig");
+/// 加载条控制器：应用建一个，`g.loadingBar(&bar, .{})` 显示
+pub const LoadingBar = loading_bar.LoadingBar;
 pub const link = @import("base/link.zig");
 pub const avatar = @import("base/avatar.zig");
 pub const tag = @import("base/tag.zig");
@@ -59,7 +63,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -70,7 +74,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -97,6 +101,7 @@ pub const zh_cn: Lang = .init(.{
     .toaster_label = "通知",
     .number_decrement = "减少",
     .number_increment = "增加",
+    .progress_target = "，目标 ",
 });
 
 pub const en_us: Lang = .init(.{
@@ -123,6 +128,7 @@ pub const en_us: Lang = .init(.{
     .toaster_label = "Notifications",
     .number_decrement = "Decrease",
     .number_increment = "Increase",
+    .progress_target = ", target ",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -183,6 +189,8 @@ pub const Gui = struct {
     pub const alert = @import("feedback/alert.zig").alert;
     pub const empty = @import("feedback/empty.zig").empty;
     pub const progress = @import("feedback/progress.zig").progress;
+    pub const loadingOverlay = @import("feedback/loading_overlay.zig").loadingOverlay;
+    pub const loadingBar = @import("feedback/loading_bar.zig").loadingBar;
     pub const link = @import("base/link.zig").link;
     pub const avatar = @import("base/avatar.zig").avatar;
     pub const tag = @import("base/tag.zig").tag;
@@ -313,6 +321,8 @@ test {
     _ = alert;
     _ = empty;
     _ = progress;
+    _ = loading_overlay;
+    _ = loading_bar;
     _ = link;
     _ = avatar;
     _ = tag;
