@@ -343,6 +343,7 @@ test {
     _ = theme_file;
     _ = button;
     _ = button_group;
+    _ = card;
     _ = collapsible;
     _ = accordion;
     _ = descriptions;
