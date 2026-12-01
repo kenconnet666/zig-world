@@ -67,6 +67,8 @@ pub const Span = enum(u8) {
         return @intFromEnum(s);
     }
 };
+/// 网格的列怎么分宽：equal 等宽（repeat(n, minmax(0, 1fr))，默认）、auto 按内容（repeat(n, auto)，表格用）
+pub const Tracks = enum(u4) { unset, equal, auto };
 /// 网格自动放置的方向（grid-auto-flow）；dense 回填前面留下的空位（顺序可能变）
 pub const Flow = enum(u4) { unset, row, column, row_dense, column_dense };
 /// 圆角档（同 vue-tsx-pro radii，随字号缩放）：xs 控件内的小元素、sm 标签、md 按钮输入框、lg 卡片浮层、xl 对话框、full 全圆

@@ -474,6 +474,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&rawBits(d.raw.gap_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.min_height_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.min_width_em)));
+            h.update(std.mem.asBytes(&rawBits(d.raw.min_width_px)));
             if (d.raw.padding_px) |p| h.update(std.mem.asBytes(&p));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
@@ -711,7 +712,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, sz, m),
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, sz, m),
     };
-    s.min_size = .{ .width = if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
+    s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
     s.max_size = .{ .width = lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,
@@ -763,7 +764,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     return s;
 }
 
-/// 网格的字段（同 vue-tsx-pro Grid / GridItem）：columns 是 repeat(n, minmax(0, 1fr))，
+/// 网格的字段（同 vue-tsx-pro Grid / GridItem）：columns 是 repeat(n, minmax(0, 1fr))（tracks = auto 时 repeat(n, auto)），
 /// min_item 是 repeat(auto-fit, minmax(min(宽, 100%), 1fr))；span 是 span n，full 是 1 / -1
 fn gridOf(a: std.mem.Allocator, s: *lt.Style, L: props.Layout, sz: Em, m: *const values.Metrics) layout.Error!void {
     if (L.span == .full) s.grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } else if (L.span.value() > 1) s.grid_column.start = .{ .span = L.span.value() };
@@ -771,7 +772,7 @@ fn gridOf(a: std.mem.Allocator, s: *lt.Style, L: props.Layout, sz: Em, m: *const
     if (L.columns == .unset and L.min_item == .unset) return;
     s.display = .grid;
     const tracks = try a.alloc(lt.TrackSizing, 1);
-    tracks[0] = .{ .min = if (L.min_item != .unset) .{ .length_capped = sizePx(L.min_item, sz, m) } else .{ .length = 0 }, .max = .{ .fr = 1 } };
+    tracks[0] = if (L.min_item != .unset) .{ .min = .{ .length_capped = sizePx(L.min_item, sz, m) }, .max = .{ .fr = 1 } } else if (L.tracks == .auto) .auto else .{ .min = .{ .length = 0 }, .max = .{ .fr = 1 } };
     const template = try a.alloc(lt.GridTemplateComponent, 1);
     template[0] = .{ .repeat = .{ .count = if (L.min_item != .unset) .auto_fit else .{ .count = L.columns.value() }, .tracks = tracks } };
     s.grid_template_columns = template;

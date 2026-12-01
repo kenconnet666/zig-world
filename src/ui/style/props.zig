@@ -134,8 +134,10 @@ pub const Layout = struct {
     /// 段落：孩子按行内排（文字片段跨片段折行、按基线对齐，有自己排版的孩子当一个字），见 ui/inline_flow.zig。
     /// 方向、对齐、间距这些弹性盒的属性对孩子不起作用
     inline_flow: t.Switch = .unset,
-    /// 网格容器：等宽的列数。写了它或 min_item 就是网格容器（direction、wrap 不再起作用）
+    /// 网格容器：列数。写了它或 min_item 就是网格容器（direction、wrap 不再起作用）
     columns: t.Count = .unset,
+    /// 网格容器：columns 的列怎么分宽（没写是等宽；auto 按内容，同表格）
+    tracks: t.Tracks = .unset,
     /// 网格容器：按宽度自动换列，每项至少这么宽（容器更窄时单列、不溢出）；项目比放得下的列少时空列收起、各项拉宽占满。
     /// 和 columns 都写时以它为准
     min_item: t.Size = .unset,
@@ -266,6 +268,8 @@ pub const States = struct {
 pub const Raw = struct {
     width_px: ?f32 = null,
     height_px: ?f32 = null,
+    /// 最小宽度（逻辑像素）：写了就盖过 layout.min_width
+    min_width_px: ?f32 = null,
     /// 最小高度（逻辑像素）：写了就盖过 layout.min_height
     min_height_px: ?f32 = null,
     /// 四边的内边距（上、右、下、左，逻辑像素）：写了就盖过 layout.padding
