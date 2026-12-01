@@ -27,13 +27,14 @@ const projects = [_]Project{
     .{ .code = "PO-2026-0179", .name = "货架紧固件减量", .team = "生产部", .owner = "方圆", .status = .designing, .saving = "¥52,600", .due = "2026-11-12", .records = &.{.{ .title = "方圆 发起", .time = "10-15 13:25", .tone = .accent }} },
 };
 
+const statuses: kit.badge.StatusMap(Status) = .init(.{
+    .designing = .{ .label = "设计中", .tone = .info },
+    .verifying = .{ .label = "测试中", .tone = .accent },
+    .confirming = .{ .label = "待验收", .tone = .warning },
+});
+
 fn statusBadge(g: *kit.Gui, s: Status) void {
-    const label, const tone: kit.badge.Tone = switch (s) {
-        .designing => .{ "设计中", .info },
-        .verifying => .{ "测试中", .accent },
-        .confirming => .{ "待验收", .warning },
-    };
-    _ = g.badge(label, .{ .tone = tone, .variant = .soft });
+    _ = g.statusBadge(statuses, s, .{});
 }
 
 /// 时限：过了是危险色、当天是警告色（日期是同格式的字符串，按字典序比）

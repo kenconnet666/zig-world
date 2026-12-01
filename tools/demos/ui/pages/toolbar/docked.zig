@@ -31,8 +31,7 @@ pub fn demo(g: *kit.Gui) void {
     }
     const tb = g.toolbar("状态栏", .{ .docked = .bottom, .variant = .surface, .size = .sm, .gap = .sm });
     defer tb.end();
-    // 状态点（同对面 StatusDot 的 sm：0.5rem 的圆点）
-    g.flex(.{ .layout = .{ .shrink = .off }, .look = .{ .background = if (s.running) .success else .text_muted, .radius = .{ .all = .full } }, .raw = .{ .width_px = 8, .height_px = 8 }, .a11y = .{ .hidden = .on } }).end();
+    g.statusDot(.{ .tone = if (s.running) .success else .neutral });
     _ = g.text(if (s.edits > 0) g.core.fmt("{d} 处修改没保存", .{s.edits}) else "都保存了", .{ .tone = .muted, .text = .{ .truncate = .on } });
     g.flex(.{ .layout = .{ .grow = .on } }).end();
     _ = g.text("60 fps", .{ .tone = .muted, .text = .{ .tabular = .on } });

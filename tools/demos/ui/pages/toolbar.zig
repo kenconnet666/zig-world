@@ -1,6 +1,6 @@
 //! Toolbar 工具栏页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/toolbar（`zw ui diff toolbar`）。
 //!
-//! 暂时不同（等做好再补）：状态点还没有组件（示例里自己画一个圆点）；绘图画布的网格底纹；键盘说明表。
+//! 暂时不同（等做好再补）：绘图画布的网格底纹；键盘说明表。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
