@@ -7,7 +7,7 @@ const expected = 10875000.0;
 const actual = 9103600.35;
 
 pub fn demo(g: *kit.Gui) void {
-    const grid = g.grid(.{ .layout = .{ .min_item = .item_md, .gap = .md } });
+    const grid = g.grid(.{ .layout = .{ .gap = .md, .balanced = .on }, .raw = .{ .min_item_em = 14 } });
     defer grid.end();
     inline for (.{
         .{ "项目总数", kit.stat.Props{ .value = 6, .unit = "项", .icon = &L.clipboard_list } },

@@ -13,7 +13,7 @@ pub fn demo(g: *kit.Gui) void {
     const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .lg } });
     defer col.end();
     {
-        const grid = g.grid(.{ .layout = .{ .min_item = .item_sm, .gap = .md } });
+        const grid = g.grid(.{ .layout = .{ .min_item = .item_sm, .gap = .md, .balanced = .on } });
         defer grid.end();
         for (plants, 0..) |p, i| {
             _ = g.core.key(@as(u64, i));

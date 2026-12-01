@@ -3,7 +3,7 @@ const kit = @import("kit");
 pub const source = @embedFile("change.zig");
 
 pub fn demo(g: *kit.Gui) void {
-    const grid = g.grid(.{ .layout = .{ .gap = .md }, .raw = .{ .min_item_em = 12 } });
+    const grid = g.grid(.{ .layout = .{ .gap = .md, .balanced = .on }, .raw = .{ .min_item_em = 12 } });
     defer grid.end();
     inline for (.{
         .{ "订单数", kit.stat.Props{ .value = 1284, .change = 0.123, .change_label = "较上月" } },

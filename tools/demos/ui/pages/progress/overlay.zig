@@ -33,7 +33,7 @@ pub fn demo(g: *kit.Gui) void {
     const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
     defer col.end();
     {
-        const grid = g.grid(.{ .layout = .{ .gap = .md }, .raw = .{ .min_item_em = 12 } });
+        const grid = g.grid(.{ .layout = .{ .gap = .md, .balanced = .on }, .raw = .{ .min_item_em = 12 } });
         defer grid.end();
         {
             const f = g.field("项目名称", .{});

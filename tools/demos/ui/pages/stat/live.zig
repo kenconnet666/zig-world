@@ -47,7 +47,7 @@ pub fn demo(g: *kit.Gui) void {
         if (g.switch_("每 2 秒刷新", &s.running, .{}).clicked) s.next = now + 2;
         _ = g.small("数值滚动到新值，变化量与上一次比较", .{ .tone = .muted });
     }
-    const grid = g.grid(.{ .layout = .{ .gap = .md }, .raw = .{ .min_item_em = 15 } });
+    const grid = g.grid(.{ .layout = .{ .gap = .md, .balanced = .on }, .raw = .{ .min_item_em = 15 } });
     defer grid.end();
     for (&s.metrics, 0..) |*m, i| {
         _ = g.core.key(@as(u64, i));

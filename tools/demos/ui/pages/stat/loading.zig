@@ -10,7 +10,7 @@ pub fn demo(g: *kit.Gui) void {
     const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
     defer col.end();
     _ = g.switch_("加载中", &s.loading, .{});
-    const grid = g.grid(.{ .layout = .{ .gap = .md }, .raw = .{ .min_item_em = 12 } });
+    const grid = g.grid(.{ .layout = .{ .gap = .md, .balanced = .on }, .raw = .{ .min_item_em = 12 } });
     defer grid.end();
     {
         var card = g.card(.{});

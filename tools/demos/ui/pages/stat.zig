@@ -1,7 +1,7 @@
 //! Stat 统计数值页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/stat（`zw ui diff stat`）。
 //!
 //! 暂时不同（等做好再补）：实时指标里的迷你柱状图是示例自己拼的（还没有 Sparkline）；卡片的 loading 用骨架文字拼；
-//! 余额、下载数用 f64（对面是 Decimal、bigint）；网格没有 balanced（变化量一节对面是 2 × 2，这边是 3 + 1）。
+//! 余额、下载数用 f64（对面是 Decimal、bigint）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
