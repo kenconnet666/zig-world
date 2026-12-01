@@ -1207,14 +1207,8 @@ pub const SolverSteps = struct {
         s.addOverrides(view.velocity_steps[m], view.position_steps[m]);
     }
 
-    /// 加一个动态物体（大岛拆分时用；热启动里走 addMotion）
-    pub fn addBody(s: *SolverSteps, b: *const Bodies, index: u32) void {
-        const m = b.rows.items(.motion)[index];
-        const ms = b.motions.slice();
-        s.addOverrides(ms.items(.num_velocity_steps_override)[m], ms.items(.num_position_steps_override)[m]);
-    }
-
-    fn addOverrides(s: *SolverSteps, v: u8, p: u8) void {
+    /// 加一个动态物体的覆盖值（大岛拆分时直接从列里取；热启动里走 addMotion）
+    pub fn addOverrides(s: *SolverSteps, v: u8, p: u8) void {
         s.num_velocity_steps = @max(s.num_velocity_steps, v);
         s.apply_default_velocity = s.apply_default_velocity or v == 0;
         s.num_position_steps = @max(s.num_position_steps, p);

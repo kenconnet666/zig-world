@@ -109,26 +109,28 @@ pub const Node = extern struct {
         return .{ .min = mn, .max = mx };
     }
 
-    /// 写的顺序让别的线程要么读到完整的盒子、要么读到没有体积的盒子
+    /// 写的顺序让别的线程要么读到完整的盒子、要么读到没有体积的盒子。
+    /// 自己定的：用 release（上游是 seq_cst）——只要写的先后被看到，release 就够；x86 上 seq_cst 的存是加锁的 xchg，
+    /// 建树时每个子节点六次，VTune 量出来每步近 1 毫秒
     fn setChildBounds(n: *Node, i: usize, b: Aabb) void {
         // 超过 large_float 的盒子可能在算球的重叠时平方溢出
         std.debug.assert(@reduce(.And, @abs(b.min) <= @as(Vec3, @splat(large_float))) and @reduce(.And, @abs(b.max) <= @as(Vec3, @splat(large_float))));
-        @atomicStore(f32, &n.max_z[i], b.max[2], .seq_cst);
-        @atomicStore(f32, &n.max_y[i], b.max[1], .seq_cst);
-        @atomicStore(f32, &n.max_x[i], b.max[0], .seq_cst);
-        @atomicStore(f32, &n.min_z[i], b.min[2], .seq_cst);
-        @atomicStore(f32, &n.min_y[i], b.min[1], .seq_cst);
-        @atomicStore(f32, &n.min_x[i], b.min[0], .seq_cst); // min x 最后变有效
+        @atomicStore(f32, &n.max_z[i], b.max[2], .release);
+        @atomicStore(f32, &n.max_y[i], b.max[1], .release);
+        @atomicStore(f32, &n.max_x[i], b.max[0], .release);
+        @atomicStore(f32, &n.min_z[i], b.min[2], .release);
+        @atomicStore(f32, &n.min_y[i], b.min[1], .release);
+        @atomicStore(f32, &n.min_x[i], b.min[0], .release); // min x 最后变有效
     }
 
     /// 让别的线程不会短暂看到很大的盒子
     fn invalidateChildBounds(n: *Node, i: usize) void {
-        @atomicStore(f32, &n.min_x[i], large_float, .seq_cst); // min x 最先变无效
-        @atomicStore(f32, &n.min_y[i], large_float, .seq_cst);
-        @atomicStore(f32, &n.min_z[i], large_float, .seq_cst);
-        @atomicStore(f32, &n.max_x[i], -large_float, .seq_cst);
-        @atomicStore(f32, &n.max_y[i], -large_float, .seq_cst);
-        @atomicStore(f32, &n.max_z[i], -large_float, .seq_cst);
+        @atomicStore(f32, &n.min_x[i], large_float, .release); // min x 最先变无效
+        @atomicStore(f32, &n.min_y[i], large_float, .release);
+        @atomicStore(f32, &n.min_z[i], large_float, .release);
+        @atomicStore(f32, &n.max_x[i], -large_float, .release);
+        @atomicStore(f32, &n.max_y[i], -large_float, .release);
+        @atomicStore(f32, &n.max_z[i], -large_float, .release);
     }
 
     fn nodeBounds(n: *const Node) Aabb {

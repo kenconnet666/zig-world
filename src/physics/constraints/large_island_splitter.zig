@@ -212,6 +212,9 @@ pub const LargeIslandSplitter = struct {
         const rows = bodies.rows.slice();
         const motion = rows.items(.motion);
         const types = rows.items(.motion_type);
+        const ms = bodies.motions.slice();
+        const velocity_steps = ms.items(.num_velocity_steps_override);
+        const position_steps = ms.items(.num_position_steps_override);
         for (islands.bodiesInIsland(island)) |id| s.split_masks[motion[id.index]] = 0;
 
         var counts: [num_splits]u32 = @splat(0);
@@ -227,8 +230,8 @@ pub const LargeIslandSplitter = struct {
             const split = s.assignSplit(a1, a2);
             counts[split] += 1;
             out.* = split;
-            if (dyn1) steps.addBody(bodies, c.body1);
-            if (dyn2) steps.addBody(bodies, c.body2);
+            if (dyn1) steps.addOverrides(velocity_steps[motion[c.body1]], position_steps[motion[c.body1]]);
+            if (dyn2) steps.addOverrides(velocity_steps[motion[c.body2]], position_steps[motion[c.body2]]);
         }
         steps.finalize();
 

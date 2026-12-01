@@ -10,11 +10,10 @@ pub const Quat = struct {
 
     pub const identity: Quat = .{ .v = .{ 0, 0, 0, 1 } };
 
-    /// 绕单位轴 `axis` 转 `angle` 弧度（右手定则）。
+    /// 绕单位轴 `axis` 转 `angle` 弧度（右手定则；上游 Quat::sRotation，sin / cos 用 `vec.sinCos`）。
     pub fn fromAxisAngle(axis: Vec3, angle: f32) Quat {
-        const half = angle * 0.5;
-        const s = @sin(half);
-        return .{ .v = .{ axis[0] * s, axis[1] * s, axis[2] * s, @cos(half) } };
+        const sc = vec.sinCos(angle * 0.5);
+        return .{ .v = .{ axis[0] * sc.sin, axis[1] * sc.sin, axis[2] * sc.sin, sc.cos } };
     }
 
     pub fn fromArray(a: [4]f32) Quat {
@@ -84,7 +83,8 @@ test "四元数：绕轴旋转、复合、逆、插值" {
     const half = quarter.mul(quarter);
     try testing.expect(vec.approxEq(half.rotate(.{ 1, 0, 0 }), .{ -1, 0, 0 }, 1e-6));
     try testing.expect(quarter.mul(quarter.inverse()).approxEq(Quat.identity, 1e-6));
-    try testing.expect(Quat.slerp(Quat.identity, half, 0.5).approxEq(quarter, 1e-5));
+    // 不插到正好 180° 的：那时两条弧一样长，w 的符号差一点舍入就走另一边
+    try testing.expect(Quat.slerp(Quat.identity, quarter, 0.5).approxEq(Quat.fromAxisAngle(.{ 0, 1, 0 }, std.math.pi / 4.0), 1e-5));
     // 先转 b 再转 a
     const about_x = Quat.fromAxisAngle(.{ 1, 0, 0 }, std.math.pi / 2.0);
     const v: Vec3 = .{ 0, 0, 1 };
