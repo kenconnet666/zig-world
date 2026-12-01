@@ -224,15 +224,14 @@ pub fn zigBuild(gpa: Allocator, m: *const Mesh, cfg: Config) !ZigResult {
 
 // ─── 比较 ───
 
-/// 两个数组逐个比（f32 按位比），不一样时打印第一处
+/// 两个数组逐个按字节比（f32 就是按位比；元素是基本类型或它们的数组，没有填充），不一样时打印第一处
 pub fn same(comptime T: type, what: []const u8, zig: []const T, cpp: []const T) !void {
     if (zig.len != cpp.len) {
         std.debug.print("{s}：长度不同 Zig {d} / C++ {d}\n", .{ what, zig.len, cpp.len });
         return error.Mismatch;
     }
     for (zig, cpp, 0..) |a, b, i| {
-        const eq = if (T == f32) @as(u32, @bitCast(a)) == @as(u32, @bitCast(b)) else a == b;
-        if (!eq) {
+        if (!std.mem.eql(u8, std.mem.asBytes(&a), std.mem.asBytes(&b))) {
             std.debug.print("{s}[{d}]：Zig {any} / C++ {any}\n", .{ what, i, a, b });
             return error.Mismatch;
         }

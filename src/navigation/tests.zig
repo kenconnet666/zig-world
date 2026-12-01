@@ -3,6 +3,7 @@
 const std = @import("std");
 const rc = @import("recast/root.zig");
 const dt = @import("detour/root.zig");
+const dc = @import("crowd/root.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -292,4 +293,65 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     try testing.expectEqual(dt.SlicedState.success, st.state);
     const sliced = try q.finalizeSlicedFindPath(&path);
     try testing.expectEqual(b.ref, path[sliced.count - 1]);
+}
+
+test "群体：两队角色隔着台子互相走到对面，绕开台子、不重叠；按速度走的角色在边上停住" {
+    const gpa = testing.allocator;
+    var m = try Meshes.build(gpa, .watershed);
+    defer m.deinit(gpa);
+    const flags = try gpa.alloc(u16, m.pmesh.npolys);
+    defer gpa.free(flags);
+    var nav = try dt.NavMesh.initSingle(gpa, try dt.createNavMeshData(gpa, createParams(&m, flags)), true);
+    defer nav.deinit();
+    var crowd = try dc.Crowd.init(gpa, 16, 0.6, &nav);
+    defer crowd.deinit();
+    const params: dc.AgentParams = .{
+        .radius = 0.4,
+        .height = 2,
+        .max_acceleration = 8,
+        .max_speed = 3.5,
+        .collision_query_range = 0.4 * 12,
+        .path_optimization_range = 0.4 * 30,
+        .separation_weight = 2,
+        .update_flags = .{ .anticipate_turns = true, .obstacle_avoidance = true, .separation = true, .optimize_vis = true, .optimize_topo = true },
+    };
+    // 左边三个往右走、右边三个往左走（都在台子 z 5..9 那一带）
+    var targets: [6]dt.V3 = undefined;
+    for (0..6) |i| {
+        const left = i < 3;
+        const z: f32 = 6 + @as(f32, @floatFromInt(i % 3));
+        const idx = crowd.addAgent(.{ if (left) 2 else 12, 0, z }, params).?;
+        try testing.expectEqual(i, idx);
+        targets[i] = .{ if (left) 12 else 2, 0, z };
+        const t = try crowd.query.findNearestPoly(targets[i], crowd.agent_placement_half_extents, &crowd.filters[0]);
+        try testing.expect(crowd.requestMoveTarget(idx, t.ref, t.pt));
+    }
+    // 按速度往 -x 走：撞上地面左边缘（收进去一个半径）停下
+    const vel_idx = crowd.addAgent(.{ 3, 0, 17 }, params).?;
+    try testing.expect(crowd.requestMoveVelocity(vel_idx, .{ -2, 0, 0 }));
+
+    const dt_step = 1.0 / 30.0;
+    var offmesh_or_invalid = false;
+    for (0..30 * 12) |_| {
+        crowd.update(dt_step, null);
+        for (crowd.agents[0..7]) |*ag| {
+            if (ag.state != .walking) offmesh_or_invalid = true;
+            // 不走进台子（台子按半径外扩后的内部）
+            const p = ag.npos;
+            try testing.expect(!(p[0] > 5.6 and p[0] < 8.4 and p[2] > 5.6 and p[2] < 8.4));
+        }
+    }
+    try testing.expect(!offmesh_or_invalid);
+    for (crowd.agents[0..6], targets) |*ag, t| {
+        try testing.expectEqual(dc.MoveRequestState.valid, ag.target_state);
+        try testing.expect(dt.common.vdist2D(ag.npos, t) < 1.0);
+    }
+    // 互相不重叠太多（解穿透留一点余量）
+    for (0..6) |i| for (i + 1..6) |j| {
+        try testing.expect(dt.common.vdist2D(crowd.agents[i].npos, crowd.agents[j].npos) > 0.8 * 0.7);
+    };
+    const va = &crowd.agents[vel_idx];
+    // 到边上就走不动了（避让会把朝墙的速度换成沿墙滑，所以不查 z）
+    try testing.expect(va.npos[0] < 1.5 and va.npos[0] > 0.3);
+    try testing.expect(va.corridor.npath == 1);
 }

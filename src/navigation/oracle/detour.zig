@@ -33,7 +33,7 @@ const TileParams = extern struct {
     off_user_id: [*]const u32,
     off_count: c_int,
 };
-const CNav = opaque {};
+pub const CNav = opaque {};
 const CQuery = opaque {};
 const Status = u32;
 
@@ -92,12 +92,12 @@ fn sameDetail(what: []const u8, d: dt.Detail, s: Status) !void {
     try sameValue(what, d.partial_result, s & st_partial_result != 0);
 }
 
-fn sameV3(what: []const u8, a: V3, b: V3) !void {
+pub fn sameV3(what: []const u8, a: V3, b: V3) !void {
     try same(f32, what, &a, &b);
 }
 
 /// 测试用的随机数（LCG，和 oracle.cpp 的 frand 同一个序列）
-const Lcg = struct {
+pub const Lcg = struct {
     state: u32,
     pub fn next(r: *Lcg) f32 {
         r.state = r.state *% 1664525 +% 1013904223;
@@ -107,7 +107,7 @@ const Lcg = struct {
 
 // ─── 离网连接 ───
 
-const OffMesh = struct {
+pub const OffMesh = struct {
     verts: std.ArrayList(f32) = .empty,
     rad: std.ArrayList(f32) = .empty,
     flags: std.ArrayList(u16) = .empty,
@@ -115,7 +115,7 @@ const OffMesh = struct {
     dir: std.ArrayList(u8) = .empty,
     user_id: std.ArrayList(u32) = .empty,
 
-    fn deinit(o: *OffMesh, gpa: Allocator) void {
+    pub fn deinit(o: *OffMesh, gpa: Allocator) void {
         o.verts.deinit(gpa);
         o.rad.deinit(gpa);
         o.flags.deinit(gpa);
@@ -125,7 +125,7 @@ const OffMesh = struct {
     }
 
     /// 朝上的三角形中心两两挑几对（距离 2～12）连起来，一半双向
-    fn pick(gpa: Allocator, m: *const c.Mesh) !OffMesh {
+    pub fn pick(gpa: Allocator, m: *const c.Mesh) !OffMesh {
         var o: OffMesh = .{};
         errdefer o.deinit(gpa);
         var centers: std.ArrayList(V3) = .empty;
@@ -163,13 +163,13 @@ const OffMesh = struct {
 
 // ─── 两边的网格 ───
 
-const Pair = struct {
+pub const Pair = struct {
     cnav: *CNav,
     znav: dt.NavMesh,
     /// 加进去的瓦片的格子
     tiles: std.ArrayList([2]i32) = .empty,
 
-    fn deinit(p: *Pair, gpa: Allocator) void {
+    pub fn deinit(p: *Pair, gpa: Allocator) void {
         rcd_navmesh_free(p.cnav);
         p.znav.deinit();
         p.tiles.deinit(gpa);
@@ -199,7 +199,7 @@ fn sameTileData(what: []const u8, zig: []const u8, cpp: []const u8) !void {
     return error.Mismatch;
 }
 
-fn buildPair(gpa: Allocator, m: *const c.Mesh, off: *const OffMesh) !Pair {
+pub fn buildPair(gpa: Allocator, m: *const c.Mesh, off: *const OffMesh) !Pair {
     const b = rc.calcBounds(m.verts.items);
     const tiling = c.Tiling.init(b.bmin, b.bmax, 0, 32);
     // 编号的位数（和 Sample_TileMesh 一样）

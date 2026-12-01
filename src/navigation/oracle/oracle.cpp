@@ -8,6 +8,9 @@
 #include "DetourNavMesh.h"
 #include "DetourNavMeshBuilder.h"
 #include "DetourNavMeshQuery.h"
+#include "DetourCrowd.h"
+#include "DetourObstacleAvoidance.h"
+#include "DetourCommon.h"
 
 extern "C" {
 
@@ -436,6 +439,91 @@ unsigned int rcd_sliced(dtNavMeshQuery* q, unsigned int s, unsigned int e, const
         return st;
     }
     return q->finalizeSlicedFindPath(path, count, max);
+}
+
+// ─── DetourCrowd ───
+
+dtObstacleAvoidanceQuery* rcd_oa_new(int max_circles, int max_segments) {
+    dtObstacleAvoidanceQuery* q = dtAllocObstacleAvoidanceQuery();
+    if (!q->init(max_circles, max_segments)) {
+        dtFreeObstacleAvoidanceQuery(q);
+        return 0;
+    }
+    return q;
+}
+void rcd_oa_free(dtObstacleAvoidanceQuery* q) { dtFreeObstacleAvoidanceQuery(q); }
+void rcd_oa_reset(dtObstacleAvoidanceQuery* q) { q->reset(); }
+void rcd_oa_add_circle(dtObstacleAvoidanceQuery* q, const float* pos, float rad, const float* vel, const float* dvel) { q->addCircle(pos, rad, vel, dvel); }
+void rcd_oa_add_segment(dtObstacleAvoidanceQuery* q, const float* p, const float* r) { q->addSegment(p, r); }
+// adaptive 为 0 时网格采样；返回采样数
+int rcd_oa_sample(dtObstacleAvoidanceQuery* q, int adaptive, const float* pos, float rad, float vmax, const float* vel, const float* dvel, float* nvel, const dtObstacleAvoidanceParams* params) {
+    return adaptive ? q->sampleVelocityAdaptive(pos, rad, vmax, vel, dvel, nvel, params) : q->sampleVelocityGrid(pos, rad, vmax, vel, dvel, nvel, params);
+}
+
+dtCrowd* rcd_crowd_new(int max_agents, float max_agent_radius, dtNavMesh* nav) {
+    dtCrowd* c = dtAllocCrowd();
+    if (!c->init(max_agents, max_agent_radius, nav)) {
+        dtFreeCrowd(c);
+        return 0;
+    }
+    return c;
+}
+void rcd_crowd_free(dtCrowd* c) { dtFreeCrowd(c); }
+void rcd_crowd_set_oa_params(dtCrowd* c, int idx, const dtObstacleAvoidanceParams* p) { c->setObstacleAvoidanceParams(idx, p); }
+int rcd_crowd_add(dtCrowd* c, const float* pos, const dtCrowdAgentParams* p) { return c->addAgent(pos, p); }
+void rcd_crowd_remove(dtCrowd* c, int idx) { c->removeAgent(idx); }
+int rcd_crowd_request_target(dtCrowd* c, int idx, unsigned int ref, const float* pos) { return c->requestMoveTarget(idx, ref, pos); }
+int rcd_crowd_request_velocity(dtCrowd* c, int idx, const float* vel) { return c->requestMoveVelocity(idx, vel); }
+int rcd_crowd_reset_target(dtCrowd* c, int idx) { return c->resetMoveTarget(idx); }
+void rcd_crowd_update(dtCrowd* c, float dt) { c->update(dt, 0); }
+int rcd_crowd_sample_count(const dtCrowd* c) { return c->getVelocitySampleCount(); }
+
+// 一个角色的状态（对照用的全部字段）
+struct rcd_agent_view {
+    int active, state, partial, target_state, npath, ncorners, nneis, nsegs;
+    float npos[3], vel[3], dvel[3], nvel[3], desired_speed, topology_opt_time, target_replan_time;
+    float corridor_pos[3], corridor_target[3], target_pos[3];
+    unsigned int target_ref;
+    float corner_verts[DT_CROWDAGENT_MAX_CORNERS * 3];
+    unsigned char corner_flags[DT_CROWDAGENT_MAX_CORNERS];
+    unsigned int corner_polys[DT_CROWDAGENT_MAX_CORNERS];
+    int nei_idx[DT_CROWDAGENT_MAX_NEIGHBOURS];
+    float nei_dist[DT_CROWDAGENT_MAX_NEIGHBOURS];
+    float segs[8 * 6];
+    float boundary_center[3];
+    const unsigned int* path;
+};
+void rcd_crowd_agent(dtCrowd* c, int idx, rcd_agent_view* out) {
+    const dtCrowdAgent* a = c->getAgent(idx);
+    out->active = a->active;
+    out->state = a->state;
+    out->partial = a->partial;
+    out->target_state = a->targetState;
+    out->npath = a->corridor.getPathCount();
+    out->path = a->corridor.getPath();
+    out->ncorners = a->ncorners;
+    out->nneis = a->nneis;
+    out->nsegs = a->boundary.getSegmentCount();
+    dtVcopy(out->npos, a->npos);
+    dtVcopy(out->vel, a->vel);
+    dtVcopy(out->dvel, a->dvel);
+    dtVcopy(out->nvel, a->nvel);
+    out->desired_speed = a->desiredSpeed;
+    out->topology_opt_time = a->topologyOptTime;
+    out->target_replan_time = a->targetReplanTime;
+    dtVcopy(out->corridor_pos, a->corridor.getPos());
+    dtVcopy(out->corridor_target, a->corridor.getTarget());
+    dtVcopy(out->target_pos, a->targetPos);
+    out->target_ref = a->targetRef;
+    memcpy(out->corner_verts, a->cornerVerts, sizeof(out->corner_verts));
+    memcpy(out->corner_flags, a->cornerFlags, sizeof(out->corner_flags));
+    memcpy(out->corner_polys, a->cornerPolys, sizeof(out->corner_polys));
+    for (int i = 0; i < a->nneis; ++i) {
+        out->nei_idx[i] = a->neis[i].idx;
+        out->nei_dist[i] = a->neis[i].dist;
+    }
+    for (int i = 0; i < out->nsegs; ++i) memcpy(&out->segs[i * 6], a->boundary.getSegment(i), sizeof(float) * 6);
+    dtVcopy(out->boundary_center, a->boundary.getCenter());
 }
 
 } // extern "C"
