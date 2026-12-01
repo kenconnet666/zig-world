@@ -86,6 +86,8 @@ pub const Interaction = struct {
         space_up: bool = false,
         /// Tab +1、Shift+Tab -1
         tab: i2 = 0,
+        /// Esc 按下（给最上面的浮层，见 `Core.takeEscape`）
+        escape: bool = false,
         /// 方向键：右 / 下为 +1，左 / 上为 -1
         arrow: [2]i2 = .{ 0, 0 },
         /// 程序发起的操作（读屏、自动化）：把焦点移到这个节点（显示焦点环）
@@ -199,7 +201,7 @@ pub const Interaction = struct {
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0 };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape };
     }
 };
 
@@ -398,6 +400,30 @@ const TestToolbar = struct {
         .item = .{ .input = .{ .focusable = .on } },
     } };
 };
+
+test "Esc：只给上一帧先序里最后登记的（最上面的浮层），一次关一层" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var it: Interaction = .{};
+    const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
+    // 第一帧：外层 1、里层 2 都登记，还没有接收者
+    c.beginFrame(it.next(&c, null, p, .{ .escape = true }, 0));
+    try std.testing.expect(!c.takeEscape(1));
+    try std.testing.expect(!c.takeEscape(2));
+    c.endFrame();
+    try std.testing.expect(c.escapeWanted());
+    // 按 Esc：只有里层收到；它关掉不再登记，下一次轮到外层
+    c.beginFrame(it.next(&c, null, p, .{ .escape = true }, 0));
+    try std.testing.expect(!c.takeEscape(1));
+    try std.testing.expect(c.takeEscape(2));
+    c.endFrame();
+    c.beginFrame(it.next(&c, null, p, .{ .escape = true }, 0));
+    try std.testing.expect(c.takeEscape(1));
+    c.endFrame();
+    c.beginFrame(it.next(&c, null, p, .{}, 0));
+    c.endFrame();
+    try std.testing.expect(!c.escapeWanted());
+}
 
 test "方向键：工具栏里左右键按文档顺序移动焦点、到头停住、上下键不动" {
     var c: Core = .init(std.testing.allocator);

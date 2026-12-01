@@ -82,6 +82,8 @@ pub const Input = struct {
     pointer: [2]f32 = .{ -1, -1 },
     /// 正在拖滑块的滚动容器（0 是没有）
     scroll_drag: u64 = 0,
+    /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
+    escape: bool = false,
 
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
@@ -134,6 +136,9 @@ pub const Core = struct {
     /// 这一帧组件要放进剪贴板的文字（在帧 arena 里）：宿主画完这一帧后 `takeCopy` 取走，交给平台层的剪贴板。
     /// 组件库不直接碰平台层（无头测试里也能跑，测试看这里就知道复制了什么）
     copy_request: ?[]const u8 = null,
+    /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
+    escape_owner: u64 = 0,
+    escape_next: u64 = 0,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
     last_rects: std.AutoHashMapUnmanaged(u64, [4]f32) = .empty,
 
@@ -216,6 +221,21 @@ pub const Core = struct {
         return ui.media.width_rem >= ui.media.size_rem.get(size);
     }
 
+    /// 打开着、按 Esc 关掉的东西（提示、菜单、对话框）每帧调一次：登记 id 想接 Esc，返回这一帧的 Esc 是不是给它的。
+    /// 一次 Esc 只关一层：给上一帧先序里最后登记的（嵌套的浮层写在外层里面、提示写在触发器后面，都是后登记），
+    /// 同 WAI-ARIA 里 Esc 关最上面的那个。宿主用 `escapeWanted` 决定没人要的 Esc 做什么
+    /// 收到了就当它这帧关掉，不再登记：下一帧轮到外面一层
+    pub fn takeEscape(ui: *Core, id: u64) bool {
+        if (ui.input.escape and ui.escape_owner == id) return true;
+        ui.escape_next = id;
+        return false;
+    }
+
+    /// 上一帧有没有组件要 Esc（没有时宿主可以自己用，比如演示程序退出）
+    pub fn escapeWanted(ui: *const Core) bool {
+        return ui.escape_owner != 0;
+    }
+
     /// 要求最晚在 time 秒（`Input.time` 的时钟）再跑一帧：延迟显示的加载指示、定时消失的提示这类
     pub fn wakeAt(ui: *Core, time: f64) void {
         ui.wake_at = if (ui.wake_at) |w| @min(w, time) else time;
@@ -271,6 +291,8 @@ pub const Core = struct {
             const n = ui.nodes.items[ui.stack.items[ui.stack.items.len - 1]];
             std.debug.panic("元素没有关闭：{s}「{s}」（少了 defer .end()？）", .{ n.component, n.text });
         }
+        ui.escape_owner = ui.escape_next;
+        ui.escape_next = 0;
     }
 
     pub fn arena(ui: *Core) std.mem.Allocator {

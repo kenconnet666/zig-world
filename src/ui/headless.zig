@@ -113,7 +113,7 @@ pub const Found = struct {
     }
 };
 
-pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down };
+pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down, escape };
 
 pub const Options = struct {
     /// 视口（物理像素）
@@ -283,6 +283,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .right => .{ .arrow = .{ 1, 0 } },
                 .up => .{ .arrow = .{ 0, -1 } },
                 .down => .{ .arrow = .{ 0, 1 } },
+                .escape => .{ .escape = true },
             });
         }
     };

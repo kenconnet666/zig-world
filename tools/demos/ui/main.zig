@@ -205,7 +205,12 @@ pub fn main(init: std.process.Init) !void {
             .key => |k| if (!k.pressed) {
                 if (k.key == .space) keys.space_up = true;
             } else switch (k.key) {
-                .escape => running = false,
+                // 有打开的浮层时关浮层，没有时退出演示
+                .escape => if (u.core.escapeWanted()) {
+                    keys.escape = true;
+                } else {
+                    running = false;
+                },
                 .enter => keys.enter = true,
                 .space => if (!k.repeat) {
                     keys.space_down = true;
