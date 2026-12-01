@@ -31,6 +31,7 @@ pub const tooltip = @import("overlay/tooltip.zig");
 pub const popover = @import("overlay/popover.zig");
 pub const hover_card = @import("overlay/hover_card.zig");
 pub const menu = @import("overlay/menu.zig");
+pub const dialog = @import("overlay/dialog.zig");
 pub const link = @import("base/link.zig");
 pub const avatar = @import("base/avatar.zig");
 pub const choice = @import("input/choice.zig");
@@ -41,7 +42,7 @@ pub const table_of_contents = @import("table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, link, avatar, choice, choice.Group, field };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, link, avatar, choice, choice.Group, field };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -52,7 +53,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -70,6 +71,8 @@ pub const zh_cn: Lang = .init(.{
     .show_code = "显示代码",
     .hide_code = "隐藏代码",
     .search = "搜索",
+    .cancel = "取消",
+    .confirm = "确定",
 });
 
 pub const en_us: Lang = .init(.{
@@ -87,6 +90,8 @@ pub const en_us: Lang = .init(.{
     .show_code = "Show code",
     .hide_code = "Hide code",
     .search = "Search",
+    .cancel = "Cancel",
+    .confirm = "OK",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -140,6 +145,8 @@ pub const Gui = struct {
     pub const popover = @import("overlay/popover.zig").popover;
     pub const hoverCard = @import("overlay/hover_card.zig").hoverCard;
     pub const menu = @import("overlay/menu.zig").menu;
+    pub const dialog = @import("overlay/dialog.zig").dialog;
+    pub const alertDialog = @import("overlay/dialog.zig").alertDialog;
     pub const link = @import("base/link.zig").link;
     pub const avatar = @import("base/avatar.zig").avatar;
     pub const checkbox = @import("input/checkbox.zig").checkbox;
@@ -252,6 +259,7 @@ test {
     _ = popover;
     _ = hover_card;
     _ = menu;
+    _ = dialog;
     _ = link;
     _ = avatar;
     _ = @import("input/checkbox.zig");
