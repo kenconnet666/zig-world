@@ -2,8 +2,8 @@
 //! Ant Design Spin 的 delay）。只管视觉：忙碌状态、禁止点击等仍按真实的 loading 立即生效。
 //! 第一次见到时已经在加载就立即显示（没有内容可看，空白比指示更糟）。
 //!
-//!   const shown = delayed_loading.shown(u, el.id(), loading);   // 渲染里用它决定显示转圈、骨架
-const Context = @import("root.zig").Context;
+//!   const shown = delayed_loading.shown(g, el.id(), loading);   // 渲染里用它决定显示转圈、骨架
+const Gui = @import("root.zig").Gui;
 
 /// 开始加载后过多久才显示（秒）
 pub const delay = 0.2;
@@ -19,9 +19,9 @@ const State = struct {
 };
 
 /// id 的加载指示这一帧要不要显示；要在某个时刻变化时请内核到时再跑一帧
-pub fn shown(u: *Context, id: u64, loading: bool) bool {
-    const now = u.input().time;
-    const s = u.state(State, id ^ 0x6c6f6164, .{ .shown = loading, .shown_at = now, .started = if (loading) now else null });
+pub fn shown(g: *Gui, id: u64, loading: bool) bool {
+    const now = g.input().time;
+    const s = g.state(State, id ^ 0x6c6f6164, .{ .shown = loading, .shown_at = now, .started = if (loading) now else null });
     if (loading) {
         const start = s.started orelse blk: {
             s.started = now;
@@ -31,12 +31,12 @@ pub fn shown(u: *Context, id: u64, loading: bool) bool {
             if (now - start >= delay) {
                 s.shown = true;
                 s.shown_at = now;
-            } else u.core.wakeAt(start + delay);
+            } else g.core.wakeAt(start + delay);
         }
     } else {
         s.started = null;
         if (s.shown) {
-            if (now - s.shown_at >= min_duration) s.shown = false else u.core.wakeAt(s.shown_at + min_duration);
+            if (now - s.shown_at >= min_duration) s.shown = false else g.core.wakeAt(s.shown_at + min_duration);
         }
     }
     return s.shown;

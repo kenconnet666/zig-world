@@ -1,12 +1,12 @@
 //! 图标：画 lucide 格式的矢量图标（`kit.lucide`），默认 1em 见方、跟随所在文字的大小和颜色。对照 vue-tsx-pro base/Icon。
 //!
-//!   ui.icon(&kit.lucide.search, .{});                                装饰性：读屏看不到
-//!   ui.icon(&kit.lucide.trash_2, .{ .label = "删除", .tone = .danger }); 有名称：读屏念成图片
+//!   g.icon(&kit.lucide.search, .{});                                装饰性：读屏看不到
+//!   g.icon(&kit.lucide.trash_2, .{ .label = "删除", .tone = .danger }); 有名称：读屏念成图片
 //!
 //! 和 vue-tsx-pro 的不同（写法）：图标数据是编译期常量（生成的 `kit.lucide`），不按名字查；
 //! 数字像素的 size 不做（组件库里只用档位），描线动画（draw）等用到再加。
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 
 pub const Part = enum {
     root,
@@ -70,9 +70,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const labelled: ui.KitDiv = .{ .a11y = .{ .role = .image, .hidden = .off } };
 
-pub fn icon(u: *Context, v: *const ui.Vector, o: Props) void {
-    const m = u.resolve(@This(), o);
-    const el = u.open(@This(), m.label orelse "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+pub fn icon(g: *Gui, v: *const ui.Vector, o: Props) void {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.node().vector = v;
     if (m.label) |l| {

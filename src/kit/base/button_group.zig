@@ -1,8 +1,8 @@
 //! 按钮组：几个相关的按钮连成一条，共用外观（分段操作、拆分按钮、翻页、对齐方式这类工具栏）。对照 vue-tsx-pro base/ButtonGroup。
 //!
-//!   const g = ui.buttonGroup(.{ .variant = .outline, .tone = .neutral, .a11y = .{ .label = "文字对齐" } });
-//!   defer g.end();
-//!   _ = ui.iconButton("左对齐", &kit.lucide.align_left, .{});
+//!   const group = g.buttonGroup(.{ .variant = .outline, .tone = .neutral, .a11y = .{ .label = "文字对齐" } });
+//!   defer group.end();
+//!   _ = g.iconButton("左对齐", &kit.lucide.align_left, .{});
 //!
 //! - 相连：相邻一侧没有圆角、边框叠成一条（内核的 layout.attached，ControlGroup 也用它）；焦点环画在邻居上面。
 //! - 组上写的 variant、tone、size、radius 是组里按钮的默认值，按钮自己写的优先（就是一个 provider）；
@@ -10,7 +10,7 @@
 //! - 实底（solid）的相邻按钮之间没有分隔，连成一条时用 outline、surface 更清楚。
 //! 只是排一排、不相连的按钮用 Flex；选中其中一项用 ToggleGroup。
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 const button = @import("button.zig");
 
 pub const Part = enum {
@@ -45,11 +45,11 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .variants = .{ .orientation = .{ .vertical = .{ .root = .{ .layout = .{ .direction = .column } } } } },
 };
 
-pub fn buttonGroup(u: *Context, o: Props) ui.Scope(@This()) {
-    const m = u.resolve(@This(), o);
-    const el = u.open(@This(), "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
-    u.provide(button.Props, .{ .variant = m.variant, .tone = m.tone, .size = m.size, .radius = m.radius });
-    u.provide(button.InGroup, .{});
+pub fn buttonGroup(g: *Gui, o: Props) ui.Scope(@This()) {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    g.provide(button.Props, .{ .variant = m.variant, .tone = m.tone, .size = m.size, .radius = m.radius });
+    g.provide(button.InGroup, .{});
     return el.scope();
 }
 
@@ -61,12 +61,12 @@ const lucide = @import("lucide.zig");
 
 test "按钮组：相连（第二个起往回叠一个边框、相邻一侧没有圆角），组上的外观是默认值" {
     const theme: kit.Theme = .{};
-    var u: Context = .init(std.testing.allocator, &theme, &kit.zh_cn);
-    defer u.deinit();
-    var h = ui.Harness(Context, void).init(&u, {}, struct {
-        fn f(x: *Context, _: void) void {
-            const g = x.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .align_self = .start } });
-            defer g.end();
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, struct {
+        fn f(x: *Gui, _: void) void {
+            const group = x.buttonGroup(.{ .variant = .outline, .tone = .neutral, .layout = .{ .align_self = .start } });
+            defer group.end();
             _ = x.button("上一页", .{});
             _ = x.button("1", .{ .tone = .accent });
             _ = x.iconButton("下一页", &lucide.chevron_right, .{});

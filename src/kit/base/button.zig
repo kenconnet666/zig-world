@@ -1,9 +1,9 @@
 //! 按钮家族：Button（有文字）和 IconButton（只有图标，宽高相等）。对照 vue-tsx-pro base/Button、IconButton、button-core
 //!（各状态的计算样式和属性导出在 docs/components/button/）。
 //!
-//!   if (ui.button("保存", .{ .icon = &kit.lucide.check }).clicked) save();
-//!   _ = ui.button("删除", .{ .tone = .danger, .variant = .soft });
-//!   _ = ui.iconButton("设置", &kit.lucide.settings, .{});            // 读屏名称必填
+//!   if (g.button("保存", .{ .icon = &kit.lucide.check }).clicked) save();
+//!   _ = g.button("删除", .{ .tone = .danger, .variant = .soft });
+//!   _ = g.iconButton("设置", &kit.lucide.settings, .{});            // 读屏名称必填
 //!
 //! 外观 = variant（样式）× tone（色调）× size（字号档，内部尺寸按 em 跟着缩放）× radius（圆角）× shape（有文字 / 方形）。
 //! 参数叠的顺序：主题的 button → provider（含 ButtonGroup）→ 调用方写的；角色、忙碌、不可用由按钮自己管。
@@ -17,7 +17,7 @@
 //! 和 vue-tsx-pro 的不同（写法）：没有包住图标和文字的 content 部件（加载时直接把各部件设成透明）；
 //! 占满宽度直接写 `.layout = .{ .width = .fill }`（不另设 fullWidth）；关波纹写 `.motion = .{ .ripple = .off }`（不另设 ripple）。
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 const icon_mod = @import("icon.zig");
 const delayed_loading = @import("../delayed_loading.zig");
 const lucide = @import("lucide.zig");
@@ -147,24 +147,24 @@ pub const tone_compounds = blk: {
 const hidden: ui.KitDiv = .{ .look = .{ .opacity = .hidden } };
 
 /// 有文字的按钮
-pub fn button(u: *Context, label: []const u8, o: Props) ui.Response {
-    const m = u.resolve(@This(), o);
-    return render(u, label, m, ui.lookOf(Look, m), m.icon, label, m.icon_end);
+pub fn button(g: *Gui, label: []const u8, o: Props) ui.Response {
+    const m = g.resolve(@This(), o);
+    return render(g, label, m, ui.lookOf(Look, m), m.icon, label, m.icon_end);
 }
 
 /// 只有图标的按钮：方形，`label` 是读屏念的名称（必填）。默认 ghost + 中性色（工具栏、卡片角上的次要操作：
 /// 一排图标不会满屏品牌色）；在 ButtonGroup 里用 Button 的默认色调
-pub fn iconButton(u: *Context, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
-    const m = u.resolve(@This(), o);
+pub fn iconButton(g: *Gui, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
+    const m = g.resolve(@This(), o);
     var look = ui.lookOf(Look, m);
     look.shape = .square;
     if (m.variant == null) look.variant = .ghost;
-    if (m.tone == null and u.core.inject(InGroup) == null) look.tone = .neutral;
-    return render(u, label, m, look, v, null, null);
+    if (m.tone == null and g.core.inject(InGroup) == null) look.tone = .neutral;
+    return render(g, label, m, look, v, null, null);
 }
 
-fn render(u: *Context, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
-    const el = u.open(@This(), name, &m, u.recipeParts(@TypeOf(recipe), &recipe, look));
+fn render(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
+    const el = g.open(@This(), name, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
     const disabled = m.disabled orelse false;
     const loading = m.loading orelse false;
@@ -178,7 +178,7 @@ fn render(u: *Context, name: []const u8, m: Props, look: Look, lead: ?*const ui.
         el.setDisabled(disabled);
         el.patchRoot(&d);
     } else el.setDisabled(disabled);
-    const spinning = delayed_loading.shown(u, el.id(), loading);
+    const spinning = delayed_loading.shown(g, el.id(), loading);
     const content: ?*const ui.KitDiv = if (spinning) &hidden else null;
     if (lead) |v| el.vectorLeaf(.icon, v, content);
     if (text) |t| el.leafWith(.label, t, content);
@@ -205,22 +205,22 @@ const Demo = struct {
     blocked: u32 = 0,
     loading: bool = false,
 
-    fn build(u: *Context, d: *Demo) void {
+    fn build(g: *Gui, d: *Demo) void {
         // 横排，不拉伸（无头工具的根是纵向弹性盒，直接放在根下的按钮会被拉满宽，同 CSS 的 flex 项）
         const row_props: Row.Props = .{};
-        const row = u.open(Row, "", &row_props, u.recipeParts(@TypeOf(Row.recipe), &Row.recipe, .{}));
+        const row = g.open(Row, "", &row_props, g.recipeParts(@TypeOf(Row.recipe), &Row.recipe, .{}));
         defer row.close();
-        if (u.button("取消", .{ .variant = .outline, .tone = .neutral }).clicked) d.clicks += 1;
-        if (u.button("提交", .{ .disabled = true }).clicked) d.blocked += 1;
-        if (u.button("注销", .{ .disabled = true, .focusable_when_disabled = true }).clicked) d.blocked += 1;
-        if (u.button("保存", .{ .loading = d.loading, .icon = &lucide.check }).clicked) d.clicks += 1;
-        _ = u.button("link", .{ .variant = .link });
-        _ = u.button("xs", .{ .size = .xs });
-        _ = u.button("lg", .{ .size = .lg });
-        _ = u.iconButton("设置", &lucide.settings, .{});
-        const g = u.buttonGroup(.{});
-        defer g.end();
-        _ = u.iconButton("更多", &lucide.ellipsis, .{});
+        if (g.button("取消", .{ .variant = .outline, .tone = .neutral }).clicked) d.clicks += 1;
+        if (g.button("提交", .{ .disabled = true }).clicked) d.blocked += 1;
+        if (g.button("注销", .{ .disabled = true, .focusable_when_disabled = true }).clicked) d.blocked += 1;
+        if (g.button("保存", .{ .loading = d.loading, .icon = &lucide.check }).clicked) d.clicks += 1;
+        _ = g.button("link", .{ .variant = .link });
+        _ = g.button("xs", .{ .size = .xs });
+        _ = g.button("lg", .{ .size = .lg });
+        _ = g.iconButton("设置", &lucide.settings, .{});
+        const group = g.buttonGroup(.{});
+        defer group.end();
+        _ = g.iconButton("更多", &lucide.ellipsis, .{});
     }
 };
 
@@ -243,10 +243,10 @@ fn q(text: []const u8) ui.Query {
 }
 
 test "按钮：尺寸和 vue-tsx-pro 一致（md 32 高、内边距 3.5 / 14、xs 24、lg 36、链接不撑高、图标按钮方形）" {
-    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
     try h.frame();
     // 无头工具的字：中文 1em 宽、行高 1.25em；"取消" 28 + 左右内边距 14 × 2 + 边框 1 × 2 = 58（文档站量到 58×32）
     const cancel = try h.get(q("取消"));
@@ -268,10 +268,10 @@ test "按钮：尺寸和 vue-tsx-pro 一致（md 32 高、内边距 3.5 / 14、x
 }
 
 test "按钮：外观（outline 中性的悬停是填充悬停色、图标按钮默认 ghost 中性、在按钮组里用强调色）" {
-    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
     try h.frame();
     const cancel = (try h.get(q("取消"))).node.props;
     try testing.expectEqual(ui.Color.transparent, cancel.look.background);
@@ -285,10 +285,10 @@ test "按钮：外观（outline 中性的悬停是填充悬停色、图标按钮
 }
 
 test "按钮：键盘（Enter 按下触发、空格松开触发且按着时是按下状态）、不可用（不能聚焦 / 可聚焦但点了无效、光标 not-allowed）" {
-    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
     try h.frame();
     try h.press(.tab);
     try testing.expectEqualStrings("取消", h.focused().?.node.text);
@@ -315,10 +315,10 @@ test "按钮：键盘（Enter 按下触发、空格松开触发且按着时是�
 }
 
 test "按钮：加载中点击无效、立即忙碌；转圈 0.2 秒后出现、至少显示 0.5 秒，转圈时内容透明" {
-    var u: Context = .init(testing.allocator, &test_theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
     var d: Demo = .{};
-    var h = ui.Harness(Context, *Demo).init(&u, &d, Demo.build, .{});
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
     try h.frame();
     d.loading = true;
     try h.advance(0.1);

@@ -1,10 +1,10 @@
 //! 加载中的旋转指示：lucide 的 loader-circle 匀速转（0.8 秒一圈，减少动效时 1.6 秒，不停），默认跟随所在文字的大小和颜色。
 //! 对照 vue-tsx-pro base/Spinner。表示"一个操作正在进行"（按钮家族、Alert、Tree 展开……）；内容还没来时的占位用 Skeleton。
 //!
-//!   ui.spinner(.{});                          装饰性：旁边已经有"加载中"之类的文字
-//!   ui.spinner(.{ .label = "正在加载订单" }); 单独出现：读屏念出 label（role status）
+//!   g.spinner(.{});                          装饰性：旁边已经有"加载中"之类的文字
+//!   g.spinner(.{ .label = "正在加载订单" }); 单独出现：读屏念出 label（role status）
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 const icon = @import("icon.zig");
 const lucide = @import("lucide.zig");
 
@@ -45,9 +45,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const status: ui.KitDiv = .{ .a11y = .{ .role = .status, .live = .polite } };
 
-pub fn spinner(u: *Context, o: Props) void {
-    const m = u.resolve(@This(), o);
-    const el = u.open(@This(), m.label orelse "", &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+pub fn spinner(g: *Gui, o: Props) void {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     if (m.label) |l| {
         var d = status;

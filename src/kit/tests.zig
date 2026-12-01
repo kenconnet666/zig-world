@@ -4,16 +4,16 @@ const ui = @import("ui");
 const kit = @import("root.zig");
 const expectEqual = std.testing.expectEqual;
 
-fn find(u: *kit.Context, component: []const u8, part: []const u8, text: []const u8) *const ui.Node {
-    for (u.nodes()) |*n| if (std.mem.eql(u8, n.component, component) and std.mem.eql(u8, n.part, part) and std.mem.eql(u8, n.text, text)) return n;
+fn find(g: *kit.Gui, component: []const u8, part: []const u8, text: []const u8) *const ui.Node {
+    for (g.nodes()) |*n| if (std.mem.eql(u8, n.component, component) and std.mem.eql(u8, n.part, part) and std.mem.eql(u8, n.text, text)) return n;
     std.debug.panic("没找到 {s}.{s}「{s}」", .{ component, part, text });
 }
 
-/// 跑一帧：build 是 `fn(*Context, Ctx) void`
-fn frame(u: *kit.Context, ctx: anytype, comptime build: anytype) void {
-    u.beginFrame(.{});
-    build(u, ctx);
-    u.endFrame();
+/// 跑一帧：build 是 `fn(*Gui, Ctx) void`
+fn frame(g: *kit.Gui, ctx: anytype, comptime build: anytype) void {
+    g.beginFrame(.{});
+    build(g, ctx);
+    g.endFrame();
 }
 
 const theme: kit.Theme = .{ .button = .{ .radius = .full, .layout = .{ .padding = .{ .x = .sm } } } };
@@ -22,21 +22,21 @@ const Form = struct {
     name: std.ArrayList(u8) = .empty,
     saved: u32 = 0,
 
-    fn build(u: *kit.Context, f: *Form) void {
-        const c = u.card(.{ .title = "表单" });
+    fn build(g: *kit.Gui, f: *Form) void {
+        const c = g.card(.{ .title = "表单" });
         defer c.end();
-        _ = u.textField("名称", &f.name, .{ .clearable = true });
-        if (u.button("保存", .{}).clicked) f.saved += 1;
+        _ = g.textField("名称", &f.name, .{ .clearable = true });
+        if (g.button("保存", .{}).clicked) f.saved += 1;
     }
 };
 
 test "无障碍树：按钮名字取自文字、里面的文字不重复进树；输入框有名字和值；焦点和变化" {
     const gpa = std.testing.allocator;
-    var u: kit.Context = .init(gpa, &theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
+    defer g.deinit();
     var form: Form = .{};
     defer form.name.deinit(gpa);
-    var h = ui.Harness(kit.Context, *Form).init(&u, &form, Form.build, .{});
+    var h = ui.Harness(kit.Gui, *Form).init(&g, &form, Form.build, .{});
     try h.frame();
     const trees: [2]*ui.a11y.Tree = .{ try .create(gpa), try .create(gpa) };
     defer for (trees) |tr| tr.release();
@@ -97,22 +97,22 @@ test "无障碍树：按钮名字取自文字、里面的文字不重复进树�
 
 test "同标签的兄弟（两个没有标签的按钮组）id 不同、跨帧不变；无障碍树里按 id 都找得到" {
     const gpa = std.testing.allocator;
-    var u: kit.Context = .init(gpa, &theme, &kit.zh_cn);
-    defer u.deinit();
-    var h = ui.Harness(kit.Context, void).init(&u, {}, struct {
-        fn f(x: *kit.Context, _: void) void {
+    var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var h = ui.Harness(kit.Gui, void).init(&g, {}, struct {
+        fn f(x: *kit.Gui, _: void) void {
             const c = x.card(.{ .title = "岩石材质" });
             defer c.end();
             {
-                const g = x.buttonGroup(.{ .variant = .outline, .tone = .neutral });
-                defer g.end();
+                const group = x.buttonGroup(.{ .variant = .outline, .tone = .neutral });
+                defer group.end();
                 _ = x.button("保存", .{ .variant = .solid, .tone = .accent });
                 _ = x.button("导出", .{ .loading = true });
             }
             _ = x.text("已保存", .{});
             {
-                const g = x.buttonGroup(.{});
-                defer g.end();
+                const group = x.buttonGroup(.{});
+                defer group.end();
                 _ = x.button("删除", .{});
             }
         }
@@ -133,11 +133,11 @@ test "同标签的兄弟（两个没有标签的按钮组）id 不同、跨帧�
 
 test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激活、点清除" {
     const gpa = std.testing.allocator;
-    var u: kit.Context = .init(gpa, &theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
+    defer g.deinit();
     var form: Form = .{};
     defer form.name.deinit(gpa);
-    var h = ui.Harness(kit.Context, *Form).init(&u, &form, Form.build, .{});
+    var h = ui.Harness(kit.Gui, *Form).init(&g, &form, Form.build, .{});
     try h.frame();
     try h.click(.{ .component = "button", .text = "保存" });
     try expectEqual(@as(u32, 1), form.saved);
@@ -163,10 +163,10 @@ test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激�
 }
 
 test "主题 < provider < 调用方，provider 嵌套时内层盖外层，作用域结束后恢复" {
-    var u: kit.Context = .init(std.testing.allocator, &theme, &kit.zh_cn);
-    defer u.deinit();
-    frame(&u, {}, struct {
-        fn f(x: *kit.Context, _: void) void {
+    var g: kit.Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    frame(&g, {}, struct {
+        fn f(x: *kit.Gui, _: void) void {
             const outer = x.provider(.{ .button = .{ .variant = .ghost, .layout = .{ .padding = .{ .x = .xl } } } });
             {
                 const inner = x.provider(.{ .button = .{ .tone = .danger } });
@@ -179,45 +179,45 @@ test "主题 < provider < 调用方，provider 嵌套时内层盖外层，作用
             _ = x.button("之后", .{});
         }
     }.f);
-    const a = find(&u, "button", "root", "内层").props;
+    const a = find(&g, "button", "root", "内层").props;
     try expectEqual(ui.Color.danger_text, a.look.foreground); // ghost（外层）+ danger（内层）
     try expectEqual(ui.Color.transparent, a.look.background);
     try expectEqual(ui.Radius.full, a.look.radius.all); // 主题
     try expectEqual(ui.Space.xl, a.layout.padding.get(.left)); // provider 盖过主题的 sm
-    const b = find(&u, "button", "root", "显式").props;
+    const b = find(&g, "button", "root", "显式").props;
     try expectEqual(ui.Color.danger, b.look.background); // 显式 solid + 内层 danger
     try expectEqual(ui.Space.none, b.layout.padding.get(.left)); // 显式的 all 盖掉 provider 的 x
-    const c = find(&u, "button", "root", "外层").props;
+    const c = find(&g, "button", "root", "外层").props;
     try expectEqual(ui.Color.accent_text, c.look.foreground); // 内层结束：ghost + 默认 accent
-    const d = find(&u, "button", "root", "之后").props;
+    const d = find(&g, "button", "root", "之后").props;
     try expectEqual(ui.Color.accent, d.look.background); // 外层也结束：回到 solid
     try expectEqual(ui.Space.sm, d.layout.padding.get(.left)); // 主题
     try expectEqual(ui.Role.button, d.a11y.role); // 受管的角色一直在
 }
 
 test "按钮组就是 provider：组里的按钮继承外观，自己写的优先，组关闭后不再生效" {
-    var u: kit.Context = .init(std.testing.allocator, &theme, &kit.zh_cn);
-    defer u.deinit();
-    frame(&u, {}, struct {
-        fn f(x: *kit.Context, _: void) void {
-            const g = x.buttonGroup(.{ .variant = .outline, .tone = .neutral });
+    var g: kit.Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    frame(&g, {}, struct {
+        fn f(x: *kit.Gui, _: void) void {
+            const group = x.buttonGroup(.{ .variant = .outline, .tone = .neutral });
             _ = x.button("继承", .{});
             _ = x.button("自己写", .{ .tone = .accent });
-            g.end();
+            group.end();
             _ = x.button("组外", .{});
         }
     }.f);
-    try expectEqual(ui.Color.neutral_border, find(&u, "button", "root", "继承").props.look.border.color);
-    try expectEqual(ui.Color.accent_border, find(&u, "button", "root", "自己写").props.look.border.color);
-    try expectEqual(ui.Color.accent, find(&u, "button", "root", "组外").props.look.background);
+    try expectEqual(ui.Color.neutral_border, find(&g, "button", "root", "继承").props.look.border.color);
+    try expectEqual(ui.Color.accent_border, find(&g, "button", "root", "自己写").props.look.border.color);
+    try expectEqual(ui.Color.accent, find(&g, "button", "root", "组外").props.look.background);
 }
 
 test "图标和转圈：没有 label 时对读屏隐藏；给了 label 是图片 / 状态；默认 1em 见方、转圈的部件在转" {
     const gpa = std.testing.allocator;
-    var u: kit.Context = .init(gpa, &theme, &kit.zh_cn);
-    defer u.deinit();
-    var h = ui.Harness(kit.Context, void).init(&u, {}, struct {
-        fn f(x: *kit.Context, _: void) void {
+    var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var h = ui.Harness(kit.Gui, void).init(&g, {}, struct {
+        fn f(x: *kit.Gui, _: void) void {
             x.icon(&kit.lucide.search, .{});
             x.icon(&kit.lucide.trash_2, .{ .label = "删除", .tone = .danger });
             x.spinner(.{ .label = "正在加载" });
@@ -244,10 +244,10 @@ test "图标和转圈：没有 label 时对读屏隐藏；给了 label 是图片
 
 test "排版和文字：Flex 的 grow / 分布，Separator 一条线和带文字的，Heading 按级别的字号，Text 继承、Strong / Small 的默认" {
     const gpa = std.testing.allocator;
-    var u: kit.Context = .init(gpa, &theme, &kit.zh_cn);
-    defer u.deinit();
-    var h = ui.Harness(kit.Context, void).init(&u, {}, struct {
-        fn f(x: *kit.Context, _: void) void {
+    var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var h = ui.Harness(kit.Gui, void).init(&g, {}, struct {
+        fn f(x: *kit.Gui, _: void) void {
             const col = x.flex(.{ .layout = .{ .direction = .column, .gap = .sm, .width = .fill } });
             defer col.end();
             _ = x.heading(1, "标题一", .{});
@@ -261,8 +261,8 @@ test "排版和文字：Flex 的 grow / 分布，Separator 一条线和带文字
             {
                 const row = x.flex(.{});
                 defer row.end();
-                const g = x.flex(.{ .grow = true });
-                g.end();
+                const filler = x.flex(.{ .grow = true });
+                filler.end();
                 _ = x.strong("粗", .{});
             }
             x.separator(.{});
@@ -309,25 +309,25 @@ test "排版和文字：Flex 的 grow / 分布，Separator 一条线和带文字
 }
 
 test "部件透传到子组件：输入框的 clear 是 Button，能一路改到按钮的 icon 部件" {
-    var u: kit.Context = .init(std.testing.allocator, &theme, &kit.zh_cn);
-    defer u.deinit();
+    var g: kit.Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
     var name: std.ArrayList(u8) = .empty;
     defer name.deinit(std.testing.allocator);
     try name.appendSlice(std.testing.allocator, "玄武岩");
-    frame(&u, &name, struct {
-        fn f(x: *kit.Context, n: *std.ArrayList(u8)) void {
+    frame(&g, &name, struct {
+        fn f(x: *kit.Gui, n: *std.ArrayList(u8)) void {
             _ = x.textField("名称", n, .{
                 .clearable = true,
                 .parts = &.{ .clear = .{ .tone = .danger, .parts = &.{ .icon = .{ .look = .{ .foreground = .danger_text } } } } },
             });
         }
     }.f);
-    const clear = find(&u, "button", "root", "清除").props;
+    const clear = find(&g, "button", "root", "清除").props;
     try expectEqual(ui.Color.danger_text, clear.look.foreground); // 调用方：tone = danger（组件默认 ghost）
     try expectEqual(ui.Color.transparent, clear.look.background); // 组件给的默认：ghost
     try expectEqual(ui.Space.xs, clear.layout.padding.get(.left)); // 输入框配方里 clear 部件的 Div 盖过主题的 sm
     try expectEqual(ui.Radius.full, clear.look.radius.all); // 按钮自己的主题照样生效
     try expectEqual(ui.Role.button, clear.a11y.role);
-    const icon = find(&u, "button", "icon", "").props;
+    const icon = find(&g, "button", "icon", "").props;
     try expectEqual(ui.Color.danger_text, icon.look.foreground); // 透传了两层
 }

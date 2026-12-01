@@ -6,7 +6,7 @@ const kit = @import("kit");
 
 /// 宿主每帧传进来的上下文（它的形状决定新编的 DLL 能不能换上）
 pub const Ctx = struct {
-    ui: *kit.Context,
+    ui: *kit.Gui,
     /// `--tip`：一直显示提示（截图看浮层用）
     force_tip: bool = false,
     /// `--page <名字>`：显示哪一页（组件对照页和 vue-tsx-pro 文档站同一节的示例一致，截图并排比）
@@ -63,14 +63,14 @@ const Tip = struct {
         .motion = .{ .enter = .scale, .duration = .fast },
     } } };
 
-    fn show(u: *kit.Context, s: []const u8) void {
+    fn show(u: *kit.Gui, s: []const u8) void {
         const p: Props = .{};
         u.open(@This(), s, &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
     }
 };
 
 /// 一排示例：横排、底部对齐、间距 md（参数里写的盖过这些）
-fn row(u: *kit.Context, p: kit.flex.Props) ui.Scope(kit.flex) {
+fn row(u: *kit.Gui, p: kit.flex.Props) ui.Scope(kit.flex) {
     var q = p;
     if (q.layout.align_items == .unset) q.layout.align_items = .end;
     if (q.layout.gap == .unset) q.layout.gap = .md;

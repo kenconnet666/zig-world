@@ -1,10 +1,10 @@
 //! 输入框：直接改调用方的缓冲区（`*std.ArrayList(u8)`）。清除按钮这个部件本身是 Button：
 //! `.parts.clear` 的类型就是 `button.Props`，调用方能一路改到按钮的图标部件。
 //!
-//!   _ = ui.textField("名称", &name, .{ .clearable = true, .parts = .{ .clear = .{ .tone = .danger } } });
+//!   _ = g.textField("名称", &name, .{ .clearable = true, .parts = .{ .clear = .{ .tone = .danger } } });
 const std = @import("std");
 const ui = @import("ui");
-const Context = @import("root.zig").Context;
+const Gui = @import("root.zig").Gui;
 const button = @import("base/button.zig");
 const lucide = @import("base/lucide.zig");
 
@@ -59,9 +59,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
 
-pub fn textField(u: *Context, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
-    const m = u.resolve(@This(), o);
-    const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     const disabled = m.disabled orelse false;
     el.setDisabled(disabled);
@@ -70,16 +70,16 @@ pub fn textField(u: *Context, label: []const u8, text: *std.ArrayList(u8), o: Pr
     var r = el.response();
     // 节点只借用文字，建了输入区部件之后不能再改 text：输入区和清除按钮的 id 记在状态里，
     // 先用上一帧的 id 判断焦点和点击、改好文字，再建部件
-    const ids = u.state(struct { input: u64 = 0, clear: u64 = 0 }, r.id, .{});
-    const in = u.input();
+    const ids = g.state(struct { input: u64 = 0, clear: u64 = 0 }, r.id, .{});
+    const in = g.input();
     const focused = in.focused == ids.input and ids.input != 0 and !disabled;
     if (focused and in.typed.len > 0) {
-        text.appendSlice(u.gpa(), in.typed) catch @panic("OOM");
+        text.appendSlice(g.gpa(), in.typed) catch @panic("OOM");
         r.changed = true;
     }
     if (in.assign.target == ids.input and ids.input != 0 and !disabled) {
         text.clearRetainingCapacity();
-        text.appendSlice(u.gpa(), in.assign.text) catch @panic("OOM");
+        text.appendSlice(g.gpa(), in.assign.text) catch @panic("OOM");
         r.changed = true;
     }
     if (in.clicked == ids.clear and ids.clear != 0 and text.items.len > 0) {
@@ -92,7 +92,7 @@ pub fn textField(u: *Context, label: []const u8, text: *std.ArrayList(u8), o: Pr
     const placeholder = m.placeholder orelse "";
     const empty = text.items.len == 0 and placeholder.len > 0;
     // 读屏：输入区的名字是标签、值是现在的文字（显示的提示文字不是值）
-    const extra = u.core.arena().create(ui.KitDiv) catch @panic("OOM");
+    const extra = g.core.arena().create(ui.KitDiv) catch @panic("OOM");
     extra.* = if (empty) placeholder_look else .{};
     extra.a11y.label = label;
     extra.a11y.value_text = text.items;
@@ -102,7 +102,7 @@ pub fn textField(u: *Context, label: []const u8, text: *std.ArrayList(u8), o: Pr
         // 组件给清除按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；
         // button 再叠它自己的主题、provider 和配方
         const clear_props = el.sub(.clear, .{ .size = .sm });
-        ids.clear = u.iconButton(u.t(.clear), &lucide.x, clear_props).id;
+        ids.clear = g.iconButton(g.t(.clear), &lucide.x, clear_props).id;
     }
     return r;
 }

@@ -1,12 +1,12 @@
 //! 分隔线。对照 vue-tsx-pro layout/Separator：默认是装饰性的（对读屏隐藏）；分开两组不同内容、要读屏感知时 decorative = false
 //!（role separator）。横线可以带文字（"或者"、小节名），文字照常给读屏，两段线对读屏隐藏。
 //!
-//!   ui.separator(.{});
-//!   ui.separator(.{ .orientation = .vertical });               在横排的弹性布局里随行高拉伸
-//!   ui.separator(.{ .label = "或者" });
-//!   ui.separator(.{ .label = "更改后", .label_align = .start });
+//!   g.separator(.{});
+//!   g.separator(.{ .orientation = .vertical });               在横排的弹性布局里随行高拉伸
+//!   g.separator(.{ .label = "或者" });
+//!   g.separator(.{ .label = "更改后", .label_align = .start });
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 
 pub const Part = enum {
     root,
@@ -63,11 +63,11 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
-pub fn separator(u: *Context, o: Props) void {
-    const m = u.resolve(@This(), o);
+pub fn separator(g: *Gui, o: Props) void {
+    const m = g.resolve(@This(), o);
     const orientation = m.orientation orelse .horizontal;
     const label = if (orientation == .horizontal) m.label else null;
-    const el = u.open(@This(), label orelse "", &m, u.recipeParts(@TypeOf(recipe), &recipe, .{ .orientation = orientation, .labelled = if (label != null) .yes else .no }));
+    const el = g.open(@This(), label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{ .orientation = orientation, .labelled = if (label != null) .yes else .no }));
     defer el.close();
     var d: ui.KitDiv = .{};
     if (m.decorative orelse true) {

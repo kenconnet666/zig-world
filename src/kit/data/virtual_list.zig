@@ -1,14 +1,14 @@
 //! 虚拟列表：迭代器只交出看得见的行，看不见的行根本不执行界面代码。
 //!
-//!   var list = ui.virtualList("日志", lines.len, .{ .row_height = 20, .viewport = 600 });
+//!   var list = g.virtualList("日志", lines.len, .{ .row_height = 20, .viewport = 600 });
 //!   defer list.end();
 //!   while (list.next()) |row| {
 //!       defer row.end();
-//!       _ = ui.text(lines[row.index], .{});
+//!       _ = g.text(lines[row.index], .{});
 //!   }
 const std = @import("std");
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 /// 这个文件本身就是组件（Part、Own、Props……都在这里）
 const Component = @This();
 
@@ -72,16 +72,16 @@ pub const Row = struct {
     }
 };
 
-pub fn virtualList(u: *Context, label: []const u8, count: usize, o: Props) VirtualList {
-    const m = u.resolve(@This(), o);
-    const el = u.open(@This(), label, &m, u.recipeParts(@TypeOf(recipe), &recipe, .{}));
+pub fn virtualList(g: *Gui, label: []const u8, count: usize, o: Props) VirtualList {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     const row_height = m.row_height orelse 24;
     const viewport = m.viewport orelse 480;
     const overscan = m.overscan orelse 4;
-    const offset = u.state(f32, el.id(), 0);
-    if (u.input().hovered == el.id() and u.input().scroll != 0) {
+    const offset = g.state(f32, el.id(), 0);
+    if (g.input().hovered == el.id() and g.input().scroll != 0) {
         const max = @max(0, @as(f32, @floatFromInt(count)) * row_height - viewport);
-        offset.* = std.math.clamp(offset.* + u.input().scroll * row_height, 0, max);
+        offset.* = std.math.clamp(offset.* + g.input().scroll * row_height, 0, max);
     }
     const first: usize = @intFromFloat(offset.* / row_height);
     const visible: usize = @intFromFloat(@ceil(viewport / row_height));

@@ -1,6 +1,6 @@
 //! 数据表：列按行类型的字段名定义，字段名写错是编译错误；只建看得见的行；点表头排序。
 //!
-//!   _ = ui.dataTable(Entity, "实体", rows, .{
+//!   _ = g.dataTable(Entity, "实体", rows, .{
 //!       .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true } },
 //!       .sort = &app.sort,
 //!   });
@@ -8,7 +8,7 @@
 //! 组件参数随行类型变（`Table(Row)` 是按行类型生成的组件），所以不进主题的登记表；部件覆盖照常用 `.parts`。
 const std = @import("std");
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 
 pub const Part = enum {
     root,
@@ -86,14 +86,14 @@ fn SortCache(comptime Row: type) type {
     };
 }
 
-pub fn dataTable(u: *Context, comptime Row: type, label: []const u8, rows: []const Row, o: Table(Row).Props) ui.Response {
+pub fn dataTable(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: Table(Row).Props) ui.Response {
     const C = Table(Row);
     const F = std.meta.FieldEnum(Row);
-    const m = u.resolve(C, o);
-    const el = u.open(C, label, &m, u.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    const m = g.resolve(C, o);
+    const el = g.open(C, label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     defer el.close();
     const columns = m.columns orelse Columns(Row){};
-    const sort = m.sort orelse u.state(Sort(Row), el.id(), .{});
+    const sort = m.sort orelse g.state(Sort(Row), el.id(), .{});
     const row_height = m.row_height orelse 28;
     const viewport = m.viewport orelse 560;
 
@@ -102,9 +102,9 @@ pub fn dataTable(u: *Context, comptime Row: type, label: []const u8, rows: []con
         if (@field(columns, name)) |col| {
             const f = @field(F, name);
             const mark: []const u8 = if (sort.by == f) (if (sort.descending) " ↓" else " ↑") else "";
-            const title = if (mark.len == 0) col.title else u.fmt("{s}{s}", .{ col.title, mark });
+            const title = if (mark.len == 0) col.title else g.fmt("{s}{s}", .{ col.title, mark });
             const cell_id = header.leafId(.header_cell, title, null);
-            if (col.sortable and u.input().clicked == cell_id) {
+            if (col.sortable and g.input().clicked == cell_id) {
                 if (sort.by != f) sort.* = .{ .by = f } else if (!sort.descending) sort.descending = true else sort.* = .{};
             }
         }
@@ -112,49 +112,49 @@ pub fn dataTable(u: *Context, comptime Row: type, label: []const u8, rows: []con
     header.close();
 
     if (rows.len == 0) {
-        el.leaf(.empty, u.t(.empty));
+        el.leaf(.empty, g.t(.empty));
         return el.response();
     }
 
-    const order = sortedIndices(Row, u, el.id(), rows, sort.*);
+    const order = sortedIndices(Row, g, el.id(), rows, sort.*);
 
     const body = el.child(.body, "");
     defer body.close();
-    const offset = u.state(f32, body.id(), 0);
-    if (u.input().hovered == body.id() and u.input().scroll != 0) {
+    const offset = g.state(f32, body.id(), 0);
+    if (g.input().hovered == body.id() and g.input().scroll != 0) {
         const max = @max(0, @as(f32, @floatFromInt(rows.len)) * row_height - viewport);
-        offset.* = std.math.clamp(offset.* + u.input().scroll * row_height, 0, max);
+        offset.* = std.math.clamp(offset.* + g.input().scroll * row_height, 0, max);
     }
     const first: usize = @intFromFloat(offset.* / row_height);
     const stop = @min(rows.len, first + @as(usize, @intFromFloat(@ceil(viewport / row_height))) + 2);
     for (first..stop) |i| {
         const r = &rows[order[i]];
-        _ = u.key(order[i]);
+        _ = g.key(order[i]);
         const row = body.child(.row, "");
         defer row.close();
         inline for (@typeInfo(F).@"enum".field_names) |name| {
-            if (@field(columns, name) != null) row.leaf(.cell, cellText(u, @field(r, name)));
+            if (@field(columns, name) != null) row.leaf(.cell, cellText(g, @field(r, name)));
         }
     }
     return el.response();
 }
 
-fn cellText(u: *Context, v: anytype) []const u8 {
+fn cellText(g: *Gui, v: anytype) []const u8 {
     const T = @TypeOf(v);
     if (T == []const u8) return v;
     return switch (@typeInfo(T)) {
-        .int, .float => u.fmt("{d}", .{v}),
+        .int, .float => g.fmt("{d}", .{v}),
         .@"enum" => @tagName(v),
         .bool => if (v) "是" else "否",
         else => @compileError("数据表不会显示 " ++ @typeName(T)),
     };
 }
 
-fn sortedIndices(comptime Row: type, u: *Context, id: u64, rows: []const Row, sort: Sort(Row)) []const u32 {
-    const cache = u.state(SortCache(Row), id, .{});
+fn sortedIndices(comptime Row: type, g: *Gui, id: u64, rows: []const Row, sort: Sort(Row)) []const u32 {
+    const cache = g.state(SortCache(Row), id, .{});
     if (cache.valid and cache.rows_ptr == @intFromPtr(rows.ptr) and cache.rows_len == rows.len and std.meta.eql(cache.sort, sort))
         return cache.indices.items;
-    cache.indices.resize(u.gpa(), rows.len) catch @panic("OOM");
+    cache.indices.resize(g.gpa(), rows.len) catch @panic("OOM");
     for (cache.indices.items, 0..) |*x, i| x.* = @intCast(i);
     if (sort.by) |by| {
         const Ctx = struct {

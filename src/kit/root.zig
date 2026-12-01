@@ -1,5 +1,5 @@
-//! 组件库（L4）：组件登记表、由它生成的主题 / provider 补丁类型、带组件方法的 `Context`（包住内核的 `ui.Core`）。
-//! 新组件：加文件、在 `components` 登记、在 `Context` 上挂方法。
+//! 组件库（L4）：组件登记表、由它生成的主题 / provider 补丁类型、带组件方法的 `Gui`（包住内核的 `ui.Core`）。
+//! 新组件：加文件、在 `components` 登记、在 `Gui` 上挂方法。
 //! 现在的组件是原型搬来的（prototypes/ui-sketch），验证内核的合并规则用；正式组件按 docs/components.md 对照 vue-tsx-pro 重写（Z8～Z11）。
 const std = @import("std");
 const ui = @import("ui");
@@ -57,7 +57,7 @@ pub const en_us: Lang = .init(.{
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
-pub const Context = struct {
+pub const Gui = struct {
     core: ui.Core,
     theme: *const Theme,
     /// 主题里哪些组件没有定制（换主题时算一次，按登记表的顺序）：没定制时不参与合并
@@ -83,84 +83,84 @@ pub const Context = struct {
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;
 
-    pub fn init(allocator: std.mem.Allocator, theme: *const Theme, lang: *const Lang) Context {
-        var u: Context = .{ .core = .init(allocator), .theme = theme, .lang = lang };
-        u.setTheme(theme);
-        return u;
+    pub fn init(allocator: std.mem.Allocator, theme: *const Theme, lang: *const Lang) Gui {
+        var g: Gui = .{ .core = .init(allocator), .theme = theme, .lang = lang };
+        g.setTheme(theme);
+        return g;
     }
 
-    pub fn deinit(u: *Context) void {
-        u.core.deinit();
+    pub fn deinit(g: *Gui) void {
+        g.core.deinit();
     }
 
     /// 换主题：配方缓存不受影响（主题的定制叠在缓存之后）
-    pub fn setTheme(u: *Context, theme: *const Theme) void {
-        u.theme = theme;
-        inline for (components, 0..) |C, i| u.theme_empty[i] = ui.isEmpty(@field(theme, C.Part.component));
+    pub fn setTheme(g: *Gui, theme: *const Theme) void {
+        g.theme = theme;
+        inline for (components, 0..) |C, i| g.theme_empty[i] = ui.isEmpty(@field(theme, C.Part.component));
     }
 
-    pub fn beginFrame(u: *Context, frame_input: ui.Input) void {
-        u.core.beginFrame(frame_input);
+    pub fn beginFrame(g: *Gui, frame_input: ui.Input) void {
+        g.core.beginFrame(frame_input);
     }
 
-    pub fn endFrame(u: *Context) void {
-        u.core.endFrame();
+    pub fn endFrame(g: *Gui) void {
+        g.core.endFrame();
     }
 
     /// 组件参数的前三层：主题 → provider（外到内）→ 调用方写的
-    pub fn resolve(u: *Context, comptime C: type, explicit: C.Props) C.Props {
-        return u.core.resolveWith(C, u.themeLayer(C), explicit);
+    pub fn resolve(g: *Gui, comptime C: type, explicit: C.Props) C.Props {
+        return g.core.resolveWith(C, g.themeLayer(C), explicit);
     }
 
-    fn themeLayer(u: *const Context, comptime C: type) ?*const C.Props {
+    fn themeLayer(g: *const Gui, comptime C: type) ?*const C.Props {
         // 按行类型生成的组件（数据表）不在登记表里
-        inline for (components, 0..) |K, i| if (K == C) return if (u.theme_empty[i]) null else &@field(u.theme, C.Part.component);
+        inline for (components, 0..) |K, i| if (K == C) return if (g.theme_empty[i]) null else &@field(g.theme, C.Part.component);
         return null;
     }
 
-    /// 覆盖一棵子树里组件的属性：`const p = u.provider(.{ .button = .{ .variant = .ghost } }); defer p.end();`
+    /// 覆盖一棵子树里组件的属性：`const p = g.provider(.{ .button = .{ .variant = .ghost } }); defer p.end();`
     /// 补丁的写法和主题、组件参数完全一样；嵌套时内层盖外层
-    pub fn provider(u: *Context, patch: Patch) ui.ProviderScope {
-        const scope = u.core.providerScope();
+    pub fn provider(g: *Gui, patch: Patch) ui.ProviderScope {
+        const scope = g.core.providerScope();
         inline for (components) |C| {
-            if (@field(patch, C.Part.component)) |p| u.core.providePatch(C.Props, p);
+            if (@field(patch, C.Part.component)) |p| g.core.providePatch(C.Props, p);
         }
         return scope;
     }
 
-    pub fn t(u: *const Context, m: Msg) []const u8 {
-        return u.lang.get(m);
+    pub fn t(g: *const Gui, m: Msg) []const u8 {
+        return g.lang.get(m);
     }
 
     // ─── 转给内核（组件代码用）───
 
-    pub fn open(u: *Context, comptime C: type, label: []const u8, m: *const C.Props, parts: *const std.enums.EnumArray(C.Part, ui.Div)) ui.El(C) {
-        return u.core.open(C, label, m, parts);
+    pub fn open(g: *Gui, comptime C: type, label: []const u8, m: *const C.Props, parts: *const std.enums.EnumArray(C.Part, ui.Div)) ui.El(C) {
+        return g.core.open(C, label, m, parts);
     }
-    pub fn recipeParts(u: *Context, comptime R: type, comptime r: *const R, sel: R.Selection) *const std.enums.EnumArray(R.Part, ui.Div) {
-        return u.core.recipeParts(R, r, sel);
+    pub fn recipeParts(g: *Gui, comptime R: type, comptime r: *const R, sel: R.Selection) *const std.enums.EnumArray(R.Part, ui.Div) {
+        return g.core.recipeParts(R, r, sel);
     }
-    pub fn provide(u: *Context, comptime T: type, value: T) void {
-        u.core.provide(T, value);
+    pub fn provide(g: *Gui, comptime T: type, value: T) void {
+        g.core.provide(T, value);
     }
-    pub fn state(u: *Context, comptime T: type, id: u64, init_value: T) *T {
-        return u.core.state(T, id, init_value);
+    pub fn state(g: *Gui, comptime T: type, id: u64, init_value: T) *T {
+        return g.core.state(T, id, init_value);
     }
-    pub fn key(u: *Context, k: anytype) *Context {
-        _ = u.core.key(k);
-        return u;
+    pub fn key(g: *Gui, k: anytype) *Gui {
+        _ = g.core.key(k);
+        return g;
     }
-    pub fn fmt(u: *Context, comptime f: []const u8, args: anytype) []const u8 {
-        return u.core.fmt(f, args);
+    pub fn fmt(g: *Gui, comptime f: []const u8, args: anytype) []const u8 {
+        return g.core.fmt(f, args);
     }
-    pub fn input(u: *const Context) *const ui.Input {
-        return &u.core.input;
+    pub fn input(g: *const Gui) *const ui.Input {
+        return &g.core.input;
     }
-    pub fn gpa(u: *const Context) std.mem.Allocator {
-        return u.core.gpa;
+    pub fn gpa(g: *const Gui) std.mem.Allocator {
+        return g.core.gpa;
     }
-    pub fn nodes(u: *Context) []ui.Node {
-        return u.core.nodes.items;
+    pub fn nodes(g: *Gui) []ui.Node {
+        return g.core.nodes.items;
     }
 };
 

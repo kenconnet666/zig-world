@@ -1,14 +1,14 @@
 //! 正文文字：字号、字重、色调、对齐。对照 vue-tsx-pro base/Text（Text、Strong、Small 由同一套生成）。
 //! 不写的属性都继承上下文；Strong 默认 semibold、Small 默认 xs。
 //!
-//!   _ = ui.text("资源加载完成", .{ .tone = .muted, .size = .sm });
-//!   _ = ui.strong("¥149", .{});
-//!   _ = ui.small("© 2026", .{});
+//!   _ = g.text("资源加载完成", .{ .tone = .muted, .size = .sm });
+//!   _ = g.strong("¥149", .{});
+//!   _ = g.small("© 2026", .{});
 //!
 //! 和 vue-tsx-pro 的不同：没有 Paragraph（段落之间的距离交给 Flex 的 gap，换行方式 pretty 等整形）、Em / Sub / Sup / Del / Ins（编辑器用不上，
 //! 用到再加）；truncate、lineClamp、numeric、mono 等文字整形做好再接（属性里已有位置：text.truncate / tabular / family）。
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 
 pub const Part = enum {
     root,
@@ -64,27 +64,27 @@ pub fn toneTable(comptime P: type) std.enums.EnumFieldStruct(Tone, ui.PartDivs(P
 
 const std = @import("std");
 
-fn show(u: *Context, s: []const u8, o: Props, comptime defaults: Look) ui.Response {
-    const m = u.resolve(@This(), o);
+fn show(g: *Gui, s: []const u8, o: Props, comptime defaults: Look) ui.Response {
+    const m = g.resolve(@This(), o);
     var look = ui.lookOf(Look, m);
     if (m.size == null) look.size = defaults.size;
     if (m.weight == null) look.weight = defaults.weight;
-    const el = u.open(@This(), s, &m, u.recipeParts(@TypeOf(recipe), &recipe, look));
+    const el = g.open(@This(), s, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     el.close();
     return el.response();
 }
 
 /// 文字：不加任何默认样式，全部继承上下文
-pub fn text(u: *Context, s: []const u8, o: Props) ui.Response {
-    return show(u, s, o, .{});
+pub fn text(g: *Gui, s: []const u8, o: Props) ui.Response {
+    return show(g, s, o, .{});
 }
 
 /// 重要的内容：默认字重 semibold
-pub fn strong(u: *Context, s: []const u8, o: Props) ui.Response {
-    return show(u, s, o, .{ .weight = .semibold });
+pub fn strong(g: *Gui, s: []const u8, o: Props) ui.Response {
+    return show(g, s, o, .{ .weight = .semibold });
 }
 
 /// 附注、版权、细则：默认字号 xs
-pub fn small(u: *Context, s: []const u8, o: Props) ui.Response {
-    return show(u, s, o, .{ .size = .xs });
+pub fn small(g: *Gui, s: []const u8, o: Props) ui.Response {
+    return show(g, s, o, .{ .size = .xs });
 }

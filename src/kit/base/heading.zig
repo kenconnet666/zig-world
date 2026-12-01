@@ -1,15 +1,15 @@
 //! 标题。对照 vue-tsx-pro base/Heading（H1～H6）：默认字号按级别（H1 xxxl、H2 xxl、H3 xl、H4 lg、H5 md、H6 sm），
 //! 字重默认 semibold（微软雅黑没有 500，500 会落成常规、和正文分不出），紧凑行高；size 可以单独改：视觉层级和文档结构分开。
 //!
-//!   _ = ui.heading(1, "订单详情", .{});
-//!   _ = ui.heading(2, "收货地址", .{ .size = .lg });
+//!   _ = g.heading(1, "订单详情", .{});
+//!   _ = g.heading(2, "收货地址", .{ .size = .lg });
 //!
 //! 级别要连续，不要为了字号跳级（字号用 size 改）。
 //! 和 vue-tsx-pro 的不同：级别是参数（vue-tsx-pro 是六个组件，因为它们是不同的 HTML 元素）；没有锚点链接（桌面上没有地址栏）；
 //! 大字号收紧字距、balance 换行等文字整形做好再接。
 const std = @import("std");
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 const text = @import("text.zig");
 
 pub const Part = enum {
@@ -47,9 +47,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 };
 
 /// level：1～6
-pub fn heading(u: *Context, comptime level: u3, s: []const u8, o: Props) ui.Response {
+pub fn heading(g: *Gui, comptime level: u3, s: []const u8, o: Props) ui.Response {
     comptime std.debug.assert(level >= 1 and level <= 6);
-    const m = u.resolve(@This(), o);
+    const m = g.resolve(@This(), o);
     var look = ui.lookOf(Look, m);
     if (m.size == null) look.size = switch (level) {
         1 => .xxxl,
@@ -59,7 +59,7 @@ pub fn heading(u: *Context, comptime level: u3, s: []const u8, o: Props) ui.Resp
         5 => .md,
         else => .sm,
     };
-    const el = u.open(@This(), s, &m, u.recipeParts(@TypeOf(recipe), &recipe, look));
+    const el = g.open(@This(), s, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     el.close();
     return el.response();
 }

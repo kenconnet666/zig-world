@@ -50,7 +50,7 @@ const State = struct {
 
 const Scenario = struct {
     name: []const u8,
-    build: *const fn (*kit.Context, *State) void,
+    build: *const fn (*kit.Gui, *State) void,
     /// `--check` 时按「每 1000 个节点 0.3 ms」检查构建 + 排版的时间
     time_checked: bool = true,
 };
@@ -59,7 +59,7 @@ const log_line = "2026-11-30 12:00:00 [info] 资源加载完成：textures/groun
 
 const scenarios = [_]Scenario{
     .{ .name = "buttons-1000", .build = struct {
-        fn f(u: *kit.Context, _: *State) void {
+        fn f(u: *kit.Gui, _: *State) void {
             const c = u.card(.{});
             defer c.end();
             for (0..1000) |i| _ = u.key(i).button("按钮", .{});
@@ -69,7 +69,7 @@ const scenarios = [_]Scenario{
         .name = "buttons-1000-mixed",
         .build = struct {
             // 每个按钮外观不同：配方缓存要按 36 种组合各算一次，之后命中
-            fn f(u: *kit.Context, _: *State) void {
+            fn f(u: *kit.Gui, _: *State) void {
                 const c = u.card(.{});
                 defer c.end();
                 for (0..1000) |i| _ = u.key(i).button("按钮", .{
@@ -84,7 +84,7 @@ const scenarios = [_]Scenario{
         .name = "text-10000",
         .build = struct {
             // 不虚拟化：一万行都建节点（和 Rust 的同名场景一样）
-            fn f(u: *kit.Context, _: *State) void {
+            fn f(u: *kit.Gui, _: *State) void {
                 const c = u.card(.{});
                 defer c.end();
                 for (0..10_000) |i| _ = u.key(i).text(log_line, .{});
@@ -93,7 +93,7 @@ const scenarios = [_]Scenario{
         .time_checked = false,
     },
     .{ .name = "text-10000-virtual", .build = struct {
-        fn f(u: *kit.Context, _: *State) void {
+        fn f(u: *kit.Gui, _: *State) void {
             var list = u.virtualList("日志", 10_000, .{ .row_height = 20, .viewport = 900 });
             defer list.end();
             while (list.next()) |row| {
@@ -103,7 +103,7 @@ const scenarios = [_]Scenario{
         }
     }.f },
     .{ .name = "data-table-10000", .build = struct {
-        fn f(u: *kit.Context, s: *State) void {
+        fn f(u: *kit.Gui, s: *State) void {
             _ = u.dataTable(Entity, "实体", s.entities, .{
                 .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true } },
                 .sort = &s.sort,
@@ -112,7 +112,7 @@ const scenarios = [_]Scenario{
         }
     }.f },
     .{ .name = "form-100", .build = struct {
-        fn f(u: *kit.Context, s: *State) void {
+        fn f(u: *kit.Gui, s: *State) void {
             const c = u.card(.{ .title = "属性" });
             defer c.end();
             for (0..25) |i| {
@@ -161,7 +161,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12} {s:>14} {s:>12} {s:>10}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns", "构建+排版 ms", "每千节点 ms", "稳定分配" });
     const theme: kit.Theme = .{};
     for (scenarios) |s| {
-        var u: kit.Context = .init(gpa, &theme, &kit.zh_cn);
+        var u: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
         defer u.deinit();
         // 预热 30 帧：配方缓存、状态、arena 和节点数组的容量都就位
         for (0..30) |_| {

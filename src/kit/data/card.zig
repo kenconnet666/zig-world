@@ -1,9 +1,9 @@
 //! 卡片：容器组件返回作用域，子元素写在两行之间，靠 defer 收尾。
 //!
-//!   const c = ui.card(.{ .title = "岩石材质" });
+//!   const c = g.card(.{ .title = "岩石材质" });
 //!   defer c.end();
 const ui = @import("ui");
-const Context = @import("../root.zig").Context;
+const Gui = @import("../root.zig").Gui;
 
 pub const Part = enum {
     root,
@@ -42,10 +42,10 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
-pub fn card(u: *Context, o: Props) ui.Scope(@This()) {
-    const m = u.resolve(@This(), o);
+pub fn card(g: *Gui, o: Props) ui.Scope(@This()) {
+    const m = g.resolve(@This(), o);
     const title = m.title orelse "";
-    const el = u.open(@This(), title, &m, u.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    const el = g.open(@This(), title, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     if (title.len > 0) el.leaf(.title, title);
     return el.scope();
 }

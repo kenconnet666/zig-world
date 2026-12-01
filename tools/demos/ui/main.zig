@@ -33,7 +33,7 @@ const Banner = struct {
         .text = .{ .size = .sm },
     } } };
 
-    fn show(u: *kit.Context, s: []const u8) void {
+    fn show(u: *kit.Gui, s: []const u8) void {
         const p: Props = .{};
         u.open(@This(), s, &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
     }
@@ -170,7 +170,7 @@ pub fn main(init: std.process.Init) !void {
     defer simple.deinit();
 
     const default_theme: kit.Theme = .{};
-    var u: kit.Context = .init(gpa, &default_theme, &kit.zh_cn);
+    var u: kit.Gui = .init(gpa, &default_theme, &kit.zh_cn);
     defer u.deinit();
     var theme_watch: ?ThemeWatch = if (theme_path) |p| try ThemeWatch.init(gpa, io, p) else null;
     defer if (theme_watch) |*tw| tw.deinit();
