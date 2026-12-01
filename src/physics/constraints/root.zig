@@ -1,5 +1,6 @@
 //! 约束：接触约束、模拟岛和大岛拆分（P4），关节约束（P5：`constraint.zig`、部件在 `parts/`、各类型在 `joints/`）。
 const contact_manager = @import("contact_manager.zig");
+const contact_listener = @import("contact_listener.zig");
 const island_builder = @import("island_builder.zig");
 const constraint = @import("constraint.zig");
 
@@ -22,8 +23,8 @@ pub const MotorSettings = spring.MotorSettings;
 pub const MotorState = spring.MotorState;
 
 pub const ContactManager = contact_manager.ContactManager;
-pub const ContactManifold = contact_manager.ContactManifold;
-pub const ContactSettings = contact_manager.ContactSettings;
+pub const ContactManifold = contact_listener.ContactManifold;
+pub const ContactSettings = contact_listener.ContactSettings;
 pub const CombineFn = contact_manager.CombineFn;
 pub const UpdateErrors = contact_manager.UpdateErrors;
 pub const IslandBuilder = island_builder.IslandBuilder;
