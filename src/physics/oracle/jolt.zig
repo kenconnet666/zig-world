@@ -56,7 +56,8 @@ extern fn jw_double_precision() bool;
 /// 物体编号（Jolt 的 BodyID）。
 pub const Body = enum(u32) { invalid = 0xffff_ffff, _ };
 
-pub const Shape = enum(u8) { box, sphere, capsule, cylinder };
+/// grid_mesh：y = 0 的平面网格，size[0] 半边长、size[1] 每边格数
+pub const Shape = enum(u8) { box, sphere, capsule, cylinder, grid_mesh };
 pub const Motion = enum(u8) { static, kinematic, dynamic };
 
 /// 默认的两个物体层（`WorldDesc` 的默认值按它们配：静止的只和运动的碰，运动的和全部碰）。
@@ -103,6 +104,7 @@ pub const BodyDesc = extern struct {
     linear_cast: bool = false,
     /// 传感器（只报接触，不产生碰撞响应）
     is_sensor: bool = false,
+    enhanced_internal_edge_removal: bool = false,
 };
 
 pub const Pose = struct { position: [3]f64, rotation: [4]f32 };

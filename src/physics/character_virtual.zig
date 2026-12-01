@@ -7,7 +7,7 @@
 //!   （宽相层、对象层、物体、形状）；临时内存用调用方给的 arena（上游 TempAllocator），活动接触和监听器的记录用角色自己的 gpa。
 //! - 监听器是 `ptr + vtable`（回调都可以不给，`CharacterContactListener.of` 按实现类型的方法生成）。
 //! - 角色之间的碰撞是一个具体的列表类型 `CharacterVsCharacter`（上游是虚接口 + Simple 实现）：要更快的结构时再抽接口。
-//! - 内部刚体不能指定编号（上游 mInnerBodyIDOverride）；不做保存 / 恢复状态、调试绘制、强化的去内部边。
+//! - 内部刚体不能指定编号（上游 mInnerBodyIDOverride）；不做保存 / 恢复状态、调试绘制。
 //! - CharacterBase 只有这一个子类用，合进来。
 const std = @import("std");
 const math = @import("math");
@@ -100,6 +100,8 @@ pub const Settings = struct {
     max_num_hits: u32 = 256,
     /// 超过 max_num_hits 时合并法线夹角小于这个角（余弦）的结果；-1 不合并
     hit_reduction_cos_max_angle: f32 = 0.999,
+    /// 多花些功夫去掉网格内部边上的幽灵接触（在凸边的网格上走得更顺）
+    enhanced_internal_edge_removal: bool = false,
     /// 穿透多快解掉：0 不解，1 一步解完
     penetration_recovery_speed: f32 = 1,
     /// 可选的内部刚体（运动学）：让射线、别的物体、接触监听器"看得见"角色
@@ -415,6 +417,7 @@ pub const CharacterVirtual = struct {
     max_num_hits: u32,
     hit_reduction_cos_max_angle: f32,
     penetration_recovery_speed: f32,
+    enhanced_internal_edge_removal: bool,
     mass: f32,
     max_strength: f32,
     shape_offset: Vec3,
@@ -475,6 +478,7 @@ pub const CharacterVirtual = struct {
             .max_num_hits = s.max_num_hits,
             .hit_reduction_cos_max_angle = s.hit_reduction_cos_max_angle,
             .penetration_recovery_speed = s.penetration_recovery_speed,
+            .enhanced_internal_edge_removal = s.enhanced_internal_edge_removal,
             .mass = s.mass,
             .max_strength = s.max_strength,
             .shape_offset = s.shape_offset,
@@ -839,7 +843,11 @@ pub const CharacterVirtual = struct {
             .max_separation_distance = c.character_padding + max_separation,
             .active_edge_mode = .collide_only_with_active,
         };
-        w.narrowPhaseQuery().collideShape(s, @splat(1), com, rotation, settings, base, collector, filters.broad_phase, filters.object, c.bodyFilterOf(filters), filters.shape);
+        const q = w.narrowPhaseQuery();
+        if (c.enhanced_internal_edge_removal)
+            q.collideShapeWithInternalEdgeRemoval(s, @splat(1), com, rotation, settings, base, collector, filters.broad_phase, filters.object, c.bodyFilterOf(filters), filters.shape)
+        else
+            q.collideShape(s, @splat(1), com, rotation, settings, base, collector, filters.broad_phase, filters.object, c.bodyFilterOf(filters), filters.shape);
         if (c.character_vs_character) |cvc| {
             collector.context = null;
             cvc.collide(c, com, rotation, settings, base, collector);

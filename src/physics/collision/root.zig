@@ -8,6 +8,7 @@ pub const ShapeCast = collide.ShapeCast;
 pub const ShapeCastSettings = collide.ShapeCastSettings;
 pub const ShapeCastResult = collide.ShapeCastResult;
 pub const collideShapeVsShape = collide.collideShapeVsShape;
+pub const internal_edge_removal = @import("internal_edge_removal.zig");
 pub const castShapeVsShapeLocal = collide.castShapeVsShapeLocal;
 pub const castShapeVsShapeWorld = collide.castShapeVsShapeWorld;
 pub const positiveEarlyOut = collide.positiveEarlyOut;

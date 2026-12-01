@@ -544,7 +544,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             // 没碰到也要记一条（下一步知道这对没有接触）
             const body_pair = w.contacts.addBodyPair(ctx, b1, b2) orelse return;
             const is_sensor = flags[b1].is_sensor or flags[b2].is_sensor;
-            const settings: collision.CollideShapeSettings = .{
+            var settings: collision.CollideShapeSettings = .{
                 .collect_faces_mode = .collect_faces,
                 .active_edge_mode = if (w.settings.check_active_edges) .collide_only_with_active else .collide_with_all,
                 .max_separation_distance = if (is_sensor) 0 else w.settings.speculative_contact_distance,
@@ -560,12 +560,17 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             const shape1 = rows.items(.shape)[b1].?;
             const shape2 = rows.items(.shape)[b2].?;
             const one: Vec3 = @splat(1);
-            // 强化的去内部边（InternalEdgeRemovingCollector）还没移植，开了也先按普通碰撞做
+            // 强化的去内部边：要和所有边碰撞，内部边由收集器去掉
+            const enhanced = flags[b1].enhanced_internal_edge_removal or flags[b2].enhanced_internal_edge_removal;
+            if (enhanced) settings.active_edge_mode = .collide_with_all;
             var link_and_activate = true;
             const validator: PairValidator = .init(&w.contacts, b, b1, b2, offset);
             if (w.settings.use_manifold_reduction and flags[b1].use_manifold_reduction and flags[b2].use_manifold_reduction) {
                 var collector: ReductionCollector = .{ .settings = &w.settings, .base = offset, .body2 = b.idOf(b2), .validator = validator };
-                collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
+                if (enhanced)
+                    collision.internal_edge_removal.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes)
+                else
+                    collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
                 for (collector.manifolds[0..collector.count]) |*m| {
                     // 合并过的法线是几个法线之和
                     m.manifold.world_space_normal = math.normalize(m.manifold.world_space_normal);
@@ -574,7 +579,10 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 }
             } else {
                 var collector: DirectCollector = .{ .w = w, .ctx = ctx, .base = offset, .body_pair = body_pair, .b1 = b1, .b2 = b2, .link_and_activate = &link_and_activate, .validator = validator };
-                collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
+                if (enhanced)
+                    collision.internal_edge_removal.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes)
+                else
+                    collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
             }
         }
 

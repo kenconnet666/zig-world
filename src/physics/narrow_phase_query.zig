@@ -8,7 +8,6 @@
 //! - 过滤器、收集器是编译期泛型：宽相层过滤 `shouldCollide(BroadPhaseLayer)`、对象层过滤 `shouldCollide(ObjectLayer)`、
 //!   物体过滤 `shouldCollide(BodyId)`、形状过滤同 shape.no_filter 的约定。收集器可以有 `body: BodyId` 字段（填物体编号）、
 //!   `context: ?*const TransformedShape` 字段（填当前物体的变换形状，上游 SetContext）、`onBody(BodyId)` / `onBodyEnd()` 方法。
-//! - 强化的去内部边（CollideShapeWithInternalEdgeRemoval）还没移植。
 const std = @import("std");
 const math = @import("math");
 const body_mod = @import("body/root.zig");
@@ -172,6 +171,20 @@ pub const NarrowPhaseQuery = struct {
         bounds.max += @splat(settings.max_separation_distance);
         var v = q.visit(broadphase.BodyHit, collector, body_filter, Narrow{ .s = s, .scale = scale, .position_com = position_com, .rotation = rotation, .settings = settings, .base = base, .filter = shape_filter });
         q.broad_phase.collideAabb(bounds, &v, bp_filter, object_filter);
+    }
+
+    /// 同 collideShape，但去掉网格内部边上的"幽灵"碰撞（上游 CollideShapeWithInternalEdgeRemoval）
+    pub fn collideShapeWithInternalEdgeRemoval(q: NarrowPhaseQuery, s: *const Shape, scale: Vec3, position_com: Vec3d, rotation: Quat, settings_in: collision.CollideShapeSettings, base: Vec3d, collector: anytype, bp_filter: anytype, object_filter: anytype, body_filter: anytype, shape_filter: anytype) void {
+        var settings = settings_in;
+        settings.active_edge_mode = .collide_with_all;
+        settings.collect_faces_mode = .collect_faces;
+        const ier = collision.internal_edge_removal;
+        var buf: [ier.typical_scratch_bytes]u8 align(16) = undefined;
+        var scratch: std.heap.BufferFirstAllocator = .init(&buf, std.heap.smp_allocator);
+        var wrapper: ier.InternalEdgeRemovingCollector(@typeInfo(@TypeOf(collector)).pointer.child) = .init(collector, settings.internal_edge_removal_vertex_tolerance_sq, scratch.allocator());
+        defer wrapper.deinit();
+        // 每个物体结束时（onBodyEnd）处理推迟的结果
+        q.collideShape(s, scale, position_com, rotation, settings, base, &wrapper, bp_filter, object_filter, body_filter, shape_filter);
     }
 
     /// 形状扫过世界；结果相对 base

@@ -50,7 +50,27 @@ fn shapeOf(d: jolt.BodyDesc) !*Shape {
         .sphere => Shape.create(gpa, .{ .sphere = .{ .radius = s[0] } }),
         .capsule => Shape.create(gpa, .{ .capsule = .{ .half_height = s[0], .radius = s[1] } }),
         .cylinder => Shape.create(gpa, .{ .cylinder = .{ .half_height = s[0], .radius = s[1], .convex_radius = @min(0.05, @min(s[0], s[1])) } }),
+        .grid_mesh => gridMesh(s[0], @intFromFloat(s[1])),
     };
+}
+
+/// y = 0 的平面网格（和 jolt.cpp 的 JW_SHAPE_GRID_MESH 一样的顶点和三角形顺序）
+fn gridMesh(h: f32, n: u32) !*Shape {
+    const mesh = physics.shape.mesh;
+    const vertices = try gpa.alloc([3]f32, (n + 1) * (n + 1));
+    defer gpa.free(vertices);
+    for (0..n + 1) |j| for (0..n + 1) |i| {
+        vertices[j * (n + 1) + i] = .{ -h + 2 * h * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n)), 0, -h + 2 * h * @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(n)) };
+    };
+    const triangles = try gpa.alloc(mesh.IndexedTriangle, 2 * n * n);
+    defer gpa.free(triangles);
+    for (0..n) |j| for (0..n) |i| {
+        const a: u32 = @intCast(j * (n + 1) + i);
+        const c = a + n + 1;
+        triangles[2 * (j * n + i)] = .{ .idx = .{ a, c, c + 1 } };
+        triangles[2 * (j * n + i) + 1] = .{ .idx = .{ a, c + 1, a + 1 } };
+    };
+    return Shape.create(gpa, .{ .mesh = .{ .vertices = vertices, .triangles = triangles } });
 }
 
 fn settingsOf(d: jolt.BodyDesc, shape: *Shape) physics.body.CreationSettings {
@@ -70,6 +90,7 @@ fn settingsOf(d: jolt.BodyDesc, shape: *Shape) physics.body.CreationSettings {
         .restitution = d.restitution,
         .motion_quality = if (d.linear_cast) .linear_cast else .discrete,
         .is_sensor = d.is_sensor,
+        .enhanced_internal_edge_removal = d.enhanced_internal_edge_removal,
         .override_mass_properties = if (d.mass > 0) .calculate_inertia else .calculate_mass_and_inertia,
         .mass_properties_override = .{ .mass = d.mass },
     };
@@ -804,6 +825,27 @@ test "对照：世界查询（最近的射线命中、球扫掠、球碰撞的�
     }
     // 实测命中数：射线 135、扫掠 159、碰撞 90，物体和子形状逐个相同
     for (counts) |c| try testing.expect(c > 50);
+}
+
+test "对照：在三角形网格地面上滑动 / 滚动（强化的去内部边开 / 关）" {
+    var bodies: [9]jolt.BodyDesc = undefined;
+    bodies[0] = .{ .shape = .grid_mesh, .size = .{ 10, 20, 0 }, .motion = .static, .layer = jolt.Layer.static };
+    // 斜着滑过网格的箱子和滚动的球，偶数号开强化的去内部边
+    for (bodies[1..], 0..) |*d, i| {
+        const z: f64 = -6 + @as(f64, @floatFromInt(i)) * 1.6;
+        const shape: jolt.Shape = if (i % 3 == 2) .sphere else .box;
+        d.* = .{
+            .position = .{ -6, if (shape == .sphere) 0.31 else 0.26, z },
+            .shape = shape,
+            .size = if (shape == .sphere) .{ 0.3, 0, 0 } else .{ 0.25, 0.25, 0.25 },
+            .linear_velocity = .{ 4, 0, 0.5 },
+            .friction = 0.1,
+            .enhanced_internal_edge_removal = i % 2 == 0,
+        };
+    }
+    // 实测：120 步位置 4.4e-5 米、线速度 9.1e-4、角速度 6.0e-3（最大的是没开去内部边、在网格上翻滚的箱子）。
+    // 网格的子形状编号两边编码不同，所以不比接触事件
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 120, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
 }
 
 test "对照：虚拟角色（落地、撞墙、推箱子、上台阶、陡坡滑下，ExtendedUpdate 逐帧）" {

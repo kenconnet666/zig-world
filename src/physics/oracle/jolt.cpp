@@ -20,6 +20,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
@@ -490,7 +491,7 @@ uint32_t jw_world_active_body_count(const jw_world *w)
 // 物体
 // ---------------------------------------------------------------------------------------------
 
-enum { JW_SHAPE_BOX = 0, JW_SHAPE_SPHERE = 1, JW_SHAPE_CAPSULE = 2, JW_SHAPE_CYLINDER = 3 };
+enum { JW_SHAPE_BOX = 0, JW_SHAPE_SPHERE = 1, JW_SHAPE_CAPSULE = 2, JW_SHAPE_CYLINDER = 3, JW_SHAPE_GRID_MESH = 4 };
 enum { JW_MOTION_STATIC = 0, JW_MOTION_KINEMATIC = 1, JW_MOTION_DYNAMIC = 2 };
 
 typedef struct jw_body_desc
@@ -509,6 +510,7 @@ typedef struct jw_body_desc
 	float mass;					///< > 0 时覆盖按形状和密度算出的质量（转动惯量按比例缩放）
 	uint8_t motion_quality;		///< 0 离散、1 线性扫掠（连续碰撞检测）
 	uint8_t is_sensor;			///< 传感器（只报接触，不产生碰撞响应）
+	uint8_t enhanced_internal_edge_removal;
 } jw_body_desc;
 
 static const Shape *make_shape(const jw_body_desc &d)
@@ -532,6 +534,26 @@ static const Shape *make_shape(const jw_body_desc &d)
 	case JW_SHAPE_CYLINDER:
 		result = CylinderShapeSettings(d.size[0], d.size[1], std::min(cDefaultConvexRadius, std::min(d.size[0], d.size[1]))).Create();
 		break;
+	case JW_SHAPE_GRID_MESH:
+	{
+		// y = 0 的平面网格：半边长 size[0]，每边 size[1] 格，每格两个三角形（法线朝上；顺序和 compare.zig 一样）
+		float h = d.size[0];
+		uint32_t n = uint32_t(d.size[1]);
+		VertexList vertices;
+		for (uint32_t j = 0; j <= n; ++j)
+			for (uint32_t i = 0; i <= n; ++i)
+				vertices.push_back(Float3(-h + 2.0f * h * float(i) / float(n), 0.0f, -h + 2.0f * h * float(j) / float(n)));
+		IndexedTriangleList triangles;
+		for (uint32_t j = 0; j < n; ++j)
+			for (uint32_t i = 0; i < n; ++i)
+			{
+				uint32_t a = j * (n + 1) + i, c = a + n + 1;
+				triangles.push_back(IndexedTriangle(a, c, c + 1));
+				triangles.push_back(IndexedTriangle(a, c + 1, a + 1));
+			}
+		result = MeshShapeSettings(vertices, triangles).Create();
+		break;
+	}
 	default:
 		return nullptr;
 	}
@@ -568,6 +590,7 @@ uint32_t jw_world_add_bodies(jw_world *w, const jw_body_desc *descs, uint32_t co
 		s.mRestitution = d.restitution;
 		s.mMotionQuality = d.motion_quality != 0 ? EMotionQuality::LinearCast : EMotionQuality::Discrete;
 		s.mIsSensor = d.is_sensor != 0;
+		s.mEnhancedInternalEdgeRemoval = d.enhanced_internal_edge_removal != 0;
 		if (d.mass > 0.0f)
 		{
 			s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
