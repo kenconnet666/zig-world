@@ -476,6 +476,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&rawBits(d.raw.min_height_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.min_width_em)));
             h.update(std.mem.asBytes(&rawBits(d.raw.min_width_px)));
+            h.update(std.mem.asBytes(&rawBits(d.raw.max_width_em)));
             if (d.raw.padding_px) |p| h.update(std.mem.asBytes(&p));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
@@ -558,12 +559,21 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     const clips = try a.alloc(Box, n);
     const offsets = try a.alloc([2]f32, n);
     const view: Box = .{ .x = 0, .y = 0, .w = viewport.width, .h = viewport.height };
+    // 指定了锚点的浮层根：锚点的 id → 下标（锚点先建，算到浮层时它的盒子已经有了）
+    var anchors: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+    for (nodes) |node| if (node.anchor != 0) {
+        try anchors.put(a, node.anchor, std.math.maxInt(u32));
+    };
+    if (anchors.count() > 0) for (nodes, 0..) |node, i| if (anchors.getPtr(node.id)) |p| {
+        p.* = @intCast(i);
+    };
     for (nodes, 0..) |node, i| {
         const l = final[i];
         const p = parentOf(node, root);
         if (Arranged.isOverlayRoot(node.props)) {
-            // 浮层的根：靠逻辑上的父节点（没有就是视口）放，可见范围是整个视口（不被下层祖先裁掉）
-            const anchor = if (p == root) view else boxes[p];
+            // 浮层的根：靠锚点（没指定是逻辑上的父节点，没有父节点是视口）放，可见范围是整个视口（不被下层祖先裁掉）
+            const pinned: ?u32 = if (node.anchor != 0) if (anchors.get(node.anchor)) |k| (if (k < i) k else null) else null else null;
+            const anchor = if (pinned) |k| boxes[k] else if (p == root) view else boxes[p];
             const pos = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale);
             boxes[i] = .{ .x = pos[0], .y = pos[1], .w = l.size.width, .h = l.size.height };
             clips[i] = view;
@@ -702,7 +712,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, sz, m),
     };
     s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
-    s.max_size = .{ .width = lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
+    s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,
         .square => 1,

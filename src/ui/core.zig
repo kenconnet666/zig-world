@@ -39,6 +39,8 @@ pub const Node = struct {
     text: []const u8 = "",
     /// 矢量图标（叶子节点画在内容盒里，尺寸由 layout 定）
     vector: ?*const gfx2d.Vector = null,
+    /// 浮层的根贴着哪个节点定位（元素 id；0 是逻辑上的父节点）：提示、菜单贴着触发器，而它们不是触发器的孩子（`El.anchorTo`）
+    anchor: u64 = 0,
     /// 多数节点直接指向配方缓存里的属性（8 字节、不复制）；有覆盖时才在帧 arena 里合成一份
     props: *const Div,
 };
@@ -88,6 +90,12 @@ pub const Response = struct {
     id: u64,
     hovered: bool = false,
     clicked: bool = false,
+    /// 指针在上面（不可用的也算：仍可聚焦的不可用按钮照样显示提示）
+    over: bool = false,
+    /// 键盘移来的焦点在它上面
+    focus_visible: bool = false,
+    /// 正按着
+    pressed: bool = false,
     changed: bool = false,
     committed: bool = false,
 };
@@ -617,6 +625,11 @@ pub fn El(comptime C: type) type {
             n.flags.open = keep.open;
         }
 
+        /// 浮层的根贴着 target 这个节点定位（它要先建：先序在前）；不调就贴着逻辑上的父节点
+        pub fn anchorTo(el: Self, target: u64) void {
+            el.node().anchor = target;
+        }
+
         pub fn setDisabled(el: Self, disabled: bool) void {
             el.node().flags.disabled = disabled;
         }
@@ -630,7 +643,7 @@ pub fn El(comptime C: type) type {
         pub fn response(el: Self) Response {
             const n = el.node();
             const live = !isDisabled(n);
-            return .{ .id = n.id, .hovered = live and n.flags.hovered, .clicked = live and el.core.input.clicked == n.id };
+            return .{ .id = n.id, .hovered = live and n.flags.hovered, .clicked = live and el.core.input.clicked == n.id, .over = n.flags.hovered, .focus_visible = n.flags.focus_visible, .pressed = n.flags.pressed };
         }
 
         pub fn close(el: Self) void {

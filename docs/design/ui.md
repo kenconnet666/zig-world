@@ -130,7 +130,7 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 ## 6. 设计（没写代码）
 
 - **表单**：结构体 + `rules` 声明代替 zod；校验、必填、长度、范围都从声明里推出来，错误按 `FieldEnum` 存。
-- **浮层**：可空作用域 `if (u.dialog(&open, .{..})) |d|`；浮层节点进单独的层。
+- **浮层**：可空作用域 `if (u.dialog(&open, .{..})) |d|`；浮层节点进单独的层。贴着别的节点定位用 `el.anchorTo(锚点 id)`：锚点要在先序里更早（提示写在触发器后面），排版时按锚点这一帧的盒子和 `layout.placement` 走 `ui/floating.zig`。
 - **记忆化子树**：依赖没变时整块复制上一帧的节点；前提是节点文字改成跨帧的 `TextId`。
 - **按组比较失效**：节点的各分组和上一帧比，只有 look / states 变了就不重排，text 没变复用整形结果。
 - **相邻按钮的圆角**、延迟显示加载、读屏树（UIA）、热重载（DLL + 按字段名搬状态）。

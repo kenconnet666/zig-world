@@ -282,6 +282,8 @@ pub const Raw = struct {
     font_scale: ?f32 = null,
     /// 最小宽（当前字号的倍数，如按键的 1.6em）：写了就盖过 layout.min_width
     min_width_em: ?f32 = null,
+    /// 最大宽（当前字号的倍数，如提示的 20em）：写了就盖过 layout.max_width
+    max_width_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
 };
