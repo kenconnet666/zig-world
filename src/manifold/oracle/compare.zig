@@ -574,6 +574,118 @@ test "对照：凸包" {
     }
 }
 
+// 回归测试的快照：regression.zig 里的用例在这里两边各做一遍、确认一致，打印 C++ 版的数值（Zig 源码格式）。
+// 删对照层之前跑一次：`zig build test-manifold-oracle -Dtest-filter=快照`
+test "对照：回归测试的快照" {
+    var results: [16]Pair = undefined;
+    var n: usize = 0;
+    defer for (results[0..n]) |*r| r.deinit();
+    var cube = try Pair.cube(.{ 1, 1, 1 }, true);
+    defer cube.deinit();
+    var ball = try Pair.sphere(0.6, 32);
+    defer ball.deinit();
+    var s1 = try Pair.sphere(1, 48);
+    defer s1.deinit();
+    var s2 = try s1.translate(.{ 0.5, 0.3, 0.2 });
+    defer s2.deinit();
+    var cyl0 = try Pair.cylinder(3, 0.4, -1, 24, true);
+    defer cyl0.deinit();
+    var cyl = try cyl0.transform(.{ 1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8, 0.1, 0, 0 });
+    defer cyl.deinit();
+    // 1–3：三种布尔
+    results[n] = try cube.boolean(&ball, .subtract);
+    n += 1;
+    results[n] = try s1.boolean(&s2, .add);
+    n += 1;
+    results[n] = try cube.boolean(&cyl, .intersect);
+    n += 1;
+    // 4：板子挖 9 个孔
+    var slab = try Pair.cube(.{ 3, 3, 0.5 }, false);
+    defer slab.deinit();
+    var hole0 = try Pair.cylinder(2, 0.3, -1, 16, true);
+    defer hole0.deinit();
+    var holes: [9]Pair = undefined;
+    for (&holes, 0..) |*h, i| h.* = try hole0.translate(.{ 0.5 + @as(f64, @floatFromInt(i % 3)), 0.5 + @as(f64, @floatFromInt(i / 3)), 0.25 });
+    defer for (&holes) |*h| h.deinit();
+    {
+        var cl: [10]*const cpp.Manifold = undefined;
+        var zl: [10]*const mf.Manifold = undefined;
+        cl[0] = slab.c;
+        zl[0] = &slab.z;
+        for (&holes, 1..) |*h, i| {
+            cl[i] = h.c;
+            zl[i] = &h.z;
+        }
+        results[n] = .{ .c = cpp.Manifold.batchBoolean(&cl, .subtract), .z = try mf.Manifold.batchBoolean(gpa, &zl, .subtract) };
+        n += 1;
+    }
+    // 5：20 个球的并
+    {
+        var balls: [20]Pair = undefined;
+        var prng = std.Random.DefaultPrng.init(3);
+        const rnd = prng.random();
+        var small = try Pair.sphere(0.5, 16);
+        defer small.deinit();
+        for (&balls) |*b| b.* = try small.translate(.{ rnd.float(f64) * 3, rnd.float(f64) * 3, rnd.float(f64) * 3 });
+        defer for (&balls) |*b| b.deinit();
+        var cl: [20]*const cpp.Manifold = undefined;
+        var zl: [20]*const mf.Manifold = undefined;
+        for (&balls, 0..) |*b, i| {
+            cl[i] = b.c;
+            zl[i] = &b.z;
+        }
+        results[n] = .{ .c = cpp.Manifold.batchBoolean(&cl, .add), .z = try mf.Manifold.batchBoolean(gpa, &zl, .add) };
+        n += 1;
+    }
+    // 6：球的凸包；7：平面切球的一半
+    results[n] = .{ .c = s1.c.hull(), .z = try s1.z.hull() };
+    n += 1;
+    results[n] = .{ .c = s1.c.trimByPlane(.{ 1, 1, 0.5 }, 0.3), .z = try s1.z.trimByPlane(.{ 1, 1, 0.5 }, 0.3) };
+    n += 1;
+    // 8：扭转拉伸的 L 形减立方体
+    {
+        const l_shape = [_][2]f64{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 1 }, .{ 1, 1 }, .{ 1, 2 }, .{ 0, 2 } };
+        const zp = try toVec2(&.{&l_shape});
+        defer freeVec2(zp);
+        var ex: Pair = .{ .c = try cpp.Manifold.extrude(gpa, &.{&l_shape}, 2, 4, 60, .{ 0.8, 0.8 }), .z = try mf.Manifold.extrude(gpa, zp, 2, 4, 60, .{ 0.8, 0.8 }) };
+        defer ex.deinit();
+        results[n] = try ex.boolean(&cube, .subtract);
+        n += 1;
+    }
+    // 9：圆环交立方体
+    {
+        const rect = [_][2]f64{ .{ 1, -0.4 }, .{ 1.8, -0.4 }, .{ 1.8, 0.4 }, .{ 1, 0.4 } };
+        const zp = try toVec2(&.{&rect});
+        defer freeVec2(zp);
+        var torus: Pair = .{ .c = try cpp.Manifold.revolve(gpa, &.{&rect}, 32, 360), .z = try mf.Manifold.revolve(gpa, zp, 32, 360) };
+        defer torus.deinit();
+        var big = try Pair.cube(.{ 3, 3, 3 }, false);
+        defer big.deinit();
+        results[n] = try torus.boolean(&big, .intersect);
+        n += 1;
+    }
+    // 10：按长度细分再简化；11：带孔立方体的法线
+    {
+        var r: Pair = .{ .c = results[2].c.refineToLength(0.2), .z = try results[2].z.refineToLength(0.2) };
+        defer r.deinit();
+        results[n] = .{ .c = r.c.simplify(0.001), .z = try r.z.simplify(0.001) };
+        n += 1;
+    }
+    results[n] = .{ .c = results[0].c.calculateNormals(0, 30), .z = try results[0].z.calculateNormals(0, 30) };
+    n += 1;
+
+    std.debug.print("\n// 由 compare.zig 的「回归测试的快照」生成（C++ 版 Manifold v3.5.2 的结果）\n", .{});
+    for (results[0..n], 1..) |*r, i| {
+        try r.expect(1e-12);
+        const s: [5]u32 = blk: {
+            var x: [5]u32 = undefined;
+            @import("manifold.zig").mfMeshglSizes(r.c, &x);
+            break :blk x;
+        };
+        std.debug.print(".{{ .vert = {d}, .tri = {d}, .genus = {d}, .prop_vert = {d}, .volume = {e}, .area = {e} }}, // {d}\n", .{ r.c.numVert(), r.c.numTri(), r.c.genus(), s[1], r.c.volume(), r.c.surfaceArea(), i });
+    }
+}
+
 fn toVec2(p: cpp.Polygons) ![][]mf.linalg.Vec2 {
     const out = try gpa.alloc([]mf.linalg.Vec2, p.len);
     for (p, out) |poly, *o| {

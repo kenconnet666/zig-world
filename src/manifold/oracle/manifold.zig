@@ -13,6 +13,10 @@ extern fn mf_boolean(a: *const Manifold, b: *const Manifold, op: c_int) *Manifol
 extern fn mf_batch_boolean(list: [*]const *const Manifold, n: u32, op: c_int) *Manifold;
 extern fn mf_from_meshgl(num_prop: u32, props: [*]const f64, num_verts: u32, tris: [*]const u32, num_tris: u32, merge_from: [*]const u32, merge_to: [*]const u32, num_merge: u32) *Manifold;
 extern fn mf_meshgl_sizes(m: *const Manifold, sizes: *[5]u32) void;
+/// 导出的 MeshGL64 各数组长度：属性个数、顶点、三角形、合并对、段数
+pub fn mfMeshglSizes(m: *const Manifold, sizes: *[5]u32) void {
+    mf_meshgl_sizes(m, sizes);
+}
 extern fn mf_split_by_plane(m: *const Manifold, nx: f64, ny: f64, nz: f64, offset: f64, out: *[2]*Manifold) void;
 extern fn mf_trim_by_plane(m: *const Manifold, nx: f64, ny: f64, nz: f64, offset: f64) *Manifold;
 extern fn mf_refine(m: *const Manifold, n: c_int) *Manifold;

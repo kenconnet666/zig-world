@@ -35,4 +35,5 @@ test {
     _ = @import("csg.zig");
     _ = @import("quickhull.zig");
     _ = @import("properties.zig");
+    _ = @import("regression.zig");
 }
