@@ -1160,10 +1160,13 @@ pub const Query = struct {
                 const ax: ?usize = if (link.side == 0 or link.side == 4) 2 else if (link.side == 2 or link.side == 6) 0 else null;
                 if (ax) |a| {
                     const s: f32 = 1.0 / 255.0;
-                    var lmin = left[a] + (right[a] - left[a]) * (@as(f32, @floatFromInt(link.bmin)) * s);
-                    var lmax = left[a] + (right[a] - left[a]) * (@as(f32, @floatFromInt(link.bmax)) * s);
+                    const la = common.comp(left, a);
+                    const ra = common.comp(right, a);
+                    var lmin = la + (ra - la) * (@as(f32, @floatFromInt(link.bmin)) * s);
+                    var lmax = la + (ra - la) * (@as(f32, @floatFromInt(link.bmax)) * s);
                     if (lmin > lmax) std.mem.swap(f32, &lmin, &lmax);
-                    const x = start_pos[a] + (end_pos[a] - start_pos[a]) * seg.tmax;
+                    const sa = common.comp(start_pos, a);
+                    const x = sa + (common.comp(end_pos, a) - sa) * seg.tmax;
                     if (x >= lmin and x <= lmax) {
                         next_ref = link.ref;
                         break;

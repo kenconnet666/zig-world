@@ -2,6 +2,7 @@
 //! 盒子 / 凸多边形 / 圆柱范围里标区域、凸多边形外扩。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastArea.cpp（zlib）。
 const std = @import("std");
+const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
 const CompactHeightfield = hf_mod.CompactHeightfield;
@@ -131,7 +132,7 @@ pub fn medianFilterWalkableArea(gpa: Allocator, chf: *CompactHeightfield) Alloca
 }
 
 /// 网格范围 [min, max]（格），裁到场里；完全在外面时 null
-fn footprint(chf: *const CompactHeightfield, bmin: [3]f32, bmax: [3]f32) ?struct { x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32 } {
+fn footprint(chf: *const CompactHeightfield, bmin: V3, bmax: V3) ?struct { x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32 } {
     var x0: i32 = @intFromFloat((bmin[0] - chf.bmin[0]) / chf.cs);
     const y0: i32 = @intFromFloat((bmin[1] - chf.bmin[1]) / chf.ch);
     var z0: i32 = @intFromFloat((bmin[2] - chf.bmin[2]) / chf.cs);
@@ -147,7 +148,7 @@ fn footprint(chf: *const CompactHeightfield, bmin: [3]f32, bmax: [3]f32) ?struct
 }
 
 /// 盒子里的可走区间标成 area_id（上游 rcMarkBoxArea）
-pub fn markBoxArea(bmin: [3]f32, bmax: [3]f32, area_id: u8, chf: *CompactHeightfield) void {
+pub fn markBoxArea(bmin: V3, bmax: V3, area_id: u8, chf: *CompactHeightfield) void {
     const f = footprint(chf, bmin, bmax) orelse return;
     var z = f.z0;
     while (z <= f.z1) : (z += 1) {
@@ -164,7 +165,7 @@ pub fn markBoxArea(bmin: [3]f32, bmax: [3]f32, area_id: u8, chf: *CompactHeightf
     }
 }
 
-fn pointInPoly(verts: []const f32, p: [3]f32) bool {
+fn pointInPoly(verts: []const f32, p: V3) bool {
     const n = verts.len / 3;
     var inside = false;
     var j = n - 1;
@@ -181,8 +182,8 @@ fn pointInPoly(verts: []const f32, p: [3]f32) bool {
 
 /// 凸多边形（投影到 xz 平面，从 min_y 拉伸到 max_y）里的可走区间标成 area_id（上游 rcMarkConvexPolyArea）
 pub fn markConvexPolyArea(verts: []const f32, min_y: f32, max_y: f32, area_id: u8, chf: *CompactHeightfield) void {
-    var bmin: [3]f32 = verts[0..3].*;
-    var bmax: [3]f32 = verts[0..3].*;
+    var bmin: V3 = verts[0..3].*;
+    var bmax: V3 = verts[0..3].*;
     var i: usize = 3;
     while (i < verts.len) : (i += 3) {
         for (0..3) |k| {
@@ -202,7 +203,7 @@ pub fn markConvexPolyArea(verts: []const f32, min_y: f32, max_y: f32, area_id: u
                 if (chf.areas[si] == null_area) continue;
                 const y: i32 = chf.spans[si].y;
                 if (y < f.y0 or y > f.y1) continue;
-                const p = [3]f32{ chf.bmin[0] + (@as(f32, @floatFromInt(x)) + 0.5) * chf.cs, 0, chf.bmin[2] + (@as(f32, @floatFromInt(z)) + 0.5) * chf.cs };
+                const p = V3{ chf.bmin[0] + (@as(f32, @floatFromInt(x)) + 0.5) * chf.cs, 0, chf.bmin[2] + (@as(f32, @floatFromInt(z)) + 0.5) * chf.cs };
                 if (pointInPoly(verts, p)) chf.areas[si] = area_id;
             }
         }
@@ -211,7 +212,7 @@ pub fn markConvexPolyArea(verts: []const f32, min_y: f32, max_y: f32, area_id: u
 
 const epsilon: f32 = 1e-6;
 
-fn safeNormalize(v: *[3]f32) void {
+fn safeNormalize(v: *V3) void {
     const sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     if (sq > epsilon) {
         const inv = 1.0 / @sqrt(sq);
@@ -234,9 +235,9 @@ pub fn offsetPoly(verts: []const f32, offset: f32, out: []f32) usize {
         const b = verts[vi * 3 ..][0..3];
         const c = verts[((vi + 1) % n) * 3 ..][0..3];
         // xz 平面上 A→B、B→C 的方向
-        var prev_dir = [3]f32{ b[0] - a[0], 0, b[2] - a[2] };
+        var prev_dir = V3{ b[0] - a[0], 0, b[2] - a[2] };
         safeNormalize(&prev_dir);
-        var cur_dir = [3]f32{ c[0] - b[0], 0, c[2] - b[2] };
+        var cur_dir = V3{ c[0] - b[0], 0, c[2] - b[2] };
         safeNormalize(&cur_dir);
         const cross = cur_dir[0] * prev_dir[2] - prev_dir[0] * cur_dir[2];
         // 两条边逆时针的法线
@@ -279,9 +280,9 @@ pub fn offsetPoly(verts: []const f32, offset: f32, out: []f32) usize {
 }
 
 /// 竖直圆柱（底面中心 pos）里的可走区间标成 area_id（上游 rcMarkCylinderArea）
-pub fn markCylinderArea(pos: [3]f32, radius: f32, height: f32, area_id: u8, chf: *CompactHeightfield) void {
-    const bmin = [3]f32{ pos[0] - radius, pos[1], pos[2] - radius };
-    const bmax = [3]f32{ pos[0] + radius, pos[1] + height, pos[2] + radius };
+pub fn markCylinderArea(pos: V3, radius: f32, height: f32, area_id: u8, chf: *CompactHeightfield) void {
+    const bmin = V3{ pos[0] - radius, pos[1], pos[2] - radius };
+    const bmax = V3{ pos[0] + radius, pos[1] + height, pos[2] + radius };
     const f = footprint(chf, bmin, bmax) orelse return;
     const r2 = radius * radius;
     var z = f.z0;

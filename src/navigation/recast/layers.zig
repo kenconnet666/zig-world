@@ -2,6 +2,7 @@
 //! 给 TileCache 存瓦片、运行时重建用。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastLayers.cpp（zlib）。
 const std = @import("std");
+const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
 const CompactHeightfield = hf_mod.CompactHeightfield;
@@ -20,8 +21,8 @@ const max_neis = 16;
 
 /// 一张层（上游 rcHeightfieldLayer）
 pub const HeightfieldLayer = struct {
-    bmin: [3]f32,
-    bmax: [3]f32,
+    bmin: V3,
+    bmax: V3,
     cs: f32,
     ch: f32,
     width: i32,

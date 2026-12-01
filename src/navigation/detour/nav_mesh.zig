@@ -768,8 +768,10 @@ pub const NavMesh = struct {
                     var bmax: u8 = 0;
                     const axis: ?usize = if (dir == 0 or dir == 4) 2 else if (dir == 2 or dir == 6) 0 else null;
                     if (axis) |ax| {
-                        var tmin = (neia[k][0] - va[ax]) / (vb[ax] - va[ax]);
-                        var tmax = (neia[k][1] - va[ax]) / (vb[ax] - va[ax]);
+                        const va_ax = common.comp(va, ax);
+                        const vb_ax = common.comp(vb, ax);
+                        var tmin = (neia[k][0] - va_ax) / (vb_ax - va_ax);
+                        var tmax = (neia[k][1] - va_ax) / (vb_ax - va_ax);
                         if (tmin > tmax) std.mem.swap(f32, &tmin, &tmax);
                         bmin = @intFromFloat(@round(std.math.clamp(tmin, 0.0, 1.0) * 255.0));
                         bmax = @intFromFloat(@round(std.math.clamp(tmax, 0.0, 1.0) * 255.0));

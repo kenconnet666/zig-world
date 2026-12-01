@@ -2,6 +2,7 @@
 //! 边上按 sample_dist 加点、里面按误差逐个加采样点，Delaunay 三角化，得到贴地的细节三角形（寻路时求高度用）。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastMeshDetail.cpp（zlib）。
 const std = @import("std");
+const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const mesh_mod = @import("mesh.zig");
 const Allocator = std.mem.Allocator;
@@ -55,61 +56,61 @@ const HeightPatch = struct {
     }
 };
 
-fn vdot2(a: []const f32, b: []const f32) f32 {
+const vert = hf_mod.vert;
+fn pt3(pts: []const f32, i: i32) V3 {
+    return vert(pts, @intCast(i));
+}
+fn vdot2(a: V3, b: V3) f32 {
     return a[0] * b[0] + a[2] * b[2];
 }
-fn vdistSq2(p: []const f32, q: []const f32) f32 {
+fn vdistSq2(p: V3, q: V3) f32 {
     const dx = q[0] - p[0];
     const dy = q[2] - p[2];
     return dx * dx + dy * dy;
 }
-fn vdist2(p: []const f32, q: []const f32) f32 {
+fn vdist2(p: V3, q: V3) f32 {
     return @sqrt(vdistSq2(p, q));
 }
-fn vcross2(p1: []const f32, p2: []const f32, p3: []const f32) f32 {
+fn vcross2(p1: V3, p2: V3, p3: V3) f32 {
     const u_1 = p2[0] - p1[0];
     const v_1 = p2[2] - p1[2];
     const u_2 = p3[0] - p1[0];
     const v_2 = p3[2] - p1[2];
     return u_1 * v_2 - v_1 * u_2;
 }
-fn vsub(a: []const f32, b: []const f32) [3]f32 {
-    return .{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
-}
-
 /// 外接圆（相对 p1 算，精度好些；共线时返回 false）
-fn circumCircle(p1: []const f32, p2: []const f32, p3: []const f32, c: *[3]f32, r: *f32) bool {
+fn circumCircle(p1: V3, p2: V3, p3: V3, c: *V3, r: *f32) bool {
     const eps = 1e-6;
-    const v1 = [3]f32{ 0, 0, 0 };
-    const v2 = vsub(p2, p1);
-    const v3 = vsub(p3, p1);
-    const cp = vcross2(&v1, &v2, &v3);
+    const v1 = V3{ 0, 0, 0 };
+    const v2 = p2 - p1;
+    const v3 = p3 - p1;
+    const cp = vcross2(v1, v2, v3);
     if (@abs(cp) > eps) {
-        const v1_sq = vdot2(&v1, &v1);
-        const v2_sq = vdot2(&v2, &v2);
-        const v3_sq = vdot2(&v3, &v3);
+        const v1_sq = vdot2(v1, v1);
+        const v2_sq = vdot2(v2, v2);
+        const v3_sq = vdot2(v3, v3);
         c[0] = (v1_sq * (v2[2] - v3[2]) + v2_sq * (v3[2] - v1[2]) + v3_sq * (v1[2] - v2[2])) / (2 * cp);
         c[1] = 0;
         c[2] = (v1_sq * (v3[0] - v2[0]) + v2_sq * (v1[0] - v3[0]) + v3_sq * (v2[0] - v1[0])) / (2 * cp);
-        r.* = vdist2(c, &v1);
-        c.* = .{ c[0] + p1[0], c[1] + p1[1], c[2] + p1[2] };
+        r.* = vdist2(c.*, v1);
+        c.* += p1;
         return true;
     }
-    c.* = p1[0..3].*;
+    c.* = p1;
     r.* = 0;
     return false;
 }
 
 /// 点在三角形的 xz 投影里时，到三角形的竖直距离；不在时 flt_max
-fn distPtTri(p: []const f32, a: []const f32, b: []const f32, c: []const f32) f32 {
-    const v0 = vsub(c, a);
-    const v1 = vsub(b, a);
-    const v2 = vsub(p, a);
-    const dot00 = vdot2(&v0, &v0);
-    const dot01 = vdot2(&v0, &v1);
-    const dot02 = vdot2(&v0, &v2);
-    const dot11 = vdot2(&v1, &v1);
-    const dot12 = vdot2(&v1, &v2);
+fn distPtTri(p: V3, a: V3, b: V3, c: V3) f32 {
+    const v0 = c - a;
+    const v1 = b - a;
+    const v2 = p - a;
+    const dot00 = vdot2(v0, v0);
+    const dot01 = vdot2(v0, v1);
+    const dot02 = vdot2(v0, v2);
+    const dot11 = vdot2(v1, v1);
+    const dot12 = vdot2(v1, v2);
     // 重心坐标
     const inv_denom = 1.0 / (dot00 * dot11 - dot01 * dot01);
     const u = (dot11 * dot02 - dot01 * dot12) * inv_denom;
@@ -123,7 +124,7 @@ fn distPtTri(p: []const f32, a: []const f32, b: []const f32, c: []const f32) f32
 }
 
 /// 点到线段距离的平方（3D）
-fn distancePtSeg(pt: []const f32, p: []const f32, q: []const f32) f32 {
+fn distancePtSeg(pt: V3, p: V3, q: V3) f32 {
     const pqx = q[0] - p[0];
     const pqy = q[1] - p[1];
     const pqz = q[2] - p[2];
@@ -141,7 +142,7 @@ fn distancePtSeg(pt: []const f32, p: []const f32, q: []const f32) f32 {
 }
 
 /// 点到线段距离的平方（xz）
-fn distancePtSeg2d(pt: []const f32, p: []const f32, q: []const f32) f32 {
+fn distancePtSeg2d(pt: V3, p: V3, q: V3) f32 {
     const pqx = q[0] - p[0];
     const pqz = q[2] - p[2];
     var dx = pt[0] - p[0];
@@ -156,13 +157,13 @@ fn distancePtSeg2d(pt: []const f32, p: []const f32, q: []const f32) f32 {
 }
 
 /// 点到三角网的最近竖直距离；投影不落在任何三角形里时 -1
-fn distToTriMesh(p: []const f32, verts: []const f32, tris: []const i32) f32 {
+fn distToTriMesh(p: V3, verts: []const f32, tris: []const i32) f32 {
     var dmin: f32 = flt_max;
     var i: usize = 0;
     while (i < tris.len) : (i += 4) {
-        const va = verts[@as(usize, @intCast(tris[i])) * 3 ..];
-        const vb = verts[@as(usize, @intCast(tris[i + 1])) * 3 ..];
-        const vc = verts[@as(usize, @intCast(tris[i + 2])) * 3 ..];
+        const va = pt3(verts, tris[i]);
+        const vb = pt3(verts, tris[i + 1]);
+        const vc = pt3(verts, tris[i + 2]);
         const d = distPtTri(p, va, vb, vc);
         if (d < dmin) dmin = d;
     }
@@ -171,14 +172,14 @@ fn distToTriMesh(p: []const f32, verts: []const f32, tris: []const i32) f32 {
 }
 
 /// 点到多边形边的 xz 距离（平方），在多边形里面时取负
-fn distToPoly(nvert: usize, verts: []const f32, p: []const f32) f32 {
+fn distToPoly(nvert: usize, verts: []const f32, p: V3) f32 {
     var dmin: f32 = flt_max;
     var c = false;
     var j = nvert - 1;
     for (0..nvert) |i| {
         defer j = i;
-        const vi = verts[i * 3 ..];
-        const vj = verts[j * 3 ..];
+        const vi = vert(verts, i);
+        const vj = vert(verts, j);
         if (((vi[2] > p[2]) != (vj[2] > p[2])) and (p[0] < (vj[0] - vi[0]) * (p[2] - vi[2]) / (vj[2] - vi[2]) + vi[0])) c = !c;
         dmin = @min(dmin, distancePtSeg2d(p, vj, vi));
     }
@@ -265,7 +266,7 @@ fn updateLeftFace(e: []i32, s: i32, t: i32, f: i32) void {
     }
 }
 
-fn overlapSegSeg2d(a: []const f32, b: []const f32, c: []const f32, d: []const f32) bool {
+fn overlapSegSeg2d(a: V3, b: V3, c: V3, d: V3) bool {
     const a1 = vcross2(a, b, d);
     const a2 = vcross2(a, b, c);
     if (a1 * a2 < 0.0) {
@@ -287,10 +288,6 @@ fn overlapEdges(pts: []const f32, edges: []const i32, nedges: usize, s1: i32, t1
     return false;
 }
 
-fn pt3(pts: []const f32, i: i32) []const f32 {
-    return pts[@as(usize, @intCast(i)) * 3 ..];
-}
-
 /// 补全边 e 左边的三角形：找左边外接圆最小的点（上游 completeFacet）
 fn completeFacet(pts: []const f32, npts: usize, edges: []i32, nedges: *usize, nfaces: *i32, e_in: usize) void {
     const eps = 1e-5;
@@ -308,32 +305,32 @@ fn completeFacet(pts: []const f32, npts: usize, edges: []i32, nedges: *usize, nf
     }
     // 边左边最好的点
     var pt: usize = npts;
-    var c = [3]f32{ 0, 0, 0 };
+    var c = V3{ 0, 0, 0 };
     var r: f32 = -1;
     for (0..npts) |u| {
         const ui: i32 = @intCast(u);
         if (ui == s or ui == t) continue;
-        if (vcross2(pt3(pts, s), pt3(pts, t), pts[u * 3 ..]) > eps) {
+        if (vcross2(pt3(pts, s), pt3(pts, t), vert(pts, u)) > eps) {
             if (r < 0) {
                 // 还没有圆，先算
                 pt = u;
-                _ = circumCircle(pt3(pts, s), pt3(pts, t), pts[u * 3 ..], &c, &r);
+                _ = circumCircle(pt3(pts, s), pt3(pts, t), vert(pts, u), &c, &r);
                 continue;
             }
-            const d = vdist2(&c, pts[u * 3 ..]);
+            const d = vdist2(c, vert(pts, u));
             const tol = 0.001;
             if (d > r * (1 + tol)) {
                 continue; // 在圆外
             } else if (d < r * (1 - tol)) {
                 // 在圆里，换成这个点
                 pt = u;
-                _ = circumCircle(pt3(pts, s), pt3(pts, t), pts[u * 3 ..], &c, &r);
+                _ = circumCircle(pt3(pts, s), pt3(pts, t), vert(pts, u), &c, &r);
             } else {
                 // 差不多在圆上：s-u、t-u 不能和已有的边交叉
                 if (overlapEdges(pts, edges, nedges.*, s, ui)) continue;
                 if (overlapEdges(pts, edges, nedges.*, t, ui)) continue;
                 pt = u;
-                _ = circumCircle(pt3(pts, s), pt3(pts, t), pts[u * 3 ..], &c, &r);
+                _ = circumCircle(pt3(pts, s), pt3(pts, t), vert(pts, u), &c, &r);
             }
         }
     }
@@ -416,12 +413,12 @@ fn polyMinExtent(verts: []const f32, nverts: usize) f32 {
     var min_dist: f32 = flt_max;
     for (0..nverts) |i| {
         const ni = (i + 1) % nverts;
-        const p1 = verts[i * 3 ..];
-        const p2 = verts[ni * 3 ..];
+        const p1 = vert(verts, i);
+        const p2 = vert(verts, ni);
         var max_edge_dist: f32 = 0;
         for (0..nverts) |j| {
             if (j == i or j == ni) continue;
-            max_edge_dist = @max(max_edge_dist, distancePtSeg2d(verts[j * 3 ..], p1, p2));
+            max_edge_dist = @max(max_edge_dist, distancePtSeg2d(vert(verts, j), p1, p2));
         }
         min_dist = @min(min_dist, max_edge_dist);
     }
@@ -591,12 +588,12 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
             while (k + 1 < nidx) {
                 const a = idx[k];
                 const b = idx[k + 1];
-                const va = edge[a * 3 ..];
-                const vb = edge[b * 3 ..];
+                const va = vert(&edge, a);
+                const vb = vert(&edge, b);
                 var maxd: f32 = 0;
                 var maxi: ?usize = null;
                 for (a + 1..b) |m| {
-                    const dev = distancePtSeg(edge[m * 3 ..], va, vb);
+                    const dev = distancePtSeg(vert(&edge, m), va, vb);
                     if (dev > maxd) {
                         maxd = dev;
                         maxi = m;
@@ -650,10 +647,10 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
 
     if (sample_dist > 0) {
         // 网格状的采样点
-        var bmin: [3]f32 = in[0..3].*;
-        var bmax: [3]f32 = in[0..3].*;
+        var bmin: V3 = in[0..3].*;
+        var bmax: V3 = in[0..3].*;
         for (1..nin) |i| {
-            for (0..3) |a| {
+            inline for (0..3) |a| {
                 bmin[a] = @min(bmin[a], in[i * 3 + a]);
                 bmax[a] = @max(bmax[a], in[i * 3 + a]);
             }
@@ -668,9 +665,9 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
         while (z < z1) : (z += 1) {
             var x = x0;
             while (x < x1) : (x += 1) {
-                const pt = [3]f32{ @as(f32, @floatFromInt(x)) * sample_dist, (bmax[1] + bmin[1]) * 0.5, @as(f32, @floatFromInt(z)) * sample_dist };
+                const pt = V3{ @as(f32, @floatFromInt(x)) * sample_dist, (bmax[1] + bmin[1]) * 0.5, @as(f32, @floatFromInt(z)) * sample_dist };
                 // 离边太近的不要
-                if (distToPoly(nin, in, &pt) > -sample_dist / 2) continue;
+                if (distToPoly(nin, in, pt) > -sample_dist / 2) continue;
                 try samples.appendSlice(gpa, &.{ x, getHeight(pt[0], pt[1], pt[2], ics, chf.ch, height_search_radius, hp), z, 0 });
             }
         }
@@ -678,20 +675,20 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
         const nsamples = samples.items.len / 4;
         for (0..nsamples) |_| {
             if (nverts >= max_verts) break;
-            var bestpt = [3]f32{ 0, 0, 0 };
+            var bestpt = V3{ 0, 0, 0 };
             var bestd: f32 = 0;
             var besti: ?usize = null;
             for (0..nsamples) |i| {
                 const s = samples.items[i * 4 ..];
                 if (s[3] != 0) continue; // 已经加了
                 // 采样位置抖一下，去掉网格对称造成的坏三角形
-                const pt = [3]f32{
+                const pt = V3{
                     @as(f32, @floatFromInt(s[0])) * sample_dist + jitterX(i) * cs * 0.1,
                     @as(f32, @floatFromInt(s[1])) * chf.ch,
                     @as(f32, @floatFromInt(s[2])) * sample_dist + jitterY(i) * cs * 0.1,
                 };
                 if (tris.items.len == 0) continue;
-                const d = distToTriMesh(&pt, verts[0 .. nverts * 3], tris.items);
+                const d = distToTriMesh(pt, verts[0 .. nverts * 3], tris.items);
                 if (d < 0) continue; // 没落在网格上
                 if (d > bestd) {
                     bestd = d;

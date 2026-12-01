@@ -5,6 +5,13 @@
 //! 和上游不同（自己定的）：分配器显式传；位域拆成普通字段（区间的高 13 位、区域 6 位、连接 24 位，取值范围不变）；
 //! 没有 rcContext（出错走 Zig 的错误）。
 const std = @import("std");
+/// 向量（引擎的 `math.Vec3`）；顶点数组是 `[]f32`（每 3 个一组），用 `vert` 取
+pub const V3 = @import("math").Vec3;
+
+/// 顶点数组里第 i 个顶点
+pub fn vert(verts: []const f32, i: usize) V3 {
+    return verts[i * 3 ..][0..3].*;
+}
 const Allocator = std.mem.Allocator;
 
 pub const pi: f32 = 3.14159265;
@@ -23,8 +30,8 @@ pub const Config = struct {
     cs: f32 = 0,
     /// y 方向的格高（wu）
     ch: f32 = 0,
-    bmin: [3]f32 = .{ 0, 0, 0 },
-    bmax: [3]f32 = .{ 0, 0, 0 },
+    bmin: V3 = .{ 0, 0, 0 },
+    bmax: V3 = .{ 0, 0, 0 },
     /// 可走的最大坡度（度，0 ≤ 值 < 90）
     walkable_slope_angle: f32 = 0,
     /// 地面到「天花板」至少多高才算可走（格，≥ 3）
@@ -71,8 +78,8 @@ pub const Span = struct {
 pub const Heightfield = struct {
     width: i32,
     height: i32,
-    bmin: [3]f32,
-    bmax: [3]f32,
+    bmin: V3,
+    bmax: V3,
     cs: f32,
     ch: f32,
     /// 每列第一个区间 [width * height]
@@ -82,7 +89,7 @@ pub const Heightfield = struct {
     freelist: ?*Span = null,
 
     /// 新的空高度场（上游 rcCreateHeightfield）
-    pub fn init(gpa: Allocator, size_x: i32, size_z: i32, bmin: [3]f32, bmax: [3]f32, cs: f32, ch: f32) Allocator.Error!Heightfield {
+    pub fn init(gpa: Allocator, size_x: i32, size_z: i32, bmin: V3, bmax: V3, cs: f32, ch: f32) Allocator.Error!Heightfield {
         const spans = try gpa.alloc(?*Span, @intCast(size_x * size_z));
         @memset(spans, null);
         return .{ .width = size_x, .height = size_z, .bmin = bmin, .bmax = bmax, .cs = cs, .ch = ch, .spans = spans };
@@ -199,8 +206,8 @@ pub const CompactHeightfield = struct {
     max_distance: u16 = 0,
     /// 最大的区域编号
     max_regions: u16 = 0,
-    bmin: [3]f32,
-    bmax: [3]f32,
+    bmin: V3,
+    bmax: V3,
     cs: f32,
     ch: f32,
     cells: []CompactCell,
@@ -358,12 +365,12 @@ pub fn dirForOffset(ox: i32, oz: i32) i32 {
 }
 
 /// 顶点的包围盒（上游 rcCalcBounds）
-pub fn calcBounds(verts: []const f32) struct { bmin: [3]f32, bmax: [3]f32 } {
-    var bmin: [3]f32 = verts[0..3].*;
-    var bmax: [3]f32 = verts[0..3].*;
+pub fn calcBounds(verts: []const f32) struct { bmin: V3, bmax: V3 } {
+    var bmin: V3 = verts[0..3].*;
+    var bmax: V3 = verts[0..3].*;
     var i: usize = 3;
     while (i < verts.len) : (i += 3) {
-        for (0..3) |k| {
+        inline for (0..3) |k| {
             bmin[k] = @min(bmin[k], verts[i + k]);
             bmax[k] = @max(bmax[k], verts[i + k]);
         }
@@ -372,14 +379,14 @@ pub fn calcBounds(verts: []const f32) struct { bmin: [3]f32, bmax: [3]f32 } {
 }
 
 /// 包围盒按格边长分成多少格（上游 rcCalcGridSize）
-pub fn calcGridSize(bmin: [3]f32, bmax: [3]f32, cs: f32) struct { x: i32, z: i32 } {
+pub fn calcGridSize(bmin: V3, bmax: V3, cs: f32) struct { x: i32, z: i32 } {
     return .{ .x = @intFromFloat((bmax[0] - bmin[0]) / cs + 0.5), .z = @intFromFloat((bmax[2] - bmin[2]) / cs + 0.5) };
 }
 
-fn triNormal(v0: []const f32, v1: []const f32, v2: []const f32) [3]f32 {
-    const e0 = [3]f32{ v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2] };
-    const e1 = [3]f32{ v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2] };
-    var n = [3]f32{ e0[1] * e1[2] - e0[2] * e1[1], e0[2] * e1[0] - e0[0] * e1[2], e0[0] * e1[1] - e0[1] * e1[0] };
+fn triNormal(v0: V3, v1: V3, v2: V3) V3 {
+    const e0 = v1 - v0;
+    const e1 = v2 - v0;
+    var n = V3{ e0[1] * e1[2] - e0[2] * e1[1], e0[2] * e1[0] - e0[0] * e1[2], e0[0] * e1[1] - e0[1] * e1[0] };
     const d = 1.0 / @sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     n[0] *= d;
     n[1] *= d;
@@ -392,7 +399,7 @@ pub fn markWalkableTriangles(walkable_slope_angle: f32, verts: []const f32, tris
     const thr = @cos(walkable_slope_angle / 180.0 * pi);
     for (areas, 0..) |*a, i| {
         const t = tris[3 * i ..][0..3];
-        const n = triNormal(verts[@intCast(t[0] * 3)..], verts[@intCast(t[1] * 3)..], verts[@intCast(t[2] * 3)..]);
+        const n = triNormal(vert(verts, @intCast(t[0])), vert(verts, @intCast(t[1])), vert(verts, @intCast(t[2])));
         if (n[1] > thr) a.* = walkable_area;
     }
 }
@@ -402,7 +409,7 @@ pub fn clearUnwalkableTriangles(walkable_slope_angle: f32, verts: []const f32, t
     const thr = @cos(walkable_slope_angle / 180.0 * pi);
     for (areas, 0..) |*a, i| {
         const t = tris[3 * i ..][0..3];
-        const n = triNormal(verts[@intCast(t[0] * 3)..], verts[@intCast(t[1] * 3)..], verts[@intCast(t[2] * 3)..]);
+        const n = triNormal(vert(verts, @intCast(t[0])), vert(verts, @intCast(t[1])), vert(verts, @intCast(t[2])));
         if (n[1] <= thr) a.* = null_area;
     }
 }

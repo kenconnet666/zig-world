@@ -13,7 +13,7 @@ const rc = @import("recast/root.zig");
 const dt = @import("detour/root.zig");
 const tc = @import("tile_cache/root.zig");
 const Allocator = std.mem.Allocator;
-const V3 = [3]f32;
+const V3 = @import("math").Vec3;
 
 pub const Error = Allocator.Error || dt.Error || error{ RegionIdOverflow, TooManyVertices, TooManyPolygons, LayerOverflow };
 
@@ -184,7 +184,7 @@ pub const TiledBuild = struct {
             if (k == 0) {
                 tmin = v;
                 tmax = v;
-            } else for (0..3) |a| {
+            } else inline for (0..3) |a| {
                 tmin[a] = @min(tmin[a], v[a]);
                 tmax[a] = @max(tmax[a], v[a]);
             }
@@ -404,7 +404,7 @@ test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并�
         for (0..tris.items.len / 3) |t| {
             var lo: V3 = @splat(std.math.floatMax(f32));
             var hi: V3 = @splat(-std.math.floatMax(f32));
-            for (tris.items[t * 3 ..][0..3]) |vi| for (0..3) |a| {
+            for (tris.items[t * 3 ..][0..3]) |vi| inline for (0..3) |a| {
                 lo[a] = @min(lo[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);
                 hi[a] = @max(hi[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);
             };

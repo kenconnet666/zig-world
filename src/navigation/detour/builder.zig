@@ -132,7 +132,7 @@ fn createBVTree(gpa: Allocator, params: CreateParams, nodes: []nm.BVNode) Alloca
                 bmin = common.vmin(bmin, common.vert(params.detail_verts, vb + j));
                 bmax = common.vmax(bmax, common.vert(params.detail_verts, vb + j));
             }
-            for (0..3) |k| {
+            inline for (0..3) |k| {
                 it.bmin[k] = quantize((bmin[k] - params.bmin[k]) * quant_factor);
                 it.bmax[k] = quantize((bmax[k] - params.bmin[k]) * quant_factor);
             }

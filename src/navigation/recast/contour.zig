@@ -6,6 +6,7 @@
 //! 接洞时查相交传对角线自己的顶点（上游误传了 diags[i]，i 是洞的序号，可能读到没初始化的项；这个参数是冗余的，
 //! 和端点相接的边本来就靠相等判断跳过）。
 const std = @import("std");
+const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
 const CompactHeightfield = hf_mod.CompactHeightfield;
@@ -33,8 +34,8 @@ pub const Contour = struct {
 /// 一组轮廓（上游 rcContourSet）
 pub const ContourSet = struct {
     conts: std.ArrayList(Contour) = .empty,
-    bmin: [3]f32,
-    bmax: [3]f32,
+    bmin: V3,
+    bmax: V3,
     cs: f32,
     ch: f32,
     width: i32,

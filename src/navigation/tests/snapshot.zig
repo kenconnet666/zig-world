@@ -30,14 +30,23 @@ const expected = [_]Snapshot{
     .{ .tiles = 0xdd6a3a8373c43862, .queries = 0xa37768ea0d604e50, .crowd = 0x2ce37655f55d7952, .tile_cache = 0xe6e663cdad2c60ab }, // undulating
 };
 
-/// 按值的字节累进哈希（只给没有填充的类型用：数、数组、切片）
+/// 按值的字节累进哈希（数、数组、向量、它们的切片）。向量先转成数组：`@Vector(3, f32)` 占 16 字节，多出的 4 字节内容不定
 const Hasher = struct {
     h: std.hash.Wyhash = .init(0),
 
     fn add(s: *Hasher, v: anytype) void {
         const T = @TypeOf(v);
         switch (@typeInfo(T)) {
-            .pointer => |p| if (p.size == .slice) s.h.update(std.mem.sliceAsBytes(v)) else @compileError("只接切片"),
+            .pointer => |p| {
+                if (p.size != .slice) @compileError("只接切片");
+                if (@typeInfo(p.child) == .vector) {
+                    for (v) |e| s.add(e);
+                } else s.h.update(std.mem.sliceAsBytes(v));
+            },
+            .vector => |vi| {
+                const a: [vi.len]vi.child = v;
+                s.h.update(std.mem.asBytes(&a));
+            },
             else => s.h.update(std.mem.asBytes(&v)),
         }
     }

@@ -25,6 +25,8 @@ pub const HeightfieldLayer = layers.HeightfieldLayer;
 pub const HeightfieldLayerSet = layers.HeightfieldLayerSet;
 
 // 常量和小工具
+pub const V3 = heightfield.V3;
+pub const vert = heightfield.vert;
 pub const border_reg = heightfield.border_reg;
 pub const multiple_regs = heightfield.multiple_regs;
 pub const border_vertex = heightfield.border_vertex;

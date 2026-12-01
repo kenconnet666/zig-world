@@ -6,6 +6,7 @@
 //! 压缩器是调用方给的任何有 `maxCompressedSize(n) usize`、`compress(src, dst) usize`、`decompress(src, dst) !usize`
 //! 的对象（编译期鸭子类型；上游是虚类 dtTileCacheCompressor），`fastlz.Compressor` 是默认的。
 const std = @import("std");
+const V3 = @import("math").Vec3;
 const Allocator = std.mem.Allocator;
 
 pub const magic: i32 = ('D' << 24) | ('T' << 16) | ('L' << 8) | 'R';
@@ -103,9 +104,9 @@ pub const Layer = struct {
     }
 
     /// 圆柱盖到的格子标成 area（上游 dtMarkCylinderArea）
-    pub fn markCylinder(l: *Layer, orig: [3]f32, cs: f32, ch: f32, pos: [3]f32, radius: f32, height: f32, area: u8) void {
-        const bmin: [3]f32 = .{ pos[0] - radius, pos[1], pos[2] - radius };
-        const bmax: [3]f32 = .{ pos[0] + radius, pos[1] + height, pos[2] + radius };
+    pub fn markCylinder(l: *Layer, orig: V3, cs: f32, ch: f32, pos: V3, radius: f32, height: f32, area: u8) void {
+        const bmin: V3 = .{ pos[0] - radius, pos[1], pos[2] - radius };
+        const bmax: V3 = .{ pos[0] + radius, pos[1] + height, pos[2] + radius };
         const r2 = sqr(radius / cs + 0.5);
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
@@ -128,7 +129,7 @@ pub const Layer = struct {
     }
 
     /// 轴对齐的盒子（上游 dtMarkBoxArea 的 bmin / bmax 版）
-    pub fn markBox(l: *Layer, orig: [3]f32, cs: f32, ch: f32, bmin: [3]f32, bmax: [3]f32, area: u8) void {
+    pub fn markBox(l: *Layer, orig: V3, cs: f32, ch: f32, bmin: V3, bmax: V3, area: u8) void {
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
         const ich = 1.0 / ch;
@@ -145,7 +146,7 @@ pub const Layer = struct {
     }
 
     /// 绕 y 转的盒子；rot_aux 见 orientedBoxRotAux（上游 dtMarkBoxArea 的 center / halfExtents 版）
-    pub fn markOrientedBox(l: *Layer, orig: [3]f32, cs: f32, ch: f32, center: [3]f32, half_extents: [3]f32, rot_aux: [2]f32, area: u8) void {
+    pub fn markOrientedBox(l: *Layer, orig: V3, cs: f32, ch: f32, center: V3, half_extents: V3, rot_aux: [2]f32, area: u8) void {
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
         const ich = 1.0 / ch;

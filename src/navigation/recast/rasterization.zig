@@ -2,11 +2,12 @@
 //! 每格多边形的 y 范围对齐到格高，作为实心区间加进高度场。这段很热，保持和上游一样的写法。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastRasterization.cpp（zlib）。
 const std = @import("std");
+const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
 const Heightfield = hf_mod.Heightfield;
 
-fn overlapBounds(a_min: [3]f32, a_max: [3]f32, b_min: [3]f32, b_max: [3]f32) bool {
+fn overlapBounds(a_min: V3, a_max: V3, b_min: V3, b_max: V3) bool {
     return a_min[0] <= b_max[0] and a_max[0] >= b_min[0] and
         a_min[1] <= b_max[1] and a_max[1] >= b_min[1] and
         a_min[2] <= b_max[2] and a_max[2] >= b_min[2];
@@ -59,15 +60,9 @@ fn dividePoly(in: []const f32, n_in: usize, out1: []f32, n_out1: *usize, out2: [
 }
 
 /// 光栅化一个三角形（上游 rasterizeTri）
-fn rasterizeTri(gpa: Allocator, v0: []const f32, v1: []const f32, v2: []const f32, area: u8, hf: *Heightfield, inv_cs: f32, inv_ch: f32, flag_merge_threshold: i32) Allocator.Error!void {
-    var tri_min: [3]f32 = v0[0..3].*;
-    var tri_max: [3]f32 = v0[0..3].*;
-    for (0..3) |k| {
-        tri_min[k] = @min(tri_min[k], v1[k]);
-        tri_min[k] = @min(tri_min[k], v2[k]);
-        tri_max[k] = @max(tri_max[k], v1[k]);
-        tri_max[k] = @max(tri_max[k], v2[k]);
-    }
+fn rasterizeTri(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfield, inv_cs: f32, inv_ch: f32, flag_merge_threshold: i32) Allocator.Error!void {
+    const tri_min = @min(@min(v0, v1), v2);
+    const tri_max = @max(@max(v0, v1), v2);
     // 碰不到高度场的跳过
     if (!overlapBounds(tri_min, tri_max, hf.bmin, hf.bmax)) return;
     const w = hf.width;
@@ -86,9 +81,9 @@ fn rasterizeTri(gpa: Allocator, v0: []const f32, v1: []const f32, v2: []const f3
     var in_row: []f32 = &buf[1];
     var p1: []f32 = &buf[2];
     var p2: []f32 = &buf[3];
-    @memcpy(in[0..3], v0[0..3]);
-    @memcpy(in[3..6], v1[0..3]);
-    @memcpy(in[6..9], v2[0..3]);
+    in[0..3].* = v0;
+    in[3..6].* = v1;
+    in[6..9].* = v2;
     var nv_row: usize = undefined;
     var nv_in: usize = 3;
 
@@ -148,7 +143,7 @@ fn rasterizeTri(gpa: Allocator, v0: []const f32, v1: []const f32, v2: []const f3
 }
 
 /// 光栅化一个三角形（上游 rcRasterizeTriangle）
-pub fn rasterizeTriangle(gpa: Allocator, v0: []const f32, v1: []const f32, v2: []const f32, area: u8, hf: *Heightfield, flag_merge_threshold: i32) Allocator.Error!void {
+pub fn rasterizeTriangle(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfield, flag_merge_threshold: i32) Allocator.Error!void {
     try rasterizeTri(gpa, v0, v1, v2, area, hf, 1.0 / hf.cs, 1.0 / hf.ch, flag_merge_threshold);
 }
 
@@ -158,7 +153,7 @@ pub fn rasterizeTriangles(gpa: Allocator, verts: []const f32, tris: []const i32,
     const inv_ch = 1.0 / hf.ch;
     for (areas, 0..) |a, i| {
         const t = tris[3 * i ..][0..3];
-        try rasterizeTri(gpa, verts[@intCast(t[0] * 3)..], verts[@intCast(t[1] * 3)..], verts[@intCast(t[2] * 3)..], a, hf, inv_cs, inv_ch, flag_merge_threshold);
+        try rasterizeTri(gpa, hf_mod.vert(verts, @intCast(t[0])), hf_mod.vert(verts, @intCast(t[1])), hf_mod.vert(verts, @intCast(t[2])), a, hf, inv_cs, inv_ch, flag_merge_threshold);
     }
 }
 

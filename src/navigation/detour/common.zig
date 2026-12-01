@@ -1,10 +1,16 @@
-//! Detour 的向量和几何小工具（上游 DetourCommon）。向量是 `[3]f32` 值；顶点数组是 `[]f32`（每 3 个一组），用 `vert` 取。
+//! Detour 的向量和几何小工具（上游 DetourCommon）。向量是引擎的 `math.Vec3`（`@Vector(3, f32)`，用户 2026-12-01 定；点积这类按分量写明顺序、不用 @reduce，结果和以前逐位一样）；顶点数组是 `[]f32`（每 3 个一组），用 `vert` 取。
 //! 运算的顺序和上游一样（不合并乘加），和 C++ 版对照时 f32 结果能逐位比。
 //! 移植自 recastnavigation 9f4ce64 Detour/Include/DetourCommon.h、Detour/Source/DetourCommon.cpp（zlib）。
 const std = @import("std");
 
-pub const V3 = [3]f32;
+pub const V3 = @import("math").Vec3;
 pub const flt_max = std.math.floatMax(f32);
+
+/// 第 i 个分量（i 是运行时的值时用；向量只能用编译期的下标）
+pub fn comp(v: V3, i: usize) f32 {
+    const a: [3]f32 = v;
+    return a[i];
+}
 
 /// 顶点数组里第 i 个顶点
 pub fn vert(verts: []const f32, i: usize) V3 {
