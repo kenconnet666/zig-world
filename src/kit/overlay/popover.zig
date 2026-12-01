@@ -13,7 +13,8 @@
 //! 进场从 96% 放大并淡入（120 ms）。默认在触发器下方、起始边对齐，放不下翻到上方。
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、弹出框按它的返回值开关和定位（立即模式），不是传给弹出框的渲染函数。
-//! 未做（记下）：alertdialog 角色（Popconfirm 做时加）、面板高度按可用高度限制（fitHeight）。
+//! 气泡确认（Popconfirm）建在它上面，把角色换成 alertdialog。
+//! 未做（记下）：面板高度按可用高度限制（fitHeight）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;

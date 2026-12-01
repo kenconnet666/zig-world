@@ -34,6 +34,7 @@ pub const hover_card = @import("overlay/hover_card.zig");
 pub const menu = @import("overlay/menu.zig");
 pub const dialog = @import("overlay/dialog.zig");
 pub const drawer = @import("overlay/drawer.zig");
+pub const popconfirm = @import("overlay/popconfirm.zig");
 pub const tabs = @import("navigation/tabs.zig");
 pub const alert = @import("feedback/alert.zig");
 pub const empty = @import("feedback/empty.zig");
@@ -65,7 +66,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -191,6 +192,7 @@ pub const Gui = struct {
     pub const dialog = @import("overlay/dialog.zig").dialog;
     pub const alertDialog = @import("overlay/dialog.zig").alertDialog;
     pub const drawer = @import("overlay/drawer.zig").drawer;
+    pub const popconfirm = @import("overlay/popconfirm.zig").popconfirm;
     pub const tabs = @import("navigation/tabs.zig").tabs;
     pub const alert = @import("feedback/alert.zig").alert;
     pub const empty = @import("feedback/empty.zig").empty;
@@ -325,6 +327,7 @@ test {
     _ = menu;
     _ = dialog;
     _ = drawer;
+    _ = popconfirm;
     _ = tabs;
     _ = alert;
     _ = empty;
