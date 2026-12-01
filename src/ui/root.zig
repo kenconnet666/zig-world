@@ -54,6 +54,7 @@ pub const KitDiv = props.KitDiv;
 pub const Look = props.Look;
 pub const Raw = props.Raw;
 pub const ArrowNav = tokens.ArrowNav;
+pub const Decoration = tokens.Decoration;
 pub const TabStop = tokens.TabStop;
 pub const Flags = props.Flags;
 pub const Omit = props.Omit;
