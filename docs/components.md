@@ -33,9 +33,36 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 5. **性能**：列表类按一万条量；记重建次数。
 6. **差异**三选一，写明证据：对齐；桌面差异（不做从右到左、`Bind` 代替 v-model……）；vue-tsx-pro 的问题（写复现步骤，在 vue-tsx-pro 修好并补测试）。
 
+用户 2026-12-01 定：编辑器要用的核心集（就是第 3 节的清单），**每个和 vue-tsx-pro 一一对照**，写法可以不同；
+**注意网页里 attr、DOM、CSS 这些隐藏的属性**（浏览器和样式表默默给了、源码里看不到的行为）；外观用截图并排比对齐。
+
+### 2.1 隐藏属性：怎么取、取什么
+
+**怎么取**（自己定的）：跑 vue-tsx-pro 的文档站（`apps/docs`），用浏览器 MCP 打开组件页，对每个部件、每种状态（默认、悬停、
+键盘焦点、鼠标焦点、按下、禁用、选中、加载、出错；亮暗两套主题）导出：① DOM 结构和全部属性（role、aria-*、tabindex、原生属性）；
+② 一组固定属性的 `getComputedStyle`（下表）；③ 截图。导出脚本做成浏览器 MCP 的一个功能（不顺手就改工具），
+结果存成 `docs/components/<组件>.json` 当对照依据；Zig 这边的无头测试按同一份清单断言节点属性。
+
+**取什么**（每个组件对照时逐项过一遍，没有的写「不适用」）：
+
+| 类 | 要对的隐藏属性 |
+|---|---|
+| 盒子和文字 | `box-sizing`；字体、字号、行高从哪里继承；inline-flex 的基线对齐；flex 项 `min-width: auto` 导致的文字挤不下；省略号要 `overflow: hidden` 配合；`white-space`；等宽数字 |
+| 指针和选择 | `cursor`（pointer / text / default / not-allowed / grab / 各方向 resize）；`user-select`（按钮不可选、文字可选）；双击选词、三击选行；选中文字的颜色；拖文字 |
+| 焦点 | `:focus-visible` 只在键盘时画焦点环、鼠标点不画；`outline` 和 `outline-offset`；焦点环被祖先 `overflow` 裁掉与否；tabindex 顺序；获得焦点时滚进视口；禁用时还能不能聚焦（`disabled` 和 `aria-disabled` 不同） |
+| 状态和动效 | `transition` 的属性和时长、缓动；`prefers-reduced-motion`；悬停只在 `(hover: hover)` 的指针上；禁用的透明度和 `pointer-events: none`；按下时的位移 / 缩放 |
+| 键盘和激活 | 原生按钮：Enter 按下就触发、空格松开才触发、按住不重复；表单里 Enter 提交；`label` 点了聚焦或切换关联的控件；访问键 |
+| 输入框 | 输入法组合期间不提交；插入符和占位字的颜色；原生的撤销 / 重做（Ctrl+Z）、全选、Shift + 方向键、Ctrl + 方向键按词跳；`spellcheck`、`autocomplete`、`inputmode`；右键菜单；粘贴时的换行处理 |
+| 属性和读屏 | `role`、`aria-*`（pressed、expanded、controls、describedby、invalid、required、busy、live）；`title` 给的原生提示；隐藏但给读屏的文字（VisuallyHidden） |
+| 滚动 | 滚轮步长（行 / 像素）、平滑滚动；`overscroll-behavior`（滚到头不带动外层）；滚动条宽度和 `scrollbar-gutter`；聚焦后方向键 / PageUp / Home 滚动；内容变化时的滚动锚定 |
+| 浮层 | 层叠上下文和 `z-index`；焦点困在里面、关了还给原处；Esc 关、点外面关；背景滚动锁定和滚动条宽度补偿；背景 `inert` |
+| 拖动 | 指针捕获；开始拖动的距离阈值；Esc 取消；拖动中的光标；靠近边缘自动滚动 |
+
 ## 3. 清单
 
 目录：`src/kit/` 下按模块分子目录（base、input、overlay、data、charts、editor），一个组件一个文件。状态：`[ ]` 没做、`[x]` 做完并对照过。
+现在 `src/kit` 里的 Button、ButtonGroup、Card、TextField、Collapsible、VirtualList、DataTable、PropertyGrid、Text 是 Z6 验证内核用的原型，
+没按上面的流程对照过，表里仍是 `[ ]`；对照时在原型上改，或者重写。
 
 ### Z8 基础、布局、反馈（kit/base）
 
