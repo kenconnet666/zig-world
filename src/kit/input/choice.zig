@@ -2,14 +2,17 @@
 //!
 //!   root（整块可点、可聚焦）> control（和第一行文字一样高，竖直居中）> input（方框 / 轨道）> indicator（对勾 / 滑块）
 //!                            > label（文字；有说明时文字在上、说明在下）> text、description
+//!                            > end（结束边的内容：价格、标记）
 //!
 //! 方框、轨道、滑块的交互状态跟着根（`input.follow_parent`）：指针停在文字上时轨道也是悬停的样子、键盘聚焦时焦点环画在方框上
 //!（同网页里 label 悬停时它的控件也是 :hover）。形状（kind）、勾选、出错是档位，由组件按自己的状态给；色调、字号是参数。
 //! 主题里定制写 `choice`（同对面的 components.Choice）。
 //!
 //! 和 vue-tsx-pro 的不同：没有原生 input，键盘（空格切换）、读屏的角色和勾选状态由内核给；Enter 不切换（同原生）。
-//! 未做（记下）：卡片外观（card）和结束边的内容（end）、复选组 / 单选组、勾上时对勾的描线动画、开关滑块的滑动动画
-//!（内核还没有排版属性的过渡）、开关轨道里的文字（checkedContent）和加载中（loading）、在 Field 里关联说明和错误。
+//! 卡片外观（card）：整块是一张带边框的卡片，选中时边框换成色调色、底色换成色调的浅底（对面是色调色混 8% 表面色，
+//! 这里用 *_soft；自己定的）。卡片组横排时按宽度分列，每张不窄于 14rem（对面是 14em，网格的最小宽现在只有 rem 的档位）。
+//! 未做（记下）：勾上时对勾的描线动画、开关滑块的滑动动画（内核还没有排版属性的过渡）、
+//! 开关轨道里的文字（checkedContent）和加载中（loading）、结束边放任意内容（现在是一段文字，样式用 parts.end 改）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -22,6 +25,7 @@ pub const Part = enum {
     label,
     text,
     description,
+    end,
     pub const component = "choice";
 };
 
@@ -30,7 +34,7 @@ pub const Tone = enum { neutral, accent, info, success, warning, danger };
 pub const Size = enum { inherit, xs, sm, md, lg, xl };
 
 /// kind、checked 由组件给（不是参数）
-pub const Look = struct { kind: Kind = .checkbox, checked: bool = false, tone: Tone = .accent, size: Size = .inherit, invalid: bool = false };
+pub const Look = struct { kind: Kind = .checkbox, checked: bool = false, tone: Tone = .accent, size: Size = .inherit, invalid: bool = false, card: bool = false };
 
 pub const Own = struct {
     tone: ?Tone = null,
@@ -43,6 +47,10 @@ pub const Own = struct {
     description: ?[]const u8 = null,
     /// 复选框：部分勾选（“全选”下面只选了一部分），显示横线，读屏念“部分选中”
     indeterminate: ?bool = null,
+    /// 卡片外观：整块是一张带边框的卡片，选中时边框和底色换成色调色；在组里不写时跟着组
+    card: ?bool = null,
+    /// 结束边的文字（价格、标记），卡片外观时常用
+    end: ?[]const u8 = null,
 };
 
 pub const docs = .{
@@ -53,15 +61,17 @@ pub const docs = .{
     .readonly = "只读：能聚焦，勾选状态不能改；外观照常",
     .description = "文字下方的说明",
     .indeterminate = "复选框的部分勾选：显示横线",
+    .card = "卡片外观：整块是带边框的卡片，选中时边框和底色换成色调色",
+    .end = "结束边的文字（价格、标记）",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .checked } } };
 pub const Props = ui.PropsOf(@This());
 
 /// 色调 × 形状的勾选样式：方框 / 轨道是色调的实底，对勾用色调的对比色描、圆点和滑块用它填
-fn toneCompounds() [@typeInfo(Tone).@"enum".field_names.len * 3]ui.Recipe(Part, Look).Compound {
+fn toneCompounds() [@typeInfo(Tone).@"enum".field_names.len * 4]ui.Recipe(Part, Look).Compound {
     @setEvalBranchQuota(10_000);
-    var list: [@typeInfo(Tone).@"enum".field_names.len * 3]ui.Recipe(Part, Look).Compound = undefined;
+    var list: [@typeInfo(Tone).@"enum".field_names.len * 4]ui.Recipe(Part, Look).Compound = undefined;
     var i = 0;
     for (@typeInfo(Tone).@"enum".field_names) |name| {
         const tone = @field(Tone, name);
@@ -76,7 +86,12 @@ fn toneCompounds() [@typeInfo(Tone).@"enum".field_names.len * 3]ui.Recipe(Part, 
             .input = .{ .look = .{ .background = fill, .border = .{ .color = .transparent } }, .states = .{ .hover = .{ .background = hover } } },
             .indicator = .{ .look = .{ .background = contrast } },
         } };
-        i += 3;
+        // 卡片选中：边框和浅底换成色调色
+        list[i + 3] = .{ .when = .{ .tone = tone, .checked = true, .card = true }, .parts = .{ .root = .{
+            .look = .{ .background = @field(ui.Color, name ++ "_soft"), .border = .{ .color = fill } },
+            .states = .{ .hover = .{ .border_color = fill } },
+        } } };
+        i += 4;
     }
     return list;
 }
@@ -111,6 +126,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .label = .{ .layout = .{ .direction = .column, .min_width = .none } },
         // 次要颜色、小一号（对面 relativeFontSizes.xs）
         .description = .{ .look = .{ .foreground = .text_muted }, .raw = .{ .font_scale = 0.86 } },
+        .end = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .shrink = .off, .push_end = .on } },
     },
     .variants = .{
         .kind = .{
@@ -122,11 +138,12 @@ pub const recipe: ui.Recipe(Part, Look) = .{
                 .input = .{ .look = .{ .radius = .{ .all = .full } }, .raw = em.box(1.125, 1.125) },
                 .indicator = .{ .look = .{ .radius = .{ .all = .full } }, .raw = em.box(0.45, 0.45) },
             },
-            // 轨道：滑块靠起始边，打开后移到结束边（离两端都是 0.1875em）
+            // 轨道：滑块靠起始边，打开后移到结束边（离轨道外边都是 0.1875em：对面的百分比外边距按网格格子算，格子就是整个轨道）。
+            // 对面轨道的描边是透明的，这里不画边框；出错时才加上红色描边（滑块往里挪 2px，自己定的）
             .switch_ = .{
                 .input = .{
                     .layout = .{ .direction = .row, .justify = .start },
-                    .look = .{ .radius = .{ .all = .full }, .background = .border_strong, .border = .{ .color = .transparent } },
+                    .look = .{ .radius = .{ .all = .full }, .background = .border_strong, .border = .{ .width = .none, .color = .transparent } },
                     .states = .{ .hover = .{ .background = .border_strong_hover } },
                     .raw = .{ .width_em = 2.25, .height_em = 1.25, .padding_x_em = 0.1875 },
                 },
@@ -138,6 +155,18 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .@"true" = .{ .root = .{ .a11y = .{ .checked = .yes } } },
         },
         .size = ui.axisTable(Part, .root, "text", "size", Size),
+        // 卡片外观：整块一张带边框的卡片（套餐、配送方式、模板），文字撑开、结束边的内容贴右
+        .card = .{ .@"true" = .{
+            .root = .{
+                .layout = .{ .width = .fill, .padding = .{ .all = .md } },
+                .look = .{ .background = .surface, .radius = .{ .all = .md }, .border = .{ .width = .xxs, .color = .border } },
+                .motion = .{ .transition = .colors, .duration = .fast },
+                .states = .{ .hover = .{ .border_color = .border_strong } },
+            },
+            // 没有说明时文字直接在根下：两种都撑开
+            .label = .{ .layout = .{ .grow = .on } },
+            .text = .{ .layout = .{ .grow = .on } },
+        } },
     },
     .compound = &(toneCompounds() ++ [_]ui.Recipe(Part, Look).Compound{
         // 没勾上：对勾、圆点不显示
@@ -145,7 +174,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .{ .when = .{ .kind = .radio, .checked = false }, .parts = .{ .indicator = .{ .look = .{ .opacity = .hidden } } } },
         .{ .when = .{ .kind = .switch_, .checked = true }, .parts = .{ .input = .{ .layout = .{ .justify = .end } } } },
         // 出错排在最后：开关的轨道描边是透明的，红色描边要盖过它
-        .{ .when = .{ .invalid = true }, .parts = .{ .input = .{ .look = .{ .border = .{ .color = .danger } }, .states = .{ .focus = .{ .ring = .danger } } } } },
+        .{ .when = .{ .invalid = true }, .parts = .{ .input = .{ .look = .{ .border = .{ .width = .xs, .color = .danger } }, .states = .{ .focus = .{ .ring = .danger } } } } },
     }),
 };
 
@@ -158,15 +187,18 @@ pub const Group = struct {
         pub const component = "choice_group";
     };
     pub const Orientation = enum { vertical, horizontal };
-    pub const Look = struct { orientation: Orientation = .vertical };
+    pub const Look = struct { orientation: Orientation = .vertical, card: bool = false };
     pub const Own = struct {
         orientation: ?Orientation = null,
+        /// 卡片外观：组里每一项都是卡片；横排时按宽度分列（每张不窄于 14rem）
+        card: ?bool = null,
         disabled: ?bool = null,
         readonly: ?bool = null,
         invalid: ?bool = null,
     };
     pub const docs = .{
         .orientation = "排列方向：vertical 竖排（默认），horizontal 横排、放不下换行",
+        .card = "卡片外观：组里每一项都是卡片；横排时按宽度分列",
         .disabled = "整组不可用",
         .readonly = "整组只读",
         .invalid = "整组校验未通过",
@@ -179,6 +211,11 @@ pub const Group = struct {
             .vertical = .{ .root = .{ .layout = .{ .direction = .column, .gap = .xs } } },
             .horizontal = .{ .root = .{ .layout = .{ .direction = .row, .wrap = .on, .align_items = .center, .gap = .lg, .row_gap = .xs, .min_height = .control } } },
         } },
+        // 卡片一样高（盖过横排的竖直居中）：竖排一列、横排按宽度分列
+        .compound = &.{
+            .{ .when = .{ .card = true, .orientation = .vertical }, .parts = .{ .root = .{ .layout = .{ .columns = .of(1), .gap = .sm, .align_items = .stretch } } } },
+            .{ .when = .{ .card = true, .orientation = .horizontal }, .parts = .{ .root = .{ .layout = .{ .min_item = .item_md, .gap = .sm, .align_items = .stretch } } } },
+        },
     };
 
     /// 开一组；组上的状态传给里面的勾选类控件（它们自己写了的优先）
@@ -187,8 +224,8 @@ pub const Group = struct {
         const look = ui.lookOf(Group.Look, m);
         const el = g.open(Group, label, &m, g.recipeParts(@TypeOf(Group.recipe), &Group.recipe, look));
         if (arrow_nav != .unset) el.patchRoot(&.{ .input = .{ .arrow_nav = arrow_nav } });
-        if (m.disabled != null or m.readonly != null or m.invalid != null)
-            g.core.provide(Props_, .{ .disabled = m.disabled, .readonly = m.readonly, .invalid = m.invalid });
+        if (m.disabled != null or m.readonly != null or m.invalid != null or m.card != null)
+            g.core.provide(Props_, .{ .disabled = m.disabled, .readonly = m.readonly, .invalid = m.invalid, .card = m.card });
         return el;
     }
 
@@ -215,9 +252,12 @@ pub const Spec = struct {
 };
 
 pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) ui.Response {
-    const m = g.resolve(@This(), o);
-    const disabled = m.disabled orelse false;
-    const readonly = m.readonly orelse false;
+    var m = g.resolve(@This(), o);
+    // 在字段里时沿用字段的状态（控件上自己写了的优先）
+    const fs = @import("field.zig").stateOf(g);
+    if (m.invalid == null) m.invalid = fs.invalid;
+    const disabled = m.disabled orelse fs.disabled;
+    const readonly = m.readonly orelse fs.readonly;
     var look = ui.lookOf(Look, m);
     look.kind = spec.kind;
     // 部分勾选也算勾上（方框是实底）
@@ -255,5 +295,10 @@ pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) u
         l.leaf(.text, label);
         l.leaf(.description, d);
     } else if (label.len > 0) el.leaf(.text, label);
+    if (m.end) |e| {
+        const end = el.child(.end, "");
+        defer end.close();
+        end.leaf(.end, e);
+    }
     return r;
 }
