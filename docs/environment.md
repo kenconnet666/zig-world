@@ -42,7 +42,7 @@
 ## 字体（用户定：只用系统字体，做好回退链；2026-11-30 核对过下面的文件都在 `C:\Windows\Fonts`）
 
 按字逐个查 cmap，前面的字体没有这个字就往后找。要按表情显示的字（Emoji_Presentation 或跟着 U+FE0F）先问 Segoe UI Emoji：
-Segoe UI Symbol 也有 😀 等的单色字形，只按顺序会拿到它（实现见 `src/text/font/library.zig`）。
+Segoe UI Symbol 也有 😀 等的单色字形，只按顺序会拿到它（实现见 `src/text/library.zig`）。
 
 | 用途 | 回退链 |
 |---|---|

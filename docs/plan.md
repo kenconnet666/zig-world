@@ -156,7 +156,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - 文字缓存：`TextId`（内容哈希 + 字体 + 字号）→ 整形和排版结果，按"多少帧没用到"淘汰。
 - 验收：和 Rust 版（parley）对同一批文本比换行位置和字形；一万行文字排版有数字。
 - 用户定：整形移植 harfrust、下载 UCD（已下到 `C:\code\refs\unicode-ucd`），见 [design/text.md](design/text.md)。
-- [x] OpenType 解析第一批（`src/text/font/`）：sfnt 目录和字体集（.ttc）、head / hhea / maxp / hmtx / OS/2 / post 度量（USE_TYPO_METRICS）、name、cmap（格式 4 / 12 / 14）、glyf 轮廓（简单 + 复合）。Segoe UI、Consolas、Arial、微软雅黑、Segoe UI Emoji 每个字形都解得出来。
+- [x] OpenType 解析第一批（`src/text/`）：sfnt 目录和字体集（.ttc）、head / hhea / maxp / hmtx / OS/2 / post 度量（USE_TYPO_METRICS）、name、cmap（格式 4 / 12 / 14）、glyf 轮廓（简单 + 复合）。Segoe UI、Consolas、Arial、微软雅黑、Segoe UI Emoji 每个字形都解得出来。
 - [x] 系统字体列表（`platform.systemFonts`，注册表 HKLM + HKCU）；字体库（用到才映射文件、字体集按族名挑）和回退链选字（表情样式先问表情字体）；界面和等宽两条默认链。
 - [x] 可变字体：fvar（轴）、avar（分段映射）、gvar（元组变体、共享 / 私有点号、打包增量、没引用的点按 IUP 插值、幻影点算前进宽度、复合字形的部件偏移）。Segoe UI Variable 每个字形在 wght 700 下都解得出来；用临时的扫描线光栅化画过 Regular / Bold 的 Hag 和雅黑的龍看过。
 - [x] 彩色字形 COLR v0 + CPAL（临时光栅化看过 😀 ❤ 🚀 🍎 的颜色）。

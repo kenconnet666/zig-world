@@ -21,10 +21,10 @@ pub const separator = @import("layout/separator.zig");
 pub const scroll_area = @import("layout/scroll_area.zig");
 pub const app_shell = @import("layout/app_shell.zig");
 pub const grid = @import("layout/grid.zig");
-pub const nav_list = @import("navigation/nav_list.zig");
+pub const nav_list = @import("nav_list.zig");
 pub const copy_button = @import("base/copy_button.zig");
 pub const code_block = @import("base/code_block.zig");
-pub const table_of_contents = @import("navigation/table_of_contents.zig");
+pub const table_of_contents = @import("table_of_contents.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
 pub const lucide = @import("base/lucide.zig");
 
@@ -101,10 +101,10 @@ pub const Gui = struct {
     pub const appShell = @import("layout/app_shell.zig").appShell;
     pub const appShellBrand = @import("layout/app_shell.zig").appShellBrand;
     pub const grid = @import("layout/grid.zig").grid;
-    pub const navList = @import("navigation/nav_list.zig").navList;
-    pub const navSection = @import("navigation/nav_list.zig").navSection;
-    pub const navItem = @import("navigation/nav_list.zig").navItem;
-    pub const tableOfContents = @import("navigation/table_of_contents.zig").tableOfContents;
+    pub const navList = @import("nav_list.zig").navList;
+    pub const navSection = @import("nav_list.zig").navSection;
+    pub const navItem = @import("nav_list.zig").navItem;
+    pub const tableOfContents = @import("table_of_contents.zig").tableOfContents;
     pub const copyButton = @import("base/copy_button.zig").copyButton;
     pub const codeBlock = @import("base/code_block.zig").codeBlock;
     pub const icon = @import("base/icon.zig").icon;

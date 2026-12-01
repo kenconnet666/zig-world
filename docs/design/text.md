@@ -25,7 +25,7 @@ plan.md Z4 原定：OpenType 解析自己写（参考 fontations）；整形移�
 | 库 | 语言 / 规模 | 许可 | 覆盖 | 测试 | 维护 | 移植成 Zig |
 |---|---|---|---|---|---|---|
 | HarfBuzz（`refs/harfbuzz`） | C++，src 19 万行（含子集化、绘制、CFF……） | Old MIT | 标准：全部文字、30 个整形器文件、AAT（morx/kerx）、可变字体、Graphite | 7260 条整形用例（`test/shape/data`），所有人的对照基准 | 很活跃 | 不移：C++ 模板重、量最大；当对照（编 C++ 比结果，和 Jolt 的做法一样） |
-| harfrust（`refs/harfrust`） | Rust，4.6 万行 | MIT | 对齐 HarfBuzz 15.2.0：全部 OpenType 整形器、AAT、可变字体；不做 Graphite | 7022 个测试（HarfBuzz 的整形用例移过来的），少数已知差异记在 HARFBUZZ.md | Google Fonts 主导，很活跃 | 量大；表解析靠 read-fonts，要并进我们自己的 `text/font`；测试可以整个移过来当验收 |
+| harfrust（`refs/harfrust`） | Rust，4.6 万行 | MIT | 对齐 HarfBuzz 15.2.0：全部 OpenType 整形器、AAT、可变字体；不做 Graphite | 7022 个测试（HarfBuzz 的整形用例移过来的），少数已知差异记在 HARFBUZZ.md | Google Fonts 主导，很活跃 | 量大；表解析靠 read-fonts，要并进我们自己的 `src/text`；测试可以整个移过来当验收 |
 | rustybuzz（`refs/rustybuzz`） | Rust，2.6 万行 | MIT | 较旧的 HarfBuzz，自带 ttf-parser | 移了 HarfBuzz 的用例 | 2026-07 之后少了，已被 harfrust 取代 | 不选 |
 | kb_text_shape（`refs/kb`） | C 单文件，3 万行（v2.33） | zlib | 整形器：默认、阿拉伯、韩文、希伯来、印度系、高棉、缅甸、藏文、USE；可变字体的 GSUB/GPOS 变体；**没有 AAT**；**自带分段**（双向、换行、脚本、词、字素，表内置） | 没有自己的测试集，注释里说对着 HarfBuzz 的用例调过 | 一个人，活跃（最近 2026-11-29） | 最好移：C → Zig 基本是直译；作者声明不保证安全（不要喂不可信的字体），我们只用系统字体 |
 | swash（`refs/swash`） | Rust，2.5 万行（整形 4500 行） | MIT / Apache-2.0 | 基础整形 + 阿拉伯连写 + USE 处理复杂文字（没有单独的印度系等整形器）；还有字形缩放和光栅化 | 少 | 一般 | 不选：复杂文字不如上面几个全 |
