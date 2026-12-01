@@ -13,6 +13,7 @@ pub const accordion = @import("display/accordion.zig");
 pub const descriptions = @import("display/descriptions.zig");
 pub const animated_number = @import("display/animated_number.zig");
 pub const stat = @import("display/stat.zig");
+pub const timeline = @import("display/timeline.zig");
 pub const virtual_list = @import("data/virtual_list.zig");
 pub const data_table = @import("data/data_table.zig");
 pub const property_grid = @import("data/property_grid.zig");
@@ -70,7 +71,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -81,7 +82,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -110,6 +111,10 @@ pub const zh_cn: Lang = .init(.{
     .number_increment = "增加",
     .progress_target = "，目标 ",
     .drawer_resize = "调整抽屉宽度",
+    .timeline_show_more = "展开其余",
+    .timeline_more_unit = "条",
+    .timeline_show_less = "收起",
+    .timeline_details = "查看详情",
 });
 
 pub const en_us: Lang = .init(.{
@@ -138,6 +143,10 @@ pub const en_us: Lang = .init(.{
     .number_increment = "Increase",
     .progress_target = ", target ",
     .drawer_resize = "Resize drawer",
+    .timeline_show_more = "Show",
+    .timeline_more_unit = "more",
+    .timeline_show_less = "Show less",
+    .timeline_details = "Details",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -163,6 +172,7 @@ pub const Gui = struct {
     pub const animatedNumber = @import("display/animated_number.zig").animatedNumber;
     pub const stat = @import("display/stat.zig").stat;
     pub const statGroup = @import("display/stat.zig").statGroup;
+    pub const timeline = @import("display/timeline.zig").timeline;
     pub const virtualList = virtual_list.virtualList;
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
@@ -324,6 +334,7 @@ test {
     _ = descriptions;
     _ = animated_number;
     _ = stat;
+    _ = timeline;
     _ = scroll_area;
     _ = resize_handle;
     _ = app_shell;
