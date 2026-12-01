@@ -4,12 +4,12 @@
 //!   g.tooltip(r, "复制（Ctrl+C）", .{});              // 写在触发器后面，传触发器的返回值
 //!
 //! 行为同 vue-tsx-pro：指针停留 delay（默认 0.5 秒）后显示，刚关掉一个提示（0.3 秒内）时下一个直接显示；键盘聚焦立即显示；
-//! 按下触发器时隐藏（离开再进来才会再显示）；指针离开 0.1 秒后才隐藏，可以移到提示上（WCAG 1.4.13）；同一时间只显示一个；
+//! 按下触发器或按 Esc 时隐藏（离开再进来才会再显示）；指针离开 0.1 秒后才隐藏，可以移到提示上（WCAG 1.4.13）；同一时间只显示一个；
 //! 不可用但仍可聚焦的按钮也显示（说明为什么不能点）。默认在上方，空间不够时翻到下方（ui/floating.zig）。
 //! 外观：反色底、圆角 sm、字号 sm、正文行高、最大宽 20em，淡入。
 //!
 //! 和 vue-tsx-pro 的不同：是函数不是包住触发器的组件（立即模式：触发器先建，提示按它的返回值决定显示不显示、贴着它定位）；
-//! 未做（记下）：Esc 关闭（内核还没有按键输入）、箭头（arrow）、触发器上的 aria-describedby（读屏树还没有“描述”的关系）。
+//! 未做（记下）：箭头（arrow）、触发器上的 aria-describedby（读屏树还没有“描述”的关系）。
 const ui = @import("ui");
 const Gui = @import("root.zig").Gui;
 
@@ -59,7 +59,7 @@ const State = struct {
     hover_start: ?f64 = null,
     /// 指针离开后要隐藏的时刻
     leave_at: ?f64 = null,
-    /// 按过触发器：指针离开前不再显示
+    /// 按过触发器或者 Esc：指针离开、焦点移走前不再显示
     suppressed: bool = false,
     /// 上一帧指针在提示上
     over_panel: bool = false,
@@ -75,6 +75,8 @@ pub fn tooltip(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) void 
     const s = g.state(State, trigger.id ^ 0x7001_0000_0000, .{});
     const delay: f64 = m.delay orelse 0.5;
 
+    // Esc 关掉最上面的那个提示（上一帧登记的是它才收得到）
+    if (s.open and g.core.takeEscape(trigger.id ^ 0x7001_0000_0000)) s.suppressed = true;
     if (trigger.pressed) s.suppressed = true;
     if (!trigger.over and !trigger.focus_visible) s.suppressed = false;
     const wants = !(m.disabled orelse false) and !s.suppressed and (trigger.over or trigger.focus_visible or s.over_panel);
@@ -159,5 +161,13 @@ test "提示：停 0.5 秒后显示、贴着触发器上方；离开 0.1 秒后�
     try h.hover(.{ .component = "button", .text = "占位" });
     try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "tooltip" }));
     try h.advance(0.2);
+    try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "tooltip" }));
+    // 移回来：刚关掉不久，直接显示；Esc 关掉后，指针不离开就不再显示
+    try h.hover(.{ .component = "button", .text = "复制" });
+    try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "tooltip" }));
+    try h.frame(); // 登记要 Esc 的是上一帧的它
+    try h.press(.escape);
+    try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "tooltip" }));
+    try h.advance(1);
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "tooltip" }));
 }
