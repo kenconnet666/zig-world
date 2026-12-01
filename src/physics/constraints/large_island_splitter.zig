@@ -6,14 +6,22 @@
 //! 组里的约束互不碰同一个动态物体，所以批怎么分给线程都不影响结果：拆分后的求解和线程数无关、逐位相同。
 //!
 //! 和上游不同（自己定的）：
-//! - 现在只有接触约束（其他约束是 P5，到时给 Split 加上约束的区间，和上游一样约束排在接触前）。
+//! - 每组在 `indices` 里是一段：先关节约束（活动约束的下标）、后接触（上游是两个区间）；一批里也是约束在前，和上游一样。
 //! - 内存从每步 arena 分配（上游 TempAllocator）。
 //! - 位置迭代次数是 0 的大岛：上游等不到"最后一批"，包围盒和睡眠就不更新了；这里调用方在岛循环里按普通岛处理它
 //!   （`world.zig` 的位置求解看岛的位置迭代次数）。
 const std = @import("std");
 const IslandBuilder = @import("island_builder.zig").IslandBuilder;
 const contacts_mod = @import("contact_manager.zig");
-const Bodies = @import("../body/root.zig").Bodies;
+const ConstraintManager = @import("constraint.zig").ConstraintManager;
+const body_mod = @import("../body/root.zig");
+const Bodies = body_mod.Bodies;
+const BodyId = body_mod.BodyId;
+
+/// 编号的下标（无效编号——固定到世界——是 none）
+fn idx(id: BodyId) u32 {
+    return if (id.isInvalid()) body_mod.none else id.index;
+}
 const Allocator = std.mem.Allocator;
 const Atomic = std.atomic.Value;
 
@@ -28,9 +36,10 @@ const split_combine_threshold = 32;
 /// 一批的约束数
 const batch_size = 16;
 
-/// 一组：在 `indices` 里的接触区间
+/// 一组：在 `indices` 里的一段，[begin, mid) 是关节约束、[mid, end) 是接触
 const Split = struct {
     begin: u32 = 0,
+    mid: u32 = 0,
     end: u32 = 0,
 
     fn len(s: Split) u32 {
@@ -104,7 +113,9 @@ const Splits = struct {
         }
         if (begin >= split.len()) return .waiting;
         const end = @min(begin + batch_size, split.len());
-        return .{ .batch = .{ .split = .{ .begin = split.begin + begin, .end = split.begin + end }, .first_iteration = iteration == 0 } };
+        const b = split.begin + begin;
+        const e = split.begin + end;
+        return .{ .batch = .{ .split = .{ .begin = b, .mid = std.math.clamp(split.mid, b, e), .end = e }, .first_iteration = iteration == 0 } };
     }
 
     /// 做完一批：这组的都做完了就换下一组（或者下一次迭代）
@@ -146,6 +157,8 @@ pub const BatchResult = struct {
 /// 领到的一批
 pub const Batch = struct {
     split_island: u32,
+    /// 关节约束（活动约束的下标），先解
+    constraints: []u32,
     contacts: []u32,
     /// 速度阶段的第 0 次迭代是热启动
     first_iteration: bool,
@@ -163,9 +176,9 @@ pub const LargeIslandSplitter = struct {
     num_active_bodies: u32 = 0,
     /// 每个活动物体已经进了哪些组
     split_masks: []SplitMask = &.{},
-    /// 每个接触分到的组（拆的时候临时用）
+    /// 每个接触 / 关节约束分到的组（拆的时候临时用）
     split_of: []u32 = &.{},
-    /// 按组排好的接触
+    /// 按组排好的关节约束和接触
     indices: []u32 = &.{},
     next_free: Atomic(u32) = .init(0),
     islands: []Splits = &.{},
@@ -203,10 +216,19 @@ pub const LargeIslandSplitter = struct {
         return split;
     }
 
-    /// 拆一个岛，拆好就放出来让各线程领批；岛不够大返回 false。steps 收集岛里物体的迭代次数覆盖
-    pub fn splitIsland(s: *LargeIslandSplitter, island: u32, islands: *const IslandBuilder, bodies: *const Bodies, contacts: *const contacts_mod.ContactManager, steps: *contacts_mod.SolverSteps) bool {
+    /// 物体是活动的动态物体时是它的活动序号（要进组），否则 null（静态 / 运动学 / 固定到世界的只读不写）
+    fn splitBody(bodies: *const Bodies, index: u32) ?u32 {
+        if (index == body_mod.none or bodies.rows.items(.motion_type)[index] != .dynamic or !bodies.isActive(index)) return null;
+        return bodies.rows.items(.motion)[index];
+    }
+
+    /// 拆一个岛，拆好就放出来让各线程领批；岛不够大返回 false。steps 收集岛里物体和约束的迭代次数覆盖。
+    /// 关节约束用活动约束的下标（active_constraints 里是约束表的槽位）
+    pub fn splitIsland(s: *LargeIslandSplitter, island: u32, islands: *const IslandBuilder, bodies: *const Bodies, contacts: *const contacts_mod.ContactManager, constraints: *ConstraintManager, active_constraints: []const u32, steps: *contacts_mod.SolverSteps) bool {
         const island_contacts = islands.contactsInIsland(island);
-        const size: u32 = @intCast(island_contacts.len);
+        const island_constraints = islands.constraintsInIsland(island);
+        const num_contacts: u32 = @intCast(island_contacts.len);
+        const size: u32 = num_contacts + @as(u32, @intCast(island_constraints.len));
         if (size < large_island_threshold) return false;
         // 岛里物体的组清零
         const rows = bodies.rows.slice();
@@ -218,9 +240,10 @@ pub const LargeIslandSplitter = struct {
         for (islands.bodiesInIsland(island)) |id| s.split_masks[motion[id.index]] = 0;
 
         var counts: [num_splits]u32 = @splat(0);
+        var constraint_counts: [num_splits]u32 = @splat(0);
         const offset = s.next_free.fetchAdd(size, .monotonic);
         const split_of = s.split_of[offset..][0..size];
-        for (island_contacts, split_of) |ci, *out| {
+        for (island_contacts, split_of[0..num_contacts]) |ci, *out| {
             const c = &contacts.constraints[ci];
             const dyn1 = types[c.body1] == .dynamic;
             const dyn2 = types[c.body2] == .dynamic;
@@ -232,6 +255,14 @@ pub const LargeIslandSplitter = struct {
             out.* = split;
             if (dyn1) steps.addOverrides(velocity_steps[motion[c.body1]], position_steps[motion[c.body1]]);
             if (dyn2) steps.addOverrides(velocity_steps[motion[c.body2]], position_steps[motion[c.body2]]);
+        }
+        for (island_constraints, split_of[num_contacts..]) |ci, *out| {
+            const c = constraints.at(active_constraints[ci]);
+            const split = s.assignSplit(splitBody(bodies, idx(c.body1)), splitBody(bodies, idx(c.body2)));
+            counts[split] += 1;
+            constraint_counts[split] += 1;
+            out.* = split;
+            c.addSteps(steps);
         }
         steps.finalize();
 
@@ -246,11 +277,13 @@ pub const LargeIslandSplitter = struct {
         // 太小的组并进不并行的组；剩下的依次编号，在 indices 里依次排开
         var remap: [num_splits]u32 = undefined;
         var cursor: [num_splits]u32 = undefined;
+        var constraint_cursor: [num_splits]u32 = undefined;
         var next = offset;
         for (0..num_splits) |g| {
             if (counts[g] < split_combine_threshold and g < non_parallel_split) {
                 remap[g] = non_parallel_split;
                 counts[non_parallel_split] += counts[g];
+                constraint_counts[non_parallel_split] += constraint_counts[g];
                 continue;
             }
             const target: u32 = if (g < non_parallel_split) blk: {
@@ -258,21 +291,27 @@ pub const LargeIslandSplitter = struct {
                 break :blk splits.num_splits - 1;
             } else non_parallel_split;
             remap[g] = target;
-            splits.splits[target] = .{ .begin = next, .end = next + counts[g] };
-            cursor[target] = next;
+            splits.splits[target] = .{ .begin = next, .mid = next + constraint_counts[g], .end = next + counts[g] };
+            constraint_cursor[target] = next;
+            cursor[target] = next + constraint_counts[g];
             next += counts[g];
         }
         // 没用到的并行组清成空的（markBatchProcessed 只看 num_splits 以内的，这里是给调试看的）
         for (splits.num_splits..non_parallel_split) |g| splits.splits[g] = .{};
-        for (island_contacts, split_of) |ci, g| {
+        for (island_contacts, split_of[0..num_contacts]) |ci, g| {
             const t = remap[g];
             s.indices[cursor[t]] = ci;
             cursor[t] += 1;
         }
+        for (island_constraints, split_of[num_contacts..]) |ci, g| {
+            const t = remap[g];
+            s.indices[constraint_cursor[t]] = ci;
+            constraint_cursor[t] += 1;
+        }
         if (std.debug.runtime_safety) {
             for (0..num_splits) |g| {
                 const t = if (g >= splits.num_splits) non_parallel_split else g;
-                std.debug.assert(cursor[t] == splits.splits[t].end);
+                std.debug.assert(cursor[t] == splits.splits[t].end and constraint_cursor[t] == splits.splits[t].mid);
                 if (t == non_parallel_split) break;
             }
         }
@@ -290,7 +329,8 @@ pub const LargeIslandSplitter = struct {
             .waiting => all_done = false,
             .batch => |b| return .{ .batch = .{
                 .split_island = @intCast(i),
-                .contacts = s.indices[b.split.begin..b.split.end],
+                .constraints = s.indices[b.split.begin..b.split.mid],
+                .contacts = s.indices[b.split.mid..b.split.end],
                 .first_iteration = b.first_iteration,
             } },
         };
@@ -299,7 +339,7 @@ pub const LargeIslandSplitter = struct {
 
     pub fn markBatchProcessed(s: *LargeIslandSplitter, batch: Batch) BatchResult {
         std.debug.assert(batch.split_island < s.next_split_island.load(.monotonic));
-        return s.islands[batch.split_island].markBatchProcessed(@intCast(batch.contacts.len));
+        return s.islands[batch.split_island].markBatchProcessed(@intCast(batch.constraints.len + batch.contacts.len));
     }
 
     /// 拆的是哪个岛

@@ -578,6 +578,18 @@ pub fn worldInverseInertia(rotation: Quat, inertia_rotation: Quat, inv_inertia_d
     return out;
 }
 
+/// 给定旋转矩阵时的世界逆惯量（上游 MotionProperties::GetInverseInertiaForRotation，运算顺序一样；关节约束用）
+pub fn inverseInertiaForRotation(rotation: Mat4, inertia_rotation: Quat, inv_inertia_diagonal: Vec3, dofs: AllowedDofs) Mat4 {
+    const r = rotation.mul3x3(Mat4.fromQuat(inertia_rotation));
+    const scaled_cols: Mat4 = .{ .cols = .{ math.scale(r.cols[0], inv_inertia_diagonal[0]), math.scale(r.cols[1], inv_inertia_diagonal[1]), math.scale(r.cols[2], inv_inertia_diagonal[2]), .{ 0, 0, 0, 1 } } };
+    var out = r.mul3x3RightTransposed(scaled_cols);
+    // 不允许的转动自由度的行和列都置零（上游按位与，得到 +0）
+    const allowed = [3]bool{ dofs.rotation_x, dofs.rotation_y, dofs.rotation_z };
+    const row_mask: @Vector(4, bool) = .{ allowed[0], allowed[1], allowed[2], false };
+    inline for (0..3) |c| out.cols[c] = if (allowed[c]) @select(f32, row_mask, out.cols[c], @as(@Vector(4, f32), @splat(0))) else @splat(0);
+    return out;
+}
+
 /// 旋转一小步：角速度乘时长拆成轴和角，做一个四元数乘上去再单位化（上游 Body::AddRotationStep）
 pub fn addRotationStep(q: Quat, w_dt: Vec3) Quat {
     const len = math.length(w_dt);

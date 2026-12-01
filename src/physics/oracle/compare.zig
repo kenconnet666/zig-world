@@ -75,9 +75,36 @@ fn settingsOf(d: jolt.BodyDesc, shape: *Shape) physics.body.CreationSettings {
     };
 }
 
+/// 一个约束：设置和两个物体在 bodies 里的下标（body1 是 null 时固定到世界）
+const ConstraintSpec = struct {
+    desc: jolt.ConstraintDesc,
+    body1: ?usize,
+    body2: usize,
+};
+
+fn springOf(s: jolt.Spring) physics.constraints.SpringSettings {
+    return .{ .mode = @enumFromInt(s.mode), .frequency_or_stiffness = s.frequency_or_stiffness, .damping = s.damping };
+}
+
+/// jolt.ConstraintDesc 换成移植版的设置
+fn constraintOf(d: jolt.ConstraintDesc) physics.constraints.ConstraintSettings {
+    const space: physics.constraints.Space = if (d.world_space) .world_space else .local_to_body_com;
+    return .{
+        .priority = d.priority,
+        .num_velocity_steps_override = d.num_velocity_steps,
+        .num_position_steps_override = d.num_position_steps,
+        .kind = switch (d.type) {
+            .fixed => .{ .fixed = .{ .space = space, .auto_detect_point = d.auto_detect_point, .point1 = d.point1, .axis_x1 = d.axis_x1, .axis_y1 = d.axis_y1, .point2 = d.point2, .axis_x2 = d.axis_x2, .axis_y2 = d.axis_y2 } },
+            .point => .{ .point = .{ .space = space, .point1 = d.point1, .point2 = d.point2 } },
+            .distance => .{ .distance = .{ .space = space, .point1 = d.point1, .point2 = d.point2, .min_distance = d.limit_min, .max_distance = d.limit_max, .limits_spring = springOf(d.limits_spring) } },
+        },
+    };
+}
+
 const Scenario = struct {
     desc: jolt.WorldDesc,
     bodies: []const jolt.BodyDesc,
+    constraints: []const ConstraintSpec = &.{},
     steps: u32,
     dt: f32 = 1.0 / 60.0,
     collision_steps: u32 = 1,
@@ -128,6 +155,10 @@ fn run(s: Scenario) !Report {
     try zw.addBodies(moving.items, .activate);
     // 编号（下标 + 序号）两边一样
     for (cids, zids) |c, z| try testing.expectEqual(@intFromEnum(c), z.raw());
+    for (s.constraints) |c| {
+        _ = try cw.addConstraint(c.desc, if (c.body1) |i| cids[i] else .invalid, cids[c.body2]);
+        _ = try zw.addConstraint(constraintOf(c.desc), if (c.body1) |i| zids[i] else .invalid, zids[c.body2]);
+    }
 
     const c_active = try gpa.alloc(jolt.Body, n);
     defer gpa.free(c_active);
@@ -340,6 +371,46 @@ test "对照：一小堆方块" {
     // 堆叠是混沌的：偏差从浮点误差起指数增长（实测 30 步 2e-7 米、60 步 6e-6 米 / 角速度 1.6e-3、90 步 7.6e-4 米），
     // 活动顺序 100 步内每步都一样。只比前 60 步
     _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
+}
+
+test "对照：点约束的链子从水平摆下" {
+    // 8 节方块水平排开，第一节挂在世界上，相邻两节在接缝处用点约束连着
+    var bodies: [8]jolt.BodyDesc = undefined;
+    var specs: [8]ConstraintSpec = undefined;
+    for (&bodies, &specs, 0..) |*b, *c, i| {
+        const x: f64 = @as(f64, @floatFromInt(i)) * 0.5 + 0.25;
+        b.* = .{ .position = .{ x, 5, 0 }, .size = .{ 0.2, 0.05, 0.05 }, .angular_velocity = .{ 0, 0.1 * @as(f32, @floatFromInt(i)), 0 } };
+        const joint: [3]f64 = .{ x - 0.25, 5, 0 };
+        c.* = .{ .desc = .{ .type = .point, .point1 = joint, .point2 = joint }, .body1 = if (i == 0) null else i - 1, .body2 = i };
+    }
+    // 实测：120 步内位置 1.5e-6 米、线速度 7.6e-6、角速度 4.5e-5
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-5, .velocity_tolerance = 1e-3 });
+}
+
+test "对照：距离约束（硬杆、只限最大的绳子、软弹簧）和固定约束（焊在一起的两个盒子落地、焊在世界上）" {
+    var bodies: [8]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    // 硬杆：世界点 (-4, 6, 0) 到球，球带初速度绕着转
+    bodies[1] = .{ .position = .{ -3, 6, 0 }, .shape = .sphere, .size = .{ 0.2, 0, 0 }, .linear_velocity = .{ 0, 0, 2 } };
+    // 绳子：最长 1.5，盒子从支点下 0.5 米处落下绷紧
+    bodies[2] = .{ .position = .{ 0, 5.5, 0 }, .size = .{ 0.2, 0.2, 0.2 } };
+    // 软弹簧：频率 2 Hz、阻尼 0.3，挂着上下弹
+    bodies[3] = .{ .position = .{ 3, 5, 0 }, .size = .{ 0.2, 0.2, 0.2 } };
+    // 焊在一起的两个盒子（斜着落地）
+    bodies[4] = .{ .position = .{ 6, 2, 0 }, .rotation = math.Quat.fromAxisAngle(.{ 0, 0, 1 }, 0.4).v, .size = .{ 0.3, 0.3, 0.3 } };
+    bodies[5] = .{ .position = .{ 6.6, 2.2, 0.1 }, .size = .{ 0.2, 0.4, 0.2 } };
+    // 焊在世界上的盒子（自动取锚点），另一个盒子砸在它上面
+    bodies[6] = .{ .position = .{ -6, 3, 0 }, .size = .{ 0.5, 0.1, 0.5 } };
+    bodies[7] = .{ .position = .{ -6, 4, 0.1 }, .size = .{ 0.2, 0.2, 0.2 } };
+    const specs = [_]ConstraintSpec{
+        .{ .desc = .{ .type = .distance, .point1 = .{ -4, 6, 0 }, .point2 = .{ -3, 6, 0 } }, .body1 = null, .body2 = 1 },
+        .{ .desc = .{ .type = .distance, .point1 = .{ 0, 6, 0 }, .point2 = .{ 0, 5.5, 0 }, .limit_min = 0, .limit_max = 1.5 }, .body1 = null, .body2 = 2 },
+        .{ .desc = .{ .type = .distance, .point1 = .{ 3, 6, 0 }, .point2 = .{ 3, 5, 0 }, .limits_spring = .{ .frequency_or_stiffness = 2, .damping = 0.3 } }, .body1 = null, .body2 = 3 },
+        .{ .desc = .{ .type = .fixed, .auto_detect_point = true }, .body1 = 4, .body2 = 5 },
+        .{ .desc = .{ .type = .fixed, .auto_detect_point = true }, .body1 = null, .body2 = 6 },
+    };
+    // 实测：120 步内位置 1.3e-6 米、线速度 4.8e-5、角速度 2.2e-4（焊着的盒子落地碰撞），入睡顺序一样
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-5, .velocity_tolerance = 1e-3 });
 }
 
 test "对照：大堆方块（一个大岛，拆分求解）" {

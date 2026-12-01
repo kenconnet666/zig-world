@@ -26,6 +26,11 @@ const geometry = @import("geometry/root.zig");
 const quick_sort = @import("quick_sort.zig");
 const IslandBuilder = @import("constraints/island_builder.zig").IslandBuilder;
 const splitter_mod = @import("constraints/large_island_splitter.zig");
+const constraint_mod = @import("constraints/constraint.zig");
+const ConstraintManager = constraint_mod.ConstraintManager;
+pub const ConstraintId = constraint_mod.ConstraintId;
+pub const Constraint = constraint_mod.Constraint;
+pub const ConstraintSettings = constraint_mod.Settings;
 const TaskPool = @import("core").TaskPool;
 const Atomic = std.atomic.Value;
 const PhysicsSettings = @import("settings.zig").PhysicsSettings;
@@ -78,9 +83,15 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
         previous_step_delta_time: f32 = 0,
         /// 这一步热启动的冲量比例
         warm_start_impulse_ratio: f32 = 0,
+        /// 这一步子步的时长
+        step_dt: f32 = 0,
         contacts: ContactManager,
         islands: IslandBuilder,
         splitter: splitter_mod.LargeIslandSplitter = .{},
+        /// 关节约束
+        constraints: ConstraintManager = .{},
+        /// 这一个子步活动的关节约束（约束表的槽位，子步开始时取；岛和拆分里的约束下标指向它）
+        active_constraints: []u32 = &.{},
         /// 任务池（应用全程序一个）；null 时单线程。结果和线程数无关
         pool: ?*TaskPool = null,
         /// 求解阶段下一个没人领的岛
@@ -136,6 +147,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.contacts.deinit();
             w.islands.deinit();
             w.step_arena.deinit();
+            w.constraints.deinit(w.gpa);
             w.* = undefined;
         }
 
@@ -238,6 +250,26 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.wake(id);
         }
 
+        // ── 关节约束 ──
+
+        /// 建约束：body1 是父（无效编号表示固定到世界）、body2 是子；属性在世界空间时按两个物体现在的位姿换到本地。
+        /// 不唤醒物体（和上游 AddConstraint 一样）
+        pub fn addConstraint(w: *Self, s: ConstraintSettings, body1: BodyId, body2: BodyId) Allocator.Error!ConstraintId {
+            std.debug.assert(body1.isInvalid() or w.bodies.isValid(body1));
+            std.debug.assert(w.bodies.isValid(body2));
+            return w.constraints.add(w.gpa, &w.bodies, s, body1, body2);
+        }
+
+        /// 删约束（删物体之前要先删连着它的约束）
+        pub fn removeConstraint(w: *Self, id: ConstraintId) void {
+            w.constraints.remove(id);
+        }
+
+        /// 句柄还有效时的约束（改开关、马达、限位等；指针在下一次 addConstraint 前有效）
+        pub fn constraint(w: *Self, id: ConstraintId) ?*Constraint {
+            return w.constraints.get(id);
+        }
+
         /// 唤醒（在宽相里才行）
         pub fn wake(w: *Self, id: BodyId) void {
             if (!w.bodies.rows.items(.flags)[id.index].in_broad_phase or w.bodies.isActive(id.index)) return;
@@ -273,6 +305,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             // 和上一步子步时长的比例给热启动用；限到 4 倍以内，防止帧长突变时冲量过大
             w.warm_start_impulse_ratio = if (w.previous_step_delta_time > 0) @min(step_dt / w.previous_step_delta_time, 4) else 0;
             w.previous_step_delta_time = step_dt;
+            w.step_dt = step_dt;
             _ = w.step_arena.reset(.retain_capacity);
             const arena = w.step_arena.allocator();
             w.contacts.errors = .{};
@@ -282,6 +315,9 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (i > 0) w.resetSubStep();
                 try w.islands.prepareContactConstraints(arena, w.contacts.maxConstraints());
                 w.contacts.prepareStep();
+                // 子步开始时活动的关节约束（步进中唤醒的物体会让更多约束变成活动的，不算）
+                w.active_constraints = try w.constraints.activeConstraints(arena, &w.bodies);
+                try w.islands.prepareNonContactConstraints(arena, @intCast(w.active_constraints.len));
                 const ctx: contacts_mod.StepContext = .{ .bodies = &w.bodies, .islands = &w.islands, .settings = &w.settings, .dt = step_dt, .gravity = w.gravity };
 
                 var lap: Lap = .start(w.broad_phase.io);
@@ -289,6 +325,11 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 // 这一步开始时活动的物体才受重力（这一步里被唤醒的不受）；重力在找碰撞之前（弹性要用新速度）
                 w.parallelRange(f32, step_dt, w.bodies.num_active, 256, applyGravityRange);
                 w.timings.gravity += lap.next();
+                // 关节约束：算速度约束的属性；建岛时唤醒睡着的物体（在找碰撞之前，新唤醒的也要找碰撞对；
+                // 在重力之后，它们这一步不受重力，和上游一样）
+                w.parallelRange(f32, step_dt, w.active_constraints.len, 16, setupConstraintsRange);
+                for (w.active_constraints, 0..) |slot, k| w.constraints.at(slot).buildIslands(@intCast(k), &w.islands, &w.bodies);
+                w.timings.constraints += lap.next();
                 // 宽相的更新准备（建新树）在找碰撞阶段里由一个任务顺便做，找碰撞对还在旧树上找，之后再换树
                 w.bp_update = .{};
                 w.bp_error = null;
@@ -550,8 +591,12 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (check_split) switch (w.splitter.fetchNextBatch()) {
                     .batch => |batch| {
                         if (batch.first_iteration) {
+                            w.warmStartConstraints(batch.constraints, ratio, null);
                             w.contacts.warmStart(&w.bodies, batch.contacts, ratio, null);
-                        } else _ = w.contacts.solveVelocity(&w.bodies, batch.contacts);
+                        } else {
+                            _ = w.solveConstraintsVelocity(batch.constraints, w.step_dt);
+                            _ = w.contacts.solveVelocity(&w.bodies, batch.contacts);
+                        }
                         if (w.splitter.markBatchProcessed(batch).last_iteration) w.contacts.storeAppliedImpulses(batch.contacts);
                         continue;
                     },
@@ -561,23 +606,30 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (check_islands) {
                     const island = w.next_island.fetchAdd(1, .monotonic);
                     // 岛按约束数从多到少排：遇到第一个没有的，后面都没有
-                    const items: []u32 = if (island < w.islands.num_islands) w.islands.contactsInIsland(island) else &.{};
-                    if (items.len == 0) {
+                    const has_island = island < w.islands.num_islands;
+                    const cons: []u32 = if (has_island) w.islands.constraintsInIsland(island) else &.{};
+                    const items: []u32 = if (has_island) w.islands.contactsInIsland(island) else &.{};
+                    if (items.len == 0 and cons.len == 0) {
                         check_islands = false;
                         continue;
                     }
+                    // 排序让求解顺序确定
+                    w.constraints.sortConstraints(w.active_constraints, cons);
                     w.contacts.sortContacts(&w.bodies, items);
                     var steps: contacts_mod.SolverSteps = .{ .settings = &w.settings };
-                    if (use_splitter and w.splitter.splitIsland(island, &w.islands, &w.bodies, &w.contacts, &steps)) {
+                    if (use_splitter and w.splitter.splitIsland(island, &w.islands, &w.bodies, &w.contacts, &w.constraints, w.active_constraints, &steps)) {
                         // 位置阶段看它判断这个岛走不走拆分的批
                         w.islands.setNumPositionSteps(island, steps.num_position_steps);
                         continue;
                     }
+                    w.warmStartConstraints(cons, ratio, &steps);
                     w.contacts.warmStart(&w.bodies, items, ratio, &steps);
                     steps.finalize();
                     w.islands.setNumPositionSteps(island, steps.num_position_steps);
                     for (0..steps.num_velocity_steps) |_| {
-                        if (!w.contacts.solveVelocity(&w.bodies, items)) break;
+                        const a = w.solveConstraintsVelocity(cons, w.step_dt);
+                        const b = w.contacts.solveVelocity(&w.bodies, items);
+                        if (!a and !b) break;
                     }
                     w.contacts.storeAppliedImpulses(items);
                 } else if (check_split) {
@@ -585,6 +637,37 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                     std.Thread.yield() catch {};
                 } else break;
             }
+        }
+
+        // ── 关节约束在步进里的部分（items 是活动约束的下标）──
+
+        fn setupConstraintsRange(w: *Self, dt: f32, begin: usize, end: usize) void {
+            for (w.active_constraints[begin..end]) |slot| w.constraints.at(slot).setupVelocity(&w.bodies, dt);
+        }
+
+        /// 热启动；steps 收集约束的迭代次数覆盖（上游 sWarmStartVelocityConstraints）
+        fn warmStartConstraints(w: *Self, items: []const u32, ratio: f32, steps: ?*contacts_mod.SolverSteps) void {
+            for (items) |ci| {
+                const c = w.constraints.at(w.active_constraints[ci]);
+                if (steps) |s| c.addSteps(s);
+                c.warmStart(&w.bodies, ratio);
+            }
+        }
+
+        fn solveConstraintsVelocity(w: *Self, items: []const u32, dt: f32) bool {
+            var any = false;
+            for (items) |ci| {
+                if (w.constraints.at(w.active_constraints[ci]).solveVelocity(&w.bodies, dt)) any = true;
+            }
+            return any;
+        }
+
+        fn solveConstraintsPosition(w: *Self, items: []const u32, dt: f32) bool {
+            var any = false;
+            for (items) |ci| {
+                if (w.constraints.at(w.active_constraints[ci]).solvePosition(&w.bodies, dt, w.settings.baumgarte)) any = true;
+            }
+            return any;
         }
 
         /// 把 0..count 切成 grain 大的块并行调 f（没有池时一次调完）
@@ -901,6 +984,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             while (true) {
                 if (check_split) switch (w.splitter.fetchNextBatch()) {
                     .batch => |batch| {
+                        _ = w.solveConstraintsPosition(batch.constraints, a.dt);
                         _ = w.contacts.solvePosition(&w.bodies, &w.settings, batch.contacts);
                         _ = w.splitter.markBatchProcessed(batch);
                         continue;
@@ -914,12 +998,16 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                         check_islands = false;
                         continue;
                     }
+                    const cons = w.islands.constraintsInIsland(island);
                     const items = w.islands.contactsInIsland(island);
-                    const steps = if (items.len > 0) w.islands.numPositionSteps(island) else 0;
+                    const num_items = cons.len + items.len;
+                    const steps = if (num_items > 0) w.islands.numPositionSteps(island) else 0;
                     // 拆开的大岛走上面领批；位置迭代数是 0 的没有批，在这里更新
-                    if (use_splitter and items.len >= splitter_mod.large_island_threshold and steps > 0) continue;
+                    if (use_splitter and num_items >= splitter_mod.large_island_threshold and steps > 0) continue;
                     for (0..steps) |_| {
-                        if (!w.contacts.solvePosition(&w.bodies, &w.settings, items)) break;
+                        const ca = w.solveConstraintsPosition(cons, a.dt);
+                        const cb = w.contacts.solvePosition(&w.bodies, &w.settings, items);
+                        if (!ca and !cb) break;
                     }
                     w.checkSleepAndUpdateBounds(island, a.dt, a.is_last, &sleeper);
                 } else if (check_split) {
@@ -1044,6 +1132,8 @@ pub const StepTimings = struct {
     /// 宽相树的增量重建和换树
     broad_phase_update: u64 = 0,
     gravity: u64 = 0,
+    /// 关节约束的准备和建岛（含唤醒）
+    constraints: u64 = 0,
     /// 找碰撞对 + 窄相 + 建接触约束
     collisions: u64 = 0,
     islands: u64 = 0,
@@ -1458,6 +1548,44 @@ test "世界：高速小球撞薄板，离散的穿过去、线性扫掠的挡�
     try testing.expectApproxEqAbs(@as(f32, -10), w.linearVelocity(sensor_ball)[1], 1e-4);
 }
 
+test "世界：点约束的摆长不变、固定约束挂着不动、距离约束只限最大距离" {
+    const ball_shape = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 0.1 } });
+    defer ball_shape.release();
+    const box_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.25) } });
+    defer box_shape.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 16);
+    defer w.deinit();
+    w.gravity = .{ 0, -10, 0 };
+
+    // 摆：支点 (0, 5, 0)，球从水平方向放下
+    const pivot: Vec3d = .{ 0, 5, 0 };
+    const ball = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ 1, 5, 0 }, .object_layer = 1, .linear_damping = 0, .angular_damping = 0 }, .activate);
+    _ = try w.addConstraint(.{ .kind = .{ .point = .{ .point1 = pivot, .point2 = pivot } } }, .invalid, ball);
+    // 焦接在世界上的盒子
+    const welded = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 5, 3, 0 }, .object_layer = 1 }, .activate);
+    _ = try w.addConstraint(.{ .kind = .{ .fixed = .{ .auto_detect_point = true } } }, .invalid, welded);
+    // 绳子：最长 2，最短 0.5，盒子从支点下方 1 米处落下，要停在 2 米
+    const anchor: Vec3d = .{ -5, 5, 0 };
+    const hanging = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ -5, 4, 0 }, .object_layer = 1 }, .activate);
+    _ = try w.addConstraint(.{ .kind = .{ .distance = .{ .point1 = anchor, .point2 = .{ -5, 4, 0 }, .min_distance = 0.5, .max_distance = 2 } } }, .invalid, hanging);
+
+    var lowest: f64 = 5;
+    for (0..120) |_| {
+        try w.step(1.0 / 60.0, 1);
+        const p = w.position(ball);
+        // 60 Hz、两次位置迭代时摆长会漂千分之几（和 C++ 版对照里一样）
+        try testing.expectApproxEqAbs(@as(f64, 1), math.length(math.cast(f32, p - pivot)), 5e-3);
+        lowest = @min(lowest, p[1]);
+    }
+    // 摆到过最低点
+    try testing.expect(lowest < 4.05);
+    // 焦接的盒子只在重力下略有下沉（位置修正的残差）
+    try testing.expect(math.length(math.cast(f32, w.position(welded) - Vec3d{ 5, 3, 0 })) < 1e-3);
+    // 绳子拉直在 2 米
+    try testing.expectApproxEqAbs(@as(f64, 2), math.length(math.cast(f32, w.position(hanging) - anchor)), 5e-3);
+}
+
 /// 一大堆（会拆分的大岛）加几小堆方块和几个球，跑 steps 步，返回每个物体的位姿和速度（按创建顺序）
 fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
     const ground_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 50, 1, 50 } } });
@@ -1474,13 +1602,21 @@ fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
     var prng: std.Random.DefaultPrng = .init(11);
     const rnd = prng.random();
     var ids: [300]BodyId = undefined;
-    for (&ids, 0..) |*id, i| {
+    for (ids[0 .. 256 + 32], 0..) |*id, i| {
         const pos: Vec3d = if (i < 256)
             .{ @as(f64, @floatFromInt(i % 8)) * 1.01 - 4 + rnd.float(f64) * 0.008, 0.52 + @as(f64, @floatFromInt(i / 64)) * 1.02, @as(f64, @floatFromInt((i / 8) % 8)) * 1.01 - 4 + rnd.float(f64) * 0.008 }
         else
             .{ 10 + @as(f64, @floatFromInt(i % 4)) * 3 + rnd.float(f64), 0.6 + @as(f64, @floatFromInt((i - 256) / 4)) * 1.1, 10 + rnd.float(f64) };
         const shape = if (i >= 256 and i % 5 == 0) ball else box;
         id.* = try w.createAndAddBody(.{ .shape = shape, .position = pos, .object_layer = 1, .angular_velocity = .{ 0, rnd.float(f32), 0 } }, .activate);
+    }
+    // 一条点约束连起来的链子从高处摆下来砸到堆上（链子和堆连成一个岛时约束也进拆分）
+    var prev: BodyId = .invalid;
+    for (ids[256 + 32 ..], 0..) |*id, k| {
+        const x: f64 = -4 + @as(f64, @floatFromInt(k)) * 0.6;
+        id.* = try w.createAndAddBody(.{ .shape = box, .position = .{ x, 8, -2 }, .object_layer = 1 }, .activate);
+        _ = try w.addConstraint(.{ .kind = .{ .point = .{ .point1 = .{ x - 0.3, 8, -2 }, .point2 = .{ x - 0.3, 8, -2 } } } }, prev, id.*);
+        prev = id.*;
     }
     for (0..90) |_| try w.step(1.0 / 60.0, 1);
     for (ids, 0..) |id, i| {

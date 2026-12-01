@@ -19,6 +19,9 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -458,10 +461,112 @@ void jw_world_set_linear_velocities(jw_world *w, const uint32_t *ids, uint32_t c
 }
 
 // ---------------------------------------------------------------------------------------------
+// 约束
+// ---------------------------------------------------------------------------------------------
+
+enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2 };
+
+typedef struct jw_spring
+{
+	float frequency_or_stiffness;
+	float damping;
+	uint8_t mode;				///< ESpringMode
+	uint8_t pad[3];
+} jw_spring;
+
+/// 平铺的约束设置（各类型只用自己的字段）
+typedef struct jw_constraint_desc
+{
+	double point1[3];
+	double point2[3];
+	/// 固定：两个物体的参考系 x、y 轴
+	float axis_x1[3];
+	float axis_y1[3];
+	float axis_x2[3];
+	float axis_y2[3];
+	/// 距离：最小 / 最大距离
+	float limit_min;
+	float limit_max;
+	jw_spring limits_spring;
+	uint32_t type;				///< JW_CONSTRAINT_*
+	uint32_t priority;
+	uint8_t world_space;		///< 1 = EConstraintSpace::WorldSpace
+	uint8_t auto_detect_point;
+	uint8_t num_velocity_steps;
+	uint8_t num_position_steps;
+} jw_constraint_desc;
+
+static Vec3 vec3(const float *v) { return Vec3(v[0], v[1], v[2]); }
+static RVec3 rvec3(const double *v) { return RVec3(Real(v[0]), Real(v[1]), Real(v[2])); }
+static SpringSettings spring(const jw_spring &s) { return SpringSettings(ESpringMode(s.mode), s.frequency_or_stiffness, s.damping); }
+
+/// 加一个约束：body1 是 0xffffffff 时固定到世界。返回约束在世界里的序号，建不了时返回 0xffffffff。
+uint32_t jw_world_add_constraint(jw_world *w, const jw_constraint_desc *d, uint32_t body1, uint32_t body2)
+{
+	const BodyLockInterfaceNoLock &locks = w->system.GetBodyLockInterfaceNoLock();
+	Body *b1 = BodyID(body1).IsInvalid() ? &Body::sFixedToWorld : locks.TryGetBody(BodyID(body1));
+	Body *b2 = locks.TryGetBody(BodyID(body2));
+	if (b1 == nullptr || b2 == nullptr)
+		return 0xffffffff;
+	EConstraintSpace space = d->world_space ? EConstraintSpace::WorldSpace : EConstraintSpace::LocalToBodyCOM;
+	TwoBodyConstraint *c = nullptr;
+	auto common = [&](ConstraintSettings &s) {
+		s.mConstraintPriority = d->priority;
+		s.mNumVelocityStepsOverride = d->num_velocity_steps;
+		s.mNumPositionStepsOverride = d->num_position_steps;
+	};
+	switch (d->type)
+	{
+	case JW_CONSTRAINT_FIXED:
+	{
+		FixedConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mAutoDetectPoint = d->auto_detect_point != 0;
+		s.mPoint1 = rvec3(d->point1);
+		s.mAxisX1 = vec3(d->axis_x1);
+		s.mAxisY1 = vec3(d->axis_y1);
+		s.mPoint2 = rvec3(d->point2);
+		s.mAxisX2 = vec3(d->axis_x2);
+		s.mAxisY2 = vec3(d->axis_y2);
+		c = s.Create(*b1, *b2);
+		break;
+	}
+	case JW_CONSTRAINT_POINT:
+	{
+		PointConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mPoint1 = rvec3(d->point1);
+		s.mPoint2 = rvec3(d->point2);
+		c = s.Create(*b1, *b2);
+		break;
+	}
+	case JW_CONSTRAINT_DISTANCE:
+	{
+		DistanceConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mPoint1 = rvec3(d->point1);
+		s.mPoint2 = rvec3(d->point2);
+		s.mMinDistance = d->limit_min;
+		s.mMaxDistance = d->limit_max;
+		s.mLimitsSpringSettings = spring(d->limits_spring);
+		c = s.Create(*b1, *b2);
+		break;
+	}
+	default:
+		return 0xffffffff;
+	}
+	w->system.AddConstraint(c);
+	return w->system.GetConstraints().size() - 1;
+}
+
+// ---------------------------------------------------------------------------------------------
 // 布局检查：Zig 一侧的测试对照这些大小
 // ---------------------------------------------------------------------------------------------
 
-enum { JW_TYPE_HOOKS = 0, JW_TYPE_WORLD_DESC = 1, JW_TYPE_BODY_DESC = 2 };
+enum { JW_TYPE_HOOKS = 0, JW_TYPE_WORLD_DESC = 1, JW_TYPE_BODY_DESC = 2, JW_TYPE_CONSTRAINT_DESC = 3 };
 
 size_t jw_sizeof(uint32_t type)
 {
@@ -470,6 +575,7 @@ size_t jw_sizeof(uint32_t type)
 	case JW_TYPE_HOOKS: return sizeof(jw_hooks);
 	case JW_TYPE_WORLD_DESC: return sizeof(jw_world_desc);
 	case JW_TYPE_BODY_DESC: return sizeof(jw_body_desc);
+	case JW_TYPE_CONSTRAINT_DESC: return sizeof(jw_constraint_desc);
 	default: return 0;
 	}
 }

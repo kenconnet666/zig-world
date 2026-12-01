@@ -37,6 +37,7 @@ extern fn jw_world_get_poses(w: *const World, ids: [*]const Body, count: u32, po
 extern fn jw_world_get_velocities(w: *const World, ids: [*]const Body, count: u32, linear: [*][3]f32, angular: [*][3]f32) u32;
 extern fn jw_world_get_active_bodies(w: *const World, out: [*]Body, capacity: u32) u32;
 extern fn jw_world_set_linear_velocities(w: *World, ids: [*]const Body, count: u32, velocities: [*]const [3]f32) void;
+extern fn jw_world_add_constraint(w: *World, desc: *const ConstraintDesc, body1: Body, body2: Body) u32;
 extern fn jw_sizeof(type: u32) usize;
 extern fn jw_double_precision() bool;
 
@@ -95,6 +96,36 @@ pub const BodyDesc = extern struct {
 };
 
 pub const Pose = struct { position: [3]f64, rotation: [4]f32 };
+
+pub const ConstraintType = enum(u32) { fixed, point, distance };
+
+/// 弹簧（mode 是 Jolt 的 ESpringMode：0 频率和阻尼、1 刚度和阻尼、2 按质量归一的刚度和阻尼）
+pub const Spring = extern struct {
+    frequency_or_stiffness: f32 = 0,
+    damping: f32 = 0,
+    mode: u8 = 0,
+    pad: [3]u8 = .{ 0, 0, 0 },
+};
+
+/// 平铺的约束设置（各类型只用自己的字段；和 jolt.cpp 的 jw_constraint_desc 一致）
+pub const ConstraintDesc = extern struct {
+    point1: [3]f64 = .{ 0, 0, 0 },
+    point2: [3]f64 = .{ 0, 0, 0 },
+    axis_x1: [3]f32 = .{ 1, 0, 0 },
+    axis_y1: [3]f32 = .{ 0, 1, 0 },
+    axis_x2: [3]f32 = .{ 1, 0, 0 },
+    axis_y2: [3]f32 = .{ 0, 1, 0 },
+    /// 距离：最小 / 最大距离
+    limit_min: f32 = -1,
+    limit_max: f32 = -1,
+    limits_spring: Spring = .{},
+    type: ConstraintType,
+    priority: u32 = 0,
+    world_space: bool = true,
+    auto_detect_point: bool = false,
+    num_velocity_steps: u8 = 0,
+    num_position_steps: u8 = 0,
+};
 
 pub const InitOptions = struct {
     /// Jolt 的全部分配转给它（要线程安全）；为空时用 Jolt 默认的 malloc。测试里传调试分配器就能查泄漏。
@@ -222,6 +253,12 @@ pub const World = opaque {
         std.debug.assert(linear.len == bodies.len);
         jw_world_set_linear_velocities(w, bodies.ptr, @intCast(bodies.len), linear.ptr);
     }
+
+    /// 加一个约束（body1 是 .invalid 时固定到世界），返回它在世界里的序号
+    pub fn addConstraint(w: *World, desc: ConstraintDesc, body1: Body, body2: Body) error{InvalidConstraint}!u32 {
+        const r = jw_world_add_constraint(w, &desc, body1, body2);
+        return if (r == 0xffff_ffff) error.InvalidConstraint else r;
+    }
 };
 
 // ─── 分配桥：Jolt 的 free 不带大小，Zig 的分配器要，所以在块前面记一个头 ───
@@ -281,6 +318,7 @@ test "C 接口的结构体布局和 jolt.cpp 一致" {
     try testing.expectEqual(@sizeOf(Hooks), jw_sizeof(0));
     try testing.expectEqual(@sizeOf(WorldDesc), jw_sizeof(1));
     try testing.expectEqual(@sizeOf(BodyDesc), jw_sizeof(2));
+    try testing.expectEqual(@sizeOf(ConstraintDesc), jw_sizeof(3));
 }
 
 /// 一块静态地面（顶面在 y = 0）。
