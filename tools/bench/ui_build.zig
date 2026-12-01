@@ -75,7 +75,7 @@ const scenarios = [_]Scenario{
                 for (0..1000) |i| _ = u.key(i).button("按钮", .{
                     .variant = @fromBackingInt(@intCast(i % 6)),
                     .tone = @fromBackingInt(@intCast((i / 6) % 6)),
-                    .icon = if (i % 3 == 0) .plus else null,
+                    .icon = if (i % 3 == 0) &kit.lucide.plus else null,
                 });
             }
         }.f,
