@@ -100,6 +100,7 @@ fn constraintOf(d: jolt.ConstraintDesc) physics.constraints.ConstraintSettings {
             .hinge => .{ .hinge = .{ .space = space, .point1 = d.point1, .hinge_axis1 = d.axis_x1, .normal_axis1 = d.axis_y1, .point2 = d.point2, .hinge_axis2 = d.axis_x2, .normal_axis2 = d.axis_y2, .limits_min = d.limit_min, .limits_max = d.limit_max, .limits_spring = springOf(d.limits_spring), .max_friction_torque = d.max_friction, .motor = motorOf(d) } },
             .cone => .{ .cone = .{ .space = space, .point1 = d.point1, .twist_axis1 = d.axis_x1, .point2 = d.point2, .twist_axis2 = d.axis_x2, .half_cone_angle = d.half_cone_angle } },
             .swing_twist => .{ .swing_twist = .{ .space = space, .position1 = d.point1, .twist_axis1 = d.axis_x1, .plane_axis1 = d.axis_y1, .position2 = d.point2, .twist_axis2 = d.axis_x2, .plane_axis2 = d.axis_y2, .swing_type = @enumFromInt(d.swing_type), .normal_half_cone_angle = d.half_cone_angle, .plane_half_cone_angle = d.plane_half_cone_angle, .twist_min_angle = d.twist_min, .twist_max_angle = d.twist_max, .max_friction_torque = d.max_friction, .swing_motor = motorOf(d), .twist_motor = motorOf(d) } },
+            .six_dof => .{ .six_dof = .{ .space = space, .position1 = d.point1, .axis_x1 = d.axis_x1, .axis_y1 = d.axis_y1, .position2 = d.point2, .axis_x2 = d.axis_x2, .axis_y2 = d.axis_y2, .swing_type = @enumFromInt(d.swing_type), .max_friction = d.dof_max_friction, .limit_min = d.dof_limit_min, .limit_max = d.dof_limit_max, .limits_spring = @splat(springOf(d.limits_spring)), .motor = @splat(motorOf(d)) } },
             .slider => .{ .slider = .{ .space = space, .auto_detect_point = d.auto_detect_point, .point1 = d.point1, .slider_axis1 = d.axis_x1, .normal_axis1 = d.axis_y1, .point2 = d.point2, .slider_axis2 = d.axis_x2, .normal_axis2 = d.axis_y2, .limits_min = d.limit_min, .limits_max = d.limit_max, .limits_spring = springOf(d.limits_spring), .max_friction_force = d.max_friction, .motor = motorOf(d) } },
         },
     };
@@ -126,6 +127,13 @@ fn applyMotor(c: *physics.constraints.Constraint, d: jolt.ConstraintDesc) void {
         .swing_twist => |*s| {
             s.setSwingMotorState(state);
             s.setTwistMotorState(@enumFromInt(d.twist_motor_state));
+            s.target_angular_velocity = d.target_angular_velocity;
+            s.setTargetOrientationCS(math.Quat.fromArray(d.target_orientation));
+        },
+        .six_dof => |*s| {
+            for (d.dof_motor_state, 0..) |m, i| s.setMotorState(@enumFromInt(i), @enumFromInt(m));
+            s.target_velocity = d.dof_target_velocity;
+            s.target_position = d.dof_target_position;
             s.target_angular_velocity = d.target_angular_velocity;
             s.setTargetOrientationCS(math.Quat.fromArray(d.target_orientation));
         },
@@ -553,6 +561,71 @@ test "对照：锥约束和摆动-扭转约束（锥 / 金字塔摆动限位、�
     // 实测：移植版和自己比（初始角速度差 1e-7）120 步内位置差到 9e-5 米、角速度 2.6e-3，和 C++ 版比是同一个量级；
     // 只有摆动和扭转限位一起的那个在第 55 步两边撞限位差了一步（之后又靠拢），所以只比前 50 步
     _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 50, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
+}
+
+test "对照：六自由度约束（固定 / 限位 / 放开 / 软限位、摩擦、平移和转动的速度 / 位置马达）" {
+    const pi = std.math.pi;
+    const big = std.math.floatMax(f32);
+    const n = 8;
+    var bodies: [n]jolt.BodyDesc = undefined;
+    // 各自挂在世界上、水平伸出的杆，带一点转动
+    for (&bodies, 0..) |*b, i| {
+        const x: f64 = -12 + @as(f64, @floatFromInt(i)) * 3;
+        b.* = .{ .position = .{ x + 0.5, 5, 0 }, .size = .{ 0.5, 0.06, 0.1 }, .angular_velocity = .{ 2, 0, 0.5 } };
+    }
+    var specs: [n]ConstraintSpec = undefined;
+    for (&specs, 0..) |*c, i| {
+        const x: f64 = -12 + @as(f64, @floatFromInt(i)) * 3;
+        c.* = .{ .desc = .{ .type = .six_dof, .point1 = .{ x, 5, 0 }, .point2 = .{ x, 5, 0 } }, .body1 = null, .body2 = i };
+    }
+    const fixed_min: [3]f32 = @splat(big);
+    const fixed_max: [3]f32 = @splat(-big);
+    // 0：布娃娃关节：平移全固定，扶转和锥形摆动限位
+    specs[0].desc.dof_limit_min = fixed_min ++ [3]f32{ -pi / 8.0, -pi / 4.0, -pi / 6.0 };
+    specs[0].desc.dof_limit_max = fixed_max ++ [3]f32{ pi / 4.0, pi / 4.0, pi / 6.0 };
+    // 1：全固定（平移 x 固定在 0.2）
+    specs[1].desc.dof_limit_min = [3]f32{ 0.2, big, big } ++ [3]f32{ big, big, big };
+    specs[1].desc.dof_limit_max = [3]f32{ 0.2, -big, -big } ++ [3]f32{ -big, -big, -big };
+    // 2：平移 x 限在 [-0.5, 1]、y 限在 [-0.3, 0]、z 固定，转动放开
+    specs[2].desc.dof_limit_min = [3]f32{ -0.5, -0.3, big } ++ [3]f32{ -big, -big, -big };
+    specs[2].desc.dof_limit_max = [3]f32{ 1, 0, -big } ++ [3]f32{ big, big, big };
+    // 3：平移放开、带摩擦，转动固定（转动下限不是 0：绕 z 偏 0.3）
+    specs[3].desc.dof_limit_min = [3]f32{ -big, -big, -big } ++ [3]f32{ 0, 0, 0.3 };
+    specs[3].desc.dof_limit_max = [3]f32{ big, big, big } ++ [3]f32{ 0, 0, 0.3 };
+    specs[3].desc.dof_max_friction = .{ 2, 3, 2, 0, 0, 0 };
+    // 4：马达：平移 x 速度、y 位置，z 固定；转动 x 速度，y、z 带摩擦
+    specs[4].desc.dof_limit_min = [3]f32{ -big, -big, big } ++ [3]f32{ -big, -big, -big };
+    specs[4].desc.dof_limit_max = [3]f32{ big, big, -big } ++ [3]f32{ big, big, big };
+    specs[4].desc.dof_motor_state = .{ 1, 2, 0, 1, 0, 0 };
+    specs[4].desc.dof_target_velocity = .{ 0.5, 0, 0 };
+    specs[4].desc.dof_target_position = .{ 0, 0.4, 0 };
+    specs[4].desc.target_angular_velocity = .{ 1.5, 0, 0 };
+    specs[4].desc.dof_max_friction = .{ 0, 0, 0, 0, 0.3, 0.3 };
+    specs[4].desc.motor_min_force = -100;
+    specs[4].desc.motor_max_force = 100;
+    specs[4].desc.motor_min_torque = -10;
+    specs[4].desc.motor_max_torque = 10;
+    // 5：平移固定，转动 y、z 位置马达转到目标朝向（只留摆动部分），x 放开
+    specs[5].desc.dof_limit_min = fixed_min ++ [3]f32{ -big, -big, -big };
+    specs[5].desc.dof_limit_max = fixed_max ++ [3]f32{ big, big, big };
+    specs[5].desc.dof_motor_state = .{ 0, 0, 0, 0, 2, 2 };
+    specs[5].desc.target_orientation = math.Quat.fromAxisAngle(math.normalize(math.Vec3{ 0.2, 0.3, 1 }), 0.5).v;
+    specs[5].desc.motor_spring = .{ .frequency_or_stiffness = 3, .damping = 0.8 };
+    // 6：软限位：平移 y 限在 [-0.2, 0.2]（弹簧）、x、z 固定，转动锥形限位。
+    // 金字塔限位和摆动-扭转约束共用一个部件（那边对照过）：这里接上软限位后和摆动-扭转一样混沌
+    // （实测差异在 1e-6 待到第 56 步，之后指数增长、第 66 步两边撞限位差一步），所以这里不用
+    specs[6].desc.dof_limit_min = [3]f32{ big, -0.2, big } ++ [3]f32{ -pi / 6.0, -pi / 4.0, -pi / 4.0 };
+    specs[6].desc.dof_limit_max = [3]f32{ -big, 0.2, -big } ++ [3]f32{ pi / 6.0, pi / 4.0, pi / 4.0 };
+    specs[6].desc.limits_spring = .{ .frequency_or_stiffness = 4, .damping = 0.5 };
+    // 7：全部位置和速度马达（平移和转动都放开）
+    specs[7].desc.dof_motor_state = @splat(3);
+    specs[7].desc.dof_target_position = .{ 0.3, -0.2, 0.1 };
+    specs[7].desc.dof_target_velocity = .{ 0.1, 0, 0 };
+    specs[7].desc.target_angular_velocity = .{ 0, 0.2, 0 };
+    specs[7].desc.target_orientation = math.Quat.fromAxisAngle(math.normalize(math.Vec3{ 1, 0.5, 0 }), 0.7).v;
+    specs[7].desc.motor_spring = .{ .frequency_or_stiffness = 2, .damping = 1 };
+    // 实测：120 步内位置 2.5e-6 米、线速度 3.7e-5、角速度 1.8e-3（软限位那个，之前碰过锥形限位）
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
 }
 
 test "对照：大堆方块（一个大岛，拆分求解）" {

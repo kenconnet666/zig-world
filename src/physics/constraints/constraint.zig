@@ -21,6 +21,7 @@ pub const hinge = @import("joints/hinge.zig");
 pub const slider = @import("joints/slider.zig");
 pub const cone = @import("joints/cone.zig");
 pub const swing_twist = @import("joints/swing_twist.zig");
+pub const six_dof = @import("joints/six_dof.zig");
 const Allocator = std.mem.Allocator;
 const Bodies = body_mod.Bodies;
 const BodyId = body_mod.BodyId;
@@ -41,6 +42,7 @@ pub const Kind = union(enum) {
     slider: slider.Settings,
     cone: cone.Settings,
     swing_twist: swing_twist.Settings,
+    six_dof: six_dof.Settings,
 };
 
 /// 建约束的设置（上游 ConstraintSettings + 各类型的 XxxConstraintSettings）
@@ -63,6 +65,7 @@ pub const Joint = union(enum) {
     slider: slider.SliderConstraint,
     cone: cone.ConeConstraint,
     swing_twist: swing_twist.SwingTwistConstraint,
+    six_dof: six_dof.SixDOFConstraint,
 };
 
 pub const Constraint = struct {

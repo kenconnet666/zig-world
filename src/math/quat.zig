@@ -88,6 +88,26 @@ pub const Quat = struct {
         return .{ .swing = .{ .v = .{ 0, (w * y - x * z) / s, (w * z + x * y) / s, s } }, .twist = .{ .v = .{ x / s, 0, 0, w / s } } };
     }
 
+    /// 只留绕单位轴 axis 的扭转部分（上游 GetTwist）
+    pub fn twist(q: Quat, axis: Vec3) Quat {
+        const t: Vec4 = vec.extend(vec.scale(axis, vec.dot(q.xyz(), axis)), q.v[3]);
+        const len_sq = vec.dot(t, t);
+        return if (len_sq != 0) .{ .v = t / @as(Vec4, @splat(@sqrt(len_sq))) } else identity;
+    }
+
+    /// 欧拉角（弧度，先绕 x、再 y、再 z，也就是 q = qz·qy·qx；上游 sEulerAngles）
+    pub fn fromEulerAngles(angles: Vec3) Quat {
+        const x = vec.sinCos(0.5 * angles[0]);
+        const y = vec.sinCos(0.5 * angles[1]);
+        const z = vec.sinCos(0.5 * angles[2]);
+        return .{ .v = .{
+            z.cos * x.sin * y.cos - z.sin * x.cos * y.sin,
+            z.cos * x.cos * y.sin + z.sin * x.sin * y.cos,
+            z.sin * x.cos * y.cos - z.cos * x.sin * y.sin,
+            z.cos * x.cos * y.cos + z.sin * x.sin * y.sin,
+        } };
+    }
+
     /// 虚部
     pub fn xyz(q: Quat) Vec3 {
         return vec.xyz(q.v);

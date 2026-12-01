@@ -97,7 +97,7 @@ pub const BodyDesc = extern struct {
 
 pub const Pose = struct { position: [3]f64, rotation: [4]f32 };
 
-pub const ConstraintType = enum(u32) { fixed, point, distance, hinge, slider, cone, swing_twist };
+pub const ConstraintType = enum(u32) { fixed, point, distance, hinge, slider, cone, swing_twist, six_dof };
 
 /// 弹簧（mode 是 Jolt 的 ESpringMode：0 频率和阻尼、1 刚度和阻尼、2 按质量归一的刚度和阻尼）
 pub const Spring = extern struct {
@@ -144,6 +144,14 @@ pub const ConstraintDesc = extern struct {
     /// 摆动-扭转马达的目标：约束空间的角速度和朝向（xyzw）
     target_angular_velocity: [3]f32 = .{ 0, 0, 0 },
     target_orientation: [4]f32 = .{ 0, 0, 0, 1 },
+    /// 六自由度：每个轴的限位、摩擦、马达状态，平移马达的目标（转动目标用上面两个；限位弹簧、马达设置所有轴共用）
+    dof_limit_min: [6]f32 = @splat(-std.math.floatMax(f32)),
+    dof_limit_max: [6]f32 = @splat(std.math.floatMax(f32)),
+    dof_max_friction: [6]f32 = @splat(0),
+    dof_target_velocity: [3]f32 = @splat(0),
+    dof_target_position: [3]f32 = @splat(0),
+    dof_motor_state: [6]u8 = @splat(0),
+    pad3: [2]u8 = @splat(0),
     type: ConstraintType,
     priority: u32 = 0,
     world_space: bool = true,

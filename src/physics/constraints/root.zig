@@ -14,6 +14,7 @@ pub const hinge = constraint.hinge;
 pub const slider = constraint.slider;
 pub const cone = constraint.cone;
 pub const swing_twist = constraint.swing_twist;
+pub const six_dof = constraint.six_dof;
 const spring = @import("parts/spring.zig");
 pub const SpringSettings = spring.SpringSettings;
 pub const SpringMode = spring.SpringMode;

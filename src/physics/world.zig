@@ -1586,6 +1586,49 @@ test "世界：点约束的摆长不变、固定约束挂着不动、距离约�
     try testing.expectApproxEqAbs(@as(f64, 2), math.length(math.cast(f32, w.position(hanging) - anchor)), 5e-3);
 }
 
+test "世界：六自由度约束当滑动（只放开 x 平移、限在 ±0.5）和当带速度马达的铰链（只放开绕 x 转）" {
+    const box_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.25) } });
+    defer box_shape.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 16);
+    defer w.deinit();
+    w.gravity = .{ 0, -10, 0 };
+
+    // 滑块：初速度斜着，只能沿 x 在 [-0.5, 0.5] 里动
+    var slide: constraint_mod.six_dof.Settings = .{ .position1 = .{ 0, 5, 0 }, .position2 = .{ 0, 5, 0 } };
+    for (0..6) |i| slide.makeFixedAxis(@enumFromInt(i));
+    slide.setLimitedAxis(.translation_x, -0.5, 0.5);
+    const slider = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 0, 5, 0 }, .object_layer = 1, .linear_velocity = .{ 3, 2, -1 }, .angular_velocity = .{ 1, 2, 3 } }, .activate);
+    _ = try w.addConstraint(.{ .kind = .{ .six_dof = slide } }, .invalid, slider);
+
+    // 轮子：只能绕 x 转，速度马达 2 rad/s
+    var wheel: constraint_mod.six_dof.Settings = .{ .position1 = .{ 3, 5, 0 }, .position2 = .{ 3, 5, 0 } };
+    for (0..6) |i| wheel.makeFixedAxis(@enumFromInt(i));
+    wheel.makeFreeAxis(.rotation_x);
+    const wheel_body = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 3, 5, 0 }, .object_layer = 1, .angular_damping = 0 }, .activate);
+    const wheel_id = try w.addConstraint(.{ .kind = .{ .six_dof = wheel } }, .invalid, wheel_body);
+    const joint = &w.constraint(wheel_id).?.joint.six_dof;
+    joint.target_angular_velocity = .{ 2, 0, 0 };
+    joint.setMotorState(.rotation_x, .velocity);
+
+    var max_x: f32 = 0;
+    for (0..120) |_| {
+        try w.step(1.0 / 60.0, 1);
+        const d = math.cast(f32, w.position(slider) - Vec3d{ 0, 5, 0 });
+        max_x = @max(max_x, @abs(d[0]));
+        // 限位越过了才起作用（和上游一样），撞上那一步会冲过一步的位移（3 m/s × 1/60 s）
+        try testing.expect(@abs(d[0]) < 0.5 + 5e-2 and @abs(d[1]) < 2e-2 and @abs(d[2]) < 2e-2);
+        try testing.expect(w.rotation(slider).approxEq(.identity, 2e-2));
+    }
+    // 撞到过限位
+    try testing.expect(max_x > 0.45);
+    // 轮子在原地绕 x 以 2 rad/s 转
+    const av = w.angularVelocity(wheel_body);
+    try testing.expectApproxEqAbs(@as(f32, 2), av[0], 1e-3);
+    try testing.expect(@abs(av[1]) < 1e-3 and @abs(av[2]) < 1e-3);
+    try testing.expect(math.length(math.cast(f32, w.position(wheel_body) - Vec3d{ 3, 5, 0 })) < 1e-3);
+}
+
 /// 一大堆（会拆分的大岛）加几小堆方块和几个球，跑 steps 步，返回每个物体的位姿和速度（按创建顺序）
 fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
     const ground_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 50, 1, 50 } } });

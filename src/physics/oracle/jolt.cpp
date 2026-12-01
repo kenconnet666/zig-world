@@ -22,6 +22,7 @@
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
@@ -468,7 +469,7 @@ void jw_world_set_linear_velocities(jw_world *w, const uint32_t *ids, uint32_t c
 // 约束
 // ---------------------------------------------------------------------------------------------
 
-enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2, JW_CONSTRAINT_HINGE = 3, JW_CONSTRAINT_SLIDER = 4, JW_CONSTRAINT_CONE = 5, JW_CONSTRAINT_SWING_TWIST = 6 };
+enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2, JW_CONSTRAINT_HINGE = 3, JW_CONSTRAINT_SLIDER = 4, JW_CONSTRAINT_CONE = 5, JW_CONSTRAINT_SWING_TWIST = 6, JW_CONSTRAINT_SIX_DOF = 7 };
 
 typedef struct jw_spring
 {
@@ -511,6 +512,14 @@ typedef struct jw_constraint_desc
 	/// 摆动-扭转马达的目标：约束空间的角速度和朝向（xyzw）
 	float target_angular_velocity[3];
 	float target_orientation[4];
+	/// 六自由度：每个轴的限位、摩擦、马达状态，平移马达的目标（转动目标用上面两个；限位弹簧、马达设置所有轴共用）
+	float dof_limit_min[6];
+	float dof_limit_max[6];
+	float dof_max_friction[6];
+	float dof_target_velocity[3];
+	float dof_target_position[3];
+	uint8_t dof_motor_state[6];
+	uint8_t pad3[2];
 	uint32_t type;				///< JW_CONSTRAINT_*
 	uint32_t priority;
 	uint8_t world_space;		///< 1 = EConstraintSpace::WorldSpace
@@ -675,6 +684,37 @@ uint32_t jw_world_add_constraint(jw_world *w, const jw_constraint_desc *d, uint3
 		st->SetTargetAngularVelocityCS(vec3(d->target_angular_velocity));
 		st->SetTargetOrientationCS(Quat(d->target_orientation[0], d->target_orientation[1], d->target_orientation[2], d->target_orientation[3]));
 		c = st;
+		break;
+	}
+	case JW_CONSTRAINT_SIX_DOF:
+	{
+		SixDOFConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mPosition1 = rvec3(d->point1);
+		s.mAxisX1 = vec3(d->axis_x1);
+		s.mAxisY1 = vec3(d->axis_y1);
+		s.mPosition2 = rvec3(d->point2);
+		s.mAxisX2 = vec3(d->axis_x2);
+		s.mAxisY2 = vec3(d->axis_y2);
+		s.mSwingType = ESwingType(d->swing_type);
+		for (int i = 0; i < 6; ++i)
+		{
+			s.mLimitMin[i] = d->dof_limit_min[i];
+			s.mLimitMax[i] = d->dof_limit_max[i];
+			s.mMaxFriction[i] = d->dof_max_friction[i];
+			s.mMotorSettings[i] = motor(*d);
+		}
+		for (int i = 0; i < 3; ++i)
+			s.mLimitsSpringSettings[i] = spring(d->limits_spring);
+		SixDOFConstraint *sd = static_cast<SixDOFConstraint *>(s.Create(*b1, *b2));
+		for (int i = 0; i < 6; ++i)
+			sd->SetMotorState(SixDOFConstraint::EAxis(i), EMotorState(d->dof_motor_state[i]));
+		sd->SetTargetVelocityCS(vec3(d->dof_target_velocity));
+		sd->SetTargetPositionCS(vec3(d->dof_target_position));
+		sd->SetTargetAngularVelocityCS(vec3(d->target_angular_velocity));
+		sd->SetTargetOrientationCS(Quat(d->target_orientation[0], d->target_orientation[1], d->target_orientation[2], d->target_orientation[3]));
+		c = sd;
 		break;
 	}
 	default:
