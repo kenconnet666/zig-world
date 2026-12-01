@@ -13,7 +13,8 @@ const rc = @import("recast/root.zig");
 const dt = @import("detour/root.zig");
 const tc = @import("tile_cache/root.zig");
 const Allocator = std.mem.Allocator;
-const V3 = @import("math").Vec3;
+const Real = @import("real.zig").Real;
+const V3 = @import("real.zig").V3;
 
 pub const Error = Allocator.Error || dt.Error || error{ RegionIdOverflow, TooManyVertices, TooManyPolygons, LayerOverflow };
 
@@ -21,24 +22,24 @@ pub const Partition = enum { watershed, monotone, layers };
 
 /// 建网格的参数（世界单位；默认值和 RecastDemo 一样，中值过滤默认开）
 pub const Settings = struct {
-    cs: f32 = 0.3,
-    ch: f32 = 0.2,
-    walkable_slope_angle: f32 = 45,
-    agent_height: f32 = 2.0,
-    agent_radius: f32 = 0.6,
-    agent_climb: f32 = 0.9,
+    cs: Real = 0.3,
+    ch: Real = 0.2,
+    walkable_slope_angle: Real = 45,
+    agent_height: Real = 2.0,
+    agent_radius: Real = 0.6,
+    agent_climb: Real = 0.9,
     /// 网格边界上轮廓边的最大长度（世界单位）
-    max_edge_len: f32 = 12,
-    max_simplification_error: f32 = 1.3,
+    max_edge_len: Real = 12,
+    max_simplification_error: Real = 1.3,
     /// 孤岛区域至少多少格见方
     min_region_size: i32 = 8,
     /// 小于多少格见方的区域尽量合并
     merge_region_size: i32 = 20,
     max_verts_per_poly: i32 = 6,
     /// 细节网格的采样间距（格的倍数；< 0.9 时不采样）
-    detail_sample_dist: f32 = 6,
+    detail_sample_dist: Real = 6,
     /// 细节网格的最大偏差（格高的倍数）
-    detail_sample_max_error: f32 = 1,
+    detail_sample_max_error: Real = 1,
     partition: Partition = .watershed,
     median_filter: bool = true,
     /// 瓦片边长（格）
@@ -72,7 +73,7 @@ pub const Settings = struct {
 
 /// 输入的三角形
 pub const Geometry = struct {
-    verts: []const f32,
+    verts: []const Real,
     tris: []const i32,
     /// 每个三角形的区域；null 时按坡度标（可走的 rc.walkable_area，其余 null_area）
     areas: ?[]const u8 = null,
@@ -128,17 +129,17 @@ pub const TiledBuild = struct {
     /// layers_per_tile：每个瓦片预计几层（直接建瓦片是 1；TileCache 按层建，上游示例用 4）
     pub fn navMeshParams(self: *const TiledBuild, layers_per_tile: u32) dt.Params {
         const tile_bits: u32 = @min(dt.common.ilog2(dt.common.nextPow2(@as(u32, @intCast(self.tileCount())) * layers_per_tile)), 14);
-        const tcs = @as(f32, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
+        const tcs = @as(Real, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
         return .{ .orig = self.bmin, .tile_width = tcs, .tile_height = tcs, .max_tiles = @as(u32, 1) << @intCast(tile_bits), .max_polys = @as(u32, 1) << @intCast(22 - tile_bits) };
     }
 
     /// 瓦片 (tx, ty) 含边框的包围盒（y 是整个输入的范围）
     pub fn tileBounds(self: *const TiledBuild, tx: i32, ty: i32) [2]V3 {
-        const tcs = @as(f32, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
-        const border_w = @as(f32, @floatFromInt(self.cfg.border_size)) * self.cfg.cs;
+        const tcs = @as(Real, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
+        const border_w = @as(Real, @floatFromInt(self.cfg.border_size)) * self.cfg.cs;
         return .{
-            .{ self.bmin[0] + @as(f32, @floatFromInt(tx)) * tcs - border_w, self.bmin[1], self.bmin[2] + @as(f32, @floatFromInt(ty)) * tcs - border_w },
-            .{ self.bmin[0] + @as(f32, @floatFromInt(tx + 1)) * tcs + border_w, self.bmax[1], self.bmin[2] + @as(f32, @floatFromInt(ty + 1)) * tcs + border_w },
+            .{ self.bmin[0] + @as(Real, @floatFromInt(tx)) * tcs - border_w, self.bmin[1], self.bmin[2] + @as(Real, @floatFromInt(ty)) * tcs - border_w },
+            .{ self.bmin[0] + @as(Real, @floatFromInt(tx + 1)) * tcs + border_w, self.bmax[1], self.bmin[2] + @as(Real, @floatFromInt(ty + 1)) * tcs + border_w },
         };
     }
 
@@ -190,7 +191,7 @@ pub const TiledBuild = struct {
             }
         }
         // 先按格估一个范围（多算一格），再逐个用和光栅化同样的浮点比较筛
-        const tcs = @as(f32, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
+        const tcs = @as(Real, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
         // 类型写明：@max(0, x) 会把结果收窄成无符号数，下面要减一
         const x0: i32 = @max(0, @as(i32, @intFromFloat(@floor((tmin[0] - self.bmin[0]) / tcs))) - 1);
         const x1: i32 = @min(self.tw - 1, @as(i32, @intFromFloat(@floor((tmax[0] - self.bmin[0]) / tcs))) + 1);
@@ -211,7 +212,7 @@ pub const TiledBuild = struct {
     }
 
     /// 建一个瓦片的 Detour 数据；瓦片里没有多边形时 null。gpa 用来放结果和临时数据
-    pub fn buildTile(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32) Error!?[]align(4) u8 {
+    pub fn buildTile(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32) Error!?[]align(8) u8 {
         return self.buildTileWith(gpa, tx, ty, {}, struct {
             fn f(_: void, _: []const u8, flags: []u16) void {
                 @memset(flags, 1);
@@ -227,7 +228,7 @@ pub const TiledBuild = struct {
 
     /// 一个瓦片的高度场分层，每层压缩成 TileCache 的层数据追加到 out（最多 max_layers 层；
     /// 上游 Sample_TempObstacles::rasterizeTileLayers）。comp 是压缩器，见 tile_cache/layer.zig
-    pub fn buildTileLayers(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, comp: anytype, max_layers: usize, out: *std.ArrayList([]align(4) u8)) Error!void {
+    pub fn buildTileLayers(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, comp: anytype, max_layers: usize, out: *std.ArrayList([]align(8) u8)) Error!void {
         var t = (try self.compactTile(gpa, tx, ty)) orelse return;
         defer t.chf.deinit(gpa);
         var lset = try rc.buildHeightfieldLayers(gpa, &t.chf, t.cfg.border_size, t.cfg.walkable_height);
@@ -289,7 +290,7 @@ pub const TiledBuild = struct {
     }
 
     /// 同 buildTile，多边形标志由 setFlags(ctx, areas, flags) 填（areas 可以改）
-    pub fn buildTileWith(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, ctx: anytype, comptime setFlags: fn (@TypeOf(ctx), []u8, []u16) void) Error!?[]align(4) u8 {
+    pub fn buildTileWith(self: *const TiledBuild, gpa: Allocator, tx: i32, ty: i32, ctx: anytype, comptime setFlags: fn (@TypeOf(ctx), []u8, []u16) void) Error!?[]align(8) u8 {
         var t = (try self.compactTile(gpa, tx, ty)) orelse return null;
         const cfg = t.cfg;
         const chf = &t.chf;
@@ -336,12 +337,12 @@ pub const TiledBuild = struct {
     /// pool 不是 null 时并行建，这时 gpa 要能多线程同时用（smp_allocator、c_allocator）
     pub fn buildAll(self: *const TiledBuild, gpa: Allocator, pool: ?*core.TaskPool, nav: *dt.NavMesh) Error!usize {
         const n = self.tileCount();
-        const results = try gpa.alloc(Error!?[]align(4) u8, n);
+        const results = try gpa.alloc(Error!?[]align(8) u8, n);
         defer gpa.free(results);
         const Ctx = struct {
             self: *const TiledBuild,
             gpa: Allocator,
-            results: []Error!?[]align(4) u8,
+            results: []Error!?[]align(8) u8,
             fn run(c: @This(), begin: usize, end: usize, _: u32) void {
                 for (begin..end) |i| {
                     const tx: i32 = @intCast(i % @as(usize, @intCast(c.self.tw)));
@@ -379,7 +380,7 @@ pub const TiledBuild = struct {
 test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并行建出的网格逐字节一样" {
     const gpa = std.testing.allocator;
     // 40 × 40 的地面，切成 8 × 8 = 64 块；中间一个台子
-    var verts: std.ArrayList(f32) = .empty;
+    var verts: std.ArrayList(Real) = .empty;
     defer verts.deinit(gpa);
     var tris: std.ArrayList(i32) = .empty;
     defer tris.deinit(gpa);
@@ -402,8 +403,8 @@ test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并�
         var expected: std.ArrayList(u32) = .empty;
         defer expected.deinit(gpa);
         for (0..tris.items.len / 3) |t| {
-            var lo: V3 = @splat(std.math.floatMax(f32));
-            var hi: V3 = @splat(-std.math.floatMax(f32));
+            var lo: V3 = @splat(std.math.floatMax(Real));
+            var hi: V3 = @splat(-std.math.floatMax(Real));
             for (tris.items[t * 3 ..][0..3]) |vi| inline for (0..3) |a| {
                 lo[a] = @min(lo[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);
                 hi[a] = @max(hi[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);

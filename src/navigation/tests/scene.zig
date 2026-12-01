@@ -1,6 +1,7 @@
 //! 导航的集成测试：同一个小场景（地面 + 爬不上的台子 + 地面上方的桥）跑 Recast 的整个流程（和上游 Sample_SoloMesh 的顺序一样），
 //! 再建 Detour 的瓦片和导航网格、跑各种查询、群体和 TileCache。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const rc = @import("../recast/root.zig");
 const dt = @import("../detour/root.zig");
 const dc = @import("../crowd/root.zig");
@@ -10,12 +11,12 @@ const Allocator = std.mem.Allocator;
 
 const RegionKind = enum { watershed, monotone, layer };
 
-const cs: f32 = 0.3;
-const ch: f32 = 0.2;
+const cs: Real = 0.3;
+const ch: Real = 0.2;
 const walkable_height = 10;
 const walkable_climb = 4;
 
-const scene_verts = [_]f32{
+const scene_verts = [_]Real{
     0, 0, 0, 20, 0, 0, 20, 0, 20, 0, 0, 20, // 地面
     5, 1, 5, 9,  1, 5, 9,  1, 9,  5, 1, 9, // 台子顶（高 1，爬不上）
     2, 3, 11, 18, 3, 11, 18, 3, 15, 2, 3, 15, // 桥（高 3，宽 4：两边是悬崖、再按半径收进去，太窄就没了；下面能走人）
@@ -234,7 +235,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     const c = try q.findNearestPoly(.{ 3, 0, 2 }, ext, &filter);
     const d = try q.findNearestPoly(.{ 3, 0, 4 }, ext, &filter);
     const free_ray = try q.raycast(c.ref, c.pt, d.pt, &filter, 0, &rpath, 0);
-    try testing.expectEqual(std.math.floatMax(f32), free_ray.t);
+    try testing.expectEqual(std.math.floatMax(Real), free_ray.t);
 
     // 沿表面移动：往台子里走会停在台子外面
     var visited: [16]dt.PolyRef = undefined;
@@ -243,7 +244,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
 
     // 搜索
     var refs: [64]dt.PolyRef = undefined;
-    var costs: [64]f32 = undefined;
+    var costs: [64]Real = undefined;
     const around = try q.findPolysAroundCircle(a.ref, a.pt, 5, &filter, .{ .refs = &refs, .costs = &costs, .max = 64 });
     try testing.expect(around.count >= 2);
     try testing.expectEqual(a.ref, refs[0]);
@@ -252,7 +253,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     const dpath = try q.pathFromDijkstraSearch(refs[around.count - 1], &path);
     try testing.expectEqual(a.ref, path[0]);
     try testing.expect(dpath.count >= 1);
-    const shape = [_]f32{ 2, 0, 6, 4, 0, 6, 4, 0, 8, 2, 0, 8 };
+    const shape = [_]Real{ 2, 0, 6, 4, 0, 6, 4, 0, 8, 2, 0, 8 };
     const sh = try q.findPolysAroundShape(a.ref, &shape, &filter, .{ .refs = &refs, .max = 64 });
     try testing.expect(sh.count >= 1);
     const local = try q.findLocalNeighbourhood(a.ref, a.pt, 3, &filter, &refs, null);
@@ -293,7 +294,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
 const WalkFlags = @import("testutil.zig").WalkFlags;
 
 /// a 到 b 拉直后的路径长度（走不到时 null）
-fn pathLength(q: *dt.Query, a: dt.V3, b: dt.V3) !?f32 {
+fn pathLength(q: *dt.Query, a: dt.V3, b: dt.V3) !?Real {
     const filter: dt.QueryFilter = .{};
     const ext: dt.V3 = .{ 0.5, 1, 0.5 };
     const na = try q.findNearestPoly(a, ext, &filter);
@@ -304,7 +305,7 @@ fn pathLength(q: *dt.Query, a: dt.V3, b: dt.V3) !?f32 {
     if (pr.detail.partial_result) return null;
     var pts: [32]dt.V3 = undefined;
     const sp = try q.findStraightPath(na.pt, nb.pt, path[0..pr.count], .{ .points = &pts }, 0);
-    var len: f32 = 0;
+    var len: Real = 0;
     for (1..sp.count) |i| len += dt.common.vdist(pts[i - 1], pts[i]);
     return len;
 }
@@ -317,8 +318,8 @@ test "TileCache：场景的两层（地面和桥）压缩存进缓存、建出�
     defer lset.deinit(gpa);
     try testing.expect(lset.layers.len >= 2);
     const l0 = lset.layers[0];
-    const tw = @as(f32, @floatFromInt(l0.width)) * cs;
-    const th = @as(f32, @floatFromInt(l0.height)) * cs;
+    const tw = @as(Real, @floatFromInt(l0.width)) * cs;
+    const th = @as(Real, @floatFromInt(l0.height)) * cs;
     var nav = try dt.NavMesh.init(gpa, .{ .orig = chf.bmin, .tile_width = tw, .tile_height = th, .max_tiles = 8, .max_polys = 1 << 12 });
     defer nav.deinit();
     const Cache = tc.TileCache(tc.fastlz.Compressor, WalkFlags);
@@ -419,7 +420,7 @@ test "群体：两队角色隔着台子互相走到对面，绕开台子、不�
     var targets: [6]dt.V3 = undefined;
     for (0..6) |i| {
         const left = i < 3;
-        const z: f32 = 6 + @as(f32, @floatFromInt(i % 3));
+        const z: Real = 6 + @as(Real, @floatFromInt(i % 3));
         const idx = crowd.addAgent(.{ if (left) 2 else 12, 0, z }, params).?;
         try testing.expectEqual(i, idx);
         targets[i] = .{ if (left) 12 else 2, 0, z };

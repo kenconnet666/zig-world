@@ -2,6 +2,7 @@
 //! 盒子 / 凸多边形 / 圆柱范围里标区域、凸多边形外扩。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastArea.cpp（zlib）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
@@ -165,7 +166,7 @@ pub fn markBoxArea(bmin: V3, bmax: V3, area_id: u8, chf: *CompactHeightfield) vo
     }
 }
 
-fn pointInPoly(verts: []const f32, p: V3) bool {
+fn pointInPoly(verts: []const Real, p: V3) bool {
     const n = verts.len / 3;
     var inside = false;
     var j = n - 1;
@@ -181,7 +182,7 @@ fn pointInPoly(verts: []const f32, p: V3) bool {
 }
 
 /// 凸多边形（投影到 xz 平面，从 min_y 拉伸到 max_y）里的可走区间标成 area_id（上游 rcMarkConvexPolyArea）
-pub fn markConvexPolyArea(verts: []const f32, min_y: f32, max_y: f32, area_id: u8, chf: *CompactHeightfield) void {
+pub fn markConvexPolyArea(verts: []const Real, min_y: Real, max_y: Real, area_id: u8, chf: *CompactHeightfield) void {
     var bmin: V3 = verts[0..3].*;
     var bmax: V3 = verts[0..3].*;
     var i: usize = 3;
@@ -203,14 +204,14 @@ pub fn markConvexPolyArea(verts: []const f32, min_y: f32, max_y: f32, area_id: u
                 if (chf.areas[si] == null_area) continue;
                 const y: i32 = chf.spans[si].y;
                 if (y < f.y0 or y > f.y1) continue;
-                const p = V3{ chf.bmin[0] + (@as(f32, @floatFromInt(x)) + 0.5) * chf.cs, 0, chf.bmin[2] + (@as(f32, @floatFromInt(z)) + 0.5) * chf.cs };
+                const p = V3{ chf.bmin[0] + (@as(Real, @floatFromInt(x)) + 0.5) * chf.cs, 0, chf.bmin[2] + (@as(Real, @floatFromInt(z)) + 0.5) * chf.cs };
                 if (pointInPoly(verts, p)) chf.areas[si] = area_id;
             }
         }
     }
 }
 
-const epsilon: f32 = 1e-6;
+const epsilon: Real = 1e-6;
 
 fn safeNormalize(v: *V3) void {
     const sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
@@ -224,9 +225,9 @@ fn safeNormalize(v: *V3) void {
 
 /// 凸多边形沿顶点法线往外扩 offset，尖角处加点切成斜角（给 markConvexPolyArea 用；上游 rcOffsetPoly）。
 /// out 最多要 2 × 顶点数；放不下时返回 0
-pub fn offsetPoly(verts: []const f32, offset: f32, out: []f32) usize {
+pub fn offsetPoly(verts: []const Real, offset: Real, out: []Real) usize {
     // 斜接变成斜切的界限（同 SVG 的 stroke-miterlimit）
-    const miter_limit: f32 = 1.20;
+    const miter_limit: Real = 1.20;
     const n = verts.len / 3;
     const max_out = out.len / 3;
     var n_out: usize = 0;
@@ -280,7 +281,7 @@ pub fn offsetPoly(verts: []const f32, offset: f32, out: []f32) usize {
 }
 
 /// 竖直圆柱（底面中心 pos）里的可走区间标成 area_id（上游 rcMarkCylinderArea）
-pub fn markCylinderArea(pos: V3, radius: f32, height: f32, area_id: u8, chf: *CompactHeightfield) void {
+pub fn markCylinderArea(pos: V3, radius: Real, height: Real, area_id: u8, chf: *CompactHeightfield) void {
     const bmin = V3{ pos[0] - radius, pos[1], pos[2] - radius };
     const bmax = V3{ pos[0] + radius, pos[1] + height, pos[2] + radius };
     const f = footprint(chf, bmin, bmax) orelse return;
@@ -290,8 +291,8 @@ pub fn markCylinderArea(pos: V3, radius: f32, height: f32, area_id: u8, chf: *Co
         var x = f.x0;
         while (x <= f.x1) : (x += 1) {
             const cell = chf.cells[@intCast(x + z * chf.width)];
-            const cx = chf.bmin[0] + (@as(f32, @floatFromInt(x)) + 0.5) * chf.cs;
-            const cz = chf.bmin[2] + (@as(f32, @floatFromInt(z)) + 0.5) * chf.cs;
+            const cx = chf.bmin[0] + (@as(Real, @floatFromInt(x)) + 0.5) * chf.cs;
+            const cz = chf.bmin[2] + (@as(Real, @floatFromInt(z)) + 0.5) * chf.cs;
             const dx = cx - pos[0];
             const dz = cz - pos[2];
             // 离圆心太远的整列跳过

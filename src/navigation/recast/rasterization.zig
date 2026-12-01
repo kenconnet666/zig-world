@@ -2,6 +2,7 @@
 //! 每格多边形的 y 范围对齐到格高，作为实心区间加进高度场。这段很热，保持和上游一样的写法。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastRasterization.cpp（zlib）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
@@ -14,9 +15,9 @@ fn overlapBounds(a_min: V3, a_max: V3, b_min: V3, b_max: V3) bool {
 }
 
 /// 凸多边形（最多 12 个顶点）沿 axis = axis_offset 切成两半（上游 dividePoly）：out1 在 axis_offset 下面（差值 ≥ 0 的一侧）
-fn dividePoly(in: []const f32, n_in: usize, out1: []f32, n_out1: *usize, out2: []f32, n_out2: *usize, axis_offset: f32, axis: usize) void {
+fn dividePoly(in: []const Real, n_in: usize, out1: []Real, n_out1: *usize, out2: []Real, n_out2: *usize, axis_offset: Real, axis: usize) void {
     std.debug.assert(n_in <= 12);
-    var delta: [12]f32 = undefined;
+    var delta: [12]Real = undefined;
     for (0..n_in) |i| delta[i] = axis_offset - in[i * 3 + axis];
     var p1: usize = 0;
     var p2: usize = 0;
@@ -60,7 +61,7 @@ fn dividePoly(in: []const f32, n_in: usize, out1: []f32, n_out1: *usize, out2: [
 }
 
 /// 光栅化一个三角形（上游 rasterizeTri）
-fn rasterizeTri(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfield, inv_cs: f32, inv_ch: f32, flag_merge_threshold: i32) Allocator.Error!void {
+fn rasterizeTri(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfield, inv_cs: Real, inv_ch: Real, flag_merge_threshold: i32) Allocator.Error!void {
     const tri_min = @min(@min(v0, v1), v2);
     const tri_max = @max(@max(v0, v1), v2);
     // 碰不到高度场的跳过
@@ -76,11 +77,11 @@ fn rasterizeTri(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfie
     z0 = std.math.clamp(z0, -1, h - 1);
     z1 = std.math.clamp(z1, 0, h - 1);
 
-    var buf: [4][7 * 3]f32 = undefined;
-    var in: []f32 = &buf[0];
-    var in_row: []f32 = &buf[1];
-    var p1: []f32 = &buf[2];
-    var p2: []f32 = &buf[3];
+    var buf: [4][7 * 3]Real = undefined;
+    var in: []Real = &buf[0];
+    var in_row: []Real = &buf[1];
+    var p1: []Real = &buf[2];
+    var p2: []Real = &buf[3];
     in[0..3].* = v0;
     in[3..6].* = v1;
     in[6..9].* = v2;
@@ -90,9 +91,9 @@ fn rasterizeTri(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfie
     var z = z0;
     while (z <= z1) : (z += 1) {
         // 切出这一行，剩下的留给后面的行
-        const cell_z = hf.bmin[2] + @as(f32, @floatFromInt(z)) * cs;
+        const cell_z = hf.bmin[2] + @as(Real, @floatFromInt(z)) * cs;
         dividePoly(in, nv_in, in_row, &nv_row, p1, &nv_in, cell_z + cs, 2);
-        std.mem.swap([]f32, &in, &p1);
+        std.mem.swap([]Real, &in, &p1);
         if (nv_row < 3) continue;
         if (z < 0) continue;
 
@@ -114,9 +115,9 @@ fn rasterizeTri(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *Heightfie
         var x = x0;
         while (x <= x1) : (x += 1) {
             // 切出这一格
-            const cx = hf.bmin[0] + @as(f32, @floatFromInt(x)) * cs;
+            const cx = hf.bmin[0] + @as(Real, @floatFromInt(x)) * cs;
             dividePoly(in_row, nv2, p1, &nv, p2, &nv2, cx + cs, 0);
-            std.mem.swap([]f32, &in_row, &p2);
+            std.mem.swap([]Real, &in_row, &p2);
             if (nv < 3) continue;
             if (x < 0) continue;
 
@@ -148,7 +149,7 @@ pub fn rasterizeTriangle(gpa: Allocator, v0: V3, v1: V3, v2: V3, area: u8, hf: *
 }
 
 /// 光栅化带下标的三角形网格（上游 rcRasterizeTriangles）；flag_merge_threshold 一般是 walkable_climb
-pub fn rasterizeTriangles(gpa: Allocator, verts: []const f32, tris: []const i32, areas: []const u8, hf: *Heightfield, flag_merge_threshold: i32) Allocator.Error!void {
+pub fn rasterizeTriangles(gpa: Allocator, verts: []const Real, tris: []const i32, areas: []const u8, hf: *Heightfield, flag_merge_threshold: i32) Allocator.Error!void {
     const inv_cs = 1.0 / hf.cs;
     const inv_ch = 1.0 / hf.ch;
     for (areas, 0..) |a, i| {
@@ -163,7 +164,7 @@ test "光栅化：平放的四边形铺满一层" {
     const gpa = testing.allocator;
     var hf: Heightfield = try .init(gpa, 4, 4, .{ 0, 0, 0 }, .{ 4, 4, 4 }, 1, 0.5);
     defer hf.deinit(gpa);
-    const verts = [_]f32{ 0, 1, 0, 4, 1, 0, 4, 1, 4, 0, 1, 4 };
+    const verts = [_]Real{ 0, 1, 0, 4, 1, 0, 4, 1, 4, 0, 1, 4 };
     const tris = [_]i32{ 0, 2, 1, 0, 3, 2 };
     const areas = [_]u8{ hf_mod.walkable_area, hf_mod.walkable_area };
     try rasterizeTriangles(gpa, &verts, &tris, &areas, &hf, 1);

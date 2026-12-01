@@ -1,14 +1,15 @@
 //! 邻近格：角色按 xz 包围盒散列进格子，查一个范围里有哪些角色（上游 dtProximityGrid）。每帧清空重建。
 //! 移植自 recastnavigation 9f4ce64 DetourCrowd/Include/DetourProximityGrid.h、Source/DetourProximityGrid.cpp（zlib）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const Allocator = std.mem.Allocator;
 
 const Item = struct { id: u16, x: i16, y: i16, next: u16 };
 
 pub const ProximityGrid = struct {
-    cell_size: f32,
-    inv_cell_size: f32,
+    cell_size: Real,
+    inv_cell_size: Real,
     pool: []Item,
     pool_head: usize = 0,
     buckets: []u16,
@@ -16,7 +17,7 @@ pub const ProximityGrid = struct {
     bounds: [4]i32 = undefined,
 
     /// pool_size：最多几个（角色, 格子）对
-    pub fn init(gpa: Allocator, pool_size: usize, cell_size: f32) Allocator.Error!ProximityGrid {
+    pub fn init(gpa: Allocator, pool_size: usize, cell_size: Real) Allocator.Error!ProximityGrid {
         std.debug.assert(pool_size > 0 and cell_size > 0);
         const buckets = try gpa.alloc(u16, common.nextPow2(@intCast(pool_size)));
         errdefer gpa.free(buckets);
@@ -42,12 +43,12 @@ pub const ProximityGrid = struct {
         return @as(u32, @bitCast(h)) & (n - 1);
     }
 
-    fn cell(g: *const ProximityGrid, v: f32) i32 {
+    fn cell(g: *const ProximityGrid, v: Real) i32 {
         return @intFromFloat(@floor(v * g.inv_cell_size));
     }
 
     /// 角色 id 放进它包围盒盖到的格子（池满了就不放）
-    pub fn addItem(g: *ProximityGrid, id: u16, minx: f32, miny: f32, maxx: f32, maxy: f32) void {
+    pub fn addItem(g: *ProximityGrid, id: u16, minx: Real, miny: Real, maxx: Real, maxy: Real) void {
         const iminx = g.cell(minx);
         const iminy = g.cell(miny);
         const imaxx = g.cell(maxx);
@@ -68,7 +69,7 @@ pub const ProximityGrid = struct {
     }
 
     /// 范围里的角色（不重复，最多 ids.len 个）
-    pub fn queryItems(g: *const ProximityGrid, minx: f32, miny: f32, maxx: f32, maxy: f32, ids: []u16) usize {
+    pub fn queryItems(g: *const ProximityGrid, minx: Real, miny: Real, maxx: Real, maxy: Real, ids: []u16) usize {
         const iminx = g.cell(minx);
         const iminy = g.cell(miny);
         const imaxx = g.cell(maxx);

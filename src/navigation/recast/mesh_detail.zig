@@ -2,6 +2,7 @@
 //! 边上按 sample_dist 加点、里面按误差逐个加采样点，Delaunay 三角化，得到贴地的细节三角形（寻路时求高度用）。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastMeshDetail.cpp（zlib）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const mesh_mod = @import("mesh.zig");
@@ -9,7 +10,7 @@ const Allocator = std.mem.Allocator;
 const CompactHeightfield = hf_mod.CompactHeightfield;
 const PolyMesh = mesh_mod.PolyMesh;
 const List = std.ArrayList(i32);
-const flt_max = std.math.floatMax(f32);
+const flt_max = std.math.floatMax(Real);
 
 const unset_height: u16 = 0xffff;
 
@@ -18,7 +19,7 @@ pub const PolyMeshDetail = struct {
     /// 每个多边形 4 个数：顶点起点、顶点数、三角形起点、三角形数
     meshes: []u32 = &.{},
     /// 顶点 [3 × nverts]
-    verts: []f32 = &.{},
+    verts: []Real = &.{},
     /// 三角形 [4 × ntris]：3 个顶点（相对这个多边形的顶点起点）和边标志（每条边 2 位，detail_edge_boundary 是在多边形边上）
     tris: []u8 = &.{},
 
@@ -57,21 +58,21 @@ const HeightPatch = struct {
 };
 
 const vert = hf_mod.vert;
-fn pt3(pts: []const f32, i: i32) V3 {
+fn pt3(pts: []const Real, i: i32) V3 {
     return vert(pts, @intCast(i));
 }
-fn vdot2(a: V3, b: V3) f32 {
+fn vdot2(a: V3, b: V3) Real {
     return a[0] * b[0] + a[2] * b[2];
 }
-fn vdistSq2(p: V3, q: V3) f32 {
+fn vdistSq2(p: V3, q: V3) Real {
     const dx = q[0] - p[0];
     const dy = q[2] - p[2];
     return dx * dx + dy * dy;
 }
-fn vdist2(p: V3, q: V3) f32 {
+fn vdist2(p: V3, q: V3) Real {
     return @sqrt(vdistSq2(p, q));
 }
-fn vcross2(p1: V3, p2: V3, p3: V3) f32 {
+fn vcross2(p1: V3, p2: V3, p3: V3) Real {
     const u_1 = p2[0] - p1[0];
     const v_1 = p2[2] - p1[2];
     const u_2 = p3[0] - p1[0];
@@ -79,7 +80,7 @@ fn vcross2(p1: V3, p2: V3, p3: V3) f32 {
     return u_1 * v_2 - v_1 * u_2;
 }
 /// 外接圆（相对 p1 算，精度好些；共线时返回 false）
-fn circumCircle(p1: V3, p2: V3, p3: V3, c: *V3, r: *f32) bool {
+fn circumCircle(p1: V3, p2: V3, p3: V3, c: *V3, r: *Real) bool {
     const eps = 1e-6;
     const v1 = V3{ 0, 0, 0 };
     const v2 = p2 - p1;
@@ -102,7 +103,7 @@ fn circumCircle(p1: V3, p2: V3, p3: V3, c: *V3, r: *f32) bool {
 }
 
 /// 点在三角形的 xz 投影里时，到三角形的竖直距离；不在时 flt_max
-fn distPtTri(p: V3, a: V3, b: V3, c: V3) f32 {
+fn distPtTri(p: V3, a: V3, b: V3, c: V3) Real {
     const v0 = c - a;
     const v1 = b - a;
     const v2 = p - a;
@@ -124,7 +125,7 @@ fn distPtTri(p: V3, a: V3, b: V3, c: V3) f32 {
 }
 
 /// 点到线段距离的平方（3D）
-fn distancePtSeg(pt: V3, p: V3, q: V3) f32 {
+fn distancePtSeg(pt: V3, p: V3, q: V3) Real {
     const pqx = q[0] - p[0];
     const pqy = q[1] - p[1];
     const pqz = q[2] - p[2];
@@ -142,7 +143,7 @@ fn distancePtSeg(pt: V3, p: V3, q: V3) f32 {
 }
 
 /// 点到线段距离的平方（xz）
-fn distancePtSeg2d(pt: V3, p: V3, q: V3) f32 {
+fn distancePtSeg2d(pt: V3, p: V3, q: V3) Real {
     const pqx = q[0] - p[0];
     const pqz = q[2] - p[2];
     var dx = pt[0] - p[0];
@@ -157,8 +158,8 @@ fn distancePtSeg2d(pt: V3, p: V3, q: V3) f32 {
 }
 
 /// 点到三角网的最近竖直距离；投影不落在任何三角形里时 -1
-fn distToTriMesh(p: V3, verts: []const f32, tris: []const i32) f32 {
-    var dmin: f32 = flt_max;
+fn distToTriMesh(p: V3, verts: []const Real, tris: []const i32) Real {
+    var dmin: Real = flt_max;
     var i: usize = 0;
     while (i < tris.len) : (i += 4) {
         const va = pt3(verts, tris[i]);
@@ -172,8 +173,8 @@ fn distToTriMesh(p: V3, verts: []const f32, tris: []const i32) f32 {
 }
 
 /// 点到多边形边的 xz 距离（平方），在多边形里面时取负
-fn distToPoly(nvert: usize, verts: []const f32, p: V3) f32 {
-    var dmin: f32 = flt_max;
+fn distToPoly(nvert: usize, verts: []const Real, p: V3) Real {
+    var dmin: Real = flt_max;
     var c = false;
     var j = nvert - 1;
     for (0..nvert) |i| {
@@ -191,7 +192,7 @@ fn clampI(v: i32, mn: i32, mx: i32) i32 {
 }
 
 /// 采样点的高度（格单位）。格里没高度时按螺旋找最近一圈里高度最接近的（上游 getHeight）
-fn getHeight(fx: f32, fy: f32, fz: f32, ics: f32, ch: f32, radius: i32, hp: HeightPatch) u16 {
+fn getHeight(fx: Real, fy: Real, fz: Real, ics: Real, ch: Real, radius: i32, hp: HeightPatch) u16 {
     var ix: i32 = @intFromFloat(@floor(fx * ics + 0.01));
     var iz: i32 = @intFromFloat(@floor(fz * ics + 0.01));
     ix = clampI(ix - hp.xmin, 0, hp.width - 1);
@@ -207,7 +208,7 @@ fn getHeight(fx: f32, fy: f32, fz: f32, ics: f32, ch: f32, radius: i32, hp: Heig
     const max_iter = max_size * max_size - 1;
     var next_ring_iter_start: i32 = 8;
     var next_ring_iters: i32 = 16;
-    var dmin: f32 = flt_max;
+    var dmin: Real = flt_max;
     var i: i32 = 0;
     while (i < max_iter) : (i += 1) {
         const nx = ix + x;
@@ -215,7 +216,7 @@ fn getHeight(fx: f32, fy: f32, fz: f32, ics: f32, ch: f32, radius: i32, hp: Heig
         if (nx >= 0 and nz >= 0 and nx < hp.width and nz < hp.height) {
             const nh = hp.data[@intCast(nx + nz * hp.width)];
             if (nh != unset_height) {
-                const d = @abs(@as(f32, @floatFromInt(nh)) * ch - fy);
+                const d = @abs(@as(Real, @floatFromInt(nh)) * ch - fy);
                 if (d < dmin) {
                     h = nh;
                     dmin = d;
@@ -277,7 +278,7 @@ fn overlapSegSeg2d(a: V3, b: V3, c: V3, d: V3) bool {
     return false;
 }
 
-fn overlapEdges(pts: []const f32, edges: []const i32, nedges: usize, s1: i32, t1: i32) bool {
+fn overlapEdges(pts: []const Real, edges: []const i32, nedges: usize, s1: i32, t1: i32) bool {
     for (0..nedges) |i| {
         const s0 = edges[i * 4];
         const t0 = edges[i * 4 + 1];
@@ -289,7 +290,7 @@ fn overlapEdges(pts: []const f32, edges: []const i32, nedges: usize, s1: i32, t1
 }
 
 /// 补全边 e 左边的三角形：找左边外接圆最小的点（上游 completeFacet）
-fn completeFacet(pts: []const f32, npts: usize, edges: []i32, nedges: *usize, nfaces: *i32, e_in: usize) void {
+fn completeFacet(pts: []const Real, npts: usize, edges: []i32, nedges: *usize, nfaces: *i32, e_in: usize) void {
     const eps = 1e-5;
     const edge = edges[e_in * 4 ..];
     var s: i32 = undefined;
@@ -306,7 +307,7 @@ fn completeFacet(pts: []const f32, npts: usize, edges: []i32, nedges: *usize, nf
     // 边左边最好的点
     var pt: usize = npts;
     var c = V3{ 0, 0, 0 };
-    var r: f32 = -1;
+    var r: Real = -1;
     for (0..npts) |u| {
         const ui: i32 = @intCast(u);
         if (ui == s or ui == t) continue;
@@ -348,7 +349,7 @@ fn completeFacet(pts: []const f32, npts: usize, edges: []i32, nedges: *usize, nf
 }
 
 /// 给定外壳的 Delaunay 三角化（逐条边补全三角形；上游 delaunayHull）
-fn delaunayHull(gpa: Allocator, npts: usize, pts: []const f32, hull: []const i32, tris: *List, edges: *List) Allocator.Error!void {
+fn delaunayHull(gpa: Allocator, npts: usize, pts: []const Real, hull: []const i32, tris: *List, edges: *List) Allocator.Error!void {
     var nfaces: i32 = 0;
     var nedges: usize = 0;
     const max_edges = npts * 10;
@@ -409,13 +410,13 @@ fn delaunayHull(gpa: Allocator, npts: usize, pts: []const f32, hull: []const i32
 }
 
 /// 多边形的最小宽度（每条边到最远顶点的距离里取最小）
-fn polyMinExtent(verts: []const f32, nverts: usize) f32 {
-    var min_dist: f32 = flt_max;
+fn polyMinExtent(verts: []const Real, nverts: usize) Real {
+    var min_dist: Real = flt_max;
     for (0..nverts) |i| {
         const ni = (i + 1) % nverts;
         const p1 = vert(verts, i);
         const p2 = vert(verts, ni);
-        var max_edge_dist: f32 = 0;
+        var max_edge_dist: Real = 0;
         for (0..nverts) |j| {
             if (j == i or j == ni) continue;
             max_edge_dist = @max(max_edge_dist, distancePtSeg2d(vert(verts, j), p1, p2));
@@ -433,12 +434,12 @@ fn next(i: usize, n: usize) usize {
 }
 
 /// 没有内部点时外壳的三角化：从周长最短的耳朵开始，左右两头哪边三角形周长短就往哪边推（上游 triangulateHull）
-fn triangulateHull(gpa: Allocator, verts: []const f32, hull: []const i32, nin: usize, tris: *List) Allocator.Error!void {
+fn triangulateHull(gpa: Allocator, verts: []const Real, hull: []const i32, nin: usize, tris: *List) Allocator.Error!void {
     const nhull = hull.len;
     var start: usize = 0;
     var left: usize = 1;
     var right: usize = nhull - 1;
-    var dmin: f32 = flt_max;
+    var dmin: Real = flt_max;
     for (0..nhull) |i| {
         // 耳朵的中间顶点要是原多边形的顶点（别的是边上加的点）
         if (hull[i] >= nin) continue;
@@ -476,13 +477,13 @@ fn triangulateHull(gpa: Allocator, verts: []const f32, hull: []const i32, nin: u
 }
 
 /// 采样点的抖动（打破网格对称造成的坏三角形）
-fn jitterX(i: usize) f32 {
+fn jitterX(i: usize) Real {
     const h = (@as(u32, @truncate(i)) *% 0x8da6b343) & 0xffff;
-    return (@as(f32, @floatFromInt(h)) / 65535.0 * 2.0) - 1.0;
+    return (@as(Real, @floatFromInt(h)) / 65535.0 * 2.0) - 1.0;
 }
-fn jitterY(i: usize) f32 {
+fn jitterY(i: usize) Real {
     const h = (@as(u32, @truncate(i)) *% 0xd8163841) & 0xffff;
-    return (@as(f32, @floatFromInt(h)) / 65535.0 * 2.0) - 1.0;
+    return (@as(Real, @floatFromInt(h)) / 65535.0 * 2.0) - 1.0;
 }
 
 fn onHull(a: i32, b: i32, hull: []const i32) bool {
@@ -531,8 +532,8 @@ const Scratch = struct {
 };
 
 /// 一个多边形的细节网格（局部坐标；上游 buildPolyDetail）。返回顶点数，三角形在 scratch.tris
-fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32, sample_max_error: f32, height_search_radius: i32, chf: *const CompactHeightfield, hp: HeightPatch, verts: *[256 * 3]f32, scratch: *Scratch) Allocator.Error!usize {
-    var edge: [(max_verts_per_edge + 1) * 3]f32 = undefined;
+fn buildPolyDetail(gpa: Allocator, in: []const Real, nin: usize, sample_dist: Real, sample_max_error: Real, height_search_radius: i32, chf: *const CompactHeightfield, hp: HeightPatch, verts: *[256 * 3]Real, scratch: *Scratch) Allocator.Error!usize {
+    var edge: [(max_verts_per_edge + 1) * 3]Real = undefined;
     var hull: [max_verts]i32 = undefined;
     var nhull: usize = 0;
     var nverts = nin;
@@ -555,11 +556,11 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
             // 段的方向按字典序固定，否则相邻多边形采出来对不上
             if (@abs(vj[0] - vi[0]) < 1e-6) {
                 if (vj[2] > vi[2]) {
-                    std.mem.swap(*const [3]f32, &vj, &vi);
+                    std.mem.swap(*const [3]Real, &vj, &vi);
                     swapped = true;
                 }
             } else if (vj[0] > vi[0]) {
-                std.mem.swap(*const [3]f32, &vj, &vi);
+                std.mem.swap(*const [3]Real, &vj, &vi);
                 swapped = true;
             }
             // 沿边采样
@@ -572,12 +573,12 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
             if (nverts + nn >= max_verts) nn = max_verts - 1 - nverts;
             for (0..nn + 1) |k| {
                 // 自己定的：nn == 0（顶点满了）时上游是 0/0，这里取 0
-                const u: f32 = if (nn == 0) 0 else @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(nn));
+                const u: Real = if (nn == 0) 0 else @as(Real, @floatFromInt(k)) / @as(Real, @floatFromInt(nn));
                 const pos = edge[k * 3 ..][0..3];
                 pos[0] = vj[0] + dx * u;
                 pos[1] = vj[1] + dy * u;
                 pos[2] = vj[2] + dz * u;
-                pos[1] = @as(f32, @floatFromInt(getHeight(pos[0], pos[1], pos[2], ics, chf.ch, height_search_radius, hp))) * chf.ch;
+                pos[1] = @as(Real, @floatFromInt(getHeight(pos[0], pos[1], pos[2], ics, chf.ch, height_search_radius, hp))) * chf.ch;
             }
             // 简化采样点（误差大的留下）
             var idx: [max_verts_per_edge]usize = undefined;
@@ -590,7 +591,7 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
                 const b = idx[k + 1];
                 const va = vert(&edge, a);
                 const vb = vert(&edge, b);
-                var maxd: f32 = 0;
+                var maxd: Real = 0;
                 var maxi: ?usize = null;
                 for (a + 1..b) |m| {
                     const dev = distancePtSeg(vert(&edge, m), va, vb);
@@ -665,7 +666,7 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
         while (z < z1) : (z += 1) {
             var x = x0;
             while (x < x1) : (x += 1) {
-                const pt = V3{ @as(f32, @floatFromInt(x)) * sample_dist, (bmax[1] + bmin[1]) * 0.5, @as(f32, @floatFromInt(z)) * sample_dist };
+                const pt = V3{ @as(Real, @floatFromInt(x)) * sample_dist, (bmax[1] + bmin[1]) * 0.5, @as(Real, @floatFromInt(z)) * sample_dist };
                 // 离边太近的不要
                 if (distToPoly(nin, in, pt) > -sample_dist / 2) continue;
                 try samples.appendSlice(gpa, &.{ x, getHeight(pt[0], pt[1], pt[2], ics, chf.ch, height_search_radius, hp), z, 0 });
@@ -676,16 +677,16 @@ fn buildPolyDetail(gpa: Allocator, in: []const f32, nin: usize, sample_dist: f32
         for (0..nsamples) |_| {
             if (nverts >= max_verts) break;
             var bestpt = V3{ 0, 0, 0 };
-            var bestd: f32 = 0;
+            var bestd: Real = 0;
             var besti: ?usize = null;
             for (0..nsamples) |i| {
                 const s = samples.items[i * 4 ..];
                 if (s[3] != 0) continue; // 已经加了
                 // 采样位置抖一下，去掉网格对称造成的坏三角形
                 const pt = V3{
-                    @as(f32, @floatFromInt(s[0])) * sample_dist + jitterX(i) * cs * 0.1,
-                    @as(f32, @floatFromInt(s[1])) * chf.ch,
-                    @as(f32, @floatFromInt(s[2])) * sample_dist + jitterY(i) * cs * 0.1,
+                    @as(Real, @floatFromInt(s[0])) * sample_dist + jitterX(i) * cs * 0.1,
+                    @as(Real, @floatFromInt(s[1])) * chf.ch,
+                    @as(Real, @floatFromInt(s[2])) * sample_dist + jitterY(i) * cs * 0.1,
                 };
                 if (tris.items.len == 0) continue;
                 const d = distToTriMesh(pt, verts[0 .. nverts * 3], tris.items);
@@ -874,7 +875,7 @@ fn getHeightData(gpa: Allocator, chf: *const CompactHeightfield, poly: []const u
 
 /// 给多边形网格建细节网格（上游 rcBuildPolyMeshDetail）。sample_dist 是边上和内部采样的间距（0 不采），
 /// sample_max_error 是细节网格离高度场允许的最大误差
-pub fn buildPolyMeshDetail(gpa: Allocator, mesh: *const PolyMesh, chf: *const CompactHeightfield, sample_dist: f32, sample_max_error: f32) Allocator.Error!PolyMeshDetail {
+pub fn buildPolyMeshDetail(gpa: Allocator, mesh: *const PolyMesh, chf: *const CompactHeightfield, sample_dist: Real, sample_max_error: Real) Allocator.Error!PolyMeshDetail {
     var dmesh: PolyMeshDetail = .{};
     if (mesh.nverts == 0 or mesh.npolys == 0) return dmesh;
     const nvp = mesh.nvp;
@@ -886,14 +887,14 @@ pub fn buildPolyMeshDetail(gpa: Allocator, mesh: *const PolyMesh, chf: *const Co
 
     var scratch: Scratch = .{};
     defer scratch.deinit(gpa);
-    var verts: [256 * 3]f32 = undefined;
+    var verts: [256 * 3]Real = undefined;
     var npoly_verts: usize = 0;
     var maxhw: i32 = 0;
     var maxhh: i32 = 0;
 
     const bounds = try gpa.alloc([4]i32, mesh.npolys);
     defer gpa.free(bounds);
-    const poly = try gpa.alloc(f32, nvp * 3);
+    const poly = try gpa.alloc(Real, nvp * 3);
     defer gpa.free(poly);
 
     // 最大的多边形范围
@@ -927,7 +928,7 @@ pub fn buildPolyMeshDetail(gpa: Allocator, mesh: *const PolyMesh, chf: *const Co
     const vcap = npoly_verts + npoly_verts / 2;
     var out_meshes = try gpa.alloc(u32, mesh.npolys * 4);
     errdefer gpa.free(out_meshes);
-    var out_verts: std.ArrayList(f32) = try .initCapacity(gpa, vcap * 3);
+    var out_verts: std.ArrayList(Real) = try .initCapacity(gpa, vcap * 3);
     errdefer out_verts.deinit(gpa);
     var out_tris: std.ArrayList(u8) = try .initCapacity(gpa, vcap * 2 * 4);
     errdefer out_tris.deinit(gpa);
@@ -939,9 +940,9 @@ pub fn buildPolyMeshDetail(gpa: Allocator, mesh: *const PolyMesh, chf: *const Co
         for (p[0..nvp], 0..) |pv, j| {
             if (pv == hf_mod.mesh_null_idx) break;
             const v = mesh.verts[@as(usize, pv) * 3 ..];
-            poly[j * 3] = @as(f32, @floatFromInt(v[0])) * cs;
-            poly[j * 3 + 1] = @as(f32, @floatFromInt(v[1])) * ch;
-            poly[j * 3 + 2] = @as(f32, @floatFromInt(v[2])) * cs;
+            poly[j * 3] = @as(Real, @floatFromInt(v[0])) * cs;
+            poly[j * 3 + 1] = @as(Real, @floatFromInt(v[1])) * ch;
+            poly[j * 3 + 2] = @as(Real, @floatFromInt(v[2])) * cs;
             npoly += 1;
         }
         // 多边形范围里的高度
@@ -985,7 +986,7 @@ pub fn mergePolyMeshDetails(gpa: Allocator, meshes: []const *const PolyMeshDetai
     errdefer out.deinit(gpa);
     out.meshes = try gpa.alloc(u32, max_meshes);
     out.tris = try gpa.alloc(u8, max_tris_n);
-    out.verts = try gpa.alloc(f32, max_verts_n);
+    out.verts = try gpa.alloc(Real, max_verts_n);
     var nm: usize = 0;
     var nv: usize = 0;
     var nt: usize = 0;

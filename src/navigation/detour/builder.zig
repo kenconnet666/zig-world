@@ -5,6 +5,7 @@
 //! 和上游不同（自己定的）：BV 树的划分用稳定排序（上游 qsort 不稳定，相同坐标的多边形顺序和平台有关）；
 //! 输入用切片，数量从切片长度来；不做字节序转换（只用这台机器）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("common.zig");
 const nm = @import("nav_mesh.zig");
 const Allocator = std.mem.Allocator;
@@ -23,11 +24,11 @@ pub const CreateParams = struct {
     nvp: usize,
     /// 细节网格（可选）：每个多边形 4 个数 [顶点起点, 顶点数, 三角形起点, 三角形数]
     detail_meshes: ?[]const u32 = null,
-    detail_verts: []const f32 = &.{},
+    detail_verts: []const Real = &.{},
     detail_tris: []const u8 = &.{},
     /// 离网连接（可选）：端点 [ax ay az bx by bz] × 个数
-    off_mesh_con_verts: []const f32 = &.{},
-    off_mesh_con_rad: []const f32 = &.{},
+    off_mesh_con_verts: []const Real = &.{},
+    off_mesh_con_rad: []const Real = &.{},
     off_mesh_con_flags: []const u16 = &.{},
     off_mesh_con_areas: []const u8 = &.{},
     /// 0 是只能从 A 到 B，offmesh_con_bidir 是双向
@@ -39,11 +40,11 @@ pub const CreateParams = struct {
     tile_layer: i32 = 0,
     bmin: V3,
     bmax: V3,
-    walkable_height: f32,
-    walkable_radius: f32,
-    walkable_climb: f32,
-    cs: f32,
-    ch: f32,
+    walkable_height: Real,
+    walkable_radius: Real,
+    walkable_climb: Real,
+    cs: Real,
+    ch: Real,
     /// 建 BV 树（分层的网格一般不用）
     build_bv_tree: bool = true,
 
@@ -111,7 +112,7 @@ fn subdivide(items: []BVItem, imin: usize, imax: usize, cur_node: *usize, nodes:
     node.i = -@as(i32, @intCast(cur_node.* - icur));
 }
 
-fn quantize(v: f32) u16 {
+fn quantize(v: Real) u16 {
     const i: i32 = @intFromFloat(v);
     return @intCast(std.math.clamp(i, 0, 0xffff));
 }
@@ -149,8 +150,8 @@ fn createBVTree(gpa: Allocator, params: CreateParams, nodes: []nm.BVNode) Alloca
                 }
             }
             // y 换成 cs 的单位
-            it.bmin[1] = @intFromFloat(@floor(@as(f32, @floatFromInt(it.bmin[1])) * params.ch / params.cs));
-            it.bmax[1] = @intFromFloat(@ceil(@as(f32, @floatFromInt(it.bmax[1])) * params.ch / params.cs));
+            it.bmin[1] = @intFromFloat(@floor(@as(Real, @floatFromInt(it.bmin[1])) * params.ch / params.cs));
+            it.bmax[1] = @intFromFloat(@ceil(@as(Real, @floatFromInt(it.bmax[1])) * params.ch / params.cs));
         }
     }
     var cur_node: usize = 0;
@@ -190,7 +191,7 @@ fn polyVertCount(p: []const u16, nvp: usize) usize {
 }
 
 /// 建瓦片数据（上游 dtCreateNavMeshData）。返回的数据用 gpa 分配，交给 NavMesh.addTile
-pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) u8 {
+pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(8) u8 {
     const nvp = params.nvp;
     const poly_count = params.polyCount();
     const vert_count = params.vertCount();
@@ -206,8 +207,8 @@ pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) 
     var off_mesh_con_link_count: usize = 0;
     if (off_mesh_con_count > 0) {
         // 紧的高度范围，筛掉碰不到网格的起点
-        var hmin: f32 = common.flt_max;
-        var hmax: f32 = -common.flt_max;
+        var hmin: Real = common.flt_max;
+        var hmax: Real = -common.flt_max;
         if (params.detail_verts.len > 0) {
             for (0..params.detail_verts.len / 3) |i| {
                 const h = params.detail_verts[i * 3 + 1];
@@ -216,7 +217,7 @@ pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) 
             }
         } else {
             for (0..vert_count) |i| {
-                const h = params.bmin[1] + @as(f32, @floatFromInt(params.verts[i * 3 + 1])) * params.ch;
+                const h = params.bmin[1] + @as(Real, @floatFromInt(params.verts[i * 3 + 1])) * params.ch;
                 hmin = @min(hmin, h);
                 hmax = @max(hmax, h);
             }
@@ -297,7 +298,7 @@ pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) 
         .bv_quant_factor = 1.0 / params.cs,
     };
     const layout = nm.DataLayout.of(header_value);
-    const data = try gpa.alignedAlloc(u8, .@"4", layout.total());
+    const data = try gpa.alignedAlloc(u8, .@"8", layout.total());
     errdefer gpa.free(data);
     @memset(data, 0);
 
@@ -313,9 +314,9 @@ pub fn createNavMeshData(gpa: Allocator, params: CreateParams) Error![]align(4) 
     // 顶点：网格的
     for (0..vert_count) |i| {
         const iv = params.verts[i * 3 ..][0..3];
-        tile.verts[i * 3] = params.bmin[0] + @as(f32, @floatFromInt(iv[0])) * params.cs;
-        tile.verts[i * 3 + 1] = params.bmin[1] + @as(f32, @floatFromInt(iv[1])) * params.ch;
-        tile.verts[i * 3 + 2] = params.bmin[2] + @as(f32, @floatFromInt(iv[2])) * params.cs;
+        tile.verts[i * 3] = params.bmin[0] + @as(Real, @floatFromInt(iv[0])) * params.cs;
+        tile.verts[i * 3 + 1] = params.bmin[1] + @as(Real, @floatFromInt(iv[1])) * params.ch;
+        tile.verts[i * 3 + 2] = params.bmin[2] + @as(Real, @floatFromInt(iv[2])) * params.cs;
     }
     // 离网连接的
     var n: usize = 0;

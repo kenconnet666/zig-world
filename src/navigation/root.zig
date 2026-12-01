@@ -1,4 +1,8 @@
 //! navigation：导航（recastnavigation 的 Zig 移植，docs/design/navigation.md）。
+const real = @import("real.zig");
+/// 导航的浮点类型和向量（双精度，docs/design/precision.md）
+pub const Real = real.Real;
+pub const V3 = real.V3;
 pub const recast = @import("recast/root.zig");
 pub const detour = @import("detour/root.zig");
 pub const crowd = @import("crowd/root.zig");

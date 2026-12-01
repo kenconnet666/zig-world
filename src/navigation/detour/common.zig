@@ -1,33 +1,34 @@
-//! Detour 的向量和几何小工具（上游 DetourCommon）。向量是引擎的 `math.Vec3`（`@Vector(3, f32)`，用户 2026-12-01 定；点积这类按分量写明顺序、不用 @reduce，结果和以前逐位一样）；顶点数组是 `[]f32`（每 3 个一组），用 `vert` 取。
-//! 运算的顺序和上游一样（不合并乘加），和 C++ 版对照时 f32 结果能逐位比。
+//! Detour 的向量和几何小工具（上游 DetourCommon）。向量是引擎的 `math.Vec3`（`@Vector(3, Real)`，用户 2026-12-01 定；点积这类按分量写明顺序、不用 @reduce，结果和以前逐位一样）；顶点数组是 `[]Real`（每 3 个一组），用 `vert` 取。
+//! 运算的顺序和上游一样（不合并乘加），和 C++ 版对照时 Real 结果能逐位比。
 //! 移植自 recastnavigation 9f4ce64 Detour/Include/DetourCommon.h、Detour/Source/DetourCommon.cpp（zlib）。
 const std = @import("std");
 
-pub const V3 = @import("math").Vec3;
-pub const flt_max = std.math.floatMax(f32);
+pub const Real = @import("../real.zig").Real;
+pub const V3 = @import("../real.zig").V3;
+pub const flt_max = std.math.floatMax(Real);
 
 /// 第 i 个分量（i 是运行时的值时用；向量只能用编译期的下标）
-pub fn comp(v: V3, i: usize) f32 {
-    const a: [3]f32 = v;
+pub fn comp(v: V3, i: usize) Real {
+    const a: [3]Real = v;
     return a[i];
 }
 
 /// 顶点数组里第 i 个顶点
-pub fn vert(verts: []const f32, i: usize) V3 {
+pub fn vert(verts: []const Real, i: usize) V3 {
     return verts[i * 3 ..][0..3].*;
 }
 
 pub fn vcross(v1: V3, v2: V3) V3 {
     return .{ v1[1] * v2[2] - v1[2] * v2[1], v1[2] * v2[0] - v1[0] * v2[2], v1[0] * v2[1] - v1[1] * v2[0] };
 }
-pub fn vdot(v1: V3, v2: V3) f32 {
+pub fn vdot(v1: V3, v2: V3) Real {
     return v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2];
 }
 /// v1 + v2 * s
-pub fn vmad(v1: V3, v2: V3, s: f32) V3 {
+pub fn vmad(v1: V3, v2: V3, s: Real) V3 {
     return .{ v1[0] + v2[0] * s, v1[1] + v2[1] * s, v1[2] + v2[2] * s };
 }
-pub fn vlerp(v1: V3, v2: V3, t: f32) V3 {
+pub fn vlerp(v1: V3, v2: V3, t: Real) V3 {
     return .{ v1[0] + (v2[0] - v1[0]) * t, v1[1] + (v2[1] - v1[1]) * t, v1[2] + (v2[2] - v1[2]) * t };
 }
 pub fn vadd(v1: V3, v2: V3) V3 {
@@ -36,7 +37,7 @@ pub fn vadd(v1: V3, v2: V3) V3 {
 pub fn vsub(v1: V3, v2: V3) V3 {
     return .{ v1[0] - v2[0], v1[1] - v2[1], v1[2] - v2[2] };
 }
-pub fn vscale(v: V3, t: f32) V3 {
+pub fn vscale(v: V3, t: Real) V3 {
     return .{ v[0] * t, v[1] * t, v[2] * t };
 }
 pub fn vmin(a: V3, b: V3) V3 {
@@ -45,25 +46,25 @@ pub fn vmin(a: V3, b: V3) V3 {
 pub fn vmax(a: V3, b: V3) V3 {
     return .{ @max(a[0], b[0]), @max(a[1], b[1]), @max(a[2], b[2]) };
 }
-pub fn vlen(v: V3) f32 {
+pub fn vlen(v: V3) Real {
     return @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
-pub fn vlenSqr(v: V3) f32 {
+pub fn vlenSqr(v: V3) Real {
     return v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
 }
-pub fn vdist(v1: V3, v2: V3) f32 {
+pub fn vdist(v1: V3, v2: V3) Real {
     return @sqrt(vdistSqr(v1, v2));
 }
-pub fn vdistSqr(v1: V3, v2: V3) f32 {
+pub fn vdistSqr(v1: V3, v2: V3) Real {
     const dx = v2[0] - v1[0];
     const dy = v2[1] - v1[1];
     const dz = v2[2] - v1[2];
     return dx * dx + dy * dy + dz * dz;
 }
-pub fn vdist2D(v1: V3, v2: V3) f32 {
+pub fn vdist2D(v1: V3, v2: V3) Real {
     return @sqrt(vdist2DSqr(v1, v2));
 }
-pub fn vdist2DSqr(v1: V3, v2: V3) f32 {
+pub fn vdist2DSqr(v1: V3, v2: V3) Real {
     const dx = v2[0] - v1[0];
     const dz = v2[2] - v1[2];
     return dx * dx + dz * dz;
@@ -83,16 +84,16 @@ pub fn visfinite(v: V3) bool {
 pub fn visfinite2D(v: V3) bool {
     return std.math.isFinite(v[0]) and std.math.isFinite(v[2]);
 }
-pub fn vdot2D(u: V3, v: V3) f32 {
+pub fn vdot2D(u: V3, v: V3) Real {
     return u[0] * v[0] + u[2] * v[2];
 }
 /// xz 平面上的垂直积（uz·vx − ux·vz）
-pub fn vperp2D(u: V3, v: V3) f32 {
+pub fn vperp2D(u: V3, v: V3) Real {
     return u[2] * v[0] - u[0] * v[2];
 }
 
 /// 三角形 ABC 在 xz 平面上的有向面积的两倍（正：C 在 AB 左边、按 Detour 的绕向）
-pub fn triArea2D(a: V3, b: V3, c: V3) f32 {
+pub fn triArea2D(a: V3, b: V3, c: V3) Real {
     const abx = b[0] - a[0];
     const abz = b[2] - a[2];
     const acx = c[0] - a[0];
@@ -153,7 +154,7 @@ pub fn closestPtPointTriangle(p: V3, a: V3, b: V3, c: V3) V3 {
 }
 
 /// p 在三角形的 xz 投影里时，三角形在那里的高度
-pub fn closestHeightPointTriangle(p: V3, a: V3, b: V3, c: V3) ?f32 {
+pub fn closestHeightPointTriangle(p: V3, a: V3, b: V3, c: V3) ?Real {
     const eps = 1e-6;
     const v0 = vsub(c, a);
     const v1 = vsub(b, a);
@@ -172,10 +173,10 @@ pub fn closestHeightPointTriangle(p: V3, a: V3, b: V3, c: V3) ?f32 {
     return null;
 }
 
-pub const SegPolyHit = struct { tmin: f32, tmax: f32, seg_min: i32, seg_max: i32 };
+pub const SegPolyHit = struct { tmin: Real, tmax: Real, seg_min: i32, seg_max: i32 };
 
 /// 线段 p0-p1 和凸多边形在 xz 平面上的相交区间（Cyrus-Beck）；不相交时 null
-pub fn intersectSegmentPoly2D(p0: V3, p1: V3, verts: []const f32, nverts: usize) ?SegPolyHit {
+pub fn intersectSegmentPoly2D(p0: V3, p1: V3, verts: []const Real, nverts: usize) ?SegPolyHit {
     const eps = 0.000001;
     var r: SegPolyHit = .{ .tmin = 0, .tmax = 1, .seg_min = -1, .seg_max = -1 };
     const dir = vsub(p1, p0);
@@ -211,12 +212,12 @@ pub fn intersectSegmentPoly2D(p0: V3, p1: V3, verts: []const f32, nverts: usize)
     return r;
 }
 
-fn vperpXZ(a: V3, b: V3) f32 {
+fn vperpXZ(a: V3, b: V3) Real {
     return a[0] * b[2] - a[2] * b[0];
 }
 
 /// 两条线段（直线）在 xz 平面上的交点参数；平行时 null
-pub fn intersectSegSeg2D(ap: V3, aq: V3, bp: V3, bq: V3) ?struct { s: f32, t: f32 } {
+pub fn intersectSegSeg2D(ap: V3, aq: V3, bp: V3, bq: V3) ?struct { s: Real, t: Real } {
     const u = vsub(aq, ap);
     const v = vsub(bq, bp);
     const w = vsub(ap, bp);
@@ -226,7 +227,7 @@ pub fn intersectSegSeg2D(ap: V3, aq: V3, bp: V3, bq: V3) ?struct { s: f32, t: f3
 }
 
 /// 点在凸多边形里（xz 平面）
-pub fn pointInPolygon(pt: V3, verts: []const f32, nverts: usize) bool {
+pub fn pointInPolygon(pt: V3, verts: []const Real, nverts: usize) bool {
     var c = false;
     var j = nverts - 1;
     for (0..nverts) |i| {
@@ -239,7 +240,7 @@ pub fn pointInPolygon(pt: V3, verts: []const f32, nverts: usize) bool {
 }
 
 /// 点在多边形里吗，顺便算到每条边（j 是边 j→j+1）的距离平方和参数
-pub fn distancePtPolyEdgesSqr(pt: V3, verts: []const f32, nverts: usize, ed: []f32, et: []f32) bool {
+pub fn distancePtPolyEdgesSqr(pt: V3, verts: []const Real, nverts: usize, ed: []Real, et: []Real) bool {
     var c = false;
     var j = nverts - 1;
     for (0..nverts) |i| {
@@ -253,7 +254,7 @@ pub fn distancePtPolyEdgesSqr(pt: V3, verts: []const f32, nverts: usize, ed: []f
 }
 
 /// 点到线段的 xz 距离平方，t 是最近点在线段上的参数
-pub fn distancePtSegSqr2D(pt: V3, p: V3, q: V3, t: *f32) f32 {
+pub fn distancePtSegSqr2D(pt: V3, p: V3, q: V3, t: *Real) Real {
     const pqx = q[0] - p[0];
     const pqz = q[2] - p[2];
     var dx = pt[0] - p[0];
@@ -268,14 +269,14 @@ pub fn distancePtSegSqr2D(pt: V3, p: V3, q: V3, t: *f32) f32 {
 }
 
 /// 多边形顶点的平均值
-pub fn calcPolyCenter(idx: []const u16, verts: []const f32) V3 {
+pub fn calcPolyCenter(idx: []const u16, verts: []const Real) V3 {
     var tc: V3 = .{ 0, 0, 0 };
     for (idx) |i| tc = vadd(tc, vert(verts, i));
-    const s = 1.0 / @as(f32, @floatFromInt(idx.len));
+    const s = 1.0 / @as(Real, @floatFromInt(idx.len));
     return vscale(tc, s);
 }
 
-fn projectPoly(axis: V3, poly: []const f32, npoly: usize) [2]f32 {
+fn projectPoly(axis: V3, poly: []const Real, npoly: usize) [2]Real {
     var rmin = vdot2D(axis, vert(poly, 0));
     var rmax = rmin;
     for (1..npoly) |i| {
@@ -287,9 +288,9 @@ fn projectPoly(axis: V3, poly: []const f32, npoly: usize) [2]f32 {
 }
 
 /// 两个凸多边形在 xz 平面上重叠吗（分离轴）
-pub fn overlapPolyPoly2D(polya: []const f32, npolya: usize, polyb: []const f32, npolyb: usize) bool {
+pub fn overlapPolyPoly2D(polya: []const Real, npolya: usize, polyb: []const Real, npolyb: usize) bool {
     const eps = 1e-4;
-    for ([2][]const f32{ polya, polyb }, [2]usize{ npolya, npolyb }) |poly, npoly| {
+    for ([2][]const Real{ polya, polyb }, [2]usize{ npolya, npolyb }) |poly, npoly| {
         var j = npoly - 1;
         for (0..npoly) |i| {
             defer j = i;
@@ -332,8 +333,9 @@ pub fn ilog2(v_in: u32) u32 {
     return r;
 }
 
-pub fn align4(x: usize) usize {
-    return (x + 3) & ~@as(usize, 3);
+/// 向上取到 8 的倍数（瓦片数据各段的对齐；坐标是 f64）
+pub fn align8(x: usize) usize {
+    return (x + 7) & ~@as(usize, 7);
 }
 
 /// 相对的那一边（8 个方向）
@@ -342,17 +344,17 @@ pub fn oppositeTile(side: u32) u32 {
 }
 
 /// 凸多边形里按面积均匀分布的随机点（s、t 是 [0,1) 的随机数；areas 是临时数组，长度 ≥ npts）
-pub fn randomPointInConvexPoly(pts: []const f32, npts: usize, areas: []f32, s: f32, t: f32) V3 {
+pub fn randomPointInConvexPoly(pts: []const Real, npts: usize, areas: []Real, s: Real, t: Real) V3 {
     // 各个扇形三角形的面积
-    var areasum: f32 = 0.0;
+    var areasum: Real = 0.0;
     for (2..npts) |i| {
         areas[i] = triArea2D(vert(pts, 0), vert(pts, i - 1), vert(pts, i));
         areasum += @max(0.001, areas[i]);
     }
     // 按面积选三角形
     const thr = s * areasum;
-    var acc: f32 = 0.0;
-    var u: f32 = 1.0;
+    var acc: Real = 0.0;
+    var u: Real = 1.0;
     var tri = npts - 1;
     for (2..npts) |i| {
         const dacc = areas[i];
@@ -379,5 +381,5 @@ test "common：ilog2 / nextPow2 / 三角形最近点" {
     try std.testing.expectEqual(@as(u32, 0), ilog2(1));
     const c = closestPtPointTriangle(.{ 0.25, 5, 0.25 }, .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 0, 1 });
     try std.testing.expectEqual(V3{ 0.25, 0, 0.25 }, c);
-    try std.testing.expectEqual(@as(?f32, 2), closestHeightPointTriangle(.{ 0.2, 0, 0.2 }, .{ 0, 2, 0 }, .{ 0, 2, 1 }, .{ 1, 2, 0 }));
+    try std.testing.expectEqual(@as(?Real, 2), closestHeightPointTriangle(.{ 0.2, 0, 0.2 }, .{ 0, 2, 0 }, .{ 0, 2, 1 }, .{ 1, 2, 0 }));
 }

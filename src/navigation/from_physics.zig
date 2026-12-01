@@ -3,7 +3,8 @@
 //! 之后每次 `update` 和上次比较哪些物体加了、删了、挪了、换了形状，只重建它们前后包围盒（加上瓦片边框）盖到的瓦片。
 //!
 //! 自己定的：
-//! - 物理是双精度世界坐标，导航是单精度：三角形都减去 `origin`（大世界时设成这片区域的中心）；
+//! - 导航和物理的世界位置都是双精度（docs/design/precision.md）：形状的三角形先在形状本地（只旋转）用单精度算，
+//!   再加上双精度的质心位置，大世界里不丢精度；
 //! - 每次 update 重新取全部静态三角形（比起建瓦片很便宜），瓦片网格（原点、行列数）变了就整个重建；
 //! - 区域按坡度标（pipeline 的默认），多边形标志都是 1。
 const std = @import("std");
@@ -12,11 +13,19 @@ const core = @import("core");
 const physics = @import("physics");
 const dt = @import("detour/root.zig");
 const pipeline = @import("pipeline.zig");
+const real = @import("real.zig");
 const Allocator = std.mem.Allocator;
+const Real = real.Real;
+const V3 = real.V3;
 const Vec3 = math.Vec3;
 const Vec3d = math.Vec3d;
 const Quat = math.Quat;
-const Aabb = math.Aabb;
+
+/// 世界坐标的包围盒（双精度）
+const Bounds = struct {
+    min: V3 = @splat(std.math.floatMax(Real)),
+    max: V3 = @splat(-std.math.floatMax(Real)),
+};
 const Bodies = physics.body.Bodies;
 const BodyId = physics.BodyId;
 const Shape = physics.shape.Shape;
@@ -28,16 +37,14 @@ pub const Options = struct {
     settings: pipeline.Settings = .{},
     /// 只取这些对象层的静态物体；null 是全部静态物体
     layers: ?[]const ObjectLayer = null,
-    /// 导航坐标的原点（世界坐标）
-    origin: Vec3d = .{ 0, 0, 0 },
 };
 
-/// 一个静态物体上次的样子（比较有没有变）和它的三角形在导航坐标里的包围盒
+/// 一个静态物体上次的样子（比较有没有变）和它的三角形的包围盒
 const Entry = struct {
     shape: *const Shape,
     position_com: Vec3d,
     rotation: Quat,
-    bounds: Aabb,
+    bounds: Bounds,
 };
 
 /// 由物理世界的静态几何建、按变化局部重建的导航网格
@@ -46,7 +53,7 @@ pub const PhysicsNavMesh = struct {
     options: Options,
     nav: ?dt.NavMesh = null,
     build: ?pipeline.TiledBuild = null,
-    verts: std.ArrayList(f32) = .empty,
+    verts: std.ArrayList(Real) = .empty,
     tris: std.ArrayList(i32) = .empty,
     entries: std.AutoHashMapUnmanaged(BodyId, Entry) = .empty,
 
@@ -85,14 +92,15 @@ pub const PhysicsNavMesh = struct {
             const v = bodies.view(@intCast(i)) orelse continue;
             if (!self.wanted(v)) continue;
             tri_buf.clearRetainingCapacity();
-            const pos: Vec3 = math.cast(f32, v.position_com - self.options.origin);
-            try v.shape.triangles(gpa, math.Mat4.fromTrs(pos, v.rotation, @splat(1)), @splat(1), &tri_buf);
-            var bounds: Aabb = .{ .min = @splat(std.math.floatMax(f32)), .max = @splat(-std.math.floatMax(f32)) };
+            // 形状本地只旋转（单精度的相对量），再加双精度的质心位置
+            try v.shape.triangles(gpa, math.Mat4.fromTrs(@splat(0), v.rotation, @splat(1)), @splat(1), &tri_buf);
+            var bounds: Bounds = .{};
             const base: i32 = @intCast(self.verts.items.len / 3);
             try self.verts.ensureUnusedCapacity(gpa, tri_buf.items.len * 3);
             try self.tris.ensureUnusedCapacity(gpa, tri_buf.items.len);
-            for (tri_buf.items, 0..) |p, k| {
-                const a: [3]f32 = p;
+            for (tri_buf.items, 0..) |local, k| {
+                const p: V3 = v.position_com + math.cast(f64, local);
+                const a: [3]Real = p;
                 self.verts.appendSliceAssumeCapacity(&a);
                 self.tris.appendAssumeCapacity(base + @as(i32, @intCast(k)));
                 bounds.min = @min(bounds.min, p);
@@ -129,7 +137,7 @@ pub const PhysicsNavMesh = struct {
         var fresh: std.AutoHashMapUnmanaged(BodyId, Entry) = .empty;
         defer fresh.deinit(gpa);
         // 先看有没有变（不取三角形）
-        var changed: std.ArrayList(Aabb) = .empty;
+        var changed: std.ArrayList(Bounds) = .empty;
         defer changed.deinit(gpa);
         var any = false;
         var seen: usize = 0;
@@ -179,8 +187,8 @@ pub const PhysicsNavMesh = struct {
         self.build.?.deinit();
         self.build = new_build;
         const b = &self.build.?;
-        const border = @as(f32, @floatFromInt(b.cfg.border_size)) * b.cfg.cs;
-        const tcs = @as(f32, @floatFromInt(b.settings.tile_size)) * b.cfg.cs;
+        const border = @as(Real, @floatFromInt(b.cfg.border_size)) * b.cfg.cs;
+        const tcs = @as(Real, @floatFromInt(b.settings.tile_size)) * b.cfg.cs;
         var dirty = try gpa.alloc(bool, b.tileCount());
         defer gpa.free(dirty);
         @memset(dirty, false);
@@ -206,13 +214,13 @@ pub const PhysicsNavMesh = struct {
     fn rebuildTiles(self: *PhysicsNavMesh, tiles: []const u32, pool: ?*core.TaskPool) Error!void {
         const gpa = self.gpa;
         const b = &self.build.?;
-        const results = try gpa.alloc(Error!?[]align(4) u8, tiles.len);
+        const results = try gpa.alloc(Error!?[]align(8) u8, tiles.len);
         defer gpa.free(results);
         const Ctx = struct {
             b: *const pipeline.TiledBuild,
             gpa: Allocator,
             tiles: []const u32,
-            results: []Error!?[]align(4) u8,
+            results: []Error!?[]align(8) u8,
             fn run(c: @This(), begin: usize, end: usize, _: u32) void {
                 for (begin..end) |k| {
                     const i = c.tiles[k];
@@ -326,25 +334,25 @@ test "从物理世界建导航网格：静态地面和箱子建出网格，动�
             const b = full.navMesh().?.tileAt(tx, ty, 0);
             try testing.expectEqual(a == null, b == null);
             if (a) |ta| {
-                try testing.expectEqualSlices(f32, ta.verts, b.?.verts);
+                try testing.expectEqualSlices(Real, ta.verts, b.?.verts);
                 try testing.expectEqual(ta.polys.len, b.?.polys.len);
             }
         }
     }
 }
 
-fn pathLength(q: *dt.Query, a: Vec3, b: Vec3) !f32 {
+fn pathLength(q: *dt.Query, a: V3, b: V3) !Real {
     const filter: dt.QueryFilter = .{};
-    const ext: Vec3 = .{ 1, 2, 1 };
+    const ext: V3 = .{ 1, 2, 1 };
     const na = try q.findNearestPoly(a, ext, &filter);
     const nb = try q.findNearestPoly(b, ext, &filter);
     try testing.expect(na.ref != 0 and nb.ref != 0);
     var path: [256]dt.PolyRef = undefined;
     const pr = try q.findPath(na.ref, nb.ref, na.pt, nb.pt, &filter, &path);
     try testing.expect(!pr.detail.partial_result);
-    var pts: [64]Vec3 = undefined;
+    var pts: [64]V3 = undefined;
     const sp = try q.findStraightPath(na.pt, nb.pt, path[0..pr.count], .{ .points = &pts }, 0);
-    var len: f32 = 0;
+    var len: Real = 0;
     for (1..sp.count) |i| len += dt.common.vdist(pts[i - 1], pts[i]);
     return len;
 }

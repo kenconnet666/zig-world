@@ -9,6 +9,7 @@ const dc = nav.crowd;
 const tc = nav.tile_cache;
 const util = nav.testing;
 const V3 = dt.V3;
+const Real = nav.Real;
 
 const runs = 5;
 const gpa = std.heap.c_allocator;
@@ -32,6 +33,14 @@ fn setup() !void {
     var rng: util.Lcg = .{ .state = 4321 };
     for (&pairs) |*p| p.* = .{ try q.findRandomPoint(&filter, &rng), try q.findRandomPoint(&filter, &rng) };
     for (&crowd_starts) |*p| p.* = .{ try q.findRandomPoint(&filter, &rng), try q.findRandomPoint(&filter, &rng) };
+    var bytes: usize = 0;
+    var coord_bytes: usize = 0;
+    for (query_nav.tiles) |*t| {
+        if (t.header == null) continue;
+        bytes += t.data.len;
+        coord_bytes += (t.verts.len + t.detail_verts.len) * @sizeOf(Real);
+    }
+    std.debug.print("nav_test 的瓦片数据 {d} KB（其中顶点和细节顶点 {d} KB）\n", .{ bytes / 1024, coord_bytes / 1024 });
 }
 
 fn tiles(parallel: bool) !usize {
@@ -72,7 +81,7 @@ fn crowd() !usize {
     var cr = try dc.Crowd.init(gpa, crowd_starts.len, 0.72, &query_nav);
     defer cr.deinit();
     for (&crowd_starts, 0..) |s, i| {
-        const fi: f32 = @floatFromInt(i % 3);
+        const fi: Real = @floatFromInt(i % 3);
         const radius = 0.6 * (0.8 + 0.2 * fi);
         const idx = cr.addAgent(s[0].pt, .{
             .radius = radius,
@@ -105,7 +114,7 @@ fn tileCache() !usize {
         defer navmesh.deinit();
         var cache = try tc.TileCache(tc.fastlz.Compressor, util.WalkFlags).init(gpa, build.tileCacheParams(4, 128), .{}, .{});
         defer cache.deinit();
-        var layers: std.ArrayList([]align(4) u8) = .empty;
+        var layers: std.ArrayList([]align(8) u8) = .empty;
         defer layers.deinit(gpa);
         var ty: i32 = 0;
         while (ty < build.th) : (ty += 1) {

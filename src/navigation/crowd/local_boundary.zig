@@ -1,6 +1,7 @@
 //! 局部边界：角色附近的墙段（最多 8 段，按距离排），给避让当障碍用（上游 dtLocalBoundary）。
 //! 移植自 recastnavigation 9f4ce64 DetourCrowd/Include/DetourLocalBoundary.h、Source/DetourLocalBoundary.cpp（zlib）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const dt_query = @import("../detour/query.zig");
@@ -14,7 +15,7 @@ pub const Segment = struct {
     /// 起点和终点
     s: [2]V3,
     /// 距离平方（裁剪用）
-    d: f32,
+    d: Real,
 };
 
 pub const LocalBoundary = struct {
@@ -29,7 +30,7 @@ pub const LocalBoundary = struct {
     }
 
     /// 按距离插进去（满了时最远的挤掉）
-    fn addSegment(b: *LocalBoundary, dist: f32, s: [2]V3) void {
+    fn addSegment(b: *LocalBoundary, dist: Real, s: [2]V3) void {
         var at: usize = undefined;
         if (b.nsegs == 0) {
             at = 0;
@@ -53,7 +54,7 @@ pub const LocalBoundary = struct {
     }
 
     /// 以 pos 为中心重新收集：局部邻域里的多边形、它们的墙段里离得够近的
-    pub fn update(b: *LocalBoundary, ref: PolyRef, pos: V3, collision_query_range: f32, query: *dt_query.Query, filter: *const dt_query.QueryFilter) void {
+    pub fn update(b: *LocalBoundary, ref: PolyRef, pos: V3, collision_query_range: Real, query: *dt_query.Query, filter: *const dt_query.QueryFilter) void {
         const max_segs_per_poly = nm.verts_per_polygon * 3;
         if (ref == 0) {
             b.reset();
@@ -69,7 +70,7 @@ pub const LocalBoundary = struct {
             const nsegs = if (query.polyWallSegments(p, filter, &segs, null)) |r| r.count else |_| 0;
             for (segs[0..nsegs]) |s| {
                 // 太远的不要
-                var tseg: f32 = undefined;
+                var tseg: Real = undefined;
                 const dist_sqr = common.distancePtSegSqr2D(pos, s[0], s[1], &tseg);
                 if (dist_sqr > collision_query_range * collision_query_range) continue;
                 b.addSegment(dist_sqr, s);

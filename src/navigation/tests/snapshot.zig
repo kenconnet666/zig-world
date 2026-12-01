@@ -2,6 +2,7 @@
 //!（当时和 C++ 版逐位一致，见 docs/design/navigation.md），之后改了算法、结果一变就会失败。
 //! 有意改变结果时（修上游的问题等）重算：失败时会打印实际值，确认改动是对的再抄进 `expected`，原因写进提交说明。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const dt = @import("../detour/root.zig");
 const dc = @import("../crowd/root.zig");
 const tc = @import("../tile_cache/root.zig");
@@ -22,15 +23,16 @@ const Snapshot = struct {
     tile_cache: u64,
 };
 
-/// 2026-12-01 删对照层前算的（各部分当时都和 C++ 版逐位一致）。
-/// 同日 BV 树不再多留一个节点：只有 tiles 变了（数据少 16 字节），查询、群体、TileCache（不建 BV 树）的结果没变
+/// 最早的一组是 2026-12-01 删对照层前算的（各部分当时都和 C++ 版逐位一致）；同日 BV 树少一个节点（只变了 tiles）；
+/// 同日坐标换 f64（docs/design/precision.md），全部重算。换前换后比过：三个网格的多边形数、顶点数、300 对随机点的
+/// 寻路成功数都一样，路径总长相对差百万分之五（undulating 的随机点按面积累加选，精度变了选到的点对不同）
 const expected = [_]Snapshot{
-    .{ .tiles = 0x5aae4ba56e8515d, .queries = 0xc44da1461b834d60, .crowd = 0x7eb560699b9446aa, .tile_cache = 0xd60ff9789da147b2 }, // dungeon
-    .{ .tiles = 0xc787125e8922d263, .queries = 0xf187b91f2c465017, .crowd = 0xc9f5e835280bec4c, .tile_cache = 0xb57e85074522ae32 }, // nav_test
-    .{ .tiles = 0xdd6a3a8373c43862, .queries = 0xa37768ea0d604e50, .crowd = 0x2ce37655f55d7952, .tile_cache = 0xe6e663cdad2c60ab }, // undulating
+    .{ .tiles = 0x377c99961ec252cf, .queries = 0x4d4cca34cb500f78, .crowd = 0xa9385c98db5c4c44, .tile_cache = 0x284e678d992935c3 }, // dungeon
+    .{ .tiles = 0x40fb734db4754210, .queries = 0x84f56bb6a1085cd5, .crowd = 0xb783d5c47f3ee1f0, .tile_cache = 0x4edf934a7df331a8 }, // nav_test
+    .{ .tiles = 0x4400bb2670bc36f2, .queries = 0xd521b6680fdfbeeb, .crowd = 0x5460ca69aa56e497, .tile_cache = 0x912bd9cac1122a94 }, // undulating
 };
 
-/// 按值的字节累进哈希（数、数组、向量、它们的切片）。向量先转成数组：`@Vector(3, f32)` 占 16 字节，多出的 4 字节内容不定
+/// 按值的字节累进哈希（数、数组、向量、它们的切片）。向量先转成数组：`@Vector(3, Real)` 按 4 个分量占地方，多出来的那个内容不定
 const Hasher = struct {
     h: std.hash.Wyhash = .init(0),
 
@@ -114,7 +116,7 @@ fn hashCrowd(gpa: Allocator, nav: *const dt.NavMesh) !u64 {
     for (0..48) |i| {
         const start = try q.findRandomPoint(&filter, &rng);
         const goal = try q.findRandomPoint(&filter, &rng);
-        const fi: f32 = @floatFromInt(i % 3);
+        const fi: Real = @floatFromInt(i % 3);
         const radius = 0.6 * (0.8 + 0.2 * fi);
         const idx = crowd.addAgent(start.pt, .{
             .radius = radius,
@@ -148,7 +150,7 @@ fn hashTileCache(gpa: Allocator, m: *const util.Mesh) !u64 {
     const Cache = tc.TileCache(tc.fastlz.Compressor, util.WalkFlags);
     var cache = try Cache.init(gpa, build.tileCacheParams(4, 64), .{}, .{});
     defer cache.deinit();
-    var layers: std.ArrayList([]align(4) u8) = .empty;
+    var layers: std.ArrayList([]align(8) u8) = .empty;
     defer {
         for (layers.items) |l| gpa.free(l);
         layers.deinit(gpa);

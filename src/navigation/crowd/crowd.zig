@@ -5,6 +5,7 @@
 //!
 //! 和上游不同（自己定的）：初始化失败走 Zig 错误；角色序号用 usize、找不到空位返回 null；过滤器数组直接是字段。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const dt_query = @import("../detour/query.zig");
@@ -34,7 +35,7 @@ pub const Neighbour = struct {
     /// 邻居在群体里的序号
     idx: usize,
     /// 距离平方（xz）
-    dist: f32,
+    dist: Real,
 };
 
 pub const AgentState = enum { invalid, walking, offmesh };
@@ -54,16 +55,16 @@ pub const UpdateFlags = packed struct(u8) {
 };
 
 pub const AgentParams = struct {
-    radius: f32,
-    height: f32,
-    max_acceleration: f32,
-    max_speed: f32,
+    radius: Real,
+    height: Real,
+    max_acceleration: Real,
+    max_speed: Real,
     /// 多近的东西才参与转向
-    collision_query_range: f32,
+    collision_query_range: Real,
     /// 走廊抄近路的射线长度
-    path_optimization_range: f32,
+    path_optimization_range: Real,
     /// 分离的力度
-    separation_weight: f32,
+    separation_weight: Real,
     update_flags: UpdateFlags,
     obstacle_avoidance_type: u8 = 0,
     query_filter_type: u8 = 0,
@@ -78,10 +79,10 @@ pub const Agent = struct {
     corridor: PathCorridor,
     boundary: LocalBoundary = .{},
     /// 距上次优化走廊的时间
-    topology_opt_time: f32 = 0,
+    topology_opt_time: Real = 0,
     neis: [max_neighbours]Neighbour = undefined,
     nneis: usize = 0,
-    desired_speed: f32 = 0,
+    desired_speed: Real = 0,
     /// 当前位置
     npos: V3 = .{ 0, 0, 0 },
     /// 解穿透时累计的位移
@@ -104,7 +105,7 @@ pub const Agent = struct {
     target_pathq_ref: path_queue.Ref = path_queue.invalid,
     /// 正在重新规划
     target_replan: bool = false,
-    target_replan_time: f32 = 0,
+    target_replan_time: Real = 0,
 };
 
 const AgentAnimation = struct {
@@ -113,8 +114,8 @@ const AgentAnimation = struct {
     start_pos: V3 = .{ 0, 0, 0 },
     end_pos: V3 = .{ 0, 0, 0 },
     poly_ref: PolyRef = 0,
-    t: f32 = 0,
-    tmax: f32 = 0,
+    t: Real = 0,
+    tmax: Real = 0,
 };
 
 /// 调试信息（idx 那个角色的抄近路射线和避让采样）
@@ -125,12 +126,12 @@ pub const DebugInfo = struct {
     vod: ?*avoidance.DebugData = null,
 };
 
-fn tween(t: f32, t0: f32, t1: f32) f32 {
+fn tween(t: Real, t0: Real, t1: Real) Real {
     return std.math.clamp((t - t0) / (t1 - t0), 0.0, 1.0);
 }
 
 /// 速度按最大加速度朝 nvel 变，再积分位置
-fn integrate(ag: *Agent, dt: f32) void {
+fn integrate(ag: *Agent, dt: Real) void {
     const max_delta = ag.params.max_acceleration * dt;
     var dv = common.vsub(ag.nvel, ag.vel);
     const ds = common.vlen(dv);
@@ -139,13 +140,13 @@ fn integrate(ag: *Agent, dt: f32) void {
     if (common.vlen(ag.vel) > 0.0001) ag.npos = common.vmad(ag.npos, ag.vel, dt) else ag.vel = .{ 0, 0, 0 };
 }
 
-fn overOffmeshConnection(ag: *const Agent, radius: f32) bool {
+fn overOffmeshConnection(ag: *const Agent, radius: Real) bool {
     if (ag.ncorners == 0) return false;
     if (ag.corner_flags[ag.ncorners - 1] & dt_query.straightpath_offmesh_connection == 0) return false;
     return common.vdist2DSqr(ag.npos, ag.corner_verts[ag.ncorners - 1]) < radius * radius;
 }
 
-fn distanceToGoal(ag: *const Agent, range: f32) f32 {
+fn distanceToGoal(ag: *const Agent, range: Real) Real {
     if (ag.ncorners == 0) return range;
     if (ag.corner_flags[ag.ncorners - 1] & dt_query.straightpath_end != 0) return @min(common.vdist2D(ag.npos, ag.corner_verts[ag.ncorners - 1]), range);
     return range;
@@ -174,7 +175,7 @@ fn calcStraightSteerDirection(ag: *const Agent) V3 {
 }
 
 /// 按距离插进邻居列表（满了时最远的挤掉）
-fn addNeighbour(idx: usize, dist: f32, neis: []Neighbour, nneis: usize) usize {
+fn addNeighbour(idx: usize, dist: Real, neis: []Neighbour, nneis: usize) usize {
     const max_neis = neis.len;
     var at: usize = undefined;
     if (nneis == 0) {
@@ -231,13 +232,13 @@ pub const Crowd = struct {
     path_result: []PolyRef,
     agent_placement_half_extents: V3,
     filters: [max_query_filter_type]QueryFilter = @splat(.{}),
-    max_agent_radius: f32,
+    max_agent_radius: Real,
     velocity_sample_count: usize = 0,
     /// 局部搜索用（节点池不用大）
     query: Query,
 
     /// max_agent_radius：加进来的角色半径都不超过它
-    pub fn init(gpa: Allocator, max_agents: usize, max_agent_radius: f32, nav: *const nm.NavMesh) dt_query.Error!Crowd {
+    pub fn init(gpa: Allocator, max_agents: usize, max_agent_radius: Real, nav: *const nm.NavMesh) dt_query.Error!Crowd {
         var grid = try ProximityGrid.init(gpa, max_agents * 4, max_agent_radius * 3);
         errdefer grid.deinit(gpa);
         var obstacle_query = try avoidance.ObstacleAvoidanceQuery.init(gpa, 6, 8);
@@ -523,7 +524,7 @@ pub const Crowd = struct {
         }
     }
 
-    fn updateTopologyOptimization(c: *Crowd, agents: []*Agent, dt: f32) void {
+    fn updateTopologyOptimization(c: *Crowd, agents: []*Agent, dt: Real) void {
         if (agents.len == 0) return;
         const opt_time_thr = 0.5; // 秒
         const opt_max_agents = 1;
@@ -542,7 +543,7 @@ pub const Crowd = struct {
         }
     }
 
-    fn checkPathValidity(c: *Crowd, agents: []*Agent, dt: f32) void {
+    fn checkPathValidity(c: *Crowd, agents: []*Agent, dt: Real) void {
         const check_lookahead = 10;
         const target_replan_delay = 1.0; // 秒
         for (agents) |ag| {
@@ -603,7 +604,7 @@ pub const Crowd = struct {
         }
     }
 
-    fn neighbours(c: *Crowd, pos: V3, height: f32, range: f32, skip: *const Agent, result: []Neighbour, agents: []*Agent) usize {
+    fn neighbours(c: *Crowd, pos: V3, height: Real, range: Real, skip: *const Agent, result: []Neighbour, agents: []*Agent) usize {
         var n: usize = 0;
         const max_neis = 32;
         var ids: [max_neis]u16 = undefined;
@@ -623,7 +624,7 @@ pub const Crowd = struct {
     }
 
     /// 推进 dt 秒（上游 update）
-    pub fn update(c: *Crowd, dt: f32, debug: ?*DebugInfo) void {
+    pub fn update(c: *Crowd, dt: Real, debug: ?*DebugInfo) void {
         c.velocity_sample_count = 0;
         const debug_idx: ?usize = if (debug) |d| d.idx else null;
         const agents = c.active_agents[0..c.activeAgents(c.active_agents)];
@@ -718,7 +719,7 @@ pub const Crowd = struct {
                 const separation_dist = ag.params.collision_query_range;
                 const inv_separation_dist = 1.0 / separation_dist;
                 const separation_weight = ag.params.separation_weight;
-                var w: f32 = 0;
+                var w: Real = 0;
                 var disp: V3 = .{ 0, 0, 0 };
                 for (ag.neis[0..ag.nneis]) |nb| {
                     const nei = &c.agents[nb.idx];
@@ -782,7 +783,7 @@ pub const Crowd = struct {
                 const idx0 = c.agentIndex(ag);
                 if (ag.state != .walking) continue;
                 ag.disp = .{ 0, 0, 0 };
-                var w: f32 = 0;
+                var w: Real = 0;
                 for (ag.neis[0..ag.nneis]) |nb| {
                     const nei = &c.agents[nb.idx];
                     const idx1 = c.agentIndex(nei);

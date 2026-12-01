@@ -9,6 +9,7 @@
 //! - 失败走 Zig 错误；障碍是带标签的联合。
 //! - `buildNavMeshTile` 的瓦片序号检查用 `>=`（上游 `>`，序号等于 maxTiles 时越界读）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const Allocator = std.mem.Allocator;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
@@ -31,15 +32,15 @@ pub const Error = Allocator.Error || nm.Error || layer_mod.Error || layer_mesh.E
 
 pub const Params = struct {
     orig: V3,
-    cs: f32,
-    ch: f32,
+    cs: Real,
+    ch: Real,
     /// 一个瓦片多少格
     width: i32,
     height: i32,
-    walkable_height: f32,
-    walkable_radius: f32,
-    walkable_climb: f32,
-    max_simplification_error: f32,
+    walkable_height: Real,
+    walkable_radius: Real,
+    walkable_climb: Real,
+    max_simplification_error: Real,
     max_tiles: usize,
     max_obstacles: usize,
 };
@@ -48,7 +49,7 @@ pub const CompressedTile = struct {
     /// 改动计数，编号里带着它（旧编号就失效了）
     salt: u32 = 1,
     /// 压缩数据（开头是层的头）；空的是没用的槽
-    data: []align(4) u8 = &.{},
+    data: []align(8) u8 = &.{},
     owns_data: bool = false,
     next: ?*CompressedTile = null,
 
@@ -60,10 +61,10 @@ pub const CompressedTile = struct {
 pub const ObstacleState = enum(u8) { empty, processing, processed, removing };
 
 pub const Shape = union(enum) {
-    cylinder: struct { pos: V3, radius: f32, height: f32 },
+    cylinder: struct { pos: V3, radius: Real, height: Real },
     box: struct { bmin: V3, bmax: V3 },
     /// 绕 y 转的盒子；rot_aux 见 layer.orientedBoxRotAux
-    oriented_box: struct { center: V3, half_extents: V3, rot_aux: [2]f32 },
+    oriented_box: struct { center: V3, half_extents: V3, rot_aux: [2]Real },
 
     /// 包围盒（转过的盒子按外接圆算）
     pub fn bounds(s: Shape) [2]V3 {
@@ -265,7 +266,7 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         }
 
         /// 加一层的压缩数据（layer.buildCompressed 建的）。owns_data：由缓存释放
-        pub fn addTile(c: *Self, data: []align(4) u8, owns_data: bool) Error!TileRef {
+        pub fn addTile(c: *Self, data: []align(8) u8, owns_data: bool) Error!TileRef {
             if (data.len < layer_mod.header_size) return error.InvalidParam;
             const h = layer_mod.headerOf(data);
             if (h.magic != layer_mod.magic) return error.WrongMagic;
@@ -284,7 +285,7 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         }
 
         /// 去掉一层；数据不归缓存管时返回它
-        pub fn removeTile(c: *Self, ref: TileRef) Error!?[]align(4) u8 {
+        pub fn removeTile(c: *Self, ref: TileRef) Error!?[]align(8) u8 {
             if (ref == 0) return error.InvalidParam;
             const idx = c.decodeTileIdTile(ref);
             if (idx >= c.tiles.len) return error.InvalidParam;
@@ -302,7 +303,7 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
                 }
                 prev = t;
             }
-            var result: ?[]align(4) u8 = null;
+            var result: ?[]align(8) u8 = null;
             if (tile.owns_data) c.gpa.free(tile.data) else result = tile.data;
             tile.data = &.{};
             tile.owns_data = false;
@@ -318,8 +319,8 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         pub fn tightTileBounds(c: *const Self, h: *const LayerHeader) [2]V3 {
             const cs = c.params.cs;
             return .{
-                .{ h.bmin[0] + @as(f32, @floatFromInt(h.minx)) * cs, h.bmin[1], h.bmin[2] + @as(f32, @floatFromInt(h.miny)) * cs },
-                .{ h.bmin[0] + @as(f32, @floatFromInt(@as(i32, h.maxx) + 1)) * cs, h.bmax[1], h.bmin[2] + @as(f32, @floatFromInt(@as(i32, h.maxy) + 1)) * cs },
+                .{ h.bmin[0] + @as(Real, @floatFromInt(h.minx)) * cs, h.bmin[1], h.bmin[2] + @as(Real, @floatFromInt(h.miny)) * cs },
+                .{ h.bmin[0] + @as(Real, @floatFromInt(@as(i32, h.maxx) + 1)) * cs, h.bmax[1], h.bmin[2] + @as(Real, @floatFromInt(@as(i32, h.maxy) + 1)) * cs },
             };
         }
 
@@ -328,8 +329,8 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
             const max_tiles = 32;
             var tiles: [max_tiles]TileRef = undefined;
             var n: usize = 0;
-            const tw = @as(f32, @floatFromInt(c.params.width)) * c.params.cs;
-            const th = @as(f32, @floatFromInt(c.params.height)) * c.params.cs;
+            const tw = @as(Real, @floatFromInt(c.params.width)) * c.params.cs;
+            const th = @as(Real, @floatFromInt(c.params.height)) * c.params.cs;
             const tx0: i32 = @intFromFloat(@floor((bmin[0] - c.params.orig[0]) / tw));
             const tx1: i32 = @intFromFloat(@floor((bmax[0] - c.params.orig[0]) / tw));
             const ty0: i32 = @intFromFloat(@floor((bmin[2] - c.params.orig[2]) / th));
@@ -366,7 +367,7 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         }
 
         /// 圆柱障碍（pos 是底面中心）；下一次 update 起生效
-        pub fn addObstacle(c: *Self, pos: V3, radius: f32, height: f32) Error!ObstacleRef {
+        pub fn addObstacle(c: *Self, pos: V3, radius: Real, height: Real) Error!ObstacleRef {
             return c.addObstacleShape(.{ .cylinder = .{ .pos = pos, .radius = radius, .height = height } });
         }
 
@@ -375,7 +376,7 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         }
 
         /// 绕 y 转 y_radians 的盒子
-        pub fn addOrientedBoxObstacle(c: *Self, center: V3, half_extents: V3, y_radians: f32) Error!ObstacleRef {
+        pub fn addOrientedBoxObstacle(c: *Self, center: V3, half_extents: V3, y_radians: Real) Error!ObstacleRef {
             return c.addObstacleShape(.{ .oriented_box = .{ .center = center, .half_extents = half_extents, .rot_aux = layer_mod.orientedBoxRotAux(y_radians) } });
         }
 

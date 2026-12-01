@@ -5,16 +5,17 @@
 //! 和上游不同（自己定的）：分配器显式传；位域拆成普通字段（区间的高 13 位、区域 6 位、连接 24 位，取值范围不变）；
 //! 没有 rcContext（出错走 Zig 的错误）。
 const std = @import("std");
-/// 向量（引擎的 `math.Vec3`）；顶点数组是 `[]f32`（每 3 个一组），用 `vert` 取
-pub const V3 = @import("math").Vec3;
+/// 向量（引擎的 `math.Vec3`）；顶点数组是 `[]Real`（每 3 个一组），用 `vert` 取
+pub const Real = @import("../real.zig").Real;
+pub const V3 = @import("../real.zig").V3;
 
 /// 顶点数组里第 i 个顶点
-pub fn vert(verts: []const f32, i: usize) V3 {
+pub fn vert(verts: []const Real, i: usize) V3 {
     return verts[i * 3 ..][0..3].*;
 }
 const Allocator = std.mem.Allocator;
 
-pub const pi: f32 = 3.14159265;
+pub const pi: Real = 3.14159265;
 
 /// 建导航网格的参数（上游 rcConfig；单位：vx 是格，wu 是世界单位）
 pub const Config = struct {
@@ -27,13 +28,13 @@ pub const Config = struct {
     /// 场四周不可走的边框宽度（格）
     border_size: i32 = 0,
     /// xz 平面上的格边长（wu）
-    cs: f32 = 0,
+    cs: Real = 0,
     /// y 方向的格高（wu）
-    ch: f32 = 0,
+    ch: Real = 0,
     bmin: V3 = .{ 0, 0, 0 },
     bmax: V3 = .{ 0, 0, 0 },
     /// 可走的最大坡度（度，0 ≤ 值 < 90）
-    walkable_slope_angle: f32 = 0,
+    walkable_slope_angle: Real = 0,
     /// 地面到「天花板」至少多高才算可走（格，≥ 3）
     walkable_height: i32 = 0,
     /// 能跨上去的最大台阶高（格）
@@ -43,7 +44,7 @@ pub const Config = struct {
     /// 网格边界上轮廓边的最大长度（格）
     max_edge_len: i32 = 0,
     /// 简化后的轮廓边离原始轮廓的最大偏差（格）
-    max_simplification_error: f32 = 0,
+    max_simplification_error: Real = 0,
     /// 孤岛区域至少多少格
     min_region_area: i32 = 0,
     /// 格数少于这个的区域尽量合并到大区域
@@ -51,9 +52,9 @@ pub const Config = struct {
     /// 轮廓转多边形时每个多边形最多几个顶点（≥ 3）
     max_verts_per_poly: i32 = 0,
     /// 细节网格的采样间距（只管高度；0 或 ≥ 0.9，wu）
-    detail_sample_dist: f32 = 0,
+    detail_sample_dist: Real = 0,
     /// 细节网格离高度场数据的最大偏差（wu）
-    detail_sample_max_error: f32 = 0,
+    detail_sample_max_error: Real = 0,
 };
 
 /// 区间高度的位数和最大值
@@ -80,8 +81,8 @@ pub const Heightfield = struct {
     height: i32,
     bmin: V3,
     bmax: V3,
-    cs: f32,
-    ch: f32,
+    cs: Real,
+    ch: Real,
     /// 每列第一个区间 [width * height]
     spans: []?*Span,
     /// 区间池（成块分配，用空闲链表复用）
@@ -89,7 +90,7 @@ pub const Heightfield = struct {
     freelist: ?*Span = null,
 
     /// 新的空高度场（上游 rcCreateHeightfield）
-    pub fn init(gpa: Allocator, size_x: i32, size_z: i32, bmin: V3, bmax: V3, cs: f32, ch: f32) Allocator.Error!Heightfield {
+    pub fn init(gpa: Allocator, size_x: i32, size_z: i32, bmin: V3, bmax: V3, cs: Real, ch: Real) Allocator.Error!Heightfield {
         const spans = try gpa.alloc(?*Span, @intCast(size_x * size_z));
         @memset(spans, null);
         return .{ .width = size_x, .height = size_z, .bmin = bmin, .bmax = bmax, .cs = cs, .ch = ch, .spans = spans };
@@ -208,8 +209,8 @@ pub const CompactHeightfield = struct {
     max_regions: u16 = 0,
     bmin: V3,
     bmax: V3,
-    cs: f32,
-    ch: f32,
+    cs: Real,
+    ch: Real,
     cells: []CompactCell,
     spans: []CompactSpan,
     /// 到边界的距离（建距离场后才有）
@@ -260,7 +261,7 @@ pub const CompactHeightfield = struct {
             .spans = spans,
             .areas = areas,
         };
-        chf.bmax[1] += @as(f32, @floatFromInt(walkable_height)) * hf.ch;
+        chf.bmax[1] += @as(Real, @floatFromInt(walkable_height)) * hf.ch;
 
         const max_height = 0xffff;
         var cur: u32 = 0;
@@ -365,7 +366,7 @@ pub fn dirForOffset(ox: i32, oz: i32) i32 {
 }
 
 /// 顶点的包围盒（上游 rcCalcBounds）
-pub fn calcBounds(verts: []const f32) struct { bmin: V3, bmax: V3 } {
+pub fn calcBounds(verts: []const Real) struct { bmin: V3, bmax: V3 } {
     var bmin: V3 = verts[0..3].*;
     var bmax: V3 = verts[0..3].*;
     var i: usize = 3;
@@ -379,7 +380,7 @@ pub fn calcBounds(verts: []const f32) struct { bmin: V3, bmax: V3 } {
 }
 
 /// 包围盒按格边长分成多少格（上游 rcCalcGridSize）
-pub fn calcGridSize(bmin: V3, bmax: V3, cs: f32) struct { x: i32, z: i32 } {
+pub fn calcGridSize(bmin: V3, bmax: V3, cs: Real) struct { x: i32, z: i32 } {
     return .{ .x = @intFromFloat((bmax[0] - bmin[0]) / cs + 0.5), .z = @intFromFloat((bmax[2] - bmin[2]) / cs + 0.5) };
 }
 
@@ -395,7 +396,7 @@ fn triNormal(v0: V3, v1: V3, v2: V3) V3 {
 }
 
 /// 坡度小于 walkable_slope_angle 的三角形标成 walkable_area，其余不动（上游 rcMarkWalkableTriangles）
-pub fn markWalkableTriangles(walkable_slope_angle: f32, verts: []const f32, tris: []const i32, areas: []u8) void {
+pub fn markWalkableTriangles(walkable_slope_angle: Real, verts: []const Real, tris: []const i32, areas: []u8) void {
     const thr = @cos(walkable_slope_angle / 180.0 * pi);
     for (areas, 0..) |*a, i| {
         const t = tris[3 * i ..][0..3];
@@ -405,7 +406,7 @@ pub fn markWalkableTriangles(walkable_slope_angle: f32, verts: []const f32, tris
 }
 
 /// 坡度不小于 walkable_slope_angle 的三角形标成 null_area，其余不动（上游 rcClearUnwalkableTriangles）
-pub fn clearUnwalkableTriangles(walkable_slope_angle: f32, verts: []const f32, tris: []const i32, areas: []u8) void {
+pub fn clearUnwalkableTriangles(walkable_slope_angle: Real, verts: []const Real, tris: []const i32, areas: []u8) void {
     const thr = @cos(walkable_slope_angle / 180.0 * pi);
     for (areas, 0..) |*a, i| {
         const t = tris[3 * i ..][0..3];

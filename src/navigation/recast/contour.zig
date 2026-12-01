@@ -6,6 +6,7 @@
 //! 接洞时查相交传对角线自己的顶点（上游误传了 diags[i]，i 是洞的序号，可能读到没初始化的项；这个参数是冗余的，
 //! 和端点相接的边本来就靠相等判断跳过）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const V3 = hf_mod.V3;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
@@ -36,12 +37,12 @@ pub const ContourSet = struct {
     conts: std.ArrayList(Contour) = .empty,
     bmin: V3,
     bmax: V3,
-    cs: f32,
-    ch: f32,
+    cs: Real,
+    ch: Real,
     width: i32,
     height: i32,
     border_size: i32,
-    max_error: f32,
+    max_error: Real,
 
     pub fn deinit(cset: *ContourSet, gpa: Allocator) void {
         for (cset.conts.items) |c| {
@@ -166,11 +167,11 @@ fn walkContour(gpa: Allocator, x_in: i32, y_in: i32, i_in: usize, chf: *const Co
 }
 
 /// 点到线段距离的平方（上游 distancePtSeg）
-fn distancePtSeg(x: i32, z: i32, px: i32, pz: i32, qx: i32, qz: i32) f32 {
-    const pqx: f32 = @floatFromInt(qx - px);
-    const pqz: f32 = @floatFromInt(qz - pz);
-    var dx: f32 = @floatFromInt(x - px);
-    var dz: f32 = @floatFromInt(z - pz);
+fn distancePtSeg(x: i32, z: i32, px: i32, pz: i32, qx: i32, qz: i32) Real {
+    const pqx: Real = @floatFromInt(qx - px);
+    const pqz: Real = @floatFromInt(qz - pz);
+    var dx: Real = @floatFromInt(x - px);
+    var dz: Real = @floatFromInt(z - pz);
     const d = pqx * pqx + pqz * pqz;
     var t = pqx * dx + pqz * dz;
     if (d > 0) t /= d;
@@ -179,8 +180,8 @@ fn distancePtSeg(x: i32, z: i32, px: i32, pz: i32, qx: i32, qz: i32) f32 {
     } else if (t > 1) {
         t = 1;
     }
-    dx = @as(f32, @floatFromInt(px)) + t * pqx - @as(f32, @floatFromInt(x));
-    dz = @as(f32, @floatFromInt(pz)) + t * pqz - @as(f32, @floatFromInt(z));
+    dx = @as(Real, @floatFromInt(px)) + t * pqx - @as(Real, @floatFromInt(x));
+    dz = @as(Real, @floatFromInt(pz)) + t * pqz - @as(Real, @floatFromInt(z));
     return dx * dx + dz * dz;
 }
 
@@ -191,7 +192,7 @@ fn insertPoint(gpa: Allocator, simplified: *std.ArrayList(i32), i: usize, points
 
 /// 简化轮廓（上游 simplifyContour）：先留下区域变化的点（没有时取左下、右上两个点），再不断加偏差最大的原始点直到都在误差内，
 /// 然后拆开太长的边；最后每个点的第 4 个数换成邻居区域和标志
-fn simplifyContour(gpa: Allocator, points: []const i32, simplified: *std.ArrayList(i32), max_error: f32, max_edge_len: i32, build_flags: i32) Allocator.Error!void {
+fn simplifyContour(gpa: Allocator, points: []const i32, simplified: *std.ArrayList(i32), max_error: Real, max_edge_len: i32, build_flags: i32) Allocator.Error!void {
     const pn = points.len / 4;
     var has_connections = false;
     var k: usize = 0;
@@ -251,7 +252,7 @@ fn simplifyContour(gpa: Allocator, points: []const i32, simplified: *std.ArrayLi
         var bx = simplified.items[ii * 4];
         var bz = simplified.items[ii * 4 + 2];
         const bi: usize = @intCast(simplified.items[ii * 4 + 3]);
-        var maxd: f32 = 0;
+        var maxd: Real = 0;
         var maxi: i32 = -1;
         var ci: usize = undefined;
         var cinc: usize = undefined;
@@ -527,7 +528,7 @@ fn mergeRegionHoles(gpa: Allocator, conts: []Contour, outline_idx: usize, holes:
 
 /// 从紧凑高度场的区域建轮廓（上游 rcBuildContours）。max_error：简化后的边离原始轮廓的最大偏差（wu）；
 /// max_edge_len：边界边的最大长度（格，0 不限）；build_flags 见 contour_tess_*
-pub fn buildContours(gpa: Allocator, chf: *const CompactHeightfield, max_error: f32, max_edge_len: i32, build_flags: i32) Allocator.Error!ContourSet {
+pub fn buildContours(gpa: Allocator, chf: *const CompactHeightfield, max_error: Real, max_edge_len: i32, build_flags: i32) Allocator.Error!ContourSet {
     const w = chf.width;
     const h = chf.height;
     const border_size = chf.border_size;
@@ -544,7 +545,7 @@ pub fn buildContours(gpa: Allocator, chf: *const CompactHeightfield, max_error: 
     errdefer cset.deinit(gpa);
     if (border_size > 0) {
         // 带边框建的：去掉边框的偏移
-        const pad = @as(f32, @floatFromInt(border_size)) * chf.cs;
+        const pad = @as(Real, @floatFromInt(border_size)) * chf.cs;
         cset.bmin[0] += pad;
         cset.bmin[2] += pad;
         cset.bmax[0] -= pad;

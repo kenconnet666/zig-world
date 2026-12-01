@@ -2,11 +2,12 @@
 //! 多边形编号（盐 + 瓦片序号 + 多边形序号）（上游 dtNavMesh）。
 //! 移植自 recastnavigation 9f4ce64 Detour/Include/DetourNavMesh.h、Detour/Source/DetourNavMesh.cpp（zlib）。
 //!
-//! 瓦片数据和上游一样是一整块字节（头、顶点、多边形、连接、细节、BV 树、离网连接依次排、各自 4 字节对齐），
+//! 瓦片数据和上游一样是一整块字节（头、顶点、多边形、连接、细节、BV 树、离网连接依次排、各自 8 字节对齐；坐标是 f64，布局和上游不同），
 //! 结构体是 extern 布局：和 C++ 版建的瓦片数据逐字节一样，可以互相加载（自己定的：存盘、TileCache 都直接用它）。
 //! 和上游不同（自己定的）：失败走 Zig 错误（没有空瓦片位叫 OutOfTiles，上游叫 DT_OUT_OF_MEMORY）；
 //! 网格自己持有分配器，`owns_data` 的瓦片数据由它释放（上游 DT_TILE_FREE_DATA）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("common.zig");
 const Allocator = std.mem.Allocator;
 const V3 = common.V3;
@@ -18,7 +19,8 @@ pub const TileRef = u32;
 /// 每个多边形最多几个顶点
 pub const verts_per_polygon = 6;
 pub const navmesh_magic: i32 = ('D' << 24) | ('N' << 16) | ('A' << 8) | 'V';
-pub const navmesh_version: i32 = 7;
+/// 8：坐标改成 f64、各段 8 字节对齐（上游是 7，f32）
+pub const navmesh_version: i32 = 8;
 pub const navmesh_state_magic: i32 = ('D' << 24) | ('N' << 16) | ('M' << 8) | 'S';
 pub const navmesh_state_version: i32 = 1;
 /// 边连到别的瓦片（低 8 位是方向）
@@ -89,8 +91,8 @@ pub const BVNode = extern struct {
 /// 离网连接（上游 dtOffMeshConnection）
 pub const OffMeshConnection = extern struct {
     /// 两个端点 [ax ay az bx by bz]
-    pos: [6]f32,
-    rad: f32,
+    pos: [6]Real,
+    rad: Real,
     /// 瓦片里对应的多边形
     poly: u16,
     flags: u8,
@@ -116,12 +118,12 @@ pub const MeshHeader = extern struct {
     bv_node_count: i32,
     off_mesh_con_count: i32,
     off_mesh_base: i32,
-    walkable_height: f32,
-    walkable_radius: f32,
-    walkable_climb: f32,
-    bmin: [3]f32,
-    bmax: [3]f32,
-    bv_quant_factor: f32,
+    walkable_height: Real,
+    walkable_radius: Real,
+    walkable_climb: Real,
+    bmin: [3]Real,
+    bmax: [3]Real,
+    bv_quant_factor: Real,
 };
 
 /// 瓦片数据里各段的字节数（建数据和加载都用）
@@ -143,15 +145,15 @@ pub const DataLayout = struct {
             }
         }.f;
         return .{
-            .header = common.align4(@sizeOf(MeshHeader)),
-            .verts = common.align4(@sizeOf(f32) * 3 * n(h.vert_count)),
-            .polys = common.align4(@sizeOf(Poly) * n(h.poly_count)),
-            .links = common.align4(@sizeOf(Link) * n(h.max_link_count)),
-            .detail_meshes = common.align4(@sizeOf(PolyDetail) * n(h.detail_mesh_count)),
-            .detail_verts = common.align4(@sizeOf(f32) * 3 * n(h.detail_vert_count)),
-            .detail_tris = common.align4(4 * n(h.detail_tri_count)),
-            .bv_tree = common.align4(@sizeOf(BVNode) * n(h.bv_node_count)),
-            .off_mesh_cons = common.align4(@sizeOf(OffMeshConnection) * n(h.off_mesh_con_count)),
+            .header = common.align8(@sizeOf(MeshHeader)),
+            .verts = common.align8(@sizeOf(Real) * 3 * n(h.vert_count)),
+            .polys = common.align8(@sizeOf(Poly) * n(h.poly_count)),
+            .links = common.align8(@sizeOf(Link) * n(h.max_link_count)),
+            .detail_meshes = common.align8(@sizeOf(PolyDetail) * n(h.detail_mesh_count)),
+            .detail_verts = common.align8(@sizeOf(Real) * 3 * n(h.detail_vert_count)),
+            .detail_tris = common.align8(4 * n(h.detail_tri_count)),
+            .bv_tree = common.align8(@sizeOf(BVNode) * n(h.bv_node_count)),
+            .off_mesh_cons = common.align8(@sizeOf(OffMeshConnection) * n(h.off_mesh_con_count)),
         };
     }
 
@@ -167,16 +169,16 @@ pub const MeshTile = struct {
     links_free_list: u32 = 0,
     header: ?*MeshHeader = null,
     polys: []Poly = &.{},
-    verts: []f32 = &.{},
+    verts: []Real = &.{},
     links: []Link = &.{},
     detail_meshes: []PolyDetail = &.{},
-    detail_verts: []f32 = &.{},
+    detail_verts: []Real = &.{},
     /// 每个三角形 4 字节：3 个顶点和边标志（每条边 2 位）
     detail_tris: []u8 = &.{},
     /// 没有 BV 树时为空
     bv_tree: []BVNode = &.{},
     off_mesh_cons: []OffMeshConnection = &.{},
-    data: []align(4) u8 = &.{},
+    data: []align(8) u8 = &.{},
     /// 数据归网格管（移除瓦片、销毁网格时释放）
     owns_data: bool = false,
     /// 空闲链表里的下一个，或者位置散列里同一格的下一个
@@ -206,15 +208,15 @@ pub fn detailTriEdgeFlags(tri_flags: u8, edge: u32) u8 {
 /// 多瓦片导航网格的参数（上游 dtNavMeshParams）
 pub const Params = struct {
     orig: V3,
-    tile_width: f32,
-    tile_height: f32,
+    tile_width: Real,
+    tile_height: Real,
     max_tiles: u32,
     max_polys: u32,
 };
 
 pub const Error = Allocator.Error || error{ WrongMagic, WrongVersion, InvalidParam, AlreadyOccupied, OutOfTiles, BufferTooSmall };
 
-fn overlapSlabs(amin: [2]f32, amax: [2]f32, bmin: [2]f32, bmax: [2]f32, px: f32, py: f32) bool {
+fn overlapSlabs(amin: [2]Real, amax: [2]Real, bmin: [2]Real, bmax: [2]Real, px: Real, py: Real) bool {
     // 水平方向缩一点，端点相接的不算
     const minx = @max(amin[0] + px, bmin[0] + px);
     const maxx = @min(amax[0] - px, bmax[0] - px);
@@ -237,13 +239,13 @@ fn overlapSlabs(amin: [2]f32, amax: [2]f32, bmin: [2]f32, bmax: [2]f32, px: f32,
     return dmin * dmin <= thr or dmax * dmax <= thr;
 }
 
-fn slabCoord(va: V3, side: u32) f32 {
+fn slabCoord(va: V3, side: u32) Real {
     if (side == 0 or side == 4) return va[0];
     if (side == 2 or side == 6) return va[2];
     return 0;
 }
 
-fn slabEndPoints(va: V3, vb: V3, side: u32) [2][2]f32 {
+fn slabEndPoints(va: V3, vb: V3, side: u32) [2][2]Real {
     if (side == 0 or side == 4) {
         return if (va[2] < vb[2]) .{ .{ va[2], va[1] }, .{ vb[2], vb[1] } } else .{ .{ vb[2], vb[1] }, .{ va[2], va[1] } };
     } else if (side == 2 or side == 6) {
@@ -280,24 +282,24 @@ fn addLink(tile: *MeshTile, poly: *Poly, ref: PolyRef, edge: u8, side: u8, bmin:
 }
 
 /// 解析瓦片数据：各段切片指进 data（头里的数量决定各段的位置；建数据和加瓦片共用）。
-/// 安全：数据 4 字节对齐、各段按 4 字节对齐排（DataLayout），结构体都是 extern 且对齐 ≤ 4；数据由 createNavMeshData
-/// 或 C++ 版 dtCreateNavMeshData 建，addTile 先核对 magic 和版本。本文件其他把数据当头 / 状态读的地方同理
-pub fn bindTileData(tile: *MeshTile, data: []align(4) u8) void {
+/// 安全：数据 8 字节对齐、各段按 8 字节对齐排（DataLayout），结构体都是 extern 且对齐 ≤ 8；数据由 createNavMeshData 建，
+/// addTile 先核对 magic 和版本。本文件其他把数据当头 / 状态读的地方同理
+pub fn bindTileData(tile: *MeshTile, data: []align(8) u8) void {
     const header: *MeshHeader = @ptrCast(data.ptr);
     const l = DataLayout.of(header.*);
     var off: usize = l.header;
     const take = struct {
-        fn f(comptime T: type, d: []align(4) u8, o: *usize, size: usize, count: i32) []T {
+        fn f(comptime T: type, d: []align(8) u8, o: *usize, size: usize, count: i32) []T {
             const p: [*]T = @ptrCast(@alignCast(d.ptr + o.*));
             o.* += size;
             return p[0..@intCast(count)];
         }
     }.f;
-    tile.verts = take(f32, data, &off, l.verts, header.vert_count * 3);
+    tile.verts = take(Real, data, &off, l.verts, header.vert_count * 3);
     tile.polys = take(Poly, data, &off, l.polys, header.poly_count);
     tile.links = take(Link, data, &off, l.links, header.max_link_count);
     tile.detail_meshes = take(PolyDetail, data, &off, l.detail_meshes, header.detail_mesh_count);
-    tile.detail_verts = take(f32, data, &off, l.detail_verts, header.detail_vert_count * 3);
+    tile.detail_verts = take(Real, data, &off, l.detail_verts, header.detail_vert_count * 3);
     tile.detail_tris = take(u8, data, &off, l.detail_tris, header.detail_tri_count * 4);
     tile.bv_tree = take(BVNode, data, &off, l.bv_tree, header.bv_node_count);
     tile.off_mesh_cons = take(OffMeshConnection, data, &off, l.off_mesh_cons, header.off_mesh_con_count);
@@ -309,8 +311,8 @@ pub const NavMesh = struct {
     gpa: Allocator,
     params: Params,
     orig: V3,
-    tile_width: f32,
-    tile_height: f32,
+    tile_width: Real,
+    tile_height: Real,
     tile_lut_mask: u32,
     pos_lookup: []?*MeshTile,
     next_free: ?*MeshTile,
@@ -359,7 +361,7 @@ pub const NavMesh = struct {
     }
 
     /// 只有一个瓦片的网格（上游 dtNavMesh::init(data, ...)）
-    pub fn initSingle(gpa: Allocator, data: []align(4) u8, owns_data: bool) Error!NavMesh {
+    pub fn initSingle(gpa: Allocator, data: []align(8) u8, owns_data: bool) Error!NavMesh {
         const header: *const MeshHeader = @ptrCast(data.ptr);
         if (header.magic != navmesh_magic) return error.WrongMagic;
         if (header.version != navmesh_version) return error.WrongVersion;
@@ -548,24 +550,24 @@ pub const NavMesh = struct {
 
     /// 存瓦片状态（多边形的标志和区域）要多少字节
     pub fn tileStateSize(tile: *const MeshTile) usize {
-        return common.align4(@sizeOf(TileState)) + common.align4(@sizeOf(PolyState) * tile.polys.len);
+        return common.align8(@sizeOf(TileState)) + common.align8(@sizeOf(PolyState) * tile.polys.len);
     }
 
-    pub fn storeTileState(nav: *const NavMesh, tile: *const MeshTile, data: []align(4) u8) Error!void {
+    pub fn storeTileState(nav: *const NavMesh, tile: *const MeshTile, data: []align(8) u8) Error!void {
         if (data.len < tileStateSize(tile)) return error.BufferTooSmall;
         const ts: *TileState = @ptrCast(data.ptr);
         ts.* = .{ .magic = navmesh_state_magic, .version = navmesh_state_version, .ref = nav.tileRef(tile) };
-        const ps: [*]PolyState = @ptrCast(@alignCast(data.ptr + common.align4(@sizeOf(TileState))));
+        const ps: [*]PolyState = @ptrCast(@alignCast(data.ptr + common.align8(@sizeOf(TileState))));
         for (tile.polys, 0..) |p, i| ps[i] = .{ .flags = p.flags, .area = p.area() };
     }
 
-    pub fn restoreTileState(nav: *const NavMesh, tile: *MeshTile, data: []align(4) const u8) Error!void {
+    pub fn restoreTileState(nav: *const NavMesh, tile: *MeshTile, data: []align(8) const u8) Error!void {
         if (data.len < tileStateSize(tile)) return error.InvalidParam;
         const ts: *const TileState = @ptrCast(data.ptr);
         if (ts.magic != navmesh_state_magic) return error.WrongMagic;
         if (ts.version != navmesh_state_version) return error.WrongVersion;
         if (ts.ref != nav.tileRef(tile)) return error.InvalidParam;
-        const ps: [*]const PolyState = @ptrCast(@alignCast(data.ptr + common.align4(@sizeOf(TileState))));
+        const ps: [*]const PolyState = @ptrCast(@alignCast(data.ptr + common.align8(@sizeOf(TileState))));
         for (tile.polys, 0..) |*p, i| {
             p.flags = ps[i].flags;
             p.setArea(ps[i].area);
@@ -576,7 +578,7 @@ pub const NavMesh = struct {
 
     /// 加一个瓦片（数据见 builder.createNavMeshData）。last_ref 非 0 时放回原来的位置和盐（编号不变）。
     /// 网格会改数据里动态的部分（连接），数据在移除前别给别的网格用
-    pub fn addTile(nav: *NavMesh, data: []align(4) u8, owns_data: bool, last_ref: TileRef) Error!TileRef {
+    pub fn addTile(nav: *NavMesh, data: []align(8) u8, owns_data: bool, last_ref: TileRef) Error!TileRef {
         const header: *MeshHeader = @ptrCast(data.ptr);
         if (header.magic != navmesh_magic) return error.WrongMagic;
         if (header.version != navmesh_version) return error.WrongVersion;
@@ -650,7 +652,7 @@ pub const NavMesh = struct {
     }
 
     /// 移除瓦片。数据不归网格管时返回它（可以之后再加回来），归网格管的直接释放、返回 null
-    pub fn removeTile(nav: *NavMesh, ref: TileRef) Error!?[]align(4) u8 {
+    pub fn removeTile(nav: *NavMesh, ref: TileRef) Error!?[]align(8) u8 {
         if (ref == 0) return error.InvalidParam;
         const it = nav.decodePolyIdTile(ref);
         if (it >= nav.tiles.len) return error.InvalidParam;
@@ -680,7 +682,7 @@ pub const NavMesh = struct {
             for (neis[0..nneis]) |nei| nav.unconnectLinks(nei, tile);
         }
 
-        var result: ?[]align(4) u8 = null;
+        var result: ?[]align(8) u8 = null;
         if (tile.owns_data) nav.gpa.free(tile.data) else result = tile.data;
         const salt = tile.salt;
         tile.* = .{ .salt = salt };
@@ -695,7 +697,7 @@ pub const NavMesh = struct {
     // ─── 连接 ───
 
     /// 邻居瓦片里和线段 va-vb（在 side 那一边）接上的多边形，以及接上的那一段
-    fn findConnectingPolys(nav: *const NavMesh, va: V3, vb: V3, tile: ?*const MeshTile, side: u32, con: []PolyRef, conarea: [][2]f32) usize {
+    fn findConnectingPolys(nav: *const NavMesh, va: V3, vb: V3, tile: ?*const MeshTile, side: u32, con: []PolyRef, conarea: [][2]Real) usize {
         const t = tile orelse return 0;
         const a = slabEndPoints(va, vb, side);
         const apos = slabCoord(va, side);
@@ -760,7 +762,7 @@ pub const NavMesh = struct {
                 const va = tile.polyVert(poly, j);
                 const vb = tile.polyVert(poly, (j + 1) % nv);
                 var nei: [4]PolyRef = undefined;
-                var neia: [4][2]f32 = undefined;
+                var neia: [4][2]Real = undefined;
                 const nnei = nav.findConnectingPolys(va, vb, target, common.oppositeTile(dir), &nei, &neia);
                 for (0..nnei) |k| {
                     // 门口占这条边的哪一段，压成字节
@@ -772,7 +774,7 @@ pub const NavMesh = struct {
                         const vb_ax = common.comp(vb, ax);
                         var tmin = (neia[k][0] - va_ax) / (vb_ax - va_ax);
                         var tmax = (neia[k][1] - va_ax) / (vb_ax - va_ax);
-                        if (tmin > tmax) std.mem.swap(f32, &tmin, &tmax);
+                        if (tmin > tmax) std.mem.swap(Real, &tmin, &tmax);
                         bmin = @intFromFloat(@round(std.math.clamp(tmin, 0.0, 1.0) * 255.0));
                         bmax = @intFromFloat(@round(std.math.clamp(tmax, 0.0, 1.0) * 255.0));
                     }
@@ -846,8 +848,8 @@ pub const NavMesh = struct {
     /// 细节网格的边上离 pos 最近的点（only_boundary：只看多边形边界上的边）
     fn closestPointOnDetailEdges(tile: *const MeshTile, poly: *const Poly, pos: V3, only_boundary: bool) V3 {
         const pd = &tile.detail_meshes[tile.polyIndex(poly)];
-        var dmin: f32 = common.flt_max;
-        var tmin: f32 = 0;
+        var dmin: Real = common.flt_max;
+        var tmin: Real = 0;
         var pmin: V3 = undefined;
         var pmax: V3 = undefined;
         const any_boundary_edge = (detail_edge_boundary << 0) | (detail_edge_boundary << 2) | (detail_edge_boundary << 4);
@@ -861,7 +863,7 @@ pub const NavMesh = struct {
                 defer j = k;
                 // 只看边界边时跳过内部边；内部边两个三角形都有，只看一次
                 if (detailTriEdgeFlags(tris[3], @intCast(j)) & detail_edge_boundary == 0 and (only_boundary or tris[j] < tris[k])) continue;
-                var t: f32 = undefined;
+                var t: Real = undefined;
                 const d = common.distancePtSegSqr2D(pos, v[j], v[k], &t);
                 if (d < dmin) {
                     dmin = d;
@@ -875,10 +877,10 @@ pub const NavMesh = struct {
     }
 
     /// pos 在多边形的 xz 投影里时，细节网格在那里的高度（离网连接没有高度）
-    pub fn polyHeight(tile: *const MeshTile, poly: *const Poly, pos: V3) ?f32 {
+    pub fn polyHeight(tile: *const MeshTile, poly: *const Poly, pos: V3) ?Real {
         if (poly.polyType() == .offmesh_connection) return null;
         const pd = &tile.detail_meshes[tile.polyIndex(poly)];
-        var verts: [verts_per_polygon * 3]f32 = undefined;
+        var verts: [verts_per_polygon * 3]Real = undefined;
         const nv = poly.vert_count;
         for (0..nv) |i| verts[i * 3 ..][0..3].* = tile.polyVert(poly, i);
         if (!common.pointInPolygon(pos, &verts, nv)) return null;
@@ -901,7 +903,7 @@ pub const NavMesh = struct {
         if (tp.poly.polyType() == .offmesh_connection) {
             const v0 = tp.tile.polyVert(tp.poly, 0);
             const v1 = tp.tile.polyVert(tp.poly, 1);
-            var t: f32 = undefined;
+            var t: Real = undefined;
             _ = common.distancePtSegSqr2D(pos, v0, v1, &t);
             return .{ .pt = common.vlerp(v0, v1, t), .over_poly = false };
         }
@@ -917,12 +919,12 @@ pub const NavMesh = struct {
         var polys: [128]PolyRef = undefined;
         const poly_count = nav.queryPolygonsInTile(tile, bmin, bmax, &polys);
         var nearest: ?Nearest = null;
-        var nearest_distance_sqr: f32 = common.flt_max;
+        var nearest_distance_sqr: Real = common.flt_max;
         for (polys[0..poly_count]) |ref| {
             const cp = nav.closestPointOnPoly(ref, center);
             // 在多边形正上方、高度差不超过台阶时优先它，而不是直线最近的
             const diff = common.vsub(center, cp.pt);
-            var d: f32 = undefined;
+            var d: Real = undefined;
             if (cp.over_poly) {
                 d = @abs(diff[1]) - tile.header.?.walkable_climb;
                 d = if (d > 0) d * d else 0;
@@ -991,11 +993,7 @@ pub fn quantizeQueryBox(header: *const MeshHeader, qmin: V3, qmax: V3) [2][3]u16
 }
 
 comptime {
-    // 和 C++ 的布局一样（瓦片数据逐字节可比）
-    std.debug.assert(@sizeOf(Poly) == 32);
-    std.debug.assert(@sizeOf(PolyDetail) == 12);
-    std.debug.assert(@sizeOf(Link) == 12);
-    std.debug.assert(@sizeOf(BVNode) == 16);
-    std.debug.assert(@sizeOf(OffMeshConnection) == 36);
-    std.debug.assert(@sizeOf(MeshHeader) == 100);
+    // 瓦片数据是一块按 8 字节对齐的字节（坐标是 f64，docs/design/precision.md），各段按 8 字节对齐排；
+    // 各段的 extern 结构体对齐都不能超过 8。布局和 C++ 版不再一样（对照层已删）
+    for ([_]type{ Poly, PolyDetail, Link, BVNode, OffMeshConnection, MeshHeader }) |T| std.debug.assert(@alignOf(T) <= 8);
 }

@@ -2,6 +2,7 @@
 //! 定期用射线 / 局部搜索抄近路；拉直出前面的几个拐点给转向用（上游 dtPathCorridor）。
 //! 移植自 recastnavigation 9f4ce64 DetourCrowd/Include/DetourPathCorridor.h、Source/DetourPathCorridor.cpp（zlib）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const dt_query = @import("../detour/query.zig");
@@ -156,7 +157,7 @@ pub const PathCorridor = struct {
     }
 
     /// next 从当前位置看得见（射线打得过去）时直接朝它走，走廊开头抄近路（上游 optimizePathVisibility）
-    pub fn optimizePathVisibility(c: *PathCorridor, next: V3, path_optimization_range: f32, query: *const Query, filter: *const QueryFilter) void {
+    pub fn optimizePathVisibility(c: *PathCorridor, next: V3, path_optimization_range: Real, query: *const Query, filter: *const QueryFilter) void {
         var dist = common.vdist2D(c.pos, next);
         // 太近了不用
         if (dist < 0.01) return;

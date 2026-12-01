@@ -3,6 +3,7 @@
 //!
 //! 和上游不同（自己定的）：位域拆成普通字段；节点池和队列显式传分配器、初始化会失败（上游用断言）。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("common.zig");
 const Allocator = std.mem.Allocator;
 const V3 = common.V3;
@@ -23,9 +24,9 @@ pub const max_states_per_node = 4;
 pub const Node = struct {
     pos: V3 = .{ 0, 0, 0 },
     /// 从上一个节点到这里的代价
-    cost: f32 = 0,
+    cost: Real = 0,
     /// 到这里的总代价
-    total: f32 = 0,
+    total: Real = 0,
     /// 父节点序号（0 是没有，1 是第一个节点）
     pidx: u32 = 0,
     /// 附加状态（同一个多边形可以有几个不同状态的节点）
@@ -218,12 +219,12 @@ test "节点池和开放表：同一个多边形不同状态各一个节点，�
     try std.testing.expect(a != b);
     try std.testing.expectEqual(a, pool.getNode(7, 0).?);
     try std.testing.expectEqual(@as(u32, 1), pool.nodeIdx(a));
-    for ([_]f32{ 5, 1, 3, 2, 4 }, 0..) |t, i| {
+    for ([_]Real{ 5, 1, 3, 2, 4 }, 0..) |t, i| {
         const n = pool.getNode(@intCast(100 + i), 0).?;
         n.total = t;
         q.push(n);
     }
-    var last: f32 = 0;
+    var last: Real = 0;
     while (!q.empty()) {
         const n = q.pop();
         try std.testing.expect(n.total >= last);

@@ -4,10 +4,11 @@
 //!
 //! 和上游不同（自己定的）：失败走 Zig 错误，「缓冲区不够」「节点用完」「结果不完整」这类细节放进结果的 Detail；
 //! 输出缓冲区用切片（容量就是长度）；过滤器是普通结构体（区域代价 + 包含 / 排除标志，和上游默认实现一样）；
-//! 随机数由调用方给（`rng.next()` 返回 [0, 1) 的 f32）。
+//! 随机数由调用方给（`rng.next()` 返回 [0, 1) 的 Real）。
 //! 修了上游的问题：findPolysAroundCircle / findPolysAroundShape / findLocalNeighbourhood / findRandomPointAroundCircle
 //! 里 `if (!getPortalPoints(...)) continue;` 永远不跳过（dtStatus 不会是 0），失败时用了没初始化的端点；这里失败就跳过。
 const std = @import("std");
+const Real = @import("../real.zig").Real;
 const common = @import("common.zig");
 const nm = @import("nav_mesh.zig");
 const node_mod = @import("node.zig");
@@ -25,9 +26,9 @@ const flag_closed = node_mod.flag_closed;
 const flag_parent_detached = node_mod.flag_parent_detached;
 
 /// 搜索的启发式系数
-const h_scale: f32 = 0.999;
+const h_scale: Real = 0.999;
 /// 任意角度寻路时射线的长度上限（角色半径的倍数）
-pub const ray_cast_limit_proportions: f32 = 50.0;
+pub const ray_cast_limit_proportions: Real = 50.0;
 
 /// 拉直路径的点标志
 pub const straightpath_start: u8 = 0x01;
@@ -68,7 +69,7 @@ pub const Detail = struct {
 /// 多边形过滤和代价（上游 dtQueryFilter 的默认实现）：标志含 include 的任一位、不含 exclude 的任何一位才能走；
 /// 代价是距离 × 当前多边形区域的代价
 pub const QueryFilter = struct {
-    area_cost: [nm.max_areas]f32 = @splat(1.0),
+    area_cost: [nm.max_areas]Real = @splat(1.0),
     include_flags: u16 = 0xffff,
     exclude_flags: u16 = 0,
 
@@ -77,7 +78,7 @@ pub const QueryFilter = struct {
     }
 
     /// 在 cur_poly 里从 pa 走到 pb 的代价
-    pub fn cost(f: *const QueryFilter, pa: V3, pb: V3, cur_poly: *const Poly) f32 {
+    pub fn cost(f: *const QueryFilter, pa: V3, pb: V3, cur_poly: *const Poly) Real {
         return common.vdist(pa, pb) * f.area_cost[cur_poly.area()];
     }
 };
@@ -95,7 +96,7 @@ pub const RandomPoint = struct { ref: PolyRef, pt: V3, detail: Detail = .{} };
 
 pub const RaycastHit = struct {
     /// 碰到墙的参数（没碰到是 flt_max）
-    t: f32 = 0,
+    t: Real = 0,
     /// 碰到的墙的法线
     hit_normal: V3 = .{ 0, 0, 0 },
     /// 最后一个多边形上碰到的边
@@ -103,7 +104,7 @@ pub const RaycastHit = struct {
     /// 经过的多边形数（写在传进来的 path 里）
     path_count: usize = 0,
     /// 碰到墙之前的代价（选项 raycast_use_costs）
-    path_cost: f32 = 0,
+    path_cost: Real = 0,
     detail: Detail = .{},
 };
 
@@ -111,7 +112,7 @@ pub const MoveResult = struct { pos: V3, visited_count: usize, detail: Detail = 
 
 pub const WallHit = struct {
     /// 到最近的墙的距离（范围里没有墙时等于半径，这时 pos、normal 没意义）
-    dist: f32,
+    dist: Real,
     pos: V3,
     /// 从墙上的点指向中心的单位向量
     normal: V3,
@@ -122,7 +123,7 @@ pub const WallHit = struct {
 pub const SearchOut = struct {
     refs: ?[]PolyRef = null,
     parents: ?[]PolyRef = null,
-    costs: ?[]f32 = null,
+    costs: ?[]Real = null,
     max: usize,
 };
 
@@ -144,14 +145,14 @@ const SlicedQuery = struct {
     state: SlicedState = .failure,
     detail: Detail = .{},
     last_best_node: ?*Node = null,
-    last_best_node_cost: f32 = 0,
+    last_best_node_cost: Real = 0,
     start_ref: PolyRef = 0,
     end_ref: PolyRef = 0,
     start_pos: V3 = .{ 0, 0, 0 },
     end_pos: V3 = .{ 0, 0, 0 },
     filter: QueryFilter = .{},
     options: u32 = 0,
-    raycast_limit_sqr: f32 = 0,
+    raycast_limit_sqr: Real = 0,
 };
 
 pub const Query = struct {
@@ -183,15 +184,15 @@ pub const Query = struct {
 
     // ─── 随机点 ───
 
-    fn polyArea(tile: *const MeshTile, poly: *const Poly) f32 {
-        var a: f32 = 0.0;
+    fn polyArea(tile: *const MeshTile, poly: *const Poly) Real {
+        var a: Real = 0.0;
         for (2..poly.vert_count) |j| a += common.triArea2D(tile.polyVert(poly, 0), tile.polyVert(poly, j - 1), tile.polyVert(poly, j));
         return a;
     }
 
     fn randomPointInPoly(q: *const Query, ref: PolyRef, tile: *const MeshTile, poly: *const Poly, rng: anytype) V3 {
-        var verts: [3 * nm.verts_per_polygon]f32 = undefined;
-        var areas: [nm.verts_per_polygon]f32 = undefined;
+        var verts: [3 * nm.verts_per_polygon]Real = undefined;
+        var areas: [nm.verts_per_polygon]Real = undefined;
         for (0..poly.vert_count) |j| verts[j * 3 ..][0..3].* = tile.polyVert(poly, j);
         const s = rng.next();
         const t = rng.next();
@@ -203,10 +204,10 @@ pub const Query = struct {
     pub fn findRandomPoint(q: *const Query, filter: *const QueryFilter, rng: anytype) Error!RandomPoint {
         // 蓄水池抽样选一个瓦片（假定瓦片面积差不多）
         var tile: ?*const MeshTile = null;
-        var tsum: f32 = 0.0;
+        var tsum: Real = 0.0;
         for (q.nav.tiles) |*t| {
             if (t.header == null) continue;
-            const area: f32 = 1.0;
+            const area: Real = 1.0;
             tsum += area;
             const u = rng.next();
             if (u * tsum <= area) tile = t;
@@ -216,7 +217,7 @@ pub const Query = struct {
         var poly: ?*const Poly = null;
         var poly_ref: PolyRef = 0;
         const base = q.nav.polyRefBase(tl);
-        var area_sum: f32 = 0.0;
+        var area_sum: Real = 0.0;
         for (tl.polys, 0..) |*p, i| {
             if (p.polyType() != .ground) continue; // 不要离网连接
             if (!filter.passFilter(p)) continue;
@@ -233,14 +234,14 @@ pub const Query = struct {
     }
 
     /// start_ref 附近（Dijkstra 能走到、离中心不超过 max_radius 的多边形里）按面积选的随机点（上游 findRandomPointAroundCircle）
-    pub fn findRandomPointAroundCircle(q: *Query, start_ref: PolyRef, center_pos: V3, max_radius: f32, filter: *const QueryFilter, rng: anytype) Error!RandomPoint {
+    pub fn findRandomPointAroundCircle(q: *Query, start_ref: PolyRef, center_pos: V3, max_radius: Real, filter: *const QueryFilter, rng: anytype) Error!RandomPoint {
         if (!q.nav.isValidPolyRef(start_ref) or !common.visfinite(center_pos) or max_radius < 0 or !std.math.isFinite(max_radius)) return error.InvalidParam;
         const start = q.nav.tileAndPolyByRefUnsafe(start_ref);
         if (!filter.passFilter(start.poly)) return error.InvalidParam;
         q.startSearch(start_ref, center_pos, 0);
         var detail: Detail = .{};
         const radius_sqr = max_radius * max_radius;
-        var area_sum: f32 = 0.0;
+        var area_sum: Real = 0.0;
         var random_tile: ?*const MeshTile = null;
         var random_poly: ?*const Poly = null;
         var random_poly_ref: PolyRef = 0;
@@ -268,7 +269,7 @@ pub const Query = struct {
                 if (!filter.passFilter(nei.poly)) continue;
                 const portal = portalPoints(best_ref, best.poly, best.tile, neighbour_ref, nei.poly, nei.tile) orelse continue;
                 // 圆碰不到下一个多边形
-                var tseg: f32 = undefined;
+                var tseg: Real = undefined;
                 if (common.distancePtSegSqr2D(center_pos, portal.left, portal.right, &tseg) > radius_sqr) continue;
                 const neighbour_node = q.node_pool.getNode(neighbour_ref, 0) orelse {
                     detail.out_of_nodes = true;
@@ -306,9 +307,9 @@ pub const Query = struct {
     pub fn closestPointOnPolyBoundary(q: *const Query, ref: PolyRef, pos: V3) Error!V3 {
         const tp = q.nav.tileAndPolyByRef(ref) orelse return error.InvalidParam;
         if (!common.visfinite(pos)) return error.InvalidParam;
-        var verts: [nm.verts_per_polygon * 3]f32 = undefined;
-        var edged: [nm.verts_per_polygon]f32 = undefined;
-        var edget: [nm.verts_per_polygon]f32 = undefined;
+        var verts: [nm.verts_per_polygon * 3]Real = undefined;
+        var edged: [nm.verts_per_polygon]Real = undefined;
+        var edget: [nm.verts_per_polygon]Real = undefined;
         const nv = tp.poly.vert_count;
         for (0..nv) |i| verts[i * 3 ..][0..3].* = tp.tile.polyVert(tp.poly, i);
         if (common.distancePtPolyEdgesSqr(pos, &verts, nv, &edged, &edget)) return pos;
@@ -325,14 +326,14 @@ pub const Query = struct {
     }
 
     /// 多边形在 pos 处的高度（用细节网格；pos 不在多边形的 xz 投影里是 InvalidParam；上游 getPolyHeight）
-    pub fn polyHeight(q: *const Query, ref: PolyRef, pos: V3) Error!f32 {
+    pub fn polyHeight(q: *const Query, ref: PolyRef, pos: V3) Error!Real {
         const tp = q.nav.tileAndPolyByRef(ref) orelse return error.InvalidParam;
         if (!common.visfinite2D(pos)) return error.InvalidParam;
         // 离网连接：按两个端点插值
         if (tp.poly.polyType() == .offmesh_connection) {
             const v0 = tp.tile.polyVert(tp.poly, 0);
             const v1 = tp.tile.polyVert(tp.poly, 1);
-            var t: f32 = undefined;
+            var t: Real = undefined;
             _ = common.distancePtSegSqr2D(pos, v0, v1, &t);
             return v0[1] + (v1[1] - v0[1]) * t;
         }
@@ -434,13 +435,13 @@ pub const Query = struct {
         const Finder = struct {
             q: *const Query,
             center: V3,
-            nearest_distance_sqr: f32 = common.flt_max,
+            nearest_distance_sqr: Real = common.flt_max,
             r: Nearest = .{},
             pub fn process(f: *@This(), tile: *const MeshTile, refs: []const PolyRef) void {
                 for (refs) |ref| {
                     const cp = f.q.nav.closestPointOnPoly(ref, f.center);
                     const diff = common.vsub(f.center, cp.pt);
-                    var d: f32 = undefined;
+                    var d: Real = undefined;
                     if (cp.over_poly) {
                         d = @abs(diff[1]) - tile.header.?.walkable_climb;
                         d = if (d > 0) d * d else 0;
@@ -462,7 +463,7 @@ pub const Query = struct {
     // ─── 搜索的公共部分 ───
 
     /// 清空节点池和开放表，放进起点
-    fn startSearch(q: *Query, start_ref: PolyRef, pos: V3, total: f32) void {
+    fn startSearch(q: *Query, start_ref: PolyRef, pos: V3, total: Real) void {
         q.node_pool.clear();
         q.open_list.clear();
         const start_node = q.node_pool.getNode(start_ref, 0).?;
@@ -528,8 +529,8 @@ pub const Query = struct {
                 if (neighbour_node.flags == 0) {
                     if (portalPoints(best_ref, best.poly, best.tile, neighbour_ref, nei.poly, nei.tile)) |p| neighbour_node.pos = midPoint(p);
                 }
-                var cost: f32 = undefined;
-                var heuristic: f32 = undefined;
+                var cost: Real = undefined;
+                var heuristic: Real = undefined;
                 const cur_cost = filter.cost(best_node.pos, neighbour_node.pos, best.poly);
                 if (neighbour_ref == end_ref) {
                     // 终点：加上走到终点位置的代价
@@ -671,8 +672,8 @@ pub const Query = struct {
                 if (neighbour_node.flags == 0) {
                     if (portalPoints(best_ref, best.poly, best.tile, neighbour_ref, nei.poly, nei.tile)) |p| neighbour_node.pos = midPoint(p);
                 }
-                var cost: f32 = 0;
-                var heuristic: f32 = 0;
+                var cost: Real = 0;
+                var heuristic: Real = 0;
                 // 从父节点射线
                 var found_short_cut = false;
                 var ray_hit: RaycastHit = .{};
@@ -887,7 +888,7 @@ pub const Query = struct {
                     to_type = to.?.poly.polyType();
                     // 起点离第一个门口很近：跳过
                     if (i == 0) {
-                        var t: f32 = undefined;
+                        var t: Real = undefined;
                         if (common.distancePtSegSqr2D(portal_apex, left, right, &t) < 0.001 * 0.001) continue;
                     }
                 } else {
@@ -981,13 +982,13 @@ pub const Query = struct {
         stack[0] = start_node;
         nstack = 1;
         var best_pos = start_pos;
-        var best_dist: f32 = common.flt_max;
+        var best_dist: Real = common.flt_max;
         var best_node: ?*Node = null;
         // 搜索范围：起点终点连线为直径的圆
         const search_pos = common.vlerp(start_pos, end_pos, 0.5);
         const sr = common.vdist(start_pos, end_pos) / 2.0 + 0.001;
         const search_rad_sqr = sr * sr;
-        var verts: [nm.verts_per_polygon * 3]f32 = undefined;
+        var verts: [nm.verts_per_polygon * 3]Real = undefined;
         while (nstack > 0) {
             // 从前面取
             const cur_node = stack[0];
@@ -1035,7 +1036,7 @@ pub const Query = struct {
                 const vi = common.vert(&verts, i);
                 if (nneis == 0) {
                     // 墙：算距离
-                    var tseg: f32 = undefined;
+                    var tseg: Real = undefined;
                     const dist_sqr = common.distancePtSegSqr2D(end_pos, vj, vi, &tseg);
                     if (dist_sqr < best_dist) {
                         best_pos = common.vlerp(vj, vi, tseg);
@@ -1047,7 +1048,7 @@ pub const Query = struct {
                         const neighbour_node = pool.getNode(nr, 0) orelse continue;
                         if (neighbour_node.flags & flag_closed != 0) continue;
                         // 离搜索范围太远
-                        var tseg: f32 = undefined;
+                        var tseg: Real = undefined;
                         if (common.distancePtSegSqr2D(search_pos, vj, vi, &tseg) > search_rad_sqr) continue;
                         if (nstack < max_stack) {
                             neighbour_node.pidx = pool.nodeIdx(cur_node);
@@ -1100,7 +1101,7 @@ pub const Query = struct {
     pub fn raycast(q: *const Query, start_ref: PolyRef, start_pos: V3, end_pos: V3, filter: *const QueryFilter, options: u32, path: []PolyRef, prev_ref_in: PolyRef) Error!RaycastHit {
         if (!q.nav.isValidPolyRef(start_ref) or !common.visfinite(start_pos) or !common.visfinite(end_pos) or (prev_ref_in != 0 and !q.nav.isValidPolyRef(prev_ref_in))) return error.InvalidParam;
         var hit: RaycastHit = .{};
-        var verts: [nm.verts_per_polygon * 3 + 3]f32 = undefined;
+        var verts: [nm.verts_per_polygon * 3 + 3]Real = undefined;
         var n: usize = 0;
         var cur_pos = start_pos;
         const dir = common.vsub(end_pos, start_pos);
@@ -1159,12 +1160,12 @@ pub const Query = struct {
                 const right = cur.tile.polyVert(cur.poly, (link.edge + 1) % cur.poly.vert_count);
                 const ax: ?usize = if (link.side == 0 or link.side == 4) 2 else if (link.side == 2 or link.side == 6) 0 else null;
                 if (ax) |a| {
-                    const s: f32 = 1.0 / 255.0;
+                    const s: Real = 1.0 / 255.0;
                     const la = common.comp(left, a);
                     const ra = common.comp(right, a);
-                    var lmin = la + (ra - la) * (@as(f32, @floatFromInt(link.bmin)) * s);
-                    var lmax = la + (ra - la) * (@as(f32, @floatFromInt(link.bmax)) * s);
-                    if (lmin > lmax) std.mem.swap(f32, &lmin, &lmax);
+                    var lmin = la + (ra - la) * (@as(Real, @floatFromInt(link.bmin)) * s);
+                    var lmax = la + (ra - la) * (@as(Real, @floatFromInt(link.bmax)) * s);
+                    if (lmin > lmax) std.mem.swap(Real, &lmin, &lmax);
                     const sa = common.comp(start_pos, a);
                     const x = sa + (common.comp(end_pos, a) - sa) * seg.tmax;
                     if (x >= lmin and x <= lmax) {
@@ -1211,7 +1212,7 @@ pub const Query = struct {
 
     // ─── Dijkstra 搜索 ───
 
-    fn storeResult(out: SearchOut, n: *usize, ref: PolyRef, parent: PolyRef, cost: f32, detail: *Detail) void {
+    fn storeResult(out: SearchOut, n: *usize, ref: PolyRef, parent: PolyRef, cost: Real, detail: *Detail) void {
         if (n.* < out.max) {
             if (out.refs) |r| r[n.*] = ref;
             if (out.parents) |p| p[n.*] = parent;
@@ -1262,13 +1263,13 @@ pub const Query = struct {
     }
 
     /// 图上能走到、碰到圆（xz）的多边形，按代价从小到大（上游 findPolysAroundCircle）
-    pub fn findPolysAroundCircle(q: *Query, start_ref: PolyRef, center_pos: V3, radius: f32, filter: *const QueryFilter, out: SearchOut) Error!CountResult {
+    pub fn findPolysAroundCircle(q: *Query, start_ref: PolyRef, center_pos: V3, radius: Real, filter: *const QueryFilter, out: SearchOut) Error!CountResult {
         if (!q.nav.isValidPolyRef(start_ref) or !common.visfinite(center_pos) or radius < 0 or !std.math.isFinite(radius)) return error.InvalidParam;
         const Touch = struct {
             center: V3,
-            radius_sqr: f32,
+            radius_sqr: Real,
             fn check(t: @This(), p: Portal) bool {
-                var tseg: f32 = undefined;
+                var tseg: Real = undefined;
                 return common.distancePtSegSqr2D(t.center, p.left, p.right, &tseg) <= t.radius_sqr;
             }
         };
@@ -1276,14 +1277,14 @@ pub const Query = struct {
     }
 
     /// 图上能走到、碰到凸多边形 verts（xz，逆时针）的多边形，代价从形状的中心算（上游 findPolysAroundShape）
-    pub fn findPolysAroundShape(q: *Query, start_ref: PolyRef, verts: []const f32, filter: *const QueryFilter, out: SearchOut) Error!CountResult {
+    pub fn findPolysAroundShape(q: *Query, start_ref: PolyRef, verts: []const Real, filter: *const QueryFilter, out: SearchOut) Error!CountResult {
         const nverts = verts.len / 3;
         if (!q.nav.isValidPolyRef(start_ref) or nverts < 3) return error.InvalidParam;
         var center_pos: V3 = .{ 0, 0, 0 };
         for (0..nverts) |i| center_pos = common.vadd(center_pos, common.vert(verts, i));
-        center_pos = common.vscale(center_pos, 1.0 / @as(f32, @floatFromInt(nverts)));
+        center_pos = common.vscale(center_pos, 1.0 / @as(Real, @floatFromInt(nverts)));
         const Touch = struct {
-            verts: []const f32,
+            verts: []const Real,
             fn check(t: @This(), p: Portal) bool {
                 const seg = common.intersectSegmentPoly2D(p.left, p.right, t.verts, t.verts.len / 3) orelse return false;
                 return !(seg.tmin > 1.0 or seg.tmax < 0.0);
@@ -1301,7 +1302,7 @@ pub const Query = struct {
     }
 
     /// 中心附近互不重叠的多边形（小范围、少量结果；上游 findLocalNeighbourhood）
-    pub fn findLocalNeighbourhood(q: *Query, start_ref: PolyRef, center_pos: V3, radius: f32, filter: *const QueryFilter, refs: []PolyRef, parents: ?[]PolyRef) Error!CountResult {
+    pub fn findLocalNeighbourhood(q: *Query, start_ref: PolyRef, center_pos: V3, radius: Real, filter: *const QueryFilter, refs: []PolyRef, parents: ?[]PolyRef) Error!CountResult {
         if (!q.nav.isValidPolyRef(start_ref) or !common.visfinite(center_pos) or radius < 0 or !std.math.isFinite(radius)) return error.InvalidParam;
         const max_stack = 48;
         var stack: [max_stack]*Node = undefined;
@@ -1315,8 +1316,8 @@ pub const Query = struct {
         stack[0] = start_node;
         nstack = 1;
         const radius_sqr = radius * radius;
-        var pa: [nm.verts_per_polygon * 3]f32 = undefined;
-        var pb: [nm.verts_per_polygon * 3]f32 = undefined;
+        var pa: [nm.verts_per_polygon * 3]Real = undefined;
+        var pb: [nm.verts_per_polygon * 3]Real = undefined;
         var detail: Detail = .{};
         var n: usize = 0;
         if (n < refs.len) {
@@ -1340,7 +1341,7 @@ pub const Query = struct {
                 if (nei.poly.polyType() == .offmesh_connection) continue;
                 if (!filter.passFilter(nei.poly)) continue;
                 const portal = portalPoints(cur_ref, cur.poly, cur.tile, neighbour_ref, nei.poly, nei.tile) orelse continue;
-                var tseg: f32 = undefined;
+                var tseg: Real = undefined;
                 if (common.distancePtSegSqr2D(center_pos, portal.left, portal.right, &tseg) > radius_sqr) continue;
                 // 先标访问过（重叠检查不过也不再来）
                 neighbour_node.flags |= flag_closed;
@@ -1452,16 +1453,16 @@ pub const Query = struct {
             for (1..nints) |k| {
                 // 门口段
                 if (store_portals and ints[k].ref != 0) {
-                    const tmin = @as(f32, @floatFromInt(ints[k].tmin)) / 255.0;
-                    const tmax = @as(f32, @floatFromInt(ints[k].tmax)) / 255.0;
+                    const tmin = @as(Real, @floatFromInt(ints[k].tmin)) / 255.0;
+                    const tmax = @as(Real, @floatFromInt(ints[k].tmax)) / 255.0;
                     store(segs, refs, &n, common.vlerp(vj, vi, tmin), common.vlerp(vj, vi, tmax), ints[k].ref, &detail);
                 }
                 // 墙段
                 const imin = ints[k - 1].tmax;
                 const imax = ints[k].tmin;
                 if (imin != imax) {
-                    const tmin = @as(f32, @floatFromInt(imin)) / 255.0;
-                    const tmax = @as(f32, @floatFromInt(imax)) / 255.0;
+                    const tmin = @as(Real, @floatFromInt(imin)) / 255.0;
+                    const tmax = @as(Real, @floatFromInt(imax)) / 255.0;
                     store(segs, refs, &n, common.vlerp(vj, vi, tmin), common.vlerp(vj, vi, tmax), 0, &detail);
                 }
             }
@@ -1470,7 +1471,7 @@ pub const Query = struct {
     }
 
     /// 中心到最近的墙的距离（max_radius 以内；墙上的点不按细节网格调高度；上游 findDistanceToWall）
-    pub fn findDistanceToWall(q: *Query, start_ref: PolyRef, center_pos: V3, max_radius: f32, filter: *const QueryFilter) Error!WallHit {
+    pub fn findDistanceToWall(q: *Query, start_ref: PolyRef, center_pos: V3, max_radius: Real, filter: *const QueryFilter) Error!WallHit {
         if (!q.nav.isValidPolyRef(start_ref) or !common.visfinite(center_pos) or max_radius < 0 or !std.math.isFinite(max_radius)) return error.InvalidParam;
         q.startSearch(start_ref, center_pos, 0);
         var radius_sqr = max_radius * max_radius;
@@ -1508,7 +1509,7 @@ pub const Query = struct {
                 }
                 const vj = best.tile.polyVert(best.poly, j);
                 const vi = best.tile.polyVert(best.poly, i);
-                var tseg: f32 = undefined;
+                var tseg: Real = undefined;
                 const dist_sqr = common.distancePtSegSqr2D(center_pos, vj, vi, &tseg);
                 if (dist_sqr > radius_sqr) continue;
                 // 碰到墙，收小半径
@@ -1525,7 +1526,7 @@ pub const Query = struct {
                 // 圆碰不到下一个多边形
                 const va = best.tile.polyVert(best.poly, link.edge);
                 const vb = best.tile.polyVert(best.poly, (link.edge + 1) % best.poly.vert_count);
-                var tseg: f32 = undefined;
+                var tseg: Real = undefined;
                 if (common.distancePtSegSqr2D(center_pos, va, vb, &tseg) > radius_sqr) continue;
                 if (!filter.passFilter(nei.poly)) continue;
                 const neighbour_node = q.node_pool.getNode(neighbour_ref, 0) orelse {
@@ -1605,9 +1606,9 @@ fn portalPoints(from: PolyRef, from_poly: *const Poly, from_tile: *const MeshTil
     var p: Portal = .{ .left = v0, .right = v1 };
     // 瓦片边上的连接：夹到它占的那一段
     if (l.side != 0xff and (l.bmin != 0 or l.bmax != 255)) {
-        const s: f32 = 1.0 / 255.0;
-        p.left = common.vlerp(v0, v1, @as(f32, @floatFromInt(l.bmin)) * s);
-        p.right = common.vlerp(v0, v1, @as(f32, @floatFromInt(l.bmax)) * s);
+        const s: Real = 1.0 / 255.0;
+        p.left = common.vlerp(v0, v1, @as(Real, @floatFromInt(l.bmin)) * s);
+        p.right = common.vlerp(v0, v1, @as(Real, @floatFromInt(l.bmax)) * s);
     }
     return p;
 }

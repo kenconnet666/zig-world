@@ -6,11 +6,13 @@
 //! 压缩器是调用方给的任何有 `maxCompressedSize(n) usize`、`compress(src, dst) usize`、`decompress(src, dst) !usize`
 //! 的对象（编译期鸭子类型；上游是虚类 dtTileCacheCompressor），`fastlz.Compressor` 是默认的。
 const std = @import("std");
-const V3 = @import("math").Vec3;
+const Real = @import("../real.zig").Real;
+const V3 = @import("../real.zig").V3;
 const Allocator = std.mem.Allocator;
 
 pub const magic: i32 = ('D' << 24) | ('T' << 16) | ('L' << 8) | 'R';
-pub const version: i32 = 1;
+/// 2：头里的包围盒改成 f64（上游是 1，f32）
+pub const version: i32 = 2;
 pub const null_area: u8 = 0;
 pub const walkable_area: u8 = 63;
 
@@ -23,8 +25,8 @@ pub const LayerHeader = extern struct {
     tx: i32,
     ty: i32,
     tlayer: i32,
-    bmin: [3]f32,
-    bmax: [3]f32,
+    bmin: [3]Real,
+    bmax: [3]Real,
     /// 高度范围（体素）
     hmin: u16,
     hmax: u16,
@@ -37,13 +39,13 @@ pub const LayerHeader = extern struct {
     maxy: u8,
 };
 
-/// 压缩数据里头占的字节（按 4 对齐）
-pub const header_size = std.mem.alignForward(usize, @sizeOf(LayerHeader), 4);
+/// 压缩数据里头占的字节（按 8 对齐）
+pub const header_size = std.mem.alignForward(usize, @sizeOf(LayerHeader), 8);
 /// 头里字段占的字节（后面是填充，写数据时填 0；值拷贝不保证填充的内容）
 const header_field_bytes = @offsetOf(LayerHeader, "maxy") + 1;
 
 /// 建压缩的层数据：头 + 压缩的（高度、区域类型、连接）。返回的数据归调用方
-pub fn buildCompressed(gpa: Allocator, comp: anytype, header: LayerHeader, heights: []const u8, areas: []const u8, cons: []const u8) Allocator.Error![]align(4) u8 {
+pub fn buildCompressed(gpa: Allocator, comp: anytype, header: LayerHeader, heights: []const u8, areas: []const u8, cons: []const u8) Allocator.Error![]align(8) u8 {
     const grid = @as(usize, header.width) * header.height;
     const buffer = try gpa.alloc(u8, grid * 3);
     defer gpa.free(buffer);
@@ -53,15 +55,15 @@ pub fn buildCompressed(gpa: Allocator, comp: anytype, header: LayerHeader, heigh
     const tmp = try gpa.alloc(u8, comp.maxCompressedSize(grid * 3));
     defer gpa.free(tmp);
     const n = comp.compress(buffer, tmp);
-    const data = try gpa.alignedAlloc(u8, .@"4", header_size + n);
+    const data = try gpa.alignedAlloc(u8, .@"8", header_size + n);
     @memset(data[0..header_size], 0);
     @memcpy(data[0..header_field_bytes], std.mem.asBytes(&header)[0..header_field_bytes]);
     @memcpy(data[header_size..], tmp[0..n]);
     return data;
 }
 
-/// 压缩数据的头（安全：数据按 4 对齐，开头是 extern 的头）
-pub fn headerOf(data: []align(4) const u8) *const LayerHeader {
+/// 压缩数据的头（安全：数据按 8 对齐，开头是 extern 的头）
+pub fn headerOf(data: []align(8) const u8) *const LayerHeader {
     return @ptrCast(data.ptr);
 }
 
@@ -78,7 +80,7 @@ pub const Layer = struct {
     reg_count: u8 = 0,
 
     /// 解压
-    pub fn decompress(gpa: Allocator, comp: anytype, data: []align(4) const u8) Error!Layer {
+    pub fn decompress(gpa: Allocator, comp: anytype, data: []align(8) const u8) Error!Layer {
         if (data.len < header_size) return error.Corrupt;
         const header = headerOf(data).*;
         if (header.magic != magic) return error.WrongMagic;
@@ -104,7 +106,7 @@ pub const Layer = struct {
     }
 
     /// 圆柱盖到的格子标成 area（上游 dtMarkCylinderArea）
-    pub fn markCylinder(l: *Layer, orig: V3, cs: f32, ch: f32, pos: V3, radius: f32, height: f32, area: u8) void {
+    pub fn markCylinder(l: *Layer, orig: V3, cs: Real, ch: Real, pos: V3, radius: Real, height: Real, area: u8) void {
         const bmin: V3 = .{ pos[0] - radius, pos[1], pos[2] - radius };
         const bmax: V3 = .{ pos[0] + radius, pos[1] + height, pos[2] + radius };
         const r2 = sqr(radius / cs + 0.5);
@@ -118,8 +120,8 @@ pub const Layer = struct {
         const r = l.markRange(floorI((bmin[0] - orig[0]) * ics), floorI((bmax[0] - orig[0]) * ics), floorI((bmin[2] - orig[2]) * ics), floorI((bmax[2] - orig[2]) * ics)) orelse return;
         for (r[2]..r[3] + 1) |z| {
             for (r[0]..r[1] + 1) |x| {
-                const dx = (@as(f32, @floatFromInt(x)) + 0.5) - px;
-                const dz = (@as(f32, @floatFromInt(z)) + 0.5) - pz;
+                const dx = (@as(Real, @floatFromInt(x)) + 0.5) - px;
+                const dz = (@as(Real, @floatFromInt(z)) + 0.5) - pz;
                 if (dx * dx + dz * dz > r2) continue;
                 const y: i32 = l.heights[x + z * w];
                 if (y < miny or y > maxy) continue;
@@ -129,7 +131,7 @@ pub const Layer = struct {
     }
 
     /// 轴对齐的盒子（上游 dtMarkBoxArea 的 bmin / bmax 版）
-    pub fn markBox(l: *Layer, orig: V3, cs: f32, ch: f32, bmin: V3, bmax: V3, area: u8) void {
+    pub fn markBox(l: *Layer, orig: V3, cs: Real, ch: Real, bmin: V3, bmax: V3, area: u8) void {
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
         const ich = 1.0 / ch;
@@ -146,7 +148,7 @@ pub const Layer = struct {
     }
 
     /// 绕 y 转的盒子；rot_aux 见 orientedBoxRotAux（上游 dtMarkBoxArea 的 center / halfExtents 版）
-    pub fn markOrientedBox(l: *Layer, orig: V3, cs: f32, ch: f32, center: V3, half_extents: V3, rot_aux: [2]f32, area: u8) void {
+    pub fn markOrientedBox(l: *Layer, orig: V3, cs: Real, ch: Real, center: V3, half_extents: V3, rot_aux: [2]Real, area: u8) void {
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
         const ich = 1.0 / ch;
@@ -160,8 +162,8 @@ pub const Layer = struct {
         const zhalf = half_extents[2] * ics + 0.5;
         for (r[2]..r[3] + 1) |z| {
             for (r[0]..r[1] + 1) |x| {
-                const x2 = 2.0 * (@as(f32, @floatFromInt(x)) - cx);
-                const z2 = 2.0 * (@as(f32, @floatFromInt(z)) - cz);
+                const x2 = 2.0 * (@as(Real, @floatFromInt(x)) - cx);
+                const z2 = 2.0 * (@as(Real, @floatFromInt(z)) - cz);
                 const xrot = rot_aux[1] * x2 + rot_aux[0] * z2;
                 if (xrot > xhalf or xrot < -xhalf) continue;
                 const zrot = rot_aux[1] * z2 - rot_aux[0] * x2;
@@ -175,17 +177,17 @@ pub const Layer = struct {
 };
 
 /// 绕 y 转 y_radians 的盒子在 markOrientedBox 里用的两个数：{ cos(a/2)·sin(−a/2), cos²(a/2) − 0.5 }
-pub fn orientedBoxRotAux(y_radians: f32) [2]f32 {
+pub fn orientedBoxRotAux(y_radians: Real) [2]Real {
     const coshalf = @cos(0.5 * y_radians);
     const sinhalf = @sin(-0.5 * y_radians);
     return .{ coshalf * sinhalf, coshalf * coshalf - 0.5 };
 }
 
-fn sqr(x: f32) f32 {
+fn sqr(x: Real) Real {
     return x * x;
 }
 
-fn floorI(x: f32) i32 {
+fn floorI(x: Real) i32 {
     return @intFromFloat(@floor(x));
 }
 
