@@ -39,6 +39,7 @@ pub const progress = @import("feedback/progress.zig");
 pub const link = @import("base/link.zig");
 pub const avatar = @import("base/avatar.zig");
 pub const tag = @import("base/tag.zig");
+pub const skeleton = @import("feedback/skeleton.zig");
 pub const choice = @import("input/choice.zig");
 pub const field = @import("input/field.zig");
 pub const slider = @import("input/slider.zig");
@@ -51,7 +52,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, link, avatar, tag, choice, choice.Group, field, slider, select };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, link, avatar, tag, skeleton, skeleton.Text, choice, choice.Group, field, slider, select };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -171,6 +172,9 @@ pub const Gui = struct {
     pub const link = @import("base/link.zig").link;
     pub const avatar = @import("base/avatar.zig").avatar;
     pub const tag = @import("base/tag.zig").tag;
+    pub const skeleton = @import("feedback/skeleton.zig").skeleton;
+    pub const skeletonScope = @import("feedback/skeleton.zig").skeletonScope;
+    pub const skeletonText = @import("feedback/skeleton.zig").skeletonText;
     pub const checkbox = @import("input/checkbox.zig").checkbox;
     pub const switch_ = @import("input/switch.zig").switch_;
     pub const checkboxGroup = @import("input/checkbox.zig").checkboxGroup;
@@ -292,6 +296,7 @@ test {
     _ = link;
     _ = avatar;
     _ = tag;
+    _ = skeleton;
     _ = @import("input/checkbox.zig");
     _ = @import("input/switch.zig");
     _ = @import("input/radio.zig");
