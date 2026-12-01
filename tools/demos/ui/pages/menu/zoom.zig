@@ -14,12 +14,9 @@ pub fn demo(g: *kit.Gui) void {
         const row = g.flex(.{ .layout = .{ .gap = .md, .align_items = .center, .wrap = .on } });
         defer row.end();
         {
-            // 菜单的尺寸（对面是 ToggleGroup）
-            const grp = g.buttonGroup(.{ .variant = .outline, .tone = .neutral });
+            var grp = g.toggleGroup("菜单尺寸", .{ .required = true });
             defer grp.end();
-            inline for (.{ Size.sm, Size.md, Size.lg }) |sz| {
-                if (g.button(@tagName(sz), .{ .variant = if (s.size == sz) .soft else .outline }).clicked) s.size = sz;
-            }
+            inline for (.{ Size.sm, Size.md, Size.lg }) |sz| _ = grp.option(@tagName(sz), &s.size, sz, .{});
         }
         const trigger = g.button(g.fmt("缩放 {d}%", .{s.zoom}), .{ .variant = .outline, .tone = .neutral, .icon_end = &L.chevron_down });
         if (g.menu(trigger, .{ .size = s.size })) |m| {
