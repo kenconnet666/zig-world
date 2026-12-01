@@ -12,6 +12,7 @@ const std = @import("std");
 const core_mod = @import("core.zig");
 const arrange_mod = @import("arrange.zig");
 const interact = @import("interact.zig");
+const paint_mod = @import("paint.zig");
 const values = @import("style/values.zig");
 const t = @import("style/tokens.zig");
 const lt = @import("layout/root.zig").types;
@@ -120,6 +121,9 @@ pub const Options = struct {
     height: f32 = 600,
     metrics: values.Metrics = .{},
     text: arrange_mod.TextBackend = FixedText.backend,
+    /// 每帧也画一遍：进场、颜色过渡这些动画按画到的时刻走（同真的窗口每帧都画），只在最后画一次就看不到动画走过的样子。
+    /// 离屏截图（zw shot）用；一般的测试不画
+    paint: ?struct { canvas: *gfx2d.Canvas, palette: *const values.Palette } = null,
 };
 
 /// `U` 是 `Core`，或者有 `core: Core` 字段和 beginFrame / endFrame 的界面类型（如 `kit.Gui`）；
@@ -161,6 +165,10 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             h.build(h.u, h.ctx);
             h.u.endFrame();
             h.arranged = try arrange_mod.arrange(h.core(), .{ .width = h.options.width, .height = h.options.height }, &h.options.metrics, h.options.text);
+            if (h.options.paint) |p| {
+                p.canvas.begin(@intFromFloat(h.options.width), @intFromFloat(h.options.height));
+                try paint_mod.paint(h.core(), h.arranged.?, p.canvas, .{ .palette = p.palette, .metrics = &h.options.metrics, .text = h.options.text, .now = h.time });
+            }
             h.frames += 1;
         }
 
@@ -172,6 +180,13 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         pub fn advance(h: *Self, seconds: f64) !void {
             h.time += seconds;
             try h.frame();
+        }
+
+        /// 像真的窗口一样按 60 帧每秒跑满 seconds 秒（延迟显示之后的进场动画也走完）
+        pub fn run(h: *Self, seconds: f64) !void {
+            const dt = 1.0 / 60.0;
+            var left = seconds;
+            while (left > 1e-9) : (left -= dt) try h.advance(@min(dt, left));
         }
 
         /// 指针移到节点中心并按住，跑一帧（看按下的样子、光标；接着 `release` 松开）

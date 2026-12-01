@@ -498,6 +498,7 @@ const Scene = struct {
             .height = o.height * o.scale,
             .metrics = metrics,
             .text = if (o.fixed_text) ui.FixedText.backend else s.simple.backend(),
+            .paint = .{ .canvas = &s.canvas, .palette = &s.palette },
         });
         try s.h.frame();
         try s.h.frame();
@@ -509,7 +510,7 @@ const Scene = struct {
         if (o.focus) |q| try s.h.frameWith(.{ .focus = (try s.get(c, q)).id() });
         if (o.hover) |q| try s.h.hover(try parseQuery(q));
         if (o.press) |q| try s.h.pressAt(try parseQuery(q));
-        if (o.time > 0) try s.h.advance(o.time);
+        if (o.time > 0) try s.h.run(o.time);
         return s;
     }
 
