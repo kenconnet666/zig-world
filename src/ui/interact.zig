@@ -64,6 +64,8 @@ pub fn scrollTarget(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y
 pub const Interaction = struct {
     /// 按下时指针下的节点（松开时还在它上面就是一次点击）
     pressed: u64 = 0,
+    /// 空格按着时的焦点节点（显示按下状态，松开时焦点还在它上面就是一次点击）
+    key_pressed: u64 = 0,
     focused: u64 = 0,
     /// 焦点是键盘移过来的（显示焦点环）
     focus_visible: bool = false,
@@ -71,8 +73,11 @@ pub const Interaction = struct {
     /// 这一帧的键盘输入
     pub const Keys = struct {
         typed: []const u8 = "",
+        /// Enter 按下（含按住不放的重复：同原生按钮，按住 Enter 会连续触发）
         enter: bool = false,
-        space: bool = false,
+        /// 空格按下（不含重复）、松开：同原生按钮，空格按下时只显示按下状态、松开才触发，按住不重复
+        space_down: bool = false,
+        space_up: bool = false,
         /// Tab +1、Shift+Tab -1
         tab: i2 = 0,
         /// 方向键：右 / 下为 +1，左 / 上为 -1
@@ -103,8 +108,9 @@ pub const Interaction = struct {
 
     /// 用上一帧的节点和排版、这一帧的指针和键盘算出这一帧的 Input：滚轮直接滚内核里的滚动容器；
     /// Tab / Shift+Tab 按文档顺序（先 first、再普通、最后 last 档，skip 不进）在可聚焦的节点间移动；
-    /// 聚焦的不是文字框时 Enter / 空格等于点击
-    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, keys: Keys) core_mod.Input {
+    /// 聚焦的不是文字框时 Enter 按下、空格松开等于点击（空格按着时是按下状态；焦点移走就取消）。
+    /// time 是这一帧的时间（秒，单调），原样交给组件（延迟显示、计时用）
+    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, keys: Keys, time: f64) core_mod.Input {
         const hovered = if (arranged) |a| hitTest(core, a, p.x, p.y) else 0;
         // 焦点节点上一帧不见了（或变成不可聚焦）就放掉焦点
         if (s.focused != 0 and findFocusable(core, s.focused) == null) {
@@ -143,14 +149,21 @@ pub const Interaction = struct {
             s.pressed = 0;
         }
         var enter = keys.enter;
-        if ((keys.enter or keys.space) and s.focused != 0) {
-            if (findFocusable(core, s.focused)) |n| if (n.props.a11y.role != .textbox) {
-                clicked = s.focused;
-                enter = false;
-            };
+        // 键盘激活只对非文字框的焦点节点（文字框自己处理 Enter、空格是字）
+        const activatable = s.focused != 0 and if (findFocusable(core, s.focused)) |n| n.props.a11y.role != .textbox else false;
+        if (s.key_pressed != 0 and s.key_pressed != s.focused) s.key_pressed = 0;
+        if (keys.enter and activatable) {
+            clicked = s.focused;
+            enter = false;
+        }
+        if (keys.space_down and activatable) s.key_pressed = s.focused;
+        if (keys.space_up) {
+            if (s.key_pressed != 0 and s.key_pressed == s.focused) clicked = s.focused;
+            s.key_pressed = 0;
         }
         if (keys.activate != 0) clicked = keys.activate;
-        return .{ .hovered = hovered, .pressed = if (p.down) s.pressed else 0, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign };
+        const pressed = if (p.down) s.pressed else s.key_pressed;
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time };
     }
 };
 
@@ -163,7 +176,7 @@ fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
 
 fn focusable(n: *const core_mod.Node) bool {
     const inp = n.props.input;
-    return inp.focusable == .on and !n.flags.disabled and inp.disabled != .on and inp.tab_stop != .skip;
+    return inp.focusable == .on and inp.tab_stop != .skip and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
 }
 
 /// 方向键导航：焦点节点最近的设了 arrow_nav 的祖先是导航范围，在它里面的可聚焦节点间移动。
@@ -303,23 +316,33 @@ test "键盘：Tab / Shift+Tab 按档位和文档顺序移动、绕回去；键�
     };
     var ids: [3]u64 = undefined;
     const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
-    B.frame(&c, it.next(&c, null, p, .{}), &ids);
+    B.frame(&c, it.next(&c, null, p, .{}, 0), &ids);
     const t = std.testing;
-    var input = it.next(&c, null, p, .{ .tab = 1 });
+    var input = it.next(&c, null, p, .{ .tab = 1 }, 0);
     try t.expectEqual(ids[2], input.focused);
     try t.expect(input.focus_visible);
     B.frame(&c, input, &ids);
     try t.expect(c.nodes.items[2].flags.focus_visible);
-    input = it.next(&c, null, p, .{ .tab = 1 });
+    input = it.next(&c, null, p, .{ .tab = 1 }, 0);
     try t.expectEqual(ids[0], input.focused);
     B.frame(&c, input, &ids);
-    input = it.next(&c, null, p, .{ .tab = -1 });
+    input = it.next(&c, null, p, .{ .tab = -1 }, 0);
     try t.expectEqual(ids[2], input.focused);
     B.frame(&c, input, &ids);
-    input = it.next(&c, null, p, .{ .tab = -1 });
+    input = it.next(&c, null, p, .{ .tab = -1 }, 0);
     try t.expectEqual(ids[1], input.focused); // 从 first 档往前绕到最后一个普通的
     B.frame(&c, input, &ids);
-    input = it.next(&c, null, p, .{ .space = true });
+    // 空格：按下时是按下状态、不触发，松开才触发；按住的重复不算（同原生按钮）
+    input = it.next(&c, null, p, .{ .space_down = true }, 0);
+    try t.expectEqual(@as(u64, 0), input.clicked);
+    try t.expectEqual(ids[1], input.pressed);
+    B.frame(&c, input, &ids);
+    input = it.next(&c, null, p, .{ .space_up = true }, 0);
+    try t.expectEqual(ids[1], input.clicked);
+    try t.expectEqual(@as(u64, 0), input.pressed);
+    // Enter 按下就触发
+    B.frame(&c, input, &ids);
+    input = it.next(&c, null, p, .{ .enter = true }, 0);
     try t.expectEqual(ids[1], input.clicked);
 }
 
@@ -359,7 +382,7 @@ test "方向键：工具栏里左右键按文档顺序移动焦点、到头停�
         }
     }.f;
     const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
-    build(&c, it.next(&c, null, p, .{}), &ids);
+    build(&c, it.next(&c, null, p, .{}, 0), &ids);
     const t = std.testing;
     const steps = [_]struct { keys: Interaction.Keys, want: usize }{
         .{ .keys = .{ .tab = 1 }, .want = 0 },
@@ -370,7 +393,7 @@ test "方向键：工具栏里左右键按文档顺序移动焦点、到头停�
         .{ .keys = .{ .arrow = .{ -1, 0 } }, .want = 1 },
     };
     for (steps) |s| {
-        const input = it.next(&c, null, p, s.keys);
+        const input = it.next(&c, null, p, s.keys, 0);
         try t.expectEqual(ids[s.want], input.focused);
         build(&c, input, &ids);
     }
@@ -434,7 +457,7 @@ test "方向键：网格里按上一帧的位置找这个方向上最近的、�
         }
     }.f;
     const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
-    build(&c, it.next(&c, null, p, .{}), &ids);
+    build(&c, it.next(&c, null, p, .{}, 0), &ids);
     var last = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
     const t = std.testing;
     const steps = [_]struct { keys: Interaction.Keys, want: [2]usize }{
@@ -447,7 +470,7 @@ test "方向键：网格里按上一帧的位置找这个方向上最近的、�
         .{ .keys = .{ .arrow = .{ -1, 0 } }, .want = .{ 0, 0 } },
     };
     for (steps) |s| {
-        const input = it.next(&c, last, p, s.keys);
+        const input = it.next(&c, last, p, s.keys, 0);
         try t.expectEqual(ids[s.want[0]][s.want[1]], input.focused);
         build(&c, input, &ids);
         last = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
@@ -555,7 +578,7 @@ test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹�
     var first_row_y: [3]f32 = undefined;
     var id: u64 = 0;
     for (scrolls, 0..) |sc, frame| {
-        const input = it.next(&c, last, .{ .x = 10, .y = 10, .down = false, .was_down = false, .scroll = sc }, .{});
+        const input = it.next(&c, last, .{ .x = 10, .y = 10, .down = false, .was_down = false, .scroll = sc }, .{}, 0);
         c.beginFrame(input);
         const props_: TestScroll.Props = .{};
         const el = c.open(TestScroll, "列表", &props_, c.recipeParts(@TypeOf(TestScroll.recipe), &TestScroll.recipe, .{}));
@@ -596,7 +619,7 @@ test "命中：悬停文字部件落到可交互的按钮上；按下、在同�
         .{ .x = 20, .y = 20, .down = false, .was_down = true },
     };
     for (pointers, 0..) |p, frame| {
-        const input = it.next(&c, last, p, .{});
+        const input = it.next(&c, last, p, .{}, 0);
         if (frame == 1) {
             try std.testing.expectEqual(button_id, input.hovered);
             try std.testing.expectEqual(button_id, input.pressed);

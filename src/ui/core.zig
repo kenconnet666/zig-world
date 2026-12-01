@@ -15,6 +15,17 @@ const layout = @import("layout/root.zig");
 
 pub const Div = props.Div;
 pub const Flags = props.Flags;
+const Cursor = @import("style/tokens.zig").Cursor;
+
+/// 节点不可用：组件按状态设的（`setDisabled`）或者属性里写的（`input.disabled`）
+pub fn isDisabled(n: *const Node) bool {
+    return n.flags.disabled or n.props.input.disabled == .on;
+}
+
+/// 不可用时仍可聚焦（同网页的 aria-disabled：焦点不跳过它，读屏念“不可用”，点击无效）
+pub fn focusableWhenDisabled(n: *const Node) bool {
+    return n.props.input.focus_when_disabled == .on;
+}
 
 pub const Node = struct {
     id: u64,
@@ -54,6 +65,8 @@ pub const Input = struct {
     scroll: f32 = 0,
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
+    /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
+    time: f64 = 0,
 
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
@@ -91,6 +104,8 @@ pub const Core = struct {
     last_final: std.ArrayList(layout.types.Layout) = .empty,
     /// 颜色过渡的状态（按节点 id）；`motion.animating` 为真时宿主要接着出下一帧
     motion: @import("motion.zig").Animator = .{},
+    /// 组件要求最晚在这个时刻（`Input.time` 的时钟）再跑一帧；宿主等事件时不要睡过它。每帧清空
+    wake_at: ?f64 = null,
 
     pub const ScrollState = struct { offset: [2]f32 = .{ 0, 0 }, seen: u64 = 0 };
 
@@ -130,14 +145,35 @@ pub const Core = struct {
         ui.used_ids.clearRetainingCapacity();
         ui.input = input;
         ui.frame_index += 1;
+        ui.wake_at = null;
+    }
+
+    /// 要求最晚在 time 秒（`Input.time` 的时钟）再跑一帧：延迟显示的加载指示、定时消失的提示这类
+    pub fn wakeAt(ui: *Core, time: f64) void {
+        ui.wake_at = if (ui.wake_at) |w| @min(w, time) else time;
+    }
+
+    /// 这一帧该显示的光标（endFrame 之后问）：悬停的可交互节点的 cursor，按着时优先 cursor_pressed；
+    /// 不可用的节点一律 not_allowed（同 vue-tsx-pro 给不可用控件的 `cursor: not-allowed`，组件不用各写一遍）。
+    /// 没有悬停在可交互节点上时是 default
+    pub fn cursor(ui: *const Core) Cursor {
+        const id = ui.input.hovered;
+        if (id == 0) return .default;
+        for (ui.nodes.items) |*n| if (n.id == id) {
+            const inp = n.props.input;
+            if (isDisabled(n)) return .not_allowed;
+            if (n.flags.pressed and inp.cursor_pressed != .unset) return inp.cursor_pressed;
+            return if (inp.cursor == .unset) .default else inp.cursor;
+        };
+        return .default;
     }
 
     /// 节点这一帧的交互状态（悬停、按下、焦点环）
     pub fn flagsFor(ui: *const Core, id: u64, p: *const Div) Flags {
         const focused = ui.input.focused == id and id != 0;
         return .{
-            .hovered = ui.input.hovered == id,
-            .pressed = ui.input.pressed == id,
+            .hovered = ui.input.hovered == id and id != 0,
+            .pressed = ui.input.pressed == id and id != 0,
             .focus_visible = focused and (ui.input.focus_visible or p.input.cursor == .text),
         };
     }
@@ -482,7 +518,7 @@ pub fn El(comptime C: type) type {
 
         pub fn response(el: Self) Response {
             const n = el.node();
-            const live = !n.flags.disabled;
+            const live = !isDisabled(n);
             return .{ .id = n.id, .hovered = live and n.flags.hovered, .clicked = live and el.core.input.clicked == n.id };
         }
 

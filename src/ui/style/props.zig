@@ -252,7 +252,12 @@ pub const Div = struct {
     /// 按交互状态求出这一帧要画的样子（绘制时调用）
     pub fn lookFor(self: *const Div, f: Flags) Look {
         var out = self.look;
-        if (f.disabled) return out.withState(self.states.disabled);
+        // 不可用：没有悬停、按下的样子；仍可聚焦的（focus_when_disabled）键盘移过来时照样画焦点环（同网页的 aria-disabled）
+        if (f.disabled) {
+            out = out.withState(self.states.disabled);
+            if (f.focus_visible) out = out.withState(self.states.focus);
+            return out;
+        }
         if (f.selected) out = out.withState(self.states.selected);
         if (f.open) out = out.withState(self.states.open);
         if (f.hovered) out = out.withState(self.states.hover);

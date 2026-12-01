@@ -191,10 +191,14 @@ pub fn main(init: std.process.Init) !void {
         var keys: ui.Interaction.Keys = .{};
         for (w.poll()) |e| switch (e) {
             .close_requested => running = false,
-            .key => |k| if (k.pressed) switch (k.key) {
+            .key => |k| if (!k.pressed) {
+                if (k.key == .space) keys.space_up = true;
+            } else switch (k.key) {
                 .escape => running = false,
                 .enter => keys.enter = true,
-                .space => keys.space = true,
+                .space => if (!k.repeat) {
+                    keys.space_down = true;
+                },
                 .tab => keys.tab = if (k.modifiers.shift) -1 else 1,
                 .arrow_left => keys.arrow[0] = -1,
                 .arrow_right => keys.arrow[0] = 1,
@@ -248,7 +252,7 @@ pub fn main(init: std.process.Init) !void {
 
         // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
         keys.typed = typed.items;
-        const input = interaction.next(&u.core, last, pointer, keys);
+        const input = interaction.next(&u.core, last, pointer, keys, elapsed);
         u.beginFrame(input);
         if (reloader) |*r| {
             if (r.poll(&ctx)) {
@@ -278,11 +282,8 @@ pub fn main(init: std.process.Init) !void {
             w.setAccessibilityTree(tree);
         }
 
-        // 光标跟着悬停的节点
-        var want: platform.Cursor = .arrow;
-        for (u.core.nodes.items) |n| if (n.id == input.hovered and n.id != 0) {
-            want = cursorOf(n.props.input.cursor);
-        };
+        // 光标跟着悬停的节点（内核按按下、不可用算好）
+        const want = cursorOf(u.core.cursor());
         if (want != current_cursor) {
             w.setCursor(want);
             current_cursor = want;

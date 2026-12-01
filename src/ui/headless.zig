@@ -127,6 +127,8 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         frames: u64 = 0,
         /// 最近一帧的输入（看这一帧有没有点击、谁有焦点）
         input: core_mod.Input = .{},
+        /// 模拟的时钟（秒）：不自己走，`advance` 拨动；每帧作为 `Input.time` 交给界面
+        time: f64 = 0,
 
         const Self = @This();
 
@@ -140,7 +142,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
 
         /// 跑一帧（键盘输入只在这一帧有效）
         pub fn frameWith(h: *Self, keys: Interaction.Keys) !void {
-            h.input = h.interaction.next(h.core(), h.arranged, h.pointer, keys);
+            h.input = h.interaction.next(h.core(), h.arranged, h.pointer, keys, h.time);
             h.pointer.was_down = h.pointer.down;
             h.pointer.scroll = 0;
             h.pointer.scroll_x = 0;
@@ -153,6 +155,25 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
 
         pub fn frame(h: *Self) !void {
             return h.frameWith(.{});
+        }
+
+        /// 时钟拨过 seconds 秒，跑一帧（测延迟显示、计时）
+        pub fn advance(h: *Self, seconds: f64) !void {
+            h.time += seconds;
+            try h.frame();
+        }
+
+        /// 指针移到节点中心并按住，跑一帧（看按下的样子、光标；接着 `release` 松开）
+        pub fn pressAt(h: *Self, q: Query) !void {
+            const f = try h.get(q);
+            h.pointer.x, h.pointer.y = f.center();
+            h.pointer.down = true;
+            try h.frame();
+        }
+
+        pub fn release(h: *Self) !void {
+            h.pointer.down = false;
+            try h.frame();
         }
 
         /// 查节点；没有返回 null（还没跑过帧也是 null）
@@ -221,12 +242,17 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             try h.frameWith(.{ .typed = s });
         }
 
+        /// 按一下键：一帧；空格是按下、松开两帧（松开那一帧触发，同原生按钮）
         pub fn press(h: *Self, key: Key) !void {
+            if (key == .space) {
+                try h.frameWith(.{ .space_down = true });
+                return h.frameWith(.{ .space_up = true });
+            }
             try h.frameWith(switch (key) {
                 .tab => .{ .tab = 1 },
                 .shift_tab => .{ .tab = -1 },
                 .enter => .{ .enter = true },
-                .space => .{ .space = true },
+                .space => unreachable,
                 .left => .{ .arrow = .{ -1, 0 } },
                 .right => .{ .arrow = .{ 1, 0 } },
                 .up => .{ .arrow = .{ 0, -1 } },

@@ -87,7 +87,8 @@ const Builder = struct {
         if (d.a11y.hidden == .on) return;
         const leaf_text = b.a.text_leaf[i] and n.text.len > 0;
         const role: model.Role = if (d.a11y.role == .unset or d.a11y.role == .none) (if (leaf_text) .text else .generic) else roleOf(d.a11y.role);
-        const focusable = d.input.focusable == .on and !n.flags.disabled and d.input.disabled != .on;
+        const disabled = core_mod.isDisabled(n);
+        const focusable = d.input.focusable == .on and (!disabled or core_mod.focusableWhenDisabled(n));
         const live = d.a11y.live == .polite or d.a11y.live == .assertive;
         const semantic = role != .generic or d.a11y.label != null or focusable or live;
         // 静态文字已经并进了父节点的名字
@@ -96,7 +97,6 @@ const Builder = struct {
 
         const box = b.a.boxes[i];
         const visible = arrange_mod.intersect(box, b.a.clips[i]);
-        const disabled = n.flags.disabled or d.input.disabled == .on;
         // 文字都复制进树自己的 arena：树交给别的线程（UIA）读，而节点里的文字可能是热重载插件里的常量（插件会卸）
         const a = b.tr.allocator();
         var node: model.Node = .{
