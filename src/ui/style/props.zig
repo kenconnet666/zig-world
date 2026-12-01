@@ -231,6 +231,8 @@ pub const Input = struct {
     /// 部件的交互状态（悬停、按下、焦点环、不可用、选中、打开）跟着父部件（一层层到组件的根）：整块可点的控件里，
     /// 方框、轨道在指针停在文字上时也显示悬停、键盘聚焦时画焦点环（同网页里悬停 label 时它的控件也是 :hover）
     follow_parent: t.Switch = .unset,
+    /// 子树看得见，但点不到、不能聚焦（同 HTML 的 inert）：骨架屏包着的内容
+    inert: t.Switch = .unset,
     disabled: t.Switch = .unset,
     scope: t.FocusScope = .unset,
     window: t.WindowHit = .unset,
@@ -265,6 +267,9 @@ pub const Motion = struct {
     spin: t.Switch = .unset,
     /// 按下时的波纹（从按下处扩散、松开后淡出）；不可用时没有
     ripple: t.Switch = .unset,
+    /// 骨架屏的扫光：一道光带从起始边扫到结束边（2 秒一轮，1.4 秒扫过、停 0.6 秒；光带是底色再叠一层），
+    /// 延迟见 raw.shimmer_delay；减少动效时不扫
+    shimmer: t.Switch = .unset,
 };
 
 /// 状态样式：只能改 look 的子集，悬停、按下不会重新排版
@@ -316,6 +321,8 @@ pub const Raw = struct {
     padding_x_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
+    /// 扫光的延迟（秒）：几块骨架依次扫过、连成一道波
+    shimmer_delay: ?f32 = null,
 };
 
 /// 所有组件的根：一个盒子能有的全部属性
@@ -358,7 +365,9 @@ pub const Flags = packed struct(u8) {
     disabled: bool = false,
     selected: bool = false,
     open: bool = false,
-    _pad: u2 = 0,
+    /// 在 input.inert 的子树里（创建时从父节点继承）：不参与命中、不能聚焦
+    inert: bool = false,
+    _pad: u1 = 0,
 };
 
 // ───────────── 合并 ─────────────

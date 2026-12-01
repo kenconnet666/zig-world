@@ -351,6 +351,13 @@ pub const Core = struct {
         };
     }
 
+    /// flagsFor 加上从父节点继承的 inert（自己写了 input.inert，或者父节点在 inert 的子树里）
+    fn flagsWithin(ui: *const Core, id: u64, p: *const Div, parent: u32) Flags {
+        var f = ui.flagsFor(id, p);
+        f.inert = p.input.inert == .on or (parent != no_parent and ui.nodes.items[parent].flags.inert);
+        return f;
+    }
+
     /// 滚动容器现在的偏移（没滚过是 0）
     pub fn scrollOffset(ui: *const Core, id: u64) [2]f32 {
         return if (ui.scroll_offsets.get(id)) |s| s.offset else .{ 0, 0 };
@@ -569,7 +576,7 @@ pub const Core = struct {
             .part = "root",
             .text = label,
             .props = root,
-            .flags = ui.flagsFor(id, root),
+            .flags = ui.flagsWithin(id, root, ui.currentIndex()),
         }) catch @panic("OOM");
         ui.stack.append(ui.gpa, index) catch @panic("OOM");
         return .{ .core = ui, .index = index, .parts = parts, .over = over };
@@ -675,7 +682,7 @@ pub fn El(comptime C: type) type {
                 .text = text,
                 .vector = v,
                 .props = props_,
-                .flags = if (props_.input.follow_parent == .on) el.node().flags else ui.flagsFor(id_, props_),
+                .flags = if (props_.input.follow_parent == .on) el.node().flags else ui.flagsWithin(id_, props_, el.index),
             }) catch @panic("OOM");
             return id_;
         }
@@ -704,7 +711,7 @@ pub fn El(comptime C: type) type {
                 .part = @tagName(p),
                 .text = text,
                 .props = props_,
-                .flags = if (props_.input.follow_parent == .on and parent != no_parent) ui.nodes.items[parent].flags else ui.flagsFor(id_, props_),
+                .flags = if (props_.input.follow_parent == .on and parent != no_parent) ui.nodes.items[parent].flags else ui.flagsWithin(id_, props_, parent),
             }) catch @panic("OOM");
             ui.stack.append(ui.gpa, index) catch @panic("OOM");
             return .{ .core = ui, .index = index, .parts = el.parts, .over = el.over };
@@ -729,6 +736,7 @@ pub fn El(comptime C: type) type {
             const keep = n.flags;
             n.flags = el.core.flagsFor(n.id, p);
             n.flags.disabled = keep.disabled;
+            n.flags.inert = keep.inert or p.input.inert == .on;
             n.flags.selected = keep.selected;
             n.flags.open = keep.open;
         }

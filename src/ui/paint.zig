@@ -260,7 +260,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             } });
         } else if ((bg & 0xFF) != 0 or (bw > 0 and (bc & 0xFF) != 0)) {
             canvas.rect(r, .{
-                .fill = .{ .solid = color(bg, alpha[i]) },
+                .fill = if (node.props.motion.shimmer == .on and !o.reduced_motion) shimmerFill(core, o, node, bg, alpha[i]) else .{ .solid = color(bg, alpha[i]) },
                 .radii = radii,
                 .border = if (bw > 0 and all_sides) .{ .width = bw, .color = color(bc, alpha[i]) } else null,
             });
@@ -371,6 +371,27 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
 /// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）
 const spin_period: f64 = 0.8;
+
+/// 骨架屏扫光（同 vue-tsx-pro utils/style/shimmer）：2 秒一轮，前 70% 用 ease-in-out 从元素外的起始侧扫到结束侧、
+/// 后 30% 停在外面；光带和元素一样宽，中心从 -0.5 走到 1.5（按宽度归一化）。光带的颜色是底色再叠一层
+const shimmer_period: f64 = 2.0;
+
+fn shimmerFill(core: *Core, o: PaintOptions, node: core_mod.Node, bg: values.Rgba, alpha: f32) gfx2d.Fill {
+    core.motion.animating = true;
+    const t0 = o.now - @as(f64, node.props.raw.shimmer_delay orelse 0);
+    var center: f32 = -1;
+    if (t0 >= 0) {
+        const phase: f32 = @floatCast(@mod(t0, shimmer_period) / shimmer_period / 0.7);
+        if (phase < 1) {
+            // ease-in-out（CSS 的 cubic-bezier(0.42, 0, 0.58, 1)，用平滑曲线近似）
+            const e = phase * phase * (3 - 2 * phase);
+            center = -0.5 + 2 * e;
+        }
+    }
+    const a: f32 = @as(f32, @floatFromInt(bg & 0xFF)) / 255;
+    const doubled: u32 = @intFromFloat(@round((1 - (1 - a) * (1 - a)) * 255));
+    return .{ .highlight_band = .{ .base = color(bg, alpha), .highlight = color((bg & 0xFFFF_FF00) | doubled, alpha), .center = center } };
+}
 
 /// 节点的圆角（物理像素）：档位按字号换算，相连时去掉相邻一侧（和绘制用的一样；调试工具对照用）
 pub fn radiiOf(look: props.Look, box: Box, font_px: f32, m: *const values.Metrics, at: arrange_mod.Arranged.Attach) gfx2d.Radii {

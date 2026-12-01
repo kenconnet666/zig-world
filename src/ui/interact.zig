@@ -31,7 +31,7 @@ fn deepestHit(core: *const Core, arranged: *const arrange_mod.Arranged, x: f32, 
     const nodes = core.nodes.items;
     var it = arranged.hitOrder();
     while (it.next()) |i| {
-        if (nodes[i].props.input.passthrough == .on) continue;
+        if (nodes[i].props.input.passthrough == .on or nodes[i].flags.inert) continue;
         if (!inside(arranged.boxes[i], x, y) or !inside(arranged.clips[i], x, y)) continue;
         if (!arranged.reachable(nodes, i)) continue;
         return i;
@@ -302,7 +302,7 @@ fn keepsFocus(core: *const Core, i: u32) bool {
 /// 能聚焦（点击、方向键、程序都能把焦点移过来）
 fn focusable(n: *const core_mod.Node) bool {
     const inp = n.props.input;
-    return inp.focusable == .on and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
+    return inp.focusable == .on and !n.flags.inert and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
 }
 
 /// 在 Tab 顺序里：tab_stop = skip 的能聚焦但 Tab 不停（同 tabindex=-1：单选组里没选中的项、工具栏里的漫游焦点）

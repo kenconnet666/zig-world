@@ -151,6 +151,8 @@ pub const Color = enum(u8) {
     backdrop,
     /// 选中文字的底色（同 vue-tsx-pro selection：indigo 5）
     selection,
+    /// 骨架屏的底色：正文色的 9%（同 vue-tsx-pro Skeleton：叠在任何表面上都深一档）；扫光是它再叠一层
+    skeleton,
     text,
     text_muted,
     inverse_surface,
