@@ -249,6 +249,8 @@ pub const States = struct {
 pub const Raw = struct {
     width_px: ?f32 = null,
     height_px: ?f32 = null,
+    /// 最小高度（逻辑像素）：写了就盖过 layout.min_height
+    min_height_px: ?f32 = null,
     /// 四边的内边距（上、右、下、左，逻辑像素）：写了就盖过 layout.padding
     padding_px: ?[4]f32 = null,
     /// 间距（两个方向，逻辑像素）：写了就盖过 layout.gap

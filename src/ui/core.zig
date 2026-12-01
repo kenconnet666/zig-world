@@ -123,6 +123,9 @@ pub const Core = struct {
     scrollbars: std.AutoHashMapUnmanaged(u64, @import("scrollbar.zig").State) = .empty,
     /// 上一帧排版时的视口（响应式的组件按它决定显示什么，见 `viewportAtLeast`）
     media: Media = .{},
+    /// 这一帧组件要放进剪贴板的文字（在帧 arena 里）：宿主画完这一帧后 `takeCopy` 取走，交给平台层的剪贴板。
+    /// 组件库不直接碰平台层（无头测试里也能跑，测试看这里就知道复制了什么）
+    copy_request: ?[]const u8 = null,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
     last_rects: std.AutoHashMapUnmanaged(u64, [4]f32) = .empty,
 
@@ -175,6 +178,18 @@ pub const Core = struct {
         ui.input = input;
         ui.frame_index += 1;
         ui.wake_at = null;
+        ui.copy_request = null;
+    }
+
+    /// 把文字放进剪贴板（这一帧画完后由宿主执行）；文字当场复制到帧 arena
+    pub fn copyText(ui: *Core, text: []const u8) void {
+        ui.copy_request = ui.arena().dupe(u8, text) catch return;
+    }
+
+    /// 宿主用：取走这一帧要放进剪贴板的文字（下一帧开始前有效）
+    pub fn takeCopy(ui: *Core) ?[]const u8 {
+        defer ui.copy_request = null;
+        return ui.copy_request;
     }
 
     /// 节点 id 上一帧的屏幕矩形（x / y / w / h，物理像素）；上一帧没有它时是 null
@@ -274,6 +289,13 @@ pub const Core = struct {
             if (node.parent == parent) n += 1;
         }
         return n;
+    }
+
+    /// 当前作用域里一个稳定的 id：组件在建节点之前就要读自己的状态时用（状态决定建什么）。
+    /// 同一个父节点下 salt 不同就不同；调用方先 `key` 过时用 key
+    pub fn scopeId(ui: *Core, salt: u64) u64 {
+        const k = ui.next_key orelse salt;
+        return std.hash.Wyhash.hash(ui.currentId() ^ 0x5c09e, std.mem.asBytes(&k));
     }
 
     fn currentId(ui: *Core) u64 {

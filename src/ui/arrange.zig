@@ -258,8 +258,15 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         const p = parentOf(node, root);
         nowrap[i] = if (node.props.text.wrap != .unset) node.props.text.wrap == .off else nowrap[p];
         rem_px[i] = if (node.props.text.rem != .unset) metrics.font_size.get(node.props.text.rem) * metrics.scale else rem_px[p];
-        font_px[i] = if (node.props.raw.font_px) |f| f * metrics.scale else if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
-        control_px[i] = if (size != .unset) metrics.control(size) * metrics.scale else control_px[p];
+        font_px[i] = if (node.props.raw.font_px) |f| f * metrics.scale else switch (size) {
+            .unset => font_px[p],
+            .code => font_px[p] * metrics.code_scale,
+            else => metrics.font_size.get(size) * metrics.scale,
+        };
+        control_px[i] = switch (size) {
+            .unset, .code => control_px[p],
+            else => metrics.control(size) * metrics.scale,
+        };
         // 字重、行高、字体：没写就继承父节点（按钮的文字叶子拿到按钮根上写的 medium）
         const tx = node.props.text;
         const ps = text_style[p];
@@ -286,6 +293,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         h.update(std.mem.asBytes(&metrics.control_em));
         h.update(std.mem.asBytes(&metrics.min_target));
         h.update(std.mem.asBytes(&metrics.line_height));
+        h.update(std.mem.asBytes(&metrics.code_scale));
         break :blk h.final();
     };
     var i_rev: usize = n + 1;
@@ -305,6 +313,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
             h.update(std.mem.asBytes(&rawBits(d.raw.gap_px)));
+            h.update(std.mem.asBytes(&rawBits(d.raw.min_height_px)));
             if (d.raw.padding_px) |p| h.update(std.mem.asBytes(&p));
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
@@ -508,7 +517,7 @@ fn styleOf(d: *const Div, sz: Em, m: *const values.Metrics) lt.Style {
         .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, sz, m),
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, sz, m),
     };
-    s.min_size = .{ .width = lengthAuto(L.min_width, sz, m), .height = lengthAuto(L.min_height, sz, m) };
+    s.min_size = .{ .width = lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
     s.max_size = .{ .width = lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,

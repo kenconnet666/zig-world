@@ -84,6 +84,12 @@ pub const light_palette: Palette = .init(.{
     .danger_soft_hover = rgb(0xffdbdc),
     .danger_text = rgb(0xb8272c),
     .danger_border = rgb(0xf4a9aa),
+    .code_keyword = rgb(0x3a5bc7),
+    .code_string = rgb(0x1c7a51),
+    .code_number = rgb(0xbb4500),
+    .code_function = rgb(0x6550b9),
+    .code_type = rgb(0x007590),
+    .code_comment = rgb(0x60646c),
 });
 
 /// 暗色主题的颜色（vue-tsx-pro dark.ts，Radix Colors 暗色色阶）。中性色调的换法同亮色
@@ -145,6 +151,12 @@ pub const dark_palette: Palette = .init(.{
     .danger_soft_hover = rgb(0x500f1c),
     .danger_text = rgb(0xff9592),
     .danger_border = rgb(0x8c333a),
+    .code_keyword = rgb(0x9eb1ff),
+    .code_string = rgb(0x3dd68c),
+    .code_number = rgb(0xffa057),
+    .code_function = rgb(0xbaa7ff),
+    .code_type = rgb(0x4ccce6),
+    .code_comment = rgb(0xb0b4ba),
 });
 
 /// 亮 / 暗：主题以哪一套为底（颜色和阴影不同，尺寸一样）
@@ -181,7 +193,9 @@ pub const ShadowLayer = struct { x: f32 = 0, y: f32 = 0, blur: f32 = 0, spread: 
 /// 尺寸类 token 的取值
 pub const Metrics = struct {
     /// 字号（逻辑像素）：vue-tsx-pro fontSizes（xs 12、sm 13、md 14、lg 16、xl 18、xxl 24、xxxl 30）
-    font_size: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 14, .xs = 12, .sm = 13, .md = 14, .lg = 16, .xl = 18, .xxl = 24, .xxxl = 30 }),
+    font_size: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 14, .xs = 12, .sm = 13, .md = 14, .lg = 16, .xl = 18, .xxl = 24, .xxxl = 30, .code = 0 }),
+    /// 相对字号档 code 是父级字号的几倍（vue-tsx-pro 代码块的 0.9em）
+    code_scale: f32 = 0.9,
     /// 间距（em）：vue-tsx-pro space（xxs 0.125、xs 0.25、sm 0.5、md 0.75、lg 1、xl 1.5）；xxl 2 是这里加的
     space_em: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 0.125, .xs = 0.25, .sm = 0.5, .md = 0.75, .lg = 1, .xl = 1.5, .xxl = 2 }),
     /// 边框宽度（逻辑像素，不随字号缩放）：边框的 width 档位借用 Space（xxs 1、xs 2、sm 3、md 4，同 vue-tsx-pro borderWidths 的 xs～lg）
@@ -198,7 +212,7 @@ pub const Metrics = struct {
     /// sizes 的 xs 30、sm 40、md 48、lg 64、xl 80、xxl 96（Container 的最大宽、响应式的宽度档）
     size_rem: std.enums.EnumArray(t.Size, f32) = .initDefault(0, .{ .bar = 3, .rail = 3.5, .aside = 14, .sidebar = 16, .page_xs = 30, .page_sm = 40, .page_md = 48, .page_lg = 64, .page_xl = 80, .page_xxl = 96 }),
     /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
-    control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25 }),
+    control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25, .code = 2.25 }),
     /// 行高（字号的倍数，vue-tsx-pro lineHeights）；整棵树都没写时是 tight（界面以单行控件为主，自己定的），
     /// 整窗的外壳（AppShell）写了 normal，同网页里 body 的行高
     line_height: std.enums.EnumArray(t.LineHeight, f32) = .init(.{ .unset = 1.25, .none = 1, .tight = 1.25, .snug = 1.375, .normal = 1.5, .relaxed = 1.75 }),

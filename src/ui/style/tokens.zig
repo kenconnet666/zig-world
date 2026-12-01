@@ -24,7 +24,8 @@ pub const Layer = enum(u4) { unset, base, raised, overlay, top };
 pub const Placement = enum(u4) { unset, bottom_start, bottom, bottom_end, top_start, top, top_end, right_start, left_start, center };
 pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll };
 
-pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl, xxxl };
+/// 字号档；code 是相对档：父级字号的 0.9 倍（等宽字体的字面显得大，代码比周围的文字略小，同 vue-tsx-pro 代码块的 0.9em）
+pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl, xxxl, code };
 pub const Weight = enum(u4) { unset, regular, medium, semibold, bold };
 pub const Family = enum(u4) { unset, ui, mono };
 /// 行高（同 vue-tsx-pro lineHeights）：none 1 图标、单行徽标，tight 1.25 单行控件、标题，snug 1.375 紧凑的多行，normal 1.5 正文，relaxed 1.75 长文
@@ -122,6 +123,13 @@ pub const Color = enum(u8) {
     danger_soft_hover,
     danger_text,
     danger_border,
+    // 代码高亮（vue-tsx-pro 的 code* token：在代码块背景上都满足 4.5:1）：关键字、字符串、数字和常量、函数名、类型、注释
+    code_keyword,
+    code_string,
+    code_number,
+    code_function,
+    code_type,
+    code_comment,
 };
 
 pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy };

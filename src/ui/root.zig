@@ -27,6 +27,7 @@ pub const Align = tokens.Align;
 pub const Switch = tokens.Switch;
 pub const TextSize = tokens.TextSize;
 pub const Weight = tokens.Weight;
+pub const Family = tokens.Family;
 pub const Color = tokens.Color;
 pub const Role = tokens.Role;
 pub const Cursor = tokens.Cursor;
