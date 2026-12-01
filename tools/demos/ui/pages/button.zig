@@ -15,21 +15,21 @@ pub fn render(g: *kit.Gui) void {
             const col = site.column(g);
             defer col.end();
             site.example(g, "基础用法", "一组操作里只有一个主要操作用默认的实底样式，其余按重要程度依次减弱；破坏性操作放在另一侧。", @import("button/basic.zig"));
-            site.example(g, "样式", "六种样式对应不同的强调程度：solid 最醒目，link 像文字链接，放在句子中间。", @import("button/variants.zig"));
-            site.example(g, "色调", "六种色调与六种样式任意组合，和 Badge、Alert 等是同一套色调：neutral 用于不需要强调的操作（如“取消”），danger 用于删除这类破坏性操作，info、success、warning 用于和提示信息呼应的操作。", @import("button/tones.zig"));
-            site.example(g, "尺寸", "size 对应主题的字号档位，内边距、图标随之按比例缩放；不写时继承所在文字的字号。IconButton 同样适用。", @import("button/sizes.zig"));
-            site.example(g, "圆角", "radius 从直角到胶囊形，七档与 Badge、Card、输入框共用（对应主题的 radius，随字号缩放）；图标按钮写 full 是圆形。整个应用统一改在主题文件的 button.radius。", @import("button/radius.zig"));
-            site.example(g, "不可用", "disabled 的按钮不能聚焦；需要说明原因时加 focusable_when_disabled，按钮仍能聚焦，悬停或聚焦时提示照常显示。", @import("button/disabled.zig"));
+            site.example(g, "样式", "六种样式对应不同的强调程度：`solid` 最醒目，`link` 像文字链接，放在句子中间。", @import("button/variants.zig"));
+            site.example(g, "色调", "六种色调与六种样式任意组合，和 Badge、Alert 等是同一套色调：`neutral` 用于不需要强调的操作（如“取消”），`danger` 用于删除这类破坏性操作，`info`、`success`、`warning` 用于和提示信息呼应的操作。", @import("button/tones.zig"));
+            site.example(g, "尺寸", "`size` 对应主题的字号档位，内边距、图标随之按比例缩放；不写时继承所在文字的字号。IconButton 同样适用。", @import("button/sizes.zig"));
+            site.example(g, "圆角", "`radius` 从直角到胶囊形，七档与 Badge、Card、输入框共用（对应主题的 radius，随字号缩放）；图标按钮写 `full` 是圆形。整个应用统一改在主题文件的 `button.radius`。", @import("button/radius.zig"));
+            site.example(g, "不可用", "`disabled` 的按钮不能聚焦；需要说明原因时加 `focusable_when_disabled`，按钮仍能聚焦，悬停或聚焦时提示照常显示。", @import("button/disabled.zig"));
             site.example(g, "加载中", "加载中显示旋转指示，宽度不变，点击无效，焦点留在按钮上；很快完成的操作不会闪一下。", @import("button/loading.zig"));
         }
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "图标", "icon 在文字前，icon_end 在文字后；文字旁也可以放快捷键、计数（buttonScope 里自己写内容）。只有图标时用 IconButton，见下一节。", @import("button/with_icon.zig"));
-            site.example(g, "图标按钮", "IconButton 宽高相等，默认 ghost 样式、中性色（一排图标不会满屏品牌色）；样式、色调、尺寸、圆角同 Button。没有文字，读屏名称是必填的第一个参数。", @import("button/icon_buttons.zig"));
-            site.example(g, "关闭与复制", "常用的几种按钮带好了图标与读屏名称，直接用：closeButton 关掉对话框、提示条、标签，读屏名称“关闭”取语言包；copyButton 复制一段文字，成功时换成对勾、读屏播报“已复制”。", @import("button/presets.zig"));
-            site.example(g, "占满宽度", "full_width 让按钮占满容器宽度，并排的几个平分：登录框、底部的操作。", @import("button/full_width.zig"));
-            site.example(g, "按钮组", "ButtonGroup 把相关的按钮连成一条：拆分按钮、翻页、缩放、对齐方式。组上写的 variant、tone、size 是组里按钮的默认值；orientation = vertical 竖排。", @import("button/group.zig"));
+            site.example(g, "图标", "`icon` 在文字前，`icon_end` 在文字后；文字旁也可以放快捷键、计数（`buttonScope` 里自己写内容）。只有图标时用 IconButton，见下一节。", @import("button/with_icon.zig"));
+            site.example(g, "图标按钮", "`IconButton` 宽高相等，默认 ghost 样式、中性色（一排图标不会满屏品牌色）；样式、色调、尺寸、圆角同 Button。没有文字，读屏名称是必填的第一个参数。", @import("button/icon_buttons.zig"));
+            site.example(g, "关闭与复制", "常用的几种按钮带好了图标与读屏名称，直接用：`closeButton` 关掉对话框、提示条、标签，读屏名称“关闭”取语言包；`copyButton` 复制一段文字，成功时换成对勾、读屏播报“已复制”。", @import("button/presets.zig"));
+            site.example(g, "占满宽度", "`full_width` 让按钮占满容器宽度，并排的几个平分：登录框、底部的操作。", @import("button/full_width.zig"));
+            site.example(g, "按钮组", "ButtonGroup 把相关的按钮连成一条：拆分按钮、翻页、缩放、对齐方式。组上写的 `variant`、`tone`、`size` 是组里按钮的默认值；`orientation = .vertical` 竖排。", @import("button/group.zig"));
         }
     }
     site.apiHeading(g);

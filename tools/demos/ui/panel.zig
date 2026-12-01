@@ -162,7 +162,7 @@ pub const Section = struct {
 pub fn section(g: *kit.Gui, title: []const u8, desc: []const u8) Section {
     const outer = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .min_width = .none } });
     _ = g.heading(2, title, .{ .size = .xl });
-    if (desc.len > 0) _ = g.text(desc, .{ .tone = .muted });
+    if (desc.len > 0) g.prose(desc, .{ .tone = .muted });
     const card = g.card(.{ .layout = .{ .padding = .{ .all = .lg }, .gap = .md, .width = .auto } });
     return .{ .card = card, .outer = outer };
 }
@@ -176,7 +176,7 @@ pub fn example(g: *kit.Gui, title: []const u8, desc: []const u8, comptime Demo: 
     const outer = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .min_width = .none } });
     defer outer.end();
     _ = g.heading(2, title, .{ .size = .xl });
-    if (desc.len > 0) _ = g.text(desc, .{ .tone = .muted });
+    if (desc.len > 0) g.prose(desc, .{ .tone = .muted });
     // 卡片：细边框、大圆角，裁掉溢出（对面 Card variant=outline、padding=none）
     var card = g.card(.{ .variant = .outline, .padding = .none, .layout = .{ .gap = .none, .min_width = .none, .overflow = .clip }, .look = .{ .radius = .{ .all = .lg } } });
     defer card.end();

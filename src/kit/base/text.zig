@@ -1,12 +1,18 @@
-//! 正文文字：字号、字重、色调、对齐。对照 vue-tsx-pro base/Text（Text、Strong、Small 由同一套生成）。
+//! 正文文字：字号、字重、色调、对齐。对照 vue-tsx-pro base/Text（Text、Strong、Small、Paragraph 由同一套生成）。
 //! 不写的属性都继承上下文；Strong 默认 semibold、Small 默认 xs。
 //!
 //!   _ = g.text("资源加载完成", .{ .tone = .muted, .size = .sm });
 //!   _ = g.strong("¥149", .{});
 //!   _ = g.small("© 2026", .{});
 //!
-//! 和 vue-tsx-pro 的不同：没有 Paragraph（段落之间的距离交给 Flex 的 gap，换行方式 pretty 等整形）、Em / Sub / Sup / Del / Ins（编辑器用不上，
-//! 用到再加）；truncate、lineClamp、numeric、mono 等文字整形做好再接（属性里已有位置：text.truncate / tabular / family）。
+//!   const p = g.paragraph(.{});          // 段落：里面的文字、行内代码、Kbd、Badge 排成一行一行（跨片段折行、按基线对齐）
+//!   defer p.end();
+//!   _ = g.text("运行 ", .{}); g.code("zig build", .{}); _ = g.text(" 编译。", .{});
+//!
+//!   g.prose("运行 `zig build` 编译，**不要**用安装步骤。", .{});   // 同上，用简单标记写：`行内代码`、**加粗**
+//!
+//! 和 vue-tsx-pro 的不同：Paragraph 不默认 text-wrap: pretty（等整形）；没有 Em / Sub / Sup / Del / Ins（编辑器用不上，用到再加）；
+//! truncate、lineClamp、numeric 等文字整形做好再接（属性里已有位置：text.truncate / tabular）。prose 是这边加的写法（文档站的说明文字用）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
@@ -87,4 +93,129 @@ pub fn strong(g: *Gui, s: []const u8, o: Props) ui.Response {
 /// 附注、版权、细则：默认字号 xs
 pub fn small(g: *Gui, s: []const u8, o: Props) ui.Response {
     return show(g, s, o, .{ .size = .xs });
+}
+
+/// 段落：孩子按行内排（内核的 layout.inline_flow，见 ui/inline_flow.zig）；外观参数同 Text（设在段落上，孩子继承）
+pub const Paragraph = struct {
+    pub const Part = enum {
+        root,
+        pub const component = "paragraph";
+    };
+    pub const Look = Self.Look;
+    pub const Own = Self.Own;
+    pub const docs = Self.docs;
+    pub const Props = ui.PropsOf(@This());
+    pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{
+        .base = .{ .root = .{ .layout = .{ .inline_flow = .on } } },
+        .variants = .{
+            .size = ui.axisTable(@This().Part, .root, "text", "size", Size),
+            .weight = ui.axisTable(@This().Part, .root, "text", "weight", Weight),
+            .tone = toneTable(@This().Part),
+            .@"align" = ui.axisTable(@This().Part, .root, "text", "align", Align),
+        },
+    };
+};
+
+const Self = @This();
+
+pub fn paragraph(g: *Gui, o: Paragraph.Props) ui.Scope(Paragraph) {
+    const m = g.resolve(Paragraph, o);
+    const el = g.open(Paragraph, "", &m, g.recipeParts(@TypeOf(Paragraph.recipe), &Paragraph.recipe, ui.lookOf(Paragraph.Look, m)));
+    return el.scope();
+}
+
+/// 用简单标记写的段落：`行内代码`、**加粗**，其余是文字（没配对的标记照原样显示）。文字借用 markup，这一帧里要一直有效
+pub fn prose(g: *Gui, markup: []const u8, o: Paragraph.Props) void {
+    const p = paragraph(g, o);
+    defer p.end();
+    var it: ProseIterator = .{ .s = markup };
+    while (it.next()) |span| switch (span.kind) {
+        .text => _ = text(g, span.text, .{}),
+        .code => @import("code.zig").code(g, span.text, .{}),
+        .strong => _ = strong(g, span.text, .{}),
+    };
+}
+
+/// 标记拆成片段：`code`、**strong**、其余文字
+pub const ProseIterator = struct {
+    s: []const u8,
+    i: usize = 0,
+
+    pub const Span = struct { kind: enum { text, code, strong }, text: []const u8 };
+
+    pub fn next(it: *ProseIterator) ?Span {
+        if (it.i >= it.s.len) return null;
+        const rest = it.s[it.i..];
+        if (rest[0] == '`') if (std.mem.findScalarPos(u8, rest, 1, '`')) |e| {
+            it.i += e + 1;
+            return .{ .kind = .code, .text = rest[1..e] };
+        };
+        if (std.mem.startsWith(u8, rest, "**")) if (std.mem.findPos(u8, rest, 2, "**")) |e| {
+            it.i += e + 2;
+            return .{ .kind = .strong, .text = rest[2..e] };
+        };
+        // 文字到下一个能配对的标记为止（单独的 ` 或 ** 也算文字）
+        var j: usize = 1;
+        while (j < rest.len) : (j += 1) {
+            if (rest[j] == '`' and std.mem.findScalarPos(u8, rest, j + 1, '`') != null) break;
+            if (std.mem.startsWith(u8, rest[j..], "**") and std.mem.findPos(u8, rest, j + 2, "**") != null) break;
+        }
+        it.i += j;
+        return .{ .kind = .text, .text = rest[0..j] };
+    }
+};
+
+test "简单标记：行内代码、加粗、没配对的照原样" {
+    var it: ProseIterator = .{ .s = "运行 `zig build`，**别**用 ` 和 **x" };
+    const s1 = it.next().?;
+    try std.testing.expectEqualStrings("运行 ", s1.text);
+    const s2 = it.next().?;
+    try std.testing.expect(s2.kind == .code);
+    try std.testing.expectEqualStrings("zig build", s2.text);
+    try std.testing.expectEqualStrings("，", it.next().?.text);
+    const s4 = it.next().?;
+    try std.testing.expect(s4.kind == .strong);
+    try std.testing.expectEqualStrings("别", s4.text);
+    const s5 = it.next().?;
+    try std.testing.expect(s5.kind == .text);
+    try std.testing.expectEqualStrings("用 ` 和 **x", s5.text);
+    try std.testing.expect(it.next() == null);
+}
+
+test "段落：文字和行内代码跨片段折行，行内盒子按基线放，文字孩子的外包围覆盖它的各块" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const box = g.flex(.{ .layout = .{ .direction = .column, .width = .page_xs } });
+            defer box.end();
+            const p = g.paragraph(.{ .size = .md });
+            defer p.end();
+            // 定宽假字：md 14px，ASCII 7px、中文 14px
+            _ = g.text("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五 ", .{});
+            g.code("abcdefgh", .{});
+            _ = g.text(" 尾巴", .{});
+            g.kbd("K", .{});
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 800, .height = 400 });
+    try h.frame();
+    const a = h.arranged.?;
+    const para = try h.get(.{ .component = "paragraph" });
+    const first = try h.get(.{ .component = "text", .nth = 0 });
+    const code_node = try h.get(.{ .component = "code" });
+    // 480px 宽、一行放 34 个中文：第一段文字折成两行
+    try std.testing.expectEqual(@as(usize, 2), a.runsOf(first.index).len);
+    // 行内代码接在第二行后面，和第一段的第二块在同一行
+    const code_runs = a.runsOf(code_node.index);
+    try std.testing.expect(code_runs.len >= 1);
+    try std.testing.expectEqual(a.runsOf(first.index)[1].baseline, code_runs[0].baseline);
+    // Kbd 是盒子：在段落里，和最后一行的文字同一条基线
+    const key = try h.get(.{ .component = "kbd" });
+    try std.testing.expect(key.box.x > para.box.x);
+    try std.testing.expect(key.box.y >= para.box.y);
+    try std.testing.expect(para.box.h > 30);
 }
