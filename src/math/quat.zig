@@ -40,6 +40,16 @@ pub const Quat = struct {
         return v + vec.scale(t, q.v[3]) + vec.cross(u, t);
     }
 
+    /// 虚部
+    pub fn xyz(q: Quat) Vec3 {
+        return vec.xyz(q.v);
+    }
+
+    /// w < 0 时取反（同一个旋转）（上游 EnsureWPositive）
+    pub fn ensureWPositive(q: Quat) Quat {
+        return if (std.math.signbit(q.v[3])) .{ .v = -q.v } else q;
+    }
+
     pub fn conjugate(q: Quat) Quat {
         return .{ .v = q.v * Vec4{ -1, -1, -1, 1 } };
     }

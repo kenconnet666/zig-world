@@ -74,11 +74,110 @@ pub const Mat4 = struct {
         return .{ .cols = .{ .{ s[0], 0, 0, 0 }, .{ 0, s[1], 0, 0 }, .{ 0, 0, s[2], 0 }, .{ 0, 0, 0, 1 } } };
     }
 
+    /// 单位四元数的旋转矩阵。移植自 JoltPhysics 56d45090 Jolt/Math/Mat44.inl 的 sRotation（MIT），运算顺序一样（物理对照用）
     pub fn fromQuat(q: Quat) Mat4 {
+        const x = q.v[0];
+        const y = q.v[1];
+        const z = q.v[2];
+        const w = q.v[3];
+        const tx = x + x;
+        const ty = y + y;
+        const tz = z + z;
+        const xx = tx * x;
+        const yy = ty * y;
+        const zz = tz * z;
+        const xy = tx * y;
+        const xz = tx * z;
+        const xw = tx * w;
+        const yz = ty * z;
+        const yw = ty * w;
+        const zw = tz * w;
         return .{ .cols = .{
-            vec.extend(q.rotate(.{ 1, 0, 0 }), 0),
-            vec.extend(q.rotate(.{ 0, 1, 0 }), 0),
-            vec.extend(q.rotate(.{ 0, 0, 1 }), 0),
+            .{ (1 - yy) - zz, xy + zw, xz - yw, 0 },
+            .{ xy - zw, (1 - zz) - xx, yz + xw, 0 },
+            .{ xz + yw, yz - xw, (1 - xx) - yy, 0 },
+            .{ 0, 0, 0, 1 },
+        } };
+    }
+
+    // ── 左上 3×3 的运算（第四列恒为 (0, 0, 0, 1)），移植自 Jolt Mat44.inl，运算顺序一样 ──
+
+    /// v 的叉乘矩阵：M·u = v × u（上游 sCrossProduct）
+    pub fn crossProduct(v: Vec3) Mat4 {
+        return .{ .cols = .{ .{ 0, v[2], -v[1], 0 }, .{ -v[2], 0, v[0], 0 }, .{ v[1], -v[0], 0, 0 }, .{ 0, 0, 0, 1 } } };
+    }
+
+    /// 对角是 (s, s, s, 1)（上游 sScale(float)）
+    pub fn scale3x3(s: f32) Mat4 {
+        return .{ .cols = .{ .{ s, 0, 0, 0 }, .{ 0, s, 0, 0 }, .{ 0, 0, s, 0 }, .{ 0, 0, 0, 1 } } };
+    }
+
+    /// 逐元素相加（上游 operator +）
+    pub fn add(a: Mat4, b: Mat4) Mat4 {
+        return .{ .cols = .{ a.cols[0] + b.cols[0], a.cols[1] + b.cols[1], a.cols[2] + b.cols[2], a.cols[3] + b.cols[3] } };
+    }
+
+    /// 逐元素乘数（上游 operator * (float)）
+    pub fn scaled(m: Mat4, s: f32) Mat4 {
+        const k: Vec4 = @splat(s);
+        return .{ .cols = .{ m.cols[0] * k, m.cols[1] * k, m.cols[2] * k, m.cols[3] * k } };
+    }
+
+    /// a 的 3×3 乘 b 的 3×3（上游 Multiply3x3(Mat44)）
+    pub fn mul3x3(a: Mat4, b: Mat4) Mat4 {
+        var out: Mat4 = undefined;
+        inline for (0..3) |i| out.cols[i] = vec.scale(a.cols[0], b.cols[i][0]) + vec.scale(a.cols[1], b.cols[i][1]) + vec.scale(a.cols[2], b.cols[i][2]);
+        out.cols[3] = .{ 0, 0, 0, 1 };
+        return out;
+    }
+
+    /// a 的 3×3 乘 b 的 3×3 的转置（上游 Multiply3x3RightTransposed）
+    pub fn mul3x3RightTransposed(a: Mat4, b: Mat4) Mat4 {
+        var out: Mat4 = undefined;
+        inline for (0..3) |i| out.cols[i] = vec.scale(a.cols[0], b.cols[0][i]) + vec.scale(a.cols[1], b.cols[1][i]) + vec.scale(a.cols[2], b.cols[2][i]);
+        out.cols[3] = .{ 0, 0, 0, 1 };
+        return out;
+    }
+
+    /// 3×3 乘向量（上游 Multiply3x3(Vec3)）
+    pub fn mul3x3Vec(m: Mat4, v: Vec3) Vec3 {
+        return vec.xyz(vec.scale(m.cols[0], v[0]) + vec.scale(m.cols[1], v[1]) + vec.scale(m.cols[2], v[2]));
+    }
+
+    /// 3×3 的转置乘向量（上游 Multiply3x3Transposed：先转置再乘）
+    pub fn mul3x3TransposedVec(m: Mat4, v: Vec3) Vec3 {
+        return m.transposed3x3().mul3x3Vec(v);
+    }
+
+    /// 左上 3×3 转置，平移清零（上游 Transposed3x3）
+    pub fn transposed3x3(m: Mat4) Mat4 {
+        return .{ .cols = .{
+            .{ m.cols[0][0], m.cols[1][0], m.cols[2][0], 0 },
+            .{ m.cols[0][1], m.cols[1][1], m.cols[2][1], 0 },
+            .{ m.cols[0][2], m.cols[1][2], m.cols[2][2], 0 },
+            .{ 0, 0, 0, 1 },
+        } };
+    }
+
+    /// 3×3 的行列式（上游 GetDeterminant3x3：x 轴点乘 y 轴精确叉乘 z 轴）
+    pub fn determinant3x3(m: Mat4) f32 {
+        return vec.dot(m.column3(0), vec.crossPrecise(m.column3(1), m.column3(2)));
+    }
+
+    /// 3×3 的逆；行列式是 0 时返回 null（上游 SetInversed3x3：伴随矩阵除以行列式）
+    pub fn inversed3x3(m: Mat4) ?Mat4 {
+        const det = m.determinant3x3();
+        if (det == 0) return null;
+        const e = struct {
+            fn el(x: Mat4, comptime r: usize, comptime c: usize) f32 {
+                return x.cols[c][r];
+            }
+        }.el;
+        const d: Vec4 = @splat(det);
+        return .{ .cols = .{
+            (Vec4{ e(m, 1, 1), e(m, 1, 2), e(m, 1, 0), 0 } * Vec4{ e(m, 2, 2), e(m, 2, 0), e(m, 2, 1), 0 } - Vec4{ e(m, 1, 2), e(m, 1, 0), e(m, 1, 1), 0 } * Vec4{ e(m, 2, 1), e(m, 2, 2), e(m, 2, 0), 0 }) / d,
+            (Vec4{ e(m, 0, 2), e(m, 0, 0), e(m, 0, 1), 0 } * Vec4{ e(m, 2, 1), e(m, 2, 2), e(m, 2, 0), 0 } - Vec4{ e(m, 0, 1), e(m, 0, 2), e(m, 0, 0), 0 } * Vec4{ e(m, 2, 2), e(m, 2, 0), e(m, 2, 1), 0 }) / d,
+            (Vec4{ e(m, 0, 1), e(m, 0, 2), e(m, 0, 0), 0 } * Vec4{ e(m, 1, 2), e(m, 1, 0), e(m, 1, 1), 0 } - Vec4{ e(m, 0, 2), e(m, 0, 0), e(m, 0, 1), 0 } * Vec4{ e(m, 1, 1), e(m, 1, 2), e(m, 1, 0), 0 }) / d,
             .{ 0, 0, 0, 1 },
         } };
     }
@@ -256,4 +355,20 @@ test "矩阵：观察和反向深度透视投影（Vulkan 裁剪空间）" {
     const ortho = Mat4.orthographicReverseZ(0, 100, 0, 50, 0, 10);
     try testing.expect(vec.approxEq(ortho.mulPoint(.{ 0, 50, 0 }), .{ -1, -1, 1 }, 1e-6)); // 左上、近
     try testing.expect(vec.approxEq(ortho.mulPoint(.{ 100, 0, -10 }), .{ 1, 1, 0 }, 1e-6)); // 右下、远
+}
+
+test "矩阵：3×3 运算（叉乘矩阵、乘转置、逆、和四元数互转）" {
+    const v: Vec3 = .{ 1, -2, 3 };
+    const u: Vec3 = .{ 0.5, 4, -1 };
+    try testing.expect(vec.approxEq(Mat4.crossProduct(v).mul3x3Vec(u), vec.cross(v, u), 1e-6));
+    const q = Quat.fromAxisAngle(vec.normalize(Vec3{ 1, 2, 3 }), 0.7);
+    const r = Mat4.fromQuat(q);
+    try testing.expect(vec.approxEq(r.mul3x3Vec(u), q.rotate(u), 1e-6));
+    try testing.expect(r.toQuat().approxEq(q, 1e-6));
+    const a = Mat4.crossProduct(v).add(Mat4.scale3x3(5));
+    try testing.expect(Mat4.approxEq(a.mul3x3RightTransposed(r), a.mul3x3(r.transposed3x3()), 1e-5));
+    const inv = a.inversed3x3().?;
+    try testing.expect(Mat4.approxEq(inv.mul3x3(a), Mat4.identity, 1e-5));
+    try testing.expect(Mat4.crossProduct(v).inversed3x3() == null); // 叉乘矩阵是奇异的
+    try testing.expect(vec.approxEq(r.mul3x3TransposedVec(r.mul3x3Vec(u)), u, 1e-6));
 }
