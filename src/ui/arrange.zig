@@ -363,12 +363,15 @@ const TextLeaf = struct {
     pub fn measure(m: TextLeaf, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
         if (m.text.len == 0) return .{ .width = known.width orelse 0, .height = known.height orelse 0 };
         // 不折行：不管给多宽都量一行（最小内容宽度也是整行）
-        const max_width: ?f32 = if (m.nowrap) null else known.width orelse switch (available.width) {
+        const given: ?f32 = if (m.nowrap) null else known.width orelse switch (available.width) {
             .definite => |w| w,
             // 最小内容宽度：每个换行机会都换（宽度给 0，量出最长的不可断片段）
             .min_content => 0,
             .max_content => null,
         };
+        // 给定宽度时多给半像素：弹性盒分出来的宽度可能比按一行量的宽窄一点点（浮点），不能因此量成两行
+        //（画字时也多给 1 像素、行内段落多给半像素，同一个道理）
+        const max_width: ?f32 = if (given) |w| (if (w > 0) w + 0.5 else w) else null;
         const s = m.tree.text.measure(m.text, m.style, max_width);
         return .{ .width = known.width orelse s.width, .height = known.height orelse s.height };
     }
