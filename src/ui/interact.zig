@@ -78,6 +78,8 @@ pub const Interaction = struct {
     drag: ?scrollbar.Drag = null,
     /// 这一帧按到的节点连同祖先的 id（`Input.press_path` 指向这里，下一帧前有效）；比这更深的只记里面这些层
     press_path: [max_press_depth]u64 = undefined,
+    /// 这一帧要弹右键菜单的节点连同祖先的 id（`Input.context_path` 指向这里）
+    context_path: [max_press_depth]u64 = undefined,
 
     pub const max_press_depth = 128;
 
@@ -106,6 +108,8 @@ pub const Interaction = struct {
         activate: u64 = 0,
         /// 给输入框设值（组件自己改它的文字，见 `Input.assign`）
         assign: core_mod.Input.Assign = .{},
+        /// Shift+F10 或菜单键：从焦点节点弹右键菜单
+        context: bool = false,
     };
 
     pub const Pointer = struct {
@@ -119,6 +123,8 @@ pub const Interaction = struct {
         scroll: f32 = 0,
         /// 横向滚轮（行数，向右为正）
         scroll_x: f32 = 0,
+        /// 这一帧松开了右键（弹右键菜单，同 Windows 在松开时发 contextmenu）
+        context: bool = false,
     };
 
     /// 滚轮一行滚多少：容器字号的行高 × 3（Windows 默认一格滚 3 行）
@@ -245,8 +251,23 @@ pub const Interaction = struct {
             s.key_pressed = 0;
         }
         if (keys.activate != 0) clicked = keys.activate;
+        // 右键菜单：指针松开右键时从指针下最深的节点弹；Shift+F10 / 菜单键从焦点节点的左下角弹（同对面 ContextMenu）
+        var context_len: usize = 0;
+        var context_point: [2]f32 = .{ 0, 0 };
+        if (arranged) |*a| {
+            if (p.context) if (deepestHit(core, a, p.x, p.y)) |i| {
+                context_len = pathOf(core, i, &s.context_path);
+                context_point = .{ p.x, p.y };
+            };
+            if (keys.context and s.focused != 0) for (core.nodes.items, 0..) |n, i| if (n.id == s.focused) {
+                context_len = pathOf(core, @intCast(i), &s.context_path);
+                const b = a.boxes[i];
+                context_point = .{ b.x, b.y + b.h };
+                break;
+            };
+        }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

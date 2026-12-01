@@ -113,7 +113,7 @@ pub const Found = struct {
     }
 };
 
-pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down };
+pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down, context_menu };
 
 pub const Options = struct {
     /// 视口（物理像素）
@@ -160,6 +160,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             h.input = h.interaction.next(h.core(), h.arranged, h.pointer, keys, h.time);
             h.pointer.was_down = h.pointer.down;
             h.pointer.scroll = 0;
+            h.pointer.context = false;
             h.pointer.scroll_x = 0;
             h.u.beginFrame(h.input);
             h.build(h.u, h.ctx);
@@ -265,6 +266,14 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             try h.frame();
         }
 
+        /// 在节点中心点右键（松开时弹右键菜单）：一帧
+        pub fn rightClick(h: *Self, q: Query) !void {
+            const f = try h.get(q);
+            h.pointer.x, h.pointer.y = f.center();
+            h.pointer.context = true;
+            try h.frame();
+        }
+
         /// 在节点上滚动滚轮（正数往下，单位是格）
         pub fn scroll(h: *Self, q: Query, notches: f32) !void {
             const f = try h.get(q);
@@ -308,6 +317,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .up => .{ .arrow = .{ 0, -1 }, .edits = &.{.{ .key = .up }} },
                 .down => .{ .arrow = .{ 0, 1 }, .edits = &.{.{ .key = .down }} },
                 .escape => .{ .escape = true },
+                .context_menu => .{ .context = true },
             });
         }
     };

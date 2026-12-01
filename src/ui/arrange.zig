@@ -572,7 +572,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         if (Arranged.isOverlayRoot(node.props)) {
             // 浮层的根：靠锚点（没指定是逻辑上的父节点，没有父节点是视口）放，可见范围是整个视口（不被下层祖先裁掉）
             const pinned: ?u32 = if (node.anchor != 0) if (anchors.get(node.anchor)) |k| (if (k < i) k else null) else null else null;
-            const anchor = if (pinned) |k| boxes[k] else if (p == root) view else boxes[p];
+            const anchor: Box = if (node.anchor_point) |pt| .{ .x = pt[0], .y = pt[1], .w = 0, .h = 0 } else if (pinned) |k| boxes[k] else if (p == root) view else boxes[p];
             const arrow_px: ?f32 = if (node.props.layout.arrow == .on) arrow_em * font_px[i] else null;
             const r = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale, arrow_px);
             boxes[i] = .{ .x = r.x, .y = r.y, .w = l.size.width, .h = l.size.height };

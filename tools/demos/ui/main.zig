@@ -203,6 +203,7 @@ pub fn main(init: std.process.Init) !void {
     while (running) {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
+        pointer.context = false;
         typed.clearRetainingCapacity();
         edits.clearRetainingCapacity();
         pasted.clearRetainingCapacity();
@@ -242,6 +243,11 @@ pub fn main(init: std.process.Init) !void {
                 },
                 .page_up => keys.page = -1,
                 .page_down => keys.page = 1,
+                // 菜单键、Shift+F10：从焦点节点弹右键菜单
+                .context_menu => keys.context = true,
+                .f10 => if (k.modifiers.shift) {
+                    keys.context = true;
+                },
                 .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
                 .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift }),
                 .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
@@ -276,10 +282,19 @@ pub fn main(init: std.process.Init) !void {
                 pointer.x = -1;
                 pointer.y = -1;
             },
-            .pointer_button => |b| if (b.button == .left) {
-                pointer.down = b.pressed;
-                pointer.x = b.x;
-                pointer.y = b.y;
+            .pointer_button => |b| switch (b.button) {
+                .left => {
+                    pointer.down = b.pressed;
+                    pointer.x = b.x;
+                    pointer.y = b.y;
+                },
+                // 松开右键：弹右键菜单
+                .right => if (!b.pressed) {
+                    pointer.context = true;
+                    pointer.x = b.x;
+                    pointer.y = b.y;
+                },
+                else => {},
             },
             .scroll => |s| pointer.scroll -= switch (s) {
                 .lines => |l| l[1],

@@ -42,6 +42,8 @@ pub const Node = struct {
     vector: ?*const gfx2d.Vector = null,
     /// 浮层的根贴着哪个节点定位（元素 id；0 是逻辑上的父节点）：提示、菜单贴着触发器，而它们不是触发器的孩子（`El.anchorTo`）
     anchor: u64 = 0,
+    /// 浮层的根贴着这个点放（物理像素：右键菜单）；写了就盖过 anchor
+    anchor_point: ?[2]f32 = null,
     /// 可编辑的文字（输入框的输入区）：绘制画选区底色和光标，并记下字符边界的位置（下一帧点击定位光标用，`Core.textIndexAt`）
     edit: ?EditMark = null,
     /// 多数节点直接指向配方缓存里的属性（8 字节、不复制）；有覆盖时才在帧 arena 里合成一份
@@ -106,6 +108,9 @@ pub const Input = struct {
     page: i2 = 0,
     /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
     escape: bool = false,
+    /// 这一帧要弹右键菜单：弹出的位置（物理像素）和触发的节点连同祖先的 id（上一帧的树；空是没有），用 `Core.contextMenuIn` 问
+    context_path: []const u64 = &.{},
+    context_point: [2]f32 = .{ 0, 0 },
 
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
@@ -235,6 +240,13 @@ pub const Core = struct {
     pub fn takeCopy(ui: *Core) ?[]const u8 {
         defer ui.copy_request = null;
         return ui.copy_request;
+    }
+
+    /// 这一帧要在 id 这棵子树里弹右键菜单时返回弹出的位置（物理像素）
+    pub fn contextMenuIn(ui: *const Core, id: u64) ?[2]f32 {
+        if (id == 0) return null;
+        for (ui.input.context_path) |p| if (p == id) return ui.input.context_point;
+        return null;
     }
 
     /// 节点 id 上一帧的屏幕矩形（x / y / w / h，物理像素）；上一帧没有它时是 null
@@ -807,6 +819,11 @@ pub fn El(comptime C: type) type {
         /// 浮层的根贴着 target 这个节点定位（它要先建：先序在前）；不调就贴着逻辑上的父节点
         pub fn anchorTo(el: Self, target: u64) void {
             el.node().anchor = target;
+        }
+
+        /// 浮层的根贴着屏幕上的一个点放（物理像素：右键菜单从指针处弹出）
+        pub fn anchorAt(el: Self, point: [2]f32) void {
+            el.node().anchor_point = point;
         }
 
         /// 节点 id 在这个元素的子树里（含自己；这一帧已经建了的部分，关闭前调）：焦点在不在浮层里
