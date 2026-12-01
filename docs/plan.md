@@ -262,6 +262,11 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 
 ## 8. 待用户定（附建议）
 
-
+- 导航的两项跨模块改动（对照层已删，可以做了）：
+  1. 导航的向量从 `[3]f32` 改用引擎的 `math` 向量类型。建议：对外接口（pipeline、查询、群体）改，内部先不动
+    （内部大量按下标取分量，改成 SIMD 向量没有收益还可能变慢）。
+  2. 从物理世界取几何建导航网格的适配。建议：新建一个小的 `scene` 模块（依赖 physics 和 navigation），把静态形状的三角形
+     按瓦片喂给 `pipeline`，物体动了只重建覆盖到的瓦片；导航和物理互相不依赖。
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
-  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（进行中：N1 Recast、N2 Detour 2026-12-01 完成，见 design/navigation.md）→ 组件库。
+  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（2026-12-01：
+  N1～N4 和 N5 的性能、建网格的流程、删对照层完成，只剩上面两项等定，见 design/navigation.md）→ 组件库。
