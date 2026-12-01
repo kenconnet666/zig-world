@@ -107,6 +107,11 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     for (1..5) |layer| {
         for (nodes, 0..) |node, i| {
             if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
+            // 模态浮层：先盖一层遮罩（同对面的 ::backdrop，跟着浮层的进场淡入）；不受祖先的裁剪
+            if (arranged.modal != null and arranged.modal.? == i) {
+                while (scopes.items.len > 0) popScope(canvas, &scopes);
+                canvas.fillRect(.xywh(-1e5, -1e5, 2e5, 2e5), color(o.palette.get(.backdrop), enter[i]), 0);
+            }
             try paintNode(core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
         }
         while (scopes.items.len > 0) popScope(canvas, &scopes);
@@ -325,7 +330,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 const top = content.y + @max(0, (content.h - line) / 2);
                 const xa = content.x + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
                 const xc = content.x + o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
-                if (e.anchor != e.caret) canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.accent), alpha[i] * 0.3), 0);
+                if (e.anchor != e.caret) canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
                 o.text.draw(canvas, node.text, draw_box, style, text_color);
                 if (e.caret_visible) canvas.fillRect(.xywh(@round(xc), top, @max(1, scale), line), text_color, 0);
                 recordTextHit(core, node, content.x, style, o.text);

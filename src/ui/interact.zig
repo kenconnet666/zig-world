@@ -156,7 +156,7 @@ pub const Interaction = struct {
         }
         core.focus_request = .none;
         if (keys.tab != 0) {
-            s.focused = tabNext(core, s.focused, keys.tab);
+            s.focused = tabNext(core, arranged, s.focused, keys.tab);
             s.focus_visible = s.focused != 0;
         }
         if (keys.focus != 0 and findFocusable(core, keys.focus) != null) {
@@ -362,8 +362,9 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
     return best;
 }
 
-/// Tab 顺序里的下一个（dir = -1 是上一个）：先 first 档、再普通、最后 last 档，同档按文档顺序；到头绕回去
-fn tabNext(core: *const Core, current: u64, dir: i2) u64 {
+/// Tab 顺序里的下一个（dir = -1 是上一个）：先 first 档、再普通、最后 last 档，同档按文档顺序；到头绕回去。
+/// 模态浮层开着时只在它里面（和更高的层）循环（同原生 dialog.showModal 的焦点循环）
+fn tabNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, dir: i2) u64 {
     const nodes = core.nodes.items;
     var best: ?struct { key: u64, id: u64 } = null;
     var first: ?struct { key: u64, id: u64 } = null;
@@ -373,6 +374,7 @@ fn tabNext(core: *const Core, current: u64, dir: i2) u64 {
     };
     for (nodes, 0..) |*n, i| {
         if (!tabbable(n)) continue;
+        if (arranged) |*a| if (a.modal != null and a.boxes.len == nodes.len and !a.reachable(nodes, @intCast(i))) continue;
         const k = tabKey(n, i);
         // 绕回去时用的：往前是最小的，往后是最大的
         if (first == null or (if (dir > 0) k < first.?.key else k > first.?.key)) first = .{ .key = k, .id = n.id };

@@ -41,6 +41,8 @@ pub const light_palette: Palette = .init(.{
     .border_strong = rgb(0xb9bbc6),
     // vue-tsx-pro：color-mix(in oklab, borderStrong 85%, text)（开关轨道的悬停）
     .border_strong_hover = mix(0xb9bbc6, 0x1c2024, 0.85),
+    .backdrop = 0x0000_0066,
+    .selection = rgb(0xd2deff),
     .text = rgb(0x1c2024),
     .text_muted = rgb(0x60646c),
     .inverse_surface = rgb(0x1c2024),
@@ -111,6 +113,8 @@ pub const dark_palette: Palette = .init(.{
     .border_muted = rgb(0x363a3f),
     .border_strong = rgb(0x5a6169),
     .border_strong_hover = mix(0x5a6169, 0xedeef0, 0.85),
+    .backdrop = 0x0000_0099,
+    .selection = rgb(0x253974),
     .text = rgb(0xedeef0),
     .text_muted = rgb(0xb0b4ba),
     .inverse_surface = rgb(0xedeef0),

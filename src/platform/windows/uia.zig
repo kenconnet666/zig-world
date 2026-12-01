@@ -394,7 +394,7 @@ fn controlType(role: model.Role) i32 {
     return switch (role) {
         .generic => ControlType.custom,
         .group => ControlType.group,
-        .window, .dialog => ControlType.window,
+        .window, .dialog, .alertdialog => ControlType.window,
         .button, .switch_ => ControlType.button,
         .link => ControlType.hyperlink,
         .checkbox => ControlType.checkbox,
