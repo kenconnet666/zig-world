@@ -116,11 +116,14 @@ pub fn main(init: std.process.Init) !void {
     // 只量移植版（调优时省时间）：第一个参数是 port
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const port_only = args.len > 1 and std.mem.eql(u8, args[1], "port");
+    // jolt：只跑单线程的 Jolt（给 VTune 采样对照用）
+    const jolt_only = args.len > 1 and std.mem.eql(u8, args[1], "jolt");
     // 第二个参数是物体数时只跑这一种（给 VTune 采样用）
     const only: ?usize = if (args.len > 2) try std.fmt.parseInt(usize, args[2], 10) else null;
     for ([_]usize{ 2000, 8000 }) |count| {
         if (only) |o| if (o != count) continue;
         if (!port_only) try runJolt(io, gpa, count, 0);
+        if (jolt_only) continue;
         try runPort(io, gpa, count);
         if (!port_only) for ([_]u32{ 7, 17, 35 }) |threads| try runJolt(io, gpa, count, threads);
     }

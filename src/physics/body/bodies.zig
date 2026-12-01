@@ -374,9 +374,7 @@ pub const Bodies = struct {
         for (spheres, points) |*sphere, p| {
             encapsulate(sphere, math.cast(f32, p - offset));
             if (sphere.radius > max_movement) {
-                var row = b.motions.get(m);
-                resetSleepSpheres(&row, points);
-                b.motions.set(m, row);
+                resetSleepColumns(ms, m, points);
                 return false;
             }
         }
@@ -388,9 +386,7 @@ pub const Bodies = struct {
     /// 重置睡眠检测（不唤醒）
     pub fn resetSleepTimer(b: *Bodies, index: u32) void {
         const m = b.rows.items(.motion)[index];
-        var row = b.motions.get(m);
-        resetSleepSpheres(&row, sleepTestPoints(b.rows.items(.shape)[index].?, b.rows.items(.position)[index], b.rows.items(.rotation)[index]));
-        b.motions.set(m, row);
+        resetSleepColumns(b.motions.slice(), m, sleepTestPoints(b.rows.items(.shape)[index].?, b.rows.items(.position)[index], b.rows.items(.rotation)[index]));
     }
 
     // ── 宽相要的 bodies 视图 ──
@@ -454,6 +450,15 @@ fn sleepTestPoints(shape: *const Shape, position: Vec3d, rotation: Quat) [3]Vec3
         out[k + 1] = position + math.cast(f64, math.scale(col, extent[axes[k]]));
     }
     return out;
+}
+
+/// 重置睡眠检测：只写这几列（整行 get / set 要把二十多列都读写一遍，运动中的物体几乎每步都重置）
+fn resetSleepColumns(ms: std.MultiArrayList(Motion).Slice, m: u32, points: [3]Vec3d) void {
+    ms.items(.sleep_test_offset)[m] = points[0];
+    const spheres = &ms.items(.sleep_test_spheres)[m];
+    spheres[0] = .{};
+    for (1..3) |i| spheres[i] = .{ .center = math.cast(f32, points[i] - points[0]), .radius = 0 };
+    ms.items(.sleep_test_timer)[m] = 0;
 }
 
 fn resetSleepSpheres(m: *Motion, points: [3]Vec3d) void {
