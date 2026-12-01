@@ -21,7 +21,9 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -464,7 +466,7 @@ void jw_world_set_linear_velocities(jw_world *w, const uint32_t *ids, uint32_t c
 // 约束
 // ---------------------------------------------------------------------------------------------
 
-enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2 };
+enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2, JW_CONSTRAINT_HINGE = 3, JW_CONSTRAINT_SLIDER = 4 };
 
 typedef struct jw_spring
 {
@@ -484,10 +486,19 @@ typedef struct jw_constraint_desc
 	float axis_y1[3];
 	float axis_x2[3];
 	float axis_y2[3];
-	/// 距离：最小 / 最大距离
+	/// 距离：最小 / 最大距离；铰链：转角限位；滑动：位移限位
 	float limit_min;
 	float limit_max;
 	jw_spring limits_spring;
+	/// 铰链：摩擦力矩；滑动：摩擦力
+	float max_friction;
+	jw_spring motor_spring;
+	float motor_min_force, motor_max_force, motor_min_torque, motor_max_torque;
+	/// 建好后设的马达状态和目标（铰链：角速度 / 转角；滑动：速度 / 位移）
+	float target_velocity;
+	float target_position;
+	uint8_t motor_state;		///< EMotorState
+	uint8_t pad2[3];
 	uint32_t type;				///< JW_CONSTRAINT_*
 	uint32_t priority;
 	uint8_t world_space;		///< 1 = EConstraintSpace::WorldSpace
@@ -499,6 +510,14 @@ typedef struct jw_constraint_desc
 static Vec3 vec3(const float *v) { return Vec3(v[0], v[1], v[2]); }
 static RVec3 rvec3(const double *v) { return RVec3(Real(v[0]), Real(v[1]), Real(v[2])); }
 static SpringSettings spring(const jw_spring &s) { return SpringSettings(ESpringMode(s.mode), s.frequency_or_stiffness, s.damping); }
+static MotorSettings motor(const jw_constraint_desc &d)
+{
+	MotorSettings m;
+	m.mSpringSettings = spring(d.motor_spring);
+	m.SetForceLimits(d.motor_min_force, d.motor_max_force);
+	m.SetTorqueLimits(d.motor_min_torque, d.motor_max_torque);
+	return m;
+}
 
 /// 加一个约束：body1 是 0xffffffff 时固定到世界。返回约束在世界里的序号，建不了时返回 0xffffffff。
 uint32_t jw_world_add_constraint(jw_world *w, const jw_constraint_desc *d, uint32_t body1, uint32_t body2)
@@ -553,6 +572,55 @@ uint32_t jw_world_add_constraint(jw_world *w, const jw_constraint_desc *d, uint3
 		s.mMaxDistance = d->limit_max;
 		s.mLimitsSpringSettings = spring(d->limits_spring);
 		c = s.Create(*b1, *b2);
+		break;
+	}
+	case JW_CONSTRAINT_HINGE:
+	{
+		// 铰链轴在 axis_x、法线轴在 axis_y
+		HingeConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mPoint1 = rvec3(d->point1);
+		s.mHingeAxis1 = vec3(d->axis_x1);
+		s.mNormalAxis1 = vec3(d->axis_y1);
+		s.mPoint2 = rvec3(d->point2);
+		s.mHingeAxis2 = vec3(d->axis_x2);
+		s.mNormalAxis2 = vec3(d->axis_y2);
+		s.mLimitsMin = d->limit_min;
+		s.mLimitsMax = d->limit_max;
+		s.mLimitsSpringSettings = spring(d->limits_spring);
+		s.mMaxFrictionTorque = d->max_friction;
+		s.mMotorSettings = motor(*d);
+		HingeConstraint *h = static_cast<HingeConstraint *>(s.Create(*b1, *b2));
+		h->SetMotorState(EMotorState(d->motor_state));
+		h->SetTargetAngularVelocity(d->target_velocity);
+		h->SetTargetAngle(d->target_position);
+		c = h;
+		break;
+	}
+	case JW_CONSTRAINT_SLIDER:
+	{
+		// 滑动轴在 axis_x、法线轴在 axis_y
+		SliderConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mAutoDetectPoint = d->auto_detect_point != 0;
+		s.mPoint1 = rvec3(d->point1);
+		s.mSliderAxis1 = vec3(d->axis_x1);
+		s.mNormalAxis1 = vec3(d->axis_y1);
+		s.mPoint2 = rvec3(d->point2);
+		s.mSliderAxis2 = vec3(d->axis_x2);
+		s.mNormalAxis2 = vec3(d->axis_y2);
+		s.mLimitsMin = d->limit_min;
+		s.mLimitsMax = d->limit_max;
+		s.mLimitsSpringSettings = spring(d->limits_spring);
+		s.mMaxFrictionForce = d->max_friction;
+		s.mMotorSettings = motor(*d);
+		SliderConstraint *sl = static_cast<SliderConstraint *>(s.Create(*b1, *b2));
+		sl->SetMotorState(EMotorState(d->motor_state));
+		sl->SetTargetVelocity(d->target_velocity);
+		sl->SetTargetPosition(d->target_position);
+		c = sl;
 		break;
 	}
 	default:

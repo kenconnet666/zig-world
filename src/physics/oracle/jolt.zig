@@ -97,7 +97,7 @@ pub const BodyDesc = extern struct {
 
 pub const Pose = struct { position: [3]f64, rotation: [4]f32 };
 
-pub const ConstraintType = enum(u32) { fixed, point, distance };
+pub const ConstraintType = enum(u32) { fixed, point, distance, hinge, slider };
 
 /// 弹簧（mode 是 Jolt 的 ESpringMode：0 频率和阻尼、1 刚度和阻尼、2 按质量归一的刚度和阻尼）
 pub const Spring = extern struct {
@@ -115,10 +115,23 @@ pub const ConstraintDesc = extern struct {
     axis_y1: [3]f32 = .{ 0, 1, 0 },
     axis_x2: [3]f32 = .{ 1, 0, 0 },
     axis_y2: [3]f32 = .{ 0, 1, 0 },
-    /// 距离：最小 / 最大距离
+    /// 距离：最小 / 最大距离；铰链：转角限位；滑动：位移限位（铰链、滑动要显式给）
     limit_min: f32 = -1,
     limit_max: f32 = -1,
     limits_spring: Spring = .{},
+    /// 铰链：摩擦力矩；滑动：摩擦力
+    max_friction: f32 = 0,
+    motor_spring: Spring = .{ .frequency_or_stiffness = 2, .damping = 1 },
+    motor_min_force: f32 = -std.math.floatMax(f32),
+    motor_max_force: f32 = std.math.floatMax(f32),
+    motor_min_torque: f32 = -std.math.floatMax(f32),
+    motor_max_torque: f32 = std.math.floatMax(f32),
+    /// 建好后设的马达状态和目标（铰链：角速度 / 转角；滑动：速度 / 位移）
+    target_velocity: f32 = 0,
+    target_position: f32 = 0,
+    /// 0 关、1 速度、2 位置、3 位置和速度
+    motor_state: u8 = 0,
+    pad2: [3]u8 = .{ 0, 0, 0 },
     type: ConstraintType,
     priority: u32 = 0,
     world_space: bool = true,

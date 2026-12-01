@@ -79,6 +79,11 @@ pub const ConstraintBody = struct {
         return math.cast(f32, mul(c0, c1, c2, p) + t);
     }
 
+    /// 世界方向到本地（上游 GetInverseCenterOfMassTransform().Multiply3x3(d)，没有单位化）
+    pub fn toLocalDir(s: ConstraintBody, d: Vec3) Vec3 {
+        return Mat4.fromQuat(s.rotation().conjugate()).mul3x3Vec(d);
+    }
+
     /// 质心本地点到世界（上游 GetCenterOfMassTransform() * p：单精度旋转后加双精度的平移）
     pub fn toWorld(s: ConstraintBody, p: Vec3) Vec3d {
         return math.cast(f64, s.rotationMatrix().mul3x3Vec(p)) + s.position();

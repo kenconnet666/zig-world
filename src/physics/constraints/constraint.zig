@@ -17,6 +17,8 @@ pub const ConstraintBody = @import("parts/body.zig").ConstraintBody;
 pub const fixed = @import("joints/fixed.zig");
 pub const point = @import("joints/point.zig");
 pub const distance = @import("joints/distance.zig");
+pub const hinge = @import("joints/hinge.zig");
+pub const slider = @import("joints/slider.zig");
 const Allocator = std.mem.Allocator;
 const Bodies = body_mod.Bodies;
 const BodyId = body_mod.BodyId;
@@ -33,6 +35,8 @@ pub const Kind = union(enum) {
     fixed: fixed.Settings,
     point: point.Settings,
     distance: distance.Settings,
+    hinge: hinge.Settings,
+    slider: slider.Settings,
 };
 
 /// 建约束的设置（上游 ConstraintSettings + 各类型的 XxxConstraintSettings）
@@ -51,6 +55,8 @@ pub const Joint = union(enum) {
     fixed: fixed.FixedConstraint,
     point: point.PointConstraint,
     distance: distance.DistanceConstraint,
+    hinge: hinge.HingeConstraint,
+    slider: slider.SliderConstraint,
 };
 
 pub const Constraint = struct {

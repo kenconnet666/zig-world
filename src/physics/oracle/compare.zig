@@ -97,8 +97,32 @@ fn constraintOf(d: jolt.ConstraintDesc) physics.constraints.ConstraintSettings {
             .fixed => .{ .fixed = .{ .space = space, .auto_detect_point = d.auto_detect_point, .point1 = d.point1, .axis_x1 = d.axis_x1, .axis_y1 = d.axis_y1, .point2 = d.point2, .axis_x2 = d.axis_x2, .axis_y2 = d.axis_y2 } },
             .point => .{ .point = .{ .space = space, .point1 = d.point1, .point2 = d.point2 } },
             .distance => .{ .distance = .{ .space = space, .point1 = d.point1, .point2 = d.point2, .min_distance = d.limit_min, .max_distance = d.limit_max, .limits_spring = springOf(d.limits_spring) } },
+            .hinge => .{ .hinge = .{ .space = space, .point1 = d.point1, .hinge_axis1 = d.axis_x1, .normal_axis1 = d.axis_y1, .point2 = d.point2, .hinge_axis2 = d.axis_x2, .normal_axis2 = d.axis_y2, .limits_min = d.limit_min, .limits_max = d.limit_max, .limits_spring = springOf(d.limits_spring), .max_friction_torque = d.max_friction, .motor = motorOf(d) } },
+            .slider => .{ .slider = .{ .space = space, .auto_detect_point = d.auto_detect_point, .point1 = d.point1, .slider_axis1 = d.axis_x1, .normal_axis1 = d.axis_y1, .point2 = d.point2, .slider_axis2 = d.axis_x2, .normal_axis2 = d.axis_y2, .limits_min = d.limit_min, .limits_max = d.limit_max, .limits_spring = springOf(d.limits_spring), .max_friction_force = d.max_friction, .motor = motorOf(d) } },
         },
     };
+}
+
+fn motorOf(d: jolt.ConstraintDesc) physics.constraints.MotorSettings {
+    return .{ .spring = springOf(d.motor_spring), .min_force_limit = d.motor_min_force, .max_force_limit = d.motor_max_force, .min_torque_limit = d.motor_min_torque, .max_torque_limit = d.motor_max_torque };
+}
+
+/// 建好之后设马达状态和目标（和 jolt.cpp 里一样的顺序）
+fn applyMotor(c: *physics.constraints.Constraint, d: jolt.ConstraintDesc) void {
+    const state: physics.constraints.MotorState = @enumFromInt(d.motor_state);
+    switch (c.joint) {
+        .hinge => |*h| {
+            h.setMotorState(state);
+            h.target_angular_velocity = d.target_velocity;
+            h.setTargetAngle(d.target_position);
+        },
+        .slider => |*s| {
+            s.setMotorState(state);
+            s.target_velocity = d.target_velocity;
+            s.setTargetPosition(d.target_position);
+        },
+        else => {},
+    }
 }
 
 const Scenario = struct {
@@ -157,7 +181,8 @@ fn run(s: Scenario) !Report {
     for (cids, zids) |c, z| try testing.expectEqual(@intFromEnum(c), z.raw());
     for (s.constraints) |c| {
         _ = try cw.addConstraint(c.desc, if (c.body1) |i| cids[i] else .invalid, cids[c.body2]);
-        _ = try zw.addConstraint(constraintOf(c.desc), if (c.body1) |i| zids[i] else .invalid, zids[c.body2]);
+        const id = try zw.addConstraint(constraintOf(c.desc), if (c.body1) |i| zids[i] else .invalid, zids[c.body2]);
+        applyMotor(zw.constraint(id).?, c.desc);
     }
 
     const c_active = try gpa.alloc(jolt.Body, n);
@@ -411,6 +436,61 @@ test "对照：距离约束（硬杆、只限最大的绳子、软弹簧）和�
     };
     // 实测：120 步内位置 1.3e-6 米、线速度 4.8e-5、角速度 2.2e-4（焊着的盒子落地碰撞），入睡顺序一样
     _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-5, .velocity_tolerance = 1e-3 });
+}
+
+test "对照：铰链（限位的摆、带摩擦的门、速度马达、位置马达、两节铰链臂）" {
+    const pi = std.math.pi;
+    var bodies: [6]jolt.BodyDesc = undefined;
+    // 摆：绕 z 轴，限在 ±45°，从水平放下会撞到限位
+    bodies[0] = .{ .position = .{ -6, 5, 0 }, .size = .{ 0.5, 0.05, 0.05 } };
+    // 门：绕竖直轴，给初始角速度，摩擦让它停下
+    bodies[1] = .{ .position = .{ -2, 5, 0.5 }, .size = .{ 0.05, 0.5, 0.5 }, .angular_velocity = .{ 0, 3, 0 }, .linear_velocity = .{ -1.5, 0, 0 } };
+    // 速度马达驱动的风车（力矩有上限）
+    bodies[2] = .{ .position = .{ 2, 5, 0 }, .size = .{ 0.6, 0.05, 0.05 } };
+    // 位置马达把臂转到 60°（弹簧 3 Hz）
+    bodies[3] = .{ .position = .{ 6.5, 5, 0 }, .size = .{ 0.5, 0.05, 0.05 } };
+    // 两节臂：第二节铰在第一节末端
+    bodies[4] = .{ .position = .{ 0.5, 8, 0 }, .size = .{ 0.5, 0.05, 0.05 } };
+    bodies[5] = .{ .position = .{ 1.5, 8, 0 }, .size = .{ 0.5, 0.05, 0.05 }, .angular_velocity = .{ 0, 0, 1 } };
+    const z: [3]f32 = .{ 0, 0, 1 };
+    const x: [3]f32 = .{ 1, 0, 0 };
+    const y: [3]f32 = .{ 0, 1, 0 };
+    const specs = [_]ConstraintSpec{
+        .{ .desc = .{ .type = .hinge, .point1 = .{ -6.5, 5, 0 }, .point2 = .{ -6.5, 5, 0 }, .axis_x1 = z, .axis_y1 = x, .axis_x2 = z, .axis_y2 = x, .limit_min = -pi / 4.0, .limit_max = pi / 4.0 }, .body1 = null, .body2 = 0 },
+        .{ .desc = .{ .type = .hinge, .point1 = .{ -2, 5, 0 }, .point2 = .{ -2, 5, 0 }, .axis_x1 = y, .axis_y1 = x, .axis_x2 = y, .axis_y2 = x, .limit_min = -pi, .limit_max = pi, .max_friction = 2 }, .body1 = null, .body2 = 1 },
+        .{ .desc = .{ .type = .hinge, .point1 = .{ 2, 5, 0 }, .point2 = .{ 2, 5, 0 }, .axis_x1 = z, .axis_y1 = x, .axis_x2 = z, .axis_y2 = x, .limit_min = -pi, .limit_max = pi, .motor_state = 1, .target_velocity = 4, .motor_min_torque = -5, .motor_max_torque = 5 }, .body1 = null, .body2 = 2 },
+        .{ .desc = .{ .type = .hinge, .point1 = .{ 6, 5, 0 }, .point2 = .{ 6, 5, 0 }, .axis_x1 = z, .axis_y1 = x, .axis_x2 = z, .axis_y2 = x, .limit_min = -pi, .limit_max = pi, .motor_state = 2, .target_position = pi / 3.0, .motor_spring = .{ .frequency_or_stiffness = 3, .damping = 0.7 } }, .body1 = null, .body2 = 3 },
+        .{ .desc = .{ .type = .hinge, .point1 = .{ 0, 8, 0 }, .point2 = .{ 0, 8, 0 }, .axis_x1 = z, .axis_y1 = x, .axis_x2 = z, .axis_y2 = x, .limit_min = -pi, .limit_max = pi }, .body1 = null, .body2 = 4 },
+        .{ .desc = .{ .type = .hinge, .point1 = .{ 1, 8, 0 }, .point2 = .{ 1, 8, 0 }, .axis_x1 = z, .axis_y1 = x, .axis_x2 = z, .axis_y2 = x, .limit_min = -pi / 2.0, .limit_max = pi / 2.0 }, .body1 = 4, .body2 = 5 },
+    };
+    // 实测：120 步内位置 1.2e-6 米、线速度 4.3e-6、角速度 9.5e-6
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-5, .velocity_tolerance = 1e-4 });
+}
+
+test "对照：滑动（斜轨上滑到限位、带摩擦、速度马达、位置马达、两个动态物体之间）" {
+    var bodies: [6]jolt.BodyDesc = undefined;
+    bodies[0] = .{ .position = .{ -6, 5, 0 }, .size = .{ 0.2, 0.2, 0.2 } };
+    bodies[1] = .{ .position = .{ -2, 5, 0 }, .size = .{ 0.2, 0.2, 0.2 } };
+    bodies[2] = .{ .position = .{ 2, 5, 0 }, .size = .{ 0.2, 0.2, 0.2 } };
+    bodies[3] = .{ .position = .{ 6, 5, 0 }, .size = .{ 0.2, 0.2, 0.2 } };
+    // 两个动态物体：重的是物体 1，自动取锚点
+    bodies[4] = .{ .position = .{ 0, 9, 0 }, .size = .{ 0.4, 0.4, 0.4 } };
+    bodies[5] = .{ .position = .{ 0.8, 9, 0 }, .size = .{ 0.2, 0.2, 0.2 }, .angular_velocity = .{ 1, 2, 0 } };
+    const diag = math.normalize(math.Vec3{ 1, -1, 0 });
+    const d: [3]f32 = diag;
+    const n: [3]f32 = math.normalizedPerpendicular(diag);
+    const x: [3]f32 = .{ 1, 0, 0 };
+    const y: [3]f32 = .{ 0, 1, 0 };
+    const big = std.math.floatMax(f32);
+    const specs = [_]ConstraintSpec{
+        .{ .desc = .{ .type = .slider, .point1 = .{ -6, 5, 0 }, .point2 = .{ -6, 5, 0 }, .axis_x1 = d, .axis_y1 = n, .axis_x2 = d, .axis_y2 = n, .limit_min = -0.5, .limit_max = 1 }, .body1 = null, .body2 = 0 },
+        .{ .desc = .{ .type = .slider, .point1 = .{ -2, 5, 0 }, .point2 = .{ -2, 5, 0 }, .axis_x1 = d, .axis_y1 = n, .axis_x2 = d, .axis_y2 = n, .limit_min = -big, .limit_max = big, .max_friction = 3 }, .body1 = null, .body2 = 1 },
+        .{ .desc = .{ .type = .slider, .point1 = .{ 2, 5, 0 }, .point2 = .{ 2, 5, 0 }, .axis_x1 = y, .axis_y1 = x, .axis_x2 = y, .axis_y2 = x, .limit_min = -big, .limit_max = big, .motor_state = 1, .target_velocity = 1, .motor_min_force = -200, .motor_max_force = 200 }, .body1 = null, .body2 = 2 },
+        .{ .desc = .{ .type = .slider, .point1 = .{ 6, 5, 0 }, .point2 = .{ 6, 5, 0 }, .axis_x1 = y, .axis_y1 = x, .axis_x2 = y, .axis_y2 = x, .limit_min = -2, .limit_max = 2, .motor_state = 2, .target_position = 1, .motor_spring = .{ .frequency_or_stiffness = 2, .damping = 0.5 } }, .body1 = null, .body2 = 3 },
+        .{ .desc = .{ .type = .slider, .auto_detect_point = true, .axis_x1 = x, .axis_y1 = y, .axis_x2 = x, .axis_y2 = y, .limit_min = -0.3, .limit_max = 0.3 }, .body1 = 4, .body2 = 5 },
+    };
+    // 实测：120 步内位置 1.1e-6 米、线速度 1.5e-6、角速度 1.2e-6
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-5, .velocity_tolerance = 1e-4 });
 }
 
 test "对照：大堆方块（一个大岛，拆分求解）" {

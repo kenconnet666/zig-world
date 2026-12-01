@@ -10,8 +10,13 @@ pub const Space = constraint.Space;
 pub const fixed = constraint.fixed;
 pub const point = constraint.point;
 pub const distance = constraint.distance;
-pub const SpringSettings = @import("parts/spring.zig").SpringSettings;
-pub const SpringMode = @import("parts/spring.zig").SpringMode;
+pub const hinge = constraint.hinge;
+pub const slider = constraint.slider;
+const spring = @import("parts/spring.zig");
+pub const SpringSettings = spring.SpringSettings;
+pub const SpringMode = spring.SpringMode;
+pub const MotorSettings = spring.MotorSettings;
+pub const MotorState = spring.MotorState;
 
 pub const ContactManager = contact_manager.ContactManager;
 pub const ContactManifold = contact_manager.ContactManifold;

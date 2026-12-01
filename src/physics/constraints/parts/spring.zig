@@ -31,6 +31,32 @@ pub const SpringSettings = struct {
     }
 };
 
+/// 马达的状态（上游 EMotorState）
+pub const MotorState = enum(u8) {
+    off,
+    /// 驱动到目标速度，只受最大力 / 力矩限制
+    velocity,
+    /// 驱动到目标位置：F = k·(目标 - 当前) - c·当前速度
+    position,
+    /// 位置和速度都驱动：F = k·(目标位置 - 当前) + c·(目标速度 - 当前速度)
+    position_and_velocity,
+};
+
+/// 马达的设置（上游 MotorSettings）
+pub const MotorSettings = struct {
+    /// 驱动到目标位置的弹簧（速度马达不用）
+    spring: SpringSettings = .{ .frequency_or_stiffness = 2, .damping = 1 },
+    /// 线性马达的最小 / 最大力（N），角度马达的最小 / 最大力矩（N·m）
+    min_force_limit: f32 = -std.math.floatMax(f32),
+    max_force_limit: f32 = std.math.floatMax(f32),
+    min_torque_limit: f32 = -std.math.floatMax(f32),
+    max_torque_limit: f32 = std.math.floatMax(f32),
+
+    pub fn isValid(m: MotorSettings) bool {
+        return m.spring.frequency_or_stiffness >= 0 and m.spring.damping >= 0 and m.min_force_limit <= m.max_force_limit and m.min_torque_limit <= m.max_torque_limit;
+    }
+};
+
 /// 约束部件里的弹簧状态（上游 SpringPart）：拉格朗日乘子 λ = -K⁻¹·(J·v + b)，b = 软度·累计冲量 + 偏置
 pub const SpringPart = struct {
     bias: f32 = 0,
