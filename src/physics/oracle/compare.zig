@@ -98,6 +98,8 @@ fn constraintOf(d: jolt.ConstraintDesc) physics.constraints.ConstraintSettings {
             .point => .{ .point = .{ .space = space, .point1 = d.point1, .point2 = d.point2 } },
             .distance => .{ .distance = .{ .space = space, .point1 = d.point1, .point2 = d.point2, .min_distance = d.limit_min, .max_distance = d.limit_max, .limits_spring = springOf(d.limits_spring) } },
             .hinge => .{ .hinge = .{ .space = space, .point1 = d.point1, .hinge_axis1 = d.axis_x1, .normal_axis1 = d.axis_y1, .point2 = d.point2, .hinge_axis2 = d.axis_x2, .normal_axis2 = d.axis_y2, .limits_min = d.limit_min, .limits_max = d.limit_max, .limits_spring = springOf(d.limits_spring), .max_friction_torque = d.max_friction, .motor = motorOf(d) } },
+            .cone => .{ .cone = .{ .space = space, .point1 = d.point1, .twist_axis1 = d.axis_x1, .point2 = d.point2, .twist_axis2 = d.axis_x2, .half_cone_angle = d.half_cone_angle } },
+            .swing_twist => .{ .swing_twist = .{ .space = space, .position1 = d.point1, .twist_axis1 = d.axis_x1, .plane_axis1 = d.axis_y1, .position2 = d.point2, .twist_axis2 = d.axis_x2, .plane_axis2 = d.axis_y2, .swing_type = @enumFromInt(d.swing_type), .normal_half_cone_angle = d.half_cone_angle, .plane_half_cone_angle = d.plane_half_cone_angle, .twist_min_angle = d.twist_min, .twist_max_angle = d.twist_max, .max_friction_torque = d.max_friction, .swing_motor = motorOf(d), .twist_motor = motorOf(d) } },
             .slider => .{ .slider = .{ .space = space, .auto_detect_point = d.auto_detect_point, .point1 = d.point1, .slider_axis1 = d.axis_x1, .normal_axis1 = d.axis_y1, .point2 = d.point2, .slider_axis2 = d.axis_x2, .normal_axis2 = d.axis_y2, .limits_min = d.limit_min, .limits_max = d.limit_max, .limits_spring = springOf(d.limits_spring), .max_friction_force = d.max_friction, .motor = motorOf(d) } },
         },
     };
@@ -120,6 +122,12 @@ fn applyMotor(c: *physics.constraints.Constraint, d: jolt.ConstraintDesc) void {
             s.setMotorState(state);
             s.target_velocity = d.target_velocity;
             s.setTargetPosition(d.target_position);
+        },
+        .swing_twist => |*s| {
+            s.setSwingMotorState(state);
+            s.setTwistMotorState(@enumFromInt(d.twist_motor_state));
+            s.target_angular_velocity = d.target_angular_velocity;
+            s.setTargetOrientationCS(math.Quat.fromArray(d.target_orientation));
         },
         else => {},
     }
@@ -219,22 +227,31 @@ fn run(s: Scenario) !Report {
 
         _ = cw.poses(cids, positions, rotations);
         _ = cw.velocities(cids, linear, angular);
-        for (zids, positions, rotations, linear, angular) |id, p, r, lv, av| {
+        // 偏差最大的物体（超差时报出来，好查是哪个约束 / 场景里的哪个物体）
+        var worst_body: usize = 0;
+        var worst_body_dev: f64 = 0;
+        for (zids, positions, rotations, linear, angular, 0..) |id, p, r, lv, av, bi| {
             const zp: [3]f64 = zw.position(id);
             const zr: [4]f32 = zw.rotation(id).v;
             const zl: [3]f32 = zw.linearVelocity(id);
             const zav: [3]f32 = zw.angularVelocity(id);
+            var dev: f64 = 0;
             for (0..3) |k| {
                 worst.position = @max(worst.position, @abs(zp[k] - p[k]));
                 worst.linear = @max(worst.linear, @abs(@as(f64, zl[k]) - lv[k]));
                 worst.angular = @max(worst.angular, @abs(@as(f64, zav[k]) - av[k]));
+                dev = @max(dev, @abs(zp[k] - p[k]), @abs(@as(f64, zav[k]) - av[k]) * 0.01);
+            }
+            if (dev > worst_body_dev) {
+                worst_body_dev = dev;
+                worst_body = bi;
             }
             const dot = @as(f64, zr[0]) * r[0] + @as(f64, zr[1]) * r[1] + @as(f64, zr[2]) * r[2] + @as(f64, zr[3]) * r[3];
             worst.rotation = @max(worst.rotation, 1 - @abs(dot));
         }
         const vt = s.velocity_tolerance orelse s.tolerance;
         if (worst.position > s.tolerance or worst.rotation > s.tolerance or worst.linear > vt or worst.angular > vt) {
-            std.debug.print("step {d}: deviation too large {any}\n", .{ step, worst });
+            std.debug.print("step {d}: deviation too large {any}, worst body {d}\n", .{ step, worst, worst_body });
             return error.Diverged;
         }
         worst.active_at_end = na;
@@ -491,6 +508,51 @@ test "对照：滑动（斜轨上滑到限位、带摩擦、速度马达、位�
     };
     // 实测：120 步内位置 1.1e-6 米、线速度 1.5e-6、角速度 1.2e-6
     _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 120, .tolerance = 1e-5, .velocity_tolerance = 1e-4 });
+}
+
+test "对照：锥约束和摆动-扭转约束（锥 / 金字塔摆动限位、扭转限位、摩擦、速度 / 位置马达）" {
+    const pi = std.math.pi;
+    var bodies: [7]jolt.BodyDesc = undefined;
+    // 各自挂在世界上、水平伸出的杆，带一点绕自身的转动（试扭转限位）
+    for (&bodies, 0..) |*b, i| {
+        const x: f64 = -9 + @as(f64, @floatFromInt(i)) * 3;
+        b.* = .{ .position = .{ x + 0.5, 5, 0 }, .size = .{ 0.5, 0.06, 0.1 }, .angular_velocity = .{ 3, 0, 0.5 } };
+    }
+    const x_axis: [3]f32 = .{ 1, 0, 0 };
+    const y_axis: [3]f32 = .{ 0, 1, 0 };
+    var specs: [7]ConstraintSpec = undefined;
+    for (&specs, 0..) |*c, i| {
+        const x: f64 = -9 + @as(f64, @floatFromInt(i)) * 3;
+        c.* = .{ .desc = .{ .type = .swing_twist, .point1 = .{ x, 5, 0 }, .point2 = .{ x, 5, 0 }, .axis_x1 = x_axis, .axis_y1 = y_axis, .axis_x2 = x_axis, .axis_y2 = y_axis, .half_cone_angle = pi / 6.0, .plane_half_cone_angle = pi / 4.0, .twist_min = -pi / 8.0, .twist_max = pi / 4.0 }, .body1 = null, .body2 = i };
+    }
+    // 0：锥约束 30°
+    specs[0].desc.type = .cone;
+    // 1：锥形摆动限位 + 扭转限位（默认那组）
+    // 2：金字塔摆动限位
+    specs[2].desc.swing_type = 1;
+    // 3：摆动只能绕一个轴（法线半锥角 0），扭转锁住
+    specs[3].desc.half_cone_angle = 0;
+    specs[3].desc.twist_min = 0;
+    specs[3].desc.twist_max = 0;
+    // 4：带摩擦，扭转放开
+    specs[4].desc.max_friction = 0.5;
+    specs[4].desc.twist_min = -pi;
+    specs[4].desc.twist_max = pi;
+    // 5：摆动和扭转都用速度马达
+    specs[5].desc.motor_state = 1;
+    specs[5].desc.twist_motor_state = 1;
+    specs[5].desc.target_angular_velocity = .{ 1, 0.5, -0.5 };
+    specs[5].desc.motor_min_torque = -20;
+    specs[5].desc.motor_max_torque = 20;
+    // 6：位置马达转到一个目标朝向
+    specs[6].desc.motor_state = 2;
+    specs[6].desc.twist_motor_state = 2;
+    specs[6].desc.target_orientation = math.Quat.fromAxisAngle(math.normalize(math.Vec3{ 0.2, 0.3, 1 }), 0.5).v;
+    specs[6].desc.motor_spring = .{ .frequency_or_stiffness = 3, .damping = 0.8 };
+    // 摆动限位是病态的：刚越过限位时转动轴是两个几乎一样的方向的叉积，差一位就是另一个轴；撞到限位是不光滑的事件。
+    // 实测：移植版和自己比（初始角速度差 1e-7）120 步内位置差到 9e-5 米、角速度 2.6e-3，和 C++ 版比是同一个量级；
+    // 只有摆动和扭转限位一起的那个在第 55 步两边撞限位差了一步（之后又靠拢），所以只比前 50 步
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .constraints = &specs, .steps = 50, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
 }
 
 test "对照：大堆方块（一个大岛，拆分求解）" {

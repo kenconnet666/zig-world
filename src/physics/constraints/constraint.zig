@@ -19,6 +19,8 @@ pub const point = @import("joints/point.zig");
 pub const distance = @import("joints/distance.zig");
 pub const hinge = @import("joints/hinge.zig");
 pub const slider = @import("joints/slider.zig");
+pub const cone = @import("joints/cone.zig");
+pub const swing_twist = @import("joints/swing_twist.zig");
 const Allocator = std.mem.Allocator;
 const Bodies = body_mod.Bodies;
 const BodyId = body_mod.BodyId;
@@ -37,6 +39,8 @@ pub const Kind = union(enum) {
     distance: distance.Settings,
     hinge: hinge.Settings,
     slider: slider.Settings,
+    cone: cone.Settings,
+    swing_twist: swing_twist.Settings,
 };
 
 /// 建约束的设置（上游 ConstraintSettings + 各类型的 XxxConstraintSettings）
@@ -57,6 +61,8 @@ pub const Joint = union(enum) {
     distance: distance.DistanceConstraint,
     hinge: hinge.HingeConstraint,
     slider: slider.SliderConstraint,
+    cone: cone.ConeConstraint,
+    swing_twist: swing_twist.SwingTwistConstraint,
 };
 
 pub const Constraint = struct {

@@ -19,7 +19,9 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
@@ -466,7 +468,7 @@ void jw_world_set_linear_velocities(jw_world *w, const uint32_t *ids, uint32_t c
 // 约束
 // ---------------------------------------------------------------------------------------------
 
-enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2, JW_CONSTRAINT_HINGE = 3, JW_CONSTRAINT_SLIDER = 4 };
+enum { JW_CONSTRAINT_FIXED = 0, JW_CONSTRAINT_POINT = 1, JW_CONSTRAINT_DISTANCE = 2, JW_CONSTRAINT_HINGE = 3, JW_CONSTRAINT_SLIDER = 4, JW_CONSTRAINT_CONE = 5, JW_CONSTRAINT_SWING_TWIST = 6 };
 
 typedef struct jw_spring
 {
@@ -497,8 +499,18 @@ typedef struct jw_constraint_desc
 	/// 建好后设的马达状态和目标（铰链：角速度 / 转角；滑动：速度 / 位移）
 	float target_velocity;
 	float target_position;
-	uint8_t motor_state;		///< EMotorState
-	uint8_t pad2[3];
+	uint8_t motor_state;		///< EMotorState（摆动-扭转：摆动马达）
+	uint8_t twist_motor_state;	///< 摆动-扭转的扭转马达（设置和摆动马达一样）
+	uint8_t swing_type;			///< ESwingType
+	uint8_t pad2;
+	/// 锥：half_cone_angle；摆动-扭转：法线 / 平面半锥角、扭转限位
+	float half_cone_angle;
+	float plane_half_cone_angle;
+	float twist_min;
+	float twist_max;
+	/// 摆动-扭转马达的目标：约束空间的角速度和朝向（xyzw）
+	float target_angular_velocity[3];
+	float target_orientation[4];
 	uint32_t type;				///< JW_CONSTRAINT_*
 	uint32_t priority;
 	uint8_t world_space;		///< 1 = EConstraintSpace::WorldSpace
@@ -621,6 +633,48 @@ uint32_t jw_world_add_constraint(jw_world *w, const jw_constraint_desc *d, uint3
 		sl->SetTargetVelocity(d->target_velocity);
 		sl->SetTargetPosition(d->target_position);
 		c = sl;
+		break;
+	}
+	case JW_CONSTRAINT_CONE:
+	{
+		// 扭转轴在 axis_x
+		ConeConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mPoint1 = rvec3(d->point1);
+		s.mTwistAxis1 = vec3(d->axis_x1);
+		s.mPoint2 = rvec3(d->point2);
+		s.mTwistAxis2 = vec3(d->axis_x2);
+		s.mHalfConeAngle = d->half_cone_angle;
+		c = s.Create(*b1, *b2);
+		break;
+	}
+	case JW_CONSTRAINT_SWING_TWIST:
+	{
+		// 扭转轴在 axis_x、平面轴在 axis_y
+		SwingTwistConstraintSettings s;
+		common(s);
+		s.mSpace = space;
+		s.mPosition1 = rvec3(d->point1);
+		s.mTwistAxis1 = vec3(d->axis_x1);
+		s.mPlaneAxis1 = vec3(d->axis_y1);
+		s.mPosition2 = rvec3(d->point2);
+		s.mTwistAxis2 = vec3(d->axis_x2);
+		s.mPlaneAxis2 = vec3(d->axis_y2);
+		s.mSwingType = ESwingType(d->swing_type);
+		s.mNormalHalfConeAngle = d->half_cone_angle;
+		s.mPlaneHalfConeAngle = d->plane_half_cone_angle;
+		s.mTwistMinAngle = d->twist_min;
+		s.mTwistMaxAngle = d->twist_max;
+		s.mMaxFrictionTorque = d->max_friction;
+		s.mSwingMotorSettings = motor(*d);
+		s.mTwistMotorSettings = motor(*d);
+		SwingTwistConstraint *st = static_cast<SwingTwistConstraint *>(s.Create(*b1, *b2));
+		st->SetSwingMotorState(EMotorState(d->motor_state));
+		st->SetTwistMotorState(EMotorState(d->twist_motor_state));
+		st->SetTargetAngularVelocityCS(vec3(d->target_angular_velocity));
+		st->SetTargetOrientationCS(Quat(d->target_orientation[0], d->target_orientation[1], d->target_orientation[2], d->target_orientation[3]));
+		c = st;
 		break;
 	}
 	default:
