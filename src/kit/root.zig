@@ -41,13 +41,16 @@ pub const avatar = @import("base/avatar.zig");
 pub const choice = @import("input/choice.zig");
 pub const field = @import("input/field.zig");
 pub const slider = @import("input/slider.zig");
+pub const select = @import("input/select.zig");
+/// 列表类输入（Select 等）的一个选项：`kit.ListOption(T){ .value = …, .label = … }`
+pub const ListOption = select.Option;
 pub const code_block = @import("base/code_block.zig");
 pub const table_of_contents = @import("navigation/table_of_contents.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, link, avatar, choice, choice.Group, field, slider };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, link, avatar, choice, choice.Group, field, slider, select };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -58,7 +61,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -78,6 +81,8 @@ pub const zh_cn: Lang = .init(.{
     .search = "搜索",
     .cancel = "取消",
     .confirm = "确定",
+    .select_placeholder = "请选择",
+    .select_no_match = "没有匹配的选项",
 });
 
 pub const en_us: Lang = .init(.{
@@ -97,6 +102,8 @@ pub const en_us: Lang = .init(.{
     .search = "Search",
     .cancel = "Cancel",
     .confirm = "OK",
+    .select_placeholder = "Select…",
+    .select_no_match = "No matching options",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -164,6 +171,7 @@ pub const Gui = struct {
     pub const radioGroup = @import("input/radio.zig").radioGroup;
     pub const field = @import("input/field.zig").field;
     pub const slider = @import("input/slider.zig").slider;
+    pub const select = @import("input/select.zig").select;
     pub const codeBlock = @import("base/code_block.zig").codeBlock;
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;
@@ -281,5 +289,6 @@ test {
     _ = @import("input/radio.zig");
     _ = field;
     _ = slider;
+    _ = select;
     _ = text;
 }
