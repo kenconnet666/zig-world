@@ -738,6 +738,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     }
     s.margin = edges(lt.LengthPercentageAuto, L.margin, em, m);
     if (d.raw.margin_px) |p| s.margin = .{ .top = .{ .length = p[0] * m.scale }, .right = .{ .length = p[1] * m.scale }, .bottom = .{ .length = p[2] * m.scale }, .left = .{ .length = p[3] * m.scale } };
+    if (d.raw.margin_left_em) |e| s.margin.left = .{ .length = e * em };
     if (L.push_end == .on) s.margin.left = .auto;
     if (L.position == .absolute) {
         s.position = .absolute;

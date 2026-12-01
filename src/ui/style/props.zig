@@ -298,6 +298,8 @@ pub const Raw = struct {
     /// 宽、高（当前字号的倍数，如复选框的 1.125em）：写了就盖过 layout.width / height（像素的优先）
     width_em: ?f32 = null,
     height_em: ?f32 = null,
+    /// 左外边距（当前字号的倍数，可以是负的：滑块往左挪半个、中心对准取值）：写了就盖过左外边距
+    margin_left_em: ?f32 = null,
     /// 宽是父级内容宽的百分之几（0～100：进度条的着色部分）：写了就盖过 layout.width
     width_pct: ?f32 = null,
     /// 绝对定位到父级内容宽的百分之几（可以是负的：不确定进度里从左边外滑进来的色块）：写了就是绝对定位、上边贴父级

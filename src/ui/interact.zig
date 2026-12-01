@@ -93,6 +93,8 @@ pub const Interaction = struct {
         tab: i2 = 0,
         /// Esc 按下（给最上面的浮层，见 `Core.takeEscape`）
         escape: bool = false,
+        /// Page Up -1、Page Down +1（滑块大步调节、列表翻页）
+        page: i2 = 0,
         /// 编辑键和粘贴的文字（宿主按 Ctrl+V 时从剪贴板读）：原样交给组件
         edits: []const text_edit.Press = &.{},
         paste: []const u8 = "",
@@ -164,8 +166,8 @@ pub const Interaction = struct {
             s.focus_visible = true;
         }
         var by_arrow = false;
-        // 焦点在文字框里时方向键移动光标（组件用 edits），不移动焦点
-        const in_textbox = if (findFocusable(core, s.focused)) |n| n.props.a11y.role == .textbox else false;
+        // 焦点在文字框、滑块上时方向键归它（移光标、调值），不移动焦点
+        const in_textbox = if (findFocusable(core, s.focused)) |n| (n.props.a11y.role == .textbox or n.props.a11y.role == .slider) else false;
         if ((keys.arrow[0] != 0 or keys.arrow[1] != 0) and s.focused != 0 and !in_textbox) {
             if (arrowNext(core, arranged, s.focused, keys.arrow)) |id| {
                 s.focused = id;
@@ -237,7 +239,7 @@ pub const Interaction = struct {
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page };
     }
 };
 

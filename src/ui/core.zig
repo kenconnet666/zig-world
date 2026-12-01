@@ -101,6 +101,8 @@ pub const Input = struct {
     /// 这一帧的编辑键（←→ Home End 退格 Delete Ctrl+A/C/X/V）和粘贴的文字：焦点所在的输入框用（ui/text_edit.zig）
     edits: []const text_edit.Press = &.{},
     paste: []const u8 = "",
+    /// Page Up -1、Page Down +1
+    page: i2 = 0,
     /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
     escape: bool = false,
 
