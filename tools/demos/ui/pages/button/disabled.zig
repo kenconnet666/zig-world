@@ -10,10 +10,10 @@ pub fn demo(g: *kit.Gui) void {
         inline for (.{ .solid, .soft, .surface, .outline, .ghost, .link }) |v| _ = g.button(@tagName(v), .{ .variant = v, .disabled = true });
     }
     {
-        // 不可用但仍可聚焦：要说明为什么不能点（提示框做好后套上 Tooltip）
+        // 不可用但仍可聚焦：悬停或聚焦时用提示说明为什么不能点
         const row = g.flex(.{ .layout = .{ .gap = .sm, .wrap = .on, .align_items = .center } });
         defer row.end();
-        _ = g.button("提交", .{ .disabled = true, .focusable_when_disabled = true });
-        _ = g.button("注销账号", .{ .variant = .soft, .tone = .danger, .disabled = true, .focusable_when_disabled = true });
+        g.tooltip(g.button("提交", .{ .disabled = true, .focusable_when_disabled = true }), "填完必填项后才能提交", .{});
+        g.tooltip(g.button("注销账号", .{ .variant = .soft, .tone = .danger, .disabled = true, .focusable_when_disabled = true }), "还有未结清的订单", .{});
     }
 }
