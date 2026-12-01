@@ -23,7 +23,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 |---|---|---|
 | 命令表和快捷键（按上下文生效，视口和输入框不冲突） | Menu、Toolbar、CommandPalette、Kbd、编辑器 | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx` |
 | 撤销 / 重做和"拖动时合并成一步" | Slider、NumberField 拖标签、ColorPicker、CurveField、PropertyGrid | `utils/data/history.ts` |
-| 浮层定位（翻转、偏移、跟随、箭头） | Popover、Tooltip、Menu、Select | `C:\code\refs\floating-ui` |
+| 浮层定位（翻转、偏移、箭头、可用高度）：已做，`ui/floating.zig` + `El.anchorTo` | Popover、Tooltip、Menu、Select | `utils/dom/floating.ts`（移植它，不是 floating-ui） |
 | 虚拟化（行高不等、滚动到某项、记住位置） | VirtualList、Tree、DataTable、Listbox、LogView、AssetGrid | `display/list/VirtualList.tsx` |
 | 进出场动效（减少动效时跳过） | Dialog、Toast、Popover、Collapsible | `utils/motion/presence.ts` |
 | 漫游焦点（方向键在一组里移动） | Toolbar、ToggleGroup、Tabs、Menu、Radio 组 | `utils/dom/roving-focus.ts` |
@@ -66,7 +66,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 
 ## 3. 清单
 
-目录：`src/kit/` 下按模块分子目录（base、input、overlay、data、charts、editor），一个组件一个文件。状态：`[ ]` 没做、`[x]` 做完并对照过。
+目录：`src/kit/` 下按模块分子目录（base、input、overlay、data、charts、editor），一个组件一个文件。状态：`[ ]` 没做、`[~]` 做了主要部分（结论里列着还差什么）、`[x]` 做完并对照过。
 现在 `src/kit` 里的 Button、ButtonGroup、Card、TextField、Collapsible、VirtualList、DataTable、PropertyGrid、Text 是 Z6 验证内核用的原型，
 没按上面的流程对照过，表里仍是 `[ ]`；对照时在原型上改，或者重写。
 
@@ -116,7 +116,8 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 |---|---|---|---|---|
 | [ ] | Menu、SubMenu、ContextMenu | `overlay/Menu.tsx`、`ContextMenu.tsx` | 显示快捷键、首字母跳转、子菜单展开收起 | |
 | [ ] | Dialog、AlertDialog | `overlay/Dialog.tsx`、`AlertDialog.tsx`、`ModalCore.tsx` | 焦点循环、关闭后还焦点、内嵌按钮是部件 | |
-| [ ] | Popover、Tooltip | `overlay/Popover.tsx`、`Tooltip.tsx` | 定位、翻转、跟随 | |
+| [ ] | Popover | `overlay/Popover.tsx` | 定位、翻转、跟随 | |
+| [~] | Tooltip | `overlay/Tooltip.tsx` | 延迟、暖启动、按下隐藏、离开留 0.1 秒、不可用仍可聚焦的按钮也显示 | 文档站按钮页「不可用」一节和对面位置、大小一致（349,492 117×26）；未做：Esc 关闭、箭头、aria-describedby |
 | [ ] | Popconfirm | `overlay/Popconfirm.tsx` | 删除前确认 | |
 | [ ] | 命令和快捷键、CommandPalette | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx`、`utils/data/history.ts` | 一份命令表给菜单、工具栏、命令面板、MCP 共用 | |
 | [ ] | Tabs | `navigation/Tabs.tsx` | 可关闭、溢出滚动、拖动排序 | |
