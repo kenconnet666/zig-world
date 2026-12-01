@@ -54,5 +54,5 @@ Cascadia Mono / Code 没装到系统（只在 Windows Terminal 的包里，路�
 | 工具 | 位置 / 版本 | 说明 |
 |---|---|---|
 | Vulkan SDK | `C:\VulkanSDK\1.4.363.1` | 验证层登记在 HKLM；`share\vulkan\registry\vk.xml` 是生成绑定的输入；`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 开验证层 |
-| Slang 2026.22.1 | `C:\code\tools\slang\bin`（`slangc.exe`、`slang.dll`、`slang-glslang.dll`） | 进程内用时要告诉它下游编译器的目录，否则不优化 |
+| Slang 2026.22.1 | `C:\code\tools\slang\bin`（`slangc.exe`、`slang.dll`、`slang-glslang.dll`） | 进程内用时要告诉它下游编译器的目录，否则不优化。同版本源码只读克隆在 `C:\code\refs\slang`（标签 v2026.22.1） |
 | AMD Radeon GPU Analyzer | `C:\code\tools\rga\rga.exe` | 看着色器的寄存器占用（`-c gfx1201`） |
