@@ -203,7 +203,7 @@ pub const Metrics = struct {
     /// 边框宽度（逻辑像素，不随字号缩放）：边框的 width 档位借用 Space（xxs 1、xs 2、sm 3、md 4，同 vue-tsx-pro borderWidths 的 xs～lg）
     border_px: std.enums.EnumArray(t.Space, f32) = .init(.{ .unset = 0, .none = 0, .xxs = 1, .xs = 2, .sm = 3, .md = 4, .lg = 6, .xl = 6, .xxl = 6 }),
     /// 圆角（em）：vue-tsx-pro radii（sm 0.25、md 0.4、lg 0.7）；full 是全圆
-    radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .sm = 0.25, .md = 0.4, .lg = 0.7, .full = 0 }),
+    radius_em: std.enums.EnumArray(t.Radius, f32) = .init(.{ .unset = 0, .none = 0, .xs = 0.15, .sm = 0.25, .md = 0.4, .lg = 0.7, .xl = 1, .full = 0 }),
     /// 随字号缩放的尺寸（em）：xxs 0.5 圆点（vue-tsx-pro Badge 的 dot）、xs 1 图标（Icon）、sm 1.5 行内小按钮（Tag 的移除按钮）、
     /// md 1.75 一行标记的高（Badge、Tag 的 minHeight）；lg / xl 大控件是自己定的，用到的组件对照时再核对。
     /// control 不在这张表里：按字号档位取（`control_em`、`control`）；页面级的在 size_rem

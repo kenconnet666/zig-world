@@ -61,6 +61,7 @@ pub const Own = struct {
     disabled: ?bool = null,
     focusable_when_disabled: ?bool = null,
     loading: ?bool = null,
+    full_width: ?bool = null,
 };
 
 pub const docs = .{
@@ -73,6 +74,7 @@ pub const docs = .{
     .disabled = "不可用：不能聚焦、点击无效",
     .focusable_when_disabled = "不可用时仍可聚焦（点击无效）：要用 Tooltip 说明为什么不能点，或者在一组键盘导航里不希望焦点跳过它",
     .loading = "加载中：点击无效、焦点保留、读屏得知忙碌；转圈延迟出现，内容透明但保留宽度",
+    .full_width = "占满容器宽度（宽 100%）：竖排里撑满，横排里并排的几个平分",
 };
 
 /// 按钮自己管的：角色、忙碌（跟着 loading）、读屏名称、不可用（跟着 disabled）
@@ -170,8 +172,10 @@ fn render(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vect
     const loading = m.loading orelse false;
     const soft_disabled = disabled and (m.focusable_when_disabled orelse false);
     // 受管的根属性：忙碌（立即）、读屏名称（只有图标时）、不可用但可聚焦
-    if (loading or soft_disabled or text == null) {
+    const full = m.full_width orelse false;
+    if (loading or soft_disabled or text == null or full) {
         var d: ui.KitDiv = .{};
+        if (full) d.layout.width = .fill;
         if (loading) d.a11y.busy = .on;
         if (soft_disabled) d.input.focus_when_disabled = .on;
         if (text == null) d.a11y.label = name;

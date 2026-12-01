@@ -40,10 +40,11 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
+    .close = "关闭",
     .clear = "清除",
     .loading = "加载中",
     .expand = "展开",
@@ -59,6 +60,7 @@ pub const zh_cn: Lang = .init(.{
 });
 
 pub const en_us: Lang = .init(.{
+    .close = "Close",
     .clear = "Clear",
     .loading = "Loading",
     .expand = "Expand",
@@ -106,6 +108,8 @@ pub const Gui = struct {
     pub const navItem = @import("nav_list.zig").navItem;
     pub const tableOfContents = @import("table_of_contents.zig").tableOfContents;
     pub const copyButton = @import("base/copy_button.zig").copyButton;
+    pub const copyButtonNamed = @import("base/copy_button.zig").copyButtonNamed;
+    pub const closeButton = @import("base/close_button.zig").closeButton;
     pub const codeBlock = @import("base/code_block.zig").codeBlock;
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;

@@ -69,7 +69,8 @@ pub const Span = enum(u8) {
 };
 /// 网格自动放置的方向（grid-auto-flow）；dense 回填前面留下的空位（顺序可能变）
 pub const Flow = enum(u4) { unset, row, column, row_dense, column_dense };
-pub const Radius = enum(u4) { unset, none, sm, md, lg, full };
+/// 圆角档（同 vue-tsx-pro radii，随字号缩放）：xs 控件内的小元素、sm 标签、md 按钮输入框、lg 卡片浮层、xl 对话框、full 全圆
+pub const Radius = enum(u4) { unset, none, xs, sm, md, lg, xl, full };
 pub const Direction = enum(u4) { unset, row, column };
 /// 交叉轴对齐（align_items / align_self）和主轴分布（justify）共用：baseline 只对交叉轴、between / around / evenly 只对主轴有意义
 pub const Align = enum(u4) { unset, start, center, end, stretch, between, around, evenly, baseline };
