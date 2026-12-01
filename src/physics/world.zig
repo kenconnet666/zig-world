@@ -1311,34 +1311,7 @@ fn bodyMotion(b: *const Bodies, index: u32, dt: f32) Vec3 {
 }
 
 /// 物体的运动数据（静态物体全是 0）
-const BodyMotionView = struct {
-    linear_velocity: Vec3 = @splat(0),
-    angular_velocity: Vec3 = @splat(0),
-    inv_mass: f32 = 0,
-    inertia_rotation: Quat = .identity,
-    inv_inertia_diagonal: Vec3 = @splat(0),
-    dofs: body_mod.AllowedDofs = .all,
-
-    fn of(b: *const Bodies, index: u32) BodyMotionView {
-        const m = b.rows.items(.motion)[index];
-        if (m == body_mod.none or b.rows.items(.motion_type)[index] == .static) return .{};
-        const s = b.motions.slice();
-        return .{
-            .linear_velocity = s.items(.linear_velocity)[m],
-            .angular_velocity = s.items(.angular_velocity)[m],
-            .inv_mass = s.items(.inv_mass)[m],
-            .inertia_rotation = s.items(.inertia_rotation)[m],
-            .inv_inertia_diagonal = s.items(.inv_inertia_diagonal)[m],
-            .dofs = s.items(.allowed_dofs)[m],
-        };
-    }
-    fn pointVelocity(v: BodyMotionView, r: Vec3) Vec3 {
-        return v.linear_velocity + math.cross(v.angular_velocity, r);
-    }
-    fn inverseInertia(v: BodyMotionView, rotation: Quat) Mat4 {
-        return bodies_impl.worldInverseInertia(rotation, v.inertia_rotation, v.inv_inertia_diagonal, v.dofs);
-    }
-};
+const BodyMotionView = bodies_impl.MotionView;
 
 fn scaled(m: Mat4, k: f32) Mat4 {
     var out = m;

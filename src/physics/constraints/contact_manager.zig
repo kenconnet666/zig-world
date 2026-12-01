@@ -391,40 +391,7 @@ pub const CacheAllocator = struct {
 };
 
 /// 物体在接触计算里要用的运动数据（静态物体全是 0）
-const BodyMotion = struct {
-    linear_velocity: Vec3 = @splat(0),
-    angular_velocity: Vec3 = @splat(0),
-    force: Vec3 = @splat(0),
-    inv_mass: f32 = 0,
-    gravity_factor: f32 = 0,
-    inertia_rotation: Quat = .identity,
-    inv_inertia_diagonal: Vec3 = @splat(0),
-    dofs: body_mod.AllowedDofs = .all,
-
-    fn of(b: *const Bodies, index: u32) BodyMotion {
-        const m = b.rows.items(.motion)[index];
-        if (m == body_mod.none or b.rows.items(.motion_type)[index] == .static) return .{};
-        const s = b.motions.slice();
-        return .{
-            .linear_velocity = s.items(.linear_velocity)[m],
-            .angular_velocity = s.items(.angular_velocity)[m],
-            .force = s.items(.force)[m],
-            .inv_mass = s.items(.inv_mass)[m],
-            .gravity_factor = s.items(.gravity_factor)[m],
-            .inertia_rotation = s.items(.inertia_rotation)[m],
-            .inv_inertia_diagonal = s.items(.inv_inertia_diagonal)[m],
-            .dofs = s.items(.allowed_dofs)[m],
-        };
-    }
-
-    fn inverseInertia(bm: BodyMotion, rotation: Quat) Mat4 {
-        return bodies_impl.worldInverseInertia(rotation, bm.inertia_rotation, bm.inv_inertia_diagonal, bm.dofs);
-    }
-
-    fn pointVelocity(bm: BodyMotion, r: Vec3) Vec3 {
-        return bm.linear_velocity + math.cross(bm.angular_velocity, r);
-    }
-};
+const BodyMotion = bodies_impl.MotionView;
 
 const zero_mat: Mat4 = .{ .cols = @splat(@splat(0)) };
 

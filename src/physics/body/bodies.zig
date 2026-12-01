@@ -581,6 +581,42 @@ fn encapsulate(s: *SleepSphere, p: Vec3) void {
     }
 }
 
+/// 接触和碰撞计算要的一个物体的运动数据（静态物体、没有运动行的全是 0）
+pub const MotionView = struct {
+    linear_velocity: Vec3 = @splat(0),
+    angular_velocity: Vec3 = @splat(0),
+    force: Vec3 = @splat(0),
+    inv_mass: f32 = 0,
+    gravity_factor: f32 = 0,
+    inertia_rotation: Quat = .identity,
+    inv_inertia_diagonal: Vec3 = @splat(0),
+    dofs: AllowedDofs = .all,
+
+    pub fn of(b: *const Bodies, index: u32) MotionView {
+        const m = b.rows.items(.motion)[index];
+        if (m == none or b.rows.items(.motion_type)[index] == .static) return .{};
+        const s = b.motions.slice();
+        return .{
+            .linear_velocity = s.items(.linear_velocity)[m],
+            .angular_velocity = s.items(.angular_velocity)[m],
+            .force = s.items(.force)[m],
+            .inv_mass = s.items(.inv_mass)[m],
+            .gravity_factor = s.items(.gravity_factor)[m],
+            .inertia_rotation = s.items(.inertia_rotation)[m],
+            .inv_inertia_diagonal = s.items(.inv_inertia_diagonal)[m],
+            .dofs = s.items(.allowed_dofs)[m],
+        };
+    }
+
+    pub fn inverseInertia(v: MotionView, rotation: Quat) Mat4 {
+        return worldInverseInertia(rotation, v.inertia_rotation, v.inv_inertia_diagonal, v.dofs);
+    }
+
+    pub fn pointVelocity(v: MotionView, r: Vec3) Vec3 {
+        return v.linear_velocity + math.cross(v.angular_velocity, r);
+    }
+};
+
 /// v 乘世界逆惯量（R·D·R⁻¹，R = 物体旋转·惯量旋转），不允许的转动自由度的行和列都屏蔽掉
 ///（上游 MotionProperties::MultiplyWorldSpaceInverseInertiaByVector）
 pub fn worldInverseInertiaTimes(rotation: Quat, inertia_rotation: Quat, inv_inertia_diagonal: Vec3, dofs: AllowedDofs, v: Vec3) Vec3 {
