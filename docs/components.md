@@ -120,7 +120,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [~] | Popover | `overlay/Popover.tsx` | 定位、翻转、点外面关闭、焦点进出 | 行为同对面（打开时焦点进第一个可聚焦的、Esc 关闭还焦点、点外面关闭、嵌套按节点树），无头测试覆盖；箭头同对面（0.625em 方块转 45°，只画朝外的边）；未做：文档站页、fitHeight |
 | [~] | HoverCard | `overlay/HoverCard.tsx` | 悬停 / 键盘聚焦打开、可移到卡片上、Tab 进卡片 | 开关时机和 Tooltip 共用 overlay/hover_intent.zig（停 0.7 秒、离开 0.3 秒、同组只开一个）；指针按上一帧矩形、键盘焦点按子树判断在不在卡片里；未做：文档站页 |
 | [~] | Tooltip | `overlay/Tooltip.tsx` | 延迟、暖启动、按下隐藏、离开留 0.1 秒、不可用仍可聚焦的按钮也显示 | 文档站按钮页「不可用」一节和对面位置、大小一致（349,492 117×26）；Esc 只关最上面的一层（`Core.takeEscape`）；箭头（arrow）；未做：aria-describedby |
-| [ ] | Popconfirm | `overlay/Popconfirm.tsx` | 删除前确认 | |
+| [x] | Popconfirm | `overlay/Popconfirm.tsx` | 删除前确认 | `kit/overlay/popconfirm.zig`：建在 Popover 上、role alertdialog、焦点在取消、返回这一帧的 confirm / cancel（Esc、点外面、取消按钮）；wait + pending 是异步确认（失败保持打开）；色调图标 / no_icon / 位置 / 箭头；弹出层 330×102 同对面；文档站页两节（差 4.95%） |
 | [ ] | 命令和快捷键、CommandPalette | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx`、`utils/data/history.ts` | 一份命令表给菜单、工具栏、命令面板、MCP 共用 | |
 | [~] | Tabs | `navigation/Tabs.tsx` | 可关闭、溢出滚动、拖动排序 | 已做：line / soft、横排 / 竖排、方向键移动并切换、整组一个 Tab 位置、图标、tabScope；标签尺寸同对面（高 32、间距 md）；文档站页三节（视口差 5.96%）；未做：可关闭 / 新建 / 拖动、滚动按钮、下划线滑动、manual |
 | [x] | Toolbar | `navigation/Toolbar.tsx` | 方向键漫游；嵌套的 ToggleGroup 并入漫游 | `kit/navigation/toolbar.zig`：`g.toolbar(label, o)` 作用域；整栏一个 Tab 位置（记住上次聚焦的项）、方向键绕回、Home / End；输入框 / 下拉框 / 数字框 / 滑块不参与方向键、单独占 Tab 位置（内核 `ownsArrows`）；里面的 ToggleGroup 并入工具栏（`InToolbar` 上下文）；横排 / 竖排、plain / surface、四边停靠（四边 4px、朝里的边分隔线、不折行）、字号、间距；读屏角色 toolbar（UIA ToolBar）。漫游的 Tab 位置和 ToggleGroup 共用 `rovingStops`。文档站页三节（差 3.73%；主工具栏 637×37、状态栏 29 对面 28.5）；未做：StatusDot 组件、键盘说明表 |
