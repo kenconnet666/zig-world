@@ -30,6 +30,71 @@ const Form = struct {
     }
 };
 
+test "无障碍树：按钮名字取自文字、里面的文字不重复进树；输入框有名字和值；焦点和变化" {
+    const gpa = std.testing.allocator;
+    var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);
+    defer u.deinit();
+    var form: Form = .{};
+    defer form.name.deinit(gpa);
+    var h = ui.Harness(kit.Ui, *Form).init(&u, &form, Form.build, .{});
+    try h.frame();
+    var trees: [2]ui.a11y.Tree = .{ .init(gpa), .init(gpa) };
+    defer for (&trees) |*tr| tr.deinit();
+    try trees[0].build(h.core(), &h.arranged.?, .{ 800, 600 }, h.interaction.focused);
+    const tr = &trees[0];
+
+    const save_id = (try h.get(.{ .component = "button", .part = "root", .text = "保存" })).id();
+    const save = tr.get(save_id).?;
+    try expectEqual(ui.Role.button, save.role);
+    try std.testing.expectEqualStrings("保存", save.name);
+    try std.testing.expect(save.actions.click and save.actions.focus);
+    try expectEqual(ui.a11y.none, save.first_child); // 按钮里的文字并进了名字
+    // 根是窗口，按钮挂在它下面（卡片、按钮组这些纯布局的容器折叠掉或者是 group）
+    try expectEqual(ui.Role.window, tr.root().?.role);
+    var p = save.parent;
+    var depth: usize = 1;
+    while (p != 0) : (depth += 1) p = tr.nodes.items[p].parent;
+    try std.testing.expect(depth <= 3);
+
+    const input_id = (try h.get(.{ .component = "text_field", .part = "input" })).id();
+    const input = tr.get(input_id).?;
+    try expectEqual(ui.Role.textbox, input.role);
+    try std.testing.expectEqualStrings("名称", input.name);
+    try std.testing.expectEqualStrings("", input.value.?);
+    try std.testing.expect(input.actions.set_value and !input.actions.click);
+    try expectEqual(@as(?u64, null), tr.focus);
+    // 命中：按钮中心落在按钮上
+    const c = (try h.get(.{ .component = "button", .part = "root", .text = "保存" })).center();
+    try expectEqual(@as(?u64, save_id), tr.hitTest(c[0], c[1]));
+
+    // 点输入框打字：焦点到输入框、值变了，多出清除按钮
+    try h.click(.{ .component = "text_field", .part = "input" });
+    try h.typeText("玄武岩");
+    try h.frame();
+    try trees[1].build(h.core(), &h.arranged.?, .{ 800, 600 }, h.interaction.focused);
+    try std.testing.expectEqualStrings("玄武岩", trees[1].get(input_id).?.value.?);
+    try expectEqual(@as(?u64, input_id), trees[1].focus);
+    var changes: std.ArrayList(ui.a11y.Change) = .empty;
+    defer changes.deinit(gpa);
+    try ui.a11y.diff(&trees[0], &trees[1], gpa, &changes);
+    var saw_value = false;
+    var saw_added = false;
+    var saw_focus = false;
+    for (changes.items) |ch| switch (ch) {
+        .updated => |x| if (x.id == input_id and x.what.value) {
+            saw_value = true;
+        },
+        .added => saw_added = true,
+        .focus => |f| saw_focus = f.to == input_id,
+        .removed => {},
+    };
+    try std.testing.expect(saw_value and saw_added and saw_focus);
+    // 没变就没有变化
+    changes.clearRetainingCapacity();
+    try ui.a11y.diff(&trees[1], &trees[1], gpa, &changes);
+    try expectEqual(@as(usize, 0), changes.items.len);
+}
+
 test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激活、点清除" {
     const gpa = std.testing.allocator;
     var u: kit.Ui = .init(gpa, &theme, &kit.zh_cn);

@@ -85,7 +85,12 @@ pub fn textField(u: *Ui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     // 空的时候输入区里显示提示文字（次要色）
     const placeholder = m.placeholder orelse "";
     const empty = text.items.len == 0 and placeholder.len > 0;
-    ids.input = el.leafId(.input, if (empty) placeholder else text.items, if (empty) &placeholder_look else null);
+    // 读屏：输入区的名字是标签、值是现在的文字（显示的提示文字不是值）
+    const extra = u.core.arena().create(ui.KitDiv) catch @panic("OOM");
+    extra.* = if (empty) placeholder_look else .{};
+    extra.a11y.label = label;
+    extra.a11y.value_text = text.items;
+    ids.input = el.leafId(.input, if (empty) placeholder else text.items, extra);
 
     if ((m.clearable orelse false) and text.items.len > 0) {
         // 组件给清除按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；

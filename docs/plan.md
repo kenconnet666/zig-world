@@ -198,7 +198,9 @@ zig-world/
 - [x] 主题 jsonc（`kit.LoadedTheme`）：token 覆盖（颜色、字号、间距、圆角、阴影……只写要改的档位，同 vue-tsx-pro 的 defineTheme）+ 组件定制（就是 `kit.Theme`）；
   写错报路径和行列号；JSON Schema 由类型生成（`zig build gen-schemas` → docs/schemas）。演示 `--theme` 热改：解析 0.5～0.8 ms，发现文件变化到画出来 8.5 ms（一帧）。
   换了取值表时跨帧复用的排版全部失效（散列种子带着排版用到的取值表）。
-- [ ] 读屏树（UIA）。
+- [x] 无障碍树（`ui.a11y`，平台无关）：有语义的节点进树（角色、标签、实时区域、能聚焦、文字叶子），纯布局容器折叠；按钮这类名字取自内容；
+  浮层挂在窗口后面、模态时只留模态和更高层；可见范围和 offscreen、动作、命中；`diff` 给出增删改和焦点变化（移植自 world_engine 的规则）。
+- [ ] Windows 读屏接口（UIA 提供者，platform 层）：吃 `ui.a11y.Tree`，读屏的操作变成普通输入。
 - [x] 排版基准（`zig build bench-layout -Doptimize=ReleaseFast`，典型列表行：图标 + 伸缩标题 + 次要文字 + 按钮，都有固有尺寸）：
   缓存跨帧保留、每帧一行变了：1000 个节点 0.105 ms、1 万个 1.07 ms（含取整）；冷缓存从头排：1000 个 2.2 ms、1 万个 21 ms
   （每个容器平均被量 6.5 次、叶子 7 次，是弹性算法本身的多遍测量；Taffy 自己的基准树没有固有尺寸、不可直接比）。

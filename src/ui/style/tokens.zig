@@ -90,7 +90,8 @@ pub const TabStop = enum(u4) { unset, skip, first, normal, last };
 pub const FocusScope = enum(u4) { unset, none, modal, select };
 pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
 
-pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip };
+/// 读屏角色（同 ARIA）。text 是静态文字（没写角色的文字叶子在无障碍树里就是它），window 只给无障碍树的根
+pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, dialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, text, window };
 pub const Live = enum(u4) { unset, off, polite, assertive };
 /// 三态（读屏的勾选、展开、选中）
 pub const Tri = enum(u4) { unset, no, yes, mixed };
