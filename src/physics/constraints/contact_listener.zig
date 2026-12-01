@@ -130,6 +130,7 @@ pub const ContactListener = struct {
     pub fn of(comptime T: type, impl: *T) ContactListener {
         const gen = struct {
             fn self(p: *anyopaque) *T {
+                // 安全：ptr 只由下面的 .ptr = impl（*T）设置
                 return @ptrCast(@alignCast(p));
             }
             fn validate(p: *anyopaque, b: *const Bodies, b1: BodyId, b2: BodyId, base: Vec3d, r: *const CollideShapeResult) ValidateResult {

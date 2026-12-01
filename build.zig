@@ -1,7 +1,6 @@
 //! 构建脚本。开发构建用自带后端（增量编译要它），发布构建走 LLVM；开发时用 `zig build <步骤> -fincremental --watch`，
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
-const jolt_build = @import("third_party/jolt/build_jolt.zig");
 
 /// Slang 源码 → SPIR-V（一个文件里的所有入口编进同一个模块，入口名保留）
 fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
@@ -19,7 +18,7 @@ pub fn build(b: *std.Build) void {
     const force_llvm = b.option(bool, "llvm", "调试构建也用 LLVM 后端（要调试器时用）") orelse false;
     const self_hosted = optimize == .debug and !force_llvm;
     const test_step = b.step("test", "跑全部测试");
-    // -Dtest-filter=名字里的一段：只跑名字包含它的测试（可以给多个；物理、数学和 Jolt 对照的测试用）
+    // -Dtest-filter=名字里的一段：只跑名字包含它的测试（可以给多个；物理和数学的测试用）
     const test_filters = b.option([]const []const u8, "test-filter", "只跑名字包含这段文字的测试") orelse &.{};
     // check：只编译不出二进制（没人要产物时编译步骤自动加 -fno-emit-bin），最快。ZLS 看到这个步骤就在保存时跑它，
     // 编译错误直接作为语言服务器诊断报出来；mat check 默认也跑它。C++ 对照层不在里面（要 LLVM，慢）
@@ -194,42 +193,16 @@ pub fn build(b: *std.Build) void {
     b.step("test-physics", "只跑物理的测试").dependOn(&run_physics_tests.step);
     check(b, check_step, physics);
 
-    // ─── jolt-oracle：C++ 版 Jolt（third_party/jolt）+ C 包装 + Zig 绑定，只用来和移植版对照，移植完成后删 ───
-    const jolt_options: jolt_build.Options = .{
-        .double_precision = b.option(bool, "jolt-double", "Jolt 用双精度位置（默认开）") orelse true,
-        .cross_platform_deterministic = b.option(bool, "jolt-deterministic", "Jolt 跨平台确定性（关掉 FMA，默认关）") orelse false,
-        .debug = b.option(bool, "jolt-debug", "用调试优化编 Jolt 并打开它的断言") orelse false,
-    };
-    const jolt = jolt_build.library(b, target, jolt_options);
-    const jolt_info = b.addOptions();
-    jolt_info.addOption(bool, "double_precision", jolt_options.double_precision);
-    const oracle = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/jolt.zig"), .target = target, .optimize = optimize, .link_libcpp = true });
-    jolt_build.configure(b, oracle, jolt_options);
-    oracle.addCSourceFile(.{ .file = b.path("src/physics/oracle/jolt.cpp"), .flags = jolt_build.cxxFlags(jolt_options) });
-    oracle.linkLibrary(jolt);
-    oracle.addOptions("jolt_options", jolt_info);
-    // 链接 C++ 的产物总走 LLVM + LLD（0.17.1 实测）：自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，自带后端又不支持配 LLD
-    const run_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
-    test_step.dependOn(&run_oracle_tests.step);
-    b.step("test-jolt-oracle", "只跑 C++ 版 Jolt 对照层的测试").dependOn(&run_oracle_tests.step);
-    // 移植版和 C++ 版逐步对照（同样的场景两边各跑一遍，比活动顺序、位姿、速度）
-    const compare = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/compare.zig"), .target = target, .optimize = optimize, .imports = &.{
-        .{ .name = "jolt", .module = oracle },
-        .{ .name = "physics", .module = physics },
-        .{ .name = "math", .module = math },
-    } });
-    const run_compare_tests = b.addRunArtifact(b.addTest(.{ .root_module = compare, .filters = test_filters, .use_llvm = true, .use_lld = true }));
-    test_step.dependOn(&run_compare_tests.step);
-    b.step("test-jolt-compare", "移植版和 C++ 版 Jolt 逐步对照").dependOn(&run_compare_tests.step);
-    const oracle_bench = b.addExecutable(.{
-        .name = "jolt-oracle-bench",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/oracle/bench.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "jolt", .module = oracle }, .{ .name = "physics", .module = physics }, .{ .name = "core", .module = core } } }),
-        .use_llvm = true,
-        .use_lld = true,
+    // 步进的基准（8000 个方块堆倒塌）
+    const physics_bench = b.addExecutable(.{
+        .name = "physics-bench",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/physics/bench.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "physics", .module = physics }, .{ .name = "core", .module = core } } }),
+        .use_llvm = !self_hosted,
+        .use_lld = !self_hosted,
     });
-    const run_oracle_bench = b.addRunArtifact(oracle_bench);
-    run_oracle_bench.addPassthruArgs();
-    b.step("bench-jolt-oracle", "C++ 版 Jolt 和移植版步进的基准（加 -Doptimize=ReleaseFast；-- port 只量移植版）").dependOn(&run_oracle_bench.step);
+    const run_physics_bench = b.addRunArtifact(physics_bench);
+    run_physics_bench.addPassthruArgs();
+    b.step("bench-physics", "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）").dependOn(&run_physics_bench.step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{

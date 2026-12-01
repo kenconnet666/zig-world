@@ -41,7 +41,7 @@ pub fn reconfigure(self: *Canvas, ctx: kernel.Ctx(@This()), config: Config) bool
 
 ## 能力接缝
 
-一项可替换的能力 = 声明接口的服务定义 + 实现 + 使用方。平台（Windows）、图形后端（Vulkan）是编译期选定的接缝；物理（Jolt）、资源加载器、日志输出是运行期可换的接缝。
+一项可替换的能力 = 声明接口的服务定义 + 实现 + 使用方。平台（Windows）、图形后端（Vulkan）是编译期选定的接缝；物理、资源加载器、日志输出是运行期可换的接缝。
 
 ## 配置树（jsonc，分层）
 

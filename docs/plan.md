@@ -10,11 +10,12 @@
 - **资源格式继续用 jsonc + JSON Schema**（讨论过 Zig 的 ZON，用户选了继续 jsonc）。
 - **world_engine（Rust）存档后冻结**：只读，当移植的参考（标签 `rust-final`）。
 - **Slang 着色器编译器作为外部工具**（二进制不进仓库）。
-- **大的 C++ 库（Jolt）先编 C++**；**小的（meshoptimizer、tinybvh 核心）直接移植成 Zig**。
+- **小的库（meshoptimizer、tinybvh 核心）直接移植成 Zig**；大的 Jolt 原定先编 C++，后来也定了移植（见下）。
 - **只用系统字体，做好回退链**（具体的链见 [environment.md](environment.md) 的「字体」）。
 - **建 GitHub 仓库，开源，Apache-2.0 协议**。
 - **插件化**：参考 deepseek-harness（Cordis）的"一切皆插件"，做法见 [design/plugins.md](design/plugins.md)；生命周期、性能做法、语言边界的结论见 [design/](design/)。
-- **Jolt 先搬进仓库**（`third_party/jolt`，编 C++），以后再考虑替换；其他按推荐做。
+- **Jolt 移植成 Zig**（用户 2026-11-30 定，取代早先的"先搬进仓库编 C++"）：不必和上游完全一致、更适配我们，做完删 C++ 版。
+  已做完（`src/physics`，见 [design/physics.md](design/physics.md)）；其他按推荐做。
 
 沿用 world_engine 时期用户定的（用户没有改，2026-11-26～30）：
 - 组件库**参考 vue-tsx-pro 对齐**，写法优雅；发现 vue-tsx-pro 有问题时两边一起修；**不做完整组件库**，做到编辑器要用的为止。
@@ -81,7 +82,7 @@ pub const Buffer = impl.Buffer;
 | 层 | 模块 | 内容 |
 |---|---|---|
 | L0 | `core`、`math`、`kernel` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)） |
-| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；Jolt 的 C 包装和 Zig 绑定（编辑器里编成单独的 DLL，见 environment.md） |
+| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；物理（Jolt 的 Zig 移植） |
 | L2 | `gfx2d`、`ecs` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS |
 | L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
 | L4 | `kit`、`hot` | 组件库（定义带组件方法的 `Ui` 外观类型和主题结构）；热重载宿主 |
@@ -118,7 +119,7 @@ zig-world/
 - [x] 反射：按类型严格解析 jsonc（路径 + 行列号）、写回（可跳过默认值）、生成 JSON Schema、按字段名搬状态（编译期版本；跨 DLL 的运行时版本在 Z7）。
 - [x] `math`：`@Vector` 向量、列主序矩阵（Vulkan 裁剪空间、反向深度）、四元数、双精度世界变换（相对相机的矩阵）、包围盒。
 - [x] `kernel`：插件内核（用户定的插件化，见 [design/plugins.md](design/plugins.md)）。
-- [x] `physics`：Jolt 搬进 `third_party/jolt`，Zig 构建系统编 C++，C 包装 + Zig 绑定，确定性和泄漏有测试，步进有基准。
+- [x] `physics`：Jolt 移植成 Zig（P1～P6，和 C++ 版逐步对照过、多线程比 Jolt 快），确定性和泄漏有测试，步进有基准；C++ 版已删。
 - 验收：测试覆盖上面每一项（`zig build test` 全绿）。"`Theme` 从 jsonc 读出并写回"在 Z6 用正式的主题文件类型验了（`src/kit/theme_file.zig` 的测试）。
 
 ### Z2 Windows 平台层（约 2.5 天）
@@ -244,7 +245,7 @@ zig-world/
 
 ## 5. 第三方
 
-规矩和清单见 [third-party.md](third-party.md)。要点：克隆进 `third_party/`、记上游提交和许可；**默认移植成 Zig**；体量很大的 C/C++（Slang 编译器、Jolt）例外；只读参考的不进仓库，放 `C:\code\refs`。
+规矩和清单见 [third-party.md](third-party.md)。要点：克隆进 `third_party/`、记上游提交和许可；**默认移植成 Zig**；体量很大的 C/C++（Slang 编译器）例外；只读参考的不进仓库，放 `C:\code\refs`。
 
 ## 6. 质量和验证
 
@@ -262,4 +263,4 @@ zig-world/
 
 
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
-  顺序（自己定的）：Jolt 移植做完 → Manifold → 导航 → 组件库。
+  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold → 导航 → 组件库。

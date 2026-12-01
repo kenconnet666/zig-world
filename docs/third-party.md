@@ -34,7 +34,7 @@
 | Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
 | AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
 | meshoptimizer | 网格优化 | C++ | 移植成 Zig（用户定；src 1.4 万行） | 三维阶段 | `C:\code\refs\meshoptimizer` |
-| JoltPhysics | 物理 | C++ | **已搬进 `third_party/jolt`**（上游 `56d45090`，见其 UPSTREAM.md）：Zig 构建系统编 C++，C 接口在 `src/physics`（用户定：先搬进来，以后再考虑替换） | Z1 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行；`StrideNative` 可参考） |
+| JoltPhysics | 物理 | C++ | **已移植成 Zig**（`src/physics`，用户 2026-11-30 定；上游 `56d45090`）；上游源码留在 `third_party/jolt` 作对照、不再编译，移植时用的 C++ 对照层已删（见其 UPSTREAM.md） | Z1、物理移植 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行；`StrideNative` 可参考） |
 | Manifold | 网格布尔运算 | C++ | **移植成 Zig**（用户 2026-11-30 定：不搬 C++，也不照搬，按我们的需要取舍；和 Jolt 一样做性能优化和对照测试）；src 1.7 万行 | 物理移植完之后（自己定的顺序） | `C:\code\refs\manifold` |
 | recastnavigation | 导航（Recast 建导航网格、Detour 寻路、DetourCrowd 群体、DetourTileCache 动态障碍） | C++ | **移植成 Zig**（用户 2026-11-30 定：找完善的参考库移植，适配我们自己、不照抄）；四个库 46 个文件约 86 万字节。自己定的：选它是因为 Unity、Unreal、Godot 都用它，是事实标准；Rust 的 oxidized_navigation 对照看另一种写法（ECS 里按瓦片异步生成） | Manifold 之后（自己定的顺序） | `C:\code\refs\recastnavigation`（`9f4ce64`）、`C:\code\refs\oxidized_navigation` |
 | tinybvh | BVH | C++ | 核心移植成 Zig（用户定；仓库 14.8 万行多半是演示和测试，只移核心） | 三维阶段 | `C:\code\refs\tinybvh` |

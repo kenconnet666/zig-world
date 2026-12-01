@@ -49,7 +49,7 @@
 
 ## 指针转换和外部调用（相当于 Rust 的 unsafe 边界）
 
-- `@ptrCast`、`@alignCast`、`@intFromPtr`、`extern` 调用只放在 `core`、`platform`、`gpu`、`physics`（Jolt 的边界）的实现文件里，旁边写 `// 安全：<为什么成立>`。
+- `@ptrCast`、`@alignCast`、`@intFromPtr`、`extern` 调用只放在 `core`、`platform`、`gpu` 的实现文件和 `ptr + vtable` 接口的生成函数里，旁边写 `// 安全：<为什么成立>`。
 - 外部结构体（Win32、Vulkan）的布局用测试对照官方头文件的大小和偏移。
 
 ## 注释、测试和提交

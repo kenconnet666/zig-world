@@ -1530,7 +1530,7 @@ fn gyroscopic(av: Vec3, rot: Quat, inertia_rotation: Quat, inv_diag: Vec3, dt: f
     return to_world.rotate(inv_diag * new_momentum);
 }
 
-// ─── 测试（自己和解析解比；和 C++ 版逐步对照在 oracle/compare.zig） ───
+// ─── 测试（自己和解析解比；和 C++ 版的逐步对照结论见 docs/design/physics.md） ───
 
 const testing = std.testing;
 const Shape = @import("shape/root.zig").Shape;

@@ -228,6 +228,7 @@ pub const CharacterContactListener = struct {
     pub fn of(comptime T: type, impl: *T) CharacterContactListener {
         const gen = struct {
             fn self(p: *anyopaque) *T {
+                // 安全：ptr 只由下面的 .ptr = impl（*T）设置
                 return @ptrCast(@alignCast(p));
             }
             fn adjustBodyVelocity(p: *anyopaque, ch: *const CharacterVirtual, b: BodyId, l: *Vec3, a: *Vec3) void {
@@ -1554,7 +1555,7 @@ fn correctFractionForPadding(s: *const Shape, start: Mat4, displacement: Vec3, s
     }
 }
 
-// ─── 测试（和 C++ 版逐帧对照在 oracle/compare.zig） ───
+// ─── 测试（和 C++ 版的逐帧对照结论见 docs/design/physics.md P6） ───
 
 const testing = std.testing;
 const layers = @import("broadphase/root.zig").layers;
