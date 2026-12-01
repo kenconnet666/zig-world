@@ -18,6 +18,9 @@ const collision = @import("collision/root.zig");
 const query = @import("shape/query.zig");
 const manifold_mod = @import("collision/manifold.zig");
 const contacts_mod = @import("constraints/contact_manager.zig");
+const contact_part = @import("constraints/contact_part.zig");
+const geometry = @import("geometry/root.zig");
+const quick_sort = @import("quick_sort.zig");
 const IslandBuilder = @import("constraints/island_builder.zig").IslandBuilder;
 const PhysicsSettings = @import("settings.zig").PhysicsSettings;
 const BodyId = @import("body/id.zig").BodyId;
@@ -54,6 +57,8 @@ pub const UpdateErrors = contacts_mod.UpdateErrors;
 pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime PairFilter: type) type {
     return struct {
         const Self = @This();
+        const LayerBpFilter = LayerBpFilterOf(ObjectVsBp);
+        const LayerObjectFilter = LayerObjectFilterOf(PairFilter);
 
         gpa: Allocator,
         bodies: Bodies,
@@ -279,7 +284,11 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 // 热启动比例只在第一个子步补帧长变化
                 const ratio: f32 = if (!w.settings.constraint_warm_start) 0 else if (i == 0) w.warm_start_impulse_ratio else 1;
                 w.solveVelocityConstraints(ratio);
-                w.integrateVelocity(step_dt);
+                // 做连续碰撞检测的物体先不移动，扫掠找到最早的碰撞后再移
+                const ccd = try CcdStep.init(arena, w.bodies.num_active_ccd, w.bodies.num_active);
+                w.integrateVelocity(step_dt, ccd);
+                w.findCcdContacts(ctx, ccd);
+                try w.resolveCcdContacts(arena, ccd);
                 w.contacts.finalizeContactCache();
                 w.solvePositionConstraints(step_dt, i == collision_steps - 1);
             }
@@ -477,8 +486,10 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             }
         }
 
-        /// 辛欧拉：先转（角速度拆成轴和角），再按新速度平移（上游 JobIntegrateVelocity，连续碰撞检测是 P4d）
-        fn integrateVelocity(w: *Self, dt: f32) void {
+        /// 辛欧拉：先转（角速度拆成轴和角），再按新速度平移（上游 JobIntegrateVelocity）。
+        /// 线性扫掠的物体一步移动超过内切半径的一定比例时先不平移，记为连续碰撞检测的物体
+        ///（先转再扫：细长的物体碰到远离质心的地方时能转开，不会像被粘住一样停在斜着的姿势）
+        fn integrateVelocity(w: *Self, dt: f32, ccd: CcdStep) void {
             const rows = w.bodies.rows.slice();
             const ms = w.bodies.motions.slice();
             const types = rows.items(.motion_type);
@@ -493,10 +504,244 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 }
                 const rot = &rows.items(.rotation)[i];
                 rot.* = bodies_impl.addRotationStep(rot.*, math.scale(av.*, dt));
-                const delta = bodies_impl.lockTranslation(math.scale(lv.*, dt), ms.items(.allowed_dofs)[m]);
-                rows.items(.position)[i] += math.cast(f64, delta);
+                const delta = math.scale(lv.*, dt);
+                ccd.active_to_ccd[m] = -1;
+                // 运动学物体停不下来、传感器不做连续碰撞检测
+                if (ms.items(.motion_quality)[m] == .linear_cast and types[i] == .dynamic and !rows.items(.flags)[i].is_sensor) {
+                    const inner = rows.items(.shape)[i].?.innerRadius();
+                    std.debug.assert(inner > 0); // 没有内切半径的形状不能做线性扫掠
+                    const threshold = w.settings.linear_cast_threshold * inner;
+                    if (math.lengthSq(delta) > threshold * threshold) {
+                        ccd.active_to_ccd[m] = @intCast(ccd.list.items.len);
+                        ccd.list.appendAssumeCapacity(.{
+                            .body1 = id,
+                            .delta_position = delta,
+                            .linear_cast_threshold_sq = threshold * threshold,
+                            .max_penetration = @min(w.settings.penetration_slop, w.settings.linear_cast_max_penetration * inner),
+                        });
+                        continue;
+                    }
+                }
+                rows.items(.position)[i] += math.cast(f64, bodies_impl.lockTranslation(delta, ms.items(.allowed_dofs)[m]));
             }
         }
+
+        /// 做连续碰撞检测的物体：按这一步的移动扫掠，找最早的碰撞（上游 JobFindCCDContacts）
+        fn findCcdContacts(w: *Self, ctx: contacts_mod.StepContext, ccd: CcdStep) void {
+            const b = &w.bodies;
+            const settings: collision.ShapeCastSettings = .{
+                .use_shrunken_shape_and_convex_radius = true,
+                .back_face_mode_triangles = .ignore_back_faces,
+                .back_face_mode_convex = .ignore_back_faces,
+                .return_deepest_point = true,
+                .collect_faces_mode = .collect_faces,
+                .active_edge_mode = if (w.settings.check_active_edges) .collide_only_with_active else .collide_with_all,
+            };
+            for (ccd.list.items) |*cb| {
+                const i = cb.body1.index;
+                const rows = b.rows.slice();
+                const shape = rows.items(.shape)[i].?;
+                const start = rows.items(.position)[i];
+                const rot = rows.items(.rotation)[i];
+                const cast: collision.ShapeCastD = .{ .shape = shape, .position_com = start, .rotation = rot, .direction = cb.delta_position };
+                var result: collision.ShapeCastResult = undefined;
+                var np: CcdNarrowCollector = .{ .w = w, .ccd = ccd, .cb = cb, .result = &result, .dt = ctx.dt };
+                const world_bounds = bodies_impl.boundsOf(shape, start, rot);
+                var bp: CcdBroadCollector = .{ .w = w, .ccd = ccd, .cb = cb, .cast = cast, .world_bounds = world_bounds, .settings = settings, .np = &np, .dt = ctx.dt };
+                const layer = rows.items(.object_layer)[i];
+                w.broad_phase.castAabbNoLock(.{ .box = world_bounds, .direction = cb.delta_position }, &bp, LayerBpFilter{ .ovb = w.ovb_filter, .layer = layer }, LayerObjectFilter{ .pair = w.pair_filter, .layer = layer });
+                if (cb.fraction_plus_slop >= 1) continue;
+                // 有碰撞：算接触流形，取接触点的平均（加在平均点上的冲量和加在所有点上一样）
+                const c = result.contact;
+                var m: ContactManifold = .{ .base_offset = start, .world_space_normal = cb.contact_normal, .penetration_depth = c.penetration_depth, .sub_shape_id1 = c.sub_shape_id1, .sub_shape_id2 = c.sub_shape_id2 };
+                manifold_mod.betweenTwoFaces(c.contact_point_on1, c.contact_point_on2, c.penetration_axis, w.settings.manifold_tolerance, &c.shape1_face, &c.shape2_face, &m.points_on1, &m.points_on2);
+                const b2 = cb.body2.index;
+                // 接触设置（接触监听器在 P6 接上，连续碰撞检测暂不支持传感器）
+                cb.contact_settings = .{
+                    .combined_friction = w.contacts.combine_friction(b, i, m.sub_shape_id1, b2, m.sub_shape_id2),
+                    .combined_restitution = w.contacts.combine_restitution(b, i, m.sub_shape_id1, b2, m.sub_shape_id2),
+                    .is_sensor = false,
+                };
+                const on2 = m.points_on2.items();
+                if (on2.len > 1) {
+                    var sum: Vec3 = @splat(0);
+                    for (on2) |p| sum += p;
+                    cb.contact_point_on2 = start + math.cast(f64, math.scale(sum, 1 / @as(f32, @floatFromInt(on2.len))));
+                } else cb.contact_point_on2 = start + math.cast(f64, c.contact_point_on2);
+            }
+        }
+
+        /// 按碰撞时刻从早到晚处理：解一次接触（法向 + 摩擦）、移到碰撞位置（上游 JobResolveCCDContacts）
+        fn resolveCcdContacts(w: *Self, arena: Allocator, ccd: CcdStep) Allocator.Error!void {
+            const list = ccd.list.items;
+            if (list.len == 0) return;
+            const b = &w.bodies;
+            // 先处理早的碰撞（确定性；并且更早的碰撞能取消另一个物体更晚的碰撞）
+            const order = try arena.alloc(u32, list.len);
+            for (order, 0..) |*o, k| o.* = @intCast(k);
+            quick_sort.quickSort(u32, order, list, struct {
+                fn lt(l: []const CcdBody, x: u32, y: u32) bool {
+                    if (l[x].fraction_plus_slop != l[y].fraction_plus_slop) return l[x].fraction_plus_slop < l[y].fraction_plus_slop;
+                    return l[x].body1.raw() < l[y].body1.raw();
+                }
+            }.lt);
+            // 撞到的睡着的物体攒起来一起唤醒（每 64 个一批）
+            var to_activate: [64]BodyId = undefined;
+            var num_to_activate: usize = 0;
+            for (order) |k| {
+                const cb = &list[k];
+                const i: u32 = cb.body1.index;
+                if (!cb.body2.isInvalid()) {
+                    const b2: u32 = cb.body2.index;
+                    const cb2 = ccd.bodyOf(b, b2);
+                    // 对方也在扫掠且它的碰撞更晚：取消它的碰撞，它只走到我们碰上的时刻（碰撞响应我们做）
+                    if (cb2) |o| {
+                        if (o.fraction > cb.fraction) {
+                            o.body2 = .invalid;
+                            o.fraction_plus_slop = cb.fraction;
+                        }
+                    }
+                    // 对方先撞上别的了：只移到碰撞位置，不做碰撞响应
+                    if (cb2 == null or cb2.?.fraction >= cb.fraction) {
+                        const s = cb.contact_settings;
+                        const rows = b.rows.slice();
+                        const r1_plus_u = math.cast(f32, cb.contact_point_on2 - (rows.items(.position)[i] + math.cast(f64, math.scale(cb.delta_position, cb.fraction))));
+                        const motion1 = BodyMotionView.of(b, i);
+                        const v1 = motion1.pointVelocity(r1_plus_u);
+                        const inv_m1 = s.inv_mass_scale1 * motion1.inv_mass;
+                        const inv_i1 = scaled(motion1.inverseInertia(rows.items(.rotation)[i]), s.inv_inertia_scale1);
+                        const r2 = math.cast(f32, cb.contact_point_on2 - rows.items(.position)[b2]);
+                        const motion2 = BodyMotionView.of(b, b2);
+                        const v2 = motion2.pointVelocity(r2);
+                        const relative = v2 - v1;
+                        const normal_velocity = math.dot(relative, cb.contact_normal);
+                        const bias: f32 = if (s.combined_restitution > 0 and normal_velocity < -w.settings.min_velocity_for_restitution) s.combined_restitution * normal_velocity else 0;
+                        const friction_dir = relative - math.scale(cb.contact_normal, normal_velocity);
+                        solveCcdContact(b, i, inv_m1, inv_i1, r1_plus_u, b2, r2, cb.contact_normal, bias, friction_dir, s);
+                    }
+                    // 撞到的动态物体没醒就唤醒
+                    if (b.rows.items(.motion_type)[b2] == .dynamic and !b.isActive(b2)) {
+                        to_activate[num_to_activate] = cb.body2;
+                        num_to_activate += 1;
+                        if (num_to_activate == to_activate.len) {
+                            b.activate(&to_activate);
+                            num_to_activate = 0;
+                        }
+                    }
+                }
+                // 移到碰撞位置（加上允许的穿透）
+                const m = b.rows.items(.motion)[i];
+                b.rows.items(.position)[i] += math.cast(f64, bodies_impl.lockTranslation(math.scale(cb.delta_position, cb.fraction_plus_slop), b.motions.items(.allowed_dofs)[m]));
+            }
+            if (num_to_activate > 0) b.activate(to_activate[0..num_to_activate]);
+        }
+
+        /// 宽相扫掠找到的物体：筛掉自己、重复的对、碰撞组、传感器、相对移动太小的，再做窄相扫掠（上游 CCDBroadPhaseCollector）
+        const CcdBroadCollector = struct {
+            w: *Self,
+            ccd: CcdStep,
+            cb: *CcdBody,
+            cast: collision.ShapeCastD,
+            world_bounds: math.Aabb,
+            settings: collision.ShapeCastSettings,
+            np: *CcdNarrowCollector,
+            dt: f32,
+            early_out: f32 = broadphase.ShapeCastBodyResult.initial_early_out,
+
+            pub fn addHit(c: *CcdBroadCollector, hit: broadphase.ShapeCastBodyResult) void {
+                const b = &c.w.bodies;
+                if (hit.body.eql(c.cb.body1)) return;
+                const b2: u32 = hit.body.index;
+                // 两个都在扫掠时只由编号小的处理
+                if (c.ccd.bodyOf(b, b2)) |o| {
+                    if (c.cb.body1.raw() > o.body1.raw()) return;
+                }
+                const groups = b.rows.items(.collision_group);
+                if (!groups[c.cb.body1.index].canCollide(groups[b2])) return;
+                // 暂时忽略传感器（和上游一样）
+                if (b.rows.items(.flags)[b2].is_sensor) return;
+                const direction = c.cast.direction - bodyMotion(b, b2, c.dt);
+                if (math.lengthSq(direction) < c.cb.linear_cast_threshold_sq) return;
+                // 物体 2 的包围盒按物体 1 的半长放大，射线先测一下会不会比当前的更早
+                const extent = c.world_bounds.halfExtents();
+                var bounds = b.worldBounds(b2);
+                bounds.min -= extent;
+                bounds.max += extent;
+                const t = geometry.ray.rayAabb(c.world_bounds.center(), .init(direction), bounds.min, bounds.max);
+                if (t > collision.positiveEarlyOut(c)) return;
+                // 新的一对：重置窄相收集器
+                c.np.early_out = c.early_out;
+                c.np.reject_all = false;
+                var settings = c.settings;
+                settings.active_edge_movement_direction = direction;
+                var relative = c.cast;
+                relative.direction = direction;
+                const rows = b.rows.slice();
+                const ts: collision.TransformedShape = .{ .position_com = rows.items(.position)[b2], .rotation = rows.items(.rotation)[b2], .shape = rows.items(.shape)[b2].?, .body = hit.body };
+                ts.castShape(relative, settings, c.cast.position_com, c.np, allow_all_shapes);
+                if (!c.np.reject_all) c.early_out = @min(c.early_out, c.np.early_out);
+            }
+            pub fn earlyOutFraction(c: *const CcdBroadCollector) f32 {
+                return c.early_out;
+            }
+            pub fn shouldEarlyOut(c: *const CcdBroadCollector) bool {
+                return c.early_out <= broadphase.ShapeCastBodyResult.should_early_out;
+            }
+            pub fn bodyId(_: *const CcdBroadCollector) BodyId {
+                return .invalid;
+            }
+        };
+
+        /// 窄相扫掠的结果：留下允许穿透后最早的那个（上游 CCDNarrowPhaseCollector）
+        const CcdNarrowCollector = struct {
+            w: *Self,
+            ccd: CcdStep,
+            cb: *CcdBody,
+            result: *collision.ShapeCastResult,
+            dt: f32,
+            early_out: f32 = collision.ShapeCastResult.initial_early_out,
+            reject_all: bool = false,
+            body: BodyId = .invalid,
+
+            pub fn addHit(c: *CcdNarrowCollector, hit: collision.ShapeCastResult) void {
+                const fraction = hit.fraction;
+                if (fraction >= c.cb.fraction_plus_slop) return;
+                const normal = math.normalize(hit.contact.penetration_axis);
+                // 还能往里走多少才穿透 max_penetration：沿移动方向的距离 = max_penetration / cos夹角，换成比例是 max_penetration / (normal·delta)
+                const denominator = math.dot(normal, c.cb.delta_position);
+                // 防止除以零；多出来的比例大于 1 时也没必要继续
+                if (denominator <= c.cb.max_penetration) return;
+                const fraction_plus_slop = fraction + c.cb.max_penetration / denominator;
+                // 同一时刻撞到两个物体时取编号小的（宽相返回的顺序取决于树怎么建的）
+                const body2 = hit.contact.body2;
+                if (!(fraction_plus_slop < c.cb.fraction_plus_slop or (fraction_plus_slop == c.cb.fraction_plus_slop and !c.cb.body2.isInvalid() and body2.raw() < c.cb.body2.raw()))) return;
+                c.cb.contact_normal = normal;
+                c.cb.body2 = body2;
+                c.cb.sub_shape_id2 = hit.contact.sub_shape_id2;
+                c.cb.fraction = fraction;
+                c.cb.fraction_plus_slop = fraction_plus_slop;
+                c.result.* = hit;
+                // 扫掠假定物体 2 不动，它在动的话把结果挪过去
+                const movement2 = math.scale(bodyMotion(&c.w.bodies, body2.index, c.dt), fraction);
+                if (!math.isNearZero(movement2, near_zero)) {
+                    const r = &c.result.contact;
+                    r.contact_point_on1 += movement2;
+                    r.contact_point_on2 += movement2;
+                    for (r.shape1_face.items()) |*v| v.* += movement2;
+                    for (r.shape2_face.items()) |*v| v.* += movement2;
+                }
+                c.early_out = fraction_plus_slop;
+            }
+            pub fn earlyOutFraction(c: *const CcdNarrowCollector) f32 {
+                return c.early_out;
+            }
+            pub fn shouldEarlyOut(c: *const CcdNarrowCollector) bool {
+                return c.early_out <= -std.math.floatMax(f32);
+            }
+            pub fn bodyId(c: *const CcdNarrowCollector) BodyId {
+                return c.body;
+            }
+        };
 
         /// 按岛解位置约束、更新包围盒和睡眠（上游 JobSolvePositionConstraints）
         fn solvePositionConstraints(w: *Self, dt: f32, is_last: bool) void {
@@ -550,6 +795,147 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
 
 /// 和上游 Vec3::IsNearZero 的默认阈值一样
 const near_zero: f32 = 1.0e-12;
+
+/// 一个做连续碰撞检测的物体（上游 PhysicsUpdateContext::Step::CCDBody）
+const CcdBody = struct {
+    body1: BodyId,
+    /// 这一步要走的位移
+    delta_position: Vec3,
+    linear_cast_threshold_sq: f32,
+    /// 允许的穿透深度
+    max_penetration: f32,
+    /// 碰撞点的法线（指向物体 2）
+    contact_normal: Vec3 = @splat(0),
+    contact_point_on2: Vec3d = .{ 0, 0, 0 },
+    body2: BodyId = .invalid,
+    sub_shape_id2: query.SubShapeId = .empty,
+    /// 碰上的时刻（0～1）
+    fraction: f32 = 1,
+    /// 加上允许穿透后实际走到的时刻
+    fraction_plus_slop: f32 = 1,
+    contact_settings: contacts_mod.ContactSettings = .{ .combined_friction = 0, .combined_restitution = 0, .is_sensor = false },
+};
+
+/// 一个子步的连续碰撞检测数据（每步 arena 分配）
+const CcdStep = struct {
+    list: *std.ArrayList(CcdBody),
+    /// 活动序号 → CcdBody 下标（-1 是没有）；只覆盖积分时的活动物体
+    active_to_ccd: []i32,
+
+    fn init(arena: Allocator, max_ccd: u32, num_active: u32) Allocator.Error!CcdStep {
+        const list = try arena.create(std.ArrayList(CcdBody));
+        list.* = try .initCapacity(arena, max_ccd);
+        return .{ .list = list, .active_to_ccd = try arena.alloc(i32, num_active) };
+    }
+
+    /// 物体的 CcdBody（不活动、积分后才唤醒的、没做扫掠的是 null）（上游 sGetCCDBody）
+    fn bodyOf(s: CcdStep, b: *const Bodies, index: u32) ?*CcdBody {
+        const active = b.activeIndex(index);
+        if (active == body_mod.none or active >= s.active_to_ccd.len) return null;
+        const k = s.active_to_ccd[active];
+        return if (k < 0) null else &s.list.items[@intCast(k)];
+    }
+};
+
+/// 物体这一步还没走的位移：线性扫掠的动态物体还没移动（上游 sCalculateBodyMotion）
+fn bodyMotion(b: *const Bodies, index: u32, dt: f32) Vec3 {
+    if (b.rows.items(.motion_type)[index] != .dynamic) return @splat(0);
+    const m = b.rows.items(.motion)[index];
+    if (b.motions.items(.motion_quality)[m] != .linear_cast) return @splat(0);
+    return math.scale(b.motions.items(.linear_velocity)[m], dt);
+}
+
+/// 物体的运动数据（静态物体全是 0）
+const BodyMotionView = struct {
+    linear_velocity: Vec3 = @splat(0),
+    angular_velocity: Vec3 = @splat(0),
+    inv_mass: f32 = 0,
+    inertia_rotation: Quat = .identity,
+    inv_inertia_diagonal: Vec3 = @splat(0),
+    dofs: body_mod.AllowedDofs = .all,
+
+    fn of(b: *const Bodies, index: u32) BodyMotionView {
+        const m = b.rows.items(.motion)[index];
+        if (m == body_mod.none or b.rows.items(.motion_type)[index] == .static) return .{};
+        const s = b.motions.slice();
+        return .{
+            .linear_velocity = s.items(.linear_velocity)[m],
+            .angular_velocity = s.items(.angular_velocity)[m],
+            .inv_mass = s.items(.inv_mass)[m],
+            .inertia_rotation = s.items(.inertia_rotation)[m],
+            .inv_inertia_diagonal = s.items(.inv_inertia_diagonal)[m],
+            .dofs = s.items(.allowed_dofs)[m],
+        };
+    }
+    fn pointVelocity(v: BodyMotionView, r: Vec3) Vec3 {
+        return v.linear_velocity + math.cross(v.angular_velocity, r);
+    }
+    fn inverseInertia(v: BodyMotionView, rotation: Quat) Mat4 {
+        return bodies_impl.worldInverseInertia(rotation, v.inertia_rotation, v.inv_inertia_diagonal, v.dofs);
+    }
+};
+
+fn scaled(m: Mat4, k: f32) Mat4 {
+    var out = m;
+    inline for (0..4) |c| out.cols[c] = math.scale(m.cols[c], k);
+    return out;
+}
+
+/// 解一次连续碰撞的接触：法向约束（不截断）、摩擦，写回速度（按自由度屏蔽、限速）（上游 sSolveCCDContact）
+fn solveCcdContact(b: *Bodies, b1: u32, inv_m1: f32, inv_i1: Mat4, r1_plus_u: Vec3, b2: u32, r2: Vec3, normal: Vec3, bias: f32, friction_dir: Vec3, s: contacts_mod.ContactSettings) void {
+    const type2 = b.rows.items(.motion_type)[b2];
+    const motion2 = BodyMotionView.of(b, b2);
+    const inv_m2: f32 = if (type2 == .dynamic) s.inv_mass_scale2 * motion2.inv_mass else 0;
+    const inv_i2: Mat4 = if (type2 == .dynamic) scaled(motion2.inverseInertia(b.rows.items(.rotation)[b2]), s.inv_inertia_scale2) else .{ .cols = @splat(@splat(0)) };
+    const motion1 = BodyMotionView.of(b, b1);
+    var v: contact_part.Velocities = .{ .linear1 = motion1.linear_velocity, .angular1 = motion1.angular_velocity, .linear2 = motion2.linear_velocity, .angular2 = motion2.angular_velocity };
+    var contact: contact_part.AxisPart(.dynamic, .dynamic) = .{};
+    contact.calculateProperties(inv_m1, inv_i1, r1_plus_u, inv_m2, inv_i2, r2, normal, bias);
+    _ = contact.solveVelocity(&v, inv_m1, inv_m2, normal, -std.math.floatMax(f32), std.math.floatMax(f32));
+    if (s.combined_friction > 0) {
+        const len_sq = math.lengthSq(friction_dir);
+        if (len_sq > 1.0e-12) {
+            const dir = math.scale(friction_dir, 1 / @sqrt(len_sq));
+            const max_lambda = s.combined_friction * contact.total_lambda;
+            var friction: contact_part.AxisPart(.dynamic, .dynamic) = .{};
+            friction.calculateProperties(inv_m1, inv_i1, r1_plus_u, inv_m2, inv_i2, r2, dir, 0);
+            _ = friction.solveVelocity(&v, inv_m1, inv_m2, dir, -max_lambda, max_lambda);
+        }
+    }
+    setVelocityClamped(b, b1, v.linear1, v.angular1);
+    if (type2 != .static) setVelocityClamped(b, b2, v.linear2, v.angular2);
+}
+
+/// 写速度：按自由度屏蔽、按上限截断（上游 SetLinearVelocityClamped / SetAngularVelocityClamped）
+fn setVelocityClamped(b: *Bodies, index: u32, linear: Vec3, angular: Vec3) void {
+    const m = b.rows.items(.motion)[index];
+    const s = b.motions.slice();
+    const dofs = s.items(.allowed_dofs)[m];
+    s.items(.linear_velocity)[m] = bodies_impl.clampLength(bodies_impl.lockTranslation(linear, dofs), s.items(.max_linear_velocity)[m]);
+    s.items(.angular_velocity)[m] = bodies_impl.clampLength(bodies_impl.lockRotation(angular, dofs), s.items(.max_angular_velocity)[m]);
+}
+
+/// 对象层对宽相层的过滤器，固定一个对象层（上游 DefaultBroadPhaseLayerFilter）
+fn LayerBpFilterOf(comptime Ovb: type) type {
+    return struct {
+        ovb: Ovb,
+        layer: broadphase.ObjectLayer,
+        pub fn shouldCollide(f: @This(), bp: broadphase.BroadPhaseLayer) bool {
+            return f.ovb.shouldCollide(f.layer, bp);
+        }
+    };
+}
+
+/// 对象层对的过滤器，固定一个对象层（上游 DefaultObjectLayerFilter）
+fn LayerObjectFilterOf(comptime Pair: type) type {
+    return struct {
+        pair: Pair,
+        layer: broadphase.ObjectLayer,
+        pub fn shouldCollide(f: @This(), other: broadphase.ObjectLayer) bool {
+            return f.pair.shouldCollide(f.layer, other);
+        }
+    };
+}
 
 /// 物体的线速度（静态物体是 0）
 fn velocityOf(b: *const Bodies, index: u32) Vec3 {
@@ -750,4 +1136,34 @@ test "世界：球和盒子落到静态地面上停稳（穿透不超过允许�
         try testing.expect(@abs(p[0]) < 0.05 and @abs(p[2]) < 0.05);
     }
     try testing.expectEqual(@as(u32, 0), w.bodies.num_active);
+}
+
+test "世界：高速小球撞薄板，离散的穿过去、线性扫掠的挡住；传感器不挡东西" {
+    const plate_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 5, 0.05, 5 }, .convex_radius = 0.01 } });
+    defer plate_shape.release();
+    const ball_shape = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 0.1 } });
+    defer ball_shape.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 16);
+    defer w.deinit();
+    w.gravity = @splat(0);
+
+    _ = try w.createAndAddBody(.{ .shape = plate_shape, .motion_type = .static, .object_layer = 0 }, .dont_activate);
+    // 一步走 3.3 米，远大于板厚 0.1 米
+    const fast: Vec3 = .{ 0, -200, 0 };
+    const discrete = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ -2, 5, 0 }, .linear_velocity = fast, .linear_damping = 0, .object_layer = 1 }, .activate);
+    const cast = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ 2, 5, 0 }, .linear_velocity = fast, .linear_damping = 0, .motion_quality = .linear_cast, .object_layer = 1 }, .activate);
+    // 传感器板（在实心板的范围外）：球从它里面过去
+    const sensor_ball = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ 0, 5, 12 }, .linear_velocity = .{ 0, -10, 0 }, .linear_damping = 0, .object_layer = 1 }, .activate);
+    _ = try w.createAndAddBody(.{ .shape = plate_shape, .position = .{ 0, 3, 12 }, .motion_type = .static, .is_sensor = true, .object_layer = 0 }, .dont_activate);
+
+    for (0..60) |_| try w.step(1.0 / 60.0, 1);
+    try testing.expect(w.position(discrete)[1] < -10);
+    // 挡在板上面（允许穿透一点），法向速度没了
+    const y = w.position(cast)[1];
+    try testing.expect(y > 0.05 and y < 0.2);
+    try testing.expect(@abs(w.linearVelocity(cast)[1]) < 1);
+    // 穿过传感器板（在 y = 3）继续往下，没减速
+    try testing.expect(w.position(sensor_ball)[1] < 0);
+    try testing.expectApproxEqAbs(@as(f32, -10), w.linearVelocity(sensor_ball)[1], 1e-4);
 }

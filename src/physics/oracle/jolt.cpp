@@ -278,6 +278,8 @@ typedef struct jw_body_desc
 	float friction;
 	float restitution;
 	float mass;					///< > 0 时覆盖按形状和密度算出的质量（转动惯量按比例缩放）
+	uint8_t motion_quality;		///< 0 离散、1 线性扫掠（连续碰撞检测）
+	uint8_t is_sensor;			///< 传感器（只报接触，不产生碰撞响应）
 } jw_body_desc;
 
 static const Shape *make_shape(const jw_body_desc &d)
@@ -332,9 +334,11 @@ uint32_t jw_world_add_bodies(jw_world *w, const jw_body_desc *descs, uint32_t co
 		BodyCreationSettings s(shape, RVec3(Real(d.position[0]), Real(d.position[1]), Real(d.position[2])),
 			Quat(d.rotation[0], d.rotation[1], d.rotation[2], d.rotation[3]).Normalized(), EMotionType(d.motion), ObjectLayer(d.layer));
 		s.mLinearVelocity = Vec3(d.linear_velocity[0], d.linear_velocity[1], d.linear_velocity[2]);
-	s.mAngularVelocity = Vec3(d.angular_velocity[0], d.angular_velocity[1], d.angular_velocity[2]);
+		s.mAngularVelocity = Vec3(d.angular_velocity[0], d.angular_velocity[1], d.angular_velocity[2]);
 		s.mFriction = d.friction;
 		s.mRestitution = d.restitution;
+		s.mMotionQuality = d.motion_quality != 0 ? EMotionQuality::LinearCast : EMotionQuality::Discrete;
+		s.mIsSensor = d.is_sensor != 0;
 		if (d.mass > 0.0f)
 		{
 			s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;

@@ -88,6 +88,10 @@ pub const BodyDesc = extern struct {
     restitution: f32 = 0,
     /// > 0 时覆盖按形状和密度算出的质量（转动惯量按比例缩放）
     mass: f32 = 0,
+    /// 线性扫掠（连续碰撞检测）
+    linear_cast: bool = false,
+    /// 传感器（只报接触，不产生碰撞响应）
+    is_sensor: bool = false,
 };
 
 pub const Pose = struct { position: [3]f64, rotation: [4]f32 };

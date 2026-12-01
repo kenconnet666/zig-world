@@ -10,6 +10,7 @@ pub const ShapeCastResult = collide.ShapeCastResult;
 pub const collideShapeVsShape = collide.collideShapeVsShape;
 pub const castShapeVsShapeLocal = collide.castShapeVsShapeLocal;
 pub const castShapeVsShapeWorld = collide.castShapeVsShapeWorld;
+pub const positiveEarlyOut = collide.positiveEarlyOut;
 pub const manifold = @import("manifold.zig");
 pub const active_edges = @import("active_edges.zig");
 pub const triangles = @import("triangles.zig");

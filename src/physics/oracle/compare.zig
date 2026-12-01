@@ -68,6 +68,8 @@ fn settingsOf(d: jolt.BodyDesc, shape: *Shape) physics.body.CreationSettings {
         .object_layer = d.layer,
         .friction = d.friction,
         .restitution = d.restitution,
+        .motion_quality = if (d.linear_cast) .linear_cast else .discrete,
+        .is_sensor = d.is_sensor,
         .override_mass_properties = if (d.mass > 0) .calculate_inertia else .calculate_mass_and_inertia,
         .mass_properties_override = .{ .mass = d.mass },
     };
@@ -79,8 +81,10 @@ const Scenario = struct {
     steps: u32,
     dt: f32 = 1.0 / 60.0,
     collision_steps: u32 = 1,
-    /// 位置、速度允许的最大偏差（米、米每秒），旋转是 1 - |q₁·q₂| 的上限
+    /// 位置允许的最大偏差（米）和 1 - |q₁·q₂| 的上限
     tolerance: f64 = 1e-4,
+    /// 线速度、角速度允许的最大偏差（m/s、rad/s）；null 时和 tolerance 一样
+    velocity_tolerance: ?f64 = null,
 };
 
 /// 整个过程里的最大偏差和最后的活动物体数
@@ -172,7 +176,8 @@ fn run(s: Scenario) !Report {
             const dot = @as(f64, zr[0]) * r[0] + @as(f64, zr[1]) * r[1] + @as(f64, zr[2]) * r[2] + @as(f64, zr[3]) * r[3];
             worst.rotation = @max(worst.rotation, 1 - @abs(dot));
         }
-        if (worst.position > s.tolerance or worst.linear > s.tolerance or worst.angular > s.tolerance or worst.rotation > s.tolerance) {
+        const vt = s.velocity_tolerance orelse s.tolerance;
+        if (worst.position > s.tolerance or worst.rotation > s.tolerance or worst.linear > vt or worst.angular > vt) {
             std.debug.print("step {d}: deviation too large {any}\n", .{ step, worst });
             return error.Diverged;
         }
@@ -280,8 +285,46 @@ test "对照：斜着的盒子、胶囊、圆柱落地翻倒停稳" {
         d.* = .{ .position = .{ @as(f64, @floatFromInt(i)) * 3 - 7.5, 2, 0 }, .rotation = q.v, .shape = sh, .size = if (sh == .box) .{ 0.6, 0.3, 0.4 } else .{ 0.4, 0.3, 0 }, .friction = 0.5 };
     }
     // 翻倒时接触点来回变，浮点误差会被放大：实测位置 3e-5 米、线速度 5e-4 m/s、角速度 1.3e-3 rad/s
-    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 240, .tolerance = 1e-2 });
+    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 240, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
     try testing.expectEqual(0, r.active_at_end);
+}
+
+test "对照：高速子弹（线性扫掠）打薄墙和动态方块" {
+    var bodies: [14]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    // 薄墙：x = 0，z 在 -4～4
+    bodies[1] = .{ .position = .{ 0, 2, 0 }, .size = .{ 0.05, 2, 4 }, .motion = .static, .layer = jolt.Layer.static };
+    // 墙外侧的两个方块靶子
+    bodies[2] = .{ .position = .{ 4, 0.5, 5.5 }, .size = .{ 0.5, 0.5, 0.5 } };
+    bodies[3] = .{ .position = .{ 4, 1.55, 5.5 }, .size = .{ 0.5, 0.5, 0.5 } };
+    var prng: std.Random.DefaultPrng = .init(7);
+    const rnd = prng.random();
+    for (bodies[4..], 0..) |*d, i| {
+        const zs = [_]f64{ -3, -1, 1, 3, 5.5 };
+        d.* = .{
+            .position = .{ -10 - rnd.float(f64), 0.5 + rnd.float(f64) * 2, zs[i % zs.len] + (rnd.float(f64) - 0.5) * 0.4 },
+            .linear_velocity = .{ 150 + rnd.float(f32) * 150, (rnd.float(f32) - 0.5) * 4, 0 },
+            .angular_velocity = .{ rnd.float(f32) * 10, rnd.float(f32) * 10, rnd.float(f32) * 10 },
+            .shape = if (i % 2 == 0) .sphere else .box,
+            .size = if (i % 2 == 0) .{ 0.1, 0, 0 } else .{ 0.1, 0.1, 0.1 },
+            .linear_cast = true,
+            .restitution = if (i % 3 == 0) 0.5 else 0,
+        };
+    }
+    // 实测：第一次撞上时位置差 1e-8 米，速度差 1.7e-4 m/s（300 m/s 的 6e-7）、角速度差 3.6e-3 rad/s
+    //（小子弹惯量小，撞上后角速度直接到上限；接触点来自 EPA 扫掠，迭代到 1e-4 的容差就停，两边舍入不同差在这个量级）；
+    // 60 步内位置 8e-4 米、线速度 6.6e-3 m/s、角速度 6e-2 rad/s
+    _ = try run(.{ .desc = .{ .max_bodies = 32 }, .bodies = &bodies, .steps = 60, .tolerance = 2e-3, .velocity_tolerance = 0.1 });
+}
+
+test "对照：穿过传感器（静态传感器不挡、动态传感器穿过地面）" {
+    var bodies: [6]jolt.BodyDesc = undefined;
+    bodies[0] = ground;
+    bodies[1] = .{ .position = .{ 0, 3, 0 }, .size = .{ 2, 0.5, 2 }, .motion = .static, .layer = jolt.Layer.static, .is_sensor = true };
+    for (bodies[2..5], 0..) |*d, i| d.* = .{ .position = .{ @as(f64, @floatFromInt(i)) - 1, 6, 0.3 }, .size = .{ 0.3, 0.3, 0.3 } };
+    bodies[5] = .{ .position = .{ 5, 2, 0 }, .shape = .sphere, .size = .{ 0.5, 0, 0 }, .is_sensor = true };
+    // 实测：位置 2e-6 米、速度 2e-6 m/s
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 120, .tolerance = 1e-5 });
 }
 
 test "对照：一小堆方块" {
@@ -296,5 +339,5 @@ test "对照：一小堆方块" {
     };
     // 堆叠是混沌的：偏差从浮点误差起指数增长（实测 30 步 2e-7 米、60 步 6e-6 米 / 角速度 1.6e-3、90 步 7.6e-4 米），
     // 活动顺序 100 步内每步都一样。只比前 60 步
-    _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-2 });
+    _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
 }
