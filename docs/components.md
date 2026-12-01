@@ -91,7 +91,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Splitter、ResizeHandle | `layout/Splitter.tsx`、`ResizeHandle.tsx` | 键盘调整、最小尺寸、折叠 | |
 | [~] | Alert | `feedback/Alert.tsx` | 语气色、可关闭 | 已做：三种样式 × 六种色调（色表同 Badge）、按色调选图标、loading、live、右侧操作、关闭、字号；文档站页三节和对面几乎一致；未做：淡出、Banner |
 | [ ] | Toast | `feedback/Toast.tsx` | 堆叠、悬停暂停、朗读 | |
-| [~] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | 已做 Progress 条形（确定 / 不确定、标签行）、Empty；未做：Skeleton、环形、目标线、量表区间、Progress 文档站页 |
+| [~] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | 已做 Progress 条形（确定 / 不确定、标签行）、Empty、Skeleton（`kit/feedback/skeleton.zig`：七种形状、`skeletonScope` 包着内容（内容 opacity hidden + 内核 input.inert）、`skeletonText` 多行；扫光是内核 motion.shimmer + 画布的 highlight_band，节奏同对面 2 秒一轮；底色 token skeleton = 正文色 9%；文档站页三节）；未做：环形、目标线、量表区间、Progress 文档站页、骨架换成内容时的淡入 |
 
 ### Z9 输入（kit/input）
 
