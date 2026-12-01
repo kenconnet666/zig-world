@@ -321,9 +321,17 @@ fn keepsFocus(core: *const Core, i: u32) bool {
 }
 
 /// 能聚焦（点击、方向键、程序都能把焦点移过来）
-fn focusable(n: *const core_mod.Node) bool {
+pub fn focusable(n: *const core_mod.Node) bool {
     const inp = n.props.input;
     return inp.focusable == .on and !n.flags.inert and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
+}
+
+/// 自己用方向键的节点（文本框、数字框、下拉框、滑块）：方向键导航不把焦点移进来（工具栏里的输入框用 Tab 进出，同 WAI-ARIA Toolbar）
+pub fn ownsArrows(n: *const core_mod.Node) bool {
+    return switch (n.props.a11y.role) {
+        .textbox, .slider, .spinbutton, .combobox => true,
+        else => false,
+    };
 }
 
 /// 在 Tab 顺序里：tab_stop = skip 的能聚焦但 Tab 不停（同 tabindex=-1：单选组里没选中的项、工具栏里的漫游焦点）
@@ -365,7 +373,7 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
         var last: ?u64 = null;
         var i = scope + 1;
         while (i < nodes.len and nodes[i].depth > nodes[scope].depth) : (i += 1) {
-            if (!focusable(&nodes[i])) continue;
+            if (!focusable(&nodes[i]) or (i != c and ownsArrows(&nodes[i]))) continue;
             if (first == null) first = nodes[i].id;
             last = nodes[i].id;
             if (i == c) continue;
@@ -387,7 +395,7 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
     var best_score = std.math.inf(f32);
     var i = scope + 1;
     while (i < nodes.len and nodes[i].depth > nodes[scope].depth) : (i += 1) {
-        if (!focusable(&nodes[i]) or i == c) continue;
+        if (!focusable(&nodes[i]) or i == c or ownsArrows(&nodes[i])) continue;
         const b = a.boxes[i];
         const dx = b.x + b.w / 2 - fx;
         const dy = b.y + b.h / 2 - fy;

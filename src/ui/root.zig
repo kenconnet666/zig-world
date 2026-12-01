@@ -109,6 +109,8 @@ pub const paint = paint_mod.paint;
 pub const radiiOf = paint_mod.radiiOf;
 pub const hitTest = interact.hitTest;
 pub const Interaction = interact.Interaction;
+pub const focusable = interact.focusable;
+pub const ownsArrows = interact.ownsArrows;
 pub const SimpleText = simple_text.SimpleText;
 
 // 无头测试

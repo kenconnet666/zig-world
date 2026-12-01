@@ -131,6 +131,7 @@ const ControlType = struct {
     const spinner: i32 = 50016;
     const tab_item: i32 = 50019;
     const text: i32 = 50020;
+    const tool_bar: i32 = 50021;
     const tooltip: i32 = 50022;
     const tree: i32 = 50023;
     const tree_item: i32 = 50024;
@@ -408,6 +409,7 @@ fn controlType(role: model.Role) i32 {
         .listbox => ControlType.list,
         .option => ControlType.list_item,
         .menu => ControlType.menu,
+        .toolbar => ControlType.tool_bar,
         // UIA 里勾选、单选的菜单项也是 MenuItem（勾选状态另外报）
         .menuitem, .menuitemcheckbox, .menuitemradio => ControlType.menu_item,
         .tab => ControlType.tab_item,
