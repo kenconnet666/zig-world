@@ -11,7 +11,7 @@
 //! 收起且动画走完时返回 null：里面的界面代码整段不执行。展开 / 收起的过程中内容照常建，外层按进度限高、裁掉超出的
 //!（同对面 grid-template-rows 0fr → 1fr，标准缓动）；展开完不再限高、不裁剪（里面的焦点环、弹层不被切）。
 //! 收起过程中内容不能聚焦、点不到（inert）。触发器标上展开状态（读屏的 expanded、配方的 open 样式）。
-//! 状态按调用位置记（收起时没有节点）：循环里用时先 `g.core.key(...)`。
+//! `collapse` 的状态按调用位置记（收起时没有节点）：同一处有几个时先 `g.core.key(...)`；`collapsible` 按触发器自己区分。
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、按它的返回值开关（立即模式），不是渲染函数；没有页内搜索命中时自动展开（beforematch）。
 const std = @import("std");
@@ -74,10 +74,14 @@ pub const Collapse = struct {
 
 /// open 是要不要展开；收起且动画走完时返回 null
 pub fn collapse(g: *Gui, open: bool, o: Props) ?Collapse {
+    return collapseSalted(g, open, o, 0xC011_A95E);
+}
+
+fn collapseSalted(g: *Gui, open: bool, o: Props, salt: u64) ?Collapse {
     const m = g.resolve(@This(), o);
     const core = &g.core;
     const now = g.input().time;
-    const s = g.state(State, core.scopeId(0xC011_A95E), .{ .from = if (open) 1 else 0, .open = open });
+    const s = g.state(State, core.scopeId(salt), .{ .from = if (open) 1 else 0, .open = open });
     if (open != s.open) s.* = .{ .from = progressOf(s, now), .start = now, .open = open, .natural = s.natural, .inner = s.inner };
     // 内容上一帧的自然高度（限高用）
     if (s.inner != 0) if (core.lastRect(s.inner)) |r| {
@@ -85,7 +89,11 @@ pub fn collapse(g: *Gui, open: bool, o: Props) ?Collapse {
     };
     const p = progressOf(s, now);
     const done = p == @as(f32, if (s.open) 1 else 0);
-    if (!s.open and done) return null;
+    if (!s.open and done) {
+        // 没建节点：调用方给的 key 不能漏到后面的节点上
+        core.next_key = null;
+        return null;
+    }
     if (!done) core.wakeAt(now + 1.0 / 60.0);
     const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     if (m.label) |l| el.patchRoot(&.{ .a11y = .{ .role = .region, .label = l } });
@@ -106,7 +114,8 @@ pub fn collapse(g: *Gui, open: bool, o: Props) ?Collapse {
 pub fn collapsible(g: *Gui, trigger: ui.Response, open: *bool, o: Props) ?Collapse {
     if (trigger.clicked) open.* = !open.*;
     placement.markTrigger(g, trigger.id, open.*);
-    return collapse(g, open.*, o);
+    // 状态按触发器区分（同一处的几个展开区不串）
+    return collapseSalted(g, open.*, o, trigger.id);
 }
 
 // ───────────── 测试 ─────────────
