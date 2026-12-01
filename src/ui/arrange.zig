@@ -718,7 +718,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     var s: lt.Style = .{};
     // 逃生舱里的像素宽高优先
     s.size = .{
-        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else if (d.raw.width_em) |e| .{ .length = e * em } else dimension(L.width, sz, m),
+        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else if (d.raw.width_em) |e| .{ .length = e * em } else if (d.raw.width_pct) |p| .{ .percent = p / 100 } else dimension(L.width, sz, m),
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else if (d.raw.height_em) |e| .{ .length = e * em } else dimension(L.height, sz, m),
     };
     s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
@@ -742,6 +742,11 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     if (L.position == .absolute) {
         s.position = .absolute;
         s.inset = insets(L.inset, em, m);
+    }
+    if (d.raw.left_pct) |p| {
+        s.position = .absolute;
+        s.inset.left = .{ .percent = p / 100 };
+        s.inset.top = .{ .length = 0 };
     }
     const bw = m.border_px.get(d.look.border.width) * m.scale;
     const sides = d.look.border.sides;
