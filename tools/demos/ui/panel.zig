@@ -42,11 +42,12 @@ const pages = struct {
     const stat = @import("pages/stat.zig");
     const timeline = @import("pages/timeline.zig");
     const breadcrumbs = @import("pages/breadcrumbs.zig");
+    const card = @import("pages/card.zig");
     const progress = @import("pages/progress.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, accordion, descriptions, stat, timeline, slider };
+pub const Page = enum { material, button, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, card, accordion, descriptions, stat, timeline, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -72,6 +73,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .timeline = .{ .title = "Timeline 时间线", .group = "展示", .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
     .stat = .{ .title = "Stat 统计数值", .group = "展示", .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
     .descriptions = .{ .title = "Descriptions 描述列表", .group = "展示", .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
+    .card = .{ .title = "Card 卡片", .group = "展示", .desc = "把一组相关内容放在一块表面上：可选的页头、页脚与正文之间有分隔线，正文可以显示加载骨架。", .vue = "/components/card" },
     .accordion = .{ .title = "Accordion 手风琴", .group = "展示", .desc = "一组可展开收起的项：单开（常见问题）或多开（设置分组）。标题是 heading 里的按钮，↑ ↓ 在标题之间移动；单个可展开的区域用 Collapsible。", .vue = "/components/accordion" },
     .popconfirm = .{ .title = "Popconfirm 气泡确认", .group = "浮层", .desc = "在触发按钮旁边问一句再执行：删除一行、撤回、移出成员这类轻量确认，比确认对话框轻。点外面、Esc 等于取消，打开时焦点在“取消”上。", .vue = "/components/popconfirm" },
     .drawer = .{ .title = "Drawer 抽屉", .group = "浮层", .desc = "贴着视口一侧滑入的模态面板：详情、编辑、筛选这类不离开当前页面的流程。内核与 Dialog 相同（焦点、Esc、关闭后焦点回到触发器），左右两侧靠正文的一边可以拖动调宽。", .vue = "/components/drawer" },
@@ -186,6 +188,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .stat => pages.stat.render(g),
             .timeline => pages.timeline.render(g),
             .breadcrumbs => pages.breadcrumbs.render(g),
+            .card => pages.card.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
