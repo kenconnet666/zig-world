@@ -251,11 +251,22 @@ pub const Core = struct {
         return ui;
     }
 
+    /// 现在开着的节点已经有几个孩子（组件判断自己是不是第一个：同 CSS 的 :first-child）
+    pub fn childCount(ui: *const Core) usize {
+        const parent = ui.currentIndex();
+        var n: usize = 0;
+        const start = if (parent == no_parent) 0 else parent + 1;
+        for (ui.nodes.items[start..]) |node| {
+            if (node.parent == parent) n += 1;
+        }
+        return n;
+    }
+
     fn currentId(ui: *Core) u64 {
         return if (ui.stack.items.len > 0) ui.nodes.items[ui.stack.items[ui.stack.items.len - 1]].id else 0;
     }
 
-    fn currentIndex(ui: *Core) u32 {
+    fn currentIndex(ui: *const Core) u32 {
         return if (ui.stack.items.len > 0) ui.stack.items[ui.stack.items.len - 1] else no_parent;
     }
 

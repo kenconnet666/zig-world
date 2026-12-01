@@ -1,8 +1,14 @@
-//! 桌面文档站的界面（单独的模块 `panel`）：左边按分类的组件导航，右边当前页（每页一个文件，在 pages/）。
-//! 用户 2026-12-01 定：和 vue-tsx-pro 的文档站一样，只用组件库的组件搭，不自己画基础组件和样式；缺的组件先临时凑、记下来：
-//! - 导航项暂时是 ghost 按钮（选中的是 soft 强调色），等 NavList 对照好换掉；
-//! - 属性表暂时是 Flex 排的三列文字，等 DataTable 对照好换掉；
-//! - 侧栏宽度、属性表的列宽是应用层的像素宽度（raw，组件库里不许用），等 AsideLayout / 表格的列宽做好换掉。
+//! 桌面文档站的界面（单独的模块 `panel`）：AppShell 外壳（顶栏、左边按分组的 NavList、正文），正文是当前页（每页一个文件，在 pages/）。
+//! 用户 2026-12-01 定：和 vue-tsx-pro 的文档站一样，只用组件库的组件搭，不自己画基础组件和样式；两边同尺寸比到像素级（`zw ui diff`），
+//! 有理由的不同记下来。
+//!
+//! 故意不同的（用户 2026-12-01 定：这是介绍 Zig 组件、Zig 源码的文档站）：
+//! - 站名是 zig-world；导航只列 Zig 这边做了的组件（分组和 vue-tsx-pro 同名），没有指南、演练场这些页；
+//! - 导入语句、示例的源码、属性表都是 Zig 的（`g.button(...)`、`Own` + `docs` 生成的表），内容和长度自然和对面不同；
+//! - 顶栏里没有 easy-query-ts 链接和 GitHub 按钮（对面站点自己的外链）。
+//!
+//! 还是临时的（组件做好换掉）：属性表是 Flex 排的三列文字（等 DataTable / PropsTable）、列宽用了像素宽度（raw）；
+//! 示例框是 Card（等 CodePreview）；顶栏的搜索、主题切换、右侧栏的本页目录还没有（等 CommandPalette、ThemeSwitcher、TableOfContents）。
 //!
 //! `zig build run-ui-demo -Dhot=true` 时由 plugin.zig 编成 DLL（改了这个模块、组件库的代码，后台增量编译、换库，
 //! 状态按字段名搬过去）；不开热重载时直接编进程序。两种方式都走 `update`。`zw ui` 也用这里的页面（无头、截图、对照）。
@@ -33,6 +39,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
 
 const groups = [_][]const u8{ "基础", "布局", "演示" };
 
+
 /// 这一页在 vue-tsx-pro 文档站里的路径（没有对应页时是 null）
 pub fn vuePath(p: Page) ?[]const u8 {
     return info.get(p).vue;
@@ -62,32 +69,34 @@ pub const App = struct {
 pub fn update(app: *App, ctx: *Ctx) void {
     const g = ctx.ui;
     const page = app.page orelse ctx.page;
-    const shell = g.flex(.{ .layout = .{ .width = .fill, .height = .fill } });
+    var shell = g.appShell(.{});
     defer shell.end();
     {
-        const side = g.scrollArea(.{ .raw = .{ .width_px = 220 }, .layout = .{ .padding = .{ .all = .md }, .gap = .xxs, .shrink = .off } });
+        const b = shell.brand();
+        defer b.end();
+        if (g.appShellBrand("zig-world", &kit.lucide.box, .{}).clicked) app.page = .material;
+    }
+    if (shell.sidebar()) |side| {
         defer side.end();
-        _ = g.strong("zig-world 组件", .{ .layout = .{ .padding = .{ .x = .sm, .y = .xs } } });
+        const nav = g.navList("文档", .{});
+        defer nav.end();
         for (groups) |group| {
-            _ = g.key(group.ptr).small(group, .{ .weight = .semibold, .tone = .muted, .layout = .{ .padding = .{ .x = .sm, .top = .md, .bottom = .xs } } });
+            const sec = g.key(group.ptr).navSection(group, .{});
+            defer sec.end();
             for (std.enums.values(Page)) |p| {
                 if (!std.mem.eql(u8, info.get(p).group, group)) continue;
-                const selected = p == page;
-                const r = g.key(@intFromEnum(p)).button(info.get(p).title, .{
-                    .variant = if (selected) .soft else .ghost,
-                    .tone = if (selected) .accent else .neutral,
-                    .layout = .{ .width = .fill, .justify = .start },
-                });
-                if (r.clicked) app.page = p;
+                if (g.key(@intFromEnum(p)).navItem(info.get(p).title, .{ .current = p == page }).clicked) app.page = p;
             }
         }
     }
-    g.separator(.{ .orientation = .vertical });
     {
-        const content = g.scrollArea(.{ .layout = .{ .grow = .on, .min_width = .none, .padding = .{ .x = .xl, .y = .lg }, .gap = .lg } });
+        const main = shell.main();
+        defer main.end();
+        // 内容限宽 96rem 居中（同对面 DocPage 的 Container size="xxl"）
+        const content = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .max_width = .page_xxl, .align_self = .center, .gap = .lg } });
         defer content.end();
         _ = g.heading(1, info.get(page).title, .{});
-        _ = g.text(info.get(page).desc, .{ .tone = .muted });
+        _ = g.text(info.get(page).desc, .{ .tone = .muted, .size = .lg });
         switch (page) {
             .material => pages.material.render(&app.material, g, ctx.force_tip),
             .button => pages.button.render(g),
