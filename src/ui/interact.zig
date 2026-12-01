@@ -569,8 +569,9 @@ test "浮层：不占父节点的文档流、放在锚点下方、先参与命�
     // 按钮高 = 文字行高 17.5 + 文字部件的内边距 sm 7×2 + 按钮内边距 lg 14×2 = 59.5，取整 60；菜单不撑高它
     try t.expectEqual(@as(f32, 60), button.h);
     const menu = r.boxes[2];
-    try t.expectEqual(button.x, menu.x);
-    try t.expectEqual(button.y + button.h + 4, menu.y);
+    // 离锚点 6、离视口边缘至少 8（同 vue-tsx-pro 的浮层定位）：按钮贴着视口左边，菜单挪进 8 像素
+    try t.expectEqual(@as(f32, 8), menu.x);
+    try t.expectEqual(button.y + button.h + 6, menu.y);
     try t.expectEqual(core_mod.Div, @TypeOf(c.nodes.items[2].props.*));
     try t.expectEqual(@import("style/tokens.zig").Layer.overlay, r.layers[3]);
     // 点在菜单第一项上：命中菜单项（不是下面的按钮）
@@ -583,7 +584,7 @@ test "浮层：不占父节点的文档流、放在锚点下方、先参与命�
     r = try arrange_mod.arrange(&c, .{ .width = 400, .height = 300 }, &m, backend);
     try t.expectEqual(@as(u64, 0), hitTest(&c, r, r.boxes[0].x + 2, r.boxes[0].y + 2));
     try t.expectEqual(ids[1], hitTest(&c, r, r.boxes[3].x + 2, r.boxes[3].y + 2));
-    try t.expectEqual((400 - r.boxes[2].w) / 2, r.boxes[2].x);
+    try t.expectEqual(@round((400 - r.boxes[2].w) / 2), r.boxes[2].x);
 }
 
 /// 测试用：固定高度的竖向滚动区

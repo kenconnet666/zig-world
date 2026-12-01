@@ -12,5 +12,5 @@
 | Zig ↔ Zig DLL（运行期插件） | C 接口入口 | 谁分配谁释放；全局变量各一份；类型布局随版本变 | 只返回错误码；类型形状哈希检查版本；注册一律可撤销 | `hot` |
 | 进程之间 | MCP（JSON-RPC）、zig 编译器、slangc、文件监视 | 协议版本、对方崩溃、超时 | 参数的 JSON Schema 从 Zig 类型生成 | 各自 |
 | 数据和文件 | jsonc + JSON Schema、glTF、图片、系统字体 | 格式版本；外部输入不可信 | 带版本号和迁移；解析器越界检查、模糊测试 | `config`、`assets`、`text` |
-| 移植来的代码 | Jolt（物理）、meshoptimizer、tinybvh、Taffy、floating-ui、kb_text_shape | Zig 调试构建整数溢出报错（C 里回绕）、浮点精度、原来的未定义行为 | 保留原版测试；溢出明确写回绕或检查运算 | 各自 |
+| 移植来的代码 | Jolt（物理）、meshoptimizer、tinybvh、Taffy、kb_text_shape | Zig 调试构建整数溢出报错（C 里回绕）、浮点精度、原来的未定义行为 | 保留原版测试；溢出明确写回绕或检查运算 | 各自 |
 | 剪贴板、拖放、输入法 | `CF_UNICODETEXT`、`HDROP`、组合输入 | 编码、组合状态 | 收在平台层 | `platform` |

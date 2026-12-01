@@ -120,4 +120,5 @@ test {
     _ = scrollbar;
     _ = @import("line_break.zig");
     _ = @import("inline_flow.zig");
+    _ = @import("floating.zig");
 }

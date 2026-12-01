@@ -202,7 +202,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
   整棵树没变时直接复制上一帧的最终布局。look / states 变了不影响散列，所以悬停、按下、换色调不重排。
   量过（`zig build bench-ui -Doptimize=ReleaseFast`，文字用假的定宽量法）：1000 个按钮（2001 个节点）构建 + 排版 0.37～0.45 ms，1 万行文字（不虚拟化） 3.0～3.5 ms
   （含元素 id 去重：同标签的兄弟原来共用一个 id，状态、焦点、读屏会串；去重让构建多了每个元素约 70 ns，1000 个按钮 0.143 → 0.17 ms）。
-- [x] 浮层：layer 为 raised / overlay / top 的节点脱离文档流、按 placement 靠父节点放（放不下翻到对面、挪进视口；简单版，Z9 换 floating-ui 的移植），
+- [x] 浮层：layer 为 raised / overlay / top 的节点脱离文档流、按 placement 靠父节点放（`ui/floating.zig`，移植 vue-tsx-pro 的 computePlacement：离锚点 6、离视口 8，放不下翻到对侧、沿对齐方向挪回视口、箭头、可用高度），
   按层分遍绘制、命中从高层往下、不被下层祖先裁掉；模态浮层（input.scope = modal）挡住下层的命中。演示里的提示截图看过。
 - [x] 颜色过渡（motion.transition = colors / all）：底色、文字色、边框色从当前显示的颜色缓到新颜色，途中改目标从途中接着过渡；
   文字色继承父节点这一帧显示的颜色；时长和缓动取自 vue-tsx-pro（fast 120 ms 等、Material 3 的曲线）；减少动效时直接到位。

@@ -18,6 +18,7 @@ const Div = props.Div;
 const lt = layout.types;
 const gfx2d = @import("gfx2d");
 const inline_flow = @import("inline_flow.zig");
+const floating = @import("floating.zig");
 
 /// 一段文字按什么样式量和画（沿树继承过的，同 CSS 的 font-size / font-weight / line-height / font-family 继承）
 pub const TextStyle = struct {
@@ -563,7 +564,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         if (Arranged.isOverlayRoot(node.props)) {
             // 浮层的根：靠逻辑上的父节点（没有就是视口）放，可见范围是整个视口（不被下层祖先裁掉）
             const anchor = if (p == root) view else boxes[p];
-            const pos = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, 4 * metrics.scale);
+            const pos = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale);
             boxes[i] = .{ .x = pos[0], .y = pos[1], .w = l.size.width, .h = l.size.height };
             clips[i] = view;
         } else {
@@ -633,48 +634,36 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.N
     }
 }
 
-/// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。
-/// 简单版（自己定的）：Z9 移植 floating-ui 后换成完整的（中间件、箭头、尺寸限制）
-pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, gap: f32) [2]f32 {
-    const below = anchor.y + anchor.h + gap;
-    const above = anchor.y - gap - h;
-    const right = anchor.x + anchor.w + gap;
-    const left = anchor.x - gap - w;
-    var x: f32 = anchor.x;
-    var y: f32 = below;
-    switch (pl) {
-        .unset, .bottom_start, .bottom, .bottom_end => {
-            y = if (below + h > view.y + view.h and above >= view.y) above else below;
-            x = switch (pl) {
-                .bottom => anchor.x + (anchor.w - w) / 2,
-                .bottom_end => anchor.x + anchor.w - w,
-                else => anchor.x,
-            };
-        },
-        .top_start, .top, .top_end => {
-            y = if (above < view.y and below + h <= view.y + view.h) below else above;
-            x = switch (pl) {
-                .top => anchor.x + (anchor.w - w) / 2,
-                .top_end => anchor.x + anchor.w - w,
-                else => anchor.x,
-            };
-        },
-        .right_start => {
-            x = if (right + w > view.x + view.w and left >= view.x) left else right;
-            y = anchor.y;
-        },
-        .left_start => {
-            x = if (left < view.x and right + w <= view.x + view.w) right else left;
-            y = anchor.y;
-        },
-        .center => return .{ view.x + (view.w - w) / 2, view.y + (view.h - h) / 2 },
-    }
-    // 挪进视口（比视口还大时贴着左 / 上边）
-    x = @max(@min(x, view.x + view.w - w), view.x);
-    y = @max(@min(y, view.y + view.h - h), view.y);
-    return .{ x, y };
+/// 浮层靠锚点放（ui/floating.zig，同 vue-tsx-pro 的 computePlacement）：离锚点 6、离视口边缘 8 逻辑像素（同对面的默认值），
+/// 放不下翻到对侧再挪回视口；没写 placement 是 bottom_start；center 在视口里居中（对话框）
+pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32) [2]f32 {
+    if (pl == .center) return .{ @round(view.x + (view.w - w) / 2), @round(view.y + (view.h - h) / 2) };
+    const p: floating.Placement = switch (pl) {
+        .unset, .bottom_start => .{ .side = .bottom, .@"align" = .start },
+        .bottom => .{ .side = .bottom },
+        .bottom_end => .{ .side = .bottom, .@"align" = .end },
+        .top_start => .{ .side = .top, .@"align" = .start },
+        .top => .{ .side = .top },
+        .top_end => .{ .side = .top, .@"align" = .end },
+        .right_start => .{ .side = .right, .@"align" = .start },
+        .right => .{ .side = .right },
+        .right_end => .{ .side = .right, .@"align" = .end },
+        .left_start => .{ .side = .left, .@"align" = .start },
+        .left => .{ .side = .left },
+        .left_end => .{ .side = .left, .@"align" = .end },
+        .center => unreachable,
+    };
+    const r = floating.computePlacement(.{
+        .anchor = .{ .x = anchor.x, .y = anchor.y, .w = anchor.w, .h = anchor.h },
+        .w = w,
+        .h = h,
+        .viewport = .{ .x = view.x, .y = view.y, .w = view.w, .h = view.h },
+        .placement = p,
+        .gap = 6 * scale,
+        .padding = 8 * scale,
+    });
+    return .{ r.x, r.y };
 }
-
 /// 排版里的父节点：浮层的根挂在看不见的根下面
 fn layoutParent(node: core_mod.Node, root: u32) u32 {
     return if (Arranged.isOverlayRoot(node.props)) root else parentOf(node, root);
