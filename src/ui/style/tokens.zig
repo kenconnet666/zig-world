@@ -27,7 +27,8 @@ pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll
 pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl, xxxl };
 pub const Weight = enum(u4) { unset, regular, medium, semibold, bold };
 pub const Family = enum(u4) { unset, ui, mono };
-pub const LineHeight = enum(u4) { unset, tight, normal, relaxed };
+/// 行高（同 vue-tsx-pro lineHeights）：none 1 图标、单行徽标，tight 1.25 单行控件、标题，snug 1.375 紧凑的多行，normal 1.5 正文，relaxed 1.75 长文
+pub const LineHeight = enum(u4) { unset, none, tight, snug, normal, relaxed };
 pub const TextAlign = enum(u4) { unset, start, center, end };
 
 pub const Elevation = enum(u4) { unset, none, sm, md, lg };

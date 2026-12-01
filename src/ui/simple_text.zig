@@ -2,7 +2,11 @@
 //! 逐码点按回退链选字体、按字形前进宽度排；在空格后和中日韩字符前后换行（贪心）；
 //! 字形轮廓第一次画时加进画布的路径库（Slug），之后每帧直接引用。
 //!
-//! 还没做的（等整形一起做）：字距和连字、可变字体的字重（现在都按默认字重画）、彩色表情（按单色轮廓画）、双向文字。
+//! 字重和字体：每种字重档（常规 / medium / 半粗 / 粗）和等宽各一条回退链（`text.uiChain`），用的是系统的静态字体文件，
+//! 每个家族取最接近的字重（同 Chrome 在 Windows 上的 DirectWrite，量过），和 Chrome 显示 vue-tsx-pro 时一致。
+//! 一行里的字共用链首字体的基线（同浏览器：行框按元素的首选字体算，回退字体的字形落在同一条基线上）。
+//!
+//! 还没做的（等整形一起做）：字距和连字、彩色表情（按单色轮廓画）、双向文字、比例的亚像素定位和提示（hinting）。
 const std = @import("std");
 const text = @import("text");
 const gfx2d = @import("gfx2d");
@@ -10,6 +14,34 @@ const t = @import("style/tokens.zig");
 const arrange = @import("arrange.zig");
 const lt = @import("layout/root.zig").types;
 
+const TextStyle = arrange.TextStyle;
+
+/// 用哪条回退链：界面字体的四档字重、等宽
+const Slot = enum(u3) {
+    regular,
+    medium,
+    semibold,
+    bold,
+    mono,
+
+    fn of(style: TextStyle) Slot {
+        if (style.family == .mono) return .mono;
+        const css: u16 = switch (style.weight) {
+            .unset, .regular => 400,
+            .medium => 500,
+            .semibold => 600,
+            .bold => 700,
+        };
+        return switch (text.uiWeight(css)) {
+            .regular => .regular,
+            .medium => .medium,
+            .semibold => .semibold,
+            .bold => .bold,
+        };
+    }
+};
+
+const PickKey = struct { cp: u21, slot: Slot };
 const GlyphKey = struct { face: text.FaceId, glyph: u16 };
 const Glyph = struct {
     /// 轮廓在画布路径库里的 id（空字形没有）；还没加进去时 loaded 为 false
@@ -22,21 +54,29 @@ const Glyph = struct {
 pub const SimpleText = struct {
     gpa: std.mem.Allocator,
     library: *text.Library,
-    chain: text.Chain,
+    /// 每种字重档和等宽各一条回退链（按 Slot 的顺序）
+    chains: [5]text.Chain,
     /// 画字形用的画布（它的路径库存着字形轮廓）
     canvas: *gfx2d.Canvas,
-    /// 码点 → 选中的字体和字形
-    picks: std.AutoHashMapUnmanaged(u21, GlyphKey) = .empty,
+    /// 码点 + 链 → 选中的字体和字形
+    picks: std.AutoHashMapUnmanaged(PickKey, GlyphKey) = .empty,
     glyphs: std.AutoHashMapUnmanaged(GlyphKey, Glyph) = .empty,
     builder: gfx2d.path.Builder,
-    /// 行高占字号的比例（vue-tsx-pro 单行控件的 tight 行高）
-    line_height: f32 = 1.25,
 
-    pub fn init(gpa: std.mem.Allocator, library: *text.Library, chain: text.Chain, canvas: *gfx2d.Canvas) SimpleText {
-        return .{ .gpa = gpa, .library = library, .chain = chain, .canvas = canvas, .builder = .init(gpa, 0.5) };
+    /// 登记各条回退链：`resolver.find(file)` 把文件名换成完整路径（`platform.FontList` 就是），字体用到才打开
+    pub fn init(gpa: std.mem.Allocator, library: *text.Library, resolver: anytype, canvas: *gfx2d.Canvas) error{OutOfMemory}!SimpleText {
+        var chains: [5]text.Chain = undefined;
+        var made: usize = 0;
+        errdefer for (chains[0..made]) |*c| c.deinit(gpa);
+        inline for (.{ text.uiChain(.regular), text.uiChain(.medium), text.uiChain(.semibold), text.uiChain(.bold), &text.default_mono_chain }, 0..) |entries, i| {
+            chains[i] = try library.addChain(gpa, entries, resolver);
+            made += 1;
+        }
+        return .{ .gpa = gpa, .library = library, .chains = chains, .canvas = canvas, .builder = .init(gpa, 0.5) };
     }
 
     pub fn deinit(s: *SimpleText) void {
+        for (&s.chains) |*c| c.deinit(s.gpa);
         s.picks.deinit(s.gpa);
         s.glyphs.deinit(s.gpa);
         s.builder.deinit();
@@ -46,11 +86,18 @@ pub const SimpleText = struct {
         return .{ .ctx = s, .measure_fn = measureFn, .draw_fn = drawFn };
     }
 
-    fn glyphFor(s: *SimpleText, cp: u21) ?struct { key: GlyphKey, glyph: *Glyph } {
-        const key = s.picks.get(cp) orelse blk: {
-            const p = s.library.pick(s.chain, cp, .text) orelse return null;
+    /// 这条链的首选字体（链里第一个打得开的）：行框和基线按它的度量算
+    fn primary(s: *SimpleText, slot: Slot) ?*text.Face {
+        for (s.chains[@intFromEnum(slot)].faces) |id| if (s.library.face(id)) |f| return f;
+        return null;
+    }
+
+    fn glyphFor(s: *SimpleText, cp: u21, slot: Slot) ?struct { key: GlyphKey, glyph: *Glyph } {
+        const pk: PickKey = .{ .cp = cp, .slot = slot };
+        const key = s.picks.get(pk) orelse blk: {
+            const p = s.library.pick(s.chains[@intFromEnum(slot)], cp, .text) orelse return null;
             const k: GlyphKey = .{ .face = p.face, .glyph = p.glyph };
-            s.picks.put(s.gpa, cp, k) catch return null;
+            s.picks.put(s.gpa, pk, k) catch return null;
             break :blk k;
         };
         const gop = s.glyphs.getOrPut(s.gpa, key) catch return null;
@@ -61,9 +108,9 @@ pub const SimpleText = struct {
         return .{ .key = key, .glyph = gop.value_ptr };
     }
 
-    fn advance(s: *SimpleText, cp: u21, font_px: f32) f32 {
-        const g = s.glyphFor(cp) orelse return 0;
-        return g.glyph.advance_em * font_px;
+    fn advance(s: *SimpleText, cp: u21, style: TextStyle) f32 {
+        const g = s.glyphFor(cp, Slot.of(style)) orelse return 0;
+        return g.glyph.advance_em * style.size;
     }
 
     /// 能不能在这个码点前面换行（中日韩字符前后都能断；空格在后面断）
@@ -78,7 +125,7 @@ pub const SimpleText = struct {
     }
 
     /// 贪心折行：对每一行调用 visit(行的字节范围, 行宽)；返回行数。max_width 为 null 不折行
-    fn lines(s: *SimpleText, str: []const u8, font_px: f32, max_width: ?f32, ctx: anytype, comptime visit: fn (@TypeOf(ctx), []const u8, f32) void) usize {
+    fn lines(s: *SimpleText, str: []const u8, style: TextStyle, max_width: ?f32, ctx: anytype, comptime visit: fn (@TypeOf(ctx), []const u8, f32) void) usize {
         var count: usize = 0;
         var line_start: usize = 0;
         var line_w: f32 = 0;
@@ -97,7 +144,7 @@ pub const SimpleText = struct {
                 continue;
             }
             if (breakBefore(cp) and pos > line_start) brk = .{ .end = pos, .w = line_w };
-            const adv = s.advance(cp, font_px);
+            const adv = s.advance(cp, style);
             if (max_width) |mw| if (line_w + adv > mw and pos > line_start) {
                 if (brk) |b| {
                     visit(ctx, str[line_start..b.end], b.w);
@@ -106,7 +153,7 @@ pub const SimpleText = struct {
                     var start = b.end;
                     while (start < pos and str[start] == ' ') start += 1;
                     line_start = start;
-                    line_w = s.width(str[start..pos], font_px);
+                    line_w = s.width(str[start..pos], style);
                     brk = null;
                     // 正好折在空格上：这个空格也不进新行
                     if (cp == ' ' and line_start == pos) {
@@ -122,48 +169,51 @@ pub const SimpleText = struct {
         return count + 1;
     }
 
-    fn width(s: *SimpleText, str: []const u8, font_px: f32) f32 {
+    fn width(s: *SimpleText, str: []const u8, style: TextStyle) f32 {
         var w: f32 = 0;
         var it = std.unicode.Utf8Iterator{ .bytes = str, .i = 0 };
-        while (it.nextCodepoint()) |cp| w += s.advance(cp, font_px);
+        while (it.nextCodepoint()) |cp| w += s.advance(cp, style);
         return w;
     }
 
-    fn measureFn(ctx: *anyopaque, str: []const u8, font_px: f32, _: t.Weight, max_width: ?f32) lt.Size(f32) {
+    fn measureFn(ctx: *anyopaque, str: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32) {
         const s: *SimpleText = @ptrCast(@alignCast(ctx)); // 安全：ctx 只由 backend() 设成 *SimpleText
         var widest: f32 = 0;
-        const n = s.lines(str, font_px, max_width, &widest, struct {
+        const n = s.lines(str, style, max_width, &widest, struct {
             fn f(w: *f32, _: []const u8, line_w: f32) void {
                 w.* = @max(w.*, line_w);
             }
         }.f);
-        return .{ .width = @ceil(widest), .height = @as(f32, @floatFromInt(n)) * font_px * s.line_height };
+        return .{ .width = @ceil(widest), .height = @as(f32, @floatFromInt(n)) * style.size * style.line_height };
     }
 
-    fn drawFn(ctx: *anyopaque, canvas: *gfx2d.Canvas, str: []const u8, content: arrange.Box, font_px: f32, _: t.Weight, color: gfx2d.Color) void {
+    fn drawFn(ctx: *anyopaque, canvas: *gfx2d.Canvas, str: []const u8, content: arrange.Box, style: TextStyle, color: gfx2d.Color) void {
         const s: *SimpleText = @ptrCast(@alignCast(ctx)); // 安全：同上
-        const Ctx = struct { s: *SimpleText, canvas: *gfx2d.Canvas, x: f32, y: f32, font_px: f32, color: gfx2d.Color };
-        var c: Ctx = .{ .s = s, .canvas = canvas, .x = content.x, .y = content.y, .font_px = font_px, .color = color };
-        _ = s.lines(str, font_px, content.w + 0.5, &c, struct {
+        const Ctx = struct { s: *SimpleText, canvas: *gfx2d.Canvas, x: f32, y: f32, style: TextStyle, color: gfx2d.Color };
+        var c: Ctx = .{ .s = s, .canvas = canvas, .x = content.x, .y = content.y, .style = style, .color = color };
+        _ = s.lines(str, style, content.w + 0.5, &c, struct {
             fn f(cc: *Ctx, line: []const u8, _: f32) void {
-                cc.s.drawLine(cc.canvas, line, cc.x, cc.y, cc.font_px, cc.color);
-                cc.y += cc.font_px * cc.s.line_height;
+                cc.s.drawLine(cc.canvas, line, cc.x, cc.y, cc.style, cc.color);
+                cc.y += cc.style.size * cc.style.line_height;
             }
         }.f);
     }
 
-    /// 画一行：基线放在行框里让字形的上下伸部居中
-    fn drawLine(s: *SimpleText, canvas: *gfx2d.Canvas, line: []const u8, x0: f32, top: f32, font_px: f32, color: gfx2d.Color) void {
+    /// 画一行：基线按首选字体的上下伸部在行框里居中（CSS 的半行距），回退字体的字也画在这条基线上
+    fn drawLine(s: *SimpleText, canvas: *gfx2d.Canvas, line: []const u8, x0: f32, top: f32, style: TextStyle, color: gfx2d.Color) void {
+        const slot = Slot.of(style);
+        const font_px = style.size;
+        const pf = s.primary(slot) orelse return;
+        const pk = font_px / @as(f32, @floatFromInt(pf.metrics.units_per_em));
+        const asc: f32 = @floatFromInt(pf.metrics.ascent);
+        const desc: f32 = @floatFromInt(-pf.metrics.descent);
+        const baseline = top + (font_px * style.line_height - (asc + desc) * pk) / 2 + asc * pk;
         var x = x0;
         var it = std.unicode.Utf8Iterator{ .bytes = line, .i = 0 };
         while (it.nextCodepoint()) |cp| {
-            const g = s.glyphFor(cp) orelse continue;
+            const g = s.glyphFor(cp, slot) orelse continue;
             const f = s.library.face(g.key.face).?;
-            const upem: f32 = @floatFromInt(f.metrics.units_per_em);
-            const k = font_px / upem;
-            const asc: f32 = @floatFromInt(f.metrics.ascent);
-            const desc: f32 = @floatFromInt(-f.metrics.descent);
-            const baseline = top + (font_px * s.line_height - (asc + desc) * k) / 2 + asc * k;
+            const k = font_px / @as(f32, @floatFromInt(f.metrics.units_per_em));
             if (!g.glyph.loaded) {
                 g.glyph.loaded = true;
                 s.builder.reset();

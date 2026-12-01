@@ -222,9 +222,9 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             // 不折行的按一行画（内容盒窄了就溢出去，同 CSS）
             var draw_box = content;
             if (arranged.nowrap[i]) draw_box.w = std.math.floatMax(f32) / 4;
-            o.text.draw(canvas, node.text, draw_box, arranged.font_px[i], node.props.text.weight, text_color);
+            o.text.draw(canvas, node.text, draw_box, arranged.text_style[i], text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
-                const size = o.text.measure(node.text, arranged.font_px[i], node.props.text.weight, content.w);
+                const size = o.text.measure(node.text, arranged.text_style[i], content.w);
                 const y = content.y + (if (look.decoration == .underline) size.height * 0.92 else size.height * 0.55);
                 canvas.line(.{ content.x, y }, .{ content.x + size.width, y }, @max(1, scale), text_color);
             }

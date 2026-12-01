@@ -34,6 +34,7 @@
 - **自带后端在 Windows 上不是默认**：调试构建要显式写 `.use_llvm = false, .use_lld = false` 才能用增量编译。
 - **链接 C++ 的产物只能走 LLVM + LLD**（2026-11-30 用 Jolt 实测）：自带的 COFF 链接器链 libc++ 报 `multiple definitions of '.weak._Znwy...'`（COMDAT 重复），自带后端又不支持配 LLD。要在增量编译的程序里用 C++ 时把它编成单独的 DLL：已验证 LLVM + LLD 编的 C++ DLL（用了 libc++）配 `-femit-implib` 出导入库，自带后端 + 自带链接器的 Zig 程序能链接它并正常调用。物理已经移植成 Zig，不再有这个问题。
 - 0.17 去掉了数组的 `**` 运算符：`.{0} ** n` 写成 `@as([n]T, @splat(0))`。
+- `zig build check`、`test-zw` 不编译 zw 各命令的 `run`（懒分析：只有真调到的函数才分析），改了命令要实际跑一下这个命令才算编过。
 - mat 的 `pwsh` 新开的后台会话里 PATH 没有 zig：命令里写全路径 `& "$env:LOCALAPPDATA\zig\0.17.1\zig.exe"`。
 - **增量编译实测**：`zig build <只编译的步骤> -fincremental --watch`，改一个函数保存到编完 170～230 ms（3.2 万行的测试工程）。
 - 0.17 的变化（写代码时注意）：`@typeInfo(T).@"struct"` 是 `field_names` / `field_types` / `field_attrs` 三个数组；造类型用 `@Struct(...)`；`std.lang.Optimize` 的成员是小写（`.debug`、`.fast`）；`main` 可以收 `std.process.Init`（带 `gpa`、`io`）；计时用 `std.Io.Clock.awake.now(io)`；没有 `usingnamespace`；`@cImport` 移除了（C 头文件用外部的 translate-c 包或手写声明）。
@@ -45,10 +46,16 @@ Segoe UI Symbol 也有 😀 等的单色字形，只按顺序会拿到它（实�
 
 | 用途 | 回退链 |
 |---|---|
-| 界面文字 | Segoe UI Variable（`SegUIVar.ttf`，西文，可变字重）→ 微软雅黑（`msyh.ttc`，中文；粗 `msyhbd.ttc`、细 `msyhl.ttc`）→ 等线（`Deng*.ttf`）→ 宋体-ExtB / SimSun-ExtG（`simsunb.ttf`、`SimsunExtG.ttf`，罕用汉字扩展 B～G 区）→ Segoe UI Symbol（`seguisym.ttf`）→ Segoe UI Emoji（`seguiemj.ttf`，彩色表情）→ Yu Gothic（日文）→ Malgun Gothic（韩文）→ Nirmala UI（印度文字）→ Ebrima |
+| 界面文字 | Segoe UI（静态字体：常规 `segoeui.ttf`、Semibold `seguisb.ttf`、粗 `segoeuib.ttf`）→ 微软雅黑 UI（`msyh.ttc`；粗 `msyhbd.ttc`）→ 等线（`Deng*.ttf`）→ 宋体-ExtB / SimSun-ExtG（`simsunb.ttf`、`SimsunExtG.ttf`，罕用汉字扩展 B～G 区）→ Segoe UI Symbol（`seguisym.ttf`）→ Segoe UI Emoji（`seguiemj.ttf`，彩色表情）→ Yu Gothic（日文）→ Malgun Gothic（韩文）→ Nirmala UI（印度文字）→ Ebrima |
 | 等宽（代码、日志） | Consolas（`consola.ttf`）→ 微软雅黑（中文按两格宽）→ Segoe UI Symbol |
 
-Cascadia Mono / Code 没装到系统（只在 Windows Terminal 的包里，路径带版本号），不用。系统字体的许可只允许在 Windows 上用，不进仓库。
+Cascadia Mono / Code 没装到系统（只在 Windows Terminal 的包里，路径带版本号），不用（Chrome 显示 vue-tsx-pro 的等宽字体栈时也落到 Consolas）。系统字体的许可只允许在 Windows 上用，不进仓库。
+
+界面字体和 Chrome 显示 vue-tsx-pro 时用的一样（用户 2026-12-01 定：文档站和网页像素级对齐；2026-12-01 用 CDP 的
+`CSS.getPlatformFontsForNode` 量过）：`system-ui` 是静态的 Segoe UI（不是 Segoe UI Variable），中文回退到微软雅黑 UI。
+字重由 DirectWrite 在每个家族里取最接近的、一样近取粗的：500 是 Segoe UI Semibold + 雅黑 UI 常规体，600 是 Segoe UI Semibold + 雅黑 UI 粗体，
+700 是两边的粗体（`text.uiWeight`、`text.uiChain`，每档一条链）。浏览器在 sRGB 空间混合文字边缘，这边在线性空间，
+画布的着色器按文字颜色的亮度把覆盖率换算成 sRGB 混合的等效值（`canvas.slang` 的 `browserCoverage`），字的深浅才对得上。
 
 ## 图形和着色器
 

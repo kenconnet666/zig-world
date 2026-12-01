@@ -300,6 +300,20 @@ float pathCoverage(uint s, float2 rc, float2 emsPerPixel)
     return saturate(coverage);
 }
 
+float srgbToLinear(float x) {
+    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
+}
+
+// 浏览器（Skia、DirectWrite）在 sRGB 空间混合文字和矢量图形的边缘：同样的覆盖率，浅底上的深色字更“实”、深底上的浅色字更细。
+// 这里在线性空间混合（sRGB 帧缓冲），把覆盖率换算成 sRGB 空间混合的等效值：黑字白底是 1 - lin(1 - a)、白字黑底是 lin(a)，
+// 中间的颜色按文字颜色的亮度插值（不知道底色，同 Skia 按画笔亮度选伽马表的做法）。字重、字的深浅才和网页对得上
+float browserCoverage(float a, float4 color) {
+    float lum = dot(color.rgb / max(color.a, 1.0 / 65536.0), float3(0.2126, 0.7152, 0.0722));
+    float dark = 1.0 - srgbToLinear(1.0 - a);
+    float light = srgbToLinear(a);
+    return lerp(dark, light, saturate(lum));
+}
+
 // 位图：params 是整张图摆放的矩形，extra 是框（圆角裁剪用），color.x 顺时针转几个直角、color.a 不透明度
 float4 shadeBitmap(Prim p, float2 px) {
     float2 uv = (px - p.params.xy) / (p.params.zw - p.params.xy);
@@ -360,5 +374,5 @@ float4 fsMain(VOut i) : SV_Target
         float2 distance = float2(point.y - edges.x, edges.y - point.y) * rsqrt(1.0 + slope * slope);
         return p.color * saturate(0.5 + min(distance.x, distance.y));
     }
-    return p.color * pathCoverage(p.info.y, i.em, emsPerPixel);
+    return p.color * browserCoverage(pathCoverage(p.info.y, i.em, emsPerPixel), p.color);
 }

@@ -18,6 +18,9 @@ pub const ChainEntry = library.ChainEntry;
 pub const Chain = library.Chain;
 pub const Presentation = library.Presentation;
 pub const default_ui_chain = library.default_ui_chain;
+pub const UiWeight = library.UiWeight;
+pub const uiWeight = library.uiWeight;
+pub const uiChain = library.uiChain;
 pub const default_mono_chain = library.default_mono_chain;
 
 test {

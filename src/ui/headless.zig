@@ -22,16 +22,15 @@ const Node = core_mod.Node;
 const Box = arrange_mod.Box;
 const Interaction = interact.Interaction;
 
-/// 定宽的假文字：ASCII 0.5em 宽、其他码点（中日韩等）1em 宽，行高 1.25em；按宽度贪心折行（逐码点断）。
+/// 定宽的假文字：ASCII 0.5em 宽、其他码点（中日韩等）1em 宽，行高按样式（没写是 1.25）；按宽度贪心折行（逐码点断）。
 /// 测试和基准用：不加载字体，排版结果确定
 pub const FixedText = struct {
-    pub const line_height = 1.25;
-
     fn advanceEm(cp: u21) f32 {
         return if (cp < 0x80) 0.5 else 1;
     }
 
-    pub fn measure(_: *anyopaque, s: []const u8, font_px: f32, _: t.Weight, max_width: ?f32) lt.Size(f32) {
+    pub fn measure(_: *anyopaque, s: []const u8, style: arrange_mod.TextStyle, max_width: ?f32) lt.Size(f32) {
+        const font_px = style.size;
         var lines: f32 = 1;
         var line_w: f32 = 0;
         var widest: f32 = 0;
@@ -52,10 +51,10 @@ pub const FixedText = struct {
             line_w += adv;
         }
         widest = @max(widest, line_w);
-        return .{ .width = widest, .height = lines * font_px * line_height };
+        return .{ .width = widest, .height = lines * font_px * style.line_height };
     }
 
-    pub fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: f32, _: t.Weight, _: gfx2d.Color) void {}
+    pub fn draw(_: *anyopaque, _: *gfx2d.Canvas, _: []const u8, _: Box, _: arrange_mod.TextStyle, _: gfx2d.Color) void {}
 
     pub var dummy: u8 = 0;
     pub const backend: arrange_mod.TextBackend = .{ .ctx = &dummy, .measure_fn = measure, .draw_fn = draw };
@@ -264,8 +263,10 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
 
 test "定宽文字：ASCII 半个字号、中文一个字号，按宽度折行" {
     const m = FixedText.backend.measure_fn;
-    const s = m(&FixedText.dummy, "ab中", 10, .regular, null);
+    const s = m(&FixedText.dummy, "ab中", .{ .size = 10 }, null);
     try std.testing.expectEqual(lt.Size(f32){ .width = 20, .height = 12.5 }, s);
-    const wrapped = m(&FixedText.dummy, "abcdef", 10, .regular, 12);
+    const wrapped = m(&FixedText.dummy, "abcdef", .{ .size = 10 }, 12);
     try std.testing.expectEqual(lt.Size(f32){ .width = 10, .height = 37.5 }, wrapped);
+    // 行高按样式
+    try std.testing.expectEqual(@as(f32, 15), m(&FixedText.dummy, "a", .{ .size = 10, .line_height = 1.5 }, null).height);
 }

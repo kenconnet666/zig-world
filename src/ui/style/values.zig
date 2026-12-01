@@ -199,6 +199,9 @@ pub const Metrics = struct {
     size_rem: std.enums.EnumArray(t.Size, f32) = .initDefault(0, .{ .bar = 3, .rail = 3.5, .aside = 14, .sidebar = 16, .page_xs = 30, .page_sm = 40, .page_md = 48, .page_lg = 64, .page_xl = 80, .page_xxl = 96 }),
     /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
     control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25 }),
+    /// 行高（字号的倍数，vue-tsx-pro lineHeights）；整棵树都没写时是 tight（界面以单行控件为主，自己定的），
+    /// 整窗的外壳（AppShell）写了 normal，同网页里 body 的行高
+    line_height: std.enums.EnumArray(t.LineHeight, f32) = .init(.{ .unset = 1.25, .none = 1, .tight = 1.25, .snug = 1.375, .normal = 1.5, .relaxed = 1.75 }),
     /// 可点击区域的最小尺寸（逻辑像素，vue-tsx-pro sizes.minTarget，WCAG 2.2 目标尺寸）：控件高度取和它的较大值
     min_target: f32 = 24,
     /// 矢量图标的线宽（图标画布的单位）：vue-tsx-pro strokeWidths（xs 1、sm 1.5、md 2 即 lucide 默认、lg 2.5、xl 3）；没写是 md

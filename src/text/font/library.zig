@@ -58,10 +58,40 @@ pub const Chain = struct {
 /// 这个字按什么样式显示（分段时算出来）
 pub const Presentation = enum { text, emoji };
 
-/// 界面文字的回退链（docs/environment.md「字体」）
+/// 界面文字的字重档：系统的静态字体只有这几种文件的组合
+pub const UiWeight = enum { regular, medium, semibold, bold };
+
+/// CSS 字重（100～900）→ 用哪一档。Chrome 在 Windows 上由 DirectWrite 在每个家族里取最接近的字重、一样近取粗的
+/// （2026-12-01 用 CDP 的 CSS.getPlatformFontsForNode 量过 vue-tsx-pro 文档站）：
+/// Segoe UI 有 400 / 600 / 700、雅黑 UI 有 400 / 700，所以 500 是 Segoe UI Semibold + 雅黑 UI 常规体，
+/// 600 是 Segoe UI Semibold + 雅黑 UI 粗体，700 是两边的粗体
+pub fn uiWeight(css: u16) UiWeight {
+    if (css < 450) return .regular;
+    if (css < 550) return .medium;
+    if (css < 650) return .semibold;
+    return .bold;
+}
+
+/// 界面文字的回退链（docs/environment.md「字体」），按字重档。
+/// 和 Chrome 在这台机器上显示 vue-tsx-pro 的字体栈一致（用户 2026-12-01 定：文档站和网页像素级对齐）：
+/// system-ui 是静态的 Segoe UI（不是 Segoe UI Variable），中文回退到微软雅黑 UI；前两项按字重换文件，后面的共用
+pub fn uiChain(w: UiWeight) []const ChainEntry {
+    return switch (w) {
+        .regular => &default_ui_chain,
+        .medium => &(.{ ChainEntry{ .file = "seguisb.ttf" }, ChainEntry{ .file = "msyh.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
+        .semibold => &(.{ ChainEntry{ .file = "seguisb.ttf" }, ChainEntry{ .file = "msyhbd.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
+        .bold => &(.{ ChainEntry{ .file = "segoeuib.ttf" }, ChainEntry{ .file = "msyhbd.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
+    };
+}
+
+/// 界面文字（常规体）的回退链
 pub const default_ui_chain = [_]ChainEntry{
-    .{ .file = "SegUIVar.ttf" },
+    .{ .file = "segoeui.ttf" },
     .{ .file = "msyh.ttc", .family = "Microsoft YaHei UI" },
+} ++ ui_chain_rest;
+
+/// 各字重共用的后半段：罕用字、符号、表情、其他文字
+const ui_chain_rest = [_]ChainEntry{
     .{ .file = "Deng.ttf" },
     .{ .file = "simsunb.ttf" },
     .{ .file = "SimsunExtG.ttf" },
@@ -212,7 +242,7 @@ const TestResolver = struct {
     }
 };
 
-test "回退链：拉丁走 Segoe UI Variable、汉字走雅黑 UI、表情走 Segoe UI Emoji、罕用字走扩展字体、都没有给链首的 .notdef" {
+test "回退链：拉丁走 Segoe UI、汉字走雅黑 UI、表情走 Segoe UI Emoji、罕用字走扩展字体、都没有给链首的 .notdef" {
     const t = std.testing;
     var lib: Library = .init(t.allocator, t.io);
     defer lib.deinit();
@@ -227,7 +257,7 @@ test "回退链：拉丁走 Segoe UI Variable、汉字走雅黑 UI、表情走 S
         }
     }.f;
     const a = lib.pick(chain, 'A', .text).?;
-    try t.expectEqualStrings("Segoe UI Variable", try familyOf(&lib, a, &buf));
+    try t.expectEqualStrings("Segoe UI", try familyOf(&lib, a, &buf));
     const zhong = lib.pick(chain, 0x4E2D, .text).?;
     try t.expectEqualStrings("Microsoft YaHei UI", try familyOf(&lib, zhong, &buf));
     // 用到的才加载：到这里只碰过链里的前两个
@@ -249,6 +279,32 @@ test "回退链：拉丁走 Segoe UI Variable、汉字走雅黑 UI、表情走 S
     const none = lib.pick(chain, 0x10FFFD, .text).?;
     try t.expectEqual(0, none.glyph);
     try t.expectEqual(chain.faces[0], none.face);
+}
+
+test "字重：500 是 Segoe UI Semibold + 雅黑 UI 常规体、600 是 Segoe UI Semibold + 雅黑 UI 粗体、700 是粗体（同 Chrome）" {
+    const t = std.testing;
+    try t.expectEqual(UiWeight.regular, uiWeight(400));
+    try t.expectEqual(UiWeight.medium, uiWeight(500));
+    try t.expectEqual(UiWeight.semibold, uiWeight(600));
+    try t.expectEqual(UiWeight.bold, uiWeight(700));
+    var lib: Library = .init(t.allocator, t.io);
+    defer lib.deinit();
+    var r: TestResolver = .{};
+    var buf: [256]u8 = undefined;
+    var semi = try lib.addChain(t.allocator, uiChain(.semibold), &r);
+    defer semi.deinit(t.allocator);
+    const a = lib.pick(semi, 'A', .text).?;
+    try t.expectEqual(600, lib.face(a.face).?.metrics.weight);
+    const zhong = lib.pick(semi, 0x4E2D, .text).?;
+    try t.expectEqual(700, lib.face(zhong.face).?.metrics.weight);
+    try t.expectEqualStrings("Microsoft YaHei UI", (try name.get(&lib.face(zhong.face).?.font, .typographic_family, &buf)) orelse (try name.get(&lib.face(zhong.face).?.font, .family, &buf)).?);
+    var medium = try lib.addChain(t.allocator, uiChain(.medium), &r);
+    defer medium.deinit(t.allocator);
+    try t.expectEqual(600, lib.face(lib.pick(medium, 'A', .text).?.face).?.metrics.weight);
+    try t.expectEqual(400, lib.face(lib.pick(medium, 0x4E2D, .text).?.face).?.metrics.weight);
+    var bold = try lib.addChain(t.allocator, uiChain(.bold), &r);
+    defer bold.deinit(t.allocator);
+    try t.expectEqual(700, lib.face(lib.pick(bold, 'A', .text).?.face).?.metrics.weight);
 }
 
 test "字体库：同一个文件 + 族名只登记一次；打不开的字体返回 null 不崩" {

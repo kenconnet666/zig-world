@@ -161,12 +161,10 @@ pub fn main(init: std.process.Init) !void {
     defer fonts.deinit();
     var library: text.Library = .init(gpa, io);
     defer library.deinit();
-    var chain = try library.addChain(gpa, &text.default_ui_chain, &fonts);
-    defer chain.deinit(gpa);
 
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
-    var simple: ui.SimpleText = .init(gpa, &library, chain, &canvas);
+    var simple: ui.SimpleText = try .init(gpa, &library, &fonts, &canvas);
     defer simple.deinit();
 
     const default_theme: kit.Theme = .{};

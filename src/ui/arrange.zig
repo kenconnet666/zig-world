@@ -18,19 +18,29 @@ const Div = props.Div;
 const lt = layout.types;
 const gfx2d = @import("gfx2d");
 
-/// 文字的量和画（使用方实现；整形做好之前可以用字形前进宽度的简单实现）。字号、坐标都是物理像素。
+/// 一段文字按什么样式量和画（沿树继承过的，同 CSS 的 font-size / font-weight / line-height / font-family 继承）
+pub const TextStyle = struct {
+    /// 字号（物理像素）
+    size: f32,
+    weight: t.Weight = .unset,
+    /// 行高：字号的倍数
+    line_height: f32 = 1.25,
+    family: t.Family = .unset,
+};
+
+/// 文字的量和画（使用方实现；整形做好之前可以用字形前进宽度的简单实现）。坐标都是物理像素。
 /// measure：给定最大宽度返回文字块尺寸（null 不换行；0 是每个换行机会都换）；
 /// draw：在内容盒里画（左上对齐，按内容盒宽换行）
 pub const TextBackend = struct {
     ctx: *anyopaque,
-    measure_fn: *const fn (ctx: *anyopaque, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32),
-    draw_fn: *const fn (ctx: *anyopaque, canvas: *gfx2d.Canvas, text: []const u8, content: Box, font_px: f32, weight: t.Weight, color: gfx2d.Color) void,
+    measure_fn: *const fn (ctx: *anyopaque, text: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32),
+    draw_fn: *const fn (ctx: *anyopaque, canvas: *gfx2d.Canvas, text: []const u8, content: Box, style: TextStyle, color: gfx2d.Color) void,
 
-    pub fn measure(m: TextBackend, text: []const u8, font_px: f32, weight: t.Weight, max_width: ?f32) lt.Size(f32) {
-        return m.measure_fn(m.ctx, text, font_px, weight, max_width);
+    pub fn measure(m: TextBackend, text: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32) {
+        return m.measure_fn(m.ctx, text, style, max_width);
     }
-    pub fn draw(m: TextBackend, canvas: *gfx2d.Canvas, text: []const u8, content: Box, font_px: f32, weight: t.Weight, color: gfx2d.Color) void {
-        m.draw_fn(m.ctx, canvas, text, content, font_px, weight, color);
+    pub fn draw(m: TextBackend, canvas: *gfx2d.Canvas, text: []const u8, content: Box, style: TextStyle, color: gfx2d.Color) void {
+        m.draw_fn(m.ctx, canvas, text, content, style, color);
     }
 };
 
@@ -42,6 +52,8 @@ pub const Arranged = struct {
     boxes: []Box,
     /// 每个节点的字号（物理像素）：绘制时换算 em 的圆角、文字大小
     font_px: []f32,
+    /// 每个节点继承到的文字样式（字号、字重、行高、字体）：文字叶子按它量和画
+    text_style: []TextStyle,
     /// 每个节点在排版里的布局（内边距、边框、滚动范围等）
     layouts: []lt.Layout,
     /// 每个节点能看见的范围：祖先里裁剪 / 滚动容器的内边距盒的交集（命中测试用）
@@ -139,7 +151,7 @@ const Tree = struct {
     child_start: []u32,
     children: []u32,
     styles: []lt.Style,
-    font_px: []f32,
+    text_style: []TextStyle,
     nowrap: []bool,
     caches: []layout.Cache,
     unrounded: []lt.Layout,
@@ -174,15 +186,14 @@ const Tree = struct {
     }
     pub fn measureLeaf(tr: *Tree, n: u32, inputs: lt.LayoutInput) lt.LayoutOutput {
         const node = tr.core.nodes.items[n];
-        return layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .font_px = tr.font_px[n], .weight = node.props.text.weight, .nowrap = tr.nowrap[n] });
+        return layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n] });
     }
 };
 
 const TextLeaf = struct {
     tree: *Tree,
     text: []const u8,
-    font_px: f32,
-    weight: t.Weight,
+    style: TextStyle,
     nowrap: bool,
 
     pub fn measure(m: TextLeaf, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
@@ -194,7 +205,7 @@ const TextLeaf = struct {
             .min_content => 0,
             .max_content => null,
         };
-        const s = m.tree.text.measure(m.text, m.font_px, m.weight, max_width);
+        const s = m.tree.text.measure(m.text, m.style, max_width);
         return .{ .width = known.width orelse s.width, .height = known.height orelse s.height };
     }
 };
@@ -235,7 +246,9 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     const control_px = try a.alloc(f32, n + 1);
     const nowrap = try a.alloc(bool, n + 1);
     const rem_px = try a.alloc(f32, n + 1);
+    const text_style = try a.alloc(TextStyle, n + 1);
     font_px[root] = metrics.font_size.get(.md) * metrics.scale;
+    text_style[root] = .{ .size = font_px[root], .line_height = metrics.line_height.get(.unset) };
     control_px[root] = metrics.control(.md) * metrics.scale;
     nowrap[root] = false;
     rem_px[root] = metrics.font_size.get(metrics.rem) * metrics.scale;
@@ -247,6 +260,15 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         rem_px[i] = if (node.props.text.rem != .unset) metrics.font_size.get(node.props.text.rem) * metrics.scale else rem_px[p];
         font_px[i] = if (size != .unset) metrics.font_size.get(size) * metrics.scale else font_px[p];
         control_px[i] = if (size != .unset) metrics.control(size) * metrics.scale else control_px[p];
+        // 字重、行高、字体：没写就继承父节点（按钮的文字叶子拿到按钮根上写的 medium）
+        const tx = node.props.text;
+        const ps = text_style[p];
+        text_style[i] = .{
+            .size = font_px[i],
+            .weight = if (tx.weight != .unset) tx.weight else ps.weight,
+            .line_height = if (tx.line_height != .unset) metrics.line_height.get(tx.line_height) else ps.line_height,
+            .family = if (tx.family != .unset) tx.family else ps.family,
+        };
     }
 
     // 跨帧复用：子树散列和上一帧同一个 id 的一样，就接着用它的缓存和布局。
@@ -263,6 +285,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         h.update(std.mem.asBytes(&metrics.size_rem));
         h.update(std.mem.asBytes(&metrics.control_em));
         h.update(std.mem.asBytes(&metrics.min_target));
+        h.update(std.mem.asBytes(&metrics.line_height));
         break :blk h.final();
     };
     var i_rev: usize = n + 1;
@@ -285,6 +308,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&control_px[i]));
             h.update(std.mem.asBytes(&rem_px[i]));
             h.update(std.mem.asBytes(&nowrap[i]));
+            h.update(std.mem.asBytes(&text_style[i]));
             if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
         }
         for (children[child_start[i]..child_start[i + 1]]) |c| h.update(std.mem.asBytes(&hashes[c]));
@@ -340,7 +364,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 unrounded[i] = m.unrounded;
             };
         }
-        var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .font_px = font_px, .nowrap = nowrap, .caches = caches, .unrounded = unrounded, .final = final };
+        var tr: Tree = .{ .core = core, .metrics = metrics, .text = text, .arena = a, .child_start = child_start, .children = children, .styles = styles, .text_style = text_style, .nowrap = nowrap, .caches = caches, .unrounded = unrounded, .final = final };
         try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
         layout.roundLayout(&tr, root);
 
@@ -394,7 +418,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (stale.items) |id| _ = core.scroll_offsets.remove(id);
     const text_leaf = try a.alloc(bool, n);
     for (text_leaf, 0..) |*b, i| b.* = child_start[i + 1] == child_start[i];
-    return .{ .boxes = boxes, .font_px = font_px[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics) };
+    return .{ .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics) };
 }
 
 /// 浮层靠锚点放：按 placement 摆在锚点旁边（隔 gap），放不下就翻到对面，再挪进视口里。
@@ -612,10 +636,10 @@ const CountingText = struct {
     var calls: usize = 0;
     /// 量“OK”（按钮文字）的次数
     var ok_calls: usize = 0;
-    fn measure(ctx: *anyopaque, text: []const u8, font_px: f32, w: t.Weight, mw: ?f32) lt.Size(f32) {
+    fn measure(ctx: *anyopaque, text: []const u8, style: TextStyle, mw: ?f32) lt.Size(f32) {
         calls += 1;
         if (std.mem.eql(u8, text, "OK")) ok_calls += 1;
-        return FixedText.measure(ctx, text, font_px, w, mw);
+        return FixedText.measure(ctx, text, style, mw);
     }
     pub const backend: TextBackend = .{ .ctx = &FixedText.dummy, .measure_fn = measure, .draw_fn = FixedText.draw };
 };
