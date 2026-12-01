@@ -149,7 +149,7 @@ test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激�
     try std.testing.expectEqualStrings("玄武岩", form.name.items);
     // 有字了才出现清除按钮
     try h.frame();
-    try expectEqual(@as(usize, 1), h.count(.{ .component = "button", .part = "root", .text = "清除" }));
+    try expectEqual(@as(usize, 1), h.count(.{ .component = "button", .part = "root", .text = "清空" }));
 
     // Tab：输入框 → 清除 → 保存；空格等于点击
     try h.press(.tab);
@@ -158,7 +158,7 @@ test "无头测试：点按钮、点输入框打字、Tab 到按钮用空格激�
     try h.press(.space);
     try expectEqual(@as(u32, 2), form.saved);
 
-    try h.click(.{ .component = "button", .text = "清除" });
+    try h.click(.{ .component = "button", .text = "清空" });
     try expectEqual(@as(usize, 0), form.name.items.len);
 }
 
@@ -322,7 +322,7 @@ test "部件透传到子组件：输入框的 clear 是 Button，能一路改到
             });
         }
     }.f);
-    const clear = find(&g, "button", "root", "清除").props;
+    const clear = find(&g, "button", "root", "清空").props;
     try expectEqual(ui.Color.danger_text, clear.look.foreground); // 调用方：tone = danger（组件默认 ghost）
     try expectEqual(ui.Color.transparent, clear.look.background); // 组件给的默认：ghost
     try expectEqual(ui.Space.xs, clear.layout.padding.get(.left)); // 输入框配方里 clear 部件的 Div 盖过主题的 sm

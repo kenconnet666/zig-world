@@ -26,13 +26,14 @@ pub const copy_button = @import("base/copy_button.zig");
 pub const badge = @import("base/badge.zig");
 pub const kbd = @import("base/kbd.zig");
 pub const code = @import("base/code.zig");
+pub const table = @import("data/table.zig");
 pub const code_block = @import("base/code_block.zig");
 pub const table_of_contents = @import("table_of_contents.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -48,7 +49,7 @@ pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
     .close = "关闭",
-    .clear = "清除",
+    .clear = "清空",
     .loading = "加载中",
     .expand = "展开",
     .collapse = "收起",
@@ -114,11 +115,15 @@ pub const Gui = struct {
     pub const copyButton = @import("base/copy_button.zig").copyButton;
     pub const copyButtonNamed = @import("base/copy_button.zig").copyButtonNamed;
     pub const closeButton = @import("base/close_button.zig").closeButton;
+    pub const clearButton = @import("base/close_button.zig").clearButton;
     pub const badge = @import("base/badge.zig").badge;
     pub const kbd = @import("base/kbd.zig").kbd;
     pub const code = @import("base/code.zig").code;
     pub const paragraph = @import("base/text.zig").paragraph;
     pub const prose = @import("base/text.zig").prose;
+    pub const table = @import("data/table.zig").table;
+    pub const tableHeaderCell = @import("data/table.zig").tableHeaderCell;
+    pub const tableCell = @import("data/table.zig").tableCell;
     pub const codeBlock = @import("base/code_block.zig").codeBlock;
     pub const icon = @import("base/icon.zig").icon;
     pub const spinner = @import("base/spinner.zig").spinner;
@@ -219,5 +224,6 @@ test {
     _ = badge;
     _ = kbd;
     _ = code;
+    _ = table;
     _ = text;
 }
