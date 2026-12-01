@@ -1,7 +1,6 @@
 //! 构建脚本。开发构建用自带后端（增量编译要它），发布构建走 LLVM；开发时用 `zig build <步骤> -fincremental --watch`，
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
-const recast_build = @import("third_party/recastnavigation/build_recast.zig");
 const Module = std.Build.Module;
 const Import = Module.Import;
 
@@ -62,22 +61,7 @@ fn imp(name: []const u8, m: *Module) Import {
     return .{ .name = name, .module = m };
 }
 
-/// 导航对照层的模块：C++ 版 recastnavigation 的库、C 包装、FastLZ、演示网格（对照测试和基准共用）
-fn navOracleModule(c: Build, root: []const u8, navigation: *Module, core: *Module, recast_lib: *std.Build.Step.Compile) *Module {
-    const b = c.b;
-    const m = c.module(root, &.{ imp("navigation", navigation), imp("core", core) });
-    m.link_libcpp = true;
-    recast_build.configure(b, m);
-    m.addCSourceFile(.{ .file = b.path("src/navigation/oracle/oracle.cpp"), .flags = recast_build.cxx_flags });
-    // TileCache 对照用的 FastLZ（RecastDemo 的压缩器）
-    m.addIncludePath(b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz"));
-    m.addCSourceFile(.{ .file = b.path("third_party/recastnavigation/RecastDemo/Contrib/fastlz/fastlz.c"), .flags = &.{"-ffp-contract=off"} });
-    m.linkLibrary(recast_lib);
-    addNavDemoMeshes(b, m);
-    return m;
-}
-
-/// RecastDemo 的三个演示网格（`@embedFile("dungeon.obj")` 这样用；导航的回归快照和对照层用）
+/// RecastDemo 的三个演示网格（`@embedFile("dungeon.obj")` 这样用；导航的回归快照和基准用）
 fn addNavDemoMeshes(b: *std.Build, m: *Module) void {
     for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
         m.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });
@@ -181,14 +165,9 @@ pub fn build(b: *std.Build) void {
     const navigation = c.lib("navigation", "src/navigation/root.zig", &.{imp("core", core)}, "只跑导航的测试").module;
     addNavDemoMeshes(b, navigation);
 
-    // navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照、比速度（src/navigation/oracle/），移植完成后删。
-    // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
-    const recast_lib = recast_build.library(b, c.target);
-    const nav_oracle = navOracleModule(c, "src/navigation/oracle/root.zig", navigation, core, recast_lib);
-    const run_nav_oracle = b.addRunArtifact(b.addTest(.{ .root_module = nav_oracle, .filters = c.test_filters, .use_llvm = true, .use_lld = true }));
-    b.step("test-navigation-oracle", "导航和 C++ 版 recastnavigation 的对照测试").dependOn(&run_nav_oracle.step);
-    const nav_bench = b.addExecutable(.{ .name = "navigation-bench", .root_module = navOracleModule(c, "src/navigation/oracle/bench.zig", navigation, core, recast_lib), .use_llvm = true, .use_lld = true });
-    _ = c.run("bench-navigation", nav_bench, "导航和 C++ 版同输入比速度（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
+    const nav_bench = c.module("src/navigation/bench.zig", &.{ imp("navigation", navigation), imp("core", core) });
+    nav_bench.link_libc = true;
+    _ = c.run("bench-navigation", c.exe("navigation-bench", nav_bench), "导航的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
 
     // ─── SIMD 和 ECS 存储的实测（tools/bench/simd_ecs.zig） ───
     _ = c.run("bench-ecs", c.exe("simd-ecs", c.module("tools/bench/simd_ecs.zig", &.{})), "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）", .{});

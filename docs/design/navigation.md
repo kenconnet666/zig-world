@@ -24,7 +24,7 @@
 | 全用 f32 | 同样 f32 | 导航的精度够；和 C++ 版对照时能逐位比 |
 | `rcContext`（日志、计时的虚函数） | 去掉日志；计时用可选的回调（阶段名 + 时长，N5 做性能时加） | 出错走 Zig 的错误；计时只在需要时开 |
 | 位域（区间高 13 位、连接 24 位……） | 普通字段，取值范围不变 | 好读；内存多一点不要紧（N5 量过再定要不要压） |
-| 不稳定的 `qsort`（轮廓的洞、BV 树的划分） | 稳定排序 | 结果和平台无关。BV 树里坐标相同的多边形很常见，对照层把 C++ 版的 `qsort` 也换成稳定排序（oracle.cpp）才逐位一致 |
+| 不稳定的 `qsort`（轮廓的洞、BV 树的划分） | 稳定排序 | 结果和平台无关。BV 树里坐标相同的多边形很常见，对照时把 C++ 版的 `qsort` 也换成稳定排序才逐位一致 |
 | `rcAlloc` / `dtAlloc` 全局分配函数 | 每个函数显式传分配器 | 和引擎一致 |
 | `dtStatus`（失败位 + 细节位，混在返回值里） | 失败是 Zig 错误（`InvalidParam`、`Failed`）；「缓冲区不够」「节点用完」「结果不完整」放进结果的 `Detail` | 不会忘了检查失败 |
 | 输出参数是指针 + 容量 + 数量指针 | 输出缓冲区是切片（容量就是长度），数量在返回的结果里；向量是 `[3]f32` 值 | 好用，不会越界 |
@@ -76,7 +76,7 @@
 ## 进度
 
 - **N1 Recast 完成**（2026-12-01）：`src/navigation/recast/` 九个组件文件（heightfield、rasterization、filter、area、region、contour、mesh、mesh_detail、layers），
-  `recast/root.zig` 是对外接口。对照（`zig build test-navigation-oracle`）：三个演示网格 × 三种分区，整网格和
+  `recast/root.zig` 是对外接口。对照（C++ 对照层，N5 已删）：三个演示网格 × 三种分区，整网格和
   32 格瓦片（带边框，和 Sample_TileMesh 一样）两种建法，高度场区间、紧凑高度场（格、区间、区域类型、距离场、区域）、轮廓、
   多边形网格、细节网格（f32 逐位）、高度场分层全部和 C++ 版一致。
 - **N2 Detour 完成**（2026-12-01）：`src/navigation/detour/`：common（向量和几何）、node（节点池、开放表）、nav_mesh（瓦片、连接、
@@ -100,7 +100,8 @@
  （多边形数随障碍变，比如 dungeon 142 → 157 → 154）。集成测试：小场景的地面和桥两层入缓存，放盒子堵路后路径绕远、去掉后恢复。
 - **N5 性能和建网格的流程**（2026-12-01）：`pipeline.zig`（见上面的取舍），对照里三个演示网格 × 三种分区、
   300 多个瓦片的数据和 C++ 版全部三角形建的逐字节一致；串行和并行建出的网格逐字节一样。
-  基准（`zig build bench-navigation -Doptimize=ReleaseFast`，两边同输入、都用 C 的 malloc，5 次中位数，毫秒；并行 18 线程）：
+  删对照层前和 C++ 版同输入比的基准（ReleaseFast，两边都用 C 的 malloc，5 次中位数，毫秒；并行 18 线程；
+  找路和群体用的是带离网连接的 nav_test）：
 
   | 用例 | Zig | C++ | Zig / C++ |
   |---|---|---|---|
@@ -114,12 +115,18 @@
   串行建瓦片快在分桶（C++ 版每个瓦片遍历全部三角形）。VTune（`vtune -collect hotspots -knob sampling-mode=sw -- navigation-bench.exe 整网格`）
   看整网格：两边的热点一一对应（细节网格的 distPtTri / completeFacet / distToTriMesh、光栅化的 dividePoly、区域生长），
   每项 Zig 都不慢，单线程再快要改算法（自己定的：不做，并行已经拿到大头）。
+  pipeline 还有 `buildTileLayers`（TileCache 的分层，压缩后和 C++ 版自己的分层逐字节一致）、`tileCacheParams`。
+  之后删了 C++ 对照层和 C++ 构建；删前在三个演示网格上把建瓦片、查询、群体、TileCache 的结果记成哈希
+ （`tests/snapshot.zig`）。纯 Zig 的基准是 `zig build bench-navigation -Doptimize=ReleaseFast`（`bench.zig`），删完时的数（毫秒，
+  18 线程）：建瓦片网格 ×3 串行 183、并行 19；找路 + 拉直 1 万对 139；群体 100 个 600 帧 382；TileCache 分层 + 建全部 +
+  32 个障碍 ×3 106（比上表多了分层）。找路和群体改用 pipeline 建的 nav_test（没有离网连接），数和上表不直接可比。
 
 ## 对照
 
 和 Manifold 一样：上游源码拷进 `third_party/recastnavigation`（见其 UPSTREAM.md），移植期间用 Zig 构建系统编成静态库、
-包一层 C 接口放在 `src/navigation/oracle/`，同样的输入两边各算一遍比结果；编译参数 `-ffp-contract=off`（和 Zig 一样不合并乘加），
-这样 f32 的结果能逐位比。移植完删对照层和 C++ 构建，删之前生成一组回归快照。
+包一层 C 接口（当时的 `src/navigation/oracle/`），同样的输入两边各算一遍比结果；编译参数 `-ffp-contract=off`
+（和 Zig 一样不合并乘加），这样 f32 的结果能逐位比。N5（2026-12-01）删了对照层和 C++ 构建，上游源码留作参考；
+之后靠 `tests/snapshot.zig` 的回归快照（删前算的哈希）发现结果变化。
 
 ## 目录
 
@@ -127,10 +134,11 @@
 src/navigation/
   root.zig        对外接口和测试入口
   pipeline.zig    从三角形建导航网格的整个流程（按瓦片、三角形分桶、并行）
-  tests/          集成测试：scene.zig（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）
+  bench.zig       基准（bench-navigation）
+  tests/          集成测试：scene.zig（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）、
+                  snapshot.zig（演示网格上的回归快照）、testutil.zig（演示网格、读 OBJ、LCG；对外是 `navigation.testing`）
   recast/         建导航网格（每个上游源文件一个组件文件）
   detour/         导航网格和查询（common、node、nav_mesh、builder、query）
   crowd/          群体（proximity_grid、path_queue、local_boundary、path_corridor、obstacle_avoidance、crowd）
   tile_cache/     动态障碍（fastlz、layer、layer_mesh、tile_cache）
-  oracle/         C++ 版对照层（移植完删）：oracle.cpp（C 包装）、common / recast / detour / crowd / tile_cache.zig（对照测试）、bench.zig（和 C++ 比速度）
 ```
