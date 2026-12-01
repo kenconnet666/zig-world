@@ -292,6 +292,7 @@ const Diff = struct {
         tolerance: u8 = 40,
         cell: u16 = 16,
         regions: u16 = 12,
+        region: ?[]const u8 = null,
     }, Common);
     pub const positional = .{"page"};
     pub const docs = .{
@@ -302,6 +303,7 @@ const Diff = struct {
         .tolerance = "一个通道差多少以内算相同（0～255）",
         .cell = "统计区域的格子大小（物理像素）",
         .regions = "最多列出几块区域",
+        .region = "只比这一块（x,y,w,h，逻辑像素）：看细节时用，三联图和单图都只有这一块",
     };
     pub const common_docs = ui_common_docs;
     pub fn run(c: *Ctx, a: Args) !void {
@@ -345,13 +347,34 @@ const Diff = struct {
             return error.SizeMismatch;
         }
 
-        const ours = try render(c, s, w, h);
-        const r = try image_diff.compare(c.gpa, .{ .width = w, .height = h, .rgba = ours }, .{ .width = w, .height = h, .rgba = theirs.rgba }, a.tolerance, a.cell);
+        const full_ours = try render(c, s, w, h);
+        // 只比一块：两边都裁到这一块（物理像素），区域坐标仍按整页报
+        var area: [4]u32 = .{ 0, 0, w, h };
+        if (a.region) |spec| {
+            var it = std.mem.splitScalar(u8, spec, ',');
+            for (&area) |*v| {
+                const part = it.next() orelse return error.BadRegion;
+                const lv = try std.fmt.parseFloat(f32, std.mem.trim(u8, part, " "));
+                v.* = @intFromFloat(@max(@round(lv * a.scale), 0));
+            }
+            area[0] = @min(area[0], w - 1);
+            area[1] = @min(area[1], h - 1);
+            area[2] = @max(@min(area[2], w - area[0]), 1);
+            area[3] = @max(@min(area[3], h - area[1]), 1);
+        }
+        const ours = try crop(c.arena, full_ours, w, area);
+        const ref = try crop(c.arena, theirs.rgba, w, area);
+        const r = try image_diff.compare(c.gpa, .{ .width = area[2], .height = area[3], .rgba = ours }, .{ .width = area[2], .height = area[3], .rgba = ref }, a.tolerance, a.cell);
         defer image_diff.deinit(r, c.gpa);
-        try writePng(c, a.out, r.triptych_width, h, r.triptych);
-        // 我们这边也单独存一张（三联图太宽，看细节时和 .ref.png 并排看）
-        const ours_path = try std.fmt.allocPrint(c.arena, "{s}.ours.png", .{a.out[0 .. std.mem.lastIndexOf(u8, a.out, ".png") orelse a.out.len]});
-        try writePng(c, ours_path, w, h, ours);
+        for (r.regions) |*g| {
+            g.x += area[0];
+            g.y += area[1];
+        }
+        try writePng(c, a.out, r.triptych_width, area[3], r.triptych);
+        // 两边也各存一张（三联图太宽，看细节时并排看）
+        const stem = a.out[0 .. std.mem.lastIndexOf(u8, a.out, ".png") orelse a.out.len];
+        try writePng(c, try std.fmt.allocPrint(c.arena, "{s}.ours.png", .{stem}), area[2], area[3], ours);
+        if (a.region != null) try writePng(c, try std.fmt.allocPrint(c.arena, "{s}.theirs.png", .{stem}), area[2], area[3], ref);
         const pct = @as(f64, @floatFromInt(r.differing)) * 100 / @as(f64, @floatFromInt(r.total));
         try c.out.print("{s}  我们 | 对面（{s}）| 差异\n", .{ a.out, ref_path });
         try c.out.print("不同的像素 {d} / {d}（{d:.2}%），{d} 块区域\n", .{ r.differing, r.total, pct, r.regions.len });
@@ -393,6 +416,13 @@ fn render(c: *Ctx, s: *Scene, w: u32, h: u32) ![]u8 {
     return rgba;
 }
 
+/// 从整幅 RGBA（宽 stride 像素）里裁出 x,y,w,h 这一块
+fn crop(a: std.mem.Allocator, rgba: []const u8, stride: u32, area: [4]u32) ![]u8 {
+    const out = try a.alloc(u8, @as(usize, area[2]) * area[3] * 4);
+    for (0..area[3]) |yy| @memcpy(out[yy * area[2] * 4 ..][0 .. area[2] * 4], rgba[((area[1] + yy) * stride + area[0]) * 4 ..][0 .. area[2] * 4]);
+    return out;
+}
+
 fn writePng(c: *Ctx, path: []const u8, w: u32, h: u32, rgba: []const u8) !void {
     const png = try core.png.encode(c.gpa, w, h, rgba);
     defer c.gpa.free(png);
@@ -422,7 +452,6 @@ const Scene = struct {
     gpa: std.mem.Allocator,
     fonts: platform.FontList,
     library: text.Library,
-    chain: text.Chain,
     canvas: gfx2d.Canvas,
     simple: ui.SimpleText,
     loaded: ?*kit.LoadedTheme = null,
@@ -442,9 +471,8 @@ const Scene = struct {
         s.scale = o.scale;
         s.fonts = try platform.systemFonts(gpa);
         s.library = .init(gpa, c.io);
-        s.chain = try s.library.addChain(gpa, &text.default_ui_chain, &s.fonts);
         s.canvas = .init(gpa);
-        s.simple = .init(gpa, &s.library, s.chain, &s.canvas);
+        s.simple = try .init(gpa, &s.library, &s.fonts, &s.canvas);
         s.default_theme = .{};
         s.loaded = null;
         const scheme: ui.Scheme = if (o.dark) .dark else .light;
@@ -484,7 +512,6 @@ const Scene = struct {
         if (s.loaded) |l| l.destroy();
         s.simple.deinit();
         s.canvas.deinit();
-        s.chain.deinit(s.gpa);
         s.library.deinit();
         s.fonts.deinit();
         s.gpa.destroy(s);
@@ -541,9 +568,11 @@ const Scene = struct {
             try put(&out, a, "border-" ++ corner[0] ++ "-radius", "{d}px", .{px(@field(radii, corner[1]), k)});
         }
         try put(&out, a, "font-size", "{d}px", .{px(arr.font_px[i], k)});
-        // 继承的：沿祖先找第一个写了的（同 CSS 的继承）
-        const weight = inherited(nodes, i, "weight");
-        try put(&out, a, "font-weight", "{d}", .{@as(u32, switch (weight) {
+        // 继承的字重、行高、字体：取排版算好的（和文字后端量、画用的是同一份）
+        const ts = arr.text_style[i];
+        try put(&out, a, "line-height", "{d}px", .{px(ts.size * ts.line_height, k)});
+        try out.put(a, "font-family", if (ts.family == .mono) "mono" else "ui");
+        try put(&out, a, "font-weight", "{d}", .{@as(u32, switch (ts.weight) {
             .unset, .regular => 400,
             .medium => 500,
             .semibold => 600,
