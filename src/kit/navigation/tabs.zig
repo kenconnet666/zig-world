@@ -89,7 +89,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             },
             // 浅色底：像分段控件
             .soft = .{
-                .list = .{ .layout = .{ .gap = .xs, .padding = .{ .all = .xs } }, .look = .{ .radius = .{ .all = .md }, .background = .fill } },
+                // 按内容宽（下划线样式的分隔线要铺满整行，浅色底不用）
+                .list = .{ .layout = .{ .gap = .xs, .padding = .{ .all = .xs }, .align_self = .start }, .look = .{ .radius = .{ .all = .md }, .background = .fill } },
                 .tab = .{ .states = .{ .selected = .{ .background = .surface, .shadow = .sm } } },
             },
         },
@@ -115,6 +116,15 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const Self = @This();
 
+/// 写自己内容的标签：`defer s.end()`
+pub const TabScope = struct {
+    el: ui.El(Self),
+    response: ui.Response,
+    pub fn end(s: TabScope) void {
+        s.el.close();
+    }
+};
+
 /// 一项标签的选项
 pub const Tab = struct {
     disabled: bool = false,
@@ -133,21 +143,27 @@ pub fn Tabs(comptime T: type) type {
 
         /// 一个标签；changed 表示这一帧切换到了它
         pub fn tab(t: *Me, label: []const u8, v: T, o: Tab) ui.Response {
-            const list = t.list orelse return .{ .id = 0 };
+            const s = t.tabScope(label, v, o) orelse return .{ .id = 0 };
+            // 有图标时图标和文字是孩子（没有时标签自己就是文字）
+            if (o.icon) |ic| {
+                s.el.vectorLeaf(.icon, ic, null);
+                s.el.leaf(.label, label);
+            }
+            s.el.close();
+            return s.response;
+        }
+
+        /// 标签里放自己的内容（文字加计数徽标）：label 是读屏名称，内容写在作用域里、横排
+        pub fn tabScope(t: *Me, label: []const u8, v: T, o: Tab) ?TabScope {
+            const list = t.list orelse return null;
             _ = t.g.core.key(@as(u64, t.count) + 1);
             t.count += 1;
             const selected = std.meta.eql(t.value.*, v);
             const el = list.child(.tab, label);
-            defer el.close();
             el.setDisabled(o.disabled);
             el.setFlags(.{ .selected = selected });
             // 整组一个 Tab 位置：当前标签
             el.patchRoot(&.{ .a11y = .{ .selected = if (selected) .yes else .no }, .input = .{ .tab_stop = if (selected) .unset else .skip } });
-            // 有图标时图标和文字是孩子（没有时标签自己就是文字）
-            if (o.icon) |ic| {
-                el.vectorLeaf(.icon, ic, null);
-                el.leaf(.label, label);
-            }
             var r = el.response();
             const in = t.g.input();
             // 点击、或方向键把焦点移过来（automatic）都切换
@@ -155,7 +171,7 @@ pub fn Tabs(comptime T: type) type {
                 t.value.* = v;
                 r.changed = true;
             }
-            return r;
+            return .{ .el = el, .response = r };
         }
 
         /// 当前标签的面板（不是当前的返回 null，里面的界面代码不执行）

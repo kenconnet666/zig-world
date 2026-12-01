@@ -121,7 +121,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [~] | Tooltip | `overlay/Tooltip.tsx` | 延迟、暖启动、按下隐藏、离开留 0.1 秒、不可用仍可聚焦的按钮也显示 | 文档站按钮页「不可用」一节和对面位置、大小一致（349,492 117×26）；Esc 只关最上面的一层（`Core.takeEscape`）；箭头（arrow）；未做：aria-describedby |
 | [ ] | Popconfirm | `overlay/Popconfirm.tsx` | 删除前确认 | |
 | [ ] | 命令和快捷键、CommandPalette | `utils/dom/hotkeys.ts`、`overlay/CommandPalette.tsx`、`utils/data/history.ts` | 一份命令表给菜单、工具栏、命令面板、MCP 共用 | |
-| [ ] | Tabs | `navigation/Tabs.tsx` | 可关闭、溢出滚动、拖动排序 | |
+| [~] | Tabs | `navigation/Tabs.tsx` | 可关闭、溢出滚动、拖动排序 | 已做：line / soft、横排 / 竖排、方向键移动并切换、整组一个 Tab 位置、图标、tabScope；标签尺寸同对面（高 32、间距 md）；文档站页三节（视口差 5.96%）；未做：可关闭 / 新建 / 拖动、滚动按钮、下划线滑动、manual |
 | [ ] | Toolbar | `navigation/Toolbar.tsx` | 方向键漫游；嵌套的 ToggleGroup 并入漫游（vue-tsx-pro 的已知局限，这边一开始就做对） | |
 | [ ] | Breadcrumb | `navigation/Breadcrumbs.tsx` | 折叠 | |
 | [ ] | NavList、NavSection、NavItem（文档站要用） | `navigation/NavList.tsx` | 当前页、分组、紧凑 | 做了 NavList / NavSection / NavItem（`kit/nav_list.zig`）：项高是控件高度、内边距 md、字重 medium、平时次要色，当前页品牌色浅底；文档站侧栏和对面逐像素比过位置。写法不同：当前页由使用方给（没有路由）。未做：NavGroup、紧凑、角标、滚到当前项、省略号 |
