@@ -22,6 +22,7 @@ const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const button = @import("../base/button.zig");
 const field_mod = @import("field.zig");
+const toolbar = @import("../navigation/toolbar.zig");
 
 pub const Part = enum {
     root,
@@ -67,9 +68,10 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .item = .{},
     },
     .variants = .{
+        // 方向键的范围由组件设（在工具栏里时不设，并入工具栏）
         .orientation = .{
-            .horizontal = .{ .root = .{ .input = .{ .arrow_nav = .horizontal } } },
-            .vertical = .{ .root = .{ .layout = .{ .direction = .column }, .input = .{ .arrow_nav = .vertical } } },
+            .horizontal = .{},
+            .vertical = .{ .root = .{ .layout = .{ .direction = .column } } },
         },
         .size = ui.axisTable(Part, .root, "text", "size", Size),
     },
@@ -92,6 +94,8 @@ pub const ToggleGroup = struct {
     required: bool,
     disabled: bool,
     readonly: bool,
+    /// 在工具栏里：方向键和 Tab 位置交给工具栏
+    in_toolbar: bool,
     count: u32 = 0,
 
     /// 单选的一项：按下时 value == v；点了把 value 设成 v（可空且不 required 时再点弹起）。返回这一帧改了没有
@@ -148,28 +152,21 @@ pub const ToggleGroup = struct {
     }
 
     /// 整组一个 Tab 位置（漫游焦点）：焦点在组里就是焦点所在的项（方向键移到哪，Tab 出去再回来就在哪），
-    /// 否则是第一个按下的项，都没有就是第一项；其余的不进 Tab 顺序
+    /// 否则是第一个按下的项，都没有就是第一项；在工具栏里时交给工具栏统一管
     pub fn end(grp: ToggleGroup) void {
-        const core = &grp.g.core;
-        const nodes = core.nodes.items;
-        const root = grp.el.index;
-        const focused = core.input.focused;
-        var stop: ?usize = null;
-        var pressed: ?usize = null;
-        var first: ?usize = null;
-        for (nodes[root + 1 ..], root + 1..) |n, i| {
-            if (n.parent != root) continue;
-            if (first == null) first = i;
-            if (focused != 0 and n.id == focused) stop = i;
-            if (pressed == null and n.props.a11y.checked == .yes) pressed = i;
-        }
-        const keep = stop orelse pressed orelse first;
-        for (nodes[root + 1 ..], root + 1..) |*n, i| {
-            if (n.parent != root or i == keep) continue;
-            const d = core.arena().create(ui.Div) catch @panic("OOM");
-            d.* = n.props.*;
-            d.input.tab_stop = .skip;
-            n.props = d;
+        if (!grp.in_toolbar) {
+            const core = &grp.g.core;
+            const nodes = core.nodes.items;
+            const root = grp.el.index;
+            var pressed: ?u64 = null;
+            var i: usize = root + 1;
+            while (i < nodes.len and nodes[i].depth > nodes[root].depth) : (i += 1) {
+                if (nodes[i].props.a11y.checked == .yes) {
+                    pressed = nodes[i].id;
+                    break;
+                }
+            }
+            _ = toolbar.rovingStops(core, root, pressed);
         }
         grp.el.close();
     }
@@ -178,9 +175,15 @@ pub const ToggleGroup = struct {
 pub fn toggleGroup(g: *Gui, label: []const u8, o: Props) ToggleGroup {
     const m = g.resolve(@This(), o);
     const fs = field_mod.stateOf(g);
-    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
-    el.patchRoot(&.{ .a11y = .{ .label = label } });
+    const look = ui.lookOf(Look, m);
+    const in_toolbar = g.core.inject(toolbar.InToolbar) != null;
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    el.patchRoot(&.{
+        .a11y = .{ .label = label },
+        .input = .{ .arrow_nav = if (in_toolbar) .unset else if (look.orientation == .vertical) .vertical else .horizontal },
+    });
     return .{
+        .in_toolbar = in_toolbar,
         .g = g,
         .el = el,
         .required = m.required orelse fs.required,
