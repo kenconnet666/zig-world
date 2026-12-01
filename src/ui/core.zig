@@ -85,6 +85,8 @@ pub const Input = struct {
     /// 指针这一帧刚按下（不在滚动条上）和按到的节点连同祖先的 id（上一帧的树，从里到外）：浮层判断点在了外面用（`pressedOutside`）
     press_started: bool = false,
     press_path: []const u64 = &.{},
+    /// 焦点是这一帧按方向键移过来的（单选组：方向键移到哪个就选哪个，Tab 进来不选，同原生 radio）
+    focus_by_arrow: bool = false,
     /// Esc 按下：组件不直接看它，用 `Core.takeEscape` 问是不是轮到自己（只有最上面的浮层收到）
     escape: bool = false,
 

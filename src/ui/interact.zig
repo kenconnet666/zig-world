@@ -156,10 +156,12 @@ pub const Interaction = struct {
             s.focused = keys.focus;
             s.focus_visible = true;
         }
+        var by_arrow = false;
         if ((keys.arrow[0] != 0 or keys.arrow[1] != 0) and s.focused != 0) {
             if (arrowNext(core, arranged, s.focused, keys.arrow)) |id| {
                 s.focused = id;
                 s.focus_visible = true;
+                by_arrow = true;
             }
         }
         if (arranged) |a| if (p.scroll != 0 or p.scroll_x != 0) {
@@ -226,7 +228,7 @@ pub const Interaction = struct {
         }
         if (keys.activate != 0) clicked = keys.activate;
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len] };
+        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow };
     }
 };
 
@@ -265,9 +267,15 @@ fn pathOf(core: *const Core, i: u32, out: []u64) usize {
     return k;
 }
 
+/// 能聚焦（点击、方向键、程序都能把焦点移过来）
 fn focusable(n: *const core_mod.Node) bool {
     const inp = n.props.input;
-    return inp.focusable == .on and inp.tab_stop != .skip and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
+    return inp.focusable == .on and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
+}
+
+/// 在 Tab 顺序里：tab_stop = skip 的能聚焦但 Tab 不停（同 tabindex=-1：单选组里没选中的项、工具栏里的漫游焦点）
+fn tabbable(n: *const core_mod.Node) bool {
+    return focusable(n) and n.props.input.tab_stop != .skip;
 }
 
 /// 方向键导航：焦点节点最近的设了 arrow_nav 的祖先是导航范围，在它里面的可聚焦节点间移动。
@@ -342,7 +350,7 @@ fn tabNext(core: *const Core, current: u64, dir: i2) u64 {
         cur_key = tabKey(n, i);
     };
     for (nodes, 0..) |*n, i| {
-        if (!focusable(n)) continue;
+        if (!tabbable(n)) continue;
         const k = tabKey(n, i);
         // 绕回去时用的：往前是最小的，往后是最大的
         if (first == null or (if (dir > 0) k < first.?.key else k > first.?.key)) first = .{ .key = k, .id = n.id };
