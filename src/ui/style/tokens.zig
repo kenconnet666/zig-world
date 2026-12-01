@@ -127,6 +127,8 @@ pub const Color = enum(u8) {
     background,
     surface,
     surface_alt,
+    /// 浮起的表面（elevated 卡片、浮层；同 vue-tsx-pro surfaceRaised）
+    surface_raised,
     /// 半透明表面：吸顶的顶栏（页面背景加 80% 不透明，同 vue-tsx-pro surfaceTranslucent）
     surface_translucent,
     fill,

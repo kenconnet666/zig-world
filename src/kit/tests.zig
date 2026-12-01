@@ -23,7 +23,7 @@ const Form = struct {
     saved: u32 = 0,
 
     fn build(g: *kit.Gui, f: *Form) void {
-        const c = g.card(.{ .title = "表单" });
+        var c = g.card(.{ .title = "表单" });
         defer c.end();
         _ = g.textField("名称", &f.name, .{ .clearable = true });
         if (g.button("保存", .{}).clicked) f.saved += 1;
@@ -101,7 +101,7 @@ test "同标签的兄弟（两个没有标签的按钮组）id 不同、跨帧�
     defer g.deinit();
     var h = ui.Harness(kit.Gui, void).init(&g, {}, struct {
         fn f(x: *kit.Gui, _: void) void {
-            const c = x.card(.{ .title = "岩石材质" });
+            var c = x.card(.{ .title = "岩石材质" });
             defer c.end();
             {
                 const group = x.buttonGroup(.{ .variant = .outline, .tone = .neutral });

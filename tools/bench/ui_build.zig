@@ -60,7 +60,7 @@ const log_line = "2026-11-30 12:00:00 [info] 资源加载完成：textures/groun
 const scenarios = [_]Scenario{
     .{ .name = "buttons-1000", .build = struct {
         fn f(u: *kit.Gui, _: *State) void {
-            const c = u.card(.{});
+            var c = u.card(.{});
             defer c.end();
             for (0..1000) |i| _ = u.key(i).button("按钮", .{});
         }
@@ -70,7 +70,7 @@ const scenarios = [_]Scenario{
         .build = struct {
             // 每个按钮外观不同：配方缓存要按 36 种组合各算一次，之后命中
             fn f(u: *kit.Gui, _: *State) void {
-                const c = u.card(.{});
+                var c = u.card(.{});
                 defer c.end();
                 for (0..1000) |i| _ = u.key(i).button("按钮", .{
                     .variant = @fromBackingInt(@intCast(i % 6)),
@@ -85,7 +85,7 @@ const scenarios = [_]Scenario{
         .build = struct {
             // 不虚拟化：一万行都建节点（和 Rust 的同名场景一样）
             fn f(u: *kit.Gui, _: *State) void {
-                const c = u.card(.{});
+                var c = u.card(.{});
                 defer c.end();
                 for (0..10_000) |i| _ = u.key(i).text(log_line, .{});
             }
@@ -113,7 +113,7 @@ const scenarios = [_]Scenario{
     }.f },
     .{ .name = "form-100", .build = struct {
         fn f(u: *kit.Gui, s: *State) void {
-            const c = u.card(.{ .title = "属性" });
+            var c = u.card(.{ .title = "属性" });
             defer c.end();
             for (0..25) |i| {
                 _ = u.key(i).textField("名称", &s.text[i], .{});

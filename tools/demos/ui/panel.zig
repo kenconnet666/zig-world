@@ -148,7 +148,7 @@ pub fn column(g: *kit.Gui) ui.Scope(kit.flex) {
 
 /// 一节示例的作用域：结束时先关示例框再关这一节
 pub const Section = struct {
-    card: ui.Scope(kit.card),
+    card: kit.card.Card,
     outer: ui.Scope(kit.flex),
     pub fn end(s: Section) void {
         s.card.end();
@@ -176,7 +176,7 @@ pub fn example(g: *kit.Gui, title: []const u8, desc: []const u8, comptime Demo: 
     _ = g.heading(2, title, .{ .size = .xl });
     if (desc.len > 0) _ = g.text(desc, .{ .tone = .muted });
     // 卡片：细边框、大圆角，裁掉溢出（对面 Card variant=outline、padding=none）
-    const card = g.card(.{ .variant = .outline, .padding = .none, .layout = .{ .gap = .none, .min_width = .none, .overflow = .clip }, .look = .{ .radius = .{ .all = .lg } } });
+    var card = g.card(.{ .variant = .outline, .padding = .none, .layout = .{ .gap = .none, .min_width = .none, .overflow = .clip }, .look = .{ .radius = .{ .all = .lg } } });
     defer card.end();
     {
         // 效果区：页面底色衬底、字号行高改回界面默认、最小高度 7rem、效果上下居中，内边距 xl

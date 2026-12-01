@@ -54,7 +54,7 @@ const Tip = struct {
 };
 
 pub fn render(st: *State, g: *kit.Gui, force_tip: bool) void {
-    const c = g.card(.{ .title = "岩石材质", .layout = .{ .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
+    var c = g.card(.{ .title = "岩石材质", .layout = .{ .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
     defer c.end();
 
     _ = g.textField("名称", &st.material.name, .{ .placeholder = "输入名称", .clearable = true });
