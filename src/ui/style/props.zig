@@ -298,6 +298,8 @@ pub const Raw = struct {
     /// 宽、高（当前字号的倍数，如复选框的 1.125em）：写了就盖过 layout.width / height（像素的优先）
     width_em: ?f32 = null,
     height_em: ?f32 = null,
+    /// 四边的外边距（上、右、下、左，逻辑像素，可以是负的：标签的下划线压在列表的分隔线上用 -1）：写了就盖过 layout.margin
+    margin_px: ?[4]f32 = null,
     /// 左右内边距（当前字号的倍数，如开关轨道的 0.1875em）：写了就盖过左右的内边距
     padding_x_em: ?f32 = null,
     background_rgba: ?u32 = null,
