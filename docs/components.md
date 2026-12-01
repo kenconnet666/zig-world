@@ -123,7 +123,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Toolbar | `navigation/Toolbar.tsx` | 方向键漫游；嵌套的 ToggleGroup 并入漫游（vue-tsx-pro 的已知局限，这边一开始就做对） | |
 | [ ] | Breadcrumb | `navigation/Breadcrumbs.tsx` | 折叠 | |
 | [ ] | NavList、NavSection、NavItem（文档站要用） | `navigation/NavList.tsx` | 当前页、分组、紧凑 | 做了 NavList / NavSection / NavItem（`kit/nav_list.zig`）：项高是控件高度、内边距 md、字重 medium、平时次要色，当前页品牌色浅底；文档站侧栏和对面逐像素比过位置。写法不同：当前页由使用方给（没有路由）。未做：NavGroup、紧凑、角标、滚到当前项、省略号 |
-| [ ] | TableOfContents、Pager（文档站要用） | `navigation/TableOfContents.tsx`、`Pager.tsx` | 滚动时高亮当前节、点了滚到标题 | |
+| [ ] | TableOfContents、Pager（文档站要用） | `navigation/TableOfContents.tsx`、`Pager.tsx` | 滚动时高亮当前节、点了滚到标题 | TableOfContents 做了（``kit/table_of_contents.zig``）：滚动时高亮当前节、点了滚到那一节、按级别缩进。Pager 未做 |
 | [ ] | ZoomControls | `navigation/ZoomControls.tsx` | 视口、节点图、时间轴共用 | |
 | [ ] | TitleBar（桌面专有） | 没有对应（`patterns/AppShell.tsx` 只参考布局） | 拖动区、最大化按钮的命中测试 | |
 
@@ -137,7 +137,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Collapsible、Accordion | `display/disclosure/Collapsible.tsx`、`Accordion.tsx` | — | |
 | [ ] | Card、Descriptions、Stat | `display/Card.tsx`、`display/data/Descriptions.tsx`、`Stat.tsx` | — | Card 做了（`kit/data/card.zig`）：页头 / 正文 / 页脚三段、分隔线 border_muted、页脚靠结束边横排、正文撑开；surface / outline / elevated / ghost，内边距、圆角默认 lg，padding none 时页头页脚留 sm / md；各段可传部件属性（同 propsHeader / propsFooter）。写法不同：各段按顺序开（`c.header(.{})` …），title 是页头只有一行标题的简写，不开各段时内容直接放在卡片里。未做：extra、loading 骨架、effect。Descriptions、Stat 未做 |
 | [ ] | Image | `display/media/Image.tsx` | 加载占位不跳动、失败重试；不做图集、Lightbox、动图 | |
-| [ ] | DataTable、Table、ColumnTable | `table/DataTable.tsx`、`DataTableView.tsx`、`Table.tsx`、`ColumnTable.tsx`、`ColumnResizer.tsx`、`SelectionBar.tsx` | 列宽、排序、筛选、单元格编辑、虚拟滚动；grid 和 table 两种语义；不做远程分页 | |
+| [ ] | DataTable、Table、ColumnTable | `table/DataTable.tsx`、`DataTableView.tsx`、`Table.tsx`、`ColumnTable.tsx`、`ColumnResizer.tsx`、`SelectionBar.tsx` | 列宽、排序、筛选、单元格编辑、虚拟滚动；grid 和 table 两种语义；不做远程分页。静态 Table 做了（``kit/data/table.zig``）：表头格、单元格按顺序写，surface / ghost、compact / standard / comfortable、列按内容定宽（内核网格的 auto 轨道；富余宽度平均分，HTML 表格按比例分），没有行节点（悬停、斑马纹、吸顶表头用 DataTable） |
 | [ ] | PropertyGrid、Property | `form/PropertyGrid.tsx`、`form/property-types.ts` | 发出"路径 + 值"修改；多选时"多个值"、向量、列表、几种之一、可扩展编辑器、可选字段设回默认值时去掉、Begin / Update / Commit 三段 | |
 | [ ] | JsonViewer（按需） | `display/data/JsonViewer.tsx` | 调试时看数据 | |
 

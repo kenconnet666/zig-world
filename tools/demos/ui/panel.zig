@@ -7,8 +7,8 @@
 //! - 导入语句、示例的源码、属性表都是 Zig 的（`g.button(...)`、`Own` + `docs` 生成的表），内容和长度自然和对面不同；
 //! - 顶栏里没有 easy-query-ts 链接和 GitHub 按钮（对面站点自己的外链）。
 //!
-//! 还是临时的（组件做好换掉）：属性表是 Flex 排的三列文字（等 DataTable / PropsTable）、列宽用了像素宽度（raw）；
-//! 示例框是 Card（等 CodePreview）；顶栏的搜索、主题切换、右侧栏的本页目录还没有（等 CommandPalette、ThemeSwitcher、TableOfContents）。
+//! 还是临时的（组件做好换掉）：示例框是 Card（等 CodePreview）；顶栏的搜索、主题切换还没有（等 CommandPalette、ThemeSwitcher）。
+//! 属性表（propsTable）、说明表（textTable）是组件库的静态 Table 拼的，对应对面 docs-kit 的 PropsTable、TextTable。
 //!
 //! `zig build run-ui-demo -Dhot=true` 时由 plugin.zig 编成 DLL（改了这个模块、组件库的代码，后台增量编译、换库，
 //! 状态按字段名搬过去）；不开热重载时直接编进程序。两种方式都走 `update`。`zw ui` 也用这里的页面（无头、截图、对照）。
