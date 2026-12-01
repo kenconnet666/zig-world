@@ -33,6 +33,9 @@ pub const hover_card = @import("overlay/hover_card.zig");
 pub const menu = @import("overlay/menu.zig");
 pub const dialog = @import("overlay/dialog.zig");
 pub const tabs = @import("navigation/tabs.zig");
+pub const alert = @import("feedback/alert.zig");
+pub const empty = @import("feedback/empty.zig");
+pub const progress = @import("feedback/progress.zig");
 pub const link = @import("base/link.zig");
 pub const avatar = @import("base/avatar.zig");
 pub const choice = @import("input/choice.zig");
@@ -43,7 +46,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, link, avatar, choice, choice.Group, field };
+pub const components = .{ button, button_group, card, text_field, collapsible, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, tabs, alert, empty, progress, link, avatar, choice, choice.Group, field };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -149,6 +152,9 @@ pub const Gui = struct {
     pub const dialog = @import("overlay/dialog.zig").dialog;
     pub const alertDialog = @import("overlay/dialog.zig").alertDialog;
     pub const tabs = @import("navigation/tabs.zig").tabs;
+    pub const alert = @import("feedback/alert.zig").alert;
+    pub const empty = @import("feedback/empty.zig").empty;
+    pub const progress = @import("feedback/progress.zig").progress;
     pub const link = @import("base/link.zig").link;
     pub const avatar = @import("base/avatar.zig").avatar;
     pub const checkbox = @import("input/checkbox.zig").checkbox;
@@ -263,6 +269,9 @@ test {
     _ = menu;
     _ = dialog;
     _ = tabs;
+    _ = alert;
+    _ = empty;
+    _ = progress;
     _ = link;
     _ = avatar;
     _ = @import("input/checkbox.zig");
