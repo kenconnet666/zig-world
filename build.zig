@@ -1,7 +1,6 @@
 //! 构建脚本。开发构建用自带后端（增量编译要它），发布构建走 LLVM；开发时用 `zig build <步骤> -fincremental --watch`，
 //! 不走安装步骤（Windows 上安装步骤复制 exe 很慢，见 docs/environment.md）。
 const std = @import("std");
-const manifold_build = @import("third_party/manifold/build_manifold.zig");
 
 /// Slang 源码 → SPIR-V（一个文件里的所有入口编进同一个模块，入口名保留）
 fn compileShader(b: *std.Build, slangc: []const u8, source: []const u8) std.Build.LazyPath {
@@ -22,7 +21,7 @@ pub fn build(b: *std.Build) void {
     // -Dtest-filter=名字里的一段：只跑名字包含它的测试（可以给多个；物理和数学的测试用）
     const test_filters = b.option([]const []const u8, "test-filter", "只跑名字包含这段文字的测试") orelse &.{};
     // check：只编译不出二进制（没人要产物时编译步骤自动加 -fno-emit-bin），最快。ZLS 看到这个步骤就在保存时跑它，
-    // 编译错误直接作为语言服务器诊断报出来；mat check 默认也跑它。C++ 对照层不在里面（要 LLVM，慢）
+    // 编译错误直接作为语言服务器诊断报出来；mat check 默认也跑它
     const check_step = b.step("check", "只编译纯 Zig 模块的测试，不出二进制、不运行（ZLS 保存时构建用）");
     const check = struct {
         fn add(bb: *std.Build, step: *std.Build.Step, module: *std.Build.Module) void {
@@ -212,23 +211,16 @@ pub fn build(b: *std.Build) void {
     b.step("test-manifold", "只跑 Manifold 的测试").dependOn(&run_manifold_tests.step);
     check(b, check_step, manifold);
 
-    // ─── manifold-oracle：C++ 版 Manifold（third_party/manifold）+ C 包装 + Zig 绑定，和移植版对照（compare.zig），移植完成后删 ───
-    const manifold_lib = manifold_build.library(b, target);
-    const manifold_oracle = b.createModule(.{ .root_source_file = b.path("src/manifold/oracle/compare.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "manifold", .module = manifold }} });
-    manifold_build.configure(b, manifold_oracle);
-    manifold_oracle.addCSourceFile(.{ .file = b.path("src/manifold/oracle/manifold.cpp"), .flags = manifold_build.cxx_flags });
-    manifold_oracle.linkLibrary(manifold_lib);
-    // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
-    const run_manifold_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = manifold_oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
-    b.step("test-manifold-oracle", "只跑 C++ 版 Manifold 对照层的测试").dependOn(&run_manifold_oracle_tests.step);
-    // 基准：同样的操作 C++ 版和 Zig 版各跑几次
-    const manifold_bench_mod = b.createModule(.{ .root_source_file = b.path("src/manifold/oracle/bench.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "manifold", .module = manifold }} });
-    manifold_build.configure(b, manifold_bench_mod);
-    manifold_bench_mod.addCSourceFile(.{ .file = b.path("src/manifold/oracle/manifold.cpp"), .flags = manifold_build.cxx_flags });
-    manifold_bench_mod.linkLibrary(manifold_lib);
-    const run_manifold_bench = b.addRunArtifact(b.addExecutable(.{ .name = "manifold-bench", .root_module = manifold_bench_mod, .use_llvm = true, .use_lld = true }));
+    // 基准（七个典型用例；用 C 的 malloc，和当时比过的 C++ 版一样）
+    const manifold_bench = b.addExecutable(.{
+        .name = "manifold-bench",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/manifold/bench.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{.{ .name = "manifold", .module = manifold }} }),
+        .use_llvm = !self_hosted,
+        .use_lld = !self_hosted,
+    });
+    const run_manifold_bench = b.addRunArtifact(manifold_bench);
     run_manifold_bench.addPassthruArgs();
-    b.step("bench-manifold", "Manifold 的基准，和 C++ 版比（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）").dependOn(&run_manifold_bench.step);
+    b.step("bench-manifold", "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）").dependOn(&run_manifold_bench.step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{
