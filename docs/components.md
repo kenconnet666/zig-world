@@ -115,7 +115,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
 |---|---|---|---|---|
 | [~] | Menu、SubMenu、ContextMenu | `overlay/Menu.tsx`、`ContextMenu.tsx` | 显示快捷键、首字母跳转、子菜单展开收起 | 已做 Menu：普通 / 复选 / 单选项、分隔线、分组标题、危险项、快捷键提示；↓↑ 打开并聚焦第一 / 最后一项、到头绕回、Esc / 点外面 / Tab 关闭；尺寸和对面一致（面板 168、项 159 × 32）；未做：子菜单、typeahead、Home / End、限高滚动、右键菜单、文档站页 |
-| [ ] | Dialog、AlertDialog | `overlay/Dialog.tsx`、`AlertDialog.tsx`、`ModalCore.tsx` | 焦点循环、关闭后还焦点、内嵌按钮是部件 | |
+| [~] | Dialog、AlertDialog | `overlay/Dialog.tsx`、`AlertDialog.tsx`、`ModalCore.tsx` | 焦点循环、关闭后还焦点、内嵌按钮是部件 | 已做：遮罩、模态（背后点不到、Tab 只在里面）、焦点进出、Esc / 遮罩 / 关闭 / 取消关闭、confirm + pending、AlertDialog 焦点在取消；按钮是 Button 子组件；文档站页三节；未做：正文滚动、拖动、命令式、离场动画 |
 | [~] | Popover | `overlay/Popover.tsx` | 定位、翻转、点外面关闭、焦点进出 | 行为同对面（打开时焦点进第一个可聚焦的、Esc 关闭还焦点、点外面关闭、嵌套按节点树），无头测试覆盖；箭头同对面（0.625em 方块转 45°，只画朝外的边）；未做：文档站页、fitHeight |
 | [~] | HoverCard | `overlay/HoverCard.tsx` | 悬停 / 键盘聚焦打开、可移到卡片上、Tab 进卡片 | 开关时机和 Tooltip 共用 overlay/hover_intent.zig（停 0.7 秒、离开 0.3 秒、同组只开一个）；指针按上一帧矩形、键盘焦点按子树判断在不在卡片里；未做：文档站页 |
 | [~] | Tooltip | `overlay/Tooltip.tsx` | 延迟、暖启动、按下隐藏、离开留 0.1 秒、不可用仍可聚焦的按钮也显示 | 文档站按钮页「不可用」一节和对面位置、大小一致（349,492 117×26）；Esc 只关最上面的一层（`Core.takeEscape`）；箭头（arrow）；未做：aria-describedby |
