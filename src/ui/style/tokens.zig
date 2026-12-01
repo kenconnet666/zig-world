@@ -140,6 +140,9 @@ pub const Color = enum(u8) {
     border,
     /// 淡一档的边框：分隔线、卡片里的分区
     border_muted,
+    /// 强调的边框：复选框、单选的外圈，关着的开关轨道（同 vue-tsx-pro borderStrong）；悬停时混进一点正文色
+    border_strong,
+    border_strong_hover,
     text,
     text_muted,
     inverse_surface,

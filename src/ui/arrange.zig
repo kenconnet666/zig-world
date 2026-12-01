@@ -475,14 +475,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             h.update(std.mem.asBytes(&d.look.border.width));
             h.update(std.mem.asBytes(&d.look.border.width_bottom));
             h.update(std.mem.asBytes(&d.look.border.sides));
-            h.update(std.mem.asBytes(&rawBits(d.raw.width_px)));
-            h.update(std.mem.asBytes(&rawBits(d.raw.height_px)));
-            h.update(std.mem.asBytes(&rawBits(d.raw.gap_px)));
-            h.update(std.mem.asBytes(&rawBits(d.raw.min_height_px)));
-            h.update(std.mem.asBytes(&rawBits(d.raw.min_width_em)));
-            h.update(std.mem.asBytes(&rawBits(d.raw.min_width_px)));
-            h.update(std.mem.asBytes(&rawBits(d.raw.max_width_em)));
-            if (d.raw.padding_px) |p| h.update(std.mem.asBytes(&p));
+            hashRaw(&h, &d.raw);
             h.update(std.mem.asBytes(&font_px[i]));
             h.update(std.mem.asBytes(&control_px[i]));
             h.update(std.mem.asBytes(&rem_px[i]));
@@ -702,8 +695,12 @@ fn memoKey(nodes: []const core_mod.Node, i: usize, root: u32) u64 {
     return if (i == root) std.math.maxInt(u64) else nodes[i].id;
 }
 
-fn rawBits(v: ?f32) u32 {
-    return if (v) |x| @bitCast(x) else 0xFFFF_FFFF;
+/// 逃生舱的全部字段进散列（按字段遍历：加字段不用记着来这里补；可空的没写时写一个标记，不碰填充字节）。
+/// 颜色也在里面：不影响排版，多算一次没有坏处
+fn hashRaw(h: *std.hash.Wyhash, raw: *const props.Raw) void {
+    inline for (@typeInfo(props.Raw).@"struct".field_names) |name| {
+        if (@field(raw.*, name)) |v| h.update(std.mem.asBytes(&v)) else h.update("-");
+    }
 }
 
 fn parentOf(node: core_mod.Node, root: u32) u32 {
@@ -721,8 +718,8 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     var s: lt.Style = .{};
     // 逃生舱里的像素宽高优先
     s.size = .{
-        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else dimension(L.width, sz, m),
-        .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else dimension(L.height, sz, m),
+        .width = if (d.raw.width_px) |w| .{ .length = w * m.scale } else if (d.raw.width_em) |e| .{ .length = e * em } else dimension(L.width, sz, m),
+        .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else if (d.raw.height_em) |e| .{ .length = e * em } else dimension(L.height, sz, m),
     };
     s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
     s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
@@ -735,6 +732,10 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     };
     s.padding = edges(lt.LengthPercentage, L.padding, em, m);
     if (d.raw.padding_px) |p| s.padding = .{ .top = .{ .length = p[0] * m.scale }, .right = .{ .length = p[1] * m.scale }, .bottom = .{ .length = p[2] * m.scale }, .left = .{ .length = p[3] * m.scale } };
+    if (d.raw.padding_x_em) |e| {
+        s.padding.left = .{ .length = e * em };
+        s.padding.right = .{ .length = e * em };
+    }
     s.margin = edges(lt.LengthPercentageAuto, L.margin, em, m);
     if (L.position == .absolute) {
         s.position = .absolute;

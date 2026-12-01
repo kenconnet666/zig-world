@@ -625,7 +625,7 @@ pub fn El(comptime C: type) type {
                 .text = text,
                 .vector = v,
                 .props = props_,
-                .flags = ui.flagsFor(id_, props_),
+                .flags = if (props_.input.follow_parent == .on) el.node().flags else ui.flagsFor(id_, props_),
             }) catch @panic("OOM");
             return id_;
         }
@@ -645,15 +645,16 @@ pub fn El(comptime C: type) type {
             const id_ = el.childId(p);
             const props_ = el.partProps(p, null);
             const index: u32 = @intCast(ui.nodes.items.len);
+            const parent = ui.currentIndex();
             ui.nodes.append(ui.gpa, .{
                 .id = id_,
-                .parent = ui.currentIndex(),
+                .parent = parent,
                 .depth = @intCast(ui.stack.items.len),
                 .component = P.component,
                 .part = @tagName(p),
                 .text = text,
                 .props = props_,
-                .flags = ui.flagsFor(id_, props_),
+                .flags = if (props_.input.follow_parent == .on and parent != no_parent) ui.nodes.items[parent].flags else ui.flagsFor(id_, props_),
             }) catch @panic("OOM");
             ui.stack.append(ui.gpa, index) catch @panic("OOM");
             return .{ .core = ui, .index = index, .parts = el.parts, .over = el.over };

@@ -52,6 +52,7 @@ pub const Vector = @import("gfx2d").Vector;
 pub const Div = props.Div;
 pub const KitDiv = props.KitDiv;
 pub const Look = props.Look;
+pub const Raw = props.Raw;
 pub const Flags = props.Flags;
 pub const Omit = props.Omit;
 pub const Extend = props.Extend;

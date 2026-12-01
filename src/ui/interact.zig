@@ -206,7 +206,12 @@ pub const Interaction = struct {
         const activatable = s.focused != 0 and if (findFocusable(core, s.focused)) |n| n.props.a11y.role != .textbox else false;
         if (s.key_pressed != 0 and s.key_pressed != s.focused) s.key_pressed = 0;
         var flash: u64 = 0;
-        if (keys.enter and activatable) {
+        // 勾选类的控件 Enter 不切换（同原生的 checkbox：只有空格切换）
+        const toggles = if (findFocusable(core, s.focused)) |n| switch (n.props.a11y.role) {
+            .checkbox, .radio, .switch_ => true,
+            else => false,
+        } else false;
+        if (keys.enter and activatable and !toggles) {
             clicked = s.focused;
             enter = false;
             flash = s.focused;

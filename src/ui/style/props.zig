@@ -220,6 +220,9 @@ pub const Input = struct {
     cursor: t.Cursor = .unset,
     cursor_pressed: t.Cursor = .unset,
     passthrough: t.Switch = .unset,
+    /// 部件的交互状态（悬停、按下、焦点环、不可用、选中、打开）跟着父部件（一层层到组件的根）：整块可点的控件里，
+    /// 方框、轨道在指针停在文字上时也显示悬停、键盘聚焦时画焦点环（同网页里悬停 label 时它的控件也是 :hover）
+    follow_parent: t.Switch = .unset,
     disabled: t.Switch = .unset,
     scope: t.FocusScope = .unset,
     window: t.WindowHit = .unset,
@@ -286,6 +289,11 @@ pub const Raw = struct {
     min_width_em: ?f32 = null,
     /// 最大宽（当前字号的倍数，如提示的 20em）：写了就盖过 layout.max_width
     max_width_em: ?f32 = null,
+    /// 宽、高（当前字号的倍数，如复选框的 1.125em）：写了就盖过 layout.width / height（像素的优先）
+    width_em: ?f32 = null,
+    height_em: ?f32 = null,
+    /// 左右内边距（当前字号的倍数，如开关轨道的 0.1875em）：写了就盖过左右的内边距
+    padding_x_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
 };
