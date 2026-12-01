@@ -9,6 +9,7 @@
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Core/Mutex.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -170,6 +171,40 @@ typedef struct jw_world_desc
 	float gravity[3];
 } jw_world_desc;
 
+/// 接触事件（kind：0 添加、1 持续、2 移除；移除时法线和深度是 0）
+typedef struct jw_contact_event
+{
+	uint32_t kind;
+	uint32_t body1, sub1, body2, sub2;
+	float normal[3];
+	float penetration_depth;
+	uint32_t is_sensor;
+} jw_contact_event;
+
+/// 把接触回调记下来（对照移植版的 ContactEvents）
+class RecordingContactListener final : public ContactListener
+{
+public:
+	Array<jw_contact_event> events;
+	Mutex mutex;
+
+	void record(uint32_t kind, const Body &b1, const Body &b2, const ContactManifold &m, const ContactSettings &s)
+	{
+		jw_contact_event e = { kind, b1.GetID().GetIndexAndSequenceNumber(), m.mSubShapeID1.GetValue(), b2.GetID().GetIndexAndSequenceNumber(), m.mSubShapeID2.GetValue(),
+			{ m.mWorldSpaceNormal.GetX(), m.mWorldSpaceNormal.GetY(), m.mWorldSpaceNormal.GetZ() }, m.mPenetrationDepth, s.mIsSensor ? 1u : 0u };
+		lock_guard lock(mutex);
+		events.push_back(e);
+	}
+	virtual void OnContactAdded(const Body &b1, const Body &b2, const ContactManifold &m, ContactSettings &s) override { record(0, b1, b2, m, s); }
+	virtual void OnContactPersisted(const Body &b1, const Body &b2, const ContactManifold &m, ContactSettings &s) override { record(1, b1, b2, m, s); }
+	virtual void OnContactRemoved(const SubShapeIDPair &p) override
+	{
+		jw_contact_event e = { 2, p.GetBody1ID().GetIndexAndSequenceNumber(), p.GetSubShapeID1().GetValue(), p.GetBody2ID().GetIndexAndSequenceNumber(), p.GetSubShapeID2().GetValue(), { 0, 0, 0 }, 0, 0 };
+		lock_guard lock(mutex);
+		events.push_back(e);
+	}
+};
+
 struct jw_world
 {
 	ObjectLayerPairFilterTable layer_pairs;
@@ -177,6 +212,7 @@ struct jw_world
 	ObjectVsBroadPhaseLayerFilterTable *object_vs_broad_phase = nullptr;
 	TempAllocatorImpl temp;
 	PhysicsSystem system;
+	RecordingContactListener *contacts = nullptr;
 
 	explicit jw_world(const jw_world_desc &d) :
 		layer_pairs(d.layer_count),
@@ -234,7 +270,9 @@ void jw_world_destroy(jw_world *w)
 	if (w == nullptr)
 		return;
 	ObjectVsBroadPhaseLayerFilterTable *table = w->object_vs_broad_phase;
+	RecordingContactListener *contacts = w->contacts;
 	destroy(w);
+	destroy(contacts);
 	destroy(table); // PhysicsSystem 引用着它，最后释放
 }
 
@@ -247,6 +285,26 @@ void jw_world_set_gravity(jw_world *w, const float *gravity)
 void jw_world_optimize_broad_phase(jw_world *w)
 {
 	w->system.OptimizeBroadPhase();
+}
+
+/// 开始记接触回调（之后用 jw_world_take_contact_events 取）
+void jw_world_record_contacts(jw_world *w)
+{
+	if (w->contacts == nullptr)
+		w->contacts = make<RecordingContactListener>();
+	w->system.SetContactListener(w->contacts);
+}
+
+/// 取记下的接触事件（按回调的顺序），取完清空；返回总数（可能大于 max）
+uint32_t jw_world_take_contact_events(jw_world *w, jw_contact_event *out, uint32_t max)
+{
+	if (w->contacts == nullptr)
+		return 0;
+	uint32_t n = uint32_t(w->contacts->events.size());
+	for (uint32_t i = 0; i < n && i < max; ++i)
+		out[i] = w->contacts->events[i];
+	w->contacts->events.clear();
+	return n;
 }
 
 /// 前进 dt 秒，分 collision_steps 个子步。返回 Jolt 的 EPhysicsUpdateError 位（0 表示正常）。

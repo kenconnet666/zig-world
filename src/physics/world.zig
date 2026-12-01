@@ -38,6 +38,8 @@ const BodyId = @import("body/id.zig").BodyId;
 const bodies_impl = @import("body/bodies.zig");
 const ContactManager = contacts_mod.ContactManager;
 const ContactManifold = contacts_mod.ContactManifold;
+const ContactListener = contacts_mod.ContactListener;
+const contact_listener_mod = @import("constraints/contact_listener.zig");
 const Allocator = std.mem.Allocator;
 const Mat4 = math.Mat4;
 const Bodies = body_mod.Bodies;
@@ -270,6 +272,18 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             return w.constraints.get(id);
         }
 
+        // ── 接触事件 ──
+
+        /// 设接触监听器（null 去掉；两步之间设）。回调在找碰撞的工作线程上来，见 ContactListener
+        pub fn setContactListener(w: *Self, listener: ?ContactListener) void {
+            w.contacts.listener = listener;
+        }
+
+        /// 上一步这两个物体有没有接触（上游 WereBodiesInContact）
+        pub fn wereBodiesInContact(w: *const Self, a: BodyId, b: BodyId) bool {
+            return w.contacts.wereBodiesInContact(a, b);
+        }
+
         /// 唤醒（在宽相里才行）
         pub fn wake(w: *Self, id: BodyId) void {
             if (!w.bodies.rows.items(.flags)[id.index].in_broad_phase or w.bodies.isActive(id.index)) return;
@@ -496,8 +510,9 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             const one: Vec3 = @splat(1);
             // 强化的去内部边（InternalEdgeRemovingCollector）还没移植，开了也先按普通碰撞做
             var link_and_activate = true;
+            const validator: PairValidator = .init(&w.contacts, b, b1, b2, offset);
             if (w.settings.use_manifold_reduction and flags[b1].use_manifold_reduction and flags[b2].use_manifold_reduction) {
-                var collector: ReductionCollector = .{ .settings = &w.settings, .base = offset, .body2 = b.idOf(b2) };
+                var collector: ReductionCollector = .{ .settings = &w.settings, .base = offset, .body2 = b.idOf(b2), .validator = validator };
                 collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
                 for (collector.manifolds[0..collector.count]) |*m| {
                     // 合并过的法线是几个法线之和
@@ -506,7 +521,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                     w.contacts.addContactConstraint(ctx, &link_and_activate, body_pair, b1, b2, &m.manifold);
                 }
             } else {
-                var collector: DirectCollector = .{ .w = w, .ctx = ctx, .base = offset, .body_pair = body_pair, .b1 = b1, .b2 = b2, .link_and_activate = &link_and_activate };
+                var collector: DirectCollector = .{ .w = w, .ctx = ctx, .base = offset, .body_pair = body_pair, .b1 = b1, .b2 = b2, .link_and_activate = &link_and_activate, .validator = validator };
                 collision.collideShapeVsShape(shape1, shape2, one, one, transform1, transform2, .{}, .{}, settings, &collector, allow_all_shapes);
             }
         }
@@ -520,8 +535,10 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             b1: u32,
             b2: u32,
             link_and_activate: *bool,
+            validator: PairValidator,
 
             pub fn addHit(c: *DirectCollector, r: collision.CollideShapeResult) void {
+                if (!c.validator.accept(&r)) return;
                 const s = &c.w.settings;
                 var m: ContactManifold = .{
                     .base_offset = c.base,
@@ -534,11 +551,11 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (m.points_on1.len > 4) manifold_mod.prune(m.world_space_normal, &m.points_on1, &m.points_on2);
                 c.w.contacts.addContactConstraint(c.ctx, c.link_and_activate, c.body_pair, c.b1, c.b2, &m);
             }
-            pub fn earlyOutFraction(_: *const DirectCollector) f32 {
-                return std.math.floatMax(f32);
+            pub fn earlyOutFraction(c: *const DirectCollector) f32 {
+                return c.validator.earlyOutFraction();
             }
-            pub fn shouldEarlyOut(_: *const DirectCollector) bool {
-                return false;
+            pub fn shouldEarlyOut(c: *const DirectCollector) bool {
+                return c.validator.reject_all;
             }
             pub fn bodyId(c: *const DirectCollector) BodyId {
                 return c.w.bodies.idOf(c.b2);
@@ -765,6 +782,8 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 .collect_faces_mode = .collect_faces,
                 .active_edge_mode = if (w.settings.check_active_edges) .collide_only_with_active else .collide_with_all,
             };
+            // 监听器的添加 / 持续要在接触缓存里记一条
+            var cache_alloc: contacts_mod.CacheAllocator = .{};
             for (ccd.items()) |*cb| {
                 const i = cb.body1.index;
                 const rows = b.rows.slice();
@@ -783,13 +802,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 const c = result.contact;
                 var m: ContactManifold = .{ .base_offset = start, .world_space_normal = cb.contact_normal, .penetration_depth = c.penetration_depth, .sub_shape_id1 = c.sub_shape_id1, .sub_shape_id2 = c.sub_shape_id2 };
                 manifold_mod.betweenTwoFaces(c.contact_point_on1, c.contact_point_on2, c.penetration_axis, w.settings.manifold_tolerance, &c.shape1_face, &c.shape2_face, &m.points_on1, &m.points_on2);
-                const b2 = cb.body2.index;
-                // 接触设置（接触监听器在 P6 接上，连续碰撞检测暂不支持传感器）
-                cb.contact_settings = .{
-                    .combined_friction = w.contacts.combine_friction(b, i, m.sub_shape_id1, b2, m.sub_shape_id2),
-                    .combined_restitution = w.contacts.combine_restitution(b, i, m.sub_shape_id1, b2, m.sub_shape_id2),
-                    .is_sensor = false,
-                };
+                cb.contact_settings = w.contacts.onCcdContactAdded(b, &cache_alloc, i, cb.body2.index, &m);
                 const on2 = m.points_on2.items();
                 if (on2.len > 1) {
                     var sum: Vec3 = @splat(0);
@@ -899,6 +912,7 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 if (t > collision.positiveEarlyOut(c)) return;
                 // 新的一对：重置窄相收集器
                 c.np.early_out = c.early_out;
+                c.np.validate_pair = true;
                 c.np.reject_all = false;
                 var settings = c.settings;
                 settings.active_edge_movement_direction = direction;
@@ -928,6 +942,8 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             result: *collision.ShapeCastResult,
             dt: f32,
             early_out: f32 = collision.ShapeCastResult.initial_early_out,
+            /// 这对物体还要问监听器 / 已经全部拒绝
+            validate_pair: bool = true,
             reject_all: bool = false,
             body: BodyId = .invalid,
 
@@ -943,6 +959,21 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
                 // 同一时刻撞到两个物体时取编号小的（宽相返回的顺序取决于树怎么建的）
                 const body2 = hit.contact.body2;
                 if (!(fraction_plus_slop < c.cb.fraction_plus_slop or (fraction_plus_slop == c.cb.fraction_plus_slop and !c.cb.body2.isInvalid() and body2.raw() < c.cb.body2.raw()))) return;
+                // 问监听器（基准点是物体 1 扫掠起点的质心）
+                if (c.validate_pair) {
+                    const b = &c.w.bodies;
+                    const b1 = c.cb.body1.index;
+                    switch (c.w.contacts.validate(b, b1, body2.index, b.rows.items(.position)[b1], &hit.contact)) {
+                        .accept_contact => {},
+                        .accept_all_contacts_for_this_body_pair => c.validate_pair = false,
+                        .reject_contact => return,
+                        .reject_all_contacts_for_this_body_pair => {
+                            c.reject_all = true;
+                            c.early_out = -std.math.floatMax(f32);
+                            return;
+                        },
+                    }
+                }
                 c.cb.contact_normal = normal;
                 c.cb.body2 = body2;
                 c.cb.sub_shape_id2 = hit.contact.sub_shape_id2;
@@ -1325,6 +1356,44 @@ const allow_all_shapes = struct {
     }
 }{};
 
+/// 窄相里逐个碰撞结果问监听器（上游 ProcessBodyPair 里收集器的 mValidateBodyPair 那段）
+const PairValidator = struct {
+    contacts: *const contacts_mod.ContactManager,
+    bodies: *const Bodies,
+    b1: u32,
+    b2: u32,
+    base: Vec3d,
+    /// 还要问（没有验证回调、或者回调说过这对全部接受时不问）
+    pending: bool,
+    /// 这对物体的结果全部拒绝（收集器提前结束）
+    reject_all: bool = false,
+
+    fn init(contacts: *const contacts_mod.ContactManager, bodies: *const Bodies, b1: u32, b2: u32, base: Vec3d) PairValidator {
+        const pending = if (contacts.listener) |l| l.vtable.validate != null else false;
+        return .{ .contacts = contacts, .bodies = bodies, .b1 = b1, .b2 = b2, .base = base, .pending = pending };
+    }
+
+    fn accept(v: *PairValidator, r: *const collision.CollideShapeResult) bool {
+        if (!v.pending) return true;
+        switch (v.contacts.validate(v.bodies, v.b1, v.b2, v.base, r)) {
+            .accept_contact => return true,
+            .accept_all_contacts_for_this_body_pair => {
+                v.pending = false;
+                return true;
+            },
+            .reject_contact => return false,
+            .reject_all_contacts_for_this_body_pair => {
+                v.reject_all = true;
+                return false;
+            },
+        }
+    }
+
+    fn earlyOutFraction(v: *const PairValidator) f32 {
+        return if (v.reject_all) -std.math.floatMax(f32) else std.math.floatMax(f32);
+    }
+};
+
 /// 合并流形的收集器（上游 ReductionCollideShapeCollector）：法线夹角小于阈值的碰撞结果合进同一个流形，最多 32 个流形
 const ReductionCollector = struct {
     const Entry = struct {
@@ -1334,10 +1403,12 @@ const ReductionCollector = struct {
     settings: *const PhysicsSettings,
     base: Vec3d,
     body2: BodyId,
+    validator: PairValidator,
     manifolds: [32]Entry = undefined,
     count: usize = 0,
 
     pub fn addHit(c: *ReductionCollector, r: collision.CollideShapeResult) void {
+        if (!c.validator.accept(&r)) return;
         const normal = math.normalize(r.penetration_axis);
         const cos_max = c.settings.contact_normal_cos_max_delta_rotation;
         const entry: *Entry = for (c.manifolds[0..c.count]) |*m| {
@@ -1376,11 +1447,11 @@ const ReductionCollector = struct {
         // 多于 32 个点先精简（下一次可能放不下）
         if (entry.manifold.points_on1.len > 32) manifold_mod.prune(entry.first_normal, &entry.manifold.points_on1, &entry.manifold.points_on2);
     }
-    pub fn earlyOutFraction(_: *const ReductionCollector) f32 {
-        return std.math.floatMax(f32);
+    pub fn earlyOutFraction(c: *const ReductionCollector) f32 {
+        return c.validator.earlyOutFraction();
     }
-    pub fn shouldEarlyOut(_: *const ReductionCollector) bool {
-        return false;
+    pub fn shouldEarlyOut(c: *const ReductionCollector) bool {
+        return c.validator.reject_all;
     }
     pub fn bodyId(c: *const ReductionCollector) BodyId {
         return c.body2;
@@ -1586,6 +1657,119 @@ test "世界：点约束的摆长不变、固定约束挂着不动、距离约�
     try testing.expectApproxEqAbs(@as(f64, 2), math.length(math.cast(f32, w.position(hanging) - anchor)), 5e-3);
 }
 
+test "世界：接触事件（落地报添加、之后持续、弹开报移除；传感器也报），监听器拒绝接触和改弹性" {
+    const ground_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 20, 1, 20 } } });
+    defer ground_shape.release();
+    const ball_shape = try Shape.create(testing.allocator, .{ .sphere = .{ .radius = 0.5 } });
+    defer ball_shape.release();
+    const box_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(1) } });
+    defer box_shape.release();
+    var w: TestWorld = undefined;
+    try initWorld(&w, 16);
+    defer w.deinit();
+    w.gravity = .{ 0, -10, 0 };
+    const ground = try w.createAndAddBody(.{ .shape = ground_shape, .position = .{ 0, -1, 0 }, .motion_type = .static, .object_layer = 0 }, .dont_activate);
+    const ball = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ 0, 1, 0 }, .object_layer = 1 }, .activate);
+    // 穿过传感器落到地上的球
+    const sensor = try w.createAndAddBody(.{ .shape = box_shape, .position = .{ 5, 4, 0 }, .motion_type = .static, .is_sensor = true, .object_layer = 0 }, .dont_activate);
+    const faller = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ 5, 6, 0 }, .object_layer = 1 }, .activate);
+
+    var events = try contact_listener_mod.ContactEvents.init(testing.allocator, 256);
+    defer events.deinit(testing.allocator);
+    w.setContactListener(events.listener());
+
+    const Pair = struct {
+        fn of(e: contact_listener_mod.ContactEvent, a: BodyId, b: BodyId) bool {
+            return (e.pair.body1 == a.raw() and e.pair.body2 == b.raw()) or (e.pair.body1 == b.raw() and e.pair.body2 == a.raw());
+        }
+    };
+    var ball_added: u32 = 0;
+    var ball_persisted: u32 = 0;
+    var ball_slept: u32 = 0;
+    var sensor_added: u32 = 0;
+    var sensor_removed: u32 = 0;
+    for (0..90) |_| {
+        try w.step(1.0 / 60.0, 1);
+        for (events.drain()) |e| {
+            if (Pair.of(e, ball, ground)) switch (e.kind) {
+                .added => {
+                    // 物体 1 的编号小：地面先建，法线把球（物体 2）推上去
+                    try testing.expectEqual(ground.raw(), e.pair.body1);
+                    try testing.expect(e.normal[1] > 0.99);
+                    ball_added += 1;
+                },
+                .persisted => ball_persisted += 1,
+                // 和上游一样：物体睡了，它的接触报移除
+                .removed => {
+                    try testing.expect(!w.isActive(ball));
+                    ball_slept += 1;
+                },
+            };
+            if (Pair.of(e, faller, sensor)) switch (e.kind) {
+                .added => {
+                    try testing.expect(e.is_sensor);
+                    sensor_added += 1;
+                },
+                .persisted => try testing.expect(e.is_sensor),
+                .removed => sensor_removed += 1,
+            };
+        }
+        events.clear();
+    }
+    try testing.expectEqual(@as(u32, 1), ball_added);
+    try testing.expect(ball_persisted > 20);
+    try testing.expectEqual(@as(u32, 1), ball_slept);
+    try testing.expectEqual(@as(u32, 1), sensor_added);
+    try testing.expectEqual(@as(u32, 1), sensor_removed);
+    // 传感器没挡住球
+    try testing.expect(w.position(faller)[1] < 1);
+
+    // 叫醒球：又碰上地面（上一步的接触查得到），弹起来之后报移除
+    w.wake(ball);
+    try w.step(1.0 / 60.0, 1);
+    events.clear();
+    try testing.expect(w.wereBodiesInContact(ball, ground));
+    w.setLinearVelocity(ball, .{ 0, 10, 0 });
+    var ball_removed = false;
+    for (0..3) |_| {
+        try w.step(1.0 / 60.0, 1);
+        for (events.drain()) |e| {
+            if (Pair.of(e, ball, ground) and e.kind == .removed) ball_removed = true;
+        }
+        events.clear();
+    }
+    try testing.expect(ball_removed);
+    try testing.expect(!w.wereBodiesInContact(ball, ground));
+
+    // 自己的监听器：拒绝一个球和地面的接触（它掉下去），另一个球弹性改成 1（弹回原来的高度）
+    const ghost = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ -5, 3, 0 }, .object_layer = 1 }, .activate);
+    const bouncy = try w.createAndAddBody(.{ .shape = ball_shape, .position = .{ -8, 3, 0 }, .object_layer = 1, .linear_damping = 0 }, .activate);
+    const Custom = struct {
+        ghost: BodyId,
+        bouncy: BodyId,
+        pub fn validate(c: *@This(), _: *const Bodies, b1: BodyId, b2: BodyId, _: Vec3d, _: *const collision.CollideShapeResult) contact_listener_mod.ValidateResult {
+            return if (b1.eql(c.ghost) or b2.eql(c.ghost)) .reject_all_contacts_for_this_body_pair else .accept_all_contacts_for_this_body_pair;
+        }
+        pub fn added(c: *@This(), _: *const Bodies, b1: BodyId, b2: BodyId, _: *const ContactManifold, s: *contacts_mod.ContactSettings) void {
+            if (b1.eql(c.bouncy) or b2.eql(c.bouncy)) s.combined_restitution = 1;
+        }
+        pub fn persisted(c: *@This(), b: *const Bodies, b1: BodyId, b2: BodyId, m: *const ContactManifold, s: *contacts_mod.ContactSettings) void {
+            c.added(b, b1, b2, m, s);
+        }
+    };
+    var custom: Custom = .{ .ghost = ghost, .bouncy = bouncy };
+    w.setContactListener(.of(Custom, &custom));
+    var bouncy_top: f64 = 0;
+    var bounced = false;
+    for (0..120) |_| {
+        try w.step(1.0 / 60.0, 1);
+        if (w.linearVelocity(bouncy)[1] > 0) bounced = true;
+        if (bounced) bouncy_top = @max(bouncy_top, w.position(bouncy)[1]);
+    }
+    try testing.expect(w.position(ghost)[1] < -2);
+    try testing.expect(bounced and bouncy_top > 2.7);
+}
+
 test "世界：六自由度约束当滑动（只放开 x 平移、限在 ±0.5）和当带速度马达的铰链（只放开绕 x 转）" {
     const box_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.25) } });
     defer box_shape.release();
@@ -1629,8 +1813,9 @@ test "世界：六自由度约束当滑动（只放开 x 平移、限在 ±0.5�
     try testing.expect(math.length(math.cast(f32, w.position(wheel_body) - Vec3d{ 3, 5, 0 })) < 1e-3);
 }
 
-/// 一大堆（会拆分的大岛）加几小堆方块和几个球，跑 steps 步，返回每个物体的位姿和速度（按创建顺序）
-fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
+/// 一大堆（会拆分的大岛）加几小堆方块和几个球，跑 steps 步，写出每个物体的位姿和速度（按创建顺序）；
+/// 返回每步接触事件（排好序的种类和子形状对）的哈希
+fn runPileScene(pool: ?*TaskPool, out: []f64) !u64 {
     const ground_shape = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = .{ 50, 1, 50 } } });
     defer ground_shape.release();
     const box = try Shape.create(testing.allocator, .{ .box = .{ .half_extent = @splat(0.5) } });
@@ -1661,7 +1846,19 @@ fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
         _ = try w.addConstraint(.{ .kind = .{ .point = .{ .point1 = .{ x - 0.3, 8, -2 }, .point2 = .{ x - 0.3, 8, -2 } } } }, prev, id.*);
         prev = id.*;
     }
-    for (0..90) |_| try w.step(1.0 / 60.0, 1);
+    var events = try contact_listener_mod.ContactEvents.init(testing.allocator, 8192);
+    defer events.deinit(testing.allocator);
+    w.setContactListener(events.listener());
+    var hash = std.hash.Wyhash.init(0);
+    for (0..90) |_| {
+        try w.step(1.0 / 60.0, 1);
+        try testing.expectEqual(@as(u32, 0), events.dropped.load(.monotonic));
+        for (events.drain()) |e| {
+            hash.update(std.mem.asBytes(&e.kind));
+            hash.update(std.mem.asBytes(&e.pair));
+        }
+        events.clear();
+    }
     for (ids, 0..) |id, i| {
         const p: [3]f64 = w.position(id);
         const q: [4]f32 = w.rotation(id).v;
@@ -1674,6 +1871,7 @@ fn runPileScene(pool: ?*TaskPool, out: []f64) !void {
         }
         for (0..4) |k| out[i * 13 + 3 + k] = q[k];
     }
+    return hash.final();
 }
 
 test "世界：多线程和单线程结果逐位相同（大岛拆分 + 小岛）" {
@@ -1681,12 +1879,13 @@ test "世界：多线程和单线程结果逐位相同（大岛拆分 + 小岛�
     defer testing.allocator.free(single);
     const multi = try testing.allocator.alloc(f64, 300 * 13);
     defer testing.allocator.free(multi);
-    try runPileScene(null, single);
+    const single_events = try runPileScene(null, single);
     const pool = try TaskPool.create(testing.allocator, testing.io, .{ .workers = 7 });
     defer pool.destroy();
-    // 多跑几次：线程怎么抢活都一样
+    // 多跑几次：线程怎么抢活都一样（接触事件也一样）
     for (0..3) |_| {
-        try runPileScene(pool, multi);
+        const multi_events = try runPileScene(pool, multi);
         try testing.expectEqualSlices(f64, single, multi);
+        try testing.expectEqual(single_events, multi_events);
     }
 }

@@ -29,6 +29,8 @@ extern fn jw_world_destroy(w: *World) void;
 extern fn jw_world_set_gravity(w: *World, gravity: *const [3]f32) void;
 extern fn jw_world_optimize_broad_phase(w: *World) void;
 extern fn jw_world_step(w: *World, dt: f32, collision_steps: u32) u32;
+extern fn jw_world_record_contacts(w: *World) void;
+extern fn jw_world_take_contact_events(w: *World, out: [*]ContactEvent, max: u32) u32;
 extern fn jw_world_body_count(w: *const World) u32;
 extern fn jw_world_active_body_count(w: *const World) u32;
 extern fn jw_world_add_bodies(w: *World, descs: [*]const BodyDesc, count: u32, out_ids: [*]Body) u32;
@@ -96,6 +98,18 @@ pub const BodyDesc = extern struct {
 };
 
 pub const Pose = struct { position: [3]f64, rotation: [4]f32 };
+
+/// 接触事件（和 jolt.cpp 的 jw_contact_event 一致；kind：0 添加、1 持续、2 移除）
+pub const ContactEvent = extern struct {
+    kind: u32,
+    body1: u32,
+    sub1: u32,
+    body2: u32,
+    sub2: u32,
+    normal: [3]f32,
+    penetration_depth: f32,
+    is_sensor: u32,
+};
 
 pub const ConstraintType = enum(u32) { fixed, point, distance, hinge, slider, cone, swing_twist, six_dof };
 
@@ -217,6 +231,16 @@ pub const World = opaque {
     /// 大量加了静态物体后调一次（重建宽相的树），不要每帧调。
     pub fn optimizeBroadPhase(w: *World) void {
         jw_world_optimize_broad_phase(w);
+    }
+
+    /// 开始记接触回调（对照移植版的接触事件）
+    pub fn recordContacts(w: *World) void {
+        jw_world_record_contacts(w);
+    }
+
+    /// 取记下的接触事件（按回调顺序），取完清空；返回总数（可能大于 out.len）
+    pub fn takeContactEvents(w: *World, out: []ContactEvent) usize {
+        return jw_world_take_contact_events(w, out.ptr, @intCast(out.len));
     }
 
     /// 前进 `dt` 秒，分 `collision_steps` 个子步（帧长超过 1/60 秒时加）。

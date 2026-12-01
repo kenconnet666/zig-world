@@ -25,12 +25,18 @@ pub const MotorState = spring.MotorState;
 pub const ContactManager = contact_manager.ContactManager;
 pub const ContactManifold = contact_listener.ContactManifold;
 pub const ContactSettings = contact_listener.ContactSettings;
+pub const ContactListener = contact_listener.ContactListener;
+pub const ContactEvents = contact_listener.ContactEvents;
+pub const ContactEvent = contact_listener.ContactEvent;
+pub const ValidateResult = contact_listener.ValidateResult;
+pub const SubShapeIdPair = contact_listener.SubShapeIdPair;
 pub const CombineFn = contact_manager.CombineFn;
 pub const UpdateErrors = contact_manager.UpdateErrors;
 pub const IslandBuilder = island_builder.IslandBuilder;
 
 test {
     _ = contact_manager;
+    _ = contact_listener;
     _ = island_builder;
     _ = constraint;
     _ = @import("contact_part.zig");

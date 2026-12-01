@@ -8,7 +8,7 @@
 //! - 约束存在定长数组里，按两个物体的运动方式特化的部分放在 tagged union 里（上游是变长字节缓冲 + 函数指针表）；
 //!   只有至少一边是动态的组合才会有约束。
 //! - 物体按下标引用（运动行在步进中会因唤醒而交换，每次现查）。
-//! - 不做二进制流的保存和恢复；接触监听器（添加 / 持续 / 移除回调、改接触设置）在 P6 接上。
+//! - 不做二进制流的保存和恢复。
 //! - 摩擦超限时的缩放用精确的 a / √b（上游 SSE 版用近似倒数平方根加一次牛顿迭代）。
 const std = @import("std");
 const math = @import("math");
@@ -35,8 +35,12 @@ const Velocities = parts.Velocities;
 pub const max_contact_points = 4;
 
 const listener_mod = @import("contact_listener.zig");
+const CollideShapeResult = @import("../collision/root.zig").CollideShapeResult;
 pub const ContactManifold = listener_mod.ContactManifold;
 pub const ContactSettings = listener_mod.ContactSettings;
+pub const ContactListener = listener_mod.ContactListener;
+pub const ValidateResult = listener_mod.ValidateResult;
+pub const SubShapeIdPair = listener_mod.SubShapeIdPair;
 
 /// 两个物体合成摩擦 / 弹性系数的函数
 pub const CombineFn = *const fn (bodies: *const Bodies, body1: u32, sub1: SubShapeId, body2: u32, sub2: SubShapeId) f32;
@@ -106,23 +110,6 @@ fn hash64(v: u64) u64 {
     return h;
 }
 
-/// 子形状对（上游 SubShapeIDPair）：物体 1、子形状 1、物体 2、子形状 2，各 32 位
-pub const SubShapeIdPair = extern struct {
-    body1: u32,
-    sub1: u32,
-    body2: u32,
-    sub2: u32,
-
-    /// FNV-1a，按内存里的 16 个字节（上游 HashBytes）
-    pub fn hash(k: SubShapeIdPair) u64 {
-        var h: u64 = 0xcbf29ce484222325;
-        for (std.mem.asBytes(&k)) |byte| {
-            h ^= byte;
-            h *%= 0x100000001b3;
-        }
-        return h;
-    }
-};
 
 /// 接触点在两个物体本地的位置和上一步用的冲量
 const CachedContactPoint = struct {
@@ -530,6 +517,8 @@ pub const ContactManager = struct {
     num_constraints: Atomic(u32) = .init(0),
     combine_friction: CombineFn = combineFrictionDefault,
     combine_restitution: CombineFn = combineRestitutionDefault,
+    /// 接触监听器（两步之间设）
+    listener: ?ContactListener = null,
     errors: UpdateErrors = .{},
 
     pub fn init(gpa: Allocator, max_body_pairs: u32, max_contact_constraints: u32) Allocator.Error!ContactManager {
@@ -642,12 +631,25 @@ pub const ContactManager = struct {
 
             const sub1: SubShapeId = @bitCast(key.sub1);
             const sub2: SubShapeId = @bitCast(key.sub2);
-            const settings: ContactSettings = .{
+            var settings: ContactSettings = .{
                 .combined_friction = m.combine_friction(b, body1, sub1, body2, sub2),
                 .combined_restitution = m.combine_restitution(b, body1, sub1, body2, sub2),
                 .is_sensor = is_sensor,
             };
             const normal = math.normalize(rot2.rotate(write.manifolds[new_h].contact_normal));
+            if (m.listener) |l| if (l.vtable.persisted) |persisted| {
+                // 缓存里的接触点换回相对物体 1 质心的世界坐标；穿透深度没存，按接触点估
+                var mf: ContactManifold = .{ .base_offset = rows.items(.position)[body1], .world_space_normal = normal, .penetration_depth = -std.math.floatMax(f32), .sub_shape_id1 = sub1, .sub_shape_id2 = sub2 };
+                for (write.manifoldPoints(new_h)) |ccp| {
+                    const p1 = rot1.rotate(ccp.position1);
+                    const p2 = rot2.rotate(ccp.position2) - delta_com;
+                    mf.points_on1.append(p1);
+                    mf.points_on2.append(p2);
+                    mf.penetration_depth = @max(mf.penetration_depth, math.dot(p1 - p2, normal));
+                }
+                persisted(l.ptr, b, b.idOf(body1), b.idOf(body2), &mf, &settings);
+                std.debug.assert(settings.is_sensor or !is_sensor);
+            };
 
             if (comptime (t1 == .dynamic or t2 == .dynamic)) {
                 if (!settings.is_sensor and ((t1 == .dynamic and settings.inv_mass_scale1 != 0) or (t2 == .dynamic and settings.inv_mass_scale2 != 0))) {
@@ -790,15 +792,20 @@ pub const ContactManager = struct {
 
         const sub1 = manifold.sub_shape_id1;
         const sub2 = manifold.sub_shape_id2;
-        const settings: ContactSettings = .{
+        const is_sensor = rows.items(.flags)[body1].is_sensor or rows.items(.flags)[body2].is_sensor;
+        var settings: ContactSettings = .{
             .combined_friction = m.combine_friction(b, body1, sub1, body2, sub2),
             .combined_restitution = m.combine_restitution(b, body1, sub1, body2, sub2),
-            .is_sensor = rows.items(.flags)[body1].is_sensor or rows.items(.flags)[body2].is_sensor,
+            .is_sensor = is_sensor,
         };
 
         // 上一步的同一个流形：取它的冲量热启动，标成"还在"
         const read = m.readCache();
         const old_h = read.findManifold(key);
+        if (m.listener) |l| {
+            if (if (old_h != null) l.vtable.persisted else l.vtable.added) |f| f(l.ptr, b, b.idOf(body1), b.idOf(body2), manifold, &settings);
+            std.debug.assert(settings.is_sensor or !is_sensor);
+        }
         const old_points: []const CachedContactPoint = if (old_h) |h| blk: {
             read.manifolds[h].persisted = true;
             break :blk read.manifoldPoints(h);
@@ -879,13 +886,67 @@ pub const ContactManager = struct {
         pair.first_manifold = new_h;
     }
 
+    /// 问监听器要不要这个碰撞结果（上游 ValidateContactPoint）；没有监听器时全部接受
+    pub fn validate(m: *const ContactManager, b: *const Bodies, body1: u32, body2: u32, base_offset: Vec3d, result: *const CollideShapeResult) ValidateResult {
+        const l = m.listener orelse return .accept_all_contacts_for_this_body_pair;
+        const f = l.vtable.validate orelse return .accept_all_contacts_for_this_body_pair;
+        return f(l.ptr, b, b.idOf(body1), b.idOf(body2), base_offset, result);
+    }
+
+    /// 连续碰撞检测找到的接触：算接触设置、报添加 / 持续（上游 OnCCDContactAdded）。只在单线程的连续碰撞阶段调：
+    /// 要在写缓存里先查再建（记一条没有接触点的流形，只为下一步的持续 / 移除回调）
+    pub fn onCcdContactAdded(m: *ContactManager, b: *const Bodies, alloc: *CacheAllocator, in1: u32, in2: u32, manifold: *const ContactManifold) ContactSettings {
+        var settings: ContactSettings = .{
+            .combined_friction = m.combine_friction(b, in1, manifold.sub_shape_id1, in2, manifold.sub_shape_id2),
+            .combined_restitution = m.combine_restitution(b, in1, manifold.sub_shape_id1, in2, manifold.sub_shape_id2),
+            // 连续碰撞检测暂不支持传感器
+            .is_sensor = false,
+        };
+        const l = m.listener orelse return settings;
+        // 物体 1 的编号小
+        const swap = b.idOf(in2).raw() < b.idOf(in1).raw();
+        var swapped: ContactManifold = undefined;
+        const mf: *const ContactManifold = if (swap) blk: {
+            swapped = manifold.swapShapes();
+            break :blk &swapped;
+        } else manifold;
+        const body1 = if (swap) in2 else in1;
+        const body2 = if (swap) in1 else in2;
+        const key: SubShapeIdPair = .{ .body1 = b.idOf(body1).raw(), .sub1 = mf.sub_shape_id1.value, .body2 = b.idOf(body2).raw(), .sub2 = mf.sub_shape_id2.value };
+        const write = m.writeCache();
+        const read = m.readCache();
+        var callback = l.vtable.persisted;
+        if (write.findManifold(key) == null) {
+            // 这一步还没有这个接触：看上一步有没有
+            if (read.findManifold(key)) |old| read.manifolds[old].persisted = true else callback = l.vtable.added;
+            if (write.createManifold(key, 0, &m.errors, alloc)) |h| write.manifolds[h].ccd_contact = true;
+        }
+        // 同一步里可能报不止一次持续（不然拿不到接触设置）
+        if (callback) |f| f(l.ptr, b, b.idOf(body1), b.idOf(body2), mf, &settings);
+        if (swap) {
+            std.mem.swap(f32, &settings.inv_mass_scale1, &settings.inv_mass_scale2);
+            std.mem.swap(f32, &settings.inv_inertia_scale1, &settings.inv_inertia_scale2);
+        }
+        return settings;
+    }
+
     /// 这一步的缓存写完了：变成下一步读的，旧的读缓存清空（上游 FinalizeContactCacheAndCallContactPointRemovedCallbacks）
     pub fn finalizeContactCache(m: *ContactManager) void {
         const done = &m.caches[m.write_index];
         const expected_pairs: u32 = done.body_pair_index.count();
         const expected_manifolds: u32 = done.manifold_index.count();
         m.write_index ^= 1;
-        // 接触移除回调在 P6 接上（遍历旧读缓存里 persisted 为 false 的流形）
+        // 上一步有、这一步没标"还在"的流形：报移除。沿桶的链走（下标区间里有块没用完的尾巴）
+        if (m.listener) |l| if (l.vtable.removed) |removed| {
+            const old = &m.caches[m.write_index];
+            const index = &old.manifold_index;
+            for (index.buckets[0 .. index.mask + 1]) |head| {
+                var h = head;
+                while (h != invalid_handle) : (h = index.next[h]) {
+                    if (!old.manifolds[h].persisted) removed(l.ptr, index.keys[h]);
+                }
+            }
+        };
         // 桶数按这一步的个数取（下一步多半差不多）
         m.caches[m.write_index].clear(expected_pairs, expected_manifolds);
     }
@@ -1140,10 +1201,9 @@ const View = struct {
     }
 };
 
-/// 只存 xyz 的旋转（先让 w ≥ 0）（上游 Quat::StoreFloat3）
+/// 只存 xyz 的旋转（先让 w ≥ 0，和上游一样看符号位，-0 也翻）（上游 Quat::StoreFloat3）
 fn storeRotation(q: Quat) Vec3 {
-    const v = if (q.v[3] < 0) -q.v else q.v;
-    return .{ v[0], v[1], v[2] };
+    return q.ensureWPositive().xyz();
 }
 
 /// 从 xyz 恢复 w ≥ 0 的旋转（上游 Quat::sLoadFloat3Unsafe；长度稍大于 1 时夹到 0，免得出 NaN）

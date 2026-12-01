@@ -152,7 +152,52 @@ const Scenario = struct {
     tolerance: f64 = 1e-4,
     /// 线速度、角速度允许的最大偏差（m/s、rad/s）；null 时和 tolerance 一样
     velocity_tolerance: ?f64 = null,
+    /// 每步比接触事件（种类、子形状对、传感器逐个相同，法线和穿透深度按容差）
+    contact_events: bool = false,
 };
+
+/// 一步的接触事件：C++ 版按回调顺序记的排成和移植版 drain 一样的顺序再逐个比；返回这一步的事件数
+fn compareContactEvents(step: usize, cw: *jolt.World, events: *physics.constraints.ContactEvents) !usize {
+    var buf: [1024]jolt.ContactEvent = undefined;
+    const n = cw.takeContactEvents(&buf);
+    try testing.expect(n <= buf.len);
+    const cs = buf[0..n];
+    std.sort.pdq(jolt.ContactEvent, cs, {}, struct {
+        fn lt(_: void, a: jolt.ContactEvent, b: jolt.ContactEvent) bool {
+            if (a.kind != b.kind) return a.kind < b.kind;
+            if (a.body1 != b.body1) return a.body1 < b.body1;
+            if (a.body2 != b.body2) return a.body2 < b.body2;
+            if (a.sub1 != b.sub1) return a.sub1 < b.sub1;
+            return a.sub2 < b.sub2;
+        }
+    }.lt);
+    const zs = events.drain();
+    defer events.clear();
+    try testing.expectEqual(@as(u32, 0), events.dropped.load(.monotonic));
+    errdefer {
+        std.debug.print("step {d}: contact events differ\n jolt:", .{step});
+        for (cs) |c| std.debug.print(" ({d} {d}/{x} {d}/{x} n {any} d {d} s {d})", .{ c.kind, c.body1 & 0x7fffff, c.sub1, c.body2 & 0x7fffff, c.sub2, c.normal, c.penetration_depth, c.is_sensor });
+        std.debug.print("\n zig: ", .{});
+        for (zs) |z| std.debug.print(" ({d} {d}/{x} {d}/{x} n {any} d {d} s {})", .{ @intFromEnum(z.kind), z.pair.body1 & 0x7fffff, z.pair.sub1, z.pair.body2 & 0x7fffff, z.pair.sub2, z.normal, z.penetration_depth, z.is_sensor });
+        std.debug.print("\n", .{});
+    }
+    try testing.expectEqual(cs.len, zs.len);
+    for (cs, zs) |c, z| {
+        try testing.expectEqual(c.kind, @intFromEnum(z.kind));
+        try testing.expectEqual(c.body1, z.pair.body1);
+        try testing.expectEqual(c.sub1, z.pair.sub1);
+        try testing.expectEqual(c.body2, z.pair.body2);
+        try testing.expectEqual(c.sub2, z.pair.sub2);
+        try testing.expectEqual(c.is_sensor != 0, z.is_sensor);
+        // 持续的接触是新算的还是从缓存抄的（法线跟着物体 2 转、深度按接触点估）取决于相对位姿变化的阈值，
+        // 慢慢转的静止物体在两边可能差一步（旋转差 1e-7 量级就够），所以只对添加事件（一定是新算的）比几何
+        if (c.kind != 0) continue;
+        const zn: [3]f32 = z.normal;
+        for (0..3) |k| try testing.expectApproxEqAbs(c.normal[k], zn[k], 1e-3);
+        try testing.expectApproxEqAbs(c.penetration_depth, z.penetration_depth, 1e-3);
+    }
+    return n;
+}
 
 /// 整个过程里的最大偏差和最后的活动物体数
 const Report = struct {
@@ -161,6 +206,8 @@ const Report = struct {
     linear: f64 = 0,
     angular: f64 = 0,
     active_at_end: usize = 0,
+    /// 比过的接触事件总数
+    contact_events: usize = 0,
 };
 
 /// 两边各建一个世界跑同样的场景，每步比较
@@ -212,10 +259,18 @@ fn run(s: Scenario) !Report {
     const angular = try gpa.alloc([3]f32, n);
     defer gpa.free(angular);
 
+    var events = try physics.constraints.ContactEvents.init(gpa, 1024);
+    defer events.deinit(gpa);
+    if (s.contact_events) {
+        cw.recordContacts();
+        zw.setContactListener(events.listener());
+    }
+
     var worst: Report = .{};
     for (0..s.steps) |step| {
         try cw.step(s.dt, s.collision_steps);
         try zw.step(s.dt, s.collision_steps);
+        if (s.contact_events) worst.contact_events += try compareContactEvents(step, cw, &events);
 
         // 活动物体：个数和顺序都一样（唤醒排末尾、入睡用最后一个填洞）
         const na = cw.activeBodies(c_active);
@@ -345,7 +400,7 @@ const ground: jolt.BodyDesc = .{ .position = .{ 0, -1, 0 }, .size = .{ 50, 1, 50
 test "对照：球落到地面上停稳、入睡" {
     const bodies = [_]jolt.BodyDesc{ ground, .{ .position = .{ 0, 3, 0 }, .shape = .sphere, .size = .{ 0.5, 0, 0 } } };
     // 实测最大偏差：位置 3e-7 米、速度 5e-7 m/s
-    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 180, .tolerance = 1e-5 });
+    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 180, .tolerance = 1e-5, .contact_events = true });
     try testing.expectEqual(0, r.active_at_end);
 }
 
@@ -354,7 +409,7 @@ test "对照：弹性球弹几下" {
     ball.linear_velocity = .{ 1, 0, 0 };
     const bodies = [_]jolt.BodyDesc{ ground, ball };
     // 实测最大偏差：位置 8e-7 米、速度 2e-6 m/s
-    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 180, .tolerance = 1e-5 });
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 180, .tolerance = 1e-5, .contact_events = true });
 }
 
 test "对照：斜着的盒子、胶囊、圆柱落地翻倒停稳" {
@@ -366,7 +421,7 @@ test "对照：斜着的盒子、胶囊、圆柱落地翻倒停稳" {
         d.* = .{ .position = .{ @as(f64, @floatFromInt(i)) * 3 - 7.5, 2, 0 }, .rotation = q.v, .shape = sh, .size = if (sh == .box) .{ 0.6, 0.3, 0.4 } else .{ 0.4, 0.3, 0 }, .friction = 0.5 };
     }
     // 翻倒时接触点来回变，浮点误差会被放大：实测位置 3e-5 米、线速度 5e-4 m/s、角速度 1.3e-3 rad/s
-    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 240, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
+    const r = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 240, .tolerance = 1e-4, .velocity_tolerance = 1e-2, .contact_events = true });
     try testing.expectEqual(0, r.active_at_end);
 }
 
@@ -395,7 +450,7 @@ test "对照：高速子弹（线性扫掠）打薄墙和动态方块" {
     // 实测：第一次撞上时位置差 1e-8 米，速度差 1.7e-4 m/s（300 m/s 的 6e-7）、角速度差 3.6e-3 rad/s
     //（小子弹惯量小，撞上后角速度直接到上限；接触点来自 EPA 扫掠，迭代到 1e-4 的容差就停，两边舍入不同差在这个量级）；
     // 60 步内位置 8e-4 米、线速度 6.6e-3 m/s、角速度 6e-2 rad/s
-    _ = try run(.{ .desc = .{ .max_bodies = 32 }, .bodies = &bodies, .steps = 60, .tolerance = 2e-3, .velocity_tolerance = 0.1 });
+    _ = try run(.{ .desc = .{ .max_bodies = 32 }, .bodies = &bodies, .steps = 60, .tolerance = 2e-3, .velocity_tolerance = 0.1, .contact_events = true });
 }
 
 test "对照：穿过传感器（静态传感器不挡、动态传感器穿过地面）" {
@@ -405,7 +460,7 @@ test "对照：穿过传感器（静态传感器不挡、动态传感器穿过�
     for (bodies[2..5], 0..) |*d, i| d.* = .{ .position = .{ @as(f64, @floatFromInt(i)) - 1, 6, 0.3 }, .size = .{ 0.3, 0.3, 0.3 } };
     bodies[5] = .{ .position = .{ 5, 2, 0 }, .shape = .sphere, .size = .{ 0.5, 0, 0 }, .is_sensor = true };
     // 实测：位置 2e-6 米、速度 2e-6 m/s
-    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 120, .tolerance = 1e-5 });
+    _ = try run(.{ .desc = .{ .max_bodies = 16 }, .bodies = &bodies, .steps = 120, .tolerance = 1e-5, .contact_events = true });
 }
 
 test "对照：一小堆方块" {
@@ -420,7 +475,7 @@ test "对照：一小堆方块" {
     };
     // 堆叠是混沌的：偏差从浮点误差起指数增长（实测 30 步 2e-7 米、60 步 6e-6 米 / 角速度 1.6e-3、90 步 7.6e-4 米），
     // 活动顺序 100 步内每步都一样。只比前 60 步
-    _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-4, .velocity_tolerance = 1e-2 });
+    _ = try run(.{ .desc = .{ .max_bodies = 64 }, .bodies = &bodies, .steps = 60, .tolerance = 1e-4, .velocity_tolerance = 1e-2, .contact_events = true });
 }
 
 test "对照：点约束的链子从水平摆下" {
