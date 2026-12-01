@@ -272,7 +272,7 @@ pub const ConvexHull = struct {
         var k: usize = 0;
         for (front) |f| {
             const at = std.mem.indexOfScalarPos(u16, list, k, f).?;
-            std.mem.copyBackwards(u16, list[k + 1 .. at + 1], list[k..at]);
+            @memmove(list[k + 1 .. at + 1], list[k..at]);
             list[k] = f;
             k += 1;
         }

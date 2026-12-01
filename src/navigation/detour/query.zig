@@ -1391,7 +1391,7 @@ pub const Query = struct {
         while (idx < nints.*) : (idx += 1) {
             if (tmax <= ints[idx].tmin) break;
         }
-        std.mem.copyBackwards(SegInterval, ints[idx + 1 .. nints.* + 1], ints[idx..nints.*]);
+        @memmove(ints[idx + 1 .. nints.* + 1], ints[idx..nints.*]);
         ints[idx] = .{ .ref = ref, .tmin = tmin, .tmax = tmax };
         nints.* += 1;
     }

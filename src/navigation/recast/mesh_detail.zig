@@ -854,7 +854,7 @@ fn getHeightData(gpa: Allocator, chf: *const CompactHeightfield, poly: []const u
             // 用过的前段挪掉
             head = 0;
             const n = queue.items.len;
-            if (n > retract_size * 3) std.mem.copyForwards(i32, queue.items[0 .. n - retract_size * 3], queue.items[retract_size * 3 ..]);
+            if (n > retract_size * 3) @memmove(queue.items[0 .. n - retract_size * 3], queue.items[retract_size * 3 ..]);
             queue.shrinkRetainingCapacity(n - retract_size * 3);
         }
         const cs = chf.spans[@intCast(ci)];

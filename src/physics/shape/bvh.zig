@@ -288,7 +288,7 @@ const Builder = struct {
             const e = b.nodes.items[out[next]];
             if (!e.isLeaf()) {
                 // 去掉它（后面的往前挪），两个子节点放到末尾
-                std.mem.copyForwards(u32, out[next .. len - 1], out[next + 1 .. len]);
+                @memmove(out[next .. len - 1], out[next + 1 .. len]);
                 out[len - 1] = e.child[0];
                 out[len] = e.child[1];
                 len += 1;
