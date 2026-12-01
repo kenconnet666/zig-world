@@ -188,6 +188,11 @@ pub fn main(init: std.process.Init) !void {
     var last: ?ui.Arranged = null;
     var typed: std.ArrayList(u8) = .empty;
     defer typed.deinit(gpa);
+    // 这一帧的编辑键和粘贴的文字（给焦点所在的输入框）
+    var edits: std.ArrayList(ui.text_edit.Press) = .empty;
+    defer edits.deinit(gpa);
+    var pasted: std.ArrayList(u8) = .empty;
+    defer pasted.deinit(gpa);
     var current_cursor: platform.Cursor = .arrow;
     // 系统设置里的“减少动画”：颜色过渡直接到位
     var reduced_motion = platform.systemSettings().reduce_motion;
@@ -199,6 +204,8 @@ pub fn main(init: std.process.Init) !void {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
         typed.clearRetainingCapacity();
+        edits.clearRetainingCapacity();
+        pasted.clearRetainingCapacity();
         var keys: ui.Interaction.Keys = .{};
         for (w.poll()) |e| switch (e) {
             .close_requested => running = false,
@@ -216,8 +223,29 @@ pub fn main(init: std.process.Init) !void {
                     keys.space_down = true;
                 },
                 .tab => keys.tab = if (k.modifiers.shift) -1 else 1,
-                .arrow_left => keys.arrow[0] = -1,
-                .arrow_right => keys.arrow[0] = 1,
+                // ←→ 既是焦点导航（工具栏、菜单）也是输入框里的光标移动（内核按焦点在不在文字框里分开）
+                .arrow_left => {
+                    keys.arrow[0] = -1;
+                    try edits.append(gpa, .{ .key = .left, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
+                },
+                .arrow_right => {
+                    keys.arrow[0] = 1;
+                    try edits.append(gpa, .{ .key = .right, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
+                },
+                .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
+                .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift }),
+                .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
+                .delete => try edits.append(gpa, .{ .key = .delete, .word = k.modifiers.ctrl }),
+                .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),
+                .c => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .copy }),
+                .x => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .cut }),
+                .v => if (k.modifiers.ctrl) {
+                    try edits.append(gpa, .{ .key = .paste });
+                    if (w.clipboardGet(gpa)) |s| {
+                        defer gpa.free(s);
+                        try pasted.appendSlice(gpa, s);
+                    } else |_| {}
+                },
                 .arrow_up => keys.arrow[1] = -1,
                 .arrow_down => keys.arrow[1] = 1,
                 else => {},
@@ -273,6 +301,8 @@ pub fn main(init: std.process.Init) !void {
 
         // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
         keys.typed = typed.items;
+        keys.edits = edits.items;
+        keys.paste = pasted.items;
         const input = interaction.next(&u.core, last, pointer, keys, elapsed);
         u.beginFrame(input);
         if (reloader) |*r| {
