@@ -139,6 +139,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Sortable | `display/list/Sortable.tsx` | 跨列表拖放、Esc 取消 | |
 | [x] | Collapsible、Accordion | `display/disclosure/Collapsible.tsx`、`Accordion.tsx` | — | `kit/display/collapsible.zig`：`collapse` 内容区高度 0.2 秒过渡（过程中限高裁剪、收起中 inert）、`collapsible(trigger, &open)` 触发器在外；`kit/display/accordion.zig`：`item` 单开（?T，collapsible）/ `toggle` 多开（bool）、heading 里的按钮、↑↓ Home End、箭头展开翻转（内核 look.rotate）、图标和计数、不可用半透明；文档站页三节（差 3.67%） |
 | [~] | Card、Descriptions、Stat | `display/Card.tsx`、`display/data/Descriptions.tsx`、`Stat.tsx` | — | Card 做了（`kit/display/card.zig`）：页头 / 正文 / 页脚三段、分隔线 border_muted、页脚靠结束边横排、正文撑开；surface / outline / elevated / ghost，内边距、圆角默认 lg，padding none 时页头页脚留 sm / md；各段可传部件属性（同 propsHeader / propsFooter）。写法不同：各段按顺序开（`c.header(.{})` …），title 是页头只有一行标题的简写，不开各段时内容直接放在卡片里。未做：extra、loading 骨架、effect。Descriptions 做了（`kit/display/descriptions.zig`：`text` / `item` 两种项、columns 分栏（0 是按宽度自己定）、span 封顶、窄于 32em 排一列、arrange horizontal / vertical / inline、bordered 表格样式（内核 Sides.top_left）、copyable / copy_text、字号档位；带边框的列表 639×72、标签格 112×35 同对面；文档站页三节，差 4.85%）。Stat 做了（`kit/display/stat.zig`：指标名 / 图标 / 变化量一行、数值和单位、说明、body / footer 段；变化量按正负着色带箭头、invert_change、change_absolute；loading 骨架；`statGroup` 竖线分隔；数值滚动用 `kit/display/animated_number.zig`（标准缓动 0.3 秒、中间帧按终值小数位取整、读屏只读终值、trend、前后缀）；文档站页六节，差 6.60%）；未做：骨架换回数值的淡入 |
+| [x] | Timeline | `display/list/Timeline.tsx` | 审批流转、操作记录 | `kit/display/timeline.zig`：项按显示顺序写（add / item，内容作用域里接着放、`details()` 点开才建）；圆点 / 图标节点和色调、连接线（最后一项没有）、操作人（首字母头像）和时间、pending、newest_first、max_visible 收起旧项、alternate 左右交替（窄于 32em 排回一侧）、字号档位；文档站页四节（差 5.73%）；未做：收起那段的虚线、图片头像 |
 | [ ] | Image | `display/media/Image.tsx` | 加载占位不跳动、失败重试；不做图集、Lightbox、动图 | |
 | [ ] | DataTable、Table、ColumnTable | `table/DataTable.tsx`、`DataTableView.tsx`、`Table.tsx`、`ColumnTable.tsx`、`ColumnResizer.tsx`、`SelectionBar.tsx` | 列宽、排序、筛选、单元格编辑、虚拟滚动；grid 和 table 两种语义；不做远程分页。静态 Table 做了（``kit/data/table.zig``）：表头格、单元格按顺序写，surface / ghost、compact / standard / comfortable、列按内容定宽（内核网格的 auto 轨道；富余宽度平均分，HTML 表格按比例分），没有行节点（悬停、斑马纹、吸顶表头用 DataTable） |
 | [ ] | PropertyGrid、Property | `form/PropertyGrid.tsx`、`form/property-types.ts` | 发出"路径 + 值"修改；多选时"多个值"、向量、列表、几种之一、可扩展编辑器、可选字段设回默认值时去掉、Begin / Update / Commit 三段 | |
@@ -165,7 +166,8 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 
 ## 4. 不做
 
-沿用 overhaul-plan 的"删 / 挪"：Avatar、Figure、Rating、Transfer、日历和整个日期模块（时间轴用时间码）、Pagination、Stepper、
-Timeline（活动流）、FieldCompare、InfiniteList、ItemList（并进 Listbox）、Lightbox、ImageGroup、Donut / Funnel / Gauge / AnimatedNumber / StatGroup、
-图表 CSV 导出；AnchorNav 和 CodePreview 只在文档站里用，不是公开组件。
-vue-tsx-pro 1.0 之后新加的、编辑器用不上的（Banner、Result、LoadingOverlay、Marquee、Tour、three/ 背景特效、表单页模式、日期……）也不做，用到时再加进上面的表。
+沿用 overhaul-plan 的"删 / 挪"：Figure、Rating、Transfer、日历和整个日期模块（时间轴用时间码）、Pagination、Stepper、
+FieldCompare、InfiniteList、ItemList（并进 Listbox）、Lightbox、ImageGroup、Donut / Funnel / Gauge、图表 CSV 导出；
+AnchorNav 和 CodePreview 只在文档站里用，不是公开组件。
+vue-tsx-pro 1.0 之后新加的、编辑器用不上的（Banner、Result、Marquee、Tour、three/ 背景特效、表单页模式、日期……）也不做，用到时再加进上面的表。
+原来列在这里、后来为了文档站和 vue-tsx-pro 逐页对齐做了的（用户 2026-12-01 定：文档站像素对齐）：Avatar、Timeline、AnimatedNumber、StatGroup、LoadingOverlay。

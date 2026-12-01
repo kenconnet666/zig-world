@@ -102,38 +102,26 @@ pub fn demo(g: *kit.Gui) void {
             deadlineBadge(g, p.due);
         }
         {
-            // 描述列表：两列，每项上面是次要色的标签
-            const grid = g.grid(.{ .layout = .{ .columns = .of(2), .gap = .md } });
-            defer grid.end();
-            for ([_][2][]const u8{ .{ "主办", p.owner }, .{ "责任团队", p.team }, .{ "预计年节省", p.saving }, .{ "当前环节截止", p.due } }, 0..) |kv, i| {
-                _ = g.core.key(@as(u64, i));
-                const item = g.flex(.{ .layout = .{ .direction = .column, .gap = .xxs } });
-                defer item.end();
-                _ = g.small(kv[0], .{ .tone = .muted });
-                _ = g.text(kv[1], .{});
-            }
+            var desc = g.descriptions(.{ .columns = 2 });
+            defer desc.end();
+            desc.text("主办", p.owner, .{});
+            desc.text("责任团队", p.team, .{});
+            desc.text("预计年节省", p.saving, .{});
+            desc.text("当前环节截止", p.due, .{});
         }
         const rec = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });
         defer rec.end();
         _ = g.heading(3, "流转记录", .{ .size = .sm });
-        // 时间线：最新的在上面，圆点按色调
+        // 时间线：新的在前
+        var tl = g.timeline("流转记录", .{ .size = .sm, .newest_first = true });
+        defer tl.end();
         var i: usize = p.records.len;
         while (i > 0) {
             i -= 1;
             const r = p.records[i];
-            _ = g.core.key(@as(u64, i) + 100);
-            const row = g.flex(.{ .layout = .{ .align_items = .baseline, .gap = .sm } });
-            defer row.end();
-            g.flex(.{ .layout = .{ .shrink = .off }, .look = .{ .background = switch (r.tone) {
-                .accent => .accent,
-                .success => .success,
-                .warning => .warning,
-                .neutral => .border_strong,
-            }, .radius = .{ .all = .full } }, .raw = .{ .width_px = 8, .height_px = 8 } }).end();
-            const txt = g.flex(.{ .layout = .{ .direction = .column } });
-            defer txt.end();
-            _ = g.text(r.title, .{ .size = .sm });
-            _ = g.small(r.time, .{ .tone = .muted });
+            tl.add(r.title, .{ .time = r.time, .tone = switch (r.tone) {
+                inline else => |t| @field(kit.timeline.Tone, @tagName(t)),
+            } });
         }
     }
     d.footer();
