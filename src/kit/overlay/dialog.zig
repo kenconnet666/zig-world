@@ -92,7 +92,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         .header = .{ .layout = .{ .direction = .row, .align_items = .start, .gap = .md, .padding = .{ .top = .xl, .x = .xl } } },
         .title = .{ .layout = .{ .grow = .on, .min_width = .none }, .text = .{ .size = .lg, .weight = .semibold, .line_height = .tight }, .a11y = .{ .role = .heading, .level = .h2 } },
-        .close = .{ .layout = .{ .shrink = .off } },
+        // 关闭按钮上下各收 xs、结束边收 sm（同对面 ModalCore 的负外边距）：不把标题行撑高、图标对齐内容的结束边
+        .close = .{ .layout = .{ .shrink = .off }, .raw = .{ .margin_px = .{ -3.5, -7, -3.5, 0 } } },
         .description = .{ .layout = .{ .margin = .{ .top = .xs }, .padding = .{ .x = .xl } }, .look = .{ .foreground = .text_muted } },
         .body = .{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .padding = .{ .y = .lg, .x = .xl } } },
         .footer = .{ .layout = .{ .direction = .row, .justify = .end, .gap = .sm, .wrap = .on, .padding = .{ .bottom = .xl, .x = .xl } } },
