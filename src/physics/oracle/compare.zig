@@ -806,6 +806,86 @@ test "对照：世界查询（最近的射线命中、球扫掠、球碰撞的�
     for (counts) |c| try testing.expect(c > 50);
 }
 
+test "对照：虚拟角色（落地、撞墙、推箱子、上台阶、陡坡滑下，ExtendedUpdate 逐帧）" {
+    const cv = physics.character_virtual;
+    const pi = std.math.pi;
+    const bodies = [_]jolt.BodyDesc{
+        ground,
+        // 墙面在 x = 4.5；台阶顶面 0.2、从 z = 8 开始；60° 的斜面在 x = -20
+        .{ .position = .{ 5, 2, 0 }, .size = .{ 0.5, 2, 3 }, .motion = .static, .layer = jolt.Layer.static },
+        .{ .position = .{ 0, 0.1, 10 }, .size = .{ 10, 0.1, 2 }, .motion = .static, .layer = jolt.Layer.static },
+        .{ .position = .{ -20, 0, 0 }, .rotation = math.Quat.fromAxisAngle(.{ 0, 0, 1 }, pi / 3.0).v, .size = .{ 3, 0.5, 3 }, .motion = .static, .layer = jolt.Layer.static },
+        .{ .position = .{ -3, 0.3, 0 }, .size = .{ 0.3, 0.3, 0.3 }, .mass = 10, .friction = 0 },
+    };
+    const desc: jolt.WorldDesc = .{ .max_bodies = 16, .gravity = .{ 0, -9.81, 0 } };
+    var ws: Worlds = undefined;
+    try ws.init(&desc, &bodies);
+    defer ws.deinit();
+    const cdesc: jolt.CharacterDesc = .{};
+    const capsule = try Shape.create(gpa, .{ .capsule = .{ .half_height = cdesc.capsule_half_height, .radius = cdesc.capsule_radius } });
+    defer capsule.release();
+    const starts = [_][3]f64{ .{ 0, 0.5, 0 }, .{ -20, 3, 0 } };
+    var cc: [2]*jolt.Character = undefined;
+    var zc: [2]cv.CharacterVirtual = undefined;
+    for (starts, 0..) |p, i| {
+        cc[i] = jolt.Character.create(ws.cw, cdesc, p).?;
+        zc[i] = try .init(gpa, .{ .shape = capsule, .shape_offset = cdesc.shape_offset, .max_slope_angle = cdesc.max_slope_angle, .mass = cdesc.mass, .max_strength = cdesc.max_strength, .character_padding = cdesc.character_padding }, p, .identity, 0, &ws.zw);
+    }
+    defer for (cc, &zc) |c, *z| {
+        c.destroy();
+        z.deinit(&ws.zw);
+    };
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const filters = cv.defaultFilters(&ws.zw, @intCast(cdesc.layer));
+    const dt: f32 = 1.0 / 60.0;
+    const gravity = desc.gravity;
+    var worst_position: f64 = 0;
+    for (0..560) |frame| {
+        // 脚本：站一秒、往 +x 撞墙、往 -x 推箱子、往 +z 上台阶（斜面上的那个一直不走）
+        const walk: [3]f32 = if (frame < 60) .{ 0, 0, 0 } else if (frame < 180) .{ 3, 0, 0 } else if (frame < 330) .{ -3, 0, 0 } else .{ 0, 0, 3 };
+        for (cc, &zc, 0..) |c, *z, i| {
+            const h: [3]f32 = if (i == 0) walk else .{ 0, 0, 0 };
+            // 两边各自按自己的状态算速度（和上游示例一样）：在地上 = 地面速度 + 水平，否则加重力
+            const cs = c.state();
+            c.setLinearVelocity(characterVelocity(cs.ground_state == 0, cs.ground_velocity, cs.linear_velocity, h, gravity, dt));
+            c.extendedUpdate(ws.cw, dt, gravity);
+            z.linear_velocity = characterVelocity(z.ground_state == .on_ground, z.ground_velocity, z.linear_velocity, h, gravity, dt);
+            try z.extendedUpdate(&ws.zw, dt, gravity, .{}, filters, arena.allocator());
+            _ = arena.reset(.retain_capacity);
+        }
+        try ws.cw.step(dt, 1);
+        try ws.zw.step(dt, 1);
+        for (cc, &zc, 0..) |c, *z, i| {
+            const cs = c.state();
+            var dev: f64 = 0;
+            const zp: [3]f64 = z.position;
+            for (0..3) |k| dev = @max(dev, @abs(cs.position[k] - zp[k]));
+            worst_position = @max(worst_position, dev);
+            if (dev > 1e-4 or cs.ground_state != @intFromEnum(z.ground_state)) {
+                std.debug.print("frame {d} character {d}: jolt {any} {d}, zig {any} {}\n", .{ frame, i, cs.position, cs.ground_state, z.position, z.ground_state });
+                return error.Diverged;
+            }
+        }
+    }
+    // 剧情确实走到了：箱子被推走、上了台阶、斜面上的滑下来了
+    try testing.expect(ws.zw.position(ws.zids[4])[0] < -3.3);
+    try testing.expectApproxEqAbs(@as(f64, 0.2), zc[0].position[1], 0.03);
+    try testing.expect(zc[1].position[1] < 1);
+    // 实测：560 帧里位置最多差 1.1e-5 米，地面状态每帧一样
+    try testing.expect(worst_position < 1e-4);
+}
+
+fn characterVelocity(on_ground: bool, ground_velocity: [3]f32, current: [3]f32, horizontal: [3]f32, gravity: [3]f32, dt: f32) [3]f32 {
+    var v: [3]f32 = if (on_ground) ground_velocity else current;
+    v[0] = horizontal[0];
+    v[2] = horizontal[2];
+    if (!on_ground) {
+        for (0..3) |k| v[k] += gravity[k] * dt;
+    }
+    return v;
+}
+
 /// 碰撞 / 扫掠命中的几何：穿透深度、法线、物体表面上的接触点
 fn expectHitClose(c: jolt.QueryHit, z: physics.collision.CollideShapeResult) !void {
     try testing.expectApproxEqAbs(c.penetration_depth, z.penetration_depth, 1e-3);

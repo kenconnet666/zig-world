@@ -10,6 +10,8 @@ pub const world = @import("world.zig");
 pub const World = world.World;
 pub const narrow_phase_query = @import("narrow_phase_query.zig");
 pub const NarrowPhaseQuery = narrow_phase_query.NarrowPhaseQuery;
+pub const character_virtual = @import("character_virtual.zig");
+pub const CharacterVirtual = character_virtual.CharacterVirtual;
 pub const PhysicsSettings = settings.PhysicsSettings;
 pub const settings = @import("settings.zig");
 
@@ -21,5 +23,6 @@ test {
     _ = body;
     _ = constraints;
     _ = world;
+    _ = character_virtual;
     _ = @import("quick_sort.zig");
 }

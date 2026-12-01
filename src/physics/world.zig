@@ -253,6 +253,40 @@ pub fn World(comptime BpInterface: type, comptime ObjectVsBp: type, comptime Pai
             w.wake(id);
         }
 
+        /// 在质心上加冲量（立刻改速度，按自由度屏蔽、按上限截断）并唤醒；只对动态物体（上游 BodyInterface::AddImpulse）
+        pub fn addImpulse(w: *Self, id: BodyId, impulse: Vec3) void {
+            const m = w.dynamicRow(id) orelse return;
+            const ms = w.bodies.motions.slice();
+            setVelocityClamped(&w.bodies, id.index, ms.items(.linear_velocity)[m] + math.scale(impulse, ms.items(.inv_mass)[m]), ms.items(.angular_velocity)[m]);
+            w.wake(id);
+        }
+
+        /// 在世界点 point 上加冲量（也改角速度）并唤醒；只对动态物体
+        pub fn addImpulseAt(w: *Self, id: BodyId, impulse: Vec3, point: Vec3d) void {
+            const m = w.dynamicRow(id) orelse return;
+            const rows = w.bodies.rows.slice();
+            const ms = w.bodies.motions.slice();
+            const r = math.cast(f32, point - rows.items(.position)[id.index]);
+            const dw = bodies_impl.worldInverseInertiaTimes(rows.items(.rotation)[id.index], ms.items(.inertia_rotation)[m], ms.items(.inv_inertia_diagonal)[m], ms.items(.allowed_dofs)[m], math.cross(r, impulse));
+            setVelocityClamped(&w.bodies, id.index, ms.items(.linear_velocity)[m] + math.scale(impulse, ms.items(.inv_mass)[m]), ms.items(.angular_velocity)[m] + dw);
+            w.wake(id);
+        }
+
+        /// 移动物体（原点的世界位置和旋转），更新包围盒和宽相；按要求唤醒非静态物体（上游 BodyInterface::SetPositionAndRotation）
+        pub fn setPositionAndRotation(w: *Self, id: BodyId, pos: Vec3d, rot: Quat, activation: Activation) void {
+            std.debug.assert(w.bodies.isValid(id));
+            const i = id.index;
+            const rows = w.bodies.rows.slice();
+            rows.items(.rotation)[i] = rot;
+            rows.items(.position)[i] = pos + math.cast(f64, rot.rotate(rows.items(.shape)[i].?.centerOfMass()));
+            w.bodies.updateBounds(i);
+            if (rows.items(.flags)[i].in_broad_phase) {
+                var one = [_]BodyId{id};
+                w.broad_phase.notifyBodiesAabbChanged(&w.bodies, &one, true);
+                if (activation == .activate and rows.items(.motion_type)[i] != .static) w.wake(id);
+            }
+        }
+
         // ── 关节约束 ──
 
         /// 建约束：body1 是父（无效编号表示固定到世界）、body2 是子；属性在世界空间时按两个物体现在的位姿换到本地。

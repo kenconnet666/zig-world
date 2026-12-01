@@ -27,6 +27,7 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Core/QuickSort.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
@@ -369,6 +370,84 @@ uint32_t jw_world_collide_sphere(const jw_world *w, float radius, const double *
 		fill_hit(c.mHits[i], &out[i]);
 	}
 	return n;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 虚拟角色
+// ---------------------------------------------------------------------------------------------
+
+/// 胶囊角色（形状偏移把底部放到原点）
+typedef struct jw_character_desc
+{
+	float capsule_half_height;
+	float capsule_radius;
+	float shape_offset[3];
+	float max_slope_angle;
+	float mass;
+	float max_strength;
+	float character_padding;
+	uint32_t layer;			///< 查询用的对象层（默认过滤器）
+} jw_character_desc;
+
+typedef struct jw_character_state
+{
+	double position[3];
+	float linear_velocity[3];
+	float ground_velocity[3];
+	float ground_normal[3];
+	uint32_t ground_state;		///< EGroundState
+	uint32_t ground_body;
+} jw_character_state;
+
+struct jw_character
+{
+	Ref<CharacterVirtual> c;
+	ObjectLayer layer;
+};
+
+jw_character *jw_character_create(jw_world *w, const jw_character_desc *d, const double *position)
+{
+	Ref<CharacterVirtualSettings> s = new CharacterVirtualSettings;
+	s->mShape = new CapsuleShape(d->capsule_half_height, d->capsule_radius);
+	s->mShapeOffset = Vec3(d->shape_offset[0], d->shape_offset[1], d->shape_offset[2]);
+	s->mMaxSlopeAngle = d->max_slope_angle;
+	s->mMass = d->mass;
+	s->mMaxStrength = d->max_strength;
+	s->mCharacterPadding = d->character_padding;
+	jw_character *ch = make<jw_character>();
+	ch->c = new CharacterVirtual(s, rvec3(position), Quat::sIdentity(), &w->system);
+	ch->layer = ObjectLayer(d->layer);
+	return ch;
+}
+
+void jw_character_destroy(jw_character *ch)
+{
+	destroy(ch);
+}
+
+void jw_character_set_linear_velocity(jw_character *ch, const float *v)
+{
+	ch->c->SetLinearVelocity(Vec3(v[0], v[1], v[2]));
+}
+
+/// ExtendedUpdate（默认设置：贴地 0.5、台阶 0.4）
+void jw_character_extended_update(jw_character *ch, jw_world *w, float dt, const float *gravity)
+{
+	CharacterVirtual::ExtendedUpdateSettings settings;
+	ch->c->ExtendedUpdate(dt, Vec3(gravity[0], gravity[1], gravity[2]), settings, w->system.GetDefaultBroadPhaseLayerFilter(ch->layer), w->system.GetDefaultLayerFilter(ch->layer), {}, {}, w->temp);
+}
+
+void jw_character_get_state(const jw_character *ch, jw_character_state *out)
+{
+	const CharacterVirtual &c = *ch->c;
+	RVec3 p = c.GetPosition();
+	out->position[0] = double(p.GetX()); out->position[1] = double(p.GetY()); out->position[2] = double(p.GetZ());
+	Vec3 v = c.GetLinearVelocity(), gv = c.GetGroundVelocity(), gn = c.GetGroundNormal();
+	v.StoreFloat3((Float3 *)out->linear_velocity);
+	gv.StoreFloat3((Float3 *)out->ground_velocity);
+	gn.StoreFloat3((Float3 *)out->ground_normal);
+	out->ground_state = uint32_t(c.GetGroundState());
+	out->ground_body = c.GetGroundBodyID().GetIndexAndSequenceNumber();
 }
 
 /// 开始记接触回调（之后用 jw_world_take_contact_events 取）

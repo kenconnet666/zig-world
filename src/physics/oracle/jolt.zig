@@ -30,6 +30,11 @@ extern fn jw_world_set_gravity(w: *World, gravity: *const [3]f32) void;
 extern fn jw_world_optimize_broad_phase(w: *World) void;
 extern fn jw_world_step(w: *World, dt: f32, collision_steps: u32) u32;
 extern fn jw_world_record_contacts(w: *World) void;
+extern fn jw_character_create(w: *World, d: *const CharacterDesc, position: *const [3]f64) ?*Character;
+extern fn jw_character_destroy(c: *Character) void;
+extern fn jw_character_set_linear_velocity(c: *Character, v: *const [3]f32) void;
+extern fn jw_character_extended_update(c: *Character, w: *World, dt: f32, gravity: *const [3]f32) void;
+extern fn jw_character_get_state(c: *const Character, out: *CharacterState) void;
 extern fn jw_world_cast_ray(w: *const World, origin: *const [3]f64, direction: *const [3]f32, out: *QueryHit) u32;
 extern fn jw_world_cast_sphere(w: *const World, radius: f32, start: *const [3]f64, direction: *const [3]f32, out: *QueryHit) u32;
 extern fn jw_world_collide_sphere(w: *const World, radius: f32, center: *const [3]f64, max_separation: f32, out: [*]QueryHit, max: u32) u32;
@@ -122,6 +127,49 @@ pub const QueryHit = extern struct {
     penetration_depth: f32,
     normal: [3]f32,
     point: [3]f32,
+};
+
+/// 胶囊虚拟角色的设置（和 jolt.cpp 的 jw_character_desc 一致）
+pub const CharacterDesc = extern struct {
+    capsule_half_height: f32 = 0.5,
+    capsule_radius: f32 = 0.3,
+    shape_offset: [3]f32 = .{ 0, 0.8, 0 },
+    max_slope_angle: f32 = 50.0 * std.math.pi / 180.0,
+    mass: f32 = 70,
+    max_strength: f32 = 100,
+    character_padding: f32 = 0.02,
+    layer: u32 = 1,
+};
+
+pub const CharacterState = extern struct {
+    position: [3]f64,
+    linear_velocity: [3]f32,
+    ground_velocity: [3]f32,
+    ground_normal: [3]f32,
+    /// 0 在地上、1 陡坡、2 不支撑、3 空中
+    ground_state: u32,
+    ground_body: u32,
+};
+
+/// C++ 版的虚拟角色（ExtendedUpdate 用默认设置）
+pub const Character = opaque {
+    pub fn create(w: *World, d: CharacterDesc, position: [3]f64) ?*Character {
+        return jw_character_create(w, &d, &position);
+    }
+    pub fn destroy(c: *Character) void {
+        jw_character_destroy(c);
+    }
+    pub fn setLinearVelocity(c: *Character, v: [3]f32) void {
+        jw_character_set_linear_velocity(c, &v);
+    }
+    pub fn extendedUpdate(c: *Character, w: *World, dt: f32, gravity: [3]f32) void {
+        jw_character_extended_update(c, w, dt, &gravity);
+    }
+    pub fn state(c: *const Character) CharacterState {
+        var s: CharacterState = undefined;
+        jw_character_get_state(c, &s);
+        return s;
+    }
 };
 
 pub const ConstraintType = enum(u32) { fixed, point, distance, hinge, slider, cone, swing_twist, six_dof };
