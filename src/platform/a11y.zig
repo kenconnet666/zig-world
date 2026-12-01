@@ -14,7 +14,7 @@ pub const none: u32 = std.math.maxInt(u32);
 pub const root_id: u64 = 0;
 
 /// 角色（读屏念"按钮""输入框"的依据）。成员名和界面的 `ui.Role` 一致（界面按名字换过来）；generic 是没写角色
-pub const Role = enum(u8) { generic, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
+pub const Role = enum(u8) { generic, group, button, link, checkbox, radio, switch_, textbox, slider, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
 /// 三态（勾选、展开、选中）：unset 是这个控件没有这种状态
 pub const Tri = enum(u4) { unset, no, yes, mixed };
 /// 实时区域：出现、文字变了时读屏主动念

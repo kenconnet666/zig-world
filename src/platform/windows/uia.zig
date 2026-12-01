@@ -117,6 +117,7 @@ const ControlType = struct {
     const separator: i32 = 50038;
     const button: i32 = 50000;
     const checkbox: i32 = 50002;
+    const combo_box: i32 = 50003;
     const edit: i32 = 50004;
     const hyperlink: i32 = 50005;
     const image: i32 = 50006;
@@ -401,6 +402,7 @@ fn controlType(role: model.Role) i32 {
         .radio => ControlType.radio_button,
         .textbox => ControlType.edit,
         .slider => ControlType.slider,
+        .combobox => ControlType.combo_box,
         .listbox => ControlType.list,
         .option => ControlType.list_item,
         .menu => ControlType.menu,

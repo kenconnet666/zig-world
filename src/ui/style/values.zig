@@ -221,7 +221,7 @@ pub const Metrics = struct {
     rem: t.TextSize = .lg,
     /// 页面级的尺寸（rem 的倍数；rem 是所在子树的基准字号，默认 16 逻辑像素）：vue-tsx-pro AppShell 的 HEADER_HEIGHT 3、RAIL_WIDTH 3.5、右栏 14、SIDEBAR_WIDTH 16，
     /// sizes 的 xs 30、sm 40、md 48、lg 64、xl 80、xxl 96（Container 的最大宽、响应式的宽度档）
-    size_rem: std.enums.EnumArray(t.Size, f32) = .initDefault(0, .{ .bar = 3, .rail = 3.5, .aside = 14, .sidebar = 16, .page_xs = 30, .page_sm = 40, .page_md = 48, .page_lg = 64, .page_xl = 80, .page_xxl = 96, .item_sm = 9, .item_md = 14 }),
+    size_rem: std.enums.EnumArray(t.Size, f32) = .initDefault(0, .{ .bar = 3, .rail = 3.5, .aside = 14, .sidebar = 16, .page_xs = 30, .page_sm = 40, .page_md = 48, .page_lg = 64, .page_xl = 80, .page_xxl = 96, .item_sm = 9, .item_md = 14, .item_lg = 16 }),
     /// 各字号档的控件高度是字号的几倍（再取整到 4 像素）：vue-tsx-pro fontSizeStyles，xs 是 2 倍（12px → 24px，不和 sm 的 28px 同高），其余 2.25 倍
     control_em: std.enums.EnumArray(t.TextSize, f32) = .init(.{ .unset = 2.25, .xs = 2, .sm = 2.25, .md = 2.25, .lg = 2.25, .xl = 2.25, .xxl = 2.25, .xxxl = 2.25, .code = 2.25 }),
     /// 行高（字号的倍数，vue-tsx-pro lineHeights）；整棵树都没写时是 tight（界面以单行控件为主，自己定的），

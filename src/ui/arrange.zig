@@ -416,7 +416,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     control_px[root] = metrics.control(.md) * metrics.scale;
     nowrap[root] = false;
     rem_px[root] = metrics.font_size.get(metrics.rem) * metrics.scale;
-    core.media = .{ .width_rem = viewport.width / rem_px[root], .height_rem = viewport.height / rem_px[root], .size_rem = metrics.size_rem };
+    core.media = .{ .width_rem = viewport.width / rem_px[root], .height_rem = viewport.height / rem_px[root], .size_rem = metrics.size_rem, .scale = metrics.scale, .viewport_px = .{ viewport.width, viewport.height } };
     for (nodes, 0..) |node, i| {
         const size = node.props.text.size;
         const p = parentOf(node, root);
@@ -722,7 +722,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else if (d.raw.height_em) |e| .{ .length = e * em } else dimension(L.height, sz, m),
     };
     s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.min_height, sz, m) };
-    s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = lengthAuto(L.max_height, sz, m) };
+    s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = if (d.raw.max_height_px) |h| .{ .length = h * m.scale } else lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = switch (L.aspect) {
         .unset => null,
         .square => 1,

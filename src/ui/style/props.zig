@@ -217,6 +217,8 @@ pub const Text = struct {
 pub const Input = struct {
     focusable: t.Switch = .unset,
     focus_when_disabled: t.Switch = .unset,
+    /// off：按在它（或它的子树）上时焦点不动（同网页里 pointerdown 时 preventDefault）：下拉选项、选项弹层，
+    /// 焦点一直留在触发框上
     focus_on_press: t.Switch = .unset,
     autofocus: t.Switch = .unset,
     tab_stop: t.TabStop = .unset,
@@ -283,6 +285,8 @@ pub const Raw = struct {
     min_width_px: ?f32 = null,
     /// 最小高度（逻辑像素）：写了就盖过 layout.min_height
     min_height_px: ?f32 = null,
+    /// 最大高度（逻辑像素）：写了就盖过 layout.max_height（下拉弹层按视口剩余的空间限高）
+    max_height_px: ?f32 = null,
     /// 四边的内边距（上、右、下、左，逻辑像素）：写了就盖过 layout.padding
     padding_px: ?[4]f32 = null,
     /// 间距（两个方向，逻辑像素）：写了就盖过 layout.gap

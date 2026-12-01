@@ -7,8 +7,8 @@ pub const Space = enum(u4) { unset, none, xxs, xs, sm, md, lg, xl, xxl };
 ///   control 是单行控件的高（按字号档取，`Metrics.control`）；
 /// - 页面级的（rem 的倍数，`Metrics.size_rem`；rem 是子树的基准字号 `text.rem`，不随所在文字变，
 ///   但哪个容器写了 text.rem 就从那里往下换；根默认 lg 16px）：bar 顶栏高、rail 图标栏宽、aside / sidebar 两侧栏宽、
-///   page_xs～page_xxl 内容的最大宽（同 vue-tsx-pro 的 sizes 和 AppShell 的常量）；item_sm / item_md 是网格自动换列时
-///   一项的最小宽（layout.min_item；9rem、14rem，同 vue-tsx-pro 文档和 Grid 示例里的值）；
+///   page_xs～page_xxl 内容的最大宽（同 vue-tsx-pro 的 sizes 和 AppShell 的常量）；item_sm / item_md / item_lg 是网格自动换列时
+///   一项的最小宽（layout.min_item；9rem、14rem、16rem，同 vue-tsx-pro 文档和 Grid 示例里的值）；
 /// - 特殊的：auto、fill（占满父级）、none（0：Flex 的 grow 要把最小尺寸设成 0，才能缩到比内容窄）、
 ///   line（一条细边框的宽，和 border 的 xxs 一样，不随字号缩放：分隔线的粗细）。
 pub const Size = enum(u5) {
@@ -36,6 +36,7 @@ pub const Size = enum(u5) {
     page_xxl,
     item_sm,
     item_md,
+    item_lg,
 
     /// 页面级的档（rem 的倍数）：bar 往后都是
     pub fn isRem(s: Size) bool {
@@ -215,7 +216,7 @@ pub const WindowHit = enum(u4) { unset, none, drag, maximize_button };
 
 /// 读屏角色（同 ARIA）。text 是静态文字（没写角色的文字叶子在无障碍树里就是它），window 只给无障碍树的根；
 /// banner / navigation / main / complementary 是地标（顶栏、导航、正文、辅助栏，读屏能按地标跳）
-pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
+pub const Role = enum(u8) { unset, none, group, button, link, checkbox, radio, switch_, textbox, slider, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, tooltip, separator, text, window, banner, navigation, main, complementary };
 pub const Live = enum(u4) { unset, off, polite, assertive };
 /// 标题的级别（h1～h6）：读屏按级别跳、本页目录按它收集和缩进
 pub const Level = enum(u4) {

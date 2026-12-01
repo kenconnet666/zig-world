@@ -173,6 +173,10 @@ pub const Core = struct {
         width_rem: f32 = std.math.inf(f32),
         height_rem: f32 = std.math.inf(f32),
         size_rem: std.enums.EnumArray(Size, f32) = .initFill(0),
+        /// 物理像素 / 逻辑像素：`lastRect` 的物理像素换成 raw 里的逻辑像素用（下拉弹层与触发框同宽）
+        scale: f32 = 1,
+        /// 视口的宽高（物理像素）：弹层按剩余的空间限高
+        viewport_px: [2]f32 = .{ std.math.inf(f32), std.math.inf(f32) },
     };
 
     /// 滚动容器的状态：偏移、最大偏移（上一次排版算的）、哪一帧还在

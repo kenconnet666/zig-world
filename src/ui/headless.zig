@@ -221,6 +221,16 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             };
         }
 
+        /// 全部符合条件的节点（先序，不看 nth）；在帧 arena 里，下一帧开始前有效
+        pub fn all(h: *Self, q: Query) ![]Found {
+            const a = h.arranged orelse return &.{};
+            var out: std.ArrayList(Found) = .empty;
+            for (h.core().nodes.items, 0..) |*n, i| if (q.matches(n)) {
+                try out.append(h.core().arena(), .{ .index = @intCast(i), .node = n, .box = a.boxes[i] });
+            };
+            return out.items;
+        }
+
         pub fn count(h: *Self, q: Query) usize {
             var k: usize = 0;
             for (h.core().nodes.items) |*n| if (q.matches(n)) {
