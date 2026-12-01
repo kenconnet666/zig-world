@@ -132,6 +132,7 @@ pub const Gui = struct {
     pub const tableHeaderCell = @import("data/table.zig").tableHeaderCell;
     pub const tableCell = @import("data/table.zig").tableCell;
     pub const tooltip = @import("overlay/tooltip.zig").tooltip;
+    pub const tooltipScope = @import("overlay/tooltip.zig").tooltipScope;
     pub const popover = @import("overlay/popover.zig").popover;
     pub const hoverCard = @import("overlay/hover_card.zig").hoverCard;
     pub const link = @import("base/link.zig").link;

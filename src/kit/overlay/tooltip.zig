@@ -46,7 +46,8 @@ pub const Props = ui.PropsOf(@This());
 pub const close_delay = 0.1;
 
 pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true" = .{ .root = .{ .layout = .{ .arrow = .on } } } } }, .base = .{ .root = .{
-    .layout = .{ .layer = .overlay, .padding = .{ .y = .xs, .x = .sm } },
+    // 作用域写法里的文字和快捷键横排、竖直居中，间距约一个空格（对面是行内文字里的空格）
+    .layout = .{ .layer = .overlay, .padding = .{ .y = .xs, .x = .sm }, .direction = .row, .align_items = .center, .gap = .xs },
     .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm } },
     .text = .{ .size = .sm, .line_height = .normal },
     .a11y = .{ .role = .tooltip },
@@ -56,20 +57,44 @@ pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true"
 } } };
 
 pub fn tooltip(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) void {
+    if (tooltipScope(g, trigger, label, o)) |t| t.end();
+}
+
+/// 提示里放自己的内容（文字加快捷键）：label 是读屏念的话，内容写在作用域里。
+///
+///   if (g.tooltipScope(r, "加粗 Ctrl+B", .{})) |t| {
+///       defer t.end();
+///       _ = g.text("加粗 ", .{});
+///       _ = g.kbd("Ctrl+B", .{});
+///   }
+pub fn tooltipScope(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) ?Tooltip {
     const m = g.resolve(@This(), o);
     // 所有提示一组；状态按触发器存
     const group = g.state(hover_intent.Group, 0x7001_7001, .{});
     const key = trigger.id ^ 0x7001_0000_0000;
     const s = g.state(hover_intent.State, key, .{});
-    if (!hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = m.disabled orelse false })) return;
+    if (!hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = m.disabled orelse false })) return null;
 
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
-    defer el.close();
     el.anchorTo(trigger.id);
     placement.apply(el, look.placement);
-    s.inside = hover_intent.inside(g, el);
+    return .{ .g = g, .el = el, .s = s };
 }
+
+const Self = @This();
+
+/// 开着的提示：`defer t.end()`
+pub const Tooltip = struct {
+    g: *Gui,
+    el: ui.El(Self),
+    s: *hover_intent.State,
+
+    pub fn end(t: Tooltip) void {
+        t.s.inside = hover_intent.inside(t.g, t.el);
+        t.el.close();
+    }
+};
 
 // ───────────── 测试 ─────────────
 
