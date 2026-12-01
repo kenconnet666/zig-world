@@ -22,18 +22,34 @@ const suppliers = blk: {
     break :blk out;
 };
 
-const State = struct { supplier: []const u8 = "S00" };
+const State = struct {
+    supplier: []const u8 = "S00",
+    partners: std.ArrayList([]const u8) = .empty,
+    ready: bool = false,
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.partners.deinit(gpa);
+    }
+};
 
 pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), .{});
+    if (!s.ready) {
+        s.partners.appendSlice(g.gpa(), &.{ "S13", "S51" }) catch {};
+        s.ready = true;
+    }
     const grid = g.grid(.{ .layout = .{ .min_item = .item_lg, .gap = .md } });
     defer grid.end();
-    const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs } });
-    defer col.end();
     {
-        const f = g.field("涉及供应商", .{ .description = "六十个选项：打开后直接输入“密封”试试" });
-        defer f.end();
-        _ = g.select("涉及供应商", &s.supplier, &suppliers, .{ .searchable = true });
+        const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs } });
+        defer col.end();
+        {
+            const f = g.field("涉及供应商", .{ .description = "六十个选项：打开后直接输入“密封”试试" });
+            defer f.end();
+            _ = g.select("涉及供应商", &s.supplier, &suppliers, .{ .searchable = true });
+        }
+        _ = g.small(g.fmt("值：{s}", .{s.supplier}), .{ .tone = .muted });
     }
-    _ = g.small(g.fmt("值：{s}", .{s.supplier}), .{ .tone = .muted });
+    const f = g.field("第二供应商（多选）", .{});
+    defer f.end();
+    _ = g.multiSelect("第二供应商", &s.partners, &suppliers, .{ .searchable = true, .clearable = true });
 }
