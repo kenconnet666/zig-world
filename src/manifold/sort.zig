@@ -21,15 +21,68 @@ fn mortonCode(p: Vec3, bbox: Box) u32 {
     return collider.mortonCode(p, bbox);
 }
 
+/// 按 key 稳定排序，vals 跟着动（LSD 基数排序：11 位一趟，所有 key 都一样的位跳过）。
+/// 和上游的 stable_sort 结果一样，大数组上比比较排序快得多
+pub fn radixSort(gpa: Allocator, keys: []u64, vals: []u32) Allocator.Error!void {
+    std.debug.assert(keys.len == vals.len);
+    const n = keys.len;
+    if (n < 2) return;
+    var any: u64 = 0;
+    var all: u64 = ~@as(u64, 0);
+    for (keys) |k| {
+        any |= k;
+        all &= k;
+    }
+    const varying = any ^ all;
+    if (varying == 0) return;
+    const tmp_keys = try gpa.alloc(u64, n);
+    defer gpa.free(tmp_keys);
+    const tmp_vals = try gpa.alloc(u32, n);
+    defer gpa.free(tmp_vals);
+    const digit_bits = 11;
+    const buckets = 1 << digit_bits;
+    var count: [buckets]u32 = undefined;
+    var src_k = keys;
+    var src_v = vals;
+    var dst_k = tmp_keys;
+    var dst_v = tmp_vals;
+    var shift: u7 = 0;
+    while (shift < 64) : (shift += digit_bits) {
+        const s: u6 = @intCast(shift);
+        if ((varying >> s) & (buckets - 1) == 0) continue;
+        @memset(&count, 0);
+        for (src_k) |k| count[@intCast((k >> s) & (buckets - 1))] += 1;
+        var acc: u32 = 0;
+        for (&count) |*c| {
+            const x = c.*;
+            c.* = acc;
+            acc += x;
+        }
+        for (src_k, src_v) |k, v| {
+            const d: usize = @intCast((k >> s) & (buckets - 1));
+            dst_k[count[d]] = k;
+            dst_v[count[d]] = v;
+            count[d] += 1;
+        }
+        std.mem.swap([]u64, &src_k, &dst_k);
+        std.mem.swap([]u32, &src_v, &dst_v);
+    }
+    if (src_k.ptr != keys.ptr) {
+        @memcpy(keys, src_k);
+        @memcpy(vals, src_v);
+    }
+}
+
 /// 按 keys 稳定排序后的新→旧序号；返回的切片调用方释放
 fn sortedOrder(gpa: Allocator, keys: []const u32) Allocator.Error![]i32 {
-    const order = try gpa.alloc(u64, keys.len);
-    defer gpa.free(order);
-    for (order, keys, 0..) |*o, k, i| o.* = (@as(u64, k) << 32) | i;
-    std.sort.pdq(u64, order, {}, std.sort.asc(u64));
-    const new2old = try gpa.alloc(i32, keys.len);
-    for (new2old, order) |*n, o| n.* = @intCast(@as(u32, @truncate(o)));
-    return new2old;
+    const k64 = try gpa.alloc(u64, keys.len);
+    defer gpa.free(k64);
+    for (k64, keys) |*o, k| o.* = k;
+    const idx = try gpa.alloc(u32, keys.len);
+    for (idx, 0..) |*v, i| v.* = @intCast(i);
+    errdefer gpa.free(idx);
+    try radixSort(gpa, k64, idx);
+    return @ptrCast(idx);
 }
 
 /// 有效的个数：排好序后第一个 no_code 之前

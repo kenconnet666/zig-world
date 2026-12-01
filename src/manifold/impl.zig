@@ -544,11 +544,21 @@ pub const Impl = struct {
             if (std.math.isNan(m.face_normal.items[t][0])) m.face_normal.items[t] = .{ 0, 0, 1 };
             p.* = .{ .area2 = la.length2(n), .tri = tri };
         }
-        std.sort.block(TriPriority, prio, {}, struct {
-            fn lt(_: void, a: TriPriority, b: TriPriority) bool {
-                return a.area2 > b.area2;
+        // 按面积从大到小稳定排序（非负的浮点数按位比大小和按值一样，取反就是从大到小）
+        {
+            const keys = try gpa.alloc(u64, n_tri);
+            defer gpa.free(keys);
+            const order = try gpa.alloc(u32, n_tri);
+            defer gpa.free(order);
+            for (keys, order, prio, 0..) |*k, *o, p, i| {
+                k.* = ~@as(u64, @bitCast(p.area2));
+                o.* = @intCast(i);
             }
-        }.lt);
+            try sort.radixSort(gpa, keys, order);
+            const copy = try gpa.dupe(TriPriority, prio);
+            defer gpa.free(copy);
+            for (prio, order) |*p, o| p.* = copy[o];
+        }
         var interior: std.ArrayList(i32) = .empty;
         defer interior.deinit(gpa);
         for (prio) |tp| {
@@ -631,8 +641,10 @@ pub const Impl = struct {
         const Tmp = struct { start: i32, end: i32, prop: i32 };
         const tmp = try gpa.alloc(Tmp, num_he);
         defer gpa.free(tmp);
-        const order = try gpa.alloc(u128, num_he);
-        defer gpa.free(order);
+        const keys = try gpa.alloc(u64, num_he);
+        defer gpa.free(keys);
+        const ids_u = try gpa.alloc(u32, num_he);
+        defer gpa.free(ids_u);
         for (0..num_tri) |tri| {
             const props = tri_prop[tri];
             const verts = if (tri_vert.len == 0) props else tri_vert[tri];
@@ -643,14 +655,13 @@ pub const Impl = struct {
                 tmp[e] = .{ .start = v0, .end = v1, .prop = props[i] };
                 const lo: u64 = @intCast(@min(v0, v1));
                 const hi: u64 = @intCast(@max(v0, v1));
-                const key = (@as(u64, @intFromBool(v0 < v1)) << 63) | (lo << 32) | hi;
-                order[e] = (@as(u128, key) << 32) | e;
+                keys[e] = (@as(u64, @intFromBool(v0 < v1)) << 63) | (lo << 32) | hi;
+                ids_u[e] = @intCast(e);
             }
         }
-        std.sort.pdq(u128, order, {}, std.sort.asc(u128));
-        const ids = try gpa.alloc(i32, num_he);
-        defer gpa.free(ids);
-        for (ids, order) |*id, o| id.* = @intCast(@as(u32, @truncate(o)));
+        // 稳定排序：同一个键按序号
+        try sort.radixSort(gpa, keys, ids_u);
+        const ids: []i32 = @ptrCast(ids_u);
 
         // 正好相对的三角形标成删除（可能留下没人引用的顶点，之后去掉）
         const num_edge: i32 = @intCast(num_he / 2);

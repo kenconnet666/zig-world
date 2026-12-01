@@ -221,6 +221,14 @@ pub fn build(b: *std.Build) void {
     // 链接 C++ 的产物总走 LLVM + LLD（自带的 COFF 链接器链 libc++ 报 COMDAT 重复定义，见 environment.md）
     const run_manifold_oracle_tests = b.addRunArtifact(b.addTest(.{ .root_module = manifold_oracle, .filters = test_filters, .use_llvm = true, .use_lld = true }));
     b.step("test-manifold-oracle", "只跑 C++ 版 Manifold 对照层的测试").dependOn(&run_manifold_oracle_tests.step);
+    // 基准：同样的操作 C++ 版和 Zig 版各跑几次
+    const manifold_bench_mod = b.createModule(.{ .root_source_file = b.path("src/manifold/oracle/bench.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "manifold", .module = manifold }} });
+    manifold_build.configure(b, manifold_bench_mod);
+    manifold_bench_mod.addCSourceFile(.{ .file = b.path("src/manifold/oracle/manifold.cpp"), .flags = manifold_build.cxx_flags });
+    manifold_bench_mod.linkLibrary(manifold_lib);
+    const run_manifold_bench = b.addRunArtifact(b.addExecutable(.{ .name = "manifold-bench", .root_module = manifold_bench_mod, .use_llvm = true, .use_lld = true }));
+    run_manifold_bench.addPassthruArgs();
+    b.step("bench-manifold", "Manifold 的基准，和 C++ 版比（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）").dependOn(&run_manifold_bench.step);
 
     // ─── 原型：SIMD 和 ECS 存储的实测（prototypes/simd-ecs） ───
     const ecs = b.addExecutable(.{

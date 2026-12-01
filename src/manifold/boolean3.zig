@@ -281,11 +281,7 @@ fn intersect12(gpa: Allocator, comptime expand_p: bool, comptime forward: bool, 
     const perm = try gpa.alloc(u32, n);
     defer gpa.free(perm);
     for (perm, 0..) |*p, i| p.* = @intCast(i);
-    std.sort.pdq(u32, perm, order, struct {
-        fn lt(o: []const u64, x: u32, y: u32) bool {
-            return o[x] < o[y];
-        }
-    }.lt);
+    try @import("sort.zig").radixSort(gpa, order, perm);
     try permute([2]i32, gpa, &result.p1q2, perm);
     try permute(i32, gpa, &result.x12, perm);
     try permute(Vec3, gpa, &result.v12, perm);
