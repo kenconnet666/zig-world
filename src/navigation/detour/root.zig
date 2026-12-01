@@ -1,0 +1,61 @@
+//! Detour：导航网格（瓦片、连接）和寻路查询，移植自 recastnavigation 9f4ce64 Detour（zlib），见 docs/design/navigation.md。
+pub const common = @import("common.zig");
+const node = @import("node.zig");
+const nav_mesh = @import("nav_mesh.zig");
+const builder = @import("builder.zig");
+const query = @import("query.zig");
+
+pub const V3 = common.V3;
+pub const PolyRef = nav_mesh.PolyRef;
+pub const TileRef = nav_mesh.TileRef;
+pub const Poly = nav_mesh.Poly;
+pub const PolyType = nav_mesh.PolyType;
+pub const PolyDetail = nav_mesh.PolyDetail;
+pub const Link = nav_mesh.Link;
+pub const BVNode = nav_mesh.BVNode;
+pub const OffMeshConnection = nav_mesh.OffMeshConnection;
+pub const MeshHeader = nav_mesh.MeshHeader;
+pub const DataLayout = nav_mesh.DataLayout;
+pub const MeshTile = nav_mesh.MeshTile;
+pub const NavMesh = nav_mesh.NavMesh;
+pub const Params = nav_mesh.Params;
+pub const Error = nav_mesh.Error;
+pub const verts_per_polygon = nav_mesh.verts_per_polygon;
+pub const ext_link = nav_mesh.ext_link;
+pub const null_link = nav_mesh.null_link;
+pub const offmesh_con_bidir = nav_mesh.offmesh_con_bidir;
+pub const max_areas = nav_mesh.max_areas;
+pub const detail_edge_boundary = nav_mesh.detail_edge_boundary;
+pub const CreateParams = builder.CreateParams;
+pub const createNavMeshData = builder.createNavMeshData;
+pub const NodePool = node.NodePool;
+pub const NodeQueue = node.NodeQueue;
+pub const Query = query.Query;
+pub const QueryFilter = query.QueryFilter;
+pub const QueryError = query.Error;
+pub const Detail = query.Detail;
+pub const CountResult = query.CountResult;
+pub const Nearest = query.Nearest;
+pub const RandomPoint = query.RandomPoint;
+pub const RaycastHit = query.RaycastHit;
+pub const MoveResult = query.MoveResult;
+pub const WallHit = query.WallHit;
+pub const SearchOut = query.SearchOut;
+pub const StraightPathOut = query.StraightPathOut;
+pub const SlicedState = query.SlicedState;
+pub const SlicedStatus = query.SlicedStatus;
+pub const straightpath_start = query.straightpath_start;
+pub const straightpath_end = query.straightpath_end;
+pub const straightpath_offmesh_connection = query.straightpath_offmesh_connection;
+pub const straightpath_area_crossings = query.straightpath_area_crossings;
+pub const straightpath_all_crossings = query.straightpath_all_crossings;
+pub const findpath_any_angle = query.findpath_any_angle;
+pub const raycast_use_costs = query.raycast_use_costs;
+
+test {
+    _ = common;
+    _ = node;
+    _ = nav_mesh;
+    _ = builder;
+    _ = query;
+}

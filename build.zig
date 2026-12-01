@@ -230,10 +230,10 @@ pub fn build(b: *std.Build) void {
     b.step("test-navigation", "只跑导航的测试").dependOn(&run_navigation_tests.step);
     check(b, check_step, navigation);
 
-    // ─── navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照（compare.zig），移植完成后删 ───
-    const nav_oracle = b.createModule(.{ .root_source_file = b.path("src/navigation/oracle/compare.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "navigation", .module = navigation }} });
+    // ─── navigation-oracle：C++ 版 recastnavigation + C 包装，和移植版对照（oracle/），移植完成后删 ───
+    const nav_oracle = b.createModule(.{ .root_source_file = b.path("src/navigation/oracle/root.zig"), .target = target, .optimize = optimize, .link_libcpp = true, .imports = &.{.{ .name = "navigation", .module = navigation }} });
     recast_build.configure(b, nav_oracle);
-    nav_oracle.addCSourceFile(.{ .file = b.path("src/navigation/oracle/recast.cpp"), .flags = recast_build.cxx_flags });
+    nav_oracle.addCSourceFile(.{ .file = b.path("src/navigation/oracle/oracle.cpp"), .flags = recast_build.cxx_flags });
     nav_oracle.linkLibrary(recast_build.library(b, target));
     for ([_][]const u8{ "dungeon", "nav_test", "undulating" }) |name| {
         nav_oracle.addAnonymousImport(b.fmt("{s}.obj", .{name}), .{ .root_source_file = b.path(b.fmt("third_party/recastnavigation/RecastDemo/Bin/Meshes/{s}.obj", .{name})) });

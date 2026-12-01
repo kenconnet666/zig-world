@@ -17,4 +17,5 @@
 
 - `build_recast.zig`：四个库的 `Source/*.cpp` 编成一个静态库，`-std=c++17 -fno-exceptions -ffp-contract=off`
   （不合并乘加，和 Zig 一样，f32 结果能逐位比）。
-- 对照层：`src/navigation/oracle/recast.cpp`（C 包装）+ `compare.zig`，`zig build test-navigation-oracle` 跑。
+- 对照层：`src/navigation/oracle/oracle.cpp`（Recast 和 Detour 的 C 包装；里面把 `qsort` 换成了稳定排序，和 Zig 版一致）
+  + `recast.zig`、`detour.zig`（对照测试），`zig build test-navigation-oracle` 跑。
