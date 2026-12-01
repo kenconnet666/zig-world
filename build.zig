@@ -147,6 +147,10 @@ pub fn build(b: *std.Build) void {
     notify_demo_plugin.addArtifactArg(demo_plugin);
     b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_plugin.step);
 
+    // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───
+    const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gfx2d", gfx2d), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel) }, "只跑调试命令行的测试").module;
+    _ = c.run("zw", c.exe("zw", zw), "调试命令行：zig build zw -- <组> <命令> [参数]（zig build zw 列出各组）", .{ .cwd_root = true });
+
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
     const gen_vk = c.lib("gen-vk", "tools/gen/vk/main.zig", &.{}, "只跑 Vulkan 绑定生成器的测试").module;
     // 在仓库根目录跑，参数写相对路径（0.17.1 没有 b.pathFromRoot）

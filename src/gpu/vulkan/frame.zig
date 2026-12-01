@@ -149,10 +149,8 @@ pub const FrameLoop = struct {
         };
     }
 
-    /// 开始一帧。窗口最小化（尺寸为 0）或交换链过期时返回 null，这一帧跳过
-    pub fn begin(self: *FrameLoop, dev: *Device, sc: *Swapchain, window_size: platform.PhysicalSize) Error!?Frame {
-        if (window_size.width == 0 or window_size.height == 0) return null;
-        if (sc.stale or sc.extent.width != window_size.width or sc.extent.height != window_size.height) try sc.rebuild(dev, window_size);
+    /// 等这个槽上一轮的帧画完（读 GPU 时间），销毁到期的延迟销毁项，上一轮上传区用超了就换大的
+    fn waitSlot(self: *FrameLoop, dev: *Device) Error!*Slot {
         const d = dev.dvk;
         const slot = &self.slots[self.current];
         const t0 = std.Io.Clock.awake.now(dev.io);
@@ -174,7 +172,38 @@ pub const FrameLoop = struct {
             slot.upload = grown;
             log.info("frame upload ring {d} grown to {d} MiB", .{ self.current, cap >> 20 });
         }
+        return slot;
+    }
 
+    /// 开始录制：重置命令池、写帧首时间戳，给出画到 (image, view, extent) 上的 Frame
+    fn record(self: *FrameLoop, dev: *Device, slot: *Slot, image_index: u32, image: vk.Image, view: vk.ImageView, extent: vk.Extent2D) Error!Frame {
+        const d = dev.dvk;
+        try check(d.resetCommandPool(dev.device, slot.pool, .{}), "vkResetCommandPool");
+        try check(d.beginCommandBuffer(slot.cmd, &.{ .flags = .{ .one_time_submit = true } }), "vkBeginCommandBuffer");
+        d.cmdResetQueryPool(slot.cmd, slot.queries, 0, 2);
+        d.cmdWriteTimestamp2(slot.cmd, .{ .top_of_pipe = true }, slot.queries, 0);
+        self.stats.frame_index += 1;
+        const up = slot.upload.?;
+        return .{
+            .dev = dev,
+            .frames = self,
+            .cmd = slot.cmd,
+            .image_index = image_index,
+            .image = image,
+            .view = view,
+            .extent = extent,
+            .upload_ptr = up.mapped().?,
+            .upload_address = up.address,
+            .upload_capacity = up.size,
+        };
+    }
+
+    /// 开始一帧。窗口最小化（尺寸为 0）或交换链过期时返回 null，这一帧跳过
+    pub fn begin(self: *FrameLoop, dev: *Device, sc: *Swapchain, window_size: platform.PhysicalSize) Error!?Frame {
+        if (window_size.width == 0 or window_size.height == 0) return null;
+        if (sc.stale or sc.extent.width != window_size.width or sc.extent.height != window_size.height) try sc.rebuild(dev, window_size);
+        const d = dev.dvk;
+        const slot = try self.waitSlot(dev);
         var image_index: u32 = 0;
         switch (d.acquireNextImageKHR.?(dev.device, sc.handle, std.math.maxInt(u64), slot.acquire, .null_handle, &image_index)) {
             .success => {},
@@ -188,24 +217,38 @@ pub const FrameLoop = struct {
                 return null;
             },
         }
-        try check(d.resetCommandPool(dev.device, slot.pool, .{}), "vkResetCommandPool");
-        try check(d.beginCommandBuffer(slot.cmd, &.{ .flags = .{ .one_time_submit = true } }), "vkBeginCommandBuffer");
-        d.cmdResetQueryPool(slot.cmd, slot.queries, 0, 2);
-        d.cmdWriteTimestamp2(slot.cmd, .{ .top_of_pipe = true }, slot.queries, 0);
-        self.stats.frame_index += 1;
-        const up = slot.upload.?;
-        return .{
-            .dev = dev,
-            .frames = self,
-            .cmd = slot.cmd,
-            .image_index = image_index,
-            .image = sc.images[image_index],
-            .view = sc.views[image_index],
-            .extent = sc.extent,
-            .upload_ptr = up.mapped().?,
-            .upload_address = up.address,
-            .upload_capacity = up.size,
-        };
+        return try self.record(dev, slot, image_index, sc.images[image_index], sc.views[image_index], sc.extent);
+    }
+
+    /// 开始画到离屏图像（没有窗口的截图、测试）；target 要有 color_attachment + transfer_src，格式和管线的颜色格式一致。
+    /// 配 `endOffscreen`：结束时等 GPU 画完、把像素读回来
+    pub fn beginOffscreen(self: *FrameLoop, dev: *Device, target: *const Image) Error!Frame {
+        const slot = try self.waitSlot(dev);
+        return self.record(dev, slot, 0, target.handle, target.view, target.extent);
+    }
+
+    /// 结束离屏的一帧：拷进回读缓冲、提交、等画完，返回像素（用 dev.gpa 分配，调用方 deinit）。图像停在 TRANSFER_SRC 布局
+    pub fn endOffscreen(self: *FrameLoop, dev: *Device, f: *Frame) Error!Capture {
+        if (f.rendering) f.endRendering();
+        const d = dev.dvk;
+        const slot = &self.slots[self.current];
+        slot.upload_peak = f.upload_used;
+        self.stats.upload_bytes = f.upload_used;
+        const value = self.next_value;
+        self.next_value += 1;
+        var capture = try recordCapture(dev, f);
+        defer capture.deinit(dev);
+        errdefer dev.waitIdle();
+        d.cmdWriteTimestamp2(f.cmd, .{ .bottom_of_pipe = true }, slot.queries, 1);
+        try check(d.endCommandBuffer(f.cmd), "vkEndCommandBuffer");
+        const signal: vk.SemaphoreSubmitInfo = .{ .semaphore = self.timeline, .value = value, .stage_mask = .{ .all_commands = true }, .device_index = 0 };
+        const cmd: vk.CommandBufferSubmitInfo = .{ .command_buffer = f.cmd, .device_mask = 0 };
+        try dev.submit(&.{.{ .command_buffer_info_count = 1, .p_command_buffer_infos = @ptrCast(&cmd), .signal_semaphore_info_count = 1, .p_signal_semaphore_infos = @ptrCast(&signal) }}, .null_handle);
+        slot.submitted = value;
+        self.current = (self.current + 1) % frames_in_flight;
+        try check(d.waitSemaphores(dev.device, &.{ .semaphore_count = 1, .p_semaphores = @ptrCast(&self.timeline), .p_values = @ptrCast(&value) }, std.math.maxInt(u64)), "vkWaitSemaphores(offscreen)");
+        const bytes = try capture.readAfterWait(dev);
+        return .{ .width = f.extent.width, .height = f.extent.height, .bgra = dev.gpa.dupe(u8, bytes) catch return error.OutOfHostMemory };
     }
 
     /// 结束一帧：转成呈现布局、提交、呈现

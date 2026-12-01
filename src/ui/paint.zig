@@ -212,6 +212,11 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 /// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）
 const spin_period: f64 = 0.8;
 
+/// 节点的圆角（物理像素）：档位按字号换算，相连时去掉相邻一侧（和绘制用的一样；调试工具对照用）
+pub fn radiiOf(look: props.Look, box: Box, font_px: f32, m: *const values.Metrics, at: arrange_mod.Arranged.Attach) gfx2d.Radii {
+    return attachedRadii(cornerRadii(look.radius, box, font_px, m), at);
+}
+
 /// 相连的控件：去掉和兄弟相邻一侧的圆角（两端照样保留自己的圆角）
 fn attachedRadii(r: gfx2d.Radii, at: arrange_mod.Arranged.Attach) gfx2d.Radii {
     var out = r;

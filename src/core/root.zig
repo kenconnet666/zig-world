@@ -11,6 +11,8 @@ pub const TaskPool = tasks.Pool;
 
 pub const jsonc = @import("jsonc.zig");
 pub const typed = @import("typed.zig");
+/// 最小的 PNG 编码（截图、调试输出）
+pub const png = @import("png.zig");
 
 const migration = @import("migrate.zig");
 pub const migrate = migration.migrate;
@@ -30,5 +32,6 @@ test {
     _ = jsonc;
     _ = tasks;
     _ = typed;
+    _ = png;
     _ = migration;
 }

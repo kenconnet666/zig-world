@@ -78,6 +78,7 @@ pub const Arranged = arrange_mod.Arranged;
 pub const arrange = arrange_mod.arrange;
 pub const PaintOptions = paint_mod.PaintOptions;
 pub const paint = paint_mod.paint;
+pub const radiiOf = paint_mod.radiiOf;
 pub const hitTest = interact.hitTest;
 pub const Interaction = interact.Interaction;
 pub const SimpleText = simple_text.SimpleText;
