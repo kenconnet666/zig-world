@@ -326,7 +326,7 @@ test "部件透传到子组件：输入框的 clear 是 Button，能一路改到
     const clear = find(&g, "button", "root", "清空").props;
     try expectEqual(ui.Color.danger_text, clear.look.foreground); // 调用方的 look 盖过输入框给的次要色
     try expectEqual(ui.Color.transparent, clear.look.background); // 组件给的默认：ghost
-    try expectEqual(ui.Space.xs, clear.layout.padding.get(.left)); // 输入框配方里 clear 部件的 Div 盖过主题的 sm
+    try expectEqual(ui.Space.none, clear.layout.padding.get(.left)); // 输入框配方里 clear 部件的 Div 盖过主题的 sm
     try expectEqual(ui.Radius.full, clear.look.radius.all); // 按钮自己的主题照样生效
     try expectEqual(ui.Role.button, clear.a11y.role);
     const icon = find(&g, "button", "icon", "").props;

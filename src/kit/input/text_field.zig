@@ -104,8 +104,12 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 前后缀：次要颜色、不换行；放不下时它先缩
         .prefix = .{ .look = .{ .foreground = .text_muted }, .text = .{ .wrap = .off }, .layout = .{ .min_width = .none, .overflow = .clip } },
         .suffix = .{ .look = .{ .foreground = .text_muted }, .text = .{ .wrap = .off }, .layout = .{ .min_width = .none, .overflow = .clip } },
-        // 框里的小按钮：比独立的图标按钮紧凑（对面 width / min-height max(1.5em, 24px)、左右外边距 -xs）
-        .clear = .{ .layout = .{ .padding = .{ .x = .xs } }, .look = .{ .foreground = .text_muted } },
+        // 框里的小按钮：比独立的图标按钮紧凑（对面写死的值：width / min-height max(1.5em, 24px)、左右外边距 -xs）
+        .clear = .{
+            .layout = .{ .min_height = .auto, .padding = .{ .x = .none } },
+            .look = .{ .foreground = .text_muted },
+            .raw = .{ .width_em = 1.5, .height_em = 1.5, .min_width_px = 24, .min_height_px = 24, .margin_x_em = -0.25 },
+        },
     },
     .variants = .{
         .variant = .{

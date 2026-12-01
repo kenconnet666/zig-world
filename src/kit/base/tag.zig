@@ -1,0 +1,128 @@
+//! 标签：外观同 Badge，可以带移除按钮（筛选条件、已选项、输入的关键词）。对照 vue-tsx-pro base/Tag。
+//!
+//!   if (g.tag(item.name, .{ .removable = true }).removed) remove(item);
+//!   _ = g.tag("已归档", .{ .tone = .success, .icon = &kit.lucide.archive });
+//!
+//! 默认值同 Badge：soft 样式、中性色、字号 sm、圆角 sm。可移除时右内边距收到 xs，移除按钮紧贴右侧：
+//! 1.5em 见方、上下负外边距不撑高标签、圆形、颜色跟着标签的文字（同对面）。移除按钮这个部件本身是 Button。
+//! 读屏：移除按钮的名称是“移除 标签文字”。
+//!
+//! 和 vue-tsx-pro 的不同：移除是返回值的 removed（对面是 onRemove）。
+//! 未做（记下）：移除时先淡出缩小再报告（usePresence）、移除后焦点交给同组的下一个、可选中的标签（_selected / aria-pressed）。
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("../root.zig");
+const Gui = kit.Gui;
+const badge = @import("badge.zig");
+const button = @import("button.zig");
+
+pub const Part = enum {
+    root,
+    icon,
+    label,
+    remove,
+    pub const component = "tag";
+};
+
+pub const Variant = badge.Variant;
+pub const Tone = badge.Tone;
+pub const Size = badge.Size;
+pub const Look = struct { variant: Variant = .soft, tone: Tone = .neutral, size: Size = .sm, radius: ui.Radius = .sm, removable: bool = false };
+
+pub const Own = struct {
+    variant: ?Variant = null,
+    tone: ?Tone = null,
+    size: ?Size = null,
+    radius: ?ui.Radius = null,
+    /// 文字前的图标
+    icon: ?*const ui.Vector = null,
+    /// 显示移除按钮：点了返回值的 removed 为真
+    removable: ?bool = null,
+    /// 移除按钮的读屏名称，默认“移除 标签文字”
+    remove_label: ?[]const u8 = null,
+};
+
+pub const docs = .{
+    .variant = "样式，同 Badge：solid、soft（默认）、surface、outline",
+    .tone = "色调，默认 neutral",
+    .size = "字号档位，默认 sm",
+    .radius = "圆角，默认 sm",
+    .icon = "文字前的图标",
+    .removable = "显示移除按钮：点了返回值的 removed 为真",
+    .remove_label = "移除按钮的读屏名称，默认“移除 标签文字”",
+};
+
+/// 移除按钮是 Button
+pub const sub = .{ .remove = button };
+pub const Props = ui.PropsOf(@This());
+
+pub const recipe: ui.Recipe(Part, Look) = .{
+    .base = .{
+        .root = badge.recipe.base.root,
+        .icon = badge.recipe.base.icon,
+        .label = badge.recipe.base.label,
+        // 比独立的图标按钮紧凑：1.5em 见方、上下各负 xs（对面写死的值）
+        .remove = .{ .layout = .{ .min_height = .auto }, .raw = .{ .width_em = 1.5, .height_em = 1.5, .margin_px = .{ -4, 0, -4, 0 } } },
+    },
+    .variants = .{
+        .size = ui.axisTable(Part, .root, "text", "size", Size),
+        .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
+        .removable = .{ .@"true" = .{ .root = .{ .layout = .{ .padding = .{ .right = .xs } } } } },
+    },
+    .compound = &badge.status_compounds(Part, Look, .root, null),
+};
+
+pub const Result = struct {
+    /// 这一帧点了移除按钮
+    removed: bool = false,
+    /// 移除按钮的 id（没有时是 0）
+    remove_id: u64 = 0,
+    response: ui.Response,
+};
+
+pub fn tag(g: *Gui, label: []const u8, o: Props) Result {
+    const m = g.resolve(@This(), o);
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    defer el.close();
+    var out: Result = .{ .response = el.response() };
+    if (m.icon) |v| el.vectorLeaf(.icon, v, null);
+    if (label.len > 0) el.leaf(.label, label);
+    if (m.removable orelse false) {
+        // 颜色跟着标签的文字色（各色调的标签上都协调）
+        const fg = el.node().props.look.foreground;
+        const name = m.remove_label orelse g.fmt("{s} {s}", .{ g.t(.remove), label });
+        const r = button.iconButton(g, name, &kit.lucide.x, el.sub(.remove, .{ .radius = .full, .look = .{ .foreground = fg } }));
+        out.remove_id = r.id;
+        out.removed = r.clicked;
+    }
+    return out;
+}
+
+test "标签：默认同 Badge；可移除时有“移除 文字”按钮、点了 removed，按钮 1.5em 不撑高标签" {
+    const D = struct {
+        removed: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            const row = g.flex(.{});
+            defer row.end();
+            _ = g.tag("草稿", .{});
+            if (g.tag("前端", .{ .removable = true, .tone = .accent }).removed) d.removed += 1;
+        }
+    };
+    const theme: kit.Theme = .{};
+    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 100 });
+    try h.frame();
+    const plain = try h.get(.{ .component = "tag", .text = "草稿" });
+    const removable = try h.get(.{ .component = "tag", .text = "前端" });
+    try std.testing.expectEqual(ui.Color.neutral_soft, plain.node.props.look.background);
+    try std.testing.expectApproxEqAbs(plain.box.h, removable.box.h, 0.5);
+    const x = try h.get(.{ .component = "button", .text = "移除 前端" });
+    // 1.5em 见方（sm 字号），比标签矮
+    try std.testing.expectApproxEqAbs(x.box.w, x.box.h, 0.5);
+    try std.testing.expect(x.box.h < removable.box.h);
+    try std.testing.expectEqual(ui.Color.accent_text, x.node.props.look.foreground);
+    try h.click(.{ .component = "button", .text = "移除 前端" });
+    try std.testing.expectEqual(@as(u32, 1), d.removed);
+}
