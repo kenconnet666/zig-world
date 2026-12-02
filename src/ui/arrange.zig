@@ -229,7 +229,7 @@ const Tree = struct {
     pub fn measureLeaf(tr: *Tree, n: u32, inputs: lt.LayoutInput) lt.LayoutOutput {
         if (tr.measuresChildren(n)) return tr.measureInline(n, inputs) catch @panic("OOM");
         const node = tr.core.nodes.items[n];
-        var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n] });
+        var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n], .editable = node.edit != null });
         // 文字叶子的第一条基线：内边距 + 边框 + 首行的半行距 + 上伸（弹性盒按基线对齐、行内段落放盒子都用它）
         if (node.text.len > 0 and tr.childCount(n) == 0) {
             const inset = tr.contentInset(n, inputs.parent_size.width);
@@ -359,9 +359,15 @@ const TextLeaf = struct {
     text: []const u8,
     style: TextStyle,
     nowrap: bool,
+    /// 可编辑的文字（输入区）：空的也占一行高
+    editable: bool = false,
 
     pub fn measure(m: TextLeaf, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
-        if (m.text.len == 0) return .{ .width = known.width orelse 0, .height = known.height orelse 0 };
+        if (m.text.len == 0) {
+            // 可编辑的空文字（没有占位文字的输入框）照样占一行高（同 CSS 里空的 input）
+            const h: f32 = if (m.editable) m.tree.text.measure(" ", m.style, null).height else 0;
+            return .{ .width = known.width orelse 0, .height = known.height orelse h };
+        }
         // 不折行：不管给多宽都量一行（最小内容宽度也是整行）
         const given: ?f32 = if (m.nowrap) null else known.width orelse switch (available.width) {
             .definite => |w| w,
