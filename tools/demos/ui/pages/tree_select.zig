@@ -18,6 +18,7 @@ pub fn render(g: *kit.Gui) void {
         .{ "Enter", "单选：选中并关闭" },
         .{ "Space", "多选：勾选或取消（父子联动）" },
         .{ "Esc", "关闭并把焦点还给触发框" },
+        .{ "Tab / Shift+Tab", "搜索框里：关闭，从触发框向后或向前移焦" },
         .{ "Backspace", "多选（触发框上）：移除最后一个标签" },
     });
     site.apiHeading(g);

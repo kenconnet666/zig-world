@@ -14,7 +14,7 @@
 //!   parent 整枝勾上时只放父节点、child 只放叶子。触发框里是一排标签，只列最上层的整枝（child 时列叶子）；
 //!   点 × 取消整枝，触发框上按 Backspace 移除最后一个；max_tag_count、responsive_tags 同 Select。值里有、树里（还）没有的 key 原样保留。
 //! - 打开时已选节点的上级自动展开，焦点进到树里（searchable 时进搜索框，搜索框里按 ↓ 进到树）；
-//!   Esc 关闭并把焦点还给触发框，焦点移出去（Tab）或点外面也关闭。
+//!   Esc 关闭并把焦点还给触发框；搜索框内 Tab / Shift+Tab 关闭面板，从触发框继续前进 / 后退。
 //! - searchable：按节点文字过滤（同 Tree 的 filter：留下命中的和上级、展开上级、命中的加粗）。
 //!   远程搜索写 filter = false，按返回值的 opened / text_changed 去请求（搜索词在 input_text 里），items 就是结果，
 //!   有搜索词时结果全部展开、查询期间写 loading。见过的节点文字记着：结果换掉了已选的节点，触发框里照样显示它的文字。
@@ -23,7 +23,7 @@
 //! 在 Field 里时沿用它的出错、不可用、只读；只读时能聚焦、能看，不能打开、不能清空。
 //!
 //! 和 vue-tsx-pro 的不同：取数据的函数在编译期的命名空间里（同 Tree）；远程搜索按返回值去请求（不是 load 返回 Promise）。
-//! 未做（记下）：搜索框里按 Tab 直接关闭（这里 Tab 先进到树里）、自定义节点内容、表单提交（name）。
+//! 未做（记下）：自定义节点内容、表单提交（name）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -157,12 +157,15 @@ const State = struct {
     /// 多选：值里有、树里没有的 key（原样保留）
     unknown: KeySet = .{},
     /// 上次按值重算勾选时值和数据的签名：变了才重算
-    synced: u64 = 0,
+    synced: ?u64 = null,
+    topology: u64 = 0,
     tag_row: select_mod.TagRow = .{},
     /// 见过的节点文字（key → 文字，都复制一份）：结果换掉了已选的节点时照样显示
-    labels: std.StringHashMapUnmanaged([]const u8) = .empty,
+    labels: std.StringHashMapUnmanaged(Seen) = .empty,
     tree: u64 = 0,
     clear: u64 = 0,
+
+    const Seen = struct { text: []const u8, frame: u64 };
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.own_text.deinit(gpa);
@@ -172,22 +175,34 @@ const State = struct {
         var it = s.labels.iterator();
         while (it.next()) |e| {
             gpa.free(e.key_ptr.*);
-            gpa.free(e.value_ptr.*);
+            gpa.free(e.value_ptr.text);
         }
         s.labels.deinit(gpa);
     }
 
-    fn remember(s: *State, gpa: std.mem.Allocator, key: []const u8, label: []const u8) void {
-        if (s.labels.contains(key)) return;
+    fn remember(s: *State, gpa: std.mem.Allocator, key: []const u8, label: []const u8, frame: u64) void {
+        if (s.labels.getPtr(key)) |seen| {
+            seen.frame = frame;
+            if (!std.mem.eql(u8, seen.text, label)) {
+                const copy = gpa.dupe(u8, label) catch return;
+                gpa.free(seen.text);
+                seen.text = copy;
+            }
+            return;
+        }
         const k = gpa.dupe(u8, key) catch return;
         const l = gpa.dupe(u8, label) catch {
             gpa.free(k);
             return;
         };
-        s.labels.put(gpa, k, l) catch {
+        s.labels.put(gpa, k, .{ .text = l, .frame = frame }) catch {
             gpa.free(k);
             gpa.free(l);
         };
+    }
+
+    fn labelOf(s: *const State, key: []const u8) []const u8 {
+        return if (s.labels.get(key)) |seen| seen.text else key;
     }
 };
 
@@ -213,12 +228,12 @@ fn Walk(comptime T: type, comptime A: type) type {
         }
 
         /// 找 key 的节点；给了 path 就放上它的各级上级（从上到下）
-        fn find(nodes: []const T, key: []const u8, path: ?*std.ArrayList(*const T), a: std.mem.Allocator) ?*const T {
+        fn find(nodes: []const T, key: []const u8, path: *std.ArrayList(*const T), a: std.mem.Allocator) ?*const T {
             for (nodes) |*n| {
                 if (std.mem.eql(u8, A.key(n), key)) return n;
-                if (path) |p| p.append(a, n) catch return null;
+                path.append(a, n) catch return null;
                 if (find(kids(n), key, path, a)) |f| return f;
-                if (path) |p| _ = p.pop();
+                _ = path.pop();
             }
             return null;
         }
@@ -257,20 +272,27 @@ fn Walk(comptime T: type, comptime A: type) type {
             for (kids(n)) |*k| setSubtree(set, gpa, k, on);
         }
 
-        fn addKeys(map: *std.StringHashMapUnmanaged(void), a: std.mem.Allocator, nodes: []const T) void {
+        /// 每一层的长度和节点 key 一起标识拓扑，调用方可以原地改树或复用远程结果缓冲。
+        fn scan(st: *State, gpa: std.mem.Allocator, nodes: []const T, frame: u64, hash: ?*std.hash.Wyhash) void {
+            if (hash) |h| h.update(std.mem.asBytes(&nodes.len));
             for (nodes) |*n| {
-                map.put(a, A.key(n), {}) catch return;
-                addKeys(map, a, kids(n));
+                const key = A.key(n);
+                st.remember(gpa, key, A.label(n), frame);
+                if (hash) |h| {
+                    h.update(std.mem.asBytes(&key.len));
+                    h.update(key);
+                }
+                scan(st, gpa, kids(n), frame, hash);
             }
         }
     };
 }
 
-/// 值和数据的签名：值（与顺序无关）、数据的位置和长度
-fn signature(value: *const KeySet, items_ptr: usize, items_len: usize) u64 {
-    var h: u64 = std.hash.Wyhash.hash(0x75E1, std.mem.asBytes(&[2]usize{ items_ptr, items_len }));
+/// 外部勾选集合与顺序无关；树的顺序和层级已包含在 topology 中。
+fn signature(value: *const KeySet, topology: u64) u64 {
+    var h = topology;
     for (value.keys()) |k| h +%= std.hash.Wyhash.hash(0x7EE, k);
-    return (h +% (@as(u64, value.count()) << 40)) | 1;
+    return h +% (@as(u64, value.count()) << 40);
 }
 
 /// value 是 `*?[]const u8`（单选）或 `*KeySet`（多选）
@@ -295,20 +317,24 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
     const a = g.core.arena();
     const gpa = g.gpa();
     const locked = disabled or readonly;
-    if (locked) s.open = false;
+    if (locked or in.tab_closed == r.id) s.open = false;
     const text = m.input_text orelse &s.own_text;
     const remote = m.filter == false;
 
     // ─── 值 → 树的状态 ───
+    var topology: std.hash.Wyhash = .init(0x75E1);
+    W.scan(s, gpa, items, g.core.frame_index, if (multiple) &topology else null);
     if (multiple) {
-        const sig = signature(value, @intFromPtr(items.ptr), items.len);
+        s.topology = topology.final();
+        const sig = signature(value, s.topology);
         if (sig != s.synced) {
             s.ts.checked.clear(gpa);
             _ = W.closure(&s.ts.checked, gpa, items, value, false);
-            var all: std.StringHashMapUnmanaged(void) = .empty;
-            W.addKeys(&all, a, items);
             s.unknown.clear(gpa);
-            for (value.keys()) |k| if (!all.contains(k)) s.unknown.put(gpa, k);
+            for (value.keys()) |k| {
+                if (s.labels.get(k)) |seen| if (seen.frame == g.core.frame_index) continue;
+                s.unknown.put(gpa, k);
+            }
             s.synced = sig;
         }
     } else {
@@ -329,7 +355,7 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
             v.clear(gp);
             for (out.items) |n| v.put(gp, A.key(n));
             for (st.unknown.keys()) |k| v.put(gp, k);
-            st.synced = signature(v, @intFromPtr(its.ptr), its.len);
+            st.synced = signature(v, st.topology);
         }
     };
 
@@ -340,20 +366,16 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
         var nodes: std.ArrayList(*const T) = .empty;
         W.collect(&nodes, a, &s.ts.checked, items, if (strategy == .child) .child else .parent, false);
         for (nodes.items) |n| {
-            s.remember(gpa, A.key(n), A.label(n));
             shown.append(a, .{ .label = A.label(n), .key = std.hash.Wyhash.hash(0, A.key(n)) }) catch @panic("OOM");
             shown_keys.append(a, A.key(n)) catch @panic("OOM");
         }
         for (s.unknown.keys()) |k| {
-            shown.append(a, .{ .label = s.labels.get(k) orelse k, .key = std.hash.Wyhash.hash(0, k) }) catch @panic("OOM");
+            shown.append(a, .{ .label = s.labelOf(k), .key = std.hash.Wyhash.hash(0, k) }) catch @panic("OOM");
             shown_keys.append(a, k) catch @panic("OOM");
         }
         for (shown.items, 0..) |*t, k| t.at = k;
     } else if (value.*) |v| {
-        const lbl = if (W.find(items, v, null, a)) |n| blk: {
-            s.remember(gpa, v, A.label(n));
-            break :blk A.label(n);
-        } else s.labels.get(v) orelse v;
+        const lbl = s.labelOf(v);
         shown.append(a, .{ .label = lbl, .key = 0 }) catch @panic("OOM");
         shown_keys.append(a, v) catch @panic("OOM");
     }
@@ -393,7 +415,7 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
             value.clear(gpa);
             s.unknown.clear(gpa);
             s.ts.checked.clear(gpa);
-            s.synced = signature(value, @intFromPtr(items.ptr), items.len);
+            s.synced = signature(value, s.topology);
         } else value.* = null;
         res.changed = true;
         g.core.requestFocus(r.id);
@@ -478,6 +500,7 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
                 s.focus_search = false;
             }
             if (g.searchField(text, panel.sub(.search, .{ .variant = .soft })).changed) res.text_changed = true;
+            g.core.tabLeavesPopup(header.index, panel.index, el.index);
             // 搜索框里 ↓ 进到树
             if (in.focused != 0 and in.focused != s.tree and header.contains(in.focused) and in.arrow[1] > 0 and s.tree != 0) g.core.requestFocus(s.tree);
         }
@@ -512,7 +535,6 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
         } else if (t.picked) |n| {
             if (value.* == null or !std.mem.eql(u8, value.*.?, A.key(n))) res.changed = true;
             value.* = A.key(n);
-            s.remember(gpa, A.key(n), A.label(n));
             s.open = false;
             g.core.requestFocus(r.id);
         }
@@ -603,6 +625,69 @@ test "树形选择：显示已选节点的文字；打开时已选的上级展�
     // 清空
     try h.click(.{ .component = "button", .text = "清空" });
     try testing.expect(d.one == null);
+}
+
+test "树形选择：搜索框的 Tab 从触发器继续到清空，Shift+Tab 回到前一控件" {
+    const D = struct {
+        value: ?[]const u8 = "purchase",
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.button("之前", .{});
+            _ = g.treeSelect(Org, Orgs, "单位", &orgs, &d.value, .{ .searchable = true, .clearable = true });
+            _ = g.button("之后", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    const trigger: ui.Query = .{ .component = "tree_select", .part = "root" };
+    const panel: ui.Query = .{ .component = "tree_select", .part = "panel" };
+    for ([_]ui.HarnessKey{ .tab, .shift_tab }) |key| {
+        try h.click(trigger);
+        try h.frame();
+        try testing.expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.input.focused);
+        try h.press(key);
+        try testing.expectEqual(0, h.count(panel));
+        const destination = try h.get(.{ .component = "button", .part = "root", .text = if (key == .tab) "清空" else "之前" });
+        try testing.expectEqual(destination.id(), h.input.focused);
+    }
+    d.value = null;
+    try h.frame();
+    try h.click(trigger);
+    try h.frame();
+    try h.press(.tab);
+    try testing.expectEqual(0, h.count(panel));
+    try testing.expectEqual((try h.get(.{ .component = "button", .text = "之后" })).id(), h.input.focused);
+}
+
+test "树形选择：原地替换同长的远程结果、改名和后加载的子节点都反映在标签中" {
+    const D = struct {
+        items: [1]Org = .{.{ .id = "p", .name = "旧部门" }},
+        single: ?[]const u8 = null,
+        many: KeySet = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.treeSelect(Org, Orgs, "单选", &d.items, &d.single, .{ .filter = false });
+            _ = g.treeSelect(Org, Orgs, "多选", &d.items, &d.many, .{ .checked_strategy = .child, .filter = false });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.many.deinit(testing.allocator);
+    d.many.put(testing.allocator, "p");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    d.items[0].name = "新部门";
+    d.items[0].children = &.{.{ .id = "team", .name = "测试组" }};
+    try h.frame();
+    try testing.expectEqual(1, h.count(.{ .component = "tag", .part = "root", .text = "测试组" }));
+    // 用户先见过新名字，再切到另一批结果后从外部设值。
+    d.items[0] = .{ .id = "other", .name = "另一个部门" };
+    d.single = "p";
+    try h.frame();
+    try testing.expectEqualStrings("新部门", (try h.get(.{ .component = "tree_select", .part = "value" })).node.text);
+    try testing.expectEqual(1, h.count(.{ .component = "tag", .part = "root", .text = "新部门" }));
 }
 
 test "树形选择多选：勾上父节点勾上整枝，值按取法整理；标签只列最上层的整枝；× 取消整枝；Backspace 移除最后一个" {

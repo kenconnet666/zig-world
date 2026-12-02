@@ -92,6 +92,8 @@ pub const Input = struct {
     pressed: u64 = 0,
     clicked: u64 = 0,
     focused: u64 = 0,
+    /// Tab 关闭弹层时的触发器 id。焦点已经按移除弹层后的顺序前进或后退。
+    tab_closed: u64 = 0,
     /// 焦点是键盘移过来的（显示焦点环；鼠标点出来的焦点只有文字输入显示，同 CSS 的 :focus-visible）
     focus_visible: bool = false,
     typed: []const u8 = "",
@@ -209,6 +211,7 @@ pub const Core = struct {
     text_hit_arena: ?std.heap.ArenaAllocator = null,
     /// 组件要把焦点移到哪（弹层打开时进去、关闭后回到触发器）：这一帧构建时记下，下一帧算输入时按这一帧的树生效
     focus_request: FocusRequest = .none,
+    tab_exits: std.ArrayList(TabExit) = .empty,
     /// 系统或宿主请求减少动效时，组件的布局过渡直接到位。
     reduced_motion: bool = false,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
@@ -273,6 +276,7 @@ pub const Core = struct {
         ui.prev_ids = .{ ui.input.hovered, ui.input.pressed, ui.input.focused };
         _ = ui.frame_arena.reset(.retain_capacity);
         ui.nodes.clearRetainingCapacity();
+        ui.tab_exits = .empty;
         ui.provided.clearRetainingCapacity();
         ui.used_ids.clearRetainingCapacity();
         ui.input = input;
@@ -400,6 +404,14 @@ pub const Core = struct {
         _ = ui.text_hit_arena.?.reset(.retain_capacity);
         ui.text_hits = .empty;
         return ui.text_hit_arena.?.allocator();
+    }
+
+    pub const TabExit = struct { source_start: u32, source_end: u32, popup: u32, trigger: u32 };
+
+    /// source 子树建完时登记：从里面按 Tab，关闭 popup，并从 trigger 所在的位置继续 Tab 顺序。
+    pub fn tabLeavesPopup(ui: *Core, source: u32, popup: u32, trigger: u32) void {
+        ui.unmemoizable();
+        ui.tab_exits.append(ui.arena(), .{ .source_start = source, .source_end = @intCast(ui.nodes.items.len), .popup = popup, .trigger = trigger }) catch @panic("OOM");
     }
 
     pub const FocusRequest = union(enum) { none, node: u64, first_in: u64, last_in: u64 };
@@ -779,6 +791,7 @@ pub const Core = struct {
         while (it.next()) |slot| slot.deinit = null;
         ui.clearMemos();
         ui.nodes.clearRetainingCapacity();
+        ui.tab_exits = .empty;
         ui.provided.clearRetainingCapacity();
     }
 

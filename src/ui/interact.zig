@@ -178,8 +178,9 @@ pub const Interaction = struct {
             },
         }
         core.focus_request = .none;
+        var tab_closed: u64 = 0;
         if (keys.tab != 0) {
-            s.focused = tabNext(core, arranged, s.focused, keys.tab);
+            s.focused = tabNext(core, arranged, s.focused, keys.tab, &tab_closed);
             s.focus_visible = s.focused != 0;
         }
         if (keys.focus != 0 and findFocusable(core, keys.focus) != null) {
@@ -292,7 +293,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 
@@ -486,16 +487,30 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
 
 /// Tab 顺序里的下一个（dir = -1 是上一个）：先 first 档、再普通、最后 last 档，同档按文档顺序；到头绕回去。
 /// 模态浮层开着时只在它里面（和更高的层）循环（同原生 dialog.showModal 的焦点循环）
-fn tabNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, dir: i2) u64 {
+fn tabNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, dir: i2, closed: *u64) u64 {
     const nodes = core.nodes.items;
     var best: ?struct { key: u64, id: u64 } = null;
     var first: ?struct { key: u64, id: u64 } = null;
     var cur_key: ?u64 = null;
+    var skip_start: usize = 0;
+    var skip_end: usize = 0;
     for (nodes, 0..) |*n, i| if (n.id == current and focusable(n)) {
         cur_key = tabKey(n, i);
+        // 搜索框的 Tab 等效于先关面板，再从触发器做默认导航。按文档深度优先采用最内层登记。
+        var source: ?u32 = null;
+        for (core.tab_exits.items) |route| {
+            if (i < route.source_start or i >= route.source_end or (source != null and route.source_start <= source.?)) continue;
+            source = route.source_start;
+            skip_start = route.popup;
+            skip_end = skip_start + 1;
+            while (skip_end < nodes.len and nodes[skip_end].depth > nodes[skip_start].depth) skip_end += 1;
+            cur_key = tabKey(&nodes[route.trigger], route.trigger);
+            closed.* = nodes[route.trigger].id;
+        }
+        break;
     };
     for (nodes, 0..) |*n, i| {
-        if (!tabbable(n)) continue;
+        if ((i >= skip_start and i < skip_end) or !tabbable(n)) continue;
         if (arranged) |*a| if (a.modal != null and a.boxes.len == nodes.len and !a.reachable(nodes, @intCast(i))) continue;
         const k = tabKey(n, i);
         // 绕回去时用的：往前是最小的，往后是最大的
