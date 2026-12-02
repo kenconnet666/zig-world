@@ -175,6 +175,13 @@ pub const Core = struct {
     focus_request: FocusRequest = .none,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
     last_rects: std.AutoHashMapUnmanaged(u64, [4]f32) = .empty,
+    /// 记忆化的子树（按 memo 的 id）：节点、它们用的属性和文字拷在这里跨帧保留（见 `memoBegin`）
+    memos: std.AutoHashMapUnmanaged(u64, Memo) = .empty,
+    /// 正在记录的记忆化子树（一次只记一层：里面嵌套的 memo 照常执行，跟着外层一起记）
+    recording: ?*Recording = null,
+    memo_nest: u32 = 0,
+    /// 上一帧的悬停、按下、焦点：离开子树的那一帧它也要重建（悬停样式、提示要收起）
+    prev_ids: [3]u64 = .{ 0, 0, 0 },
 
     /// 视口按根的 rem 算的宽高和页面级尺寸表（同 CSS 媒体查询的 min-width: 64rem）。还没排过版时是无穷大：先按最宽的来
     pub const Media = struct {
@@ -217,12 +224,15 @@ pub const Core = struct {
         ui.motion.deinit(ui.gpa);
         ui.scrollbars.deinit(ui.gpa);
         ui.last_rects.deinit(ui.gpa);
+        ui.clearMemos();
+        ui.memos.deinit(ui.gpa);
         if (ui.text_hit_arena) |*a| a.deinit();
         ui.retained_arena.deinit();
         ui.frame_arena.deinit();
     }
 
     pub fn beginFrame(ui: *Core, input: Input) void {
+        ui.prev_ids = .{ ui.input.hovered, ui.input.pressed, ui.input.focused };
         _ = ui.frame_arena.reset(.retain_capacity);
         ui.nodes.clearRetainingCapacity();
         ui.provided.clearRetainingCapacity();
@@ -235,6 +245,7 @@ pub const Core = struct {
 
     /// 把文字放进剪贴板（这一帧画完后由宿主执行）；文字当场复制到帧 arena
     pub fn copyText(ui: *Core, text: []const u8) void {
+        ui.unmemoizable();
         ui.copy_request = ui.arena().dupe(u8, text) catch return;
     }
 
@@ -246,6 +257,7 @@ pub const Core = struct {
 
     /// 这一帧要在 id 这棵子树里弹右键菜单时返回弹出的位置（物理像素）
     pub fn contextMenuIn(ui: *const Core, id: u64) ?[2]f32 {
+        ui.unmemoizable();
         if (id == 0) return null;
         for (ui.input.context_path) |p| if (p == id) return ui.input.context_point;
         return null;
@@ -253,17 +265,20 @@ pub const Core = struct {
 
     /// 节点 id 上一帧的屏幕矩形（x / y / w / h，物理像素）；上一帧没有它时是 null
     pub fn lastRect(ui: *const Core, id: u64) ?[4]f32 {
+        ui.unmemoizable();
         return ui.last_rects.get(id);
     }
 
     /// 滚动容器 id 现在的偏移和最大偏移（物理像素）；还没排过版时是 null
     pub fn scrollState(ui: *const Core, id: u64) ?ScrollState {
+        ui.unmemoizable();
         return ui.scroll_offsets.get(id);
     }
 
     /// 视口宽度不窄于页面级尺寸 size（page_lg、page_xl…）：响应式布局的断点（同 vue-tsx-pro 的 breakpoints）。
     /// 按上一帧的视口算；窗口改大小时宿主本来就要重画，改变在下一帧生效
     pub fn viewportAtLeast(ui: *const Core, size: Size) bool {
+        ui.unmemoizable();
         return ui.media.width_rem >= ui.media.size_rem.get(size);
     }
 
@@ -274,6 +289,7 @@ pub const Core = struct {
 
     /// 同 textIndexAt，多行时先按 y 选行（指针在哪一行里，超出第一行 / 最后一行的算那一行），再按 x 选最近的边界
     pub fn textIndexAtPoint(ui: *const Core, id: u64, x: f32, y: ?f32) ?u32 {
+        ui.unmemoizable();
         const h = ui.text_hits.get(id) orelse return null;
         if (h.offsets.len == 0) return null;
         const line_y: ?f32 = if (y) |py| nearestLine(h, py) else null;
@@ -352,22 +368,26 @@ pub const Core = struct {
 
     /// 下一帧把焦点移到 id 这棵子树里最后一个可聚焦的节点（菜单用 ↑ 打开时聚焦最后一项）
     pub fn focusLastIn(ui: *Core, id: u64) void {
+        ui.unmemoizable();
         ui.focus_request = .{ .last_in = id };
     }
 
     /// 下一帧把焦点移到 id（不可聚焦就不动）；焦点环显不显示沿用现在的（键盘打开的显示、鼠标打开的不显示，同浏览器的 :focus-visible）
     pub fn requestFocus(ui: *Core, id: u64) void {
+        ui.unmemoizable();
         ui.focus_request = .{ .node = id };
     }
 
     /// 下一帧把焦点移到 id 这棵子树里第一个可聚焦的节点；没有就是 id 自己（同 vue-tsx-pro 的 focusFirst）
     pub fn focusFirstIn(ui: *Core, id: u64) void {
+        ui.unmemoizable();
         ui.focus_request = .{ .first_in = id };
     }
 
     /// 指针这一帧按在了 ids 这几棵子树外面（按在空白处也算）：点外面关闭弹层用。
     /// 按节点树算不按矩形：嵌套的弹层写在外层里面，点子弹层不会关掉外层（同原生 popover 的嵌套）
     pub fn pressedOutside(ui: *const Core, ids: []const u64) bool {
+        ui.unmemoizable();
         if (!ui.input.press_started) return false;
         for (ui.input.press_path) |p| for (ids) |id| if (p == id) return false;
         return true;
@@ -375,6 +395,7 @@ pub const Core = struct {
 
     /// 这一帧已经建了的节点（从后往前找：刚建的触发器很快就找到）：弹层给触发器标上展开状态用
     pub fn nodeById(ui: *Core, id: u64) ?*Node {
+        ui.unmemoizable();
         var i = ui.nodes.items.len;
         while (i > 0) {
             i -= 1;
@@ -388,6 +409,7 @@ pub const Core = struct {
     /// 同 WAI-ARIA 里 Esc 关最上面的那个。宿主用 `escapeWanted` 决定没人要的 Esc 做什么
     /// 收到了就当它这帧关掉，不再登记：下一帧轮到外面一层
     pub fn takeEscape(ui: *Core, id: u64) bool {
+        ui.unmemoizable();
         if (ui.input.escape and ui.escape_owner == id) return true;
         ui.escape_next = id;
         return false;
@@ -400,6 +422,7 @@ pub const Core = struct {
 
     /// 要求最晚在 time 秒（`Input.time` 的时钟）再跑一帧：延迟显示的加载指示、定时消失的提示这类
     pub fn wakeAt(ui: *Core, time: f64) void {
+        ui.unmemoizable();
         ui.wake_at = if (ui.wake_at) |w| @min(w, time) else time;
     }
 
@@ -437,6 +460,7 @@ pub const Core = struct {
 
     /// 滚动容器现在的偏移（没滚过是 0）
     pub fn scrollOffset(ui: *const Core, id: u64) [2]f32 {
+        ui.unmemoizable();
         return if (ui.scroll_offsets.get(id)) |s| s.offset else .{ 0, 0 };
     }
 
@@ -460,9 +484,158 @@ pub const Core = struct {
             const n = ui.nodes.items[ui.stack.items[ui.stack.items.len - 1]];
             std.debug.panic("元素没有关闭：{s}「{s}」（少了 defer .end()？）", .{ n.component, n.text });
         }
+        if (ui.recording != null) std.debug.panic("memo 没有结束（少了 defer m.end()？）", .{});
         ui.escape_owner = ui.escape_next;
         ui.escape_next = 0;
         ui.sweepStates();
+        ui.sweepMemos();
+    }
+
+    // ─── 记忆化子树 ───
+
+    /// 记录中读了上一帧的排版 / 滚动 / 视口、要了定时重画、焦点、Esc、剪贴板：这棵子树的输出不只由依赖决定，这次不存
+    fn unmemoizable(ui: *const Core) void {
+        if (ui.recording) |r| r.volatile_ = true;
+    }
+
+    /// 记忆化子树的开头：上一帧这里用同样的 key 建过、子树里没有交互（这一帧和上一帧的悬停、按下、点击、焦点都不在里面）、
+    /// 也没有读过上一帧的排版和要定时重画时，把上一帧的节点搬过来、返回 true（调用方跳过这段界面代码）；否则开始记录、
+    /// 返回 false（调用方照常建，建完 `memoEnd`）。key 是子树用到的全部外部数据的散列，调用方负责算全
+    pub fn memoBegin(ui: *Core, deps: u64) bool {
+        if (ui.recording != null) {
+            ui.memo_nest += 1;
+            return false;
+        }
+        const id = std.hash.Wyhash.hash(ui.currentId() ^ 0x3E3_0000 ^ deps, std.mem.asBytes(&ui.childCount()));
+        if (ui.memos.getPtr(id)) |m| if (m.key == deps and m.seen + 1 == ui.frame_index and !ui.memoTouched(m)) {
+            ui.pasteMemo(m);
+            m.seen = ui.frame_index;
+            return true;
+        };
+        const r = ui.arena().create(Recording) catch return false;
+        r.* = .{ .id = id, .key = deps, .start = @intCast(ui.nodes.items.len), .depth = @intCast(ui.stack.items.len) };
+        ui.recording = r;
+        return false;
+    }
+
+    /// 记忆化子树的结尾：记下这一帧建的节点（不能存的丢掉旧记录）
+    pub fn memoEnd(ui: *Core) void {
+        if (ui.memo_nest > 0) {
+            ui.memo_nest -= 1;
+            return;
+        }
+        const r = ui.recording orelse return;
+        ui.recording = null;
+        if (ui.stack.items.len != r.depth) std.debug.panic("memo 里有元素没关（少了 defer .end()？）", .{});
+        if (ui.memos.fetchRemove(r.id)) |kv| {
+            var old = kv.value;
+            old.destroy(ui.gpa);
+        }
+        if (r.volatile_) return;
+        const m = ui.snapshot(r) catch return;
+        ui.memos.put(ui.gpa, r.id, m) catch {
+            var mm = m;
+            mm.destroy(ui.gpa);
+        };
+    }
+
+    /// 输入碰到了这棵子树：这一帧和上一帧的悬停、按下、焦点，这一帧的点击、闪光（Enter 激活）在里面；
+    /// 右键菜单、读屏设值、Esc 这类少见的输入一律算碰到
+    fn memoTouched(ui: *const Core, m: *const Memo) bool {
+        const in = &ui.input;
+        if (in.context_path.len > 0 or in.assign.target != 0 or in.escape) return true;
+        const ids = [_]u64{ in.hovered, in.pressed, in.clicked, in.focused, in.flash, ui.prev_ids[0], ui.prev_ids[1], ui.prev_ids[2] };
+        for (m.nodes) |n| for (ids) |id| if (id != 0 and n.id == id) return true;
+        return false;
+    }
+
+    /// 把记录搬进这一帧：父节点和深度换算到当前位置、交互状态按这一帧的输入重算、子树里的组件状态算“取过”
+    fn pasteMemo(ui: *Core, m: *const Memo) void {
+        const base: u32 = @intCast(ui.nodes.items.len);
+        const parent_now = ui.currentIndex();
+        const depth_now: u16 = @intCast(ui.stack.items.len);
+        ui.nodes.ensureUnusedCapacity(ui.gpa, m.nodes.len) catch @panic("OOM");
+        for (m.nodes) |src| {
+            var n = src;
+            n.parent = if (src.parent == memo_outside) parent_now else base + src.parent;
+            n.depth = depth_now + src.depth;
+            n.flags = ui.flagsWithin(n.id, n.props, n.parent);
+            if (src.parent == memo_outside) ui.used_ids.put(ui.gpa, n.id, 0) catch {};
+            ui.nodes.appendAssumeCapacity(n);
+        }
+        for (m.states) |k| if (ui.states.getPtr(k)) |s| {
+            s.seen = ui.frame_index;
+        };
+    }
+
+    /// 拷一份记录：节点（父节点和深度换成相对的）、它们用的属性（同一个指针只拷一次）、节点文字和属性里的读屏文字
+    fn snapshot(ui: *Core, r: *const Recording) !Memo {
+        const gpa = ui.gpa;
+        const src = ui.nodes.items[r.start..];
+        const a = ui.arena();
+        // 属性指针 → 拷贝里的下标
+        var div_of: std.AutoHashMapUnmanaged(usize, u32) = .empty;
+        var divs: std.ArrayList(Div) = .empty;
+        var text_len: usize = 0;
+        for (src) |n| {
+            text_len += n.text.len;
+            const gop = try div_of.getOrPut(a, @intFromPtr(n.props));
+            if (!gop.found_existing) {
+                gop.value_ptr.* = @intCast(divs.items.len);
+                try divs.append(a, n.props.*);
+                const ay = n.props.a11y;
+                inline for (.{ ay.label, ay.description, ay.value_text }) |s| if (s) |v| {
+                    text_len += v.len;
+                };
+            }
+        }
+        const nodes = try gpa.alloc(Node, src.len);
+        errdefer gpa.free(nodes);
+        const owned_divs = try gpa.alloc(Div, divs.items.len);
+        errdefer gpa.free(owned_divs);
+        const text = try gpa.alloc(u8, text_len);
+        errdefer gpa.free(text);
+        var at: usize = 0;
+        const take = struct {
+            fn f(buf: []u8, pos: *usize, s: []const u8) []const u8 {
+                @memcpy(buf[pos.*..][0..s.len], s);
+                defer pos.* += s.len;
+                return buf[pos.*..][0..s.len];
+            }
+        }.f;
+        for (divs.items, owned_divs) |d, *o| {
+            o.* = d;
+            if (d.a11y.label) |v| o.a11y.label = take(text, &at, v);
+            if (d.a11y.description) |v| o.a11y.description = take(text, &at, v);
+            if (d.a11y.value_text) |v| o.a11y.value_text = take(text, &at, v);
+        }
+        for (src, nodes) |n, *o| {
+            o.* = n;
+            o.parent = if (n.parent < r.start or n.parent == no_parent) memo_outside else n.parent - r.start;
+            o.depth = n.depth - @as(u16, @intCast(r.depth));
+            o.text = take(text, &at, n.text);
+            o.props = &owned_divs[div_of.get(@intFromPtr(n.props)).?];
+        }
+        const states = try gpa.dupe(u64, r.states.items);
+        return .{ .key = r.key, .seen = ui.frame_index, .nodes = nodes, .divs = owned_divs, .text = text, .states = states };
+    }
+
+    /// 这一帧没用到的记录释放掉
+    fn sweepMemos(ui: *Core) void {
+        var stale: std.ArrayList(u64) = .empty;
+        var it = ui.memos.iterator();
+        while (it.next()) |e| if (e.value_ptr.seen != ui.frame_index) stale.append(ui.arena(), e.key_ptr.*) catch return;
+        for (stale.items) |k| if (ui.memos.fetchRemove(k)) |kv| {
+            var m = kv.value;
+            m.destroy(ui.gpa);
+        };
+    }
+
+    /// 丢掉全部记忆化的子树（换主题、热重载时：记录里的属性按旧主题合成、组件名是旧插件里的常量）
+    pub fn clearMemos(ui: *Core) void {
+        var it = ui.memos.valueIterator();
+        while (it.next()) |m| m.destroy(ui.gpa);
+        ui.memos.clearRetainingCapacity();
     }
 
     /// 这一帧没被取过的状态（组件没再建：换了页、关了面板、收起的内容）释放掉，同 Vue / React 卸载组件时丢状态。
@@ -526,6 +699,7 @@ pub const Core = struct {
         _ = ui.retained_arena.reset(.free_all);
         var it = ui.states.valueIterator();
         while (it.next()) |slot| slot.deinit = null;
+        ui.clearMemos();
         ui.nodes.clearRetainingCapacity();
         ui.provided.clearRetainingCapacity();
     }
@@ -552,6 +726,7 @@ pub const Core = struct {
             }
         }.f;
         gop.value_ptr.seen = ui.frame_index;
+        if (ui.recording) |r| r.states.append(ui.arena(), id ^ typeId(T)) catch {};
         return @ptrCast(@alignCast(gop.value_ptr.ptr)); // 安全：键里混了 typeId(T)，同一个键存的只有 *T
     }
 
@@ -700,6 +875,38 @@ pub const ProviderScope = struct {
 
 const CacheKey = struct { recipe: usize, selection: u64 };
 const Provided = struct { type_id: usize, ptr: *const anyopaque, owner: u32 };
+/// 记录里父节点在子树外面（搬进来时是当前打开的元素）
+const memo_outside = std.math.maxInt(u32) - 2;
+
+/// 记忆化子树的一份记录（gpa 分配）：节点的父节点和深度是相对子树的，属性和文字指向这里的拷贝
+const Memo = struct {
+    key: u64,
+    /// 最近一次建或搬的帧
+    seen: u64,
+    nodes: []Node,
+    divs: []Div,
+    text: []u8,
+    /// 子树里的组件状态（搬的时候算取过，不被淘汰）
+    states: []u64,
+
+    fn destroy(m: *Memo, gpa: std.mem.Allocator) void {
+        gpa.free(m.nodes);
+        gpa.free(m.divs);
+        gpa.free(m.text);
+        gpa.free(m.states);
+    }
+};
+
+/// 正在记录的子树（帧 arena 里）
+const Recording = struct {
+    id: u64,
+    key: u64,
+    start: u32,
+    depth: u16,
+    volatile_: bool = false,
+    states: std.ArrayList(u64) = .empty,
+};
+
 /// 一份状态：单独从 gpa 分配（释放时不用插件里的代码：大小和对齐记在这里）；seen 是最近一次被取的帧
 const StateSlot = struct {
     ptr: *anyopaque,
