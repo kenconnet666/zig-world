@@ -135,8 +135,8 @@ pub fn StatusMap(comptime E: type) type {
             return std.enums.EnumIndexer(E).indexOf(e);
         }
         /// 给 Select、筛选用的选项：value 是状态，带名字、图标与说明
-        pub fn options(m: M) [count]@import("../input/select.zig").Option(E) {
-            var out: [count]@import("../input/select.zig").Option(E) = undefined;
+        pub fn options(m: M) [count]@import("../input/options.zig").Option(E) {
+            var out: [count]@import("../input/options.zig").Option(E) = undefined;
             for (&out, 0..) |*o, i| {
                 const e = std.enums.EnumIndexer(E).keyForIndex(i);
                 const d = m.defs.get(e);
