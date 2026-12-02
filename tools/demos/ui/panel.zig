@@ -46,10 +46,11 @@ const pages = struct {
     const badge = @import("pages/badge.zig");
     const progress = @import("pages/progress.zig");
     const empty = @import("pages/empty.zig");
+    const avatar = @import("pages/avatar.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -77,6 +78,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .stat = .{ .title = "Stat 统计数值", .group = "展示", .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
     .descriptions = .{ .title = "Descriptions 描述列表", .group = "展示", .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
     .badge = .{ .title = "Badge 标记", .group = "基础", .desc = "状态、计数、分类等短文字：Badge 只展示，Tag 可以移除、可以选中，StatusDot 是更轻的色点；状态映射把名字与色调写在一处。", .vue = "/components/badge" },
+    .avatar = .{ .title = "Avatar 头像", .group = "展示", .desc = "用户、团队的头像：没有图片时显示首字母；头像组叠放并折叠成“+N”；角标（Indicator）标出未读数与在线状态；用户按钮（UserButton）做账号菜单的触发器。", .vue = "/components/avatar" },
     .card = .{ .title = "Card 卡片", .group = "展示", .desc = "把一组相关内容放在一块表面上：可选的页头、页脚与正文之间有分隔线，正文可以显示加载骨架。", .vue = "/components/card" },
     .accordion = .{ .title = "Accordion 手风琴", .group = "展示", .desc = "一组可展开收起的项：单开（常见问题）或多开（设置分组）。标题是 heading 里的按钮，↑ ↓ 在标题之间移动；单个可展开的区域用 Collapsible。", .vue = "/components/accordion" },
     .popconfirm = .{ .title = "Popconfirm 气泡确认", .group = "浮层", .desc = "在触发按钮旁边问一句再执行：删除一行、撤回、移出成员这类轻量确认，比确认对话框轻。点外面、Esc 等于取消，打开时焦点在“取消”上。", .vue = "/components/popconfirm" },
@@ -195,6 +197,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .card => pages.card.render(g),
             .badge => pages.badge.render(g),
             .empty => pages.empty.render(g),
+            .avatar => pages.avatar.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
