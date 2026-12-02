@@ -35,6 +35,7 @@ const pages = struct {
     const menu = @import("pages/menu.zig");
     const toggle_group = @import("pages/toggle_group.zig");
     const toolbar = @import("pages/toolbar.zig");
+    const zoom_controls = @import("pages/zoom_controls.zig");
     const drawer = @import("pages/drawer.zig");
     const popconfirm = @import("pages/popconfirm/root.zig");
     const accordion = @import("pages/accordion.zig");
@@ -63,10 +64,10 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
-const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
+const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
 
 /// 每页的标题、分组、一句说明（导航按分组的先后排）
 const info = std.enums.EnumArray(Page, Info).init(.{
@@ -110,6 +111,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .popconfirm = .{ .title = "Popconfirm 气泡确认", .group = "浮层", .desc = "在触发按钮旁边问一句再执行：删除一行、撤回、移出成员这类轻量确认，比确认对话框轻。点外面、Esc 等于取消，打开时焦点在“取消”上。", .vue = "/components/popconfirm" },
     .drawer = .{ .title = "Drawer 抽屉", .group = "浮层", .desc = "贴着视口一侧滑入的模态面板：详情、编辑、筛选这类不离开当前页面的流程。内核与 Dialog 相同（焦点、Esc、关闭后焦点回到触发器），左右两侧靠正文的一边可以拖动调宽。", .vue = "/components/drawer" },
     .progress = .{ .title = "Progress 进度与加载", .group = "反馈", .desc = "进度条（Progress）、加载中的旋转指示（Spinner）、盖住一块区域的加载遮罩（LoadingOverlay）与窗口顶部的加载条（LoadingBar）；内容还没来时的占位用 Skeleton。", .vue = "/components/progress" },
+    .zoom_controls = .{ .title = "ZoomControls 缩放按钮", .group = "导航", .desc = "缩小、当前比例、放大、适应：平移缩放的内容（画布、地图、网络图）配一组按钮，键盘与读屏用户不靠滚轮、手势也能缩放。", .vue = "/components/zoom-controls", .max_width = .page_md },
     .toolbar = .{ .title = "Toolbar 工具栏", .group = "导航", .desc = "一组相关的按钮：整组只占一个 Tab 位置，组内用方向键移动（WAI-ARIA Toolbar 模式），键盘用户不必一个个 Tab 过去。", .vue = "/components/toolbar" },
     .dialog = .{ .title = "Dialog 对话框", .group = "浮层", .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
     .popover = .{ .title = "Popover 弹出框", .group = "浮层", .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
@@ -181,7 +183,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
         // 文章：限宽 96rem 居中（对面 DocPage 的 Container size="xxl"）；字号 15px、行距宽松，头部和正文之间、节与节之间 3rem
         //（对面 DocArticle 的 article：calc(md × 15 / 14)、relaxed、BLOCK_GAP）
         const article = g.flex(.{
-            .layout = .{ .direction = .column, .width = .fill, .max_width = .page_xxl, .align_self = .center, .min_width = .none },
+            .layout = .{ .direction = .column, .width = .fill, .max_width = info.get(page).max_width, .align_self = .center, .min_width = .none },
             .text = .{ .line_height = .relaxed },
             .raw = .{ .gap_px = 48, .font_px = 15 },
         });
@@ -213,6 +215,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .menu => pages.menu.render(g),
             .toggle_group => pages.toggle_group.render(g),
             .toolbar => pages.toolbar.render(g),
+            .zoom_controls => pages.zoom_controls.render(g),
             .drawer => pages.drawer.render(g),
             .popconfirm => pages.popconfirm.render(g),
             .accordion => pages.accordion.render(g),
