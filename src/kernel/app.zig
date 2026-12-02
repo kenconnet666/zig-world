@@ -9,7 +9,10 @@
 //! pub fn init(self: *Renderer, ctx: kernel.Ctx(@This()), config: Config) !void { ... }
 //! pub fn deinit(self: *Renderer, ctx: kernel.Ctx(@This())) void { ... }                       // 可选
 //! pub fn reconfigure(self: *Renderer, ctx: kernel.Ctx(@This()), config: Config) bool { ... }  // 可选：就地更新了返回 true
+//! pub const activation = .on_demand;   // 可选：按需激活（默认 .eager）
 //! ```
+//! 按需激活的插件（自己定的，同 performance.md“服务没人依赖不初始化”）：`start` 不启动它；另一个插件启动时必需的依赖是它，
+//! 先把它拉起来；代码里要用时 `app.require(P)`。可选依赖不拉它（可选的意思就是“有就用”）。
 //! 状态存在 App 里，`init` 拿到的是最终地址，挂事件时可以直接用 `self`。
 //!
 //! 编译期：每个必需的依赖都要有提供者、服务不能有两个提供者、不能有环，否则编译错误；激活顺序编译期排好。
@@ -232,6 +235,16 @@ fn analyze(comptime plugins: []const type) Graph {
 }
 
 /// 一组编译期插件组成的程序。`App` 的值在 `start` 之后不能移动（服务指针指向里面的状态）。
+/// 插件是不是按需激活（`pub const activation = .on_demand`）
+fn onDemand(comptime P: type) bool {
+    if (!@hasDecl(P, "activation")) return false;
+    return switch (P.activation) {
+        .on_demand => true,
+        .eager => false,
+        else => @compileError("plugin \"" ++ P.name ++ "\": activation must be .eager or .on_demand"),
+    };
+}
+
 pub fn App(comptime plugins: []const type) type {
     const n = plugins.len;
     const graph = comptime analyze(plugins);
@@ -293,9 +306,16 @@ pub fn App(comptime plugins: []const type) type {
             return if (self.status[i] == .active) &self.states[i] else null;
         }
 
-        /// 按激活顺序启动所有插件。单个插件失败不影响别的（依赖它的会等着），用 `statusOf` 查。
+        /// 按激活顺序启动插件（按需激活的等有人要时再启动）。单个插件失败不影响别的（依赖它的会等着），用 `statusOf` 查。
         pub fn start(self: *Self) void {
-            inline for (graph.order) |i| self.startOne(i);
+            inline for (graph.order) |i| if (!onDemand(plugins[i])) self.startOne(i);
+        }
+
+        /// 要用这个插件：还没启动就启动它（连同它必需的依赖）；返回启动了没有
+        pub fn require(self: *Self, comptime P: type) bool {
+            const i = comptime indexOf(P);
+            self.startOne(i);
+            return self.status[i] == .active;
         }
 
         /// 按激活的相反顺序停止所有插件。
@@ -354,6 +374,8 @@ pub fn App(comptime plugins: []const type) type {
                 return;
             }
             if (self.status[i] == .active or self.status[i] == .failed) return;
+            // 必需的依赖里有按需激活、还没启动的：先拉起来（依赖在激活顺序里总在前面，没有环）
+            inline for (graph.deps[i]) |d| if (!d.optional and onDemand(plugins[d.index]) and self.status[d.index] == .stopped) self.startOne(d.index);
             inline for (graph.deps[i]) |d| if (!d.optional and self.status[d.index] != .active) {
                 if (self.status[i] != .waiting) log.warn("plugin \"{s}\" waits for \"{s}\" ({t})", .{ P.name, plugins[d.index].name, self.status[d.index] });
                 self.status[i] = .waiting;
@@ -689,6 +711,41 @@ test "内核：jsonc 分层配置：后面的层按 id 覆盖，关掉的插件�
     try testing.expectError(error.InvalidValue, app.applyConfig(arena.allocator(), "[{ \"id\": \"renderer\", \"config\": { \"msaa\": 999 } }]", &diag));
     try testing.expectEqual(1, diag.line);
     try testing.expect(std.mem.find(u8, diag.message(), "msaa: 999 is out of range for u8") != null);
+}
+
+test "内核：按需激活的插件没人要就不启动，依赖它的启动时先把它拉起来，require 也能拉" {
+    const Thumbs = struct {
+        pub const name = "thumbs";
+        pub const activation = .on_demand;
+        pub const Service = Cache;
+        pub const Cache = struct { ready: bool };
+        pub fn init(self: *Cache, _: Ctx(@This()), _: struct {}) !void {
+            self.* = .{ .ready = true };
+            trace("T+");
+        }
+    };
+    const Browser = struct {
+        pub const name = "browser";
+        pub const activation = .on_demand;
+        pub const inject = .{Thumbs.Cache};
+        pub fn init(_: *void, ctx: Ctx(@This()), _: struct {}) !void {
+            _ = ctx.get(Thumbs.Cache);
+            trace("B+");
+        }
+    };
+    const Lazy = App(&.{ LoggerPlugin, Thumbs, Browser });
+    var app: Lazy = .init(testing.allocator);
+    defer app.deinit();
+    _ = traced();
+    app.start();
+    try testing.expectEqualStrings("L+", traced());
+    try testing.expectEqual(.stopped, app.statusOf(Thumbs));
+    // 要用资源浏览器：它依赖的缩略图服务先启动
+    try testing.expect(app.require(Browser));
+    try testing.expectEqualStrings("T+B+", traced());
+    try testing.expect(app.state(Thumbs).?.ready);
+    app.stop();
+    _ = traced();
 }
 
 test "内核：副作用树和配置 Schema" {

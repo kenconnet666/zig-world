@@ -24,6 +24,8 @@ pub fn reconfigure(self: *Canvas, ctx: kernel.Ctx(@This()), config: Config) bool
 - 实现在 `src/kernel`（2026-11-30）。`init` 的第三个参数类型就是配置类型（没有配置写 `_: struct {}`），字段都要有默认值。
 - `ctx.get(T)`：`T` 必须在 `inject` 里，否则编译错误；`kernel.Optional(T)` 的返回 `?*T`。
 - `ctx.on(Event, self, handler, .{})` / `ctx.effect(说明, ptr, 撤销函数)` / `ctx.child(名字)`：都登记在插件的作用域里，卸载时按相反顺序撤销；服务由 App 在 `init` 成功后登记。
+- 按需激活（用户 2026-12-01 定要做，写法自己定的）：插件写 `pub const activation = .on_demand`，`app.start()` 不启动它；别的插件启动时必需的依赖是它就先拉起来，
+  代码里要用时 `app.require(P)`。可选依赖不拉。没做：最后一个依赖者停了以后自动停掉它（用到再加）。
 - 失败不中断程序：`app.statusOf(P)` 是 `.failed`，`app.errorOf(P)` 是错误，改配置（`reconfigure` / `applyConfig`）后再试。
 - 还没做的：运行期 DLL 插件（`hot`，和编辑器骨架一起做）、同一插件多个实例、`parallel` 分发。
 
