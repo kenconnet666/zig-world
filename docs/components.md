@@ -135,7 +135,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [x] | Toolbar | `navigation/Toolbar.tsx` | 方向键漫游；嵌套的 ToggleGroup 并入漫游 | `kit/navigation/toolbar.zig`：`g.toolbar(label, o)` 作用域；整栏一个 Tab 位置（记住上次聚焦的项）、方向键绕回、Home / End；输入框 / 下拉框 / 数字框 / 滑块不参与方向键、单独占 Tab 位置（内核 `ownsArrows`）；里面的 ToggleGroup 并入工具栏（`InToolbar` 上下文）；横排 / 竖排、plain / surface、四边停靠（四边 4px、朝里的边分隔线、不折行）、字号、间距；读屏角色 toolbar（UIA ToolBar）。漫游的 Tab 位置和 ToggleGroup 共用 `rovingStops`。文档站页三节（差 3.73%；主工具栏 637×37、状态栏 29 对面 28.5）；未做：StatusDot 组件、键盘说明表 |
 | [x] | Breadcrumb、Steps | `navigation/Breadcrumbs.tsx`、`Steps.tsx` | 折叠 | `kit/navigation/breadcrumbs.zig`：返回点了哪一级（没有路由）、当前页不是链接、max_items 中间收进菜单、自定义分隔符；`kit/navigation/steps.zig`：四种状态、navigable 点回、横排 / 竖排连接线、读屏状态文字；Link 加 icon；文档站页三节（差 5.00%）；未做：aria-current（读屏树没有这个属性）、圆圈换色过渡 |
 | [ ] | NavList、NavSection、NavItem（文档站要用） | `navigation/NavList.tsx` | 当前页、分组、紧凑 | 做了 NavList / NavSection / NavItem（`kit/nav_list.zig`）：项高是控件高度、内边距 md、字重 medium、平时次要色，当前页品牌色浅底；文档站侧栏和对面逐像素比过位置。写法不同：当前页由使用方给（没有路由）。未做：NavGroup、紧凑、角标、滚到当前项、省略号 |
-| [ ] | TableOfContents、Pager（文档站要用） | `navigation/TableOfContents.tsx`、`Pager.tsx` | 滚动时高亮当前节、点了滚到标题 | TableOfContents 做了（``kit/table_of_contents.zig``）：滚动时高亮当前节、点了滚到那一节、按级别缩进。Pager 未做 |
+| [x] | TableOfContents、Pager（文档站要用） | `navigation/TableOfContents.tsx`、`Pager.tsx` | 滚动时高亮当前节、点标题、按顺序翻篇 | 目录按标题级别缩进，跟随正文滚动。页尾使用 Pager，按同一份侧栏顺序取相邻文章；卡片可用鼠标或 Enter 打开，窄屏上下排，首尾只建一侧。换页回到正文起点并聚焦新标题。932px 视口中实测两端翻页栏均为 890×67，桌面单卡 440×67；网页翻篇焦点已用三种浏览器验证。 |
 | [x] | ZoomControls | `navigation/ZoomControls.tsx` | 视口、节点图、时间轴共用 | 返回缩小、放大、复原比例或适应视图动作，调用方持有变换。可隐藏比例、替换读屏标签、设置上下限；工具栏一个 Tab 位置，方向键在可用动作间移动。预览支持拖动、以指针或手势中心缩放、双击和键盘。1920×1080 亮色整页差 4.26%、暗色 5.11%；预览和按钮的 724×259 区域亮色差 1.76%。 |
 | [ ] | TitleBar（桌面专有） | 没有对应（`patterns/AppShell.tsx` 只参考布局） | 拖动区、最大化按钮的命中测试 | |
 

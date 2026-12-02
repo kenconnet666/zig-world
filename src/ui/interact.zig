@@ -268,11 +268,12 @@ pub const Interaction = struct {
         var enter = keys.enter;
         // 键盘激活只对非文字框的焦点节点（文字框、数字框、可输入的下拉框自己处理 Enter、空格是字）：
         // 按角色认文字框、数字框，另外带编辑标记（可编辑的文字）的节点都算（输入选择框的输入区角色是 combobox）
-        const activatable = s.focused != 0 and if (findFocusable(core, s.focused)) |n| (n.props.a11y.role != .textbox and n.props.a11y.role != .spinbutton and n.edit == null) else false;
+        const focused_node = findFocusable(core, s.focused);
+        const activatable = if (focused_node) |n| (n.props.a11y.role != .textbox and n.props.a11y.role != .spinbutton and n.edit == null) else false;
         if (s.key_pressed != 0 and s.key_pressed != s.focused) s.key_pressed = 0;
         var flash: u64 = 0;
         // 勾选类的控件 Enter 不切换（同原生的 checkbox：只有空格切换）
-        const toggles = if (findFocusable(core, s.focused)) |n| switch (n.props.a11y.role) {
+        const toggles = if (focused_node) |n| switch (n.props.a11y.role) {
             .checkbox, .radio, .switch_ => true,
             else => false,
         } else false;
@@ -281,7 +282,8 @@ pub const Interaction = struct {
             enter = false;
             flash = s.focused;
         }
-        if (keys.space_down and activatable) {
+        // 原生链接按 Enter 激活，空格保留给滚动。
+        if (keys.space_down and activatable and focused_node.?.props.a11y.role != .link) {
             s.key_pressed = s.focused;
             s.press_keyboard = true;
         }

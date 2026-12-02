@@ -144,6 +144,22 @@ const Group = enum {
     }
 };
 
+/// 文章顺序和侧栏共用分组与页面的声明顺序。
+const page_order = blk: {
+    @setEvalBranchQuota(16000);
+    var order: [std.enums.values(Page).len]Page = undefined;
+    var count: usize = 0;
+    for (std.enums.values(Group)) |group| {
+        for (std.enums.values(Page)) |p| {
+            if (info.get(p).group != group) continue;
+            order[count] = p;
+            count += 1;
+        }
+    }
+    std.debug.assert(count == order.len);
+    break :blk order;
+};
+
 /// 这一页在 vue-tsx-pro 文档站里的路径（没有对应页时是 null）
 pub fn vuePath(p: Page) ?[]const u8 {
     return info.get(p).vue;
@@ -167,12 +183,15 @@ pub const Ctx = struct {
 pub const App = struct {
     /// 在导航里选过的页（没选过用 Ctx.page）
     page: ?Page = null,
+    shown: ?Page = null,
     material: pages.material.State = .{},
 };
 
 pub fn update(app: *App, ctx: *Ctx) void {
     const g = ctx.ui;
     const page = app.page orelse ctx.page;
+    const navigated = app.shown != null and app.shown.? != page;
+    app.shown = page;
     var shell = g.appShell(.{});
     defer shell.end();
     {
@@ -206,17 +225,20 @@ pub fn update(app: *App, ctx: *Ctx) void {
         defer page_pad.end();
         // 文章：限宽 96rem 居中（对面 DocPage 的 Container size="xxl"）；字号 15px、行距宽松，头部和正文之间、节与节之间 3rem
         //（对面 DocArticle 的 article：calc(md × 15 / 14)、relaxed、BLOCK_GAP）
-        const article = g.flex(.{
+        const article = g.key(@backingInt(page)).flex(.{
             .layout = .{ .direction = .column, .width = .fill, .max_width = info.get(page).max_width, .align_self = .center, .min_width = .none },
             .text = .{ .line_height = .relaxed },
             .raw = .{ .gap_px = 48, .font_px = 15 },
         });
-        defer article.end();
         {
             // 头部：一级标题、简介（lg、次要色、限宽 48rem、宽松行距），间距 lg
             const header = g.flex(.{ .layout = .{ .direction = .column, .gap = .lg } });
             defer header.end();
-            _ = g.heading(1, info.get(page).title, .{});
+            const heading = g.heading(1, info.get(page).title, .{ .input = .{ .focusable = .on, .tab_stop = .skip } });
+            if (navigated) {
+                g.core.scrollTo(shell.mainId(), 1, 0);
+                g.core.requestFocus(heading.id);
+            }
             _ = g.text(info.get(page).desc, .{ .tone = .muted, .size = .lg, .layout = .{ .max_width = .page_md } });
             // 组件页的导入（对面 DocPage 的 imports）：Zig 里组件都在 kit 下，每页都是这一行
             if (info.get(page).vue != null) g.codeBlock("const kit = @import(\"kit\");", .{ .lang = .zig });
@@ -267,6 +289,13 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .sortable => pages.sortable.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
+        }
+        article.end();
+        const at = std.mem.findScalar(Page, &page_order, page).?;
+        const previous = if (at > 0) info.get(page_order[at - 1]).title else null;
+        const next = if (at + 1 < page_order.len) info.get(page_order[at + 1]).title else null;
+        if (g.pager(previous, next, .{ .layout = .{ .width = .fill, .max_width = .page_xl, .align_self = .center, .margin = .{ .top = .xl } } })) |direction| {
+            app.page = page_order[if (direction == .previous) at - 1 else at + 1];
         }
     }
     if (shell.aside()) |aside| {
