@@ -250,8 +250,7 @@ test "手风琴：单开时点另一项换过去、再点收起；标题是 head
             }
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 600 });

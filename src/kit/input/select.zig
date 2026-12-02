@@ -761,8 +761,7 @@ fn harness(g: *Gui, d: *Demo) ui.Harness(Gui, *Demo) {
 }
 
 test "下拉选择：点触发框打开、弹层与它同宽贴在下方；点选项选中并关闭，焦点一直在触发框上；分组的排在后面" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -803,8 +802,7 @@ test "下拉选择：点触发框打开、弹层与它同宽贴在下方；点�
 }
 
 test "下拉选择：↓ 打开并高亮已选的、↑↓ 跳过不可用的、Enter 选中关闭；Esc 关闭；关着时按字母直接选中" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -847,8 +845,7 @@ test "下拉选择：↓ 打开并高亮已选的、↑↓ 跳过不可用的、
 }
 
 test "下拉选择：searchable 打开后焦点在搜索框、输入过滤并高亮第一个匹配的、Enter 选中；清空按钮清掉" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -886,8 +883,7 @@ const Multi = struct {
 };
 
 test "多选：点选项切换、弹层不关；已选的是标签、读屏念全部；标签的 × 移除且焦点不动；Backspace 移除最后一项；max_tag_count 收进 +N" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Multi = .{};
     defer d.picked.deinit(std.testing.allocator);
@@ -928,8 +924,7 @@ test "多选：点选项切换、弹层不关；已选的是标签、读屏念�
 }
 
 test "多选：responsive_tags 排成一行，放不下的收进 +N（窄的触发框里只留放得下的）" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Multi = .{ .responsive = true };
     defer d.picked.deinit(std.testing.allocator);

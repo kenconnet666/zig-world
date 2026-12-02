@@ -169,11 +169,10 @@ fn readonlyKey(p: ui.text_edit.Press) bool {
 
 pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     var m = g.resolve(@This(), o);
-    const fs = field_mod.stateOf(g);
-    if (m.invalid == null and fs.invalid) m.invalid = true;
-    const disabled = m.disabled orelse fs.disabled;
-    const readonly = m.readonly orelse fs.readonly;
-    if (m.readonly == null and readonly) m.readonly = true;
+    const disabled, const readonly = blk: {
+        const st = field_mod.inherit(g, &m);
+        break :blk .{ st.disabled, st.readonly };
+    };
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);
@@ -325,8 +324,7 @@ test "多行文本框：至少 rows 行、随内容增高到 max_rows；Enter �
             _ = g.textarea("备注", &d.text, .{ .rows = 2, .max_rows = 4, .show_count = true, .max_length = 5 });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     defer d.text.deinit(std.testing.allocator);

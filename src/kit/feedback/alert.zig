@@ -188,8 +188,7 @@ test "提示条：按色调选图标和颜色；assertive 是 role alert；关�
             if (g.button("重试", .{ .size = .sm }).clicked) d.retries += 1;
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});

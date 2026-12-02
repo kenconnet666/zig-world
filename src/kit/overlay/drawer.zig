@@ -213,8 +213,7 @@ test "抽屉：贴着结束边、占满高度、宽度按档位；模态、确�
             }
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 600 });

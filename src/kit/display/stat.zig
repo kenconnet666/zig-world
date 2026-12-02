@@ -269,8 +269,7 @@ test "统计数值：指标名在上、数值在下；变化量在指标名那�
             g.stat("超时", .{ .value = 10, .tone = .danger }).end();
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 600 });

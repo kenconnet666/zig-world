@@ -223,8 +223,7 @@ test "切换按钮组：单选点了切换、required 时再点不弹起、可�
             _ = fmt.toggle("斜体", &d.italic, .{ .icon = &kit.lucide.italic, .icon_only = true });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 300 });

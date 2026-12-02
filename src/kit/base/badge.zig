@@ -177,8 +177,7 @@ test "标记：默认 soft 中性、字号 sm；solid danger 是实底反白；�
             _ = g.badge("待审核", .{ .tone = .warning, .dot = true });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 400, .height = 100 });

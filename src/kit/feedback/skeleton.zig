@@ -163,8 +163,7 @@ test "骨架：形状的大小；包着内容时和内容一样大、内容看�
             if (g.button("保存", .{}).clicked) d.clicks += 1;
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 400 });

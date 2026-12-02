@@ -460,8 +460,7 @@ test "通知：贴着视口右下角；5 秒后到时关闭并离场移除；指
             if (r.action) |id| d.acted = id;
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var t: Toaster = .init(std.testing.allocator, .{});
     defer t.deinit();

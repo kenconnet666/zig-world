@@ -406,8 +406,7 @@ test "按钮作用域：内容写在 content 里，读屏名称用给的 label�
             g.kbd("Ctrl K", .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, ScopeDemo.build, .{ .width = 400, .height = 100 });

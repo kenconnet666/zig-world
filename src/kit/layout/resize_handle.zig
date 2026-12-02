@@ -126,8 +126,7 @@ test "宽度调整手柄：拖动改宽度（起始边的手柄反向）、夹�
             _ = g.resizeHandle("调整宽度", &d.w, .{ .edge = .start, .min = 100, .max = 300 });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 200 });

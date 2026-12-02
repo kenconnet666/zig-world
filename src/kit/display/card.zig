@@ -296,8 +296,7 @@ test "卡片：extra 和标题在一行、靠结束边；loading 时正文换成
             _ = g.text("每月 5 日更新", .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 600 });

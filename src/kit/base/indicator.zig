@@ -145,8 +145,7 @@ test "角标：计数超过 max 显示“99+”、0 不显示（show_zero 显示
             }
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 600, .height = 200 });

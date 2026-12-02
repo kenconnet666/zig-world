@@ -267,8 +267,7 @@ fn harness(g: *Gui, d: *Demo) ui.Harness(Gui, *Demo) {
 }
 
 test "对话框：居中、模态（背后点不到、Tab 只在里面循环）、打开时焦点到关闭按钮；确认执行并关闭、焦点回到触发器" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -300,8 +299,7 @@ test "对话框：居中、模态（背后点不到、Tab 只在里面循环）�
 }
 
 test "确认对话框：role alertdialog、焦点在取消上、点遮罩不关、Esc 关闭；确认执行" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);

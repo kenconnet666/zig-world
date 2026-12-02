@@ -92,8 +92,7 @@ test "空状态：图标 2.5em、标题、说明居中竖排" {
             g.empty(.{ .title = "还没有订单", .description = "下单后会显示在这里。" }).end();
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{});

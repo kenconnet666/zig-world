@@ -84,6 +84,13 @@ pub const components = .{ button, button_group, card, text_field, collapsible, a
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
+/// 默认主题（组件没有定制）
+pub const default_theme: Theme = .{};
+
+/// 测试用的界面：默认主题、中文，内存用 testing.allocator（漏了会报）。`var g = kit.testGui(); defer g.deinit();`
+pub fn testGui() Gui {
+    return .init(std.testing.allocator, &default_theme, &zh_cn);
+}
 pub const Patch = ui.PatchOf(components);
 
 /// 主题文件（jsonc）：token 覆盖 + 组件定制

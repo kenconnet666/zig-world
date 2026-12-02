@@ -454,8 +454,7 @@ fn harness(g: *Gui, d: *Demo) ui.Harness(Gui, *Demo) {
 }
 
 test "菜单：点触发器打开、焦点到第一项、贴着下方起始边；点项执行并关闭，焦点回到触发器" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -477,8 +476,7 @@ test "菜单：点触发器打开、焦点到第一项、贴着下方起始边�
 }
 
 test "菜单：↑↓ 移动到头绕回；空格切换复选项不关菜单；单选项选中后关闭；Esc 关闭回到触发器" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -517,8 +515,7 @@ test "菜单：↑↓ 移动到头绕回；空格切换复选项不关菜单；�
 }
 
 test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打开、移到别的项 0.25 秒后关；子菜单里执行的项关掉整个菜单" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -569,8 +566,7 @@ test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打�
 }
 
 test "右键菜单：在范围里点右键从指针处弹出、聚焦第一项；Esc 关闭、焦点回到原处；菜单键从焦点元素弹出" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);

@@ -110,8 +110,7 @@ test "提示：带箭头时离触发器多留出箭头的高度，箭头对着�
             g.tooltip(r, "复制（Ctrl+C）", .{ .arrow = true, .delay = 0 });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 600, .height = 300 });
@@ -140,8 +139,7 @@ test "提示：停 0.5 秒后显示、贴着触发器上方；离开 0.1 秒后�
             g.tooltip(r, "复制（Ctrl+C）", .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 600, .height = 300 });

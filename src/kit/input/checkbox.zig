@@ -43,8 +43,7 @@ const Demo = struct {
 };
 
 test "复选框：点击切换、这一帧就画新状态；读屏是 checkbox 和勾选状态；只读的点了不变" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
@@ -77,8 +76,7 @@ test "复选组：组上的 disabled 传给每一项，点了不变；横排时�
             _ = g.checkbox("短信", &s.b, .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var s: G = .{};
     var h = ui.Harness(Gui, *G).init(&g, &s, G.build, .{});
@@ -93,8 +91,7 @@ test "复选组：组上的 disabled 传给每一项，点了不变；横排时�
 }
 
 test "复选框：Tab 聚焦后空格切换、Enter 不切换；焦点环画在方框上" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});

@@ -322,11 +322,10 @@ const State = struct {
 pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Response {
     const optional = @typeInfo(@typeInfo(@TypeOf(value)).pointer.child) == .optional;
     var m = g.resolve(@This(), o);
-    const fs = field_mod.stateOf(g);
-    if (m.invalid == null and fs.invalid) m.invalid = true;
-    const disabled = m.disabled orelse fs.disabled;
-    const readonly = m.readonly orelse fs.readonly;
-    if (m.readonly == null and readonly) m.readonly = true;
+    const disabled, const readonly = blk: {
+        const st = field_mod.inherit(g, &m);
+        break :blk .{ st.disabled, st.readonly };
+    };
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);
@@ -503,8 +502,7 @@ test "数字框：↑↓ 加减、Page 加减 10、Home / End 到两端；输入
             _ = g.numberField("单价", &d.price, .{ .min = 0, .step = 0.01, .clearable = true });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 300 });

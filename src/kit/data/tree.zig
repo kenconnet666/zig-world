@@ -734,8 +734,7 @@ fn harness(g: *Gui, d: *TestData) ui.Harness(Gui, *TestData) {
 }
 
 test "树：只显示展开的层级；点箭头展开、点行选中；键盘 ↓ → ← 移动和展开收起；缩进按层" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: TestData = .{ .o = .{ .selection = .single } };
     defer d.state.deinit(std.testing.allocator);
@@ -781,8 +780,7 @@ test "树：只显示展开的层级；点箭头展开、点行选中；键盘 �
 }
 
 test "树：勾选父子联动、半选；过滤留下匹配的和上级、匹配的加粗；没有匹配时显示空状态" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: TestData = .{ .o = .{ .checkable = true } };
     defer d.state.deinit(std.testing.allocator);
@@ -825,8 +823,7 @@ test "树：虚拟滚动只建看得见的行，前后是占位" {
         }
     };
     for (&Many.nodes, 0..) |*n, i| n.* = .{ .name = std.fmt.bufPrint(&Many.names[i], "n{d}", .{i}) catch unreachable };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Many = .{};
     defer d.state.deinit(std.testing.allocator);

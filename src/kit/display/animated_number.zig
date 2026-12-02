@@ -148,8 +148,7 @@ test "会滚动的数字：值变了从旧值过渡、中间帧按终值小数�
             _ = g.animatedNumber(-0.042, .{ .percent = true, .decimals = 1, .trend = true, .signed = true });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 200 });

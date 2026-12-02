@@ -131,8 +131,7 @@ test "结果页：按色调选图标和颜色、居中竖排；状态 404 有状
             defer r.end();
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 600, .height = 800 });

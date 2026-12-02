@@ -346,8 +346,7 @@ test "时间线：节点在左、内容在右；最后一项没有连接线；pe
             }
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 600, .height = 800 });

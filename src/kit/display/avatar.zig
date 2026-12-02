@@ -249,8 +249,7 @@ test "头像：首字母（中文取最后一个字、英文取前两个词的�
             _ = g.avatar("周一航", .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{});

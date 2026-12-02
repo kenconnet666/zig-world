@@ -158,8 +158,7 @@ test "表格：列按内容定宽、表头格浅底、单元格按密度的上�
             }
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 800, .height = 400 });

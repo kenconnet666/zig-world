@@ -93,8 +93,7 @@ test "链接：点了 clicked、读屏是 link、默认带下划线；hover 档�
             _ = g.link("帮助", .{ .underline = .hover });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});

@@ -110,8 +110,7 @@ test "用户按钮：头像 + 名字 + 箭头，头像是装饰；有说明时�
             _ = g.userButton("吴悠", .{ .description = "采购部 · 管理员" });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 400, .height = 400 });

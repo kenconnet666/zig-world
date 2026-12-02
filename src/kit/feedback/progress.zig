@@ -318,8 +318,7 @@ test "进度条：宽度按比例、读屏是 progressbar 和百分比；标签�
             _ = g.progress(.{ .label = "正在准备" });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 400 });
@@ -347,8 +346,7 @@ test "进度：量表按值落在的区间取色调、角色是 meter；目标�
             _ = g.progress(.{ .shape = .circle, .value = 86, .target = 80, .label = "一车间" });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: u8 = 0;
     var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 400 });

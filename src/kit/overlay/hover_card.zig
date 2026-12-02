@@ -110,8 +110,7 @@ const Demo = struct {
 };
 
 test "悬停卡片：停 0.7 秒打开、贴着下方居中；移到卡片上不关，卡片里的按钮能点；离开 0.3 秒后关" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{ .width = 600, .height = 400 });

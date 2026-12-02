@@ -62,8 +62,7 @@ const std = @import("std");
 const kit = @import("../root.zig");
 
 test "滚动区域：内容超出才有滚动条；滚轮滚动后出现、停 0.6 秒后淡出；拖滑块按比例滚；点轨道翻 0.9 屏" {
-    const theme: kit.Theme = .{};
-    var gui: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var gui = kit.testGui();
     defer gui.deinit();
     var h = ui.Harness(Gui, void).init(&gui, {}, struct {
         fn f(x: *Gui, _: void) void {

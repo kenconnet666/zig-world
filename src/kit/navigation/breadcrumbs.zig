@@ -123,8 +123,7 @@ test "面包屑：最后一项是当前页（不是链接），前面是链接�
             if (g.breadcrumbs("设计稿位置", &.{ .{ .label = "首页" }, .{ .label = "项目" }, .{ .label = "官网改版" }, .{ .label = "设计稿" }, .{ .label = "2026 秋季" }, .{ .label = "首页 v3.fig" } }, .{ .max_items = 4 })) |i| d.picked = i;
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });

@@ -188,8 +188,7 @@ test "滑块：点轨道跳过去、拖动跟着走、松开 committed；方向�
             _ = g.slider("只读", &d.ro, .{ .readonly = true });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400 });

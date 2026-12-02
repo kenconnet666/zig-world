@@ -226,8 +226,7 @@ const Demo = struct {
 };
 
 test "标签页：点击切换、只建当前面板；方向键移动并切换、到头绕回；整组一个 Tab 位置；当前标签底边是品牌色线" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});

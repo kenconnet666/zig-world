@@ -234,8 +234,7 @@ test "描述列表：三栏、跨列占整行；标签在值左边、次要色�
             ds.text("收货地址", "上海市徐汇区", .{ .span = 3 });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 600 });

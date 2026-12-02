@@ -73,8 +73,7 @@ const Demo = struct {
 };
 
 test "单选组：点击选中、再点不取消；整组一个 Tab 位置（选中项）；方向键移动并选中" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});

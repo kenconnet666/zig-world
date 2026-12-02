@@ -204,8 +204,7 @@ test "步骤条：之前的已完成（对勾）、当前、之后未开始（�
             _ = g.steps("下单流程", &d.step, &.{ .{ .title = "购物车" }, .{ .title = "地址" }, .{ .title = "支付" }, .{ .title = "完成" } }, .{ .navigable = true });
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 800, .height = 200 });

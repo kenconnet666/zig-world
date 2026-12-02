@@ -138,8 +138,7 @@ test "可选中的标签：是按钮、按下状态；点一下选上（实底 +
             _ = g.tagToggle("加急", &d.on, .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 100 });
@@ -167,8 +166,7 @@ test "标签：默认同 Badge；可移除时有“移除 文字”按钮、点�
             if (g.tag("前端", .{ .removable = true, .tone = .accent }).removed) d.removed += 1;
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 100 });

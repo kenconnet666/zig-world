@@ -258,11 +258,10 @@ const State = struct {
 
 pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     var m = g.resolve(@This(), o);
-    const fs = field_mod.stateOf(g);
-    if (m.invalid == null and fs.invalid) m.invalid = true;
-    const disabled = m.disabled orelse fs.disabled;
-    const readonly = m.readonly orelse fs.readonly;
-    if (m.readonly == null and readonly) m.readonly = true;
+    const disabled, const readonly = blk: {
+        const st = field_mod.inherit(g, &m);
+        break :blk .{ st.disabled, st.readonly };
+    };
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);
@@ -349,8 +348,7 @@ const Demo = struct {
 };
 
 test "输入框：点了打字、←→ 移光标插在中间、退格；Enter 是 committed；清空按钮清掉并把焦点留在输入区" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     defer d.text.deinit(std.testing.allocator);
@@ -377,8 +375,7 @@ test "输入框：点了打字、←→ 移光标插在中间、退格；Enter �
 }
 
 test "搜索框：停手 0.3 秒才 committed、同一个词不重复；回车立即" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     const S = struct {
         q: std.ArrayList(u8) = .empty,
@@ -406,8 +403,7 @@ test "搜索框：停手 0.3 秒才 committed、同一个词不重复；回车�
 }
 
 test "输入框：键盘 Tab 进来全选，打字替换；只读的不能改但能移动光标" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     const R = struct {
         a: std.ArrayList(u8) = .empty,

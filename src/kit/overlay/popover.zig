@@ -129,8 +129,7 @@ fn harness(g: *Gui, d: *Demo) ui.Harness(Gui, *Demo) {
 }
 
 test "弹出框：点触发器打开、贴着下方起始边、焦点进到第一个按钮；再点关闭" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);
@@ -153,8 +152,7 @@ test "弹出框：点触发器打开、贴着下方起始边、焦点进到第�
 }
 
 test "弹出框：点里面不关、点外面关；Esc 关闭并把焦点还给触发器；里面的按钮 close 也还焦点" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
     var h = harness(&g, &d);

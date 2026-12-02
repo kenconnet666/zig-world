@@ -197,8 +197,7 @@ test "工具栏：整栏一个 Tab 位置；← → 跨过按钮和里面 Toggle
             _ = g.button("别处", .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     defer d.text.deinit(std.testing.allocator);

@@ -111,8 +111,7 @@ test "加载遮罩：很快完成的不出现（先是透明的挡层），过�
             _ = g.button("保存", .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var d: D = .{};
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400 });

@@ -22,8 +22,7 @@ test "开关：点击切换，滑块从起始边移到结束边；读屏是 swit
             _ = g.switch_("接收通知", on, .{});
         }
     };
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var on = false;
     var h = ui.Harness(Gui, *bool).init(&g, &on, Demo.build, .{});

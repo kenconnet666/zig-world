@@ -60,8 +60,7 @@ const kit = @import("../root.zig");
 const lucide = @import("lucide.zig");
 
 test "按钮组：相连（第二个起往回叠一个边框、相邻一侧没有圆角），组上的外观是默认值" {
-    const theme: kit.Theme = .{};
-    var g: Gui = .init(std.testing.allocator, &theme, &kit.zh_cn);
+    var g = kit.testGui();
     defer g.deinit();
     var h = ui.Harness(Gui, void).init(&g, {}, struct {
         fn f(x: *Gui, _: void) void {
