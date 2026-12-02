@@ -2,6 +2,25 @@
 //! 禁则同浏览器的 line-break: normal：句号、逗号、右括号这类不放行首，左括号、左引号不放行尾。
 //! 简单文字后端和行内排版共用，两边折出来的行一致。行内盒子（行内的 Kbd、Badge）按 U+FFFC 算：前后都能断（同中日韩字符）。
 
+/// 单行截断时把显式换行显示为间隔。节点本身保留原文，普通无换行的标签直接借用切片。
+pub fn singleLine(a: @import("std").mem.Allocator, text: []const u8) ![]const u8 {
+    const std = @import("std");
+    const first = std.mem.findAny(u8, text, "\r\n") orelse return text;
+    const out = try a.alloc(u8, text.len - std.mem.count(u8, text[first..], "\r\n"));
+    @memcpy(out[0..first], text[0..first]);
+    var written = first;
+    var i = first;
+    while (i < text.len) : (i += 1) {
+        out[written] = switch (text[i]) {
+            '\r', '\n' => ' ',
+            else => text[i],
+        };
+        written += 1;
+        if (text[i] == '\r' and i + 1 < text.len and text[i + 1] == '\n') i += 1;
+    }
+    return out[0..written];
+}
+
 /// 行内盒子在折行时当成的码点
 pub const object: u21 = 0xFFFC;
 

@@ -436,7 +436,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         }
 
         // 文字：只有没有子节点的节点显示自己的文字（有子节点的文字是标识）
-        if (arranged.text_leaf[i] and node.text.len > 0) {
+        if (arranged.text_leaf[i] and node.text.len > 0) draw_text: {
             const content: Box = .{
                 .x = box.x + l.padding.left + l.border.left,
                 .y = box.y + l.padding.top + l.border.top,
@@ -451,6 +451,16 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             if (arranged.nowrap[i]) draw_box.w = std.math.floatMax(f32) / 4;
             var style = arranged.text_style[i];
             style.alignment_width = content.w;
+            const truncate = node.edit == null and node.props.text.truncate == .on;
+            var displayed = node.text;
+            if (truncate) {
+                const clip = gfx2d.Rect.xywh(content.x, content.y, content.w, content.h);
+                if (clip.isEmpty() or !canvas.visible(clip)) break :draw_text;
+                displayed = try ellipsize(a, o.text, try @import("line_break.zig").singleLine(a, node.text), style, content.w);
+                draw_box.w = std.math.floatMax(f32) / 4;
+                canvas.pushClip(clip);
+            }
+            defer if (truncate) canvas.popClip();
             // 可编辑的文字：选区底色在文字下面，光标在上面；记下各码点边界的 x（单行）
             if (node.edit) |e| {
                 const line = style.size * style.line_height;
@@ -463,9 +473,9 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 o.text.draw(canvas, node.text, draw_box, style, text_color);
                 if (e.caret_visible) canvas.fillRect(.xywh(@round(xc), top, @max(1, scale), line), text_color, 0);
                 recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
-            } else o.text.draw(canvas, node.text, draw_box, style, text_color);
+            } else o.text.draw(canvas, displayed, draw_box, style, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
-                const size = o.text.measure(node.text, arranged.text_style[i], content.w);
+                const size = o.text.measure(displayed, arranged.text_style[i], if (truncate) null else content.w);
                 const y = content.y + (if (look.decoration == .underline) size.height * 0.92 else size.height * 0.55);
                 const x = content.x + style.lineOffset(size.width);
                 canvas.line(.{ x, y }, .{ x + size.width, y }, @max(1, scale), text_color);
@@ -535,6 +545,43 @@ fn spinnerVisible(canvas: *const gfx2d.Canvas, vector: *const gfx2d.Vector, box:
     const radius = (@sqrt(max_distance_sq) + @abs(stroke)) * box.width() / vector.size;
     const pivot = box.center();
     return canvas.visible((gfx2d.Rect{ .min = pivot, .max = pivot }).inflate(radius));
+}
+
+/// 只改变交给绘制后端的字符串。用整个前缀量宽，在扩展字素簇的边界二分，组合音标、旗帜和 ZWJ 表情一起保留或移除。
+fn ellipsize(a: std.mem.Allocator, text: arrange_mod.TextBackend, line: []const u8, style: arrange_mod.TextStyle, width: f32) ![]const u8 {
+    if (text.width(line, style) <= width) return line;
+    const mark = "…";
+    const room = width - text.width(mark, style);
+    if (room <= 0) return mark;
+    var low: usize = 0;
+    var high = line.len;
+    while (low < high) {
+        const mid = low + (high - low) / 2;
+        var it: @import("text").Graphemes = .{ .bytes = line, .index = low };
+        var before = low;
+        while (it.index <= mid) {
+            before = it.index;
+            _ = it.next().?;
+        }
+        if (text.width(line[0..it.index], style) <= room) low = it.index else high = before;
+    }
+    if (low == 0) return mark;
+    return a.print("{s}{s}", .{ line[0..low], mark });
+}
+
+test "单行省略：原文合适时不分配，超宽时保留整簇并给省略号留宽" {
+    const check = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(check.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const style: arrange_mod.TextStyle = .{ .size = 10 };
+    const backend = FixedText.backend;
+    const full: []const u8 = "A中";
+    try check.expectEqual(full.ptr, (try ellipsize(a, backend, full, style, 15)).ptr);
+    try check.expectEqualStrings("A…", try ellipsize(a, backend, "Ae\u{301}中国", style, 23));
+    try check.expectEqualStrings("Ae\u{301}…", try ellipsize(a, backend, "Ae\u{301}中国", style, 30));
+    try check.expectEqualStrings("…", try ellipsize(a, backend, "🇨🇳中国", style, 25));
+    try check.expectEqualStrings("第一 第二", try @import("line_break.zig").singleLine(a, "第一\r\n第二"));
 }
 
 /// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）

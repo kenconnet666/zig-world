@@ -94,7 +94,9 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore", "dwrite" }) |l| platform.linkSystemLibrary(l, .{});
     _ = c.run("run-window-log", c.exe("window-log", c.module("tools/demos/window_log.zig", &.{imp("platform", platform)})), "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）", .{});
 
-    const text = c.lib("text", "src/text/root.zig", &.{}, "只跑文字的测试（字体解析）").module;
+    const text_lib = c.lib("text", "src/text/root.zig", &.{}, "只跑文字的测试（字体解析与字素分段）");
+    text_lib.tests.setCwd(b.path("."));
+    const text = text_lib.module;
 
     // ─── gpu：图形接口层（现在只有 Vulkan 1.4） ───
     const gpu = c.lib("gpu", "src/gpu/root.zig", &.{ imp("platform", platform), imp("core", core) }, "只跑图形层的测试").module;
@@ -153,6 +155,8 @@ pub fn build(b: *std.Build) void {
     // 在仓库根目录跑，参数写相对路径（0.17.1 没有 b.pathFromRoot）
     c.run("gen-vk", c.exe("gen-vk", gen_vk), "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig", .{ .cwd_root = true }).addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
     // ─── tools/gen/icons：lucide 的 SVG → src/kit/base/lucide.zig（生成结果进仓库；版本跟 vue-tsx-pro 用的 @lucide/icons 一致） ───
+    _ = c.run("gen-unicode", c.exe("gen-unicode", c.module("tools/gen/unicode.zig", &.{})), "从 UCD 重新生成扩展字素簇属性表", .{ .cwd_root = true });
+
     const gen_icons = c.lib("gen-icons", "tools/gen/icons.zig", &.{}, "只跑图标生成器的测试").module;
     const lucide_dir = b.option([]const u8, "lucide", "lucide 仓库 icons 目录（默认 C:/code/refs/lucide-1.69.0/icons）") orelse "C:/code/refs/lucide-1.69.0/icons";
     c.run("gen-icons", c.exe("gen-icons", gen_icons), "从 lucide 的 SVG 重新生成 src/kit/base/lucide.zig", .{ .cwd_root = true }).addArgs(&.{ lucide_dir, "src/kit/base/lucide.zig" });

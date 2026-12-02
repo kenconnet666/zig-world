@@ -247,7 +247,9 @@ const Tree = struct {
         if (n == tr.core.nodes.items.len) return .fromOuterSize(lt.unwrapOrSize(lt.resolveSize(tr.styles[n].size, inputs.parent_size), lt.zero_size));
         if (tr.measuresChildren(n)) return tr.measureInline(n, inputs) catch @panic("OOM");
         const node = tr.core.nodes.items[n];
-        var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n], .editable = node.edit != null });
+        const truncate = node.edit == null and node.props.text.truncate == .on;
+        const label = if (truncate) @import("line_break.zig").singleLine(tr.arena, node.text) catch @panic("OOM") else node.text;
+        var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = label, .style = tr.text_style[n], .nowrap = tr.nowrap[n] or truncate, .editable = node.edit != null });
         // 文字叶子的第一条基线：内边距 + 边框 + 首行的半行距 + 上伸（弹性盒按基线对齐、行内段落放盒子都用它）
         if (node.text.len > 0 and tr.childCount(n) == 0) {
             const inset = tr.contentInset(n, inputs.parent_size.width);

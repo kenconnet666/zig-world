@@ -12,7 +12,7 @@
 //!   g.prose("运行 `zig build` 编译，**不要**用安装步骤。", .{});   // 同上，用简单标记写：`行内代码`、**加粗**
 //!
 //! 和 vue-tsx-pro 的不同：Paragraph 不默认 text-wrap: pretty（等整形）；没有 Em / Sub / Sup / Del / Ins（编辑器用不上，用到再加）；
-//! truncate、lineClamp、numeric 等文字整形做好再接（属性里已有位置：text.truncate / tabular）。prose 是这边加的写法（文档站的说明文字用）。
+//! 用 text.truncate 开启单行省略，按扩展字素簇保留前缀。多行截断和等宽数字仍待接入。prose 是这边加的写法（文档站的说明文字用）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 

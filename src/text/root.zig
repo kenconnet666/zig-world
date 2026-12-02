@@ -1,5 +1,6 @@
 //! 文字（L1）：OpenType 字体解析（sfnt、cmap、glyf、度量、可变、彩色、字体库）；整形、分段换行、双向、字体回退见 docs/design/text.md（整形的来源待用户定）。
 pub const sfnt = @import("sfnt.zig");
+pub const Graphemes = @import("grapheme.zig").Graphemes;
 pub const Font = sfnt.Font;
 pub const FontError = sfnt.Error;
 pub const Metrics = @import("metrics.zig").Metrics;
@@ -24,6 +25,7 @@ pub const uiChain = library.uiChain;
 pub const default_mono_chain = library.default_mono_chain;
 
 test {
+    _ = @import("grapheme.zig");
     _ = sfnt;
     _ = @import("metrics.zig");
     _ = @import("cmap.zig");
