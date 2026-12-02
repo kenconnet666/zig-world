@@ -10,14 +10,14 @@
 //! 外观同 vue-tsx-pro：surface（表面色、外框、圆角 lg）/ ghost（页面底色、没有外框）；密度 compact / standard / comfortable
 //! 是单元格的上下内边距（紧凑时字号也小一档）；表头浅底、次要色、字号 sm、字重 medium、不折行；单元格底边一条淡线。
 //!
-//! 和 vue-tsx-pro 的不同（自己定的）：排版用内核的网格（列是 auto 轨道，按内容定宽），不是 HTML 表格的列宽算法：
-//! 内容都放得下、宽度还有富余时网格把富余平均分给各列，HTML 表格按各列的最大内容宽按比例分；没有行节点（行的悬停底色、斑马纹、
-//! 吸顶表头、表尾、标题行）——要这些时用 DataTable。
+//! 列使用 auto 网格轨道，放下内容后的富余宽度由各列均分。HTML 表格会按各列的最大内容宽分配富余宽度。
+//! caption 是题注，striped 按实际数据行交替着色。按字段生成、合并和汇总明细可用 columnTable。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
 pub const Part = enum {
     root,
+    caption,
     pub const component = "table";
 };
 
@@ -28,12 +28,16 @@ pub const Look = struct { variant: Variant = .surface, density: Density = .stand
 pub const Own = struct {
     /// 每行几格
     columns: ?u8 = null,
+    caption: ?[]const u8 = null,
+    striped: ?bool = null,
     variant: ?Variant = null,
     density: ?Density = null,
 };
 
 pub const docs = .{
     .columns = "每行几格（表头格、单元格按顺序填）",
+    .caption = "表格上方的说明，也可为没有显式名称的表格命名",
+    .striped = "数据行交替使用底色",
     .variant = "样式：surface 表面色、外框和圆角（默认），ghost 没有外框、底色同页面（放在卡片、对话框里）",
     .density = "密度：单元格的上下内边距，compact 时字号也小一档；默认 standard",
 };
@@ -42,11 +46,11 @@ pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{ .root = .{
-        .layout = .{ .tracks = .auto, .width = .fill, .min_width = .none, .overflow = .clip },
+        .layout = .{ .tracks = .auto, .width = .fill, .min_width = .none, .overflow = .scroll_x },
         .look = .{ .foreground = .text },
         .text = .{ .line_height = .normal },
         .a11y = .{ .role = .table },
-    } },
+    }, .caption = .{ .layout = .{ .span = .full, .padding = .{ .x = .md, .y = .sm } }, .text = .{ .size = .sm }, .look = .{ .foreground = .text_muted } } },
     .variants = .{
         .variant = .{
             .surface = .{ .root = .{ .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .lg } } } },
@@ -57,14 +61,71 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 };
 
 /// 表格提供给单元格的密度（单元格按它定上下内边距）
-pub const Context = struct { density: Density };
+pub const Context = struct { density: Density, striped: bool, columns: u16 };
+
+/// 记录单元格的逻辑位置，跨行占据的列在后续行自动跳过。
+const Cursor = struct {
+    occupied: []usize,
+    row: usize = 0,
+    column: usize = 0,
+    first_data: ?usize = null,
+
+    fn advance(c: *Cursor, d: *const ui.Div) usize {
+        const across = if (d.layout.span == .full) c.occupied.len else @min(c.occupied.len, @max(1, @as(usize, d.raw.column_span orelse d.layout.span.value())));
+        const down = @max(1, @as(usize, d.raw.row_span orelse d.layout.row_span.value()));
+        while (true) {
+            if (c.column + across > c.occupied.len) {
+                c.row += 1;
+                c.column = 0;
+            }
+            const end = c.column + across;
+            for (c.column..end) |i| {
+                if (c.occupied[i] > c.row) {
+                    c.column = i + 1;
+                    break;
+                }
+            } else {
+                @memset(c.occupied[c.column..end], c.row + down);
+                c.column = end;
+                return c.row;
+            }
+        }
+    }
+};
+
+/// 所有格子建完后依文档顺序着色；记忆化子树直接复用的格子也参与计数。
+pub fn finishScope(el: ui.El(@This())) void {
+    const ctx = el.core.inject(Context) orelse return;
+    if (!ctx.striped) return;
+    const arena = el.core.arena();
+    var cursor: Cursor = .{ .occupied = arena.alloc(usize, ctx.columns) catch @panic("OOM") };
+    @memset(cursor.occupied, 0);
+    for (el.core.nodes.items[el.index + 1 ..]) |*n| {
+        if (n.parent != el.index) continue;
+        const role = n.props.a11y.role;
+        if (role != .cell and role != .rowheader and role != .columnheader) continue;
+        const row = cursor.advance(n.props);
+        if (role == .columnheader) continue;
+        if (cursor.first_data == null) cursor.first_data = row;
+        if ((row - cursor.first_data.?) % 2 == 0 or n.props.look.background != .unset) continue;
+        const copy = arena.create(ui.Div) catch @panic("OOM");
+        copy.* = n.props.*;
+        copy.look.background = .surface_alt;
+        n.props = copy;
+    }
+}
 
 pub fn table(g: *Gui, o: Props) ui.Scope(@This()) {
     const m = g.resolve(@This(), o);
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     el.patchRoot(&.{ .layout = .{ .columns = .of(m.columns orelse 1) } });
-    g.provide(Context, .{ .density = look.density });
+    if (m.input.focusable != .off) @import("../layout/scroll_area.zig").keyboardScroll(g, el, 0);
+    if (m.caption) |caption| {
+        el.leaf(.caption, caption);
+        if (m.a11y.label == null) el.patchRoot(&.{ .a11y = .{ .label = caption } });
+    }
+    g.provide(Context, .{ .density = look.density, .striped = m.striped orelse false, .columns = @max(1, m.raw.grid_columns orelse @as(u16, m.columns orelse 1)) });
     return el.scope();
 }
 
@@ -84,23 +145,30 @@ pub const HeaderCell = struct {
         root,
         pub const component = "table_header_cell";
     };
-    pub const Look = struct {};
-    pub const Own = struct {};
-    pub const docs = .{};
+    pub const Scope = enum { column, row };
+    pub const Look = struct { scope: Scope = .column };
+    pub const Own = struct { scope: ?Scope = null };
+    pub const docs = .{ .scope = "列标题或数据行的标题，默认 column" };
     pub const Props = ui.PropsOf(@This());
     pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{ .base = .{ .root = .{
         .layout = .{ .padding = .{ .x = .md } },
-        .look = .{ .background = .fill, .foreground = .text_muted, .border = .{ .width = .xxs, .color = .border, .sides = .bottom } },
-        .text = .{ .size = .sm, .weight = .medium, .wrap = .off },
-        .a11y = .{ .role = .columnheader },
+        .look = .{ .border = .{ .width = .xxs, .color = .border, .sides = .bottom } },
+        .text = .{ .weight = .medium, .wrap = .off },
+    } }, .variants = .{ .scope = .{
+        .column = .{ .root = .{ .look = .{ .background = .fill, .foreground = .text_muted }, .text = .{ .size = .sm }, .a11y = .{ .role = .columnheader } } },
+        .row = .{ .root = .{ .a11y = .{ .role = .rowheader } } },
     } } };
 };
 
 pub fn tableHeaderCell(g: *Gui, label: []const u8, o: HeaderCell.Props) void {
+    tableHeaderCellScope(g, label, o).end();
+}
+
+pub fn tableHeaderCellScope(g: *Gui, label: []const u8, o: HeaderCell.Props) ui.Scope(HeaderCell) {
     const m = g.resolve(HeaderCell, o);
-    const el = g.open(HeaderCell, label, &m, g.recipeParts(@TypeOf(HeaderCell.recipe), &HeaderCell.recipe, .{}));
+    const el = g.open(HeaderCell, label, &m, g.recipeParts(@TypeOf(HeaderCell.recipe), &HeaderCell.recipe, ui.lookOf(HeaderCell.Look, m)));
     el.patchRoot(&.{ .layout = .{ .padding = .{ .y = densityPad(g) } } });
-    el.close();
+    return el.scope();
 }
 
 /// 单元格：内容写在作用域里，上下居中；底边一条淡线
@@ -135,6 +203,60 @@ pub fn tableCell(g: *Gui, o: Cell.Props) ui.Scope(Cell) {
 // ───────────── 测试 ─────────────
 
 const std = @import("std");
+
+test "静态表格：题注与行标题保留名称，部分复用的行仍按文档位置交替着色" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: void) void {
+            const tb = g.table(.{ .columns = 2, .striped = true, .caption = "计价说明" });
+            defer tb.end();
+            g.tableHeaderCell("名称", .{});
+            g.tableHeaderCell("金额", .{});
+            if (g.memo(.{})) |memo| {
+                defer memo.end();
+                g.tableHeaderCell("首行", .{ .scope = .row });
+                g.tableCell(.{}).end();
+            }
+            g.tableHeaderCell("第二行", .{ .scope = .row });
+            g.tableCell(.{}).end();
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, Demo.build, .{});
+    for (0..3) |_| {
+        try h.frame();
+        try std.testing.expectEqualStrings("计价说明", (try h.get(.{ .role = .table })).node.props.a11y.label.?);
+        try std.testing.expectEqual(ui.Color.surface_alt, (try h.get(.{ .role = .rowheader, .text = "第二行" })).node.props.look.background);
+        try std.testing.expectEqual(ui.Color.surface_alt, (try h.get(.{ .role = .cell, .nth = 1 })).node.props.look.background);
+    }
+}
+
+test "静态表格：宽列留在横向滚动区，键盘 End 可以看到末列" {
+    const kit = @import("../root.zig");
+    const D = struct {
+        fn build(g: *Gui, _: void) void {
+            const tb = g.table(.{ .columns = 2, .raw = .{ .width_px = 180 } });
+            defer tb.end();
+            g.tableHeaderCell("项目", .{ .raw = .{ .min_width_px = 145 } });
+            g.tableHeaderCell("说明", .{ .raw = .{ .min_width_px = 155 } });
+            g.tableCell(.{}).end();
+            g.tableCell(.{}).end();
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, D.build, .{});
+    try h.frame();
+    try h.frame();
+    const table_id = (try h.get(.{ .role = .table })).id();
+    const max = g.core.scrollState(table_id).?.max[0];
+    try std.testing.expect(max >= 119);
+    try h.frameWith(.{ .focus = table_id });
+    try h.press(.end);
+    try h.frame();
+    try std.testing.expectApproxEqAbs(max, g.core.scrollOffset(table_id)[0], 1);
+}
 
 test "表格：列按内容定宽、表头格浅底、单元格按密度的上下内边距" {
     const kit = @import("../root.zig");

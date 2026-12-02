@@ -48,7 +48,7 @@ pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: 
 /// 名字取自里面的文字的角色（按钮里的文字就是按钮的名字）；这类节点里的静态文字不再单独进树
 pub fn namesFromContent(role: model.Role) bool {
     return switch (role) {
-        .button, .link, .checkbox, .radio, .switch_, .menuitem, .menuitemcheckbox, .menuitemradio, .tab, .treeitem, .option, .cell, .columnheader, .heading, .text, .tooltip, .status, .alert => true,
+        .button, .link, .checkbox, .radio, .switch_, .menuitem, .menuitemcheckbox, .menuitemradio, .tab, .treeitem, .option, .cell, .columnheader, .rowheader, .heading, .text, .tooltip, .status, .alert => true,
         else => false,
     };
 }
@@ -125,7 +125,11 @@ const Builder = struct {
         // 文字框、数字框：值是文字、能设值、不算可点
         const editable_text = n.value_writable != null or role == .textbox or role == .spinbutton;
         if (editable_text and node.value == null) node.value = try a.dupe(u8, n.text);
-        const activatable = if (role == .cell) d.input.cursor == .text or d.input.cursor == .pointer else focusable or d.input.cursor == .pointer;
+        const activatable = switch (role) {
+            .cell => d.input.cursor == .text or d.input.cursor == .pointer,
+            .table, .grid => d.input.cursor == .pointer,
+            else => focusable or d.input.cursor == .pointer,
+        };
         node.actions = .{
             .focus = focusable,
             .click = !disabled and !editable_text and activatable,

@@ -475,7 +475,7 @@ fn controlType(role: model.Role) i32 {
         .grid => ControlType.data_grid,
         .table => ControlType.table,
         .row, .cell => ControlType.data_item,
-        .columnheader => ControlType.header_item,
+        .columnheader, .rowheader => ControlType.header_item,
         .heading, .text, .status, .alert => ControlType.text,
         .image => ControlType.image,
         // 量表同 Chromium：UIA 没有专门的类型，用 ProgressBar

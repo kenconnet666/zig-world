@@ -316,6 +316,10 @@ pub const Raw = struct {
     max_height_em: ?f32 = null,
     /// 网格自动换列时一项的最小宽（当前字号的倍数，同对面 Grid 的 minItemWidth="14em"）：写了就盖过 layout.min_item
     min_item_em: ?f32 = null,
+    /// 任意数量的跨行，用于静态明细表的大分组。
+    row_span: ?u16 = null,
+    column_span: ?u16 = null,
+    grid_columns: ?u16 = null,
     /// 四边的内边距（上、右、下、左，逻辑像素）：写了就盖过 layout.padding
     padding_px: ?[4]f32 = null,
     /// 间距（两个方向，逻辑像素）：写了就盖过 layout.gap

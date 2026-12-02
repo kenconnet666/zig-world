@@ -161,7 +161,7 @@ pub fn Driver(comptime Row: type, comptime key_field: std.meta.FieldEnum(Row)) t
                 if (focused and (in.arrow[0] != 0 or in.arrow[1] != 0)) _ = d.move(g, index, f, in.arrow[0], in.arrow[1], false);
                 const typed = focused and in.typed.len > 0 and !in.ctrl;
                 if (s.editing == 0 and col.editable and ((in.clicked == id and (in.click_count >= 2 or (in.click_count == 0 and !in.press_keyboard))) or (focused and (in.enter or in.rename)) or typed)) {
-                    const before = if (@typeInfo(@FieldType(Row, @tagName(f))) == .optional and @field(row, @tagName(f)) == null) "" else shown;
+                    const before = if (@typeInfo(@FieldType(Row, @tagName(f))) == .optional and @field(row, @tagName(f)) == null) "" else table.cellText(g, @field(row, @tagName(f)));
                     s.original.clearRetainingCapacity();
                     s.original.appendSlice(g.gpa(), before) catch @panic("OOM");
                     s.draft.clearRetainingCapacity();

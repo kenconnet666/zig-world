@@ -1286,6 +1286,7 @@ pub fn Scope(comptime C: type) type {
     return struct {
         el: El(C),
         pub fn end(s: @This()) void {
+            if (@hasDecl(C, "finishScope")) C.finishScope(s.el);
             s.el.close();
         }
     };

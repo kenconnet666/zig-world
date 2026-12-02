@@ -49,6 +49,13 @@ pub const Column = struct {
     min_width_px: ?f32 = null,
     max_width_px: ?f32 = null,
     resizable: ?bool = null,
+    alignment: ui.TextAlign = .unset,
+    nowrap: bool = true,
+    empty_value: ?[]const u8 = null,
+    /// 将非空值的原始文字格式化用于显示。筛选、排序和提交仍使用原值。
+    format: ?*const fn (*Gui, []const u8) []const u8 = null,
+    /// 静态明细表页脚合计这一列。
+    sum: bool = false,
 };
 
 /// 列定义：行类型的每个字段一个 `?Column`，不写就不显示
@@ -85,8 +92,19 @@ fn autoMinimum(col: Column) f32 {
     return @max(0, col.min_width_px orelse @min(120, col.max_width_px orelse std.math.inf(f32)));
 }
 
-fn columnSize(col: Column) ui.KitDiv {
+pub fn columnAlign(comptime T: type, col: Column) ui.TextAlign {
+    if (col.alignment != .unset) return col.alignment;
+    const V = if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
+    return switch (@typeInfo(V)) {
+        .int, .float => .end,
+        else => .start,
+    };
+}
+
+fn columnSize(comptime T: type, col: Column) ui.KitDiv {
     var d: ui.KitDiv = .{ .layout = .{ .min_width = .none, .overflow = .clip } };
+    d.text.@"align" = columnAlign(T, col);
+    if (!col.nowrap) d.text.wrap = .on;
     d.raw.min_width_px = col.min_width_px;
     if (col.max_width_px) |max| d.raw.max_width_px = @max(max, col.min_width_px orelse 0);
     if (col.width_px) |width| {
@@ -206,7 +224,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
             const f = @field(F, name);
             const mark: []const u8 = if (sort.by == f) (if (sort.descending) " ↓" else " ↑") else "";
             const title = if (mark.len == 0) col.title else g.fmt("{s}{s}", .{ col.title, mark });
-            var div = columnSize(col);
+            var div = columnSize(@FieldType(Row, name), col);
             if (col.sortable) {
                 div.input = .{ .focusable = .on, .cursor = .pointer };
                 div.states = .{ .hover = .{ .background = .fill_hover }, .focus = .{ .ring = .accent } };
@@ -298,8 +316,8 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         inline for (@typeInfo(F).@"enum".field_names) |name| {
             if (@field(columns, name)) |col| {
                 _ = g.key(@backingInt(@field(F, name)));
-                const shown = cellText(g, @field(r, name));
-                if (editable) edit.cell(g, row, r, i, @field(F, name), col, shown, columnSize(col)) else row.leafWith(.cell, shown, &columnSize(col));
+                const shown = displayText(g, @field(r, name), col);
+                if (editable) edit.cell(g, row, r, i, @field(F, name), col, shown, columnSize(@FieldType(Row, name), col)) else row.leafWith(.cell, shown, &columnSize(@FieldType(Row, name), col));
             }
         }
     }
@@ -724,7 +742,13 @@ test "排序：同一文字缓冲原地改写后重新排列，相同值保持�
     try t.expectEqualSlices(u32, &.{ 1, 2, 0 }, visibleIndices(R, &g, 20, &rows, by_title, 8, .{}));
 }
 
-fn cellText(g: *Gui, v: anytype) []const u8 {
+pub fn displayText(g: *Gui, v: anytype, col: Column) []const u8 {
+    if (@typeInfo(@TypeOf(v)) == .optional and v == null) return col.empty_value orelse "—";
+    const raw = cellText(g, v);
+    return if (col.format) |format| format(g, raw) else raw;
+}
+
+pub fn cellText(g: *Gui, v: anytype) []const u8 {
     const T = @TypeOf(v);
     if (T == []const u8 or T == []u8) return v;
     return switch (@typeInfo(T)) {

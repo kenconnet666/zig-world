@@ -37,6 +37,7 @@ pub const badge = @import("base/badge.zig");
 pub const kbd = @import("base/kbd.zig");
 pub const code = @import("base/code.zig");
 pub const table = @import("data/table.zig");
+pub const column_table = @import("data/column_table.zig");
 pub const tooltip = @import("overlay/tooltip.zig");
 pub const popover = @import("overlay/popover.zig");
 pub const hover_card = @import("overlay/hover_card.zig");
@@ -130,7 +131,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -221,6 +222,7 @@ pub const zh_cn: Lang = .init(.{
     .table_filter_active = "筛选“{0}”（已筛选）",
     .table_filter_clear = "清除筛选",
     .table_resize_column = "调整“{0}”的列宽",
+    .table_summary = "合计",
 });
 
 pub const en_us: Lang = .init(.{
@@ -311,6 +313,7 @@ pub const en_us: Lang = .init(.{
     .table_filter_active = "Filter “{0}” (filtered)",
     .table_filter_clear = "Clear filter",
     .table_resize_column = "Resize “{0}” column",
+    .table_summary = "Total",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -372,7 +375,9 @@ pub const Gui = struct {
     pub const paragraph = @import("base/text.zig").paragraph;
     pub const prose = @import("base/text.zig").prose;
     pub const table = @import("data/table.zig").table;
+    pub const columnTable = column_table.columnTable;
     pub const tableHeaderCell = @import("data/table.zig").tableHeaderCell;
+    pub const tableHeaderCellScope = @import("data/table.zig").tableHeaderCellScope;
     pub const tableCell = @import("data/table.zig").tableCell;
     pub const tooltip = @import("overlay/tooltip.zig").tooltip;
     pub const tooltipScope = @import("overlay/tooltip.zig").tooltipScope;
@@ -578,6 +583,7 @@ test {
     _ = kbd;
     _ = code;
     _ = table;
+    _ = column_table;
     _ = data_table;
     _ = tooltip;
     _ = popover;
