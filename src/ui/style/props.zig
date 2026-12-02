@@ -333,6 +333,8 @@ pub const Raw = struct {
     left_pct: ?f32 = null,
     /// 绝对定位到父级内容高的百分之几（取色器色板上的把手）：写了就是绝对定位，盖过 left_pct 的上边贴父级
     top_pct: ?f32 = null,
+    /// 按比例分剩余空间的权重（flex-grow，基准取 0，同 CSS 的 fr：分栏的两栏 40 : 60）：写了就盖过 layout.grow
+    grow: ?f32 = null,
     /// 宽高比（宽 / 高，同 CSS aspect-ratio: 4 / 3 写 4.0 / 3.0）：写了就盖过 layout.aspect
     aspect_ratio: ?f32 = null,
     /// 排好之后再按自己宽、高的百分之几平移（可以是负的，同 CSS translate: 50% -50%：角标的中心对准角）：不影响排版，子树跟着动
