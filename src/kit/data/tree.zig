@@ -77,6 +77,8 @@ pub const Own = struct {
     indent: ?f32 = null,
     /// 按节点文字过滤（不分大小写）；空串是不过滤
     filter: ?[]const u8 = null,
+    /// 全部展开、不能收起（服务端搜索返回的只有命中的节点和它们的上级）；不改 TreeState.expanded
+    expand_all: ?bool = null,
     /// 整棵树还没取回来：显示几行骨架
     loading: ?bool = null,
     /// 没有节点时的说明；默认“暂无数据”（过滤时“没有匹配的节点”）
@@ -89,6 +91,7 @@ pub const docs = .{
     .check_strictly = "勾选时父子不联动，各自勾选",
     .indent = "每一层缩进多少（em），默认 1.25",
     .filter = "按节点文字过滤：留下匹配的节点与它们的上级并展开上级，匹配的加粗；空串不过滤",
+    .expand_all = "全部展开、不能收起（服务端搜索的结果）；不改 TreeState.expanded，关掉后回到原来的展开状态",
     .loading = "整棵树还没取回来：显示几行骨架",
     .empty_text = "没有节点时的说明；默认“暂无数据”（过滤时“没有匹配的节点”）",
 };
@@ -276,9 +279,13 @@ pub fn Tree(comptime T: type, comptime A: type) type {
         active: ?usize = null,
         focused: bool = false,
         filtering: bool = false,
+        /// 过滤或 expand_all：展开状态是算出来的，不能收起
+        fixed_open: bool = false,
         checks: std.AutoHashMapUnmanaged(*const T, CheckState) = .empty,
         /// 刚展开、子节点还没取回来的节点：调用方去取，取回后放进数据
         load: ?*const T = null,
+        /// 这一帧选中（点、Enter、空格）的节点，再选一次已选的也算（下拉里的树选中就关闭用）；在建完各行（end）之后看
+        picked: ?*const T = null,
         /// 这一帧改了状态（结构变了）：再出一帧
         dirty: bool = false,
         row_px: f32 = 0,
@@ -307,6 +314,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             var list: std.ArrayList(Row) = .empty;
             const f = s.m.filter orelse "";
             s.filtering = f.len > 0;
+            s.fixed_open = s.filtering or (s.m.expand_all orelse false);
             for (items) |*node| _ = s.visit(&list, node, 0, null, f);
             s.rows = list.items;
         }
@@ -320,7 +328,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             if (kids != null and s.state.loading.has(key)) s.state.loading.remove(s.gpa(), key);
             const matched = s.filtering and containsFold(A.label(node), f);
             const expandable = expandableOf(node);
-            const expanded = expandable and (s.filtering or s.state.expanded.has(key));
+            const expanded = expandable and (s.fixed_open or s.state.expanded.has(key));
             const index: u32 = @intCast(list.items.len);
             list.append(a, .{
                 .node = node,
@@ -409,12 +417,13 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 },
                 .multiple => s.state.selected.set(s.gpa(), r.key, !s.state.selected.has(r.key)),
             }
+            s.picked = r.node;
             s.dirty = true;
         }
 
         fn setExpanded(s: *Self, i: usize, open: bool) void {
             const r = s.rows[i];
-            if (!r.expandable or s.filtering or open == r.expanded) return;
+            if (!r.expandable or s.fixed_open or open == r.expanded) return;
             s.state.expanded.set(s.gpa(), r.key, open);
             // 展开一个子节点还没取回来的：记上加载中，报给调用方
             if (open and childrenOf(r.node) == null) {
@@ -468,7 +477,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 if (r.expandable and !r.expanded) s.setExpanded(cur, true) else if (r.expanded and cur + 1 < n and s.rows[cur + 1].parent == @as(?u32, @intCast(cur))) s.moveActive(cur + 1);
             } else if (in.arrow[0] < 0) {
                 const r = s.rows[cur];
-                if (r.expanded and !s.filtering) s.setExpanded(cur, false) else if (r.parent) |p| s.moveActive(p);
+                if (r.expanded and !s.fixed_open) s.setExpanded(cur, false) else if (r.parent) |p| s.moveActive(p);
             }
             for (in.edits) |e| switch (e.key) {
                 .home => s.moveActive(0),

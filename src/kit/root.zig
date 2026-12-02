@@ -79,6 +79,9 @@ pub const tags_input = @import("input/tags_input.zig");
 pub const splitter = @import("layout/splitter.zig");
 pub const item_list = @import("display/item_list.zig");
 pub const command_palette = @import("overlay/command_palette.zig");
+pub const tree_select = @import("input/tree_select.zig");
+/// 一组 key（复制一份存着）：树的状态、树形选择的多选值
+pub const KeySet = tree.KeySet;
 /// 标签输入的值：文字由列表持有（`g.tagsInput`）
 pub const TagList = tags_input.TagList;
 pub const toolbar = @import("navigation/toolbar.zig");
@@ -93,7 +96,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, toolbar, breadcrumbs, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, toolbar, breadcrumbs, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -357,6 +360,7 @@ pub const Gui = struct {
     pub const splitter = @import("layout/splitter.zig").splitter;
     pub const itemList = @import("display/item_list.zig").itemList;
     pub const commandPalette = @import("overlay/command_palette.zig").commandPalette;
+    pub const treeSelect = @import("input/tree_select.zig").treeSelect;
     pub const toolbar = @import("navigation/toolbar.zig").toolbar;
     pub const statusDot = @import("base/status_dot.zig").statusDot;
     pub const statusBadge = @import("base/badge.zig").statusBadge;
@@ -526,6 +530,7 @@ test {
     _ = splitter;
     _ = item_list;
     _ = command_palette;
+    _ = tree_select;
     _ = toolbar;
     _ = breadcrumbs;
     _ = steps;
