@@ -123,7 +123,7 @@ pub const Alert = struct {
         if (a.action_el) |ac| ac.close();
         if (a.closable) {
             _ = a.g.core.key(0xC105E);
-            a.close_key.* = a.g.closeButton(a.el.sub(.close, .{ .size = .sm, .variant = .ghost, .tone = .neutral })).id;
+            a.close_key.* = a.g.closeButton(a.el.sub(.close, .{ .size = .sm, .variant = .ghost, .look = .{ .foreground = a.el.node().props.look.foreground } })).id;
         }
         a.el.close();
     }
@@ -196,6 +196,8 @@ test "提示条：按色调选图标和颜色；assertive 是 role alert；关�
     const root = try h.get(.{ .component = "alert", .part = "root" });
     try std.testing.expectEqual(ui.Role.alert, root.node.props.a11y.role);
     try std.testing.expectEqual(ui.Color.danger_soft, root.node.props.look.background);
+    const close = try h.get(.{ .component = "button", .part = "root", .text = "关闭" });
+    try std.testing.expectEqual(root.node.props.look.foreground, close.node.props.look.foreground);
     const retry = try h.get(.{ .component = "button", .part = "root", .text = "重试" });
     const desc = try h.get(.{ .component = "alert", .part = "description" });
     try std.testing.expect(retry.box.x > desc.box.x);
