@@ -102,14 +102,14 @@ pub const Input = struct {
     shift: bool = false,
     /// 这一帧按的带 Ctrl / Alt 的字母、数字键（快捷键：命令面板的 Ctrl+K），用 `Core.hotkey` 问
     hotkeys: []const Hotkey = &.{},
-    /// 这一次按下是第几下连击（1 单击、2 双击、3 三击；同 MouseEvent.detail）：输入框双击选词、三击全选
+    /// 同一目标上的指针连击次数（1 单击、2 双击、3 三击；键盘和读屏激活是 0）：输入框双击选词、三击全选
     click_count: u8 = 1,
     scroll: f32 = 0,
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
     time: f64 = 0,
-    /// 按下的位置（物理像素）；按着的是键盘（空格）时 press_keyboard 为真。波纹从这里（键盘从中心）开始
+    /// 按下的位置（物理像素）；空格按住和松开触发点击的那一帧 press_keyboard 为真。波纹从这里（键盘从中心）开始
     press_point: [2]f32 = .{ 0, 0 },
     press_keyboard: bool = false,
     /// 这一帧被 Enter 激活的节点：没有按着的状态，波纹从中心闪一下

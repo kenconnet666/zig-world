@@ -81,6 +81,7 @@ pub const Interaction = struct {
     /// 这一帧要弹右键菜单的节点连同祖先的 id（`Input.context_path` 指向这里）
     context_path: [max_press_depth]u64 = undefined,
     /// 连击：上一次按下的时刻、位置和算到的次数（间隔 0.5 秒、距离 4 像素以内算连着，同 Windows 的双击规则）
+    last_click_target: u64 = 0,
     last_press_time: f64 = -1,
     last_press_point: [2]f32 = .{ 0, 0 },
     click_count: u8 = 1,
@@ -231,7 +232,7 @@ pub const Interaction = struct {
         }
         if (press_started) {
             const near = @abs(p.x - s.last_press_point[0]) <= 4 and @abs(p.y - s.last_press_point[1]) <= 4;
-            s.click_count = if (s.last_press_time >= 0 and time - s.last_press_time <= 0.5 and near) @min(s.click_count + 1, 3) else 1;
+            s.click_count = if (hovered != 0 and hovered == s.last_click_target and time - s.last_press_time <= 0.5 and near) @min(s.click_count + 1, 3) else 1;
             s.last_press_time = time;
             s.last_press_point = .{ p.x, p.y };
             s.pressed = hovered;
@@ -246,6 +247,7 @@ pub const Interaction = struct {
         }
         if (!p.down and p.was_down) {
             if (s.pressed != 0 and s.pressed == hovered) clicked = hovered;
+            s.last_click_target = clicked;
             s.pressed = 0;
         }
         // 同浏览器：焦点移到（键盘、程序）滚动容器里看不见的节点时把它滚进视野（按下点出来的焦点不滚）
@@ -270,10 +272,9 @@ pub const Interaction = struct {
             s.key_pressed = s.focused;
             s.press_keyboard = true;
         }
-        if (keys.space_up) {
-            if (s.key_pressed != 0 and s.key_pressed == s.focused) clicked = s.focused;
-            s.key_pressed = 0;
-        }
+        const space_click = keys.space_up and s.key_pressed != 0 and s.key_pressed == s.focused;
+        if (space_click) clicked = s.focused;
+        if (keys.space_up) s.key_pressed = 0;
         if (keys.activate != 0) clicked = keys.activate;
         // 右键菜单：指针松开右键时从指针下最深的节点弹；Shift+F10 / 菜单键从焦点节点的左下角弹（同对面 ContextMenu）
         var context_len: usize = 0;
@@ -291,7 +292,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

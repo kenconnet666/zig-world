@@ -19,6 +19,7 @@
 //!
 //! 状态（展开、选中、勾选、加载中）在调用方的 `TreeState` 里，按 key 存（复制一份），调用方能读、能改。
 //! - 点一行：有选择时选中（多选时切换），没有选择、能勾选时勾选，都没有时展开或收起；点箭头展开收起、点方框勾选。
+//! - 打开节点：双击行或 Enter 之后从 `t.activated` 取节点。箭头、勾选框和不可用项不报告打开。
 //! - 键盘：整棵树只占一个 Tab 位置；↑↓ 移动，→ 展开 / 进入第一个子节点，← 收起 / 回到父节点，Home / End、Page Up / Down，
 //!   Enter 选中（不能选中时展开或收起），空格勾选（能勾选时）或选中，打字跳到以它开头的节点。当前项滚进视野。
 //! - 勾选：勾上父节点会勾上全部子孙，子节点全勾上时父节点也勾上，只勾一部分时父节点半选；`checked` 里是全部勾上的节点。
@@ -30,7 +31,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：取数据的函数放在一个编译期的命名空间里；自定义内容是迭代器里的行作用域（不是 renderItem）；
 //! 按需加载是报告要加载的节点（`t.load`），调用方取回后放进数据，不是返回 Promise；点击、展开在下一帧生效。
-//! 未做（记下）：拖动和 Alt + 方向键移动节点（onMove / moveNode / canDrop）、拼音匹配、双击打开（onActivate）、
+//! 未做（记下）：拖动和 Alt + 方向键移动节点（onMove / moveNode / canDrop）、拼音匹配、
 //! 读屏的层级和位置（aria-level / setsize / posinset，内核的读屏属性还没有）、从右到左。
 const std = @import("std");
 const ui = @import("ui");
@@ -286,6 +287,8 @@ pub fn Tree(comptime T: type, comptime A: type) type {
         load: ?*const T = null,
         /// 这一帧选中（点、Enter、空格）的节点，再选一次已选的也算（下拉里的树选中就关闭用）；在建完各行（end）之后看
         picked: ?*const T = null,
+        /// 这一帧双击行或按 Enter 打开的节点，建完各行后读取
+        activated: ?*const T = null,
         /// 这一帧改了状态（结构变了）：再出一帧
         dirty: bool = false,
         row_px: f32 = 0,
@@ -436,7 +439,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
         /// 点一行 / Enter：有选择时选中，没有选择、能勾选时勾选，都没有时展开或收起
         fn activate(s: *Self, i: usize, enter: bool) void {
             const r = s.rows[i];
-            if ((s.m.selection orelse .none) != .none and !disabledOf(r.node)) {
+            if ((s.m.selection orelse .none) != .none) {
                 s.select(i);
             } else if (!enter and (s.m.checkable orelse false)) {
                 s.check(i);
@@ -494,6 +497,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 const i = s.active orelse 0;
                 if (in.flash == s.el.id()) {
                     s.activate(i, true);
+                    if (!disabledOf(s.rows[i].node)) s.activated = s.rows[i].node;
                 } else if (in.press_keyboard) {
                     if (s.m.checkable orelse false) s.check(i) else s.select(i);
                 }
@@ -621,6 +625,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 } else if (clicked == item.id()) {
                     s.in.active = r.hash;
                     s.activate(i, false);
+                    if (!disabled and g.input().click_count == 2) s.activated = r.node;
                 }
             }
             return .{ .s = s, .i = i, .node = r.node, .depth = r.depth, .expanded = r.expanded, .selected = selected, .checked = checked, .active = active, .row = row, .item = item, .label = label, .mark = g.core.nodes.items.len };
@@ -712,7 +717,7 @@ pub fn tree(g: *Gui, comptime T: type, comptime A: type, label: []const u8, item
 
 // ───────────── 测试 ─────────────
 
-const Node = struct { name: []const u8, children: ?[]const Node = null };
+const Node = struct { name: []const u8, children: ?[]const Node = null, disabled: bool = false };
 const Acc = struct {
     pub fn key(n: *const Node) []const u8 {
         return n.name;
@@ -723,6 +728,9 @@ const Acc = struct {
     pub fn children(n: *const Node) ?[]const Node {
         return n.children;
     }
+    pub fn disabled(n: *const Node) bool {
+        return n.disabled;
+    }
 };
 const sample = [_]Node{
     .{ .name = "east", .children = &.{ .{ .name = "sh" }, .{ .name = "zj", .children = &.{ .{ .name = "hz" }, .{ .name = "nb" } } } } },
@@ -730,11 +738,14 @@ const sample = [_]Node{
 };
 
 const TestData = struct {
+    items: []const Node = &sample,
+    opened: ?*const Node = null,
     state: TreeState = .{},
     o: Props = .{},
     fn build(g: *Gui, d: *@This()) void {
-        var t = g.tree(Node, Acc, "地区", &sample, &d.state, d.o);
+        var t = g.tree(Node, Acc, "地区", d.items, &d.state, d.o);
         t.end();
+        d.opened = t.activated;
     }
 };
 
@@ -786,6 +797,42 @@ test "树：只显示展开的层级；点箭头展开、点行选中；键盘 �
     try h.frame();
     try t.expect(d.state.selected.has("zj"));
     try t.expect(!d.state.selected.has("sh"));
+}
+
+test "树：只在双击行和 Enter 时报打开；空格勾选，双击箭头、勾选框和不可用项不打开" {
+    const items = [_]Node{ sample[0], .{ .name = "locked", .children = &.{sample[1]}, .disabled = true } };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: TestData = .{ .items = &items, .o = .{ .selection = .single, .checkable = true } };
+    defer d.state.deinit(std.testing.allocator);
+    var h = harness(&g, &d);
+    try h.frame();
+    const q: ui.Query = .{ .component = "tree", .part = "label_text", .text = "east" };
+    try h.click(q);
+    try std.testing.expect(d.state.selected.has("east"));
+    try std.testing.expect(d.opened == null);
+    try h.click(q);
+    try std.testing.expectEqualStrings("east", d.opened.?.name);
+    try h.frame();
+    try std.testing.expect(d.opened == null);
+    try h.press(.space);
+    try std.testing.expect(d.state.checked.has("east"));
+    try std.testing.expect(d.opened == null);
+    try h.press(.enter);
+    try std.testing.expectEqualStrings("east", d.opened.?.name);
+    inline for (.{ "toggle", "checkbox" }) |part| {
+        const control: ui.Query = .{ .component = "tree", .part = part };
+        try h.click(control);
+        try h.click(control);
+        try std.testing.expect(d.opened == null);
+    }
+    const locked: ui.Query = .{ .component = "tree", .part = "label_text", .text = "locked" };
+    try h.click(locked);
+    try h.click(locked);
+    try std.testing.expect(d.opened == null);
+    try h.press(.enter);
+    try std.testing.expect(d.opened == null);
+    try std.testing.expect(!d.state.expanded.has("locked"));
 }
 
 test "树：勾选父子联动、半选；过滤留下匹配的和上级、匹配的加粗；没有匹配时显示空状态" {

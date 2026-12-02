@@ -46,6 +46,7 @@ const std = @import("std");
 const State = struct {
     tree: kit.TreeState = .{},
     ready: bool = false,
+    opened: ?[]const u8 = null,
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.tree.deinit(gpa);
     }
@@ -66,7 +67,9 @@ pub fn demo(g: *kit.Gui) void {
     {
         var t = g.tree(Entry, Files, "项目文件", &files, &s.tree, .{ .selection = .single, .raw = .{ .max_height_px = 17 * 16 } });
         t.end();
+        if (t.activated) |entry| s.opened = entry.path;
     }
     const sel = if (s.tree.selected.count() > 0) s.tree.selected.keys()[0] else "无";
     _ = g.small(g.core.fmt("选中：{s}", .{sel}), .{ .tone = .muted });
+    if (s.opened) |path| _ = g.small(g.core.fmt("已打开：{s}", .{path}), .{ .tone = .muted });
 }

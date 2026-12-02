@@ -11,7 +11,7 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "文件树", "取数据的函数（`key`、`label`、`children`）读你自己的数据结构，不用先转换；`icon` 按展开状态换图标。键盘 ↑↓ 移动，→ 展开，← 收起，Enter 选中，输入文字跳到匹配项。高度写 `raw.max_height_px`：节点少时按内容高，多了才在树里滚动（始终虚拟滚动，上万个节点也只建看得见的）。", @import("tree/files.zig"));
+            site.example(g, "文件树", "`key`、`label`、`children` 直接读你的数据，`icon` 按展开状态换图标。↑↓ 移动，→ 展开，← 收起，双击或 Enter 打开，打字跳到匹配项。`raw.max_height_px` 限制高度，超出后在树里滚动；上万个节点也只构建可见行。", @import("tree/files.zig"));
             site.example(g, "搜索与拖动", "`filter` 按节点文字过滤（不分大小写）：留下匹配的节点与它们的上级并展开上级，匹配的加粗；清空后回到原来的展开状态。拖动节点调整层级与顺序还没做。", @import("tree/outline.zig"));
         }
         {
@@ -26,7 +26,7 @@ pub fn render(g: *kit.Gui) void {
         .{ "→", "展开节点；已展开时进入第一个子节点" },
         .{ "←", "收起节点；已收起或是叶子时回到父节点" },
         .{ "Home / End", "移到第一个 / 最后一个看得见的节点" },
-        .{ "Enter", "选中节点；不能选中时展开或收起" },
+        .{ "Enter", "选中节点或切换展开，同时报告打开的可用节点" },
         .{ "Space", "勾选（checkable 时），否则选中" },
         .{ "字母键", "移到下一个以它开头的节点" },
     });
