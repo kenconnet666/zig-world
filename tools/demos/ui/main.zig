@@ -104,9 +104,9 @@ const ThemeWatch = struct {
 
 /// 快捷键的键：字母、数字换成大写 ASCII（按物理位置，和键盘布局无关）
 fn hotkeyChar(k: platform.Key) ?u8 {
-    const i = @intFromEnum(k);
-    if (i >= @intFromEnum(platform.Key.a) and i <= @intFromEnum(platform.Key.z)) return 'A' + @as(u8, i - @intFromEnum(platform.Key.a));
-    if (i >= @intFromEnum(platform.Key.digit0) and i <= @intFromEnum(platform.Key.digit9)) return '0' + @as(u8, i - @intFromEnum(platform.Key.digit0));
+    const i = @backingInt(k);
+    if (i >= @backingInt(platform.Key.a) and i <= @backingInt(platform.Key.z)) return 'A' + @as(u8, i - @backingInt(platform.Key.a));
+    if (i >= @backingInt(platform.Key.digit0) and i <= @backingInt(platform.Key.digit9)) return '0' + @as(u8, i - @backingInt(platform.Key.digit0));
     return null;
 }
 
@@ -283,116 +283,116 @@ pub fn main(init: std.process.Init) !void {
             if (e == .key and e.key.pressed and (e.key.modifiers.ctrl or e.key.modifiers.alt)) if (hotkeyChar(e.key.key)) |c|
                 try hotkeys.append(gpa, .{ .key = c, .ctrl = e.key.modifiers.ctrl, .shift = e.key.modifiers.shift, .alt = e.key.modifiers.alt });
             switch (e) {
-            .close_requested => running = false,
-            .key => |k| if (k.key == .shift_left or k.key == .shift_right) {
-                // Shift 按着：Shift+点击扩展选区
-                shift_held = k.pressed;
-            } else if (!k.pressed) {
-                if (k.key == .space) keys.space_up = true;
-            } else switch (k.key) {
-                // 有打开的浮层时关浮层，没有时退出演示
-                .escape => if (u.core.escapeWanted()) {
-                    keys.escape = true;
-                } else {
-                    running = false;
+                .close_requested => running = false,
+                .key => |k| if (k.key == .shift_left or k.key == .shift_right) {
+                    // Shift 按着：Shift+点击扩展选区
+                    shift_held = k.pressed;
+                } else if (!k.pressed) {
+                    if (k.key == .space) keys.space_up = true;
+                } else switch (k.key) {
+                    // 有打开的浮层时关浮层，没有时退出演示
+                    .escape => if (u.core.escapeWanted()) {
+                        keys.escape = true;
+                    } else {
+                        running = false;
+                    },
+                    .enter => {
+                        keys.enter = true;
+                        keys.ctrl = k.modifiers.ctrl;
+                    },
+                    .f2 => keys.rename = true,
+                    .space => if (!k.repeat) {
+                        keys.space_down = true;
+                    },
+                    .tab => keys.tab = if (k.modifiers.shift) -1 else 1,
+                    // ←→ 既是焦点导航（工具栏、菜单）也是输入框里的光标移动（内核按焦点在不在文字框里分开）
+                    .arrow_left => {
+                        keys.arrow[0] = -1;
+                        try edits.append(gpa, .{ .key = .left, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
+                    },
+                    .arrow_right => {
+                        keys.arrow[0] = 1;
+                        try edits.append(gpa, .{ .key = .right, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
+                    },
+                    .arrow_up => {
+                        keys.arrow[1] = -1;
+                        try edits.append(gpa, .{ .key = .up, .shift = k.modifiers.shift });
+                    },
+                    .arrow_down => {
+                        keys.arrow[1] = 1;
+                        try edits.append(gpa, .{ .key = .down, .shift = k.modifiers.shift });
+                    },
+                    .page_up => keys.page = -1,
+                    .page_down => keys.page = 1,
+                    // 菜单键、Shift+F10：从焦点节点弹右键菜单
+                    .context_menu => keys.context = true,
+                    .f10 => if (k.modifiers.shift) {
+                        keys.context = true;
+                    },
+                    .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
+                    .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift }),
+                    .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
+                    .delete => try edits.append(gpa, .{ .key = .delete, .word = k.modifiers.ctrl }),
+                    .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),
+                    // 撤销 Ctrl+Z，重做 Ctrl+Y / Ctrl+Shift+Z（同 Windows 的输入框）
+                    .z => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = if (k.modifiers.shift) .redo else .undo }),
+                    .y => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .redo }),
+                    .c => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .copy }),
+                    .x => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .cut }),
+                    .v => if (k.modifiers.ctrl) {
+                        try edits.append(gpa, .{ .key = .paste });
+                        if (w.clipboardGet(gpa)) |s| {
+                            defer gpa.free(s);
+                            try pasted.appendSlice(gpa, s);
+                        } else |_| {}
+                    },
+                    else => {},
                 },
-                .enter => {
-                    keys.enter = true;
-                    keys.ctrl = k.modifiers.ctrl;
+                .text => |s| try typed.appendSlice(gpa, s),
+                .settings_changed => |s| reduced_motion = s.reduce_motion,
+                .accessibility_requested => std.log.info("accessibility client connected, building the a11y tree every frame", .{}),
+                // 读屏的操作当普通输入（设值的文字活到下一次 poll，这一帧里用完）
+                .accessibility_action => |r| switch (r.action) {
+                    .click, .set_expanded => keys.activate = r.target,
+                    .focus => keys.focus = r.target,
+                    .set_value => |v| keys.assign = .{ .target = r.target, .text = v },
+                    .scroll_into_view => {},
                 },
-                .f2 => keys.rename = true,
-                .space => if (!k.repeat) {
-                    keys.space_down = true;
+                .pointer_moved => |p| {
+                    pointer.x = p[0];
+                    pointer.y = p[1];
                 },
-                .tab => keys.tab = if (k.modifiers.shift) -1 else 1,
-                // ←→ 既是焦点导航（工具栏、菜单）也是输入框里的光标移动（内核按焦点在不在文字框里分开）
-                .arrow_left => {
-                    keys.arrow[0] = -1;
-                    try edits.append(gpa, .{ .key = .left, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
+                .pointer_left => {
+                    pointer.x = -1;
+                    pointer.y = -1;
                 },
-                .arrow_right => {
-                    keys.arrow[0] = 1;
-                    try edits.append(gpa, .{ .key = .right, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
+                .pointer_button => |b| switch (b.button) {
+                    .left => {
+                        pointer.down = b.pressed;
+                        pointer.x = b.x;
+                        pointer.y = b.y;
+                    },
+                    // 松开右键：弹右键菜单
+                    .right => if (!b.pressed) {
+                        pointer.context = true;
+                        pointer.x = b.x;
+                        pointer.y = b.y;
+                    },
+                    else => {},
                 },
-                .arrow_up => {
-                    keys.arrow[1] = -1;
-                    try edits.append(gpa, .{ .key = .up, .shift = k.modifiers.shift });
+                .scroll => |s| {
+                    const delta: [2]f32 = switch (s) {
+                        .lines => |l| l,
+                        .pixels => |px| .{ px[0] / 40, px[1] / 40 },
+                    };
+                    pointer.scroll_x += delta[0];
+                    pointer.scroll -= delta[1];
                 },
-                .arrow_down => {
-                    keys.arrow[1] = 1;
-                    try edits.append(gpa, .{ .key = .down, .shift = k.modifiers.shift });
-                },
-                .page_up => keys.page = -1,
-                .page_down => keys.page = 1,
-                // 菜单键、Shift+F10：从焦点节点弹右键菜单
-                .context_menu => keys.context = true,
-                .f10 => if (k.modifiers.shift) {
-                    keys.context = true;
-                },
-                .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
-                .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift }),
-                .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
-                .delete => try edits.append(gpa, .{ .key = .delete, .word = k.modifiers.ctrl }),
-                .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),
-                // 撤销 Ctrl+Z，重做 Ctrl+Y / Ctrl+Shift+Z（同 Windows 的输入框）
-                .z => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = if (k.modifiers.shift) .redo else .undo }),
-                .y => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .redo }),
-                .c => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .copy }),
-                .x => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .cut }),
-                .v => if (k.modifiers.ctrl) {
-                    try edits.append(gpa, .{ .key = .paste });
-                    if (w.clipboardGet(gpa)) |s| {
-                        defer gpa.free(s);
-                        try pasted.appendSlice(gpa, s);
-                    } else |_| {}
+                .pinch => |gesture| {
+                    const previous = if (pointer.pinch) |last_gesture| last_gesture.factor else 1;
+                    pointer.pinch = .{ .point = .{ gesture.x, gesture.y }, .factor = previous * gesture.factor };
                 },
                 else => {},
-            },
-            .text => |s| try typed.appendSlice(gpa, s),
-            .settings_changed => |s| reduced_motion = s.reduce_motion,
-            .accessibility_requested => std.log.info("accessibility client connected, building the a11y tree every frame", .{}),
-            // 读屏的操作当普通输入（设值的文字活到下一次 poll，这一帧里用完）
-            .accessibility_action => |r| switch (r.action) {
-                .click, .set_expanded => keys.activate = r.target,
-                .focus => keys.focus = r.target,
-                .set_value => |v| keys.assign = .{ .target = r.target, .text = v },
-                .scroll_into_view => {},
-            },
-            .pointer_moved => |p| {
-                pointer.x = p[0];
-                pointer.y = p[1];
-            },
-            .pointer_left => {
-                pointer.x = -1;
-                pointer.y = -1;
-            },
-            .pointer_button => |b| switch (b.button) {
-                .left => {
-                    pointer.down = b.pressed;
-                    pointer.x = b.x;
-                    pointer.y = b.y;
-                },
-                // 松开右键：弹右键菜单
-                .right => if (!b.pressed) {
-                    pointer.context = true;
-                    pointer.x = b.x;
-                    pointer.y = b.y;
-                },
-                else => {},
-            },
-            .scroll => |s| {
-                const delta: [2]f32 = switch (s) {
-                    .lines => |l| l,
-                    .pixels => |px| .{ px[0] / 40, px[1] / 40 },
-                };
-                pointer.scroll_x += delta[0];
-                pointer.scroll -= delta[1];
-            },
-            .pinch => |gesture| {
-                const previous = if (pointer.pinch) |last_gesture| last_gesture.factor else 1;
-                pointer.pinch = .{ .point = .{ gesture.x, gesture.y }, .factor = previous * gesture.factor };
-            },
-            else => {},
             }
         }
         keys.shift = shift_held;
