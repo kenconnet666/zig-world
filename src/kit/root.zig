@@ -74,6 +74,7 @@ pub const toggle_group = @import("input/toggle_group.zig");
 pub const color = @import("input/color/model.zig");
 pub const color_picker = @import("input/color/picker.zig");
 pub const color_field = @import("input/color/field.zig");
+pub const inline_edit = @import("input/inline_edit.zig");
 pub const toolbar = @import("navigation/toolbar.zig");
 pub const status_dot = @import("base/status_dot.zig");
 pub const breadcrumbs = @import("navigation/breadcrumbs.zig");
@@ -86,7 +87,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, toggle_group, color_picker, color_field, toolbar, breadcrumbs, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, toggle_group, color_picker, color_field, inline_edit, toolbar, breadcrumbs, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -331,6 +332,7 @@ pub const Gui = struct {
     pub const toggleGroup = @import("input/toggle_group.zig").toggleGroup;
     pub const colorPicker = @import("input/color/picker.zig").colorPicker;
     pub const colorField = @import("input/color/field.zig").colorField;
+    pub const inlineEdit = @import("input/inline_edit.zig").inlineEdit;
     pub const toolbar = @import("navigation/toolbar.zig").toolbar;
     pub const statusDot = @import("base/status_dot.zig").statusDot;
     pub const statusBadge = @import("base/badge.zig").statusBadge;
@@ -495,6 +497,7 @@ test {
     _ = color;
     _ = color_picker;
     _ = color_field;
+    _ = inline_edit;
     _ = toolbar;
     _ = breadcrumbs;
     _ = steps;

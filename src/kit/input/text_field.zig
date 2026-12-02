@@ -304,6 +304,11 @@ pub fn hasFocus(g: *Gui, r: ui.Response) bool {
     return g.state(State, r.id, .{}).editor.focused;
 }
 
+/// 全选文本框里的文字（在 textField 之后调；开始原地编辑时，同对面 input.select()）
+pub fn selectAll(g: *Gui, r: ui.Response, len: usize) void {
+    g.state(State, r.id, .{}).editor.selectAll(len);
+}
+
 /// 搜索框这一帧该不该查：停手 delay、回车、清空时，同一个词不重复
 const SearchState = struct { changed_at: ?f64 = null, last: u64 = 0, searched_once: bool = false };
 
