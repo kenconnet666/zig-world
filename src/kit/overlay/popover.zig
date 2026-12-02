@@ -85,6 +85,7 @@ pub fn popover(g: *Gui, trigger: ui.Response, open: *bool, o: Props) ?Popover {
     const label = m.label orelse if (g.core.nodeById(trigger.id)) |n| n.text else "";
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     el.anchorTo(trigger.id);
+    if (m.label) |explicit| el.patchRoot(&.{ .a11y = .{ .label = explicit } });
     placement.apply(el, look.placement);
     const id = el.id();
     // 刚打开：焦点移进去（按的是键盘时显示焦点环）
@@ -140,6 +141,10 @@ test "弹出框：点触发器打开、贴着下方起始边、焦点进到第�
     const trig = try h.get(.{ .component = "button", .text = "筛选" });
     try std.testing.expectEqual(ui.Role.dialog, panel.node.props.a11y.role);
     try std.testing.expectEqualStrings("筛选", panel.node.text);
+    const tr = try ui.a11y.Tree.create(std.testing.allocator);
+    defer tr.release();
+    try ui.a11y.build(tr, &g.core, &h.arranged.?, .{ 600, 400 }, h.input.focused);
+    try std.testing.expectEqualStrings("筛选", tr.get(panel.id()).?.name);
     try std.testing.expectApproxEqAbs(trig.box.x, panel.box.x, 1);
     try std.testing.expectApproxEqAbs(trig.box.y + trig.box.h + 6, panel.box.y, 1);
     try std.testing.expectEqual(ui.Tri.yes, trig.node.props.a11y.expanded);

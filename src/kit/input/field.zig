@@ -58,6 +58,14 @@ pub const State = struct {
     required: bool = false,
     disabled: bool = false,
     readonly: bool = false,
+    description: ?[]const u8 = null,
+
+    /// 把字段信息交给实际接收焦点的控件，UIA 在控件上查询这些属性。
+    pub fn describe(s: State, patch: *ui.KitDiv, invalid: ?bool) void {
+        if (s.required) patch.a11y.required = .on;
+        if (invalid orelse s.invalid) patch.a11y.invalid = .on;
+        if (patch.a11y.description == null) patch.a11y.description = s.description;
+    }
 };
 
 /// 说明和错误：比标签小一档、正文行高
@@ -100,7 +108,12 @@ pub fn field(g: *Gui, label: []const u8, o: Props) Field {
     const invalid = m.invalid orelse has_err;
     const required = m.required orelse false;
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
-    g.core.provide(State, .{ .invalid = invalid, .required = required, .disabled = m.disabled orelse false, .readonly = m.readonly orelse false });
+    const show_err = has_err and invalid;
+    const description = if (show_err) blk: {
+        if (m.description) |hint_text| if (hint_text.len != 0) break :blk g.fmt("{s} {s}", .{ hint_text, m.err.? });
+        break :blk m.err;
+    } else m.description;
+    g.core.provide(State, .{ .invalid = invalid, .required = required, .disabled = m.disabled orelse false, .readonly = m.readonly orelse false, .description = description });
     if (label.len > 0) {
         // 点标签聚焦里面的控件（同 <label for>：按上一帧标签的 id 认点击）。标签要能被点中：写上默认光标
         const s = g.state(u64, el.id() ^ 0x1AB_E100, 0);
@@ -116,7 +129,7 @@ pub fn field(g: *Gui, label: []const u8, o: Props) Field {
             l.vectorLeaf(.required, &kit.lucide.asterisk, null);
         } else s.* = el.leafId(.label, label, &d);
     }
-    return .{ .el = el, .description = m.description, .err = m.err, .show_err = has_err and m.invalid != false };
+    return .{ .el = el, .description = m.description, .err = m.err, .show_err = show_err };
 }
 
 /// 控件取所在字段的状态（不在字段里时是默认值：都不是）
@@ -158,6 +171,10 @@ test "字段：标签、说明、错误；有错误时里面的复选框算出�
     // 从上到下：标签、控件、说明、错误
     try std.testing.expect(label.box.y < box.box.y and box.box.y < desc.box.y and desc.box.y < err.box.y);
     try std.testing.expectEqual(ui.Color.danger, box.node.props.look.border.color);
+    const checkbox = try h.get(.{ .component = "choice", .part = "root" });
+    try std.testing.expectEqual(.on, checkbox.node.props.a11y.required);
+    try std.testing.expectEqual(.on, checkbox.node.props.a11y.invalid);
+    try std.testing.expectEqualStrings("至少选一种 请至少选一种", checkbox.node.props.a11y.description.?);
     try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "field", .part = "required" }));
     d.bad = false;
     try h.frame();

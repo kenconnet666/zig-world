@@ -325,6 +325,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
             summary.appendSlice(a, items[i].label) catch @panic("OOM");
         };
         var p: ui.KitDiv = .{ .a11y = .{ .label = label, .value_text = summary.items, .expanded = if (s.open) .yes else .no } };
+        fs.describe(&p, m.invalid);
         el.patchRoot(&p);
         var f = el.node().flags;
         f.open = s.open;
@@ -370,6 +371,8 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
             _ = g.core.key(0x5EA);
             const header = panel.child(.header, "");
             defer header.close();
+            // 搜索词只用于筛选选项，外层字段的必填和错误属于选择值。
+            g.core.provide(field_mod.State, .{});
             if (s.focus_search) {
                 g.core.focusFirstIn(header.id());
                 s.focus_search = false;

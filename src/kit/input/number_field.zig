@@ -445,7 +445,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     }
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (m.prefix) |p| el.leaf(.prefix, p);
-    s.editor.leaf(g, el, .input, s.draft.items, .{ .placeholder = m.placeholder orelse "", .label = label, .value_text = if (cur) |v| display(a, v, fmt) else "" });
+    s.editor.leaf(g, el, .input, s.draft.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid, .value_text = if (cur) |v| display(a, v, fmt) else "" });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
     if (optional and (m.clearable orelse false) and editable and (cur != null or s.draft.items.len > 0)) {

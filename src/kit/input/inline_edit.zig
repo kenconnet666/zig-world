@@ -166,7 +166,11 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
     // 等调用方：pending 结束时有错误就留下并写出来，值等于草稿（调用方写回了）就结束
     if (s.editing and s.awaiting and !pending) {
         s.awaiting = false;
-        if (m.err != null) s.show_err = true else if (std.mem.eql(u8, value.items, s.draft.items)) {
+        if (m.err != null) {
+            s.show_err = true;
+            // 保存期间输入框禁用会失焦。失败后继续编辑；用户已移到别处时保留那个焦点。
+            s.focus_editor = in.focused == 0;
+        } else if (std.mem.eql(u8, value.items, s.draft.items)) {
             res.saved = true;
             Ops.finish(s, g);
         }

@@ -279,10 +279,12 @@ pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) u
         look.checked = checked.* or (m.indeterminate orelse false);
         el.parts = g.recipeParts(@TypeOf(recipe), &recipe, look);
     }
-    el.patchRoot(&.{
+    var patch: ui.KitDiv = .{
         .a11y = .{ .role = spec.role, .checked = if (m.indeterminate orelse false) .mixed else if (checked.*) .yes else .no },
         .input = .{ .tab_stop = if (spec.tab_skip) .skip else .unset },
-    });
+    };
+    fs.describe(&patch, m.invalid);
+    el.patchRoot(&patch);
     {
         const c = el.child(.control, "");
         defer c.close();

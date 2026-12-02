@@ -344,14 +344,18 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     const input = el.child(.input, "");
     {
         defer input.close();
-        input.patchRoot(&.{
+        var patch: ui.KitDiv = .{
             .a11y = .{ .label = label, .value_text = text.items },
             .raw = .{
                 // 至少 rows 行（加上下内边距），最多 max_rows 行（同对面：最大高度含内边距）；固定时就是 rows 行
                 .min_height_em = rows * line_em + pad_em,
                 .max_height_em = if (fixed) rows * line_em + pad_em else if (m.max_rows) |mr| @as(f32, @floatFromInt(mr)) * line_em else null,
             },
-        });
+        };
+        field_mod.stateOf(g).describe(&patch, m.invalid);
+        input.patchRoot(&patch);
+        input.setDisabled(disabled);
+        input.node().value_writable = editable;
         s.input = input.id();
         const empty = text.items.len == 0;
         const placeholder = m.placeholder orelse "";

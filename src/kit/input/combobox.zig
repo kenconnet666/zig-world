@@ -274,6 +274,7 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
     s.editor.leaf(g, el, .input, text.items, .{
         .placeholder = m.placeholder orelse "",
         .label = label,
+        .invalid = m.invalid,
         .extra = .{ .a11y = .{ .expanded = if (shown) .yes else .no } },
     });
     s.clear = 0;

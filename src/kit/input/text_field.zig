@@ -150,6 +150,7 @@ pub const Editor = struct {
     active_at: f64 = 0,
     /// 上一帧有没有焦点
     focused: bool = false,
+    access: enum { edit, readonly, disabled } = .edit,
 
     pub const Frame = struct {
         focused: bool = false,
@@ -177,7 +178,8 @@ pub const Editor = struct {
         const in = g.input();
         const now = in.time;
         const focused = in.focused == e.input and e.input != 0 and !o.disabled;
-        const editable = !o.disabled and !o.readonly;
+        e.access = if (o.disabled) .disabled else if (o.readonly) .readonly else .edit;
+        const editable = e.access == .edit;
         var f: Frame = .{ .focused = focused, .gained = focused and !e.focused, .lost = !focused and e.focused };
         e.edit.clamp(text.items.len);
         if (f.gained) {
@@ -264,16 +266,19 @@ pub const Editor = struct {
 
     /// 建输入区的叶子：空的时候显示提示文字（次要色）；读屏的名字是 label、值是 value_text（不写就是文字；提示文字不是值）；
     /// 光标和选区交给绘制，光标闪烁按上次编辑的时刻算、下一次亮灭时要再画一帧。extra 叠在部件上（角色、对齐）
-    pub fn leaf(e: *Editor, g: *Gui, el: anytype, comptime part: anytype, text: []const u8, o: struct { placeholder: []const u8 = "", label: []const u8, value_text: ?[]const u8 = null, extra: ui.KitDiv = .{} }) void {
+    pub fn leaf(e: *Editor, g: *Gui, el: anytype, comptime part: anytype, text: []const u8, o: struct { placeholder: []const u8 = "", label: []const u8, value_text: ?[]const u8 = null, invalid: ?bool = null, extra: ui.KitDiv = .{} }) void {
         const now = g.input().time;
         const empty = text.len == 0;
         const extra = g.core.arena().create(ui.KitDiv) catch @panic("OOM");
         extra.* = o.extra;
+        field_mod.stateOf(g).describe(extra, o.invalid);
         if (empty and o.placeholder.len > 0) extra.look.foreground = placeholder_look.look.foreground;
         extra.a11y.label = o.label;
         extra.a11y.value_text = o.value_text orelse text;
         e.input = el.leafId(part, if (empty) o.placeholder else text, extra);
         if (g.core.nodeById(e.input)) |node| {
+            if (e.access == .disabled) node.flags.disabled = true;
+            node.value_writable = e.access == .edit;
             const phase = @mod(now - e.active_at, 2 * blink);
             node.edit = .{ .caret = if (empty) 0 else e.edit.caret, .anchor = if (empty) 0 else e.edit.anchor, .caret_visible = e.focused and phase < blink };
             if (e.focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
@@ -314,7 +319,7 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
 
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (m.prefix) |p| el.leaf(.prefix, p);
-    s.editor.leaf(g, el, .input, text.items, .{ .placeholder = m.placeholder orelse "", .label = label });
+    s.editor.leaf(g, el, .input, text.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
     if ((m.clearable orelse false) and text.items.len > 0 and editable) {
@@ -454,6 +459,8 @@ test "输入框：键盘 Tab 进来全选，打字替换；只读的不能改但
             defer col.end();
             _ = gg.textField("可改", &s.a, .{});
             _ = gg.textField("只读", &s.b, .{ .readonly = true });
+            _ = gg.textField("不可用", &s.b, .{ .disabled = true });
+            _ = gg.textarea("多行只读", &s.b, .{ .readonly = true });
         }
     };
     var s: R = .{};
@@ -472,4 +479,16 @@ test "输入框：键盘 Tab 进来全选，打字替换；只读的不能改但
     try h.typeText("x");
     try h.press(.backspace);
     try std.testing.expectEqualStrings("不能改", s.b.items);
+
+    const tr = try ui.a11y.Tree.create(std.testing.allocator);
+    defer tr.release();
+    try ui.a11y.build(tr, &g.core, &h.arranged.?, .{ 800, 600 }, h.input.focused);
+    var fields: usize = 0;
+    for (tr.nodes.items) |node| {
+        if (node.role != .textbox) continue;
+        fields += 1;
+        try std.testing.expectEqual(std.mem.eql(u8, node.name, "可改"), node.actions.set_value);
+        try std.testing.expectEqual(!std.mem.eql(u8, node.name, "不可用"), node.focusable);
+    }
+    try std.testing.expectEqual(4, fields);
 }

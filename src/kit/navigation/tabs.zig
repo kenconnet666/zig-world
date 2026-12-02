@@ -60,7 +60,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .list = .{
             .layout = .{ .direction = .row, .shrink = .off },
             .input = .{ .arrow_nav = .horizontal, .arrow_loop = .on },
-            .a11y = .{ .role = .group },
+            .a11y = .{ .role = .tablist },
         },
         .tab = .{
             .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .gap = .sm, .min_height = .control, .padding = .{ .x = .md } },
@@ -138,6 +138,7 @@ pub fn Tabs(comptime T: type) type {
         list: ?ui.El(Self),
         value: *T,
         count: u32 = 0,
+        selected_label: ?[]const u8 = null,
 
         const Me = @This();
 
@@ -171,6 +172,7 @@ pub fn Tabs(comptime T: type) type {
                 t.value.* = v;
                 r.changed = true;
             }
+            if (selected or r.changed) t.selected_label = el.node().props.a11y.label orelse label;
             return .{ .el = el, .response = r };
         }
 
@@ -179,7 +181,9 @@ pub fn Tabs(comptime T: type) type {
             t.closeList();
             if (!std.meta.eql(t.value.*, v)) return null;
             _ = t.g.core.key(0xA4E1);
-            return t.root.child(.panel, "").scope();
+            const panel_el = t.root.child(.panel, "");
+            if (panel_el.node().props.a11y.label == null) panel_el.patchRoot(&.{ .a11y = .{ .label = t.selected_label } });
+            return panel_el.scope();
         }
 
         pub fn end(t: *Me) void {
@@ -199,6 +203,7 @@ pub fn tabs(g: *Gui, comptime T: type, value: *T, o: Props) Tabs(T) {
     const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     _ = g.core.key(0x7AB1);
     const list = el.child(.list, m.label orelse "");
+    if (list.node().props.a11y.label == null) list.patchRoot(&.{ .a11y = .{ .label = m.label } });
     return .{ .g = g, .root = el, .list = list, .value = value };
 }
 
@@ -235,6 +240,11 @@ test "标签页：点击切换、只建当前面板；方向键移动并切换�
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "text", .text = "已付款的订单" }));
     const all = try h.get(.{ .component = "tabs", .part = "tab", .text = "全部" });
     try std.testing.expectEqual(ui.Tri.yes, all.node.props.a11y.selected);
+    const list = try h.get(.{ .component = "tabs", .part = "list" });
+    try std.testing.expectEqual(ui.Role.tablist, list.node.props.a11y.role);
+    try std.testing.expectEqualStrings("订单", list.node.props.a11y.label.?);
+    const panel_el = try h.get(.{ .component = "tabs", .part = "panel" });
+    try std.testing.expectEqualStrings("全部", panel_el.node.props.a11y.label.?);
     try std.testing.expectEqual(ui.Color.accent, all.node.props.lookFor(all.node.flags).border.color);
     try h.click(.{ .component = "tabs", .part = "tab", .text = "已付款" });
     try std.testing.expectEqual(Which.paid, d.tab);

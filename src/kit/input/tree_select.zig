@@ -427,7 +427,9 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
             if (summary.items.len > 0) summary.appendSlice(a, g.t(.list_separator)) catch @panic("OOM");
             summary.appendSlice(a, t.label) catch @panic("OOM");
         }
-        el.patchRoot(&.{ .a11y = .{ .label = label, .value_text = summary.items, .expanded = if (s.open) .yes else .no } });
+        var patch: ui.KitDiv = .{ .a11y = .{ .label = label, .value_text = summary.items, .expanded = if (s.open) .yes else .no } };
+        field_mod.stateOf(g).describe(&patch, m.invalid);
+        el.patchRoot(&patch);
         var f = el.node().flags;
         f.open = s.open;
         el.setFlags(f);
@@ -465,11 +467,12 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
             s.open = false;
             g.core.requestFocus(r.id);
         }
-        const search = std.mem.trim(u8, text.items, " ");
         if (searchable) {
             _ = g.core.key(0x5EA);
             const header = panel.child(.header, "");
             defer header.close();
+            // 搜索词只用于筛选选项，外层字段的必填和错误属于选择值。
+            g.core.provide(field_mod.State, .{});
             if (s.focus_search) {
                 g.core.focusFirstIn(header.id());
                 s.focus_search = false;
@@ -478,6 +481,7 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
             // 搜索框里 ↓ 进到树
             if (in.focused != 0 and in.focused != s.tree and header.contains(in.focused) and in.arrow[1] > 0 and s.tree != 0) g.core.requestFocus(s.tree);
         }
+        const search = std.mem.trim(u8, text.items, " ");
         // 树：占满弹层剩下的高度、自己滚动；至少 16em 宽（弹层比触发框窄时也放得下几层缩进）
         _ = g.core.key(0x7EE);
         var tp = el.sub(.tree, .{
@@ -577,7 +581,6 @@ test "树形选择：显示已选节点的文字；打开时已选的上级展�
     try testing.expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.input.focused);
     // 搜索 "ass"：只剩 Mfg 和 Assembly
     try h.typeText("ass");
-    try h.frame();
     try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "tree", .part = "item" }));
     // ↓ 进到树，Enter 选中当前项（第一行 Mfg）
     try h.press(.down);

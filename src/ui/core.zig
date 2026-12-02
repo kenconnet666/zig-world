@@ -56,6 +56,8 @@ pub const Node = struct {
     anchor_point: ?[2]f32 = null,
     /// 可编辑的文字（输入框的输入区）：绘制画选区底色和光标，并记下字符边界的位置（下一帧点击定位光标用，`Core.textIndexAt`）
     edit: ?EditMark = null,
+    /// 输入组件能否接收设值操作。文字输入区和绘制光标的叶子可以是不同节点。
+    value_writable: ?bool = null,
     /// 多数节点直接指向配方缓存里的属性（8 字节、不复制）；有覆盖时才在帧 arena 里合成一份
     props: *const Div,
 };

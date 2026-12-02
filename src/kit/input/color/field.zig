@@ -184,7 +184,7 @@ pub fn colorField(g: *Gui, label: []const u8, value: anytype, o: Props) Result {
         if (s.synced != @as(?Rgba, value.*) and !f.focused) setDraft(g, s, value.*);
     }
 
-    s.editor.leaf(g, el, .input, s.draft.items, .{ .label = label });
+    s.editor.leaf(g, el, .input, s.draft.items, .{ .label = label, .invalid = m.invalid });
     el.reflectChildren();
     return res;
 }

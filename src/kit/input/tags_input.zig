@@ -374,6 +374,7 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
     s.editor.leaf(g, el, .input, text.items, .{
         .placeholder = m.placeholder orelse "",
         .label = label,
+        .invalid = m.invalid,
         .extra = .{ .a11y = .{ .role = if (suggestions) .combobox else .textbox, .expanded = if (!suggestions) .unset else if (shown) .yes else .no } },
     });
     s.clear = 0;

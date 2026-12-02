@@ -48,7 +48,7 @@ pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: 
 /// 名字取自里面的文字的角色（按钮里的文字就是按钮的名字）；这类节点里的静态文字不再单独进树
 pub fn namesFromContent(role: model.Role) bool {
     return switch (role) {
-        .button, .link, .checkbox, .radio, .switch_, .menuitem, .tab, .treeitem, .option, .cell, .columnheader, .heading, .text, .tooltip, .status, .alert => true,
+        .button, .link, .checkbox, .radio, .switch_, .menuitem, .menuitemcheckbox, .menuitemradio, .tab, .treeitem, .option, .cell, .columnheader, .heading, .text, .tooltip, .status, .alert => true,
         else => false,
     };
 }
@@ -120,12 +120,12 @@ const Builder = struct {
             .offscreen = visible.w <= 0 or visible.h <= 0,
         };
         // 文字框、数字框：值是文字、能设值、不算可点
-        const editable_text = role == .textbox or role == .spinbutton;
+        const editable_text = n.value_writable != null or role == .textbox or role == .spinbutton;
         if (editable_text and node.value == null) node.value = try a.dupe(u8, n.text);
         node.actions = .{
             .focus = focusable,
             .click = !disabled and !editable_text and (focusable or d.input.cursor == .pointer),
-            .set_value = !disabled and editable_text,
+            .set_value = !disabled and (n.value_writable orelse editable_text),
             .set_expanded = !disabled and d.a11y.expanded != .unset,
         };
         const this = try b.tr.add(parent, node);
@@ -146,8 +146,18 @@ const Builder = struct {
         const n = &b.core.nodes.items[i];
         if (n.props.a11y.label) |l| return l;
         if (role == .text) return n.text;
+        // 非模态对话框和菜单默认由触发器命名。复用读屏取名规则，也能读出只有图标或自定义内容的按钮名称。
+        if (n.anchor != 0 and (role == .dialog or role == .menu)) {
+            for (b.core.nodes.items, 0..) |candidate, j| {
+                if (candidate.id == n.anchor) return b.contentName(@intCast(j));
+            }
+        }
         const live = n.props.a11y.live == .polite or n.props.a11y.live == .assertive;
         if (role == .textbox or role == .spinbutton or !(namesFromContent(role) or live)) return "";
+        return b.contentName(i);
+    }
+
+    fn contentName(b: *Builder, i: u32) ![]const u8 {
         // 子树里的文字（有标签的用标签），空格隔开
         var out: std.ArrayList(u8) = .empty;
         try b.collectText(i, &out);
