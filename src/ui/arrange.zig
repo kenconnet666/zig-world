@@ -562,9 +562,8 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         const unrounded = try a.alloc(lt.Layout, n + 1);
         @memset(unrounded, .{});
         @memset(final, .{});
-        const prev = &core.layout_memo[core.layout_memo_current];
         for (0..n + 1) |i| {
-            if (prev.get(memoKey(nodes, i, root))) |m| if (m.hash == hashes[i]) {
+            if (core.layout_memo.get(memoKey(nodes, i, root))) |m| if (m.hash == hashes[i]) {
                 caches[i] = m.cache;
                 unrounded[i] = m.unrounded;
             };
@@ -573,16 +572,13 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         try layout.computeRootLayout(&tr, root, .{ .width = .{ .definite = viewport.width }, .height = .{ .definite = viewport.height } });
         layout.roundLayout(&tr, root);
 
-        // 留给下一帧：另一张表清空后填这一帧的（这一帧没出现的节点自然没了），再互换
-        const next_index = core.layout_memo_current +% 1;
-        const next = &core.layout_memo[next_index];
-        next.clearRetainingCapacity();
-        try next.ensureTotalCapacity(core.gpa, n + 1);
-        for (0..n + 1) |i| next.putAssumeCapacity(memoKey(nodes, i, root), .{ .hash = hashes[i], .cache = caches[i], .unrounded = unrounded[i] });
-        core.layout_memo_current = next_index;
-        core.last_tree_hash = hashes[root];
+        // 上一帧的命中项已读完。扩容成功后一次写回，消失的节点随之删掉。
+        try core.layout_memo.ensureTotalCapacity(core.gpa, n + 1);
         try core.last_final.resize(core.gpa, n + 1);
+        core.layout_memo.clearRetainingCapacity();
+        for (0..n + 1) |i| core.layout_memo.putAssumeCapacity(memoKey(nodes, i, root), .{ .hash = hashes[i], .cache = caches[i], .unrounded = unrounded[i] });
         @memcpy(core.last_final.items, final);
+        core.last_tree_hash = hashes[root];
     }
 
     // 相对父节点的位置累加成屏幕坐标（先序）；滚动容器的子树按偏移平移，偏移先按滚动范围夹紧

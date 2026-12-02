@@ -208,9 +208,8 @@ pub const Core = struct {
     scroll_offsets: std.AutoHashMapUnmanaged(u64, ScrollState) = .empty,
     /// 第几帧（清理过期的滚动偏移用）
     frame_index: u64 = 0,
-    /// 上一帧每个节点的排版缓存（按 id），子树散列没变就接着用；两张表轮流用，稳定后不分配（见 arrange.zig）
-    layout_memo: [2]std.AutoHashMapUnmanaged(u64, LayoutMemo) = .{ .empty, .empty },
-    layout_memo_current: u1 = 0,
+    /// 上一次排版的节点缓存。命中项先拷入本帧工作区，排完后原位重填这张表。
+    layout_memo: std.AutoHashMapUnmanaged(u64, LayoutMemo) = .empty,
     /// 上一帧整棵树的散列和最终布局（按节点下标，最后一个是看不见的根）：界面没变时整份复制，不排版
     last_tree_hash: u64 = 0,
     last_final: std.ArrayList(layout.types.Layout) = .empty,
@@ -284,7 +283,7 @@ pub const Core = struct {
         ui.states.deinit(ui.gpa);
         ui.scroll_offsets.deinit(ui.gpa);
         ui.used_ids.deinit(ui.gpa);
-        for (&ui.layout_memo) |*m| m.deinit(ui.gpa);
+        ui.layout_memo.deinit(ui.gpa);
         ui.last_final.deinit(ui.gpa);
         ui.motion.deinit(ui.gpa);
         ui.scrollbars.deinit(ui.gpa);

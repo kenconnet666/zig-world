@@ -3,6 +3,7 @@
 //!
 //!   zig build bench-ui -Doptimize=ReleaseFast [-- --check]
 //!
+//! `--memory` 交替改变视口，打印各场景额外申请且尚未释放的堆字节及峰值（不含准备好的业务数据）。
 //! `--profile <场景>` 只把这个场景的构建 + 排版连着跑 5 秒（给 VTune 采样）。
 //! `--check` 按 plan.md §2 的指标做回归：构建 + 排版超过 0.3 ms × max(节点数, 1000) / 1000、或界面稳定时每帧有堆分配就失败（退出码 1）。
 //! 时间超了先再量最多两次取最好的（负载只会让它变慢），三次都超才算回归。
@@ -11,10 +12,17 @@ const std = @import("std");
 const ui = @import("ui");
 const kit = @import("kit");
 
-/// 数分配次数的分配器：原样转交，只多一次计数
+/// 统计分配次数与实时占用。字节按成功的分配、改长和释放计算。
 const Counting = struct {
     child: std.mem.Allocator,
     count: usize = 0,
+    live: usize = 0,
+    peak: usize = 0,
+
+    fn resized(self: *Counting, old: usize, new: usize) void {
+        self.live = self.live - old + new;
+        self.peak = @max(self.peak, self.live);
+    }
 
     fn allocator(self: *Counting) std.mem.Allocator {
         return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
@@ -22,20 +30,27 @@ const Counting = struct {
     fn alloc(ctx: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
         const self: *Counting = @ptrCast(@alignCast(ctx));
         self.count += 1;
-        return self.child.rawAlloc(len, a, ra);
+        const mem = self.child.rawAlloc(len, a, ra) orelse return null;
+        self.resized(0, len);
+        return mem;
     }
     fn resize(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
         const self: *Counting = @ptrCast(@alignCast(ctx));
-        return self.child.rawResize(m, a, n, ra);
+        if (!self.child.rawResize(m, a, n, ra)) return false;
+        self.resized(m.len, n);
+        return true;
     }
     fn remap(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
         const self: *Counting = @ptrCast(@alignCast(ctx));
         self.count += 1;
-        return self.child.rawRemap(m, a, n, ra);
+        const mem = self.child.rawRemap(m, a, n, ra) orelse return null;
+        self.resized(m.len, n);
+        return mem;
     }
     fn free(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
         const self: *Counting = @ptrCast(@alignCast(ctx));
         self.child.rawFree(m, a, ra);
+        self.live -= m.len;
     }
 };
 
@@ -201,11 +216,34 @@ pub fn main(init: std.process.Init) !void {
     defer for (&state.text) |*t| t.deinit(gpa);
 
     var check = false;
+    var memory = false;
     var profile: ?[]const u8 = null;
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
     for (argv, 0..) |a, i| {
         if (std.mem.eql(u8, a, "--check")) check = true;
+        if (std.mem.eql(u8, a, "--memory")) memory = true;
         if (std.mem.eql(u8, a, "--profile") and i + 1 < argv.len) profile = argv[i + 1];
+    }
+    if (memory) {
+        std.debug.print("场景                    节点       驻留 KiB       峰值 KiB\n", .{});
+        for (scenarios) |s| {
+            const before = counting.live;
+            counting.peak = before;
+            {
+                var u = kit.Gui.init(gpa, &kit.default_theme, &kit.zh_cn);
+                defer u.deinit();
+                for (0..6) |i| {
+                    u.beginFrame(.{});
+                    s.build(&u, &state);
+                    u.endFrame();
+                    const width: f32 = if (i % 2 == 0) 1200 else 1600;
+                    _ = try ui.arrange(&u.core, .{ .width = width, .height = 1000 }, &.{ .scale = 1.5 }, ui.FixedText.backend);
+                }
+                std.debug.print("{s:<22} {d:>6} {d:>14.1} {d:>14.1}\n", .{ s.name, u.nodes().len, @as(f64, @floatFromInt(counting.live - before)) / 1024, @as(f64, @floatFromInt(counting.peak - before)) / 1024 });
+            }
+            if (counting.live != before) return error.ScenarioMemoryLeak;
+        }
+        return;
     }
     if (profile) |name| {
         for (scenarios) |s| if (std.mem.eql(u8, s.name, name)) {
