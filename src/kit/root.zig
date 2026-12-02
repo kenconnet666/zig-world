@@ -76,6 +76,7 @@ pub const color_picker = @import("input/color/picker.zig");
 pub const color_field = @import("input/color/field.zig");
 pub const inline_edit = @import("input/inline_edit.zig");
 pub const tags_input = @import("input/tags_input.zig");
+pub const splitter = @import("layout/splitter.zig");
 /// 标签输入的值：文字由列表持有（`g.tagsInput`）
 pub const TagList = tags_input.TagList;
 pub const toolbar = @import("navigation/toolbar.zig");
@@ -90,7 +91,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, toggle_group, color_picker, color_field, inline_edit, tags_input, toolbar, breadcrumbs, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, toolbar, breadcrumbs, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -116,7 +117,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -175,6 +176,9 @@ pub const zh_cn: Lang = .init(.{
     .color_presets = "预设颜色",
     .color_recent = "最近使用",
     .color_pick = "选择颜色",
+    .splitter_resize = "调整分栏",
+    .splitter_collapse = "收起",
+    .splitter_expand = "展开",
 });
 
 pub const en_us: Lang = .init(.{
@@ -233,6 +237,9 @@ pub const en_us: Lang = .init(.{
     .color_presets = "Preset colors",
     .color_recent = "Recently used",
     .color_pick = "Pick a color",
+    .splitter_resize = "Resize panes",
+    .splitter_collapse = "Collapse",
+    .splitter_expand = "Expand",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -337,6 +344,7 @@ pub const Gui = struct {
     pub const colorField = @import("input/color/field.zig").colorField;
     pub const inlineEdit = @import("input/inline_edit.zig").inlineEdit;
     pub const tagsInput = @import("input/tags_input.zig").tagsInput;
+    pub const splitter = @import("layout/splitter.zig").splitter;
     pub const toolbar = @import("navigation/toolbar.zig").toolbar;
     pub const statusDot = @import("base/status_dot.zig").statusDot;
     pub const statusBadge = @import("base/badge.zig").statusBadge;
@@ -503,6 +511,7 @@ test {
     _ = color_field;
     _ = inline_edit;
     _ = tags_input;
+    _ = splitter;
     _ = toolbar;
     _ = breadcrumbs;
     _ = steps;
