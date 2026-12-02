@@ -87,6 +87,14 @@ pub const Theme = ui.ThemeOf(components);
 /// 默认主题（组件没有定制）
 pub const default_theme: Theme = .{};
 
+/// 打开着的记忆化子树（`g.memo`）：`defer m.end()`
+pub const Memo = struct {
+    core: *ui.Core,
+    pub fn end(m: Memo) void {
+        m.core.memoEnd();
+    }
+};
+
 /// 测试用的界面：默认主题、中文，内存用 testing.allocator（漏了会报）。`var g = kit.testGui(); defer g.deinit();`
 pub fn testGui() Gui {
     return .init(std.testing.allocator, &default_theme, &zh_cn);
@@ -316,6 +324,8 @@ pub const Gui = struct {
     /// 换主题：配方缓存不受影响（主题的定制叠在缓存之后）
     pub fn setTheme(g: *Gui, theme: *const Theme) void {
         g.theme = theme;
+        // 记忆化子树里的属性是按旧主题合成的
+        g.core.clearMemos();
         inline for (components, 0..) |C, i| g.theme_empty[i] = ui.isEmpty(@field(theme, C.Part.component));
     }
 
@@ -346,6 +356,17 @@ pub const Gui = struct {
             if (@field(patch, C.Part.component)) |p| g.core.providePatch(C.Props, p);
         }
         return scope;
+    }
+
+    /// 记忆化子树：deps（子树用到的全部外部数据，按内容深度散列）没变、子树里没有交互时直接用上一帧的节点，
+    /// 不执行这段界面代码（返回 null）；否则返回作用域，照常建、`defer m.end()`。
+    /// `if (g.memo(.{ rows, filter })) |m| { defer m.end(); ...大块不常变的界面... }`
+    /// 子树里读了上一帧的排版 / 滚动、要了定时重画、开着浮层时不存（每帧照常建）；外面的 provider 变了要算进 deps
+    pub fn memo(g: *Gui, deps: anytype) ?Memo {
+        var h: std.hash.Wyhash = .init(0x3E3);
+        std.hash.autoHashStrat(&h, deps, .Deep);
+        if (g.core.memoBegin(h.final())) return null;
+        return .{ .core = &g.core };
     }
 
     pub fn t(g: *const Gui, m: Msg) []const u8 {

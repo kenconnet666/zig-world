@@ -65,6 +65,61 @@ test "组件状态：这一帧没取的在帧末释放（先调 deinit）；热�
     try expectEqual(@as(u32, 1), Owned.freed);
 }
 
+test "记忆化子树：依赖没变时不执行、节点一样；悬停进来和离开的那一帧重建；里面的状态不被淘汰、按钮照样能点；依赖变了重建" {
+    const D = struct {
+        label: []const u8 = "保存",
+        builds: u32 = 0,
+        clicks: u32 = 0,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            var c = g.card(.{});
+            defer c.end();
+            if (g.memo(.{d.label})) |m| {
+                defer m.end();
+                d.builds += 1;
+                _ = g.state(u32, 0x3E3_7E57, 7);
+                for (0..20) |i| _ = g.key(i).button("静态", .{});
+                if (g.button(d.label, .{}).clicked) d.clicks += 1;
+            }
+            _ = g.text("外面", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 1200 });
+    try h.frame();
+    const nodes = g.nodes().len;
+    const states = g.core.states.count();
+    try h.frame();
+    try h.frame();
+    try expectEqual(@as(u32, 1), d.builds);
+    try expectEqual(nodes, g.nodes().len);
+    // 没执行的帧里子树的状态（按钮的延迟显示、自己的）照样留着
+    try expectEqual(states, g.core.states.count());
+    // 悬停到里面的按钮：重建；点一下：点击照样处理
+    try h.click(.{ .component = "button", .text = "保存" });
+    try expectEqual(@as(u32, 1), d.clicks);
+    try std.testing.expect(d.builds > 1);
+    // 在子树外面点一下（焦点也走了）：离开的那一帧重建，之后又复用
+    const outside = try h.get(.{ .component = "text", .text = "外面" });
+    h.pointer.x, h.pointer.y = outside.center();
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try h.frame();
+    const settled = d.builds;
+    try h.frame();
+    try h.frame();
+    try expectEqual(settled, d.builds);
+    // 依赖变了：重建，文字是新的
+    d.label = "提交";
+    try h.frame();
+    try expectEqual(settled + 1, d.builds);
+    _ = try h.get(.{ .component = "button", .text = "提交" });
+    try expectEqual(states, g.core.states.count());
+}
+
 test "无障碍树：按钮名字取自文字、里面的文字不重复进树；输入框有名字和值；焦点和变化" {
     const gpa = std.testing.allocator;
     var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);
