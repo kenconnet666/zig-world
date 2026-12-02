@@ -137,6 +137,7 @@ const Prop = struct {
     const cell_columns: i32 = 30067;
     const expand_state: i32 = 30070;
     const toggle_state: i32 = 30086;
+    const aria_properties: i32 = 30102;
     const is_data_valid_for_form: i32 = 30103;
     const live_setting: i32 = 30135;
     const landmark_type: i32 = 30157;
@@ -519,6 +520,7 @@ pub const Hub = struct {
                 if (o.size_of_set != n.size_of_set) h.propertyChanged(u.id, Prop.size_of_set, optInt(o.size_of_set), optInt(n.size_of_set));
                 if (o.hierarchy_level != n.hierarchy_level) h.propertyChanged(u.id, Prop.level, optInt(o.hierarchy_level), optInt(n.hierarchy_level));
                 if (o.level != n.level) h.propertyChanged(u.id, Prop.heading_level, headingLevel(o.level), headingLevel(n.level));
+                if (o.current != n.current) h.propertyChanged(u.id, Prop.aria_properties, ariaProperties(o.current), ariaProperties(n.current));
                 if (o.busy != n.busy) h.propertyChanged(u.id, Prop.item_status, itemStatus(o.busy), itemStatus(n.busy));
                 if (toggleState(o)) |a| if (toggleState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.toggle_state, .int(a), .int(b));
                 if (expandState(o)) |a| if (expandState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.expand_state, .int(a), .int(b));
@@ -601,6 +603,13 @@ fn headingLevel(level: u3) VARIANT {
 
 fn optString(s: ?[]const u8) VARIANT {
     return if (s) |x| .string(x) else .empty;
+}
+
+fn ariaProperties(current: model.Current) VARIANT {
+    return switch (current) {
+        .unset, .none => .empty,
+        inline else => |kind| .string("current=" ++ @tagName(kind)),
+    };
 }
 
 fn itemStatus(busy: bool) VARIANT {
@@ -973,6 +982,7 @@ const Provider = struct {
             Prop.is_required_for_form => if (n.role == .textbox or n.required) .boolean(n.required) else .empty,
             Prop.is_data_valid_for_form => if (n.role == .textbox or n.invalid) .boolean(!n.invalid) else .empty,
             Prop.item_status => itemStatus(n.busy),
+            Prop.aria_properties => ariaProperties(n.current),
             Prop.value_value => optString(n.value),
             Prop.scroll_available => .boolean(n.scroll != null),
             Prop.horizontal_percent...Prop.vertically_scrollable => scrollProperty(n.scroll, id),

@@ -270,6 +270,7 @@ pub const A11y = struct {
     busy: t.Switch = .unset,
     expanded: t.Tri = .unset,
     selected: t.Tri = .unset,
+    current: @import("platform").a11y.Current = .unset,
     checked: t.Tri = .unset,
     value_text: ?[]const u8 = null,
     /// 标题的级别（角色是 heading 时）

@@ -104,7 +104,7 @@ pub fn breadcrumbs(g: *Gui, label: []const u8, items: []const Crumb, o: Props) ?
             const cur = it.child(.current, c.label);
             defer cur.close();
             if (c.icon) |v| cur.vectorLeaf(.label_icon, v, null);
-            cur.leaf(.label, c.label);
+            cur.leafWith(.label, c.label, &.{ .a11y = .{ .current = .location } });
         } else {
             if (link.link(g, c.label, el.sub(.label, .{ .tone = .muted, .underline = .hover, .icon = c.icon })).clicked) picked = i;
             it.vectorLeaf(.separator, sep_icon, &.{ .a11y = .{ .hidden = .on } });

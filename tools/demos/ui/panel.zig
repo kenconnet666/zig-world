@@ -71,7 +71,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar };
+pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -89,6 +89,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .layout = .{ .title = "Flex 布局与文字", .group = .layout, .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
     .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = .layout, .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
     .text_field = .{ .title = "TextField 文本框", .group = .input, .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
+    .nav_list = .{ .title = "NavList 导航菜单", .group = .navigation, .desc = "侧栏里的导航链接、按主题分组的小节、当前页和图标模式。", .vue = "/components/nav-list" },
     .title_bar = .{ .title = "TitleBar 窗口标题栏", .group = .navigation, .desc = "桌面窗口的标题、拖动区域和系统按钮。可在标题和窗口按钮之间放置自己的操作。" },
     .file_drop = .{ .title = "FileDrop 文件选择", .group = .input, .desc = "从资源管理器拖入文件，或用键盘打开系统选择器。按文件类型筛选，目录模式保留相对路径。", .vue = "/components/upload" },
     .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = .input, .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
@@ -326,6 +327,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .sortable => pages.sortable.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
+            .nav_list => @import("pages/nav_list/root.zig").render(g),
             .title_bar => @import("pages/title_bar.zig").render(g),
             .scroll_area => pages.scroll_area.render(g),
         }

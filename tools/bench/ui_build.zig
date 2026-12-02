@@ -75,6 +75,13 @@ const Scenario = struct {
 const log_line = "2026-11-30 12:00:00 [info] 资源加载完成：textures/ground_albedo.png";
 
 const scenarios = [_]Scenario{
+    .{ .name = "nav-items-10000", .build = struct {
+        fn f(u: *kit.Gui, state: *State) void {
+            const nav = u.navList("章节", .{ .layout = .{ .overflow = .scroll_y, .height = .fill } });
+            defer nav.end();
+            for (state.entities, 0..) |entity, i| _ = u.key(entity.id).navItem(entity.name, .{ .current = i == 5000 });
+        }
+    }.f },
     .{ .name = "buttons-1000", .build = struct {
         fn f(u: *kit.Gui, _: *State) void {
             var c = u.card(.{});

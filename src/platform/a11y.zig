@@ -17,6 +17,8 @@ pub const root_id: u64 = 0;
 pub const Role = enum(u8) { generic, group, button, link, checkbox, radio, switch_, textbox, slider, spinbutton, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, toolbar, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, meter, tooltip, separator, text, window, banner, navigation, main, complementary, region, list, listitem, tablist, table, rowheader };
 /// 三态（勾选、展开、选中）：unset 是这个控件没有这种状态
 pub const Tri = enum(u4) { unset, no, yes, mixed };
+/// 一组相关项中的当前位置，对应 ARIA current。none 可显式清除配方中的当前标记。
+pub const Current = enum(u4) { unset, none, page, step, location, date, time, true };
 /// 实时区域：出现、文字变了时读屏主动念
 pub const Live = enum(u4) { unset, off, polite, assertive };
 
@@ -156,6 +158,7 @@ pub const Node = struct {
     checked: Tri = .unset,
     expanded: Tri = .unset,
     selected: Tri = .unset,
+    current: Current = .unset,
     live: Live = .unset,
     disabled: bool = false,
     busy: bool = false,
@@ -332,7 +335,7 @@ fn changed(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *con
         .value = !optEql(o.value, n.value),
         .bounds = !std.meta.eql(o.bounds, n.bounds) or !std.meta.eql(o.visible, n.visible),
         .state = (if (o.scroll) |old| (if (n.scroll) |new| !std.meta.eql(old.*, new.*) else true) else n.scroll != null) or (if (o.range) |old| (if (n.range) |new| !std.meta.eql(old.*, new.*) else true) else n.range != null) or o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
-            o.selected != n.selected or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
+            o.selected != n.selected or o.current != n.current or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
             o.busy != n.busy or o.live != n.live or o.actions != n.actions or o.level != n.level or
             o.position_in_set != n.position_in_set or o.size_of_set != n.size_of_set or o.hierarchy_level != n.hierarchy_level,
         .children = !sameChildren(old_tree, o, new_tree, n) or !sameGrid(o.grid, n.grid),

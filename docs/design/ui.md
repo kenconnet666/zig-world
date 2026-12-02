@@ -310,6 +310,14 @@ raw 的四十几个字段逐个 `Wyhash.update`（做组件库时 raw 一直在�
 
 2026-12-02 本机 ReleaseFast 文档站连接 UIA 后，文件选择页空闲时独占驻留 120.18 MiB、本地显存 144.66 MiB。用系统对话框连续三次选择同一批 1,200 个文件，每次都收到完整数量，示例只保留前八项名称。每次完成后等待两秒再采样，独占驻留依次为 127.91、128.02、128.61 MiB，本地显存均为 146.66 MiB。这是包含系统选择器、目录枚举与文档界面的整进程读数。
 
+### 侧边导航的当前项与紧凑模式
+
+`g.navList` 的 `compact` 可以覆盖外层设置。NavItem、NavSection 有图标时缩成图标行，无图标时保留标题或链接文字。展开的 `badge` 在末尾显示，超过 99 显示 99+；紧凑时角标变成圆点，链接读屏名称带完整计数。自定义尾部放在 `g.navItemScope` 的 `show_end` 范围内。导航成为当前项时，若它超出最近的纵向滚动容器，就将它居中并夹在可滚范围内；用户接着手动滚动或键盘阅读时保持原位。桌面文档正文同网页 body 一样作为自动定位的边界。
+
+语义树的 `a11y.current` 区分当前页、位置和步骤。UIA 通过 `AriaProperties` 提供 `current=page/location/step`，状态变动会发属性通知；`zw ui a11y` 可读到同一个值。导航链接沿用 Enter 激活，空格留给滚动；禁用项不进入 Tab 顺序。网页的 DOM、计算样式与强制状态快照在 `docs/components/nav-list/`。[W3C 当前项的平台映射](https://www.w3.org/TR/core-aam-1.2/#ariaCurrent)
+
+在 932 逻辑像素宽、200% 缩放下，真实网页与桌面截图中，文档小节区域均为 448×868 物理像素，紧凑的收益小节均为 94×193。按任一 RGB 通道相差超过 16 计，亮色／暗色文档小节分别有 3.80%／3.97% 的像素不同，紧凑小节分别为 2.32%／3.06%。禁用行文字与尾标的淡化、字形边缘仍有差异。ReleaseFast 的一万条普通导航链接共 20001 个节点，稳定构建加排版中位数 4.273 ms，每帧零次堆分配。组内当前项改变时实测 Windows UIA 旧链接清空 AriaProperties，新链接收到 `current=page`；切换紧凑外观后仍是同一可访问元素。
+
 ### 桌面窗口标题栏
 
 本机实现参考包括冻结的 `C:\code\world_engine\crates\components\src\nav\title_bar.rs`、Zed 的 `C:\code\refs\zed\crates\gpui_windows\src\events.rs`、`C:\code\refs\nativeapi-core\src\platform\windows\window_windows.cpp` 和 `C:\code\refs\win32-window-custom-titlebar\main.c`。网页的品牌、工具操作分区见 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\packages\ui\src\patterns\AppShell.tsx`。

@@ -172,7 +172,7 @@ const Builder = struct {
         const focusable = d.input.focusable == .on and (!disabled or core_mod.focusableWhenDisabled(n));
         const live = d.a11y.live == .polite or d.a11y.live == .assertive;
         const scroll = scrollInfo(b.core, b.a, i);
-        const semantic = role != .generic or d.a11y.label != null or focusable or live or scroll != null;
+        const semantic = role != .generic or (d.a11y.current != .unset and d.a11y.current != .none) or d.a11y.label != null or focusable or live or scroll != null;
         // 静态文字已经并进了父节点的名字
         if (pruned and role == .text) return;
         if (!semantic) return b.visitChildren(i, parent, pruned, can_reveal);
@@ -196,6 +196,7 @@ const Builder = struct {
             .checked = triOf(d.a11y.checked),
             .expanded = triOf(d.a11y.expanded),
             .selected = triOf(d.a11y.selected),
+            .current = if (d.a11y.current == .none) .unset else d.a11y.current,
             .live = liveOf(d.a11y.live),
             .disabled = disabled,
             .busy = d.a11y.busy == .on,

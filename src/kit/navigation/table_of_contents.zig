@@ -65,7 +65,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{
 const current_link: ui.KitDiv = .{
     .look = .{ .foreground = .accent_text, .border = .{ .color = .accent } },
     .states = .{ .hover = .{ .foreground = .accent_text } },
-    .a11y = .{ .selected = .yes },
+    .a11y = .{ .selected = .yes, .current = .location },
 };
 const deeper: ui.KitDiv = .{ .layout = .{ .padding = .{ .left = .xl } } };
 

@@ -188,6 +188,7 @@ const A11y = struct {
         inline for (.{ "position_in_set", "size_of_set", "hierarchy_level" }) |field| {
             if (@field(n, field)) |value| try w.print(" {s}={d}", .{ field, value });
         }
+        if (n.current != .unset) try w.print(" current={t}", .{n.current});
         if (n.isLive()) try w.print(" live={t}", .{n.live});
         if (n.value) |v| {
             try w.print(" 值「{s}」", .{v});

@@ -172,7 +172,10 @@ pub fn steps(g: *Gui, label: []const u8, current: *usize, items: []const Step, o
                 .upcoming => g.t(.step_upcoming),
                 .@"error" => g.t(.step_error),
             };
-            tx.leafWith(.title, item.title, &.{ .a11y = .{ .label = g.core.fmt("{s}{s}", .{ item.title, state_text }) } });
+            tx.leafWith(.title, item.title, &.{ .a11y = .{
+                .label = if (state == .current) item.title else g.core.fmt("{s}{s}", .{ item.title, state_text }),
+                .current = if (state == .current) .step else .unset,
+            } });
             if (item.description) |d| tx.leaf(.description, d);
         }
         if (reachable) {
