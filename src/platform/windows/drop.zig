@@ -166,17 +166,20 @@ fn readData(gpa: std.mem.Allocator, data: *win.IDataObject, kind: root.DragKind)
     var medium: win.STGMEDIUM = .{};
     if (data.vtbl.GetData(data, &f, &medium) != win.S_OK) return null;
     defer win.ReleaseStgMedium(&medium);
+    if (medium.tymed != win.TYMED_HGLOBAL) return null;
     const h = medium.hGlobal orelse return null;
     switch (kind) {
         .text => {
-            const ptr: [*:0]const u16 = @ptrCast(@alignCast(win.GlobalLock(h) orelse return null));
+            const count = win.GlobalSize(h) / @sizeOf(u16);
+            const ptr: [*]const u16 = @ptrCast(@alignCast(win.GlobalLock(h) orelse return null));
             defer _ = win.GlobalUnlock(h);
-            return clipboard.fromClipboardText(gpa, std.mem.span(ptr)) catch null;
+            const end = std.mem.findScalar(u16, ptr[0..count], 0) orelse return null;
+            return clipboard.fromClipboardText(gpa, ptr[0..end]) catch null;
         },
         .files => {
             const count = win.DragQueryFileW(h, 0xFFFFFFFF, null, 0);
             var out: std.ArrayList(u8) = .empty;
-            errdefer out.deinit(gpa);
+            defer out.deinit(gpa);
             var buf: [32768]u16 = undefined;
             var u8buf: [32768 * 3]u8 = undefined;
             for (0..count) |i| {

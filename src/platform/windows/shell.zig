@@ -64,14 +64,15 @@ pub fn suggestedName(buf: []u8, stem: []const u8, extension: []const u8) error{ 
     return std.mem.print(buf, "{s}{s}.{s}", .{ if (reserved) "_" else "", leaf, extension });
 }
 
-pub const SaveResult = union(enum) {
+pub const SaveResult = DialogResult;
+pub const DialogResult = union(enum) {
     chosen: []u8,
     cancelled,
     failed,
 };
 
 /// 弹"另存为"（模态，阻塞到用户选完）；chosen 的路径（UTF-8）调用方用 gpa 释放
-pub fn chooseSavePath(gpa: std.mem.Allocator, owner: win.HWND, stem: []const u8, extension: []const u8) SaveResult {
+pub fn chooseSavePath(gpa: std.mem.Allocator, owner: win.HWND, stem: []const u8, extension: []const u8) DialogResult {
     var name_buf: [512]u8 = undefined;
     const name = suggestedName(&name_buf, stem, extension) catch return .failed;
     // 文件名缓冲 32768 个宽字符（长路径的上限）
@@ -101,6 +102,92 @@ pub fn chooseSavePath(gpa: std.mem.Allocator, owner: win.HWND, stem: []const u8,
     if (win.GetSaveFileNameW(&dialog) == 0) return if (win.CommDlgExtendedError() == 0) .cancelled else .failed;
     const end = std.mem.findScalar(u16, file, 0) orelse return .failed;
     return .{ .chosen = std.unicode.wtf16LeToWtf8Alloc(gpa, file[0..end]) catch return .failed };
+}
+
+// Common Item Dialog 的接口槽位按本机 Windows SDK 的 ShObjIdl_core.h，窗口线程已经初始化 STA。
+const OpenDialog = win.IUnknownHeader(OpenVtbl);
+const ShellArray = win.IUnknownHeader(ArrayVtbl);
+const ShellItem = win.IUnknownHeader(ItemVtbl);
+const Slot = *const anyopaque;
+const Filter = extern struct { name: [*:0]const u16, spec: [*:0]const u16 };
+const OpenVtbl = extern struct {
+    unknown: [2]Slot,
+    release: *const fn (*OpenDialog) callconv(.winapi) u32,
+    show: *const fn (*OpenDialog, win.HWND) callconv(.winapi) win.HRESULT,
+    set_file_types: *const fn (*OpenDialog, u32, [*]const Filter) callconv(.winapi) win.HRESULT,
+    index_and_advise: [4]Slot,
+    set_options: *const fn (*OpenDialog, u32) callconv(.winapi) win.HRESULT,
+    get_options: *const fn (*OpenDialog, *u32) callconv(.winapi) win.HRESULT,
+    folder_and_name: [6]Slot,
+    set_title: *const fn (*OpenDialog, [*:0]const u16) callconv(.winapi) win.HRESULT,
+    other_dialog_methods: [9]Slot,
+    get_results: *const fn (*OpenDialog, **ShellArray) callconv(.winapi) win.HRESULT,
+};
+const ArrayVtbl = extern struct {
+    unknown: [2]Slot,
+    release: *const fn (*ShellArray) callconv(.winapi) u32,
+    properties: [4]Slot,
+    count: *const fn (*ShellArray, *u32) callconv(.winapi) win.HRESULT,
+    at: *const fn (*ShellArray, u32, **ShellItem) callconv(.winapi) win.HRESULT,
+};
+const ItemVtbl = extern struct {
+    unknown: [2]Slot,
+    release: *const fn (*ShellItem) callconv(.winapi) u32,
+    bind_and_parent: [2]Slot,
+    display_name: *const fn (*ShellItem, u32, *[*:0]u16) callconv(.winapi) win.HRESULT,
+};
+extern "ole32" fn CoCreateInstance(*const win.GUID, ?*anyopaque, u32, *const win.GUID, **OpenDialog) callconv(.winapi) win.HRESULT;
+extern "ole32" fn CoTaskMemFree(?*anyopaque) callconv(.winapi) void;
+const clsid_open: win.GUID = .{ .Data1 = 0xdc1c5a9c, .Data2 = 0xe88a, .Data3 = 0x4dde, .Data4 = .{ 0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7 } };
+const iid_open: win.GUID = .{ .Data1 = 0xd57c7288, .Data2 = 0xd4ad, .Data3 = 0x4768, .Data4 = .{ 0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60 } };
+
+/// 系统选择器支持多选文件及选目录，选中项来自 Shell 的文件系统路径。和 OLE 一样用换行分隔 WTF-8 路径。
+pub fn chooseOpenPaths(gpa: std.mem.Allocator, owner: win.HWND, opts: @import("../root.zig").OpenOptions) DialogResult {
+    var dialog: *OpenDialog = undefined;
+    if (CoCreateInstance(&clsid_open, null, 1, &iid_open, &dialog) < 0) return .failed;
+    defer _ = dialog.vtbl.release(dialog);
+    var flags: u32 = 0;
+    if (dialog.vtbl.get_options(dialog, &flags) < 0) return .failed;
+    flags |= 0x40 | 0x08 | 0x800; // 文件系统路径、保留进程工作目录、路径必须存在
+    flags |= if (opts.directory) @as(u32, 0x20) else 0x1000;
+    if (opts.multiple) flags |= 0x200;
+    if (dialog.vtbl.set_options(dialog, flags) < 0) return .failed;
+    const w = std.unicode.utf8ToUtf16LeStringLiteral;
+    if (dialog.vtbl.set_title(dialog, if (opts.directory) w("选择文件夹") else w("选择文件")) < 0) return .failed;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (!opts.directory) {
+        const pattern = @import("file_types.zig").pickerPattern(a, opts.accept) catch return .failed;
+        if (pattern.len > 0) {
+            const wide = std.unicode.wtf8ToWtf16LeAllocZ(a, pattern) catch return .failed;
+            const filters = [_]Filter{ .{ .name = w("支持的文件"), .spec = wide.ptr }, .{ .name = w("所有文件"), .spec = w("*.*") } };
+            if (dialog.vtbl.set_file_types(dialog, filters.len, &filters) < 0) return .failed;
+        }
+    }
+    const hr = dialog.vtbl.show(dialog, owner);
+    if (hr == @as(i32, @bitCast(@as(u32, 0x800704c7)))) return .cancelled;
+    if (hr < 0) return .failed;
+    var items: *ShellArray = undefined;
+    if (dialog.vtbl.get_results(dialog, &items) < 0) return .failed;
+    defer _ = items.vtbl.release(items);
+    var count: u32 = 0;
+    if (items.vtbl.count(items, &count) < 0) return .failed;
+    var paths: std.ArrayList(u8) = .empty;
+    defer paths.deinit(gpa);
+    for (0..count) |i| {
+        var item: *ShellItem = undefined;
+        if (items.vtbl.at(items, @intCast(i), &item) < 0) return .failed;
+        defer _ = item.vtbl.release(item);
+        var name: [*:0]u16 = undefined;
+        if (item.vtbl.display_name(item, 0x80058000, &name) < 0) return .failed; // SIGDN_FILESYSPATH
+        defer CoTaskMemFree(name);
+        if (i != 0) paths.append(gpa, '\n') catch return .failed;
+        const str = std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.span(name)) catch return .failed;
+        defer gpa.free(str);
+        paths.appendSlice(gpa, str) catch return .failed;
+    }
+    return .{ .chosen = paths.toOwnedSlice(gpa) catch return .failed };
 }
 
 test "链接：只放行 http、https、mailto" {

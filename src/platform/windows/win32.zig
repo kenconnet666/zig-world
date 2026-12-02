@@ -567,6 +567,7 @@ pub extern "kernel32" fn LCMapStringEx(locale: ?[*:0]const u16, flags: DWORD, sr
 pub extern "kernel32" fn CompareStringEx(locale: ?[*:0]const u16, flags: DWORD, a: [*]const u16, a_len: i32, b: [*]const u16, b_len: i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
 pub extern "kernel32" fn FindNLSStringEx(locale: ?[*:0]const u16, flags: DWORD, src: [*]const u16, src_len: i32, value: [*]const u16, value_len: i32, found_len: ?*i32, version: ?*anyopaque, reserved: ?*anyopaque, handle: LPARAM) callconv(.winapi) i32;
 pub extern "kernel32" fn GlobalAlloc(UINT, usize) callconv(.winapi) ?HGLOBAL;
+pub extern "kernel32" fn GlobalSize(HGLOBAL) callconv(.winapi) usize;
 pub extern "kernel32" fn GlobalLock(HGLOBAL) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn GlobalUnlock(HGLOBAL) callconv(.winapi) BOOL;
 pub extern "kernel32" fn GlobalFree(HGLOBAL) callconv(.winapi) ?HGLOBAL;

@@ -56,6 +56,7 @@ const EventBuffer = struct {
                     else => unreachable,
                 },
                 .save_path => |*p| p.result = .{ .chosen = s },
+                .open_paths => |*p| p.result = .{ .chosen = s },
                 .dropped => |*d| switch (d.data) {
                     .files => |*paths| paths.* = s,
                     .text => |*x| x.* = s,
@@ -97,11 +98,24 @@ const Command = union(enum) {
     close,
 };
 
-/// 保存对话框的请求（引擎线程分配、窗口线程用完释放）
-const SaveRequest = struct { tag: u32, stem: []u8, extension: []u8 };
+/// 请求中的文字由命令队列持有，直到窗口线程退出模态循环。
+const FileDialogRequest = union(enum) {
+    save: struct { tag: u32, stem: []u8, extension: []u8 },
+    open: struct { tag: u64, options: root.OpenOptions },
 
-/// 窗口线程收到它就弹一个保存对话框（不在取命令的循环里弹：模态循环会重入窗口过程）
-const wm_save_dialog: win.UINT = win.WM_APP + 2;
+    fn deinit(req: FileDialogRequest, gpa: Allocator) void {
+        switch (req) {
+            .save => |s| {
+                gpa.free(s.stem);
+                gpa.free(s.extension);
+            },
+            .open => |o| gpa.free(o.options.accept),
+        }
+    }
+};
+
+/// 窗口线程收到它就处理队首的文件对话框，避开取普通命令的循环。
+const wm_file_dialog: win.UINT = win.WM_APP + 2;
 
 /// 进全屏之前的样式和位置
 const Windowed = struct { style: isize, ex_style: isize, placement: win.WINDOWPLACEMENT };
@@ -132,8 +146,8 @@ pub const Window = struct {
     drop_registered: bool = false,
     /// 无障碍（UIA）的共享状态：窗口、引擎线程和 UIA 的调用线程都碰，提供者可能比窗口活得久（带引用计数）
     a11y: *uia.Hub = undefined,
-    /// 排队的保存对话框（在锁里）
-    saves: std.ArrayList(SaveRequest) = .empty,
+    /// 打开与保存共用同一个模态队列。
+    dialogs: std.ArrayList(FileDialogRequest) = .empty,
     /// 无边框窗口的拖动区域和最大化按钮（引擎线程写、窗口线程命中测试时读，都在锁里）
     chrome_drag: std.ArrayList(root.PhysicalRect) = .empty,
     chrome_maximize: ?root.PhysicalRect = null,
@@ -167,7 +181,7 @@ pub const Window = struct {
         /// 正在取命令（某个命令里系统泵了消息、又来一条 wm_run_commands 时不重入，外层会接着取）
         running_commands: bool = false,
         /// 保存对话框开着（一次只开一个，关了再开队里的下一个）
-        in_save_dialog: bool = false,
+        in_file_dialog: bool = false,
         pinch: @import("gesture.zig").Pinch = .{},
         /// 宽字符转 UTF-8 的临时缓冲
         utf16: std.ArrayList(u16) = .empty,
@@ -178,6 +192,7 @@ pub const Window = struct {
         const self = try gpa.create(Window);
         errdefer gpa.destroy(self);
         const ready = win.CreateEventW(null, 1, 0, null) orelse return error.SystemResources;
+        errdefer _ = win.CloseHandle(ready);
         self.* = .{
             .gpa = gpa,
             .decorations = options.decorations,
@@ -191,14 +206,10 @@ pub const Window = struct {
         // 标题转宽字符给窗口线程（线程函数参数里带着）
         const title = std.unicode.utf8ToUtf16LeAllocZ(gpa, options.title) catch return error.OutOfMemory;
         defer gpa.free(title);
-        self.thread = std.Thread.spawn(.{}, threadMain, .{ self, options, title }) catch {
-            _ = win.CloseHandle(ready);
-            return error.ThreadSpawnFailed;
-        };
+        self.thread = std.Thread.spawn(.{}, threadMain, .{ self, options, title }) catch return error.ThreadSpawnFailed;
         _ = win.WaitForSingleObject(ready, win.INFINITE);
         if (self.create_failed) {
             self.thread.?.join();
-            _ = win.CloseHandle(ready);
             return error.WindowCreationFailed;
         }
         return self;
@@ -215,8 +226,8 @@ pub const Window = struct {
         self.commands.deinit(self.gpa);
         self.command_text.deinit(self.gpa);
         self.chrome_drag.deinit(self.gpa);
-        for (self.saves.items) |r| self.freeSave(r);
-        self.saves.deinit(self.gpa);
+        for (self.dialogs.items) |r| r.deinit(self.gpa);
+        self.dialogs.deinit(self.gpa);
         self.t.run.deinit(self.gpa);
         self.t.run_text.deinit(self.gpa);
         self.t.utf16.deinit(self.gpa);
@@ -270,15 +281,39 @@ pub const Window = struct {
             error.InvalidExtension => return error.InvalidExtension,
             error.NoSpaceLeft => {},
         };
-        const r: SaveRequest = .{ .tag = tag, .stem = try self.gpa.dupe(u8, stem), .extension = try self.gpa.dupe(u8, extension) };
+        const name = try self.gpa.dupe(u8, stem);
+        errdefer self.gpa.free(name);
+        const ext = try self.gpa.dupe(u8, extension);
+        errdefer self.gpa.free(ext);
+        try self.enqueueDialog(.{ .save = .{ .tag = tag, .stem = name, .extension = ext } });
+    }
+
+    pub fn requestOpenPaths(self: *Window, tag: u64, options: root.OpenOptions) error{OutOfMemory}!void {
+        var copy = options;
+        copy.accept = try self.gpa.dupe(u8, options.accept);
+        errdefer self.gpa.free(copy.accept);
+        try self.enqueueDialog(.{ .open = .{ .tag = tag, .options = copy } });
+    }
+
+    fn enqueueDialog(self: *Window, req: FileDialogRequest) error{OutOfMemory}!void {
         self.lock.lock();
-        self.saves.append(self.gpa, r) catch {
+        self.dialogs.append(self.gpa, req) catch |err| {
             self.lock.unlock();
-            self.freeSave(r);
-            return error.OutOfMemory;
+            return err;
         };
+        if (self.hwndPtr()) |hwnd| {
+            if (win.PostMessageW(hwnd, wm_file_dialog, 0, 0) != 0) {
+                self.lock.unlock();
+                return;
+            }
+        }
+        _ = self.dialogs.pop();
         self.lock.unlock();
-        _ = win.PostMessageW(self.hwndPtr(), wm_save_dialog, 0, 0);
+        defer req.deinit(self.gpa);
+        switch (req) {
+            .save => |s| self.emit(.{ .save_path = .{ .tag = s.tag, .result = .failed } }),
+            .open => |o| self.emit(.{ .open_paths = .{ .tag = o.tag, .directory = o.options.directory, .result = .failed } }),
+        }
     }
 
     /// 无障碍：交一棵新的树（拿走调用方的那份引用）。和上一棵比较，有读屏在听时发 UIA 事件。
@@ -295,11 +330,6 @@ pub const Window = struct {
     /// 拖放：界面对当前拖进来的东西的决定（收到 drag_entered / drag_moved 时调；一次新的拖动开始时清回 none）
     pub fn setDropEffect(self: *Window, e: root.DropEffect) void {
         self.drop_target.setEffect(e);
-    }
-
-    fn freeSave(self: *Window, r: SaveRequest) void {
-        self.gpa.free(r.stem);
-        self.gpa.free(r.extension);
     }
 
     /// 命令带的文字放进命令文字缓冲，返回起点和长度
@@ -409,13 +439,13 @@ pub const Window = struct {
         self.lock.lock();
         defer self.lock.unlock();
         const b = &self.pending;
-        const start: u32 = @intCast(b.text.items.len);
-        b.text.appendSlice(self.gpa, text) catch return;
-        b.events.append(self.gpa, e) catch return;
-        b.fixups.append(self.gpa, .{ .event = @intCast(b.events.items.len - 1), .start = start, .len = @intCast(text.len) }) catch {
-            _ = b.events.pop();
-            return;
-        };
+        if (text.len > std.math.maxInt(u32) -| b.text.items.len or b.events.items.len > std.math.maxInt(u32)) return;
+        b.text.ensureUnusedCapacity(self.gpa, text.len) catch return;
+        b.events.ensureUnusedCapacity(self.gpa, 1) catch return;
+        b.fixups.ensureUnusedCapacity(self.gpa, 1) catch return;
+        b.fixups.appendAssumeCapacity(.{ .event = @intCast(b.events.items.len), .start = @intCast(b.text.items.len), .len = @intCast(text.len) });
+        b.text.appendSliceAssumeCapacity(text);
+        b.events.appendAssumeCapacity(e);
         wake();
     }
 
@@ -536,27 +566,36 @@ pub const Window = struct {
                 }
                 return 0;
             },
-            wm_save_dialog => {
-                if (self.t.in_save_dialog) return 0;
+            wm_file_dialog => {
+                if (self.t.in_file_dialog) return 0;
                 self.lock.lock();
-                const r = if (self.saves.items.len > 0) self.saves.orderedRemove(0) else null;
-                const more = self.saves.items.len > 0;
+                const req = if (self.dialogs.items.len > 0) self.dialogs.orderedRemove(0) else null;
                 self.lock.unlock();
-                const req = r orelse return 0;
-                defer self.freeSave(req);
-                self.t.in_save_dialog = true;
-                const result = shell.chooseSavePath(self.gpa, hwnd, req.stem, req.extension);
-                self.t.in_save_dialog = false;
-                switch (result) {
-                    .chosen => |path| {
-                        defer self.gpa.free(path);
-                        self.emitText(.{ .save_path = .{ .tag = req.tag, .result = .cancelled } }, path);
-                    },
-                    .cancelled => self.emit(.{ .save_path = .{ .tag = req.tag, .result = .cancelled } }),
-                    .failed => self.emit(.{ .save_path = .{ .tag = req.tag, .result = .failed } }),
-                }
-                // 对话框开着时又来的请求
-                if (more) _ = win.PostMessageW(hwnd, wm_save_dialog, 0, 0);
+                const r = req orelse return 0;
+                defer r.deinit(self.gpa);
+                self.t.in_file_dialog = true;
+                const result = switch (r) {
+                    .save => |s| shell.chooseSavePath(self.gpa, hwnd, s.stem, s.extension),
+                    .open => |o| shell.chooseOpenPaths(self.gpa, hwnd, o.options),
+                };
+                self.t.in_file_dialog = false;
+                const outcome: root.PathDialogResult = switch (result) {
+                    .chosen, .cancelled => .cancelled,
+                    .failed => .failed,
+                };
+                const event: Event = switch (r) {
+                    .save => |s| .{ .save_path = .{ .tag = s.tag, .result = outcome } },
+                    .open => |o| .{ .open_paths = .{ .tag = o.tag, .directory = o.options.directory, .result = outcome } },
+                };
+                if (result == .chosen) {
+                    defer self.gpa.free(result.chosen);
+                    self.emitText(event, result.chosen);
+                } else self.emit(event);
+                // 模态期间新来的消息可能已经被重入的过程取走，退出后重新检查队列。
+                self.lock.lock();
+                const more = self.dialogs.items.len != 0;
+                self.lock.unlock();
+                if (more) _ = win.PostMessageW(hwnd, wm_file_dialog, 0, 0);
                 return 0;
             },
             win.WM_GESTURE => switch (self.t.pinch.read(lparam)) {

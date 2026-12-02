@@ -21,7 +21,7 @@ comptime {
     for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "ProcessGroup", "copyFile" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
-    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "setDropEffect" }) |name| {
+    for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "requestOpenPaths", "setDropEffect" }) |name| {
         if (!@hasDecl(impl.Window, name)) @compileError("平台实现的 Window 缺少 " ++ name);
     }
 }
@@ -52,6 +52,7 @@ pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
 /// 无障碍树的数据模型（界面建、读屏接口读）
 pub const a11y = @import("a11y.zig");
+pub const files = @import("files.zig");
 
 /// 物理像素尺寸
 pub const PhysicalSize = struct { width: u32 = 0, height: u32 = 0 };
@@ -213,6 +214,8 @@ pub const Event = union(enum) {
     pinch: struct { x: f32, y: f32, factor: f32 },
     /// `requestSavePath` 的结果
     save_path: struct { tag: u32, result: SaveDialogResult },
+    /// 选择器的一次结果，选中路径以换行分隔，生命周期同 dropped 事件。
+    open_paths: struct { tag: u64, directory: bool, result: PathDialogResult },
     /// `openUrl` 没打开（系统不弹错误框，界面自己提示）
     open_url_failed,
     /// 别的程序把文件或文字拖进了窗口。界面要接就调 `setDropEffect`（不调就是不接，光标显示禁止）
@@ -246,8 +249,11 @@ pub const DropData = union(DragKind) {
     }
 };
 
-pub const SaveDialogResult = union(enum) {
-    /// 用户选的完整路径（WTF-8）；写文件是引擎的事
+pub const OpenOptions = struct { multiple: bool = false, directory: bool = false, accept: []const u8 = "" };
+
+pub const SaveDialogResult = PathDialogResult;
+pub const PathDialogResult = union(enum) {
+    /// 系统返回的完整路径（WTF-8）；多选结果以换行分隔。
     chosen: []const u8,
     cancelled,
     failed,
@@ -326,4 +332,5 @@ test {
     _ = keys;
     _ = impl;
     _ = a11y;
+    _ = files;
 }
