@@ -278,9 +278,9 @@ const Tree = struct {
                 continue;
             }
             const node = tr.core.nodes.items[c];
-            if (tr.childCount(c) == 0 and node.text.len > 0) {
+            if (tr.childCount(c) == 0 and (node.text.len > 0 or node.edit != null)) {
                 const inset = tr.contentInset(c, parent_width);
-                items[count] = .{ .text = .{ .text = node.text, .style = tr.text_style[c], .pad_start = inset.left, .pad_end = inset.right } };
+                items[count] = .{ .text = .{ .text = node.text, .style = tr.text_style[c], .editable = node.edit != null, .pad_start = inset.left, .pad_end = inset.right } };
             } else {
                 const out = try layout.computeCachedLayout(tr, c, .{ .known_dimensions = lt.none_size, .parent_size = .{ .width = parent_width, .height = null }, .available_space = lt.max_content_size, .sizing_mode = .inherent_size, .axis = .both, .run_mode = .perform_layout });
                 const m = lt.resolveRectOrZero(st.margin, parent_width);
@@ -706,8 +706,8 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.N
     const items = try a.alloc(inline_flow.Item, kids.len);
     for (kids, items) |c, *it| {
         const l = final[c];
-        it.* = if (child_start[c + 1] == child_start[c] and nodes[c].text.len > 0)
-            .{ .text = .{ .text = nodes[c].text, .style = text_style[c], .pad_start = l.padding.left, .pad_end = l.padding.right } }
+        it.* = if (child_start[c + 1] == child_start[c] and (nodes[c].text.len > 0 or nodes[c].edit != null))
+            .{ .text = .{ .text = nodes[c].text, .style = text_style[c], .editable = nodes[c].edit != null, .pad_start = l.padding.left, .pad_end = l.padding.right } }
         else
             .{ .box = .{ .w = l.size.width + l.margin.left + l.margin.right, .h = l.size.height + l.margin.top + l.margin.bottom, .baseline = if (l.first_baseline) |b| b + l.margin.top else null } };
     }

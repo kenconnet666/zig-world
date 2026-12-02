@@ -23,6 +23,8 @@ pub const Item = union(enum) {
     pub const Text = struct {
         text: []const u8,
         style: TextStyle,
+        /// 文本区保留空格，超过行宽的长词在字素边界续行。
+        editable: bool = false,
         /// 装饰的左右内边距（行内代码）：只加在片段的开头和结尾
         pad_start: f32 = 0,
         pad_end: f32 = 0,
@@ -57,7 +59,7 @@ pub const Result = struct { width: f32, height: f32, first_baseline: ?f32 };
 /// 行框的顶和高、对齐后的起点。折行处跳过的行首空格不在任何一行里
 pub const Line = struct { start: u32, end: u32, top: f32, height: f32, x: f32 };
 
-/// 折行和排行用到的一个单位：文字的一个码点，或一个盒子
+/// 折行和排行用到的一个单位：文字的一个扩展字素簇，或一个盒子
 const Unit = struct {
     item: u32,
     start: u32,
@@ -90,17 +92,18 @@ pub fn flowLines(
     pieces: ?*std.ArrayList(Piece),
     out_lines: ?*std.ArrayList(Line),
 ) std.mem.Allocator.Error!Result {
-    // 拆成单位（码点 / 盒子）；装饰的内边距加在条目的第一个、最后一个单位上
+    const editable = items.len == 1 and items[0] == .text and items[0].text.editable;
+    // 拆成单位（字素 / 盒子）；装饰的内边距加在条目的第一个、最后一个单位上
     var units: std.ArrayList(Unit) = .empty;
     for (items, 0..) |it, idx| switch (it) {
         .text => |tx| {
             const first = units.items.len;
-            var iter = std.unicode.Utf8Iterator{ .bytes = tx.text, .i = 0 };
-            while (true) {
-                const s = iter.i;
-                const cp = iter.nextCodepoint() orelse break;
-                const w = if (cp == '\n') 0 else backend.width(tx.text[s..iter.i], tx.style);
-                try units.append(a, .{ .item = @intCast(idx), .start = @intCast(s), .end = @intCast(iter.i), .w = w, .cp = cp });
+            var iter: @import("text").Graphemes = .{ .bytes = tx.text };
+            while (iter.next()) |cluster| {
+                var chars: std.unicode.Utf8Iterator = .{ .bytes = cluster, .i = 0 };
+                const cp = if (cluster[0] == '\r') @as(u21, '\n') else chars.nextCodepoint().?;
+                const w = if (cp == '\n') 0 else backend.width(cluster, tx.style);
+                try units.append(a, .{ .item = @intCast(idx), .start = @intCast(iter.index - cluster.len), .end = @intCast(iter.index), .w = w, .cp = cp });
             }
             if (units.items.len > first) {
                 units.items[first].w += tx.pad_start;
@@ -115,7 +118,7 @@ pub fn flowLines(
     var lines: std.ArrayList(Span) = .empty;
     var line_start: usize = 0;
     var line_w: f32 = 0;
-    var brk: ?struct { at: usize, w: f32 } = null;
+    var brk: ?usize = null;
     var k: usize = 0;
     while (k < units.items.len) : (k += 1) {
         const u = units.items[k];
@@ -126,17 +129,18 @@ pub fn flowLines(
             brk = null;
             continue;
         }
-        if (k > line_start and line_break.canBreak(units.items[k - 1].cp, u.cp)) brk = .{ .at = k, .w = line_w };
-        if (max_width) |mw| if (line_w + u.w > mw and k > line_start) if (brk) |b| {
-            try lines.append(a, .{ .start = line_start, .end = b.at });
-            // 新行从断点开始，行首的空格不进来
-            var s = b.at;
-            while (s < k and units.items[s].cp == ' ') s += 1;
+        if (k > line_start and line_break.canBreak(units.items[k - 1].cp, u.cp)) brk = k;
+        const boundary: ?usize = brk orelse if (editable) @as(?usize, k) else null;
+        if (max_width) |mw| if (line_w + u.w > mw and k > line_start) if (boundary) |at| {
+            try lines.append(a, .{ .start = line_start, .end = at });
+            // 正文折行跳过行首空格；编辑区保留它们和对应的光标位置。
+            var s = at;
+            while (!editable and s < k and units.items[s].cp == ' ') s += 1;
             line_start = s;
             line_w = 0;
             for (units.items[s..k]) |x| line_w += x.w;
             brk = null;
-            if (u.cp == ' ' and line_start == k) {
+            if (!editable and u.cp == ' ' and line_start == k) {
                 line_start = k + 1;
                 continue;
             }
@@ -150,7 +154,7 @@ pub fn flowLines(
     var widest: f32 = 0;
     for (lines.items, widths) |ln, *w| {
         var e = ln.end;
-        while (e > ln.start and units.items[e - 1].cp == ' ') e -= 1;
+        while (!editable and e > ln.start and units.items[e - 1].cp == ' ') e -= 1;
         w.* = 0;
         for (units.items[ln.start..e]) |x| w.* += x.w;
         widest = @max(widest, w.*);
@@ -195,7 +199,7 @@ pub fn flowLines(
             // 行首的空格不占位置（折行时已跳过；强制换行后的行首空格照常占）
             var p = ln.start;
             var e = ln.end;
-            while (e > p and units.items[e - 1].cp == ' ') e -= 1;
+            while (!editable and e > p and units.items[e - 1].cp == ' ') e -= 1;
             while (p < e) {
                 const item = units.items[p].item;
                 var q = p;
@@ -256,6 +260,26 @@ test "行内排版：跨片段折行，中文逐字能断，行尾的空格不�
     // 最小内容宽度：最长的不可断片段
     const min = try flow(a, FixedText.backend, &items, style(10), 0, .start, null);
     try std.testing.expectEqual(@as(f32, 10), min.width);
+}
+
+test "编辑区窄行保留所有空格，在完整字素之间折行，末尾换行有光标位置" {
+    const value = "a  e\u{301}👩🏽‍💻xyz\n";
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var lines: std.ArrayList(Line) = .empty;
+    const tx = [_]Item{.{ .text = .{ .text = value, .style = style(10), .editable = true } }};
+    _ = try flowLines(arena.allocator(), FixedText.backend, &tx, style(10), 11, .start, null, &lines);
+    try std.testing.expect(lines.items.len >= 5);
+    var end: usize = 0;
+    for (lines.items[0 .. lines.items.len - 1]) |line| {
+        try std.testing.expectEqual(end, line.start);
+        try std.testing.expectEqual(line.end, @import("text").Graphemes.floor(value, line.end));
+        end = line.end;
+    }
+    try std.testing.expectEqual(value.len - 1, end);
+    const empty = lines.items[lines.items.len - 1];
+    try std.testing.expectEqual(value.len, empty.start);
+    try std.testing.expectEqual(empty.start, empty.end);
 }
 
 test "行内排版：盒子按基线放，撑高所在的行；装饰片段的内边距只在两端" {

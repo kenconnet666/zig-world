@@ -14,8 +14,8 @@
 //! 清空按钮这个部件本身是 Button：`.parts.clear` 的类型就是 `button.Props`，调用方能一路改到按钮的图标部件。
 //!
 //! 和 vue-tsx-pro 的不同：没有原生 input，编辑、光标、选区由内核画（ui/text_edit.zig、paint.zig）。
-//! 未做（记下）：文字比框宽时横向滚动（现在裁掉）、密码框（显示 / 隐藏）、字数计数（showCount）、输入格式（format）、
-//! 输入法组合中的预编辑文字、撤销、双击选词、占位文字专用的 textPlaceholder 色（现在用 text_muted）。
+//! 单行文字随光标横向滚动，失焦回到开头。移动、删除和双击选词保留完整字素，撤销历史随组件保留。
+//! 待补密码显示、字数计数、输入格式、输入法预编辑和占位文字专用色。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -120,9 +120,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .size = ui.axisTable(Part, .root, "text", "size", Size),
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
         // 只读：底色变浅、描边变淡、不显示悬停
-        .readonly = .{ .@"true" = .{ .root = .{ .look = .{ .background = .fill, .border = .{ .color = .border_muted } }, .states = .{ .hover = .{ .border_color = .border_muted } } } } },
+        .readonly = .{ .true = .{ .root = .{ .look = .{ .background = .fill, .border = .{ .color = .border_muted } }, .states = .{ .hover = .{ .border_color = .border_muted } } } } },
         // 出错：危险色描边和焦点环（排在样式、只读之后）
-        .invalid = .{ .@"true" = .{ .root = .{ .look = .{ .border = .{ .color = .danger } }, .states = .{ .hover = .{ .border_color = .danger }, .focus = .{ .ring = .danger } } } } },
+        .invalid = .{ .true = .{ .root = .{ .look = .{ .border = .{ .color = .danger } }, .states = .{ .hover = .{ .border_color = .danger }, .focus = .{ .ring = .danger } } } } },
     },
 };
 
@@ -152,6 +152,7 @@ pub const Editor = struct {
     focused: bool = false,
     access: enum { edit, readonly, disabled } = .edit,
     select_on_focus: ?bool = null,
+    has_history: bool = false,
 
     pub const Frame = struct {
         focused: bool = false,
@@ -182,7 +183,11 @@ pub const Editor = struct {
         e.access = if (o.disabled) .disabled else if (o.readonly) .readonly else .edit;
         const editable = e.access == .edit;
         var f: Frame = .{ .focused = focused, .gained = focused and !e.focused, .lost = !focused and e.focused };
-        e.edit.clamp(text.items.len);
+        e.edit.alignToText(text.items);
+        var history = if (e.has_history) g.state(ui.text_edit.History, e.input ^ 0x415_7000, .{}) else null;
+        if (history) |h| if (!focused or in.press_started) {
+            h.last_typing = -1;
+        };
         if (f.gained) {
             // 刚拿到焦点：键盘移来的全选（同浏览器 Tab 进输入框），点出来的光标在点的地方（下面按按下处定）
             const select = e.select_on_focus orelse in.focus_visible;
@@ -196,7 +201,7 @@ pub const Editor = struct {
         // 点在输入区上定位光标、按着拖动扩展选区
         if (e.input != 0 and in.pressed == e.input and !o.disabled) {
             if (g.core.textIndexAt(e.input, in.pointer[0])) |at| {
-                const idx = @min(at, @as(u32, @intCast(text.items.len)));
+                const idx: u32 = @intCast(ui.text_edit.Graphemes.floor(text.items, at));
                 // 同浏览器的 input：Shift+点击扩展选区，双击选词，三击全选；按着拖动扩展选区（双击、三击后不动）
                 if (in.press_started) {
                     if (in.shift) e.edit.caret = idx else switch (in.click_count) {
@@ -213,19 +218,18 @@ pub const Editor = struct {
             }
         }
         if (focused) {
-            var keys: [32]ui.text_edit.Press = undefined;
+            const keys = g.core.arena().alloc(ui.text_edit.Press, in.edits.len) catch @panic("OOM");
             var n: usize = 0;
             for (in.edits) |p| {
                 if (!o.home_end and (p.key == .home or p.key == .end)) continue;
                 if (!o.up_down and (p.key == .up or p.key == .down)) continue;
-                if ((editable or readonlyKey(p)) and n < keys.len) {
+                if (editable or readonlyKey(p)) {
                     keys[n] = p;
                     n += 1;
                 }
             }
             // 撤销 / 重做（Ctrl+Z / Ctrl+Y）：按输入区存的 History（不用了内核会回收）
-            const hist = g.state(ui.text_edit.History, e.input ^ 0x415_7000, .{});
-            if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
+            if (history) |hist| if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
                 const did = (if (p.key == .undo) hist.undo(g.gpa(), text, &e.edit) else hist.redo(g.gpa(), text, &e.edit)) catch @panic("OOM");
                 if (did) {
                     f.changed = true;
@@ -235,10 +239,17 @@ pub const Editor = struct {
             const typed = if (editable) in.typed else "";
             const pasted = if (editable and o.paste) in.paste else "";
             // 会改文字时先记下原样（放在这一帧的 arena），改了才进 History
-            const before: ?[]const u8 = if (editable and (n > 0 or typed.len > 0)) g.core.arena().dupe(u8, text.items) catch @panic("OOM") else null;
+            const before: ?[]const u8 = if (editable and ui.text_edit.mayChange(keys[0..n], typed)) g.core.arena().dupe(u8, text.items) catch @panic("OOM") else null;
             const before_edit = e.edit;
             const res = ui.text_edit.apply(&e.edit, g.gpa(), g.core.arena(), text, keys[0..n], typed, pasted) catch @panic("OOM");
-            if (res.changed) if (before) |b| hist.record(g.gpa(), b, before_edit, e.edit.caret, n == 0, now) catch @panic("OOM");
+            if (res.changed) if (before) |b| {
+                if (history == null) history = g.state(ui.text_edit.History, e.input ^ 0x415_7000, .{});
+                e.has_history = true;
+                history.?.record(g.gpa(), b, before_edit, e.edit.caret, n == 0, now) catch @panic("OOM");
+            };
+            if (res.moved and !res.changed) if (history) |hist| {
+                hist.last_typing = -1;
+            };
             if (res.copied) |c| g.core.copyText(c);
             if (res.changed) f.changed = true;
             if (res.changed or res.moved) e.active_at = now;
@@ -255,8 +266,16 @@ pub const Editor = struct {
 
     /// 整个换掉文字，光标到末尾
     pub fn set(e: *Editor, g: *Gui, text: *std.ArrayList(u8), value: []const u8) void {
-        text.clearRetainingCapacity();
-        text.appendSlice(g.gpa(), value) catch @panic("OOM");
+        if (!std.mem.eql(u8, text.items, value)) {
+            // 调用方也可以传当前缓冲的子串；清空缓冲之前先保住它。
+            const aliases = value.len > 0 and @intFromPtr(value.ptr) >= @intFromPtr(text.items.ptr) and @intFromPtr(value.ptr) < @intFromPtr(text.items.ptr) + text.items.len;
+            const source = if (aliases) g.core.arena().dupe(u8, value) catch @panic("OOM") else value;
+            text.replaceRange(g.gpa(), 0, text.items.len, source) catch @panic("OOM");
+            if (e.has_history) {
+                g.state(ui.text_edit.History, e.input ^ 0x415_7000, .{}).reset(g.gpa());
+                e.has_history = false;
+            }
+        }
         e.edit.collapse(@intCast(text.items.len));
         e.active_at = g.input().time;
     }
@@ -278,7 +297,9 @@ pub const Editor = struct {
         if (empty and o.placeholder.len > 0) extra.look.foreground = placeholder_look.look.foreground;
         extra.a11y.label = o.label;
         extra.a11y.value_text = o.value_text orelse text;
+        if (g.core.next_key == null) _ = g.key(@tagName(part));
         e.input = el.leafId(part, if (empty) o.placeholder else text, extra);
+        if (e.focused) _ = g.state(ui.text_edit.HorizontalView, e.input, .{});
         if (g.core.nodeById(e.input)) |node| {
             if (e.access == .disabled) node.flags.disabled = true;
             node.value_writable = e.access == .edit;
@@ -427,6 +448,45 @@ test "输入框：点了打字、←→ 移光标插在中间、退格；Enter �
     try h.frame();
     try h.frame();
     try std.testing.expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.input.focused);
+}
+
+test "输入框：空值有光标，长值滚到光标，失焦保留撤销记录，连续删除超过三十二次" {
+    const D = struct {
+        value: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column } });
+            defer col.end();
+            _ = g.textField("路径", &d.value, .{ .raw = .{ .width_px = 100 } });
+            _ = g.button("别处", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.value.deinit(std.testing.allocator);
+    var canvas: ui.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    try h.frame();
+    const input = (try h.get(.{ .component = "text_field", .part = "input" })).id();
+    try h.frameWith(.{ .focus = input });
+    const start = (g.core.caretRect(input, 0) orelse return error.MissingCaret)[0];
+    const path = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    try h.typeText(path);
+    const tail = (g.core.caretRect(input, path.len) orelse return error.MissingCaret)[0];
+    try std.testing.expect(tail >= start and tail <= start + 100);
+    try std.testing.expect((g.core.caretRect(input, 0) orelse return error.MissingCaret)[0] < start);
+    try h.press(.home);
+    try std.testing.expectApproxEqAbs(start, g.core.caretRect(input, 0).?[0], 0.01);
+    try h.press(.end);
+    const burst: [40]ui.text_edit.Press = @splat(.{ .key = .backspace });
+    try h.frameWith(.{ .edits = &burst });
+    try std.testing.expectEqualStrings(path[0 .. path.len - burst.len], d.value.items);
+    try h.click(.{ .component = "button", .text = "别处" });
+    try h.frame();
+    try h.frameWith(.{ .focus = input });
+    try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
+    try std.testing.expectEqualStrings(path, d.value.items);
 }
 
 test "搜索框：停手 0.3 秒才 committed、同一个词不重复；回车立即" {

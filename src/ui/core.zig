@@ -83,7 +83,7 @@ test "字符串键：字面量与不同缓冲里的同一内容共享状态，�
 /// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）
 pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false };
 
-/// 上一帧画出来的可编辑文字：各码点边界的字节偏移、屏幕 x 和所在行的顶 y（物理像素），行高。
+/// 上一帧画出来的可编辑文字：各字素边界的字节偏移、屏幕 x 和所在行的顶 y（物理像素），行高。
 /// 多行时一行的边界从行首到行尾（含），折行处同一个偏移可能出现两次（上一行末、下一行首）
 pub const TextHit = struct { offsets: []const u32, xs: []const f32, ys: []const f32, line_h: f32 };
 
@@ -412,7 +412,7 @@ pub const Core = struct {
         return ui.media.width_rem >= ui.media.size_rem.get(size);
     }
 
-    /// 屏幕 x（物理像素）落在节点 id 的可编辑文字的哪个字节偏移（最近的码点边界）；上一帧没画过它时是 null
+    /// 屏幕 x（物理像素）落在节点 id 的可编辑文字的哪个字节偏移（最近的字素边界）；上一帧没画过它时是 null
     pub fn textIndexAt(ui: *const Core, id: u64, x: f32) ?u32 {
         return ui.textIndexAtPoint(id, x, null);
     }

@@ -113,8 +113,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
         .size = ui.axisTable(Part, .root, "text", "size", Size),
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
-        .readonly = .{ .@"true" = .{ .root = tf.variants.readonly.@"true".root } },
-        .invalid = .{ .@"true" = .{ .root = tf.variants.invalid.@"true".root } },
+        .readonly = .{ .true = .{ .root = tf.variants.readonly.true.root } },
+        .invalid = .{ .true = .{ .root = tf.variants.invalid.true.root } },
     },
 };
 
@@ -130,7 +130,7 @@ pub const Count = struct {
     pub const Props = ui.PropsOf(@This());
     pub const recipe: ui.Recipe(Count.Part, Count.Look) = .{
         .base = .{ .root = .{ .layout = .{ .shrink = .off }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm, .tabular = .on, .wrap = .off } } },
-        .variants = .{ .over = .{ .@"true" = .{ .root = .{ .look = .{ .foreground = .danger_text } } } } },
+        .variants = .{ .over = .{ .true = .{ .root = .{ .look = .{ .foreground = .danger_text } } } } },
     };
 };
 
@@ -157,7 +157,12 @@ const State = struct {
     active_at: f64 = 0,
     focused: bool = false,
     goal_x: ?f32 = null,
+    history: ui.text_edit.History = .{},
     reveal: bool = false,
+
+    pub fn deinit(s: *@This(), gpa: std.mem.Allocator) void {
+        s.history.deinit(gpa);
+    }
 };
 
 fn stateOf(g: *Gui, r: ui.Response) *State {
@@ -201,7 +206,8 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     const now = in.time;
     const focused = in.focused == s.input and s.input != 0 and !disabled;
     const editable = !disabled and !readonly;
-    s.edit.clamp(text.items.len);
+    s.edit.alignToText(text.items);
+    if (!focused or in.press_started) s.history.last_typing = -1;
     if (focused and !s.focused) {
         // 键盘移来的全选（同浏览器 Tab 进文本框……textarea 其实不全选：光标放在末尾）
         s.edit.collapse(@intCast(text.items.len));
@@ -210,7 +216,7 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     // 点在输入区上按位置定位光标、按着拖动扩展选区
     if (s.input != 0 and in.pressed == s.input and !disabled) {
         if (g.core.textIndexAtPoint(s.text, in.pointer[0], in.pointer[1])) |at| {
-            const idx = @min(at, @as(u32, @intCast(text.items.len)));
+            const idx: u32 = @intCast(ui.text_edit.Graphemes.floor(text.items, at));
             // 同浏览器的 textarea：Shift+点击扩展选区，双击选词，三击选一段（换行之间）；按着拖动扩展选区
             if (in.press_started) {
                 if (in.shift) s.edit.caret = idx else switch (in.click_count) {
@@ -233,7 +239,8 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     }
     if (r.clicked and !focused and s.input != 0) g.core.requestFocus(s.input);
     if (focused) {
-        var keys: [32]ui.text_edit.Press = undefined;
+        const add_newline = editable and in.enter and !in.ctrl;
+        const keys = g.core.arena().alloc(ui.text_edit.Press, in.edits.len + @intFromBool(add_newline)) catch @panic("OOM");
         var n: usize = 0;
         for (in.edits) |p| {
             if (!(editable or readonlyKey(p))) continue;
@@ -253,7 +260,8 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
                 },
                 // Home / End：本行的开头 / 末尾
                 .home, .end => if (g.core.textLineBounds(s.text, s.edit.caret)) |b| {
-                    s.edit.caret = if (p.key == .home) b[0] else b[1];
+                    s.edit.caret = if (p.word) (if (p.key == .home) 0 else @intCast(text.items.len)) else if (p.key == .home) b[0] else b[1];
+                    s.reveal = true;
                     if (!p.shift) s.edit.anchor = s.edit.caret;
                     s.active_at = now;
                     s.goal_x = null;
@@ -262,20 +270,18 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
                 else => {},
             }
             s.goal_x = null;
-            if (n < keys.len) {
-                keys[n] = p;
-                n += 1;
-            }
+            keys[n] = p;
+            n += 1;
         }
         // Enter 换行；Ctrl+Enter 是提交（committed，不换行）
         if (in.enter and in.ctrl) r.committed = true;
-        if (editable and in.enter and !in.ctrl and n < keys.len) {
+        if (add_newline) {
             keys[n] = .{ .key = .newline };
             n += 1;
             s.goal_x = null;
         }
         // 撤销 / 重做（同 TextField：按文本区存的 History）
-        const hist = g.state(ui.text_edit.History, r.id ^ 0x415_7A00, .{});
+        const hist = &s.history;
         if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
             const did = (if (p.key == .undo) hist.undo(g.gpa(), text, &s.edit) else hist.redo(g.gpa(), text, &s.edit)) catch @panic("OOM");
             if (did) {
@@ -285,10 +291,11 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
             }
         };
         const typed = if (editable) in.typed else "";
-        const before: ?[]const u8 = if (editable and (n > 0 or typed.len > 0)) g.core.arena().dupe(u8, text.items) catch @panic("OOM") else null;
+        const before: ?[]const u8 = if (editable and ui.text_edit.mayChange(keys[0..n], typed)) g.core.arena().dupe(u8, text.items) catch @panic("OOM") else null;
         const before_edit = s.edit;
         const res = ui.text_edit.applyWith(&s.edit, g.gpa(), g.core.arena(), text, keys[0..n], typed, if (editable) in.paste else "", .{ .multiline = true }) catch @panic("OOM");
         if (res.changed) if (before) |b| hist.record(g.gpa(), b, before_edit, s.edit.caret, n == 0, now) catch @panic("OOM");
+        if (res.moved and !res.changed) hist.last_typing = -1;
         if (res.copied) |c| g.core.copyText(c);
         if (res.changed) r.changed = true;
         if (res.changed or res.moved) {
@@ -298,13 +305,16 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
         if (in.typed.len > 0) s.goal_x = null;
     }
     if (editable and in.assign.target == s.input and s.input != 0) {
-        text.clearRetainingCapacity();
-        text.appendSlice(g.gpa(), in.assign.text) catch @panic("OOM");
+        if (!std.mem.eql(u8, text.items, in.assign.text)) {
+            text.replaceRange(g.gpa(), 0, text.items.len, in.assign.text) catch @panic("OOM");
+            s.history.reset(g.gpa());
+        }
         s.edit.collapse(@intCast(text.items.len));
         r.changed = true;
     }
     if (editable and in.clicked == s.clear and s.clear != 0 and text.items.len > 0) {
         text.clearRetainingCapacity();
+        s.history.reset(g.gpa());
         s.edit.collapse(0);
         g.core.requestFocus(s.input);
         r.changed = true;

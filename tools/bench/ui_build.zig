@@ -60,6 +60,8 @@ const Entity = struct { id: u32, name: []const u8, kind: enum { mesh, light, cam
 const State = struct {
     entities: []Entity,
     text: [25]std.ArrayList(u8),
+    long_input: std.ArrayList(u8) = .empty,
+    cjk_input: std.ArrayList(u8) = .empty,
     numbers: [25]f32 = @splat(1.5),
     flags: [25]bool = @splat(false),
     sort: kit.data_table.Sort(Entity) = .{ .by = .name },
@@ -75,6 +77,16 @@ const Scenario = struct {
 const log_line = "2026-11-30 12:00:00 [info] 资源加载完成：textures/ground_albedo.png";
 
 const scenarios = [_]Scenario{
+    .{ .name = "input-2048-graphemes", .build = struct {
+        fn f(u: *kit.Gui, state: *State) void {
+            _ = u.textField("资源路径", &state.long_input, .{ .raw = .{ .width_px = 320 } });
+        }
+    }.f },
+    .{ .name = "input-2048-cjk", .build = struct {
+        fn f(u: *kit.Gui, state: *State) void {
+            _ = u.textField("名称", &state.cjk_input, .{ .raw = .{ .width_px = 320 } });
+        }
+    }.f },
     .{ .name = "nav-items-10000", .build = struct {
         fn f(u: *kit.Gui, state: *State) void {
             const nav = u.navList("章节", .{ .layout = .{ .overflow = .scroll_y, .height = .fill } });
@@ -217,6 +229,14 @@ pub fn main(init: std.process.Init) !void {
         entities[i] = .{ .id = @intCast(i), .name = names.items[start..], .kind = @fromBackingInt(@intCast(i % 3)) };
     }
     var state: State = .{ .entities = entities, .text = undefined };
+    defer state.long_input.deinit(gpa);
+    for (0..512) |_| try state.long_input.appendSlice(gpa, "Ae\u{301}🇨🇳中");
+    defer state.cjk_input.deinit(gpa);
+    for (0x4e00..0x5600) |cp| {
+        var utf8: [4]u8 = undefined;
+        const len = try std.unicode.utf8Encode(@intCast(cp), &utf8);
+        try state.cjk_input.appendSlice(gpa, utf8[0..len]);
+    }
     for (&state.text, 0..) |*t, i| {
         t.* = .empty;
         try t.print(gpa, "名称 {d}", .{i});
@@ -364,7 +384,7 @@ fn measurePaint(io: std.Io, gpa: std.mem.Allocator, scene: Scenario, state: *Sta
         if (i > 0) samples[i - 1] = @intCast(start.untilNow(io, .awake).nanoseconds);
     }
     const p50 = median(&samples);
-    std.debug.print("{s}: {d} nodes, {d} prims, CPU paint median {d:.3} ms, p95 {d:.3} ms, outlines {d:.1} KiB\n", .{ scene.name, u.nodes().len, canvas.prims.items.len, @as(f64, @floatFromInt(p50)) / 1e6, @as(f64, @floatFromInt(samples[113])) / 1e6, @as(f64, @floatFromInt(canvas.outlines.bytes())) / 1024 });
+    std.debug.print("{s}: {d} nodes, {d} prims, CPU paint median {d:.3} ms, p95 {d:.3} ms, outlines {d:.1} KiB, paint arena {d:.1} KiB\n", .{ scene.name, u.nodes().len, canvas.prims.items.len, @as(f64, @floatFromInt(p50)) / 1e6, @as(f64, @floatFromInt(samples[113])) / 1e6, @as(f64, @floatFromInt(canvas.outlines.bytes())) / 1024, @as(f64, @floatFromInt(u.core.text_hit_arena.?.queryCapacity())) / 1024 });
 }
 
 /// 界面稳定时每帧构建 + 排版的中位数（ms，预热 30 帧、量 200 帧，缓存跨帧保留）；allocs 得到每帧堆分配次数的中位数

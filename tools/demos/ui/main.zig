@@ -170,13 +170,38 @@ test "文档宿主：组字的回车不提交控件，确定文字只交一次�
     try std.testing.expect(!ime.active);
 }
 
-/// 交互用上一帧的按下状态识别点击；一批消息中的每个左键边沿各自完成一次命中，保留之后的消息顺序和原坐标。
+/// 普通连续输入一起交付；光标操作必须在前面的文字之后处理。改变焦点、使用上一帧几何或单独使用剪贴板的操作各占一批。
 fn takeInputBatch(remaining: *[]const platform.Event) []const platform.Event {
     const all = remaining.*;
-    for (all, 0..) |event, i| if (event == .pointer_button and event.pointer_button.button == .left) {
-        remaining.* = all[i + 1 ..];
-        return all[0 .. i + 1];
-    };
+    var text_seen = false;
+    var edit_seen = false;
+    for (all, 0..) |event, i| {
+        const Order = enum { other, text, edit, separate };
+        const order: Order = switch (event) {
+            .text => .text,
+            .ime => |ime| if (ime == .commit) .text else .other,
+            .pointer_button => |b| if (b.button == .left) .separate else .other,
+            .accessibility_action => .separate,
+            .key => |k| if (!k.pressed) .other else switch (k.key) {
+                .tab, .enter, .escape, .f2, .home, .end, .arrow_up, .arrow_down => .separate,
+                .v, .z, .y => if (k.modifiers.ctrl) .separate else .other,
+                .a, .c, .x => if (k.modifiers.ctrl) .edit else .other,
+                .arrow_left, .arrow_right, .delete, .backspace => .edit,
+                else => .other,
+            },
+            else => .other,
+        };
+        if ((order == .separate and edit_seen) or ((order == .separate or order == .edit) and text_seen)) {
+            remaining.* = all[i..];
+            return all[0..i];
+        }
+        if (order == .separate) {
+            remaining.* = all[i + 1 ..];
+            return all[0 .. i + 1];
+        }
+        edit_seen = edit_seen or order == .edit;
+        text_seen = text_seen or order == .text;
+    }
     remaining.* = &.{};
     return all;
 }
@@ -197,6 +222,20 @@ test "一次轮询里的快速按下、松开与后续移动分别在原坐标�
     try std.testing.expectEqual(3, up[0].pointer_button.x);
     try std.testing.expectEqual(7, takeInputBatch(&pending)[0].pointer_moved[0]);
     try std.testing.expectEqual(0, pending.len);
+}
+
+test "同批文字、删除、撤销与再次输入按原顺序送到编辑器" {
+    var pending: []const platform.Event = &.{
+        .{ .text = "A" },
+        .{ .text = "中" },
+        .{ .key = .{ .key = .backspace, .pressed = true, .repeat = false, .modifiers = .{} } },
+        .{ .key = .{ .key = .z, .pressed = true, .repeat = false, .modifiers = .{ .ctrl = true } } },
+        .{ .text = "B" },
+    };
+    try std.testing.expectEqual(2, takeInputBatch(&pending).len);
+    try std.testing.expectEqual(platform.Key.backspace, takeInputBatch(&pending)[0].key.key);
+    try std.testing.expectEqual(platform.Key.z, takeInputBatch(&pending)[0].key.key);
+    try std.testing.expectEqualStrings("B", takeInputBatch(&pending)[0].text);
 }
 
 /// 距离组件定时更新或宿主退出还有多久，单位纳秒。没有期限时由窗口、文件监视或热重载叫醒。
@@ -424,8 +463,8 @@ pub fn main(init: std.process.Init) !void {
                     .f10 => if (k.modifiers.shift) {
                         keys.context = true;
                     },
-                    .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift }),
-                    .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift }),
+                    .home => try edits.append(gpa, .{ .key = .home, .shift = k.modifiers.shift, .word = k.modifiers.ctrl }),
+                    .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift, .word = k.modifiers.ctrl }),
                     .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
                     .delete => try edits.append(gpa, .{ .key = .delete, .word = k.modifiers.ctrl }),
                     .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),

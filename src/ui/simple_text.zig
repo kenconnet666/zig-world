@@ -53,6 +53,11 @@ const Glyph = struct {
     advance_em: f32,
 };
 
+/// 两个内置量宽实现逐码点累加。调用方换掉量宽函数时，沿用它测得的完整前缀，保留连字与字距调整。
+pub fn hasIndependentAdvances(backend: arrange.TextBackend) bool {
+    return backend.width_fn == SimpleText.widthFn or backend.width_fn == @import("headless.zig").FixedText.width;
+}
+
 pub const SimpleText = struct {
     gpa: std.mem.Allocator,
     library: *text.Library,
@@ -63,7 +68,9 @@ pub const SimpleText = struct {
     /// 字形表只追加。下标在扩容后仍有效，不同回退链选到同一字形时共用一份轮廓。
     picks: std.AutoHashMapUnmanaged(PickKey, u32) = .empty,
     glyphs: std.AutoArrayHashMapUnmanaged(GlyphKey, Glyph) = .empty,
-    /// 已选字体的 head 全局字形纵向边界（em）。按它剔除整行，保留伸出行框的上标、附加符号和下伸部。
+    /// 已选字体的 head 全局字形边界（em）。保留越过前进宽度的字形和附加符号。
+    min_x_em: f32 = 0,
+    max_x_em: f32 = 0,
     min_y_em: f32 = 0,
     max_y_em: f32 = 0,
     builder: gfx2d.path.Builder,
@@ -107,6 +114,8 @@ pub const SimpleText = struct {
                 const face = s.library.face(key.face).?;
                 const em: f32 = @floatFromInt(face.metrics.units_per_em);
                 entry.value_ptr.* = .{ .advance_em = @as(f32, @floatFromInt(face.hmetrics.advance(key.glyph))) / em };
+                s.min_x_em = @min(s.min_x_em, @as(f32, @floatFromInt(face.metrics.bbox[0])) / em);
+                s.max_x_em = @max(s.max_x_em, @as(f32, @floatFromInt(face.metrics.bbox[2])) / em);
                 s.min_y_em = @min(s.min_y_em, @as(f32, @floatFromInt(face.metrics.bbox[1])) / em);
                 s.max_y_em = @max(s.max_y_em, @as(f32, @floatFromInt(face.metrics.bbox[3])) / em);
             }
@@ -224,10 +233,16 @@ pub const SimpleText = struct {
         const clip = canvas.clip();
         const ink = canvas.mapRect(.{ .min = .{ 0, baseline - font_px * s.max_y_em }, .max = .{ 0, baseline - font_px * s.min_y_em } });
         if (clip.isEmpty() or ink.max[1] + 1 < clip.min[1] or ink.min[1] - 1 > clip.max[1]) return;
+        // 把裁剪框换回文字坐标。前进宽非负，越过右界后，余下的字形也不可能进入视口。
+        const left = (clip.min[0] - 1 - canvas.offset[0]) / canvas.scale - font_px * s.max_x_em;
+        const right = (clip.max[0] + 1 - canvas.offset[0]) / canvas.scale - font_px * s.min_x_em;
         var x = x0;
         var it = std.unicode.Utf8Iterator{ .bytes = line, .i = 0 };
         while (it.nextCodepoint()) |cp| {
+            if (x > right) break;
             const g = s.glyphFor(cp, slot) orelse continue;
+            defer x += g.glyph.advance_em * font_px;
+            if (x < left) continue;
             const f = s.library.face(g.key.face).?;
             const k = font_px / @as(f32, @floatFromInt(f.metrics.units_per_em));
             if (!g.glyph.loaded or g.glyph.generation != canvas.outlines.generation) {
@@ -244,7 +259,6 @@ pub const SimpleText = struct {
                 }
             }
             if (g.glyph.outline) |id| canvas.path(id, .{ .scale = .{ k, -k }, .translate = .{ x, baseline } }, color);
-            x += g.glyph.advance_em * font_px;
         }
     }
 };
@@ -272,6 +286,20 @@ test "文字绘制：裁剪外的行只量宽，平移回视口后生成中文�
     backend.draw(&canvas, "A中g", line, style, .black);
     try std.testing.expectEqual(0, canvas.outlines.bytes());
     try std.testing.expect(backend.width("A中g", style) > 20);
+    // 横向越界的字形不进路径库；平移后进入视野仍然会生成，负边距和缩放都由裁剪框换算。
+    canvas.pushScaleAbout(.{ 0, 0 }, 1.5);
+    const far: arrange.Box = .{ .x = -500, .y = 0, .w = 800, .h = 40 };
+    backend.draw(&canvas, "A中g", far, style, .black);
+    try std.testing.expectEqual(0, canvas.outlines.bytes());
+    canvas.pushOffset(.{ 500, 0 });
+    backend.draw(&canvas, "A中g", far, style, .black);
+    try std.testing.expectEqual(3, canvas.prims.items.len);
+    canvas.popTransform();
+    canvas.popTransform();
+    canvas.outline_budget = 0;
+    canvas.begin(160, 80);
+    backend.draw(&canvas, "A中g", .{ .x = 500, .y = 0, .w = 800, .h = 40 }, style, .black);
+    try std.testing.expectEqual(0, canvas.outlines.bytes());
     for (0..2) |_| {
         canvas.pushOffset(.{ 0, -500 });
         backend.draw(&canvas, "A中g", line, style, .black);

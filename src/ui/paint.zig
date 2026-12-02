@@ -58,25 +58,34 @@ fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").typ
     canvas.fillVector(&.{ .size = 2 * h, .cmds = &inner }, sq, bg, angle);
 }
 
-/// 记下可编辑文字各码点边界的字节偏移、x 和行顶（下一帧点击定位、上下移光标：`Core.textIndexAtPoint` 等）。
+/// 记下可编辑文字各字素边界的字节偏移、x 和行顶（下一帧点击定位、上下移光标：`Core.textIndexAtPoint` 等）。
 /// 单行时 lines 只有一行（整段文字）
 fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []const inline_flow.Line, line_h: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
     const a = (core.text_hit_arena orelse return).allocator();
-    var offsets: std.ArrayList(u32) = .empty;
-    var xs: std.ArrayList(f32) = .empty;
-    var ys: std.ArrayList(f32) = .empty;
+    // 先数边界，再按实数分配。交错扩容三个数组会在帧 arena 里留下每一轮的旧容量。
+    const additive = @import("simple_text.zig").hasIndependentAdvances(text);
+    var count = lines.len;
     for (lines) |ln| {
-        var i: usize = ln.start;
+        var it: @import("text").Graphemes = .{ .bytes = node.text[ln.start..ln.end] };
+        while (it.next() != null) count += 1;
+    }
+    const offsets = a.alloc(u32, count) catch return;
+    const xs = a.alloc(f32, count) catch return;
+    const ys = a.alloc(f32, count) catch return;
+    var index: usize = 0;
+    for (lines) |ln| {
+        var it: @import("text").Graphemes = .{ .bytes = node.text[ln.start..ln.end] };
+        var advance: f32 = 0;
         while (true) {
-            offsets.append(a, @intCast(i)) catch return;
-            xs.append(a, x0 + ln.x + text.width(node.text[ln.start..i], style)) catch return;
-            ys.append(a, y0 + ln.top) catch return;
-            if (i >= ln.end) break;
-            i += std.unicode.utf8ByteSequenceLength(node.text[i]) catch 1;
-            i = @min(i, ln.end);
+            offsets[index] = ln.start + @as(u32, @intCast(it.index));
+            xs[index] = x0 + ln.x + advance;
+            ys[index] = y0 + ln.top;
+            index += 1;
+            const cluster = it.next() orelse break;
+            advance = if (additive) advance + text.width(cluster, style) else text.width(it.bytes[0..it.index], style);
         }
     }
-    core.text_hits.put(a, node.id, .{ .offsets = offsets.items, .xs = xs.items, .ys = ys.items, .line_h = line_h }) catch {};
+    core.text_hits.put(a, node.id, .{ .offsets = offsets, .xs = xs, .ys = ys, .line_h = line_h }) catch {};
 }
 
 /// 行内排版容器里的可编辑文字（多行文本框）：按容器最终的内容宽再排一遍（和排版量高同一套折行），
@@ -92,7 +101,7 @@ fn paintEditableFlow(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Ar
     const cw = pb.w - pl.padding.left - pl.padding.right - pl.border.left - pl.border.right - pl.scrollbar_size.width;
     const style = arranged.text_style[i];
     var lines: std.ArrayList(inline_flow.Line) = .empty;
-    const items = [_]inline_flow.Item{.{ .text = .{ .text = node.text, .style = style } }};
+    const items = [_]inline_flow.Item{.{ .text = .{ .text = node.text, .style = style, .editable = true } }};
     _ = try inline_flow.flowLines(a, o.text, &items, arranged.text_style[p], cw + 0.5, arranged.text_style[p].alignment, null, &lines);
     const lo = @min(e.caret, e.anchor);
     const hi = @max(e.caret, e.anchor);
@@ -436,7 +445,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         }
 
         // 文字：只有没有子节点的节点显示自己的文字（有子节点的文字是标识）
-        if (arranged.text_leaf[i] and node.text.len > 0) draw_text: {
+        if (arranged.text_leaf[i] and (node.text.len > 0 or node.edit != null)) draw_text: {
             const content: Box = .{
                 .x = box.x + l.padding.left + l.border.left,
                 .y = box.y + l.padding.top + l.border.top,
@@ -461,17 +470,36 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 canvas.pushClip(clip);
             }
             defer if (truncate) canvas.popClip();
-            // 可编辑的文字：选区底色在文字下面，光标在上面；记下各码点边界的 x（单行）
+            // 可编辑的文字：选区底色在文字下面，光标在上面；记下各字素边界的 x（单行）
             if (node.edit) |e| {
                 const line = style.size * style.line_height;
                 const top = content.y + @max(0, (content.h - line) / 2);
-                const origin = if (style.alignment == .start) content.x else content.x + style.lineOffset(o.text.width(node.text, style));
+                const clip = gfx2d.Rect.xywh(content.x, content.y, content.w, content.h);
+                canvas.pushClip(clip);
+                defer canvas.popClip();
+                const total = o.text.width(node.text, style);
+                const caret = o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
+                const caret_width = @max(1, scale);
+                var origin = content.x + @max(0, style.lineOffset(total));
+                if (node.id != 0 and core.input.focused == node.id) {
+                    const view = core.state(@import("text_edit.zig").HorizontalView, node.id, .{});
+                    const span = @max(0, content.w - caret_width);
+                    var offset = std.math.clamp(view.offset * scale, 0, @max(0, total - span));
+                    if (caret < offset) offset = caret else if (caret > offset + span) offset = caret - span;
+                    view.offset = offset / scale;
+                    origin -= offset;
+                }
+                style.alignment_width = null;
+                draw_box.x = origin;
                 draw_box.y = top;
-                const xa = origin + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
-                const xc = origin + o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
-                if (e.anchor != e.caret) canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
+                draw_box.w = std.math.floatMax(f32) / 4;
+                const xc = origin + caret;
+                if (e.anchor != e.caret) {
+                    const xa = origin + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
+                    canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
+                }
                 o.text.draw(canvas, node.text, draw_box, style, text_color);
-                if (e.caret_visible) canvas.fillRect(.xywh(@round(xc), top, @max(1, scale), line), text_color, 0);
+                if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
                 recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else o.text.draw(canvas, displayed, draw_box, style, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
@@ -712,6 +740,22 @@ test "普通文字继承居中和右对齐，输入命中坐标与显示文字�
         try std.testing.expectApproxEqAbs(x, hit.xs[0], 0.01);
         try std.testing.expectApproxEqAbs(x + advance, hit.xs[2], 0.01);
     }
+}
+
+test "光标位置沿用自定义后端整段量宽，包括连字调整" {
+    var core: Core = .init(std.testing.allocator);
+    defer core.deinit();
+    _ = core.beginTextHits();
+    var backend = FixedText.backend;
+    backend.width_fn = struct {
+        fn width(_: *anyopaque, str: []const u8, _: arrange_mod.TextStyle) f32 {
+            const total: f32 = @floatFromInt(str.len * 10);
+            return if (std.mem.startsWith(u8, str, "fi")) total - 3 else total;
+        }
+    }.width;
+    const node: core_mod.Node = .{ .id = 1, .parent = core_mod.no_parent, .depth = 0, .component = "input", .part = "text", .text = "fit", .props = &.{} };
+    recordTextHit(&core, node, 0, 0, &.{.{ .start = 0, .end = 3, .top = 0, .height = 16, .x = 0 }}, 16, .{ .size = 16 }, backend);
+    try std.testing.expectEqualSlices(f32, &.{ 0, 10, 17, 27 }, core.text_hits.get(1).?.xs);
 }
 
 test "转圈：屏外停止请求动画，回到视口重新绘制，越出图标框的路径仍按整周判断" {
