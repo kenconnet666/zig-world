@@ -110,6 +110,8 @@ pub const Interaction = struct {
         arrow: [2]i2 = .{ 0, 0 },
         /// 程序发起的操作（读屏、自动化）：把焦点移到这个节点（显示焦点环）
         focus: u64 = 0,
+        /// 仅使目标在各层滚动区内可见，保留原焦点与选区。
+        reveal: u64 = 0,
         /// 点击这个节点（和键盘的 Enter 一样走 clicked）
         activate: u64 = 0,
         /// 给输入框设值（组件自己改它的文字，见 `Input.assign`）
@@ -264,7 +266,10 @@ pub const Interaction = struct {
             s.pressed = 0;
         }
         // 同浏览器：焦点移到（键盘、程序）滚动容器里看不见的节点时把它滚进视野（按下点出来的焦点不滚）
-        if (arranged) |*a| if (s.focused != 0 and s.focused != prev_focus and !press_started) revealFocused(core, a, s.focused);
+        if (arranged) |*a| {
+            if (s.focused != 0 and s.focused != prev_focus and !press_started) revealNode(core, a, s.focused);
+            if (keys.reveal != 0) revealNode(core, a, keys.reveal);
+        }
         var enter = keys.enter;
         // 键盘激活只对非文字框的焦点节点（文字框、数字框、可输入的下拉框自己处理 Enter、空格是字）：
         // 按角色认文字框、数字框，另外带编辑标记（可编辑的文字）的节点都算（输入选择框的输入区角色是 combobox）
@@ -313,11 +318,12 @@ pub const Interaction = struct {
 
 /// 把节点滚进各层滚动容器的视野（就近：只滚到刚好露出来，比容器还大时对齐起始边；同 scrollIntoView({ block: 'nearest' })），
 /// 到浮层的根为止。外层按内层滚过之后的位置算
-fn revealFocused(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
+fn revealNode(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
     const nodes = core.nodes.items;
     const i = for (nodes, 0..) |n, k| {
         if (n.id == id) break k;
     } else return;
+    if (arrange_mod.Arranged.isOverlayRoot(nodes[i].props)) return;
     var lo: [2]f32 = .{ a.boxes[i].x, a.boxes[i].y };
     var hi: [2]f32 = .{ a.boxes[i].x + a.boxes[i].w, a.boxes[i].y + a.boxes[i].h };
     var j = nodes[i].parent;
@@ -328,6 +334,8 @@ fn revealFocused(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
             const l = a.layouts[j];
             const view_lo: [2]f32 = .{ b.x + l.border.left, b.y + l.border.top };
             const view_hi: [2]f32 = .{ b.x + b.w - l.border.right, b.y + b.h - l.border.bottom };
+            const off = core.scrollOffset(nodes[j].id);
+            const limit = [2]f32{ l.scrollWidth(), l.scrollHeight() };
             var d: [2]f32 = .{ 0, 0 };
             inline for (0..2) |k| if (axes[k]) {
                 if (lo[k] < view_lo[k]) {
@@ -335,6 +343,8 @@ fn revealFocused(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
                 } else if (hi[k] > view_hi[k]) {
                     d[k] = @min(hi[k] - view_hi[k], lo[k] - view_lo[k]);
                 }
+                // 外层应按内层实际能滚动的距离继续定位。
+                d[k] = std.math.clamp(off[k] + d[k], 0, limit[k]) - off[k];
             };
             if (d[0] != 0 or d[1] != 0) {
                 core.scrollBy(nodes[j].id, d[0], d[1]);
@@ -900,6 +910,18 @@ test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹�
     try t.expectEqual(@as(f32, 126), c.scrollOffset(id)[1]);
     // 滚出可见范围的第一行：裁剪范围是容器，它的盒子在容器上方
     try t.expect(last.?.boxes[1].y + last.?.boxes[1].h <= last.?.clips[1].y);
+    // 无障碍树折叠了这个纯布局滚动区，单元格仍可请求滚入视野。
+    const access = @import("a11y.zig");
+    const tree = try access.Tree.create(t.allocator);
+    defer tree.release();
+    try access.build(tree, &c, &last.?, .{ 400, 300 }, it.focused);
+    const first = c.nodes.items[1].id;
+    try t.expect(tree.get(first).?.actions.scroll_into_view);
+    try t.expect(!tree.root().?.actions.scroll_into_view);
+    const revealed = it.next(&c, last, .{ .x = -1, .y = -1, .down = false, .was_down = false }, .{ .reveal = first }, 1);
+    try t.expectEqual(@as(f32, 0), c.scrollOffset(id)[1]);
+    try t.expectEqual(@as(u64, 0), revealed.focused);
+    try t.expectEqual(@as(u64, 0), revealed.clicked);
 }
 
 test "命中：悬停文字部件落到可交互的按钮上；按下、在同一个节点上松开才算点击" {

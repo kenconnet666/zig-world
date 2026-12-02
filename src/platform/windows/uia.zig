@@ -14,7 +14,7 @@
 //! - 调 UIA（发事件）时不拿锁：发事件时系统可能同步回调提供者，拿着锁会死锁；
 //! - 一个提供者对象同时实现几个接口，接口指针就是对象里对应虚表字段的地址，回调里用 `@fieldParentPtr` 找回对象。
 //!
-//! 还没做的（组件用到时再加）：Selection / SelectionItem、RangeValue、Text、ScrollItem、虚拟化的项、通知事件。
+//! 还没做的（组件用到时再加）：Selection / SelectionItem、RangeValue、Text、虚拟项的占位提供者、通知事件。
 const std = @import("std");
 const win = @import("win32.zig");
 const root = @import("../root.zig");
@@ -45,6 +45,7 @@ const IID_IRawElementProviderFragment = guid("f7063da8-8359-439c-9297-bbc5299a7d
 const IID_IRawElementProviderFragmentRoot = guid("620ce2a5-ab8f-40a9-86cb-de3c75599b58");
 const IID_IInvokeProvider = guid("54fcb24b-e18e-47a2-b4d3-eccbe77599a2");
 const IID_IValueProvider = guid("c7935180-6fb3-4201-b174-7df73adbf64a");
+const IID_IScrollItemProvider = guid("2360c714-4bf1-4b26-ba65-9b21316127eb");
 const IID_IToggleProvider = guid("56d00bd0-c4f4-433c-a836-1a52a57e0892");
 const IID_IExpandCollapseProvider = guid("d847d3a5-cab0-4a98-8c32-ecb45c59ad24");
 const IID_IGridProvider = guid("b17d6187-0907-464b-a168-0ef17a1572b1");
@@ -73,13 +74,15 @@ const Pattern = struct {
     const table: i32 = 10012;
     const table_item: i32 = 10013;
     const toggle: i32 = 10015;
+    const scroll_item: i32 = 10017;
 
     fn forInterface(id: win.GUID) ?i32 {
         inline for (.{
-            .{ IID_IInvokeProvider, invoke }, .{ IID_IValueProvider, value },
-            .{ IID_IToggleProvider, toggle }, .{ IID_IExpandCollapseProvider, expand_collapse },
-            .{ IID_IGridProvider, grid },     .{ IID_IGridItemProvider, grid_item },
-            .{ IID_ITableProvider, table },   .{ IID_ITableItemProvider, table_item },
+            .{ IID_IInvokeProvider, invoke },                  .{ IID_IValueProvider, value },
+            .{ IID_IScrollItemProvider, scroll_item },         .{ IID_IToggleProvider, toggle },
+            .{ IID_IExpandCollapseProvider, expand_collapse }, .{ IID_IGridProvider, grid },
+            .{ IID_IGridItemProvider, grid_item },             .{ IID_ITableProvider, table },
+            .{ IID_ITableItemProvider, table_item },
         }) |entry| if (std.meta.eql(id, entry[0])) return entry[1];
         return null;
     }
@@ -656,6 +659,8 @@ const ValueVtbl = extern struct {
     get_IsReadOnly: OutI32Fn,
 };
 
+const ScrollItemVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, ScrollIntoView: VoidFn };
+
 const ToggleVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Toggle: VoidFn, get_ToggleState: OutI32Fn };
 
 const ExpandVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Expand: VoidFn, Collapse: VoidFn, get_ExpandCollapseState: OutI32Fn };
@@ -704,6 +709,7 @@ const Provider = struct {
     root: *const RootVtbl = &root_vtbl,
     invoke: *const InvokeVtbl = &invoke_vtbl,
     value: *const ValueVtbl = &value_vtbl,
+    scroll_item: *const ScrollItemVtbl = &scroll_item_vtbl,
     toggle: *const ToggleVtbl = &toggle_vtbl,
     expand: *const ExpandVtbl = &expand_vtbl,
     grid: *const GridVtbl = &grid_vtbl,
@@ -809,6 +815,7 @@ const Provider = struct {
         const supported = switch (id) {
             Pattern.invoke => n.actions.click,
             Pattern.value => n.value != null,
+            Pattern.scroll_item => n.actions.scroll_into_view,
             Pattern.toggle => n.checked != .unset,
             Pattern.expand_collapse => n.expanded != .unset,
             Pattern.grid => n.grid != null,
@@ -822,6 +829,7 @@ const Provider = struct {
         return switch (id) {
             Pattern.invoke => p.iface("invoke"),
             Pattern.value => p.iface("value"),
+            Pattern.scroll_item => p.iface("scroll_item"),
             Pattern.toggle => p.iface("toggle"),
             Pattern.expand_collapse => p.iface("expand"),
             Pattern.grid => p.iface("grid"),
@@ -920,7 +928,7 @@ const Provider = struct {
         };
         const disabled = n.disabled;
         r.tree.release();
-        if (disabled) return UIA_E_ELEMENTNOTENABLED;
+        if (disabled and action != .scroll_into_view) return UIA_E_ELEMENTNOTENABLED;
         if (!supported) return UIA_E_NOTSUPPORTED;
         const s = p.hub.currentSink() orelse return UIA_E_ELEMENTNOTAVAILABLE;
         const e: root.Event = .{ .accessibility_action = .{ .target = p.id, .action = action } };
@@ -1065,6 +1073,10 @@ const Provider = struct {
     }
 
     /// 切换和点击是一回事（界面按自己的逻辑改状态，新状态随下一棵树回来）
+    fn scrollIntoView(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return of("scroll_item", this).request(.scroll_into_view);
+    }
+
     fn toggleFn(this: *anyopaque) callconv(.winapi) win.HRESULT {
         return of("toggle", this).request(.click);
     }
@@ -1244,6 +1256,7 @@ const Provider = struct {
     };
     const invoke_vtbl: InvokeVtbl = .{ .QueryInterface = Unknown("invoke").qi, .AddRef = Unknown("invoke").addRef, .Release = Unknown("invoke").release, .Invoke = invokeFn };
     const value_vtbl: ValueVtbl = .{ .QueryInterface = Unknown("value").qi, .AddRef = Unknown("value").addRef, .Release = Unknown("value").release, .SetValue = setValue, .get_Value = getValue, .get_IsReadOnly = isReadOnly };
+    const scroll_item_vtbl: ScrollItemVtbl = .{ .QueryInterface = Unknown("scroll_item").qi, .AddRef = Unknown("scroll_item").addRef, .Release = Unknown("scroll_item").release, .ScrollIntoView = scrollIntoView };
     const toggle_vtbl: ToggleVtbl = .{ .QueryInterface = Unknown("toggle").qi, .AddRef = Unknown("toggle").addRef, .Release = Unknown("toggle").release, .Toggle = toggleFn, .get_ToggleState = toggleStateFn };
     const expand_vtbl: ExpandVtbl = .{ .QueryInterface = Unknown("expand").qi, .AddRef = Unknown("expand").addRef, .Release = Unknown("expand").release, .Expand = expandFn, .Collapse = collapseFn, .get_ExpandCollapseState = expandStateFn };
 };

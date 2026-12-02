@@ -226,7 +226,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
   前后两棵树的差别变成焦点、属性、结构事件；读屏的点击 / 聚焦 / 设值变成 accessibility_action 事件，界面当普通输入（Keys.activate / focus / assign）。
   用系统的 UI Automation 客户端（Windows PowerShell 的 UIAutomationClient）对演示实测：列出的控件和界面一致，
   Invoke「保存」后文字变「已保存 1 次」，SetValue 把输入框改成「花岗岩」，边框是屏幕坐标。
-  静态合并格和行列标题由坐标关联，定高虚拟表可按逻辑行号取得离屏数据。Selection、RangeValue、Text、ScrollItem 仍待接入。
+  静态合并格和行列标题由坐标关联，定高虚拟表可按逻辑行号取得离屏数据。可滚动容器的后代支持 ScrollItem，系统可将目标滚入嵌套视口并保留键盘焦点。Selection、RangeValue、Text 仍待接入。
 - [x] 排版基准（`zig build bench-layout -Doptimize=ReleaseFast`，典型列表行：图标 + 伸缩标题 + 次要文字 + 按钮，都有固有尺寸）：
   缓存跨帧保留、每帧一行变了：1000 个节点 0.105 ms、1 万个 1.07 ms（含取整）；冷缓存从头排：1000 个 2.2 ms、1 万个 21 ms
   （每个容器平均被量 6.5 次、叶子 7 次，是弹性算法本身的多遍测量；Taffy 自己的基准树没有固有尺寸、不可直接比）。

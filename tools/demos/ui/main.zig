@@ -383,7 +383,7 @@ pub fn main(init: std.process.Init) !void {
                     .click, .set_expanded => keys.activate = r.target,
                     .focus => keys.focus = r.target,
                     .set_value => |v| keys.assign = .{ .target = r.target, .text = v },
-                    .scroll_into_view => {},
+                    .scroll_into_view => keys.reveal = r.target,
                     .scroll_to_y => |offset| u.core.scrollTo(r.target, 1, offset),
                 },
                 .pointer_moved => |p| {

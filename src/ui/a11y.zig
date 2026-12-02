@@ -31,14 +31,14 @@ pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: 
     // 主内容：顶层节点（浮层的根另外按层挂）；有模态浮层时主内容和更低的浮层都不进
     const modal_layer: ?t.Layer = if (arranged.modal) |m| arranged.layers[m] else null;
     if (modal_layer == null) {
-        for (nodes, 0..) |n, i| if (n.parent == core_mod.no_parent and !Arranged.isOverlayRoot(n.props)) try b.visit(@intCast(i), 0, false);
+        for (nodes, 0..) |n, i| if (n.parent == core_mod.no_parent and !Arranged.isOverlayRoot(n.props)) try b.visit(@intCast(i), 0, false, false);
     }
     // 浮层：按层从下到上，同层按先序；模态那一层里只留模态浮层和画在它上面的（先序在它后面的）
     inline for (.{ t.Layer.raised, t.Layer.overlay, t.Layer.top }) |layer| {
         if (modal_layer == null or @backingInt(layer) >= @backingInt(modal_layer.?)) {
             for (nodes, 0..) |n, i| if (Arranged.isOverlayRoot(n.props) and n.props.layout.layer == layer) {
                 if (modal_layer != null and layer == modal_layer.? and i < arranged.modal.?) continue;
-                try b.visit(@intCast(i), 0, false);
+                try b.visit(@intCast(i), 0, false, false);
             };
         }
     }
@@ -117,7 +117,7 @@ const Builder = struct {
     /// 节点下标 → 它在树里的下标（没进树是 none）
     included: []u32,
 
-    fn visit(b: *Builder, i: u32, parent: u32, pruned: bool) error{OutOfMemory}!void {
+    fn visit(b: *Builder, i: u32, parent: u32, pruned: bool, can_reveal: bool) error{OutOfMemory}!void {
         const nodes = b.core.nodes.items;
         const n = &nodes[i];
         const d = n.props;
@@ -130,7 +130,7 @@ const Builder = struct {
         const semantic = role != .generic or d.a11y.label != null or focusable or live;
         // 静态文字已经并进了父节点的名字
         if (pruned and role == .text) return;
-        if (!semantic) return b.visitChildren(i, parent, pruned);
+        if (!semantic) return b.visitChildren(i, parent, pruned, can_reveal);
 
         const box = b.a.boxes[i];
         const visible = arrange_mod.intersect(box, b.a.clips[i]);
@@ -172,10 +172,11 @@ const Builder = struct {
             .click = !disabled and !editable_text and activatable,
             .set_value = !disabled and (n.value_writable orelse editable_text),
             .set_expanded = !disabled and d.a11y.expanded != .unset,
+            .scroll_into_view = can_reveal,
         };
         const this = try b.tr.add(parent, node);
         b.included[i] = this;
-        try b.visitChildren(i, this, pruned or namesFromContent(role));
+        try b.visitChildren(i, this, pruned or namesFromContent(role), can_reveal);
         if (role == .table or role == .grid) {
             if (d.layout.tracks != .unset) try b.staticGrid(i, this) else try b.rowGrid(i, this);
         }
@@ -258,11 +259,14 @@ const Builder = struct {
     }
 
     /// 文档流里的孩子（浮层的根另外挂）
-    fn visitChildren(b: *Builder, i: u32, parent: u32, pruned: bool) error{OutOfMemory}!void {
+    fn visitChildren(b: *Builder, i: u32, parent: u32, pruned: bool, can_reveal: bool) error{OutOfMemory}!void {
         const nodes = b.core.nodes.items;
+        const axes = Arranged.scrollAxes(nodes[i].props);
+        const layout = b.a.layouts[i];
+        const child_reveal = can_reveal or (axes[0] and layout.scrollWidth() > 0) or (axes[1] and layout.scrollHeight() > 0);
         for (nodes[i + 1 ..], i + 1..) |c, j| {
             if (c.depth <= nodes[i].depth) break;
-            if (c.parent == i and !Arranged.isOverlayRoot(c.props)) try b.visit(@intCast(j), parent, pruned);
+            if (c.parent == i and !Arranged.isOverlayRoot(c.props)) try b.visit(@intCast(j), parent, pruned, child_reveal);
         }
     }
 
