@@ -139,7 +139,8 @@ pub fn build(b: *std.Build) void {
     demo_options.addOption(bool, "hot", hot_demo);
     demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
     const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit) });
-    _ = c.run("run-ui-demo", c.exe("ui-demo", c.module("tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("hot", hot), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) })), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
+    const demo_host = c.lib("ui-demo", "tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("hot", hot), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) }, "只跑桌面文档宿主的输入事件测试").module;
+    _ = c.run("run-ui-demo", c.exe("ui-demo", demo_host), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
     // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）。插件每次编成功后打印一行
     // `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：实测自己编的 exe 每次起进程 200～370 ms
     const demo_plugin = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = c.module("tools/demos/ui/plugin.zig", &.{ imp("kit", kit), imp("hot", hot), imp("panel", demo_panel) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });

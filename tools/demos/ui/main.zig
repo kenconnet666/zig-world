@@ -125,6 +125,51 @@ fn cursorOf(c: ui.Cursor) platform.Cursor {
     };
 }
 
+/// 输入法确定的文字与普通键入共用编辑通道；选词期间的按键留给输入法。
+const ImeInput = struct {
+    active: bool = false,
+
+    fn consume(s: *ImeInput, e: platform.Event, typed_bytes: *std.ArrayList(u8), gpa: std.mem.Allocator) !bool {
+        switch (e) {
+            .ime => |ime| {
+                switch (ime) {
+                    .start, .preedit => s.active = true,
+                    .commit => |committed| try typed_bytes.appendSlice(gpa, committed),
+                    .end => s.active = false,
+                }
+                return true;
+            },
+            .key => |k| return !k.key.isModifier() and (s.active or k.vk == 0xE5), // VK_PROCESSKEY
+            .focused => |focused| if (!focused) {
+                s.active = false;
+            },
+            else => {},
+        }
+        return false;
+    }
+};
+
+test "文档宿主：组字的回车不提交控件，确定文字只交一次，取消和失焦清掉组字状态" {
+    const gpa = std.testing.allocator;
+    var typed_bytes: std.ArrayList(u8) = .empty;
+    defer typed_bytes.deinit(gpa);
+    var ime: ImeInput = .{};
+    const enter: platform.Event = .{ .key = .{ .key = .enter, .pressed = true, .repeat = false, .modifiers = .{} } };
+    _ = try ime.consume(.{ .ime = .start }, &typed_bytes, gpa);
+    _ = try ime.consume(.{ .ime = .{ .preedit = .{ .text = "zhong", .cursor = 5 } } }, &typed_bytes, gpa);
+    try std.testing.expect(try ime.consume(enter, &typed_bytes, gpa));
+    try std.testing.expectEqual(0, typed_bytes.items.len);
+    _ = try ime.consume(.{ .ime = .{ .commit = "中" } }, &typed_bytes, gpa);
+    _ = try ime.consume(.{ .ime = .end }, &typed_bytes, gpa);
+    try std.testing.expect(!(try ime.consume(enter, &typed_bytes, gpa)));
+    _ = try ime.consume(.{ .ime = .start }, &typed_bytes, gpa);
+    _ = try ime.consume(.{ .ime = .end }, &typed_bytes, gpa);
+    try std.testing.expectEqualStrings("中", typed_bytes.items);
+    _ = try ime.consume(.{ .ime = .start }, &typed_bytes, gpa);
+    _ = try ime.consume(.{ .focused = false }, &typed_bytes, gpa);
+    try std.testing.expect(!ime.active);
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
@@ -220,6 +265,7 @@ pub fn main(init: std.process.Init) !void {
     var frame_count: u64 = 0;
     var running = true;
     var shift_held = false;
+    var ime_input: ImeInput = .{};
     while (running) {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
@@ -230,6 +276,7 @@ pub fn main(init: std.process.Init) !void {
         var keys: ui.Interaction.Keys = .{};
         hotkeys.clearRetainingCapacity();
         for (w.poll()) |e| {
+            if (try ime_input.consume(e, &typed, gpa)) continue;
             // 快捷键（命令面板的 Ctrl+K）：带 Ctrl / Alt 的字母、数字键另记一份，编辑键照常交给输入框
             if (e == .key and e.key.pressed and (e.key.modifiers.ctrl or e.key.modifiers.alt)) if (hotkeyChar(e.key.key)) |c|
                 try hotkeys.append(gpa, .{ .key = c, .ctrl = e.key.modifiers.ctrl, .shift = e.key.modifiers.shift, .alt = e.key.modifiers.alt });
