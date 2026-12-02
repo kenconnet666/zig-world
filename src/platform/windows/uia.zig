@@ -89,6 +89,9 @@ const Prop = struct {
     const live_setting: i32 = 30135;
     const landmark_type: i32 = 30157;
     /// 标题级别：HeadingLevel_None 80050，1～9 级是 80051～80059
+    const position_in_set: i32 = 30152;
+    const size_of_set: i32 = 30153;
+    const level: i32 = 30154;
     const heading_level: i32 = 30173;
     const localized_landmark_type: i32 = 30158;
 };
@@ -369,6 +372,10 @@ pub const Hub = struct {
                 if (o.focusable != n.focusable) h.propertyChanged(u.id, Prop.is_keyboard_focusable, .boolean(o.focusable), .boolean(n.focusable));
                 if (o.required != n.required) h.propertyChanged(u.id, Prop.is_required_for_form, .boolean(o.required), .boolean(n.required));
                 if (o.invalid != n.invalid) h.propertyChanged(u.id, Prop.is_data_valid_for_form, .boolean(!o.invalid), .boolean(!n.invalid));
+                if (o.position_in_set != n.position_in_set) h.propertyChanged(u.id, Prop.position_in_set, optInt(o.position_in_set), optInt(n.position_in_set));
+                if (o.size_of_set != n.size_of_set) h.propertyChanged(u.id, Prop.size_of_set, optInt(o.size_of_set), optInt(n.size_of_set));
+                if (o.hierarchy_level != n.hierarchy_level) h.propertyChanged(u.id, Prop.level, optInt(o.hierarchy_level), optInt(n.hierarchy_level));
+                if (o.level != n.level) h.propertyChanged(u.id, Prop.heading_level, headingLevel(o.level), headingLevel(n.level));
                 if (o.busy != n.busy) h.propertyChanged(u.id, Prop.item_status, itemStatus(o.busy), itemStatus(n.busy));
                 if (toggleState(o)) |a| if (toggleState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.toggle_state, .int(a), .int(b));
                 if (expandState(o)) |a| if (expandState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.expand_state, .int(a), .int(b));
@@ -401,6 +408,14 @@ pub const Hub = struct {
         _ = if (id == model.root_id) UiaRaiseStructureChangedEvent(p.iface("simple"), StructureChangeType_ChildrenInvalidated, null, 0) else UiaRaiseStructureChangedEvent(p.iface("simple"), StructureChangeType_ChildrenInvalidated, &rid, rid.len);
     }
 };
+
+fn optInt(value: ?i32) VARIANT {
+    return if (value) |v| .int(v) else .empty;
+}
+
+fn headingLevel(level: u3) VARIANT {
+    return if (level > 0) .int(80050 + @as(i32, level)) else .empty;
+}
 
 fn optString(s: ?[]const u8) VARIANT {
     return if (s) |x| .string(x) else .empty;
@@ -665,7 +680,10 @@ const Provider = struct {
         return switch (id) {
             Prop.control_type => .int(controlType(n.role)),
             Prop.landmark_type => if (landmark(n.role)) |l| .int(l.type) else .empty,
-            Prop.heading_level => if (n.level > 0) .int(80050 + @as(i32, n.level)) else .empty,
+            Prop.heading_level => headingLevel(n.level),
+            Prop.position_in_set => optInt(n.position_in_set),
+            Prop.size_of_set => optInt(n.size_of_set),
+            Prop.level => optInt(n.hierarchy_level),
             Prop.localized_landmark_type => if (landmark(n.role)) |l| (if (l.name) |s| .string(s) else .empty) else .empty,
             Prop.name => if (n.name.len > 0) .string(n.name) else .empty,
             Prop.help_text => if (n.description.len > 0) .string(n.description) else .empty,

@@ -267,6 +267,11 @@ pub const A11y = struct {
     value_text: ?[]const u8 = null,
     /// 标题的级别（角色是 heading 时）
     level: t.Level = .unset,
+    /// 整个集合中的序号（从 1 起）、同级总数；虚拟列表包括尚未建界面的各项。
+    position_in_set: ?i32 = null,
+    size_of_set: ?i32 = null,
+    /// 树项的深度，从 1 起；和限于 1～6 的标题级别分别存储。
+    hierarchy_level: ?i32 = null,
 };
 
 /// 动画；减少动效时内核把时长当 instant

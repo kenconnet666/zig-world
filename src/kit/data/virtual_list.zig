@@ -60,7 +60,10 @@ pub const VirtualList = struct {
         const i = list.next_index;
         list.next_index += 1;
         _ = list.el.core.key(i);
-        return .{ .index = i, .el = list.el.childWith(.row, "", &.{ .raw = .{ .height_px = list.row_height } }) };
+        return .{ .index = i, .el = list.el.childWith(.row, "", &.{
+            .raw = .{ .height_px = list.row_height },
+            .a11y = .{ .position_in_set = @intCast(@min(i + 1, std.math.maxInt(i32))), .size_of_set = @intCast(@min(list.count, std.math.maxInt(i32))) },
+        }) };
     }
 
     pub fn end(list: *VirtualList) void {
@@ -139,6 +142,8 @@ test "定高虚拟列表：两倍缩放滚到末行，只构建可见行和缓�
     try std.testing.expectEqual(10_000, d.stop);
     const row = try h.get(.{ .component = "virtual_list", .part = "row" });
     try std.testing.expectEqual(ui.Role.listitem, row.node.props.a11y.role);
+    try std.testing.expectEqual(@as(i32, 9994), row.node.props.a11y.position_in_set.?);
+    try std.testing.expectEqual(@as(i32, 10_000), row.node.props.a11y.size_of_set.?);
     try std.testing.expectEqual(@as(f32, 40), row.box.h);
     d.count = 2;
     try h.frame();

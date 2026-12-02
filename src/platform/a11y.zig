@@ -43,6 +43,9 @@ pub const Node = struct {
     value: ?[]const u8 = null,
     /// 标题的级别 1～6（0 是不是标题）
     level: u3 = 0,
+    position_in_set: ?i32 = null,
+    size_of_set: ?i32 = null,
+    hierarchy_level: ?i32 = null,
     /// 窗口客户区里的边框（物理像素）
     bounds: Rect,
     /// 裁掉祖先（滚动容器等）以外后看得见的部分
@@ -225,7 +228,8 @@ fn changed(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *con
         .bounds = !std.meta.eql(o.bounds, n.bounds) or !std.meta.eql(o.visible, n.visible),
         .state = o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
             o.selected != n.selected or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
-            o.busy != n.busy or o.live != n.live or o.actions != n.actions,
+            o.busy != n.busy or o.live != n.live or o.actions != n.actions or o.level != n.level or
+            o.position_in_set != n.position_in_set or o.size_of_set != n.size_of_set or o.hierarchy_level != n.hierarchy_level,
         .children = !sameChildren(old_tree, o, new_tree, n),
     };
 }

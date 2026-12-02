@@ -262,6 +262,8 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             hash: u64,
             depth: u16,
             parent: ?u32,
+            position: u32,
+            visible_children: u32 = 0,
             expandable: bool,
             expanded: bool,
             loading: bool,
@@ -274,6 +276,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
         in: *Internal,
         m: Props,
         rows: []Row,
+        root_count: u32 = 0,
         start: usize = 0,
         stop: usize = 0,
         next_i: usize = 0,
@@ -318,12 +321,14 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             const f = s.m.filter orelse "";
             s.filtering = f.len > 0;
             s.fixed_open = s.filtering or (s.m.expand_all orelse false);
-            for (items) |*node| _ = s.visit(&list, node, 0, null, f);
+            for (items) |*node| {
+                if (s.visit(&list, node, 0, null, s.root_count + 1, f)) s.root_count += 1;
+            }
             s.rows = list.items;
         }
 
         /// 放进这个节点（和展开的子孙）；过滤时它和子孙都不匹配就撤掉，返回留下了没有
-        fn visit(s: *Self, list: *std.ArrayList(Row), node: *const T, depth: u16, parent: ?u32, f: []const u8) bool {
+        fn visit(s: *Self, list: *std.ArrayList(Row), node: *const T, depth: u16, parent: ?u32, position: u32, f: []const u8) bool {
             const a = s.g.core.arena();
             const key = A.key(node);
             const kids = childrenOf(node);
@@ -339,16 +344,17 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 .hash = hashKey(key),
                 .depth = depth,
                 .parent = parent,
+                .position = position,
                 .expandable = expandable,
                 .expanded = expanded,
                 .loading = s.state.loading.has(key),
                 .matched = matched,
             }) catch return false;
-            var any = false;
             if (expanded) if (kids) |c| for (c) |*child| {
-                if (s.visit(list, child, depth + 1, index, f)) any = true;
+                const child_position = list.items[index].visible_children + 1;
+                if (s.visit(list, child, depth + 1, index, child_position, f)) list.items[index].visible_children = child_position;
             };
-            if (s.filtering and !matched and !any) {
+            if (s.filtering and !matched and list.items[index].visible_children == 0) {
                 list.shrinkRetainingCapacity(index);
                 return false;
             }
@@ -571,6 +577,9 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 }
             };
             var d: ui.KitDiv = .{ .a11y = .{
+                .hierarchy_level = @as(i32, r.depth) + 1,
+                .position_in_set = @intCast(@min(r.position, std.math.maxInt(i32))),
+                .size_of_set = @intCast(@min(if (r.parent) |p| s.rows[p].visible_children else s.root_count, std.math.maxInt(i32))),
                 .expanded = if (r.expandable) (if (r.expanded) .yes else .no) else .unset,
                 .selected = if (sel_mode == .none) .unset else if (selected) .yes else .no,
                 .checked = if (!checkable) .unset else switch (checked) {
@@ -849,6 +858,10 @@ test "树：勾选父子联动、半选；过滤留下匹配的和上级、匹�
     var h = harness(&g, &d);
     const t = std.testing;
     try h.frame();
+    const neighbor = (try h.get(.{ .component = "tree", .part = "item", .text = "nb" })).node.props.a11y;
+    try t.expectEqual(@as(i32, 3), neighbor.hierarchy_level.?);
+    try t.expectEqual(@as(i32, 2), neighbor.position_in_set.?);
+    try t.expectEqual(@as(i32, 2), neighbor.size_of_set.?);
     // hz 勾上：zj 半选、east 半选
     try t.expectEqual(ui.Tri.mixed, (try h.get(.{ .component = "tree", .part = "item", .text = "zj" })).node.props.a11y.checked);
     try t.expectEqual(ui.Tri.mixed, (try h.get(.{ .component = "tree", .part = "item", .text = "east" })).node.props.a11y.checked);
@@ -866,6 +879,11 @@ test "树：勾选父子联动、半选；过滤留下匹配的和上级、匹�
     try h.frame();
     try t.expectEqual(@as(usize, 2), h.count(.{ .component = "tree", .part = "item" }));
     try t.expectEqual(ui.Weight.semibold, (try h.get(.{ .component = "tree", .part = "label", .nth = 1 })).node.props.text.weight);
+    const match = (try h.get(.{ .component = "tree", .part = "item", .text = "gz" })).node.props.a11y;
+    const parent = (try h.get(.{ .component = "tree", .part = "item", .text = "south" })).node.props.a11y;
+    try t.expectEqual(@as(i32, 2), match.hierarchy_level.?);
+    try t.expectEqual(@as(i32, 1), parent.size_of_set.?);
+    try t.expectEqual(@as(i32, 1), parent.position_in_set.?);
     d.o.filter = "xyz";
     try h.frame();
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "empty", .part = "description", .text = "没有匹配的节点" }));
@@ -893,6 +911,7 @@ test "树：虚拟滚动只建看得见的行，前后是占位" {
     try h.frame();
     const rows = h.count(.{ .component = "tree", .part = "item" });
     try t.expect(rows < 30);
+    try t.expectEqual(@as(i32, 2000), (try h.get(.{ .role = .treeitem })).node.props.a11y.size_of_set.?);
     const root = try h.get(.{ .component = "tree", .part = "root" });
     try t.expectApproxEqAbs(@as(f32, 300), root.box.h, 0.5);
     try h.scroll(.{ .component = "tree", .part = "root" }, 100);

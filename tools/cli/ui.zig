@@ -185,6 +185,9 @@ const A11y = struct {
         try w.splatByteAll(' ', 2 * depth);
         try w.print("{t}「{s}」", .{ n.role, n.name });
         if (n.description.len != 0) try w.print(" 说明「{s}」", .{n.description});
+        inline for (.{ "position_in_set", "size_of_set", "hierarchy_level" }) |field| {
+            if (@field(n, field)) |value| try w.print(" {s}={d}", .{ field, value });
+        }
         if (n.isLive()) try w.print(" live={t}", .{n.live});
         if (n.value) |v| {
             try w.print(" 值「{s}」", .{v});
