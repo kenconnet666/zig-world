@@ -36,11 +36,23 @@ pub fn indexOfValue(comptime T: type, items: []const Option(T), v: T) ?usize {
     return null;
 }
 
+/// 选项匹配搜索词吗：文字包含它（忽略 ASCII 大小写）；with_description 时说明包含也算（按编号搜：编号放在说明里）
+pub fn matches(comptime T: type, it: Option(T), query: []const u8, with_description: bool) bool {
+    if (query.len == 0 or std.ascii.findIgnoreCase(it.label, query) != null) return true;
+    if (with_description) if (it.description) |d| return std.ascii.findIgnoreCase(d, query) != null;
+    return false;
+}
+
 /// 显示顺序：搜索词过滤后，没有分组的在前、各组按第一次出现的顺序、组内保持原顺序（同对面 list-state 的 grouped）
 pub fn displayOrder(comptime T: type, a: std.mem.Allocator, items: []const Option(T), query: []const u8) []usize {
+    return displayOrderWith(T, a, items, query, false);
+}
+
+/// 同 displayOrder，with_description 时说明匹配也留下
+pub fn displayOrderWith(comptime T: type, a: std.mem.Allocator, items: []const Option(T), query: []const u8, with_description: bool) []usize {
     var shown: std.ArrayList(usize) = .empty;
     for (items, 0..) |it, i| {
-        if (query.len == 0 or std.ascii.findIgnoreCase(it.label, query) != null) shown.append(a, i) catch @panic("OOM");
+        if (matches(T, it, query, with_description)) shown.append(a, i) catch @panic("OOM");
     }
     var out = std.ArrayList(usize).initCapacity(a, shown.items.len) catch @panic("OOM");
     for (shown.items) |i| if (items[i].group == null) out.appendAssumeCapacity(i);

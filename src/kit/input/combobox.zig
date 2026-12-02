@@ -1,0 +1,423 @@
+//! 输入选择（WAI-ARIA 的 editable combobox）：边输入边筛选的下拉框，选项多时先打几个字缩小范围；可以远程搜索，
+//! 也可以允许输入选项之外的文字。对照 vue-tsx-pro input/select/Combobox。
+//!
+//!   _ = g.combobox("城市", &app.city, &cities, .{ .clearable = true, .placeholder = "输入或选择" });  // city: ?[]const u8
+//!   const r = g.combobox("成员", &app.user, results, .{ .input_text = &app.keyword, .filter = false, .loading = busy });
+//!   if (r.text_changed) request(app.keyword.items);      // 远程搜索：调用方按输入的文字换选项
+//!
+//! 值是 `*T` 或 `*?T`，选项是 `kit.ListOption(T)`（同 Select）。焦点一直在输入框里：
+//! - 打字：打开列表、按输入过滤（文字或说明包含它，忽略 ASCII 大小写）、高亮第一项；filter = false 时不过滤（调用方按文字换选项）。
+//! - ↓ / ↑ 打开（高亮已选的）；打开时 ↑↓、Page Up / Down 移动高亮（Home / End 照常移光标），Enter 选中、把文字填进来并关闭；
+//!   Esc 关闭，已经关闭时清空输入和选择。点展开按钮开关列表（焦点留在输入框）。
+//! - 失焦：关闭；文字不是选项时恢复成已选项的文字（清空了就是不选）；allow_custom_value 时保留文字、值变成 null。
+//! - 调用方改了值：输入框跟着显示它的文字（正在输入时不打断）。
+//! 外观同对面：外壳是输入框（样式、尺寸、圆角、只读、出错、不可用同 TextField），右端清空按钮和展开箭头；
+//! 弹层同 Select（不窄于外壳、最高到视口剩余的空间），里面是嵌入的 Listbox。在 Field 里时沿用它的出错、不可用、只读。
+//!
+//! 和 vue-tsx-pro 的不同：远程搜索不内置 load（防抖和中止由调用方做，返回值的 text_changed 告诉他输入变了）；
+//! 自定义匹配是“文字或说明包含”（把编号、别名放在说明里），不接函数；没有原生表单提交（name）。
+//! 未做（记下）：输入法组合期间不过滤、忽略重音和拼音匹配、hideEmpty、结果数的读屏播报。
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("../root.zig");
+const Gui = kit.Gui;
+const icon_mod = @import("../base/icon.zig");
+const button = @import("../base/button.zig");
+const text_field = @import("text_field.zig");
+const field_mod = @import("field.zig");
+const options = @import("options.zig");
+const listbox = @import("listbox.zig");
+const Option = options.Option;
+
+pub const Part = enum {
+    root,
+    icon,
+    input,
+    clear,
+    /// 展开箭头（点了开关列表）
+    toggle,
+    panel,
+    pub const component = "combobox";
+};
+
+pub const Variant = text_field.Variant;
+pub const Size = text_field.Size;
+pub const Look = struct { variant: Variant = .surface, size: Size = .inherit, radius: ui.Radius = .md, readonly: bool = false, invalid: bool = false };
+
+pub const Own = struct {
+    placeholder: ?[]const u8 = null,
+    clearable: ?bool = null,
+    disabled: ?bool = null,
+    readonly: ?bool = null,
+    invalid: ?bool = null,
+    variant: ?Variant = null,
+    size: ?Size = null,
+    radius: ?ui.Radius = null,
+    /// 前置图标
+    icon: ?*const ui.Vector = null,
+    /// 没有选项时列表里的说明；输入了文字时默认“没有匹配的选项”
+    empty: ?[]const u8 = null,
+    /// 允许输入选项里没有的文字：失焦时保留，值变成 null
+    allow_custom_value: ?bool = null,
+    /// 按输入本地过滤（默认开）；false 时调用方按文字换选项（远程搜索）
+    filter: ?bool = null,
+    /// 显示展开按钮（默认显示）
+    show_toggle: ?bool = null,
+    /// 加载中：列表里是几行骨架
+    loading: ?bool = null,
+    /// 输入框里的文字放在这里（调用方要读、要清空时给）；不给时组件自己存
+    input_text: ?*std.ArrayList(u8) = null,
+};
+
+pub const docs = .{
+    .placeholder = "空的时候显示的提示",
+    .clearable = "有内容时显示清空按钮（清空文字和选择）",
+    .disabled = "不可用",
+    .readonly = "只读：能聚焦、能看，不能输入、不能打开",
+    .invalid = "校验未通过：危险色描边和焦点环",
+    .variant = "样式：surface 表面色加描边（默认），soft 浅色底没有描边",
+    .size = "字号档位，输入框和弹层随之缩放；inherit 跟着上下文",
+    .radius = "圆角，默认 md",
+    .icon = "前置图标",
+    .empty = "没有选项时列表里的说明；输入了文字时默认“没有匹配的选项”",
+    .allow_custom_value = "允许输入选项里没有的文字：失焦时保留，值变成 null、文字在 text 里",
+    .filter = "按输入本地过滤（文字或说明包含输入的文字）；false 时调用方按文字换选项（远程搜索）",
+    .show_toggle = "显示展开按钮（默认显示）；选项少、主要靠输入时可以去掉",
+    .loading = "加载中：列表里是几行骨架",
+    .input_text = "输入框里的文字放在这里（调用方要读、要清空时给）；不给时组件自己存",
+};
+
+pub const managed = .{ .input = .{ .a11y = .{ .role, .label, .value_text, .expanded } } };
+pub const sub = .{ .clear = button };
+pub const Props = ui.PropsOf(@This());
+
+const tf = text_field.recipe;
+
+pub const recipe: ui.Recipe(Part, Look) = .{
+    .base = .{
+        .root = tf.base.root,
+        .icon = tf.base.icon,
+        .input = blk: {
+            var d = tf.base.input;
+            d.a11y.role = .combobox;
+            break :blk d;
+        },
+        .clear = tf.base.clear,
+        // 展开箭头：次要色、可点；按下时焦点留在输入框（对面 pointerdown preventDefault）
+        .toggle = blk: {
+            var d = icon_mod.box;
+            d.look.foreground = .text_muted;
+            d.input.cursor = .pointer;
+            d.input.focus_on_press = .off;
+            break :blk d;
+        },
+        // 弹层同 Select：浮起的表面、竖排、裁掉溢出；按在上面焦点不动
+        .panel = kit.select.recipe.base.panel,
+    },
+    .variants = .{
+        .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
+        .size = ui.axisTable(Part, .root, "text", "size", Size),
+        .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
+        .readonly = .{ .@"true" = .{ .root = tf.variants.readonly.@"true".root } },
+        .invalid = .{ .@"true" = .{ .root = tf.variants.invalid.@"true".root } },
+    },
+};
+
+const State = struct {
+    editor: text_field.Editor = .{},
+    /// 没给 Own.input_text 时的文字
+    own_text: std.ArrayList(u8) = .empty,
+    open: bool = false,
+    /// 用户在输入（按文字过滤）；选中、打开、失焦时回到 false
+    typing: bool = false,
+    /// 高亮的项（items 里的下标）
+    active: ?usize = null,
+    /// 上一帧的值的散列：变了（调用方改的）就把文字换成它的
+    value_hash: ?u64 = null,
+    pointer: [2]f32 = .{ -1, -1 },
+    clear: u64 = 0,
+    toggle: u64 = 0,
+
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.own_text.deinit(gpa);
+    }
+};
+
+/// 这一帧的结果
+pub const Result = struct {
+    id: u64,
+    /// 选择变了
+    changed: bool = false,
+    /// 用户改了输入的文字（远程搜索时按它发请求）
+    text_changed: bool = false,
+};
+
+fn valueHash(comptime T: type, v: ?T) u64 {
+    const x = v orelse return 0;
+    return if (T == []const u8) std.hash.Wyhash.hash(1, x) else std.hash.Wyhash.hash(1, std.mem.asBytes(&x));
+}
+
+pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Option(options.Value(@TypeOf(value))), o: Props) Result {
+    const Sel = options.Single(@TypeOf(value));
+    const T = Sel.T;
+    var sel: Sel = .{ .value = value };
+    var m = g.resolve(@This(), o);
+    const disabled, const readonly = blk: {
+        const st = field_mod.inherit(g, &m);
+        break :blk .{ st.disabled, st.readonly };
+    };
+    const locked = disabled or readonly;
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    defer el.close();
+    el.setDisabled(disabled);
+    const root = el.response();
+    var res: Result = .{ .id = root.id };
+    const s = g.state(State, root.id ^ 0xC0B0_0000, .{});
+    const text = m.input_text orelse &s.own_text;
+    const in = g.input();
+    const a = g.core.arena();
+    if (locked) s.open = false;
+
+    const selected_label: []const u8 = if (sel.get()) |v| (if (options.indexOfValue(T, items, v)) |i| items[i].label else "") else "";
+    const allow_custom = m.allow_custom_value orelse false;
+    // 调用方改了值：文字跟着显示它的（正在输入时不打断；自由输入且没选时留着文字）
+    const vh = valueHash(T, sel.get());
+    if (s.value_hash == null or s.value_hash.? != vh) {
+        if (!s.typing and (!allow_custom or sel.get() != null)) s.editor.set(g, text, selected_label);
+        s.value_hash = vh;
+    }
+
+    const f = s.editor.update(g, text, .{ .disabled = disabled, .readonly = readonly, .up_down = false });
+    const filter = m.filter orelse true;
+    var order = options.displayOrderWith(T, a, items, if (s.typing and filter) text.items else "", true);
+    const first_enabled: ?usize = if (options.nearestEnabled(T, items, order, 0, 1)) |p| order[p] else null;
+    // 打字：打开、按输入过滤、高亮第一项
+    if (f.changed) {
+        res.text_changed = true;
+        s.typing = true;
+        if (!readonly and f.focused) s.open = true;
+        order = options.displayOrderWith(T, a, items, if (filter) text.items else "", true);
+        s.active = if (options.nearestEnabled(T, items, order, 0, 1)) |p| order[p] else null;
+    }
+    const Ops = struct {
+        fn show(st: *State, its: []const Option(T), ord: []const usize, sl: *Sel) void {
+            st.open = true;
+            st.typing = false;
+            const cur: ?usize = if (sl.get()) |v| options.indexOfValue(T, its, v) else null;
+            st.active = if (cur != null and !its[cur.?].disabled) cur else if (options.nearestEnabled(T, its, ord, 0, 1)) |p| ord[p] else null;
+        }
+    };
+    var picked: ?usize = null;
+    if (f.focused and !locked) {
+        if (!s.open) {
+            if (in.arrow[1] != 0) {
+                order = options.displayOrder(T, a, items, "");
+                Ops.show(s, items, order, &sel);
+            }
+        } else {
+            var step: isize = in.arrow[1];
+            step += @as(isize, in.page) * 8;
+            if (step != 0) {
+                const cur = options.positionOf(order, s.active);
+                const target: isize = if (cur) |c| @as(isize, @intCast(c)) + step else if (step > 0) step - 1 else @as(isize, @intCast(order.len)) + step;
+                const clamped: usize = @intCast(std.math.clamp(target, 0, @max(@as(isize, @intCast(order.len)) - 1, 0)));
+                if (options.nearestEnabled(T, items, order, clamped, if (step > 0) 1 else -1)) |p| s.active = order[p];
+            }
+            if (f.enter and s.active != null) picked = s.active;
+        }
+        // 关着时 Esc 清空输入和选择（开着时是弹层接 Esc 关闭）
+        if (!s.open and text.items.len > 0 and s.editor.input != 0 and g.core.takeEscape(s.editor.input)) {
+            s.editor.set(g, text, "");
+            sel.clear();
+            s.typing = false;
+            res.text_changed = true;
+        }
+    }
+    // 展开按钮：开关列表，焦点给输入框
+    if (!locked and in.clicked == s.toggle and s.toggle != 0) {
+        if (s.open) s.open = false else {
+            order = options.displayOrder(T, a, items, "");
+            Ops.show(s, items, order, &sel);
+        }
+        g.core.requestFocus(s.editor.input);
+    }
+    // 清空：文字和选择
+    if (!locked and in.clicked == s.clear and s.clear != 0) {
+        s.editor.set(g, text, "");
+        sel.clear();
+        s.typing = false;
+        res.text_changed = true;
+        g.core.requestFocus(s.editor.input);
+    }
+    // 点在外壳的空白处：焦点交给输入区
+    if (root.clicked and !f.focused and s.editor.input != 0) g.core.requestFocus(s.editor.input);
+    if (picked) |i| pick(g, s, &sel, text, items[i]);
+    // 失焦：关闭；文字不是选项时恢复（自由输入时留着文字、值变成 null）
+    if (f.lost) {
+        s.open = false;
+        const now_label: []const u8 = if (sel.get()) |v| (if (options.indexOfValue(T, items, v)) |i| items[i].label else "") else "";
+        if (allow_custom) {
+            if (!std.mem.eql(u8, text.items, now_label)) sel.clear();
+        } else if (text.items.len == 0) sel.clear() else s.editor.set(g, text, now_label);
+        s.typing = false;
+    }
+    if (s.open and g.core.pressedOutside(&.{root.id})) s.open = false;
+
+    // ─── 外壳 ───
+    if (m.icon) |v| el.vectorLeaf(.icon, v, null);
+    s.editor.leaf(g, el, .input, text.items, .{
+        .placeholder = m.placeholder orelse "",
+        .label = label,
+        .extra = .{ .a11y = .{ .expanded = if (s.open) .yes else .no } },
+    });
+    s.clear = 0;
+    if ((m.clearable orelse false) and text.items.len > 0 and !locked) {
+        s.clear = g.clearButton(el.sub(.clear, .{ .size = .sm, .radius = .full })).id;
+    }
+    s.toggle = 0;
+    if (m.show_toggle orelse true) {
+        s.toggle = el.leafId(.toggle, "", null);
+        el.node().flags.open = s.open;
+        if (g.core.nodeById(s.toggle)) |n| n.vector = if (s.open) &kit.lucide.chevron_up else &kit.lucide.chevron_down;
+    }
+
+    // ─── 弹层 ───
+    if (s.open) {
+        _ = g.core.key(0x9A4E);
+        const panel = el.child(.panel, label);
+        defer panel.close();
+        if (g.core.lastRect(root.id)) |rect| {
+            const md = g.core.media;
+            const below = md.viewport_px[1] - (rect[1] + rect[3]);
+            const room = @max(below, rect[1]) - 14 * md.scale;
+            panel.patchRoot(&.{ .raw = .{ .min_width_px = rect[2] / md.scale, .max_height_px = if (std.math.isFinite(room)) @max(room / md.scale, 80) else null } });
+        }
+        if (g.core.takeEscape(panel.id())) s.open = false;
+        _ = g.core.key(0x115);
+        const lm = g.resolve(listbox, .{});
+        const list = g.open(listbox, label, &lm, g.recipeParts(@TypeOf(listbox.recipe), &listbox.recipe, .{}));
+        defer list.close();
+        list.patchRoot(&.{ .layout = .{ .grow = .on, .min_height = .none }, .input = .{ .focusable = .off, .focus_on_press = .off }, .a11y = .{ .label = label }, .raw = .{ .max_height_px = 1e6 } });
+        if (m.loading orelse false) {
+            inline for (0..3) |k| g.skeleton(.{ .shape = .text, .delay = @as(f32, k) * 0.12, .raw = .{ .width_pct = 85 - @as(f32, k) * 15, .margin_px = .{ 10.5, 8, 10.5, 8 } } });
+        } else if (order.len == 0) {
+            const msg = m.empty orelse if (s.typing and text.items.len > 0) g.t(.select_no_match) else g.t(.empty);
+            g.empty(.{ .size = .sm, .no_icon = true, .title = msg }).end();
+        } else {
+            const moved = in.pointer[0] != s.pointer[0] or in.pointer[1] != s.pointer[1];
+            var group: ?[]const u8 = null;
+            for (order) |i| {
+                const it = items[i];
+                if (it.group) |gname| if (group == null or !std.mem.eql(u8, group.?, gname)) {
+                    _ = g.core.key(0x6A0B_0000 + @as(u64, i));
+                    list.leaf(.group_label, gname);
+                    group = gname;
+                };
+                _ = g.core.key(@as(u64, i) + 1);
+                const opt = listbox.optionRow(list, T, it, sel.isSelected(it.value), s.active != null and s.active.? == i, true);
+                defer opt.close();
+                if (!it.disabled and moved and in.hovered == opt.id()) s.active = i;
+                if (!it.disabled and opt.response().clicked) {
+                    pick(g, s, &sel, text, it);
+                    g.core.requestFocus(s.editor.input);
+                }
+            }
+        }
+    }
+    s.pointer = in.pointer;
+    _ = first_enabled;
+    el.reflectChildren();
+    res.changed = sel.changed;
+    return res;
+}
+
+/// 选中一项：值、文字换成它的，关闭（再选已选的不取消）
+fn pick(g: *Gui, s: *State, sel: anytype, text: *std.ArrayList(u8), it: anytype) void {
+    sel.pick(it.value);
+    s.editor.set(g, text, it.label);
+    s.typing = false;
+    s.open = false;
+    s.value_hash = valueHash(@TypeOf(sel.*).T, sel.get());
+}
+
+// ───────────── 测试 ─────────────
+
+const cities = [_]Option([]const u8){
+    .{ .value = "bj", .label = "Beijing" },
+    .{ .value = "sh", .label = "Shanghai" },
+    .{ .value = "sz", .label = "Shenzhen" },
+    .{ .value = "hz", .label = "Hangzhou" },
+};
+
+test "输入选择：打字打开并过滤、↓ 移动、Enter 选中并填字；失焦时不是选项的文字恢复；关着时 Esc 清空" {
+    const D = struct {
+        city: ?[]const u8 = null,
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
+            defer col.end();
+            _ = g.combobox("城市", &d.city, &cities, .{ .input_text = &d.text });
+            _ = g.button("别处", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(std.testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 500 });
+    const t = std.testing;
+    try h.frame();
+    try h.click(.{ .component = "combobox", .part = "input" });
+    try h.typeText("sh");
+    try h.frame();
+    // 包含 sh：Shanghai、Shenzhen
+    try t.expectEqual(@as(usize, 2), h.count(.{ .component = "listbox", .part = "option" }));
+    try h.press(.down);
+    try h.press(.enter);
+    try h.frame();
+    try t.expectEqualStrings("sz", d.city.?);
+    try t.expectEqualStrings("Shenzhen", d.text.items);
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "listbox", .part = "option" }));
+    // 改成不是选项的文字、失焦：恢复成 Shenzhen
+    try h.typeText("x");
+    try h.press(.tab);
+    try h.frame();
+    try t.expectEqualStrings("Shenzhen", d.text.items);
+    try t.expectEqualStrings("sz", d.city.?);
+    // 回到输入框，关着时 Esc：清空
+    try h.click(.{ .component = "combobox", .part = "input" });
+    try h.press(.escape);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), d.text.items.len);
+    try t.expect(d.city == null);
+}
+
+test "输入选择：自由输入失焦时保留文字、值为 null；点展开按钮打开全部选项" {
+    const D = struct {
+        city: ?[]const u8 = "bj",
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
+            defer col.end();
+            _ = g.combobox("城市", &d.city, &cities, .{ .input_text = &d.text, .allow_custom_value = true });
+            _ = g.button("别处", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(std.testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 500 });
+    const t = std.testing;
+    try h.frame();
+    try t.expectEqualStrings("Beijing", d.text.items);
+    try h.hover(.{ .component = "combobox", .part = "toggle" });
+    try h.click(.{ .component = "combobox", .part = "toggle" });
+    try h.frame();
+    try t.expectEqual(@as(usize, 4), h.count(.{ .component = "listbox", .part = "option" }));
+    try h.typeText("er");
+    try h.press(.tab);
+    try h.frame();
+    try t.expectEqualStrings("Beijinger", d.text.items);
+    try t.expect(d.city == null);
+}

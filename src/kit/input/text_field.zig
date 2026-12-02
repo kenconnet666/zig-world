@@ -166,6 +166,8 @@ pub const Editor = struct {
         readonly: bool = false,
         /// Home / End 交给文字（移光标）；false 时组件自己用（数字框的到 min / max）
         home_end: bool = true,
+        /// ↑↓ 交给文字；false 时组件自己用（输入选择框在列表里移动高亮）
+        up_down: bool = true,
     };
 
     /// 处理这一帧对输入区的输入，改 text
@@ -197,6 +199,7 @@ pub const Editor = struct {
             var n: usize = 0;
             for (in.edits) |p| {
                 if (!o.home_end and (p.key == .home or p.key == .end)) continue;
+                if (!o.up_down and (p.key == .up or p.key == .down)) continue;
                 if ((editable or readonlyKey(p)) and n < keys.len) {
                     keys[n] = p;
                     n += 1;
