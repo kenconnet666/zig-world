@@ -17,6 +17,7 @@ const ui = @import("ui");
 const kit = @import("kit");
 
 const pages = struct {
+    const image = @import("pages/image/root.zig");
     const material = @import("pages/material.zig");
     const button = @import("pages/button.zig");
     const icon = @import("pages/icon.zig");
@@ -64,7 +65,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
+pub const Page = enum { material, button, badge, avatar, image, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -73,6 +74,7 @@ const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vu
 const info = std.enums.EnumArray(Page, Info).init(.{
     .material = .{ .title = "材质面板（演示）", .group = "演示", .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
     .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
+    .image = .{ .title = "Image 图片", .group = "展示", .desc = "加载、裁切和重试静态图片。图纸缩略图在加载前占好位置，读屏可通过替代文本识别内容。", .vue = "/components/image" },
     .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
     .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
     .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = "布局", .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
@@ -201,6 +203,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .material => pages.material.render(&app.material, g, ctx.force_tip),
             .button => pages.button.render(g),
             .icon => pages.icon.render(g),
+            .image => pages.image.render(g),
             .checkbox => pages.checkbox.render(g),
             .text_field => pages.text_field.render(g),
             .popover => pages.popover.render(g),

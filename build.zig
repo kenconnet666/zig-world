@@ -138,7 +138,7 @@ pub fn build(b: *std.Build) void {
     const demo_options = b.addOptions();
     demo_options.addOption(bool, "hot", hot_demo);
     demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
-    const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit) });
+    const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) });
     const demo_host = c.lib("ui-demo", "tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("hot", hot), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) }, "只跑桌面文档宿主的输入事件测试").module;
     _ = c.run("run-ui-demo", c.exe("ui-demo", demo_host), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
     // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）。插件每次编成功后打印一行

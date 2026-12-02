@@ -394,7 +394,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         if (node.bitmap) |b| if (o.bitmaps) |cache| {
             if (cache.texture(b)) |tex| {
                 const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
-                canvas.image(content, tex, .{}, scale, radii, alpha[i]);
+                canvas.image(content, tex, .{ .fit = node.bitmap_fit }, scale, radii, alpha[i]);
             }
         };
 

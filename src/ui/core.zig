@@ -50,6 +50,7 @@ pub const Node = struct {
     vector: ?*const gfx2d.Vector = null,
     /// 位图（叶子节点铺满内容盒、等比裁掉多的，同 CSS object-fit: cover；圆角跟节点）；宿主的 BitmapCache 画时上传
     bitmap: ?*const gfx2d.Bitmap = null,
+    bitmap_fit: gfx2d.ImageFit = .cover,
     /// 浮层的根贴着哪个节点定位（元素 id；0 是逻辑上的父节点）：提示、菜单贴着触发器，而它们不是触发器的孩子（`El.anchorTo`）
     anchor: u64 = 0,
     /// 浮层的根贴着这个点放（物理像素：右键菜单）；写了就盖过 anchor
@@ -1073,8 +1074,15 @@ pub fn El(comptime C: type) type {
 
         /// 位图的叶子（部件的 layout 给尺寸，位图等比铺满、裁掉多的）
         pub fn bitmapLeaf(el: Self, comptime p: P, b: *const gfx2d.Bitmap, extra: ?*const props.KitDiv) void {
+            el.bitmapLeafFit(p, b, .cover, extra);
+        }
+
+        /// 同一张位图可按不同方式放进各自的框，共用宿主的贴图缓存。
+        pub fn bitmapLeafFit(el: Self, comptime p: P, b: *const gfx2d.Bitmap, fit: gfx2d.ImageFit, extra: ?*const props.KitDiv) void {
             _ = el.addLeaf(p, "", null, extra);
-            el.core.nodes.items[el.core.nodes.items.len - 1].bitmap = b;
+            const bitmap_node = &el.core.nodes.items[el.core.nodes.items.len - 1];
+            bitmap_node.bitmap = b;
+            bitmap_node.bitmap_fit = fit;
         }
 
         fn addLeaf(el: Self, comptime p: P, text: []const u8, v: ?*const gfx2d.Vector, extra: ?*const props.KitDiv) u64 {

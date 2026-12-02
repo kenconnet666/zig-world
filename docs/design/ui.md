@@ -147,11 +147,10 @@ raw 的四十几个字段逐个 `Wyhash.update`（做组件库时 raw 一直在�
 自己定的（理由：组件库和界面内核不碰 GPU，热重载的界面 DLL 也不用拿设备）：
 
 - **数据**：`gfx2d.Bitmap`（也是 `ui.Bitmap`）是 CPU 侧的非预乘 sRGB RGBA8 加一个稳定的 key，内容变了换 key。
-  节点只记 `*const Bitmap`（`El.bitmapLeaf`），绘制时铺满内容盒、等比裁掉多的（cover），圆角跟节点。
+  节点借用 `*const Bitmap`。`El.bitmapLeaf` 默认 cover；Image 用 `El.bitmapLeafFit` 选择 cover、contain、fill、none 或 scale_down，同一内容共用贴图，圆角跟节点。
 - **上传**：宿主把自己的 `gfx2d.BitmapCache` 交给 `ui.paint`（`PaintOptions.bitmaps`），第一次画到时按 key 预乘、传上 GPU、登记进 bindless；
   传失败的也记下、不每帧重试。没有缓存时（无头测试）不画位图。
-- 没做（用到再做）：异步上传和按最近使用淘汰（大图、资源浏览器的缩略图）、contain / 取景等其他放法（画布已经支持，等 Image 组件）、
-  解码图片文件。
+- 已有的 `BitmapCache.sweep` 按最近使用的帧淘汰。Image 借用宿主的 loading / ready / failed 状态，失败返回一次重试动作。文档站用 `core.png` 解码静态图纸，页面退出时释放 CPU 像素。大图异步上传和通用文件解码由资源层继续实现。
 
 **圆角裁剪容器里贴角的孩子**（自己定的）：裁剪只有矩形，卡片里带底色的效果区曾经用方角盖住卡片的圆角边框（文档站每个示例框的上角都缺一块）。
 现在绘制时记下带圆角的裁剪容器（内边距盒和内圈圆角），孩子的角和它的角重合时用内圈圆角（`paint.roundedByClip`）；
