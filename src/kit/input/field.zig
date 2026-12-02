@@ -102,14 +102,19 @@ pub fn field(g: *Gui, label: []const u8, o: Props) Field {
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     g.core.provide(State, .{ .invalid = invalid, .required = required, .disabled = m.disabled orelse false, .readonly = m.readonly orelse false });
     if (label.len > 0) {
+        // 点标签聚焦里面的控件（同 <label for>：按上一帧标签的 id 认点击）。标签要能被点中：写上默认光标
+        const s = g.state(u64, el.id() ^ 0x1AB_E100, 0);
+        if (s.* != 0 and g.input().clicked == s.*) g.core.focusFirstIn(el.id());
         // 不可用：标签（连同星号）变淡（同对面 labelRecipe 的 disabled 档）
-        const dim: ?*const ui.KitDiv = if (m.disabled orelse false) &.{ .look = .{ .opacity = .disabled } } else null;
+        var d: ui.KitDiv = .{ .input = .{ .cursor = .default } };
+        if (m.disabled orelse false) d.look.opacity = .disabled;
         if (required) {
-            const l = el.childWith(.label, label, dim);
+            const l = el.childWith(.label, label, &d);
             defer l.close();
+            s.* = l.id();
             l.leaf(.label, label);
             l.vectorLeaf(.required, &kit.lucide.asterisk, null);
-        } else el.leafWith(.label, label, dim);
+        } else s.* = el.leafId(.label, label, &d);
     }
     return .{ .el = el, .description = m.description, .err = m.err, .show_err = has_err and m.invalid != false };
 }

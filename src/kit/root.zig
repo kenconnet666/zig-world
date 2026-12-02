@@ -118,7 +118,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -180,6 +180,8 @@ pub const zh_cn: Lang = .init(.{
     .splitter_resize = "调整分栏",
     .splitter_collapse = "收起",
     .splitter_expand = "展开",
+    .character_count = "已输入 {0} 个字符",
+    .character_count_max = "已输入 {0} 个字符，最多 {1} 个",
 });
 
 pub const en_us: Lang = .init(.{
@@ -241,6 +243,8 @@ pub const en_us: Lang = .init(.{
     .splitter_resize = "Resize panes",
     .splitter_collapse = "Collapse",
     .splitter_expand = "Expand",
+    .character_count = "{0} characters",
+    .character_count_max = "{0} of {1} characters",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法

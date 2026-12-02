@@ -192,7 +192,18 @@ pub const Editor = struct {
         if (e.input != 0 and in.pressed == e.input and !o.disabled) {
             if (g.core.textIndexAt(e.input, in.pointer[0])) |at| {
                 const idx = @min(at, @as(u32, @intCast(text.items.len)));
-                if (in.press_started) e.edit.collapse(idx) else e.edit.caret = idx;
+                // 同浏览器的 input：Shift+点击扩展选区，双击选词，三击全选；按着拖动扩展选区（双击、三击后不动）
+                if (in.press_started) {
+                    if (in.shift) e.edit.caret = idx else switch (in.click_count) {
+                        2 => {
+                            const w = ui.text_edit.wordAt(text.items, idx);
+                            e.edit.anchor = w[0];
+                            e.edit.caret = w[1];
+                        },
+                        3 => e.selectAll(text.items.len),
+                        else => e.edit.collapse(idx),
+                    }
+                } else if (in.click_count == 1) e.edit.caret = idx;
                 e.active_at = now;
             }
         }
@@ -207,7 +218,22 @@ pub const Editor = struct {
                     n += 1;
                 }
             }
-            const res = ui.text_edit.apply(&e.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable and o.paste) in.paste else "") catch @panic("OOM");
+            // 撤销 / 重做（Ctrl+Z / Ctrl+Y）：按输入区存的 History（不用了内核会回收）
+            const hist = g.state(ui.text_edit.History, e.input ^ 0x415_7000, .{});
+            if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
+                const did = (if (p.key == .undo) hist.undo(g.gpa(), text, &e.edit) else hist.redo(g.gpa(), text, &e.edit)) catch @panic("OOM");
+                if (did) {
+                    f.changed = true;
+                    e.active_at = now;
+                }
+            };
+            const typed = if (editable) in.typed else "";
+            const pasted = if (editable and o.paste) in.paste else "";
+            // 会改文字时先记下原样（放在这一帧的 arena），改了才进 History
+            const before: ?[]const u8 = if (editable and (n > 0 or typed.len > 0)) g.core.arena().dupe(u8, text.items) catch @panic("OOM") else null;
+            const before_edit = e.edit;
+            const res = ui.text_edit.apply(&e.edit, g.gpa(), g.core.arena(), text, keys[0..n], typed, pasted) catch @panic("OOM");
+            if (res.changed) if (before) |b| hist.record(g.gpa(), b, before_edit, e.edit.caret, n == 0, now) catch @panic("OOM");
             if (res.copied) |c| g.core.copyText(c);
             if (res.changed) f.changed = true;
             if (res.changed or res.moved) e.active_at = now;

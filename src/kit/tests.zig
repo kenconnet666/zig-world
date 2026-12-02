@@ -320,7 +320,10 @@ test "图标和转圈：没有 label 时对读屏隐藏；给了 label 是图片
     // 1em：默认字号 14（无头工具的 scale 是 1）
     try expectEqual(@as(f32, 14), plain.box.w);
     try expectEqual(@as(f32, 14), plain.box.h);
-    const named = try h.get(.{ .component = "icon", .text = "删除" });
+    // label 只给读屏：不当节点的文字（叶子的文字会画出来）
+    const named = try h.get(.{ .component = "icon", .nth = 1 });
+    try std.testing.expectEqualStrings("", named.node.text);
+    try std.testing.expectEqualStrings("删除", named.node.props.a11y.label.?);
     try expectEqual(ui.Role.image, named.node.props.a11y.role);
     try expectEqual(ui.Switch.off, named.node.props.a11y.hidden);
     try expectEqual(ui.Color.danger_text, named.node.props.look.foreground);
@@ -421,4 +424,140 @@ test "部件透传到子组件：输入框的 clear 是 Button，能一路改到
     try expectEqual(ui.Role.button, clear.a11y.role);
     const icon = find(&g, "button", "icon", "").props;
     try expectEqual(ui.Color.danger_text, icon.look.foreground); // 透传了两层
+}
+
+// ───────────── 网页里隐含的行为（CSS 的 :hover 冒泡、cursor 继承、聚焦时滚进视野、<label for>） ─────────────
+
+test "隐含行为：:hover 冒泡到祖先（不可交互的容器照样有悬停的样子），cursor 从祖先继承" {
+    const D = struct {
+        fn build(g: *kit.Gui, _: *u8) void {
+            const row = g.flex(.{ .layout = .{ .padding = .{ .all = .md } }, .states = .{ .hover = .{ .background = .fill_hover } }, .input = .{ .cursor = .crosshair } });
+            defer row.end();
+            _ = g.text("一行文字", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(kit.Gui, *u8).init(&g, &d, D.build, .{ .width = 300, .height = 100 });
+    try h.frame();
+    const t = try h.get(.{ .component = "text" });
+    h.pointer.x = t.box.x + 2;
+    h.pointer.y = t.box.y + 2;
+    try h.frame();
+    try h.frame();
+    const row = try h.get(.{ .component = "flex" });
+    try std.testing.expect(row.node.flags.hovered);
+    try expectEqual(ui.Cursor.crosshair, h.core().cursor());
+}
+
+test "隐含行为：Tab 把焦点移到滚动区域外的按钮时滚进视野（就近）；点 Field 的标签聚焦里面的输入框" {
+    const D = struct {
+        name: std.ArrayList(u8) = .empty,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
+            defer col.end();
+            {
+                const f = g.field("名称", .{});
+                defer f.end();
+                _ = g.textField("名称", &d.name, .{});
+            }
+            const sa = g.scrollArea(.{ .raw = .{ .height_px = 100 } });
+            defer sa.end();
+            const list = g.flex(.{ .layout = .{ .direction = .column } });
+            defer list.end();
+            for (0..10) |i| {
+                _ = g.core.key(i);
+                _ = g.button(g.fmt("按钮 {d}", .{i}), .{});
+            }
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.name.deinit(std.testing.allocator);
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    // 点标签：焦点到输入框
+    try h.hover(.{ .component = "field", .part = "label" });
+    try h.click(.{ .component = "field", .part = "label" });
+    try h.frame();
+    try expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.core().input.focused);
+    // Tab 到第 8 个按钮：滚动区域滚到它露出来
+    for (0..8) |_| try h.press(.tab);
+    try h.frame();
+    try h.frame();
+    const sa = try h.get(.{ .component = "scroll_area" });
+    const b = try h.get(.{ .component = "button", .text = "按钮 7" });
+    try std.testing.expect(h.core().scrollOffset(sa.id())[1] > 0);
+    try std.testing.expect(b.box.y >= sa.box.y - 0.5 and b.box.y + b.box.h <= sa.box.y + sa.box.h + 0.5);
+}
+
+test "隐含行为：字数计数看得见的是“3 / 10”，读屏念完整的句子" {
+    const D = struct {
+        fn build(g: *kit.Gui, _: *u8) void {
+            g.characterCount(3, 10, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(kit.Gui, *u8).init(&g, &d, D.build, .{ .width = 300, .height = 100 });
+    try h.frame();
+    const c = try h.get(.{ .component = "character_count" });
+    try std.testing.expectEqualStrings("3 / 10", c.node.text);
+    try std.testing.expectEqualStrings("已输入 3 个字符，最多 10 个", c.node.props.a11y.label.?);
+}
+
+test "隐含行为：输入框双击选词、三击全选、Shift+点击扩展选区；Ctrl+Z 撤销、Ctrl+Y 重做（替换选区不和前面的打字合并）" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            _ = g.textField("名称", &d.text, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(std.testing.allocator);
+    // 点击定位按上一帧画出来的字符位置：每帧都画
+    var canvas: ui.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 100, .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    try h.frame();
+    try h.click(.{ .component = "text_field", .part = "input" });
+    try h.typeText("hello big");
+    try h.frame();
+    const input = try h.get(.{ .component = "text_field", .part = "input" });
+    // 定宽文字：ASCII 半个字号（14 → 7 像素）；点在 “big” 的 i 上
+    const px = input.box.x + 7.5 * 7;
+    const py = input.box.y + input.box.h / 2;
+    for (0..2) |_| {
+        h.pointer.x = px;
+        h.pointer.y = py;
+        h.pointer.down = true;
+        try h.frame();
+        h.pointer.down = false;
+        try h.frame();
+    }
+    try h.typeText("small");
+    try h.frame();
+    try std.testing.expectEqualStrings("hello small", d.text.items);
+    // 撤销：回到替换之前（打 “hello big” 那一步没有被合并进来）
+    try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
+    try h.frame();
+    try std.testing.expectEqualStrings("hello big", d.text.items);
+    try h.frameWith(.{ .edits = &.{.{ .key = .redo }} });
+    try h.frame();
+    try std.testing.expectEqualStrings("hello small", d.text.items);
+    // 三击全选，打字替换全部
+    for (0..3) |_| {
+        h.pointer.down = true;
+        try h.frame();
+        h.pointer.down = false;
+        try h.frame();
+    }
+    try h.typeText("x");
+    try h.frame();
+    try std.testing.expectEqualStrings("x", d.text.items);
 }

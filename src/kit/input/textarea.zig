@@ -134,12 +134,32 @@ pub const Count = struct {
     };
 };
 
-/// 字数计数：max 为 null 时只显示字数
+/// 字数计数：max 为 null 时只显示字数。看得见的是“12 / 100”，读屏念完整的句子“已输入 12 个字符，最多 100 个”
+///（同对面：数字 aria-hidden、句子在 VisuallyHidden 里）
 pub fn characterCount(g: *Gui, count: usize, max: ?usize, o: Count.Props) void {
     const m = g.resolve(Count, o);
     const text = if (max) |mx| g.fmt("{d} / {d}", .{ count, mx }) else g.fmt("{d}", .{count});
     const el = g.open(Count, text, &m, g.recipeParts(@TypeOf(Count.recipe), &Count.recipe, .{ .over = max != null and count > max.? }));
+    const tpl = g.t(if (max != null) .character_count_max else .character_count);
+    el.patchRoot(&.{ .a11y = .{ .label = fillCounts(g, tpl, count, max orelse 0) } });
     el.close();
+}
+
+/// 语言包的句子里换上数：{0} 是字数、{1} 是上限
+fn fillCounts(g: *Gui, tpl: []const u8, count: usize, max: usize) []const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    const a = g.core.arena();
+    var i: usize = 0;
+    while (i < tpl.len) {
+        if (i + 2 < tpl.len and tpl[i] == '{' and tpl[i + 2] == '}' and (tpl[i + 1] == '0' or tpl[i + 1] == '1')) {
+            out.print(a, "{d}", .{if (tpl[i + 1] == '0') count else max}) catch @panic("OOM");
+            i += 3;
+        } else {
+            out.append(a, tpl[i]) catch @panic("OOM");
+            i += 1;
+        }
+    }
+    return out.items;
 }
 
 const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
@@ -208,7 +228,22 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     if (s.input != 0 and in.pressed == s.input and !disabled) {
         if (g.core.textIndexAtPoint(s.text, in.pointer[0], in.pointer[1])) |at| {
             const idx = @min(at, @as(u32, @intCast(text.items.len)));
-            if (in.press_started) s.edit.collapse(idx) else s.edit.caret = idx;
+            // 同浏览器的 textarea：Shift+点击扩展选区，双击选词，三击选一段（换行之间）；按着拖动扩展选区
+            if (in.press_started) {
+                if (in.shift) s.edit.caret = idx else switch (in.click_count) {
+                    2 => {
+                        const w = ui.text_edit.wordAt(text.items, idx);
+                        s.edit.anchor = w[0];
+                        s.edit.caret = w[1];
+                    },
+                    3 => {
+                        const t = text.items;
+                        s.edit.anchor = if (std.mem.findScalarLast(u8, t[0..idx], '\n')) |k| @intCast(k + 1) else 0;
+                        s.edit.caret = if (std.mem.findScalarPos(u8, t, idx, '\n')) |k| @intCast(k) else @intCast(t.len);
+                    },
+                    else => s.edit.collapse(idx),
+                }
+            } else if (in.click_count == 1) s.edit.caret = idx;
             s.active_at = now;
             s.goal_x = null;
         }
@@ -256,7 +291,21 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
             n += 1;
             s.goal_x = null;
         }
-        const res = ui.text_edit.applyWith(&s.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable) in.paste else "", .{ .multiline = true }) catch @panic("OOM");
+        // 撤销 / 重做（同 TextField：按文本区存的 History）
+        const hist = g.state(ui.text_edit.History, r.id ^ 0x415_7A00, .{});
+        if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
+            const did = (if (p.key == .undo) hist.undo(g.gpa(), text, &s.edit) else hist.redo(g.gpa(), text, &s.edit)) catch @panic("OOM");
+            if (did) {
+                r.changed = true;
+                s.active_at = now;
+                s.reveal = true;
+            }
+        };
+        const typed = if (editable) in.typed else "";
+        const before: ?[]const u8 = if (editable and (n > 0 or typed.len > 0)) g.core.arena().dupe(u8, text.items) catch @panic("OOM") else null;
+        const before_edit = s.edit;
+        const res = ui.text_edit.applyWith(&s.edit, g.gpa(), g.core.arena(), text, keys[0..n], typed, if (editable) in.paste else "", .{ .multiline = true }) catch @panic("OOM");
+        if (res.changed) if (before) |b| hist.record(g.gpa(), b, before_edit, s.edit.caret, n == 0, now) catch @panic("OOM");
         if (res.copied) |c| g.core.copyText(c);
         if (res.changed) r.changed = true;
         if (res.changed or res.moved) {

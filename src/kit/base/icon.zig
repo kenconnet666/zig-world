@@ -72,7 +72,8 @@ const labelled: ui.KitDiv = .{ .a11y = .{ .role = .image, .hidden = .off } };
 
 pub fn icon(g: *Gui, v: *const ui.Vector, o: Props) void {
     const m = g.resolve(@This(), o);
-    const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    // label 只给读屏（写在 a11y 上）：图标是叶子，节点的文字会画出来
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.node().vector = v;
     if (m.label) |l| {
