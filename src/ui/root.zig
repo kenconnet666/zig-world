@@ -89,6 +89,8 @@ pub const Node = core.Node;
 pub const no_parent = core.no_parent;
 pub const Input = core.Input;
 pub const Response = core.Response;
+/// 快捷键（大写字母或数字 + Ctrl / Shift / Alt）：`core.hotkey(.{ .key = 'K', .ctrl = true })`
+pub const Hotkey = core.Hotkey;
 pub const ProviderScope = core.ProviderScope;
 
 // token 取值和排版

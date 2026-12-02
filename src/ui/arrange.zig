@@ -585,6 +585,17 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             const arrow_px: ?f32 = if (node.props.layout.arrow == .on) arrow_em * font_px[i] else null;
             const r = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale, arrow_px);
             boxes[i] = .{ .x = r.x, .y = r.y, .w = l.size.width, .h = l.size.height };
+            // 贴着视口放的：外边距把它从那条边挪开（同 CSS 里 position: fixed 加 margin：命令面板停在视口 12% 处）
+            switch (node.props.layout.placement) {
+                .screen_top_start, .screen_top, .screen_top_end => boxes[i].y += l.margin.top,
+                .screen_bottom_start, .screen_bottom, .screen_bottom_end => boxes[i].y -= l.margin.bottom,
+                else => {},
+            }
+            switch (node.props.layout.placement) {
+                .screen_top_start, .screen_bottom_start => boxes[i].x += l.margin.left,
+                .screen_top_end, .screen_bottom_end => boxes[i].x -= l.margin.right,
+                else => {},
+            }
             if (r.arrow) |off| try arrows.append(a, .{ .index = @intCast(i), .side = r.side, .offset = off, .size = arrow_px.? });
             clips[i] = view;
         } else {

@@ -100,6 +100,8 @@ pub const Input = struct {
     rename: bool = false,
     /// Shift 按着（Shift+点击扩展选区）
     shift: bool = false,
+    /// 这一帧按的带 Ctrl / Alt 的字母、数字键（快捷键：命令面板的 Ctrl+K），用 `Core.hotkey` 问
+    hotkeys: []const Hotkey = &.{},
     /// 这一次按下是第几下连击（1 单击、2 双击、3 三击；同 MouseEvent.detail）：输入框双击选词、三击全选
     click_count: u8 = 1,
     scroll: f32 = 0,
@@ -135,6 +137,18 @@ pub const Input = struct {
     context_point: [2]f32 = .{ 0, 0 },
 
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
+};
+
+/// 快捷键：key 是大写字母或数字（ASCII），0 是没有
+pub const Hotkey = struct {
+    key: u8 = 0,
+    ctrl: bool = false,
+    shift: bool = false,
+    alt: bool = false,
+
+    pub fn eql(a: Hotkey, b: Hotkey) bool {
+        return a.key == b.key and a.ctrl == b.ctrl and a.shift == b.shift and a.alt == b.alt;
+    }
 };
 
 pub const Response = struct {
@@ -432,6 +446,13 @@ pub const Core = struct {
         ui.unmemoizable();
         if (ui.input.escape and ui.escape_owner == id) return true;
         ui.escape_next = id;
+        return false;
+    }
+
+    /// 这一帧按了这个快捷键没有（在哪里都算，输入框里也算；同对面 useHotkeys 的 inInputs）
+    pub fn hotkey(ui: *const Core, h: Hotkey) bool {
+        if (h.key == 0) return false;
+        for (ui.input.hotkeys) |x| if (x.eql(h)) return true;
         return false;
     }
 

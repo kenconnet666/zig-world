@@ -120,6 +120,8 @@ pub const Interaction = struct {
         rename: bool = false,
         /// Shift 按着（宿主按 Shift 的按下、松开记着）
         shift: bool = false,
+        /// 带 Ctrl / Alt 的字母、数字键
+        hotkeys: []const core_mod.Hotkey = &.{},
     };
 
     pub const Pointer = struct {
@@ -289,7 +291,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .click_count = s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

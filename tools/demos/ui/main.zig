@@ -102,6 +102,14 @@ const ThemeWatch = struct {
     }
 };
 
+/// 快捷键的键：字母、数字换成大写 ASCII（按物理位置，和键盘布局无关）
+fn hotkeyChar(k: platform.Key) ?u8 {
+    const i = @intFromEnum(k);
+    if (i >= @intFromEnum(platform.Key.a) and i <= @intFromEnum(platform.Key.z)) return 'A' + @as(u8, i - @intFromEnum(platform.Key.a));
+    if (i >= @intFromEnum(platform.Key.digit0) and i <= @intFromEnum(platform.Key.digit9)) return '0' + @as(u8, i - @intFromEnum(platform.Key.digit0));
+    return null;
+}
+
 fn cursorOf(c: ui.Cursor) platform.Cursor {
     return switch (c) {
         .pointer => .pointer,
@@ -202,6 +210,8 @@ pub fn main(init: std.process.Init) !void {
     defer edits.deinit(gpa);
     var pasted: std.ArrayList(u8) = .empty;
     defer pasted.deinit(gpa);
+    var hotkeys: std.ArrayList(ui.Hotkey) = .empty;
+    defer hotkeys.deinit(gpa);
     var current_cursor: platform.Cursor = .arrow;
     // 系统设置里的“减少动画”：颜色过渡直接到位
     var reduced_motion = platform.systemSettings().reduce_motion;
@@ -218,7 +228,12 @@ pub fn main(init: std.process.Init) !void {
         edits.clearRetainingCapacity();
         pasted.clearRetainingCapacity();
         var keys: ui.Interaction.Keys = .{};
-        for (w.poll()) |e| switch (e) {
+        hotkeys.clearRetainingCapacity();
+        for (w.poll()) |e| {
+            // 快捷键（命令面板的 Ctrl+K）：带 Ctrl / Alt 的字母、数字键另记一份，编辑键照常交给输入框
+            if (e == .key and e.key.pressed and (e.key.modifiers.ctrl or e.key.modifiers.alt)) if (hotkeyChar(e.key.key)) |c|
+                try hotkeys.append(gpa, .{ .key = c, .ctrl = e.key.modifiers.ctrl, .shift = e.key.modifiers.shift, .alt = e.key.modifiers.alt });
+            switch (e) {
             .close_requested => running = false,
             .key => |k| if (k.key == .shift_left or k.key == .shift_right) {
                 // Shift 按着：Shift+点击扩展选区
@@ -321,8 +336,10 @@ pub fn main(init: std.process.Init) !void {
                 .pixels => |px| px[1] / 40,
             },
             else => {},
-        };
+            }
+        }
         keys.shift = shift_held;
+        keys.hotkeys = hotkeys.items;
         if (hold) |hp| if (frame_count >= 5) {
             pointer.x = hp[0] * w.scaleFactor();
             pointer.y = hp[1] * w.scaleFactor();
