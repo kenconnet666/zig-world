@@ -168,6 +168,8 @@ pub const Editor = struct {
         home_end: bool = true,
         /// ↑↓ 交给文字；false 时组件自己用（输入选择框在列表里移动高亮）
         up_down: bool = true,
+        /// 粘贴的文字插进来；false 时组件自己处理（标签输入按分隔符拆成多个）
+        paste: bool = true,
     };
 
     /// 处理这一帧对输入区的输入，改 text
@@ -205,7 +207,7 @@ pub const Editor = struct {
                     n += 1;
                 }
             }
-            const res = ui.text_edit.apply(&e.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable) in.paste else "") catch @panic("OOM");
+            const res = ui.text_edit.apply(&e.edit, g.gpa(), g.core.arena(), text, keys[0..n], if (editable) in.typed else "", if (editable and o.paste) in.paste else "") catch @panic("OOM");
             if (res.copied) |c| g.core.copyText(c);
             if (res.changed) f.changed = true;
             if (res.changed or res.moved) e.active_at = now;
