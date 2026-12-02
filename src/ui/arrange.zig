@@ -902,7 +902,8 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     if (L.grow == .on) s.flex_grow = 1;
     if (d.raw.grow) |w| {
         s.flex_grow = w;
-        s.flex_basis = .{ .length = 0 };
+        // 没写宽时基准取 0（按比例分，同 CSS 的 fr）；写了宽就是基准（同 flex: 1 1 14rem）
+        if (d.raw.width_px == null and d.raw.width_em == null) s.flex_basis = .{ .length = 0 };
     }
     if (L.shrink == .off) s.flex_shrink = 0;
     s.overflow = switch (L.overflow) {

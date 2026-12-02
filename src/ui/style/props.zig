@@ -333,7 +333,8 @@ pub const Raw = struct {
     left_pct: ?f32 = null,
     /// 绝对定位到父级内容高的百分之几（取色器色板上的把手）：写了就是绝对定位，盖过 left_pct 的上边贴父级
     top_pct: ?f32 = null,
-    /// 按比例分剩余空间的权重（flex-grow，基准取 0，同 CSS 的 fr：分栏的两栏 40 : 60）：写了就盖过 layout.grow
+    /// 按比例分剩余空间的权重（flex-grow）：没写宽时基准取 0（同 CSS 的 fr：分栏的两栏 40 : 60），
+    /// 写了 width_px / width_em 时它就是基准（同 flex: 1 1 14rem）；写了就盖过 layout.grow
     grow: ?f32 = null,
     /// 宽高比（宽 / 高，同 CSS aspect-ratio: 4 / 3 写 4.0 / 3.0）：写了就盖过 layout.aspect
     aspect_ratio: ?f32 = null,

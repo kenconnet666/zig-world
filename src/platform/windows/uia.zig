@@ -406,8 +406,9 @@ fn controlType(role: model.Role) i32 {
         .slider => ControlType.slider,
         .combobox => ControlType.combo_box,
         .spinbutton => ControlType.spinner,
-        .listbox => ControlType.list,
-        .option => ControlType.list_item,
+        // 条目列表（ul / li）同 Chromium：List / ListItem
+        .listbox, .list => ControlType.list,
+        .option, .listitem => ControlType.list_item,
         .menu => ControlType.menu,
         .toolbar => ControlType.tool_bar,
         // UIA 里勾选、单选的菜单项也是 MenuItem（勾选状态另外报）
