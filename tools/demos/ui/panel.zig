@@ -503,19 +503,52 @@ fn shortType(comptime T: type) []const u8 {
         .optional => |o| o.child,
         else => T,
     };
+    if (@typeInfo(U) == .pointer and @typeInfo(@typeInfo(U).pointer.child) == .@"fn") {
+        const f = @typeInfo(@typeInfo(U).pointer.child).@"fn";
+        comptime var sig: []const u8 = "*const fn (";
+        inline for (f.param_types, 0..) |param, i| {
+            if (i != 0) sig = sig ++ ", ";
+            sig = sig ++ (if (param) |P| signatureType(P) else "anytype");
+        }
+        return sig ++ ") " ++ (if (f.return_type) |R| signatureType(R) else "anytype");
+    }
     const name = @typeName(U);
     const full = name[0 .. std.mem.findScalar(u8, name, '(') orelse name.len];
     const dot = std.mem.findScalarLast(u8, full, '.') orelse return full;
     return full[dot + 1 ..];
 }
 
-/// 参数不写时的值：Look 里同名档位的默认值（`.solid`），没有就是 null（显示“—”）
+/// 回调的参数和返回类型保留可空、指针、切片以及 const，便于直接按文档写出匹配的函数。
+fn signatureType(comptime T: type) []const u8 {
+    return switch (@typeInfo(T)) {
+        .optional => |opt| "?" ++ signatureType(opt.child),
+        .pointer => |ptr| blk: {
+            const canonical = switch (ptr.size) {
+                .one => if (ptr.attrs.@"const") *const ptr.child else *ptr.child,
+                .slice => if (ptr.attrs.@"const") []const ptr.child else []ptr.child,
+                else => break :blk @typeName(T),
+            };
+            if (T != canonical) break :blk @typeName(T);
+            break :blk (if (ptr.size == .one) "*" else "[]") ++ (if (ptr.attrs.@"const") "const " else "") ++ signatureType(ptr.child);
+        },
+        else => shortType(T),
+    };
+}
+
+/// 档位以 Look 为准；普通选项直接读 Zig 字段声明的布尔、数字或枚举默认值。
 fn defaultOf(comptime C: type, comptime name: []const u8) ?[]const u8 {
-    if (!@hasDecl(C, "Look") or !@hasField(C.Look, name)) return null;
-    const v = @field(C.Look{}, name);
+    if (@hasDecl(C, "Look") and @hasField(C.Look, name)) return defaultLiteral(@field(C.Look{}, name));
+    const Fields = if (@hasDecl(C, "Own")) C.Own else C;
+    const attrs = @typeInfo(Fields).@"struct".field_attrs[std.meta.fieldIndex(Fields, name).?];
+    const v = attrs.defaultValue(@FieldType(Fields, name)) orelse return "必填";
+    return defaultLiteral(v);
+}
+
+fn defaultLiteral(comptime v: anytype) ?[]const u8 {
     return switch (@typeInfo(@TypeOf(v))) {
         .@"enum" => "." ++ @tagName(v),
         .bool => if (v) "true" else "false",
+        .int, .float => std.fmt.comptimePrint("{d}", .{v}),
         else => null,
     };
 }

@@ -37,6 +37,23 @@ pub const Part = enum {
 pub const Look = struct {};
 
 pub const Column = struct {
+    pub const docs = .{
+        .title = "表头显示并朗读的名称，必填",
+        .sortable = "允许点击表头或按回车，在升序、降序、原顺序间切换",
+        .filter = "筛选模式：按不同值多选、自定义选项或输入关键字",
+        .editable = "受控编辑入口中允许编辑此列，提交后由调用方校验写回",
+        .width = "逻辑尺寸档位；自动列分享剩余宽度",
+        .width_px = "指定逻辑像素列宽，覆盖尺寸档位",
+        .min_width_px = "最小逻辑像素宽度，自动列默认预留 120 像素",
+        .max_width_px = "最大逻辑像素宽度，拖动和键盘调宽时也受此限",
+        .resizable = "覆盖整表的可调宽设置，双击手柄恢复列定义",
+        .alignment = "文字对齐，未指定时数字靠结束边，其余靠起始边",
+        .nowrap = "单元格内容保持一行",
+        .empty_value = "空值的显示文字，默认显示破折号",
+        .format = "将非空值格式化成显示文字；排序、筛选及提交使用原值",
+        .sum = "ColumnTable 在页脚合计该列",
+    };
+
     title: []const u8,
     sortable: bool = false,
     filter: ?@import("table_filter.zig").Mode = null,
@@ -146,8 +163,8 @@ pub fn Table(comptime Row: type) type {
             .filter_match = "自定义每列的匹配，返回 null 时采用该列默认规则",
             .resizable = "列标题的结束边可以拖动或用左右键调宽，双击恢复列定义",
             .column_widths = "按字段保存用户调整后的逻辑像素宽度；不传时由组件保存",
-            .row_height = "行高（像素）",
-            .viewport = "表体最大可见高度（逻辑像素）",
+            .row_height = "定高虚拟行的逻辑像素高度，默认 28",
+            .viewport = "表体最大可见高度，逻辑像素，默认 560",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
         };
         pub const sub = .{

@@ -222,11 +222,11 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - [x] 无障碍树（`ui.a11y`，平台无关）：有语义的节点进树（角色、标签、实时区域、能聚焦、文字叶子），纯布局容器折叠；按钮这类名字取自内容；
   浮层挂在窗口后面、模态时只留模态和更高层；可见范围和 offscreen、动作、命中；`diff` 给出增删改和焦点变化（移植自 world_engine 的规则）。
 - [x] Windows 读屏接口（`platform/windows/uia.zig`，移植自 world_engine）：WM_GETOBJECT 返回根提供者并发 accessibility_requested，
-  文档窗口在组件树重建时提交无障碍快照（`Window.setAccessibilityTree`），纯绘制帧复用快照；提供者按 id 现读最新快照，实现 Simple / Fragment / FragmentRoot / Invoke / Value / Toggle / ExpandCollapse，
+  文档窗口在组件树重建时提交无障碍快照（`Window.setAccessibilityTree`），纯绘制帧复用快照；提供者按 id 现读最新快照，实现 Simple / Fragment / FragmentRoot / Invoke / Value / Toggle / ExpandCollapse 以及表格的 Grid / GridItem / Table / TableItem，
   前后两棵树的差别变成焦点、属性、结构事件；读屏的点击 / 聚焦 / 设值变成 accessibility_action 事件，界面当普通输入（Keys.activate / focus / assign）。
   用系统的 UI Automation 客户端（Windows PowerShell 的 UIAutomationClient）对演示实测：列出的控件和界面一致，
   Invoke「保存」后文字变「已保存 1 次」，SetValue 把输入框改成「花岗岩」，边框是屏幕坐标。
-  还没做的模式（Selection、RangeValue、Grid / Table、Text、ScrollItem）等组件库用到时加。
+  静态合并格和行列标题由坐标关联，定高虚拟表可按逻辑行号取得离屏数据。Selection、RangeValue、Text、ScrollItem 仍待接入。
 - [x] 排版基准（`zig build bench-layout -Doptimize=ReleaseFast`，典型列表行：图标 + 伸缩标题 + 次要文字 + 按钮，都有固有尺寸）：
   缓存跨帧保留、每帧一行变了：1000 个节点 0.105 ms、1 万个 1.07 ms（含取整）；冷缓存从头排：1000 个 2.2 ms、1 万个 21 ms
   （每个容器平均被量 6.5 次、叶子 7 次，是弹性算法本身的多遍测量；Taffy 自己的基准树没有固有尺寸、不可直接比）。
