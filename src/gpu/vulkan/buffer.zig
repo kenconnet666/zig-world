@@ -36,7 +36,7 @@ pub const Buffer = struct {
         errdefer dev.memory.free(allocation);
         try check(dev.dvk.bindBufferMemory(dev.device, handle, allocation.memory, allocation.offset), "vkBindBufferMemory");
         const address = dev.dvk.getBufferDeviceAddress(dev.device, &.{ .buffer = handle });
-        dev.setName(.buffer, @intFromEnum(handle), desc.name);
+        dev.setName(.buffer, @backingInt(handle), desc.name);
         return .{ .handle = handle, .allocation = allocation, .size = desc.size, .address = address };
     }
 
@@ -93,6 +93,28 @@ test "缓冲：三种内存都建得出来，upload 能写、设备地址非零�
     defer big.deinit(&dev);
     try std.testing.expectEqual(std.math.maxInt(u32), big.allocation.block);
     try std.testing.expect(dev.memory.reservedBytes() >= 200 << 20);
+    try std.testing.expectEqual(0, dev.validationErrors());
+}
+
+test "显存池：小负载只开首块，扩容后两种释放顺序都只留下小块" {
+    var dev: Device = undefined;
+    try dev.init(std.testing.allocator, std.testing.io, .{});
+    defer dev.deinit();
+    for (0..2) |first| {
+        var buffers: [2]Buffer = undefined;
+        {
+            buffers[0] = try Buffer.init(&dev, .{ .size = 8 << 20, .memory = .upload });
+            errdefer buffers[0].deinit(&dev);
+            try std.testing.expectEqual(@as(u64, 32 << 20), dev.memory.reservedBytes());
+            buffers[1] = try Buffer.init(&dev, .{ .size = 40 << 20, .memory = .upload });
+        }
+        {
+            defer buffers[1 - first].deinit(&dev);
+            defer buffers[first].deinit(&dev);
+            try std.testing.expectEqual(@as(u64, 288 << 20), dev.memory.reservedBytes());
+        }
+        try std.testing.expectEqual(@as(u64, 32 << 20), dev.memory.reservedBytes());
+    }
     try std.testing.expectEqual(0, dev.validationErrors());
 }
 

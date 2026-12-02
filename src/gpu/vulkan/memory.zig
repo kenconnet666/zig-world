@@ -1,4 +1,4 @@
-//! 显存分配（用户 2026-11-24 定不用 VMA，C# 版时定的，沿用）：每种内存类型和资源种类一组 256 MiB 的块，块里用
+//! 显存分配（用户 2026-11-24 定不用 VMA，C# 版时定的，沿用）：每种内存类型和资源种类独立分块，小请求首块至多 32 MiB，扩容用 256 MiB 的块，块里用
 //! `core.OffsetAllocator` 切；超过半块的资源单独分配。CPU 可见的块建好就一直映射着。块空了还给驱动，但同一种总留一个空块，
 //! 免得反复申请释放。缓冲的块带设备地址标志（所有缓冲都按地址用）。线程安全（分配释放不在每帧热路径上，一把锁）。
 //! 移植自 WorldEngine（C#）`Graphics/Resources/GpuMemoryAllocator.cs`（world_engine Rust 版是首次适配空闲表，换成这个 O(1) 的）。
@@ -89,8 +89,8 @@ pub const MemoryAllocator = struct {
         self.lock.lockUncancelable(self.io);
         defer self.lock.unlock(self.io);
         var n: u64 = 0;
-        for (self.blocks.items) |b| if (b != null) {
-            n += self.block_size;
+        for (self.blocks.items) |slot| if (slot) |*b| {
+            n += b.offsets.size;
         };
         return n + self.dedicated_bytes;
     }
@@ -100,7 +100,7 @@ pub const MemoryAllocator = struct {
             log.err("no memory type for {t} in mask 0x{x}", .{ usage, req.memory_type_bits });
             return error.OutOfDeviceMemory;
         };
-        const a = if (req.size > self.block_size / 2) try self.allocDedicated(req.size, type_index, kind) else try self.allocFromBlock(req, type_index, kind);
+        const a = if (req.size > self.block_size / 2 or req.alignment - 1 > self.block_size - req.size) try self.allocDedicated(req.size, type_index, kind) else try self.allocFromBlock(req, type_index, kind);
         _ = self.live.fetchAdd(1, .monotonic);
         return a;
     }
@@ -119,10 +119,17 @@ pub const MemoryAllocator = struct {
         const b = &(self.blocks.items[a.block].?);
         b.offsets.free(a.inner);
         b.allocations -= 1;
-        if (b.allocations == 0 and self.hasOtherEmptyBlock(a.block)) {
-            self.dvk.freeMemory(self.device, b.memory, null);
-            b.offsets.deinit(self.gpa);
-            self.blocks.items[a.block] = null;
+        if (b.allocations == 0) {
+            for (self.blocks.items, 0..) |*slot, i| if (slot.*) |*other| {
+                if (i == a.block or other.allocations != 0 or other.type_index != b.type_index or other.kind != b.kind) continue;
+                // 同类只留一个空块，负载退去后保留较小的块。
+                const drop = if (b.offsets.size >= other.offsets.size) a.block else i;
+                const empty = &self.blocks.items[drop].?;
+                self.dvk.freeMemory(self.device, empty.memory, null);
+                empty.offsets.deinit(self.gpa);
+                self.blocks.items[drop] = null;
+                break;
+            };
         }
     }
 
@@ -145,12 +152,16 @@ pub const MemoryAllocator = struct {
         const padded: u32 = @intCast(req.size + req.alignment - 1);
         self.lock.lockUncancelable(self.io);
         defer self.lock.unlock(self.io);
-        for (self.blocks.items, 0..) |*slot, i| {
-            const b = &(slot.* orelse continue);
+        var first = true;
+        for (self.blocks.items, 0..) |*slot, i| if (slot.*) |*b| {
             if (b.type_index != type_index or b.kind != kind) continue;
+            first = false;
             if (b.offsets.alloc(padded)) |inner| return self.place(b, @intCast(i), inner, req);
-        }
-        const created = try self.createBlock(type_index, kind);
+        };
+        // 文档窗口的两个上传环和文字缓冲共 18 MiB。小负载先开 32 MiB，用满或首项较大时按常规块分配。
+        const small = @min(self.block_size, 32 << 20);
+        const size = if (first and padded <= small) small else self.block_size;
+        const created = try self.createBlock(type_index, kind, size);
         const index: u32 = for (self.blocks.items, 0..) |slot, i| {
             if (slot == null) break @intCast(i);
         } else blk: {
@@ -177,18 +188,19 @@ pub const MemoryAllocator = struct {
             .size = req.size,
             .mapped = if (b.mapped) |m| m + offset else null,
             .coherent = self.isCoherent(b.type_index),
-            .memory_size = self.block_size,
+            .memory_size = b.offsets.size,
             .block = index,
             .inner = inner,
         };
     }
 
-    fn createBlock(self: *MemoryAllocator, type_index: u32, kind: ResourceKind) Error!Block {
-        const memory = try self.allocateMemory(self.block_size, type_index, kind);
+    fn createBlock(self: *MemoryAllocator, type_index: u32, kind: ResourceKind, size: u64) Error!Block {
+        const memory = try self.allocateMemory(size, type_index, kind);
         errdefer self.dvk.freeMemory(self.device, memory, null);
-        var offsets = core.OffsetAllocator.init(self.gpa, @intCast(self.block_size), allocations_per_block) catch return error.OutOfHostMemory;
+        const slots = @max(1, @as(u32, @intCast(allocations_per_block * size / self.block_size)));
+        var offsets = core.OffsetAllocator.init(self.gpa, @intCast(size), slots) catch return error.OutOfHostMemory;
         errdefer offsets.deinit(self.gpa);
-        return .{ .memory = memory, .offsets = offsets, .type_index = type_index, .kind = kind, .mapped = try self.mapIfHostVisible(memory, type_index, self.block_size) };
+        return .{ .memory = memory, .offsets = offsets, .type_index = type_index, .kind = kind, .mapped = try self.mapIfHostVisible(memory, type_index, size) };
     }
 
     fn allocDedicated(self: *MemoryAllocator, size: u64, type_index: u32, kind: ResourceKind) Error!Allocation {
@@ -217,15 +229,6 @@ pub const MemoryAllocator = struct {
 
     fn isCoherent(self: *const MemoryAllocator, type_index: u32) bool {
         return self.props.memory_types[type_index].property_flags.host_coherent;
-    }
-
-    fn hasOtherEmptyBlock(self: *const MemoryAllocator, index: u32) bool {
-        const me = self.blocks.items[index].?;
-        for (self.blocks.items, 0..) |slot, i| {
-            const b = slot orelse continue;
-            if (i != index and b.allocations == 0 and b.type_index == me.type_index and b.kind == me.kind) return true;
-        }
-        return false;
     }
 
     /// 不一致内存的刷新范围：起点向下、终点向上对齐到 nonCoherentAtomSize，终点到了内存末尾时用 VK_WHOLE_SIZE
