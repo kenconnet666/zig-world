@@ -120,6 +120,7 @@ pub const Options = struct {
     width: f32 = 800,
     height: f32 = 600,
     metrics: values.Metrics = .{},
+    reduced_motion: bool = false,
     text: arrange_mod.TextBackend = FixedText.backend,
     /// 每帧也画一遍：进场、颜色过渡这些动画按画到的时刻走（同真的窗口每帧都画），只在最后画一次就看不到动画走过的样子。
     /// 离屏截图（zw shot）用；一般的测试不画
@@ -162,13 +163,14 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             h.pointer.scroll = 0;
             h.pointer.context = false;
             h.pointer.scroll_x = 0;
+            h.core().reduced_motion = h.options.reduced_motion;
             h.u.beginFrame(h.input);
             h.build(h.u, h.ctx);
             h.u.endFrame();
             h.arranged = try arrange_mod.arrange(h.core(), .{ .width = h.options.width, .height = h.options.height }, &h.options.metrics, h.options.text);
             if (h.options.paint) |p| {
                 p.canvas.begin(@intFromFloat(h.options.width), @intFromFloat(h.options.height));
-                try paint_mod.paint(h.core(), h.arranged.?, p.canvas, .{ .palette = p.palette, .metrics = &h.options.metrics, .text = h.options.text, .now = h.time });
+                try paint_mod.paint(h.core(), h.arranged.?, p.canvas, .{ .palette = p.palette, .metrics = &h.options.metrics, .text = h.options.text, .now = h.time, .reduced_motion = h.options.reduced_motion });
             }
             h.frames += 1;
         }

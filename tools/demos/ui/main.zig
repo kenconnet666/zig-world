@@ -412,6 +412,7 @@ pub fn main(init: std.process.Init) !void {
         keys.edits = edits.items;
         keys.paste = pasted.items;
         const input = interaction.next(&u.core, last, pointer, keys, elapsed);
+        u.core.reduced_motion = reduced_motion;
         u.beginFrame(input);
         if (reloader) |*r| {
             if (r.poll(&ctx)) {

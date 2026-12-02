@@ -157,7 +157,9 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     var rings: std.ArrayList(Ring) = .empty;
     defer rings.deinit(a);
     for (1..5) |layer| {
-        for (nodes, 0..) |node, i| {
+        for (0..nodes.len) |ordinal| {
+            const i = arranged.paintIndex(ordinal);
+            const node = nodes[i];
             if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
             // 模态浮层：先盖一层遮罩（同对面的 ::backdrop，跟着浮层的进场淡入）；不受祖先的裁剪
             if (arranged.modal != null and arranged.modal.? == i) {

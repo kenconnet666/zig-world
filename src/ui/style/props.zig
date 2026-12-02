@@ -340,6 +340,10 @@ pub const Raw = struct {
     aspect_ratio: ?f32 = null,
     /// 排好之后再按自己宽、高的百分之几平移（可以是负的，同 CSS translate: 50% -50%：角标的中心对准角）：不影响排版，子树跟着动
     translate_pct: ?[2]f32 = null,
+    /// 排好之后再平移多少（逻辑像素，同 CSS translate: 0 12px：拖动排序时被拖的项跟着指针）：不影响排版，子树跟着动，命中按平移后的位置
+    translate_px: ?[2]f32 = null,
+    /// 整棵子树在同层的普通兄弟之后绘制、先参与命中；保留父节点的裁剪、变换和文档顺序。
+    raised: ?bool = null,
     /// 四边的外边距是包含块宽的百分之几（同 CSS margin: 14.6%：圆形头像上的角标收到圆的边上）：写了就盖过 layout.margin
     margin_pct: ?f32 = null,
     /// 四边的外边距（上、右、下、左，逻辑像素，可以是负的：标签的下划线压在列表的分隔线上用 -1）：写了就盖过 layout.margin

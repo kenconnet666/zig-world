@@ -209,6 +209,8 @@ pub const Core = struct {
     text_hit_arena: ?std.heap.ArenaAllocator = null,
     /// 组件要把焦点移到哪（弹层打开时进去、关闭后回到触发器）：这一帧构建时记下，下一帧算输入时按这一帧的树生效
     focus_request: FocusRequest = .none,
+    /// 系统或宿主请求减少动效时，组件的布局过渡直接到位。
+    reduced_motion: bool = false,
     /// 上一帧每个节点的屏幕矩形（按 id，物理像素 x / y / w / h，已按滚动偏移平移）：本页目录这类要看上一帧位置的组件用（`lastRect`）
     last_rects: std.AutoHashMapUnmanaged(u64, [4]f32) = .empty,
     /// 记忆化的子树（按 memo 的 id）：节点、它们用的属性和文字拷在这里跨帧保留（见 `memoBegin`）

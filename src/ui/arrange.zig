@@ -80,6 +80,8 @@ pub const Arranged = struct {
     clips: []Box,
     /// 每个节点所在的层（没写就跟父节点，顶层是 base）：绘制按层从低到高、命中从高到低
     layers: []t.Layer,
+    /// 有原地抬高的节点时，按兄弟间的绘制顺序遍历；排版、Tab 和读屏仍用文档顺序。
+    paint_order: ?[]const u32 = null,
     /// 最上面的模态浮层（input.scope = modal 的浮层根）：它外面的节点不参与命中
     modal: ?u32 = null,
     /// 节点在排版里没有子节点（只有浮层孩子的也算）：这样的节点按自己的文字量尺寸、画文字
@@ -112,7 +114,11 @@ pub const Arranged = struct {
     /// start：前面还有兄弟（去掉起始一侧的圆角、往回叠一个边框）；end：后面还有兄弟；vertical：容器是竖排
     pub const Attach = packed struct(u8) { start: bool = false, end: bool = false, vertical: bool = false, _pad: u5 = 0 };
 
-    /// 命中测试的次序：高层在前，同层里画在上面的（先序靠后的）在前
+    pub fn paintIndex(r: *const Arranged, ordinal: usize) u32 {
+        return if (r.paint_order) |order| order[ordinal] else @intCast(ordinal);
+    }
+
+    /// 命中测试的次序：高层在前，同层内从最后画的子树往前找
     pub fn hitOrder(r: *const Arranged) HitOrder {
         return .{ .r = r, .layer = 4, .i = r.boxes.len };
     }
@@ -126,7 +132,8 @@ pub const Arranged = struct {
             while (h.layer > 0) {
                 while (h.i > 0) {
                     h.i -= 1;
-                    if (@max(@intFromEnum(h.r.layers[h.i]), 1) == h.layer) return @intCast(h.i);
+                    const index = h.r.paintIndex(h.i);
+                    if (@max(@intFromEnum(h.r.layers[index]), 1) == h.layer) return index;
                 }
                 h.layer -= 1;
                 h.i = h.r.boxes.len;
@@ -403,9 +410,11 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     // 每个节点所在的层；最上面的模态浮层
     const layers = try a.alloc(t.Layer, n);
     var modal: ?u32 = null;
+    var has_raised = false;
     for (nodes, 0..) |node, i| {
         const own = node.props.layout.layer;
         layers[i] = if (own != .unset) own else if (node.parent == core_mod.no_parent) .base else layers[node.parent];
+        has_raised = has_raised or (node.props.raw.raised orelse false);
         if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal) {
             if (modal == null or @intFromEnum(layers[i]) >= @intFromEnum(layers[modal.?])) modal = @intCast(i);
         }
@@ -605,6 +614,10 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 boxes[i].x += tp[0] / 100 * l.size.width;
                 boxes[i].y += tp[1] / 100 * l.size.height;
             }
+            if (node.props.raw.translate_px) |tp| {
+                boxes[i].x += tp[0] * metrics.scale;
+                boxes[i].y += tp[1] * metrics.scale;
+            }
             // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
             clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
         }
@@ -643,7 +656,34 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     @memset(run_range, .{ 0, 0 });
     var runs: std.ArrayList(Arranged.Run) = .empty;
     for (nodes, 0..) |node, i| if (node.props.layout.inline_flow == .on) try inlineRuns(a, text, nodes, children, child_start, final, boxes, text_style, @intCast(i), &runs, run_range);
-    return .{ .arrows = arrows.items, .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
+    const order = if (has_raised) try raisedOrder(a, nodes, children, child_start) else null;
+    return .{ .paint_order = order, .arrows = arrows.items, .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
+}
+
+/// 按排版树先序输出，每个父节点里把抬高的子树整块放到普通兄弟之后。浮层根仍归各自所在的层。
+fn raisedOrder(a: std.mem.Allocator, nodes: []const core_mod.Node, children: []const u32, child_start: []const u32) ![]u32 {
+    const root: u32 = @intCast(nodes.len);
+    const order = try a.alloc(u32, nodes.len);
+    var pending: std.ArrayList(u32) = .empty;
+    try pending.append(a, root);
+    var written: usize = 0;
+    while (pending.pop()) |parent| {
+        if (parent != root) {
+            order[written] = parent;
+            written += 1;
+        }
+        const kids = children[child_start[parent]..child_start[parent + 1]];
+        // 栈后进先出，同一组倒着压栈，出栈时就是原来的兄弟顺序。
+        inline for (.{ true, false }) |raised| {
+            var i = kids.len;
+            while (i != 0) {
+                i -= 1;
+                const child = kids[i];
+                if ((nodes[child].props.raw.raised orelse false) == raised) try pending.append(a, child);
+            }
+        }
+    }
+    return order;
 }
 
 /// 行内段落 i 的文字孩子在屏幕上的各块：条目和排版时一样（文字用继承的样式和记下的装饰内边距，盒子用最终尺寸和记下的基线），
@@ -776,7 +816,7 @@ const PropsMemo = struct {
     }
 };
 
-/// 逃生舱的全部字段进散列（按字段遍历：加字段不用记着来这里补；不碰可空值的填充字节）。颜色也在里面：不影响排版，多算一次没有坏处。
+/// 按字段散列逃生舱（不碰可空值的填充字节）。平移与兄弟绘制顺序在排版后应用，让位动画不清排版缓存。
 /// 这是每帧每个节点都要走的路径：全空时（绝大多数节点）只写一个标记；有值时先编码进栈上的缓冲区、一次送进散列。
 /// 之前每个字段各调一次 update（四十几次小调用），占了稳定帧排版的一半时间（2026-12-01 VTune）
 fn hashRaw(h: *std.hash.Wyhash, raw: *const props.Raw) void {
@@ -789,6 +829,7 @@ fn hashRaw(h: *std.hash.Wyhash, raw: *const props.Raw) void {
     var buf: [max]u8 = undefined;
     var len: usize = 0;
     inline for (names, 0..) |name, k| {
+        if (comptime std.mem.eql(u8, name, "translate_px") or std.mem.eql(u8, name, "translate_pct") or std.mem.eql(u8, name, "raised")) continue;
         if (@field(raw.*, name)) |v| {
             buf[len] = k;
             len += 1;
