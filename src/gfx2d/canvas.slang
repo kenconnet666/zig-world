@@ -94,14 +94,23 @@ float srgbToLinear(float x) {
     return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
 }
 
-// 浏览器（Skia、DirectWrite）在 sRGB 空间混合文字和矢量图形的边缘：同样的覆盖率，浅底上的深色字更“实”、深底上的浅色字更细。
-// 这里在线性空间混合（sRGB 帧缓冲），把覆盖率换算成 sRGB 空间混合的等效值：黑字白底是 1 - lin(1 - a)、白字黑底是 lin(a)，
-// 中间的颜色按文字颜色的亮度插值（不知道底色，同 Skia 按画笔亮度选伽马表的做法）。字重、字的深浅才和网页对得上
+float linearToSrgb(float x) {
+    x = saturate(x);
+    return x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+// 浏览器（Skia、DirectWrite）在 sRGB 空间混合文字和矢量图形的边缘、半透明的颜色：同样的覆盖率，浅底上的深色字更“实”、深底上的浅色字更细。
+// 这里在线性空间混合（sRGB 帧缓冲），把不透明度换算成 sRGB 空间混合的等效值。不知道底色：深色当它叠在白底上、浅色当它叠在黑底上，
+// 按颜色的亮度（带上它自己的 sRGB 值 s）在 sRGB 里混合再反解：白底是 (1 - lin(a·s + 1 - a)) / (1 - L)，黑底是 lin(a·s) / L，
+// 两者按 s 平滑过渡（同 Skia 按画笔亮度选伽马表的做法）。黑 / 白字时就是 1 - lin(1 - a) / lin(a)；正文色（#202020 一类的深灰）
+// 叠在白底上也和浏览器一致。字重、字的深浅、不可用时变淡的程度才和网页对得上（同 Color.browserBlended）
 float browserCoverage(float a, float4 color) {
-    float lum = dot(color.rgb / max(color.a, 1.0 / 65536.0), float3(0.2126, 0.7152, 0.0722));
-    float dark = 1.0 - srgbToLinear(1.0 - a);
-    float light = srgbToLinear(a);
-    return lerp(dark, light, saturate(lum));
+    float lum = saturate(dot(color.rgb / max(color.a, 1.0 / 65536.0), float3(0.2126, 0.7152, 0.0722)));
+    float s = linearToSrgb(lum);
+    float dark = (1.0 - srgbToLinear(a * s + 1.0 - a)) / max(1.0 - lum, 1.0 / 4096.0);
+    float light = srgbToLinear(a * s) / max(lum, 1.0 / 4096.0);
+    // 深色（sRGB < 0.25）只用白底的、浅色（> 0.75）只用黑底的，中间平滑过渡
+    return saturate(lerp(dark, light, smoothstep(0.25, 0.75, s)));
 }
 
 // sRGB 预乘色 → 线性预乘：半透明的换成在 sRGB 空间混合的等效不透明度（同 Color.browserBlended）。
@@ -456,5 +465,10 @@ float4 fsMain(VOut i) : SV_Target
         float2 distance = float2(point.y - edges.x, edges.y - point.y) * rsqrt(1.0 + slope * slope);
         return p.color * saturate(0.5 + min(distance.x, distance.y));
     }
-    return p.color * browserCoverage(pathCoverage(p.info.y, i.em, emsPerPixel), p.color);
+    // 半透明的字和图标（不可用时的 opacity 0.5）：浏览器把覆盖率乘上颜色的不透明度后一起在 sRGB 空间混合，
+    // 所以两者的乘积一起换算（只换算覆盖率时，50% 的正文色叠在白底上是 189，浏览器 143）
+    float alpha = p.color.a;
+    if (alpha <= 0.0) return float4(0.0);
+    float4 straight = float4(p.color.rgb / alpha, 1.0);
+    return straight * browserCoverage(pathCoverage(p.info.y, i.em, emsPerPixel) * alpha, p.color);
 }

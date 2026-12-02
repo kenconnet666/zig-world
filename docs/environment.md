@@ -55,9 +55,11 @@ Cascadia Code 不在注册表里，是 Windows Terminal 应用包的共享字体
 `CSS.getPlatformFontsForNode` 量过）：`system-ui` 是静态的 Segoe UI（不是 Segoe UI Variable），中文回退到微软雅黑 UI。
 字重由 DirectWrite 在每个家族里取最接近的、一样近取粗的：500 是 Segoe UI Semibold + 雅黑 UI 常规体，600 是 Segoe UI Semibold + 雅黑 UI 粗体，
 700 是两边的粗体（`text.uiWeight`、`text.uiChain`，每档一条链）。浏览器在 sRGB 空间混合文字边缘，这边在线性空间，
-画布的着色器按文字颜色的亮度把覆盖率换算成 sRGB 混合的等效值（`canvas.slang` 的 `browserCoverage`），字的深浅才对得上。
-半透明的底色、边框、波纹也一样（`Color.browserBlended`，在 `Canvas.rect` / `ripple` 里换算）：正文色 9% 的骨架底色叠在白底上，
-不换算是 245、换算后 233，浏览器 235。阴影没换（各层参数当时按线性混合对照调过）。
+画布的着色器把不透明度换算成 sRGB 混合的等效值（`canvas.slang` 的 `browserCoverage`）：不知道底色，深色当它叠在白底上、
+浅色当它叠在黑底上，带着颜色自己的 sRGB 值在 sRGB 里混合再反解，中间灰度平滑过渡。字和图标把覆盖率乘上颜色的不透明度一起换算
+（2026-12-02 改：之前只换算覆盖率、且按纯黑 / 纯白算，菜单里不可用项的字（正文色 × opacity 0.5）白底上是 189、浏览器 143，
+改后一致；Button / Card / Menu 三页和对面的像素差各降 0.1～0.25 个百分点）。半透明的底色、边框、波纹用同一个换算
+（`Color.browserBlended`，在 `Canvas.rect` / `ripple` 里）。阴影没换（各层参数当时按线性混合对照调过）。
 
 ## 图形和着色器
 

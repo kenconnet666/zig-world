@@ -99,20 +99,50 @@ pub const Color = struct {
 
     /// 半透明色换成“在 sRGB 空间混合”的等效不透明度：浏览器在 sRGB 空间混合半透明的底色、边框、遮罩，
     /// 这边的帧缓冲在线性空间混合，同样的 9% 正文色叠在白底上会浅很多。和文字边缘同一个换算（canvas.slang 的
-    /// browserCoverage）：深色叠在浅底上是 1 - lin(1 - a)、浅色叠在深底上是 lin(a)，中间按颜色的亮度插值（不知道底色；
-    /// 黑底、白底时和浏览器完全一致）
+    /// browserCoverage）：不知道底色，深色当它叠在白底上、浅色当它叠在黑底上，在 sRGB 里混合再反解，按亮度插值
+    ///（白底、黑底时和浏览器一致，包括 #202020 这样的深灰）
     pub fn browserBlended(c: Color) Color {
         if (c.a <= 0 or c.a >= 1) return c;
-        const lum = std.math.clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0, 1);
-        const dark = 1 - linear(1 - c.a);
-        const light = linear(c.a);
-        return c.withAlpha(dark + (light - dark) * lum);
+        return c.withAlpha(browserAlpha(c.a, std.math.clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0, 1)));
+    }
+
+    /// 亮度 lum（线性）的颜色、不透明度 a：在 sRGB 空间混合的等效线性不透明度（公式见 canvas.slang 的 browserCoverage）
+    pub fn browserAlpha(a: f32, lum: f32) f32 {
+        const s = encode(lum);
+        const dark = (1 - linear(a * s + 1 - a)) / @max(1 - lum, 1.0 / 4096.0);
+        const light = linear(a * s) / @max(lum, 1.0 / 4096.0);
+        // 深色（sRGB < 0.25）只用白底的、浅色（> 0.75）只用黑底的，中间平滑过渡
+        const k = std.math.clamp((s - 0.25) / 0.5, 0, 1);
+        const w = k * k * (3 - 2 * k);
+        return std.math.clamp(dark + (light - dark) * w, 0, 1);
     }
 
     fn linear(x: f32) f32 {
         return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
     }
 };
+
+test "颜色：半透明的等效不透明度在白底 / 黑底上和浏览器（sRGB 空间混合）一致，包括深灰的正文色" {
+    const t = std.testing;
+    // 按等效不透明度在线性空间混合后编码回 sRGB（0～255）
+    const mixed = struct {
+        fn f(fg: f32, bg: f32, a: f32) f32 {
+            const lf = Color.linear(fg / 255);
+            const lb = Color.linear(bg / 255);
+            const alpha = Color.browserAlpha(a, lf);
+            return Color.encode(alpha * lf + (1 - alpha) * lb) * 255;
+        }
+    }.f;
+    // 50% 的 #202020 叠在白底上：浏览器 143.5（只按纯黑换算时是 131，不换算是 189）
+    try t.expectApproxEqAbs(@as(f32, 0.5 * 32 + 0.5 * 255), mixed(32, 255, 0.5), 0.6);
+    // 50% 的 #EEEEEE 叠在黑底上：浏览器 119
+    try t.expectApproxEqAbs(@as(f32, 0.5 * 238), mixed(238, 0, 0.5), 0.6);
+    // 9% 的正文色叠在白底上（骨架底色）
+    try t.expectApproxEqAbs(@as(f32, 0.09 * 32 + 0.91 * 255), mixed(32, 255, 0.09), 0.6);
+    // 不透明、全透明不变
+    try t.expectApproxEqAbs(@as(f32, 1), Color.browserAlpha(1, 0.2), 1e-5);
+    try t.expectApproxEqAbs(@as(f32, 0), Color.browserAlpha(0, 0.2), 1e-5);
+}
 
 test "颜色：sRGB 换线性、十六进制、预乘" {
     const t = std.testing;
