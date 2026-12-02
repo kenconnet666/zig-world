@@ -49,6 +49,7 @@ const IID_IToggleProvider = guid("56d00bd0-c4f4-433c-a836-1a52a57e0892");
 const IID_IExpandCollapseProvider = guid("d847d3a5-cab0-4a98-8c32-ecb45c59ad24");
 
 const E_POINTER: win.HRESULT = @bitCast(@as(u32, 0x80004003));
+const E_OUTOFMEMORY: win.HRESULT = @bitCast(@as(u32, 0x8007000E));
 const E_INVALIDARG: win.HRESULT = @bitCast(@as(u32, 0x80070057));
 const UIA_E_ELEMENTNOTENABLED: win.HRESULT = @bitCast(@as(u32, 0x80040200));
 const UIA_E_ELEMENTNOTAVAILABLE: win.HRESULT = @bitCast(@as(u32, 0x80040201));
@@ -178,6 +179,7 @@ extern "oleaut32" fn SysFreeString(s: ?[*]u16) callconv(.winapi) void;
 extern "oleaut32" fn VariantClear(v: *VARIANT) callconv(.winapi) win.HRESULT;
 extern "oleaut32" fn SafeArrayCreateVector(vt: u16, lower: i32, count: u32) callconv(.winapi) ?*anyopaque;
 extern "oleaut32" fn SafeArrayPutElement(psa: *anyopaque, indices: *const i32, value: *const anyopaque) callconv(.winapi) win.HRESULT;
+extern "uiautomationcore" fn UiaDisconnectProvider(provider: *anyopaque) callconv(.winapi) win.HRESULT;
 extern "uiautomationcore" fn UiaClientsAreListening() callconv(.winapi) win.BOOL;
 extern "uiautomationcore" fn UiaReturnRawElementProvider(hwnd: win.HWND, wparam: win.WPARAM, lparam: win.LPARAM, provider: ?*anyopaque) callconv(.winapi) win.LRESULT;
 extern "uiautomationcore" fn UiaHostProviderFromHwnd(hwnd: win.HWND, provider: *?*anyopaque) callconv(.winapi) win.HRESULT;
@@ -226,7 +228,10 @@ pub const Hub = struct {
     gpa: std.mem.Allocator,
     refs: Atomic(u32) = .init(1),
     lock: win.Lock = .{},
-    /// 下面两个在锁里
+    /// 快照、窗口回调和仍有引用的提供者都在锁里。链表不持有引用。
+    providers: std.DoublyLinkedList = .{},
+    closing_root: ?*Provider = null,
+    closing_hwnd: ?win.HWND = null,
     tree: ?*model.Tree = null,
     sink: ?Sink,
     /// 已经发过 accessibility_requested
@@ -248,14 +253,45 @@ pub const Hub = struct {
         h.gpa.destroy(h);
     }
 
-    /// 窗口销毁：清掉回调和快照，放掉窗口的那份引用（还握着提供者的客户端之后的调用都返回"不可用"）
-    pub fn detach(h: *Hub) void {
+    /// 销毁 HWND 前断开本窗口的提供者。UIA 在断开时仍需通过片段根找到宿主窗口。
+    pub fn disconnectClients(h: *Hub) void {
         h.lock.lock();
+        const sink = h.sink orelse {
+            h.lock.unlock();
+            return;
+        };
+        h.closing_hwnd = if (h.requested.load(.acquire)) sink.hwnd(sink.ctx) else null;
+        if (h.closing_hwnd != null) h.closing_root = Provider.createLocked(h, model.root_id);
         h.sink = null;
-        const t = h.tree;
+        const tree = h.tree;
         h.tree = null;
+        var live = h.providers;
+        h.providers = .{};
+        var node = live.first;
+        while (node) |link| : (node = link.next) {
+            const p: *Provider = @fieldParentPtr("link", link);
+            _ = p.addRef();
+        }
         h.lock.unlock();
-        if (t) |x| x.release();
+        if (tree) |t| t.release();
+        while (live.popFirst()) |link| {
+            const p: *Provider = @fieldParentPtr("link", link);
+            if (h.closing_hwnd != null and p != h.closing_root) {
+                const hr = UiaDisconnectProvider(p.iface("simple"));
+                if (hr < 0) std.log.warn("UiaDisconnectProvider failed: 0x{x}", .{@as(u32, @bitCast(hr))});
+            }
+            _ = p.release();
+        }
+        h.lock.lock();
+        const root_provider = h.closing_root;
+        h.closing_root = null;
+        h.closing_hwnd = null;
+        h.lock.unlock();
+        if (root_provider) |p| _ = p.release();
+    }
+
+    pub fn detach(h: *Hub) void {
+        h.disconnectClients();
         h.release();
     }
 
@@ -273,8 +309,9 @@ pub const Hub = struct {
     }
 
     fn hwnd(h: *Hub) ?win.HWND {
-        const s = h.currentSink() orelse return null;
-        return s.hwnd(s.ctx);
+        h.lock.lock();
+        defer h.lock.unlock();
+        return if (h.sink) |s| s.hwnd(s.ctx) else h.closing_hwnd;
     }
 
     /// 窗口线程收到 WM_GETOBJECT：是 UIA 要根元素就返回根提供者；不是返回 null（交给默认处理）
@@ -286,7 +323,7 @@ pub const Hub = struct {
         return UiaReturnRawElementProvider(hwnd_, wparam, lparam, p.iface("simple"));
     }
 
-    /// 窗口销毁前断开所有提供者（系统要求）
+    /// WM_DESTROY 中通知系统移除本窗口的事件映射。客户端持有的提供者在消息循环外另行断开。
     pub fn disconnect(hwnd_: win.HWND) void {
         _ = UiaReturnRawElementProvider(hwnd_, 0, 0, null);
     }
@@ -507,10 +544,20 @@ const Provider = struct {
     hub: *Hub,
     id: u64,
 
+    link: std.DoublyLinkedList.Node = .{},
+
     fn create(hub: *Hub, id: u64) ?*Provider {
+        hub.lock.lock();
+        defer hub.lock.unlock();
+        if (hub.sink == null) return null;
+        return createLocked(hub, id);
+    }
+
+    fn createLocked(hub: *Hub, id: u64) ?*Provider {
         const p = hub.gpa.create(Provider) catch return null;
         hub.retain();
         p.* = .{ .hub = hub, .id = id };
+        hub.providers.append(&p.link);
         return p;
     }
 
@@ -519,9 +566,12 @@ const Provider = struct {
     }
 
     fn release(p: *Provider) u32 {
+        const hub = p.hub;
+        hub.lock.lock();
         const left = p.refs.fetchSub(1, .acq_rel) - 1;
+        if (left == 0 and hub.sink != null) hub.providers.remove(&p.link);
+        hub.lock.unlock();
         if (left == 0) {
-            const hub = p.hub;
             hub.gpa.destroy(p);
             hub.release();
         }
@@ -762,7 +812,19 @@ const Provider = struct {
     }
     fn fragmentRoot(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
         const o = out orelse return E_POINTER;
-        o.* = of("fragment", this).outProvider(model.root_id, "root");
+        const p = of("fragment", this);
+        p.hub.lock.lock();
+        defer p.hub.lock.unlock();
+        if (p.hub.closing_root) |root_provider| {
+            _ = root_provider.addRef();
+            o.* = root_provider.iface("root");
+        } else if (p.hub.sink != null) {
+            const root_provider = createLocked(p.hub, model.root_id) orelse return E_OUTOFMEMORY;
+            o.* = root_provider.iface("root");
+        } else {
+            o.* = null;
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        }
         return win.S_OK;
     }
 
@@ -929,6 +991,29 @@ fn bstrToUtf8(b: ?[*]u16, buf: []u8) []const u8 {
     while (p[n] != 0) n += 1;
     const len = std.unicode.utf16LeToUtf8(buf, p[0..n]) catch return "";
     return buf[0..len];
+}
+
+test "断开一个窗口的读屏提供者后旧引用仍可释放，其他窗口继续提供节点" {
+    var rec: Recorder = .{};
+    defer rec.deinit();
+    const closed = try Hub.create(testing.allocator, rec.sink());
+    defer closed.detach();
+    const other = try Hub.create(testing.allocator, rec.sink());
+    defer other.detach();
+    closed.update(try testTree());
+    other.update(try testTree());
+    const child = Provider.create(closed, 10).?;
+    defer _ = child.release();
+    const sibling = Provider.create(other, 10).?;
+    defer _ = sibling.release();
+
+    closed.disconnectClients();
+    try testing.expect(closed.providers.first == null);
+    try testing.expect(Provider.create(closed, model.root_id) == null);
+    try testing.expect(child.node() == null);
+    const live = sibling.node() orelse return error.TestExpectedEqual;
+    defer live.tree.release();
+    try testing.expectEqual(10, live.node.id);
 }
 
 test "UIA 提供者：属性、导航、模式、读屏的操作变成事件；节点没了返回不可用" {

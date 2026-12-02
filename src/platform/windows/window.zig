@@ -823,7 +823,10 @@ pub const Window = struct {
                 _ = win.FlashWindowEx(&fi);
             },
             .request_close => self.emit(.close_requested),
-            .close => _ = win.DestroyWindow(hwnd),
+            .close => {
+                self.a11y.disconnectClients();
+                _ = win.DestroyWindow(hwnd);
+            },
         }
     }
 
