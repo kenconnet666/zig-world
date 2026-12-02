@@ -199,6 +199,7 @@ pub const Splitter = struct {
             const h = tr.childWith(.handle, "", &.{ .a11y = .{ .label = sp.label, .value_text = g.core.fmt("{d}", .{@round(value)}) } });
             defer h.close();
             s.handle = h.id();
+            ui.a11y.setRange(&g.core, s.handle, .{ .value = value, .min = sp.min, .max = sp.max, .small = step, .readonly = false });
             var line: ui.KitDiv = .{ .look = .{ .background = color } };
             if (sp.horizontal) {
                 line.layout = .{ .height = .fill };
@@ -270,6 +271,10 @@ pub fn splitter(g: *Gui, size: *f32, o: Props) Splitter {
             s.last_click = -1;
         } else s.last_click = in.time;
         s.moved = false;
+    }
+    if (in.range_assign.forNode(s.handle, min, max)) |requested| {
+        size.* = fit(@floatCast(requested), min, max);
+        collapsed = false;
     }
     // 键盘：方向键 ±5%、Home / End 到两端（收着的一侧展开），Enter 收起或展开
     if (s.handle != 0 and in.focused == s.handle) {

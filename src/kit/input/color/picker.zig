@@ -273,6 +273,14 @@ pub fn colorPicker(g: *Gui, label: []const u8, value: *Rgba, o: Props) Result {
         }
     }
 
+    if (!disabled) if (in.range_assign.forNode(s.thumb, 0, 100)) |requested| {
+        var next = s.hsva;
+        next.s = @floatCast(@round(requested) / 100);
+        Ops.set(s, value, &res, next, with_alpha);
+        recent.remember(Ops.hexOf(s, with_alpha), limit);
+        res.committed = true;
+    };
+
     // 色格：按上一帧的 id 认点了哪一格（在建输入框之前处理，这一帧就显示新颜色）
     if (!disabled and in.clicked != 0) for (s.swatch_ids[0..s.swatch_n], s.swatch_colors[0..s.swatch_n]) |id, c| if (id == in.clicked) {
         var next = model.toHsva(c);
@@ -304,6 +312,7 @@ pub fn colorPicker(g: *Gui, label: []const u8, value: *Rgba, o: Props) Result {
             .a11y = .{ .label = g.t(.color_area), .value_text = g.core.fmt("{s}{d}{s}{d}%", .{ g.t(.color_saturation_prefix), pct(s.hsva.s), g.t(.color_brightness_prefix), pct(s.hsva.v) }) },
             .raw = .{ .left_pct = s.hsva.s * 100, .top_pct = (1 - s.hsva.v) * 100, .background_rgba = opaque_color },
         });
+        ui.a11y.setRange(&g.core, s.thumb, .{ .value = @floatFromInt(pct(s.hsva.s)), .min = 0, .max = 100, .small = 1, .large = 10, .readonly = disabled });
     }
 
     // ─── 滑块和预览 ───

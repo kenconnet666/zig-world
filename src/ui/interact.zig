@@ -116,6 +116,7 @@ pub const Interaction = struct {
         activate: u64 = 0,
         /// 给输入框设值（组件自己改它的文字，见 `Input.assign`）
         assign: core_mod.Input.Assign = .{},
+        range_assign: core_mod.Input.RangeAssign = .{},
         /// Shift+F10 或菜单键：从焦点节点弹右键菜单
         context: bool = false,
         /// Ctrl（⌘）和这一帧的键一起按着（Ctrl+Enter）
@@ -312,7 +313,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

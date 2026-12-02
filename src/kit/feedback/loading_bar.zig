@@ -154,6 +154,7 @@ pub fn loadingBar(g: *Gui, b: *LoadingBar, o: Props) void {
         .a11y = .{ .label = g.t(.loading), .value_text = g.core.fmt("{d}%", .{@round(b.progress)}), .busy = if (b.visible and b.progress < 100) .on else .unset, .hidden = if (b.visible) .unset else .on },
         .raw = .{ .opacity = b.opacity },
     });
+    if (b.visible) ui.a11y.setRange(&g.core, el.id(), .{ .value = @round(b.progress), .min = 0, .max = 100, .readonly = true });
     el.leafWith(.bar, "", &.{ .raw = .{ .width_pct = b.shown } });
 }
 

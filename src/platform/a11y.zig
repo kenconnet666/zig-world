@@ -51,6 +51,20 @@ pub const CellRange = struct {
     }
 };
 
+/// 范围值使用控件绑定的数据单位，读屏用的格式化文字另外保存在 Node.value。
+pub const RangeValue = struct {
+    value: ?f64,
+    min: f64,
+    max: f64,
+    small: ?f64 = null,
+    large: ?f64 = null,
+    readonly: bool,
+
+    pub fn accepts(r: RangeValue, value: f64) bool {
+        return std.math.isFinite(value) and value >= r.min and value <= r.max;
+    }
+};
+
 pub const GridCell = struct { id: u64, owner: u64, range: CellRange, role: Role };
 
 pub const Grid = struct {
@@ -88,6 +102,7 @@ pub const Node = struct {
     hierarchy_level: ?i32 = null,
     grid: ?*const Grid = null,
     grid_cell: ?*const GridCell = null,
+    range: ?*const RangeValue = null,
     /// 窗口客户区里的边框（物理像素）
     bounds: Rect,
     /// 裁掉祖先（滚动容器等）以外后看得见的部分
@@ -212,6 +227,7 @@ pub const Action = union(enum) {
     focus,
     /// 文字在事件缓冲里，活到下一次 poll
     set_value: []const u8,
+    set_range: f64,
     set_expanded: bool,
     scroll_into_view,
     /// 将定高虚拟容器滚到逻辑行对应的纵向偏移，交由引擎线程处理。
@@ -273,7 +289,7 @@ fn changed(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *con
         .description = !eql(u8, o.description, n.description),
         .value = !optEql(o.value, n.value),
         .bounds = !std.meta.eql(o.bounds, n.bounds) or !std.meta.eql(o.visible, n.visible),
-        .state = o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
+        .state = (if (o.range) |old| (if (n.range) |new| !std.meta.eql(old.*, new.*) else true) else n.range != null) or o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
             o.selected != n.selected or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
             o.busy != n.busy or o.live != n.live or o.actions != n.actions or o.level != n.level or
             o.position_in_set != n.position_in_set or o.size_of_set != n.size_of_set or o.hierarchy_level != n.hierarchy_level,

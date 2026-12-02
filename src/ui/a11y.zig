@@ -20,7 +20,13 @@ pub const none = model.none;
 pub const Tree = model.Tree;
 pub const Node = model.Node;
 pub const Change = model.Change;
+pub const RangeValue = model.RangeValue;
 pub const diff = model.diff;
+
+/// 数值范围随控件状态保活，构建无障碍快照时再复制给平台线程。
+pub fn setRange(core: *Core, id: u64, range: RangeValue) void {
+    core.state(RangeValue, id, range).* = range;
+}
 
 /// 往空树（`Tree.create` 出来的）里建这一帧的无障碍树。`viewport` 是窗口客户区大小（物理像素），`focused` 是键盘焦点的节点 id
 pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: [2]f32, focused: u64) !void {
@@ -174,6 +180,15 @@ const Builder = struct {
             .set_expanded = !disabled and d.a11y.expanded != .unset,
             .scroll_into_view = can_reveal,
         };
+        switch (role) {
+            .slider, .spinbutton, .progressbar, .meter, .separator => if (b.core.currentState(RangeValue, n.id)) |range| {
+                const saved = try a.create(RangeValue);
+                saved.* = range.*;
+                saved.readonly = saved.readonly or disabled;
+                node.range = saved;
+            },
+            else => {},
+        }
         const this = try b.tr.add(parent, node);
         b.included[i] = this;
         try b.visitChildren(i, this, pruned or namesFromContent(role), can_reveal);

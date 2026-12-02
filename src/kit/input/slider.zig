@@ -154,6 +154,10 @@ pub fn slider(g: *Gui, label: []const u8, value: *f32, o: Props) ui.Response {
             r.committed = true;
         }
     }
+    if (editable) if (in.range_assign.forNode(s.thumb, min, max)) |requested| {
+        value.* = snap(@floatCast(requested), min, max, step);
+        r.committed = true;
+    };
     if (value.* != before) r.changed = true;
 
     const pct = if (max > min) std.math.clamp((value.* - min) / (max - min) * 100, 0, 100) else 0;
@@ -173,6 +177,7 @@ pub fn slider(g: *Gui, label: []const u8, value: *f32, o: Props) ui.Response {
         fs.describe(&patch, null);
         if (disabled) patch.input.disabled = .on;
         s.thumb = rail.leafId(.thumb, "", &patch);
+        ui.a11y.setRange(&g.core, s.thumb, .{ .value = value.*, .min = min, .max = max, .small = @max(0, step), .large = @max(0, big), .readonly = !editable });
     }
     return r;
 }

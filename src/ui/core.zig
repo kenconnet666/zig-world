@@ -132,6 +132,7 @@ pub const Input = struct {
     pinch: ?Pinch = null,
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
+    range_assign: RangeAssign = .{},
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
     time: f64 = 0,
     /// 按下的位置（物理像素）；空格按住和松开触发点击的那一帧 press_keyboard 为真。波纹从这里（键盘从中心）开始
@@ -162,6 +163,16 @@ pub const Input = struct {
     context_point: [2]f32 = .{ 0, 0 },
 
     pub const Pinch = struct { point: [2]f32, factor: f32, target: u64 = 0 };
+    pub const RangeAssign = struct {
+        target: u64 = 0,
+        value: f64 = 0,
+
+        /// 平台请求可能跨帧到达，使用控件此时的标识和边界再核对一次。
+        pub fn forNode(request: RangeAssign, id: u64, low: f64, high: f64) ?f64 {
+            if (id == 0 or request.target != id or !std.math.isFinite(request.value) or request.value < low or request.value > high) return null;
+            return request.value;
+        }
+    };
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
 
@@ -685,7 +696,7 @@ pub const Core = struct {
     /// 右键菜单、读屏设值、Esc 这类少见的输入一律算碰到
     fn memoTouched(ui: *const Core, m: *const Memo) bool {
         const in = &ui.input;
-        if (in.context_path.len > 0 or in.assign.target != 0 or in.escape) return true;
+        if (in.context_path.len > 0 or in.assign.target != 0 or in.range_assign.target != 0 or in.escape) return true;
         const ids = [_]u64{ in.hovered, in.pressed, in.clicked, in.focused, in.flash, ui.prev_ids[0], ui.prev_ids[1], ui.prev_ids[2] };
         for (m.nodes) |n| for (ids) |id| if (id != 0 and n.id == id) return true;
         return false;
@@ -883,6 +894,13 @@ pub const Core = struct {
         gop.value_ptr.seen = ui.frame_index;
         if (ui.recording) |r| r.states.append(ui.arena(), id ^ typeId(T)) catch {};
         return @ptrCast(@alignCast(gop.value_ptr.ptr)); // 安全：键里混了 typeId(T)，同一个键存的只有 *T
+    }
+
+    /// 读取本帧已有的带类型状态。无障碍树只在数值控件上查询，因此其他节点无需为数值范围增加存储。
+    pub fn currentState(ui: *const Core, comptime T: type, id: u64) ?*const T {
+        const slot = ui.states.get(id ^ typeId(T)) orelse return null;
+        if (slot.seen != ui.frame_index) return null;
+        return @ptrCast(@alignCast(slot.ptr)); // 安全：键与 state() 的类型和节点标识一致。
     }
 
     // ─── 上下文和 provider ───

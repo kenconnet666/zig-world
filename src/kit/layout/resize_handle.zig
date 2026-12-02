@@ -86,6 +86,9 @@ pub fn resizeHandle(g: *Gui, label: []const u8, width: *?f32, o: Props) bool {
     const scale = core.media.scale;
     const current = width.* orelse if (core.lastRect(parent_id)) |r| r[2] / scale else 0;
     const before = width.*;
+    const upper = @min(max, std.math.floatMax(f32));
+    const step = m.step orelse 16;
+    if (in.range_assign.forNode(id, min, upper)) |requested| width.* = @floatCast(requested);
     if (in.pressed == id) {
         if (!s.dragging) {
             s.* = .{ .dragging = true, .from_w = current, .from_x = in.pointer[0], .last_click = s.last_click };
@@ -103,7 +106,6 @@ pub fn resizeHandle(g: *Gui, label: []const u8, width: *?f32, o: Props) bool {
     }
     if (in.clicked == id) s.moved = false;
     if (in.focused == id) {
-        const step = m.step orelse 16;
         for (in.edits) |e| {
             const d: f32 = switch (e.key) {
                 .right => step,
@@ -114,6 +116,7 @@ pub fn resizeHandle(g: *Gui, label: []const u8, width: *?f32, o: Props) bool {
         }
     }
     el.patchRoot(&.{ .a11y = .{ .label = label, .value_text = core.fmt("{d}", .{@round(width.* orelse current)}) } });
+    ui.a11y.setRange(core, id, .{ .value = width.* orelse current, .min = min, .max = upper, .small = @max(0, step), .readonly = false });
     return !std.meta.eql(before, width.*);
 }
 

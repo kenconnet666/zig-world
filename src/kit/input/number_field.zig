@@ -174,7 +174,8 @@ pub fn decimalsOf(x: f64) u8 {
 
 fn roundTo(x: f64, places: u8) f64 {
     const p = std.math.pow(f64, 10, @floatFromInt(places));
-    return @round(x * p) / p;
+    const scaled = x * p;
+    return if (std.math.isFinite(scaled)) @round(scaled) / p else x;
 }
 
 /// 夹到 min–max、对齐到 min + n × step（没有 min 时从 0 起），按步长和起点的小数位取整
@@ -182,8 +183,8 @@ pub fn snap(v: f64, step: f64, min: ?f64, max: ?f64) f64 {
     const base = min orelse 0;
     var out = v;
     if (step > 0) {
-        out = base + @round((v - base) / step) * step;
-        out = roundTo(out, @max(decimalsOf(step), decimalsOf(base)));
+        const aligned = base + @round((v - base) / step) * step;
+        out = roundTo(if (std.math.isFinite(aligned)) aligned else v, @max(decimalsOf(step), decimalsOf(base)));
     }
     if (min) |lo| out = @max(out, lo);
     if (max) |hi| out = @min(out, hi);
@@ -194,8 +195,9 @@ pub fn snap(v: f64, step: f64, min: ?f64, max: ?f64) f64 {
 pub fn display(a: std.mem.Allocator, v: f64, f: Format) []const u8 {
     const max_d: u8 = @max(f.decimals orelse (if (f.percent) @as(u8, 0) else 3), f.min_decimals);
     const x = roundTo(v * f.factor(), max_d);
-    var buf: [96]u8 = undefined;
-    var s: []const u8 = std.mem.print(&buf, "{d:.[1]}", .{ @abs(x), max_d }) catch "0";
+    // double 的整数部分最多 309 位，小数位由 u8 限制到 255 位。
+    var buf: [568]u8 = undefined;
+    var s: []const u8 = std.mem.print(&buf, "{d:.[1]}", .{ @abs(x), max_d }) catch unreachable;
     // 去掉末尾多余的 0
     if (std.mem.findScalar(u8, s, '.')) |dot| {
         var end = s.len;
@@ -258,6 +260,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8, f: Format) Parsed {
     if (s.len == 0) return .empty;
     if (s.len >= 2 and s[1] == '=' and std.mem.findScalar(u8, "+-*/", s[0]) != null) {
         const operand = std.fmt.parseFloat(f64, s[2..]) catch return .invalid;
+        if (!std.math.isFinite(operand)) return .invalid;
         return .{ .relative = .{ .op = s[0], .operand = operand } };
     }
     const n = std.fmt.parseFloat(f64, s) catch return .invalid;
@@ -293,9 +296,19 @@ fn put(value: anytype, x: ?f64) void {
         if (@typeInfo(C) == .optional) value.* = null;
         return;
     };
+    if (!std.math.isFinite(v)) return;
     value.* = switch (@typeInfo(T)) {
-        .float => @floatCast(v),
-        .int => @intFromFloat(std.math.clamp(@round(v), @as(f64, @floatFromInt(std.math.minInt(T))), @as(f64, @floatFromInt(std.math.maxInt(T))))),
+        .float => @floatCast(std.math.clamp(v, -numberLimit(T, true), numberLimit(T, true))),
+        .int => std.math.lossyCast(T, @round(v)),
+        else => unreachable,
+    };
+}
+
+/// UIA 的数字接口是 double。未指定边界时取绑定类型可表示的范围。
+fn numberLimit(comptime T: type, comptime upper: bool) f64 {
+    return switch (@typeInfo(T)) {
+        .int => @floatFromInt(if (upper) std.math.maxInt(T) else std.math.minInt(T)),
+        .float => if (upper) @min(std.math.floatMax(T), std.math.floatMax(f64)) else -@min(std.math.floatMax(T), std.math.floatMax(f64)),
         else => unreachable,
     };
 }
@@ -340,26 +353,31 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     const before = get(value);
 
     const Ops = struct {
-        fn commit(gg: *Gui, st: *State, v: anytype, f: Format, mm: Props, stp: f64, opt: bool) void {
+        fn commit(gg: *Gui, st: *State, v: anytype, f: Format, mm: Props, stp: f64, opt: bool) bool {
             const cur = get(v);
             const text = st.draft.items;
-            if (cur) |c| if (std.mem.eql(u8, text, plain(gg.core.arena(), c, f))) return;
-            switch (parse(gg.core.arena(), text, f)) {
-                .empty => if (opt) put(v, null),
-                .invalid => {},
-                .number => |n| put(v, snap(n / f.factor(), stp, mm.min, mm.max)),
-                .relative => |rel| {
+            if (cur) |c| if (std.mem.eql(u8, text, plain(gg.core.arena(), c, f))) return true;
+            const next = switch (parse(gg.core.arena(), text, f)) {
+                .empty => {
+                    if (opt) put(v, null);
+                    return opt;
+                },
+                .invalid => return false,
+                .number => |n| n / f.factor(),
+                .relative => |rel| blk: {
                     // 加减的数是输入的单位（百分数、万元），换回值的单位；乘除是倍数
                     const start = cur orelse mm.min orelse 0;
-                    const next = switch (rel.op) {
+                    break :blk switch (rel.op) {
                         '+' => start + rel.operand / f.factor(),
                         '-' => start - rel.operand / f.factor(),
                         '*' => start * rel.operand,
-                        else => if (rel.operand != 0) start / rel.operand else start,
+                        else => if (rel.operand != 0) start / rel.operand else return false,
                     };
-                    put(v, snap(next, stp, mm.min, mm.max));
                 },
-            }
+            };
+            if (!std.math.isFinite(next)) return false;
+            put(v, snap(next, stp, mm.min, mm.max));
+            return true;
         }
         /// 从当前值（编辑中先解析）加减 delta；没有值时从 min（或 0）开始
         fn stepBy(gg: *Gui, st: *State, v: anytype, f: Format, mm: Props, stp: f64, delta: f64) void {
@@ -383,14 +401,21 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
         s.editor.set(g, &s.draft, if (before) |v| display(a, v, fmt) else "");
     }
     const f = s.editor.update(g, &s.draft, .{ .disabled = disabled, .readonly = readonly, .home_end = m.min == null and m.max == null });
-    // 失焦或回车：解析、夹紧、对齐后写回
-    if (f.lost and s.editing) {
-        if (editable) Ops.commit(g, s, value, fmt, m, step, optional);
-        s.editing = false;
-    }
-    if (f.focused and f.enter and editable) {
-        Ops.commit(g, s, value, fmt, m, step, optional);
-        s.editor.set(g, &s.draft, if (get(value)) |v| plain(a, v, fmt) else "");
+    // 同一帧失焦、回车或 UIA 文字设值最多提交一次，相对输入也只应用一次。
+    const commit_text = (f.lost and s.editing) or (f.focused and f.enter) or (s.editor.input != 0 and in.assign.target == s.editor.input);
+    if (f.lost) s.editing = false;
+    const T = Child(@TypeOf(value));
+    const low = @max(m.min orelse numberLimit(T, false), numberLimit(T, false));
+    const high = @min(m.max orelse numberLimit(T, true), numberLimit(T, true));
+    if (editable and s.editor.input != 0) {
+        if (in.range_assign.forNode(s.editor.input, low, high)) |requested| {
+            put(value, snap(requested, step, m.min, m.max));
+            if (s.editing) s.editor.set(g, &s.draft, plain(a, get(value).?, fmt));
+            r.committed = true;
+        } else if (commit_text) {
+            r.committed = Ops.commit(g, s, value, fmt, m, step, optional);
+            if (s.editing) s.editor.set(g, &s.draft, if (get(value)) |v| plain(a, v, fmt) else "");
+        }
     }
     // 键盘：↑↓ 加减 step、Page Up / Down 加减 big_step、Home / End 到 min / max
     if (f.focused and editable) {
@@ -446,6 +471,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (m.prefix) |p| el.leaf(.prefix, p);
     s.editor.leaf(g, el, .input, s.draft.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid, .value_text = if (cur) |v| display(a, v, fmt) else "" });
+    ui.a11y.setRange(&g.core, s.editor.input, .{ .value = cur, .min = low, .max = high, .small = @max(0, step), .large = @max(0, m.big_step orelse step * 10), .readonly = !editable });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
     if (optional and (m.clearable orelse false) and editable and (cur != null or s.draft.items.len > 0)) {
@@ -488,7 +514,46 @@ test "数字的格式与解析：千分位、小数位、百分比、缩放、�
     // 0.1 + 0.2：对齐到 0.1 的步长后就是 0.3
     try t.expectEqual(@as(f64, 0.3), snap(0.1 + 0.2, 0.1, 0, null));
     try t.expectEqual(@as(f64, 99), snap(120, 1, 1, 99));
+    const largest = std.math.floatMax(f64);
+    try t.expectEqual(largest, snap(largest, 0.01, null, null));
+    const large_text = display(a, largest, .{ .grouping = false });
+    try t.expect(large_text.len >= 309 and large_text[0] == '1');
+    var big: u64 = 0;
+    put(&big, @as(f64, @floatFromInt(std.math.maxInt(u64))));
+    try t.expectEqual(std.math.maxInt(u64), big);
+    put(&big, std.math.nan(f64));
+    try t.expectEqual(std.math.maxInt(u64), big);
     try t.expectEqual(@as(f64, 1.5), snap(1.46, 0.5, null, null));
+}
+
+test "读屏设值：数字按绑定单位，文字按显示单位，相对输入与失焦同时到达只提交一次" {
+    const Demo = struct {
+        value: ?f64 = null,
+        committed: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            d.committed = g.numberField("折扣", &d.value, .{ .min = 0, .max = 1, .percent = true, .step = 0.05 }).committed;
+            _ = g.button("下一项", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: Demo = .{};
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
+    try h.frame();
+    const id = (try h.get(.{ .role = .spinbutton })).id();
+    const next = (try h.get(.{ .role = .button, .text = "下一项" })).id();
+    try h.frameWith(.{ .range_assign = .{ .target = id, .value = 0.73 } });
+    try std.testing.expectEqual(@as(?f64, 0.75), d.value);
+    try std.testing.expect(d.committed and h.interaction.focused == 0);
+    try h.frameWith(.{ .focus = id });
+    try h.frameWith(.{ .focus = next, .assign = .{ .target = id, .text = "-=10%" } });
+    try std.testing.expectEqual(@as(?f64, 0.65), d.value);
+    try std.testing.expect(d.committed);
+    try h.frameWith(.{ .assign = .{ .target = id, .text = "无效" } });
+    try std.testing.expect(!d.committed);
+    try h.frameWith(.{ .range_assign = .{ .target = id, .value = 1.5 } });
+    try std.testing.expectEqual(@as(?f64, 0.65), d.value);
+    try std.testing.expect(!d.committed);
 }
 
 test "数字框：↑↓ 加减、Page 加减 10、Home / End 到两端；输入后回车夹紧对齐；相对输入；按住 + 连续加；不在编辑时显示格式" {

@@ -14,7 +14,7 @@
 //! - 调 UIA（发事件）时不拿锁：发事件时系统可能同步回调提供者，拿着锁会死锁；
 //! - 一个提供者对象同时实现几个接口，接口指针就是对象里对应虚表字段的地址，回调里用 `@fieldParentPtr` 找回对象。
 //!
-//! 还没做的（组件用到时再加）：Selection / SelectionItem、RangeValue、Text、虚拟项的占位提供者、通知事件。
+//! 还没做的（组件用到时再加）：Selection / SelectionItem、Text、虚拟项的占位提供者、通知事件。
 const std = @import("std");
 const win = @import("win32.zig");
 const root = @import("../root.zig");
@@ -45,6 +45,7 @@ const IID_IRawElementProviderFragment = guid("f7063da8-8359-439c-9297-bbc5299a7d
 const IID_IRawElementProviderFragmentRoot = guid("620ce2a5-ab8f-40a9-86cb-de3c75599b58");
 const IID_IInvokeProvider = guid("54fcb24b-e18e-47a2-b4d3-eccbe77599a2");
 const IID_IValueProvider = guid("c7935180-6fb3-4201-b174-7df73adbf64a");
+const IID_IRangeValueProvider = guid("36dc7aef-33e6-4691-afe1-2be7274b3d33");
 const IID_IScrollItemProvider = guid("2360c714-4bf1-4b26-ba65-9b21316127eb");
 const IID_IToggleProvider = guid("56d00bd0-c4f4-433c-a836-1a52a57e0892");
 const IID_IExpandCollapseProvider = guid("d847d3a5-cab0-4a98-8c32-ecb45c59ad24");
@@ -59,6 +60,7 @@ const E_INVALIDARG: win.HRESULT = @bitCast(@as(u32, 0x80070057));
 const UIA_E_ELEMENTNOTENABLED: win.HRESULT = @bitCast(@as(u32, 0x80040200));
 const UIA_E_ELEMENTNOTAVAILABLE: win.HRESULT = @bitCast(@as(u32, 0x80040201));
 const UIA_E_TIMEOUT: win.HRESULT = @bitCast(@as(u32, 0x80131505));
+const UIA_E_INVALIDOPERATION: win.HRESULT = @bitCast(@as(u32, 0x80131509));
 const UIA_E_NOTSUPPORTED: win.HRESULT = @bitCast(@as(u32, 0x80040204));
 
 const UiaRootObjectId: i32 = -25;
@@ -68,6 +70,7 @@ const ProviderOptions_ServerSideProvider: i32 = 0x2;
 const Pattern = struct {
     const invoke: i32 = 10000;
     const value: i32 = 10002;
+    const range_value: i32 = 10003;
     const expand_collapse: i32 = 10005;
     const grid: i32 = 10006;
     const grid_item: i32 = 10007;
@@ -78,10 +81,15 @@ const Pattern = struct {
 
     fn forInterface(id: win.GUID) ?i32 {
         inline for (.{
-            .{ IID_IInvokeProvider, invoke },                  .{ IID_IValueProvider, value },
-            .{ IID_IScrollItemProvider, scroll_item },         .{ IID_IToggleProvider, toggle },
-            .{ IID_IExpandCollapseProvider, expand_collapse }, .{ IID_IGridProvider, grid },
-            .{ IID_IGridItemProvider, grid_item },             .{ IID_ITableProvider, table },
+            .{ IID_IRangeValueProvider, range_value },
+            .{ IID_IInvokeProvider, invoke },
+            .{ IID_IValueProvider, value },
+            .{ IID_IScrollItemProvider, scroll_item },
+            .{ IID_IToggleProvider, toggle },
+            .{ IID_IExpandCollapseProvider, expand_collapse },
+            .{ IID_IGridProvider, grid },
+            .{ IID_IGridItemProvider, grid_item },
+            .{ IID_ITableProvider, table },
             .{ IID_ITableItemProvider, table_item },
         }) |entry| if (std.meta.eql(id, entry[0])) return entry[1];
         return null;
@@ -105,6 +113,12 @@ const Prop = struct {
     const is_required_for_form: i32 = 30025;
     const item_status: i32 = 30026;
     const value_value: i32 = 30045;
+    const range_value: i32 = 30047;
+    const range_readonly: i32 = 30048;
+    const range_min: i32 = 30049;
+    const range_max: i32 = 30050;
+    const range_large: i32 = 30051;
+    const range_small: i32 = 30052;
     const grid_rows: i32 = 30062;
     const grid_columns: i32 = 30063;
     const cell_row: i32 = 30064;
@@ -182,6 +196,7 @@ const UiaRect = extern struct { left: f64 = 0, top: f64 = 0, width: f64 = 0, hei
 
 const VT_EMPTY: u16 = 0;
 const VT_I4: u16 = 3;
+const VT_R8: u16 = 5;
 const VT_BSTR: u16 = 8;
 const VT_BOOL: u16 = 11;
 const VT_UNKNOWN: u16 = 13;
@@ -196,6 +211,9 @@ const VARIANT = extern struct {
 
     fn int(v: i32) VARIANT {
         return .{ .vt = VT_I4, .val = .{ @as(u32, @bitCast(v)), 0 } };
+    }
+    fn number(v: f64) VARIANT {
+        return .{ .vt = VT_R8, .val = .{ @bitCast(v), 0 } };
     }
     /// VARIANT_BOOL：真是 -1（0xFFFF）
     fn boolean(v: bool) VARIANT {
@@ -466,6 +484,13 @@ pub const Hub = struct {
                 }
                 if (u.what.description) h.propertyChanged(u.id, Prop.help_text, .string(o.description), .string(n.description));
                 if (u.what.value) h.propertyChanged(u.id, Prop.value_value, optString(o.value), optString(n.value));
+                if (u.what.state and (o.range != null or n.range != null)) {
+                    inline for (.{ "value", "readonly", "min", "max", "large", "small" }, .{ Prop.range_value, Prop.range_readonly, Prop.range_min, Prop.range_max, Prop.range_large, Prop.range_small }) |field, prop| {
+                        if (o.range == null or n.range == null or !std.meta.eql(@field(o.range.?.*, field), @field(n.range.?.*, field))) {
+                            h.propertyChanged(u.id, prop, rangeProperty(o.range, field), rangeProperty(n.range, field));
+                        }
+                    }
+                }
                 if (o.offscreen != n.offscreen) h.propertyChanged(u.id, Prop.is_offscreen, .boolean(o.offscreen), .boolean(n.offscreen));
                 if (o.disabled != n.disabled) h.propertyChanged(u.id, Prop.is_enabled, .boolean(!o.disabled), .boolean(!n.disabled));
                 if (o.focusable != n.focusable) h.propertyChanged(u.id, Prop.is_keyboard_focusable, .boolean(o.focusable), .boolean(n.focusable));
@@ -522,6 +547,17 @@ pub const Hub = struct {
         _ = if (id == model.root_id) UiaRaiseStructureChangedEvent(p.iface("simple"), StructureChangeType_ChildrenInvalidated, null, 0) else UiaRaiseStructureChangedEvent(p.iface("simple"), StructureChangeType_ChildrenInvalidated, &rid, rid.len);
     }
 };
+
+fn rangeProperty(range: ?*const model.RangeValue, comptime field: []const u8) VARIANT {
+    const r = range orelse return .empty;
+    const v = @field(r.*, field);
+    return switch (@TypeOf(v)) {
+        bool => .boolean(v),
+        ?f64 => .number(v orelse std.math.nan(f64)),
+        f64 => .number(v),
+        else => unreachable,
+    };
+}
 
 fn optInt(value: ?i32) VARIANT {
     return if (value) |v| .int(v) else .empty;
@@ -650,6 +686,20 @@ const RootVtbl = extern struct {
 
 const InvokeVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Invoke: VoidFn };
 
+const OutDoubleFn = *const fn (*anyopaque, ?*f64) callconv(.winapi) win.HRESULT;
+const RangeVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    SetValue: *const fn (*anyopaque, f64) callconv(.winapi) win.HRESULT,
+    get_Value: OutDoubleFn,
+    get_IsReadOnly: OutI32Fn,
+    get_Maximum: OutDoubleFn,
+    get_Minimum: OutDoubleFn,
+    get_LargeChange: OutDoubleFn,
+    get_SmallChange: OutDoubleFn,
+};
+
 const ValueVtbl = extern struct {
     QueryInterface: QiFn,
     AddRef: RefFn,
@@ -708,6 +758,7 @@ const Provider = struct {
     fragment: *const FragmentVtbl = &fragment_vtbl,
     root: *const RootVtbl = &root_vtbl,
     invoke: *const InvokeVtbl = &invoke_vtbl,
+    range: *const RangeVtbl = &range_vtbl,
     value: *const ValueVtbl = &value_vtbl,
     scroll_item: *const ScrollItemVtbl = &scroll_item_vtbl,
     toggle: *const ToggleVtbl = &toggle_vtbl,
@@ -815,6 +866,7 @@ const Provider = struct {
         const supported = switch (id) {
             Pattern.invoke => n.actions.click,
             Pattern.value => n.value != null,
+            Pattern.range_value => n.range != null,
             Pattern.scroll_item => n.actions.scroll_into_view,
             Pattern.toggle => n.checked != .unset,
             Pattern.expand_collapse => n.expanded != .unset,
@@ -829,6 +881,7 @@ const Provider = struct {
         return switch (id) {
             Pattern.invoke => p.iface("invoke"),
             Pattern.value => p.iface("value"),
+            Pattern.range_value => p.iface("range"),
             Pattern.scroll_item => p.iface("scroll_item"),
             Pattern.toggle => p.iface("toggle"),
             Pattern.expand_collapse => p.iface("expand"),
@@ -872,6 +925,12 @@ const Provider = struct {
             Prop.is_data_valid_for_form => if (n.role == .textbox or n.invalid) .boolean(!n.invalid) else .empty,
             Prop.item_status => itemStatus(n.busy),
             Prop.value_value => optString(n.value),
+            Prop.range_value => rangeProperty(n.range, "value"),
+            Prop.range_readonly => rangeProperty(n.range, "readonly"),
+            Prop.range_min => rangeProperty(n.range, "min"),
+            Prop.range_max => rangeProperty(n.range, "max"),
+            Prop.range_large => rangeProperty(n.range, "large"),
+            Prop.range_small => rangeProperty(n.range, "small"),
             Prop.toggle_state => if (toggleState(n)) |s| .int(s) else .empty,
             Prop.expand_state => if (expandState(n)) |s| .int(s) else .empty,
             // LiveSetting：1 Polite、2 Assertive
@@ -917,20 +976,27 @@ const Provider = struct {
     /// 把读屏请求的操作交给引擎线程；节点要支持这个操作
     fn request(p: *Provider, action: model.Action) win.HRESULT {
         const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
         const n = r.node;
+        if (n.disabled and action != .scroll_into_view) return UIA_E_ELEMENTNOTENABLED;
         const supported = switch (action) {
             .click => n.actions.click,
             .focus => n.actions.focus,
             .set_value => n.actions.set_value,
+            .set_range => |v| blk: {
+                const range = n.range orelse return UIA_E_NOTSUPPORTED;
+                if (range.readonly) return UIA_E_INVALIDOPERATION;
+                if (!range.accepts(v)) return E_INVALIDARG;
+                break :blk true;
+            },
             .set_expanded => n.actions.set_expanded,
             .scroll_into_view => n.actions.scroll_into_view,
             .scroll_to_y => false, // 行定位只从经过校验的 Grid 坐标派发。
         };
-        const disabled = n.disabled;
-        r.tree.release();
-        if (disabled and action != .scroll_into_view) return UIA_E_ELEMENTNOTENABLED;
         if (!supported) return UIA_E_NOTSUPPORTED;
-        const s = p.hub.currentSink() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        p.hub.lock.lock();
+        defer p.hub.lock.unlock();
+        const s = p.hub.sink orelse return UIA_E_ELEMENTNOTAVAILABLE;
         const e: root.Event = .{ .accessibility_action = .{ .target = p.id, .action = action } };
         switch (action) {
             .set_value => |text| s.emitText(s.ctx, e, text),
@@ -1057,6 +1123,33 @@ const Provider = struct {
         defer p.hub.gpa.free(utf8);
         return p.request(.{ .set_value = utf8 });
     }
+    fn setRangeValue(this: *anyopaque, value: f64) callconv(.winapi) win.HRESULT {
+        return of("range", this).request(.{ .set_range = value });
+    }
+
+    fn rangeNumber(comptime field: []const u8) OutDoubleFn {
+        return struct {
+            fn get(this: *anyopaque, out: ?*f64) callconv(.winapi) win.HRESULT {
+                const o = out orelse return E_POINTER;
+                const r = of("range", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+                defer r.tree.release();
+                const range = r.node.range orelse return UIA_E_NOTSUPPORTED;
+                const v = @field(range.*, field);
+                o.* = if (@TypeOf(v) == ?f64) v orelse std.math.nan(f64) else v;
+                return win.S_OK;
+            }
+        }.get;
+    }
+
+    fn rangeReadOnly(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("range", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        const range = r.node.range orelse return UIA_E_NOTSUPPORTED;
+        o.* = @intFromBool(range.readonly);
+        return win.S_OK;
+    }
+
     fn getValue(this: *anyopaque, out: ?*?[*]u16) callconv(.winapi) win.HRESULT {
         const o = out orelse return E_POINTER;
         const r = of("value", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
@@ -1255,6 +1348,18 @@ const Provider = struct {
         .GetFocus = getFocus,
     };
     const invoke_vtbl: InvokeVtbl = .{ .QueryInterface = Unknown("invoke").qi, .AddRef = Unknown("invoke").addRef, .Release = Unknown("invoke").release, .Invoke = invokeFn };
+    const range_vtbl: RangeVtbl = .{
+        .QueryInterface = Unknown("range").qi,
+        .AddRef = Unknown("range").addRef,
+        .Release = Unknown("range").release,
+        .SetValue = setRangeValue,
+        .get_Value = rangeNumber("value"),
+        .get_IsReadOnly = rangeReadOnly,
+        .get_Maximum = rangeNumber("max"),
+        .get_Minimum = rangeNumber("min"),
+        .get_LargeChange = rangeNumber("large"),
+        .get_SmallChange = rangeNumber("small"),
+    };
     const value_vtbl: ValueVtbl = .{ .QueryInterface = Unknown("value").qi, .AddRef = Unknown("value").addRef, .Release = Unknown("value").release, .SetValue = setValue, .get_Value = getValue, .get_IsReadOnly = isReadOnly };
     const scroll_item_vtbl: ScrollItemVtbl = .{ .QueryInterface = Unknown("scroll_item").qi, .AddRef = Unknown("scroll_item").addRef, .Release = Unknown("scroll_item").release, .ScrollIntoView = scrollIntoView };
     const toggle_vtbl: ToggleVtbl = .{ .QueryInterface = Unknown("toggle").qi, .AddRef = Unknown("toggle").addRef, .Release = Unknown("toggle").release, .Toggle = toggleFn, .get_ToggleState = toggleStateFn };
@@ -1469,6 +1574,51 @@ test "UIA 提供者：属性、导航、模式、读屏的操作变成事件；�
     hub.update(t2);
     var r: UiaRect = .{};
     try testing.expectEqual(UIA_E_ELEMENTNOTAVAILABLE, save.fragment.get_BoundingRectangle(save.iface("fragment"), &r));
+}
+
+test "RangeValue：数值独立于显示文字，越界、禁用和只读不派发修改" {
+    var rec: Recorder = .{};
+    defer rec.deinit();
+    const hub = try Hub.create(testing.allocator, rec.sink());
+    defer hub.detach();
+    const t = try model.Tree.create(testing.allocator);
+    {
+        errdefer t.release();
+        try t.addRoot(.{});
+        for ([_]u64{ 10, 11, 12 }) |id| {
+            const range = try t.allocator().create(model.RangeValue);
+            range.* = .{ .value = if (id == 11) null else 0.85, .min = 0, .max = 1, .small = 0.05, .large = 0.5, .readonly = id != 10 };
+            _ = try t.add(0, .{ .id = id, .role = .spinbutton, .value = "85%", .range = range, .disabled = id == 12, .bounds = .{}, .visible = .{} });
+        }
+        try t.finish(null);
+    }
+    hub.update(t);
+    const p = Provider.create(hub, 10).?;
+    defer _ = p.release();
+    var iface: ?*anyopaque = null;
+    try testing.expectEqual(win.S_OK, p.queryInterface(&IID_IRangeValueProvider, &iface));
+    const table: *const *const RangeVtbl = @ptrCast(@alignCast(iface.?));
+    defer _ = table.*.Release(iface.?);
+    var v: f64 = 0;
+    try testing.expectEqual(win.S_OK, table.*.get_Value(iface.?, &v));
+    try testing.expectEqual(@as(f64, 0.85), v);
+    try testing.expectEqual(VT_R8, p.property(Prop.range_value).vt);
+    try testing.expectEqual(win.S_OK, table.*.SetValue(iface.?, 0.4));
+    try testing.expectEqual(E_INVALIDARG, table.*.SetValue(iface.?, 2));
+    try testing.expectEqual(E_INVALIDARG, table.*.SetValue(iface.?, std.math.nan(f64)));
+    try testing.expectEqual(E_INVALIDARG, table.*.SetValue(iface.?, std.math.inf(f64)));
+    const ro = Provider.create(hub, 11).?;
+    defer _ = ro.release();
+    try testing.expectEqual(win.S_OK, ro.range.get_Value(ro.iface("range"), &v));
+    try testing.expect(std.math.isNan(v));
+    try testing.expectEqual(UIA_E_INVALIDOPERATION, ro.range.SetValue(ro.iface("range"), 0.5));
+    const off = Provider.create(hub, 12).?;
+    defer _ = off.release();
+    try testing.expectEqual(UIA_E_ELEMENTNOTENABLED, off.range.SetValue(off.iface("range"), 0.5));
+    try testing.expectEqual(@as(usize, 1), rec.events.items.len);
+    try testing.expectEqual(@as(f64, 0.4), rec.events.items[0].accessibility_action.action.set_range);
+    hub.update(try testTree());
+    try testing.expectEqual(UIA_E_NOTSUPPORTED, table.*.get_Value(iface.?, &v));
 }
 
 test "UIA：GUID 按头文件的写法解析，VARIANT 是 24 字节" {

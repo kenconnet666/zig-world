@@ -181,6 +181,8 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
     if (m.bands) |bands| if (m.value) |v| if (bandOf(bands, v)) |b| {
         m.tone = b.tone;
     };
+    const accessible_label = m.a11y.label orelse m.label;
+    m.a11y.label = null;
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     defer el.close();
@@ -192,7 +194,8 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
         const s = m.value_text orelse pct_text;
         break :blk if (target) |t| g.core.fmt("{s}{s}{d}%", .{ s, g.t(.progress_target), @round(t) }) else s;
     };
-    const bar_a11y: ui.KitDiv = .{ .a11y = .{ .label = m.label, .value_text = spoken, .role = if (m.bands != null) .meter else .progressbar } };
+    const bar_a11y: ui.KitDiv = .{ .a11y = .{ .label = accessible_label, .value_text = spoken, .role = if (m.bands != null) .meter else .progressbar } };
+    const range: ?ui.a11y.RangeValue = if (m.value) |v| .{ .value = std.math.clamp(v, 0, @max(0, max)), .min = 0, .max = @max(0, max), .readonly = true } else null;
     const shown = m.value_label orelse pct_text;
 
     if (look.shape == .circle) {
@@ -200,6 +203,7 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
         {
             defer c.close();
             c.patchRoot(&bar_a11y);
+            if (range) |v| ui.a11y.setRange(&g.core, c.id(), v);
             c.vectorLeaf(.ring_track, &ring_full, null);
             if (percent) |p| {
                 if (p > 0) c.vectorLeaf(.ring_indicator, arc(g, p), null);
@@ -223,6 +227,7 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
     const track = el.child(.track, m.label orelse "");
     defer track.close();
     track.patchRoot(&bar_a11y);
+    if (range) |v| ui.a11y.setRange(&g.core, track.id(), v);
     if (percent) |p| {
         track.leafWith(.indicator, "", &.{ .raw = .{ .width_pct = p } });
     } else {
