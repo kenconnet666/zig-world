@@ -140,26 +140,9 @@ pub fn characterCount(g: *Gui, count: usize, max: ?usize, o: Count.Props) void {
     const m = g.resolve(Count, o);
     const text = if (max) |mx| g.fmt("{d} / {d}", .{ count, mx }) else g.fmt("{d}", .{count});
     const el = g.open(Count, text, &m, g.recipeParts(@TypeOf(Count.recipe), &Count.recipe, .{ .over = max != null and count > max.? }));
-    const tpl = g.t(if (max != null) .character_count_max else .character_count);
-    el.patchRoot(&.{ .a11y = .{ .label = fillCounts(g, tpl, count, max orelse 0) } });
+    const label = if (max) |mx| g.tf(.character_count_max, &.{ g.fmt("{d}", .{count}), g.fmt("{d}", .{mx}) }) else g.tf(.character_count, &.{g.fmt("{d}", .{count})});
+    el.patchRoot(&.{ .a11y = .{ .label = label } });
     el.close();
-}
-
-/// 语言包的句子里换上数：{0} 是字数、{1} 是上限
-fn fillCounts(g: *Gui, tpl: []const u8, count: usize, max: usize) []const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    const a = g.core.arena();
-    var i: usize = 0;
-    while (i < tpl.len) {
-        if (i + 2 < tpl.len and tpl[i] == '{' and tpl[i + 2] == '}' and (tpl[i + 1] == '0' or tpl[i + 1] == '1')) {
-            out.print(a, "{d}", .{if (tpl[i + 1] == '0') count else max}) catch @panic("OOM");
-            i += 3;
-        } else {
-            out.append(a, tpl[i]) catch @panic("OOM");
-            i += 1;
-        }
-    }
-    return out.items;
 }
 
 const placeholder_look: ui.KitDiv = .{ .look = .{ .foreground = .text_muted } };
