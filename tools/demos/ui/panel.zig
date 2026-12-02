@@ -47,10 +47,11 @@ const pages = struct {
     const progress = @import("pages/progress.zig");
     const empty = @import("pages/empty.zig");
     const avatar = @import("pages/avatar.zig");
+    const tree = @import("pages/tree.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -74,6 +75,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
     .breadcrumbs = .{ .title = "Breadcrumbs 面包屑与步骤条", .group = "导航", .desc = "面包屑（Breadcrumbs）表示当前页在层级里的位置；步骤条（Steps）表示多步流程里的位置，已完成的步骤可以点回去。", .vue = "/components/breadcrumbs" },
+    .tree = .{ .title = "Tree 树", .group = "展示", .desc = "可展开的层级列表（文件夹、组织架构、分类）：单选、多选、父子联动的勾选、懒加载子节点，始终虚拟滚动。", .vue = "/components/tree" },
     .timeline = .{ .title = "Timeline 时间线", .group = "展示", .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
     .stat = .{ .title = "Stat 统计数值", .group = "展示", .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
     .descriptions = .{ .title = "Descriptions 描述列表", .group = "展示", .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
@@ -198,6 +200,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .badge => pages.badge.render(g),
             .empty => pages.empty.render(g),
             .avatar => pages.avatar.render(g),
+            .tree => pages.tree.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
@@ -303,6 +306,46 @@ fn demoSource(comptime src: []const u8) []const u8 {
 /// API 小节的标题（对面 ApiReference：二级标题“API”，下面每个组件一组表）
 pub fn apiHeading(g: *kit.Gui) void {
     _ = g.heading(2, "API", .{ .size = .xl });
+}
+
+/// 键盘小节（对面 KeyboardReference）：二级标题“键盘”、次要色的说明、带边框的描述列表（按键 → 作用）。
+/// 按键写成 "Shift+Tab"，几种按法效果相同时用 " / " 隔开；每个键画成一个键帽，中间是小号次要色的“或”“+”
+pub fn keyboard(g: *kit.Gui, comptime desc: ?[]const u8, comptime keys: []const [2][]const u8) void {
+    const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .lg } });
+    defer col.end();
+    _ = g.heading(2, "键盘", .{ .size = .xl });
+    if (desc) |d| g.prose(d, .{ .tone = .muted });
+    // 按键一栏定宽 15em（各行的作用对齐），长的组合在栏里换行
+    var d = g.descriptions(.{ .bordered = true, .parts = &.{ .label = .{ .raw = .{ .width_em = 15 } } } });
+    defer d.end();
+    inline for (keys) |k| {
+        const l = d.labeled(k[0], .{});
+        {
+            const caps = g.flex(.{ .layout = .{ .wrap = .on, .align_items = .center }, .raw = .{ .gap_px = 0.3 * 14 } });
+            defer caps.end();
+            comptime var combos = std.mem.splitSequence(u8, k[0], " / ");
+            comptime var first = true;
+            inline while (comptime combos.next()) |combo| {
+                if (!first) _ = g.text("或", .{ .size = .xs, .tone = .muted });
+                first = false;
+                // 只有 "+" 一个字时它就是那个键
+                if (comptime std.mem.eql(u8, combo, "+")) {
+                    g.kbd("+", .{});
+                } else {
+                    comptime var parts = std.mem.splitScalar(u8, combo, '+');
+                    comptime var head = true;
+                    inline while (comptime parts.next()) |key| {
+                        if (!head) _ = g.text("+", .{ .size = .xs, .tone = .muted, .a11y = .{ .hidden = .on } });
+                        head = false;
+                        g.kbd(key, .{});
+                    }
+                }
+            }
+        }
+        const v = l.value();
+        defer v.end();
+        g.prose(k[1], .{});
+    }
 }
 
 /// 一排示例：横排、居中对齐、间距 md、放不下换行（参数里写的盖过这些）

@@ -468,15 +468,38 @@ const Scene = struct {
 
     /// 建一页并跑到要看的状态：两帧（排好版）→ 键盘焦点 → 悬停 → 按住 → 过 time 秒
     fn create(c: *Ctx, page: Page, o: Common) !*Scene {
+        const s = try setup(c, page, o);
+        // 之后的交互出错（查询找不到节点）时整个销毁，不漏字体、界面的内存
+        errdefer s.destroy();
+        try s.h.frame();
+        try s.h.frame();
+        if (o.click) |q| {
+            _ = try s.get(c, q);
+            try s.h.click(try parseQuery(q));
+            try s.h.frame();
+        }
+        if (o.focus) |q| try s.h.frameWith(.{ .focus = (try s.get(c, q)).id() });
+        if (o.hover) |q| try s.h.hover(try parseQuery(q));
+        if (o.press) |q| try s.h.pressAt(try parseQuery(q));
+        if (o.time > 0) try s.h.run(o.time);
+        return s;
+    }
+
+    /// 建好字体、画布、主题、界面和无头驱动（还没跑帧）
+    fn setup(c: *Ctx, page: Page, o: Common) !*Scene {
         const gpa = c.gpa;
         const s = try gpa.create(Scene);
         errdefer gpa.destroy(s);
         s.gpa = gpa;
         s.scale = o.scale;
         s.fonts = try platform.systemFonts(gpa);
+        errdefer s.fonts.deinit();
         s.library = .init(gpa, c.io);
+        errdefer s.library.deinit();
         s.canvas = .init(gpa);
+        errdefer s.canvas.deinit();
         s.simple = try .init(gpa, &s.library, &s.fonts, &s.canvas);
+        errdefer s.simple.deinit();
         s.default_theme = .{};
         s.loaded = null;
         const scheme: ui.Scheme = if (o.dark) .dark else .light;
@@ -502,17 +525,6 @@ const Scene = struct {
             .text = if (o.fixed_text) ui.FixedText.backend else s.simple.backend(),
             .paint = .{ .canvas = &s.canvas, .palette = &s.palette },
         });
-        try s.h.frame();
-        try s.h.frame();
-        if (o.click) |q| {
-            _ = try s.get(c, q);
-            try s.h.click(try parseQuery(q));
-            try s.h.frame();
-        }
-        if (o.focus) |q| try s.h.frameWith(.{ .focus = (try s.get(c, q)).id() });
-        if (o.hover) |q| try s.h.hover(try parseQuery(q));
-        if (o.press) |q| try s.h.pressAt(try parseQuery(q));
-        if (o.time > 0) try s.h.run(o.time);
         return s;
     }
 
