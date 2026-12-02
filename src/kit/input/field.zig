@@ -10,7 +10,7 @@
 //! 和 vue-tsx-pro 的不同：作用域写法，标签在开的时候画、说明和错误在 end 时画；状态经上下文 `State` 给控件
 //!（对面是 useFieldControl）。放在 kit/input（自己定的：form 目录现在只有它一个）。
 //! 未做（记下）：标签在起始边（labelPlacement = start，标签一列、控件一列按基线对齐）、只给读屏的标签（labelHidden）、
-//! 和 Form 的联动（name、错误汇总、失焦）、点标签聚焦控件、读屏的 aria-describedby 关系。
+//! 和 Form 的联动（name、错误汇总、失焦）。点标签聚焦字段内第一个可聚焦的控件；说明和错误文字由 UIA 控件提供。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -54,6 +54,7 @@ pub const Props = ui.PropsOf(@This());
 
 /// 字段交给里面控件的状态（控件上显式写的优先）
 pub const State = struct {
+    label: ?[]const u8 = null,
     invalid: bool = false,
     required: bool = false,
     disabled: bool = false,
@@ -113,7 +114,7 @@ pub fn field(g: *Gui, label: []const u8, o: Props) Field {
         if (m.description) |hint_text| if (hint_text.len != 0) break :blk g.fmt("{s} {s}", .{ hint_text, m.err.? });
         break :blk m.err;
     } else m.description;
-    g.core.provide(State, .{ .invalid = invalid, .required = required, .disabled = m.disabled orelse false, .readonly = m.readonly orelse false, .description = description });
+    g.core.provide(State, .{ .label = if (label.len != 0) label else null, .invalid = invalid, .required = required, .disabled = m.disabled orelse false, .readonly = m.readonly orelse false, .description = description });
     if (label.len > 0) {
         // 点标签聚焦里面的控件（同 <label for>：按上一帧标签的 id 认点击）。标签要能被点中：写上默认光标
         const s = g.state(u64, el.id() ^ 0x1AB_E100, 0);

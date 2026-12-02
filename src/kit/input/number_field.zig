@@ -16,7 +16,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：值是整数或浮点（对面还有 bigint 和 decimal.js 的精确运算）；格式不是 Intl.NumberFormat，
 //! 是 decimals / min_decimals / grouping / percent / scale / unit 几个选项；相对输入按自己的值算（没有 onRelative）。
-//! 未做（记下）：精确小数和大整数、数值区间 NumberRangeField、表单提交（name）、拖标签改值（属性面板的 scrub）、按语言切换小数点。
+//! 未做（记下）：精确小数和大整数、表单提交（name）、拖标签改值（属性面板的 scrub）、按语言切换小数点。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -322,6 +322,7 @@ const State = struct {
     editor: text_field.Editor = .{},
     draft: std.ArrayList(u8) = .empty,
     editing: bool = false,
+    last_bound: ?f64 = null,
     clear: u64 = 0,
     dec: u64 = 0,
     inc: u64 = 0,
@@ -394,6 +395,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
 
     // 刚拿到焦点：文字换成编辑用的（不带千分位和单位）；不在编辑时显示格式化的值
     const focus_now = in.focused == s.editor.input and s.editor.input != 0 and !disabled;
+    if (s.editing and before != s.last_bound) s.editor.set(g, &s.draft, if (before) |v| plain(a, v, fmt) else "");
     if (focus_now and !s.editing) {
         s.editing = true;
         s.editor.set(g, &s.draft, if (before) |v| plain(a, v, fmt) else "");
@@ -488,6 +490,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     }
     el.reflectChildren();
     const after = get(value);
+    s.last_bound = after;
     if ((before == null) != (after == null) or (before != null and before.? != after.?)) r.changed = true;
     return r;
 }
