@@ -90,14 +90,14 @@ pub const SimpleText = struct {
 
     /// 这条链的首选字体（链里第一个打得开的）：行框和基线按它的度量算
     fn primary(s: *SimpleText, slot: Slot) ?*text.Face {
-        for (s.chains[@intFromEnum(slot)].faces) |id| if (s.library.face(id)) |f| return f;
+        for (s.chains[@backingInt(slot)].faces) |id| if (s.library.face(id)) |f| return f;
         return null;
     }
 
     fn glyphFor(s: *SimpleText, cp: u21, slot: Slot) ?struct { key: GlyphKey, glyph: *Glyph } {
         const pk: PickKey = .{ .cp = cp, .slot = slot };
         const key = s.picks.get(pk) orelse blk: {
-            const p = s.library.pick(s.chains[@intFromEnum(slot)], cp, .text) orelse return null;
+            const p = s.library.pick(s.chains[@backingInt(slot)], cp, .text) orelse return null;
             const k: GlyphKey = .{ .face = p.face, .glyph = p.glyph };
             s.picks.put(s.gpa, pk, k) catch return null;
             break :blk k;
