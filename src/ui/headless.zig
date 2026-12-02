@@ -113,7 +113,7 @@ pub const Found = struct {
     }
 };
 
-pub const Key = enum { tab, shift_tab, enter, space, left, right, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down, context_menu };
+pub const Key = enum { tab, shift_tab, enter, ctrl_enter, f2, space, left, right, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down, context_menu };
 
 pub const Options = struct {
     /// 视口（物理像素）
@@ -302,6 +302,8 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .tab => .{ .tab = 1 },
                 .shift_tab => .{ .tab = -1 },
                 .enter => .{ .enter = true },
+                .ctrl_enter => .{ .enter = true, .ctrl = true },
+                .f2 => .{ .rename = true },
                 .space => unreachable,
                 // ←→ 同时是焦点导航和编辑键（同宿主）
                 .left => .{ .arrow = .{ -1, 0 }, .edits = &.{.{ .key = .left }} },

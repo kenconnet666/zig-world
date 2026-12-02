@@ -82,6 +82,10 @@ pub const Input = struct {
     focus_visible: bool = false,
     typed: []const u8 = "",
     enter: bool = false,
+    /// Ctrl（Mac 上是 ⌘）和这一帧的键一起按着：Ctrl+Enter 保存多行文字（Textarea 的 committed、InlineEdit）
+    ctrl: bool = false,
+    /// F2：就地编辑 / 重命名（焦点所在的组件自己响应：InlineEdit、树里的节点）
+    rename: bool = false,
     scroll: f32 = 0,
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},

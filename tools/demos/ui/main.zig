@@ -228,7 +228,11 @@ pub fn main(init: std.process.Init) !void {
                 } else {
                     running = false;
                 },
-                .enter => keys.enter = true,
+                .enter => {
+                    keys.enter = true;
+                    keys.ctrl = k.modifiers.ctrl;
+                },
+                .f2 => keys.rename = true,
                 .space => if (!k.repeat) {
                     keys.space_down = true;
                 },

@@ -157,6 +157,22 @@ const State = struct {
     reveal: bool = false,
 };
 
+fn stateOf(g: *Gui, r: ui.Response) *State {
+    return g.state(State, r.id ^ 0x7E47_A000, .{});
+}
+
+/// 文本区这一帧有没有焦点（在 textarea 之后调；调用方在失焦时提交：原地编辑）
+pub fn hasFocus(g: *Gui, r: ui.Response) bool {
+    return stateOf(g, r).focused;
+}
+
+/// 全选文本区里的文字（在 textarea 之后调）
+pub fn selectAll(g: *Gui, r: ui.Response, len: usize) void {
+    const s = stateOf(g, r);
+    s.edit.anchor = 0;
+    s.edit.caret = @intCast(len);
+}
+
 /// 光标闪烁：亮 0.53 秒、灭 0.53 秒（同 Windows 的默认）
 const blink = 0.53;
 
@@ -177,7 +193,7 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     defer el.close();
     el.setDisabled(disabled);
     var r = el.response();
-    const s = g.state(State, r.id ^ 0x7E47_A000, .{});
+    const s = stateOf(g, r);
     const in = g.input();
     const now = in.time;
     const focused = in.focused == s.input and s.input != 0 and !disabled;
@@ -233,8 +249,9 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
                 n += 1;
             }
         }
-        // Enter 换行
-        if (editable and in.enter and n < keys.len) {
+        // Enter 换行；Ctrl+Enter 是提交（committed，不换行）
+        if (in.enter and in.ctrl) r.committed = true;
+        if (editable and in.enter and !in.ctrl and n < keys.len) {
             keys[n] = .{ .key = .newline };
             n += 1;
             s.goal_x = null;
