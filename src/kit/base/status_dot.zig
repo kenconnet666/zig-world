@@ -56,7 +56,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 pub fn statusDot(g: *Gui, o: Props) void {
     const m = g.resolve(@This(), o);
-    const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    // label 只给读屏（写在 a11y 上）：不能当节点的文字，叶子的文字会画出来
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     if (m.color) |c| el.patchRoot(&.{ .raw = .{ .background_rgba = c } });
     if (m.label) |l| el.patchRoot(&.{ .a11y = .{ .hidden = .off, .role = .image, .label = l } });

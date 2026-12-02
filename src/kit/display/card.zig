@@ -90,7 +90,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .group },
         },
         .header = .{ .layout = .{ .direction = .column }, .look = .{ .border = muted(.bottom) } },
-        .title = .{ .text = .{ .weight = .semibold }, .a11y = .{ .role = .heading } },
+        // 同对面 header 传一段文字：正文字重（要粗的标题在 c.header() 里写 heading）
+        .title = .{ .a11y = .{ .role = .heading } },
         .extra = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } },
         .stash = stashed,
         // 正文撑开：网格里被拉齐的几张卡片，页脚都贴着底边
@@ -145,7 +146,9 @@ pub const Card = struct {
     pub fn extra(c: *Card) Extra {
         const h = c.open_header orelse @panic("card: extra() 要配 .title 和 .extra = true");
         c.open_header = null;
-        return .{ .card = c, .header = h, .el = h.child(.extra, "") };
+        const el = h.child(.extra, "");
+        // 页头的操作链接（“全部”）悬停才有下划线（同对面 LinkUnderlineScope hover）
+        return .{ .card = c, .header = h, .el = el, .links = c.g.provider(.{ .link = .{ .underline = .hover } }) };
     }
 
     /// 页头；o 是这一段的部件属性（同 vue-tsx-pro 的 propsHeader），不改写 `.{}`
@@ -232,8 +235,10 @@ pub const Extra = struct {
     card: *Card,
     header: ui.El(Self),
     el: ui.El(Self),
+    links: ui.ProviderScope,
 
     pub fn end(x: Extra) void {
+        x.links.end();
         x.el.close();
         x.header.close();
         x.card.autoBody();
