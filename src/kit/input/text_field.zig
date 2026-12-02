@@ -299,6 +299,11 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
     return r;
 }
 
+/// 文本框的输入区这一帧有没有焦点（在 textField 之后调；调用方在失焦时提交：取色器、颜色输入的输入框）
+pub fn hasFocus(g: *Gui, r: ui.Response) bool {
+    return g.state(State, r.id, .{}).editor.focused;
+}
+
 /// 搜索框这一帧该不该查：停手 delay、回车、清空时，同一个词不重复
 const SearchState = struct { changed_at: ?f64 = null, last: u64 = 0, searched_once: bool = false };
 

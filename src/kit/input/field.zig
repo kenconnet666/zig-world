@@ -102,12 +102,14 @@ pub fn field(g: *Gui, label: []const u8, o: Props) Field {
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     g.core.provide(State, .{ .invalid = invalid, .required = required, .disabled = m.disabled orelse false, .readonly = m.readonly orelse false });
     if (label.len > 0) {
+        // 不可用：标签（连同星号）变淡（同对面 labelRecipe 的 disabled 档）
+        const dim: ?*const ui.KitDiv = if (m.disabled orelse false) &.{ .look = .{ .opacity = .disabled } } else null;
         if (required) {
-            const l = el.child(.label, label);
+            const l = el.childWith(.label, label, dim);
             defer l.close();
             l.leaf(.label, label);
             l.vectorLeaf(.required, &kit.lucide.asterisk, null);
-        } else el.leaf(.label, label);
+        } else el.leafWith(.label, label, dim);
     }
     return .{ .el = el, .description = m.description, .err = m.err, .show_err = has_err and m.invalid != false };
 }
