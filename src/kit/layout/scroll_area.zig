@@ -61,25 +61,29 @@ const key_step = 40;
 pub fn scrollArea(g: *Gui, o: Props) ui.Scope(@This()) {
     const m = g.resolve(@This(), o);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    if (m.focusable orelse true) keyboardScroll(g, el, if (m.axis == .x) 0 else 1);
+    return el.scope();
+}
+
+/// 内容超出时进入 Tab 顺序；虚拟列表同样按实际视口翻页。
+pub fn keyboardScroll(g: *Gui, el: anytype, axis: u1) void {
     const id = el.id();
-    // 内容超出（按上一次排版的滚动范围）：进 Tab 顺序，聚焦时按键滚动
-    if (m.focusable orelse true) if (g.core.scrollState(id)) |st| if (st.max[0] > 0.5 or st.max[1] > 0.5) {
+    if (g.core.scrollState(id)) |st| if (st.max[0] > 0.5 or st.max[1] > 0.5) {
         el.patchRoot(&.{ .input = .{ .focusable = .on }, .look = .{ .ring_place = .inset }, .states = .{ .focus = .{ .ring = .accent } } });
         const in = g.input();
         if (in.focused == id) {
             const scale = g.core.media.scale;
-            const view = if (g.core.lastRect(id)) |r| r[3] else 0;
+            const view = if (g.core.lastRect(id)) |r| r[2 + @as(usize, axis)] else 0;
             var d: [2]f32 = .{ @as(f32, @floatFromInt(in.arrow[0])) * key_step * scale, @as(f32, @floatFromInt(in.arrow[1])) * key_step * scale };
-            d[1] += @as(f32, @floatFromInt(in.page)) * view * 0.9;
+            d[axis] += @as(f32, @floatFromInt(in.page)) * view * 0.9;
             if (d[0] != 0 or d[1] != 0) g.core.scrollBy(id, d[0], d[1]);
             for (in.edits) |e| switch (e.key) {
-                .home => g.core.scrollTo(id, 1, 0),
-                .end => g.core.scrollTo(id, 1, st.max[1]),
+                .home => g.core.scrollTo(id, axis, 0),
+                .end => g.core.scrollTo(id, axis, st.max[axis]),
                 else => {},
             };
         }
     };
-    return el.scope();
 }
 
 // ───────────── 测试 ─────────────

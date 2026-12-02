@@ -3068,6 +3068,7 @@
         },
         "virtual_list": {
           "row_height": null,
+          "horizontal": null,
           "viewport": null,
           "overscan": null,
           "layout": {
@@ -27730,6 +27731,7 @@
           "$ref": "#/$defs/style.props.Extend_data.virtual_list.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_778__",
           "default": {
             "row_height": null,
+            "horizontal": null,
             "viewport": null,
             "overscan": null,
             "layout": {
@@ -73061,6 +73063,17 @@
           "anyOf": [
             {
               "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "horizontal": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"

@@ -328,6 +328,7 @@ pub const Gui = struct {
     pub const statGroup = @import("display/stat.zig").statGroup;
     pub const timeline = @import("display/timeline.zig").timeline;
     pub const virtualList = virtual_list.virtualList;
+    pub const measuredVirtualList = virtual_list.measuredVirtualList;
     pub const tree = @import("data/tree.zig").tree;
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;

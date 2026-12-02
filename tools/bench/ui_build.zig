@@ -115,6 +115,22 @@ const scenarios = [_]Scenario{
             }
         }
     }.f },
+    .{ .name = "text-100000-measured", .build = struct {
+        fn f(u: *kit.Gui, _: *State) void {
+            const state = u.state(kit.virtual_list.MeasuredState, u.core.scopeId(0), .{});
+            if (state.count() == 0) {
+                const keys = u.core.arena().alloc(u64, 100_000) catch @panic("OOM");
+                for (keys, 0..) |*key, i| key.* = i;
+                state.replace(u.gpa(), keys, 28) catch @panic("invalid benchmark keys");
+            }
+            var list = u.measuredVirtualList("变高日志", state, .{ .viewport = 900 });
+            defer list.end();
+            while (list.next()) |row| {
+                defer row.end();
+                _ = u.text(log_line, .{ .raw = .{ .height_px = if (row.key % 3 == 0) 42 else 21 } });
+            }
+        }
+    }.f },
     .{ .name = "data-table-10000", .build = struct {
         fn f(u: *kit.Gui, s: *State) void {
             _ = u.dataTable(Entity, "实体", s.entities, .{
