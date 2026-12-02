@@ -360,6 +360,9 @@ pub fn row(g: *kit.Gui, p: kit.flex.Props) ui.Scope(kit.flex) {
 /// 组件的属性表（对面 PropsTable）：名称、类型、默认值、说明四列，紧凑密度。取自组件的 Own（参数）、docs（说明）和
 /// Look（档位的默认值：Own 里同名的参数不写时就是它）
 pub fn propsTable(g: *kit.Gui, comptime C: type, comptime title: []const u8) void {
+    // 属性表全是编译期的内容，不常变：记忆化（组件的属性很多时表有上百个节点）
+    const m = g.memo(.{ @typeName(C), title }) orelse return;
+    defer m.end();
     _ = g.heading(3, title, .{ .size = .lg });
     const tb = g.table(.{ .columns = 4, .density = .compact });
     defer tb.end();

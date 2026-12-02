@@ -66,6 +66,17 @@ const scenarios = [_]Scenario{
             for (0..1000) |i| _ = u.key(i).button("按钮", .{});
         }
     }.f },
+    .{ .name = "buttons-1000-memo", .build = struct {
+        // 同 buttons-1000，包在记忆化子树里：界面不变时不执行组件代码，只搬上一帧的节点
+        fn f(u: *kit.Gui, _: *State) void {
+            var c = u.card(.{});
+            defer c.end();
+            if (u.memo(.{})) |m| {
+                defer m.end();
+                for (0..1000) |i| _ = u.key(i).button("按钮", .{});
+            }
+        }
+    }.f },
     .{
         .name = "buttons-1000-mixed",
         .build = struct {
