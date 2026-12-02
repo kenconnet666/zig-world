@@ -1,6 +1,6 @@
 //! Splitter 分栏与宽度调整页：章节、顺序、两列的分法同 vue-tsx-pro 文档站 /components/splitter（`zw ui diff splitter`）。
 //!
-//! 暂时不同：主从视图的列表用 Listbox（对面是 ItemList，还没做）；预览不渲染有序列表（每行一段）。
+//! 暂时不同：预览不渲染有序列表（每行一段）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 

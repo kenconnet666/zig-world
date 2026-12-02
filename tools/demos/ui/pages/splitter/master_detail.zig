@@ -8,11 +8,6 @@ const mails = [_]Mail{
     .{ .from = "PMO", .title = "派单：机柜导轨第二供应商", .body = "请在 5 个工作日内完成方案设计。" },
     .{ .from = "财务", .title = "结算超 30 天提醒", .body = "显示器支架的结算已经 32 天。" },
 };
-const items = blk: {
-    var out: [mails.len]kit.ListOption(usize) = undefined;
-    for (mails, &out, 0..) |m, *o, i| o.* = .{ .value = i, .label = m.title, .description = m.from };
-    break :blk out;
-};
 
 const State = struct { size: f32 = 40, hidden: bool = false, current: usize = 0 };
 
@@ -23,8 +18,13 @@ pub fn demo(g: *kit.Gui) void {
     var sp = g.splitter(&s.size, .{ .collapsible = .end, .collapsed = &s.hidden, .raw = .{ .height_px = 256 } });
     defer sp.end();
     if (sp.pane(.start)) {
-        var list = g.listbox("消息", &s.current, &items, .{ .layout = .{ .padding = .{ .all = .md } }, .look = .{ .border = .{ .width = .none } } });
-        _ = list.end();
+        var list = g.itemList("消息", .{ .inset = .md });
+        defer list.end();
+        for (mails, 0..) |m, i| {
+            _ = g.core.key(i);
+            var it = list.item(m.title, .{ .description = m.from, .action = .button, .selected = i == s.current });
+            if (it.end().clicked) s.current = i;
+        }
     }
     if (sp.pane(.end)) {
         const m = mails[s.current];

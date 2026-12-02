@@ -55,11 +55,12 @@ const pages = struct {
     const inline_edit = @import("pages/inline_edit.zig");
     const tags_input = @import("pages/tags_input.zig");
     const splitter = @import("pages/splitter.zig");
+    const item_list = @import("pages/item_list.zig");
     const color_picker = @import("pages/color_picker.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, item_list, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -91,6 +92,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
     .breadcrumbs = .{ .title = "Breadcrumbs 面包屑与步骤条", .group = "导航", .desc = "面包屑（Breadcrumbs）表示当前页在层级里的位置；步骤条（Steps）表示多步流程里的位置，已完成的步骤可以点回去。", .vue = "/components/breadcrumbs" },
+    .item_list = .{ .title = "ItemList 条目列表", .group = "展示", .desc = "界面里的列表：起始边是图标、色点或头像，中间是标题与说明，结束边是标记、数字或操作。待办、通知、收件箱、主从视图左边的列表；整条可以是链接或按钮。正文里的圆点、编号列表见 Text 页。", .vue = "/components/item-list" },
     .tree = .{ .title = "Tree 树", .group = "展示", .desc = "可展开的层级列表（文件夹、组织架构、分类）：单选、多选、父子联动的勾选、懒加载子节点，始终虚拟滚动。", .vue = "/components/tree" },
     .timeline = .{ .title = "Timeline 时间线", .group = "展示", .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
     .stat = .{ .title = "Stat 统计数值", .group = "展示", .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
@@ -224,6 +226,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .inline_edit => pages.inline_edit.render(g),
             .tags_input => pages.tags_input.render(g),
             .splitter => pages.splitter.render(g),
+            .item_list => pages.item_list.render(g),
             .color_picker => pages.color_picker.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
