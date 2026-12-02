@@ -65,6 +65,46 @@ pub const RangeValue = struct {
     }
 };
 
+/// 物理像素。快照只给至少在一个方向可滚动的容器保存这份数据。
+pub const ScrollAxis = struct {
+    offset: f32 = 0,
+    max: f32 = 0,
+    view: f32 = 0,
+
+    pub fn scrollable(s: ScrollAxis) bool {
+        return s.max > 0 and s.view > 0;
+    }
+
+    pub fn percent(s: ScrollAxis) f64 {
+        return if (s.scrollable()) @as(f64, std.math.clamp(s.offset, 0, s.max)) * 100 / s.max else -1;
+    }
+
+    pub fn viewPercent(s: ScrollAxis) f64 {
+        return if (s.scrollable()) @as(f64, s.view) * 100 / (@as(f64, s.view) + s.max) else 100;
+    }
+};
+
+pub const Scroll = [2]ScrollAxis;
+pub const ScrollAmount = enum(i32) { page_back, line_back, unchanged, page_forward, line_forward };
+pub const ScrollRequest = union(enum) {
+    /// -1 表示这个方向保持原位。
+    percent: [2]f64,
+    by: [2]ScrollAmount,
+
+    pub fn validate(req: ScrollRequest, scroll: Scroll) error{ InvalidPercent, UnavailableAxis }!void {
+        for (scroll, 0..) |axis, i| {
+            switch (req) {
+                .percent => |p| {
+                    if (p[i] == -1) continue;
+                    if (!std.math.isFinite(p[i]) or p[i] < 0 or p[i] > 100) return error.InvalidPercent;
+                },
+                .by => |steps| if (steps[i] == .unchanged) continue,
+            }
+            if (!axis.scrollable()) return error.UnavailableAxis;
+        }
+    }
+};
+
 pub const GridCell = struct { id: u64, owner: u64, range: CellRange, role: Role };
 
 pub const Grid = struct {
@@ -103,6 +143,7 @@ pub const Node = struct {
     grid: ?*const Grid = null,
     grid_cell: ?*const GridCell = null,
     range: ?*const RangeValue = null,
+    scroll: ?*const Scroll = null,
     /// 窗口客户区里的边框（物理像素）
     bounds: Rect,
     /// 裁掉祖先（滚动容器等）以外后看得见的部分
@@ -230,6 +271,7 @@ pub const Action = union(enum) {
     set_range: f64,
     set_expanded: bool,
     scroll_into_view,
+    scroll: ScrollRequest,
     /// 将定高虚拟容器滚到逻辑行对应的纵向偏移，交由引擎线程处理。
     scroll_to_y: f32,
 };
@@ -289,7 +331,7 @@ fn changed(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *con
         .description = !eql(u8, o.description, n.description),
         .value = !optEql(o.value, n.value),
         .bounds = !std.meta.eql(o.bounds, n.bounds) or !std.meta.eql(o.visible, n.visible),
-        .state = (if (o.range) |old| (if (n.range) |new| !std.meta.eql(old.*, new.*) else true) else n.range != null) or o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
+        .state = (if (o.scroll) |old| (if (n.scroll) |new| !std.meta.eql(old.*, new.*) else true) else n.scroll != null) or (if (o.range) |old| (if (n.range) |new| !std.meta.eql(old.*, new.*) else true) else n.range != null) or o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
             o.selected != n.selected or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
             o.busy != n.busy or o.live != n.live or o.actions != n.actions or o.level != n.level or
             o.position_in_set != n.position_in_set or o.size_of_set != n.size_of_set or o.hierarchy_level != n.hierarchy_level,

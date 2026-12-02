@@ -911,11 +911,26 @@ test "滚动：滚轮滚指针下的滚动区、子树跟着平移、偏移夹�
     try t.expectEqual(@as(f32, 126), c.scrollOffset(id)[1]);
     // 滚出可见范围的第一行：裁剪范围是容器，它的盒子在容器上方
     try t.expect(last.?.boxes[1].y + last.?.boxes[1].h <= last.?.clips[1].y);
-    // 无障碍树折叠了这个纯布局滚动区，单元格仍可请求滚入视野。
+    // 可滚动的纯布局容器提供 Scroll，子行同时能请求 ScrollItem。
     const access = @import("a11y.zig");
     const tree = try access.Tree.create(t.allocator);
     defer tree.release();
     try access.build(tree, &c, &last.?, .{ 400, 300 }, it.focused);
+    const scroller = tree.get(id).?;
+    try t.expect(!scroller.actions.click);
+    const metrics = scroller.scroll.?.*;
+    try t.expectEqual(@as(f64, -1), metrics[0].percent());
+    try t.expectEqual(@as(f64, 100), metrics[0].viewPercent());
+    try t.expectEqual(@as(f64, 100), metrics[1].percent());
+    try t.expectApproxEqAbs(@as(f64, 28), metrics[1].viewPercent(), 0.01);
+    access.applyScroll(&c, &last.?, id, .{ .percent = .{ -1, 0 } });
+    access.applyScroll(&c, &last.?, id, .{ .by = .{ .unchanged, .line_forward } });
+    access.applyScroll(&c, &last.?, id, .{ .by = .{ .unchanged, .line_forward } });
+    try t.expectEqual(@as(f32, 80), c.scrollOffset(id)[1]);
+    access.applyScroll(&c, &last.?, id, .{ .percent = .{ 30, 50 } });
+    try t.expectEqual(@as(f32, 80), c.scrollOffset(id)[1]);
+    access.applyScroll(&c, &last.?, id, .{ .by = .{ .unchanged, .page_forward } });
+    try t.expectApproxEqAbs(@as(f32, 124.1), c.scrollOffset(id)[1], 0.01);
     const first = c.nodes.items[1].id;
     try t.expect(tree.get(first).?.actions.scroll_into_view);
     try t.expect(!tree.root().?.actions.scroll_into_view);

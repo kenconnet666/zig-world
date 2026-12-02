@@ -116,6 +116,44 @@ pub const TableCursor = struct {
     }
 };
 
+fn scrollInfo(core: *const Core, arranged: *const Arranged, i: usize) ?model.Scroll {
+    const n = core.nodes.items[i];
+    const axes = Arranged.scrollAxes(n.props);
+    if (!axes[0] and !axes[1]) return null;
+    const layout = arranged.layouts[i];
+    const view = arrange_mod.paddingBox(arranged.boxes[i], layout);
+    const off = core.scrollOffset(n.id);
+    const scroll: model.Scroll = .{
+        .{ .offset = off[0], .max = if (axes[0]) layout.scrollWidth() else 0, .view = view.w },
+        .{ .offset = off[1], .max = if (axes[1]) layout.scrollHeight() else 0, .view = view.h },
+    };
+    return if (scroll[0].scrollable() or scroll[1].scrollable()) scroll else null;
+}
+
+/// 在界面线程按当前偏移逐条执行。连续两次翻页能累加，未指定的轴和键盘焦点保持原状。
+pub fn applyScroll(core: *Core, arranged: *const Arranged, id: u64, request: model.ScrollRequest) void {
+    for (core.nodes.items, 0..) |*n, i| {
+        if (n.id != id) continue;
+        if (core_mod.isDisabled(n) or n.flags.inert or !arranged.reachable(core.nodes.items, @intCast(i))) return;
+        const scroll = scrollInfo(core, arranged, i) orelse return;
+        request.validate(scroll) catch return;
+        for (scroll, 0..) |s, axis| {
+            const target: f32 = switch (request) {
+                .percent => |p| if (p[axis] == -1) continue else @floatCast(p[axis] / 100 * s.max),
+                .by => |amount| s.offset + switch (amount[axis]) {
+                    .unchanged => continue,
+                    .line_back => -40 * core.media.scale,
+                    .line_forward => 40 * core.media.scale,
+                    .page_back => -0.9 * s.view,
+                    .page_forward => 0.9 * s.view,
+                },
+            };
+            core.scrollTo(id, @intCast(axis), std.math.clamp(target, 0, s.max));
+        }
+        return;
+    }
+}
+
 const Builder = struct {
     tr: *Tree,
     core: *const Core,
@@ -133,7 +171,8 @@ const Builder = struct {
         const disabled = core_mod.isDisabled(n);
         const focusable = d.input.focusable == .on and (!disabled or core_mod.focusableWhenDisabled(n));
         const live = d.a11y.live == .polite or d.a11y.live == .assertive;
-        const semantic = role != .generic or d.a11y.label != null or focusable or live;
+        const scroll = scrollInfo(b.core, b.a, i);
+        const semantic = role != .generic or d.a11y.label != null or focusable or live or scroll != null;
         // 静态文字已经并进了父节点的名字
         if (pruned and role == .text) return;
         if (!semantic) return b.visitChildren(i, parent, pruned, can_reveal);
@@ -165,12 +204,18 @@ const Builder = struct {
             .invalid = d.a11y.invalid == .on,
             .offscreen = visible.w <= 0 or visible.h <= 0,
         };
+        if (scroll) |s| {
+            const saved = try a.create(model.Scroll);
+            saved.* = s;
+            node.scroll = saved;
+        }
         // 文字框、数字框：值是文字、能设值、不算可点
         const editable_text = n.value_writable != null or role == .textbox or role == .spinbutton;
         if (editable_text and node.value == null) node.value = try a.dupe(u8, n.text);
         const activatable = switch (role) {
             .cell => d.input.cursor == .text or d.input.cursor == .pointer,
             .table, .grid => d.input.cursor == .pointer,
+            .generic, .region, .group, .main, .complementary, .navigation => (focusable and scroll == null) or d.input.cursor == .pointer,
             else => focusable or d.input.cursor == .pointer,
         };
         node.actions = .{

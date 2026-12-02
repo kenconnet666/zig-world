@@ -411,6 +411,7 @@ pub fn main(init: std.process.Init) !void {
                     .set_value => |v| keys.assign = .{ .target = r.target, .text = v },
                     .set_range => |v| keys.range_assign = .{ .target = r.target, .value = v },
                     .scroll_into_view => keys.reveal = r.target,
+                    .scroll => |request| if (last) |*arranged| ui.a11y.applyScroll(&u.core, arranged, r.target, request),
                     .scroll_to_y => |offset| u.core.scrollTo(r.target, 1, offset),
                 },
                 .pointer_moved => |p| {

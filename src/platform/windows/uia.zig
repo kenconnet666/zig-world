@@ -46,6 +46,7 @@ const IID_IRawElementProviderFragmentRoot = guid("620ce2a5-ab8f-40a9-86cb-de3c75
 const IID_IInvokeProvider = guid("54fcb24b-e18e-47a2-b4d3-eccbe77599a2");
 const IID_IValueProvider = guid("c7935180-6fb3-4201-b174-7df73adbf64a");
 const IID_IRangeValueProvider = guid("36dc7aef-33e6-4691-afe1-2be7274b3d33");
+const IID_IScrollProvider = guid("b38b8077-1fc3-42a5-8cae-d40c2215055a");
 const IID_IScrollItemProvider = guid("2360c714-4bf1-4b26-ba65-9b21316127eb");
 const IID_IToggleProvider = guid("56d00bd0-c4f4-433c-a836-1a52a57e0892");
 const IID_IExpandCollapseProvider = guid("d847d3a5-cab0-4a98-8c32-ecb45c59ad24");
@@ -71,6 +72,7 @@ const Pattern = struct {
     const invoke: i32 = 10000;
     const value: i32 = 10002;
     const range_value: i32 = 10003;
+    const scroll: i32 = 10004;
     const expand_collapse: i32 = 10005;
     const grid: i32 = 10006;
     const grid_item: i32 = 10007;
@@ -84,6 +86,7 @@ const Pattern = struct {
             .{ IID_IRangeValueProvider, range_value },
             .{ IID_IInvokeProvider, invoke },
             .{ IID_IValueProvider, value },
+            .{ IID_IScrollProvider, scroll },
             .{ IID_IScrollItemProvider, scroll_item },
             .{ IID_IToggleProvider, toggle },
             .{ IID_IExpandCollapseProvider, expand_collapse },
@@ -119,6 +122,13 @@ const Prop = struct {
     const range_max: i32 = 30050;
     const range_large: i32 = 30051;
     const range_small: i32 = 30052;
+    const scroll_available: i32 = 30034;
+    const horizontal_percent: i32 = 30053;
+    const horizontal_view: i32 = 30054;
+    const vertical_percent: i32 = 30055;
+    const vertical_view: i32 = 30056;
+    const horizontally_scrollable: i32 = 30057;
+    const vertically_scrollable: i32 = 30058;
     const grid_rows: i32 = 30062;
     const grid_columns: i32 = 30063;
     const cell_row: i32 = 30064;
@@ -491,6 +501,15 @@ pub const Hub = struct {
                         }
                     }
                 }
+                if (u.what.state and (o.scroll != null or n.scroll != null)) {
+                    if ((o.scroll == null) != (n.scroll == null)) h.propertyChanged(u.id, Prop.scroll_available, .boolean(o.scroll != null), .boolean(n.scroll != null));
+                    for (Prop.horizontal_percent..Prop.vertically_scrollable + 1) |id| {
+                        const prop: i32 = @intCast(id);
+                        const before = scrollProperty(o.scroll, prop);
+                        const after = scrollProperty(n.scroll, prop);
+                        if (!std.meta.eql(before, after)) h.propertyChanged(u.id, prop, before, after);
+                    }
+                }
                 if (o.offscreen != n.offscreen) h.propertyChanged(u.id, Prop.is_offscreen, .boolean(o.offscreen), .boolean(n.offscreen));
                 if (o.disabled != n.disabled) h.propertyChanged(u.id, Prop.is_enabled, .boolean(!o.disabled), .boolean(!n.disabled));
                 if (o.focusable != n.focusable) h.propertyChanged(u.id, Prop.is_keyboard_focusable, .boolean(o.focusable), .boolean(n.focusable));
@@ -555,6 +574,19 @@ fn rangeProperty(range: ?*const model.RangeValue, comptime field: []const u8) VA
         bool => .boolean(v),
         ?f64 => .number(v orelse std.math.nan(f64)),
         f64 => .number(v),
+        else => unreachable,
+    };
+}
+
+fn scrollProperty(scroll: ?*const model.Scroll, id: i32) VARIANT {
+    const s = scroll orelse return .empty;
+    return switch (id) {
+        Prop.horizontal_percent => .number(s[0].percent()),
+        Prop.vertical_percent => .number(s[1].percent()),
+        Prop.horizontal_view => .number(s[0].viewPercent()),
+        Prop.vertical_view => .number(s[1].viewPercent()),
+        Prop.horizontally_scrollable => .boolean(s[0].scrollable()),
+        Prop.vertically_scrollable => .boolean(s[1].scrollable()),
         else => unreachable,
     };
 }
@@ -709,6 +741,20 @@ const ValueVtbl = extern struct {
     get_IsReadOnly: OutI32Fn,
 };
 
+const ScrollVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    Scroll: *const fn (*anyopaque, i32, i32) callconv(.winapi) win.HRESULT,
+    SetScrollPercent: *const fn (*anyopaque, f64, f64) callconv(.winapi) win.HRESULT,
+    get_HorizontalScrollPercent: OutDoubleFn,
+    get_VerticalScrollPercent: OutDoubleFn,
+    get_HorizontalViewSize: OutDoubleFn,
+    get_VerticalViewSize: OutDoubleFn,
+    get_HorizontallyScrollable: OutI32Fn,
+    get_VerticallyScrollable: OutI32Fn,
+};
+
 const ScrollItemVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, ScrollIntoView: VoidFn };
 
 const ToggleVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Toggle: VoidFn, get_ToggleState: OutI32Fn };
@@ -760,6 +806,7 @@ const Provider = struct {
     invoke: *const InvokeVtbl = &invoke_vtbl,
     range: *const RangeVtbl = &range_vtbl,
     value: *const ValueVtbl = &value_vtbl,
+    scroll: *const ScrollVtbl = &scroll_vtbl,
     scroll_item: *const ScrollItemVtbl = &scroll_item_vtbl,
     toggle: *const ToggleVtbl = &toggle_vtbl,
     expand: *const ExpandVtbl = &expand_vtbl,
@@ -867,6 +914,7 @@ const Provider = struct {
             Pattern.invoke => n.actions.click,
             Pattern.value => n.value != null,
             Pattern.range_value => n.range != null,
+            Pattern.scroll => n.scroll != null,
             Pattern.scroll_item => n.actions.scroll_into_view,
             Pattern.toggle => n.checked != .unset,
             Pattern.expand_collapse => n.expanded != .unset,
@@ -882,6 +930,7 @@ const Provider = struct {
             Pattern.invoke => p.iface("invoke"),
             Pattern.value => p.iface("value"),
             Pattern.range_value => p.iface("range"),
+            Pattern.scroll => p.iface("scroll"),
             Pattern.scroll_item => p.iface("scroll_item"),
             Pattern.toggle => p.iface("toggle"),
             Pattern.expand_collapse => p.iface("expand"),
@@ -925,6 +974,8 @@ const Provider = struct {
             Prop.is_data_valid_for_form => if (n.role == .textbox or n.invalid) .boolean(!n.invalid) else .empty,
             Prop.item_status => itemStatus(n.busy),
             Prop.value_value => optString(n.value),
+            Prop.scroll_available => .boolean(n.scroll != null),
+            Prop.horizontal_percent...Prop.vertically_scrollable => scrollProperty(n.scroll, id),
             Prop.range_value => rangeProperty(n.range, "value"),
             Prop.range_readonly => rangeProperty(n.range, "readonly"),
             Prop.range_min => rangeProperty(n.range, "min"),
@@ -990,6 +1041,14 @@ const Provider = struct {
                 break :blk true;
             },
             .set_expanded => n.actions.set_expanded,
+            .scroll => |cmd| blk: {
+                const scroll = n.scroll orelse return UIA_E_NOTSUPPORTED;
+                cmd.validate(scroll.*) catch |err| return switch (err) {
+                    error.InvalidPercent => E_INVALIDARG,
+                    error.UnavailableAxis => UIA_E_INVALIDOPERATION,
+                };
+                break :blk true;
+            },
             .scroll_into_view => n.actions.scroll_into_view,
             .scroll_to_y => false, // 行定位只从经过校验的 Grid 坐标派发。
         };
@@ -1165,7 +1224,31 @@ const Provider = struct {
         return win.S_OK;
     }
 
-    /// 切换和点击是一回事（界面按自己的逻辑改状态，新状态随下一棵树回来）
+    fn scrollBy(this: *anyopaque, x: i32, y: i32) callconv(.winapi) win.HRESULT {
+        const a = std.enums.fromInt(model.ScrollAmount, x) orelse return E_INVALIDARG;
+        const b = std.enums.fromInt(model.ScrollAmount, y) orelse return E_INVALIDARG;
+        return of("scroll", this).request(.{ .scroll = .{ .by = .{ a, b } } });
+    }
+
+    fn setScrollPercent(this: *anyopaque, x: f64, y: f64) callconv(.winapi) win.HRESULT {
+        return of("scroll", this).request(.{ .scroll = .{ .percent = .{ x, y } } });
+    }
+
+    fn scrollGetter(comptime field: i32) if (field >= Prop.horizontally_scrollable) OutI32Fn else OutDoubleFn {
+        const T = if (field >= Prop.horizontally_scrollable) i32 else f64;
+        return struct {
+            fn get(this: *anyopaque, out: ?*T) callconv(.winapi) win.HRESULT {
+                const o = out orelse return E_POINTER;
+                const r = of("scroll", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+                defer r.tree.release();
+                const scroll = r.node.scroll orelse return UIA_E_NOTSUPPORTED;
+                const value = scrollProperty(scroll, field);
+                o.* = if (T == i32) @intFromBool(value.val[0] != 0) else @bitCast(value.val[0]);
+                return win.S_OK;
+            }
+        }.get;
+    }
+
     fn scrollIntoView(this: *anyopaque) callconv(.winapi) win.HRESULT {
         return of("scroll_item", this).request(.scroll_into_view);
     }
@@ -1361,6 +1444,19 @@ const Provider = struct {
         .get_SmallChange = rangeNumber("small"),
     };
     const value_vtbl: ValueVtbl = .{ .QueryInterface = Unknown("value").qi, .AddRef = Unknown("value").addRef, .Release = Unknown("value").release, .SetValue = setValue, .get_Value = getValue, .get_IsReadOnly = isReadOnly };
+    const scroll_vtbl: ScrollVtbl = .{
+        .QueryInterface = Unknown("scroll").qi,
+        .AddRef = Unknown("scroll").addRef,
+        .Release = Unknown("scroll").release,
+        .Scroll = scrollBy,
+        .SetScrollPercent = setScrollPercent,
+        .get_HorizontalScrollPercent = scrollGetter(Prop.horizontal_percent),
+        .get_VerticalScrollPercent = scrollGetter(Prop.vertical_percent),
+        .get_HorizontalViewSize = scrollGetter(Prop.horizontal_view),
+        .get_VerticalViewSize = scrollGetter(Prop.vertical_view),
+        .get_HorizontallyScrollable = scrollGetter(Prop.horizontally_scrollable),
+        .get_VerticallyScrollable = scrollGetter(Prop.vertically_scrollable),
+    };
     const scroll_item_vtbl: ScrollItemVtbl = .{ .QueryInterface = Unknown("scroll_item").qi, .AddRef = Unknown("scroll_item").addRef, .Release = Unknown("scroll_item").release, .ScrollIntoView = scrollIntoView };
     const toggle_vtbl: ToggleVtbl = .{ .QueryInterface = Unknown("toggle").qi, .AddRef = Unknown("toggle").addRef, .Release = Unknown("toggle").release, .Toggle = toggleFn, .get_ToggleState = toggleStateFn };
     const expand_vtbl: ExpandVtbl = .{ .QueryInterface = Unknown("expand").qi, .AddRef = Unknown("expand").addRef, .Release = Unknown("expand").release, .Expand = expandFn, .Collapse = collapseFn, .get_ExpandCollapseState = expandStateFn };
@@ -1619,6 +1715,53 @@ test "RangeValue：数值独立于显示文字，越界、禁用和只读不派�
     try testing.expectEqual(@as(f64, 0.4), rec.events.items[0].accessibility_action.action.set_range);
     hub.update(try testTree());
     try testing.expectEqual(UIA_E_NOTSUPPORTED, table.*.get_Value(iface.?, &v));
+}
+
+test "Scroll：百分比、视口比例、双轴校验、禁用轴和过期提供者" {
+    var rec: Recorder = .{};
+    defer rec.deinit();
+    const hub = try Hub.create(testing.allocator, rec.sink());
+    defer hub.detach();
+    const tree = try model.Tree.create(testing.allocator);
+    {
+        errdefer tree.release();
+        try tree.addRoot(.{});
+        const axes = try tree.allocator().create(model.Scroll);
+        axes.* = .{ .{}, .{ .offset = 100, .max = 400, .view = 100 } };
+        for ([_]u64{ 10, 11 }) |id| _ = try tree.add(0, .{ .id = id, .role = .group, .scroll = axes, .disabled = id == 11, .bounds = .{}, .visible = .{} });
+        try tree.finish(null);
+    }
+    hub.update(tree);
+    const p = Provider.create(hub, 10).?;
+    defer _ = p.release();
+    var iface: ?*anyopaque = null;
+    try testing.expectEqual(win.S_OK, p.queryInterface(&IID_IScrollProvider, &iface));
+    const vt: *const *const ScrollVtbl = @ptrCast(@alignCast(iface.?));
+    defer _ = vt.*.Release(iface.?);
+    var value: f64 = 0;
+    try testing.expectEqual(win.S_OK, vt.*.get_HorizontalScrollPercent(iface.?, &value));
+    try testing.expectEqual(@as(f64, -1), value);
+    try testing.expectEqual(win.S_OK, vt.*.get_VerticalScrollPercent(iface.?, &value));
+    try testing.expectEqual(@as(f64, 25), value);
+    try testing.expectEqual(win.S_OK, vt.*.get_VerticalViewSize(iface.?, &value));
+    try testing.expectEqual(@as(f64, 20), value);
+    try testing.expectEqual(E_POINTER, vt.*.get_VerticalViewSize(iface.?, null));
+    try testing.expectEqual(win.S_OK, vt.*.SetScrollPercent(iface.?, -1, 65));
+    try testing.expectEqual(win.S_OK, vt.*.Scroll(iface.?, 2, 4));
+    try testing.expectEqual(UIA_E_INVALIDOPERATION, vt.*.SetScrollPercent(iface.?, 0, 90));
+    try testing.expectEqual(E_INVALIDARG, vt.*.SetScrollPercent(iface.?, -1, std.math.nan(f64)));
+    try testing.expectEqual(E_INVALIDARG, vt.*.Scroll(iface.?, 2, 99));
+    const off = Provider.create(hub, 11).?;
+    defer _ = off.release();
+    var allowed: i32 = 0;
+    try testing.expectEqual(win.S_OK, off.scroll.get_VerticallyScrollable(off.iface("scroll"), &allowed));
+    try testing.expectEqual(@as(i32, 1), allowed);
+    try testing.expectEqual(UIA_E_ELEMENTNOTENABLED, off.scroll.Scroll(off.iface("scroll"), 2, 3));
+    try testing.expectEqual(2, rec.events.items.len);
+    try testing.expectEqual([2]f64{ -1, 65 }, rec.events.items[0].accessibility_action.action.scroll.percent);
+    try testing.expectEqual(model.ScrollAmount.line_forward, rec.events.items[1].accessibility_action.action.scroll.by[1]);
+    hub.update(try testTree());
+    try testing.expectEqual(UIA_E_NOTSUPPORTED, vt.*.get_VerticalViewSize(iface.?, &value));
 }
 
 test "UIA：GUID 按头文件的写法解析，VARIANT 是 24 字节" {
