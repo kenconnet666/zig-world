@@ -81,7 +81,7 @@ fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []co
 
 /// 行内排版容器里的可编辑文字（多行文本框）：按容器最终的内容宽再排一遍（和排版量高同一套折行），
 /// 一行一行画选区、文字和光标，记下各边界的位置。空行、空文字也有行（光标要画在那里）
-fn paintEditableFlow(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, e: core_mod.EditMark, text_color: gfx2d.Color, alpha: f32) error{OutOfMemory}!void {
+fn paintEditableFlow(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, e: core_mod.EditMark, text_color: gfx2d.Color, alpha: f32) error{OutOfMemory}!void {
     const p = node.parent;
     const pl = arranged.layouts[p];
     const pb = arranged.boxes[p];
@@ -91,7 +91,6 @@ fn paintEditableFlow(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d
     const cy = pb.y + pl.padding.top + pl.border.top - off[1];
     const cw = pb.w - pl.padding.left - pl.padding.right - pl.border.left - pl.border.right - pl.scrollbar_size.width;
     const style = arranged.text_style[i];
-    const a = core.arena();
     var lines: std.ArrayList(inline_flow.Line) = .empty;
     const items = [_]inline_flow.Item{.{ .text = .{ .text = node.text, .style = style } }};
     _ = try inline_flow.flowLines(a, o.text, &items, arranged.text_style[p], cw + 0.5, arranged.text_style[p].alignment, null, &lines);
@@ -125,7 +124,8 @@ fn paintEditableFlow(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
     const nodes = core.nodes.items;
-    const a = core.arena();
+    // 字符边界和绘制临时数据都在下一次画之前重置。单独重画动画时保留构建帧的节点和排版。
+    const a = core.beginTextHits();
     // 每个节点继承下来的文字颜色和不透明度
     const fg = try a.alloc(values.Rgba, nodes.len);
     const alpha = try a.alloc(f32, nodes.len);
@@ -138,7 +138,6 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好；文字色继承的是父节点这一帧显示的颜色
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
     core.motion.beginFrame();
-    _ = core.beginTextHits();
     defer core.motion.endFrame(a);
     defer scrollbar.sweep(core, a);
     for (nodes, 0..) |node, i| {
@@ -165,7 +164,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 while (scopes.items.len > 0) popScope(canvas, &scopes);
                 canvas.fillRect(.xywh(-1e5, -1e5, 2e5, 2e5), color(o.palette.get(.backdrop), enter[i]), 0);
             }
-            try paintNode(core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
+            try paintNode(a, core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
         }
         while (scopes.items.len > 0) popScope(canvas, &scopes);
         // 浮层滚动条：盖在这一层的内容上面（焦点环下面）
@@ -279,7 +278,7 @@ fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
     }
 }
 
-fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) error{OutOfMemory}!void {
+fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) error{OutOfMemory}!void {
     {
         while (scopes.items.len > 0 and node.depth <= scopes.items[scopes.items.len - 1].depth) popScope(canvas, scopes);
         const look = node.props.lookFor(node.flags);
@@ -288,7 +287,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             // 宽或高是 0 的裁剪容器（收起来的内容、展开动画的起点）：自己不画，但子树要裁成什么都不显示
             if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
                 canvas.pushClip(.xywh(box.x, box.y, 0, 0));
-                try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .clip });
+                try scopes.append(a, .{ .depth = node.depth, .kind = .clip });
             }
             return;
         }
@@ -310,14 +309,14 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 else => {},
             }
             switch (node.props.motion.enter) {
-                .scale, .slide_up, .slide_down, .from_start, .from_end, .from_top, .from_bottom => try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .transform }),
+                .scale, .slide_up, .slide_down, .from_start, .from_end, .from_top, .from_bottom => try scopes.append(a, .{ .depth = node.depth, .kind = .transform }),
                 else => {},
             }
         }
 
         // 行内排版容器里的可编辑文字（多行文本框）：一行一行画，空文字也要画光标
         if (node.edit) |e| if (node.parent != core_mod.no_parent and core.nodes.items[node.parent].props.layout.inline_flow == .on)
-            return paintEditableFlow(core, arranged, canvas, o, node, i, e, color(fg[i], alpha[i]), alpha[i]);
+            return paintEditableFlow(a, core, arranged, canvas, o, node, i, e, color(fg[i], alpha[i]), alpha[i]);
         // 行内段落里的文字孩子：按排出的各块画（见 paintRuns），不按自己的外包围画底色和文字
         const runs = arranged.runsOf(i);
         if (runs.len > 0) return paintRuns(core, arranged, canvas, o, node, look, i, runs, color(fg[i], alpha[i]), alpha[i]);
@@ -371,7 +370,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             } });
         } else if ((bg & 0xFF) != 0 or (bw > 0 and (bc & 0xFF) != 0)) {
             canvas.rect(r, .{
-                .fill = if (node.props.motion.shimmer == .on and !o.reduced_motion) shimmerFill(core, o, node, bg, alpha[i]) else .{ .solid = color(bg, alpha[i]) },
+                .fill = if (node.props.motion.shimmer == .on and !o.reduced_motion and canvas.visible(r)) shimmerFill(core, o, node, bg, alpha[i]) else .{ .solid = color(bg, alpha[i]) },
                 .radii = radii,
                 .border = if (bw > 0 and all_sides) .{ .width = bw, .color = color(bc, alpha[i]) } else null,
             });
@@ -391,9 +390,9 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
         // 位图：铺满内容盒（cover），圆角跟节点；原图一个像素是一个逻辑像素（同网页的 img）
         if (node.bitmap) |b| if (o.bitmaps) |cache| {
-            if (cache.texture(b)) |tex| {
-                const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
-                canvas.image(content, tex, .{ .fit = node.bitmap_fit }, scale, radii, alpha[i]);
+            const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
+            if (!content.isEmpty() and canvas.visible(content)) {
+                if (cache.texture(b)) |tex| canvas.image(content, tex, .{ .fit = node.bitmap_fit }, scale, radii, alpha[i]);
             }
         };
 
@@ -428,7 +427,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 if (@field(rr, f) > 0) @field(rr, f) += grow;
             }
             inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| @field(rr, f) *= canvas.scale;
-            try rings.append(core.arena(), .{ .rect = canvas.mapRect(r.inflate(grow)), .radii = rr, .width = w * canvas.scale, .color = color(o.palette.get(look.ring), alpha[i]), .clip = canvas.clip() });
+            try rings.append(a, .{ .rect = canvas.mapRect(r.inflate(grow)), .radii = rr, .width = w * canvas.scale, .color = color(o.palette.get(look.ring), alpha[i]), .clip = canvas.clip() });
         }
 
         // 文字：只有没有子节点的节点显示自己的文字（有子节点的文字是标识）
@@ -504,7 +503,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 .bottom_left = @max(radii.bottom_left - @max(l.border.left, l.border.bottom), 0),
             };
             const rounded = ir.top_left > 0 or ir.top_right > 0 or ir.bottom_right > 0 or ir.bottom_left > 0;
-            try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .clip, .round = if (rounded) .{ .box = inner, .radii = ir } else null });
+            try scopes.append(a, .{ .depth = node.depth, .kind = .clip, .round = if (rounded) .{ .box = inner, .radii = ir } else null });
         }
     }
 }
@@ -637,6 +636,28 @@ test "普通文字继承居中和右对齐，输入命中坐标与显示文字�
         try std.testing.expectApproxEqAbs(x, hit.xs[0], 0.01);
         try std.testing.expectApproxEqAbs(x + advance, hit.xs[2], 0.01);
     }
+}
+
+test "反复重画同一份排版：构建帧保留原容量，每次仍能按字符命中" {
+    var core: Core = .init(std.testing.allocator);
+    defer core.deinit();
+    var canvas: gfx2d.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    const metrics: values.Metrics = .{};
+    core.beginFrame(.{});
+    const el = core.open(TestHover, "abc", &.{}, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+    const id = el.id();
+    el.node().edit = .{ .caret = 2, .anchor = 0 };
+    el.close();
+    core.endFrame();
+    const arranged = try arrange_mod.arrange(&core, .{ .width = 200, .height = 200 }, &metrics, FixedText.backend);
+    const capacity = core.frame_arena.queryCapacity();
+    for (0..1024) |i| {
+        canvas.begin(200, 200);
+        try paint(&core, arranged, &canvas, .{ .metrics = &metrics, .text = FixedText.backend, .now = @as(f64, @floatFromInt(i)) / 120 });
+        try std.testing.expectEqual(@as(u32, 3), core.textIndexAt(id, 500).?);
+    }
+    try std.testing.expectEqual(capacity, core.frame_arena.queryCapacity());
 }
 
 test "颜色过渡：悬停后底色在 120 ms 里从白缓到品牌色；减少动效时直接到位" {

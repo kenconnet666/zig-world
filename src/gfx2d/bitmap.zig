@@ -24,7 +24,7 @@ pub const Bitmap = struct {
 pub const BitmapCache = struct {
     gpa: std.mem.Allocator,
     dev: *gpu.Device,
-    entries: std.AutoHashMapUnmanaged(u64, Entry) = .empty,
+    entries: std.array_hash_map.Auto(u64, Entry) = .empty,
     /// `sweep` 调过几次（帧数）
     frame: u64 = 0,
     /// 贴图多少帧没画到就释放（默认 600：120 Hz 下 5 秒）
@@ -39,8 +39,7 @@ pub const BitmapCache = struct {
 
     /// 销毁全部贴图（调用方保证 GPU 已空闲）
     pub fn deinit(c: *BitmapCache) void {
-        var it = c.entries.valueIterator();
-        while (it.next()) |e| {
+        for (c.entries.values()) |*e| {
             if (e.texture) |t| c.dev.bindless.release(.sampled_image, t.index);
             if (e.image) |*img| img.deinit(c.dev);
         }
@@ -62,14 +61,15 @@ pub const BitmapCache = struct {
     /// 每帧画完调一次：超过 idle_frames 帧没画到的贴图交给帧循环（GPU 用完再销毁、bindless 槽位再归还）
     pub fn sweep(c: *BitmapCache, frames: *gpu.FrameLoop) void {
         c.frame += 1;
-        var it = c.entries.iterator();
-        while (it.next()) |e| {
-            if (c.frame - e.value_ptr.used <= c.idle_frames) continue;
-            if (e.value_ptr.texture) |t| frames.retire(c.dev, .{ .bindless_slot = .{ .binding = .sampled_image, .index = t.index } });
-            if (e.value_ptr.image) |img| frames.retire(c.dev, .{ .image = img });
-            c.entries.removeByPtr(e.key_ptr);
-            // 删了一项后迭代器失效：一帧最多释放一张，剩下的下一帧继续
-            return;
+        // 从末尾扫描，交换删除移过来的项已检查。页面静止前一次就能交还全部过期贴图。
+        var i = c.entries.count();
+        while (i > 0) {
+            i -= 1;
+            const e = c.entries.values()[i];
+            if (c.frame - e.used <= c.idle_frames) continue;
+            if (e.texture) |t| frames.retire(c.dev, .{ .bindless_slot = .{ .binding = .sampled_image, .index = t.index } });
+            if (e.image) |img| frames.retire(c.dev, .{ .image = img });
+            c.entries.swapRemoveAt(i);
         }
     }
 
@@ -99,16 +99,20 @@ test "位图缓存：同一个 key 只传一次；尺寸不对的是 null、不�
     const bad: Bitmap = .{ .key = 2, .width = 3, .height = 1, .pixels = &px };
     try std.testing.expectEqual(null, cache.texture(&bad));
     try std.testing.expectEqual(null, cache.texture(&bad));
-    try std.testing.expectEqual(@as(u32, 2), cache.entries.count());
+    _ = cache.texture(&.{ .key = 3, .width = 2, .height = 1, .pixels = &px });
+    try std.testing.expectEqual(@as(usize, 3), cache.entries.count());
     // 超过 idle_frames 帧没画到的交给帧循环释放；一直在画的留着
     var frames = try gpu.FrameLoop.init(&dev);
     defer frames.deinit(&dev);
     cache.idle_frames = 3;
-    for (0..6) |_| {
+    for (0..3) |_| {
         _ = cache.texture(&b);
         cache.sweep(&frames);
     }
-    try std.testing.expectEqual(@as(u32, 1), cache.entries.count());
+    try std.testing.expectEqual(@as(usize, 3), cache.entries.count());
+    _ = cache.texture(&b);
+    cache.sweep(&frames);
+    try std.testing.expectEqual(@as(usize, 1), cache.entries.count());
     try std.testing.expect(cache.entries.contains(1));
     try std.testing.expectEqual(0, dev.validationErrors());
 }

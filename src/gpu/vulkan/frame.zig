@@ -201,7 +201,10 @@ pub const FrameLoop = struct {
     /// 开始一帧。窗口最小化（尺寸为 0）或交换链过期时返回 null，这一帧跳过
     pub fn begin(self: *FrameLoop, dev: *Device, sc: *Swapchain, window_size: platform.PhysicalSize) Error!?Frame {
         if (window_size.width == 0 or window_size.height == 0) return null;
-        if (sc.stale or sc.extent.width != window_size.width or sc.extent.height != window_size.height) try sc.rebuild(dev, window_size);
+        if (sc.stale or sc.extent.width != window_size.width or sc.extent.height != window_size.height) {
+            try sc.rebuild(dev, window_size);
+            if (sc.stale) return null;
+        }
         const d = dev.dvk;
         const slot = try self.waitSlot(dev);
         var image_index: u32 = 0;

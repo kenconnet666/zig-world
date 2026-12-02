@@ -222,7 +222,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - [x] 无障碍树（`ui.a11y`，平台无关）：有语义的节点进树（角色、标签、实时区域、能聚焦、文字叶子），纯布局容器折叠；按钮这类名字取自内容；
   浮层挂在窗口后面、模态时只留模态和更高层；可见范围和 offscreen、动作、命中；`diff` 给出增删改和焦点变化（移植自 world_engine 的规则）。
 - [x] Windows 读屏接口（`platform/windows/uia.zig`，移植自 world_engine）：WM_GETOBJECT 返回根提供者并发 accessibility_requested，
-  界面从此每帧交树（`Window.setAccessibilityTree`）；提供者按 id 现读最新快照，实现 Simple / Fragment / FragmentRoot / Invoke / Value / Toggle / ExpandCollapse，
+  文档窗口在组件树重建时提交无障碍快照（`Window.setAccessibilityTree`），纯绘制帧复用快照；提供者按 id 现读最新快照，实现 Simple / Fragment / FragmentRoot / Invoke / Value / Toggle / ExpandCollapse，
   前后两棵树的差别变成焦点、属性、结构事件；读屏的点击 / 聚焦 / 设值变成 accessibility_action 事件，界面当普通输入（Keys.activate / focus / assign）。
   用系统的 UI Automation 客户端（Windows PowerShell 的 UIAutomationClient）对演示实测：列出的控件和界面一致，
   Invoke「保存」后文字变「已保存 1 次」，SetValue 把输入框改成「花岗岩」，边框是屏幕坐标。

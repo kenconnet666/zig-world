@@ -101,11 +101,13 @@ pub const BuildWatch = struct {
             if (w.ready) |old| w.gpa.free(old);
             w.ready = path;
             w.errors.clearRetainingCapacity();
+            platform.wake();
         } else if (std.mem.startsWith(u8, line, "Build Summary:") and std.mem.find(u8, line, "failed") != null) {
             const msg = w.gpa.dupe(u8, if (w.errors.items.len > 0) w.errors.items else line) catch return;
             if (w.failed) |old| w.gpa.free(old);
             w.failed = msg;
             w.errors.clearRetainingCapacity();
+            platform.wake();
         } else if (std.mem.find(u8, line, "error:") != null and !std.mem.startsWith(u8, line, "error: the following") and w.errors.items.len < max_error_bytes) {
             if (w.errors.items.len > 0) w.errors.append(w.gpa, '\n') catch return;
             w.errors.appendSlice(w.gpa, line) catch return;

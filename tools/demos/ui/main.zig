@@ -1,4 +1,4 @@
-//! Z6 的手动验收：组件库（kit）的界面每帧重建 → 排版（ui.arrange）→ 画到画布（ui.paint）→ Vulkan 画出来；
+//! 桌面文档站：组件库（kit）按输入和定时任务构建界面并排版，绘制动画复用排版，静止页面复用已画好的内容。
 //! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
 //! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc] [--page icons] [--dark]`。Esc 退出。
 //! `--theme`：从 jsonc 读主题，文件保存后重新读、下一帧生效（热改）；写错了打印行列号，继续用原来的主题。
@@ -170,6 +170,21 @@ test "文档宿主：组字的回车不提交控件，确定文字只交一次�
     try std.testing.expect(!ime.active);
 }
 
+/// 距离组件定时更新或宿主退出还有多久，单位纳秒。没有期限时由窗口、文件监视或热重载叫醒。
+fn waitDuration(now: f64, wake: ?f64, stop: ?f64) ?u64 {
+    const next = @min(wake orelse std.math.inf(f64), stop orelse std.math.inf(f64));
+    if (!std.math.isFinite(next)) return null;
+    if (next <= now) return 0;
+    return @intFromFloat(@ceil(@min(next - now, 86400) * std.time.ns_per_s));
+}
+
+test "静止窗口：取组件定时和退出的较早期限，没有期限时等待事件" {
+    try std.testing.expectEqual(@as(?u64, null), waitDuration(2, null, null));
+    try std.testing.expectEqual(@as(?u64, 0), waitDuration(2, 1, 4));
+    try std.testing.expectEqual(@as(?u64, 250_000_000), waitDuration(2, 2.25, 4));
+    try std.testing.expectEqual(@as(?u64, 500_000_000), waitDuration(2, 9, 2.5));
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
@@ -203,6 +218,8 @@ pub fn main(init: std.process.Init) !void {
     var dev: gpu.Device = undefined;
     try dev.init(gpa, io, .{ .app_name = "ui-demo" });
     defer dev.deinit();
+    // 此驱动在可见窗口停止呈现后忙等一个逻辑核。静止时只把已有的交换链图像再呈现。
+    const repeat_present = std.mem.eql(u8, dev.caps.deviceName(), "AMD Radeon RX 9070 GRE") and std.mem.eql(u8, dev.caps.driverInfo(), "26.11.2 (LLPC)");
     var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), .vsync);
     defer sc.deinit(&dev);
     var frames = try gpu.FrameLoop.init(&dev);
@@ -222,6 +239,8 @@ pub fn main(init: std.process.Init) !void {
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
     var bitmaps: gfx2d.BitmapCache = .init(gpa, &dev);
+    // 文档切页后可能长时间复用同一张画布。只保留当前画布引用的图，实际释放仍按 GPU 时间线。
+    bitmaps.idle_frames = 1;
     defer {
         dev.waitIdle();
         bitmaps.deinit();
@@ -263,6 +282,13 @@ pub fn main(init: std.process.Init) !void {
 
     const start = std.Io.Clock.awake.now(io);
     var frame_count: u64 = 0;
+    var builds: u64 = 0;
+    var paints: u64 = 0;
+    var draws: u64 = 0;
+    var current_images: [sc.images.len]bool = @splat(false);
+    var refresh_images_at: f64 = 0;
+    // 输入后再建一帧，接住在组件返回后写回的数据，以及按上一帧视口计算的布局。
+    var settle: u2 = 2;
     var running = true;
     var shift_held = false;
     var ime_input: ImeInput = .{};
@@ -277,7 +303,8 @@ pub fn main(init: std.process.Init) !void {
         pasted.clearRetainingCapacity();
         var keys: ui.Interaction.Keys = .{};
         hotkeys.clearRetainingCapacity();
-        for (w.poll()) |e| {
+        const events = w.poll();
+        for (events) |e| {
             if (try ime_input.consume(e, &typed, gpa)) continue;
             // 快捷键（命令面板的 Ctrl+K）：带 Ctrl / Alt 的字母、数字键另记一份，编辑键照常交给输入框
             if (e == .key and e.key.pressed and (e.key.modifiers.ctrl or e.key.modifiers.alt)) if (hotkeyChar(e.key.key)) |c|
@@ -350,7 +377,7 @@ pub fn main(init: std.process.Init) !void {
                 },
                 .text => |s| try typed.appendSlice(gpa, s),
                 .settings_changed => |s| reduced_motion = s.reduce_motion,
-                .accessibility_requested => std.log.info("accessibility client connected, building the a11y tree every frame", .{}),
+                .accessibility_requested => std.log.info("accessibility client connected, publishing UI changes", .{}),
                 // 读屏的操作当普通输入（设值的文字活到下一次 poll，这一帧里用完）
                 .accessibility_action => |r| switch (r.action) {
                     .click, .set_expanded => keys.activate = r.target,
@@ -404,78 +431,105 @@ pub fn main(init: std.process.Init) !void {
         };
         const now = std.Io.Clock.awake.now(io);
         const elapsed = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
-        if (seconds) |s| if (elapsed >= s) {
-            running = false;
-        };
+        if (!running or elapsed >= (seconds orelse std.math.inf(f64))) break;
+        if (w.status().minimized and events.len == 0) {
+            platform.waitEvents(waitDuration(elapsed, null, seconds));
+            settle = 2;
+            continue;
+        }
+        if (events.len != 0 or (hold != null and frame_count <= 5)) settle = 2;
 
         if (theme_watch) |*tw| {
             const t0 = std.Io.Clock.awake.now(io);
             if (tw.poll()) {
                 u.setTheme(&tw.current.?.components);
                 theme_changed_at = t0;
+                settle = 2;
                 std.log.info("theme \"{s}\" reloaded, parse {d:.2} ms", .{ tw.current.?.name, @as(f64, @floatFromInt(t0.untilNow(io, .awake).nanoseconds)) / 1e6 });
             }
         }
-
-        // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
-        keys.typed = typed.items;
-        keys.edits = edits.items;
-        keys.paste = pasted.items;
-        const input = interaction.next(&u.core, last, pointer, keys, elapsed);
-        u.core.reduced_motion = reduced_motion;
-        u.beginFrame(input);
-        if (reloader) |*r| {
-            if (r.poll(&ctx)) {
-                const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
-                std.log.info("plugin reloaded ({d} swaps, swap {d:.1} ms, state: {d} added / {d} dropped / {d} reset) at unix ms {d}", .{ r.host.reloads, ms, r.host.report.added, r.host.report.dropped, r.host.report.reset, std.Io.Clock.real.now(io).toMilliseconds() });
-            }
-            r.update(&ctx);
-            if (r.host.current == null and r.banner.items.len == 0) Banner.show(&u, "正在编译界面插件……");
-            if (r.banner.items.len > 0) Banner.show(&u, r.banner.items);
-        } else panel.update(&app, &ctx);
-        u.endFrame();
 
         const size = w.size();
         const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else null;
         var metrics: ui.Metrics = if (loaded) |l| l.metrics else scheme.metrics();
         metrics.scale = w.scaleFactor();
         const palette: *const ui.Palette = if (loaded) |l| &l.palette else &scheme_palette;
-        const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
-        last = arranged;
-        // 有读屏等客户端在要时每帧建无障碍树交给窗口（窗口和上一棵比较、发 UIA 事件）
-        if (w.accessibilityActive()) {
-            const tree = try ui.a11y.Tree.create(gpa);
-            ui.a11y.build(tree, &u.core, &arranged, .{ @floatFromInt(size.width), @floatFromInt(size.height) }, interaction.focused) catch |err| {
-                tree.release();
-                return err;
-            };
-            w.setAccessibilityTree(tree);
-        }
+        if (u.core.wake_at) |at| if (elapsed >= at) {
+            settle = 2;
+        };
+        const rebuild = settle > 0 or u.core.focus_request != .none or reloader != null or capture_path != null;
+        if (rebuild) {
+            builds += 1;
+            settle -|= 1;
+            // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
+            keys.typed = typed.items;
+            keys.edits = edits.items;
+            keys.paste = pasted.items;
+            const input = interaction.next(&u.core, last, pointer, keys, elapsed);
+            u.core.reduced_motion = reduced_motion;
+            u.beginFrame(input);
+            if (reloader) |*r| {
+                if (r.poll(&ctx)) {
+                    const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
+                    std.log.info("plugin reloaded ({d} swaps, swap {d:.1} ms, state: {d} added / {d} dropped / {d} reset) at unix ms {d}", .{ r.host.reloads, ms, r.host.report.added, r.host.report.dropped, r.host.report.reset, std.Io.Clock.real.now(io).toMilliseconds() });
+                }
+                r.update(&ctx);
+                if (r.host.current == null and r.banner.items.len == 0) Banner.show(&u, "正在编译界面插件……");
+                if (r.banner.items.len > 0) Banner.show(&u, r.banner.items);
+            } else panel.update(&app, &ctx);
+            u.endFrame();
+            const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
+            last = arranged;
+            // 有读屏客户端时才发布新构建的语义树，纯绘制帧继续使用已发布的快照。
+            if (w.accessibilityActive()) {
+                const tree = try ui.a11y.Tree.create(gpa);
+                ui.a11y.build(tree, &u.core, &arranged, .{ @floatFromInt(size.width), @floatFromInt(size.height) }, interaction.focused) catch |err| {
+                    tree.release();
+                    return err;
+                };
+                w.setAccessibilityTree(tree);
+            }
 
-        // 组件要复制的文字（复制按钮、代码块）放进剪贴板
-        if (u.core.takeCopy()) |copied| {
-            if (w.clipboardSet(copied)) {
-                u.core.finishCopy(null);
-            } else |err| {
-                std.log.warn("clipboard: {t}", .{err});
-                u.core.finishCopy(err);
+            // 组件要复制的文字（复制按钮、代码块）放进剪贴板
+            if (u.core.takeCopy()) |copied| {
+                if (w.clipboardSet(copied)) {
+                    u.core.finishCopy(null);
+                } else |err| {
+                    std.log.warn("clipboard: {t}", .{err});
+                    u.core.finishCopy(err);
+                }
+            }
+            // 光标跟着悬停的节点（内核按按下、不可用算好）
+            const want = cursorOf(u.core.cursor());
+            if (want != current_cursor) {
+                w.setCursor(want);
+                current_cursor = want;
             }
         }
-        // 光标跟着悬停的节点（内核按按下、不可用算好）
-        const want = cursorOf(u.core.cursor());
-        if (want != current_cursor) {
-            w.setCursor(want);
-            current_cursor = want;
+        const repaint = rebuild or u.core.motion.animating;
+        if (repaint) {
+            paints += 1;
+            canvas.begin(size.width, size.height);
+            try ui.paint(&u.core, last.?, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion, .bitmaps = &bitmaps });
         }
-
-        canvas.begin(size.width, size.height);
-        try ui.paint(&u.core, arranged, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion, .bitmaps = &bitmaps });
+        // 此驱动长时间只做布局转换会额外占用显存。定期把保留的画布画回交换链，组件与排版仍可复用。
+        if (repaint or sc.stale or size.width != sc.extent.width or size.height != sc.extent.height or (repeat_present and elapsed >= refresh_images_at)) {
+            @memset(&current_images, false);
+            refresh_images_at = elapsed + 0.125;
+        }
         if (try frames.begin(&dev, &sc, size)) |begun| {
             var f = begun;
-            const bg = palette.get(.background);
-            f.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
-            try renderer.drawCanvas(&dev, &frames, &f, &canvas);
-            bitmaps.sweep(&frames);
+            if (current_images[f.image_index]) {
+                // 图像重新取得后仍保留上次的内容。只转换到 end 所需的布局，不清屏、不上传、不执行绘制。
+                gpu.imageBarrier(&dev, f.cmd, f.image, .present_src_khr, .color_attachment_optimal, .{ .color_attachment_output = true }, .{}, .{ .color_attachment_output = true }, .{ .color_attachment_write = true });
+            } else {
+                const bg = palette.get(.background);
+                f.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
+                try renderer.drawCanvas(&dev, &frames, &f, &canvas);
+                current_images[f.image_index] = true;
+                draws += 1;
+            }
+            if (repaint) bitmaps.sweep(&frames);
             if (capture_path != null and frame_count == 20) frames.requestCapture();
             try frames.end(&dev, &sc, &f);
             if (frames.takeCapture()) |shot| {
@@ -490,8 +544,18 @@ pub fn main(init: std.process.Init) !void {
                 std.log.info("theme change visible after {d:.2} ms", .{@as(f64, @floatFromInt(t0.untilNow(io, .awake).nanoseconds)) / 1e6});
                 theme_changed_at = null;
             }
-        } else platform.waitEvents(16 * std.time.ns_per_ms);
+        } else {
+            // 交换链暂不可用时短暂退避，重试时重新取视口和比例。
+            platform.waitEvents(16 * std.time.ns_per_ms);
+            settle = 2;
+        }
         if (theme_watch) |*tw| tw.endFrame();
+        if (!repeat_present and running and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !(hold != null and frame_count <= 5)) {
+            const after = @as(f64, @floatFromInt(start.untilNow(io, .awake).nanoseconds)) / 1e9;
+            platform.waitEvents(waitDuration(after, u.core.wake_at, seconds));
+            settle = 2;
+        }
     }
+    std.log.info("ui builds {d}, paints {d}, gpu draws {d}", .{ builds, paints, draws });
     std.debug.print("frames {d}, validation errors {d}\n", .{ frame_count, dev.validationErrors() });
 }

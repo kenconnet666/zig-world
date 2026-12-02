@@ -67,11 +67,22 @@ pub const Swapchain = struct {
 
     /// 按新尺寸重建（最小化成 0×0 时什么都不做）
     pub fn rebuild(self: *Swapchain, dev: *const Device, want: platform.PhysicalSize) Error!void {
-        if (want.width == 0 or want.height == 0) return;
-        dev.waitIdle();
+        if (want.width == 0 or want.height == 0) {
+            self.stale = true;
+            return;
+        }
         const ivk = dev.ivk;
         var caps: vk.SurfaceCapabilitiesKHR = undefined;
         try check(ivk.getPhysicalDeviceSurfaceCapabilitiesKHR.?(dev.physical, self.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        // 收到最小化的窗口事件之前，Vulkan 表面就可能已是 0×0。保留旧交换链，等恢复再重建。
+        const extent: vk.Extent2D = if (caps.current_extent.width != std.math.maxInt(u32)) caps.current_extent else .{
+            .width = std.math.clamp(want.width, caps.min_image_extent.width, caps.max_image_extent.width),
+            .height = std.math.clamp(want.height, caps.min_image_extent.height, caps.max_image_extent.height),
+        };
+        if (extent.width == 0 or extent.height == 0) {
+            self.stale = true;
+            return;
+        }
         var formats: [64]vk.SurfaceFormatKHR = undefined;
         var fcount: u32 = formats.len;
         try check(ivk.getPhysicalDeviceSurfaceFormatsKHR.?(dev.physical, self.surface, &fcount, &formats), "vkGetPhysicalDeviceSurfaceFormatsKHR");
@@ -91,10 +102,7 @@ pub const Swapchain = struct {
             .vsync => if (dev.caps.present_fifo_latest_ready and has(modes[0..mcount], .fifo_latest_ready)) .fifo_latest_ready else .fifo,
             .immediate => if (has(modes[0..mcount], .immediate)) .immediate else .fifo,
         };
-        const extent: vk.Extent2D = if (caps.current_extent.width != std.math.maxInt(u32)) caps.current_extent else .{
-            .width = std.math.clamp(want.width, caps.min_image_extent.width, caps.max_image_extent.width),
-            .height = std.math.clamp(want.height, caps.min_image_extent.height, caps.max_image_extent.height),
-        };
+        dev.waitIdle();
         var count = @max(caps.min_image_count + 1, 3);
         if (caps.max_image_count > 0) count = @min(count, caps.max_image_count);
         count = @min(count, max_images);
@@ -112,7 +120,8 @@ pub const Swapchain = struct {
             .pre_transform = caps.current_transform,
             .composite_alpha = .{ .@"opaque" = true },
             .present_mode = mode,
-            .clipped = vk.TRUE,
+            // 截图和重用已呈现的画面都需要完整像素，包括暂时被其他窗口遮住的区域。
+            .clipped = vk.FALSE,
             .old_swapchain = old,
         }, null, &self.handle), "vkCreateSwapchainKHR");
         self.destroyViews(dev);
@@ -158,7 +167,12 @@ test "交换链：在（隐藏的）窗口上建、按新尺寸重建、销毁�
     defer sc.deinit(&dev);
     try std.testing.expect(sc.image_count >= 2);
     try std.testing.expectEqual(vk.Format.b8g8r8a8_srgb, sc.format);
+    const previous = sc.handle;
+    try sc.rebuild(&dev, .{ .width = 0, .height = 0 });
+    try std.testing.expect(sc.stale);
+    try std.testing.expectEqual(previous, sc.handle);
     try sc.rebuild(&dev, .{ .width = 400, .height = 300 });
+    try std.testing.expect(!sc.stale);
     try std.testing.expect(sc.image_count >= 2);
     try std.testing.expectEqual(0, dev.validationErrors());
 }
