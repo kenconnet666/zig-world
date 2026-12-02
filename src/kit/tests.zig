@@ -30,6 +30,41 @@ const Form = struct {
     }
 };
 
+test "组件状态：这一帧没取的在帧末释放（先调 deinit）；热重载清理后状态还在、接着用" {
+    const Owned = struct {
+        list: std.ArrayList(u8) = .empty,
+        var freed: u32 = 0;
+        pub fn deinit(s: *@This(), gpa: std.mem.Allocator) void {
+            s.list.deinit(gpa);
+            freed += 1;
+        }
+    };
+    const D = struct {
+        show: bool = true,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            if (!d.show) return;
+            const s = g.state(Owned, 0x51A7E, .{});
+            if (s.list.items.len == 0) s.list.appendSlice(g.core.gpa, "已经写过") catch {};
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    frame(&g, &d, D.build);
+    frame(&g, &d, D.build);
+    try expectEqual(@as(u32, 1), g.core.states.count());
+    // 热重载：状态和里面的数据都留着
+    g.core.forgetPluginData();
+    frame(&g, &d, D.build);
+    try expectEqual(@as(u32, 1), g.core.states.count());
+    try expectEqual(@as(u32, 0), Owned.freed);
+    // 不再建：帧末释放、调了 deinit（testing.allocator 没有报泄漏）
+    d.show = false;
+    frame(&g, &d, D.build);
+    try expectEqual(@as(u32, 0), g.core.states.count());
+    try expectEqual(@as(u32, 1), Owned.freed);
+}
+
 test "无障碍树：按钮名字取自文字、里面的文字不重复进树；输入框有名字和值；焦点和变化" {
     const gpa = std.testing.allocator;
     var g: kit.Gui = .init(gpa, &theme, &kit.zh_cn);

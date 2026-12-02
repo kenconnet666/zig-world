@@ -84,6 +84,11 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 }
 ```
 
+**组件状态的生命周期**（自己定的，2026-12-01 系统检查时改）：`g.state(T, id, 初值)` 每份单独从 gpa 分配；这一帧没被取的在 `endFrame` 释放
+（有 `deinit` 的先调它），同 Vue / React 卸载组件时丢状态——换页、关面板、收起的内容、滚出可见范围的行。之前放在 retained arena 里只增不减。
+要跨过不显示的帧留住的数据放在应用自己的状态里（如 `TreeState`、文档站的 `App`）。热重载换库时状态都留着（按类型名和布局对上），
+只清掉指向旧插件的 deinit，下一帧取到时换成新的；配方缓存和它的 arena 整块释放。
+
 其余写法：子元素用 `defer x.end()` 的作用域；可空作用域 `if (u.collapsible(..)) |s|` 收起时整段不执行；虚拟列表 `while (list.next()) |row|`；数据表的列按行类型字段编译期生成；属性表 `ui.propsDoc(组件)` 编译期生成。
 
 ## 4. 性能（已验证）

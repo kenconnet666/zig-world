@@ -208,7 +208,7 @@ pub const Core = struct {
         ui.provided.deinit(ui.gpa);
         ui.recipe_cache.deinit(ui.gpa);
         var it = ui.states.valueIterator();
-        while (it.next()) |slot| if (slot.deinit) |f| f(slot.ptr, ui.gpa);
+        while (it.next()) |slot| slot.destroy(ui.gpa);
         ui.states.deinit(ui.gpa);
         ui.scroll_offsets.deinit(ui.gpa);
         ui.used_ids.deinit(ui.gpa);
@@ -462,6 +462,16 @@ pub const Core = struct {
         }
         ui.escape_owner = ui.escape_next;
         ui.escape_next = 0;
+        ui.sweepStates();
+    }
+
+    /// 这一帧没被取过的状态（组件没再建：换了页、关了面板、收起的内容）释放掉，同 Vue / React 卸载组件时丢状态。
+    /// 不然状态表只增不减，编辑器开得越久内存越多
+    fn sweepStates(ui: *Core) void {
+        var stale: std.ArrayList(u64) = .empty;
+        var it = ui.states.iterator();
+        while (it.next()) |e| if (e.value_ptr.seen != ui.frame_index) stale.append(ui.arena(), e.key_ptr.*) catch return;
+        for (stale.items) |k| if (ui.states.fetchRemove(k)) |kv| kv.value.destroy(ui.gpa);
     }
 
     pub fn arena(ui: *Core) std.mem.Allocator {
@@ -507,40 +517,41 @@ pub const Core = struct {
 
     // ─── 热重载 ───
 
-    /// 插件（热重载的界面代码）要卸掉了：清掉可能指着插件代码和常量的东西——配方缓存（键是配方的地址、值里有配方写的字符串）、
-    /// 带 deinit 的状态（deinit 是插件里的函数，先调它释放再丢掉）、上一帧的节点（文字和组件名是插件里的常量）。
-    /// 纯数据的状态留着（标识按类型名和布局算，新插件接着用）
+    /// 插件（热重载的界面代码）要卸掉了：清掉可能指着插件代码和常量的东西——配方缓存（键是配方的地址、值里有配方写的字符串；
+    /// 连同它的 arena 整块释放）、状态里的 deinit 指针（插件里的函数）、上一帧的节点（文字和组件名是插件里的常量）。
+    /// 状态本身都留着（标识按类型名和布局算，新插件接着用：树的展开、输入框的文字换库后还在）；下一帧取到时 deinit
+    /// 换成新插件里的。布局变了的旧状态没人再取，下一帧末尾释放自己的内存（它自己持有的分配没法再 deinit，只在开发时发生）
     pub fn forgetPluginData(ui: *Core) void {
         ui.recipe_cache.clearRetainingCapacity();
-        var it = ui.states.iterator();
-        var stale: std.ArrayList(u64) = .empty;
-        defer stale.deinit(ui.gpa);
-        while (it.next()) |e| if (e.value_ptr.deinit) |f| {
-            f(e.value_ptr.ptr, ui.gpa);
-            stale.append(ui.gpa, e.key_ptr.*) catch {};
-        };
-        for (stale.items) |k| _ = ui.states.remove(k);
+        _ = ui.retained_arena.reset(.free_all);
+        var it = ui.states.valueIterator();
+        while (it.next()) |slot| slot.deinit = null;
         ui.nodes.clearRetainingCapacity();
         ui.provided.clearRetainingCapacity();
     }
 
     // ─── 按 id 保存的状态 ───
 
+    /// 按 id 存的状态（第一次取时是 init_value）。要每帧都取：这一帧没取的状态在帧末释放（有 deinit 的先调它）。
+    /// 要跨过不显示的帧留住的数据放在应用自己的状态里
     pub fn state(ui: *Core, comptime T: type, id: u64, init_value: T) *T {
         const gop = ui.states.getOrPut(ui.gpa, id ^ typeId(T)) catch @panic("OOM");
         if (!gop.found_existing) {
-            const p = ui.retained_arena.allocator().create(T) catch @panic("OOM");
+            const p = ui.gpa.create(T) catch @panic("OOM");
             p.* = init_value;
-            const has_deinit = switch (@typeInfo(T)) {
-                .@"struct", .@"union", .@"enum" => @hasDecl(T, "deinit"),
-                else => false,
-            };
-            gop.value_ptr.* = .{ .ptr = p, .deinit = if (has_deinit) &struct {
-                fn f(ptr: *anyopaque, gpa: std.mem.Allocator) void {
-                    @as(*T, @ptrCast(@alignCast(ptr))).deinit(gpa); // 安全：这个函数只和上面创建的 *T 配对存
-                }
-            }.f else null };
+            gop.value_ptr.* = .{ .ptr = p, .size = @sizeOf(T), .alignment = .of(T), .deinit = null, .seen = 0 };
         }
+        const has_deinit = switch (@typeInfo(T)) {
+            .@"struct", .@"union", .@"enum" => @hasDecl(T, "deinit"),
+            else => false,
+        };
+        // deinit 每次都重新记：热重载后指向新插件里的函数
+        if (has_deinit) gop.value_ptr.deinit = &struct {
+            fn f(ptr: *anyopaque, gpa: std.mem.Allocator) void {
+                @as(*T, @ptrCast(@alignCast(ptr))).deinit(gpa); // 安全：这个函数只和上面创建的 *T 配对存
+            }
+        }.f;
+        gop.value_ptr.seen = ui.frame_index;
         return @ptrCast(@alignCast(gop.value_ptr.ptr)); // 安全：键里混了 typeId(T)，同一个键存的只有 *T
     }
 
@@ -689,7 +700,19 @@ pub const ProviderScope = struct {
 
 const CacheKey = struct { recipe: usize, selection: u64 };
 const Provided = struct { type_id: usize, ptr: *const anyopaque, owner: u32 };
-const StateSlot = struct { ptr: *anyopaque, deinit: ?*const fn (*anyopaque, std.mem.Allocator) void };
+/// 一份状态：单独从 gpa 分配（释放时不用插件里的代码：大小和对齐记在这里）；seen 是最近一次被取的帧
+const StateSlot = struct {
+    ptr: *anyopaque,
+    size: usize,
+    alignment: std.mem.Alignment,
+    deinit: ?*const fn (*anyopaque, std.mem.Allocator) void,
+    seen: u64,
+
+    fn destroy(s: StateSlot, gpa: std.mem.Allocator) void {
+        if (s.deinit) |f| f(s.ptr, gpa);
+        if (s.size > 0) gpa.rawFree(@as([*]u8, @ptrCast(s.ptr))[0..s.size], s.alignment, @returnAddress());
+    }
+};
 
 /// 类型的标识：类型名 + 形状散列（不用静态变量的地址：热重载的插件和宿主、新旧两版插件里同一个类型得到同一个标识，
 /// 状态接得上；布局变了标识就变，不会拿新类型去读旧布局的状态）
