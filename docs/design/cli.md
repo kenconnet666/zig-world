@@ -32,6 +32,8 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 `ui` 各命令共用的参数：视口（逻辑像素，默认 1920×1080：这台机器的逻辑尺寸，文档站示例分两列，用户 2026-12-01 定）、缩放（默认 1）、主题文件、交互（`--click` / `--double-click` / `--hover` / `--press` / `--focus` 某个节点，
 `--press` 后可用 `--drag-by x,y` 沿逻辑像素拖动，`--release` 松手，`--reduced-motion` 验证减少动效；`--type-text` 输入已提交的文字、`--keys down,enter` 依次按键、`--time` 再过多少秒：按 60 帧每秒跑满，每帧也画，延迟显示的浮层进场动画走完）、`--fixed-text`（用无头测试的定宽假文字，结果确定）。节点查询写成 `组件[.部件][:文字][#第几个]`。
 
+桌面标题栏可用 `zw ui shot title_bar --crop title_bar.root:资源编辑器` 查看页内预览，`zw ui a11y title_bar` 查看窗口按钮名称和禁用状态。运行 `zig build run-ui-demo -fincremental -- --page title_bar --borderless` 可操作真窗口的拖动、双击、系统菜单和贴靠布局；加 `--fixed-size` 验证固定尺寸窗口。
+
 `ui clipboard` 读取本次交互写入的内存剪贴板。`--deny-copy` 可和 `ui a11y`、`ui shot` 一起检查失败反馈。
 
 `ui compare` 是组件对照的主要工具：浏览器 MCP 的 `states` 工具在 vue-tsx-pro 文档站导出 JSON（`docs/components/<组件>/*.json`），

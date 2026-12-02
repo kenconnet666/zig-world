@@ -142,7 +142,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - 窗口（无边框 + 自绘标题栏、每显示器 DPI v2、多窗口）、消息循环、键盘鼠标、原始输入、输入法（IMM32 先做，TSF 后做）、剪贴板、光标、高精度计时、文件监视、系统设置（深色、减少动效、高对比度）、排序规则（`CompareStringEx`）、OLE 拖放。
 - 验收：窗口能开、事件日志对、拖放和输入法能用；接口清单里 Windows 实现齐全。
 - [x] 窗口线程 + 消息循环、双缓冲事件队列（文字切片活到下一次 poll）、命令队列、全局唤醒；每显示器 DPI v2、尺寸 / 移动 / 最小尺寸 / 全屏 / 置顶；键盘（物理键 + 扫描码）、文字（代理对）、鼠标（捕获、离开、侧键、滚轮）、IMM32 输入法、系统光标；`zig build run-window-log` 手动验收。
-- [x] 无边框窗口（`setChrome` 给拖动区域和最大化按钮，命中测试、调整大小边缘、最大化时客户区刚好是工作区、DWM 阴影和圆角、Windows 11 贴靠布局）、系统设置（`systemSettings()` + 变了才发的 `settings_changed`）、剪贴板文字（换行统一 `\n`）、显示器工作区；`run-window-log -- --borderless` 手动验收。
+- [x] 无边框窗口（`setChrome` 给拖动区域和最大化按钮，命中测试、调整大小边缘、最大化时客户区刚好是工作区、DWM 阴影和圆角、Windows 11 贴靠布局）、系统设置（`systemSettings()` + 变了才发的 `settings_changed`）、剪贴板文字（换行统一 `\n`）、显示器工作区；`run-window-log -- --borderless` 用于平台事件，`run-ui-demo -- --page title_bar --borderless` 可复测文档窗口的标题栏与系统贴靠面板。
 - [x] 自绘光标（抓手、握拳、放大 / 缩小、复制、链接、竖排文字，距离场抗锯齿、按 DPI 出大小）、排序规则（`Collator`：LCMapStringEx 排序键、CompareStringEx、FindNLSStringEx）。
 - [x] 高精度等待（`waitEvents` 超时改纳秒、高精度可等待计时器：要 2 ms 实睡 2.3 ms，改前 15.9 ms）、文件监视（`FileWatcher`：ReadDirectoryChangesW + 完成端口的后台线程，有事件叫醒 `waitEvents`）；`run-window-log -- --watch <目录>` 手动验收。
 - [x] 触摸屏捏合（WM_GESTURE → `pinch`；精确式触控板的捏合系统翻成 Ctrl+滚轮）、打开链接（只放行 http / https / mailto）、文件选择与保存对话框（路径用带标识的事件交回）；打开文件、多选或选目录使用 Common Item Dialog，与“另存为”在窗口线程的 OLE 单线程套间内依次显示。

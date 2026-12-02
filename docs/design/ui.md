@@ -310,6 +310,18 @@ raw 的四十几个字段逐个 `Wyhash.update`（做组件库时 raw 一直在�
 
 2026-12-02 本机 ReleaseFast 文档站连接 UIA 后，文件选择页空闲时独占驻留 120.18 MiB、本地显存 144.66 MiB。用系统对话框连续三次选择同一批 1,200 个文件，每次都收到完整数量，示例只保留前八项名称。每次完成后等待两秒再采样，独占驻留依次为 127.91、128.02、128.61 MiB，本地显存均为 146.66 MiB。这是包含系统选择器、目录枚举与文档界面的整进程读数。
 
+### 桌面窗口标题栏
+
+本机实现参考包括冻结的 `C:\code\world_engine\crates\components\src\nav\title_bar.rs`、Zed 的 `C:\code\refs\zed\crates\gpui_windows\src\events.rs`、`C:\code\refs\nativeapi-core\src\platform\windows\window_windows.cpp` 和 `C:\code\refs\win32-window-custom-titlebar\main.c`。网页的品牌、工具操作分区见 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\packages\ui\src\patterns\AppShell.tsx`。
+
+`g.titleBar(title, options)` 打开标题栏，标题、图标和空白构成拖动区。在返回的作用域里放工具按钮或输入框，`bar.end()` 关闭作用域，并返回可选的最小化、切换最大化或关闭请求。宿主提供当前的 `maximized` 和 `resizable` 状态，再决定是否执行请求。调用方可覆盖各部件和三个 IconButton，窗口按钮的名称随语言和最大化状态更新。标题会变化的窗口用 `g.key(window_id)` 保持整栏标识。
+
+自绘窗口排版后，将 `try ui.windowChrome(&g.core, &arranged, bar.root.index)` 交给 `Window.setChrome`。区域借用当前帧，平台在调用时复制。只登记这一个根，按绘制层次扣除遮挡和裁剪；透传层保留其下的命中区。模态对话框盖住标题栏时拖动和最大化区域同时撤销。系统接口只接收一个最大化矩形，遇到部分遮挡时选面积最大的露出矩形，其余露出部分仍可作为普通按钮激活。
+
+鼠标在已登记的系统最大化矩形按下后，由 Win32 捕获并在原按钮上松开时切换窗口状态；拖出松开或丢失捕获取消。宿主记住按下是否落在这个矩形，键盘／UIA 激活（`click_count == 0`）和从普通客户区按下的按钮交给组件请求处理。文档窗口按顺序交付同一次轮询中的左键按下和松开；连续十次快速点击从漏掉十次恢复到逐次激活。
+
+Windows 11 25H2（26200.10075）在自绘按钮上收到了 `HTMAXBUTTON`，但 DWM 扩展顶边一个像素时仍未显示贴靠布局。对同一窗口分别实测四边、仅顶边、仅底边、零延伸。自己定的处理是仅在底边保留一个物理像素，实机确认系统的 `Xaml_WindowedPopupClass` 出现在按钮下方，移开后消失；窗口保留原有缩放边缘和圆角。网页参考的 AppShell 在 932 CSS 像素宽时顶栏为 48 像素、品牌链接可返回首页；桌面的窗口命令和贴靠布局由 Windows 接收。[微软的自绘窗口贴靠说明](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)
+
 ## 9. 设计（没写代码）
 
 - **表单**：结构体 + `rules` 声明代替 zod；校验、必填、长度、范围都从声明里推出来，错误按 `FieldEnum` 存。

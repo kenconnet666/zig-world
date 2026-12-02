@@ -170,6 +170,35 @@ test "文档宿主：组字的回车不提交控件，确定文字只交一次�
     try std.testing.expect(!ime.active);
 }
 
+/// 交互用上一帧的按下状态识别点击；一批消息中的每个左键边沿各自完成一次命中，保留之后的消息顺序和原坐标。
+fn takeInputBatch(remaining: *[]const platform.Event) []const platform.Event {
+    const all = remaining.*;
+    for (all, 0..) |event, i| if (event == .pointer_button and event.pointer_button.button == .left) {
+        remaining.* = all[i + 1 ..];
+        return all[0 .. i + 1];
+    };
+    remaining.* = &.{};
+    return all;
+}
+
+test "一次轮询里的快速按下、松开与后续移动分别在原坐标交付" {
+    var pending: []const platform.Event = &.{
+        .{ .pointer_moved = .{ 2, 4 } },
+        .{ .pointer_button = .{ .button = .left, .pressed = true, .x = 2, .y = 4 } },
+        .{ .pointer_button = .{ .button = .left, .pressed = false, .x = 3, .y = 5 } },
+        .{ .pointer_moved = .{ 7, 8 } },
+    };
+    const down = takeInputBatch(&pending);
+    try std.testing.expectEqual(2, down.len);
+    try std.testing.expect(down[1].pointer_button.pressed);
+    const up = takeInputBatch(&pending);
+    try std.testing.expectEqual(1, up.len);
+    try std.testing.expect(!up[0].pointer_button.pressed);
+    try std.testing.expectEqual(3, up[0].pointer_button.x);
+    try std.testing.expectEqual(7, takeInputBatch(&pending)[0].pointer_moved[0]);
+    try std.testing.expectEqual(0, pending.len);
+}
+
 /// 距离组件定时更新或宿主退出还有多久，单位纳秒。没有期限时由窗口、文件监视或热重载叫醒。
 fn waitDuration(now: f64, wake: ?f64, stop: ?f64) ?u64 {
     const next = @min(wake orelse std.math.inf(f64), stop orelse std.math.inf(f64));
@@ -231,6 +260,8 @@ pub fn main(init: std.process.Init) !void {
     var capture_path: ?[]const u8 = null;
     var theme_path: ?[]const u8 = null;
     var force_tip = false;
+    var borderless = false;
+    var resizable = true;
     var page: panel.Page = .material;
     // `--dark`：没给主题文件时用暗色主题（主题文件里写 scheme）
     var scheme: ui.Scheme = .light;
@@ -240,6 +271,8 @@ pub fn main(init: std.process.Init) !void {
     for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
+        if (std.mem.eql(u8, arg, "--borderless")) borderless = true;
+        if (std.mem.eql(u8, arg, "--fixed-size")) resizable = false;
         if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
         if (std.mem.eql(u8, arg, "--dark")) scheme = .dark;
         if (std.mem.eql(u8, arg, "--hold") and i + 1 < args.len) {
@@ -252,7 +285,7 @@ pub fn main(init: std.process.Init) !void {
 
     const scheme_palette = scheme.palette();
     const bg0 = scheme_palette.get(.background);
-    const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .logical_width = 900, .logical_height = 720, .background = .{ @intCast(bg0 >> 24), @intCast((bg0 >> 16) & 0xFF), @intCast((bg0 >> 8) & 0xFF) } });
+    const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .decorations = !borderless, .resizable = resizable, .logical_width = 900, .logical_height = 720, .background = .{ @intCast(bg0 >> 24), @intCast((bg0 >> 16) & 0xFF), @intCast((bg0 >> 8) & 0xFF) } });
     defer w.destroy();
     var graphics: DesktopGraphics = .{};
     try graphics.open(gpa, io, w);
@@ -281,7 +314,9 @@ pub fn main(init: std.process.Init) !void {
     // 主题文件改了之后的第一帧：量从发现变化到画出来的时间
     var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
 
-    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip, .page = page };
+    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip, .page = page, .resizable = resizable };
+    var max_button: ?platform.PhysicalRect = null;
+    var native_max_press = false;
     // 不开热重载：界面代码编在程序里，状态在这里；开了：状态归热重载会话（换库时按字段名搬）
     var app: panel.App = .{};
     defer if (!build_options.hot) panel.deinit(&app, &ctx);
@@ -323,6 +358,7 @@ pub fn main(init: std.process.Init) !void {
     var running = true;
     var shift_held = false;
     var ime_input: ImeInput = .{};
+    var pending_events: []const platform.Event = &.{};
     while (running) {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
@@ -334,7 +370,8 @@ pub fn main(init: std.process.Init) !void {
         pasted.clearRetainingCapacity();
         var keys: ui.Interaction.Keys = .{};
         hotkeys.clearRetainingCapacity();
-        const events = w.poll();
+        if (pending_events.len == 0) pending_events = w.poll();
+        const events = takeInputBatch(&pending_events);
         for (events) |e| {
             if (try ime_input.consume(e, &typed, gpa)) continue;
             // 快捷键（命令面板的 Ctrl+K）：带 Ctrl / Alt 的字母、数字键另记一份，编辑键照常交给输入框
@@ -448,6 +485,10 @@ pub fn main(init: std.process.Init) !void {
                 },
                 .pointer_button => |b| switch (b.button) {
                     .left => {
+                        if (b.pressed) native_max_press = if (max_button) |rect|
+                            b.x >= rect.x and b.y >= rect.y and b.x < rect.x + rect.width and b.y < rect.y + rect.height
+                        else
+                            false;
                         pointer.down = b.pressed;
                         pointer.x = b.x;
                         pointer.y = b.y;
@@ -544,6 +585,11 @@ pub fn main(init: std.process.Init) !void {
             if (displayed_files) |job| input.file_batch = job.result;
             u.core.reduced_motion = reduced_motion;
             u.beginFrame(input);
+            const status = w.status();
+            ctx.borderless = borderless and !status.fullscreen;
+            ctx.maximized = status.maximized;
+            ctx.chrome_root = null;
+            ctx.window_action = null;
             if (reloader) |*r| {
                 if (r.poll(&ctx)) {
                     const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
@@ -556,6 +602,17 @@ pub fn main(init: std.process.Init) !void {
             u.endFrame();
             const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
             last = arranged;
+            if (borderless) {
+                const chrome: platform.Chrome = if (ctx.chrome_root) |root| try ui.windowChrome(&u.core, &arranged, root) else .{};
+                w.setChrome(chrome);
+                max_button = chrome.maximize_button;
+                if (ctx.window_action) |action| switch (action) {
+                    .minimize => w.minimize(),
+                    // 系统接管非客户区按下的鼠标；键盘、读屏和普通客户区点击由按钮发起。
+                    .toggle_maximize => if (input.click_count == 0 or !native_max_press) w.toggleMaximize(),
+                    .close => w.requestClose(),
+                };
+            }
             if (u.core.file_request) |req| w.requestOpenPaths(req.target, req.options) catch {
                 try file_queue.finish(req.target, .failed);
             };
@@ -640,7 +697,7 @@ pub fn main(init: std.process.Init) !void {
             settle = 2;
         }
         if (theme_watch) |*tw| tw.endFrame();
-        if (!graphics.repeat_present and running and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !(hold != null and frame_count <= 5)) {
+        if (!graphics.repeat_present and running and pending_events.len == 0 and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !(hold != null and frame_count <= 5)) {
             const after = @as(f64, @floatFromInt(start.untilNow(io, .awake).nanoseconds)) / 1e9;
             platform.waitEvents(waitDuration(after, u.core.wake_at, seconds));
             settle = 2;

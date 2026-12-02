@@ -92,6 +92,7 @@ pub const Node = core.Node;
 pub const no_parent = core.no_parent;
 pub const Input = core.Input;
 pub const FileInput = core.FileInput;
+pub const windowChrome = @import("window_chrome.zig").collect;
 pub const fileDropTarget = interact.fileDropTarget;
 pub const hasFileReceiver = interact.hasFileReceiver;
 pub const Response = core.Response;

@@ -71,7 +71,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop };
+pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -89,6 +89,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .layout = .{ .title = "Flex 布局与文字", .group = .layout, .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
     .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = .layout, .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
     .text_field = .{ .title = "TextField 文本框", .group = .input, .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
+    .title_bar = .{ .title = "TitleBar 窗口标题栏", .group = .navigation, .desc = "桌面窗口的标题、拖动区域和系统按钮。可在标题和窗口按钮之间放置自己的操作。" },
     .file_drop = .{ .title = "FileDrop 文件选择", .group = .input, .desc = "从资源管理器拖入文件，或用键盘打开系统选择器。按文件类型筛选，目录模式保留相对路径。", .vue = "/components/upload" },
     .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = .input, .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
     .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = .input, .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
@@ -188,6 +189,11 @@ pub const Ctx = struct {
     force_tip: bool = false,
     /// `--page <名字>`：一开始显示哪一页
     page: Page = .material,
+    borderless: bool = false,
+    maximized: bool = false,
+    resizable: bool = true,
+    chrome_root: ?u32 = null,
+    window_action: ?kit.title_bar.Action = null,
 
     /// 热重载卸旧插件之前（宿主调）：清掉界面内核里指着插件代码和常量的东西
     pub fn pluginUnloading(c: *Ctx) void {
@@ -208,9 +214,19 @@ pub fn update(app: *App, ctx: *Ctx) void {
     const page = app.page orelse ctx.page;
     const navigated = app.shown != null and app.shown.? != page;
     app.shown = page;
-    var shell = g.appShell(.{});
+    var shell = g.appShell(if (ctx.borderless) .{ .parts = &.{
+        .header = .{ .layout = .{ .padding = .{ .all = .none, .x = .none, .left = .none }, .gap = .none }, .look = .{ .border = .{ .width = .none } }, .raw = .{ .height_em = 2.25 }, .text = .{ .size = .sm } },
+        .header_content = .{ .layout = .{ .height = .fill } },
+    } } else .{});
     defer shell.end();
-    {
+    if (ctx.borderless) {
+        const header = shell.header();
+        defer header.end();
+        const bar = g.key("window").titleBar("zig-world ui", .{ .icon = &kit.lucide.box, .maximized = ctx.maximized, .resizable = ctx.resizable, .layout = .{ .height = .fill } });
+        ctx.chrome_root = bar.root.index;
+        if (g.iconButton("文档首页", &kit.lucide.house, .{ .size = .sm }).clicked) app.page = .material;
+        ctx.window_action = bar.end();
+    } else {
         const b = shell.brand();
         defer b.end();
         if (g.appShellBrand("zig-world", &kit.lucide.box, .{}).clicked) app.page = .material;
@@ -310,6 +326,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .sortable => pages.sortable.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
+            .title_bar => @import("pages/title_bar.zig").render(g),
             .scroll_area => pages.scroll_area.render(g),
         }
         article.end();
