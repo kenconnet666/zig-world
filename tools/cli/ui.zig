@@ -346,7 +346,10 @@ const Diff = struct {
     };
     pub const common_docs = ui_common_docs;
     pub fn run(c: *Ctx, a: Args) !void {
-        const s = try Scene.create(c, a.page, common(a));
+        var options = common(a);
+        // 网页参考固定为减少动效。静态对照应看到内容；显式指定时间则保留调用方的动画设置。
+        if (options.time == 0) options.reduced_motion = true;
+        const s = try Scene.create(c, a.page, options);
         defer s.destroy();
         const w: u32 = @intFromFloat(@round(a.width * a.scale));
         const h: u32 = @intFromFloat(@round(a.height * a.scale));

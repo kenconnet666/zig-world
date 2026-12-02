@@ -39,7 +39,7 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 
 `ui diff` 是整页对照（用户 2026-12-01 定：文档站和网页两边窗口一样大、像素级对齐，有理由的不同先记下、后面再改）：
 调 vue-tsx-pro 的 `scripts/docs/shot.mjs <路径> viewport`（Playwright，固定时钟、减少动效、同一视口和像素比）截对面的视口，
-这边离屏画同一页，逐像素比（`tools/cli/image_diff.zig`）：出“我们 | 对面 | 差异”三联图（红是我们更深、蓝是对面更深）、
+这边静态对照也启用减少动效，避免截到淡入起点的空图；显式传 `--time` 时按指定的动画时刻绘制。离屏画同一页，逐像素比（`tools/cli/image_diff.zig`）：出“我们 | 对面 | 差异”三联图（红是我们更深、蓝是对面更深）、
 两边各一张单图（`.ours.png`、`.ref.png`）和按格子合并的差异区域（逻辑像素坐标，按差异像素数排）。先开着 vue-tsx-pro 文档站的
 开发服务器（`pnpm -C apps/docs dev`，端口 5174）；每页对应的路径登记在 `tools/demos/ui/panel.zig` 的 `info`。
 
