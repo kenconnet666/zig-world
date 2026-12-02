@@ -57,6 +57,7 @@ const E_OUTOFMEMORY: win.HRESULT = @bitCast(@as(u32, 0x8007000E));
 const E_INVALIDARG: win.HRESULT = @bitCast(@as(u32, 0x80070057));
 const UIA_E_ELEMENTNOTENABLED: win.HRESULT = @bitCast(@as(u32, 0x80040200));
 const UIA_E_ELEMENTNOTAVAILABLE: win.HRESULT = @bitCast(@as(u32, 0x80040201));
+const UIA_E_TIMEOUT: win.HRESULT = @bitCast(@as(u32, 0x80131505));
 const UIA_E_NOTSUPPORTED: win.HRESULT = @bitCast(@as(u32, 0x80040204));
 
 const UiaRootObjectId: i32 = -25;
@@ -254,6 +255,20 @@ pub const Sink = struct {
     hwnd: *const fn (ctx: *anyopaque) ?win.HWND,
 };
 
+/// 单次离屏取格。请求存活到系统调用返回，入队、完成和超时移除都持有 Hub 的锁。
+const CellWait = struct {
+    link: std.DoublyLinkedList.Node = .{},
+    event: win.HANDLE,
+    table: u64,
+    row: u32,
+    column: u32,
+    sent_to: u64 = 0,
+    offset: f32 = -1,
+    finished: bool = false,
+    result: win.HRESULT = UIA_E_ELEMENTNOTAVAILABLE,
+    cell: ?u64 = null,
+};
+
 /// 窗口、引擎线程和 UIA 调用线程共享的状态（带引用计数：窗口一份，每个提供者一份）
 pub const Hub = struct {
     gpa: std.mem.Allocator,
@@ -261,6 +276,7 @@ pub const Hub = struct {
     lock: win.Lock = .{},
     /// 快照、窗口回调和仍有引用的提供者都在锁里。链表不持有引用。
     providers: std.DoublyLinkedList = .{},
+    pending_cells: std.DoublyLinkedList = .{},
     closing_root: ?*Provider = null,
     closing_hwnd: ?win.HWND = null,
     tree: ?*model.Tree = null,
@@ -296,6 +312,7 @@ pub const Hub = struct {
         h.sink = null;
         const tree = h.tree;
         h.tree = null;
+        h.dispatchCellsLocked();
         var live = h.providers;
         h.providers = .{};
         var node = live.first;
@@ -331,6 +348,57 @@ pub const Hub = struct {
         h.lock.lock();
         defer h.lock.unlock();
         return if (h.tree) |t| t.retain() else null;
+    }
+
+    // 同一窗口一次请求一个滚动位置，避免同时取相距很远的格子时两个位置互相覆盖。
+    fn dispatchCellsLocked(h: *Hub) void {
+        while (h.pending_cells.first) |link| {
+            const req: *CellWait = @fieldParentPtr("link", link);
+            const table = if (h.tree) |tree| tree.get(req.table) else null;
+            if (table) |n| if (n.grid) |g| {
+                if (req.row >= g.rows or req.column >= g.columns) {
+                    req.result = E_INVALIDARG;
+                } else if (g.at(req.row, req.column)) |id| {
+                    req.cell = id;
+                    req.result = win.S_OK;
+                } else if (g.hasRow(req.row)) {
+                    req.result = win.S_OK;
+                } else if (g.virtual_body) |body| {
+                    const offset = @as(f32, @floatFromInt(req.row -| 1)) * body.row_height;
+                    if (body.id != req.sent_to or req.offset != offset) {
+                        req.sent_to = body.id;
+                        req.offset = offset;
+                        const sink = h.sink.?;
+                        sink.emit(sink.ctx, .{ .accessibility_action = .{ .target = body.id, .action = .{ .scroll_to_y = offset } } });
+                    }
+                    return;
+                }
+            };
+            h.pending_cells.remove(link);
+            req.finished = true;
+            _ = win.SetEvent(req.event);
+        }
+    }
+
+    fn realizeCell(h: *Hub, table: u64, row: u32, col: u32, cell: *?u64) win.HRESULT {
+        const event = win.CreateEventW(null, 0, 0, null) orelse return E_OUTOFMEMORY;
+        defer _ = win.CloseHandle(event);
+        var req: CellWait = .{ .event = event, .table = table, .row = row, .column = col };
+        h.lock.lock();
+        h.pending_cells.append(&req.link);
+        h.dispatchCellsLocked();
+        h.lock.unlock();
+        // 先发布快照再通知系统，等待过程中不占用 Hub 的锁。宿主停止响应时调用仍能返回。
+        _ = win.WaitForSingleObject(event, 2000);
+        h.lock.lock();
+        defer h.lock.unlock();
+        if (!req.finished) {
+            h.pending_cells.remove(&req.link);
+            h.dispatchCellsLocked();
+            return UIA_E_TIMEOUT;
+        }
+        cell.* = req.cell;
+        return req.result;
     }
 
     fn currentSink(h: *Hub) ?Sink {
@@ -369,6 +437,7 @@ pub const Hub = struct {
         }
         const old = h.tree;
         h.tree = tree.retain();
+        h.dispatchCellsLocked();
         h.lock.unlock();
         defer tree.release();
         const o = old orelse return;
@@ -847,6 +916,7 @@ const Provider = struct {
             .set_value => n.actions.set_value,
             .set_expanded => n.actions.set_expanded,
             .scroll_into_view => n.actions.scroll_into_view,
+            .scroll_to_y => false, // 行定位只从经过校验的 Grid 坐标派发。
         };
         const disabled = n.disabled;
         r.tree.release();
@@ -1029,9 +1099,9 @@ const Provider = struct {
                 const p = of(field, this);
                 const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
                 defer r.tree.release();
-                const cell = r.node.grid_cell;
-                const grid = if (cell) |c| (r.tree.get(c.owner) orelse return UIA_E_ELEMENTNOTAVAILABLE).grid else r.node.grid;
-                const g = grid orelse return UIA_E_NOTSUPPORTED;
+                const cell: ?*const model.GridCell = if (comptime std.mem.eql(u8, field, "table_item")) r.node.grid_cell orelse return UIA_E_NOTSUPPORTED else null;
+                const container = if (cell) |c| r.tree.get(c.owner) orelse return UIA_E_ELEMENTNOTAVAILABLE else r.node;
+                const g = container.grid orelse return UIA_E_NOTSUPPORTED;
                 var count: u32 = 0;
                 for (g.cells) |header| if (matches(cell, header)) {
                     count += 1;
@@ -1088,7 +1158,12 @@ const Provider = struct {
         defer r.tree.release();
         const g = r.node.grid orelse return UIA_E_NOTSUPPORTED;
         if (row < 0 or col < 0 or row >= g.rows or col >= g.columns) return E_INVALIDARG;
-        if (g.at(@intCast(row), @intCast(col))) |id| o.* = p.outProvider(id, "simple") orelse return E_OUTOFMEMORY;
+        var id = g.at(@intCast(row), @intCast(col));
+        if (id == null and g.virtual_body != null and !g.hasRow(@intCast(row))) {
+            const hr = p.hub.realizeCell(p.id, @intCast(row), @intCast(col), &id);
+            if (hr != win.S_OK) return hr;
+        }
+        if (id) |found| o.* = p.outProvider(found, "simple") orelse return E_OUTOFMEMORY;
         return win.S_OK;
     }
 
@@ -1223,6 +1298,57 @@ fn bstrToUtf8(b: ?[*]u16, buf: []u8) []const u8 {
     while (p[n] != 0) n += 1;
     const len = std.unicode.utf16LeToUtf8(buf, p[0..n]) catch return "";
     return buf[0..len];
+}
+
+test "离屏取格：排队请求按快照依次完成，筛掉的坐标和关闭的窗口唤醒等待者" {
+    const Demo = struct {
+        fn tree(visible_row: u32, rows: u32) !*model.Tree {
+            const t = try model.Tree.create(testing.allocator);
+            errdefer t.release();
+            try t.addRoot(.{});
+            const id: u64 = 1000 + visible_row;
+            const cells = try t.allocator().dupe(model.GridCell, &.{.{ .id = id, .owner = 10, .role = .cell, .range = .{ .row = visible_row, .column = 0 } }});
+            const grid = try t.allocator().create(model.Grid);
+            grid.* = .{ .rows = rows, .columns = 1, .cells = cells, .virtual_body = .{ .id = 15, .row_height = 20 } };
+            const table = try t.add(0, .{ .id = 10, .role = .table, .grid = grid, .bounds = .{}, .visible = .{} });
+            _ = try t.add(table, .{ .id = id, .role = .cell, .bounds = .{}, .visible = .{} });
+            try t.finish(null);
+            return t;
+        }
+    };
+    var rec: Recorder = .{};
+    defer rec.deinit();
+    const hub = try Hub.create(testing.allocator, rec.sink());
+    defer hub.detach();
+    hub.update(try Demo.tree(1, 10001));
+    const first_event = win.CreateEventW(null, 0, 0, null) orelse return error.NoEvent;
+    defer _ = win.CloseHandle(first_event);
+    const second_event = win.CreateEventW(null, 0, 0, null) orelse return error.NoEvent;
+    defer _ = win.CloseHandle(second_event);
+    var first: CellWait = .{ .table = 10, .row = 500, .column = 0, .event = first_event };
+    var second: CellWait = .{ .table = 10, .row = 9000, .column = 0, .event = second_event };
+    defer hub.disconnectClients();
+    hub.pending_cells.append(&first.link);
+    hub.pending_cells.append(&second.link);
+    hub.dispatchCellsLocked();
+    try testing.expectEqual(@as(usize, 1), rec.events.items.len);
+    try testing.expectEqual(@as(f32, 9980), rec.events.items[0].accessibility_action.action.scroll_to_y);
+    hub.update(try Demo.tree(500, 10001));
+    try testing.expectEqual(win.WAIT_OBJECT_0, win.WaitForSingleObject(first_event, 0));
+    try testing.expectEqual(@as(?u64, 1500), first.cell);
+    try testing.expectEqual(win.S_OK, first.result);
+    try testing.expectEqual(@as(usize, 2), rec.events.items.len);
+    try testing.expectEqual(win.WAIT_TIMEOUT, win.WaitForSingleObject(second_event, 0));
+    hub.update(try Demo.tree(1, 10));
+    try testing.expectEqual(win.WAIT_OBJECT_0, win.WaitForSingleObject(second_event, 0));
+    try testing.expectEqual(E_INVALIDARG, second.result);
+    second = .{ .table = 10, .row = 4, .column = 0, .event = second_event };
+    hub.pending_cells.append(&second.link);
+    hub.dispatchCellsLocked();
+    hub.disconnectClients();
+    try testing.expectEqual(win.WAIT_OBJECT_0, win.WaitForSingleObject(second_event, 0));
+    try testing.expectEqual(UIA_E_ELEMENTNOTAVAILABLE, second.result);
+    try testing.expect(hub.pending_cells.first == null);
 }
 
 test "断开一个窗口的读屏提供者后旧引用仍可释放，其他窗口继续提供节点" {

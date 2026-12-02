@@ -277,6 +277,8 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     const query = filter.Query(Row).init(columns, filters, m.filter_match);
     const order = if (sort.by != null or query.active.count() != 0) visibleIndices(Row, g, el.id(), rows, sort.*, m.data_version, query) else null;
     const row_count = if (order) |indices| indices.len else rows.len;
+    const logical_rows: i32 = @intCast(@min(row_count +| 1, std.math.maxInt(i32)));
+    header.patchRoot(&.{ .a11y = .{ .position_in_set = 1, .size_of_set = logical_rows } });
     if (row_count == 0) {
         if (editable) edit.empty();
         el.leaf(.empty, g.t(.empty));
@@ -311,7 +313,11 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         } else {
             _ = g.key(index);
         }
-        const row = body.childWith(.row, "", &.{ .layout = .{ .shrink = .off }, .raw = .{ .height_px = row_height } });
+        const row = body.childWith(.row, "", &.{
+            .layout = .{ .shrink = .off },
+            .raw = .{ .height_px = row_height },
+            .a11y = .{ .position_in_set = @intCast(@min(i +| 2, std.math.maxInt(i32))), .size_of_set = logical_rows },
+        });
         defer row.close();
         inline for (@typeInfo(F).@"enum".field_names) |name| {
             if (@field(columns, name)) |col| {
@@ -362,6 +368,19 @@ test "数据表：虚拟滚到末行、缩短和原地改值，表头与数据�
     try h.frame();
     try std.testing.expect(h.find(.{ .component = "data_table", .part = "cell", .text = "1000" }) != null);
     try std.testing.expect(h.count(.{ .component = "data_table", .part = "row" }) < 12);
+    {
+        const tree = try ui.a11y.Tree.create(std.testing.allocator);
+        defer tree.release();
+        try ui.a11y.build(tree, &g.core, &h.arranged.?, .{ 1200, 500 }, 0);
+        const grid = tree.get((try h.get(.{ .role = .table })).id()).?.grid.?;
+        try std.testing.expectEqual(@as(u32, 1001), grid.rows);
+        try std.testing.expectEqual(@as(u32, 2), grid.columns);
+        try std.testing.expect(grid.cells.len < 26);
+        try std.testing.expectEqualStrings("1000", tree.get(grid.at(1000, 0).?).?.name);
+        try std.testing.expectEqual(@as(?u64, null), grid.at(1, 0));
+        try std.testing.expectEqual(body_id, grid.virtual_body.?.id);
+        try std.testing.expectEqual(@as(f32, 48), grid.virtual_body.?.row_height);
+    }
     d.rows = data[0..3];
     try h.frame();
     try std.testing.expectEqual(@as(usize, 3), h.count(.{ .component = "data_table", .part = "row" }));

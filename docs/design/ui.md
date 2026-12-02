@@ -101,6 +101,10 @@ DataTable 的只读和编辑入口都借用行切片。编辑入口的第二个�
 
 静态 `columnTable` 共用列定义和显示格式。`merge_repeated` 从左到右建立分组边界，`cell_span` 可覆盖单格跨度，`render_cell` 可在格中放入现有组件。整数列合计按加宽整数运算，价格示例从输入到合计都用整数分，最后才按货币格式显示。斑马纹在表格子节点建完后按实际位置着色，经过记忆化复用的格子也计入行号。
 
+Windows UI Automation 的表格坐标从零起，表头占第零行，与网页 `aria-rowcount` 计入表头的约定对应。Grid / GridItem 提供行列数、格位、跨度和所属表。Table / TableItem 关联同一表内覆盖该格的行、列标题。静态合并格在快照中只占一项。
+
+定高虚拟表按筛选、排序后的绝对行号发布已实例化的格子。客户端读取远处的坐标时，窗口将滚动请求交给引擎线程，等新快照包含目标格后返回它的真实提供者。多个请求依次处理。表消失、筛选后坐标越界、窗口关闭或两秒内未得到所需快照时，调用会带相应错误返回。这个取格行为参考了 [WPF DataGridAutomationPeer](https://github.com/dotnet/wpf/blob/main/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Automation/Peers/DataGridAutomationPeer.cs)，Zig 组件仍使用原有的只读行与类型化编辑事件。
+
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。

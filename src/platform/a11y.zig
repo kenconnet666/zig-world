@@ -58,6 +58,13 @@ pub const Grid = struct {
     columns: u32,
     cells: []const GridCell = &.{},
     has_headers: bool = false,
+    /// 定高虚拟表体，表头占第零行。行高以物理像素计，与滚动偏移同单位。
+    virtual_body: ?struct { id: u64, row_height: f32 } = null,
+
+    pub fn hasRow(g: *const Grid, row: u32) bool {
+        for (g.cells) |cell| if (row >= cell.range.row and row - cell.range.row < cell.range.rows) return true;
+        return false;
+    }
 
     pub fn at(g: *const Grid, row: u32, col: u32) ?u64 {
         for (g.cells) |cell| if (cell.range.contains(row, col)) return cell.id;
@@ -207,6 +214,8 @@ pub const Action = union(enum) {
     set_value: []const u8,
     set_expanded: bool,
     scroll_into_view,
+    /// 将定高虚拟容器滚到逻辑行对应的纵向偏移，交由引擎线程处理。
+    scroll_to_y: f32,
 };
 
 pub const ActionRequest = struct { target: u64, action: Action };

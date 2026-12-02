@@ -176,7 +176,9 @@ const Builder = struct {
         const this = try b.tr.add(parent, node);
         b.included[i] = this;
         try b.visitChildren(i, this, pruned or namesFromContent(role));
-        if ((role == .table or role == .grid) and d.layout.tracks != .unset) try b.staticGrid(i, this);
+        if (role == .table or role == .grid) {
+            if (d.layout.tracks != .unset) try b.staticGrid(i, this) else try b.rowGrid(i, this);
+        }
     }
 
     fn staticGrid(b: *Builder, source: u32, target: u32) !void {
@@ -200,6 +202,58 @@ const Builder = struct {
             try cells.append(a, .{ .id = n.id, .owner = root.id, .range = range, .role = role });
         }
         grid.cells = cells.items;
+        b.tr.nodes.items[target].grid = grid;
+    }
+
+    /// 带语义行的表格按当前筛选、排序后的绝对行号建索引。快照只拥有已实例化的格子。
+    fn rowGrid(b: *Builder, source: u32, target: u32) !void {
+        const a = b.tr.allocator();
+        const nodes = b.core.nodes.items;
+        const root = nodes[source];
+        var dimensions: model.Grid = .{ .columns = 0 };
+        var cells: std.ArrayList(model.GridCell) = .empty;
+        var parent_row: u32 = none;
+        var row: u32 = 0;
+        var column: u32 = 0;
+        var next_row: u32 = 0;
+        var skip_depth: ?u16 = null;
+        for (nodes[source + 1 ..], source + 1..) |n, i| {
+            if (n.depth <= root.depth) break;
+            if (skip_depth) |depth| {
+                if (n.depth > depth) continue;
+                skip_depth = null;
+            }
+            const role = roleOf(n.props.a11y.role);
+            if (role == .table or role == .grid or n.props.a11y.hidden == .on or Arranged.isOverlayRoot(n.props)) {
+                skip_depth = n.depth;
+                continue;
+            }
+            if (role == .row) {
+                if (b.included[i] == none) continue;
+                parent_row = @intCast(i);
+                row = if (n.props.a11y.position_in_set) |pos| @intCast(@max(1, pos) - 1) else next_row;
+                next_row = row + 1;
+                column = 0;
+                dimensions.rows = @max(dimensions.rows, row + 1);
+                if (n.props.a11y.size_of_set) |count| dimensions.rows = @max(dimensions.rows, @as(u32, @intCast(@max(0, count))));
+                if (row > 0 and n.props.a11y.position_in_set != null and nodes[n.parent].props.layout.overflow == .scroll_y) {
+                    if (n.props.raw.height_px) |height| dimensions.virtual_body = .{ .id = nodes[n.parent].id, .row_height = height * b.core.media.scale };
+                }
+                continue;
+            }
+            if (n.parent != parent_row or (role != .cell and role != .columnheader and role != .rowheader)) continue;
+            skip_depth = n.depth;
+            const range: model.CellRange = .{ .row = row, .column = column };
+            column += 1;
+            dimensions.columns = @max(dimensions.columns, column);
+            if (b.included[i] == none) continue;
+            if (role != .cell) dimensions.has_headers = true;
+            try cells.append(a, .{ .id = n.id, .owner = root.id, .range = range, .role = role });
+        }
+        if (dimensions.rows == 0) return;
+        dimensions.cells = cells.items;
+        const grid = try a.create(model.Grid);
+        grid.* = dimensions;
         b.tr.nodes.items[target].grid = grid;
     }
 
