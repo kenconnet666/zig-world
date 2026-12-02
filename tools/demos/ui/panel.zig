@@ -7,7 +7,7 @@
 //! - 导入语句、示例的源码、属性表都是 Zig 的（`g.button(...)`、`Own` + `docs` 生成的表），内容和长度自然和对面不同；
 //! - 顶栏里没有 easy-query-ts 链接和 GitHub 按钮（对面站点自己的外链）。
 //!
-//! 还是临时的（组件做好换掉）：示例框是 Card（等 CodePreview）；顶栏的搜索、主题切换还没有（等 CommandPalette、ThemeSwitcher）。
+//! 还是临时的（组件做好换掉）：示例框暂用 Card。顶栏搜索尚待接入已有的 CommandPalette，主题切换尚待接入 ThemeSwitcher。
 //! 属性表（propsTable）、说明表（textTable）是组件库的静态 Table 拼的，对应对面 docs-kit 的 PropsTable、TextTable。
 //!
 //! `zig build run-ui-demo -Dhot=true` 时由 plugin.zig 编成 DLL（改了这个模块、组件库的代码，后台增量编译、换库，
@@ -19,6 +19,7 @@ const kit = @import("kit");
 const pages = struct {
     const image = @import("pages/image/root.zig");
     const data_table = @import("pages/data_table/root.zig");
+    const table = @import("pages/table/root.zig");
     const virtual_list = @import("pages/virtual_list/root.zig");
     const material = @import("pages/material.zig");
     const button = @import("pages/button.zig");
@@ -67,7 +68,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, image, virtual_list, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
+pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -76,6 +77,7 @@ const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[
 const info = std.enums.EnumArray(Page, Info).init(.{
     .material = .{ .title = "材质面板（演示）", .group = .demo, .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
     .button = .{ .title = "Button 按钮", .group = .base, .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
+    .table = .{ .title = "Table 表格", .group = .tables, .desc = "说明、套餐对比和报价明细使用静态表格。ColumnTable 按字段生成列，可合并单元格、设置对齐与格式，并显示合计。", .vue = "/components/table" },
     .data_table = .{ .title = "DataTable 数据表格", .group = .tables, .desc = "只读行支持排序与虚拟滚动，可编辑列按稳定行键提交修改。", .vue = "/components/data-table" },
     .virtual_list = .{ .title = "VirtualList 虚拟列表", .group = .display, .desc = "只构建可见范围内的项。联系人、图纸缩略图和运行日志可以按编号跳转，数据重排时按稳定键保留阅读位置。", .vue = "/components/virtual-list" },
     .image = .{ .title = "Image 图片", .group = .display, .desc = "加载、裁切和重试静态图片。图纸缩略图在加载前占好位置，读屏可通过替代文本识别内容。", .vue = "/components/image" },
@@ -255,6 +257,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .icon => pages.icon.render(g),
             .image => pages.image.render(g),
             .data_table => pages.data_table.render(g),
+            .table => pages.table.render(g),
             .virtual_list => pages.virtual_list.render(g),
             .checkbox => pages.checkbox.render(g),
             .text_field => pages.text_field.render(g),
@@ -468,7 +471,8 @@ pub fn propsTable(g: *kit.Gui, comptime C: type, comptime title: []const u8) voi
     const tb = g.table(.{ .columns = 4, .density = .compact });
     defer tb.end();
     inline for (.{ "名称", "类型", "默认值", "说明" }) |h| g.tableHeaderCell(h, .{});
-    inline for (@typeInfo(C.Own).@"struct".field_names, @typeInfo(C.Own).@"struct".field_types) |name, T| {
+    const Fields = if (@hasDecl(C, "Own")) C.Own else C;
+    inline for (@typeInfo(Fields).@"struct".field_names, @typeInfo(Fields).@"struct".field_types) |name, T| {
         {
             const c = g.tableCell(.{ .nowrap = true });
             defer c.end();
@@ -507,7 +511,7 @@ fn shortType(comptime T: type) []const u8 {
 
 /// 参数不写时的值：Look 里同名档位的默认值（`.solid`），没有就是 null（显示“—”）
 fn defaultOf(comptime C: type, comptime name: []const u8) ?[]const u8 {
-    if (!@hasField(C.Look, name)) return null;
+    if (!@hasDecl(C, "Look") or !@hasField(C.Look, name)) return null;
     const v = @field(C.Look{}, name);
     return switch (@typeInfo(@TypeOf(v))) {
         .@"enum" => "." ++ @tagName(v),

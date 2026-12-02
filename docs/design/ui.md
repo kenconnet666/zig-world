@@ -99,6 +99,8 @@ DataTable 的只读和编辑入口都借用行切片。编辑入口的第二个�
 
 `resizable` 可对整表或单列开启。`column_widths` 借用按字段命名的可空宽度，单位是逻辑像素；写 `null` 可恢复列定义。列宽放不下时，表头和表体跟随同一个横向滚动区，表体单独纵向滚动。
 
+静态 `columnTable` 共用列定义和显示格式。`merge_repeated` 从左到右建立分组边界，`cell_span` 可覆盖单格跨度，`render_cell` 可在格中放入现有组件。整数列合计按加宽整数运算，价格示例从输入到合计都用整数分，最后才按货币格式显示。斑马纹在表格子节点建完后按实际位置着色，经过记忆化复用的格子也计入行号。
+
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。
