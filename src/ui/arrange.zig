@@ -231,6 +231,8 @@ const Tree = struct {
         return n < tr.core.nodes.items.len and tr.core.nodes.items[n].props.layout.inline_flow == .on;
     }
     pub fn measureLeaf(tr: *Tree, n: u32, inputs: lt.LayoutInput) lt.LayoutOutput {
+        // 空帧只有代表视口的排版根；它有尺寸，但没有对应的界面节点和文字样式。
+        if (n == tr.core.nodes.items.len) return .fromOuterSize(lt.unwrapOrSize(lt.resolveSize(tr.styles[n].size, inputs.parent_size), lt.zero_size));
         if (tr.measuresChildren(n)) return tr.measureInline(n, inputs) catch @panic("OOM");
         const node = tr.core.nodes.items[n];
         var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = node.text, .style = tr.text_style[n], .nowrap = tr.nowrap[n], .editable = node.edit != null });
@@ -1109,6 +1111,24 @@ fn buildCard(c: *Core, title: []const u8) void {
     el.leaf(.action, "OK");
     el.close();
     c.endFrame();
+}
+
+test "空帧只排视口根，前后切换有内容的帧不残留节点" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    const viewport: lt.Size(f32) = .{ .width = 320, .height = 160 };
+    const metrics: values.Metrics = .{};
+    for ([_]bool{ false, true, false, false }) |has_content| {
+        if (has_content) {
+            buildCard(&c, "Title");
+        } else {
+            c.beginFrame(.{});
+            c.endFrame();
+        }
+        const frame = try arrange(&c, viewport, &metrics, FixedText.backend);
+        try std.testing.expectEqual(if (has_content) @as(usize, 3) else 0, frame.boxes.len);
+        if (!has_content) try std.testing.expectEqual(@as(usize, 0), c.last_rects.count());
+    }
 }
 
 test "跨帧复用排版：没变的树不再量文字；改一个叶子只重量它，结果跟着变" {
