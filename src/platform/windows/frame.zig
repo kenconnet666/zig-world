@@ -57,11 +57,22 @@ pub fn calcClientArea(hwnd: win.HWND, params: *win.NCCALCSIZE_PARAMS, dpi: u32, 
     r.bottom -= t;
 }
 
-/// 无边框窗口：留 1 像素的"玻璃"边让 DWM 画阴影和圆角；FRAMECHANGED 让系统重新算一遍非客户区（NCCALCSIZE 里把它去掉）
+/// 底边留一个物理像素给 DWM 画窗口阴影和圆角。实测延伸顶边会使 Shell 忽略自绘最大化按钮的贴靠面板。
 pub fn enableBorderless(hwnd: win.HWND) void {
-    const m: win.MARGINS = .{ .cxLeftWidth = 1, .cxRightWidth = 1, .cyTopHeight = 1, .cyBottomHeight = 1 };
+    const m: win.MARGINS = .{ .cxLeftWidth = 0, .cxRightWidth = 0, .cyTopHeight = 0, .cyBottomHeight = 1 };
     _ = win.DwmExtendFrameIntoClientArea(hwnd, &m);
     _ = win.SetWindowPos(hwnd, null, 0, 0, 0, 0, win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_FRAMECHANGED);
+}
+
+/// 使用窗口自己的系统菜单和本地化命令；拖动区域由客户区绘制时，系统不会代为弹出右键菜单。
+pub fn showSystemMenu(hwnd: win.HWND, resizable: bool, point: win.LPARAM) void {
+    const menu = win.GetSystemMenu(hwnd, 0) orelse return;
+    const maximized = win.IsZoomed(hwnd) != 0;
+    for ([_]win.UINT{ win.SC_RESTORE, win.SC_MOVE, win.SC_SIZE, win.SC_MAXIMIZE }, [_]bool{ maximized, !maximized, resizable and !maximized, resizable and !maximized }) |item, enabled| {
+        _ = win.EnableMenuItem(menu, item, if (enabled) 0 else win.MF_GRAYED);
+    }
+    const command = win.TrackPopupMenuEx(menu, win.TPM_RIGHTBUTTON | win.TPM_RETURNCMD, win.xFromLparam(point), win.yFromLparam(point), hwnd, null);
+    if (command > 0) _ = win.PostMessageW(hwnd, win.WM_SYSCOMMAND, @intCast(command), point);
 }
 
 /// 屏幕坐标（非客户区消息的 lParam）→ 客户区坐标

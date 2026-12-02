@@ -165,6 +165,7 @@ pub const Window = struct {
         tracking_leave: bool = false,
         /// 无边框窗口的最大化按钮上跟踪离开（非客户区）
         tracking_nc_leave: bool = false,
+        maximize_pressed: bool = false,
         /// 上次读到的系统设置，没变就不发事件（系统常常无缘无故广播 WM_SETTINGCHANGE）
         settings: root.SystemSettings = .{},
         cursor: root.Cursor = .arrow,
@@ -666,40 +667,48 @@ pub const Window = struct {
             },
             win.WM_NCHITTEST => {
                 if (self.decorations) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
-                const p = frame.toClient(hwnd, lparam);
-                const edges = self.resizable and self.t.fullscreen == null and win.IsZoomed(hwnd) == 0;
-                const f: frame.HitFrame = .{
-                    .width = @floatFromInt(self.width.load(.acquire)),
-                    .height = @floatFromInt(self.height.load(.acquire)),
-                    .edge = if (edges) @floatFromInt(frame.frameThickness(self.dpi.load(.acquire))) else 0,
-                };
-                self.lock.lock();
-                defer self.lock.unlock();
-                return frame.hitTest(f, .{ .drag = self.chrome_drag.items, .maximize_button = self.chrome_maximize }, p[0], p[1]);
+                return self.chromeHit(hwnd, frame.toClient(hwnd, lparam));
             },
             // 最大化按钮不是 HTCLIENT，鼠标消息走非客户区的版本：悬停、按下照常通知界面，真正的最大化在松开时做
             win.WM_NCMOUSEMOVE => {
-                if (@as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                if (self.decorations or @as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
                 if (!self.t.tracking_nc_leave) {
                     var tme: win.TRACKMOUSEEVENT = .{ .dwFlags = win.TME_LEAVE | win.TME_NONCLIENT, .hwndTrack = hwnd };
                     _ = win.TrackMouseEvent(&tme);
                     self.t.tracking_nc_leave = true;
                 }
                 self.emit(.{ .pointer_moved = frame.toClient(hwnd, lparam) });
-                return 0;
+                return win.DefWindowProcW(hwnd, msg, wparam, lparam);
             },
             win.WM_NCMOUSELEAVE => {
+                if (self.decorations) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
                 self.t.tracking_nc_leave = false;
                 self.emit(.pointer_left);
                 return 0;
             },
-            win.WM_NCLBUTTONDOWN, win.WM_NCLBUTTONUP => {
-                if (@as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+            win.WM_NCLBUTTONDOWN, win.WM_NCLBUTTONDBLCLK => {
+                if (self.decorations or @as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
                 const p = frame.toClient(hwnd, lparam);
-                const pressed = msg == win.WM_NCLBUTTONDOWN;
-                self.emit(.{ .pointer_button = .{ .button = .left, .pressed = pressed, .x = p[0], .y = p[1] } });
-                if (!pressed) self.toggleMaximizeNow(hwnd);
+                self.t.maximize_pressed = true;
+                _ = win.SetCapture(hwnd);
+                self.emit(.{ .pointer_button = .{ .button = .left, .pressed = true, .x = p[0], .y = p[1] } });
                 return 0;
+            },
+            win.WM_NCRBUTTONDOWN, win.WM_NCRBUTTONUP => {
+                if (self.decorations or @as(win.LRESULT, @bitCast(wparam)) != win.HTCAPTION) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                if (msg == win.WM_NCRBUTTONUP) frame.showSystemMenu(hwnd, self.resizable, lparam);
+                return 0;
+            },
+            win.WM_NCLBUTTONUP => {
+                if (self.t.maximize_pressed) self.finishMaximizePress(hwnd, frame.toClient(hwnd, lparam)) else if (self.decorations or @as(win.LRESULT, @bitCast(wparam)) != win.HTMAXBUTTON) return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+                return 0;
+            },
+            win.WM_CAPTURECHANGED => {
+                if (self.t.maximize_pressed) {
+                    self.t.maximize_pressed = false;
+                    self.emit(.{ .pointer_button = .{ .button = .left, .pressed = false, .x = -1, .y = -1 } });
+                }
+                return win.DefWindowProcW(hwnd, msg, wparam, lparam);
             },
             win.WM_SETTINGCHANGE, win.WM_SYSCOLORCHANGE, win.WM_THEMECHANGED => {
                 const now = settings.read();
@@ -756,13 +765,17 @@ pub const Window = struct {
                     win.WM_MBUTTONUP => .{ .middle, false },
                     else => .{ if (win.hiword(wparam) == win.XBUTTON1) .back else .forward, msg == win.WM_XBUTTONDOWN },
                 };
+                if (msg == win.WM_LBUTTONUP and self.t.maximize_pressed) {
+                    self.finishMaximizePress(hwnd, .{ @floatFromInt(win.xFromLparam(lparam)), @floatFromInt(win.yFromLparam(lparam)) });
+                    return 0;
+                }
                 // 有键按着时捕获鼠标：拖出窗口外也收得到移动和松开
                 if (pressed) {
                     if (self.t.buttons_down == 0) _ = win.SetCapture(hwnd);
                     self.t.buttons_down += 1;
                 } else {
                     self.t.buttons_down -|= 1;
-                    if (self.t.buttons_down == 0) _ = win.ReleaseCapture();
+                    if (self.t.buttons_down == 0 and !self.t.maximize_pressed) _ = win.ReleaseCapture();
                 }
                 self.emit(.{ .pointer_button = .{ .button = button, .pressed = pressed, .x = @floatFromInt(win.xFromLparam(lparam)), .y = @floatFromInt(win.yFromLparam(lparam)) } });
                 // 侧键要返回 TRUE
@@ -783,8 +796,8 @@ pub const Window = struct {
                 return 0;
             },
             // 单按 Alt 不进菜单模式；Alt+字母不响铃
-            win.WM_SYSCOMMAND => return if (wparam & 0xFFF0 == win.SC_KEYMENU) 0 else win.DefWindowProcW(hwnd, msg, wparam, lparam),
-            win.WM_SYSCHAR => return 0,
+            win.WM_SYSCOMMAND => return if (wparam & 0xFFF0 == win.SC_KEYMENU and lparam != ' ') 0 else win.DefWindowProcW(hwnd, msg, wparam, lparam),
+            win.WM_SYSCHAR => return if (wparam == ' ') win.DefWindowProcW(hwnd, msg, wparam, lparam) else 0,
             win.WM_CHAR => {
                 self.onChar(@truncate(wparam));
                 return 0;
@@ -878,6 +891,26 @@ pub const Window = struct {
 
     fn restoreNow(self: *Window, hwnd: win.HWND) void {
         if (self.t.fullscreen != null) self.setFullscreenNow(hwnd, false) else _ = win.ShowWindow(hwnd, win.SW_RESTORE);
+    }
+
+    fn chromeHit(self: *Window, hwnd: win.HWND, point: [2]f32) win.LRESULT {
+        if (self.t.fullscreen != null) return win.HTCLIENT;
+        const edges = self.resizable and win.IsZoomed(hwnd) == 0;
+        const bounds: frame.HitFrame = .{
+            .width = @floatFromInt(self.width.load(.acquire)),
+            .height = @floatFromInt(self.height.load(.acquire)),
+            .edge = if (edges) @floatFromInt(frame.frameThickness(self.dpi.load(.acquire))) else 0,
+        };
+        self.lock.lock();
+        defer self.lock.unlock();
+        return frame.hitTest(bounds, .{ .drag = self.chrome_drag.items, .maximize_button = if (self.resizable) self.chrome_maximize else null }, point[0], point[1]);
+    }
+
+    fn finishMaximizePress(self: *Window, hwnd: win.HWND, p: [2]f32) void {
+        self.t.maximize_pressed = false;
+        if (self.t.buttons_down == 0) _ = win.ReleaseCapture();
+        self.emit(.{ .pointer_button = .{ .button = .left, .pressed = false, .x = p[0], .y = p[1] } });
+        if (self.chromeHit(hwnd, p) == win.HTMAXBUTTON) self.toggleMaximizeNow(hwnd);
     }
 
     fn toggleMaximizeNow(self: *Window, hwnd: win.HWND) void {

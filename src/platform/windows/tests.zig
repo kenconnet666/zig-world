@@ -144,6 +144,35 @@ test "无边框窗口：整个窗口都是客户区，命中测试按 setChrome 
     try testing.expectEqual(win.HTCLIENT, at(hwnd, wr, 100, 20));
 }
 
+test "无边框最大化按钮：独立松开和拖出都取消，同一按钮按住与松开只触发一次" {
+    const w = try Window.create(testing.allocator, .{ .decorations = false, .logical_width = 400, .logical_height = 300 });
+    defer w.destroy();
+    const hwnd = hwndOf(w);
+    var window: win.RECT = .{};
+    _ = win.GetWindowRect(hwnd, &window);
+    w.setChrome(.{ .maximize_button = .{ .x = 100, .y = 30, .width = 60, .height = 45 } });
+    const point = struct {
+        fn at(x: i32, y: i32) win.LPARAM {
+            const px: u16 = @bitCast(@as(i16, @intCast(x)));
+            const py: u16 = @bitCast(@as(i16, @intCast(y)));
+            return @as(win.LPARAM, px) | (@as(win.LPARAM, py) << 16);
+        }
+    }.at;
+    const screen = point(window.left + 120, window.top + 50);
+    _ = win.SendMessageW(hwnd, win.WM_NCLBUTTONUP, win.HTMAXBUTTON, screen);
+    try testing.expectEqual(0, win.IsZoomed(hwnd));
+    _ = win.SendMessageW(hwnd, win.WM_NCLBUTTONDOWN, win.HTMAXBUTTON, screen);
+    _ = win.SendMessageW(hwnd, win.WM_LBUTTONUP, 0, point(200, 100));
+    try testing.expectEqual(0, win.IsZoomed(hwnd));
+    _ = win.SendMessageW(hwnd, win.WM_NCLBUTTONDOWN, win.HTMAXBUTTON, screen);
+    _ = win.SendMessageW(hwnd, win.WM_CANCELMODE, 0, 0);
+    _ = win.SendMessageW(hwnd, win.WM_NCLBUTTONUP, win.HTMAXBUTTON, screen);
+    try testing.expectEqual(0, win.IsZoomed(hwnd));
+    _ = win.SendMessageW(hwnd, win.WM_NCLBUTTONDOWN, win.HTMAXBUTTON, screen);
+    _ = win.SendMessageW(hwnd, win.WM_LBUTTONUP, 0, point(120, 50));
+    try testing.expect(win.IsZoomed(hwnd) != 0);
+}
+
 test "等待超时是亚毫秒精度（不按 15.6 ms 的时钟滴答取整）" {
     const io = testing.io;
     // 先把前面测试留下的唤醒清掉
