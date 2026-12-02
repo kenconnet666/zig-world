@@ -18,10 +18,10 @@
 //!   }
 //!   if (g.contextMenu(area.id(), .{})) |m| { defer m.end(); ... }   // 右键菜单：area 是弹出范围的节点
 //!
-//! 键盘同对面：触发器上 Enter / 空格 / ↓ 打开并聚焦第一项，↑ 打开并聚焦最后一项；菜单里 ↑↓ 移动（到头绕回），Enter / 空格执行，
+//! 键盘同对面：触发器上 Enter / 空格 / ↓ 打开并聚焦第一项，↑ 打开并聚焦最后一项；菜单里 ↑↓ 移动（到头绕回），Home / End 到本级首尾，名称前缀定位、重复字符轮换，Enter / 空格执行，
 //! Esc 关闭并回到触发器，Tab 关闭、焦点照常往后走；点外面关闭。执行普通项、单选项后关闭菜单并把焦点还给触发器，
 //! 复选项默认不关（常连续勾选几项），都可以用 close_on_select 改。
-//! 子菜单：指针停在那一项上 0.1 秒打开，移到同一层别的项上 0.25 秒后关闭（斜着移向子菜单时不会误关）；
+//! 子菜单：指针停在那一项上 0.1 秒打开，移到同一层别的项上 按离开点与子菜单近边形成的安全三角判断，最多宽限 0.4 秒；
 //! → / Enter / 空格打开并聚焦第一项，子菜单里 ← / Esc 关闭并回到那一项；子菜单里执行的项关掉整个菜单。
 //! 右键菜单：在范围里点右键从指针处弹出，焦点在范围里的元素上时按 Shift+F10 或菜单键从它的左下角弹出；
 //! 关闭后焦点回到原处。
@@ -29,13 +29,14 @@
 //! 危险项是危险色、悬停浅红底；复选、单选的标记占一列，没勾上时只占位。
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、菜单按它的返回值开关（立即模式）；菜单项是作用域上的方法，返回这一帧执行了没有。
-//! 未做（记下）：精确的安全三角（现在是 0.25 秒的宽限）、按字母跳到项（typeahead）、Home / End、菜单项多时限高滚动、
-//! 快捷键在菜单关着时也能触发（等命令和快捷键）、链接项（桌面端用普通项）、波纹。
+//! 未做（记下）：菜单项与命令系统的集成，
+//! 包括关着时的快捷键；桌面链接目标与波纹。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const placement = @import("placement.zig");
+const options = @import("../input/options.zig");
 const icon_mod = @import("../base/icon.zig");
 
 pub const Part = enum {
@@ -90,7 +91,7 @@ pub const Item = struct {
 
 /// 菜单的弹层（根和子菜单一样）：浮起的表面、内边距 xs、最小宽 12em、正文行高；方向键在里面移动、到头绕回
 const panel_div: ui.KitDiv = .{
-    .layout = .{ .layer = .overlay, .direction = .column, .padding = .{ .all = .xs } },
+    .layout = .{ .layer = .overlay, .direction = .column, .overflow = .scroll_y, .padding = .{ .all = .xs } },
     .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .lg }, .shadow = .lg, .border = .{ .width = .xxs, .color = .border } },
     .text = .{ .weight = .regular, .family = .ui, .@"align" = .start, .line_height = .normal },
     .input = .{ .arrow_nav = .vertical, .arrow_loop = .on },
@@ -110,7 +111,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         // 一行：图标、文字、快捷键横排（同对面 itemStyles.row）；方向键在菜单里移动，Tab 不停在项上
         .item = .{
-            .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .width = .fill, .min_height = .control, .padding = .{ .y = .xs, .x = .sm } },
+            .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .width = .fill, .shrink = .off, .min_height = .control, .padding = .{ .y = .xs, .x = .sm } },
             .look = .{ .radius = .{ .all = .sm }, .foreground = .text },
             .text = .{ .line_height = .normal },
             .input = .{ .focusable = .on, .cursor = .pointer, .tab_stop = .skip },
@@ -144,19 +145,26 @@ const State = struct {
     focus_inside: bool = false,
     /// 这一帧已经建了几项（菜单项按次序给 key）
     count: u32 = 0,
-    /// 指针停在哪一项上、从什么时候开始（子菜单按它延时开关）
-    hover_row: u64 = 0,
-    hover_at: f64 = 0,
+    /// 每次进入触发项只启动一个定时器。键盘收起后，停在原处的指针不会把它再次打开。
+    over_trigger: bool = false,
+    open_at: ?f64 = null,
+    grace: ?struct { point: [2]f32, until: f64 } = null,
+    panel_id: u64 = 0,
     /// 开着的子菜单是哪一项的（同一层只开一个）
     sub_open: u64 = 0,
     /// 右键菜单：弹出的位置、关闭后焦点回到哪
     point: [2]f32 = .{ 0, 0 },
     return_focus: u64 = 0,
+    search: options.Typeahead = .{},
+
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.search.deinit(gpa);
+    }
 };
 
 /// 指针停在子菜单那一项上多久打开、停在同一层别的项上多久关闭（秒）
 const sub_open_delay = 0.1;
-const sub_close_delay = 0.25;
+const sub_close_delay = 0.4;
 
 /// 打开着的菜单（或子菜单）：`defer m.end()`；菜单项是它的方法
 pub const Menu = struct {
@@ -221,30 +229,51 @@ pub const Menu = struct {
         const row_id = it.id();
         const ss = g.state(State, row_id ^ 0x5B5B_0000, .{});
         const was_open = ss.open;
+        const over = in.hovered == row_id and !o.disabled;
+        if (over != ss.over_trigger) {
+            ss.over_trigger = over;
+            ss.open_at = if (over) now + sub_open_delay else null;
+            ss.grace = if (!over and ss.open) .{ .point = in.pointer, .until = now + sub_close_delay } else null;
+        }
         if (!o.disabled) {
+            if (ss.open_at) |due| {
+                if (now >= due) {
+                    ss.open = true;
+                    ss.open_at = null;
+                } else g.core.wakeAt(due);
+            }
             // 点击、Enter / 空格：打开（键盘点的把焦点移进去）；焦点在这一项上按 →：打开并移进去
-            if (it.response().clicked) {
+            if (in.expansion.target == row_id) {
+                ss.open = in.expansion.open;
+                ss.open_at = null;
+                ss.grace = null;
+                if (!ss.open and ss.focus_inside) g.core.requestFocus(row_id);
+            } else if (it.response().clicked) {
                 ss.open = true;
-                if (in.flash == row_id or in.press_keyboard or in.focus_visible) ss.focus_on_open = .first;
+                ss.focus_on_open = .first;
             }
             if (in.focused == row_id and in.arrow[0] > 0) {
                 ss.open = true;
                 ss.focus_on_open = .first;
             }
-            // 指针停在这一项上一会儿：打开
-            if (m.s.hover_row == row_id) {
-                if (now - m.s.hover_at >= sub_open_delay) ss.open = true else g.core.wakeAt(m.s.hover_at + sub_open_delay);
-            }
-        }
-        // 同一层只开一个子菜单；指针停在同一层别的项上一会儿就关（指针在子菜单里不关）
+        } else ss.open = false;
+        // 同一层只开一个子菜单。穿过父菜单前往子菜单时，指针在实际弹出一侧的三角形内可继续通过。
         if (ss.open and !was_open) m.s.sub_open = row_id;
         if (ss.open and m.s.sub_open != row_id) ss.open = false;
-        if (ss.open and m.s.hover_row != 0 and m.s.hover_row != row_id and !(in.hovered != 0 and it.contains(in.hovered))) {
-            if (now - m.s.hover_at >= sub_close_delay) ss.open = false else g.core.wakeAt(m.s.hover_at + sub_close_delay);
-        }
+        if (ss.open) if (ss.grace) |grace| {
+            if (g.core.lastRect(ss.panel_id)) |bounds| {
+                const pos = in.pointer;
+                if (pos[0] >= bounds[0] and pos[0] < bounds[0] + bounds[2] and pos[1] >= bounds[1] and pos[1] < bounds[1] + bounds[3]) {
+                    ss.grace = null;
+                } else if (now >= grace.until or !towardPanel(grace.point, pos, bounds)) {
+                    ss.open = false;
+                } else g.core.wakeAt(grace.until);
+            } else g.core.wakeAt(grace.until);
+        };
         var p: ui.KitDiv = .{ .a11y = .{ .expanded = if (ss.open) .yes else .no } };
         it.patchRoot(&p);
         if (!ss.open) {
+            ss.grace = null;
             ss.focus_inside = false;
             if (m.s.sub_open == row_id) m.s.sub_open = 0;
             it.close();
@@ -252,6 +281,10 @@ pub const Menu = struct {
         }
         _ = g.core.key(0x5B);
         const panel_el = it.child(.submenu, label);
+        ss.panel_id = panel_el.id();
+        panel_el.anchorTo(row_id);
+        fitHeight(g, panel_el, row_id);
+        if (!was_open) ss.search.reset();
         switch (ss.focus_on_open) {
             .none => {},
             .first => g.core.focusFirstIn(panel_el.id()),
@@ -260,9 +293,8 @@ pub const Menu = struct {
         ss.focus_on_open = .none;
         ss.count = 0;
         const r: Menu = .{ .g = g, .el = panel_el, .s = ss, .open = m.open, .trigger = m.trigger, .row_el = it };
-        r.settleHover();
         // 子菜单里 Esc 或 ←：关掉它、回到那一项
-        if (g.core.takeEscape(panel_el.id()) or (ss.focus_inside and in.arrow[0] < 0)) {
+        if (g.core.takeEscape(panel_el.id())) {
             ss.open = false;
             g.core.requestFocus(row_id);
         }
@@ -273,15 +305,65 @@ pub const Menu = struct {
     pub fn end(m: Menu) void {
         const in = m.g.input();
         const inside = in.focused != 0 and m.el.contains(in.focused);
+        const focused_row = if (inside) m.g.core.nodeById(in.focused) else null;
+        const owns_focus = if (focused_row) |entry| entry.parent == m.el.index else false;
+        if (owns_focus and m.open.*) m.navigate();
         if (m.row_el) |row_el| {
+            if (owns_focus and in.arrow[0] < 0) {
+                m.s.open = false;
+                m.g.core.requestFocus(row_el.id());
+            }
             m.s.focus_inside = inside;
             m.el.close();
             row_el.close();
             return;
         }
-        if (m.s.focus_inside and !inside and in.focused != m.trigger) m.open.* = false;
+        if (m.trigger != 0) {
+            for (m.g.nodes()[0..m.el.index], 0..) |n, i| if (n.id == m.trigger) {
+                m.g.core.tabLeavesPopup(m.el.index, m.el.index, @intCast(i));
+                break;
+            };
+        }
+        // 收起子菜单时，旧的焦点项可能已经不在本帧树中；等已请求的父项接住焦点。
+        const returning = switch (m.g.core.focus_request) {
+            .node => |id| m.el.contains(id),
+            else => false,
+        };
+        if ((in.tab_delta != 0 and in.tab_closed == m.trigger) or (m.s.focus_inside and !inside and in.focused != m.trigger and !returning)) m.open.* = false;
         m.s.focus_inside = inside;
         m.el.close();
+    }
+
+    /// 只在需要定位时收集这一层可用项。开放的子菜单有自己的焦点和搜索缓冲。
+    fn navigate(m: Menu) void {
+        const in = m.g.input();
+        if (in.hotkeys.len != 0 or in.ctrl) return;
+        var edge: ?ui.text_edit.Key = null;
+        for (in.edits) |p| if (!p.word and (p.key == .home or p.key == .end)) {
+            edge = p.key;
+        };
+        if (edge == null and in.typed.len == 0) return;
+        const Entry = struct { id: u64, label: []const u8, disabled: bool };
+        var rows: std.ArrayList(Entry) = .empty;
+        var current: ?usize = null;
+        for (m.g.nodes()[m.el.index + 1 ..]) |n| {
+            if (n.depth <= m.el.node().depth) break;
+            if (n.parent != m.el.index or n.props.input.focusable != .on) continue;
+            if (n.id == in.focused) current = rows.items.len;
+            rows.append(m.g.core.arena(), .{ .id = n.id, .label = n.text, .disabled = n.flags.disabled or n.flags.inert or n.props.input.disabled == .on }) catch @panic("OOM");
+        }
+        var target = current orelse return;
+        if (edge) |e| {
+            for (0..rows.items.len) |i| {
+                const k = if (e == .home) i else rows.items.len - 1 - i;
+                if (!rows.items[k].disabled) {
+                    target = k;
+                    break;
+                }
+            }
+        }
+        if (m.s.search.find(m.g.gpa(), rows.items, null, target, in.typed, in.time)) |match| target = match;
+        if (target != current.?) m.g.core.requestFocus(rows.items[target].id);
     }
 
     /// 关掉整个菜单，焦点回到触发器（右键菜单回到弹出前的地方）
@@ -299,7 +381,7 @@ pub const Menu = struct {
 
     /// 建一行的内容（不关：子菜单还要在后面加箭头和弹层）；记下指针停在哪一项上
     fn openRow(m: Menu, label: []const u8, o: Item, mark: ?*const ui.Vector, role: ui.Role, checked: ?bool) ui.El(Self) {
-        _ = m.g.core.key(@as(u64, m.s.count) + 1);
+        if (m.g.core.next_key == null) _ = m.g.core.key(@as(u64, m.s.count) + 1);
         m.s.count += 1;
         const it = m.el.child(.item, label);
         var p: ui.KitDiv = .{ .a11y = .{ .role = role, .description = o.description } };
@@ -311,11 +393,6 @@ pub const Menu = struct {
         }
         it.patchRoot(&p);
         it.setDisabled(o.disabled);
-        const in = m.g.input();
-        if (in.hovered == it.id() and m.s.hover_row != it.id()) {
-            m.s.hover_row = it.id();
-            m.s.hover_at = in.time;
-        }
         if (mark) |v| it.vectorLeaf(.indicator, v, if (checked orelse false) null else &.{ .look = .{ .opacity = .hidden } });
         if (o.icon) |v| it.vectorLeaf(.icon, v, null);
         if (o.description) |d| {
@@ -324,20 +401,45 @@ pub const Menu = struct {
             c.leaf(.label, label);
             c.leafWith(.description, d, &.{ .a11y = .{ .hidden = .on } });
         } else it.leaf(.label, label);
-        if (o.shortcut) |sc| it.leafWith(.shortcut, sc, &.{ .a11y = .{ .hidden = .on } });
+        if (o.shortcut) |sc| it.leaf(.shortcut, sc);
         return it;
     }
-
-    /// 指针不在这一层的任何一项上：忘掉停留（子菜单不再因为停在别处而关）
-    fn settleHover(m: Menu) void {
-        const in = m.g.input();
-        if (m.s.hover_row != 0 and in.hovered != m.s.hover_row and !(in.hovered != 0 and m.el.contains(in.hovered))) m.s.hover_row = 0;
-    }
 };
+
+/// 从离开点到子菜单近边，按水平进度插值出允许的纵向范围；左右翻转共用同一计算。
+fn towardPanel(start: [2]f32, point: [2]f32, panel: [4]f32) bool {
+    if (std.meta.eql(start, point)) return true;
+    const edge = if (panel[0] >= start[0]) panel[0] else panel[0] + panel[2];
+    if (edge == start[0]) return false;
+    const t = (point[0] - start[0]) / (edge - start[0]);
+    if (t < 0 or t > 1) return false;
+    const top = start[1] + t * (panel[1] - start[1]);
+    return point[1] >= top and point[1] <= top + t * panel[3];
+}
+
+/// 高度按视口和锚点换算。显式的 em 或档位上限由调用方决定，侧向子菜单可用整个视口高度。
+fn fitHeight(g: *Gui, el: ui.El(Self), anchor: u64) void {
+    const d = el.node().props;
+    if (d.raw.max_height_em != null or d.layout.max_height != .unset) return;
+    const media = g.core.media;
+    if (!std.math.isFinite(media.viewport_px[1])) return;
+    const height = media.viewport_px[1] / media.scale;
+    var room = height - 16;
+    switch (d.layout.placement) {
+        .left, .left_start, .left_end, .right, .right_start, .right_end => {},
+        else => {
+            const rect = if (el.node().anchor_point) |p| [4]f32{ p[0], p[1], 0, 0 } else g.core.lastRect(anchor) orelse return;
+            room = @max(rect[1] / media.scale, height - (rect[1] + rect[3]) / media.scale) - 14;
+        },
+    }
+    el.patchRoot(&.{ .raw = .{ .max_height_px = @min(d.raw.max_height_px orelse std.math.inf(f32), @max(0, room)) } });
+}
 
 /// 打开弹层后的共同处理：移入焦点、Esc 关闭并还焦点、点外面关闭
 fn begin(g: *Gui, el: ui.El(Self), s: *State, open: *bool, back: u64, was_open: bool, outside_also: u64) Menu {
     const id = el.id();
+    fitHeight(g, el, outside_also);
+    if (!was_open) s.search.reset();
     switch (s.focus_on_open) {
         .none => {},
         .first => g.core.focusFirstIn(id),
@@ -347,7 +449,6 @@ fn begin(g: *Gui, el: ui.El(Self), s: *State, open: *bool, back: u64, was_open: 
     s.count = 0;
     if (!was_open) s.focus_inside = false;
     const result: Menu = .{ .g = g, .el = el, .s = s, .open = open, .trigger = back };
-    result.settleHover();
     // Esc 关闭并回到触发器；点外面关闭（焦点移出去在 end 里看：那时菜单项已经建了）
     if (g.core.takeEscape(id)) {
         result.closeAndReturn();
@@ -364,8 +465,8 @@ pub fn menu(g: *Gui, trigger: ui.Response, o: Props) ?Menu {
     const in = g.input();
     const was_open = open.*;
     if (trigger.clicked) {
-        open.* = !open.*;
-        if (open.*) s.focus_on_open = .first;
+        open.* = if (in.expansion.target == trigger.id) in.expansion.open else !open.*;
+        if (open.*) s.focus_on_open = .first else if (in.expansion.target == trigger.id and s.focus_inside) g.core.requestFocus(trigger.id);
     }
     // 触发器上 ↓ 打开并聚焦第一项、↑ 聚焦最后一项
     if (!open.* and in.focused == trigger.id and in.arrow[1] != 0) {
@@ -375,6 +476,7 @@ pub fn menu(g: *Gui, trigger: ui.Response, o: Props) ?Menu {
     defer placement.markTrigger(g, trigger.id, open.*);
     if (!open.*) {
         s.focus_inside = false;
+        s.search.reset();
         return null;
     }
     const look = ui.lookOf(Look, m);
@@ -400,6 +502,7 @@ pub fn contextMenu(g: *Gui, region: u64, o: Props) ?Menu {
     } else if (in.context_path.len > 0) open.* = false;
     if (!open.*) {
         s.focus_inside = false;
+        s.search.reset();
         return null;
     }
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
@@ -514,7 +617,7 @@ test "菜单：↑↓ 移动到头绕回；空格切换复选项不关菜单；�
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
 }
 
-test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打开、移到别的项 0.25 秒后关；子菜单里执行的项关掉整个菜单" {
+test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打开、移出安全区后关闭；子菜单里执行的项关掉整个菜单" {
     var g = kit.testGui();
     defer g.deinit();
     var d: Demo = .{};
@@ -549,10 +652,10 @@ test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打�
     try h.advance(0.12);
     try h.frame();
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "menu", .part = "submenu" }));
-    // 移到“删除”上：立刻还开着，0.25 秒后关
+    // 移到“删除”上：立刻还开着，宽限到期后关
     try h.hover(.{ .component = "menu", .part = "item", .text = "删除" });
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "menu", .part = "submenu" }));
-    try h.advance(0.3);
+    try h.advance(0.41);
     try h.frame();
     try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "submenu" }));
     // 再打开、点子菜单里的“归档”：整个菜单关掉
@@ -563,6 +666,97 @@ test "子菜单：→ 打开并进入、← 回到那一项；悬停 0.1 秒打�
     try t.expectEqual(@as(u32, 2), d.moved);
     try h.frame();
     try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
+}
+
+test "菜单：首尾定位滚动、同级前缀轮换、定向展开和收起、反向 Tab 离开触发器" {
+    const D = struct {
+        fn build(g: *Gui, _: void) void {
+            _ = g.button("之前", .{});
+            const trigger = g.button("编辑命令", .{});
+            if (g.menu(trigger, .{})) |menu_| {
+                defer menu_.end();
+                _ = menu_.item("不可用", .{ .disabled = true });
+                _ = menu_.item("Export", .{});
+                _ = menu_.item("Export all", .{});
+                if (menu_.sub("分组", .{})) |sub_| {
+                    defer sub_.end();
+                    _ = sub_.item("分组第一项", .{});
+                    if (sub_.sub("二级", .{})) |deep| {
+                        defer deep.end();
+                        _ = deep.item("末级操作", .{});
+                    }
+                    _ = sub_.item("分组末项", .{});
+                }
+                for (0..20) |i| _ = menu_.item(g.fmt("操作 {d}", .{i}), .{});
+                _ = menu_.item("末尾不可用", .{ .disabled = true });
+            }
+            _ = g.button("之后", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, D.build, .{ .width = 500, .height = 220 });
+    try h.frame();
+    const trigger = (try h.get(.{ .component = "button", .text = "编辑命令" })).id();
+    try h.frameWith(.{ .expansion = .{ .target = trigger, .open = true } });
+    try h.frame();
+    const first = (try h.get(.{ .part = "item", .text = "Export" })).id();
+    try std.testing.expectEqual(first, h.input.focused);
+    try h.frameWith(.{ .expansion = .{ .target = trigger, .open = true } });
+    try h.press(.end);
+    try h.frame();
+    const last = try h.get(.{ .part = "item", .text = "操作 19" });
+    const panel = try h.get(.{ .component = "menu", .part = "root" });
+    try std.testing.expectEqual(last.id(), h.input.focused);
+    try std.testing.expect(g.core.scrollOffset(panel.id())[1] > 0);
+    try std.testing.expect(last.box.y >= panel.box.y and last.box.y + last.box.h <= panel.box.y + panel.box.h);
+    try h.press(.home);
+    try h.frame();
+    try std.testing.expectEqual(first, h.input.focused);
+    try h.typeText("e");
+    try h.frame();
+    try std.testing.expectEqual((try h.get(.{ .part = "item", .text = "Export all" })).id(), h.input.focused);
+    try h.typeText("E");
+    try h.frame();
+    try std.testing.expectEqual(first, h.input.focused);
+    const subrow = (try h.get(.{ .part = "item", .text = "分组" })).id();
+    try h.frameWith(.{ .focus = subrow });
+    try h.frameWith(.{ .expansion = .{ .target = subrow, .open = true } });
+    try h.press(.down);
+    try std.testing.expectEqual((try h.get(.{ .part = "item", .text = "操作 0" })).id(), h.input.focused);
+    try h.frameWith(.{ .focus = subrow });
+    try h.press(.right);
+    try h.frame();
+    try h.press(.end);
+    try h.frame();
+    try std.testing.expectEqual((try h.get(.{ .part = "item", .text = "分组末项" })).id(), h.input.focused);
+    try h.press(.up);
+    const inner = h.input.focused;
+    try h.press(.right);
+    try h.frame();
+    try std.testing.expectEqual((try h.get(.{ .part = "item", .text = "末级操作" })).id(), h.input.focused);
+    try h.press(.left);
+    try h.frame();
+    try std.testing.expectEqual(inner, h.input.focused);
+    try std.testing.expectEqual(1, h.count(.{ .part = "submenu" }));
+    try h.frameWith(.{ .expansion = .{ .target = subrow, .open = false } });
+    try h.frame();
+    try std.testing.expectEqual(0, h.count(.{ .part = "submenu" }));
+    try std.testing.expectEqual(1, h.count(.{ .component = "menu", .part = "root" }));
+    try std.testing.expectEqual(subrow, h.input.focused);
+    try h.press(.shift_tab);
+    try h.frame();
+    try std.testing.expectEqual((try h.get(.{ .component = "button", .text = "之前" })).id(), h.input.focused);
+    try std.testing.expectEqual(0, h.count(.{ .component = "menu", .part = "root" }));
+}
+
+test "子菜单安全三角：左右翻转、斜穿兄弟行、反向或越出近边时关闭" {
+    const p: [4]f32 = .{ 100, 10, 90, 120 };
+    try std.testing.expect(towardPanel(.{ 50, 50 }, .{ 75, 70 }, p));
+    try std.testing.expect(!towardPanel(.{ 50, 50 }, .{ 49, 51 }, p));
+    try std.testing.expect(!towardPanel(.{ 50, 50 }, .{ 75, 120 }, p));
+    try std.testing.expect(towardPanel(.{ 240, 50 }, .{ 215, 70 }, p));
+    try std.testing.expect(!towardPanel(.{ 240, 50 }, .{ 245, 60 }, p));
 }
 
 test "右键菜单：在范围里点右键从指针处弹出、聚焦第一项；Esc 关闭、焦点回到原处；菜单键从焦点元素弹出" {

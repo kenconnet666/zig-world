@@ -506,7 +506,8 @@ pub fn main(init: std.process.Init) !void {
                 .accessibility_requested => std.log.info("accessibility client connected, publishing UI changes", .{}),
                 // 读屏的操作当普通输入（设值的文字活到下一次 poll，这一帧里用完）
                 .accessibility_action => |r| switch (r.action) {
-                    .click, .set_expanded => keys.activate = r.target,
+                    .click => keys.activate = r.target,
+                    .set_expanded => |open| keys.expansion = .{ .target = r.target, .open = open },
                     .focus => keys.focus = r.target,
                     .set_value => |v| keys.assign = .{ .target = r.target, .text = v },
                     .set_range => |v| keys.range_assign = .{ .target = r.target, .value = v },

@@ -149,10 +149,10 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
         .size = ui.axisTable(Part, .root, "text", "size", Size),
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
-        .readonly = .{ .@"true" = .{ .root = tf.variants.readonly.@"true".root } },
-        .invalid = .{ .@"true" = .{ .root = tf.variants.invalid.@"true".root } },
+        .readonly = .{ .true = .{ .root = tf.variants.readonly.true.root } },
+        .invalid = .{ .true = .{ .root = tf.variants.invalid.true.root } },
         // 按宽度放：一行、裁掉溢出（收起的标签移出文档流，内核里绝对定位总是相对父节点）
-        .responsive_tags = .{ .@"true" = .{ .tags = .{ .layout = .{ .wrap = .off, .overflow = .clip } } } },
+        .responsive_tags = .{ .true = .{ .tags = .{ .layout = .{ .wrap = .off, .overflow = .clip } } } },
     },
 };
 
@@ -187,6 +187,7 @@ const State = struct {
     tag_row: TagRow = .{},
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.typeahead.deinit(gpa);
         s.search.deinit(gpa);
         s.tag_row.deinit(gpa);
     }
@@ -246,7 +247,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
             st.active = if (current != null and !its[current.?].disabled) current else if (nearestEnabled(T, its, ord, if (last) ord.len else 0, if (last) -1 else 1)) |p| ord[p] else null;
             st.reveal = true;
             st.focus_search = search;
-            st.typeahead.len = 0;
+            st.typeahead.reset();
         }
     };
 
@@ -303,7 +304,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
         // 按字母跳转（搜索框里打字是搜索）：开着时高亮；关着时单选直接选中（同原生 select），多选不动
         if (focus_root and (s.open or !Sel.multiple)) {
             const cur = positionOf(order, if (s.open) s.active else first_selected);
-            if (s.typeahead.find(T, items, order, cur, in.typed, now)) |p| {
+            if (s.typeahead.find(g.gpa(), items, order, cur, in.typed, now)) |p| {
                 if (s.open) {
                     s.active = order[p];
                     s.reveal = true;
@@ -767,4 +768,3 @@ test "多选：responsive_tags 排成一行，放不下的收进 +N（窄的触�
     const plus = try h.get(.{ .component = "tag", .part = "root", .text = g.core.fmt("+{d}", .{4 - visible}) });
     try std.testing.expect(plus.node.props.look.opacity != .hidden);
 }
-

@@ -430,7 +430,9 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     for (nodes, 0..) |node, i| {
         const own = node.props.layout.layer;
         layers[i] = if (own != .unset) own else if (node.parent == core_mod.no_parent) .base else layers[node.parent];
-        has_raised = has_raised or (node.props.raw.raised orelse false);
+        // 同层嵌套的浮层也按排版树顺序绘制与命中：子菜单排到父菜单的全部行之后。
+        has_raised = has_raised or (node.props.raw.raised orelse false) or
+            (node.parent != core_mod.no_parent and Arranged.isOverlayRoot(node.props) and own == layers[node.parent]);
         if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal) {
             if (modal == null or @backingInt(layers[i]) >= @backingInt(layers[modal.?])) modal = @intCast(i);
         }
