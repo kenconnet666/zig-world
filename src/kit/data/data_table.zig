@@ -24,6 +24,7 @@ pub const Part = enum {
     filter_options,
     filter_option,
     filter_clear,
+    resizer,
     body,
     spacer_before,
     spacer_after,
@@ -44,11 +45,20 @@ pub const Column = struct {
     width: ui.Size = .auto,
     /// 指定逻辑像素时覆盖尺寸档位。
     width_px: ?f32 = null,
+    /// 可用列宽的逻辑像素范围。自动列未指定最小宽度时保留 120px。
+    min_width_px: ?f32 = null,
+    max_width_px: ?f32 = null,
+    resizable: ?bool = null,
 };
 
 /// 列定义：行类型的每个字段一个 `?Column`，不写就不显示
 pub fn Columns(comptime Row: type) type {
     return std.enums.EnumFieldStruct(std.meta.FieldEnum(Row), ?Column, @as(?Column, null));
+}
+
+/// 拖过的列按字段保存宽度；null 表示恢复列定义。
+pub fn ColumnWidths(comptime Row: type) type {
+    return std.enums.EnumFieldStruct(std.meta.FieldEnum(Row), ?f32, @as(?f32, null));
 }
 
 pub fn Sort(comptime Row: type) type {
@@ -57,7 +67,7 @@ pub fn Sort(comptime Row: type) type {
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
-        .root = .{ .layout = .{ .direction = .column }, .look = .{ .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .md } }, .a11y = .{ .role = .grid } },
+        .root = .{ .layout = .{ .direction = .column, .min_width = .none, .overflow = .scroll_x }, .look = .{ .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .md } }, .a11y = .{ .role = .grid } },
         .header = .{ .layout = .{ .direction = .row }, .look = .{ .background = .surface_alt }, .text = .{ .weight = .semibold }, .a11y = .{ .role = .row } },
         .header_cell = .{ .layout = .{ .padding = .{ .x = .sm }, .min_height = .control }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .role = .columnheader } },
         .body = .{ .layout = .{ .direction = .column, .min_height = .none, .overflow = .scroll_y } },
@@ -71,13 +81,21 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const spacer: ui.KitDiv = .{ .layout = .{ .shrink = .off }, .a11y = .{ .hidden = .on } };
 
+fn autoMinimum(col: Column) f32 {
+    return @max(0, col.min_width_px orelse @min(120, col.max_width_px orelse std.math.inf(f32)));
+}
+
 fn columnSize(col: Column) ui.KitDiv {
     var d: ui.KitDiv = .{ .layout = .{ .min_width = .none, .overflow = .clip } };
+    d.raw.min_width_px = col.min_width_px;
+    if (col.max_width_px) |max| d.raw.max_width_px = @max(max, col.min_width_px orelse 0);
     if (col.width_px) |width| {
-        d.raw.width_px = @max(0, width);
+        d.raw.width_px = width;
         d.layout.shrink = .off;
-    } else if (col.width == .auto or col.width == .unset) {
+    } else if (col.width == .auto or col.width == .unset or col.width == .fill) {
+        d.raw.width_px = autoMinimum(col);
         d.raw.grow = 1;
+        d.layout.shrink = .off;
     } else {
         d.layout.width = col.width;
         d.layout.shrink = .off;
@@ -100,12 +118,16 @@ pub fn Table(comptime Row: type) type {
             row_height: ?f32 = null,
             viewport: ?f32 = null,
             data_version: ?u64 = null,
+            resizable: ?bool = null,
+            column_widths: ?*ColumnWidths(Row) = null,
         };
         pub const docs = .{
             .columns = "列定义：行类型的每个字段一个可空的 Column",
             .sort = "排序状态（受控）；不传时表格自己记",
             .filters = "各列筛选值，用 set 恢复已保存的条件；不传时表格自己记",
             .filter_match = "自定义每列的匹配，返回 null 时采用该列默认规则",
+            .resizable = "列标题的结束边可以拖动或用左右键调宽，双击恢复列定义",
+            .column_widths = "按字段保存用户调整后的逻辑像素宽度；不传时由组件保存",
             .row_height = "行高（像素）",
             .viewport = "表体最大可见高度（逻辑像素）",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
@@ -117,6 +139,7 @@ pub fn Table(comptime Row: type) type {
             .filter_options = @import("../layout/scroll_area.zig"),
             .filter_option = @import("../input/choice.zig"),
             .filter_clear = @import("../base/button.zig"),
+            .resizer = @import("../layout/resize_handle.zig"),
         };
         pub const managed = .{ .root = .{ .a11y = .{.role} }, .cell = .{ .a11y = .{.role} } };
         pub const Props = ui.PropsOf(@This());
@@ -159,7 +182,15 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     const m = g.resolve(C, o);
     const el = g.open(C, label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     defer el.close();
-    const columns = m.columns orelse Columns(Row){};
+    var columns = m.columns orelse Columns(Row){};
+    const widths = m.column_widths orelse g.state(ColumnWidths(Row), el.id(), .{});
+    inline for (@typeInfo(F).@"enum".field_names) |name| if (@field(columns, name)) |*col| {
+        const override = @field(widths.*, name);
+        const lo = @max(0, col.min_width_px orelse if (override != null) @as(f32, 64) else 0);
+        if (override orelse col.width_px) |w| {
+            if (std.math.isFinite(w)) col.width_px = std.math.clamp(w, lo, @max(lo, col.max_width_px orelse std.math.inf(f32))) else col.width_px = null;
+        }
+    };
     if (editable) edit.bind(g, el.id(), rows, columns);
     var filters = m.filters;
     const sort = m.sort orelse g.state(Sort(Row), el.id(), .{});
@@ -168,6 +199,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     const viewport = @max(0, m.viewport orelse 560);
     el.patchRoot(&.{ .a11y = .{ .label = label, .role = if (editable) .grid else .table } });
 
+    var minimum: f32 = 0;
     const header = el.child(.header, "");
     inline for (@typeInfo(F).@"enum".field_names) |name| {
         if (@field(columns, name)) |col| {
@@ -183,22 +215,45 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
                 if (sort.by == f) div.a11y.description = g.t(if (sort.descending) .sort_descending else .sort_ascending);
             }
             _ = g.key(@backingInt(f));
-            const cell_id = if (col.filter != null) blk: {
-                if (filters == null) filters = g.state(FilterState(Row), el.id(), .{});
+            const can_resize = col.resizable orelse m.resizable orelse false;
+            const cell_id = if (col.filter != null or can_resize) blk: {
+                if (can_resize) div.layout.padding.right = .md;
                 div.layout.align_items = .center;
                 div.a11y.label = col.title;
                 const cell = header.childWith(.header_cell, title, &div);
                 defer cell.close();
                 cell.leafWith(.header_label, title, &.{ .layout = .{ .grow = .on, .min_width = .none }, .text = .{ .truncate = .on }, .input = .{ .follow_parent = .on } });
-                filter.button(g, el, Row, f, rows, col, filters.?, m.data_version);
+                if (col.filter != null) {
+                    if (filters == null) filters = g.state(FilterState(Row), el.id(), .{});
+                    filter.button(g, el, Row, f, rows, col, filters.?, m.data_version);
+                }
+                if (can_resize) {
+                    const w = &@field(widths.*, name);
+                    const lo = @max(0, col.min_width_px orelse 64);
+                    const hi = @max(lo, col.max_width_px orelse std.math.inf(f32));
+                    var effective = if (w.* != null) col.width_px else null;
+                    if (g.key(0xC012).resizeHandle(g.tf(.table_resize_column, &.{col.title}), &effective, el.sub(.resizer, .{ .min = lo, .max = hi }))) {
+                        w.* = effective;
+                        g.core.wakeAt(g.input().time);
+                    }
+                }
                 break :blk cell.id();
             } else header.leafId(.header_cell, title, &div);
+            if (col.width_px) |w| {
+                minimum += w;
+            } else if (col.width == .auto or col.width == .unset or col.width == .fill) {
+                minimum += autoMinimum(col);
+            } else if (g.core.lastRect(cell_id)) |r| {
+                // 档位最终取决于继承的字号与主题，采用排版器测出的逻辑宽度。
+                minimum += r[2] / g.core.media.scale;
+            } else g.core.wakeAt(g.input().time);
             if (col.sortable and g.input().clicked == cell_id) {
                 if (sort.by != f) sort.* = .{ .by = f } else if (!sort.descending) sort.descending = true else sort.* = .{};
                 g.core.wakeAt(g.input().time);
             }
         }
     }
+    header.patchRoot(&.{ .raw = .{ .min_width_px = minimum } });
     header.close();
 
     const query = filter.Query(Row).init(columns, filters, m.filter_match);
@@ -212,7 +267,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
 
     // 表头弹层和搜索框的节点数会变化，表体及其滚动、行焦点始终使用同一个键。
     _ = g.key(0xB0D1);
-    const body = el.childWith(.body, "", &.{ .raw = .{ .max_height_px = viewport } });
+    const body = el.childWith(.body, "", &.{ .raw = .{ .max_height_px = viewport, .min_width_px = minimum } });
     defer body.close();
     if (filters != null) {
         const last = g.state(u64, body.id() ^ 0xF17E2, query.signature);
@@ -401,6 +456,71 @@ test "受控数据表：提交返回稳定行键和类型化字段，拒绝、�
     try h.frameWith(.{ .activate = qty_cell });
     try h.frame();
     try std.testing.expect(h.find(.{ .role = .textbox }) != null);
+}
+
+test "数据表列宽：两倍缩放下拖动和键盘写回逻辑像素，表头与表体同步滚动，双击复位" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, name: []const u8, qty: u16 };
+    const D = struct {
+        widths: ColumnWidths(R) = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            const rows = [_]R{ .{ .id = 1, .name = "框架", .qty = 10 }, .{ .id = 2, .name = "底板", .qty = 20 } };
+            _ = g.dataTable(R, "明细", &rows, .{
+                .columns = .{ .id = .{ .title = "编号", .width_px = 100, .min_width_px = 80, .max_width_px = 140, .filter = .values }, .name = .{ .title = "名称", .min_width_px = 150, .resizable = false }, .qty = .{ .title = "数量", .width_px = 110 } },
+                .resizable = true,
+                .column_widths = &d.widths,
+                .raw = .{ .width_px = 280 },
+            });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 500, .metrics = .{ .scale = 2 } });
+    const t = std.testing;
+    const header: ui.Query = .{ .role = .columnheader };
+    const cell: ui.Query = .{ .component = "data_table", .part = "cell" };
+    const grip: ui.Query = .{ .component = "resize_handle" };
+    try h.frame();
+    try h.frame();
+    const id = (try h.get(.{ .component = "data_table", .part = "root" })).id();
+    try t.expectEqual(@as(usize, 2), h.count(grip));
+    try t.expectEqualStrings("调整“编号”的列宽", (try h.get(grip)).node.props.a11y.label.?);
+    try t.expectApproxEqAbs(@as(f32, 200), (try h.get(header)).box.w, 1);
+    try h.frameWith(.{ .focus = (try h.get(grip)).id() });
+    try h.press(.right);
+    try h.frame();
+    try t.expectEqual(@as(f32, 116), d.widths.id.?);
+    try t.expectEqual((try h.get(header)).box.w, (try h.get(cell)).box.w);
+    try h.pressAt(grip);
+    h.pointer.x += 60;
+    try h.frame();
+    try h.release();
+    try h.frame();
+    try t.expectEqual(@as(f32, 140), d.widths.id.?);
+    try t.expectApproxEqAbs(@as(f32, 280), (try h.get(cell)).box.w, 1);
+    const last_header: ui.Query = .{ .role = .columnheader, .nth = 2 };
+    const last_cell: ui.Query = .{ .component = "data_table", .part = "cell", .nth = 2 };
+    const before = (try h.get(last_header)).box.x;
+    const scroll = g.core.scrollState(id).?;
+    try t.expect(scroll.max[0] >= 240);
+    g.core.scrollTo(id, 0, scroll.max[0]);
+    try h.frame();
+    try t.expect((try h.get(last_header)).box.x < before);
+    try t.expectEqual((try h.get(last_cell)).box.x, (try h.get(last_header)).box.x);
+    g.core.scrollTo(id, 0, 0);
+    try h.frame();
+    try h.doubleClick(grip);
+    try h.frame();
+    try t.expect(d.widths.id == null);
+    try t.expectApproxEqAbs(@as(f32, 200), (try h.get(cell)).box.w, 1);
+
+    d.widths.id = 800;
+    try h.frame();
+    try t.expectEqualStrings("140", (try h.get(grip)).node.props.a11y.value_text.?);
+    try h.frameWith(.{ .focus = (try h.get(grip)).id() });
+    try h.press(.left);
+    try t.expectEqual(@as(f32, 124), d.widths.id.?);
 }
 
 test "可空文字格：直接输入保留连续字符，提交空值带原行键，行数据仍由调用方持有" {

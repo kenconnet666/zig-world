@@ -13,6 +13,6 @@ pub fn render(g: *kit.Gui) void {
     {
         const col = site.column(g);
         defer col.end();
-        site.example(g, "万行订单", "在客户和状态列勾选筛选值，同一列可多选。订单号支持输入关键字，停手 0.3 秒或按 Enter 生效。点列标题排序，筛选条件保持；点面板里的“清除筛选”恢复该列的全部值。", @import("orders.zig"));
+        site.example(g, "万行订单", "在客户和状态列勾选筛选值，同一列可多选。订单号支持输入关键字，停手 0.3 秒或按 Enter 生效。点列标题排序，筛选条件保持；点面板里的“清除筛选”恢复该列的全部值。拖动表头边缘或用左右键调整列宽，双击手柄恢复初始宽度。", @import("orders.zig"));
     }
 }

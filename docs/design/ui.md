@@ -97,6 +97,8 @@ DataTable 的只读和编辑入口都借用行切片。编辑入口的第二个�
 
 列的 `filter` 取 `.values` 自动收集非空值，`.options` 提供值与显示名，`.text` 输入关键字。`FilterState(Row).set` 复制传入的条件，调用方可保存、恢复和清除各列的值。关键字匹配使用 Windows 的语言比较，忽略大小写与重音。`filter_match` 返回 `null` 时采用该列默认规则。查询先筛选原始行号，再稳定排序并取可见区。调用方传 `data_version` 时，应在数据或自定义匹配所依赖的状态变化时递增。
 
+`resizable` 可对整表或单列开启。`column_widths` 借用按字段命名的可空宽度，单位是逻辑像素；写 `null` 可恢复列定义。列宽放不下时，表头和表体跟随同一个横向滚动区，表体单独纵向滚动。
+
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。

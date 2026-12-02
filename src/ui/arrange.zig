@@ -133,7 +133,7 @@ pub const Arranged = struct {
                 while (h.i > 0) {
                     h.i -= 1;
                     const index = h.r.paintIndex(h.i);
-                    if (@max(@intFromEnum(h.r.layers[index]), 1) == h.layer) return index;
+                    if (@max(@backingInt(h.r.layers[index]), 1) == h.layer) return index;
                 }
                 h.layer -= 1;
                 h.i = h.r.boxes.len;
@@ -145,7 +145,7 @@ pub const Arranged = struct {
     /// 模态浮层开着时这个节点能不能参与命中：在模态浮层里，或者在更高的层（对话框上的提示）
     pub fn reachable(r: *const Arranged, nodes: []const core_mod.Node, i: u32) bool {
         const m = r.modal orelse return true;
-        if (@intFromEnum(r.layers[i]) > @intFromEnum(r.layers[m])) return true;
+        if (@backingInt(r.layers[i]) > @backingInt(r.layers[m])) return true;
         var j = i;
         while (true) {
             if (j == m) return true;
@@ -418,7 +418,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         layers[i] = if (own != .unset) own else if (node.parent == core_mod.no_parent) .base else layers[node.parent];
         has_raised = has_raised or (node.props.raw.raised orelse false);
         if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal) {
-            if (modal == null or @intFromEnum(layers[i]) >= @intFromEnum(layers[modal.?])) modal = @intCast(i);
+            if (modal == null or @backingInt(layers[i]) >= @backingInt(layers[modal.?])) modal = @intCast(i);
         }
     }
 
@@ -496,7 +496,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 @as(u64, @as(u32, @bitCast(font_px[i]))) << 32 | @as(u32, @bitCast(control_px[i])),
                 @as(u64, @as(u32, @bitCast(rem_px[i]))) << 32 | @intFromBool(nowrap[i]),
                 @as(u64, @as(u32, @bitCast(ts.size))) << 32 | @as(u32, @bitCast(ts.line_height)),
-                @as(u64, @intFromEnum(ts.weight)) << 8 | @intFromEnum(ts.family),
+                @as(u64, @backingInt(ts.weight)) << 8 | @backingInt(ts.family),
                 if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
                 // 均衡的网格：列数跟着上一帧的宽度变
                 if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
@@ -891,7 +891,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         .height = if (d.raw.height_px) |h| .{ .length = h * m.scale } else if (d.raw.height_em) |e| .{ .length = e * em } else dimension(L.height, sz, m),
     };
     s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else if (d.raw.min_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_height, sz, m) };
-    s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = if (d.raw.max_height_px) |h| .{ .length = h * m.scale } else if (d.raw.max_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_height, sz, m) };
+    s.max_size = .{ .width = if (d.raw.max_width_px) |w| .{ .length = w * m.scale } else if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = if (d.raw.max_height_px) |h| .{ .length = h * m.scale } else if (d.raw.max_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_height, sz, m) };
     s.aspect_ratio = if (d.raw.aspect_ratio) |r| r else switch (L.aspect) {
         .unset => null,
         .square => 1,

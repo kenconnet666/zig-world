@@ -5,6 +5,7 @@ pub const source = @embedFile("orders.zig");
 const Order = struct { id: u32, customer: []const u8, status: []const u8, amount: u32 };
 const State = struct {
     rows: std.ArrayList(Order) = .empty,
+    widths: kit.data_table.ColumnWidths(Order) = .{},
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.rows.deinit(gpa);
     }
@@ -19,6 +20,8 @@ pub fn demo(g: *kit.Gui) void {
     }
     _ = g.dataTable(Order, "订单", s.rows.items, .{
         .columns = .{ .id = .{ .title = "订单号", .width_px = 110, .sortable = true, .filter = .text }, .customer = .{ .title = "客户", .sortable = true, .filter = .values }, .status = .{ .title = "状态", .width_px = 112, .filter = .{ .options = &.{ .{ .value = "待审核" }, .{ .value = "处理中" }, .{ .value = "已完成" } } } }, .amount = .{ .title = "金额", .width_px = 130, .sortable = true } },
+        .resizable = true,
+        .column_widths = &s.widths,
         .row_height = 32,
         .viewport = 320,
         .data_version = 0,
