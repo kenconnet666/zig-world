@@ -82,6 +82,8 @@ pub const command_palette = @import("overlay/command_palette.zig");
 pub const tree_select = @import("input/tree_select.zig");
 pub const drag_handle = @import("base/drag_handle.zig");
 pub const sortable = @import("display/sortable.zig");
+pub const SortableGroup = @import("display/sortable_group.zig").Group;
+pub const SortableMove = @import("display/sortable_group.zig").Move;
 /// 一组 key（复制一份存着）：树的状态、树形选择的多选值
 pub const KeySet = tree.KeySet;
 /// 标签输入的值：文字由列表持有（`g.tagsInput`）
@@ -124,7 +126,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -196,6 +198,10 @@ pub const zh_cn: Lang = .init(.{
     .sortable_moved = "{0} 移到第 {1} 位，共 {2} 项",
     .sortable_dropped = "已放下 {0}，在第 {1} 位，共 {2} 项",
     .sortable_cancelled = "已取消，{0} 回到第 {1} 位",
+    .sortable_group_instructions = "空格拿起，沿列表方向调整位置，垂直于列表的方向键换组，空格放下，Esc 取消",
+    .sortable_group_over = "{0} 的目标是{1}第 {2} 位",
+    .sortable_group_requested = "已请求将{0}放到{1}第 {2} 位",
+    .sortable_empty_group = "可拖到这里",
 });
 
 pub const en_us: Lang = .init(.{
@@ -267,6 +273,10 @@ pub const en_us: Lang = .init(.{
     .sortable_moved = "{0} moved to position {1} of {2}",
     .sortable_dropped = "Dropped {0}, position {1} of {2}",
     .sortable_cancelled = "Cancelled, {0} returned to position {1}",
+    .sortable_group_instructions = "Press Space to pick up, use arrows along the list to choose a position and perpendicular arrows to change lists, Space to drop, Escape to cancel",
+    .sortable_group_over = "{0} targets {1}, position {2}",
+    .sortable_group_requested = "Requested moving {0} to {1}, position {2}",
+    .sortable_empty_group = "Drop items here",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -377,6 +387,7 @@ pub const Gui = struct {
     pub const treeSelect = @import("input/tree_select.zig").treeSelect;
     pub const dragHandle = @import("base/drag_handle.zig").dragHandle;
     pub const sortable = @import("display/sortable.zig").sortable;
+    pub const sortableGroup = @import("display/sortable_group.zig").sortableGroup;
     pub const toolbar = @import("navigation/toolbar.zig").toolbar;
     pub const statusDot = @import("base/status_dot.zig").statusDot;
     pub const statusBadge = @import("base/badge.zig").statusBadge;
@@ -567,6 +578,7 @@ test {
     _ = tree_select;
     _ = drag_handle;
     _ = sortable;
+    _ = @import("display/sortable_group.zig");
     _ = toolbar;
     _ = breadcrumbs;
     _ = steps;

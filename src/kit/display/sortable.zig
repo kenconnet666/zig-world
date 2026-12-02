@@ -1,5 +1,5 @@
 //! 可拖动排序的列表：每项前有一个把手（DragHandle），拖动或用键盘改变顺序，直接改调用方的切片。对照 vue-tsx-pro display/list/Sortable
-//! 和 utils/dom/sortable.ts（单列；分组拖动是看板 KanbanBoard 的事）。
+//! 和 utils/dom/sortable.ts（单列表；跨列表的受控接口见 sortable_group.zig）。
 //!
 //!   const Tasks = struct {
 //!       pub fn key(t: *const Task) []const u8 { return t.id; }
@@ -21,7 +21,7 @@
 //! 外观同对面：项是浅描边的表面（圆角 md）、竖排时占满宽、横排时不收缩，间距 xs；把手的点击区域至少 1.75em。
 //! 列表自己不滚动：项多时在外面包 ScrollArea。disabled 时把手不可用，列表照常显示。
 //!
-//! 和 vue-tsx-pro 的不同：取数据的函数放在编译期的命名空间里；直接重排调用方的切片（不是写回新数组）；内容写在迭代器的行里。
+//! 单列表就地重排切片；需要跨列表、校验或延迟写回时用 g.sortableGroup，见 sortable_group.zig。两种接口共用行与把手的配方。
 //! 指针进入滚动区边缘时持续滚动；换位和松手按 120ms 缓动，系统要求减少动效时直接到位。
 //! 操作期间调用方插删、调序或换轴时采用新数据并结束旧操作。当前界面按从左到右排版。
 const std = @import("std");
@@ -41,6 +41,9 @@ pub const Part = enum {
     content,
     /// 读屏播报（看不见）
     announce,
+    /// 分组拖放的插入线
+    drop_marker,
+    empty,
     pub const component = "sortable";
 };
 
@@ -76,6 +79,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 把手的点击区域：max(1.75em, 24px)
         .handle = .{ .raw = .{ .width_em = 1.75, .height_em = 1.75, .min_width_px = 24, .min_height_px = 24 } },
         .content = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none } },
+        .empty = .{ .layout = .{ .padding = .{ .all = .sm } }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm } },
+        .drop_marker = .{ .layout = .{ .position = .absolute }, .look = .{ .background = .accent }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .announce = .{ .layout = .{ .position = .absolute, .overflow = .clip }, .a11y = .{ .live = .assertive }, .raw = .{ .width_px = 0, .height_px = 0 } },
     },
     .variants = .{
@@ -117,7 +122,7 @@ const RowState = struct {
 };
 
 /// 最近可滚祖先的可见范围、同轴上所有祖先的累计滚动量（物理像素）。
-const Scroll = struct {
+pub const Scroll = struct {
     id: u64 = 0,
     offset: f32 = 0,
     max: f32 = 0,
@@ -153,7 +158,80 @@ const State = struct {
     }
 };
 
-fn hashKey(key: []const u8) u64 {
+pub fn scrollContext(g: *Gui, index: u32, horizontal: bool) Scroll {
+    const core = &g.core;
+    const axis: usize = @intFromBool(!horizontal);
+    var result: Scroll = .{ .high = core.media.viewport_px[axis], .cross_high = core.media.viewport_px[1 - axis] };
+    var i = index;
+    while (i != ui.no_parent) {
+        const n = core.nodes.items[i];
+        if (ui.Arranged.scrollAxes(n.props)[axis]) {
+            if (core.scrollState(n.id)) |sc| {
+                result.total += sc.offset[axis];
+                if (result.id == 0 and sc.max[axis] > 0) {
+                    result.id = n.id;
+                    result.offset = sc.offset[axis];
+                    result.max = sc.max[axis];
+                }
+            }
+        }
+        if (result.id != 0 and ui.Arranged.clipsChildren(n.props)) {
+            if (core.lastRect(n.id)) |r| {
+                result.low = @max(result.low, r[axis]);
+                result.high = @min(result.high, r[axis] + r[axis + 2]);
+                result.cross_low = @max(result.cross_low, r[1 - axis]);
+                result.cross_high = @min(result.cross_high, r[1 - axis] + r[3 - axis]);
+            }
+        }
+        if (ui.Arranged.isOverlayRoot(n.props)) break;
+        i = n.parent;
+    }
+    return result;
+}
+
+/// 按经过的时间滚，速度从边缘内 40 逻辑像素处的零逐渐升到每秒 960 像素。
+pub fn edgeScroll(sc: Scroll, g: *Gui, horizontal: bool, previous: *f64) f32 {
+    const now = g.input().time;
+    const dt: f32 = @floatCast(std.math.clamp(now - previous.*, 0, 1.0 / 30.0));
+    previous.* = now;
+    if (sc.id == 0 or sc.high <= sc.low) return sc.total;
+    const axis: u1 = @intFromBool(!horizontal);
+    const pointer = g.input().pointer;
+    if (pointer[1 - axis] < sc.cross_low or pointer[1 - axis] > sc.cross_high) return sc.total;
+    const scale = g.core.media.scale;
+    const edge = @min(40 * scale, (sc.high - sc.low) / 2);
+    const at = pointer[axis];
+    const speed = std.math.clamp((at - (sc.high - edge)) / edge, 0, 1) - std.math.clamp((sc.low + edge - at) / edge, 0, 1);
+    if (speed == 0 or (speed < 0 and sc.offset <= 0) or (speed > 0 and sc.offset >= sc.max)) return sc.total;
+    const offset = std.math.clamp(sc.offset + speed * 960 * scale * dt, 0, sc.max);
+    g.core.scrollTo(sc.id, axis, offset);
+    g.core.wakeAt(now);
+    return sc.total + offset - sc.offset;
+}
+
+pub const ListView = struct { el: ui.El(Component), disabled: bool, horizontal: bool };
+
+pub fn openList(g: *Gui, label: []const u8, o: Props) ListView {
+    const m = g.resolve(Component, o);
+    const el = g.open(Component, label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    el.patchRoot(&.{ .a11y = .{ .label = label } });
+    return .{ .el = el, .disabled = m.disabled orelse false, .horizontal = m.orientation == .horizontal };
+}
+
+pub const ItemView = struct { li: ui.El(Component), handle: u64, content: ui.El(Component) };
+
+pub fn openItem(g: *Gui, el: ui.El(Component), key: u64, label: []const u8, disabled: bool, active: bool, shift: f32, horizontal: bool, instructions: kit.Msg) ItemView {
+    _ = g.core.key(key);
+    var d: ui.KitDiv = if (active) active_item else .{};
+    if (active) d.raw.raised = true;
+    if (shift != 0) d.raw.translate_px = if (horizontal) .{ shift, 0 } else .{ 0, shift };
+    const li = el.childWith(.item, "", &d);
+    const hp = el.sub(.handle, .{ .disabled = disabled, .pressed = active, .description = g.t(instructions) });
+    const h = drag_handle.dragHandle(g, g.tf(.sortable_handle, &.{label}), hp);
+    return .{ .li = li, .handle = h.id, .content = li.child(.content, "") };
+}
+
+pub fn hashKey(key: []const u8) u64 {
     const hash = std.hash.Wyhash.hash(0x5027, key);
     return if (hash == 0) 1 else hash;
 }
@@ -327,59 +405,6 @@ pub fn Sortable(comptime T: type, comptime A: type) type {
             self.offset = (me.start + delta - natural) / self.g.core.media.scale;
         }
 
-        fn scrollContext(self: *Self) Scroll {
-            const core = &self.g.core;
-            const axis: usize = @intFromBool(!self.horizontal);
-            var result: Scroll = .{ .high = core.media.viewport_px[axis], .cross_high = core.media.viewport_px[1 - axis] };
-            var i = self.el.index;
-            while (i != ui.no_parent) {
-                const n = core.nodes.items[i];
-                if (ui.Arranged.scrollAxes(n.props)[axis]) {
-                    if (core.scrollState(n.id)) |sc| {
-                        result.total += sc.offset[axis];
-                        if (result.id == 0 and sc.max[axis] > 0) {
-                            result.id = n.id;
-                            result.offset = sc.offset[axis];
-                            result.max = sc.max[axis];
-                        }
-                    }
-                }
-                if (result.id != 0 and ui.Arranged.clipsChildren(n.props)) {
-                    if (core.lastRect(n.id)) |r| {
-                        result.low = @max(result.low, r[axis]);
-                        result.high = @min(result.high, r[axis] + r[axis + 2]);
-                        result.cross_low = @max(result.cross_low, r[1 - axis]);
-                        result.cross_high = @min(result.cross_high, r[1 - axis] + r[3 - axis]);
-                    }
-                }
-                if (ui.Arranged.isOverlayRoot(n.props)) break;
-                i = n.parent;
-            }
-            return result;
-        }
-
-        /// 按经过的时间滚，速度从边缘内 40 逻辑像素处的零逐渐升到每秒 960 像素。
-        fn edgeScroll(self: *Self) f32 {
-            const sc = self.scrollContext();
-            const s = self.s;
-            const now = self.g.input().time;
-            const dt: f32 = @floatCast(std.math.clamp(now - s.scroll_time, 0, 1.0 / 30.0));
-            s.scroll_time = now;
-            if (sc.id == 0 or sc.high <= sc.low) return sc.total;
-            const axis: u1 = @intFromBool(!self.horizontal);
-            const pointer = self.g.input().pointer;
-            if (pointer[1 - axis] < sc.cross_low or pointer[1 - axis] > sc.cross_high) return sc.total;
-            const scale = self.g.core.media.scale;
-            const edge = @min(40 * scale, (sc.high - sc.low) / 2);
-            const at = pointer[axis];
-            const speed = std.math.clamp((at - (sc.high - edge)) / edge, 0, 1) - std.math.clamp((sc.low + edge - at) / edge, 0, 1);
-            if (speed == 0 or (speed < 0 and sc.offset <= 0) or (speed > 0 and sc.offset >= sc.max)) return sc.total;
-            const offset = std.math.clamp(sc.offset + speed * 960 * scale * dt, 0, sc.max);
-            self.g.core.scrollTo(sc.id, axis, offset);
-            self.g.core.wakeAt(now);
-            return sc.total + offset - sc.offset;
-        }
-
         fn input(self: *Self) void {
             const g = self.g;
             const s = self.s;
@@ -403,7 +428,7 @@ pub fn Sortable(comptime T: type, comptime A: type) type {
                         s.pending = s.rows.items[i].key;
                         s.press = in.pointer;
                         s.press_shift = s.rows.items[i].shift * scale;
-                        s.press_scroll = self.scrollContext().total;
+                        s.press_scroll = scrollContext(g, self.el.index, self.horizontal).total;
                         s.scroll_time = in.time;
                     }
                 }
@@ -415,7 +440,8 @@ pub fn Sortable(comptime T: type, comptime A: type) type {
                     const delta = in.pointer[axis] - s.press[axis];
                     if (s.active == 0 and @abs(delta) > 3 * scale) self.grab(held.?, true);
                     if (s.active != 0 and s.by_pointer) {
-                        const scroll = self.edgeScroll() - s.press_scroll;
+                        const sc = scrollContext(g, self.el.index, self.horizontal);
+                        const scroll = edgeScroll(sc, g, self.horizontal, &s.scroll_time) - s.press_scroll;
                         self.dragTo(delta + scroll + s.press_shift);
                     }
                 } else {
@@ -474,22 +500,14 @@ pub fn Sortable(comptime T: type, comptime A: type) type {
             const state = &s.rows.items[i];
             const hash = state.key;
             const active = s.active == hash;
-            _ = g.core.key(hash);
-            var d: ui.KitDiv = if (active) active_item else .{};
-            if (active) d.raw.raised = true;
             if (active and s.by_pointer) {
                 state.shift = self.offset;
                 state.anim_from = 0;
             } else state.shift = state.displacement(g);
-            if (state.shift != 0) d.raw.translate_px = if (self.horizontal) .{ state.shift, 0 } else .{ 0, state.shift };
-            const li = self.el.childWith(.item, "", &d);
-            const label = labelOf(item);
-            const hp = self.el.sub(.handle, .{ .disabled = self.disabled, .pressed = active, .description = g.t(.sortable_instructions) });
-            const h = drag_handle.dragHandle(g, g.tf(.sortable_handle, &.{label}), hp);
-            state.item = li.id();
-            state.handle = h.id;
-            const content = li.child(.content, "");
-            return .{ .list = self, .index = i, .item = item, .active = active, .li = li, .content = content, .mark = g.core.nodes.items.len };
+            const view = openItem(g, self.el, hash, labelOf(item), self.disabled, active, state.shift, self.horizontal, .sortable_instructions);
+            state.item = view.li.id();
+            state.handle = view.handle;
+            return .{ .list = self, .index = i, .item = item, .active = active, .li = view.li, .content = view.content, .mark = g.core.nodes.items.len };
         }
 
         pub fn end(self: *Self) void {
@@ -504,11 +522,10 @@ pub fn Sortable(comptime T: type, comptime A: type) type {
 }
 
 pub fn sortable(g: *Gui, comptime T: type, comptime A: type, label: []const u8, items: []T, o: Props) Sortable(T, A) {
-    const m = g.resolve(@This(), o);
-    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
-    el.patchRoot(&.{ .a11y = .{ .label = label } });
+    const view = openList(g, label, o);
+    const el = view.el;
     const s = g.state(State, el.id() ^ 0x5027_AB1E, .{});
-    var self: Sortable(T, A) = .{ .g = g, .el = el, .items = items, .s = s, .disabled = m.disabled orelse false, .horizontal = (m.orientation orelse .vertical) == .horizontal };
+    var self: Sortable(T, A) = .{ .g = g, .el = el, .items = items, .s = s, .disabled = view.disabled, .horizontal = view.horizontal };
     self.syncRows();
     self.input();
     if (s.active != 0) _ = g.core.takeEscape(el.id());
