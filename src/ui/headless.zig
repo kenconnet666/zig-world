@@ -266,6 +266,14 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             try h.frame();
         }
 
+        /// 在同一位置连续按下、松开两次；第一击改变排版时，第二击仍落在原坐标。
+        pub fn doubleClick(h: *Self, q: Query) !void {
+            try h.click(q);
+            h.pointer.down = true;
+            try h.frame();
+            try h.release();
+        }
+
         /// 在节点中心点右键（松开时弹右键菜单）：一帧
         pub fn rightClick(h: *Self, q: Query) !void {
             const f = try h.get(q);

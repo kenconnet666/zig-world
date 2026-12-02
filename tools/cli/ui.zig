@@ -32,6 +32,7 @@ const Common = struct {
     press: ?[]const u8 = null,
     focus: ?[]const u8 = null,
     click: ?[]const u8 = null,
+    double_click: ?[]const u8 = null,
     time: f64 = 0,
     fixed_text: bool = false,
     dark: bool = false,
@@ -47,6 +48,7 @@ const common_docs = .{
     .press = "在这个节点上按住主按钮（查询；看按下的样子、波纹）",
     .focus = "键盘焦点移到这个节点（查询；画焦点环）",
     .click = "先点一下这个节点再看（查询；展开代码、切换页面这类）",
+    .double_click = "在节点中心双击后再看（查询；打开树节点或在文字框中选词）",
     .time = "交互之后再过多少秒（看过渡、波纹、延迟出现的转圈）",
     .fixed_text = "用定宽的假文字排版（同无头测试，结果确定；默认用系统字体）",
     .dark = "暗色主题（没给 --theme 时；主题文件里写 scheme）",
@@ -476,6 +478,11 @@ const Scene = struct {
         if (o.click) |q| {
             _ = try s.get(c, q);
             try s.h.click(try parseQuery(q));
+            try s.h.frame();
+        }
+        if (o.double_click) |q| {
+            _ = try s.get(c, q);
+            try s.h.doubleClick(try parseQuery(q));
             try s.h.frame();
         }
         if (o.focus) |q| try s.h.frameWith(.{ .focus = (try s.get(c, q)).id() });
