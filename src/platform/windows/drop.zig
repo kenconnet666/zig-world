@@ -27,7 +27,7 @@ pub const DropTarget = struct {
     /// 交给系统的 COM 对象就是这个字段的地址（回调里用 @fieldParentPtr 找回整个结构，不依赖字段顺序）
     com: win.IUnknownHeader(win.IDropTargetVtbl) = .{ .vtbl = &vtbl },
     refs: u32 = 1,
-    effect: std.atomic.Value(u8) = .init(@intFromEnum(root.DropEffect.none)),
+    effect: std.atomic.Value(u8) = .init(@backingInt(root.DropEffect.none)),
     kind: u8 = 0,
     last_x: i32 = std.math.minInt(i32),
     last_y: i32 = std.math.minInt(i32),
@@ -45,7 +45,7 @@ pub const DropTarget = struct {
     };
 
     pub fn setEffect(self: *DropTarget, e: root.DropEffect) void {
-        self.effect.store(@intFromEnum(e), .release);
+        self.effect.store(@backingInt(e), .release);
     }
 
     fn of(p: *anyopaque) *DropTarget {
@@ -83,7 +83,7 @@ pub const DropTarget = struct {
     }
 
     fn currentEffect(self: *DropTarget) win.DWORD {
-        return switch (@as(root.DropEffect, @enumFromInt(self.effect.load(.acquire)))) {
+        return switch (@as(root.DropEffect, @fromBackingInt(@intCast(self.effect.load(.acquire))))) {
             .none => win.DROPEFFECT_NONE,
             .copy => win.DROPEFFECT_COPY,
             .move => win.DROPEFFECT_MOVE,
@@ -100,7 +100,7 @@ pub const DropTarget = struct {
             return win.S_OK;
         };
         // DragKind 的标签是 u1，先放宽再加
-        self.kind = @as(u8, @intFromEnum(k)) + 1;
+        self.kind = @as(u8, @backingInt(k)) + 1;
         self.last_x = pt.x;
         self.last_y = pt.y;
         const p = self.sink.toClient(self.sink.ctx, pt.x, pt.y);
@@ -143,7 +143,7 @@ pub const DropTarget = struct {
             self.sink.emit(self.sink.ctx, .drag_left);
             return win.S_OK;
         }
-        const kind: root.DragKind = @enumFromInt(k - 1);
+        const kind: root.DragKind = @fromBackingInt(@intCast(k - 1));
         const text = readData(self.gpa, data, kind) orelse {
             effect.* = win.DROPEFFECT_NONE;
             self.sink.emit(self.sink.ctx, .drag_left);
