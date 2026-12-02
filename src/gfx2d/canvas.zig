@@ -193,6 +193,9 @@ pub const Canvas = struct {
     /// 描好边的矢量图标在路径库里的 id：键是图标数据的内容散列和线宽（不用地址：热重载的插件卸掉后新版装在同一地址）。
     /// 空路径存 null，不再重描
     vectors: std.AutoHashMapUnmanaged(u64, ?outline.OutlineId) = .empty,
+    /// 路径库的预算（字节）：每帧开始时超过就整体清空，这一帧画到的再重新加（只留下还在用的字形、图标）。
+    /// 默认 32 MB：界面常用的几千个字形加图标远在这之下，超了多半是翻过大量不同的字（日志、多语言文档）
+    outline_budget: usize = 32 << 20,
 
     pub fn init(gpa: std.mem.Allocator) Canvas {
         return .{ .gpa = gpa, .outlines = .init(gpa) };
@@ -215,6 +218,10 @@ pub const Canvas = struct {
         c.scale = 1;
         c.size = .{ @floatFromInt(width), @floatFromInt(height) };
         c.out_of_memory = false;
+        if (c.outlines.bytes() > c.outline_budget) {
+            c.outlines.reset();
+            c.vectors.clearRetainingCapacity();
+        }
     }
 
     pub fn drawList(c: *const Canvas) DrawList {
@@ -512,6 +519,23 @@ fn finite(v: Vec2) bool {
 }
 
 const testing = std.testing;
+
+test "画布：路径库超预算时下一帧整体清空、代数加一，画到的图标重新加回来" {
+    var c: Canvas = .init(testing.allocator);
+    defer c.deinit();
+    const v: vector_mod.Vector = .{ .size = 24, .cmds = &.{ .{ .move = .{ 2, 2 } }, .{ .line = .{ 22, 22 } } } };
+    c.begin(100, 100);
+    c.vector(&v, Rect.xywh(0, 0, 24, 24), 2, Color.srgb(255, 255, 255, 1), 0);
+    const used = c.outlines.bytes();
+    try testing.expect(used > 0);
+    c.outline_budget = used - 1;
+    c.begin(100, 100);
+    try testing.expectEqual(@as(u32, 1), c.outlines.generation);
+    try testing.expectEqual(@as(usize, 0), c.outlines.bytes());
+    c.vector(&v, Rect.xywh(0, 0, 24, 24), 2, Color.srgb(255, 255, 255, 1), 0);
+    try testing.expectEqual(used, c.outlines.bytes());
+    try testing.expectEqual(@as(usize, 1), c.prims.items.len);
+}
 
 test "画布：缩放绕支点叠加平移，缩放圆角和路径，保留外层裁剪" {
     var c: Canvas = .init(testing.allocator);

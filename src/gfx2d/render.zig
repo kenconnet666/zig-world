@@ -30,6 +30,14 @@ const GrowBuffer = struct {
         return .{ .buffer = try .init(dev, .{ .size = size, .memory = .upload, .name = name }), .name = name };
     }
 
+    /// 路径库清空重来了：换一块同样大的新缓冲从头写（在飞的帧还在读旧的，不能原地覆盖）
+    fn restart(g: *GrowBuffer, dev: *gpu.Device, frames: *gpu.FrameLoop) gpu.Error!void {
+        const fresh: gpu.Buffer = try .init(dev, .{ .size = g.buffer.size, .memory = .upload, .name = g.name });
+        frames.retire(dev, .{ .buffer = g.buffer });
+        g.buffer = fresh;
+        g.synced = 0;
+    }
+
     /// 把 data 里还没同步的尾部写进去；放不下就换大的（旧的等用到它的帧做完再销毁）
     fn sync(g: *GrowBuffer, dev: *gpu.Device, frames: *gpu.FrameLoop, comptime T: type, data: []const T) gpu.Error!void {
         if (data.len <= g.synced) return;
@@ -55,6 +63,8 @@ pub const Renderer = struct {
     /// 位图用的线性、夹边采样器和它在 bindless 表里的下标
     sampler: gpu.vk.Sampler,
     sampler_index: u32,
+    /// 同步到哪一代路径库（代数变了就换新缓冲从头同步）
+    outline_generation: u32 = 0,
 
     pub const Options = struct {
         /// 颜色附件格式（交换链是 B8G8R8A8_SRGB：着色器输出线性颜色）
@@ -95,6 +105,11 @@ pub const Renderer = struct {
 
     /// 画一份绘制列表（调用前先 `frame.beginRendering`）。路径数据从 outlines 同步新增的部分
     pub fn draw(r: *Renderer, dev: *gpu.Device, frames: *gpu.FrameLoop, frame: *gpu.Frame, outlines: *const OutlineStore, list: canvas.DrawList) gpu.Error!void {
+        if (outlines.generation != r.outline_generation) {
+            try r.curves.restart(dev, frames);
+            try r.words.restart(dev, frames);
+            r.outline_generation = outlines.generation;
+        }
         try r.curves.sync(dev, frames, f32, outlines.curves.items);
         try r.words.sync(dev, frames, u32, outlines.words.items);
         if (list.prims.len == 0) return;

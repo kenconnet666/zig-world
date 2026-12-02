@@ -1,6 +1,8 @@
 //! 路径的 GPU 数据（Slug 算法，Eric Lengyel，MIT / Apache-2.0，专利已捐给公有领域；参考实现 C:\code\refs\Slug）：
 //! 曲线表（每条曲线 6 个 float）和每条路径的条带记录（格式见 canvas.slang 的 `pathCoverage`）。
-//! 只追加不删除：字形、图标加进来一次，之后每帧直接引用；渲染器每帧把新追加的尾部同步到 GPU。
+//! 只追加：字形、图标加进来一次，之后每帧直接引用；渲染器每帧把新追加的尾部同步到 GPU。
+//! 超过预算时整体清空、代数加一（`reset`）：用路径的一方（画布的图标表、文字后端的字形表）按代数判断 id 失效、画到时重新加，
+//! 等于只留下还在用的；渲染器看到代数变了换新的 GPU 缓冲（旧的等在飞的帧用完再销毁）。
 //! 移植自 world_engine `crates/canvas/src/outline.rs`。
 const std = @import("std");
 const path = @import("path.zig");
@@ -22,9 +24,23 @@ pub const OutlineStore = struct {
     /// 每条曲线 6 个 float：p1 p2 p3
     curves: std.ArrayList(f32) = .empty,
     words: std.ArrayList(u32) = .empty,
+    /// 清空过几次：之前发出的 OutlineId 只在同一代里有效
+    generation: u32 = 0,
 
     pub fn init(gpa: std.mem.Allocator) OutlineStore {
         return .{ .gpa = gpa };
+    }
+
+    /// 曲线表和条带记录一共多少字节（GPU 上也是这么多）
+    pub fn bytes(s: *const OutlineStore) usize {
+        return s.curves.items.len * @sizeOf(f32) + s.words.items.len * @sizeOf(u32);
+    }
+
+    /// 全部清掉、代数加一（保留容量）
+    pub fn reset(s: *OutlineStore) void {
+        s.curves.clearRetainingCapacity();
+        s.words.clearRetainingCapacity();
+        s.generation +%= 1;
     }
 
     pub fn deinit(s: *OutlineStore) void {

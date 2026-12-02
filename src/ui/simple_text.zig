@@ -47,6 +47,8 @@ const Glyph = struct {
     /// 轮廓在画布路径库里的 id（空字形没有）；还没加进去时 loaded 为 false
     outline: ?gfx2d.OutlineId = null,
     loaded: bool = false,
+    /// 加进去时路径库的代数：路径库超预算清空过（代数变了）就重新加
+    generation: u32 = 0,
     /// 前进宽度占 em 的比例
     advance_em: f32,
 };
@@ -217,8 +219,10 @@ pub const SimpleText = struct {
             const g = s.glyphFor(cp, slot) orelse continue;
             const f = s.library.face(g.key.face).?;
             const k = font_px / @as(f32, @floatFromInt(f.metrics.units_per_em));
-            if (!g.glyph.loaded) {
+            if (!g.glyph.loaded or g.glyph.generation != canvas.outlines.generation) {
                 g.glyph.loaded = true;
+                g.glyph.generation = canvas.outlines.generation;
+                g.glyph.outline = null;
                 s.builder.reset();
                 const glyf = text.Glyf.init(&f.font, f.metrics) catch null;
                 if (glyf) |gl| {
