@@ -65,6 +65,7 @@ pub const choice = @import("input/choice.zig");
 pub const field = @import("input/field.zig");
 pub const slider = @import("input/slider.zig");
 pub const select = @import("input/select.zig");
+pub const listbox = @import("input/listbox.zig");
 pub const textarea = @import("input/textarea.zig");
 pub const number_field = @import("input/number_field.zig");
 pub const toggle_group = @import("input/toggle_group.zig");
@@ -80,7 +81,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar, breadcrumbs, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, textarea, textarea.Count, number_field, toggle_group, toolbar, breadcrumbs, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -297,6 +298,8 @@ pub const Gui = struct {
     pub const slider = @import("input/slider.zig").slider;
     pub const select = @import("input/select.zig").select;
     pub const multiSelect = @import("input/select.zig").multiSelect;
+    pub const listbox = @import("input/listbox.zig").listbox;
+    pub const multiListbox = @import("input/listbox.zig").multiListbox;
     pub const textarea = @import("input/textarea.zig").textarea;
     pub const characterCount = @import("input/textarea.zig").characterCount;
     pub const numberField = @import("input/number_field.zig").numberField;
@@ -444,6 +447,7 @@ test {
     _ = indicator;
     _ = user_button;
     _ = tree;
+    _ = listbox;
     _ = loading_overlay;
     _ = loading_bar;
     _ = link;

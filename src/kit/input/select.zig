@@ -36,6 +36,7 @@ const tag_mod = @import("../base/tag.zig");
 const text_field = @import("text_field.zig");
 const field_mod = @import("field.zig");
 const options = @import("options.zig");
+const listbox = @import("listbox.zig");
 const Option = options.Option;
 const Value = options.Value;
 const displayOrder = options.displayOrder;
@@ -57,14 +58,6 @@ pub const Part = enum {
     panel,
     header,
     search,
-    list,
-    group_label,
-    option,
-    option_icon,
-    option_content,
-    option_label,
-    option_description,
-    check,
     pub const component = "select";
 };
 
@@ -125,17 +118,6 @@ const shell = blk: {
     break :blk d;
 };
 
-/// 列表里的一行（同对面 itemStyles.row）：不能聚焦，按下时焦点留在触发框上
-const row: ui.KitDiv = .{
-    .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .width = .fill, .min_height = .control, .padding = .{ .y = .xs, .x = .sm } },
-    .look = .{ .radius = .{ .all = .sm }, .foreground = .text },
-    .text = .{ .line_height = .normal },
-    .input = .{ .cursor = .pointer },
-    .a11y = .{ .role = .option },
-    .motion = .{ .transition = .colors, .duration = .fast },
-    .states = .{ .selected = .{ .foreground = .accent_text }, .disabled = .{ .opacity = .disabled } },
-};
-
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = shell,
@@ -162,19 +144,6 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .header = .{ .layout = .{ .direction = .column, .shrink = .off, .padding = .{ .all = .xs } }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } } },
         // 搜索框是浅色底的 TextField（对面 variant soft）
         .search = .{},
-        .list = .{
-            .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .overflow = .scroll_y, .padding = .{ .all = .xs } },
-            .a11y = .{ .role = .listbox },
-        },
-        // 分组标题：小一号、次要色、中等字重（组名只是视觉上的，读屏不念）
-        .group_label = .{ .layout = .{ .padding = .{ .top = .sm, .bottom = .xs, .x = .sm } }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm, .weight = .medium }, .a11y = .{ .hidden = .on } },
-        .option = row,
-        .option_icon = icon_mod.box,
-        .option_content = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none } },
-        .option_label = .{ .layout = .{ .min_width = .none, .overflow = .clip }, .text = .{ .wrap = .off } },
-        .option_description = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm } },
-        // 已选的勾：没选中时只占位
-        .check = icon_mod.box,
     },
     .variants = .{
         .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
@@ -427,17 +396,25 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
                 s.reveal = true;
             }
         }
+        // 列表是嵌在弹层里的 Listbox（同对面：下拉列表和 Listbox 是同一个列表，主题里改 listbox 两处一起变）：
+        // 不自己限高（弹层限）、不接焦点（焦点在触发框上）
         _ = g.core.key(0x115);
-        const list = panel.child(.list, label);
+        const lm = g.resolve(listbox, .{});
+        const list = g.open(listbox, label, &lm, g.recipeParts(@TypeOf(listbox.recipe), &listbox.recipe, .{}));
         defer list.close();
-        list.patchRoot(&.{ .a11y = .{ .label = label } });
+        list.patchRoot(&.{
+            .layout = .{ .grow = .on, .min_height = .none },
+            .input = .{ .focusable = .off, .focus_on_press = .off },
+            .a11y = .{ .label = label },
+            .raw = .{ .max_height_px = 1e6 },
+        });
         s.list = list.id();
         if (order.len == 0) {
             const msg = if (s.search.items.len > 0) g.t(.select_no_match) else m.empty orelse g.t(.empty);
             g.empty(.{ .size = .sm, .title = msg }).end();
         }
         // 先建各行，指针动了就按悬停改高亮，最后给高亮的那一行加底色
-        const rows = a.alloc(ui.El(Self), order.len) catch @panic("OOM");
+        const rows = a.alloc(ui.El(listbox), order.len) catch @panic("OOM");
         const moved = in.pointer[0] != s.pointer[0] or in.pointer[1] != s.pointer[1];
         s.pointer = in.pointer;
         var group: ?[]const u8 = null;
@@ -449,25 +426,11 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
                 group = gname;
             };
             _ = g.core.key(@as(u64, i) + 1);
-            const opt = list.child(.option, it.label);
+            const opt = listbox.optionRow(list, T, it, sel.isSelected(it.value), false, true);
             defer opt.close();
             rows[k] = opt;
-            const on = sel.isSelected(it.value);
-            opt.patchRoot(&.{ .a11y = .{ .label = it.label, .selected = if (on) .yes else .no } });
-            opt.setDisabled(it.disabled);
-            var f = opt.node().flags;
-            f.selected = on;
-            opt.setFlags(f);
             if (!it.disabled and moved and in.hovered == opt.id()) s.active = i;
             if (opt.response().clicked) choose(g, s, sel, it.value, r.id);
-            if (it.icon) |v| opt.vectorLeaf(.option_icon, v, null);
-            {
-                const content = opt.child(.option_content, "");
-                defer content.close();
-                content.leaf(.option_label, it.label);
-                if (it.description) |d| content.leaf(.option_description, d);
-            }
-            opt.vectorLeaf(.check, &kit.lucide.check, if (on) null else &.{ .look = .{ .opacity = .hidden } });
         }
         s.active_row = 0;
         if (positionOf(order, s.active)) |k| {
@@ -615,14 +578,14 @@ test "下拉选择：点触发框打开、弹层与它同宽贴在下方；点�
     try std.testing.expect(panel.box.y >= trig.box.y + trig.box.h);
     try std.testing.expectEqual(trig_id, h.input.focused);
     // 已选的是品牌色、带勾；分组的“杂项”排在不分组的后面、前面有组名
-    const opts = try h.all(.{ .component = "select", .part = "option" });
+    const opts = try h.all(.{ .component = "listbox", .part = "option" });
     try std.testing.expectEqual(@as(usize, 4), opts.len);
     try std.testing.expectEqualStrings("咨询", opts[2].node.text);
     try std.testing.expectEqualStrings("杂项", opts[3].node.text);
     try std.testing.expectEqual(ui.Tri.yes, opts[1].node.props.a11y.selected);
-    try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "select", .part = "group_label", .text = "其他" }));
+    try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "listbox", .part = "group_label", .text = "其他" }));
     // 点“缺陷”：选中、关闭、焦点还在触发框上
-    try h.click(.{ .component = "select", .part = "option", .text = "缺陷" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "缺陷" });
     try std.testing.expectEqual(Kind.bug, d.kind);
     try std.testing.expectEqual(@as(u32, 1), d.changes);
     try h.frame();
@@ -630,7 +593,7 @@ test "下拉选择：点触发框打开、弹层与它同宽贴在下方；点�
     try std.testing.expectEqual(trig_id, h.input.focused);
     // 不可用的项点了不选
     try h.click(.{ .component = "select", .part = "root" });
-    try h.click(.{ .component = "select", .part = "option", .text = "咨询" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "咨询" });
     try std.testing.expectEqual(Kind.bug, d.kind);
     // 点外面关闭
     try h.click(.{ .component = "button", .text = "别处" });
@@ -649,7 +612,7 @@ test "下拉选择：↓ 打开并高亮已选的、↑↓ 跳过不可用的、
     try h.frame();
     const highlighted = struct {
         fn f(hh: anytype) ![]const u8 {
-            for (try hh.all(.{ .component = "select", .part = "option" })) |o| if (o.node.props.look.background == .fill_hover) return o.node.text;
+            for (try hh.all(.{ .component = "listbox", .part = "option" })) |o| if (o.node.props.look.background == .fill_hover) return o.node.text;
             return "";
         }
     }.f;
@@ -694,7 +657,7 @@ test "下拉选择：searchable 打开后焦点在搜索框、输入过滤并高
     try std.testing.expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.input.focused);
     try h.typeText("zh");
     try h.frame();
-    const opts = try h.all(.{ .component = "select", .part = "option" });
+    const opts = try h.all(.{ .component = "listbox", .part = "option" });
     try std.testing.expectEqual(@as(usize, 2), opts.len);
     try h.press(.down);
     try h.press(.enter);
@@ -727,15 +690,15 @@ test "多选：点选项切换、弹层不关；已选的是标签、读屏念�
     var h = ui.Harness(Gui, *Multi).init(&g, &d, Multi.build, .{ .width = 500, .height = 600 });
     try h.frame();
     try h.click(.{ .component = "select", .part = "root" });
-    try h.click(.{ .component = "select", .part = "option", .text = "Shanghai" });
-    try h.click(.{ .component = "select", .part = "option", .text = "Beijing" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "Shanghai" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "Beijing" });
     try std.testing.expectEqual(@as(usize, 2), d.picked.items.len);
     try std.testing.expectEqualStrings("sh", d.picked.items[0]);
     try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "select", .part = "panel" }));
     // 再点一次取消
-    try h.click(.{ .component = "select", .part = "option", .text = "Shanghai" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "Shanghai" });
     try std.testing.expectEqual(@as(usize, 1), d.picked.items.len);
-    try h.click(.{ .component = "select", .part = "option", .text = "Shenzhen" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "Shenzhen" });
     try std.testing.expectEqual(@as(usize, 2), d.picked.items.len);
     // 弹层盖住了下面的按钮：用 Esc 关
     try h.press(.escape);
