@@ -26,7 +26,7 @@ pub fn demo(g: *kit.Gui) void {
         s.due = null;
         const next = std.mem.trim(u8, s.draft.items, " ");
         s.err = if (next.len == 0) "名称不能为空" else for (taken) |t| {
-            if (std.mem.eql(u8, t, next)) break std.fmt.bufPrint(&s.err_buf, "已经有叫“{s}”的仓库了", .{next}) catch null;
+            if (std.mem.eql(u8, t, next)) break std.mem.print(&s.err_buf, "已经有叫“{s}”的仓库了", .{next}) catch null;
         } else null;
         // 成功：写回值
         if (s.err == null) {

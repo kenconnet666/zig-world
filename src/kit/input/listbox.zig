@@ -541,7 +541,7 @@ test "列表框：多选切换；一千项只建看得见的；网格按列排" 
             _ = lb.end();
         }
     };
-    for (&Many.items, 0..) |*it, i| it.* = .{ .value = @intCast(i), .label = std.fmt.bufPrint(&Many.names[i], "字段{d}", .{i}) catch unreachable };
+    for (&Many.items, 0..) |*it, i| it.* = .{ .value = @intCast(i), .label = std.mem.print(&Many.names[i], "字段{d}", .{i}) catch unreachable };
     var g = kit.testGui();
     defer g.deinit();
     var d: Many = .{};

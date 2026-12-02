@@ -96,7 +96,7 @@ const State = struct { from: f64, to: f64, start: f64 };
 pub fn format(a: std.mem.Allocator, v: f64, o: anytype) []const u8 {
     const f: number_field.Format = .{ .decimals = o.decimals, .min_decimals = o.min_decimals orelse 0, .percent = o.percent orelse false, .scale = o.scale };
     const s = number_field.display(a, v, f);
-    if ((o.signed orelse false) and v > 0) return std.fmt.allocPrint(a, "+{s}", .{s}) catch s;
+    if ((o.signed orelse false) and v > 0) return a.print("+{s}", .{s}) catch s;
     return s;
 }
 

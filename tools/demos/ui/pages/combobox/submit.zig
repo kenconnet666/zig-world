@@ -40,7 +40,7 @@ pub fn demo(g: *kit.Gui) void {
     if (g.button("提交", .{ .size = .sm }).clicked) {
         s.tried = true;
         if (s.material) |mat| {
-            const out = std.fmt.bufPrint(&s.submitted, "{{\"material\":\"{s}\",\"unit\":\"{s}\"}}", .{ mat, s.unit orelse "" }) catch "";
+            const out = std.mem.print(&s.submitted, "{{\"material\":\"{s}\",\"unit\":\"{s}\"}}", .{ mat, s.unit orelse "" }) catch "";
             s.submitted_len = out.len;
         }
     }

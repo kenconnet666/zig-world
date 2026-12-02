@@ -30,7 +30,7 @@ pub fn demo(g: *kit.Gui) void {
     if (s.removing) |i| if (now >= s.due) {
         s.removing = null;
         const m = &s.members[i];
-        if (std.mem.indexOf(u8, m.name, "周") != null) {
+        if (std.mem.find(u8, m.name, "周") != null) {
             _ = toaster.@"error"("移出失败", .{ .description = "没有权限" });
         } else {
             m.confirming = false;

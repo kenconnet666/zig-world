@@ -59,8 +59,8 @@ const State = struct {
         const base = parent.name[0 .. parent.name.len - "部".len];
         for ([_][]const u8{ "产品", "设计", "研发", "测试" }, 0..) |n, k| {
             s.teams[i][k] = .{
-                .id = std.fmt.bufPrint(&s.ids[i][k], "{s}-{d}", .{ parent.id, k }) catch "",
-                .name = std.fmt.bufPrint(&s.names[i][k], "{s}{s}组", .{ base, n }) catch "",
+                .id = std.mem.print(&s.ids[i][k], "{s}-{d}", .{ parent.id, k }) catch "",
+                .name = std.mem.print(&s.names[i][k], "{s}{s}组", .{ base, n }) catch "",
                 .people = 3 + @as(u32, @intCast((k * 7 + parent.people) % 9)),
                 .has_teams = false,
                 .retired = k == 3 and std.mem.eql(u8, parent.id, "rd"),

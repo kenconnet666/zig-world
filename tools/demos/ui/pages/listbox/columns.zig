@@ -21,7 +21,7 @@ pub fn demo(g: *kit.Gui) void {
         ready = true;
         for (&fields, 0..) |*f, i| f.* = .{
             .value = @intCast(i),
-            .label = if (i < 6) common[i] else std.fmt.bufPrint(&names[i], "自定义字段 {d}", .{i - 5}) catch "",
+            .label = if (i < 6) common[i] else std.mem.print(&names[i], "自定义字段 {d}", .{i - 5}) catch "",
             .group = if (i < 6) "常用" else "自定义",
         };
     }

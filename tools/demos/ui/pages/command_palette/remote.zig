@@ -35,11 +35,11 @@ pub fn demo(g: *kit.Gui) void {
         for (0..60) |i| {
             if (s.count == s.results.len) break;
             var idb: [16]u8 = undefined;
-            const id = std.fmt.bufPrint(&idb, "A-{d}", .{orderId(i)}) catch unreachable;
+            const id = std.mem.print(&idb, "A-{d}", .{orderId(i)}) catch unreachable;
             const customer = customers[i % customers.len];
             if (text.len > 0 and std.ascii.findIgnoreCase(id, text) == null and std.mem.find(u8, customer, text) == null) continue;
-            const label = std.fmt.bufPrint(&s.labels[s.count], "{s} · {s}", .{ id, customer }) catch unreachable;
-            const desc = std.fmt.bufPrint(&s.descs[s.count], "¥{d}", .{120 + (i * 389) % 2400}) catch unreachable;
+            const label = std.mem.print(&s.labels[s.count], "{s} · {s}", .{ id, customer }) catch unreachable;
+            const desc = std.mem.print(&s.descs[s.count], "¥{d}", .{120 + (i * 389) % 2400}) catch unreachable;
             s.results[s.count] = .{ .value = i, .label = label, .description = desc, .group = statuses[i % statuses.len] };
             s.count += 1;
         }

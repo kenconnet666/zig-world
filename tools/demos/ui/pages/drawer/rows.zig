@@ -50,7 +50,7 @@ pub fn demo(g: *kit.Gui) void {
     // 刚关上：告诉用户是保存还是放弃
     if (s.was_open and !s.open) {
         const name = s.rows[s.editing].text[0].items;
-        s.status = std.fmt.bufPrint(&s.status_buf, "{s}：{s}", .{ name, if (s.saved) "已保存" else "放弃编辑" }) catch "";
+        s.status = std.mem.print(&s.status_buf, "{s}：{s}", .{ name, if (s.saved) "已保存" else "放弃编辑" }) catch "";
     }
     s.was_open = s.open;
     const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });

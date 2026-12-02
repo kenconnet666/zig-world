@@ -167,7 +167,7 @@ pub const Format = struct {
 /// 步长有几位小数（0.1 → 1、0.05 → 2、1 → 0）：对齐后按它取整，去掉浮点误差
 pub fn decimalsOf(x: f64) u8 {
     var buf: [64]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, "{d}", .{@abs(x)}) catch return 0;
+    const s = std.mem.print(&buf, "{d}", .{@abs(x)}) catch return 0;
     const dot = std.mem.findScalar(u8, s, '.') orelse return 0;
     return @intCast(@min(s.len - dot - 1, 12));
 }
@@ -195,7 +195,7 @@ pub fn display(a: std.mem.Allocator, v: f64, f: Format) []const u8 {
     const max_d: u8 = @max(f.decimals orelse (if (f.percent) @as(u8, 0) else 3), f.min_decimals);
     const x = roundTo(v * f.factor(), max_d);
     var buf: [96]u8 = undefined;
-    var s: []const u8 = std.fmt.bufPrint(&buf, "{d:.[1]}", .{ @abs(x), max_d }) catch "0";
+    var s: []const u8 = std.mem.print(&buf, "{d:.[1]}", .{ @abs(x), max_d }) catch "0";
     // 去掉末尾多余的 0
     if (std.mem.findScalar(u8, s, '.')) |dot| {
         var end = s.len;

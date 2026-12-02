@@ -284,17 +284,17 @@ pub fn format(buf: []u8, c: Rgba, f: Format) []const u8 {
     const alpha = twoDecimals(@as(f64, @floatFromInt(a)) / 255);
     return switch (f) {
         .hex => if (translucent)
-            std.fmt.bufPrint(buf, "#{x:0>8}", .{c}) catch unreachable
+            std.mem.print(buf, "#{x:0>8}", .{c}) catch unreachable
         else
-            std.fmt.bufPrint(buf, "#{x:0>6}", .{c >> 8}) catch unreachable,
+            std.mem.print(buf, "#{x:0>6}", .{c >> 8}) catch unreachable,
         .rgb => blk: {
             const r = c >> 24;
             const g = (c >> 16) & 0xFF;
             const b = (c >> 8) & 0xFF;
             break :blk if (translucent)
-                std.fmt.bufPrint(buf, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, alpha }) catch unreachable
+                std.mem.print(buf, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, alpha }) catch unreachable
             else
-                std.fmt.bufPrint(buf, "rgb({d}, {d}, {d})", .{ r, g, b }) catch unreachable;
+                std.mem.print(buf, "rgb({d}, {d}, {d})", .{ r, g, b }) catch unreachable;
         },
         .hsl => blk: {
             const ch = channels(c);
@@ -306,9 +306,9 @@ pub fn format(buf: []u8, c: Rgba, f: Format) []const u8 {
             const sp = twoDecimals(std.math.clamp(s, 0, 1) * 100);
             const lp = twoDecimals(std.math.clamp(l, 0, 1) * 100);
             break :blk if (translucent)
-                std.fmt.bufPrint(buf, "hsla({d}, {d}%, {d}%, {d})", .{ h, sp, lp, alpha }) catch unreachable
+                std.mem.print(buf, "hsla({d}, {d}%, {d}%, {d})", .{ h, sp, lp, alpha }) catch unreachable
             else
-                std.fmt.bufPrint(buf, "hsl({d}, {d}%, {d}%)", .{ h, sp, lp }) catch unreachable;
+                std.mem.print(buf, "hsl({d}, {d}%, {d}%)", .{ h, sp, lp }) catch unreachable;
         },
     };
 }

@@ -33,7 +33,7 @@ pub fn demo(g: *kit.Gui) void {
             s.next = now + 2;
             for (&s.metrics) |*m| {
                 const last = m.history[11];
-                std.mem.copyForwards(f64, m.history[0..11], m.history[1..12]);
+                @memmove(m.history[0..11], m.history[1..12]);
                 m.history[11] = @max(0, @round(last + (s.rng.random().float(f64) - 0.5) * m.spread));
             }
         }

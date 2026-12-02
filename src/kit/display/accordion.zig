@@ -177,7 +177,7 @@ pub const Accordion = struct {
         const in = core.input;
         // ↑ / ↓ 在标题之间移动（绕回），Home / End 到两端；只在焦点在标题按钮上时
         const ids = acc.triggers.items;
-        if (std.mem.indexOfScalar(u64, ids, in.focused)) |at| for (in.edits) |e| {
+        if (std.mem.findScalar(u64, ids, in.focused)) |at| for (in.edits) |e| {
             const next: ?usize = switch (e.key) {
                 .down => (at + 1) % ids.len,
                 .up => (at + ids.len - 1) % ids.len,

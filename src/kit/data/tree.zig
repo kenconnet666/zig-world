@@ -831,7 +831,7 @@ test "树：虚拟滚动只建看得见的行，前后是占位" {
             t.end();
         }
     };
-    for (&Many.nodes, 0..) |*n, i| n.* = .{ .name = std.fmt.bufPrint(&Many.names[i], "n{d}", .{i}) catch unreachable };
+    for (&Many.nodes, 0..) |*n, i| n.* = .{ .name = std.mem.print(&Many.names[i], "n{d}", .{i}) catch unreachable };
     var g = kit.testGui();
     defer g.deinit();
     var d: Many = .{};
