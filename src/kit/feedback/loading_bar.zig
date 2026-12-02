@@ -33,7 +33,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .root = .{ .layout = .{ .position = .absolute, .inset = .{ .top = .none, .x = .none } }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .progressbar }, .raw = .{ .height_px = 3 } },
         .bar = .{ .layout = .{ .height = .fill }, .look = .{ .background = .accent } },
     },
-    .variants = .{ .failed = .{ .@"true" = .{ .bar = .{ .look = .{ .background = .danger } } }, .@"false" = .{} } },
+    .variants = .{ .failed = .{ .true = .{ .bar = .{ .look = .{ .background = .danger } } }, .false = .{} } },
 };
 
 /// 加载条的控制器：方法只记下命令，`g.loadingBar` 按帧时间推进

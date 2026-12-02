@@ -140,8 +140,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
         .size = ui.axisTable(Part, .root, "text", "size", Size),
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
-        .readonly = .{ .@"true" = .{ .root = tf.variants.readonly.@"true".root } },
-        .invalid = .{ .@"true" = .{ .root = tf.variants.invalid.@"true".root } },
+        .readonly = .{ .true = .{ .root = tf.variants.readonly.true.root } },
+        .invalid = .{ .true = .{ .root = tf.variants.invalid.true.root } },
         // 按钮在两边：数字居中
         .stepper_placement = .{ .end = .{}, .sides = .{ .input = .{ .text = .{ .@"align" = .center } } } },
     },

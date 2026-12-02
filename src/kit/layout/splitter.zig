@@ -100,7 +100,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .horizontal = .{ .track = .{ .raw = .{ .width_em = 0.75 } }, .handle = .{ .input = .{ .cursor = .resize_x, .cursor_pressed = .resize_x } } },
             .vertical = .{ .root = .{ .layout = .{ .direction = .column } }, .track = .{ .raw = .{ .height_em = 0.75 } }, .handle = .{ .input = .{ .cursor = .resize_y, .cursor_pressed = .resize_y } } },
         },
-        .bordered = .{ .@"true" = .{ .root = .{
+        .bordered = .{ .true = .{ .root = .{
             .look = .{ .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .lg }, .background = .surface },
             .layout = .{ .overflow = .clip },
         } } },

@@ -46,14 +46,16 @@ pub const managed = .{ .root = .{ .a11y = .{ .role, .label, .value_text } } };
 pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
-    .base = .{ .root = .{
-        .layout = .{ .position = .absolute, .inset = .{ .y = .none } },
-        .input = .{ .focusable = .on, .cursor = .resize_x, .cursor_pressed = .resize_x },
-        .a11y = .{ .role = .separator },
-        // 悬停、拖动时深色，键盘聚焦时强调色（同对面 Splitter 的分隔条）
-        .states = .{ .hover = .{ .background = .border_strong }, .pressed = .{ .background = .border_strong }, .focus = .{ .background = .accent, .ring = .transparent } },
-        .raw = .{ .width_em = 0.5 },
-    } },
+    .base = .{
+        .root = .{
+            .layout = .{ .position = .absolute, .inset = .{ .y = .none } },
+            .input = .{ .focusable = .on, .cursor = .resize_x, .cursor_pressed = .resize_x },
+            .a11y = .{ .role = .separator },
+            // 悬停、拖动时深色，键盘聚焦时强调色（同对面 Splitter 的分隔条）
+            .states = .{ .hover = .{ .background = .border_strong }, .pressed = .{ .background = .border_strong }, .focus = .{ .background = .accent, .ring = .transparent } },
+            .raw = .{ .width_em = 0.5 },
+        },
+    },
     .variants = .{ .edge = .{
         .start = .{ .root = .{ .layout = .{ .inset = .{ .left = .none } } } },
         .end = .{ .root = .{ .layout = .{ .inset = .{ .right = .none } } } },
