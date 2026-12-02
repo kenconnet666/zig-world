@@ -24,7 +24,7 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 | ui | pages / tree / node / a11y / clipboard / compare / diff / shot | 不开窗口跑文档站的某一页：节点树、某节点的全部信息（盒子、换算成 CSS 写法的计算样式、和默认不同的属性）、读屏树、和 vue-tsx-pro 导出的计算样式逐项对照、和 vue-tsx-pro 文档站同尺寸逐像素比、离屏截图出 PNG |
 | theme | check / tokens | 检查主题文件（报行列号和路径）；打印 token 取值（可叠主题文件、按名字筛） |
 | text | fonts / glyph / measure | 回退链里的字体；每个字选到哪个字体、字形号、前进宽度；用界面的文字后端量宽高 |
-| gpu | info | 建设备，打印型号、驱动、显存、可选功能、验证层 |
+| gpu | info / usage | 查看显卡能力；`zw gpu usage <PID> --sample-ms 3000` 量正在运行的进程的单核 CPU、工作集、独占驻留、私有提交和主显示适配器的本地 / 非本地显存（MiB），可见、最小化和恢复后都能复测 |
 | phys | drop | 方块堆倒塌（同 bench-physics，可调物体数、步数、线程数）：每步耗时、各阶段、醒着的物体、步进的错误 |
 | nav | build / path | 读 OBJ 或演示网格建瓦片导航网格、统计；两点找路（最近多边形、拉直路点、总长） |
 | mesh | info / bool | 读 OBJ 检查流形、体积面积亏格；两个网格做并 / 差 / 交并写出 OBJ |
