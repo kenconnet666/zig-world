@@ -25,6 +25,7 @@ pub fn render(g: *kit.Gui) void {
         .{ "Home / End", "拿起后：移到最前 / 最后" },
         .{ "Esc", "取消，回到原来的位置" },
     });
+    site.example(g, "跨列表：由调用方写回", "用 `g.sortableGroup` 把几列放在同一组。拿起后用 ← → 换列、↑ ↓ 选位置，也可以直接拖到空列。放下时 `end()` 只返回一次移动请求；调用方可以保存、撤销或拒绝。关掉“允许跨列移动”可验证拒绝后的数据。", @import("board.zig"));
     site.apiHeading(g);
     site.propsTable(g, kit.sortable, "Sortable");
 }
