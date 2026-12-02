@@ -4,6 +4,7 @@
 //!   zig build bench-ui -Doptimize=ReleaseFast [-- --check]
 //!
 //! `--memory` 交替改变视口，打印各场景额外申请且尚未释放的堆字节及峰值（不含准备好的业务数据）。
+//! `--paint <场景>` 用系统字体对同一排版重画 120 帧，量 CPU 画布录制和路径库大小。
 //! `--profile <场景>` 只把这个场景的构建 + 排版连着跑 5 秒（给 VTune 采样）。
 //! `--check` 按 plan.md §2 的指标做回归：构建 + 排版超过 0.3 ms × max(节点数, 1000) / 1000、或界面稳定时每帧有堆分配就失败（退出码 1）。
 //! 时间超了先再量最多两次取最好的（负载只会让它变慢），三次都超才算回归。
@@ -218,11 +219,17 @@ pub fn main(init: std.process.Init) !void {
     var check = false;
     var memory = false;
     var profile: ?[]const u8 = null;
+    var paint_scene: ?[]const u8 = null;
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
     for (argv, 0..) |a, i| {
         if (std.mem.eql(u8, a, "--check")) check = true;
         if (std.mem.eql(u8, a, "--memory")) memory = true;
+        if (std.mem.eql(u8, a, "--paint")) paint_scene = if (i + 1 < argv.len) argv[i + 1] else return error.MissingPaintScenario;
         if (std.mem.eql(u8, a, "--profile") and i + 1 < argv.len) profile = argv[i + 1];
+    }
+    if (paint_scene) |name| {
+        for (scenarios) |s| if (std.mem.eql(u8, s.name, name)) return measurePaint(io, gpa, s, &state);
+        return error.UnknownPaintScenario;
     }
     if (memory) {
         std.debug.print("场景                    节点       驻留 KiB       峰值 KiB\n", .{});
@@ -319,6 +326,38 @@ pub fn main(init: std.process.Init) !void {
         if (failures > 0) std.process.exit(1);
         std.debug.print("check passed\n", .{});
     }
+}
+
+/// 固定排版与视口，把绘制耗时和首次加载字体、组件构建、GPU 呈现分开量。
+fn measurePaint(io: std.Io, gpa: std.mem.Allocator, scene: Scenario, state: *State) !void {
+    var fonts = try @import("platform").systemFonts(gpa);
+    defer fonts.deinit();
+    var library: @import("text").Library = .init(gpa, io);
+    defer library.deinit();
+    var canvas: @import("gfx2d").Canvas = .init(gpa);
+    defer canvas.deinit();
+    var simple: ui.SimpleText = try .init(gpa, &library, &fonts, &canvas);
+    defer simple.deinit();
+    var u = kit.Gui.init(gpa, &kit.default_theme, &kit.zh_cn);
+    defer u.deinit();
+    const metrics: ui.Metrics = .{ .scale = 2 };
+    const backend = simple.backend();
+    var arranged: ui.Arranged = undefined;
+    for (0..3) |_| {
+        u.beginFrame(.{});
+        scene.build(&u, state);
+        u.endFrame();
+        arranged = try ui.arrange(&u.core, .{ .width = 1800, .height = 1440 }, &metrics, backend);
+    }
+    var samples: [120]u64 = undefined;
+    for (0..samples.len + 1) |i| {
+        const start = std.Io.Clock.awake.now(io);
+        canvas.begin(1800, 1440);
+        try ui.paint(&u.core, arranged, &canvas, .{ .metrics = &metrics, .text = backend, .now = @as(f64, @floatFromInt(i)) / 120 });
+        if (i > 0) samples[i - 1] = @intCast(start.untilNow(io, .awake).nanoseconds);
+    }
+    const p50 = median(&samples);
+    std.debug.print("{s}: {d} nodes, {d} prims, CPU paint median {d:.3} ms, p95 {d:.3} ms, outlines {d:.1} KiB\n", .{ scene.name, u.nodes().len, canvas.prims.items.len, @as(f64, @floatFromInt(p50)) / 1e6, @as(f64, @floatFromInt(samples[113])) / 1e6, @as(f64, @floatFromInt(canvas.outlines.bytes())) / 1024 });
 }
 
 /// 界面稳定时每帧构建 + 排版的中位数（ms，预热 30 帧、量 200 帧，缓存跨帧保留）；allocs 得到每帧堆分配次数的中位数

@@ -60,9 +60,12 @@ pub const SimpleText = struct {
     chains: [5]text.Chain,
     /// 画字形用的画布（它的路径库存着字形轮廓）
     canvas: *gfx2d.Canvas,
-    /// 码点 + 链 → 选中的字体和字形
-    picks: std.AutoHashMapUnmanaged(PickKey, GlyphKey) = .empty,
-    glyphs: std.AutoHashMapUnmanaged(GlyphKey, Glyph) = .empty,
+    /// 字形表只追加。下标在扩容后仍有效，不同回退链选到同一字形时共用一份轮廓。
+    picks: std.AutoHashMapUnmanaged(PickKey, u32) = .empty,
+    glyphs: std.AutoArrayHashMapUnmanaged(GlyphKey, Glyph) = .empty,
+    /// 已选字体的 head 全局字形纵向边界（em）。按它剔除整行，保留伸出行框的上标、附加符号和下伸部。
+    min_y_em: f32 = 0,
+    max_y_em: f32 = 0,
     builder: gfx2d.path.Builder,
 
     /// 登记各条回退链：`resolver.find(file)` 把文件名换成完整路径（`platform.FontList` 就是），字体用到才打开
@@ -96,18 +99,22 @@ pub const SimpleText = struct {
 
     fn glyphFor(s: *SimpleText, cp: u21, slot: Slot) ?struct { key: GlyphKey, glyph: *Glyph } {
         const pk: PickKey = .{ .cp = cp, .slot = slot };
-        const key = s.picks.get(pk) orelse blk: {
-            const p = s.library.pick(s.chains[@backingInt(slot)], cp, .text) orelse return null;
-            const k: GlyphKey = .{ .face = p.face, .glyph = p.glyph };
-            s.picks.put(s.gpa, pk, k) catch return null;
-            break :blk k;
+        const index = s.picks.get(pk) orelse blk: {
+            const pick = s.library.pick(s.chains[@backingInt(slot)], cp, .text) orelse return null;
+            const key: GlyphKey = .{ .face = pick.face, .glyph = pick.glyph };
+            const entry = s.glyphs.getOrPut(s.gpa, key) catch return null;
+            if (!entry.found_existing) {
+                const face = s.library.face(key.face).?;
+                const em: f32 = @floatFromInt(face.metrics.units_per_em);
+                entry.value_ptr.* = .{ .advance_em = @as(f32, @floatFromInt(face.hmetrics.advance(key.glyph))) / em };
+                s.min_y_em = @min(s.min_y_em, @as(f32, @floatFromInt(face.metrics.bbox[1])) / em);
+                s.max_y_em = @max(s.max_y_em, @as(f32, @floatFromInt(face.metrics.bbox[3])) / em);
+            }
+            const i: u32 = @intCast(entry.index);
+            s.picks.put(s.gpa, pk, i) catch return null;
+            break :blk i;
         };
-        const gop = s.glyphs.getOrPut(s.gpa, key) catch return null;
-        if (!gop.found_existing) {
-            const f = s.library.face(key.face).?;
-            gop.value_ptr.* = .{ .advance_em = @as(f32, @floatFromInt(f.hmetrics.advance(key.glyph))) / @as(f32, @floatFromInt(f.metrics.units_per_em)) };
-        }
-        return .{ .key = key, .glyph = gop.value_ptr };
+        return .{ .key = s.glyphs.keys()[index], .glyph = &s.glyphs.values()[index] };
     }
 
     fn advance(s: *SimpleText, cp: u21, style: TextStyle) f32 {
@@ -213,6 +220,10 @@ pub const SimpleText = struct {
         const asc: f32 = @floatFromInt(pf.metrics.ascent);
         const desc: f32 = @floatFromInt(-pf.metrics.descent);
         const baseline = top + (font_px * style.line_height - (asc + desc) * pk) / 2 + asc * pk;
+        // lines 已量过这一行的所有字。把各字体可能画到的上下界变到设备坐标，每边留一个抗锯齿像素。
+        const clip = canvas.clip();
+        const ink = canvas.mapRect(.{ .min = .{ 0, baseline - font_px * s.max_y_em }, .max = .{ 0, baseline - font_px * s.min_y_em } });
+        if (clip.isEmpty() or ink.max[1] + 1 < clip.min[1] or ink.min[1] - 1 > clip.max[1]) return;
         var x = x0;
         var it = std.unicode.Utf8Iterator{ .bytes = line, .i = 0 };
         while (it.nextCodepoint()) |cp| {
@@ -237,3 +248,37 @@ pub const SimpleText = struct {
         }
     }
 };
+
+test "文字绘制：裁剪外的行只量宽，平移回视口后生成中文回退字形，路径库清空后可重建" {
+    const Resolver = struct {
+        pub fn find(_: *@This(), file: []const u8) ?struct { path: []const u8 } {
+            if (std.mem.eql(u8, file, "segoeui.ttf")) return .{ .path = "C:/Windows/Fonts/segoeui.ttf" };
+            if (std.mem.eql(u8, file, "msyh.ttc")) return .{ .path = "C:/Windows/Fonts/msyh.ttc" };
+            return null;
+        }
+    };
+    const gpa = std.testing.allocator;
+    var lib: text.Library = .init(gpa, std.testing.io);
+    defer lib.deinit();
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    var resolver: Resolver = .{};
+    var simple = try SimpleText.init(gpa, &lib, &resolver, &canvas);
+    defer simple.deinit();
+    const backend = simple.backend();
+    const style: TextStyle = .{ .size = 20 };
+    const line: arrange.Box = .{ .x = 0, .y = 500, .w = 160, .h = 40 };
+    canvas.begin(160, 80);
+    backend.draw(&canvas, "A中g", line, style, .black);
+    try std.testing.expectEqual(0, canvas.outlines.bytes());
+    try std.testing.expect(backend.width("A中g", style) > 20);
+    for (0..2) |_| {
+        canvas.pushOffset(.{ 0, -500 });
+        backend.draw(&canvas, "A中g", line, style, .black);
+        canvas.popTransform();
+        try std.testing.expectEqual(3, canvas.prims.items.len);
+        try std.testing.expect(canvas.outlines.bytes() > 0);
+        canvas.outline_budget = 0;
+        canvas.begin(160, 80);
+    }
+}

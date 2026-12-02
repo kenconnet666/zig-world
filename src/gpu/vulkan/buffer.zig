@@ -103,17 +103,17 @@ test "显存池：小负载只开首块，扩容后两种释放顺序都只留�
     for (0..2) |first| {
         var buffers: [2]Buffer = undefined;
         {
-            buffers[0] = try Buffer.init(&dev, .{ .size = 8 << 20, .memory = .upload });
+            buffers[0] = try Buffer.init(&dev, .{ .size = 256 << 10, .memory = .upload });
             errdefer buffers[0].deinit(&dev);
-            try std.testing.expectEqual(@as(u64, 32 << 20), dev.memory.reservedBytes());
+            try std.testing.expectEqual(@as(u64, 4 << 20), dev.memory.reservedBytes());
             buffers[1] = try Buffer.init(&dev, .{ .size = 40 << 20, .memory = .upload });
         }
         {
             defer buffers[1 - first].deinit(&dev);
             defer buffers[first].deinit(&dev);
-            try std.testing.expectEqual(@as(u64, 288 << 20), dev.memory.reservedBytes());
+            try std.testing.expectEqual(@as(u64, 68 << 20), dev.memory.reservedBytes());
         }
-        try std.testing.expectEqual(@as(u64, 32 << 20), dev.memory.reservedBytes());
+        try std.testing.expectEqual(@as(u64, 4 << 20), dev.memory.reservedBytes());
     }
     try std.testing.expectEqual(0, dev.validationErrors());
 }

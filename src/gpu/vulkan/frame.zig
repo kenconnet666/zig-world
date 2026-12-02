@@ -33,7 +33,7 @@ const log = std.log.scoped(.gpu);
 
 pub const frames_in_flight = 2;
 /// 每帧上传区的初始大小；某帧用超了，下一轮这个槽换成能装下峰值的
-const upload_initial: u64 = 8 << 20;
+const upload_initial: u64 = 256 << 10;
 /// 上传数据的对齐（够 std430 / scalar 布局里最大的 vec4）
 const upload_align = 16;
 
@@ -350,21 +350,21 @@ pub const Capture = struct {
     }
 
     /// 存成 32 位 BMP（自上而下）：截图直接落盘，不要编码器
-    pub fn writeBmp(c: *const Capture, io: std.Io, gpa: std.mem.Allocator, path: []const u8) !void {
-        const data = try gpa.alloc(u8, 54 + c.bgra.len);
-        defer gpa.free(data);
-        @memset(data[0..54], 0);
+    pub fn writeBmp(c: *const Capture, io: std.Io, _: std.mem.Allocator, path: []const u8) !void {
+        var data: [54]u8 = @splat(0);
         data[0] = 'B';
         data[1] = 'M';
-        std.mem.writeInt(u32, data[2..6], @intCast(data.len), .little);
+        std.mem.writeInt(u32, data[2..6], @intCast(data.len + c.bgra.len), .little);
         std.mem.writeInt(u32, data[10..14], 54, .little);
         std.mem.writeInt(u32, data[14..18], 40, .little);
         std.mem.writeInt(i32, data[18..22], @intCast(c.width), .little);
         std.mem.writeInt(i32, data[22..26], -@as(i32, @intCast(c.height)), .little);
         std.mem.writeInt(u16, data[26..28], 1, .little);
         std.mem.writeInt(u16, data[28..30], 32, .little);
-        @memcpy(data[54..], c.bgra);
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data });
+        const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, &data);
+        try file.writeStreamingAll(io, c.bgra);
     }
 };
 

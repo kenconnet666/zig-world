@@ -1,4 +1,4 @@
-//! 显存分配（用户 2026-11-24 定不用 VMA，C# 版时定的，沿用）：每种内存类型和资源种类独立分块，小请求首块至多 32 MiB，扩容用 256 MiB 的块，块里用
+//! 显存分配（用户 2026-11-24 定不用 VMA，C# 版时定的，沿用）：每种内存类型和资源种类独立分块，小请求从 4 MiB 起步，按负载翻倍到常规块上限，块里用
 //! `core.OffsetAllocator` 切；超过半块的资源单独分配。CPU 可见的块建好就一直映射着。块空了还给驱动，但同一种总留一个空块，
 //! 免得反复申请释放。缓冲的块带设备地址标志（所有缓冲都按地址用）。线程安全（分配释放不在每帧热路径上，一把锁）。
 //! 移植自 WorldEngine（C#）`Graphics/Resources/GpuMemoryAllocator.cs`（world_engine Rust 版是首次适配空闲表，换成这个 O(1) 的）。
@@ -152,15 +152,15 @@ pub const MemoryAllocator = struct {
         const padded: u32 = @intCast(req.size + req.alignment - 1);
         self.lock.lockUncancelable(self.io);
         defer self.lock.unlock(self.io);
-        var first = true;
+        var largest: u64 = 0;
         for (self.blocks.items, 0..) |*slot, i| if (slot.*) |*b| {
             if (b.type_index != type_index or b.kind != kind) continue;
-            first = false;
+            largest = @max(largest, b.offsets.size);
             if (b.offsets.alloc(padded)) |inner| return self.place(b, @intCast(i), inner, req);
         };
-        // 文档窗口的两个上传环和文字缓冲共 18 MiB。小负载先开 32 MiB，用满或首项较大时按常规块分配。
-        const small = @min(self.block_size, 32 << 20);
-        const size = if (first and padded <= small) small else self.block_size;
+        // 每个池独立按现有负载扩容。一次较大的请求直接跨档，轻载窗口只承担自己用到的容量。
+        var size = @min(self.block_size, @max(largest * 2, 4 << 20));
+        while (size < padded) size = @min(self.block_size, size * 2);
         const created = try self.createBlock(type_index, kind, size);
         const index: u32 = for (self.blocks.items, 0..) |slot, i| {
             if (slot == null) break @intCast(i);
