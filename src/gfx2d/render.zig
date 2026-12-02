@@ -272,6 +272,33 @@ test "实机：波纹依半径扩散且不越过圆角" {
     }
 }
 
+test "实机：线性渐变在 sRGB 空间插值、色相彩虹、棋盘格（取色器用）" {
+    var h: Harness = undefined;
+    try h.init("Gradient verification", 240, 100);
+    defer h.deinit();
+    var c: canvas.Canvas = .init(std.testing.allocator);
+    defer c.deinit();
+    h.begin(&c);
+    c.rect(.xywh(0, 0, 200, 20), .{ .fill = .{ .linear = .{ .from = Color.white, .to = Color.black, .angle = 0 } } });
+    c.rect(.xywh(0, 30, 180, 20), .{ .fill = .{ .hue = 0 } });
+    c.rect(.xywh(0, 60, 40, 20), .{ .fill = .{ .checker = .{ .a = Color.white, .b = Color.black, .cell = 10 } } });
+    var cap = try h.render(&c);
+    defer cap.deinit(std.testing.allocator);
+    const t = std.testing;
+    // 白 → 黑的中点是 sRGB 的一半（线性空间插值会是 188 左右）
+    const mid = cap.rgba(100, 10)[0];
+    try t.expect(mid >= 124 and mid <= 132);
+    // 色相：左端红、三分之一处绿、三分之二处蓝
+    const red = cap.rgba(1, 40);
+    const green = cap.rgba(60, 40);
+    const blue_px = cap.rgba(120, 40);
+    try t.expect(red[0] > 240 and red[1] < 20 and red[2] < 20);
+    try t.expect(green[1] > 240 and green[0] < 20 and green[2] < 20);
+    try t.expect(blue_px[2] > 240 and blue_px[0] < 20 and blue_px[1] < 20);
+    // 棋盘格：左上角那格是 b，右边、下边相邻的是 a
+    try t.expect(cap.rgba(5, 65)[0] < 10 and cap.rgba(15, 65)[0] > 245 and cap.rgba(5, 75)[0] > 245 and cap.rgba(15, 75)[0] < 10);
+}
+
 test "实机：图表线段、条带与圆弧按裁剪和边界绘制；相邻条带没有缝也不重叠" {
     var h: Harness = undefined;
     try h.init("Chart primitive verification", 1000, 120);

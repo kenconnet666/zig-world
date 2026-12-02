@@ -160,6 +160,8 @@ pub const Color = enum(u8) {
     selection,
     /// 骨架屏的底色：正文色的 9%（同 vue-tsx-pro Skeleton：叠在任何表面上都深一档）；扫光是它再叠一层
     skeleton,
+    /// 色块的内描边：正文色的 14%（同 vue-tsx-pro swatchStyles.ring：亮色、暗色主题里都看得见色块的边界）
+    swatch_ring,
     text,
     text_muted,
     inverse_surface,
@@ -216,7 +218,7 @@ pub const Color = enum(u8) {
     code_comment,
 };
 
-pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy };
+pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy, crosshair };
 pub const ArrowNav = enum(u4) { unset, none, horizontal, vertical, both };
 /// Tab 顺序：不用任意数字，只分几档
 pub const TabStop = enum(u4) { unset, skip, first, normal, last };

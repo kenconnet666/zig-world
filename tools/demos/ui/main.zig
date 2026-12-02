@@ -109,7 +109,11 @@ fn cursorOf(c: ui.Cursor) platform.Cursor {
         .not_allowed => .not_allowed,
         .grab => .grab,
         .grabbing => .grabbing,
-        else => .arrow,
+        .resize_x => .resize_horizontal,
+        .resize_y => .resize_vertical,
+        .busy => .progress,
+        .crosshair => .crosshair,
+        .unset, .default => .arrow,
     };
 }
 

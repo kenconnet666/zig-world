@@ -835,7 +835,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     };
     s.min_size = .{ .width = if (d.raw.min_width_px) |w| .{ .length = w * m.scale } else if (d.raw.min_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_width, sz, m), .height = if (d.raw.min_height_px) |h| .{ .length = h * m.scale } else if (d.raw.min_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.min_height, sz, m) };
     s.max_size = .{ .width = if (d.raw.max_width_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_width, sz, m), .height = if (d.raw.max_height_px) |h| .{ .length = h * m.scale } else if (d.raw.max_height_em) |e| .{ .length = e * sz.font } else lengthAuto(L.max_height, sz, m) };
-    s.aspect_ratio = switch (L.aspect) {
+    s.aspect_ratio = if (d.raw.aspect_ratio) |r| r else switch (L.aspect) {
         .unset => null,
         .square => 1,
         .video => 16.0 / 9.0,
@@ -865,6 +865,10 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         s.position = .absolute;
         s.inset.left = .{ .percent = p / 100 };
         s.inset.top = .{ .length = 0 };
+    }
+    if (d.raw.top_pct) |p| {
+        s.position = .absolute;
+        s.inset.top = .{ .percent = p / 100 };
     }
     const bw = m.border_px.get(d.look.border.width) * m.scale;
     const sides = d.look.border.sides;

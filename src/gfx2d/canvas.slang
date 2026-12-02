@@ -90,34 +90,74 @@ float sdRoundBox(float2 p, float2 b, float4 r)
     return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - rr;
 }
 
+float srgbToLinear(float x) {
+    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
+}
+
+// 浏览器（Skia、DirectWrite）在 sRGB 空间混合文字和矢量图形的边缘：同样的覆盖率，浅底上的深色字更“实”、深底上的浅色字更细。
+// 这里在线性空间混合（sRGB 帧缓冲），把覆盖率换算成 sRGB 空间混合的等效值：黑字白底是 1 - lin(1 - a)、白字黑底是 lin(a)，
+// 中间的颜色按文字颜色的亮度插值（不知道底色，同 Skia 按画笔亮度选伽马表的做法）。字重、字的深浅才和网页对得上
+float browserCoverage(float a, float4 color) {
+    float lum = dot(color.rgb / max(color.a, 1.0 / 65536.0), float3(0.2126, 0.7152, 0.0722));
+    float dark = 1.0 - srgbToLinear(1.0 - a);
+    float light = srgbToLinear(a);
+    return lerp(dark, light, saturate(lum));
+}
+
+// sRGB 预乘色 → 线性预乘：半透明的换成在 sRGB 空间混合的等效不透明度（同 Color.browserBlended）。
+// 渐变在 sRGB 空间插值完再换（同浏览器），叠在下层上的透明 → 黑（取色器的色板）才和网页一样深
+float4 fromSrgbPremul(float4 c) {
+    if (c.a <= 0.0) return float4(0.0);
+    float3 u = c.rgb / c.a;
+    float3 l = float3(srgbToLinear(u.r), srgbToLinear(u.g), srgbToLinear(u.b));
+    float a = c.a >= 1.0 ? 1.0 : browserCoverage(c.a, float4(l, 1.0));
+    return float4(l * a, a);
+}
+
+// 矩形的填充色（线性预乘）：实色、扫光、线性渐变、色相彩虹、棋盘格（info.z）
+float4 rectFill(Prim p, float2 px, float2 q, float2 halfSize)
+{
+    uint mode = p.info.z;
+    if (mode == 2u)
+    {
+        float x = q.x / max(halfSize.x * 2.0, 1e-4) + 0.5;
+        return lerp(p.color, p.color2, saturate(1.0 - abs(x - p.params.y) / 0.35));
+    }
+    if (mode == 4u)
+    {
+        // 棋盘格：从左上角按 cell 排，横竖格号之和是奇数的用 color（同 repeating-conic-gradient 的右上、左下象限）
+        float2 cell = floor((px - p.rect.xy) / max(p.params.y, 1.0));
+        return abs(fmod(cell.x + cell.y, 2.0)) > 0.5 ? p.color : p.color2;
+    }
+    if (mode != 1u && mode != 3u)
+        return p.color;
+    // 渐变线的长度同 CSS：方向上两角的投影
+    float2 dir = float2(cos(p.params.y), sin(p.params.y));
+    float extent = abs(halfSize.x * dir.x) + abs(halfSize.y * dir.y);
+    float t = saturate(dot(q, dir) / max(extent * 2.0, 1e-4) + 0.5);
+    if (mode == 1u)
+        return fromSrgbPremul(lerp(p.color, p.color2, t));
+    // 色相 t × 360°：饱和度、明度拉满的 HSV → sRGB（逐段线性，同 CSS 七个色标之间的 sRGB 插值）
+    float3 rgb = saturate(abs(fmod(t * 6.0 + float3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0);
+    return float4(srgbToLinear(rgb.r), srgbToLinear(rgb.g), srgbToLinear(rgb.b), 1.0);
+}
+
 float4 shadeRect(Prim p, float2 px)
 {
     float2 center = (p.rect.xy + p.rect.zw) * 0.5;
-    float2 half = (p.rect.zw - p.rect.xy) * 0.5;
+    float2 halfSize = (p.rect.zw - p.rect.xy) * 0.5;
     float2 q = px - center;
-    float outer = saturate(0.5 - sdRoundBox(q, half, p.radii));
+    float outer = saturate(0.5 - sdRoundBox(q, halfSize, p.radii));
     if (p.info.w != 0u)
     {
         float circle = saturate(0.5 + p.params.z - length(px - p.rect.xy - p.params.xy));
         return p.color * (outer * circle);
     }
-    float4 fill = p.color;
-    if (p.info.z == 2u)
-    {
-        float x = q.x / max(half.x * 2.0, 1e-4) + 0.5;
-        fill = lerp(p.color, p.color2, saturate(1.0 - abs(x - p.params.y) / 0.35));
-    }
-    else if (p.info.z == 1u)
-    {
-        float2 dir = float2(cos(p.params.y), sin(p.params.y));
-        float extent = abs(half.x * dir.x) + abs(half.y * dir.y);
-        float t = saturate(dot(q, dir) / max(extent * 2.0, 1e-4) + 0.5);
-        fill = lerp(p.color, p.color2, t);
-    }
+    float4 fill = rectFill(p, px, q, halfSize);
     float bw = p.params.x;
     if (bw <= 0.0)
         return fill * outer;
-    float inner = saturate(0.5 - sdRoundBox(q, max(half - bw, float2(0.0)), max(p.radii - bw, float4(0.0))));
+    float inner = saturate(0.5 - sdRoundBox(q, max(halfSize - bw, float2(0.0)), max(p.radii - bw, float4(0.0))));
     return fill * inner + p.extra * (outer - inner);
 }
 
@@ -298,20 +338,6 @@ float pathCoverage(uint s, float2 rc, float2 emsPerPixel)
     // 非零环绕规则；abs 让两种环绕方向都能用
     float coverage = max(abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0), min(abs(xcov), abs(ycov)));
     return saturate(coverage);
-}
-
-float srgbToLinear(float x) {
-    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
-}
-
-// 浏览器（Skia、DirectWrite）在 sRGB 空间混合文字和矢量图形的边缘：同样的覆盖率，浅底上的深色字更“实”、深底上的浅色字更细。
-// 这里在线性空间混合（sRGB 帧缓冲），把覆盖率换算成 sRGB 空间混合的等效值：黑字白底是 1 - lin(1 - a)、白字黑底是 lin(a)，
-// 中间的颜色按文字颜色的亮度插值（不知道底色，同 Skia 按画笔亮度选伽马表的做法）。字重、字的深浅才和网页对得上
-float browserCoverage(float a, float4 color) {
-    float lum = dot(color.rgb / max(color.a, 1.0 / 65536.0), float3(0.2126, 0.7152, 0.0722));
-    float dark = 1.0 - srgbToLinear(1.0 - a);
-    float light = srgbToLinear(a);
-    return lerp(dark, light, saturate(lum));
 }
 
 // 位图：params 是整张图摆放的矩形，extra 是框（圆角裁剪用），color.x 顺时针转几个直角、color.a 不透明度

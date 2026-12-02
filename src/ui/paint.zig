@@ -145,7 +145,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
         const has_parent = node.parent != core_mod.no_parent;
-        fg[i] = if (look.foreground != .unset) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
+        fg[i] = if (node.props.raw.foreground_rgba) |c| c else if (look.foreground != .unset) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
         // 进入效果：第一次画到时从 0 开始，所有效果都带淡入
         const m = node.props.motion;
         enter[i] = if (o.reduced_motion or m.enter == .unset or m.enter == .none) 1 else core.motion.enterProgress(core.gpa, node.id, o.now, motion.durationSeconds(if (m.duration == .unset) .normal else m.duration), if (m.easing == .unset) .enter else m.easing);
@@ -299,12 +299,12 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         const scale = o.metrics.scale;
 
         // 外面一圈 1px（同 box-shadow: 0 0 0 1px）：圆角外扩同样的宽
-        if (look.halo != .unset) {
+        if (node.props.raw.halo_rgba != null or look.halo != .unset) {
             var hr = radii;
             inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| {
                 if (@field(hr, f) > 0) @field(hr, f) += scale;
             }
-            canvas.rect(r.inflate(scale), .{ .fill = .{ .solid = color(o.palette.get(look.halo), alpha[i]) }, .radii = hr });
+            canvas.rect(r.inflate(scale), .{ .fill = .{ .solid = color(node.props.raw.halo_rgba orelse o.palette.get(look.halo), alpha[i]) }, .radii = hr });
         }
 
         // 阴影（从最底下一层开始画）
@@ -313,11 +313,18 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             canvas.shadow(sr, radii, color(layer.rgba, alpha[i]), layer.blur * scale, layer.spread * scale);
         }
 
+        // 棋盘格垫在底色下面（半透明的颜色叠在上面看得出来）
+        if (node.props.raw.checker_em) |cell| canvas.rect(r, .{ .fill = .{ .checker = .{
+            .a = color(o.palette.get(.fill), alpha[i]),
+            .b = color(o.palette.get(.surface), alpha[i]),
+            .cell = cell * arranged.font_px[i],
+        } }, .radii = radii });
+
         // 底色和边框
         const l = arranged.layouts[i];
         const bw = @max(@max(l.border.left, l.border.right), @max(l.border.top, l.border.bottom));
-        const bg = shown(core, o, node, .background, o.palette.get(look.background));
-        const bc = shown(core, o, node, .border, o.palette.get(look.border.color));
+        const bg = node.props.raw.background_rgba orelse shown(core, o, node, .background, o.palette.get(look.background));
+        const bc = node.props.raw.border_rgba orelse shown(core, o, node, .border, o.palette.get(look.border.color));
         const all_sides = switch (look.border.sides) {
             .unset, .all => true,
             else => false,
@@ -350,6 +357,9 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 if (l.border.right > 0) canvas.rect(.xywh(box.x + box.w - l.border.right, box.y, l.border.right, box.h), fill);
             }
         }
+
+        // 渐变层：底色上面、内容下面（同 CSS 的 background-image，多层时后写的在上面）
+        inline for (.{ node.props.raw.gradient, node.props.raw.gradient_top }) |layer| if (layer) |g| canvas.rect(r, .{ .fill = gradientFill(g, alpha[i]), .radii = radii });
 
         // 位图：铺满内容盒（cover），圆角跟节点；原图一个像素是一个逻辑像素（同网页的 img）
         if (node.bitmap) |b| if (o.bitmaps) |cache| {
@@ -519,6 +529,15 @@ fn cornerRadii(c: props.Corners(t.Radius), box: Box, font_px: f32, m: *const val
         .top_right = one(pick(c.top_right, c.top, c.all), box, font_px, m),
         .bottom_right = one(pick(c.bottom_right, c.bottom, c.all), box, font_px, m),
         .bottom_left = one(pick(c.bottom_left, c.bottom, c.all), box, font_px, m),
+    };
+}
+
+/// 渐变层 → 画布的填充：CSS 的角度（0 朝上、顺时针）换成画布的弧度（0 朝右、y 向下）
+fn gradientFill(g: props.Gradient, alpha: f32) gfx2d.Fill {
+    const angle = (g.angle - 90) * std.math.pi / 180;
+    return switch (g.kind) {
+        .linear => .{ .linear = .{ .from = color(g.from, alpha), .to = color(g.to, alpha), .angle = angle } },
+        .hue => .{ .hue = angle },
     };
 }
 

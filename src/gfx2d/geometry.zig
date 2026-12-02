@@ -79,6 +79,16 @@ pub const Color = struct {
         return .{ c.r * c.a, c.g * c.a, c.b * c.a, c.a };
     }
 
+    /// 编码回 sRGB 再预乘（渐变在 sRGB 空间插值，见 canvas.slang 的 shadeRect）
+    pub fn srgbPremultiplied(c: Color) [4]f32 {
+        return .{ encode(c.r) * c.a, encode(c.g) * c.a, encode(c.b) * c.a, c.a };
+    }
+
+    fn encode(x: f32) f32 {
+        const v = std.math.clamp(x, 0, 1);
+        return if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
+    }
+
     /// 半透明色换成“在 sRGB 空间混合”的等效不透明度：浏览器在 sRGB 空间混合半透明的底色、边框、遮罩，
     /// 这边的帧缓冲在线性空间混合，同样的 9% 正文色叠在白底上会浅很多。和文字边缘同一个换算（canvas.slang 的
     /// browserCoverage）：深色叠在浅底上是 1 - lin(1 - a)、浅色叠在深底上是 lin(a)，中间按颜色的亮度插值（不知道底色；

@@ -331,6 +331,10 @@ pub const Raw = struct {
     width_pct: ?f32 = null,
     /// 绝对定位到父级内容宽的百分之几（可以是负的：不确定进度里从左边外滑进来的色块）：写了就是绝对定位、上边贴父级
     left_pct: ?f32 = null,
+    /// 绝对定位到父级内容高的百分之几（取色器色板上的把手）：写了就是绝对定位，盖过 left_pct 的上边贴父级
+    top_pct: ?f32 = null,
+    /// 宽高比（宽 / 高，同 CSS aspect-ratio: 4 / 3 写 4.0 / 3.0）：写了就盖过 layout.aspect
+    aspect_ratio: ?f32 = null,
     /// 排好之后再按自己宽、高的百分之几平移（可以是负的，同 CSS translate: 50% -50%：角标的中心对准角）：不影响排版，子树跟着动
     translate_pct: ?[2]f32 = null,
     /// 四边的外边距是包含块宽的百分之几（同 CSS margin: 14.6%：圆形头像上的角标收到圆的边上）：写了就盖过 layout.margin
@@ -341,10 +345,36 @@ pub const Raw = struct {
     padding_x_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
+    /// 边框颜色（取色器把手的白边：亮色、暗色主题里都是白的）：写了就盖过 look.border.color
+    border_rgba: ?u32 = null,
+    /// 外面一圈 1px 的颜色（同 look.halo）：写了就画，盖过 look.halo
+    halo_rgba: ?u32 = null,
+    /// 棋盘格垫底（一格的边长，当前字号的倍数）：画在底色下面，颜色是主题的 fill 和 surface（同 vue-tsx-pro swatchStyles.checkerboard：
+    /// repeating-conic-gradient 铺 0.5em 的图块，一格是 0.25em）。半透明的颜色叠在上面看得出来
+    checker_em: ?f32 = null,
+    /// 渐变层（同 CSS 的 background-image）：画在底色上面、内容下面，圆角跟节点；gradient_top 再叠在 gradient 上面（取色器的色板：白 → 色相、再压一层透明 → 黑）
+    gradient: ?Gradient = null,
+    gradient_top: ?Gradient = null,
     /// 扫光的延迟（秒）：几块骨架依次扫过、连成一道波
     shimmer_delay: ?f32 = null,
     /// 不透明度（0～1），乘在 look.opacity 上、子树继承：组件自己做的淡出（通知离场）、半透明的细条
     opacity: ?f32 = null,
+};
+
+/// 一层渐变（没有填充字节：逐字节进散列）。颜色是 sRGB 的 0xRRGGBBAA，同浏览器在 sRGB 空间插值
+pub const Gradient = extern struct {
+    kind: Kind = .linear,
+    from: u32 = 0,
+    to: u32 = 0,
+    /// 方向（度，同 CSS linear-gradient 的角度：90 从左到右、180 从上到下、0 从下到上）
+    angle: f32 = 90,
+
+    pub const Kind = enum(u32) {
+        /// from → to
+        linear,
+        /// 色相彩虹（红黄绿青蓝品红回到红，不看 from / to）
+        hue,
+    };
 };
 
 /// 所有组件的根：一个盒子能有的全部属性

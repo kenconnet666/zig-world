@@ -31,10 +31,14 @@ pub const Radii = struct {
 
 pub const Fill = union(enum) {
     solid: Color,
-    /// 线性渐变：angle 是弧度，0 从左到右，π/2 从上到下
+    /// 线性渐变：angle 是弧度，0 从左到右，π/2 从上到下。同浏览器在 sRGB 空间（预乘）插值，半透明处按 sRGB 空间混合的等效不透明度画
     linear: struct { from: Color, to: Color, angle: f32 },
     /// 横向光带（骨架屏的扫光）：center 按矩形宽度归一化，超出边缘自然消失
     highlight_band: struct { base: Color, highlight: Color, center: f32 },
+    /// 色相彩虹（红黄绿青蓝品红再回到红，饱和度、明度拉满，同 CSS 七段的 linear-gradient）：angle 同 linear
+    hue: f32,
+    /// 棋盘格（垫在半透明颜色下面）：cell 是一格的边长（像素），从矩形左上角起排，左上角那格是 b
+    checker: struct { a: Color, b: Color, cell: f32 },
 };
 
 pub const RectStyle = struct {
@@ -317,9 +321,10 @@ pub const Canvas = struct {
         // 半透明的底色、边框按 sRGB 空间混合的等效不透明度（Color.browserBlended）
         switch (style.fill) {
             .solid => |col| color = col.browserBlended().premultiplied(),
+            // 着色器在 sRGB 空间插值：两端直接给 sRGB 的预乘色
             .linear => |l| {
-                color = l.from.browserBlended().premultiplied();
-                color2 = l.to.browserBlended().premultiplied();
+                color = l.from.srgbPremultiplied();
+                color2 = l.to.srgbPremultiplied();
                 gradient = 1;
                 param = l.angle;
             },
@@ -328,6 +333,17 @@ pub const Canvas = struct {
                 color2 = h.highlight.browserBlended().premultiplied();
                 gradient = 2;
                 param = h.center;
+            },
+            .hue => |angle| {
+                color = .{ 1, 0, 0, 1 };
+                gradient = 3;
+                param = angle;
+            },
+            .checker => |k| {
+                color = k.a.browserBlended().premultiplied();
+                color2 = k.b.browserBlended().premultiplied();
+                gradient = 4;
+                param = @max(k.cell * c.scale, 1);
             },
         }
         const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, b.color.browserBlended().premultiplied() } else .{ 0, @splat(0) };

@@ -616,6 +616,7 @@ const Scene = struct {
             .resize_y => "ns-resize",
             .not_allowed => "not-allowed",
             .busy => "wait",
+            .crosshair => "crosshair",
         });
         try put(&out, a, "column-gap", "{d}px", .{px(m.space_em.get(n.props.layout.gap) * arr.font_px[i], k)});
         try out.put(a, "white-space", if (inherited(nodes, i, "wrap") == .off) "nowrap" else "normal");
