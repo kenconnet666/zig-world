@@ -45,10 +45,11 @@ const pages = struct {
     const card = @import("pages/card.zig");
     const badge = @import("pages/badge.zig");
     const progress = @import("pages/progress.zig");
+    const empty = @import("pages/empty.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, card, accordion, descriptions, stat, timeline, slider };
+pub const Page = enum { material, button, badge, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -68,6 +69,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .slider = .{ .title = "Slider 滑块", .group = "输入", .desc = "在一个范围里拖动选值：音量、进度、亮度。色调、步长；键盘与读屏同 WAI-ARIA Slider 模式。", .vue = "/components/slider" },
     .toast = .{ .title = "Toast 通知", .group = "反馈", .desc = "操作结果的短暂提示，几秒后自动消失：控制器 Toaster 在哪里都能调，g.toaster 是显示区域；可撤销、同 key 只留一条。", .vue = "/components/toast" },
     .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
+    .empty = .{ .title = "Empty 空状态与结果", .group = "反馈", .desc = "没有内容时的说明（Empty）与操作完成后的整块反馈（Result）：图标、标题、说明、操作居中排列。", .vue = "/components/empty" },
     .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "页面或区块里的说明、成功、警告、错误信息：图标按色调自动选，可带操作、加载中、可以关闭。", .vue = "/components/alert" },
     .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
     .breadcrumbs = .{ .title = "Breadcrumbs 面包屑与步骤条", .group = "导航", .desc = "面包屑（Breadcrumbs）表示当前页在层级里的位置；步骤条（Steps）表示多步流程里的位置，已完成的步骤可以点回去。", .vue = "/components/breadcrumbs" },
@@ -192,6 +194,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .breadcrumbs => pages.breadcrumbs.render(g),
             .card => pages.card.render(g),
             .badge => pages.badge.render(g),
+            .empty => pages.empty.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }

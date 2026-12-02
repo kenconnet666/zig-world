@@ -91,7 +91,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [~] | Splitter、ResizeHandle | `layout/Splitter.tsx`、`ResizeHandle.tsx` | 键盘调整、最小尺寸、折叠 | ResizeHandle 做了（`kit/layout/resize_handle.zig`：拖动、← / → 每次 16、双击回到 default_width、起始边反向、role separator）；未做：横线（调高度）、Splitter |
 | [~] | Alert | `feedback/Alert.tsx` | 语气色、可关闭 | 已做：三种样式 × 六种色调（色表同 Badge）、按色调选图标、loading、live、右侧操作、关闭、字号；文档站页三节和对面几乎一致；未做：淡出、Banner |
 | [~] | Toast | `feedback/Toast.tsx` | 堆叠、悬停暂停、朗读 | 做了（`kit/feedback/toast.zig`）：控制器 `kit.Toaster`（show / success / error / warning / info / loading / update / dismiss、同 key 只留一条、关闭事件队列）+ 显示区域 `g.toaster`（贴视口六个位置、每条是 surface 的 Alert 加阴影、悬停和聚焦暂停、max 排队不计时、剩余时间条、Esc 关闭、进场滑入、离场淡出并收起高度）；一条的尺寸和对面一致（336 × 68）；文档站页四节；未做：叠成一摘、滑动关闭、F8、关闭后焦点交接、页面后台暂停 |
-| [~] | Progress、Skeleton、Empty | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | 已做 Progress（`kit/feedback/progress.zig`：条形 / 环形、确定 / 不确定、标签行、目标线、量表区间（角色 meter）、字号档位；环形是运行时生成的矢量弧）、LoadingOverlay（延迟出现、至少显示一会儿、淡入淡出；未做 blur）、LoadingBar（控制器 `kit.LoadingBar`，按帧时间推进；未做光晕）；Progress 文档站页六节（差 9.43%，主要是说明文字长短不同带来的整体错位；进度条 28 / 5、环形 80、小环 65、遮罩里的指示 18 都同对面）、Empty、Skeleton（`kit/feedback/skeleton.zig`：七种形状、`skeletonScope` 包着内容（内容 opacity hidden + 内核 input.inert）、`skeletonText` 多行；扫光是内核 motion.shimmer + 画布的 highlight_band，节奏同对面 2 秒一轮；底色 token skeleton = 正文色 9%；文档站页三节）；未做：进度变化的宽度过渡、骨架换成内容时的淡入 |
+| [~] | Progress、Skeleton、Empty、Result | `feedback/Progress.tsx`、`Skeleton.tsx`、`Empty.tsx`、`Result.tsx` | 骨架扫光的规则（vue-tsx-pro `COMPONENTS.md` §4.1） | 已做 Progress（`kit/feedback/progress.zig`：条形 / 环形、确定 / 不确定、标签行、目标线、量表区间（角色 meter）、字号档位；环形是运行时生成的矢量弧）、LoadingOverlay（延迟出现、至少显示一会儿、淡入淡出；未做 blur）、LoadingBar（控制器 `kit.LoadingBar`，按帧时间推进；未做光晕）；Progress 文档站页六节（差 9.43%，主要是说明文字长短不同带来的整体错位；进度条 28 / 5、环形 80、小环 65、遮罩里的指示 18 都同对面）、Empty（操作区是 `e.action()` 开的段，不开就没有这一行）、Result（`kit/feedback/result.zig`：结果页，色调选图标与颜色，status forbidden / not_found / server_error 给出图标、色调、状态码（对读屏隐藏）和语言包的默认文案，显式写的优先；未做图标一笔画出）；Empty 文档站页三节（差 3.54%，结果页、空状态卡片的尺寸同对面）、Skeleton（`kit/feedback/skeleton.zig`：七种形状、`skeletonScope` 包着内容（内容 opacity hidden + 内核 input.inert）、`skeletonText` 多行；扫光是内核 motion.shimmer + 画布的 highlight_band，节奏同对面 2 秒一轮；底色 token skeleton = 正文色 9%；文档站页三节）；未做：进度变化的宽度过渡、骨架换成内容时的淡入 |
 
 ### Z9 输入（kit/input）
 
@@ -169,5 +169,5 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 沿用 overhaul-plan 的"删 / 挪"：Figure、Rating、Transfer、日历和整个日期模块（时间轴用时间码）、Pagination、Stepper、
 FieldCompare、InfiniteList、ItemList（并进 Listbox）、Lightbox、ImageGroup、Donut / Funnel / Gauge、图表 CSV 导出；
 AnchorNav 和 CodePreview 只在文档站里用，不是公开组件。
-vue-tsx-pro 1.0 之后新加的、编辑器用不上的（Banner、Result、Marquee、Tour、three/ 背景特效、表单页模式、日期……）也不做，用到时再加进上面的表。
+vue-tsx-pro 1.0 之后新加的、编辑器用不上的（Banner、Marquee、Tour、three/ 背景特效、表单页模式、日期……）也不做，用到时再加进上面的表。
 原来列在这里、后来为了文档站和 vue-tsx-pro 逐页对齐做了的（用户 2026-12-01 定：文档站像素对齐）：Avatar、Timeline、AnimatedNumber、StatGroup、LoadingOverlay。
