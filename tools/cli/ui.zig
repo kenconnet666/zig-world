@@ -422,7 +422,7 @@ fn render(c: *Ctx, s: *Scene, w: u32, h: u32) ![]u8 {
     var bitmaps: gfx2d.BitmapCache = .init(c.gpa, &dev);
     defer bitmaps.deinit();
     s.canvas.begin(w, h);
-    try ui.paint(s.ui_core(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time, .bitmaps = &bitmaps });
+    try ui.paint(s.ui_core(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time, .reduced_motion = s.h.options.reduced_motion, .bitmaps = &bitmaps });
     var frame = try frames.beginOffscreen(&dev, &target);
     const bg = s.palette.get(.background);
     frame.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
