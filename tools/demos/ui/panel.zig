@@ -56,11 +56,12 @@ const pages = struct {
     const tags_input = @import("pages/tags_input.zig");
     const splitter = @import("pages/splitter.zig");
     const item_list = @import("pages/item_list.zig");
+    const command_palette = @import("pages/command_palette.zig");
     const color_picker = @import("pages/color_picker.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, item_list, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, splitter, text_field, inline_edit, number_field, select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, item_list, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -76,6 +77,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = "输入", .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
     .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = "输入", .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
     .toggle_group = .{ .title = "ToggleGroup 分段控件", .group = "输入", .desc = "一组切换按钮：单选（视图切换、时间范围）或多选（字形）。方向键在组内移动，整组只占一个 Tab 位置。", .vue = "/components/toggle-group" },
+    .command_palette = .{ .title = "CommandPalette 命令面板", .group = "浮层", .desc = "快捷键或按钮打开的搜索对话框：边输入边过滤，回车执行。站内搜索、后台的“跳转到…”、提及成员都用它。", .vue = "/components/command-palette" },
     .menu = .{ .title = "Menu 菜单", .group = "浮层", .desc = "按钮弹出的一列操作：普通项、复选项、单选组、子菜单；contextMenu 是从指针位置弹出的同一套菜单。", .vue = "/components/menu" },
     .number_field = .{ .title = "NumberField 数字输入框", .group = "输入", .desc = "输入数字，方向键与按钮加减，按格式显示；失焦时夹到范围、对齐步长。", .vue = "/components/number-field" },
     .select = .{ .title = "Select 下拉选择", .group = "输入", .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
@@ -227,6 +229,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .tags_input => pages.tags_input.render(g),
             .splitter => pages.splitter.render(g),
             .item_list => pages.item_list.render(g),
+            .command_palette => pages.command_palette.render(g),
             .color_picker => pages.color_picker.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
