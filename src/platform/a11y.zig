@@ -32,6 +32,39 @@ pub const Actions = packed struct(u8) {
     _pad: u3 = 0,
 };
 
+/// 快照里的逻辑格位，左上角从零起。合并格只存一次，行列范围包含它覆盖的每个位置。
+pub const CellRange = struct {
+    row: u32,
+    column: u32,
+    rows: u32 = 1,
+    columns: u32 = 1,
+
+    pub fn contains(r: CellRange, row: u32, col: u32) bool {
+        return row >= r.row and row - r.row < r.rows and col >= r.column and col - r.column < r.columns;
+    }
+
+    pub fn sharesHeader(r: CellRange, h: CellRange, role: Role) bool {
+        return if (role == .rowheader)
+            r.row < h.row +| h.rows and h.row < r.row +| r.rows
+        else
+            r.column < h.column +| h.columns and h.column < r.column +| r.columns;
+    }
+};
+
+pub const GridCell = struct { id: u64, owner: u64, range: CellRange, role: Role };
+
+pub const Grid = struct {
+    rows: u32 = 0,
+    columns: u32,
+    cells: []const GridCell = &.{},
+    has_headers: bool = false,
+
+    pub fn at(g: *const Grid, row: u32, col: u32) ?u64 {
+        for (g.cells) |cell| if (cell.range.contains(row, col)) return cell.id;
+        return null;
+    }
+};
+
 pub const Node = struct {
     id: u64,
     role: Role,
@@ -46,6 +79,8 @@ pub const Node = struct {
     position_in_set: ?i32 = null,
     size_of_set: ?i32 = null,
     hierarchy_level: ?i32 = null,
+    grid: ?*const Grid = null,
+    grid_cell: ?*const GridCell = null,
     /// 窗口客户区里的边框（物理像素）
     bounds: Rect,
     /// 裁掉祖先（滚动容器等）以外后看得见的部分
@@ -132,6 +167,9 @@ pub const Tree = struct {
     pub fn finish(tr: *Tree, focus: ?u64) !void {
         try tr.index.ensureTotalCapacity(tr.arena.child_allocator, @intCast(tr.nodes.items.len));
         for (tr.nodes.items, 0..) |n, i| tr.index.putAssumeCapacity(n.id, @intCast(i));
+        for (tr.nodes.items) |n| if (n.grid) |grid| {
+            for (grid.cells) |*cell| tr.nodes.items[tr.index.get(cell.id).?].grid_cell = cell;
+        };
         tr.focus = focus;
     }
 
@@ -185,7 +223,7 @@ pub const Changed = packed struct(u8) {
     state: bool = false,
     children: bool = false,
     description: bool = false,
-    _pad: u1 = 0,
+    grid_item: bool = false,
 
     pub fn any(c: Changed) bool {
         return @as(u8, @bitCast(c)) != 0;
@@ -230,8 +268,17 @@ fn changed(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *con
             o.selected != n.selected or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
             o.busy != n.busy or o.live != n.live or o.actions != n.actions or o.level != n.level or
             o.position_in_set != n.position_in_set or o.size_of_set != n.size_of_set or o.hierarchy_level != n.hierarchy_level,
-        .children = !sameChildren(old_tree, o, new_tree, n),
+        .children = !sameChildren(old_tree, o, new_tree, n) or !sameGrid(o.grid, n.grid),
+        .grid_item = if (o.grid_cell) |old| (if (n.grid_cell) |new| old.owner != new.owner or !std.meta.eql(old.range, new.range) else true) else n.grid_cell != null,
     };
+}
+
+fn sameGrid(old: ?*const Grid, new: ?*const Grid) bool {
+    const a = old orelse return new == null;
+    const b = new orelse return false;
+    if (a.rows != b.rows or a.columns != b.columns or a.has_headers != b.has_headers or a.cells.len != b.cells.len) return false;
+    for (a.cells, b.cells) |left, right| if (!std.meta.eql(left, right)) return false;
+    return true;
 }
 
 fn sameChildren(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *const Node) bool {

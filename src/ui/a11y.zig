@@ -35,7 +35,7 @@ pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: 
     }
     // 浮层：按层从下到上，同层按先序；模态那一层里只留模态浮层和画在它上面的（先序在它后面的）
     inline for (.{ t.Layer.raised, t.Layer.overlay, t.Layer.top }) |layer| {
-        if (modal_layer == null or @intFromEnum(layer) >= @intFromEnum(modal_layer.?)) {
+        if (modal_layer == null or @backingInt(layer) >= @backingInt(modal_layer.?)) {
             for (nodes, 0..) |n, i| if (Arranged.isOverlayRoot(n.props) and n.props.layout.layer == layer) {
                 if (modal_layer != null and layer == modal_layer.? and i < arranged.modal.?) continue;
                 try b.visit(@intCast(i), 0, false);
@@ -72,6 +72,43 @@ fn liveOf(v: t.Live) model.Live {
         inline else => |x| @field(model.Live, @tagName(x)),
     };
 }
+
+/// 静态表格按文档顺序放格子。条纹着色与无障碍树使用相同的行列和合并规则。
+pub const TableCursor = struct {
+    occupied: []u32,
+    row: u32 = 0,
+    column: u32 = 0,
+
+    pub fn init(a: std.mem.Allocator, columns: u32) !TableCursor {
+        const occupied = try a.alloc(u32, @max(1, columns));
+        @memset(occupied, 0);
+        return .{ .occupied = occupied };
+    }
+
+    pub fn advance(c: *TableCursor, d: *const @import("style/props.zig").Div) model.CellRange {
+        const columns: u32 = @intCast(c.occupied.len);
+        const across = if (d.layout.span == .full) columns else @min(columns, @max(1, @as(u32, d.raw.column_span orelse d.layout.span.value())));
+        const down: u32 = @max(1, d.raw.row_span orelse d.layout.row_span.value());
+        while (true) {
+            if (c.column + across > columns) {
+                c.row += 1;
+                c.column = 0;
+            }
+            const end = c.column + across;
+            for (c.column..end) |i| {
+                if (c.occupied[i] > c.row) {
+                    c.column = @intCast(i + 1);
+                    break;
+                }
+            } else {
+                const range: model.CellRange = .{ .row = c.row, .column = c.column, .rows = down, .columns = across };
+                @memset(c.occupied[c.column..end], c.row + down);
+                c.column = end;
+                return range;
+            }
+        }
+    }
+};
 
 const Builder = struct {
     tr: *Tree,
@@ -139,6 +176,31 @@ const Builder = struct {
         const this = try b.tr.add(parent, node);
         b.included[i] = this;
         try b.visitChildren(i, this, pruned or namesFromContent(role));
+        if ((role == .table or role == .grid) and d.layout.tracks != .unset) try b.staticGrid(i, this);
+    }
+
+    fn staticGrid(b: *Builder, source: u32, target: u32) !void {
+        const a = b.tr.allocator();
+        const nodes = b.core.nodes.items;
+        const root = nodes[source];
+        const columns = @max(1, root.props.raw.grid_columns orelse @as(u16, root.props.layout.columns.value()));
+        const grid = try a.create(model.Grid);
+        grid.* = .{ .columns = columns };
+        var cursor = try TableCursor.init(a, columns);
+        var cells: std.ArrayList(model.GridCell) = .empty;
+        for (nodes[source + 1 ..], source + 1..) |n, i| {
+            if (n.depth <= root.depth) break;
+            if (n.parent != source) continue;
+            const role = roleOf(n.props.a11y.role);
+            if (role != .cell and role != .columnheader and role != .rowheader) continue;
+            const range = cursor.advance(n.props);
+            grid.rows = @max(grid.rows, range.row + range.rows);
+            if (b.included[i] == none) continue;
+            if (role == .columnheader or role == .rowheader) grid.has_headers = true;
+            try cells.append(a, .{ .id = n.id, .owner = root.id, .range = range, .role = role });
+        }
+        grid.cells = cells.items;
+        b.tr.nodes.items[target].grid = grid;
     }
 
     /// 文档流里的孩子（浮层的根另外挂）

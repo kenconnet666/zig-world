@@ -63,51 +63,21 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 /// 表格提供给单元格的密度（单元格按它定上下内边距）
 pub const Context = struct { density: Density, striped: bool, columns: u16 };
 
-/// 记录单元格的逻辑位置，跨行占据的列在后续行自动跳过。
-const Cursor = struct {
-    occupied: []usize,
-    row: usize = 0,
-    column: usize = 0,
-    first_data: ?usize = null,
-
-    fn advance(c: *Cursor, d: *const ui.Div) usize {
-        const across = if (d.layout.span == .full) c.occupied.len else @min(c.occupied.len, @max(1, @as(usize, d.raw.column_span orelse d.layout.span.value())));
-        const down = @max(1, @as(usize, d.raw.row_span orelse d.layout.row_span.value()));
-        while (true) {
-            if (c.column + across > c.occupied.len) {
-                c.row += 1;
-                c.column = 0;
-            }
-            const end = c.column + across;
-            for (c.column..end) |i| {
-                if (c.occupied[i] > c.row) {
-                    c.column = i + 1;
-                    break;
-                }
-            } else {
-                @memset(c.occupied[c.column..end], c.row + down);
-                c.column = end;
-                return c.row;
-            }
-        }
-    }
-};
-
 /// 所有格子建完后依文档顺序着色；记忆化子树直接复用的格子也参与计数。
 pub fn finishScope(el: ui.El(@This())) void {
     const ctx = el.core.inject(Context) orelse return;
     if (!ctx.striped) return;
     const arena = el.core.arena();
-    var cursor: Cursor = .{ .occupied = arena.alloc(usize, ctx.columns) catch @panic("OOM") };
-    @memset(cursor.occupied, 0);
+    var cursor = ui.a11y.TableCursor.init(arena, ctx.columns) catch @panic("OOM");
+    var first_data: ?u32 = null;
     for (el.core.nodes.items[el.index + 1 ..]) |*n| {
         if (n.parent != el.index) continue;
         const role = n.props.a11y.role;
         if (role != .cell and role != .rowheader and role != .columnheader) continue;
-        const row = cursor.advance(n.props);
+        const row = cursor.advance(n.props).row;
         if (role == .columnheader) continue;
-        if (cursor.first_data == null) cursor.first_data = row;
-        if ((row - cursor.first_data.?) % 2 == 0 or n.props.look.background != .unset) continue;
+        if (first_data == null) first_data = row;
+        if ((row - first_data.?) % 2 == 0 or n.props.look.background != .unset) continue;
         const copy = arena.create(ui.Div) catch @panic("OOM");
         copy.* = n.props.*;
         copy.look.background = .surface_alt;
@@ -230,6 +200,48 @@ test "静态表格：题注与行标题保留名称，部分复用的行仍按�
         try std.testing.expectEqual(ui.Color.surface_alt, (try h.get(.{ .role = .rowheader, .text = "第二行" })).node.props.look.background);
         try std.testing.expectEqual(ui.Color.surface_alt, (try h.get(.{ .role = .cell, .nth = 1 })).node.props.look.background);
     }
+}
+
+test "表格读屏：合并格所有坐标指向同一节点，内嵌表格的标题不进入外表" {
+    const kit = @import("../root.zig");
+    const D = struct {
+        fn build(g: *Gui, _: void) void {
+            const outer = g.table(.{ .columns = 3, .caption = "外表" });
+            defer outer.end();
+            g.tableHeaderCell("项目", .{});
+            g.tableHeaderCell("两列金额", .{ .layout = .{ .span = .of(2) } });
+            g.tableHeaderCell("同组", .{ .scope = .row, .raw = .{ .row_span = 2 } });
+            {
+                const cell = g.tableCell(.{ .layout = .{ .span = .of(2) } });
+                defer cell.end();
+                const inner = g.table(.{ .columns = 1, .caption = "内表" });
+                defer inner.end();
+                g.tableHeaderCell("内部标题", .{});
+            }
+            g.tableCell(.{ .a11y = .{ .label = "末格" } }).end();
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, D.build, .{});
+    try h.frame();
+    const tree = try ui.a11y.Tree.create(std.testing.allocator);
+    defer tree.release();
+    try ui.a11y.build(tree, &g.core, &h.arranged.?, .{ 800, 600 }, 0);
+    const outer_id = (try h.get(.{ .role = .table })).id();
+    const grid = tree.get(outer_id).?.grid.?;
+    try std.testing.expectEqual(@as(u32, 3), grid.rows);
+    try std.testing.expectEqual(@as(u32, 3), grid.columns);
+    try std.testing.expectEqual(@as(usize, 5), grid.cells.len);
+    try std.testing.expectEqual(grid.at(0, 1), grid.at(0, 2));
+    try std.testing.expectEqual(grid.at(1, 0), grid.at(2, 0));
+    try std.testing.expectEqual(grid.at(1, 1), grid.at(1, 2));
+    try std.testing.expectEqual(@as(?u64, null), grid.at(2, 2));
+    const bottom = tree.get(grid.at(2, 1).?).?;
+    try std.testing.expectEqualStrings("末格", bottom.name);
+    try std.testing.expectEqual(outer_id, bottom.grid_cell.?.owner);
+    const nested = (try h.get(.{ .role = .columnheader, .text = "内部标题" })).id();
+    try std.testing.expect(tree.get(nested).?.grid_cell.?.owner != outer_id);
 }
 
 test "静态表格：宽列留在横向滚动区，键盘 End 可以看到末列" {

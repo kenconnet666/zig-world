@@ -14,7 +14,7 @@
 //! - 调 UIA（发事件）时不拿锁：发事件时系统可能同步回调提供者，拿着锁会死锁；
 //! - 一个提供者对象同时实现几个接口，接口指针就是对象里对应虚表字段的地址，回调里用 `@fieldParentPtr` 找回对象。
 //!
-//! 还没做的（组件用到时再加）：Selection / SelectionItem、RangeValue、Grid / Table、Text、ScrollItem、虚拟化的项、通知事件。
+//! 还没做的（组件用到时再加）：Selection / SelectionItem、RangeValue、Text、ScrollItem、虚拟化的项、通知事件。
 const std = @import("std");
 const win = @import("win32.zig");
 const root = @import("../root.zig");
@@ -47,6 +47,10 @@ const IID_IInvokeProvider = guid("54fcb24b-e18e-47a2-b4d3-eccbe77599a2");
 const IID_IValueProvider = guid("c7935180-6fb3-4201-b174-7df73adbf64a");
 const IID_IToggleProvider = guid("56d00bd0-c4f4-433c-a836-1a52a57e0892");
 const IID_IExpandCollapseProvider = guid("d847d3a5-cab0-4a98-8c32-ecb45c59ad24");
+const IID_IGridProvider = guid("b17d6187-0907-464b-a168-0ef17a1572b1");
+const IID_IGridItemProvider = guid("d02541f1-fb81-4d64-ae32-f520f8a6dbd1");
+const IID_ITableProvider = guid("9c860395-97b3-490a-b52a-858cc22af166");
+const IID_ITableItemProvider = guid("b9734fa6-771f-4d78-9c90-2517999349cd");
 
 const E_POINTER: win.HRESULT = @bitCast(@as(u32, 0x80004003));
 const E_OUTOFMEMORY: win.HRESULT = @bitCast(@as(u32, 0x8007000E));
@@ -63,7 +67,21 @@ const Pattern = struct {
     const invoke: i32 = 10000;
     const value: i32 = 10002;
     const expand_collapse: i32 = 10005;
+    const grid: i32 = 10006;
+    const grid_item: i32 = 10007;
+    const table: i32 = 10012;
+    const table_item: i32 = 10013;
     const toggle: i32 = 10015;
+
+    fn forInterface(id: win.GUID) ?i32 {
+        inline for (.{
+            .{ IID_IInvokeProvider, invoke }, .{ IID_IValueProvider, value },
+            .{ IID_IToggleProvider, toggle }, .{ IID_IExpandCollapseProvider, expand_collapse },
+            .{ IID_IGridProvider, grid },     .{ IID_IGridItemProvider, grid_item },
+            .{ IID_ITableProvider, table },   .{ IID_ITableItemProvider, table_item },
+        }) |entry| if (std.meta.eql(id, entry[0])) return entry[1];
+        return null;
+    }
 };
 
 const Prop = struct {
@@ -83,6 +101,12 @@ const Prop = struct {
     const is_required_for_form: i32 = 30025;
     const item_status: i32 = 30026;
     const value_value: i32 = 30045;
+    const grid_rows: i32 = 30062;
+    const grid_columns: i32 = 30063;
+    const cell_row: i32 = 30064;
+    const cell_column: i32 = 30065;
+    const cell_rows: i32 = 30066;
+    const cell_columns: i32 = 30067;
     const expand_state: i32 = 30070;
     const toggle_state: i32 = 30086;
     const is_data_valid_for_form: i32 = 30103;
@@ -156,6 +180,7 @@ const VT_EMPTY: u16 = 0;
 const VT_I4: u16 = 3;
 const VT_BSTR: u16 = 8;
 const VT_BOOL: u16 = 11;
+const VT_UNKNOWN: u16 = 13;
 
 /// 64 位下 VARIANT 是 24 字节：类型标记 + 保留 + 16 字节联合体
 const VARIANT = extern struct {
@@ -183,6 +208,7 @@ extern "oleaut32" fn SysAllocStringLen(s: ?[*]const u16, len: u32) callconv(.win
 extern "oleaut32" fn SysFreeString(s: ?[*]u16) callconv(.winapi) void;
 extern "oleaut32" fn VariantClear(v: *VARIANT) callconv(.winapi) win.HRESULT;
 extern "oleaut32" fn SafeArrayCreateVector(vt: u16, lower: i32, count: u32) callconv(.winapi) ?*anyopaque;
+extern "oleaut32" fn SafeArrayDestroy(psa: *anyopaque) callconv(.winapi) win.HRESULT;
 extern "oleaut32" fn SafeArrayPutElement(psa: *anyopaque, indices: *const i32, value: *const anyopaque) callconv(.winapi) win.HRESULT;
 extern "uiautomationcore" fn UiaDisconnectProvider(provider: *anyopaque) callconv(.winapi) win.HRESULT;
 extern "uiautomationcore" fn UiaClientsAreListening() callconv(.winapi) win.BOOL;
@@ -380,7 +406,22 @@ pub const Hub = struct {
                 if (o.busy != n.busy) h.propertyChanged(u.id, Prop.item_status, itemStatus(o.busy), itemStatus(n.busy));
                 if (toggleState(o)) |a| if (toggleState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.toggle_state, .int(a), .int(b));
                 if (expandState(o)) |a| if (expandState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.expand_state, .int(a), .int(b));
-                if (u.what.children) h.structureChanged(u.id);
+                if (u.what.children) {
+                    if (o.grid) |before| if (n.grid) |after| {
+                        if (before.rows != after.rows) h.propertyChanged(u.id, Prop.grid_rows, .int(@intCast(before.rows)), .int(@intCast(after.rows)));
+                        if (before.columns != after.columns) h.propertyChanged(u.id, Prop.grid_columns, .int(@intCast(before.columns)), .int(@intCast(after.columns)));
+                    };
+                    h.structureChanged(u.id);
+                }
+                if (u.what.grid_item) {
+                    if (o.grid_cell) |before| if (n.grid_cell) |after| {
+                        inline for (.{ "row", "column", "rows", "columns" }, .{ Prop.cell_row, Prop.cell_column, Prop.cell_rows, Prop.cell_columns }) |name, prop| {
+                            const from = @field(before.range, name);
+                            const to = @field(after.range, name);
+                            if (from != to) h.propertyChanged(u.id, prop, .int(@intCast(from)), .int(@intCast(to)));
+                        }
+                    };
+                }
             },
         };
     }
@@ -550,6 +591,43 @@ const ToggleVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release:
 
 const ExpandVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Expand: VoidFn, Collapse: VoidFn, get_ExpandCollapseState: OutI32Fn };
 
+const GridVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    GetItem: *const fn (*anyopaque, i32, i32, ?*?*anyopaque) callconv(.winapi) win.HRESULT,
+    get_RowCount: OutI32Fn,
+    get_ColumnCount: OutI32Fn,
+};
+
+const GridItemVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    get_Row: OutI32Fn,
+    get_Column: OutI32Fn,
+    get_RowSpan: OutI32Fn,
+    get_ColumnSpan: OutI32Fn,
+    get_ContainingGrid: OutPtrFn,
+};
+
+const TableVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    GetRowHeaders: OutPtrFn,
+    GetColumnHeaders: OutPtrFn,
+    get_RowOrColumnMajor: OutI32Fn,
+};
+
+const TableItemVtbl = extern struct {
+    QueryInterface: QiFn,
+    AddRef: RefFn,
+    Release: RefFn,
+    GetRowHeaderItems: OutPtrFn,
+    GetColumnHeaderItems: OutPtrFn,
+};
+
 /// 一个节点的提供者：前几个字段是各接口的虚表指针（接口指针就是字段地址）
 const Provider = struct {
     simple: *const SimpleVtbl = &simple_vtbl,
@@ -559,6 +637,10 @@ const Provider = struct {
     value: *const ValueVtbl = &value_vtbl,
     toggle: *const ToggleVtbl = &toggle_vtbl,
     expand: *const ExpandVtbl = &expand_vtbl,
+    grid: *const GridVtbl = &grid_vtbl,
+    grid_item: *const GridItemVtbl = &grid_item_vtbl,
+    table: *const TableVtbl = &table_vtbl,
+    table_item: *const TableItemVtbl = &table_item_vtbl,
     refs: Atomic(u32) = .init(1),
     hub: *Hub,
     id: u64,
@@ -632,8 +714,7 @@ const Provider = struct {
         else if (eql(riid.*, IID_IRawElementProviderFragmentRoot) and p.id == model.root_id)
             p.iface("root")
         else {
-            const pat: i32 = if (eql(riid.*, IID_IInvokeProvider)) Pattern.invoke else if (eql(riid.*, IID_IValueProvider)) Pattern.value else if (eql(riid.*, IID_IToggleProvider)) Pattern.toggle else if (eql(riid.*, IID_IExpandCollapseProvider)) Pattern.expand_collapse else -1;
-            out.* = p.pattern(pat);
+            out.* = if (Pattern.forInterface(riid.*)) |pat| p.pattern(pat) else null;
             return if (out.* == null) win.E_NOINTERFACE else win.S_OK;
         };
         _ = p.addRef();
@@ -661,6 +742,10 @@ const Provider = struct {
             Pattern.value => n.value != null,
             Pattern.toggle => n.checked != .unset,
             Pattern.expand_collapse => n.expanded != .unset,
+            Pattern.grid => n.grid != null,
+            Pattern.grid_item => n.grid_cell != null,
+            Pattern.table => n.grid != null and n.grid.?.has_headers,
+            Pattern.table_item => if (n.grid_cell) |c| r.tree.get(c.owner).?.grid.?.has_headers else false,
             else => false,
         };
         if (!supported) return null;
@@ -669,7 +754,12 @@ const Provider = struct {
             Pattern.invoke => p.iface("invoke"),
             Pattern.value => p.iface("value"),
             Pattern.toggle => p.iface("toggle"),
-            else => p.iface("expand"),
+            Pattern.expand_collapse => p.iface("expand"),
+            Pattern.grid => p.iface("grid"),
+            Pattern.grid_item => p.iface("grid_item"),
+            Pattern.table => p.iface("table"),
+            Pattern.table_item => p.iface("table_item"),
+            else => unreachable,
         };
     }
 
@@ -929,6 +1019,126 @@ const Provider = struct {
         o.* = expandState(r.node) orelse return UIA_E_NOTSUPPORTED;
         return win.S_OK;
     }
+
+    // 列表返回的 SAFEARRAY 拥有提供者引用，系统释放数组时归还。
+    fn headerList(comptime field: []const u8, comptime role: model.Role) OutPtrFn {
+        return struct {
+            fn get(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+                const o = out orelse return E_POINTER;
+                o.* = null;
+                const p = of(field, this);
+                const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+                defer r.tree.release();
+                const cell = r.node.grid_cell;
+                const grid = if (cell) |c| (r.tree.get(c.owner) orelse return UIA_E_ELEMENTNOTAVAILABLE).grid else r.node.grid;
+                const g = grid orelse return UIA_E_NOTSUPPORTED;
+                var count: u32 = 0;
+                for (g.cells) |header| if (matches(cell, header)) {
+                    count += 1;
+                };
+                const array = SafeArrayCreateVector(VT_UNKNOWN, 0, count) orelse return E_OUTOFMEMORY;
+                var index: i32 = 0;
+                for (g.cells) |header| {
+                    if (!matches(cell, header)) continue;
+                    const h = Provider.create(p.hub, header.id) orelse {
+                        _ = SafeArrayDestroy(array);
+                        return E_OUTOFMEMORY;
+                    };
+                    const hr = SafeArrayPutElement(array, &index, h.iface("simple"));
+                    _ = h.release();
+                    if (hr < 0) {
+                        _ = SafeArrayDestroy(array);
+                        return hr;
+                    }
+                    index += 1;
+                }
+                o.* = array;
+                return win.S_OK;
+            }
+
+            fn matches(cell: ?*const model.GridCell, header: model.GridCell) bool {
+                return header.role == role and (if (cell) |c| c.id != header.id and c.range.sharesHeader(header.range, role) else true);
+            }
+        }.get;
+    }
+
+    fn gridNumber(comptime field: []const u8, comptime name: []const u8) OutI32Fn {
+        return struct {
+            fn get(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+                const o = out orelse return E_POINTER;
+                const r = of(field, this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+                defer r.tree.release();
+                if (comptime std.mem.eql(u8, field, "grid_item")) {
+                    const c = r.node.grid_cell orelse return UIA_E_NOTSUPPORTED;
+                    o.* = std.math.cast(i32, @field(c.range, name)) orelse return E_INVALIDARG;
+                } else {
+                    const g = r.node.grid orelse return UIA_E_NOTSUPPORTED;
+                    o.* = if (comptime std.mem.eql(u8, name, "major")) 0 else std.math.cast(i32, @field(g, name)) orelse return E_INVALIDARG;
+                }
+                return win.S_OK;
+            }
+        }.get;
+    }
+
+    fn gridAt(this: *anyopaque, row: i32, col: i32, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = null;
+        const p = of("grid", this);
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        const g = r.node.grid orelse return UIA_E_NOTSUPPORTED;
+        if (row < 0 or col < 0 or row >= g.rows or col >= g.columns) return E_INVALIDARG;
+        if (g.at(@intCast(row), @intCast(col))) |id| o.* = p.outProvider(id, "simple") orelse return E_OUTOFMEMORY;
+        return win.S_OK;
+    }
+
+    fn containingGrid(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = null;
+        const p = of("grid_item", this);
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        const cell = r.node.grid_cell orelse return UIA_E_NOTSUPPORTED;
+        o.* = p.outProvider(cell.owner, "simple") orelse return E_OUTOFMEMORY;
+        return win.S_OK;
+    }
+
+    const grid_vtbl: GridVtbl = .{
+        .QueryInterface = Unknown("grid").qi,
+        .AddRef = Unknown("grid").addRef,
+        .Release = Unknown("grid").release,
+        .GetItem = gridAt,
+        .get_RowCount = gridNumber("grid", "rows"),
+        .get_ColumnCount = gridNumber("grid", "columns"),
+    };
+
+    const grid_item_vtbl: GridItemVtbl = .{
+        .QueryInterface = Unknown("grid_item").qi,
+        .AddRef = Unknown("grid_item").addRef,
+        .Release = Unknown("grid_item").release,
+        .get_Row = gridNumber("grid_item", "row"),
+        .get_Column = gridNumber("grid_item", "column"),
+        .get_RowSpan = gridNumber("grid_item", "rows"),
+        .get_ColumnSpan = gridNumber("grid_item", "columns"),
+        .get_ContainingGrid = containingGrid,
+    };
+
+    const table_vtbl: TableVtbl = .{
+        .QueryInterface = Unknown("table").qi,
+        .AddRef = Unknown("table").addRef,
+        .Release = Unknown("table").release,
+        .GetRowHeaders = headerList("table", .rowheader),
+        .GetColumnHeaders = headerList("table", .columnheader),
+        .get_RowOrColumnMajor = gridNumber("table", "major"),
+    };
+
+    const table_item_vtbl: TableItemVtbl = .{
+        .QueryInterface = Unknown("table_item").qi,
+        .AddRef = Unknown("table_item").addRef,
+        .Release = Unknown("table_item").release,
+        .GetRowHeaderItems = headerList("table_item", .rowheader),
+        .GetColumnHeaderItems = headerList("table_item", .columnheader),
+    };
 
     const simple_vtbl: SimpleVtbl = .{
         .QueryInterface = Unknown("simple").qi,
