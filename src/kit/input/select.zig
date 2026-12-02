@@ -183,15 +183,12 @@ const State = struct {
     list: u64 = 0,
     clear: u64 = 0,
     active_row: u64 = 0,
-    /// 多选：上一帧那排标签、各标签（按已选的顺序）、“+N”的 id，标签间距（物理像素）：按宽度收起时用
-    tags_row: u64 = 0,
-    tag_ids: std.ArrayList(u64) = .empty,
-    more_id: u64 = 0,
-    tag_gap: f32 = 4,
+    /// 多选的那排标签
+    tag_row: TagRow = .{},
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.search.deinit(gpa);
-        s.tag_ids.deinit(gpa);
+        s.tag_row.deinit(gpa);
     }
 };
 
@@ -207,24 +204,6 @@ pub fn select(g: *Gui, label: []const u8, value: anytype, items: []const Option(
 pub fn multiSelect(g: *Gui, label: []const u8, list: anytype, items: []const Option(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child), o: Props) ui.Response {
     var sel: Many(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child) = .{ .list = list, .gpa = g.gpa() };
     return run(g, label, &sel, items, o);
-}
-
-/// 按宽度收起的标签：按上一帧各标签和“+N”的宽度，算这一行放得下几个（至少一个；数量变了先全排一帧量宽度）
-fn fitTags(g: *Gui, s: *State, n: usize) usize {
-    if (s.tag_ids.items.len != n) return n;
-    const row_rect = g.core.lastRect(s.tags_row) orelse return n;
-    const more_w = if (g.core.lastRect(s.more_id)) |rr| rr[2] else 0;
-    const gap = s.tag_gap;
-    var total: f32 = 0;
-    var k: usize = 0;
-    while (k < n) : (k += 1) {
-        const w = (g.core.lastRect(s.tag_ids.items[k]) orelse return n)[2];
-        const next = total + (if (k > 0) gap else 0) + w;
-        const rest: f32 = if (k + 1 < n) gap + more_w else 0;
-        if (next + rest > row_rect[2] + 0.5) break;
-        total = next;
-    }
-    return @max(k, 1);
 }
 
 fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(sel.*).T), o: Props) ui.Response {
@@ -353,7 +332,13 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     }
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (Sel.multiple and n_sel > 0) {
-        tags(g, el, s, sel, items, m, locked, responsive);
+        const list = a.alloc(TagItem, n_sel) catch @panic("OOM");
+        var n_list: usize = 0;
+        for (0..n_sel) |k| if (indexOfValue(T, items, sel.at(k))) |idx| {
+            list[n_list] = .{ .label = items[idx].label, .key = idx, .at = k };
+            n_list += 1;
+        };
+        if (tagRow(g, el, &s.tag_row, list[0..n_list], m.max_tag_count, locked, responsive)) |k| sel.removeAt(list[k].at);
     } else if (n_sel > 0 and indexOfValue(T, items, sel.at(0)) != null) {
         el.leaf(.value, items[indexOfValue(T, items, sel.at(0)).?].label);
     } else el.leafWith(.value, m.placeholder orelse g.t(.select_placeholder), &.{ .look = .{ .foreground = .text_muted } });
@@ -473,48 +458,81 @@ fn choose(g: *Gui, s: *State, sel: anytype, v: @TypeOf(sel.*).T, root: u64) void
     }
 }
 
-/// 多选的已选标签：只给指针用（读屏从触发框的值里念全部，键盘在列表里取消勾选或按 Backspace）；
-/// 移除按钮不进 Tab 顺序、按下不抢焦点。max_tag_count 只显示前几个，responsive_tags 排成一行按宽度放，其余收进“+N”。
-/// 按宽度放时收起的标签和没有收起时的“+N”仍然排版（移出文档流、看不见、点不到），下一帧拿它们的宽度重算
-fn tags(g: *Gui, el: ui.El(Self), s: *State, sel: anytype, items: []const Option(@TypeOf(sel.*).T), m: Props, locked: bool, responsive: bool) void {
-    const T = @TypeOf(sel.*).T;
-    const n = sel.count();
+/// 多选的那排已选标签跨帧记的（Select、TreeSelect 共用）：上一帧那排标签、各标签（按显示的顺序）、“+N”的 id，
+/// 标签间距（物理像素）：按宽度收起时用
+pub const TagRow = struct {
+    row: u64 = 0,
+    ids: std.ArrayList(u64) = .empty,
+    more: u64 = 0,
+    gap: f32 = 4,
+
+    pub fn deinit(t: *TagRow, gpa: std.mem.Allocator) void {
+        t.ids.deinit(gpa);
+    }
+
+    /// 按宽度收起：按上一帧各标签和“+N”的宽度，算这一行放得下几个（至少一个；数量变了先全排一帧量宽度）
+    fn fit(t: *const TagRow, g: *Gui, n: usize) usize {
+        if (t.ids.items.len != n) return n;
+        const row_rect = g.core.lastRect(t.row) orelse return n;
+        const more_w = if (g.core.lastRect(t.more)) |rr| rr[2] else 0;
+        var total: f32 = 0;
+        var k: usize = 0;
+        while (k < n) : (k += 1) {
+            const w = (g.core.lastRect(t.ids.items[k]) orelse return n)[2];
+            const next = total + (if (k > 0) t.gap else 0) + w;
+            const rest: f32 = if (k + 1 < n) t.gap + more_w else 0;
+            if (next + rest > row_rect[2] + 0.5) break;
+            total = next;
+        }
+        return @max(k, 1);
+    }
+};
+
+/// 一个已选标签：文字、稳定的 key（算标签的 id）、调用方自己的序号（移除时按它找）
+pub const TagItem = struct { label: []const u8, key: u64, at: usize = 0 };
+
+/// 多选的已选标签（Select、TreeSelect 共用；el 的组件要有 tags、tag、more 三个部件）：只给指针用
+/// （读屏从触发框的值里念全部，键盘在列表里取消勾选或按 Backspace）；移除按钮不进 Tab 顺序、按下不抢焦点。
+/// max_tag_count 只显示前几个，responsive 排成一行按宽度放，其余收进“+N”。
+/// 按宽度放时收起的标签和没有收起时的“+N”仍然排版（移出文档流、看不见、点不到），下一帧拿它们的宽度重算。
+/// 返回这一帧点了 × 的是 items 里的第几个
+pub fn tagRow(g: *Gui, el: anytype, t: *TagRow, items: []const TagItem, max_tag_count: ?u32, locked: bool, responsive: bool) ?usize {
+    const n = items.len;
     _ = g.core.key(0x7A65);
     const row_el = el.child(.tags, "");
     defer row_el.close();
-    s.tags_row = row_el.id();
+    t.row = row_el.id();
     var shown = n;
-    if (m.max_tag_count) |c| shown = @min(n, c);
+    if (max_tag_count) |c| shown = @min(n, c);
     if (responsive) {
         // 间距按上一帧前两个标签的位置量（都在文档流里时）
-        if (s.tag_ids.items.len >= 2) if (g.core.lastRect(s.tag_ids.items[0])) |r0| if (g.core.lastRect(s.tag_ids.items[1])) |r1| {
+        if (t.ids.items.len >= 2) if (g.core.lastRect(t.ids.items[0])) |r0| if (g.core.lastRect(t.ids.items[1])) |r1| {
             const gap = r1[0] - (r0[0] + r0[2]);
-            if (gap > 0 and gap < 4 * r0[3]) s.tag_gap = gap;
+            if (gap > 0 and gap < 4 * r0[3]) t.gap = gap;
         };
-        shown = fitTags(g, s, n);
+        shown = t.fit(g, n);
         // 数量变了：这一帧全排量宽度，下一帧再收起
-        if (s.tag_ids.items.len != n) g.core.wakeAt(g.input().time);
+        if (t.ids.items.len != n) g.core.wakeAt(g.input().time);
     }
-    s.tag_ids.resize(g.gpa(), n) catch @panic("OOM");
+    t.ids.resize(g.gpa(), n) catch @panic("OOM");
     var removed: ?usize = null;
-    for (0..n) |k| {
-        s.tag_ids.items[k] = 0;
-        const idx = indexOfValue(T, items, sel.at(k)) orelse continue;
+    for (items, 0..) |it, k| {
+        t.ids.items[k] = 0;
         const hidden = k >= shown;
         if (hidden and !responsive) continue;
-        _ = g.core.key(0x7A6_0000 + @as(u64, idx));
+        _ = g.core.key(0x7A6_0000 +% it.key);
         var p = el.sub(.tag, .{ .size = .sm, .variant = .soft, .removable = !locked, .parts = if (hidden) &tag_parts_hidden else &tag_parts });
         if (hidden) {
             p.layout.position = .absolute;
             p.look.opacity = .hidden;
             p.input.passthrough = .on;
         }
-        const res = g.tag(items[idx].label, p);
-        s.tag_ids.items[k] = res.response.id;
+        const res = g.tag(it.label, p);
+        t.ids.items[k] = res.response.id;
         if (res.removed and !hidden) removed = k;
     }
     const rest = n - shown;
-    s.more_id = 0;
+    t.more = 0;
     if (responsive or rest > 0) {
         _ = g.core.key(0x7A65_0000);
         var p = el.sub(.more, .{ .size = .sm, .variant = .soft });
@@ -522,9 +540,9 @@ fn tags(g: *Gui, el: ui.El(Self), s: *State, sel: anytype, items: []const Option
             p.layout.position = .absolute;
             p.look.opacity = .hidden;
         }
-        s.more_id = g.tag(g.fmt("+{d}", .{@max(rest, 1)}), p).response.id;
+        t.more = g.tag(g.fmt("+{d}", .{@max(rest, 1)}), p).response.id;
     }
-    if (removed) |k| sel.removeAt(k);
+    return removed;
 }
 
 // ───────────── 测试 ─────────────
