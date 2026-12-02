@@ -1,6 +1,6 @@
 // 按钮配色：取色器平铺在页面上，右边实时预览按钮，并算白字在这个底色上的对比度（AA 要 4.5:1）
 const kit = @import("kit");
-pub const source = @embedFile("button.zig");
+pub const source = @embedFile("color_picker_button.zig");
 
 const presets = [_]u32{ 0x3E63DDFF, 0x6E56CFFF, 0x12A594FF, 0x30A46CFF, 0xE5484DFF, 0xF76B15FF, 0xFFC53DFF, 0x1C2024FF };
 
