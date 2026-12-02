@@ -33,6 +33,8 @@ const Common = struct {
     focus: ?[]const u8 = null,
     click: ?[]const u8 = null,
     double_click: ?[]const u8 = null,
+    keys: ?[]const u8 = null,
+    type_text: ?[]const u8 = null,
     time: f64 = 0,
     fixed_text: bool = false,
     dark: bool = false,
@@ -49,6 +51,8 @@ const common_docs = .{
     .focus = "键盘焦点移到这个节点（查询；画焦点环）",
     .click = "先点一下这个节点再看（查询；展开代码、切换页面这类）",
     .double_click = "在节点中心双击后再看（查询；打开树节点或在文字框中选词）",
+    .keys = "点击或聚焦后依次按键，逗号分隔，如 down,enter、tab,shift_tab 或 escape",
+    .type_text = "点击或聚焦后输入已提交的文字，在 --keys 之前执行",
     .time = "交互之后再过多少秒（看过渡、波纹、延迟出现的转圈）",
     .fixed_text = "用定宽的假文字排版（同无头测试，结果确定；默认用系统字体）",
     .dark = "暗色主题（没给 --theme 时；主题文件里写 scheme）",
@@ -157,7 +161,12 @@ const A11y = struct {
         const n = &tr.nodes.items[i];
         try w.splatByteAll(' ', 2 * depth);
         try w.print("{t}「{s}」", .{ n.role, n.name });
-        if (n.value) |v| try w.print(" 值「{s}」", .{v});
+        if (n.description.len != 0) try w.print(" 说明「{s}」", .{n.description});
+        if (n.isLive()) try w.print(" live={t}", .{n.live});
+        if (n.value) |v| {
+            try w.print(" 值「{s}」", .{v});
+            if (n.actions.set_value) try w.writeAll(" writable");
+        }
         inline for (.{ "disabled", "busy", "focusable", "required", "invalid", "offscreen" }) |flag| {
             if (@field(n, flag)) try w.print(" {s}", .{flag});
         }
@@ -488,6 +497,21 @@ const Scene = struct {
         if (o.focus) |q| try s.h.frameWith(.{ .focus = (try s.get(c, q)).id() });
         if (o.hover) |q| try s.h.hover(try parseQuery(q));
         if (o.press) |q| try s.h.pressAt(try parseQuery(q));
+        if (o.type_text) |typed| {
+            try s.h.typeText(typed);
+            try s.h.frame();
+        }
+        if (o.keys) |sequence| {
+            var keys = std.mem.splitScalar(u8, sequence, ',');
+            while (keys.next()) |key_name| {
+                const key = std.meta.stringToEnum(ui.HarnessKey, std.mem.trim(u8, key_name, " ")) orelse {
+                    try c.err.print("Unknown key: {s}\n", .{key_name});
+                    return error.UnknownKey;
+                };
+                try s.h.press(key);
+                try s.h.frame();
+            }
+        }
         if (o.time > 0) try s.h.run(o.time);
         return s;
     }

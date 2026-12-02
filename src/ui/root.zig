@@ -121,6 +121,7 @@ pub const SimpleText = simple_text.SimpleText;
 
 // 无头测试
 pub const Harness = headless.Harness;
+pub const HarnessKey = headless.Key;
 pub const Query = headless.Query;
 pub const FixedText = headless.FixedText;
 
