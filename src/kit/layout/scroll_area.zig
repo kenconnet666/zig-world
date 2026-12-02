@@ -6,7 +6,8 @@
 //!
 //! 滚动条是内核给每个滚动容器画的（ui/scrollbar.zig：悬停 / 滚动时出现、停下 0.6 秒后淡出、拖滑块、点轨道翻页），
 //! 所以这里只有一个节点：vue-tsx-pro 要外层定位、视口、内容三层（浏览器的原生滚动条要藏起来再自己画），这边不用。
-//! 还没做：内容超出时视口进 Tab 顺序、方向键滚动（键盘滚动等焦点和滚动跟随一起做）。
+//! 内容超出时区域进 Tab 顺序（同对面 focusable：视口 tabindex=0），聚焦后同浏览器的键盘滚动：↑↓←→ 一次 40 像素、
+//! Page Up / Down 一次视口的 90%、Home / End 到两端。视口自己管焦点的（列表框、菜单）写 focusable = false。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
@@ -25,9 +26,12 @@ pub const Look = struct { axis: Axis = .y, type: Type = .hover };
 pub const Own = struct {
     axis: ?Axis = null,
     type: ?Type = null,
+    /// 内容超出时可以用 Tab 聚焦、键盘滚动，默认 true
+    focusable: ?bool = null,
 };
 
 pub const docs = .{
+    .focusable = "内容超出时可以用 Tab 聚焦、键盘滚动（默认 true）；里面自己管焦点和滚动的（列表框、菜单）关掉",
     .axis = "可以滚动的方向：y 纵向（默认，横向超出的裁掉）、x 横向、both 两个方向",
     .type = "滚动条什么时候显示：hover 指针在区域上或正在滚动时（默认）、scroll 只在滚动时、always 内容超出时一直显示",
 };
@@ -51,9 +55,31 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
+/// 键盘滚动一次的距离（逻辑像素，同 Chrome 方向键的 40px）
+const key_step = 40;
+
 pub fn scrollArea(g: *Gui, o: Props) ui.Scope(@This()) {
     const m = g.resolve(@This(), o);
-    return g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m))).scope();
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    const id = el.id();
+    // 内容超出（按上一次排版的滚动范围）：进 Tab 顺序，聚焦时按键滚动
+    if (m.focusable orelse true) if (g.core.scrollState(id)) |st| if (st.max[0] > 0.5 or st.max[1] > 0.5) {
+        el.patchRoot(&.{ .input = .{ .focusable = .on }, .look = .{ .ring_place = .inset }, .states = .{ .focus = .{ .ring = .accent } } });
+        const in = g.input();
+        if (in.focused == id) {
+            const scale = g.core.media.scale;
+            const view = if (g.core.lastRect(id)) |r| r[3] else 0;
+            var d: [2]f32 = .{ @as(f32, @floatFromInt(in.arrow[0])) * key_step * scale, @as(f32, @floatFromInt(in.arrow[1])) * key_step * scale };
+            d[1] += @as(f32, @floatFromInt(in.page)) * view * 0.9;
+            if (d[0] != 0 or d[1] != 0) g.core.scrollBy(id, d[0], d[1]);
+            for (in.edits) |e| switch (e.key) {
+                .home => g.core.scrollTo(id, 1, 0),
+                .end => g.core.scrollTo(id, 1, st.max[1]),
+                else => {},
+            };
+        }
+    };
+    return el.scope();
 }
 
 // ───────────── 测试 ─────────────

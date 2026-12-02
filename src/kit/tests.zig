@@ -483,6 +483,16 @@ test "隐含行为：Tab 把焦点移到滚动区域外的按钮时滚进视野�
     try h.click(.{ .component = "field", .part = "label" });
     try h.frame();
     try expectEqual((try h.get(.{ .component = "text_field", .part = "input" })).id(), h.core().input.focused);
+    // 内容超出的滚动区域进 Tab 顺序：聚焦后 ↓ 滚 40、Home 回到顶
+    try h.press(.tab);
+    const sa0 = try h.get(.{ .component = "scroll_area" });
+    try expectEqual(sa0.id(), h.core().input.focused);
+    try h.press(.down);
+    try h.frame();
+    try expectEqual(@as(f32, 40), h.core().scrollOffset(sa0.id())[1]);
+    try h.press(.home);
+    try h.frame();
+    try expectEqual(@as(f32, 0), h.core().scrollOffset(sa0.id())[1]);
     // Tab 到第 8 个按钮：滚动区域滚到它露出来
     for (0..8) |_| try h.press(.tab);
     try h.frame();

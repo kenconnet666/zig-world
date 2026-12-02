@@ -190,6 +190,7 @@ raw 的四十几个字段逐个 `Wyhash.update`（做组件库时 raw 一直在�
 | CSS 的 color / font 继承、opacity 作用于子树、`pointer-events: none`、`inert` | 内核做（前景色、文字样式、alpha 继承；passthrough；inert） |
 | `:focus-within` | 组件按需调 `reflectChildren`（不全局冒泡：焦点环只该画在有焦点的节点或输入框外壳上） |
 | 聚焦时滚进视野（Tab、`focus()`） | 内核做（`interact.revealFocused`，同 `block: 'nearest'`）；按下点出来的焦点不滚 |
+| 内容超出的滚动区域可以聚焦、方向键 / Page / Home / End 滚动（Chrome 的默认，对面 ScrollArea 的 focusable） | ScrollArea 做（focusable，默认开；一次 40 像素、一页 90%） |
 | `disabled` 不进 Tab、不响应；`aria-disabled` 仍可聚焦；`cursor: not-allowed` | 内核做（focus_when_disabled、不可用一律 not_allowed） |
 | 点击 = 同一个元素上按下再松开；Enter 按下、空格松开激活；拖动时指针捕获 | 内核做 |
 | `MouseEvent.detail`（双击、三击）、Shift 按着 | 内核做（`Input.click_count`：0.5 秒、4 像素以内算连击；`Input.shift`） |
