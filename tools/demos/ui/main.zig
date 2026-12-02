@@ -377,6 +377,7 @@ pub fn main(init: std.process.Init) !void {
             const bg = palette.get(.background);
             f.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
             try renderer.drawCanvas(&dev, &frames, &f, &canvas);
+            bitmaps.sweep(&frames);
             if (capture_path != null and frame_count == 20) frames.requestCapture();
             try frames.end(&dev, &sc, &f);
             if (frames.takeCapture()) |shot| {
