@@ -231,6 +231,8 @@ pub const Input = struct {
     /// off：按在它（或它的子树）上时焦点不动（同网页里 pointerdown 时 preventDefault）：下拉选项、选项弹层，
     /// 焦点一直留在触发框上
     focus_on_press: t.Switch = .unset,
+    /// 控件自行处理滚轮和捏合，不把这次滚轮交给外层滚动容器（画布、视口）。
+    capture_wheel: t.Switch = .unset,
     autofocus: t.Switch = .unset,
     tab_stop: t.TabStop = .unset,
     arrow_nav: t.ArrowNav = .unset,

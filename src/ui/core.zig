@@ -109,6 +109,9 @@ pub const Input = struct {
     /// 同一目标上的指针连击次数（1 单击、2 双击、3 三击；键盘和读屏激活是 0）：输入框双击选词、三击全选
     click_count: u8 = 1,
     scroll: f32 = 0,
+    /// 自行接收滚轮的控件 id。捏合单独带屏幕中心、增量倍率与接收者。
+    wheel_target: u64 = 0,
+    pinch: ?Pinch = null,
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
@@ -140,6 +143,7 @@ pub const Input = struct {
     context_path: []const u64 = &.{},
     context_point: [2]f32 = .{ 0, 0 },
 
+    pub const Pinch = struct { point: [2]f32, factor: f32, target: u64 = 0 };
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
 

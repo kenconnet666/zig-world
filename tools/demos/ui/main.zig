@@ -269,6 +269,8 @@ pub fn main(init: std.process.Init) !void {
     while (running) {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
+        pointer.scroll_x = 0;
+        pointer.pinch = null;
         pointer.context = false;
         typed.clearRetainingCapacity();
         edits.clearRetainingCapacity();
@@ -378,9 +380,17 @@ pub fn main(init: std.process.Init) !void {
                 },
                 else => {},
             },
-            .scroll => |s| pointer.scroll -= switch (s) {
-                .lines => |l| l[1],
-                .pixels => |px| px[1] / 40,
+            .scroll => |s| {
+                const delta: [2]f32 = switch (s) {
+                    .lines => |l| l,
+                    .pixels => |px| .{ px[0] / 40, px[1] / 40 },
+                };
+                pointer.scroll_x += delta[0];
+                pointer.scroll -= delta[1];
+            },
+            .pinch => |gesture| {
+                const previous = if (pointer.pinch) |last_gesture| last_gesture.factor else 1;
+                pointer.pinch = .{ .point = .{ gesture.x, gesture.y }, .factor = previous * gesture.factor };
             },
             else => {},
             }

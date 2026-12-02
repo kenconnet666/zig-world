@@ -163,6 +163,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             h.pointer.scroll = 0;
             h.pointer.context = false;
             h.pointer.scroll_x = 0;
+            h.pointer.pinch = null;
             h.core().reduced_motion = h.options.reduced_motion;
             h.u.beginFrame(h.input);
             h.build(h.u, h.ctx);

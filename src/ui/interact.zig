@@ -48,6 +48,7 @@ pub fn scrollTarget(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y
     const nodes = core.nodes.items;
     var j = deepestHit(core, &arranged, x, y) orelse return null;
     while (true) {
+        if (nodes[j].props.input.capture_wheel == .on) return j;
         const axes = arrange_mod.Arranged.scrollAxes(nodes[j].props);
         if (axes[0] or axes[1]) {
             const l = arranged.layouts[j];
@@ -136,6 +137,7 @@ pub const Interaction = struct {
         scroll: f32 = 0,
         /// 横向滚轮（行数，向右为正）
         scroll_x: f32 = 0,
+        pinch: ?core_mod.Input.Pinch = null,
         /// 这一帧松开了右键（弹右键菜单，同 Windows 在松开时发 contextmenu）
         context: bool = false,
     };
@@ -200,11 +202,21 @@ pub const Interaction = struct {
                 by_arrow = true;
             }
         }
+        var wheel_target: u64 = 0;
         if (arranged) |a| if (p.scroll != 0 or p.scroll_x != 0) {
             if (scrollTarget(core, a, p.x, p.y, p.scroll_x, p.scroll)) |j| {
-                const line = a.font_px[j] * 1.25 * lines_per_notch;
-                core.scrollBy(core.nodes.items[j].id, p.scroll_x * line, p.scroll * line);
+                const n = core.nodes.items[j];
+                if (n.props.input.capture_wheel == .on) {
+                    wheel_target = n.id;
+                } else {
+                    const line = a.font_px[j] * 1.25 * lines_per_notch;
+                    core.scrollBy(n.id, p.scroll_x * line, p.scroll * line);
+                }
             }
+        };
+        var pinch = p.pinch;
+        if (arranged) |a| if (pinch) |*gesture| {
+            if (scrollTarget(core, a, gesture.point[0], gesture.point[1], 0, 0)) |j| gesture.target = core.nodes.items[j].id;
         };
         var clicked: u64 = 0;
         const bar_press = p.down and !p.was_down and bar != null;
@@ -293,7 +305,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 
