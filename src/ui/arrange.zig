@@ -930,7 +930,7 @@ fn gridOf(a: std.mem.Allocator, s: *lt.Style, L: props.Layout, min_item_em: ?f32
     const tracks = try a.alloc(lt.TrackSizing, 1);
     tracks[0] = if (min_item) |w| .{ .min = .{ .length_capped = w }, .max = .{ .fr = 1 } } else if (L.tracks == .auto) .auto else .{ .min = .{ .length = 0 }, .max = .{ .fr = 1 } };
     const template = try a.alloc(lt.GridTemplateComponent, 1);
-    template[0] = .{ .repeat = .{ .count = if (min_item != null) .auto_fit else .{ .count = count }, .tracks = tracks } };
+    template[0] = .{ .repeat = .{ .count = if (min_item != null) (if (L.auto_fill == .on) .auto_fill else .auto_fit) else .{ .count = count }, .tracks = tracks } };
     s.grid_template_columns = template;
     s.grid_auto_flow = switch (L.flow) {
         .unset, .row => .row,
