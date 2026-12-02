@@ -109,7 +109,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | TreeSelect | `input/select/TreeSelect.tsx` | 选资源、选实体引用 | |
 | [x] | ColorPicker、ColorField | `input/color/ColorPicker.tsx`、`ColorField.tsx` | 线性颜色和 sRGB 换算、透明度 | 做了（`kit/input/color/`）：颜色模型 `kit.color`（值是 sRGB 的 0xRRGGBBAA；解析 #hex / rgb() / hsl() / 148 个颜色名、HSV、按 hex / rgb / hsl 写出、WCAG 对比度，公式和写法同 culori）；ColorPicker（色板按下跳过去接着拖、把手方向键与 Shift 10%、HSV 记着灰色时色相不丢、色相 / 不透明度是渐变轨道的 Slider、HEX / RGB / HSL 切换和输入、预设与共用的最近使用）；ColorField（外壳同 TextField、等宽输入、失焦 / Enter 规范成 #hex、写不成标出错、色块弹出取色器、值可以是 `?u32`）。内核加了画布的渐变（sRGB 空间插值）、色相彩虹、棋盘格和对应的 raw 属性。未做：吸管（平台层没有取屏幕像素）、把手内圈暗边、色格悬停放大。文档站两页（ColorPicker 差 5.73%，主要是对面多一个吸管按钮；ColorField 差 3.64%） |
 | [ ] | FileDrop | `input/media/FileDrop.tsx` | 从资源管理器拖进来（平台层 OLE 拖放） | |
-| [ ] | TagsInput（按需） | `input/text/TagsInput.tsx` | 资源标签 | |
+| [x] | TagsInput | `input/text/TagsInput.tsx` | 资源标签 | 做了（`kit/input/tags_input.zig`）：值是 `kit.TagList`（组件复制、释放文字）；回车、分隔符（默认中英文逗号分号）加标签、粘贴按分隔符和换行拆开、重复的不加、max、空着时退格删最后一个、标签的移除按钮在 Tab 顺序里、失焦加入（accept_on_blur）、清空；建议（ListOption 或字符串）边输入边过滤、↓ 打开、回车加入或去掉高亮项（已选打勾）、allow_custom_value = false 时只能从建议里选；异步建议用 input_text + filter = false + loading。内核顺手改：可编辑的空文字占一行高。未做：标签增删的平移动画、表单提交、自定义过滤和建议内容。文档站页三节加键盘小节（差 5.68%） |
 
 ### Z9 浮层、导航、命令（kit/overlay）
 

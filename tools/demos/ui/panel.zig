@@ -53,11 +53,12 @@ const pages = struct {
     const color_field = @import("pages/color_field.zig");
     const autocomplete = @import("pages/autocomplete.zig");
     const inline_edit = @import("pages/inline_edit.zig");
+    const tags_input = @import("pages/tags_input.zig");
     const color_picker = @import("pages/color_picker.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, inline_edit, number_field, select, combobox, autocomplete, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, inline_edit, number_field, select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -77,6 +78,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .select = .{ .title = "Select 下拉选择", .group = "输入", .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
     .combobox = .{ .title = "Combobox 输入选择", .group = "输入", .desc = "边输入边筛选的下拉框：选项多时先打几个字缩小范围；可以远程搜索，也可以允许输入选项之外的文字。", .vue = "/components/combobox" },
     .autocomplete = .{ .title = "Autocomplete 自动完成", .group = "输入", .desc = "带建议的输入框：值就是输入的文字，列表只是建议（邮箱后缀、常用地址、供应商名称），选一项就是把它填进来。", .vue = "/components/autocomplete" },
+    .tags_input = .{ .title = "TagsInput 标签输入", .group = "输入", .desc = "输入多个值，每个显示成可移除的标签：话题、关键词、收件人；可以带建议列表。", .vue = "/components/tags-input" },
     .listbox = .{ .title = "Listbox 列表框", .group = "输入", .desc = "常驻在页面上的选项列表：表格显示哪些列、穿梭框的一侧、设置里的单选。一千个选项也只建看得见的几十个。", .vue = "/components/listbox" },
     .color_field = .{ .title = "ColorField 颜色输入", .group = "输入", .desc = "颜色输入：色块点开取色器（ColorPicker），后面可以直接输入颜色值。", .vue = "/components/color-field" },
     .color_picker = .{ .title = "ColorPicker 取色器", .group = "输入", .desc = "饱和度与明度的色板、色相与不透明度滑块、吸管、按格式输入、预设与最近使用。平铺在页面上，或放进 ColorField 的弹出层。", .vue = "/components/color-picker" },
@@ -218,6 +220,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .color_field => pages.color_field.render(g),
             .autocomplete => pages.autocomplete.render(g),
             .inline_edit => pages.inline_edit.render(g),
+            .tags_input => pages.tags_input.render(g),
             .color_picker => pages.color_picker.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
