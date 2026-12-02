@@ -1,0 +1,26 @@
+//! 只读订单一次准备数据，滚动不重复生成行。
+const std = @import("std");
+const kit = @import("kit");
+pub const source = @embedFile("orders.zig");
+const Order = struct { id: u32, customer: []const u8, amount: u32 };
+const State = struct {
+    rows: std.ArrayList(Order) = .empty,
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.rows.deinit(gpa);
+    }
+};
+const customers = [_][]const u8{ "青山设计", "明川机械", "海棠科技", "华岭制造" };
+
+pub fn demo(g: *kit.Gui) void {
+    const s = g.state(State, g.core.scopeId(0), .{});
+    if (s.rows.items.len == 0) {
+        s.rows.resize(g.gpa(), 10000) catch @panic("OOM");
+        for (s.rows.items, 0..) |*row, i| row.* = .{ .id = @intCast(i + 1), .customer = customers[i % customers.len], .amount = @intCast(50 + i * 31 % 8000) };
+    }
+    _ = g.dataTable(Order, "订单", s.rows.items, .{
+        .columns = .{ .id = .{ .title = "订单号", .width_px = 110, .sortable = true }, .customer = .{ .title = "客户", .sortable = true }, .amount = .{ .title = "金额", .width_px = 130, .sortable = true } },
+        .row_height = 32,
+        .viewport = 320,
+        .data_version = 0,
+    });
+}

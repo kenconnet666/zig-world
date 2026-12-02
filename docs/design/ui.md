@@ -93,6 +93,8 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 
 变高或变宽的列表用 `measuredVirtualList`。自己定的：调用方在键顺序变化时用 `MeasuredState.replace` 提交一次，保留各键已测得的尺寸；每帧只读取上一帧实际建过的项。树状数组按 O(log n) 更新某项尺寸、按偏移找首项，定长模式仍按公式定位。估计尺寸和滚动 API 均用逻辑像素；同一视口对应一份状态，保留它可以在重进页面时恢复阅读位置。
 
+DataTable 的只读和编辑入口都借用行切片。编辑入口的第二个编译期参数是唯一行键的字段名，例如 `.id`。提交的 `change.row_key` 保留键类型；`change.value` 是按字段名标记的联合，`change.column()` 取字段枚举。组件在本帧内拥有事件中的文字，应用若要延迟保存应当复制文字。组件只解析字段类型，业务校验和写回由调用方完成。
+
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。
