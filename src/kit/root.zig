@@ -51,6 +51,8 @@ pub const loading_bar = @import("feedback/loading_bar.zig");
 pub const LoadingBar = loading_bar.LoadingBar;
 pub const link = @import("base/link.zig");
 pub const avatar = @import("base/avatar.zig");
+pub const indicator = @import("base/indicator.zig");
+pub const user_button = @import("display/user_button.zig");
 pub const tag = @import("base/tag.zig");
 pub const skeleton = @import("feedback/skeleton.zig");
 pub const toast = @import("feedback/toast.zig");
@@ -75,7 +77,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar, breadcrumbs, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar, breadcrumbs, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -86,7 +88,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -130,6 +132,10 @@ pub const zh_cn: Lang = .init(.{
     .result_404_description = "地址可能写错了，或者页面已经移走。",
     .result_500_title = "服务出错了",
     .result_500_description = "服务器暂时无法处理请求，请稍后重试；问题持续时请联系管理员。",
+    .avatar_more_prefix = "还有 ",
+    .avatar_more_suffix = " 人",
+    .indicator_count_suffix = " 条新消息",
+    .indicator_dot = "有新消息",
 });
 
 pub const en_us: Lang = .init(.{
@@ -173,6 +179,10 @@ pub const en_us: Lang = .init(.{
     .result_404_description = "The address may be wrong, or the page has moved.",
     .result_500_title = "Something went wrong",
     .result_500_description = "The server couldn't handle the request. Try again later; contact an administrator if it keeps happening.",
+    .avatar_more_prefix = "",
+    .avatar_more_suffix = " more",
+    .indicator_count_suffix = " new",
+    .indicator_dot = "New",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -248,6 +258,9 @@ pub const Gui = struct {
     pub const loadingBar = @import("feedback/loading_bar.zig").loadingBar;
     pub const link = @import("base/link.zig").link;
     pub const avatar = @import("base/avatar.zig").avatar;
+    pub const avatarGroup = @import("base/avatar.zig").avatarGroup;
+    pub const indicator = @import("base/indicator.zig").indicator;
+    pub const userButton = @import("display/user_button.zig").userButton;
     pub const tag = @import("base/tag.zig").tag;
     pub const skeleton = @import("feedback/skeleton.zig").skeleton;
     pub const skeletonScope = @import("feedback/skeleton.zig").skeletonScope;
@@ -392,6 +405,8 @@ test {
     _ = empty;
     _ = progress;
     _ = result;
+    _ = indicator;
+    _ = user_button;
     _ = loading_overlay;
     _ = loading_bar;
     _ = link;
