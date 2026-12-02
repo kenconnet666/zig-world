@@ -21,6 +21,9 @@ pub const Axis = enum(u1) { x, y };
 /// 停止滚动、指针离开后多久开始淡出；淡入淡出多久（秒）
 pub const hide_delay = 0.6;
 pub const fade = 0.2;
+
+/// 只有显式指定停留时间的容器才存这份配置。
+pub const Timing = struct { delay: f64 };
 /// 滑块最短（逻辑像素）
 pub const min_thumb = 20;
 
@@ -69,7 +72,7 @@ pub fn geometry(arr: *const Arranged, d: anytype, i: usize, axis: Axis, offset: 
     const view = if (axis == .y) pad.h else pad.w;
     const track_len = if (axis == .y) track.h else track.w;
     const len = @min(track_len, @max(m.min_thumb, view / (view + max) * track_len));
-    const pos = std.math.clamp(offset[@intFromEnum(axis)], 0, max) / max * (track_len - len);
+    const pos = std.math.clamp(offset[@backingInt(axis)], 0, max) / max * (track_len - len);
     const thumb: Box = if (axis == .y)
         .{ .x = track.x + edge, .y = track.y + pos, .w = track.w - 2 * edge, .h = len }
     else
@@ -84,6 +87,8 @@ pub fn inside(b: Box, p: [2]f32) bool {
 /// 一个容器的滚动条显隐（按节点 id 跨帧存，在 Core 里）
 pub const State = struct {
     last_offset: [2]f32 = .{ 0, 0 },
+    held: bool = false,
+    active: bool = false,
     /// 到这个时刻之前保持显示（刚滚动过、指针刚离开）
     active_until: f64 = 0,
     /// 现在的不透明度（0～1）和算它的时刻
@@ -101,18 +106,43 @@ pub fn opacity(core: *core_mod.Core, id: u64, mode: t.ScrollbarMode, offset: [2]
     if (!gop.found_existing) gop.value_ptr.* = .{ .last_offset = offset, .at = now };
     const s = gop.value_ptr;
     s.seen = core.frame_index;
-    if (offset[0] != s.last_offset[0] or offset[1] != s.last_offset[1] or dragging) s.active_until = now + hide_delay;
-    if (hovered and mode != .scroll) s.active_until = now + hide_delay;
+    const held = dragging or (hovered and mode != .scroll);
+    if (held or s.held or offset[0] != s.last_offset[0] or offset[1] != s.last_offset[1]) {
+        const timing = core.currentState(Timing, id);
+        s.active_until = now + if (timing) |config| config.delay else hide_delay;
+    }
+    s.held = held;
     s.last_offset = offset;
-    const target: f32 = if (now < s.active_until) 1 else 0;
-    const dt: f32 = @floatCast(@max(now - s.at, 0));
+    const active = held or now < s.active_until;
+    const target: f32 = if (active) 1 else 0;
+    // 等待期间宿主可以停画。淡出从期限开始计时，新出现的滑块从收到事件时开始淡入。
+    const since = if (!active) @max(s.at, s.active_until) else if (!s.active) now else s.at;
+    const dt: f32 = @floatCast(@max(now - since, 0));
+    s.active = active;
     s.at = now;
     if (reduced) s.shown = target else if (s.shown < target) {
         s.shown = @min(target, s.shown + dt / fade);
     } else if (s.shown > target) s.shown = @max(target, s.shown - dt / fade);
     if (s.shown != target) core.motion.animating = true;
-    if (target > 0 and !hovered) core.wakeAt(s.active_until);
+    if (active and !held) core.wakeAt(s.active_until);
     return s.shown;
+}
+
+test "滚动条：指针停在 scroll 区也按期淡出，悬停静置很久后离开重新计时" {
+    var core: core_mod.Core = .init(std.testing.allocator);
+    defer core.deinit();
+    const id: u64 = 1;
+    core.state(Timing, id, .{ .delay = 0.4 }).* = .{ .delay = 0.4 };
+    try std.testing.expectEqual(@as(f32, 0), opacity(&core, id, .scroll, .{ 0, 0 }, true, false, 0, false));
+    _ = opacity(&core, id, .scroll, .{ 0, 12 }, true, false, 1, false);
+    try std.testing.expectEqual(@as(?f64, 1.4), core.wake_at);
+    try std.testing.expectEqual(@as(f32, 1), opacity(&core, id, .scroll, .{ 0, 12 }, true, false, 1.25, false));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), opacity(&core, id, .scroll, .{ 0, 12 }, true, false, 1.5, false), 0.001);
+    try std.testing.expect(!core.scrollbars.get(id).?.active);
+    _ = opacity(&core, id, .hover, .{ 0, 12 }, true, false, 2, true);
+    try std.testing.expectEqual(@as(f32, 1), opacity(&core, id, .hover, .{ 0, 12 }, false, false, 20, true));
+    try std.testing.expectEqual(@as(f32, 1), opacity(&core, id, .hover, .{ 0, 12 }, false, false, 20.3, true));
+    try std.testing.expectEqual(@as(f32, 0), opacity(&core, id, .hover, .{ 0, 12 }, false, false, 20.5, true));
 }
 
 /// 这一帧没画到的容器不再记
@@ -140,6 +170,10 @@ pub fn hit(core: *const core_mod.Core, arr: *const Arranged, p: [2]f32) ?struct 
     while (it.next()) |i| {
         const d = nodes[i].props;
         if (d.look.scrollbar == .none) continue;
+        if (d.look.scrollbar == .scroll) {
+            const state = core.scrollbars.get(nodes[i].id) orelse continue;
+            if (!state.active) continue;
+        }
         const axes = Arranged.scrollAxes(d);
         if (!axes[0] and !axes[1]) continue;
         if (!inside(arr.clips[i], p) or !arr.reachable(nodes, i)) continue;

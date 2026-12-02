@@ -103,7 +103,9 @@ DataTable 的只读和编辑入口都借用行切片。编辑入口的第二个�
 
 数值控件把 RangeValue 按节点标识存入已有的类型化状态，读屏快照持有自己的副本。数值设值在提供者与控件两端均检查边界，Slider 和 NumberField 经正常吸附与提交路径写回。NumberField 的数值采用绑定单位，文字采用显示单位；可空数字没有值时返回 NaN。进度只读，无确定值时省略数值模式。控件仍可用独立的文字播报单位或二维色板的明度。
 
-实际有滚动范围的容器向其后代提供 Windows ScrollItem。调用 `ScrollIntoView` 时，从内向外按各层可滚动的实际距离显示目标。键盘焦点与选区保留。浮层有独立的滚动边界。
+实际有滚动范围的容器提供 Windows Scroll，后代提供 ScrollItem。两轴独立查询偏移百分比、可见比例与可滚动性；不可滚的轴返回 -1 和 100%。客户端可按百分比、逻辑 40 像素或视口的 90% 请求移动。界面线程逐条按最新偏移执行，保留未指定的轴；百分比或方向无效时整次请求失败。快照只为实际可滚动的容器保存这些数据。调用 `ScrollIntoView` 则从内向外显示目标，浮层有独立的滚动边界。UIA 客户端关闭自动聚焦后，连续操作其他容器仍保留原焦点。[Windows Scroll 模式](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingscroll) · [客户端 AutoSetFocus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation2-get_autosetfocus)
+
+普通 `scrollArea` 随视口回收内核的偏移。需跨挂载记住位置时用 `g.rememberedScrollArea(&position, options)`；`kit.scroll_area.Position` 由面板持有，以逻辑像素记录两个方向。程序可写入其中一轴定位。窗口 DPI 变化、内容缩短和面板重新打开都有无头回归；真窗口日志在 UIA 设为 65% 后收起再展开，读回 65.000001%。
 
 Windows UI Automation 的表格坐标从零起，表头占第零行，与网页 `aria-rowcount` 计入表头的约定对应。Grid / GridItem 提供行列数、格位、跨度和所属表。Table / TableItem 关联同一表内覆盖该格的行、列标题。静态合并格在快照中只占一项。
 

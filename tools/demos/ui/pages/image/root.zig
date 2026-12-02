@@ -1,4 +1,4 @@
-//! 编辑器静态预览。图纸来自冻结的 world_engine/apps/component-docs/assets/drawings。
+//! 编辑器静态预览。缩略图由 vue-tsx-pro 文档站 display/Image/demo/drawings.ts 的原始 SVG 导出（360×240）。
 const std = @import("std");
 const kit = @import("kit");
 const ui = @import("ui");

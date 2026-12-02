@@ -46,6 +46,7 @@ const pages = struct {
     const descriptions = @import("pages/descriptions.zig");
     const stat = @import("pages/stat.zig");
     const sparkline = @import("pages/sparkline/root.zig");
+    const scroll_area = @import("pages/scroll_area/root.zig");
     const timeline = @import("pages/timeline.zig");
     const breadcrumbs = @import("pages/breadcrumbs.zig");
     const card = @import("pages/card.zig");
@@ -69,7 +70,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline };
+pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -83,6 +84,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .virtual_list = .{ .title = "VirtualList 虚拟列表", .group = .display, .desc = "只构建可见范围内的项。联系人、图纸缩略图和运行日志可以按编号跳转，数据重排时按稳定键保留阅读位置。", .vue = "/components/virtual-list" },
     .image = .{ .title = "Image 图片", .group = .display, .desc = "加载、裁切和重试静态图片。图纸缩略图在加载前占好位置，读屏可通过替代文本识别内容。", .vue = "/components/image" },
     .icon = .{ .title = "Icon 图标", .group = .base, .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
+    .scroll_area = .{ .title = "ScrollArea 滚动区域", .group = .layout, .desc = "浮层滚动条覆盖在内容上，不占布局空间。视口支持纵向、横向和双向滚动，键盘与 Windows 无障碍客户端都能控制位置。", .vue = "/components/scroll-area" },
     .layout = .{ .title = "Flex 布局与文字", .group = .layout, .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
     .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = .layout, .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
     .text_field = .{ .title = "TextField 文本框", .group = .input, .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
@@ -305,6 +307,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .sortable => pages.sortable.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
+            .scroll_area => pages.scroll_area.render(g),
         }
         article.end();
         const at = std.mem.findScalar(Page, &page_order, page).?;

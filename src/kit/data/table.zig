@@ -90,7 +90,7 @@ pub fn table(g: *Gui, o: Props) ui.Scope(@This()) {
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     el.patchRoot(&.{ .layout = .{ .columns = .of(m.columns orelse 1) } });
-    if (m.input.focusable != .off) @import("../layout/scroll_area.zig").keyboardScroll(g, el, 0);
+    if (m.input.focusable != .off) @import("../layout/scroll_area.zig").keyboardScroll(g, el, if (el.node().props.layout.overflow == .scroll_x) 0 else 1);
     if (m.caption) |caption| {
         el.leaf(.caption, caption);
         if (m.a11y.label == null) el.patchRoot(&.{ .a11y = .{ .label = caption } });
@@ -147,7 +147,7 @@ pub const Cell = struct {
         root,
         pub const component = "table_cell";
     };
-    pub const Look = struct {};
+    pub const Look = struct { nowrap: bool = false };
     pub const Own = struct {
         /// 不折行（名字、代码这类的列）
         nowrap: ?bool = null,
@@ -158,21 +158,43 @@ pub const Cell = struct {
         .layout = .{ .direction = .column, .justify = .center, .align_items = .start, .padding = .{ .x = .md }, .min_width = .none },
         .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } },
         .a11y = .{ .role = .cell },
-    } } };
+    } }, .variants = .{ .nowrap = .{ .true = .{ .root = .{ .layout = .{ .min_width = .auto }, .text = .{ .wrap = .off } } } } } };
 };
 
 pub fn tableCell(g: *Gui, o: Cell.Props) ui.Scope(Cell) {
     const m = g.resolve(Cell, o);
-    const el = g.open(Cell, "", &m, g.recipeParts(@TypeOf(Cell.recipe), &Cell.recipe, .{}));
-    var d: ui.KitDiv = .{ .layout = .{ .padding = .{ .y = densityPad(g) } } };
-    if (m.nowrap orelse false) d.text.wrap = .off;
-    el.patchRoot(&d);
+    // 不折行的数字与两侧内边距一起决定最小列宽，窄视口由表格滚动。
+    const el = g.open(Cell, "", &m, g.recipeParts(@TypeOf(Cell.recipe), &Cell.recipe, ui.lookOf(Cell.Look, m)));
+    el.patchRoot(&.{ .layout = .{ .padding = .{ .y = densityPad(g) } } });
     return el.scope();
 }
 
 // ───────────── 测试 ─────────────
 
 const std = @import("std");
+
+test "紧凑表格：窄视口中的不折行数字保留两边的内边距，表体横向滚动" {
+    const kit = @import("../root.zig");
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, struct {
+        fn build(x: *Gui, _: void) void {
+            const tb = x.table(.{ .columns = 2, .density = .compact, .raw = .{ .width_px = 80 } });
+            defer tb.end();
+            for ([_][]const u8{ "123.45", "678.90" }) |v| {
+                const c = x.tableCell(.{ .nowrap = true, .layout = .{ .align_items = .end } });
+                defer c.end();
+                _ = x.text(v, .{});
+            }
+        }
+    }.build, .{ .width = 120, .height = 100 });
+    try h.frame();
+    const cell = try h.get(.{ .component = "table_cell" });
+    const label = try h.get(.{ .text = "123.45" });
+    const inset = h.arranged.?.layouts[cell.index].padding;
+    try std.testing.expect(cell.box.w + 1 >= label.box.w + inset.left + inset.right);
+    try std.testing.expect(g.core.scrollState((try h.get(.{ .role = .table })).id()).?.max[0] > 0);
+}
 
 test "静态表格：题注与行标题保留名称，部分复用的行仍按文档位置交替着色" {
     const kit = @import("../root.zig");

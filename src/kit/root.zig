@@ -363,6 +363,7 @@ pub const Gui = struct {
     pub const flex = @import("layout/flex.zig").flex;
     pub const separator = @import("layout/separator.zig").separator;
     pub const scrollArea = @import("layout/scroll_area.zig").scrollArea;
+    pub const rememberedScrollArea = scroll_area.rememberedScrollArea;
     pub const resizeHandle = @import("layout/resize_handle.zig").resizeHandle;
     pub const appShell = @import("layout/app_shell.zig").appShell;
     pub const appShellBrand = @import("layout/app_shell.zig").appShellBrand;
