@@ -68,59 +68,81 @@ const pages = struct {
 pub const Page = enum { material, button, badge, avatar, image, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
-const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
+const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
 
 /// 每页的标题、分组、一句说明（导航按分组的先后排）
 const info = std.enums.EnumArray(Page, Info).init(.{
-    .material = .{ .title = "材质面板（演示）", .group = "演示", .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
-    .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
-    .image = .{ .title = "Image 图片", .group = "展示", .desc = "加载、裁切和重试静态图片。图纸缩略图在加载前占好位置，读屏可通过替代文本识别内容。", .vue = "/components/image" },
-    .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
-    .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
-    .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = "布局", .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
-    .text_field = .{ .title = "TextField 文本框", .group = "输入", .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
-    .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = "输入", .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
-    .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = "输入", .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
-    .toggle_group = .{ .title = "ToggleGroup 分段控件", .group = "输入", .desc = "一组切换按钮：单选（视图切换、时间范围）或多选（字形）。方向键在组内移动，整组只占一个 Tab 位置。", .vue = "/components/toggle-group" },
-    .sortable = .{ .title = "Sortable 拖动排序", .group = "展示", .desc = "拖动把手或用键盘改变顺序，数据双向绑定：竖排、横排，拖到边缘自动滚动，换位有动画，读屏播报位置。", .vue = "/components/sortable" },
-    .tree_select = .{ .title = "TreeSelect 树形选择", .group = "输入", .desc = "触发框同 Select，弹出的是一棵树：组织机构、产品结构、物料分类。单选一个节点，或勾选多个（父子联动），可以搜索。", .vue = "/components/tree-select" },
-    .command_palette = .{ .title = "CommandPalette 命令面板", .group = "浮层", .desc = "快捷键或按钮打开的搜索对话框：边输入边过滤，回车执行。站内搜索、后台的“跳转到…”、提及成员都用它。", .vue = "/components/command-palette" },
-    .menu = .{ .title = "Menu 菜单", .group = "浮层", .desc = "按钮弹出的一列操作：普通项、复选项、单选组、子菜单；contextMenu 是从指针位置弹出的同一套菜单。", .vue = "/components/menu" },
-    .number_field = .{ .title = "NumberField 数字输入框", .group = "输入", .desc = "输入数字，方向键与按钮加减，按格式显示；失焦时夹到范围、对齐步长。", .vue = "/components/number-field" },
-    .select = .{ .title = "Select 下拉选择", .group = "输入", .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
-    .combobox = .{ .title = "Combobox 输入选择", .group = "输入", .desc = "边输入边筛选的下拉框：选项多时先打几个字缩小范围；可以远程搜索，也可以允许输入选项之外的文字。", .vue = "/components/combobox" },
-    .autocomplete = .{ .title = "Autocomplete 自动完成", .group = "输入", .desc = "带建议的输入框：值就是输入的文字，列表只是建议（邮箱后缀、常用地址、供应商名称），选一项就是把它填进来。", .vue = "/components/autocomplete" },
-    .tags_input = .{ .title = "TagsInput 标签输入", .group = "输入", .desc = "输入多个值，每个显示成可移除的标签：话题、关键词、收件人；可以带建议列表。", .vue = "/components/tags-input" },
-    .listbox = .{ .title = "Listbox 列表框", .group = "输入", .desc = "常驻在页面上的选项列表：表格显示哪些列、穿梭框的一侧、设置里的单选。一千个选项也只建看得见的几十个。", .vue = "/components/listbox" },
-    .color_field = .{ .title = "ColorField 颜色输入", .group = "输入", .desc = "颜色输入：色块点开取色器（ColorPicker），后面可以直接输入颜色值。", .vue = "/components/color-field" },
-    .color_picker = .{ .title = "ColorPicker 取色器", .group = "输入", .desc = "饱和度与明度的色板、色相与不透明度滑块、吸管、按格式输入、预设与最近使用。平铺在页面上，或放进 ColorField 的弹出层。", .vue = "/components/color-picker" },
-    .slider = .{ .title = "Slider 滑块", .group = "输入", .desc = "在一个范围里拖动选值：音量、进度、亮度。色调、步长；键盘与读屏同 WAI-ARIA Slider 模式。", .vue = "/components/slider" },
-    .toast = .{ .title = "Toast 通知", .group = "反馈", .desc = "操作结果的短暂提示，几秒后自动消失：控制器 Toaster 在哪里都能调，g.toaster 是显示区域；可撤销、同 key 只留一条。", .vue = "/components/toast" },
-    .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
-    .empty = .{ .title = "Empty 空状态与结果", .group = "反馈", .desc = "没有内容时的说明（Empty）与操作完成后的整块反馈（Result）：图标、标题、说明、操作居中排列。", .vue = "/components/empty" },
-    .alert = .{ .title = "Alert 提示条", .group = "反馈", .desc = "在页面或区块里显示说明、成功、警告和错误。图标随色调变化，可放操作按钮，也可显示加载状态或关闭提示。静态说明默认静默，操作结果可以交给读屏播报。", .vue = "/components/alert" },
-    .tabs = .{ .title = "Tabs 标签页", .group = "导航", .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
-    .breadcrumbs = .{ .title = "Breadcrumbs 面包屑与步骤条", .group = "导航", .desc = "面包屑（Breadcrumbs）表示当前页在层级里的位置；步骤条（Steps）表示多步流程里的位置，已完成的步骤可以点回去。", .vue = "/components/breadcrumbs" },
-    .item_list = .{ .title = "ItemList 条目列表", .group = "展示", .desc = "界面里的列表：起始边是图标、色点或头像，中间是标题与说明，结束边是标记、数字或操作。待办、通知、收件箱、主从视图左边的列表；整条可以是链接或按钮。正文里的圆点、编号列表见 Text 页。", .vue = "/components/item-list" },
-    .tree = .{ .title = "Tree 树", .group = "展示", .desc = "可展开的层级列表（文件夹、组织架构、分类）：单选、多选、父子联动的勾选、懒加载子节点，始终虚拟滚动。", .vue = "/components/tree" },
-    .timeline = .{ .title = "Timeline 时间线", .group = "展示", .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
-    .stat = .{ .title = "Stat 统计数值", .group = "展示", .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
-    .descriptions = .{ .title = "Descriptions 描述列表", .group = "展示", .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
-    .badge = .{ .title = "Badge 标记", .group = "基础", .desc = "状态、计数、分类等短文字：Badge 只展示，Tag 可以移除、可以选中，StatusDot 是更轻的色点；状态映射把名字与色调写在一处。", .vue = "/components/badge" },
-    .avatar = .{ .title = "Avatar 头像", .group = "展示", .desc = "用户、团队的头像：没有图片时显示首字母；头像组叠放并折叠成“+N”；角标（Indicator）标出未读数与在线状态；用户按钮（UserButton）做账号菜单的触发器。", .vue = "/components/avatar" },
-    .card = .{ .title = "Card 卡片", .group = "展示", .desc = "把一组相关内容放在一块表面上：可选的页头、页脚与正文之间有分隔线，正文可以显示加载骨架。", .vue = "/components/card" },
-    .accordion = .{ .title = "Accordion 手风琴", .group = "展示", .desc = "一组可展开收起的项：单开（常见问题）或多开（设置分组）。标题是 heading 里的按钮，↑ ↓ 在标题之间移动；单个可展开的区域用 Collapsible。", .vue = "/components/accordion" },
-    .popconfirm = .{ .title = "Popconfirm 气泡确认", .group = "浮层", .desc = "在触发按钮旁边问一句再执行：删除一行、撤回、移出成员这类轻量确认，比确认对话框轻。点外面、Esc 等于取消，打开时焦点在“取消”上。", .vue = "/components/popconfirm" },
-    .drawer = .{ .title = "Drawer 抽屉", .group = "浮层", .desc = "贴着视口一侧滑入的模态面板：详情、编辑、筛选这类不离开当前页面的流程。内核与 Dialog 相同（焦点、Esc、关闭后焦点回到触发器），左右两侧靠正文的一边可以拖动调宽。", .vue = "/components/drawer" },
-    .progress = .{ .title = "Progress 进度与加载", .group = "反馈", .desc = "进度条（Progress）、加载中的旋转指示（Spinner）、盖住一块区域的加载遮罩（LoadingOverlay）与窗口顶部的加载条（LoadingBar）；内容还没来时的占位用 Skeleton。", .vue = "/components/progress" },
-    .zoom_controls = .{ .title = "ZoomControls 缩放按钮", .group = "导航", .desc = "缩小、当前比例、放大、适应：平移缩放的内容（画布、地图、网络图）配一组按钮，键盘与读屏用户不靠滚轮、手势也能缩放。", .vue = "/components/zoom-controls", .max_width = .page_md },
-    .toolbar = .{ .title = "Toolbar 工具栏", .group = "导航", .desc = "一组相关的按钮：整组只占一个 Tab 位置，组内用方向键移动（WAI-ARIA Toolbar 模式），键盘用户不必一个个 Tab 过去。", .vue = "/components/toolbar" },
-    .dialog = .{ .title = "Dialog 对话框", .group = "浮层", .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
-    .popover = .{ .title = "Popover 弹出框", .group = "浮层", .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
+    .material = .{ .title = "材质面板（演示）", .group = .demo, .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
+    .button = .{ .title = "Button 按钮", .group = .base, .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
+    .image = .{ .title = "Image 图片", .group = .display, .desc = "加载、裁切和重试静态图片。图纸缩略图在加载前占好位置，读屏可通过替代文本识别内容。", .vue = "/components/image" },
+    .icon = .{ .title = "Icon 图标", .group = .base, .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
+    .layout = .{ .title = "Flex 布局与文字", .group = .layout, .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
+    .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = .layout, .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
+    .text_field = .{ .title = "TextField 文本框", .group = .input, .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
+    .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = .input, .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
+    .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = .input, .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
+    .toggle_group = .{ .title = "ToggleGroup 分段控件", .group = .input, .desc = "一组切换按钮：单选（视图切换、时间范围）或多选（字形）。方向键在组内移动，整组只占一个 Tab 位置。", .vue = "/components/toggle-group" },
+    .sortable = .{ .title = "Sortable 拖动排序", .group = .display, .desc = "拖动把手或用键盘改变顺序，数据双向绑定：竖排、横排，拖到边缘自动滚动，换位有动画，读屏播报位置。", .vue = "/components/sortable" },
+    .tree_select = .{ .title = "TreeSelect 树形选择", .group = .input, .desc = "触发框同 Select，弹出的是一棵树：组织机构、产品结构、物料分类。单选一个节点，或勾选多个（父子联动），可以搜索。", .vue = "/components/tree-select" },
+    .command_palette = .{ .title = "CommandPalette 命令面板", .group = .overlay, .desc = "快捷键或按钮打开的搜索对话框：边输入边过滤，回车执行。站内搜索、后台的“跳转到…”、提及成员都用它。", .vue = "/components/command-palette" },
+    .menu = .{ .title = "Menu 菜单", .group = .overlay, .desc = "按钮弹出的一列操作：普通项、复选项、单选组、子菜单；contextMenu 是从指针位置弹出的同一套菜单。", .vue = "/components/menu" },
+    .number_field = .{ .title = "NumberField 数字输入框", .group = .input, .desc = "输入数字，方向键与按钮加减，按格式显示；失焦时夹到范围、对齐步长。", .vue = "/components/number-field" },
+    .select = .{ .title = "Select 下拉选择", .group = .input, .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
+    .combobox = .{ .title = "Combobox 输入选择", .group = .input, .desc = "边输入边筛选的下拉框：选项多时先打几个字缩小范围；可以远程搜索，也可以允许输入选项之外的文字。", .vue = "/components/combobox" },
+    .autocomplete = .{ .title = "Autocomplete 自动完成", .group = .input, .desc = "带建议的输入框：值就是输入的文字，列表只是建议（邮箱后缀、常用地址、供应商名称），选一项就是把它填进来。", .vue = "/components/autocomplete" },
+    .tags_input = .{ .title = "TagsInput 标签输入", .group = .input, .desc = "输入多个值，每个显示成可移除的标签：话题、关键词、收件人；可以带建议列表。", .vue = "/components/tags-input" },
+    .listbox = .{ .title = "Listbox 列表框", .group = .input, .desc = "常驻在页面上的选项列表：表格显示哪些列、穿梭框的一侧、设置里的单选。一千个选项也只建看得见的几十个。", .vue = "/components/listbox" },
+    .color_field = .{ .title = "ColorField 颜色输入", .group = .input, .desc = "颜色输入：色块点开取色器（ColorPicker），后面可以直接输入颜色值。", .vue = "/components/color-field" },
+    .color_picker = .{ .title = "ColorPicker 取色器", .group = .input, .desc = "饱和度与明度的色板、色相与不透明度滑块、吸管、按格式输入、预设与最近使用。平铺在页面上，或放进 ColorField 的弹出层。", .vue = "/components/color-picker" },
+    .slider = .{ .title = "Slider 滑块", .group = .input, .desc = "在一个范围里拖动选值：音量、进度、亮度。色调、步长；键盘与读屏同 WAI-ARIA Slider 模式。", .vue = "/components/slider" },
+    .toast = .{ .title = "Toast 通知", .group = .feedback, .desc = "操作结果的短暂提示，几秒后自动消失：控制器 Toaster 在哪里都能调，g.toaster 是显示区域；可撤销、同 key 只留一条。", .vue = "/components/toast" },
+    .skeleton = .{ .title = "Skeleton 骨架屏", .group = .feedback, .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
+    .empty = .{ .title = "Empty 空状态与结果", .group = .feedback, .desc = "没有内容时的说明（Empty）与操作完成后的整块反馈（Result）：图标、标题、说明、操作居中排列。", .vue = "/components/empty" },
+    .alert = .{ .title = "Alert 提示条", .group = .feedback, .desc = "在页面或区块里显示说明、成功、警告和错误。图标随色调变化，可放操作按钮，也可显示加载状态或关闭提示。静态说明默认静默，操作结果可以交给读屏播报。", .vue = "/components/alert" },
+    .tabs = .{ .title = "Tabs 标签页", .group = .navigation, .desc = "同一区域里切换几组内容：标签和面板是作用域上的方法。下划线、浅色底两种样式，横排、竖排。", .vue = "/components/tabs" },
+    .breadcrumbs = .{ .title = "Breadcrumbs 面包屑与步骤条", .group = .navigation, .desc = "面包屑（Breadcrumbs）表示当前页在层级里的位置；步骤条（Steps）表示多步流程里的位置，已完成的步骤可以点回去。", .vue = "/components/breadcrumbs" },
+    .item_list = .{ .title = "ItemList 条目列表", .group = .display, .desc = "界面里的列表：起始边是图标、色点或头像，中间是标题与说明，结束边是标记、数字或操作。待办、通知、收件箱、主从视图左边的列表；整条可以是链接或按钮。正文里的圆点、编号列表见 Text 页。", .vue = "/components/item-list" },
+    .tree = .{ .title = "Tree 树", .group = .display, .desc = "可展开的层级列表（文件夹、组织架构、分类）：单选、多选、父子联动的勾选、懒加载子节点，始终虚拟滚动。", .vue = "/components/tree" },
+    .timeline = .{ .title = "Timeline 时间线", .group = .display, .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
+    .stat = .{ .title = "Stat 统计数值", .group = .display, .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
+    .descriptions = .{ .title = "Descriptions 描述列表", .group = .display, .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
+    .badge = .{ .title = "Badge 标记", .group = .base, .desc = "状态、计数、分类等短文字：Badge 只展示，Tag 可以移除、可以选中，StatusDot 是更轻的色点；状态映射把名字与色调写在一处。", .vue = "/components/badge" },
+    .avatar = .{ .title = "Avatar 头像", .group = .display, .desc = "用户、团队的头像：没有图片时显示首字母；头像组叠放并折叠成“+N”；角标（Indicator）标出未读数与在线状态；用户按钮（UserButton）做账号菜单的触发器。", .vue = "/components/avatar" },
+    .card = .{ .title = "Card 卡片", .group = .display, .desc = "把一组相关内容放在一块表面上：可选的页头、页脚与正文之间有分隔线，正文可以显示加载骨架。", .vue = "/components/card" },
+    .accordion = .{ .title = "Accordion 手风琴", .group = .display, .desc = "一组可展开收起的项：单开（常见问题）或多开（设置分组）。标题是 heading 里的按钮，↑ ↓ 在标题之间移动；单个可展开的区域用 Collapsible。", .vue = "/components/accordion" },
+    .popconfirm = .{ .title = "Popconfirm 气泡确认", .group = .overlay, .desc = "在触发按钮旁边问一句再执行：删除一行、撤回、移出成员这类轻量确认，比确认对话框轻。点外面、Esc 等于取消，打开时焦点在“取消”上。", .vue = "/components/popconfirm" },
+    .drawer = .{ .title = "Drawer 抽屉", .group = .overlay, .desc = "贴着视口一侧滑入的模态面板：详情、编辑、筛选这类不离开当前页面的流程。内核与 Dialog 相同（焦点、Esc、关闭后焦点回到触发器），左右两侧靠正文的一边可以拖动调宽。", .vue = "/components/drawer" },
+    .progress = .{ .title = "Progress 进度与加载", .group = .feedback, .desc = "进度条（Progress）、加载中的旋转指示（Spinner）、盖住一块区域的加载遮罩（LoadingOverlay）与窗口顶部的加载条（LoadingBar）；内容还没来时的占位用 Skeleton。", .vue = "/components/progress" },
+    .zoom_controls = .{ .title = "ZoomControls 缩放按钮", .group = .navigation, .desc = "缩小、当前比例、放大、适应：平移缩放的内容（画布、地图、网络图）配一组按钮，键盘与读屏用户不靠滚轮、手势也能缩放。", .vue = "/components/zoom-controls", .max_width = .page_md },
+    .toolbar = .{ .title = "Toolbar 工具栏", .group = .navigation, .desc = "一组相关的按钮：整组只占一个 Tab 位置，组内用方向键移动（WAI-ARIA Toolbar 模式），键盘用户不必一个个 Tab 过去。", .vue = "/components/toolbar" },
+    .dialog = .{ .title = "Dialog 对话框", .group = .overlay, .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
+    .popover = .{ .title = "Popover 弹出框", .group = .overlay, .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
 });
 
-const groups = [_][]const u8{ "基础", "布局", "输入", "浮层", "导航", "反馈", "演示" };
+/// 声明顺序就是侧栏顺序，和网页文档的对应组一致。页面只要属于某个组就会出现在侧栏。
+const Group = enum {
+    base,
+    layout,
+    display,
+    feedback,
+    overlay,
+    navigation,
+    input,
+    demo,
 
+    fn label(group: Group) []const u8 {
+        return switch (group) {
+            .base => "基础",
+            .layout => "布局",
+            .display => "展示",
+            .feedback => "反馈",
+            .overlay => "浮层",
+            .navigation => "导航",
+            .input => "输入",
+            .demo => "演示",
+        };
+    }
+};
 
 /// 这一页在 vue-tsx-pro 文档站里的路径（没有对应页时是 null）
 pub fn vuePath(p: Page) ?[]const u8 {
@@ -162,12 +184,12 @@ pub fn update(app: *App, ctx: *Ctx) void {
         defer side.end();
         const nav = g.navList("文档", .{});
         defer nav.end();
-        for (groups) |group| {
-            const sec = g.key(group.ptr).navSection(group, .{});
+        for (std.enums.values(Group)) |group| {
+            const sec = g.key(@backingInt(group)).navSection(group.label(), .{});
             defer sec.end();
             for (std.enums.values(Page)) |p| {
-                if (!std.mem.eql(u8, info.get(p).group, group)) continue;
-                if (g.key(@intFromEnum(p)).navItem(info.get(p).title, .{ .current = p == page }).clicked) app.page = p;
+                if (info.get(p).group != group) continue;
+                if (g.key(@backingInt(p)).navItem(info.get(p).title, .{ .current = p == page }).clicked) app.page = p;
             }
         }
     }
