@@ -361,7 +361,8 @@ const InlineMeasure = struct {
     text_align: t.TextAlign,
 
     pub fn measure(m: InlineMeasure, known: lt.Size(?f32), available: lt.Size(lt.AvailableSpace)) lt.Size(f32) {
-        const max_width: ?f32 = known.width orelse switch (available.width) {
+        // computeLeaf 的 available 已经扣除了内边距和边框，known 仍是外框尺寸。
+        const max_width: ?f32 = switch (available.width) {
             .definite => |w| w,
             .min_content => 0,
             .max_content => null,
@@ -386,7 +387,7 @@ const TextLeaf = struct {
             return .{ .width = known.width orelse 0, .height = known.height orelse h };
         }
         // 不折行：不管给多宽都量一行（最小内容宽度也是整行）
-        const given: ?f32 = if (m.nowrap) null else known.width orelse switch (available.width) {
+        const given: ?f32 = if (m.nowrap) null else switch (available.width) {
             .definite => |w| w,
             // 最小内容宽度：每个换行机会都换（宽度给 0，量出最长的不可断片段）
             .min_content => 0,

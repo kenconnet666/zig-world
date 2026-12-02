@@ -168,6 +168,27 @@ const Demo = struct {
 
 const test_theme: kit.Theme = .{};
 
+test "本页目录：文字恰好放得下边框盒但放不下内容盒时，第二行给下一个链接留出高度" {
+    const D = struct {
+        fn build(g: *Gui, _: void) void {
+            const box = g.flex(.{ .raw = .{ .width_px = 196 }, .layout = .{ .direction = .column } });
+            defer box.end();
+            g.tableOfContents(&.{
+                .{ .id = 41, .label = "一二三四五六七八九十甲乙丙丁戊", .level = 2 },
+                .{ .id = 42, .label = "API", .level = 2 },
+            }, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, D.build, .{});
+    try h.frame();
+    const link = try h.get(.{ .component = "table_of_contents", .part = "link" });
+    const next = try h.get(.{ .component = "table_of_contents", .part = "link", .nth = 1 });
+    try testing.expect(link.box.h >= 40);
+    try testing.expect(next.box.y >= link.box.y + 40);
+}
+
 test "本页目录：收集 2、3 级标题；没滚时没有当前节，点了滚到那一节并高亮它；3 级多缩进一档" {
     var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
     defer g.deinit();
