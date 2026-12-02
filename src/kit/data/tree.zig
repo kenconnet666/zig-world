@@ -593,6 +593,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 d.input.cursor = .not_allowed;
             }
             const item = row.childWith(.item, A.label(r.node), &d);
+            item.setDisabled(disabled);
             if (r.depth > 0) item.leafWith(.indent, "", &.{ .raw = .{ .width_em = @as(f32, @floatFromInt(r.depth)) * (s.m.indent orelse 1.25) } });
             const toggle = item.childWith(.toggle, "", &.{ .input = .{ .cursor = if (r.expandable) .pointer else .unset }, .a11y = .{ .hidden = .on } });
             if (r.loading) {
@@ -833,6 +834,8 @@ test "树：只在双击行和 Enter 时报打开；空格勾选，双击箭头�
     try h.press(.enter);
     try std.testing.expect(d.opened == null);
     try std.testing.expect(!d.state.expanded.has("locked"));
+    const disabled_row = try h.get(.{ .component = "tree", .part = "item", .text = "locked" });
+    try std.testing.expect(disabled_row.node.flags.disabled);
 }
 
 test "树：勾选父子联动、半选；过滤留下匹配的和上级、匹配的加粗；没有匹配时显示空状态" {

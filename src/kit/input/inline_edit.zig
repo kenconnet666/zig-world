@@ -122,7 +122,7 @@ const State = struct {
     select_all: bool = false,
     /// 输入框上一帧有没有焦点（失焦时保存或取消）
     input_focused: bool = false,
-    view: u64 = 0,
+    focus_view: bool = false,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.draft.deinit(gpa);
@@ -155,12 +155,12 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
     const in = g.input();
 
     const Ops = struct {
-        fn finish(st: *State, gg: *Gui) void {
+        fn finish(st: *State) void {
             st.editing = false;
             st.awaiting = false;
             st.show_err = false;
             st.input_focused = false;
-            if (st.view != 0) gg.core.requestFocus(st.view);
+            st.focus_view = true;
         }
     };
     // 等调用方：pending 结束时有错误就留下并写出来，值等于草稿（调用方写回了）就结束
@@ -172,10 +172,10 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
             s.focus_editor = in.focused == 0;
         } else if (std.mem.eql(u8, value.items, s.draft.items)) {
             res.saved = true;
-            Ops.finish(s, g);
+            Ops.finish(s);
         }
     }
-    if (disabled and s.editing) Ops.finish(s, g);
+    if (disabled and s.editing) Ops.finish(s);
 
     if (!s.editing) {
         // 显示：点一下、Enter（按钮的点击）或 F2 开始编辑
@@ -187,8 +187,11 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
             .states = if (disabled) .{ .hover = .{ .background = .transparent } } else .{},
         });
         defer view.close();
-        s.view = view.id();
-        const start = !disabled and (view.response().clicked or (in.rename and in.focused == s.view));
+        if (s.focus_view) {
+            if (!disabled) g.core.requestFocus(view.id());
+            s.focus_view = false;
+        }
+        const start = !disabled and (view.response().clicked or (in.rename and in.focused == view.id()));
         if (value.items.len > 0) view.leaf(.value, value.items) else view.leaf(.placeholder, placeholder);
         if (!disabled) view.vectorLeaf(.icon, &kit.lucide.pencil_line, null);
         if (start) {
@@ -247,10 +250,10 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
     s.input_focused = focused;
     if (esc) {
         res.canceled = true;
-        Ops.finish(s, g);
+        Ops.finish(s);
     } else if (enter or (blurred and (m.submit_on_blur orelse true))) {
         if (std.mem.eql(u8, s.draft.items, value.items)) {
-            Ops.finish(s, g);
+            Ops.finish(s);
         } else if (deferred) {
             res.submit = s.draft.items;
             s.awaiting = true;
@@ -259,11 +262,11 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
             value.clearRetainingCapacity();
             value.appendSlice(g.gpa(), s.draft.items) catch @panic("OOM");
             res.saved = true;
-            Ops.finish(s, g);
+            Ops.finish(s);
         }
     } else if (blurred) {
         res.canceled = true;
-        Ops.finish(s, g);
+        Ops.finish(s);
     }
     return res;
 }
@@ -304,10 +307,13 @@ test "原地编辑：点一下变输入框并全选、Enter 保存、Esc 取消�
     try h.frame();
     try testing.expectEqualStrings("核对供应商报价", d.title.items);
     try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "inline_edit", .part = "view" }));
-    // 焦点回到文字上：F2 再编辑，Esc 取消
+    // 焦点回到重新建好的文字按钮：F2 再编辑，Esc 取消
+    try h.frame();
+    try testing.expectEqual((try h.get(.{ .component = "inline_edit", .part = "view" })).id(), h.input.focused);
     try h.press(.f2);
     try h.frame();
     try h.frame();
+    try testing.expectEqual(1, h.count(.{ .component = "text_field", .part = "input" }));
     try h.typeText("x");
     try h.press(.escape);
     try h.frame();

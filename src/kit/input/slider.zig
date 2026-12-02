@@ -128,8 +128,8 @@ pub fn slider(g: *Gui, label: []const u8, value: *f32, o: Props) ui.Response {
     const before = value.*;
 
     // 按在根、滑轨或滑块上：跳到指针处并接着拖（按上一帧滑轨的位置换算）
-    const pressing = in.pressed != 0 and (in.pressed == s.root or in.pressed == s.thumb);
-    if (pressing and editable) {
+    const pressing = editable and in.pressed != 0 and (in.pressed == s.root or in.pressed == s.thumb);
+    if (pressing) {
         if (g.core.lastRect(s.rail)) |rect| if (rect[2] > 0) {
             const k = (in.pointer[0] - rect[0]) / rect[2];
             value.* = snap(min + k * (max - min), min, max, step);
@@ -169,7 +169,10 @@ pub fn slider(g: *Gui, label: []const u8, value: *f32, o: Props) ui.Response {
             track.leafWith(.range, "", &.{ .raw = .{ .width_pct = pct, .left_pct = 0 } });
         }
         const text = m.value_text orelse g.core.fmt("{d}", .{value.*});
-        s.thumb = rail.leafId(.thumb, "", &.{ .a11y = .{ .label = label, .value_text = text }, .raw = .{ .left_pct = pct } });
+        var patch: ui.KitDiv = .{ .a11y = .{ .label = label, .value_text = text }, .raw = .{ .left_pct = pct } };
+        fs.describe(&patch, null);
+        if (disabled) patch.input.disabled = .on;
+        s.thumb = rail.leafId(.thumb, "", &patch);
     }
     return r;
 }
