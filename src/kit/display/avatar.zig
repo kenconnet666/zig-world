@@ -125,7 +125,7 @@ pub fn initials(name: []const u8, buf: *[16]u8) []const u8 {
     return buf[0..n];
 }
 
-const icon_box = @import("icon.zig").box;
+const icon_box = @import("../base/icon.zig").box;
 
 /// 在头像组里（AvatarGroup 提供）：头像据此叠放
 const InGroup = struct {};

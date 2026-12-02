@@ -15,7 +15,7 @@ const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
-const avatar = @import("../base/avatar.zig");
+const avatar = @import("avatar.zig");
 const icon_box = @import("../base/icon.zig").box;
 
 pub const Part = enum {
