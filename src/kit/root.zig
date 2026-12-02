@@ -324,6 +324,7 @@ pub const Gui = struct {
     pub const listbox = @import("input/listbox.zig").listbox;
     pub const multiListbox = @import("input/listbox.zig").multiListbox;
     pub const combobox = @import("input/combobox.zig").combobox;
+    pub const autocomplete = @import("input/combobox.zig").autocomplete;
     pub const textarea = @import("input/textarea.zig").textarea;
     pub const characterCount = @import("input/textarea.zig").characterCount;
     pub const numberField = @import("input/number_field.zig").numberField;

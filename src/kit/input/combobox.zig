@@ -65,6 +65,8 @@ pub const Own = struct {
     show_toggle: ?bool = null,
     /// 加载中：列表里是几行骨架
     loading: ?bool = null,
+    /// 没有可选的项（也不在加载）时不弹出列表：只当带建议的输入框用时（Autocomplete）
+    hide_empty: ?bool = null,
     /// 输入框里的文字放在这里（调用方要读、要清空时给）；不给时组件自己存
     input_text: ?*std.ArrayList(u8) = null,
 };
@@ -84,6 +86,7 @@ pub const docs = .{
     .filter = "按输入本地过滤（文字或说明包含输入的文字）；false 时调用方按文字换选项（远程搜索）",
     .show_toggle = "显示展开按钮（默认显示）；选项少、主要靠输入时可以去掉",
     .loading = "加载中：列表里是几行骨架",
+    .hide_empty = "没有可选的项（也不在加载）时不弹出列表，不显示“没有匹配的选项”（Autocomplete 用）",
     .input_text = "输入框里的文字放在这里（调用方要读、要清空时给）；不给时组件自己存",
 };
 
@@ -225,7 +228,8 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
             }
             if (f.enter and s.active != null) picked = s.active;
         }
-        // 关着时 Esc 清空输入和选择（开着时是弹层接 Esc 关闭）
+        // 关着时 Esc 清空输入和选择（开着时是弹层接 Esc 关闭；hide_empty 时没有建议、列表没弹出来也算关着）
+        if (s.open and (m.hide_empty orelse false) and order.len == 0 and !(m.loading orelse false)) s.open = false;
         if (!s.open and text.items.len > 0 and s.editor.input != 0 and g.core.takeEscape(s.editor.input)) {
             s.editor.set(g, text, "");
             sel.clear();
@@ -262,13 +266,15 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
         s.typing = false;
     }
     if (s.open and g.core.pressedOutside(&.{root.id})) s.open = false;
+    // 列表是否真的弹出：hide_empty 时没有可选的项（也不在加载）就不弹
+    const shown = s.open and (!(m.hide_empty orelse false) or order.len > 0 or (m.loading orelse false));
 
     // ─── 外壳 ───
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     s.editor.leaf(g, el, .input, text.items, .{
         .placeholder = m.placeholder orelse "",
         .label = label,
-        .extra = .{ .a11y = .{ .expanded = if (s.open) .yes else .no } },
+        .extra = .{ .a11y = .{ .expanded = if (shown) .yes else .no } },
     });
     s.clear = 0;
     if ((m.clearable orelse false) and text.items.len > 0 and !locked) {
@@ -282,7 +288,7 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
     }
 
     // ─── 弹层 ───
-    if (s.open) {
+    if (shown) {
         _ = g.core.key(0x9A4E);
         const panel = el.child(.panel, label);
         defer panel.close();
@@ -329,6 +335,34 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
     el.reflectChildren();
     res.changed = sel.changed;
     return res;
+}
+
+/// 自动完成：带建议的输入框，值就是文字（`text`），列表只是建议（邮箱后缀、常用地址、供应商名称），选一项等于把它的文字填进来，
+/// 不选也行。建在 Combobox 上（allow_custom_value、不显示展开按钮、hide_empty），参数、外观、主题同 Combobox（主题里写 combobox）。
+/// items 是 `[]const kit.ListOption(T)`（label 是填进来的文字，说明、图标、分组照常显示）或字符串切片。返回值的 changed 是文字改了。对照 vue-tsx-pro Autocomplete。
+///
+///   _ = g.autocomplete("邮箱", &app.email, suggest(app.email.items), .{ .filter = false, .icon = &kit.lucide.mail });
+///   _ = g.autocomplete("城市", &app.city, &[_][]const u8{ "杭州", "宁波" }, .{});
+pub fn autocomplete(g: *Gui, label: []const u8, text: *std.ArrayList(u8), items: anytype, o: Props) Result {
+    const E = std.meta.Elem(@TypeOf(items));
+    const T = if (E == []const u8) []const u8 else @FieldType(E, "value");
+    const opts: []const Option(T) = if (E == []const u8) blk: {
+        const out = g.core.arena().alloc(Option(T), items.len) catch @panic("OOM");
+        for (items, out) |it, *op| op.* = .{ .value = it, .label = it };
+        break :blk out;
+    } else items;
+    // 选中的项只在组件里记着（调用方只关心文字）
+    const Picked = struct { v: ?T = null };
+    const picked = g.state(Picked, g.core.scopeId(std.hash.Wyhash.hash(0xA070, label)), .{});
+    var p = o;
+    p.allow_custom_value = true;
+    p.show_toggle = false;
+    p.hide_empty = true;
+    p.input_text = text;
+    const before = std.hash.Wyhash.hash(0, text.items);
+    var r = combobox(g, label, &picked.v, opts, p);
+    r.changed = std.hash.Wyhash.hash(0, text.items) != before;
+    return r;
 }
 
 /// 选中一项：值、文字换成它的，关闭（再选已选的不取消）
@@ -390,6 +424,51 @@ test "输入选择：打字打开并过滤、↓ 移动、Enter 选中并填字�
     try h.frame();
     try t.expectEqual(@as(usize, 0), d.text.items.len);
     try t.expect(d.city == null);
+}
+
+test "自动完成：值就是文字；没有建议时不弹出、Esc 先算关着再清空；↓ Enter 把建议填进来；不选也保留；没有展开按钮" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        changes: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
+            defer col.end();
+            if (g.autocomplete("城市", &d.text, &[_][]const u8{ "Hangzhou", "Ningbo", "Suzhou" }, .{}).changed) d.changes += 1;
+            _ = g.button("别处", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(std.testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 500 });
+    const t = std.testing;
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "combobox", .part = "toggle" }));
+    try h.click(.{ .component = "combobox", .part = "input" });
+    // 没有匹配的建议：不弹出
+    try h.typeText("xyz");
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "combobox", .part = "panel" }));
+    try t.expectEqualStrings("xyz", d.text.items);
+    // Esc：列表没弹出来算关着，直接清空
+    try h.press(.escape);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), d.text.items.len);
+    // 打字有建议时弹出；↓ Enter 填进来
+    try h.typeText("zhou");
+    try h.frame();
+    try t.expectEqual(@as(usize, 2), h.count(.{ .component = "listbox", .part = "option" }));
+    try h.press(.down);
+    try h.press(.enter);
+    try h.frame();
+    try t.expectEqualStrings("Suzhou", d.text.items);
+    // 接着打字、失焦：保留输入的文字
+    try h.typeText(" Park");
+    try h.press(.tab);
+    try h.frame();
+    try t.expectEqualStrings("Suzhou Park", d.text.items);
+    try t.expect(d.changes >= 3);
 }
 
 test "输入选择：自由输入失焦时保留文字、值为 null；点展开按钮打开全部选项" {
