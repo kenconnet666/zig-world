@@ -10,7 +10,7 @@
 //! columns / min_item 就是网格容器），这个组件只给一个名字和默认的列数；不另做 GridItem（跨列是孩子自己的 layout 字段）。
 //! align → layout.align_items，justify → layout.justify_items，flow → layout.flow，rowGap → layout.row_gap。
 //! balanced 在内核排版里按上一帧的宽度算（第一帧先按自动换列排，宽度变了再排一帧）。
-//! 未做（记下，用到再加）：自动换列窄到放不下时 span 缩到当前列数、GridList（列表语义）。
+//! 数字跨度最多占本次排版的显式列数。列表写 a11y.role = .list，子项写 .listitem，保留网格本身的排版。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
@@ -45,9 +45,10 @@ const kit = @import("../root.zig");
 const Demo = struct {
     props: Props = .{},
     span_second: ui.Span = .unset,
+    width: f32 = 768,
 
     fn build(g: *Gui, d: *Demo) void {
-        const box = g.flex(.{ .layout = .{ .direction = .column, .width = .page_md } });
+        const box = g.flex(.{ .layout = .{ .direction = .column }, .raw = .{ .width_px = d.width } });
         defer box.end();
         const gr = g.grid(d.props);
         defer gr.end();
@@ -61,6 +62,26 @@ const Demo = struct {
 };
 
 const test_theme: kit.Theme = .{};
+
+test "网格：跨列上限跟随本次排版的实际列数，收窄和放宽都不用等第二帧" {
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: Demo = .{ .props = .{ .layout = .{ .min_item = .item_sm, .gap = .md } }, .span_second = .of(3) };
+    var h = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{});
+    for ([_]f32{ 320, 120, 480, 320 }) |width| {
+        d.width = width;
+        try h.frame();
+        const a = try cellBox(&h, "a");
+        const b = try cellBox(&h, "b");
+        try testing.expectApproxEqAbs(a.x, b.x, 0.5);
+        try testing.expectApproxEqAbs(width, b.w, 0.5);
+        try testing.expect(b.y > a.y);
+        try testing.expect((try cellBox(&h, "c")).y > b.y);
+    }
+    d.props = .{ .layout = .{ .columns = .of(2) } };
+    try h.frame();
+    try testing.expectApproxEqAbs(d.width, (try cellBox(&h, "b")).w, 0.5);
+}
 
 fn cellBox(h: anytype, text: []const u8) !ui.Box {
     const f = try h.get(.{ .text = text });

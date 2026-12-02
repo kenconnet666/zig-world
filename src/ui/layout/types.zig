@@ -656,6 +656,8 @@ pub const GridPlacement = union(enum) {
     auto,
     line: i16,
     span: u16,
+    /// 组件网格里的跨列：在本次排版能容纳的显式轨道内取值。
+    span_fit: u16,
 };
 
 /// 一个方向上起止两端

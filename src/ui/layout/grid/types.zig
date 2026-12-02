@@ -60,6 +60,7 @@ pub const OzPlacement = union(enum) {
         return switch (p) {
             .auto => .auto,
             .span => |s| .{ .span = std.math.clamp(s, 1, max_grid_tracks) },
+            .span_fit => |s| .{ .span = std.math.clamp(s, 1, @max(1, @min(explicit_track_count, max_grid_tracks))) },
             .line => |l| if (l == 0) .auto else .{ .line = cssLineToOz(l, explicit_track_count) },
         };
     }

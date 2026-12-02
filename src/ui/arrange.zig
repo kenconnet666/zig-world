@@ -969,7 +969,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
 /// 网格的字段（同 vue-tsx-pro Grid / GridItem）：columns 是 repeat(n, minmax(0, 1fr))（tracks = auto 时 repeat(n, auto)），
 /// min_item（或 raw.min_item_em）是 repeat(auto-fit, minmax(min(宽, 100%), 1fr))；span 是 span n，full 是 1 / -1
 fn gridOf(a: std.mem.Allocator, s: *lt.Style, L: props.Layout, min_item_em: ?f32, sz: Em, m: *const values.Metrics) layout.Error!void {
-    if (L.span == .full) s.grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } else if (L.span.value() > 1) s.grid_column.start = .{ .span = L.span.value() };
+    if (L.span == .full) s.grid_column = .{ .start = .{ .line = 1 }, .end = .{ .line = -1 } } else if (L.span.value() > 1) s.grid_column.start = .{ .span_fit = L.span.value() };
     if (L.row_span.value() > 1) s.grid_row.start = .{ .span = L.row_span.value() };
     var min_item: ?f32 = if (min_item_em) |e| e * sz.font else if (L.min_item != .unset) sizePx(L.min_item, sz, m) else null;
     if (L.columns == .unset and min_item == null) return;

@@ -76,8 +76,28 @@ pub fn render(g: *kit.Gui) void {
             }
         }
     }
+    {
+        const s = site.section(g, "Grid 与 AspectRatio", "网格按可用宽度换列。每个预览随列宽缩放，下面的说明始终紧跟预览；列表把三种比例交给读屏。");
+        defer s.end();
+        const grid = g.grid(.{ .layout = .{ .gap = .lg, .align_items = .start }, .raw = .{ .min_item_em = 10 }, .a11y = .{ .role = .list, .label = "预览比例" } });
+        defer grid.end();
+        for ([_][]const u8{ "16 / 9（默认）", "4 / 3", "1" }, [_]f32{ 16.0 / 9.0, 4.0 / 3.0, 1 }) |label, ratio| {
+            const col = g.key(label).flex(.{ .layout = .{ .direction = .column, .gap = .xs }, .a11y = .{ .role = .listitem } });
+            defer col.end();
+            {
+                const frame = g.aspectRatio(.{ .raw = .{ .aspect_ratio = ratio }, .look = .{ .radius = .{ .all = .md } } });
+                defer frame.end();
+                const body = g.flex(.{ .layout = .{ .align_items = .center, .justify = .center }, .look = .{ .background = .fill } });
+                defer body.end();
+                _ = g.text("任意内容", .{ .tone = .muted });
+            }
+            _ = g.small(g.fmt("ratio：{s}", .{label}), .{ .tone = .muted });
+        }
+    }
     site.apiHeading(g);
     site.propsTable(g, kit.flex, "Flex");
+    site.propsTable(g, kit.grid, "Grid");
+    site.propsTable(g, kit.aspect_ratio, "AspectRatio");
     site.propsTable(g, kit.separator, "Separator");
     site.propsTable(g, kit.scroll_area, "ScrollArea");
     site.propsTable(g, kit.heading, "Heading");

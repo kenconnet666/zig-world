@@ -6,7 +6,7 @@
 //! 和 vue-tsx-pro 的不同（写法）：方向、对齐、分布、换行、间距不另设参数，直接写在 `layout` 分组里——每个盒子本来就是弹性盒，
 //! 参数和 Div 是同一套；默认值同 vue-tsx-pro（横排、交叉轴拉伸、主轴靠起点）。
 //! 只留一个自己的参数 grow：占满剩余空间，并允许缩到比内容窄（最小宽高为 0，里面的列表、文字才能自己滚动 / 截断）。
-//! 不做 inline（桌面界面里没有行内排版）、FlexList（读屏的列表角色用到时再加）。
+//! 列表写 a11y.role = .list，子项写 .listitem；随段落换行的文字用 paragraph。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 

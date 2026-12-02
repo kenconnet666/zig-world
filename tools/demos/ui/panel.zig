@@ -74,7 +74,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .material = .{ .title = "材质面板（演示）", .group = "演示", .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
     .button = .{ .title = "Button 按钮", .group = "基础", .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
     .icon = .{ .title = "Icon 图标", .group = "基础", .desc = "渲染 lucide 格式的矢量图标：默认 1em 见方、跟随所在文字的大小和颜色。加载中的旋转指示用 Spinner。", .vue = "/components/icon" },
-    .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "一维布局 Flex、分隔线 Separator、滚动区域 ScrollArea，以及标题 Heading 和正文 Text。", .vue = "/components/flex" },
+    .layout = .{ .title = "Flex 布局与文字", .group = "布局", .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
     .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = "布局", .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
     .text_field = .{ .title = "TextField 文本框", .group = "输入", .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
     .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = "输入", .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
