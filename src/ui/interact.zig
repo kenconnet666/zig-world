@@ -231,8 +231,9 @@ pub const Interaction = struct {
             s.pressed = 0;
         }
         var enter = keys.enter;
-        // 键盘激活只对非文字框的焦点节点（文字框、数字框自己处理 Enter、空格是字）
-        const activatable = s.focused != 0 and if (findFocusable(core, s.focused)) |n| (n.props.a11y.role != .textbox and n.props.a11y.role != .spinbutton) else false;
+        // 键盘激活只对非文字框的焦点节点（文字框、数字框、可输入的下拉框自己处理 Enter、空格是字）：
+        // 按角色认文字框、数字框，另外带编辑标记（可编辑的文字）的节点都算（输入选择框的输入区角色是 combobox）
+        const activatable = s.focused != 0 and if (findFocusable(core, s.focused)) |n| (n.props.a11y.role != .textbox and n.props.a11y.role != .spinbutton and n.edit == null) else false;
         if (s.key_pressed != 0 and s.key_pressed != s.focused) s.key_pressed = 0;
         var flash: u64 = 0;
         // 勾选类的控件 Enter 不切换（同原生的 checkbox：只有空格切换）
