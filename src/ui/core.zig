@@ -922,30 +922,39 @@ pub const Core = struct {
 
     /// 组件参数的前三层：主题（组件库给；主题里没定制时传 null）→ provider（外到内）→ 调用方写的
     pub fn resolveWith(ui: *Core, comptime C: type, theme_layer: ?*const C.Props, explicit: C.Props) C.Props {
+        var merged: C.Props = undefined;
+        return ui.resolveWithRef(C, theme_layer, &explicit, &merged).*;
+    }
+
+    /// 无匹配的覆盖时直接借用 explicit；有覆盖时合并进调用方的 scratch。
+    pub fn resolveWithRef(ui: *Core, comptime C: type, theme_layer: ?*const C.Props, explicit: *const C.Props, scratch: *C.Props) *const C.Props {
+        if (theme_layer == null and ui.provided.items.len == 0) return explicit;
         const id = typeId(C.Props);
-        // 参与合并的各层，从下到上
-        var layers: [16]*const C.Props = undefined;
-        var n: usize = 0;
-        if (theme_layer) |l| {
-            layers[n] = l;
-            n += 1;
-        }
-        for (ui.provided.items) |e| if (e.type_id == id and n < layers.len) {
-            layers[n] = @ptrCast(@alignCast(e.ptr)); // 安全：同上，只取 type_id 对得上的
-            n += 1;
-        };
-        // 没有主题定制、也没有 provider 时（最常见），调用方写的就是结果
-        if (n == 0) return explicit;
-        var m: C.Props = layers[0].*;
-        for (layers[1..n]) |l| props.apply(&m, l.*);
-        props.apply(&m, explicit);
-        // 部件覆盖是指针：apply 只会整个替换，这里把各层的部件覆盖逐字段合并（不止一层写了才分配）
         var parts: ?*const PartsOf(C) = null;
         var owned: ?*PartsOf(C) = null;
-        for (layers[0..n]) |l| mergeParts(C, ui, &parts, &owned, l.parts);
+        var has_base = false;
+        if (theme_layer) |base| {
+            scratch.* = base.*;
+            parts = base.parts;
+            has_base = true;
+        }
+        for (ui.provided.items) |entry| {
+            if (entry.type_id != id) continue;
+            const layer: *const C.Props = @ptrCast(@alignCast(entry.ptr));
+            if (has_base) {
+                props.apply(scratch, layer.*);
+                mergeParts(C, ui, &parts, &owned, layer.parts);
+            } else {
+                scratch.* = layer.*;
+                parts = layer.parts;
+                has_base = true;
+            }
+        }
+        if (!has_base) return explicit;
+        props.apply(scratch, explicit.*);
         mergeParts(C, ui, &parts, &owned, explicit.parts);
-        m.parts = parts;
-        return m;
+        scratch.parts = parts;
+        return scratch;
     }
 
     // ─── 配方缓存 ───
@@ -987,16 +996,19 @@ pub const Core = struct {
             c.* = p.*;
             break :blk c;
         } else null;
-        ui.nodes.append(ui.gpa, .{
+        const parent = ui.currentIndex();
+        const flags = ui.flagsWithin(id, root, parent);
+        const destination = ui.nodes.addOne(ui.gpa) catch @panic("OOM");
+        destination.* = .{
             .id = id,
-            .parent = ui.currentIndex(),
+            .parent = parent,
             .depth = @intCast(ui.stack.items.len),
             .component = C.Part.component,
             .part = "root",
             .text = label,
             .props = root,
-            .flags = ui.flagsWithin(id, root, ui.currentIndex()),
-        }) catch @panic("OOM");
+            .flags = flags,
+        };
         ui.stack.append(ui.gpa, index) catch @panic("OOM");
         return .{ .core = ui, .index = index, .parts = parts, .over = over };
     }
@@ -1149,17 +1161,20 @@ pub fn El(comptime C: type) type {
             const ui = el.core;
             const id_ = el.childId(p);
             const props_ = el.partProps(p, extra);
-            ui.nodes.append(ui.gpa, .{
+            const depth = el.node().depth + 1;
+            const flags = if (props_.input.follow_parent == .on) el.node().flags else ui.flagsWithin(id_, props_, el.index);
+            const destination = ui.nodes.addOne(ui.gpa) catch @panic("OOM");
+            destination.* = .{
                 .id = id_,
                 .parent = el.index,
-                .depth = el.node().depth + 1,
+                .depth = depth,
                 .component = P.component,
                 .part = @tagName(p),
                 .text = text,
                 .vector = v,
                 .props = props_,
-                .flags = if (props_.input.follow_parent == .on) el.node().flags else ui.flagsWithin(id_, props_, el.index),
-            }) catch @panic("OOM");
+                .flags = flags,
+            };
             return id_;
         }
 
@@ -1184,7 +1199,9 @@ pub fn El(comptime C: type) type {
             const props_ = el.partProps(p, extra);
             const index: u32 = @intCast(ui.nodes.items.len);
             const parent = ui.currentIndex();
-            ui.nodes.append(ui.gpa, .{
+            const flags = if (props_.input.follow_parent == .on and parent != no_parent) ui.nodes.items[parent].flags else ui.flagsWithin(id_, props_, parent);
+            const destination = ui.nodes.addOne(ui.gpa) catch @panic("OOM");
+            destination.* = .{
                 .id = id_,
                 .parent = parent,
                 .depth = @intCast(ui.stack.items.len),
@@ -1192,8 +1209,8 @@ pub fn El(comptime C: type) type {
                 .part = @tagName(p),
                 .text = text,
                 .props = props_,
-                .flags = if (props_.input.follow_parent == .on and parent != no_parent) ui.nodes.items[parent].flags else ui.flagsWithin(id_, props_, parent),
-            }) catch @panic("OOM");
+                .flags = flags,
+            };
             ui.stack.append(ui.gpa, index) catch @panic("OOM");
             return .{ .core = ui, .index = index, .parts = el.parts, .over = el.over };
         }

@@ -159,15 +159,17 @@ const hidden: ui.KitDiv = .{ .look = .{ .opacity = .hidden } };
 
 /// 有文字的按钮
 pub fn button(g: *Gui, label: []const u8, o: Props) ui.Response {
-    const m = g.resolve(@This(), o);
-    return render(g, label, m, ui.lookOf(Look, m), m.icon, label, m.icon_end);
+    var merged: Props = undefined;
+    const m = g.resolveRef(@This(), &o, &merged);
+    return render(g, label, m, ui.lookOf(Look, m.*), m.icon, label, m.icon_end);
 }
 
 /// 只有图标的按钮：方形，`label` 是读屏念的名称（必填）。默认 ghost + 中性色（工具栏、卡片角上的次要操作：
 /// 一排图标不会满屏品牌色）；在 ButtonGroup 里用 Button 的默认色调
 pub fn iconButton(g: *Gui, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
-    const m = g.resolve(@This(), o);
-    var look = ui.lookOf(Look, m);
+    var merged: Props = undefined;
+    const m = g.resolveRef(@This(), &o, &merged);
+    var look = ui.lookOf(Look, m.*);
     look.shape = .square;
     if (m.variant == null) look.variant = .ghost;
     if (m.tone == null and g.core.inject(InGroup) == null) look.tone = .neutral;
@@ -177,8 +179,9 @@ pub fn iconButton(g: *Gui, label: []const u8, v: *const ui.Vector, o: Props) ui.
 /// 内容自己写的按钮：`label` 是读屏念的名称，内容（文字、Kbd、Badge……）写在返回的作用域里；
 /// icon / icon_end 照常放在内容两侧。点击结果在返回值的 clicked（按上一帧的输入，建内容前就知道）
 pub fn buttonScope(g: *Gui, label: []const u8, o: Props) ButtonScope {
-    const m = g.resolve(@This(), o);
-    const b = begin(g, label, m, ui.lookOf(Look, m), m.icon, null, true);
+    var merged: Props = undefined;
+    const m = g.resolveRef(@This(), &o, &merged);
+    const b = begin(g, label, m, ui.lookOf(Look, m.*), m.icon, null, true);
     const content = b.el.child(.content, "");
     if (b.spinning) content.patchRoot(&hidden);
     var r = b.el.response();
@@ -205,13 +208,13 @@ const Self = @This();
 /// 开了根、放了前置图标和文字的按钮（还没放后置图标和转圈）
 const Begun = struct { el: ui.El(Self), spinning: bool, loading: bool, content: ?*const ui.KitDiv };
 
-fn render(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
+fn render(g: *Gui, name: []const u8, m: *const Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, trail: ?*const ui.Vector) ui.Response {
     return finish(begin(g, name, m, look, lead, text, text == null), trail);
 }
 
 /// 开根、设好受管的属性（labelled：读屏名称用 name，只有图标或内容自己写时），放前置图标和文字
-fn begin(g: *Gui, name: []const u8, m: Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, labelled: bool) Begun {
-    const el = g.open(@This(), name, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+fn begin(g: *Gui, name: []const u8, m: *const Props, look: Look, lead: ?*const ui.Vector, text: ?[]const u8, labelled: bool) Begun {
+    const el = g.open(@This(), name, m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     const disabled = m.disabled orelse false;
     const loading = m.loading orelse false;
     const soft_disabled = disabled and (m.focusable_when_disabled orelse false);
@@ -280,6 +283,29 @@ const Demo = struct {
 };
 
 const test_theme: kit.Theme = .{};
+
+test "属性合并：无覆盖时借用实参，超过十六层的 provider 仍遵循内层优先并合并部件" {
+    var g = kit.testGui();
+    defer g.deinit();
+    g.beginFrame(.{});
+    defer g.endFrame();
+    const explicit: Props = .{ .variant = .outline, .parts = &.{ .label = .{ .text = .{ .weight = .semibold } } } };
+    var merged: Props = undefined;
+    try testing.expect(g.resolveRef(@This(), &explicit, &merged) == &explicit);
+    const scope = g.core.providerScope();
+    defer scope.end();
+    g.provide(Props, .{ .tone = .danger, .parts = &.{ .icon = .{ .look = .{ .foreground = .danger } } } });
+    for (0..18) |_| g.provide(Props, .{ .size = .xs });
+    g.provide(Props, .{ .size = .xl, .tone = .success, .parts = &.{ .label = .{ .look = .{ .foreground = .accent_text } } } });
+    const resolved = g.resolveRef(@This(), &explicit, &merged);
+    try testing.expect(resolved == &merged);
+    try testing.expectEqual(Size.xl, resolved.size.?);
+    try testing.expectEqual(Tone.success, resolved.tone.?);
+    try testing.expectEqual(Variant.outline, resolved.variant.?);
+    try testing.expectEqual(ui.Color.danger, resolved.parts.?.icon.look.foreground);
+    try testing.expectEqual(ui.Color.accent_text, resolved.parts.?.label.look.foreground);
+    try testing.expectEqual(ui.Weight.semibold, resolved.parts.?.label.text.weight);
+}
 
 const Row = struct {
     pub const Part = enum {

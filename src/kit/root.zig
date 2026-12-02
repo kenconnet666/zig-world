@@ -477,6 +477,11 @@ pub const Gui = struct {
         return g.core.resolveWith(C, g.themeLayer(C), explicit);
     }
 
+    /// 常用组件借用没有主题或 provider 覆盖的实参，避免逐个复制整套 Div 属性。
+    pub fn resolveRef(g: *Gui, comptime C: type, explicit: *const C.Props, scratch: *C.Props) *const C.Props {
+        return g.core.resolveWithRef(C, g.themeLayer(C), explicit, scratch);
+    }
+
     fn themeLayer(g: *const Gui, comptime C: type) ?*const C.Props {
         // 按行类型生成的组件（数据表）不在登记表里
         inline for (components, 0..) |K, i| if (K == C) return if (g.theme_empty[i]) null else &@field(g.theme, C.Part.component);
