@@ -197,8 +197,8 @@ pub const SimpleText = struct {
         const Ctx = struct { s: *SimpleText, canvas: *gfx2d.Canvas, x: f32, y: f32, style: TextStyle, color: gfx2d.Color };
         var c: Ctx = .{ .s = s, .canvas = canvas, .x = content.x, .y = content.y, .style = style, .color = color };
         _ = s.lines(str, style, content.w + 0.5, &c, struct {
-            fn f(cc: *Ctx, line: []const u8, _: f32) void {
-                cc.s.drawLine(cc.canvas, line, cc.x, cc.y, cc.style, cc.color);
+            fn f(cc: *Ctx, line: []const u8, line_width: f32) void {
+                cc.s.drawLine(cc.canvas, line, cc.x + cc.style.lineOffset(line_width), cc.y, cc.style, cc.color);
                 cc.y += cc.style.size * cc.style.line_height;
             }
         }.f);

@@ -94,7 +94,7 @@ fn paintEditableFlow(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d
     const a = core.arena();
     var lines: std.ArrayList(inline_flow.Line) = .empty;
     const items = [_]inline_flow.Item{.{ .text = .{ .text = node.text, .style = style } }};
-    _ = try inline_flow.flowLines(a, o.text, &items, arranged.text_style[p], cw + 0.5, core.nodes.items[p].props.text.@"align", null, &lines);
+    _ = try inline_flow.flowLines(a, o.text, &items, arranged.text_style[p], cw + 0.5, arranged.text_style[p].alignment, null, &lines);
     const lo = @min(e.caret, e.anchor);
     const hi = @max(e.caret, e.anchor);
     const sel = color(o.palette.get(.selection), alpha);
@@ -121,7 +121,6 @@ fn paintEditableFlow(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d
     }
     recordTextHit(core, node, cx, cy, lines.items, style.size * style.line_height, style, o.text);
 }
-
 
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
@@ -160,7 +159,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         for (0..nodes.len) |ordinal| {
             const i = arranged.paintIndex(ordinal);
             const node = nodes[i];
-            if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
+            if (@max(@backingInt(arranged.layers[i]), 1) != layer) continue;
             // 模态浮层：先盖一层遮罩（同对面的 ::backdrop，跟着浮层的进场淡入）；不受祖先的裁剪
             if (arranged.modal != null and arranged.modal.? == i) {
                 while (scopes.items.len > 0) popScope(canvas, &scopes);
@@ -171,7 +170,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         while (scopes.items.len > 0) popScope(canvas, &scopes);
         // 浮层滚动条：盖在这一层的内容上面（焦点环下面）
         for (nodes, 0..) |node, i| {
-            if (@max(@intFromEnum(arranged.layers[i]), 1) != layer) continue;
+            if (@max(@backingInt(arranged.layers[i]), 1) != layer) continue;
             paintScrollbars(core, &arranged, canvas, o, node, i, alpha[i]);
         }
         for (rings.items) |r| {
@@ -446,22 +445,26 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             // 排版把尺寸取整到像素，内容宽可能比量文字时窄不到 1 像素：多给 1 像素，免得折出量的时候没有的行（同行内段落的余量）
             draw_box.w += 1;
             if (arranged.nowrap[i]) draw_box.w = std.math.floatMax(f32) / 4;
-            const style = arranged.text_style[i];
+            var style = arranged.text_style[i];
+            style.alignment_width = content.w;
             // 可编辑的文字：选区底色在文字下面，光标在上面；记下各码点边界的 x（单行）
             if (node.edit) |e| {
                 const line = style.size * style.line_height;
                 const top = content.y + @max(0, (content.h - line) / 2);
-                const xa = content.x + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
-                const xc = content.x + o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
+                const origin = if (style.alignment == .start) content.x else content.x + style.lineOffset(o.text.width(node.text, style));
+                draw_box.y = top;
+                const xa = origin + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
+                const xc = origin + o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
                 if (e.anchor != e.caret) canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
                 o.text.draw(canvas, node.text, draw_box, style, text_color);
                 if (e.caret_visible) canvas.fillRect(.xywh(@round(xc), top, @max(1, scale), line), text_color, 0);
-                recordTextHit(core, node, content.x, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
+                recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else o.text.draw(canvas, node.text, draw_box, style, text_color);
             if (look.decoration == .underline or look.decoration == .strikethrough) {
                 const size = o.text.measure(node.text, arranged.text_style[i], content.w);
                 const y = content.y + (if (look.decoration == .underline) size.height * 0.92 else size.height * 0.55);
-                canvas.line(.{ content.x, y }, .{ content.x + size.width, y }, @max(1, scale), text_color);
+                const x = content.x + style.lineOffset(size.width);
+                canvas.line(.{ x, y }, .{ x + size.width, y }, @max(1, scale), text_color);
             }
         }
 
@@ -605,6 +608,36 @@ const TestHover = struct {
         .states = .{ .hover = .{ .background = .accent } },
     } } };
 };
+
+test "普通文字继承居中和右对齐，输入命中坐标与显示文字同起点" {
+    var core: Core = .init(std.testing.allocator);
+    defer core.deinit();
+    var canvas: gfx2d.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    const metrics: values.Metrics = .{};
+    for ([_]t.TextAlign{ .center, .end }) |alignment| {
+        core.beginFrame(.{});
+        const outer_props: TestHover.Props = .{ .text = .{ .@"align" = alignment }, .raw = .{ .width_px = 120 } };
+        const parent = core.open(TestHover, "", &outer_props, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+        const leaf_props: TestHover.Props = .{ .text = .{ .wrap = .off }, .raw = .{ .width_px = 100 } };
+        const leaf = core.open(TestHover, "ab", &leaf_props, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+        leaf.node().edit = .{ .caret = 2, .anchor = 0 };
+        const id = leaf.id();
+        leaf.close();
+        parent.close();
+        core.endFrame();
+        const r = try arrange_mod.arrange(&core, .{ .width = 200, .height = 200 }, &metrics, FixedText.backend);
+        canvas.begin(200, 200);
+        try paint(&core, r, &canvas, .{ .metrics = &metrics, .text = FixedText.backend });
+        const style = r.text_style[1];
+        const advance = FixedText.backend.width("ab", style);
+        try std.testing.expectEqual(alignment, style.alignment);
+        const x = r.boxes[1].x + (100 - advance) * (if (alignment == .center) @as(f32, 0.5) else 1);
+        const hit = core.text_hits.get(id).?;
+        try std.testing.expectApproxEqAbs(x, hit.xs[0], 0.01);
+        try std.testing.expectApproxEqAbs(x + advance, hit.xs[2], 0.01);
+    }
+}
 
 test "颜色过渡：悬停后底色在 120 ms 里从白缓到品牌色；减少动效时直接到位" {
     const gpa = std.testing.allocator;

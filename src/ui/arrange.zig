@@ -28,6 +28,18 @@ pub const TextStyle = struct {
     /// 行高：字号的倍数
     line_height: f32 = 1.25,
     family: t.Family = .unset,
+    alignment: t.TextAlign = .start,
+    /// 绘制独立文字节点时的内容宽。行内片段的位置已由排版器算好，此时保留 null。
+    alignment_width: ?f32 = null,
+
+    pub fn lineOffset(style: TextStyle, advance: f32) f32 {
+        const width = style.alignment_width orelse return 0;
+        return switch (style.alignment) {
+            .center => (width - advance) * 0.5,
+            .end => width - advance,
+            else => 0,
+        };
+    }
 };
 
 /// 一种文字样式的行内度量（物理像素）：基线以上、以下的高（首选字体的上伸、下伸）。
@@ -280,12 +292,11 @@ const Tree = struct {
 
     /// 行内段落：按孩子排出的行量尺寸；正式排版时给每个孩子设好位置（盒子孩子还要按量出的尺寸排它自己的子树）
     fn measureInline(tr: *Tree, n: u32, inputs: lt.LayoutInput) !lt.LayoutOutput {
-        const node = tr.core.nodes.items[n];
         const inset = tr.contentInset(n, inputs.parent_size.width);
         // 孩子的百分比按段落的内容盒宽解析（宽度确定时）
         const content_width: ?f32 = if (inputs.known_dimensions.width) |w| w - inset.left - inset.right else null;
         const ii = try tr.inlineItems(n, content_width);
-        const m: InlineMeasure = .{ .tree = tr, .items = ii.items, .strut = tr.text_style[n], .text_align = node.props.text.@"align" };
+        const m: InlineMeasure = .{ .tree = tr, .items = ii.items, .strut = tr.text_style[n], .text_align = tr.text_style[n].alignment };
         var out = layout.computeLeaf(inputs, &tr.styles[n], m);
         const width = out.size.width - inset.left - inset.right;
         var pieces: std.ArrayList(inline_flow.Piece) = .empty;
@@ -456,6 +467,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             .weight = if (tx.weight != .unset) tx.weight else ps.weight,
             .line_height = if (tx.line_height != .unset) metrics.line_height.get(tx.line_height) else ps.line_height,
             .family = if (tx.family != .unset) tx.family else ps.family,
+            .alignment = if (tx.@"align" != .unset) tx.@"align" else ps.alignment,
         };
     }
 
@@ -496,7 +508,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 @as(u64, @as(u32, @bitCast(font_px[i]))) << 32 | @as(u32, @bitCast(control_px[i])),
                 @as(u64, @as(u32, @bitCast(rem_px[i]))) << 32 | @intFromBool(nowrap[i]),
                 @as(u64, @as(u32, @bitCast(ts.size))) << 32 | @as(u32, @bitCast(ts.line_height)),
-                @as(u64, @backingInt(ts.weight)) << 8 | @backingInt(ts.family),
+                @as(u64, @backingInt(ts.weight)) << 16 | @as(u64, @backingInt(ts.family)) << 8 | @backingInt(ts.alignment),
                 if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
                 // 均衡的网格：列数跟着上一帧的宽度变
                 if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
@@ -706,7 +718,7 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.N
     const cy = b.y + l.padding.top + l.border.top;
     const cw = b.w - l.padding.left - l.padding.right - l.border.left - l.border.right;
     var pieces: std.ArrayList(inline_flow.Piece) = .empty;
-    _ = try inline_flow.flow(a, text, items, text_style[i], cw + 0.5, nodes[i].props.text.@"align", &pieces);
+    _ = try inline_flow.flow(a, text, items, text_style[i], cw + 0.5, text_style[i].alignment, &pieces);
     for (pieces.items) |p| {
         if (items[p.item] != .text) continue;
         const c = kids[p.item];
