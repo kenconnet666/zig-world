@@ -1,9 +1,9 @@
 //! 空状态：列表、表格、搜索结果没有内容时的说明。图标 + 标题 + 说明 + 操作，居中排列。对照 vue-tsx-pro feedback/Empty。
 //!
 //!   g.empty(.{ .title = "还没有订单", .description = "下单后会显示在这里。" }).end();
-//!   const e = g.empty(.{ .icon = &kit.lucide.search_x, .title = "没有找到" });
+//!   var e = g.empty(.{ .icon = &kit.lucide.search_x, .title = "没有找到" });
 //!   defer e.end();
-//!   _ = g.button("新建", .{});                  // 作用域里写操作（在说明下面，隔开 sm）
+//!   e.action();  _ = g.button("新建", .{});     // 操作区（在说明下面，隔开 sm）；不开就没有这一行
 //!
 //! 外观同对面：竖排居中、间距 sm、上下内边距 xl 左右 lg；图标 2.5em、次要色、细线；标题中等字重；说明次要色、最宽 32em。
 //! 只是展示，不带角色。
@@ -61,12 +61,18 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const Self = @This();
 
-/// 作用域里写的是操作（按钮）：`defer e.end()`
+/// 打开着的空状态：`e.action()` 之后写操作（按钮）；`defer e.end()`
 pub const Empty = struct {
     el: ui.El(Self),
-    action: ui.El(Self),
+    actions: ?ui.El(Self) = null,
+
+    /// 开操作区：横排、间距 sm、和说明隔开 sm
+    pub fn action(e: *Empty) void {
+        if (e.actions == null) e.actions = e.el.child(.action, "");
+    }
+
     pub fn end(e: Empty) void {
-        e.action.close();
+        if (e.actions) |a| a.close();
         e.el.close();
     }
 };
@@ -77,8 +83,7 @@ pub fn empty(g: *Gui, o: Props) Empty {
     if (!(m.no_icon orelse false)) el.vectorLeaf(.icon, m.icon orelse &kit.lucide.inbox, null);
     if (m.title) |t| el.leaf(.title, t);
     if (m.description) |d| el.leaf(.description, d);
-    _ = g.core.key(0xAC7);
-    return .{ .el = el, .action = el.child(.action, "") };
+    return .{ .el = el };
 }
 
 test "空状态：图标 2.5em、标题、说明居中竖排" {
