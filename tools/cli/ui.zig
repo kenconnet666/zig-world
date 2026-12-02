@@ -30,6 +30,9 @@ const Common = struct {
     theme: ?[]const u8 = null,
     hover: ?[]const u8 = null,
     press: ?[]const u8 = null,
+    drag_by: ?[2]f32 = null,
+    release: bool = false,
+    reduced_motion: bool = false,
     focus: ?[]const u8 = null,
     click: ?[]const u8 = null,
     double_click: ?[]const u8 = null,
@@ -48,6 +51,9 @@ const common_docs = .{
     .theme = "主题文件（jsonc，同演示的 --theme）",
     .hover = "悬停在这个节点上（查询）",
     .press = "在这个节点上按住主按钮（查询；看按下的样子、波纹）",
+    .drag_by = "配合 --press，按住后沿 x,y 移动多少逻辑像素",
+    .release = "松开 --press 按住的指针，再按 --time 观察放下动画",
+    .reduced_motion = "按系统的减少动效设置构建和绘制",
     .focus = "键盘焦点移到这个节点（查询；画焦点环）",
     .click = "先点一下这个节点再看（查询；展开代码、切换页面这类）",
     .double_click = "在节点中心双击后再看（查询；打开树节点或在文字框中选词）",
@@ -479,6 +485,10 @@ const Scene = struct {
 
     /// 建一页并跑到要看的状态：两帧（排好版）→ 键盘焦点 → 悬停 → 按住 → 过 time 秒
     fn create(c: *Ctx, page: Page, o: Common) !*Scene {
+        if ((o.drag_by != null or o.release) and o.press == null) {
+            try c.err.writeAll("--drag-by and --release require --press\n");
+            return error.MissingPress;
+        }
         const s = try setup(c, page, o);
         // 之后的交互出错（查询找不到节点）时整个销毁，不漏字体、界面的内存
         errdefer s.destroy();
@@ -497,6 +507,11 @@ const Scene = struct {
         if (o.focus) |q| try s.h.frameWith(.{ .focus = (try s.get(c, q)).id() });
         if (o.hover) |q| try s.h.hover(try parseQuery(q));
         if (o.press) |q| try s.h.pressAt(try parseQuery(q));
+        if (o.drag_by) |delta| {
+            s.h.pointer.x += delta[0] * o.scale;
+            s.h.pointer.y += delta[1] * o.scale;
+            try s.h.advance(1.0 / 60.0);
+        }
         if (o.type_text) |typed| {
             try s.h.typeText(typed);
             try s.h.frame();
@@ -512,6 +527,7 @@ const Scene = struct {
                 try s.h.frame();
             }
         }
+        if (o.release) try s.h.release();
         if (o.time > 0) try s.h.run(o.time);
         return s;
     }
@@ -553,6 +569,7 @@ const Scene = struct {
             .width = o.width * o.scale,
             .height = o.height * o.scale,
             .metrics = metrics,
+            .reduced_motion = o.reduced_motion,
             .text = if (o.fixed_text) ui.FixedText.backend else s.simple.backend(),
             .paint = .{ .canvas = &s.canvas, .palette = &s.palette },
         });
