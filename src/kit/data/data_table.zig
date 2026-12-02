@@ -9,11 +9,21 @@
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
+const filter = @import("table_filter.zig");
+pub const FilterState = filter.State;
+pub const FilterOption = filter.Option;
 
 pub const Part = enum {
     root,
     header,
     header_cell,
+    header_label,
+    filter_trigger,
+    filter_panel,
+    filter_search,
+    filter_options,
+    filter_option,
+    filter_clear,
     body,
     spacer_before,
     spacer_after,
@@ -28,6 +38,7 @@ pub const Look = struct {};
 pub const Column = struct {
     title: []const u8,
     sortable: bool = false,
+    filter: ?@import("table_filter.zig").Mode = null,
     /// 可编辑表格里的这一列可进入编辑；只读入口始终只展示。
     editable: bool = false,
     width: ui.Size = .auto,
@@ -84,6 +95,8 @@ pub fn Table(comptime Row: type) type {
             columns: ?Columns(Row) = null,
             /// 排序状态（受控）；不传时表格自己记
             sort: ?*Sort(Row) = null,
+            filters: ?*FilterState(Row) = null,
+            filter_match: ?*const fn (*const Row, std.meta.FieldEnum(Row), []const []const u8) ?bool = null,
             row_height: ?f32 = null,
             viewport: ?f32 = null,
             data_version: ?u64 = null,
@@ -91,9 +104,19 @@ pub fn Table(comptime Row: type) type {
         pub const docs = .{
             .columns = "列定义：行类型的每个字段一个可空的 Column",
             .sort = "排序状态（受控）；不传时表格自己记",
+            .filters = "各列筛选值，用 set 恢复已保存的条件；不传时表格自己记",
+            .filter_match = "自定义每列的匹配，返回 null 时采用该列默认规则",
             .row_height = "行高（像素）",
             .viewport = "表体最大可见高度（逻辑像素）",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
+        };
+        pub const sub = .{
+            .filter_trigger = @import("../base/button.zig"),
+            .filter_panel = @import("../overlay/popover.zig"),
+            .filter_search = @import("../input/text_field.zig"),
+            .filter_options = @import("../layout/scroll_area.zig"),
+            .filter_option = @import("../input/choice.zig"),
+            .filter_clear = @import("../base/button.zig"),
         };
         pub const managed = .{ .root = .{ .a11y = .{.role} }, .cell = .{ .a11y = .{.role} } };
         pub const Props = ui.PropsOf(@This());
@@ -109,6 +132,8 @@ fn SortCache(comptime Row: type) type {
         valid: bool = false,
         data_version: ?u64 = null,
         values_hash: u64 = 0,
+        filter_signature: u64 = 0,
+        matcher: @FieldType(filter.Query(Row), "match") = null,
 
         pub fn deinit(self: *@This(), gpa: std.mem.Allocator) void {
             self.indices.deinit(gpa);
@@ -136,6 +161,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     defer el.close();
     const columns = m.columns orelse Columns(Row){};
     if (editable) edit.bind(g, el.id(), rows, columns);
+    var filters = m.filters;
     const sort = m.sort orelse g.state(Sort(Row), el.id(), .{});
     const size = m.row_height orelse 28;
     const row_height = if (std.math.isFinite(size) and size > 0) size else 28;
@@ -157,7 +183,16 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
                 if (sort.by == f) div.a11y.description = g.t(if (sort.descending) .sort_descending else .sort_ascending);
             }
             _ = g.key(@backingInt(f));
-            const cell_id = header.leafId(.header_cell, title, &div);
+            const cell_id = if (col.filter != null) blk: {
+                if (filters == null) filters = g.state(FilterState(Row), el.id(), .{});
+                div.layout.align_items = .center;
+                div.a11y.label = col.title;
+                const cell = header.childWith(.header_cell, title, &div);
+                defer cell.close();
+                cell.leafWith(.header_label, title, &.{ .layout = .{ .grow = .on, .min_width = .none }, .text = .{ .truncate = .on }, .input = .{ .follow_parent = .on } });
+                filter.button(g, el, Row, f, rows, col, filters.?, m.data_version);
+                break :blk cell.id();
+            } else header.leafId(.header_cell, title, &div);
             if (col.sortable and g.input().clicked == cell_id) {
                 if (sort.by != f) sort.* = .{ .by = f } else if (!sort.descending) sort.descending = true else sort.* = .{};
                 g.core.wakeAt(g.input().time);
@@ -166,14 +201,24 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     }
     header.close();
 
-    if (rows.len == 0) {
+    const query = filter.Query(Row).init(columns, filters, m.filter_match);
+    const order = if (sort.by != null or query.active.count() != 0) visibleIndices(Row, g, el.id(), rows, sort.*, m.data_version, query) else null;
+    const row_count = if (order) |indices| indices.len else rows.len;
+    if (row_count == 0) {
+        if (editable) edit.empty();
         el.leaf(.empty, g.t(.empty));
         return el.response();
     }
 
-    const order = if (sort.by != null) sortedIndices(Row, g, el.id(), rows, sort.*, m.data_version) else null;
+    // 表头弹层和搜索框的节点数会变化，表体及其滚动、行焦点始终使用同一个键。
+    _ = g.key(0xB0D1);
     const body = el.childWith(.body, "", &.{ .raw = .{ .max_height_px = viewport } });
     defer body.close();
+    if (filters != null) {
+        const last = g.state(u64, body.id() ^ 0xF17E2, query.signature);
+        if (last.* != query.signature) g.core.scrollTo(body.id(), 1, 0);
+        last.* = query.signature;
+    }
     if (!editable) @import("../layout/scroll_area.zig").keyboardScroll(g, body, 1);
     const scale = g.core.media.scale;
     const visible = if (g.core.lastRect(body.id())) |r| r[3] / scale else viewport;
@@ -183,7 +228,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         edit.row_height = row_height;
         edit.viewport = visible;
     }
-    const range = @import("virtual_list.zig").fixedRange(rows.len, row_height, visible, g.core.scrollOffset(body.id())[1] / scale, 2);
+    const range = @import("virtual_list.zig").fixedRange(row_count, row_height, visible, g.core.scrollOffset(body.id())[1] / scale, 2);
     if (range.start > 0) body.leafWith(.spacer_before, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(range.start)) } });
     for (range.start..range.stop) |i| {
         const index = if (order) |indices| indices[i] else @as(u32, @intCast(i));
@@ -204,7 +249,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         }
     }
     if (editable) edit.finish(g, body.index);
-    if (range.stop < rows.len) body.leafWith(.spacer_after, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(rows.len - range.stop)) } });
+    if (range.stop < row_count) body.leafWith(.spacer_after, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(row_count - range.stop)) } });
     return el.response();
 }
 
@@ -385,6 +430,161 @@ test "可空文字格：直接输入保留连续字符，提交空值带原行�
     try std.testing.expectEqualStrings("已有备注", d.rows[0].note.?);
 }
 
+test "数据表筛选：列内多选、列间交集，关键字停手生效，清除和外部恢复只影响指定列" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, client: []const u8, city: []const u8, qty: u16 };
+    const D = struct {
+        rows: [4]R = .{
+            .{ .id = 1, .client = "Crème A", .city = "北", .qty = 40 },
+            .{ .id = 2, .client = "Other", .city = "北", .qty = 30 },
+            .{ .id = 3, .client = "Creme B", .city = "南", .qty = 20 },
+            .{ .id = 4, .client = "Creme C", .city = "西", .qty = 10 },
+        },
+        filters: FilterState(R) = .{},
+        sort: Sort(R) = .{ .by = .qty },
+        changed: ?u32 = null,
+        fn build(g: *Gui, d: *@This()) void {
+            const result = g.editableDataTable(R, .id, "采购", &d.rows, .{
+                .columns = .{ .client = .{ .title = "客户", .filter = .text }, .city = .{ .title = "城市", .filter = .{ .options = &.{ .{ .value = "北", .label = "北区" }, .{ .value = "南", .label = "南区" }, .{ .value = "西", .label = "西区" } } } }, .qty = .{ .title = "数量", .editable = true } },
+                .filters = &d.filters,
+                .sort = &d.sort,
+            });
+            if (result.change) |change| {
+                d.changed = change.row_key;
+                for (&d.rows) |*r| if (r.id == change.row_key) {
+                    r.qty = change.value.qty;
+                    break;
+                };
+            }
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.filters.deinit(g.gpa());
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 900, .height = 600 });
+    const t = std.testing;
+    const row: ui.Query = .{ .component = "data_table", .part = "row" };
+    try h.frame();
+    try h.click(.{ .component = "button", .part = "root", .text = "筛选“城市”" });
+    try h.frame();
+    try t.expectEqual(ui.Role.checkbox, h.focused().?.node.props.a11y.role);
+    try h.click(.{ .role = .checkbox, .text = "北区" });
+    try h.frame();
+    try t.expectEqual(@as(usize, 2), h.count(row));
+    try h.click(.{ .role = .checkbox, .text = "南区" });
+    try h.frame();
+    try t.expectEqual(@as(usize, 3), h.count(row));
+    try h.press(.escape);
+    try h.frame();
+    try t.expectEqualStrings("筛选“城市”（已筛选）", h.focused().?.node.props.a11y.label.?);
+    try h.click(.{ .component = "button", .part = "root", .text = "筛选“客户”" });
+    try h.frame();
+    try t.expectEqual(ui.Role.textbox, h.focused().?.node.props.a11y.role);
+    try t.expectEqual(@as(usize, 2), d.filters.get(.city).len);
+    try t.expectEqual(@as(usize, 3), h.count(row));
+    try h.typeText("creme");
+    try h.advance(0.1);
+    try t.expectEqual(@as(usize, 0), d.filters.get(.client).len);
+    try t.expectEqual(@as(usize, 3), h.count(row));
+    try h.advance(0.25);
+    try t.expectEqual(@as(usize, 2), h.count(row));
+    try t.expectEqualStrings("Creme B", (try h.get(.{ .component = "data_table", .part = "cell" })).node.text);
+    try h.press(.escape);
+    try h.frame();
+    const qty = try h.get(.{ .component = "data_table", .part = "cell", .text = "20" });
+    try h.frameWith(.{ .focus = qty.id() });
+    try h.typeText("9");
+    try h.frame();
+    try h.press(.enter);
+    try t.expectEqual(@as(?u32, 3), d.changed);
+    try t.expectEqual(@as(u16, 9), d.rows[2].qty);
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "筛选“客户”（已筛选）" });
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "清除筛选" });
+    try h.frame();
+    try t.expectEqual(@as(usize, 3), h.count(row));
+    var external = [_]u8{ 'n', 'o' };
+    try d.filters.set(g.gpa(), .city, &.{&external});
+    external[0] = 'x';
+    try h.frame();
+    try t.expectEqualStrings("no", d.filters.get(.city)[0]);
+    try t.expectEqual(@as(usize, 0), h.count(row));
+    try t.expect(h.find(.{ .component = "data_table", .part = "empty" }) != null);
+    d.filters.clear(g.gpa(), .city);
+    try h.frame();
+    try t.expectEqual(@as(usize, 4), h.count(row));
+    // 草稿在关闭面板后到期，重新打开时从外部恢复的条件同步。
+    const search = try h.get(.{ .role = .textbox });
+    try h.frameWith(.{ .focus = search.id() });
+    try h.typeText("Other");
+    try h.press(.escape);
+    try h.advance(0.35);
+    try t.expectEqual(@as(usize, 1), h.count(row));
+    try t.expectEqualStrings("Other", d.filters.get(.client)[0]);
+}
+
+test "数据表筛选：推导选项按数值排序并排除空值，超过八项可以搜索，原地改写自动失效" {
+    const kit = @import("../root.zig");
+    const R = struct { level: ?i32 };
+    const D = struct {
+        rows: [12]R = undefined,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.dataTable(R, "等级", &d.rows, .{ .columns = .{ .level = .{ .title = "等级", .filter = .values } } });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    for (&d.rows, [_]?i32{ 10, 2, -4, -12, 7, 4, 3, 5, 6, 9, 2, null }) |*r, value| r.* = .{ .level = value };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "筛选“等级”" });
+    try h.frame();
+    try std.testing.expectEqual(@as(usize, 10), h.count(.{ .role = .checkbox }));
+    try std.testing.expectEqualStrings("-12", (try h.get(.{ .role = .checkbox })).node.text);
+    try std.testing.expectEqual(ui.Role.textbox, h.focused().?.node.props.a11y.role);
+    try h.typeText("10");
+    try h.frame();
+    try std.testing.expectEqual(@as(usize, 1), h.count(.{ .role = .checkbox }));
+    d.rows[0].level = 100;
+    try h.frame();
+    try std.testing.expectEqualStrings("100", (try h.get(.{ .role = .checkbox })).node.text);
+    try h.click(.{ .role = .checkbox, .text = "100" });
+    try h.frame();
+    try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "data_table", .part = "row" }));
+    try h.press(.escape);
+    try h.frame();
+    d.rows[0].level = 14;
+    try h.frame();
+    try std.testing.expect(h.find(.{ .component = "data_table", .part = "empty" }) != null);
+}
+
+test "数据表筛选：自定义匹配能检查其他字段，未提供版本时原地修改立即生效" {
+    const kit = @import("../root.zig");
+    const R = struct { category: []const u8, blocked: bool };
+    const match = struct {
+        fn accept(r: *const R, _: std.meta.FieldEnum(R), values: []const []const u8) ?bool {
+            return !r.blocked and std.mem.eql(u8, r.category, values[0]);
+        }
+    }.accept;
+    var g = kit.testGui();
+    defer g.deinit();
+    var rows = [_]R{ .{ .category = "A", .blocked = true }, .{ .category = "A", .blocked = false } };
+    var filters: FilterState(R) = .{};
+    defer filters.deinit(g.gpa());
+    try filters.set(g.gpa(), .category, &.{ "A", "A" });
+    try std.testing.expectEqual(@as(usize, 1), filters.get(.category).len);
+    try filters.set(g.gpa(), .category, filters.get(.category));
+    const q = filter.Query(R).init(.{ .category = .{ .title = "品类", .filter = .values } }, &filters, match);
+    g.beginFrame(.{});
+    defer g.endFrame();
+    try std.testing.expectEqualSlices(u32, &.{1}, visibleIndices(R, &g, 77, &rows, .{}, null, q));
+    rows[0].blocked = false;
+    try std.testing.expectEqualSlices(u32, &.{ 0, 1 }, visibleIndices(R, &g, 77, &rows, .{}, null, q));
+}
+
 test "排序：同一文字缓冲原地改写后重新排列，相同值保持原行序，数据版本可显式失效" {
     const kit = @import("../root.zig");
     const R = struct { title: []const u8 };
@@ -396,12 +596,12 @@ test "排序：同一文字缓冲原地改写后重新排列，相同值保持�
     defer g.endFrame();
     const by_title: Sort(R) = .{ .by = .title };
     const t = std.testing;
-    try t.expectEqualSlices(u32, &.{ 1, 2, 0 }, sortedIndices(R, &g, 10, &rows, by_title, null));
+    try t.expectEqualSlices(u32, &.{ 1, 2, 0 }, visibleIndices(R, &g, 10, &rows, by_title, null, .{}));
     buf[0] = 'a';
-    try t.expectEqualSlices(u32, &.{ 0, 1, 2 }, sortedIndices(R, &g, 10, &rows, by_title, null));
-    _ = sortedIndices(R, &g, 20, &rows, by_title, 7);
+    try t.expectEqualSlices(u32, &.{ 0, 1, 2 }, visibleIndices(R, &g, 10, &rows, by_title, null, .{}));
+    _ = visibleIndices(R, &g, 20, &rows, by_title, 7, .{});
     buf[0] = 'z';
-    try t.expectEqualSlices(u32, &.{ 1, 2, 0 }, sortedIndices(R, &g, 20, &rows, by_title, 8));
+    try t.expectEqualSlices(u32, &.{ 1, 2, 0 }, visibleIndices(R, &g, 20, &rows, by_title, 8, .{}));
 }
 
 fn cellText(g: *Gui, v: anytype) []const u8 {
@@ -416,23 +616,26 @@ fn cellText(g: *Gui, v: anytype) []const u8 {
     };
 }
 
-fn sortedIndices(comptime Row: type, g: *Gui, id: u64, rows: []const Row, sort: Sort(Row), version: ?u64) []const u32 {
+fn visibleIndices(comptime Row: type, g: *Gui, id: u64, rows: []const Row, sort: Sort(Row), version: ?u64, query: filter.Query(Row)) []const u32 {
     const cache = g.state(SortCache(Row), id, .{});
     // 借用的切片和文字缓冲都可能原地更新；没给版本时只对当前排序列按值散列。
     const signature = if (version != null) 0 else blk: {
         var hash = std.hash.Wyhash.init(0);
-        switch (sort.by.?) {
-            inline else => |f| for (rows) |*row| {
-                const val = @field(row, @tagName(f));
-                hashValue(&hash, val);
-            },
-        }
+        var watched = query.active;
+        if (sort.by) |by| watched.insert(by);
+        var fields = watched.iterator();
+        while (fields.next()) |f| switch (f) {
+            inline else => |tag| for (rows) |*row| hashValue(&hash, @field(row, @tagName(tag))),
+        };
         break :blk hash.final();
     };
-    if (cache.valid and cache.data_version == version and cache.values_hash == signature and cache.rows_ptr == @intFromPtr(rows.ptr) and cache.rows_len == rows.len and std.meta.eql(cache.sort, sort))
+    if (cache.valid and (query.match == null or version != null) and cache.matcher == query.match and cache.filter_signature == query.signature and cache.data_version == version and cache.values_hash == signature and cache.rows_ptr == @intFromPtr(rows.ptr) and cache.rows_len == rows.len and std.meta.eql(cache.sort, sort))
         return cache.indices.items;
-    cache.indices.resize(g.gpa(), rows.len) catch @panic("OOM");
-    for (cache.indices.items, 0..) |*x, i| x.* = @intCast(i);
+    cache.indices.clearRetainingCapacity();
+    cache.indices.ensureTotalCapacity(g.gpa(), rows.len) catch @panic("OOM");
+    for (rows, 0..) |*row, i| if (query.accepts(g, row)) {
+        cache.indices.appendAssumeCapacity(@intCast(i));
+    };
     if (sort.by) |by| {
         const Ctx = struct {
             rows: []const Row,
@@ -448,11 +651,11 @@ fn sortedIndices(comptime Row: type, g: *Gui, id: u64, rows: []const Row, sort: 
         };
         std.sort.pdq(u32, cache.indices.items, Ctx{ .rows = rows, .by = by, .descending = sort.descending }, Ctx.less);
     }
-    cache.* = .{ .indices = cache.indices, .rows_ptr = @intFromPtr(rows.ptr), .rows_len = rows.len, .sort = sort, .valid = true, .data_version = version, .values_hash = signature };
+    cache.* = .{ .indices = cache.indices, .rows_ptr = @intFromPtr(rows.ptr), .rows_len = rows.len, .sort = sort, .valid = true, .data_version = version, .values_hash = signature, .filter_signature = query.signature, .matcher = query.match };
     return cache.indices.items;
 }
 
-fn hashValue(hash: *std.hash.Wyhash, value: anytype) void {
+pub fn hashValue(hash: *std.hash.Wyhash, value: anytype) void {
     const T = @TypeOf(value);
     if (T == []const u8 or T == []u8) {
         hash.update(std.mem.asBytes(&value.len));

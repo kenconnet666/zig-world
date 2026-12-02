@@ -79,6 +79,7 @@ pub const PropsOf = meta.PropsOf;
 pub const ThemeOf = meta.ThemeOf;
 pub const PatchOf = meta.PatchOf;
 pub const Lang = meta.Lang;
+pub const Collator = @import("platform").Collator;
 pub const propsDoc = meta.propsDoc;
 
 // 内核

@@ -130,7 +130,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -217,6 +217,9 @@ pub const zh_cn: Lang = .init(.{
     .pager_previous = "上一篇",
     .pager_next = "下一篇",
     .table_invalid_value = "输入值与该列的类型不符。",
+    .table_filter_column = "筛选“{0}”",
+    .table_filter_active = "筛选“{0}”（已筛选）",
+    .table_filter_clear = "清除筛选",
 });
 
 pub const en_us: Lang = .init(.{
@@ -303,6 +306,9 @@ pub const en_us: Lang = .init(.{
     .pager_previous = "Previous",
     .pager_next = "Next",
     .table_invalid_value = "Enter a value of the column type.",
+    .table_filter_column = "Filter “{0}”",
+    .table_filter_active = "Filter “{0}” (filtered)",
+    .table_filter_clear = "Clear filter",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法

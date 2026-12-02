@@ -39,7 +39,6 @@ const Counting = struct {
     }
 };
 
-
 const Entity = struct { id: u32, name: []const u8, kind: enum { mesh, light, camera } };
 
 const State = struct {
@@ -67,17 +66,20 @@ const scenarios = [_]Scenario{
             for (0..1000) |i| _ = u.key(i).button("按钮", .{});
         }
     }.f },
-    .{ .name = "buttons-1000-memo", .build = struct {
-        // 同 buttons-1000，包在记忆化子树里：界面不变时不执行组件代码，只搬上一帧的节点
-        fn f(u: *kit.Gui, _: *State) void {
-            var c = u.card(.{});
-            defer c.end();
-            if (u.memo(.{})) |m| {
-                defer m.end();
-                for (0..1000) |i| _ = u.key(i).button("按钮", .{});
+    .{
+        .name = "buttons-1000-memo",
+        .build = struct {
+            // 同 buttons-1000，包在记忆化子树里：界面不变时不执行组件代码，只搬上一帧的节点
+            fn f(u: *kit.Gui, _: *State) void {
+                var c = u.card(.{});
+                defer c.end();
+                if (u.memo(.{})) |m| {
+                    defer m.end();
+                    for (0..1000) |i| _ = u.key(i).button("按钮", .{});
+                }
             }
-        }
-    }.f },
+        }.f,
+    },
     .{
         .name = "buttons-1000-mixed",
         .build = struct {
@@ -131,12 +133,28 @@ const scenarios = [_]Scenario{
             }
         }
     }.f },
-    .{ .name = "data-table-10000", .build = struct {
+    .{
+        .name = "data-table-10000",
+        .build = struct {
+            fn f(u: *kit.Gui, s: *State) void {
+                _ = u.dataTable(Entity, "实体", s.entities, .{
+                    .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true } },
+                    .sort = &s.sort,
+                    .data_version = 0, // 这个场景的行在初始化后保持固定。
+                    .viewport = 900,
+                });
+            }
+        }.f,
+    },
+    .{ .name = "data-table-filtered", .build = struct {
         fn f(u: *kit.Gui, s: *State) void {
-            _ = u.dataTable(Entity, "实体", s.entities, .{
-                .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true } },
+            const filters = u.state(kit.data_table.FilterState(Entity), u.core.scopeId(0), .{});
+            if (filters.get(.kind).len == 0) filters.set(u.gpa(), .kind, &.{"mesh"}) catch @panic("OOM");
+            _ = u.dataTable(Entity, "已筛选实体", s.entities, .{
+                .columns = .{ .id = .{ .title = "编号" }, .kind = .{ .title = "类型", .filter = .values }, .name = .{ .title = "名称", .sortable = true } },
                 .sort = &s.sort,
-                .data_version = 0, // 这个场景的行在初始化后保持固定。
+                .filters = filters,
+                .data_version = 0,
                 .viewport = 900,
             });
         }

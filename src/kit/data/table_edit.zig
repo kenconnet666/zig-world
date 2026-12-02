@@ -95,10 +95,11 @@ pub fn Driver(comptime Row: type, comptime key_field: std.meta.FieldEnum(Row)) t
             if (d.state.pending_focus) |pending| if (g.core.frame_index -| pending.frame > 2) {
                 d.state.pending_focus = null;
             };
-            if (rows.len == 0) {
-                d.state.stop();
-                d.state.pending_focus = null;
-            }
+        }
+
+        pub fn empty(d: *Self) void {
+            d.state.stop();
+            d.state.pending_focus = null;
         }
 
         pub fn finish(d: *Self, g: *kit.Gui, body_index: u32) void {
@@ -126,7 +127,8 @@ pub fn Driver(comptime Row: type, comptime key_field: std.meta.FieldEnum(Row)) t
                 }
                 if (d.shownColumn(@intCast(j))) break;
             };
-            if (i < 0 or i >= d.rows.len) return false;
+            const count = if (d.order) |indices| indices.len else d.rows.len;
+            if (i < 0 or i >= count) return false;
             const at: usize = @intCast(i);
             const raw = if (d.order) |order| order[at] else at;
             d.state.pending_focus = .{ .key = hashKey(keyOf(&d.rows[raw])), .column = @intCast(j), .frame = g.core.frame_index };

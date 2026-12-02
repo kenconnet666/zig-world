@@ -158,9 +158,14 @@ pub const KeySet = struct {
     }
 
     pub fn put(s: *KeySet, gpa: std.mem.Allocator, key: []const u8) void {
+        s.tryPut(gpa, key) catch return;
+    }
+
+    pub fn tryPut(s: *KeySet, gpa: std.mem.Allocator, key: []const u8) !void {
         if (s.map.contains(key)) return;
-        const owned = gpa.dupe(u8, key) catch return;
-        s.map.put(gpa, owned, {}) catch gpa.free(owned);
+        const owned = try gpa.dupe(u8, key);
+        errdefer gpa.free(owned);
+        try s.map.put(gpa, owned, {});
     }
 
     pub fn remove(s: *KeySet, gpa: std.mem.Allocator, key: []const u8) void {
