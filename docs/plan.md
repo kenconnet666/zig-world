@@ -160,7 +160,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 
 ### Z4 文字（约 4 天）
 - OpenType 解析（cmap、glyf、CFF、hmtx、GSUB、GPOS、名称表）：自己写，参考 fontations（Rust）、stb_truetype（C）。
-- 整形：移植 kb_text_shape（C 单头文件，许可待核对）到 Zig，先保证中文、拉丁、符号、表情；复杂文字按需补。
+- 整形：移植 harfrust 到 Zig，先做通用 OpenType 路径，复杂文字的整形器按需补。
 - Unicode：分段（字素、词）、换行（UAX #14）、双向（UAX #9）；生成器读 Unicode 数据文件（进 `third_party/unicode`）生成 Zig 表。
 - 字体：只用系统字体（用户定）。从注册表 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`（和用户字体目录）读字体名 → 文件，按 environment.md 的回退链逐字查 cmap 选字体；链在主题 jsonc 里可改，缺的字体跳过并记日志。
 - 文字缓存：`TextId`（内容哈希 + 字体 + 字号）→ 整形和排版结果，按"多少帧没用到"淘汰。
@@ -170,7 +170,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - [x] 系统字体列表（`platform.systemFonts`，注册表 HKLM + HKCU）；字体库（用到才映射文件、字体集按族名挑）和回退链选字（表情样式先问表情字体）；界面和等宽两条默认链。
 - [x] 可变字体：fvar（轴）、avar（分段映射）、gvar（元组变体、共享 / 私有点号、打包增量、没引用的点按 IUP 插值、幻影点算前进宽度、复合字形的部件偏移）。Segoe UI Variable 每个字形在 wght 700 下都解得出来；用临时的扫描线光栅化画过 Regular / Bold 的 Hag 和雅黑的龍看过。
 - [x] 彩色字形 COLR v0 + CPAL（临时光栅化看过 😀 ❤ 🚀 🍎 的颜色）。
-- [ ] COLR v1（渐变、变换、合成；等 Z5 画布能画渐变）、CFF / CFF2（系统界面字体都是 TrueType，用户装的字体要）、HVAR / MVAR（现在变体宽度按 gvar 幻影点算）、GSUB / GPOS（随整形一起做，等用户定整形的来源）。
+- [ ] COLR v1（渐变、变换、合成；等 Z5 画布能画渐变）、CFF / CFF2（系统界面字体都是 TrueType，用户装的字体要）、HVAR / MVAR（现在变体宽度按 gvar 幻影点算）、GSUB / GPOS（随 harfrust 的通用整形路径一起做）。
 
 ### Z5 二维画布和渲染（约 3 天）
 - 画布：从 world_engine `world-canvas` 移植（图元、裁剪、按覆盖范围剔除）。

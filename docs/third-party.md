@@ -22,9 +22,9 @@
 | vk.xml → Zig 的生成器 | 绑定生成 | Zig | **自己写的 `tools/gen/vk`**（自己定的：原定裁剪 vulkan-zig，但要从网上克隆；对照本机 ash 的生成器和规范写，约 1000 行） | Z3 | `C:\code\refs\ash\generator` |
 | volk | Vulkan 函数加载 | C | 移植成 Zig（很小） | Z3 | `C:\code\refs\volk` |
 | Slang | 着色器编译器 | C++ | 外部工具 + 进程内调 `slang.dll`。用户 2026-12-01 定：源码只读克隆到 refs 方便参考，不进仓库、不自己编（上游约 26 MB C++、二十来个子模块、多段自举构建）。自己定的：Z7 做进程内绑定时只把 `slang.h` 放进 `third_party/slang` 作绑定的依据 | Z3、Z7 | `C:\code\tools\slang`（二进制）、`C:\code\refs\slang`（v2026.22.1 源码，`a4d69f8`，浅克隆不带子模块） |
-| kb_text_shape | 文字整形（单头文件） | C | 移植成 Zig；许可待核对 | Z4 | 待克隆 |
+| harfrust | OpenType 文字整形 | Rust | 用户已定移植为 Zig，先做通用路径；验收对照 HarfBuzz 用例，见 [文字方案](design/text.md) | Z4 | `C:\code\refs\harfrust`、`C:\code\refs\harfbuzz` |
 | fontations、stb_truetype | OpenType 解析 | Rust、C | 只读参考，自己写 | Z4 | `C:\code\refs\fontations` |
-| Unicode 数据文件（UCD） | 字素、换行、双向、东亚宽度 | 文本 | 数据进仓库，生成 Zig 表 | Z4 | 待下载 |
+| Unicode 数据文件（UCD） | 字素、换行、双向、东亚宽度 | 文本 | 数据进仓库，生成 Zig 表 | Z4 | `C:\code\refs\unicode-ucd` |
 | Slug | GPU 矢量文字 | C++ / 着色器 | 移植（算法和着色器） | Z5 | `C:\code\refs\Slug` |
 | Taffy | 布局（flexbox、grid） | Rust | **弹性盒和网格已移植成 Zig**（`src/ui/layout`，v0.16.0；网格没有具名网格线和区域）；上游在 Chrome 里量好期望值的 XML 用例（flex、grid、gridflex）进 `third_party/taffy/fixtures`（见其 UPSTREAM.md） | Z6 | `C:\code\refs\taffy` |
 | Yoga、Clay | 布局 | C++、C | 只读参考 | Z6 | `C:\code\refs\yoga` |
