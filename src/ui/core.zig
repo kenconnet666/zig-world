@@ -208,6 +208,8 @@ pub const Core = struct {
     /// 这一帧组件要放进剪贴板的文字（在帧 arena 里）：宿主画完这一帧后 `takeCopy` 取走，交给平台层的剪贴板。
     /// 组件库不直接碰平台层（无头测试里也能跑，测试看这里就知道复制了什么）
     copy_request: ?[]const u8 = null,
+    /// 写进调用方的持久状态。宿主在本帧结束前给出结果，再开始下一帧。
+    copy_receipt: ?*?CopyResult = null,
     /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
     escape_owner: u64 = 0,
     escape_next: u64 = 0,
@@ -278,6 +280,7 @@ pub const Core = struct {
     }
 
     pub fn beginFrame(ui: *Core, input: Input) void {
+        ui.finishCopy(error.ClipboardUnavailable);
         ui.prev_ids = .{ ui.input.hovered, ui.input.pressed, ui.input.focused };
         _ = ui.frame_arena.reset(.retain_capacity);
         ui.nodes.clearRetainingCapacity();
@@ -293,7 +296,35 @@ pub const Core = struct {
     /// 把文字放进剪贴板（这一帧画完后由宿主执行）；文字当场复制到帧 arena
     pub fn copyText(ui: *Core, text: []const u8) void {
         ui.unmemoizable();
-        ui.copy_request = ui.arena().dupe(u8, text) catch return;
+        ui.finishCopy(error.CopySuperseded);
+        ui.copy_request = ui.arena().dupe(u8, text) catch null;
+    }
+
+    /// 结果穿过宿主和可热重载的界面 DLL，用固定枚举保存写入失败的原因。
+    pub const CopyFailure = enum(u8) { unavailable, denied, invalid_utf8, out_of_memory, superseded };
+    pub const CopyResult = union(enum) { copied, failed: CopyFailure };
+
+    /// 需要结果的复制操作。receipt 必须活到下一帧开始。
+    pub fn copyTextTracked(ui: *Core, text: []const u8, receipt: *?CopyResult) void {
+        ui.copyText(text);
+        receipt.* = null;
+        ui.copy_receipt = receipt;
+        if (ui.copy_request == null) ui.finishCopy(error.OutOfMemory);
+    }
+
+    /// 平台写完剪贴板后提交结果。下一帧仍没有结果时按未完成处理。
+    pub fn finishCopy(ui: *Core, failure: ?anyerror) void {
+        if (ui.copy_receipt) |slot| {
+            slot.* = if (failure) |e| .{ .failed = switch (e) {
+                error.InvalidUtf8 => .invalid_utf8,
+                error.OutOfMemory => .out_of_memory,
+                error.AccessDenied => .denied,
+                error.CopySuperseded => .superseded,
+                else => .unavailable,
+            } } else .copied;
+            ui.copy_receipt = null;
+            ui.wakeAt(ui.input.time);
+        }
     }
 
     /// 宿主用：取走这一帧要放进剪贴板的文字（下一帧开始前有效）

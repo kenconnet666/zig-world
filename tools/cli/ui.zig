@@ -17,7 +17,7 @@ const Ctx = @import("main.zig").Ctx;
 
 pub const name = "ui";
 pub const summary = "无头跑界面的某一页：节点树、属性、读屏树、和 vue-tsx-pro 对照（计算样式、逐像素）、离屏截图";
-pub const commands = .{ Pages, Tree, Node, A11y, Compare, Diff, Shot };
+pub const commands = .{ Pages, Tree, Node, A11y, Clipboard, Compare, Diff, Shot };
 
 const Page = panel.Page;
 
@@ -33,6 +33,7 @@ const Common = struct {
     drag_by: ?[2]f32 = null,
     release: bool = false,
     reduced_motion: bool = false,
+    deny_copy: bool = false,
     focus: ?[]const u8 = null,
     click: ?[]const u8 = null,
     double_click: ?[]const u8 = null,
@@ -54,6 +55,7 @@ const common_docs = .{
     .drag_by = "配合 --press，按住后沿 x,y 移动多少逻辑像素",
     .release = "松开 --press 按住的指针，再按 --time 观察放下动画",
     .reduced_motion = "按系统的减少动效设置构建和绘制",
+    .deny_copy = "让无头剪贴板拒绝写入，检查失败反馈",
     .focus = "键盘焦点移到这个节点（查询；画焦点环）",
     .click = "先点一下这个节点再看（查询；展开代码、切换页面这类）",
     .double_click = "在节点中心双击后再看（查询；打开树节点或在文字框中选词）",
@@ -120,6 +122,21 @@ const Tree = struct {
                 }
             }
         }
+    }
+};
+
+const Clipboard = struct {
+    pub const name = "clipboard";
+    pub const summary = "打印交互写入无头剪贴板的文字";
+    pub const Args = args.Merge(struct { page: Page = .material }, Common);
+    pub const positional = .{"page"};
+    pub const docs = .{};
+    pub const common_docs = ui_common_docs;
+
+    pub fn run(c: *Ctx, a: Args) !void {
+        const s = try Scene.create(c, a.page, common(a));
+        defer s.destroy();
+        try c.out.print("{s}\n", .{s.driver.clipboard orelse return error.NoClipboardWrite});
     }
 };
 
@@ -464,8 +481,18 @@ const Driver = struct {
     app: panel.App = .{},
     pctx: panel.Ctx,
 
-    fn build(_: *kit.Gui, d: *Driver) void {
+    clipboard: ?[]u8 = null,
+    deny_copy: bool,
+
+    fn build(g: *kit.Gui, d: *Driver) void {
         panel.update(&d.app, &d.pctx);
+        if (g.core.takeCopy()) |text_to_copy| {
+            if (d.deny_copy) return g.core.finishCopy(error.AccessDenied);
+            const next = g.gpa().dupe(u8, text_to_copy) catch |err| return g.core.finishCopy(err);
+            if (d.clipboard) |previous| g.gpa().free(previous);
+            d.clipboard = next;
+            g.core.finishCopy(null);
+        }
     }
 };
 
@@ -564,7 +591,7 @@ const Scene = struct {
         }
         metrics.scale = o.scale;
         s.u = .init(gpa, if (s.loaded) |l| &l.components else &s.default_theme, &kit.zh_cn);
-        s.driver = .{ .pctx = .{ .ui = &s.u, .page = page } };
+        s.driver = .{ .pctx = .{ .ui = &s.u, .page = page }, .deny_copy = o.deny_copy };
         s.h = .init(&s.u, &s.driver, Driver.build, .{
             .width = o.width * o.scale,
             .height = o.height * o.scale,
@@ -577,6 +604,7 @@ const Scene = struct {
     }
 
     fn destroy(s: *Scene) void {
+        if (s.driver.clipboard) |copied| s.gpa.free(copied);
         panel.deinit(&s.driver.app, &s.driver.pctx);
         s.u.deinit();
         if (s.loaded) |l| l.destroy();
@@ -810,7 +838,7 @@ fn diff(w: *std.Io.Writer, comptime prefix: []const u8, v: anytype, d: @TypeOf(v
             try diff(w, p, @field(v, f), @field(d, f));
         },
         .@"enum" => if (v != d) {
-            if (std.enums.tagName(T, v)) |tag| try w.print("{s}={s} ", .{ prefix, tag }) else try w.print("{s}={d} ", .{ prefix, @intFromEnum(v) });
+            if (std.enums.tagName(T, v)) |tag| try w.print("{s}={s} ", .{ prefix, tag }) else try w.print("{s}={d} ", .{ prefix, @backingInt(v) });
         },
         .optional => if (v) |x| {
             const P = @TypeOf(x);

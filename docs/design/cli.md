@@ -21,7 +21,7 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 
 | 组 | 命令 | 做什么 |
 |---|---|---|
-| ui | pages / tree / node / a11y / compare / diff / shot | 不开窗口跑文档站的某一页：节点树、某节点的全部信息（盒子、换算成 CSS 写法的计算样式、和默认不同的属性）、读屏树、和 vue-tsx-pro 导出的计算样式逐项对照、和 vue-tsx-pro 文档站同尺寸逐像素比、离屏截图出 PNG |
+| ui | pages / tree / node / a11y / clipboard / compare / diff / shot | 不开窗口跑文档站的某一页：节点树、某节点的全部信息（盒子、换算成 CSS 写法的计算样式、和默认不同的属性）、读屏树、和 vue-tsx-pro 导出的计算样式逐项对照、和 vue-tsx-pro 文档站同尺寸逐像素比、离屏截图出 PNG |
 | theme | check / tokens | 检查主题文件（报行列号和路径）；打印 token 取值（可叠主题文件、按名字筛） |
 | text | fonts / glyph / measure | 回退链里的字体；每个字选到哪个字体、字形号、前进宽度；用界面的文字后端量宽高 |
 | gpu | info | 建设备，打印型号、驱动、显存、可选功能、验证层 |
@@ -31,6 +31,8 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 
 `ui` 各命令共用的参数：视口（逻辑像素，默认 1920×1080：这台机器的逻辑尺寸，文档站示例分两列，用户 2026-12-01 定）、缩放（默认 1）、主题文件、交互（`--click` / `--double-click` / `--hover` / `--press` / `--focus` 某个节点，
 `--press` 后可用 `--drag-by x,y` 沿逻辑像素拖动，`--release` 松手，`--reduced-motion` 验证减少动效；`--type-text` 输入已提交的文字、`--keys down,enter` 依次按键、`--time` 再过多少秒：按 60 帧每秒跑满，每帧也画，延迟显示的浮层进场动画走完）、`--fixed-text`（用无头测试的定宽假文字，结果确定）。节点查询写成 `组件[.部件][:文字][#第几个]`。
+
+`ui clipboard` 读取本次交互写入的内存剪贴板。`--deny-copy` 可和 `ui a11y`、`ui shot` 一起检查失败反馈。
 
 `ui compare` 是组件对照的主要工具：浏览器 MCP 的 `states` 工具在 vue-tsx-pro 文档站导出 JSON（`docs/components/<组件>/*.json`），
 这里把同一个组件节点在默认、悬停、键盘焦点、按下下的样式换算成 CSS 的名字和写法逐项比，只列不同的（`--all` 全列）。

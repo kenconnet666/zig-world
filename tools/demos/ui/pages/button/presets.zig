@@ -2,6 +2,23 @@
 const kit = @import("kit");
 pub const source = @embedFile("presets.zig");
 
+const Invite = struct {
+    now: f64 = 0,
+    ready_at: f64 = 0,
+    sequence: usize = 0,
+    copies: usize = 0,
+    g: *kit.Gui,
+
+    pub fn read(job: *Invite, phase: kit.copy_button.Phase) !?[]const u8 {
+        if (phase == .start) {
+            job.ready_at = job.now + 0.8;
+            job.sequence += 1;
+        }
+        if (job.now < job.ready_at) return null;
+        return job.g.fmt("https://example.com/invite/{d}", .{job.sequence});
+    }
+};
+
 pub fn demo(g: *kit.Gui) void {
     const L = kit.lucide;
     const dismissed = g.state(bool, g.core.scopeId(0), false);
@@ -26,10 +43,27 @@ pub fn demo(g: *kit.Gui) void {
     {
         const card = g.card(.{});
         defer card.end();
-        const row = g.flex(.{ .layout = .{ .align_items = .center, .gap = .sm } });
-        defer row.end();
-        g.icon(&L.key_round, .{ .tone = .muted });
-        _ = g.text(api_key, .{ .text = .{ .family = .mono } });
-        _ = g.copyButtonNamed(api_key, "复制 API 密钥", .{});
+        const body = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });
+        defer body.end();
+        {
+            const row = g.flex(.{ .layout = .{ .align_items = .center, .gap = .sm } });
+            defer row.end();
+            g.icon(&L.key_round, .{ .tone = .muted });
+            _ = g.code(api_key, .{});
+            _ = g.copyButtonNamed(api_key, "复制 API 密钥", .{});
+        }
+        {
+            const row = g.flex(.{ .layout = .{ .align_items = .center, .gap = .sm } });
+            defer row.end();
+            g.icon(&L.link, .{ .tone = .muted });
+            _ = g.text("邀请链接（点击时才生成）", .{ .size = .sm });
+            const job = g.state(Invite, g.core.scopeId(0), .{ .g = g });
+            job.now = g.input().time;
+            const result = g.copyButtonWith(job, .{ .label = "复制邀请链接", .timeout = 3 });
+            if (result.completed) |done| if (done == .copied) {
+                job.copies += 1;
+            };
+            _ = g.small(g.fmt("已复制 {d} 次", .{job.copies}), .{ .tone = .muted });
+        }
     }
 }

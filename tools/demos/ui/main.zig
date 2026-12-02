@@ -453,7 +453,14 @@ pub fn main(init: std.process.Init) !void {
         }
 
         // 组件要复制的文字（复制按钮、代码块）放进剪贴板
-        if (u.core.takeCopy()) |copied| w.clipboardSet(copied) catch |e| std.log.warn("clipboard: {t}", .{e});
+        if (u.core.takeCopy()) |copied| {
+            if (w.clipboardSet(copied)) {
+                u.core.finishCopy(null);
+            } else |err| {
+                std.log.warn("clipboard: {t}", .{err});
+                u.core.finishCopy(err);
+            }
+        }
         // 光标跟着悬停的节点（内核按按下、不可用算好）
         const want = cursorOf(u.core.cursor());
         if (want != current_cursor) {

@@ -3,7 +3,7 @@
 //!
 //! 和对面故意不同（记下）：导入那一行是 Zig 的（`const kit = @import("kit");`）；示例里的话题换成 Zig 的（基础用法卡片的文章标题）；没有“表单里的按钮与波纹”（桌面没有 HTML 表单的 submit / reset）和“链接按钮”（没有路由和 a 元素）两节。
 //! 暂时不同（等组件做好再补）：
-//! 复制一节点击时才生成的值（异步）；按钮组外面的 Toolbar（方向键漫游）。
+//! 按钮组外面的 Toolbar（方向键漫游）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
