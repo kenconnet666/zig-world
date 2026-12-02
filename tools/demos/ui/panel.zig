@@ -45,6 +45,7 @@ const pages = struct {
     const accordion = @import("pages/accordion.zig");
     const descriptions = @import("pages/descriptions.zig");
     const stat = @import("pages/stat.zig");
+    const sparkline = @import("pages/sparkline/root.zig");
     const timeline = @import("pages/timeline.zig");
     const breadcrumbs = @import("pages/breadcrumbs.zig");
     const card = @import("pages/card.zig");
@@ -68,7 +69,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider };
+pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -110,6 +111,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .item_list = .{ .title = "ItemList 条目列表", .group = .display, .desc = "界面里的列表：起始边是图标、色点或头像，中间是标题与说明，结束边是标记、数字或操作。待办、通知、收件箱、主从视图左边的列表；整条可以是链接或按钮。正文里的圆点、编号列表见 Text 页。", .vue = "/components/item-list" },
     .tree = .{ .title = "Tree 树", .group = .display, .desc = "可展开的层级列表（文件夹、组织架构、分类）：单选、多选、父子联动的勾选、懒加载子节点，始终虚拟滚动。", .vue = "/components/tree" },
     .timeline = .{ .title = "Timeline 时间线", .group = .display, .desc = "按时间排列的事件：订单进度、操作记录、版本历史、审批流转。每项一个节点（圆点或图标）与标题、操作人、时间、说明，可以左右交替、收起旧的记录。", .vue = "/components/timeline" },
+    .sparkline = .{ .title = "Sparkline 小图", .group = .charts, .desc = "嵌在指标卡和工作台里的小图。比例条按各部分的数量分段，用图例说明工单、存储空间和资源预算的构成。", .vue = "/components/sparkline" },
     .stat = .{ .title = "Stat 统计数值", .group = .display, .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
     .descriptions = .{ .title = "Descriptions 描述列表", .group = .display, .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
     .badge = .{ .title = "Badge 标记", .group = .base, .desc = "状态、计数、分类等短文字：Badge 只展示，Tag 可以移除、可以选中，StatusDot 是更轻的色点；状态映射把名字与色调写在一处。", .vue = "/components/badge" },
@@ -135,6 +137,7 @@ const Group = enum {
     navigation,
     input,
     tables,
+    charts,
     demo,
 
     fn label(group: Group) []const u8 {
@@ -147,6 +150,7 @@ const Group = enum {
             .navigation => "导航",
             .input => "输入",
             .tables => "表格",
+            .charts => "图表",
             .demo => "演示",
         };
     }
@@ -279,6 +283,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .accordion => pages.accordion.render(g),
             .descriptions => pages.descriptions.render(g),
             .stat => pages.stat.render(g),
+            .sparkline => pages.sparkline.render(g),
             .timeline => pages.timeline.render(g),
             .breadcrumbs => pages.breadcrumbs.render(g),
             .card => pages.card.render(g),

@@ -13,7 +13,22 @@ pub const Part = enum {
     pub const component = "status_dot";
 };
 
-pub const Tone = enum { neutral, accent, info, success, warning, danger };
+pub const Tone = enum {
+    neutral,
+    accent,
+    info,
+    success,
+    warning,
+    danger,
+
+    /// 状态图例与色点使用相同的填充色。
+    pub fn fill(tone: Tone) ui.Color {
+        return switch (tone) {
+            .neutral => .text_muted,
+            inline else => |v| @field(ui.Color, @tagName(v)),
+        };
+    }
+};
 pub const Size = enum { sm, md };
 pub const Look = struct { tone: Tone = .accent, size: Size = .sm };
 
@@ -40,12 +55,12 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{ .root = .{ .layout = .{ .shrink = .off }, .look = .{ .radius = .{ .all = .full } }, .a11y = .{ .hidden = .on } } },
     .variants = .{
         .tone = .{
-            .neutral = .{ .root = .{ .look = .{ .background = .text_muted } } },
-            .accent = .{ .root = .{ .look = .{ .background = .accent } } },
-            .info = .{ .root = .{ .look = .{ .background = .info } } },
-            .success = .{ .root = .{ .look = .{ .background = .success } } },
-            .warning = .{ .root = .{ .look = .{ .background = .warning } } },
-            .danger = .{ .root = .{ .look = .{ .background = .danger } } },
+            .neutral = .{ .root = .{ .look = .{ .background = Tone.neutral.fill() } } },
+            .accent = .{ .root = .{ .look = .{ .background = Tone.accent.fill() } } },
+            .info = .{ .root = .{ .look = .{ .background = Tone.info.fill() } } },
+            .success = .{ .root = .{ .look = .{ .background = Tone.success.fill() } } },
+            .warning = .{ .root = .{ .look = .{ .background = Tone.warning.fill() } } },
+            .danger = .{ .root = .{ .look = .{ .background = Tone.danger.fill() } } },
         },
         .size = .{
             .sm = .{ .root = .{ .raw = .{ .width_px = 8, .height_px = 8 } } },

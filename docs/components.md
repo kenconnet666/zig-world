@@ -161,7 +161,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
 |---|---|---|---|---|
 | [ ] | XyChart（折线、面积、柱、组合合成一个，系列分种类） | `charts/XYChart.tsx`、`LineChart.tsx`、`AreaChart.tsx`、`BarChart.tsx`、`ComboChart.tsx`、`plot.tsx`、`marks.tsx`、`frame.tsx` | 一个文件讲完一张图、共用 plot / marks；帧时间柱子 + 预算线 | |
-| [ ] | Sparkline、ProportionBar | `display/data/Sparkline.tsx`、`ProportionBar.tsx` | 显存、内存预算条 | |
+| [~] | Sparkline、ProportionBar | `display/data/Sparkline.tsx`、`ProportionBar.tsx` | 显存、内存预算条 | ProportionBar 已验收。状态色或自定义 RGBA、两档粗细、可隐藏和换行的图例、按段定制数量和附注，零值留在摘要和图例。932px 视口下工单条为 846×12，三段原生宽 329/53/460，网页为 328.91/52.63/460.47，间距均为 2。明暗截图已对照。Windows UIA 实测预算设为零、图例切换及更新后的图片名称。Sparkline 的折线、面积、柱和缺值断点待实现。 |
 | [ ] | TimelineChart | `charts/TimelineChart.tsx` | 一帧里各阶段的耗时 | |
 | [ ] | FlameChart | 没有对应 | CPU / GPU 分段计时 | |
 | [ ] | HistogramChart（按需） | `charts/HistogramChart.tsx` | 帧时间分布 | |
