@@ -91,7 +91,7 @@ pub fn tag(g: *Gui, label: []const u8, o: Props) Result {
         // 颜色跟着标签的文字色（各色调的标签上都协调）
         const fg = el.node().props.look.foreground;
         const name = m.remove_label orelse g.fmt("{s} {s}", .{ g.t(.remove), label });
-        const r = button.iconButton(g, name, &kit.lucide.x, el.sub(.remove, .{ .radius = .full, .look = .{ .foreground = fg } }));
+        const r = g.closeButtonNamed(name, el.sub(.remove, .{ .radius = .full, .look = .{ .foreground = fg } }));
         out.remove_id = r.id;
         out.removed = r.clicked;
     }

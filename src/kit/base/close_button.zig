@@ -11,9 +11,17 @@ const lucide = @import("lucide.zig");
 pub const Props = button.Props;
 
 pub fn closeButton(g: *Gui, o: Props) ui.Response {
-    return button.iconButton(g, g.t(.close), &lucide.x, o);
+    return closeButtonNamed(g, g.t(.close), o);
+}
+
+pub fn closeButtonNamed(g: *Gui, label: []const u8, o: Props) ui.Response {
+    return button.iconButton(g, label, &lucide.x, o);
 }
 
 pub fn clearButton(g: *Gui, o: Props) ui.Response {
-    return button.iconButton(g, g.t(.clear), &lucide.circle_x, o);
+    return clearButtonNamed(g, g.t(.clear), o);
+}
+
+pub fn clearButtonNamed(g: *Gui, label: []const u8, o: Props) ui.Response {
+    return button.iconButton(g, label, &lucide.circle_x, o);
 }
