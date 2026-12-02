@@ -540,14 +540,19 @@ fn isNamed(comptime T: type) bool {
 
 /// `$defs` 里的名字：完整类型名，字母数字和 `.` 以外的字符换成 `_`（`$ref` 是 JSON Pointer，要避开 `/` 和 `~`）。
 fn defName(comptime T: type) []const u8 {
-    comptime {
-        const full = @typeName(T);
-        @setEvalBranchQuota(1000 + full.len * 8); // 编译期造的类型名可能很长
-        var out: [full.len]u8 = undefined;
-        for (full, 0..) |c, i| out[i] = if (std.ascii.isAlphanumeric(c) or c == '.' or c == '_') c else '_';
-        const final = out;
-        return &final;
-    }
+    // 每个类型的名称独立求值并复用，组件变多时不会把所有名称的分支都算在生成循环里。
+    return &struct {
+        const name = blk: {
+            const full = @typeName(T);
+            @setEvalBranchQuota(1000 + full.len * 2);
+            var out: [full.len]u8 = undefined;
+            for (full, 0..) |c, i| out[i] = switch (c) {
+                'a'...'z', 'A'...'Z', '0'...'9', '.', '_' => c,
+                else => '_',
+            };
+            break :blk out;
+        };
+    }.name;
 }
 
 fn requiredFields(comptime info: std.lang.Type.Struct) []const []const u8 {
