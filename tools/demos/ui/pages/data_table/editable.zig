@@ -21,8 +21,8 @@ pub fn demo(g: *kit.Gui) void {
     const result = g.editableDataTable(Line, .id, "采购申请明细", &s.lines, .{
         .columns = .{
             .id = .{ .title = "行号", .width_px = 70, .sortable = true },
-            .part = .{ .title = "零件", .sortable = true },
-            .quantity = .{ .title = "数量", .width_px = 100, .editable = true, .sortable = true },
+            .part = .{ .title = "零件", .sortable = true, .filter = .text },
+            .quantity = .{ .title = "数量", .width_px = 100, .editable = true, .sortable = true, .filter = .values },
             .price = .{ .title = "单价", .width_px = 120, .editable = true },
         },
         .row_height = 36,

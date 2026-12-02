@@ -13,6 +13,6 @@ pub fn render(g: *kit.Gui) void {
     {
         const col = site.column(g);
         defer col.end();
-        site.example(g, "万行订单", "按编号或客户的表头切换升序、降序和原顺序。表头固定，表体按实际视口构建行。聚焦表体后可以用 Home、End 和翻页键浏览。", @import("orders.zig"));
+        site.example(g, "万行订单", "在客户和状态列勾选筛选值，同一列可多选。订单号支持输入关键字，停手 0.3 秒或按 Enter 生效。点列标题排序，筛选条件保持；点面板里的“清除筛选”恢复该列的全部值。", @import("orders.zig"));
     }
 }

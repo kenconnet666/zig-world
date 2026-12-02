@@ -95,6 +95,8 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 
 DataTable 的只读和编辑入口都借用行切片。编辑入口的第二个编译期参数是唯一行键的字段名，例如 `.id`。提交的 `change.row_key` 保留键类型；`change.value` 是按字段名标记的联合，`change.column()` 取字段枚举。组件在本帧内拥有事件中的文字，应用若要延迟保存应当复制文字。组件只解析字段类型，业务校验和写回由调用方完成。
 
+列的 `filter` 取 `.values` 自动收集非空值，`.options` 提供值与显示名，`.text` 输入关键字。`FilterState(Row).set` 复制传入的条件，调用方可保存、恢复和清除各列的值。关键字匹配使用 Windows 的语言比较，忽略大小写与重音。`filter_match` 返回 `null` 时采用该列默认规则。查询先筛选原始行号，再稳定排序并取可见区。调用方传 `data_version` 时，应在数据或自定义匹配所依赖的状态变化时递增。
+
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。
