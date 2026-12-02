@@ -48,10 +48,11 @@ const pages = struct {
     const empty = @import("pages/empty.zig");
     const avatar = @import("pages/avatar.zig");
     const tree = @import("pages/tree.zig");
+    const listbox = @import("pages/listbox.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, number_field, select, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, slider };
+pub const Page = enum { material, button, badge, avatar, icon, layout, text_field, number_field, select, listbox, checkbox, toggle_group, popover, popconfirm, menu, dialog, drawer, tabs, toolbar, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, slider };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: []const u8, desc: []const u8, vue: ?[]const u8 = null };
@@ -68,6 +69,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .menu = .{ .title = "Menu 菜单", .group = "浮层", .desc = "按钮弹出的一列操作：普通项、复选项、单选组、子菜单；contextMenu 是从指针位置弹出的同一套菜单。", .vue = "/components/menu" },
     .number_field = .{ .title = "NumberField 数字输入框", .group = "输入", .desc = "输入数字，方向键与按钮加减，按格式显示；失焦时夹到范围、对齐步长。", .vue = "/components/number-field" },
     .select = .{ .title = "Select 下拉选择", .group = "输入", .desc = "点开一列选项选一个，同原生 select 的交互：图标、说明、分组、不可用的项，选项多时可以搜索。外壳与输入框同一套。", .vue = "/components/select" },
+    .listbox = .{ .title = "Listbox 列表框", .group = "输入", .desc = "常驻在页面上的选项列表：表格显示哪些列、穿梭框的一侧、设置里的单选。一千个选项也只建看得见的几十个。", .vue = "/components/listbox" },
     .slider = .{ .title = "Slider 滑块", .group = "输入", .desc = "在一个范围里拖动选值：音量、进度、亮度。色调、步长；键盘与读屏同 WAI-ARIA Slider 模式。", .vue = "/components/slider" },
     .toast = .{ .title = "Toast 通知", .group = "反馈", .desc = "操作结果的短暂提示，几秒后自动消失：控制器 Toaster 在哪里都能调，g.toaster 是显示区域；可撤销、同 key 只留一条。", .vue = "/components/toast" },
     .skeleton = .{ .title = "Skeleton 骨架屏", .group = "反馈", .desc = "内容加载时的占位：大致勾出将要出现的布局，一道光带扫过表示内容正在来。", .vue = "/components/skeleton" },
@@ -201,6 +203,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .empty => pages.empty.render(g),
             .avatar => pages.avatar.render(g),
             .tree => pages.tree.render(g),
+            .listbox => pages.listbox.render(g),
             .progress => pages.progress.render(g),
             .layout => pages.layout.render(g),
         }
