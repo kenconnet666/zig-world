@@ -91,6 +91,8 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 
 其余写法：子元素用 `defer x.end()` 的作用域；可空作用域 `if (u.collapsible(..)) |s|` 收起时整段不执行；虚拟列表 `while (list.next()) |row|`；数据表的列按行类型字段编译期生成；属性表 `ui.propsDoc(组件)` 编译期生成。
 
+变高或变宽的列表用 `measuredVirtualList`。自己定的：调用方在键顺序变化时用 `MeasuredState.replace` 提交一次，保留各键已测得的尺寸；每帧只读取上一帧实际建过的项。树状数组按 O(log n) 更新某项尺寸、按偏移找首项，定长模式仍按公式定位。估计尺寸和滚动 API 均用逻辑像素；同一视口对应一份状态，保留它可以在重进页面时恢复阅读位置。
+
 ## 4. 性能（已验证）
 
 `zig build bench-ui -Doptimize=ReleaseFast`，本机，200 帧中位数，只量构建阶段（排版另见 `zig build bench-layout`，plan.md Z6）。
