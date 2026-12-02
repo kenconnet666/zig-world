@@ -59,15 +59,24 @@ pub const Collator = struct {
         };
     }
 
+    /// 菜单和列表按名称前缀定位。保留重音差别，按本机语言忽略大小写。
+    pub fn startsWith(self: *const Collator, gpa: Allocator, text: []const u8, prefix: []const u8) root.CollationError!bool {
+        return self.find(gpa, text, prefix, win.FIND_STARTSWITH | win.NORM_IGNORECASE);
+    }
+
     /// `text` 里有没有 `keyword`（忽略大小写和重音）；空关键字算有
     pub fn contains(self: *const Collator, gpa: Allocator, text: []const u8, keyword: []const u8) root.CollationError!bool {
+        return self.find(gpa, text, keyword, win.FIND_FROMSTART | win.NORM_IGNORECASE | win.NORM_IGNORENONSPACE);
+    }
+
+    fn find(self: *const Collator, gpa: Allocator, text: []const u8, keyword: []const u8, mode: win.DWORD) root.CollationError!bool {
         if (keyword.len == 0) return true;
         if (text.len == 0) return false;
         const wt = try std.unicode.utf8ToUtf16LeAllocZ(gpa, text);
         defer gpa.free(wt);
         const wk = try std.unicode.utf8ToUtf16LeAllocZ(gpa, keyword);
         defer gpa.free(wk);
-        return win.FindNLSStringEx(self.name(), win.FIND_FROMSTART | win.NORM_IGNORECASE | win.NORM_IGNORENONSPACE, wt.ptr, -1, wk.ptr, -1, null, null, null, 0) >= 0;
+        return win.FindNLSStringEx(self.name(), mode, wt.ptr, @intCast(wt.len), wk.ptr, @intCast(wk.len), null, null, null, 0) >= 0;
     }
 };
 

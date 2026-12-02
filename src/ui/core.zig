@@ -141,6 +141,8 @@ pub const Input = struct {
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
     range_assign: RangeAssign = .{},
+    /// 读屏明确指定的展开状态。连续请求相同的值时保持幂等。
+    expansion: Expansion = .{},
     file_drag: u64 = 0,
     file_batch: ?FileInput.Batch = null,
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
@@ -173,6 +175,7 @@ pub const Input = struct {
     context_point: [2]f32 = .{ 0, 0 },
 
     pub const Pinch = struct { point: [2]f32, factor: f32, target: u64 = 0 };
+    pub const Expansion = struct { target: u64 = 0, open: bool = false };
     pub const RangeAssign = struct {
         target: u64 = 0,
         value: f64 = 0,

@@ -115,7 +115,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
     .variants = .{
         // 网格的一格：内容竖排居中（缩略图在上、名字在下），已选的描一圈品牌色
-        .grid = .{ .@"true" = .{ .option = .{
+        .grid = .{ .true = .{ .option = .{
             .layout = .{ .direction = .column, .align_items = .center, .justify = .start, .gap = .xs, .min_width = .none, .padding = .{ .y = .xs, .x = .xs } },
             .look = .{ .ring_place = .within },
             .text = .{ .@"align" = .center },
@@ -165,6 +165,10 @@ const Internal = struct {
     picked: ?usize = null,
     /// 网格上一帧排了几列（↑↓ 跨一行用）
     columns: usize = 1,
+
+    pub fn deinit(s: *@This(), gpa: std.mem.Allocator) void {
+        s.typeahead.deinit(gpa);
+    }
 };
 
 /// 这一帧的结果
@@ -354,7 +358,7 @@ pub fn Listbox(comptime Sel: type) type {
                 const target: isize = if (cur) |c| @as(isize, @intCast(c)) + step else if (step > 0) step - 1 else @as(isize, @intCast(n)) + step;
                 s.moveTo(@intCast(std.math.clamp(target, 0, @as(isize, @intCast(n)) - 1)), if (step > 0) 1 else -1);
             }
-            if (s.in.typeahead.find(T, s.items, s.order, cur, in.typed, in.time)) |p| {
+            if (s.in.typeahead.find(g.gpa(), s.items, s.order, cur, in.typed, in.time)) |p| {
                 s.in.active = s.order[p];
                 s.in.reveal = true;
             }

@@ -29,9 +29,9 @@ pub fn demo(g: *kit.Gui) void {
             if (m.item("创建副本", .{ .icon = &L.copy, .shortcut = "Ctrl+D" })) s.last = "创建副本";
             if (m.sub("移动到", .{ .icon = &L.folder_input })) |sub| {
                 defer sub.end();
-                for (folders, 0..) |folder, i| {
+                inline for (folders, 0..) |folder, i| {
                     _ = g.key(i);
-                    if (sub.item(folder, .{ .icon = &L.folder })) s.last = g.fmt("移动到“{s}”", .{folder});
+                    if (sub.item(folder, .{ .icon = &L.folder })) s.last = "移动到“" ++ folder ++ "”";
                 }
             }
             if (m.item("分享", .{ .icon = &L.share_2 })) s.last = "分享";

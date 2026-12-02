@@ -164,30 +164,38 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     var rings: std.ArrayList(Ring) = .empty;
     defer rings.deinit(a);
     for (1..5) |layer| {
+        var start: usize = 0;
         for (0..nodes.len) |ordinal| {
             const i = arranged.paintIndex(ordinal);
             const node = nodes[i];
             if (@max(@backingInt(arranged.layers[i]), 1) != layer) continue;
+            if (arrange_mod.Arranged.isOverlayRoot(node.props)) {
+                finishGroup(core, &arranged, canvas, o, alpha, layer, start, ordinal, &scopes, &rings);
+                start = ordinal;
+            }
             // 模态浮层：先盖一层遮罩（同对面的 ::backdrop，跟着浮层的进场淡入）；不受祖先的裁剪
             if (arranged.modal != null and arranged.modal.? == i) {
-                while (scopes.items.len > 0) popScope(canvas, &scopes);
                 canvas.fillRect(.xywh(-1e5, -1e5, 2e5, 2e5), color(o.palette.get(.backdrop), enter[i]), 0);
             }
             try paintNode(a, core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
         }
-        while (scopes.items.len > 0) popScope(canvas, &scopes);
-        // 浮层滚动条：盖在这一层的内容上面（焦点环下面）
-        for (nodes, 0..) |node, i| {
-            if (@max(@backingInt(arranged.layers[i]), 1) != layer) continue;
-            paintScrollbars(core, &arranged, canvas, o, node, i, alpha[i]);
-        }
-        for (rings.items) |r| {
-            canvas.pushClip(r.clip);
-            canvas.rect(r.rect, .{ .fill = .{ .solid = .transparent }, .radii = r.radii, .border = .{ .width = r.width, .color = r.color } });
-            canvas.popClip();
-        }
-        rings.clearRetainingCapacity();
+        finishGroup(core, &arranged, canvas, o, alpha, layer, start, nodes.len, &scopes, &rings);
     }
+}
+
+/// 浮层是独立绘制的子树。先结束前一棵树的裁剪、进场变换、滚动条和焦点环，再画下一棵。
+fn finishGroup(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, alpha: []const f32, layer: usize, start: usize, end: usize, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) void {
+    while (scopes.items.len > 0) popScope(canvas, scopes);
+    for (start..end) |ordinal| {
+        const i = arranged.paintIndex(ordinal);
+        if (@max(@backingInt(arranged.layers[i]), 1) == layer) paintScrollbars(core, arranged, canvas, o, core.nodes.items[i], i, alpha[i]);
+    }
+    for (rings.items) |r| {
+        canvas.pushClip(r.clip);
+        canvas.rect(r.rect, .{ .fill = .{ .solid = .transparent }, .radii = r.radii, .border = .{ .width = r.width, .color = r.color } });
+        canvas.popClip();
+    }
+    rings.clearRetainingCapacity();
 }
 
 /// 滚动容器的浮层滚动条（见 scrollbar.zig）：指针在容器看得见的部分里、刚滚动过、正在拖时显示；

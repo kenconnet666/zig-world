@@ -174,35 +174,85 @@ pub fn Many(comptime E: type) type {
     };
 }
 
-/// 按字母跳转：停手超过这么久（秒）重新开始攒字（同 React Aria 的 typeahead）
-pub const typeahead_reset = 1.0;
+test "名称定位：同帧多个字符、重复字符轮换、超时、重音、长前缀与禁用项" {
+    const a = std.testing.allocator;
+    var t: Typeahead = .{};
+    defer t.deinit(a);
+    const Items = struct { label: []const u8, disabled: bool = false };
+    const ls = [_]Items{
+        .{ .label = " Export" },                               .{ .label = "Export all" },
+        .{ .label = "Édition" },
+        .{ .label = "Elevate", .disabled = true },             .{ .label = "Eleven" },
+        .{ .label = "方案甲" },
+        .{ .label = "方案乙" },
+        .{ .label = "abcdefghijklmnopqrstuvwxyz0123456789A" }, .{ .label = "abcdefghijklmnopqrstuvwxyz0123456789B" },
+    };
+    try std.testing.expectEqual(1, t.find(a, &ls, null, 0, "e", 0));
+    try std.testing.expectEqual(4, t.find(a, &ls, null, 1, "E", 0.1));
+    try std.testing.expectEqual(0, t.find(a, &ls, null, 4, "ex", 1));
+    try std.testing.expectEqual(2, t.find(a, &ls, null, 0, "é", 2));
+    try std.testing.expectEqual(5, t.find(a, &ls, null, 2, "方案", 3));
+    try std.testing.expectEqual(6, t.find(a, &ls, null, 5, "乙", 3.1));
+    try std.testing.expectEqual(8, t.find(a, &ls, null, 6, "abcdefghijklmnopqrstuvwxyz0123456789B", 4));
+    try std.testing.expectEqual(null, t.find(a, &ls, null, 8, " ", 5));
+}
 
-/// 按字母跳转攒的字（放在组件的状态里）
+/// 菜单、列表和下拉框共用名称前缀搜索。输入缓冲属于这一实例，只在收到可打印字符时分配。
 pub const Typeahead = struct {
-    typed: [32]u8 = undefined,
-    len: u8 = 0,
+    query: std.ArrayList(u8) = .empty,
     at: f64 = 0,
+    first_len: usize = 0,
+    repeated: bool = false,
 
-    /// 这一帧打的字：按顺序从 cur（的下一项）起找以它开头的可用项，返回它在 order 里的位置。
-    /// 同一个字重复按时在同一个字母开头的项间轮换（同原生 select）
-    pub fn find(t: *Typeahead, comptime T: type, items: []const Option(T), order: []const usize, cur: ?usize, typed: []const u8, now: f64) ?usize {
-        if (typed.len == 0 or (t.len == 0 and std.mem.eql(u8, typed, " "))) return null;
-        if (now - t.at > typeahead_reset) t.len = 0;
-        t.at = now;
-        const n = @min(typed.len, t.typed.len - t.len);
-        @memcpy(t.typed[t.len..][0..n], typed[0..n]);
-        t.len += @intCast(n);
-        const all = t.typed[0..t.len];
-        const repeated = n > 0 and all.len % n == 0 and for (0..all.len / n) |k| {
-            if (!std.mem.eql(u8, all[k * n ..][0..n], typed[0..n])) break false;
-        } else true;
-        const word = if (repeated) all[0..n] else all;
-        const start = if (cur) |c| (if (repeated) c + 1 else c) else 0;
-        for (0..order.len) |k| {
-            const p = (start + k) % order.len;
-            const it = items[order[p]];
-            if (!it.disabled and std.ascii.startsWithIgnoreCase(it.label, word)) return p;
+    pub fn deinit(t: *Typeahead, gpa: std.mem.Allocator) void {
+        t.query.deinit(gpa);
+    }
+
+    pub fn reset(t: *Typeahead) void {
+        t.query.clearRetainingCapacity();
+    }
+
+    /// order 为 null 表示原顺序。按码点依次处理同一批输入，轮换时从当前项之后开始，继续补全名称时从当前项开始。
+    pub fn find(t: *Typeahead, gpa: std.mem.Allocator, items: anytype, order: ?[]const usize, cur: ?usize, typed: []const u8, now: f64) ?usize {
+        if (typed.len == 0) return null;
+        var chars = (std.unicode.Utf8View.init(typed) catch return null).iterator();
+        if (now - t.at >= 0.5) t.reset();
+        const count = if (order) |ord| ord.len else items.len;
+        var matched: ?usize = null;
+        while (chars.nextCodepointSlice()) |ch| {
+            if (ch.len == 1 and (std.ascii.isControl(ch[0]) or (ch[0] == ' ' and t.query.items.len == 0))) continue;
+            t.at = now;
+            if (t.query.items.len == 0) {
+                t.first_len = ch.len;
+                t.repeated = true;
+            } else if (t.repeated) {
+                const first = t.query.items[0..t.first_len];
+                t.repeated = prefix(gpa, first, ch) and prefix(gpa, ch, first);
+            }
+            t.query.appendSlice(gpa, ch) catch @panic("OOM");
+            const word = if (t.repeated) t.query.items[0..t.first_len] else t.query.items;
+            const start = if (matched orelse cur) |p| p + @intFromBool(t.repeated) else 0;
+            for (0..count) |k| {
+                const p = (start + k) % count;
+                const it = items[if (order) |ord| ord[p] else p];
+                if (!it.disabled and prefix(gpa, std.mem.trimStart(u8, it.label, &std.ascii.whitespace), word)) {
+                    matched = p;
+                    break;
+                }
+            }
         }
-        return null;
+        return matched;
+    }
+
+    fn prefix(gpa: std.mem.Allocator, label: []const u8, query: []const u8) bool {
+        if (std.ascii.startsWithIgnoreCase(label, query)) return true;
+        if (ascii(label[0..@min(query.len, label.len)]) and ascii(query)) return false;
+        const collator: ui.Collator = .{};
+        return collator.startsWith(gpa, label, query) catch false;
+    }
+
+    fn ascii(bytes: []const u8) bool {
+        for (bytes) |byte| if (!std.ascii.isAscii(byte)) return false;
+        return true;
     }
 };

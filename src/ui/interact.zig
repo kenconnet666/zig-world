@@ -139,6 +139,7 @@ pub const Interaction = struct {
         /// 给输入框设值（组件自己改它的文字，见 `Input.assign`）
         assign: core_mod.Input.Assign = .{},
         range_assign: core_mod.Input.RangeAssign = .{},
+        expansion: core_mod.Input.Expansion = .{},
         /// Shift+F10 或菜单键：从焦点节点弹右键菜单
         context: bool = false,
         /// Ctrl（⌘）和这一帧的键一起按着（Ctrl+Enter）
@@ -214,6 +215,10 @@ pub const Interaction = struct {
             s.focused = keys.focus;
             s.focus_visible = true;
         }
+        if (keys.typed.len != 0 or keys.edits.len != 0) if (findFocusable(core, s.focused)) |n| switch (n.props.a11y.role) {
+            .menuitem, .menuitemcheckbox, .menuitemradio => s.focus_visible = true,
+            else => {},
+        };
         var by_arrow = false;
         // 焦点在文字框、滑块、数字框、下拉框上时方向键归它（移光标、调值、移高亮项），不移动焦点
         const in_textbox = if (findFocusable(core, s.focused)) |n| switch (n.props.a11y.role) {
@@ -319,6 +324,10 @@ pub const Interaction = struct {
         if (space_click) clicked = s.focused;
         if (keys.space_up) s.key_pressed = 0;
         if (keys.activate != 0) clicked = keys.activate;
+        if (keys.expansion.target != 0) if (core.nodeById(keys.expansion.target)) |n| {
+            const old = n.props.a11y.expanded;
+            if (!core_mod.isDisabled(n) and !n.flags.inert and old != .unset and (old == .yes) != keys.expansion.open) clicked = n.id;
+        };
         // 右键菜单：指针松开右键时从指针下最深的节点弹；Shift+F10 / 菜单键从焦点节点的左下角弹（同对面 ContextMenu）
         var context_len: usize = 0;
         var context_point: [2]f32 = .{ 0, 0 };
@@ -335,7 +344,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 
@@ -494,6 +503,11 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
         var last: ?u64 = null;
         var i = scope + 1;
         while (i < nodes.len and nodes[i].depth > nodes[scope].depth) : (i += 1) {
+            if (arrange_mod.Arranged.isOverlayRoot(nodes[i].props)) {
+                const depth = nodes[i].depth;
+                while (i + 1 < nodes.len and nodes[i + 1].depth > depth) i += 1;
+                continue;
+            }
             if (!focusable(&nodes[i]) or (i != c and ownsArrows(&nodes[i]))) continue;
             if (first == null) first = nodes[i].id;
             last = nodes[i].id;
