@@ -209,6 +209,7 @@ pub fn main(init: std.process.Init) !void {
     const start = std.Io.Clock.awake.now(io);
     var frame_count: u64 = 0;
     var running = true;
+    var shift_held = false;
     while (running) {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
@@ -219,7 +220,10 @@ pub fn main(init: std.process.Init) !void {
         var keys: ui.Interaction.Keys = .{};
         for (w.poll()) |e| switch (e) {
             .close_requested => running = false,
-            .key => |k| if (!k.pressed) {
+            .key => |k| if (k.key == .shift_left or k.key == .shift_right) {
+                // Shift 按着：Shift+点击扩展选区
+                shift_held = k.pressed;
+            } else if (!k.pressed) {
                 if (k.key == .space) keys.space_up = true;
             } else switch (k.key) {
                 // 有打开的浮层时关浮层，没有时退出演示
@@ -266,6 +270,9 @@ pub fn main(init: std.process.Init) !void {
                 .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
                 .delete => try edits.append(gpa, .{ .key = .delete, .word = k.modifiers.ctrl }),
                 .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),
+                // 撤销 Ctrl+Z，重做 Ctrl+Y / Ctrl+Shift+Z（同 Windows 的输入框）
+                .z => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = if (k.modifiers.shift) .redo else .undo }),
+                .y => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .redo }),
                 .c => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .copy }),
                 .x => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .cut }),
                 .v => if (k.modifiers.ctrl) {
@@ -315,6 +322,7 @@ pub fn main(init: std.process.Init) !void {
             },
             else => {},
         };
+        keys.shift = shift_held;
         if (hold) |hp| if (frame_count >= 5) {
             pointer.x = hp[0] * w.scaleFactor();
             pointer.y = hp[1] * w.scaleFactor();

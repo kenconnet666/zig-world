@@ -149,10 +149,7 @@ pub const Arranged = struct {
 
     /// 节点自己是不是浮层的根（脱离父节点的文档流）
     pub fn isOverlayRoot(d: *const Div) bool {
-        return switch (d.layout.layer) {
-            .raised, .overlay, .top => true,
-            else => false,
-        };
+        return core_mod.isOverlayRootDiv(d);
     }
 
     /// 节点是不是裁剪子树（overflow 不是 visible）

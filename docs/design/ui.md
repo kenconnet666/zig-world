@@ -178,13 +178,33 @@ raw 的四十几个字段逐个 `Wyhash.update`（做组件库时 raw 一直在�
   换主题、热重载时全部丢掉；嵌套的 memo 跟着外层一起记。外面的 provider 变了要算进 deps。
   量过：1000 个按钮包在 memo 里，构建 0.305 → 0.091 ms、构建 + 排版 0.59 → 0.31 ms（`buttons-1000-memo`）。文档站的 API 属性表用上了。
 
-## 8. 设计（没写代码）
+## 8. 网页里隐含的行为
+
+用户 2026-12-01 要求注意 attr / DOM / CSS / JS 隐含的属性：vue-tsx-pro 的组件很多行为没写在组件里，是浏览器默认给的，
+移植时要显式做出来。对照过的（内核给所有组件的写在前面）：
+
+| 网页里的 | 这边 |
+|---|---|
+| CSS `:hover` 冒泡到祖先 | 内核做（`Input.hover_deep` + `Core.bubbleHover`）：指针下最深的节点和祖先都算悬停，到浮层的根为止（浮层同传送出去的内容）；`Response.hovered` 仍只看自己 |
+| CSS `cursor` 继承 | 内核做：可交互节点没写光标时取最近写了的祖先 |
+| CSS 的 color / font 继承、opacity 作用于子树、`pointer-events: none`、`inert` | 内核做（前景色、文字样式、alpha 继承；passthrough；inert） |
+| `:focus-within` | 组件按需调 `reflectChildren`（不全局冒泡：焦点环只该画在有焦点的节点或输入框外壳上） |
+| 聚焦时滚进视野（Tab、`focus()`） | 内核做（`interact.revealFocused`，同 `block: 'nearest'`）；按下点出来的焦点不滚 |
+| `disabled` 不进 Tab、不响应；`aria-disabled` 仍可聚焦；`cursor: not-allowed` | 内核做（focus_when_disabled、不可用一律 not_allowed） |
+| 点击 = 同一个元素上按下再松开；Enter 按下、空格松开激活；拖动时指针捕获 | 内核做 |
+| `MouseEvent.detail`（双击、三击）、Shift 按着 | 内核做（`Input.click_count`：0.5 秒、4 像素以内算连击；`Input.shift`） |
+| 原生 input / textarea：Shift+点击扩展选区、双击选词、三击全选（textarea 选一段）、Ctrl+Z / Ctrl+Y 撤销重做 | TextField 的 Editor 和 Textarea 做（`text_edit.wordAt`、`text_edit.History`：接着打的字 1 秒内合并，光标挪过、替换选区就断开） |
+| `<label for>` 点标签聚焦控件 | Field 做（点标签聚焦字段里第一个可聚焦的） |
+| VisuallyHidden 只给读屏的文字、`aria-hidden` 看得见但读屏不念 | 写在 a11y.label / a11y.hidden 上，**不能当叶子节点的文字**（叶子的文字会画出来；StatusDot、Icon 的 label 曾经画了出来）；字数计数念完整的句子 |
+| 未做（记下） | 普通文字可以选中复制（user-select）、输入框的右键菜单（剪切复制粘贴：内核还不能读剪贴板）、`title` 属性的原生提示（只有还没做的 RelativeTime 等用）、拖放文字、输入法预编辑、双击后按词拖动扩展 |
+
+## 9. 设计（没写代码）
 
 - **表单**：结构体 + `rules` 声明代替 zod；校验、必填、长度、范围都从声明里推出来，错误按 `FieldEnum` 存。
 - **浮层**：可空作用域 `if (u.dialog(&open, .{..})) |d|`；浮层节点进单独的层。贴着别的节点定位用 `el.anchorTo(锚点 id)`：锚点要在先序里更早（提示写在触发器后面），排版时按锚点这一帧的盒子和 `layout.placement` 走 `ui/floating.zig`。
 - **相邻按钮的圆角**、延迟显示加载、读屏树（UIA）、热重载（DLL + 按字段名搬状态）。
 
-## 9. 代价和约定
+## 10. 代价和约定
 
 - **没有闭包**：渲染回调写成作用域或迭代器。
 - **生成的类型不带声明**：属性说明放在组件模块的 `docs`，透传分组的说明在 props.zig 里写一次。

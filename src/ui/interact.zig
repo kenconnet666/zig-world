@@ -80,6 +80,10 @@ pub const Interaction = struct {
     press_path: [max_press_depth]u64 = undefined,
     /// 这一帧要弹右键菜单的节点连同祖先的 id（`Input.context_path` 指向这里）
     context_path: [max_press_depth]u64 = undefined,
+    /// 连击：上一次按下的时刻、位置和算到的次数（间隔 0.5 秒、距离 4 像素以内算连着，同 Windows 的双击规则）
+    last_press_time: f64 = -1,
+    last_press_point: [2]f32 = .{ 0, 0 },
+    click_count: u8 = 1,
 
     pub const max_press_depth = 128;
 
@@ -114,6 +118,8 @@ pub const Interaction = struct {
         ctrl: bool = false,
         /// F2：就地编辑 / 重命名
         rename: bool = false,
+        /// Shift 按着（宿主按 Shift 的按下、松开记着）
+        shift: bool = false,
     };
 
     pub const Pointer = struct {
@@ -148,6 +154,8 @@ pub const Interaction = struct {
         }
         const bar = if (arranged) |*a| scrollbar.hit(core, a, .{ p.x, p.y }) else null;
         const hovered = if (bar != null or s.drag != null) 0 else if (arranged) |a| hitTest(core, a, p.x, p.y) else 0;
+        const hover_deep: u64 = if (bar != null or s.drag != null) 0 else if (arranged) |*a| (if (deepestHit(core, a, p.x, p.y)) |i| core.nodes.items[i].id else 0) else 0;
+        const prev_focus = s.focused;
         // 焦点节点上一帧不见了（或变成不可聚焦）就放掉焦点
         if (s.focused != 0 and findFocusable(core, s.focused) == null) {
             s.focused = 0;
@@ -220,6 +228,10 @@ pub const Interaction = struct {
             }
         }
         if (press_started) {
+            const near = @abs(p.x - s.last_press_point[0]) <= 4 and @abs(p.y - s.last_press_point[1]) <= 4;
+            s.click_count = if (s.last_press_time >= 0 and time - s.last_press_time <= 0.5 and near) @min(s.click_count + 1, 3) else 1;
+            s.last_press_time = time;
+            s.last_press_point = .{ p.x, p.y };
             s.pressed = hovered;
             s.press_point = .{ p.x, p.y };
             s.press_keyboard = false;
@@ -234,6 +246,8 @@ pub const Interaction = struct {
             if (s.pressed != 0 and s.pressed == hovered) clicked = hovered;
             s.pressed = 0;
         }
+        // 同浏览器：焦点移到（键盘、程序）滚动容器里看不见的节点时把它滚进视野（按下点出来的焦点不滚）
+        if (arranged) |*a| if (s.focused != 0 and s.focused != prev_focus and !press_started) revealFocused(core, a, s.focused);
         var enter = keys.enter;
         // 键盘激活只对非文字框的焦点节点（文字框、数字框、可输入的下拉框自己处理 Enter、空格是字）：
         // 按角色认文字框、数字框，另外带编辑标记（可编辑的文字）的节点都算（输入选择框的输入区角色是 combobox）
@@ -275,9 +289,46 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .click_count = s.click_count, .scroll = p.scroll, .assign = keys.assign, .time = time, .press_point = s.press_point, .press_keyboard = s.press_keyboard and s.key_pressed != 0, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
+
+/// 把节点滚进各层滚动容器的视野（就近：只滚到刚好露出来，比容器还大时对齐起始边；同 scrollIntoView({ block: 'nearest' })），
+/// 到浮层的根为止。外层按内层滚过之后的位置算
+fn revealFocused(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
+    const nodes = core.nodes.items;
+    const i = for (nodes, 0..) |n, k| {
+        if (n.id == id) break k;
+    } else return;
+    var lo: [2]f32 = .{ a.boxes[i].x, a.boxes[i].y };
+    var hi: [2]f32 = .{ a.boxes[i].x + a.boxes[i].w, a.boxes[i].y + a.boxes[i].h };
+    var j = nodes[i].parent;
+    while (j != core_mod.no_parent) : (j = nodes[j].parent) {
+        const axes = arrange_mod.Arranged.scrollAxes(nodes[j].props);
+        if (axes[0] or axes[1]) {
+            const b = a.boxes[j];
+            const l = a.layouts[j];
+            const view_lo: [2]f32 = .{ b.x + l.border.left, b.y + l.border.top };
+            const view_hi: [2]f32 = .{ b.x + b.w - l.border.right, b.y + b.h - l.border.bottom };
+            var d: [2]f32 = .{ 0, 0 };
+            inline for (0..2) |k| if (axes[k]) {
+                if (lo[k] < view_lo[k]) {
+                    d[k] = lo[k] - view_lo[k];
+                } else if (hi[k] > view_hi[k]) {
+                    d[k] = @min(hi[k] - view_hi[k], lo[k] - view_lo[k]);
+                }
+            };
+            if (d[0] != 0 or d[1] != 0) {
+                core.scrollBy(nodes[j].id, d[0], d[1]);
+                inline for (0..2) |k| {
+                    lo[k] -= d[k];
+                    hi[k] -= d[k];
+                }
+            }
+        }
+        if (arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) break;
+    }
+}
 
 /// 上一帧里 id 是这个、可聚焦的节点
 fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {

@@ -25,6 +25,14 @@ pub fn isDisabled(n: *const Node) bool {
     return n.flags.disabled or n.props.input.disabled == .on;
 }
 
+/// 节点自己是不是浮层的根（脱离父节点的文档流）
+pub fn isOverlayRootDiv(d: *const Div) bool {
+    return switch (d.layout.layer) {
+        .raised, .overlay, .top => true,
+        else => false,
+    };
+}
+
 /// 不可用时仍可聚焦（同网页的 aria-disabled：焦点不跳过它，读屏念“不可用”，点击无效）
 pub fn focusableWhenDisabled(n: *const Node) bool {
     return n.props.input.focus_when_disabled == .on;
@@ -74,7 +82,11 @@ const IdContext = struct {
 const no_owner = std.math.maxInt(u32) - 1;
 
 pub const Input = struct {
+    /// 指针下最近的可交互节点（可聚焦或设了光标）：点击、Response.hovered 按它
     hovered: u64 = 0,
+    /// 指针下最深的节点（上一帧的树）：同 CSS 的 :hover，它和它的祖先都算悬停（画悬停样子用，见 Core.bubbleHover）；
+    /// 光标也从它往上找（同 CSS 的 cursor 继承）
+    hover_deep: u64 = 0,
     pressed: u64 = 0,
     clicked: u64 = 0,
     focused: u64 = 0,
@@ -86,6 +98,10 @@ pub const Input = struct {
     ctrl: bool = false,
     /// F2：就地编辑 / 重命名（焦点所在的组件自己响应：InlineEdit、树里的节点）
     rename: bool = false,
+    /// Shift 按着（Shift+点击扩展选区）
+    shift: bool = false,
+    /// 这一次按下是第几下连击（1 单击、2 双击、3 三击；同 MouseEvent.detail）：输入框双击选词、三击全选
+    click_count: u8 = 1,
     scroll: f32 = 0,
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
@@ -436,11 +452,18 @@ pub const Core = struct {
     pub fn cursor(ui: *const Core) Cursor {
         const id = ui.input.hovered;
         if (id == 0) return .default;
-        for (ui.nodes.items) |*n| if (n.id == id) {
+        const nodes = ui.nodes.items;
+        for (nodes) |*n| if (n.id == id) {
             const inp = n.props.input;
             if (isDisabled(n)) return .not_allowed;
             if (n.flags.pressed and inp.cursor_pressed != .unset) return inp.cursor_pressed;
-            return if (inp.cursor == .unset) .default else inp.cursor;
+            if (inp.cursor != .unset) return inp.cursor;
+            // 自己没写：同 CSS 的 cursor 继承，用最近的写了的祖先（不越过浮层的根）
+            var j = n.parent;
+            while (j != no_parent and !isOverlayRootDiv(nodes[j].props)) : (j = nodes[j].parent) {
+                if (nodes[j].props.input.cursor != .unset) return nodes[j].props.input.cursor;
+            }
+            return .default;
         };
         return .default;
     }
@@ -453,6 +476,31 @@ pub const Core = struct {
             .pressed = ui.input.pressed == id and id != 0,
             .focus_visible = focused and (ui.input.focus_visible or p.input.cursor == .text),
         };
+    }
+
+    /// CSS 的 :hover 冒泡：指针下最深的节点和它的祖先都算悬停（画悬停的样子；非交互的行、输入框外壳不用各自处理）。
+    /// 到浮层的根为止：浮层同网页里传送出去的内容，悬停在浮层上不算悬停在触发器上。跟着父节点的（follow_parent）重新取父节点的。
+    /// 建完整棵树后（endFrame）做：组件建节点时还不知道子树，Response.hovered 仍是只看自己的
+    fn bubbleHover(ui: *Core) void {
+        const deep = ui.input.hover_deep;
+        if (deep == 0) return;
+        const nodes = ui.nodes.items;
+        const start = for (nodes, 0..) |n, k| {
+            if (n.id == deep) break k;
+        } else return;
+        var j: u32 = @intCast(start);
+        var top = j;
+        while (true) {
+            nodes[j].flags.hovered = true;
+            top = j;
+            if (nodes[j].parent == no_parent or isOverlayRootDiv(nodes[j].props)) break;
+            j = nodes[j].parent;
+        }
+        // 跟着父节点的孩子（按钮的文字、开关的滑块）：先序里父节点在前，一遍就传到
+        for (nodes[top..], top..) |*n, k| {
+            if (k > top and n.depth <= nodes[top].depth) break;
+            if (n.props.input.follow_parent == .on and n.parent != no_parent and nodes[n.parent].flags.hovered) n.flags.hovered = true;
+        }
     }
 
     /// flagsFor 加上从父节点继承的 inert（自己写了 input.inert，或者父节点在 inert 的子树里）
@@ -491,6 +539,7 @@ pub const Core = struct {
         if (ui.recording != null) std.debug.panic("memo 没有结束（少了 defer m.end()？）", .{});
         ui.escape_owner = ui.escape_next;
         ui.escape_next = 0;
+        ui.bubbleHover();
         ui.sweepStates();
         ui.sweepMemos();
     }
