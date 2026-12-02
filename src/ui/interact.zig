@@ -195,9 +195,11 @@ pub const Interaction = struct {
         const press_started = p.down and !p.was_down and !bar_press;
         var path_len: usize = 0;
         var keep_focus = false;
+        var focus_target: u64 = 0;
         if (press_started) if (arranged) |*a| if (deepestHit(core, a, p.x, p.y)) |i| {
             path_len = pathOf(core, i, &s.press_path);
             keep_focus = keepsFocus(core, i);
+            focus_target = focusableAncestor(core, i);
         };
         if (bar_press) {
             // 按在滑块上开始拖；按在轨道空白处朝那边翻 0.9 屏（焦点和按下状态不变）
@@ -217,9 +219,10 @@ pub const Interaction = struct {
             s.pressed = hovered;
             s.press_point = .{ p.x, p.y };
             s.press_keyboard = false;
-            // 按下即聚焦（点不可聚焦的地方取消焦点）；鼠标点出来的焦点不显示焦点环。focus_on_press = off 的子树里焦点不动
+            // 按下即聚焦：按到的节点或它最近的可聚焦祖先（同浏览器：点树里的一行，焦点在树上），都没有就取消焦点；
+            // 鼠标点出来的焦点不显示焦点环。focus_on_press = off 的子树里焦点不动
             if (!keep_focus) {
-                s.focused = if (findFocusable(core, hovered) != null) hovered else 0;
+                s.focused = focus_target;
                 s.focus_visible = false;
             }
         }
@@ -307,6 +310,17 @@ fn pathOf(core: *const Core, i: u32, out: []u64) usize {
         j = nodes[j].parent;
     }
     return k;
+}
+
+/// 下标 i 的节点或它最近的可聚焦祖先（到浮层的根为止）的 id；没有是 0
+fn focusableAncestor(core: *const Core, i: u32) u64 {
+    const nodes = core.nodes.items;
+    var j = i;
+    while (true) {
+        if (focusable(&nodes[j])) return nodes[j].id;
+        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return 0;
+        j = nodes[j].parent;
+    }
 }
 
 /// 下标 i 的节点或它的祖先（到浮层的根为止）设了 focus_on_press = off：按在这里焦点不动
