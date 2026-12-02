@@ -241,7 +241,34 @@ fn paintRuns(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 const Ring = struct { rect: gfx2d.Rect, radii: gfx2d.Radii, width: f32, color: gfx2d.Color, clip: gfx2d.Rect };
 
 /// 一个节点给它的子树打开的裁剪或变换
-const Scope = struct { depth: u16, kind: enum { clip, transform } };
+/// round：带圆角的裁剪容器（内边距盒和内圈圆角），见 roundedByClip
+const Scope = struct { depth: u16, kind: enum { clip, transform }, round: ?RoundClip = null };
+const RoundClip = struct { box: Box, radii: gfx2d.Radii };
+
+/// 裁剪是矩形的（画布的图元只带一个裁剪矩形），圆角容器里贴着角的孩子（卡片里带底色的效果区、菜单的第一行）会用方角盖住容器的圆角边框。
+/// 孩子的角和最里层圆角裁剪的角重合时，那个角用容器的内圈圆角（同 CSS overflow: hidden 按圆角裁的效果；自己定的：不在着色器里做圆角裁剪）
+fn roundedByClip(scopes: []const Scope, box: Box, r: gfx2d.Radii) gfx2d.Radii {
+    var k = scopes.len;
+    const c: RoundClip = while (k > 0) {
+        k -= 1;
+        if (scopes[k].kind == .clip) break scopes[k].round orelse return r;
+    } else return r;
+    const near = struct {
+        fn f(a: f32, b: f32) bool {
+            return @abs(a - b) < 1;
+        }
+    }.f;
+    var out = r;
+    const left = near(box.x, c.box.x);
+    const right = near(box.x + box.w, c.box.x + c.box.w);
+    const top = near(box.y, c.box.y);
+    const bottom = near(box.y + box.h, c.box.y + c.box.h);
+    if (left and top) out.top_left = @max(out.top_left, c.radii.top_left);
+    if (right and top) out.top_right = @max(out.top_right, c.radii.top_right);
+    if (right and bottom) out.bottom_right = @max(out.bottom_right, c.radii.bottom_right);
+    if (left and bottom) out.bottom_left = @max(out.bottom_left, c.radii.bottom_left);
+    return out;
+}
 
 fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
     const s = scopes.pop() orelse return;
@@ -295,7 +322,7 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         if (runs.len > 0) return paintRuns(core, arranged, canvas, o, node, look, i, runs, color(fg[i], alpha[i]), alpha[i]);
 
         const r: gfx2d.Rect = .xywh(box.x, box.y, box.w, box.h);
-        const radii = attachedRadii(cornerRadii(look.radius, box, arranged.font_px[i], o.metrics), arranged.attach[i]);
+        const radii = roundedByClip(scopes.items, box, attachedRadii(cornerRadii(look.radius, box, arranged.font_px[i], o.metrics), arranged.attach[i]));
         const scale = o.metrics.scale;
 
         // 外面一圈 1px（同 box-shadow: 0 0 0 1px）：圆角外扩同样的宽
@@ -463,8 +490,16 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
-            canvas.pushClip(.xywh(box.x + l.border.left, box.y + l.border.top, box.w - l.border.left - l.border.right, box.h - l.border.top - l.border.bottom));
-            try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .clip });
+            const inner: Box = .{ .x = box.x + l.border.left, .y = box.y + l.border.top, .w = box.w - l.border.left - l.border.right, .h = box.h - l.border.top - l.border.bottom };
+            canvas.pushClip(.xywh(inner.x, inner.y, inner.w, inner.h));
+            const ir: gfx2d.Radii = .{
+                .top_left = @max(radii.top_left - @max(l.border.left, l.border.top), 0),
+                .top_right = @max(radii.top_right - @max(l.border.right, l.border.top), 0),
+                .bottom_right = @max(radii.bottom_right - @max(l.border.right, l.border.bottom), 0),
+                .bottom_left = @max(radii.bottom_left - @max(l.border.left, l.border.bottom), 0),
+            };
+            const rounded = ir.top_left > 0 or ir.top_right > 0 or ir.bottom_right > 0 or ir.bottom_left > 0;
+            try scopes.append(core.arena(), .{ .depth = node.depth, .kind = .clip, .round = if (rounded) .{ .box = inner, .radii = ir } else null });
         }
     }
 }
