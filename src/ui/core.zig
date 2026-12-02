@@ -40,6 +40,8 @@ pub const Node = struct {
     text: []const u8 = "",
     /// 矢量图标（叶子节点画在内容盒里，尺寸由 layout 定）
     vector: ?*const gfx2d.Vector = null,
+    /// 位图（叶子节点铺满内容盒、等比裁掉多的，同 CSS object-fit: cover；圆角跟节点）；宿主的 BitmapCache 画时上传
+    bitmap: ?*const gfx2d.Bitmap = null,
     /// 浮层的根贴着哪个节点定位（元素 id；0 是逻辑上的父节点）：提示、菜单贴着触发器，而它们不是触发器的孩子（`El.anchorTo`）
     anchor: u64 = 0,
     /// 浮层的根贴着这个点放（物理像素：右键菜单）；写了就盖过 anchor
@@ -744,6 +746,12 @@ pub fn El(comptime C: type) type {
             _ = el.addLeaf(p, "", v, extra);
         }
 
+        /// 位图的叶子（部件的 layout 给尺寸，位图等比铺满、裁掉多的）
+        pub fn bitmapLeaf(el: Self, comptime p: P, b: *const gfx2d.Bitmap, extra: ?*const props.KitDiv) void {
+            _ = el.addLeaf(p, "", null, extra);
+            el.core.nodes.items[el.core.nodes.items.len - 1].bitmap = b;
+        }
+
         fn addLeaf(el: Self, comptime p: P, text: []const u8, v: ?*const gfx2d.Vector, extra: ?*const props.KitDiv) u64 {
             const ui = el.core;
             const id_ = el.childId(p);
@@ -773,9 +781,14 @@ pub fn El(comptime C: type) type {
 
         /// 组件内部的子容器（行、面板……）
         pub fn child(el: Self, comptime p: P, text: []const u8) Self {
+            return el.childWith(p, text, null);
+        }
+
+        /// 同 child，组件按状态给这个容器加一层 extra（叠在配方之上、调用方的覆盖之下）
+        pub fn childWith(el: Self, comptime p: P, text: []const u8, extra: ?*const props.KitDiv) Self {
             const ui = el.core;
             const id_ = el.childId(p);
-            const props_ = el.partProps(p, null);
+            const props_ = el.partProps(p, extra);
             const index: u32 = @intCast(ui.nodes.items.len);
             const parent = ui.currentIndex();
             ui.nodes.append(ui.gpa, .{

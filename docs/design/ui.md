@@ -127,7 +127,18 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 - 没做（用到再做）：vertical-align（全按基线）、两端对齐、双向文字、标点挤压；行内盒子前后总能断（CSS 要看相邻的字）；
   行内代码按换行机会折（对面 overflow-wrap: break-word 是任意位置）。
 
-## 6. 设计（没写代码）
+## 6. 位图（头像、图片）
+
+自己定的（理由：组件库和界面内核不碰 GPU，热重载的界面 DLL 也不用拿设备）：
+
+- **数据**：`gfx2d.Bitmap`（也是 `ui.Bitmap`）是 CPU 侧的非预乘 sRGB RGBA8 加一个稳定的 key，内容变了换 key。
+  节点只记 `*const Bitmap`（`El.bitmapLeaf`），绘制时铺满内容盒、等比裁掉多的（cover），圆角跟节点。
+- **上传**：宿主把自己的 `gfx2d.BitmapCache` 交给 `ui.paint`（`PaintOptions.bitmaps`），第一次画到时按 key 预乘、传上 GPU、登记进 bindless；
+  传失败的也记下、不每帧重试。没有缓存时（无头测试）不画位图。
+- 没做（用到再做）：异步上传和按最近使用淘汰（大图、资源浏览器的缩略图）、contain / 取景等其他放法（画布已经支持，等 Image 组件）、
+  解码图片文件。
+
+## 7. 设计（没写代码）
 
 - **表单**：结构体 + `rules` 声明代替 zod；校验、必填、长度、范围都从声明里推出来，错误按 `FieldEnum` 存。
 - **浮层**：可空作用域 `if (u.dialog(&open, .{..})) |d|`；浮层节点进单独的层。贴着别的节点定位用 `el.anchorTo(锚点 id)`：锚点要在先序里更早（提示写在触发器后面），排版时按锚点这一帧的盒子和 `layout.placement` 走 `ui/floating.zig`。
@@ -135,7 +146,7 @@ pub fn button(g: *kit.Gui, label: []const u8, o: Props) ui.Response {
 - **按组比较失效**：节点的各分组和上一帧比，只有 look / states 变了就不重排，text 没变复用整形结果。
 - **相邻按钮的圆角**、延迟显示加载、读屏树（UIA）、热重载（DLL + 按字段名搬状态）。
 
-## 7. 代价和约定
+## 8. 代价和约定
 
 - **没有闭包**：渲染回调写成作用域或迭代器。
 - **生成的类型不带声明**：属性说明放在组件模块的 `docs`，透传分组的说明在 props.zig 里写一次。

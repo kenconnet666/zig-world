@@ -164,6 +164,11 @@ pub fn main(init: std.process.Init) !void {
 
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
+    var bitmaps: gfx2d.BitmapCache = .init(gpa, &dev);
+    defer {
+        dev.waitIdle();
+        bitmaps.deinit();
+    }
     var simple: ui.SimpleText = try .init(gpa, &library, &fonts, &canvas);
     defer simple.deinit();
 
@@ -366,7 +371,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         canvas.begin(size.width, size.height);
-        try ui.paint(&u.core, arranged, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion });
+        try ui.paint(&u.core, arranged, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion, .bitmaps = &bitmaps });
         if (try frames.begin(&dev, &sc, size)) |begun| {
             var f = begun;
             const bg = palette.get(.background);

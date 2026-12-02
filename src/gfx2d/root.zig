@@ -25,6 +25,9 @@ pub const OutlineId = outline.OutlineId;
 const render = @import("render.zig");
 pub const Renderer = render.Renderer;
 pub const premultiplySrgb = render.premultiplySrgb;
+const bitmap = @import("bitmap.zig");
+pub const Bitmap = bitmap.Bitmap;
+pub const BitmapCache = bitmap.BitmapCache;
 
 test {
     _ = render;
@@ -33,4 +36,5 @@ test {
     _ = path;
     _ = vector;
     _ = outline;
+    _ = bitmap;
 }

@@ -49,6 +49,8 @@ pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
 pub const Vector = @import("gfx2d").Vector;
+/// 位图（CPU 侧的像素 + 稳定的 key）：节点的 `bitmap`、`El.bitmapLeaf` 用，宿主的 BitmapCache 画时上传
+pub const Bitmap = @import("gfx2d").Bitmap;
 /// 2D 画布（CPU 侧只记录图元）：测试里给 Harness 的 paint 用（要上一帧画出来的字符位置时）
 pub const Canvas = @import("gfx2d").Canvas;
 

@@ -170,6 +170,8 @@ pub const Look = struct {
     border: Border = .{},
     radius: Corners(t.Radius) = .{},
     shadow: t.Elevation = .unset,
+    /// 外面一圈 1px 的这个颜色（同 CSS box-shadow: 0 0 0 1px，不占空间）：叠放的头像、角标用页面底色和下面的东西分开
+    halo: t.Color = .unset,
     ring: t.Color = .unset,
     /// 焦点环画在哪（没写是 outside）
     ring_place: t.RingPlace = .unset,
@@ -327,6 +329,10 @@ pub const Raw = struct {
     width_pct: ?f32 = null,
     /// 绝对定位到父级内容宽的百分之几（可以是负的：不确定进度里从左边外滑进来的色块）：写了就是绝对定位、上边贴父级
     left_pct: ?f32 = null,
+    /// 排好之后再按自己宽、高的百分之几平移（可以是负的，同 CSS translate: 50% -50%：角标的中心对准角）：不影响排版，子树跟着动
+    translate_pct: ?[2]f32 = null,
+    /// 四边的外边距是包含块宽的百分之几（同 CSS margin: 14.6%：圆形头像上的角标收到圆的边上）：写了就盖过 layout.margin
+    margin_pct: ?f32 = null,
     /// 四边的外边距（上、右、下、左，逻辑像素，可以是负的：标签的下划线压在列表的分隔线上用 -1）：写了就盖过 layout.margin
     margin_px: ?[4]f32 = null,
     /// 左右内边距（当前字号的倍数，如开关轨道的 0.1875em）：写了就盖过左右的内边距

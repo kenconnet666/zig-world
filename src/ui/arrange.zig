@@ -586,6 +586,10 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         } else {
             const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x - offsets[p][0], boxes[p].y - offsets[p][1] };
             boxes[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
+            if (node.props.raw.translate_pct) |tp| {
+                boxes[i].x += tp[0] / 100 * l.size.width;
+                boxes[i].y += tp[1] / 100 * l.size.height;
+            }
             // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
             clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
         }
@@ -796,6 +800,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         s.margin.right = .{ .length = e * em };
     }
     if (d.raw.margin_left_em) |e| s.margin.left = .{ .length = e * em };
+    if (d.raw.margin_pct) |p| s.margin = .{ .left = .{ .percent = p / 100 }, .right = .{ .percent = p / 100 }, .top = .{ .percent = p / 100 }, .bottom = .{ .percent = p / 100 } };
     if (L.push_end == .on) s.margin.left = .auto;
     if (L.position == .absolute) {
         s.position = .absolute;

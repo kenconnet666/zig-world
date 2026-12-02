@@ -24,6 +24,8 @@ pub const PaintOptions = struct {
     now: f64 = 0,
     /// 减少动效（系统设置）：过渡直接到位
     reduced_motion: bool = false,
+    /// 宿主的位图缓存：位图节点按 key 取贴图（第一次画到时上传）；null 时不画位图（无头）
+    bitmaps: ?*gfx2d.BitmapCache = null,
 };
 
 /// 节点某个颜色通道这一帧显示的颜色（声明了颜色过渡的节点经过动画）
@@ -296,6 +298,15 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         const radii = attachedRadii(cornerRadii(look.radius, box, arranged.font_px[i], o.metrics), arranged.attach[i]);
         const scale = o.metrics.scale;
 
+        // 外面一圈 1px（同 box-shadow: 0 0 0 1px）：圆角外扩同样的宽
+        if (look.halo != .unset) {
+            var hr = radii;
+            inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| {
+                if (@field(hr, f) > 0) @field(hr, f) += scale;
+            }
+            canvas.rect(r.inflate(scale), .{ .fill = .{ .solid = color(o.palette.get(look.halo), alpha[i]) }, .radii = hr });
+        }
+
         // 阴影（从最底下一层开始画）
         for (o.metrics.shadows.get(look.shadow)) |layer| {
             const sr = r.translate(.{ layer.x * scale, layer.y * scale });
@@ -339,6 +350,14 @@ fn paintNode(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 if (l.border.right > 0) canvas.rect(.xywh(box.x + box.w - l.border.right, box.y, l.border.right, box.h), fill);
             }
         }
+
+        // 位图：铺满内容盒（cover），圆角跟节点；原图一个像素是一个逻辑像素（同网页的 img）
+        if (node.bitmap) |b| if (o.bitmaps) |cache| {
+            if (cache.texture(b)) |tex| {
+                const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
+                canvas.image(content, tex, .{}, scale, radii, alpha[i]);
+            }
+        };
 
         for (arranged.arrows) |ar| if (ar.index == i) paintArrow(canvas, box, l, ar, color(bg, alpha[i]), if (bw > 0) color(bc, alpha[i]) else null);
 
