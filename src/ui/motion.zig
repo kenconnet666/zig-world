@@ -117,11 +117,12 @@ pub const Animator = struct {
             e.turn = .{ .from = target, .to = target, .start = now };
             return target;
         };
+        if (tr.from == target and tr.to == target) return target;
         const x: f32 = @floatCast((now - tr.start) / turn_duration);
         const current = if (x >= 1) tr.to else tr.from + (tr.to - tr.from) * ease(.standard, x);
         if (tr.to != target) {
             e.turn = .{ .from = current, .to = target, .start = now };
-            a.animating = true;
+            if (current != target) a.animating = true;
             return current;
         }
         if (x < 1) a.animating = true;
@@ -212,16 +213,17 @@ pub const Animator = struct {
         const gop = a.entries.getOrPut(gpa, id) catch return target;
         if (!gop.found_existing) gop.value_ptr.* = .{};
         gop.value_ptr.seen = a.frame;
-        const slot = &gop.value_ptr.tracks[@intFromEnum(channel)];
+        const slot = &gop.value_ptr.tracks[@backingInt(channel)];
         // 第一次见到：直接是目标色（出现时不从透明渐变）
         const tr = slot.* orelse {
             slot.* = .{ .from = target, .to = target, .start = now, .duration = duration, .easing = easing };
             return target;
         };
+        if (tr.from == target and tr.to == target) return target;
         const current = sample(tr, now);
         if (tr.to != target) {
             slot.* = .{ .from = current, .to = target, .start = now, .duration = duration, .easing = easing };
-            a.animating = true;
+            if (current != target) a.animating = true;
             return current;
         }
         if (now - tr.start < tr.duration) a.animating = true;

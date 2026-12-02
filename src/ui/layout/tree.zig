@@ -90,7 +90,9 @@ const CacheKey = struct {
 /// 一个节点的排版结果缓存：一条最终布局 + 若干条量尺寸的结果（最近用过的给第二次机会）
 pub const Cache = struct {
     final_entry: ?struct { key: CacheKey, out: LayoutOutput } = null,
-    measure: [cache_size]?struct { key: CacheKey, size: Size(f32) } = @splat(null),
+    // 空缓存只记计数，首次填充按顺序占槽；第十次起按原来的第二次机会策略替换。
+    measure: [cache_size]struct { key: CacheKey, size: Size(f32) } = undefined,
+    measure_count: u8 = 0,
     recently_used: u16 = 0,
     next: u8 = 0,
     is_empty: bool = true,
@@ -102,8 +104,7 @@ pub const Cache = struct {
         const key = CacheKey.from(input);
         switch (input.run_mode) {
             .perform_layout => if (c.final_entry) |e| if (e.key.eql(key)) return e.out,
-            .compute_size => for (c.measure, 0..) |entry, i| {
-                const e = entry orelse continue;
+            .compute_size => for (c.measure[0..c.measure_count], 0..) |e, i| {
                 if (e.key.kd_available_space == key.kd_available_space and e.key.definite.width == key.definite.width and e.key.definite.height == key.definite.height and
                     e.key.xAxisParentSize() == key.xAxisParentSize() and e.key.sizeValidFor(key))
                 {
@@ -129,7 +130,7 @@ pub const Cache = struct {
             c.final_entry = .{ .key = key, .out = out };
             return;
         }
-        for (&c.measure, 0..) |*entry, i| if (entry.*) |*e| if (e.key.eql(key)) {
+        for (c.measure[0..c.measure_count], 0..) |*e, i| if (e.key.eql(key)) {
             e.size = out.size;
             c.recently_used |= @as(u16, 1) << @intCast(i);
             return;
@@ -138,6 +139,7 @@ pub const Cache = struct {
             c.recently_used &= ~(@as(u16, 1) << @intCast(c.next));
             c.next = (c.next + 1) % cache_size;
         }
+        if (c.next == c.measure_count) c.measure_count += 1;
         c.measure[c.next] = .{ .key = key, .size = out.size };
         c.recently_used |= @as(u16, 1) << @intCast(c.next);
         c.next = (c.next + 1) % cache_size;
@@ -163,9 +165,7 @@ pub fn computeCachedLayout(tree: anytype, node: NodeId, inputs: LayoutInput) Err
     else if (tree.childCount(node) > 0 and !measuresChildren(tree, node)) switch (style.display) {
         .grid => try grid.compute(tree, node, inputs),
         else => try flex.compute(tree, node, inputs),
-    }
-    else
-        tree.measureLeaf(node, inputs);
+    } else tree.measureLeaf(node, inputs);
     tree.cache(node).store(&inputs, out);
     return out;
 }

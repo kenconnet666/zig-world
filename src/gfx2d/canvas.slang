@@ -310,18 +310,29 @@ void loadCurve(uint c, float2 rc, out float4 p12, out float2 p3)
     p3 = float2(pc.curves[o + 4u], pc.curves[o + 5u]) - rc;
 }
 
+// 从一个 32 位字中取出路径内的曲线下标；三种宽度共用同一条着色路径。
+uint curveIndex(uint list, uint k, uint packing, uint base)
+{
+    uint bits = 32u >> packing;
+    uint lane = k & ((1u << packing) - 1u);
+    uint word = pc.words[list + (k >> packing)];
+    return base + ((word >> (lane * bits)) & (0xFFFFFFFFu >> (32u - bits)));
+}
+
 // 路径记录（words 里从 s 开始）：
-//   [s+0] 横条带数 hb  [s+1] 竖条带数 vb  [s+2..s+3] 条带缩放  [s+4..s+5] 条带偏移
-//   [s+6 ...] 条带表：先 hb 个横条带、再 vb 个竖条带，每个两个字：曲线数、曲线下标表在 words 里的起点
+//   [s+0] 低 8 位是每轴条带数，高位是下标打包档位  [s+1] 路径的第一条曲线  [s+2..s+3] 条带缩放  [s+4..s+5] 条带偏移
+//   [s+6 ...] 条带表：先横条带、再竖条带，每个两个字：曲线数、曲线下标表在 words 里的起点
 // 横条带里的曲线按最大 x 从大到小排，竖条带里的按最大 y 从大到小排
 float pathCoverage(uint s, float2 rc, float2 emsPerPixel)
 {
     float2 ppe = 1.0 / emsPerPixel;
-    uint hb = pc.words[s];
-    uint vb = pc.words[s + 1u];
+    uint header = pc.words[s];
+    uint bands = header & 255u;
+    uint packing = header >> 8u;
+    uint base = pc.words[s + 1u];
     float2 scale = float2(asfloat(pc.words[s + 2u]), asfloat(pc.words[s + 3u]));
     float2 offset = float2(asfloat(pc.words[s + 4u]), asfloat(pc.words[s + 5u]));
-    int2 band = clamp(int2(rc * scale + offset), int2(0, 0), int2(int(vb) - 1, int(hb) - 1));
+    int2 band = clamp(int2(rc * scale + offset), int2(0, 0), int2(int(bands) - 1, int(bands) - 1));
 
     float xcov = 0.0;
     float xwgt = 0.0;
@@ -332,7 +343,7 @@ float pathCoverage(uint s, float2 rc, float2 emsPerPixel)
     {
         float4 p12;
         float2 p3;
-        loadCurve(pc.words[hlist + k], rc, p12, p3);
+        loadCurve(curveIndex(hlist, k, packing, base), rc, p12, p3);
         if (max(max(p12.x, p12.z), p3.x) * ppe.x < -0.5)
             break;
         uint code = rootCode(p12.y, p12.w, p3.y);
@@ -354,14 +365,14 @@ float pathCoverage(uint s, float2 rc, float2 emsPerPixel)
 
     float ycov = 0.0;
     float ywgt = 0.0;
-    uint v = s + 6u + (hb + uint(band.x)) * 2u;
+    uint v = s + 6u + (bands + uint(band.x)) * 2u;
     uint vcount = pc.words[v];
     uint vlist = pc.words[v + 1u];
     for (uint k = 0u; k < vcount; k++)
     {
         float4 p12;
         float2 p3;
-        loadCurve(pc.words[vlist + k], rc, p12, p3);
+        loadCurve(curveIndex(vlist, k, packing, base), rc, p12, p3);
         if (max(max(p12.y, p12.w), p3.y) * ppe.y < -0.5)
             break;
         uint code = rootCode(p12.x, p12.z, p3.x);

@@ -474,13 +474,16 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
 
         // 矢量图标：画在内容盒里（取较短的边、居中），颜色跟文字色（同 SVG 的 currentColor）；
         // motion.spin 时匀速转：旋转本身就是“还在加载”的信息，减少动效时不停、转慢一倍（同 vue-tsx-pro Spinner）
-        if (node.vector) |v| {
+        if (node.vector) |v| draw_vector: {
             const cw = box.w - l.padding.left - l.padding.right - l.border.left - l.border.right;
             const ch = box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom;
             const side = @min(cw, ch);
             if (side > 0) {
                 const x = box.x + l.padding.left + l.border.left + (cw - side) / 2;
                 const y = box.y + l.padding.top + l.border.top + (ch - side) / 2;
+                const icon = gfx2d.Rect.xywh(x, y, side, side);
+                const stroke = o.metrics.stroke.get(look.stroke);
+                if (node.props.motion.spin == .on and !spinnerVisible(canvas, v, icon, stroke)) break :draw_vector;
                 const turned: f32 = switch (look.rotate) {
                     .unset, .none => 0,
                     .quarter => std.math.pi / 2.0,
@@ -492,8 +495,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                     const period: f64 = if (o.reduced_motion) spin_period * 2 else spin_period;
                     break :blk @floatCast(@mod(o.now, period) / period * std.math.tau);
                 } else core.motion.angle(core.gpa, node.id, turned, o.now, o.reduced_motion);
-                const stroke = o.metrics.stroke.get(look.stroke);
-                canvas.vector(v, .xywh(x, y, side, side), stroke, color(fg[i], alpha[i]), angle);
+                canvas.vector(v, icon, stroke, color(fg[i], alpha[i]), angle);
             }
         }
 
@@ -511,6 +513,28 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             try scopes.append(a, .{ .depth = node.depth, .kind = .clip, .round = if (rounded) .{ .box = inner, .radii = ir } else null });
         }
     }
+}
+
+/// 判断整周旋转都在裁剪区外时才停画。自定义路径可以越出图标框，曲线仍在控制点的凸包内。
+fn spinnerVisible(canvas: *const gfx2d.Canvas, vector: *const gfx2d.Vector, box: gfx2d.Rect, stroke: f32) bool {
+    if (canvas.clip().isEmpty() or vector.cmds.len == 0) return false;
+    if (canvas.visible(box)) return true;
+    const center = vector.size * 0.5;
+    var max_distance_sq: f32 = 0;
+    for (vector.cmds) |*cmd| {
+        const points: []const @Vector(2, f32) = switch (cmd.*) {
+            .move, .line => |*p| @as(*const [1]@Vector(2, f32), @ptrCast(p)),
+            .cubic => |*ps| ps,
+            .close => continue,
+        };
+        for (points) |p| {
+            const delta = p - @as(@Vector(2, f32), @splat(center));
+            max_distance_sq = @max(max_distance_sq, @reduce(.Add, delta * delta));
+        }
+    }
+    const radius = (@sqrt(max_distance_sq) + @abs(stroke)) * box.width() / vector.size;
+    const pivot = box.center();
+    return canvas.visible((gfx2d.Rect{ .min = pivot, .max = pivot }).inflate(radius));
 }
 
 /// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）
@@ -641,6 +665,30 @@ test "普通文字继承居中和右对齐，输入命中坐标与显示文字�
         try std.testing.expectApproxEqAbs(x, hit.xs[0], 0.01);
         try std.testing.expectApproxEqAbs(x + advance, hit.xs[2], 0.01);
     }
+}
+
+test "转圈：屏外停止请求动画，回到视口重新绘制，越出图标框的路径仍按整周判断" {
+    var core: Core = .init(std.testing.allocator);
+    defer core.deinit();
+    var canvas: gfx2d.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    const vector: gfx2d.Vector = .{ .cmds = &.{ .{ .move = .{ 3, 12 } }, .{ .line = .{ 21, 12 } } } };
+    core.beginFrame(.{});
+    const el = core.open(TestHover, "", &.{ .motion = .{ .spin = .on } }, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+    el.node().vector = &vector;
+    el.close();
+    core.endFrame();
+    const metrics: values.Metrics = .{};
+    const scene = try arrange_mod.arrange(&core, .{ .width = 200, .height = 160 }, &metrics, FixedText.backend);
+    for ([_]f32{ 300, 0, 300 }) |y| {
+        canvas.begin(200, 160);
+        canvas.pushOffset(.{ 0, y });
+        try paint(&core, scene, &canvas, .{ .metrics = &metrics, .text = FixedText.backend, .now = 0.2 });
+        canvas.popTransform();
+        try std.testing.expectEqual(y == 0, core.motion.animating);
+    }
+    const outside: gfx2d.Vector = .{ .cmds = &.{ .{ .move = .{ -90, 10 } }, .{ .cubic = .{ .{ -60, 10 }, .{ 0, 10 }, .{ 2, 4 } } } } };
+    try std.testing.expect(spinnerVisible(&canvas, &outside, .xywh(220, 20, 24, 24), 2));
 }
 
 test "反复重画同一份排版：构建帧保留原容量，每次仍能按字符命中" {

@@ -46,6 +46,14 @@ pub const Rect = struct {
     }
 };
 
+/// 八位 sRGB 只有 256 个输入，界面配色和位图预乘共用这张解码表。
+pub const srgb_to_linear: [256]f32 = blk: {
+    @setEvalBranchQuota(1_000_000);
+    var table: [256]f32 = undefined;
+    for (&table, 0..) |*value, i| value.* = Color.linear(@as(f32, @floatFromInt(i)) / 255);
+    break :blk table;
+};
+
 /// 线性空间的 RGBA（非预乘）
 pub const Color = struct {
     r: f32,
@@ -59,7 +67,7 @@ pub const Color = struct {
 
     /// sRGB 的 0～255（界面配色、设计稿给的都是 sRGB）
     pub fn srgb(r: u8, g: u8, b: u8, a: f32) Color {
-        return .{ .r = toLinear(r), .g = toLinear(g), .b = toLinear(b), .a = a };
+        return .{ .r = srgb_to_linear[r], .g = srgb_to_linear[g], .b = srgb_to_linear[b], .a = a };
     }
 
     /// "#RRGGBB" / "#RRGGBBAA"（编译期常量也能用）
@@ -102,11 +110,6 @@ pub const Color = struct {
     }
 
     fn linear(x: f32) f32 {
-        return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
-    }
-
-    fn toLinear(v: u8) f32 {
-        const x = @as(f32, @floatFromInt(v)) / 255;
         return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
     }
 };

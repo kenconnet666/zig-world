@@ -76,9 +76,10 @@ pub const Renderer = struct {
     pub fn init(dev: *gpu.Device, options: Options) gpu.Error!Renderer {
         var pipeline = try createPipeline(dev, options.spirv orelse &canvas_spv, options.color_format);
         errdefer pipeline.deinit(dev);
+        // 多页共用的曲线比条带索引大。启动时与两份帧上传区放进同一块，常用页面切换无需搬迁。
         var curves: GrowBuffer = try .init(dev, 1 << 20, "canvas curves");
         errdefer curves.buffer.deinit(dev);
-        var words: GrowBuffer = try .init(dev, 1 << 20, "canvas outline words");
+        var words: GrowBuffer = try .init(dev, 256 << 10, "canvas outline words");
         errdefer words.buffer.deinit(dev);
         const sampler = try gpu.createSampler(dev, .{});
         errdefer dev.dvk.destroySampler(dev.device, sampler, null);
@@ -143,21 +144,13 @@ fn createPipeline(dev: *gpu.Device, spirv: []align(4) const u8, color_format: gp
 /// 把非预乘的 sRGB RGBA8 像素就地换成“线性空间预乘后再编码成 sRGB”（`Texture` 要求的格式）。
 /// 采样时硬件解 sRGB 正好得到线性预乘色，双线性插值不会把透明像素的颜色带进边缘
 pub fn premultiplySrgb(pixels: []u8) void {
-    const to_linear = comptime blk: {
-        @setEvalBranchQuota(1_000_000);
-        var t: [256]f32 = undefined;
-        for (&t, 0..) |*v, i| {
-            const x = @as(f32, @floatFromInt(i)) / 255;
-            v.* = if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
-        }
-        break :blk t;
-    };
+    const to_linear = &@import("geometry.zig").srgb_to_linear;
     var i: usize = 0;
     while (i + 4 <= pixels.len) : (i += 4) {
         const a = pixels[i + 3];
         if (a == 255) continue;
         const af = @as(f32, @floatFromInt(a)) / 255;
-        for (pixels[i..][0..3]) |*c| c.* = nearestCode(&to_linear, to_linear[c.*] * af);
+        for (pixels[i..][0..3]) |*c| c.* = nearestCode(to_linear, to_linear[c.*] * af);
     }
 }
 
@@ -295,6 +288,36 @@ test "实机：波纹依半径扩散且不越过圆角" {
         try std.testing.expectEqual(case[1], blue(&cap, 140, 54) > 200);
         try std.testing.expect(blue(&cap, 20, 20) <= 200); // 圆角外不画
         try std.testing.expect(blue(&cap, 161, 54) <= 200); // 不画出宿主
+    }
+}
+
+test "实机：曲线下标跨过八位、十六位边界时，每条路径仍画同一个矩形" {
+    var h: Harness = undefined;
+    try h.init("Outline index widths", 220, 100);
+    defer h.deinit();
+    var c: canvas.Canvas = .init(std.testing.allocator);
+    defer c.deinit();
+    h.begin(&c);
+    const path = @import("path.zig");
+    var builder: path.Builder = .init(std.testing.allocator, 0.01);
+    defer builder.deinit();
+    builder.rect(Rect.xywh(0, 0, 20, 30));
+    const rect = try builder.finish();
+    const curves = try std.testing.allocator.alloc(path.Curve, 65537);
+    defer std.testing.allocator.free(curves);
+    for ([_]usize{ 256, 257, 65536, 65537 }, 0..) |count, i| {
+        // 前面的点没有面积，但把矩形的最后一条曲线推到每档的最大下标。
+        @memset(curves[0 .. count - rect.len], @splat(.{ 0, 0 }));
+        @memcpy(curves[count - rect.len .. count], rect);
+        const id = (try c.outlines.add(curves[0..count])).?;
+        c.path(id, .{ .translate = .{ @floatFromInt(10 + i * 40), 10 } }, .white);
+    }
+    var cap = try h.render(&c);
+    defer cap.deinit(std.testing.allocator);
+    for (0..4) |i| {
+        const x: u32 = @intCast(10 + 40 * i);
+        try std.testing.expectEqual(255, blue(&cap, x + 10, 25));
+        try std.testing.expectEqual(0, blue(&cap, x + 24, 25));
     }
 }
 

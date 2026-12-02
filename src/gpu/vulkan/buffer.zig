@@ -105,17 +105,44 @@ test "显存池：小负载只开首块，扩容后两种释放顺序都只留�
         {
             buffers[0] = try Buffer.init(&dev, .{ .size = 256 << 10, .memory = .upload });
             errdefer buffers[0].deinit(&dev);
-            try std.testing.expectEqual(@as(u64, 4 << 20), dev.memory.reservedBytes());
+            try std.testing.expectEqual(@as(u64, 2 << 20), dev.memory.reservedBytes());
             buffers[1] = try Buffer.init(&dev, .{ .size = 40 << 20, .memory = .upload });
         }
         {
             defer buffers[1 - first].deinit(&dev);
             defer buffers[first].deinit(&dev);
-            try std.testing.expectEqual(@as(u64, 68 << 20), dev.memory.reservedBytes());
+            try std.testing.expectEqual(@as(u64, 66 << 20), dev.memory.reservedBytes());
         }
-        try std.testing.expectEqual(@as(u64, 4 << 20), dev.memory.reservedBytes());
+        try std.testing.expectEqual(@as(u64, 2 << 20), dev.memory.reservedBytes());
     }
     try std.testing.expectEqual(0, dev.validationErrors());
+}
+
+test "显存池：自然对齐的两个半块用足首块，未对齐的空闲段保留必要前缀" {
+    var dev: Device = undefined;
+    try dev.init(std.testing.allocator, std.testing.io, .{});
+    defer dev.deinit();
+    const allocator = &dev.memory;
+    const req: vk.MemoryRequirements = .{ .memory_type_bits = ~@as(u32, 0), .size = 1 << 20, .alignment = 256 };
+    const left = try allocator.alloc(req, .upload, .buffer);
+    {
+        defer allocator.free(left);
+        const right = try allocator.alloc(req, .upload, .buffer);
+        defer allocator.free(right);
+        try std.testing.expectEqual(left.block, right.block);
+        try std.testing.expectEqual(@as(u64, 1 << 20), right.offset);
+        try std.testing.expectEqual(@as(u64, 2 << 20), allocator.reservedBytes());
+    }
+    var small = req;
+    small.size = 13;
+    small.alignment = 1;
+    const prefix = try allocator.alloc(small, .upload, .buffer);
+    defer allocator.free(prefix);
+    const aligned = try allocator.alloc(req, .upload, .buffer);
+    defer allocator.free(aligned);
+    try std.testing.expectEqual(prefix.block, aligned.block);
+    try std.testing.expectEqual(@as(u64, 256), aligned.offset);
+    try std.testing.expect(aligned.offset + aligned.size <= aligned.memory_size);
 }
 
 test "缓冲：GPU 拷贝后回读得到写进去的数据" {

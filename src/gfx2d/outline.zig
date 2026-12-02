@@ -53,6 +53,12 @@ pub const OutlineStore = struct {
         if (curves.len == 0) return null;
         const gpa = s.gpa;
         const base: u32 = @intCast(s.curves.items.len / 6);
+        const curve_start = s.curves.items.len;
+        const word_start = s.words.items.len;
+        errdefer {
+            s.curves.shrinkRetainingCapacity(curve_start);
+            s.words.shrinkRetainingCapacity(word_start);
+        }
         try s.curves.ensureUnusedCapacity(gpa, curves.len * 6);
         for (curves) |c| for (c) |p| s.curves.appendSliceAssumeCapacity(&.{ p[0], p[1] });
         const b = path.bounds(curves);
@@ -66,7 +72,11 @@ pub const OutlineStore = struct {
         const eps = @max(w, h) / 1024;
 
         const start: u32 = @intCast(s.words.items.len);
-        try s.words.appendSlice(gpa, &.{ @intCast(n), @intCast(n), @bitCast(scale[0]), @bitCast(scale[1]), @bitCast(offset[0]), @bitCast(offset[1]) });
+        // 下标相对这条路径的第一条曲线；每个 32 位字存 4、2 或 1 个，下标宽度覆盖整条路径。
+        const packing: u2 = if (curves.len <= 256) 2 else if (curves.len <= 65536) 1 else 0;
+        const lanes = @as(usize, 1) << packing;
+        const bits = @as(u32, 32) >> packing;
+        try s.words.appendSlice(gpa, &.{ @as(u32, @intCast(n)) | (@as(u32, packing) << 8), base, @bitCast(scale[0]), @bitCast(scale[1]), @bitCast(offset[0]), @bitCast(offset[1]) });
         const table = s.words.items.len;
         try s.words.appendNTimes(gpa, 0, 2 * 2 * n);
         // 横条带（按最大 x 从大到小）在前，竖条带（按最大 y 从大到小）在后
@@ -91,7 +101,7 @@ pub const OutlineStore = struct {
                     const cmin = @min(p0[along], p1[along], p2[along]);
                     const cmax = @max(p0[along], p1[along], p2[along]);
                     if (cmin > hi or cmax < lo) continue;
-                    try list.append(gpa, .{ .key = @max(p0[axis], p1[axis], p2[axis]), .index = base + @as(u32, @intCast(i)) });
+                    try list.append(gpa, .{ .key = @max(p0[axis], p1[axis], p2[axis]), .index = @intCast(i) });
                 }
                 std.mem.sort(@TypeOf(list.items[0]), list.items, {}, struct {
                     fn gt(_: void, x: @TypeOf(list.items[0]), y: @TypeOf(list.items[0])) bool {
@@ -101,7 +111,13 @@ pub const OutlineStore = struct {
                 const slot = table + (axis * n + k) * 2;
                 s.words.items[slot] = @intCast(list.items.len);
                 s.words.items[slot + 1] = @intCast(s.words.items.len);
-                for (list.items) |e| try s.words.append(gpa, e.index);
+                try s.words.ensureUnusedCapacity(gpa, @divCeil(list.items.len, lanes));
+                var groups = std.mem.window(@TypeOf(list.items[0]), list.items, lanes, lanes);
+                while (groups.next()) |group| {
+                    var word: u32 = 0;
+                    for (group, 0..) |entry, lane| word |= entry.index << @intCast(lane * bits);
+                    s.words.appendAssumeCapacity(word);
+                }
             }
         }
         return .{ .word = start, .bounds = b };
@@ -118,13 +134,13 @@ test "条带记录：格式、横条带里没有水平边、按最大 x 从大�
     const id = (try store.add(try b.finish())).?;
     const w = store.words.items;
     const s = id.word;
-    try t.expectEqual(2, w[s]);
-    try t.expectEqual(2, w[s + 1]);
+    try t.expectEqual(2 | (2 << 8), w[s]);
+    try t.expectEqual(0, w[s + 1]);
     const count = w[s + 6];
     const start = w[s + 7];
     try t.expectEqual(2, count);
-    const x0 = store.curves.items[w[start] * 6];
-    const x1 = store.curves.items[w[start + 1] * 6];
+    const x0 = store.curves.items[(w[start] & 255) * 6];
+    const x1 = store.curves.items[((w[start] >> 8) & 255) * 6];
     try t.expect(x0 >= x1);
     try t.expectEqual(Rect.xywh(0, 0, 10, 10), id.bounds);
     try t.expectEqual(null, try store.add(&.{}));

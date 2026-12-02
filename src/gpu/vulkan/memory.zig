@@ -1,4 +1,4 @@
-//! 显存分配（用户 2026-11-24 定不用 VMA，C# 版时定的，沿用）：每种内存类型和资源种类独立分块，小请求从 4 MiB 起步，按负载翻倍到常规块上限，块里用
+//! 显存分配（用户 2026-11-24 定不用 VMA，C# 版时定的，沿用）：每种内存类型和资源种类独立分块，缓冲池从 2 MiB、图像池从 256 KiB 起步，按负载翻倍到常规块上限，块里用
 //! `core.OffsetAllocator` 切；超过半块的资源单独分配。CPU 可见的块建好就一直映射着。块空了还给驱动，但同一种总留一个空块，
 //! 免得反复申请释放。缓冲的块带设备地址标志（所有缓冲都按地址用）。线程安全（分配释放不在每帧热路径上，一把锁）。
 //! 移植自 WorldEngine（C#）`Graphics/Resources/GpuMemoryAllocator.cs`（world_engine Rust 版是首次适配空闲表，换成这个 O(1) 的）。
@@ -148,19 +148,24 @@ pub const MemoryAllocator = struct {
     }
 
     fn allocFromBlock(self: *MemoryAllocator, req: vk.MemoryRequirements, type_index: u32, kind: ResourceKind) Error!Allocation {
-        // OffsetAllocator 不管对齐：多要 alignment - 1，再把偏移往上对齐
-        const padded: u32 = @intCast(req.size + req.alignment - 1);
+        const requested: u32 = @intCast(req.size);
         self.lock.lockUncancelable(self.io);
         defer self.lock.unlock(self.io);
         var largest: u64 = 0;
         for (self.blocks.items, 0..) |*slot, i| if (slot.*) |*b| {
             if (b.type_index != type_index or b.kind != kind) continue;
             largest = @max(largest, b.offsets.size);
+            const exact = b.offsets.alloc(requested) orelse continue;
+            if (std.mem.isAligned(@as(u64, exact.offset), req.alignment)) return self.place(b, @intCast(i), exact, req);
+            // 空闲段的起点未对齐才需要留前缀。先把试取的段合回去，再一次申请能容下前缀和资源的范围。
+            b.offsets.free(exact);
+            const padded: u32 = @intCast(req.size + req.alignment - 1);
             if (b.offsets.alloc(padded)) |inner| return self.place(b, @intCast(i), inner, req);
         };
         // 每个池独立按现有负载扩容。一次较大的请求直接跨档，轻载窗口只承担自己用到的容量。
-        var size = @min(self.block_size, @max(largest * 2, 4 << 20));
-        while (size < padded) size = @min(self.block_size, size * 2);
+        const first: u64 = if (kind == .image) 256 << 10 else 2 << 20;
+        var size = @min(self.block_size, @max(largest * 2, first));
+        while (size < requested) size = @min(self.block_size, size * 2);
         const created = try self.createBlock(type_index, kind, size);
         const index: u32 = for (self.blocks.items, 0..) |slot, i| {
             if (slot == null) break @intCast(i);
@@ -175,7 +180,7 @@ pub const MemoryAllocator = struct {
         };
         self.blocks.items[index] = created;
         const b = &(self.blocks.items[index].?);
-        const inner = b.offsets.alloc(padded) orelse unreachable; // 新块装得下半块以内的请求
+        const inner = b.offsets.alloc(requested) orelse unreachable; // 新块的零偏移满足所有对齐要求
         return self.place(b, index, inner, req);
     }
 
