@@ -91,6 +91,9 @@ pub const Node = core.Node;
 /// 节点没有父节点（是根）时 `parent` 的值
 pub const no_parent = core.no_parent;
 pub const Input = core.Input;
+pub const FileInput = core.FileInput;
+pub const fileDropTarget = interact.fileDropTarget;
+pub const hasFileReceiver = interact.hasFileReceiver;
 pub const Response = core.Response;
 /// 快捷键（大写字母或数字 + Ctrl / Shift / Alt）：`core.hotkey(.{ .key = 'K', .ctrl = true })`
 pub const Hotkey = core.Hotkey;

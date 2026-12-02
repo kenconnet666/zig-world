@@ -253,6 +253,32 @@ fn blue(cap: *const gpu.Capture, x: u32, y: u32) u8 {
     return cap.rgba(x, y)[2];
 }
 
+test "实机：圆角虚线边框与单边虚线保持间隙，虚线之间显示底色" {
+    var h: Harness = undefined;
+    try h.init("Dashed border verification", 180, 100);
+    defer h.deinit();
+    var c: canvas.Canvas = .init(std.testing.allocator);
+    defer c.deinit();
+    h.begin(&c);
+    c.rect(.xywh(10, 12, 140, 60), .{ .fill = .{ .solid = Color.srgb(255, 0, 0, 1) }, .radii = .all(8), .border = .{ .width = 3, .color = Color.white, .dashed = true } });
+    c.dashedRule(.xywh(10, 80, 140, 3), true, Color.white);
+    var cap = try h.render(&c);
+    defer cap.deinit(std.testing.allocator);
+    for ([_]u32{ 13, 81 }) |y| {
+        var solid: usize = 0;
+        var gaps: usize = 0;
+        for (24..130) |x| {
+            const rgba = cap.rgba(@intCast(x), y);
+            if (rgba[2] > 220) solid += 1;
+            if (rgba[2] < 32) gaps += 1;
+            if (y == 13) try std.testing.expect(rgba[0] > 220);
+        }
+        try std.testing.expect(solid > 30 and gaps > 8);
+    }
+    try std.testing.expectEqual(@as(u8, 0), blue(&cap, 11, 12));
+    try std.testing.expectEqual(@as(u8, 0), blue(&cap, 80, 40));
+}
+
 test "实机：波纹依半径扩散且不越过圆角" {
     var h: Harness = undefined;
     try h.init("Ripple verification", 240, 140);

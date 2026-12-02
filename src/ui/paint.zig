@@ -359,7 +359,8 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         // 四边一样宽的边框交给画布；不一样宽（底边粗一档的按键）且底色不透明时：先用边框色画整块，再按各边的宽缩进画底色，
         // 内层圆角 = 外层减去相邻两边的宽（同 CSS 的画法）。底色透明时还是按最宽的一边画（自己定的：现在只有按键用，按键有底色）
         const uneven = all_sides and bw > 0 and (l.border.left != bw or l.border.right != bw or l.border.top != bw or l.border.bottom != bw);
-        if (uneven and (bg & 0xFF) == 0xFF and (bc & 0xFF) != 0) {
+        const dashed = look.border.dashed == .on;
+        if (!dashed and uneven and (bg & 0xFF) == 0xFF and (bc & 0xFF) != 0) {
             canvas.rect(r, .{ .fill = .{ .solid = color(bc, alpha[i]) }, .radii = radii });
             const inner = gfx2d.Rect.xywh(box.x + l.border.left, box.y + l.border.top, box.w - l.border.left - l.border.right, box.h - l.border.top - l.border.bottom);
             canvas.rect(inner, .{ .fill = .{ .solid = color(bg, alpha[i]) }, .radii = .{
@@ -372,16 +373,20 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             canvas.rect(r, .{
                 .fill = if (node.props.motion.shimmer == .on and !o.reduced_motion and canvas.visible(r)) shimmerFill(core, o, node, bg, alpha[i]) else .{ .solid = color(bg, alpha[i]) },
                 .radii = radii,
-                .border = if (bw > 0 and all_sides) .{ .width = bw, .color = color(bc, alpha[i]) } else null,
+                .border = if (bw > 0 and all_sides and !(dashed and uneven)) .{ .width = bw, .color = color(bc, alpha[i]), .dashed = dashed } else null,
             });
             // 只有几边的边框：每边一条实底矩形（这类边框用在直角的栏、行上，不处理圆角）
-            if (bw > 0 and !all_sides and (bc & 0xFF) != 0) {
+            if (bw > 0 and (!all_sides or (dashed and uneven)) and (bc & 0xFF) != 0) {
                 const c = color(bc, alpha[i]);
-                const fill: gfx2d.RectStyle = .{ .fill = .{ .solid = c } };
-                if (l.border.top > 0) canvas.rect(.xywh(box.x, box.y, box.w, l.border.top), fill);
-                if (l.border.bottom > 0) canvas.rect(.xywh(box.x, box.y + box.h - l.border.bottom, box.w, l.border.bottom), fill);
-                if (l.border.left > 0) canvas.rect(.xywh(box.x, box.y, l.border.left, box.h), fill);
-                if (l.border.right > 0) canvas.rect(.xywh(box.x + box.w - l.border.right, box.y, l.border.right, box.h), fill);
+                const sides = [_]gfx2d.Rect{
+                    .xywh(box.x, box.y, box.w, l.border.top),
+                    .xywh(box.x, box.y + box.h - l.border.bottom, box.w, l.border.bottom),
+                    .xywh(box.x, box.y, l.border.left, box.h),
+                    .xywh(box.x + box.w - l.border.right, box.y, l.border.right, box.h),
+                };
+                for (sides, 0..) |side, j| if (!side.isEmpty()) {
+                    if (dashed) canvas.dashedRule(side, j < 2, c) else canvas.fillRect(side, c, 0);
+                };
             }
         }
 

@@ -47,6 +47,7 @@ const pages = struct {
     const stat = @import("pages/stat.zig");
     const sparkline = @import("pages/sparkline/root.zig");
     const scroll_area = @import("pages/scroll_area/root.zig");
+    const file_drop = @import("pages/file_drop/root.zig");
     const timeline = @import("pages/timeline.zig");
     const breadcrumbs = @import("pages/breadcrumbs.zig");
     const card = @import("pages/card.zig");
@@ -70,7 +71,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area };
+pub const Page = enum { material, button, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -88,6 +89,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .layout = .{ .title = "Flex 布局与文字", .group = .layout, .desc = "弹性布局、网格与固定比例预览，配合分隔线、滚动区域、标题和正文。", .vue = "/components/flex" },
     .splitter = .{ .title = "Splitter 分栏与宽度调整", .group = .layout, .desc = "两栏并排或上下，中间的分隔条拖动调比例，一侧可以收起：收件箱的列表与预览、主从视图、编辑与预览；只拖宽一个元素用 ResizeHandle。", .vue = "/components/splitter" },
     .text_field = .{ .title = "TextField 文本框", .group = .input, .desc = "单行的 TextField 与搜索框 SearchField：前后图标、固定的前后缀、一键清空；光标、选区和编辑键由界面内核给；放进 Field 自动关联标签、说明与错误。", .vue = "/components/text-field" },
+    .file_drop = .{ .title = "FileDrop 文件选择", .group = .input, .desc = "从资源管理器拖入文件，或用键盘打开系统选择器。按文件类型筛选，目录模式保留相对路径。", .vue = "/components/upload" },
     .inline_edit = .{ .title = "InlineEdit 原地编辑", .group = .input, .desc = "平时是一段文字，点一下就地变成输入框，回车保存、Esc 取消：标题、备注、属性面板里的一个值，不必为改一个字弹出对话框。", .vue = "/components/inline-edit" },
     .checkbox = .{ .title = "Checkbox 复选、单选与开关", .group = .input, .desc = "选择：多选的 Checkbox 与复选组、单选的 Radio 与单选组、立即生效的 Switch。键盘（空格切换、单选组的方向键）和读屏的角色、勾选状态由界面内核给。", .vue = "/components/checkbox" },
     .toggle_group = .{ .title = "ToggleGroup 分段控件", .group = .input, .desc = "一组切换按钮：单选（视图切换、时间范围）或多选（字形）。方向键在组内移动，整组只占一个 Tab 位置。", .vue = "/components/toggle-group" },
@@ -298,6 +300,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .color_field => pages.color_field.render(g),
             .autocomplete => pages.autocomplete.render(g),
             .inline_edit => pages.inline_edit.render(g),
+            .file_drop => pages.file_drop.render(g),
             .tags_input => pages.tags_input.render(g),
             .splitter => pages.splitter.render(g),
             .item_list => pages.item_list.render(g),

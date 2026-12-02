@@ -45,7 +45,7 @@ pub const RectStyle = struct {
     fill: Fill,
     radii: Radii = .{},
     /// 边框：宽度（像素）和颜色，画在盒子里面
-    border: ?struct { width: f32, color: Color } = null,
+    border: ?struct { width: f32, color: Color, dashed: bool = false } = null,
 };
 
 /// 路径的摆放：像素 = 路径坐标 × scale + translate（字形的 y 向上时 scale.y 取负）
@@ -351,7 +351,12 @@ pub const Canvas = struct {
         const max_r = @max(@min(m.width(), m.height()) * 0.5, 0);
         var radii = style.radii.array();
         for (&radii) |*x| x.* = std.math.clamp(x.* * c.scale, 0, max_r);
-        c.push(.{ .rect = m.toArray(), .clip = c.clip().toArray(), .color = color, .color2 = color2, .radii = radii, .params = .{ bw * c.scale, param, 0, 0 }, .extra = bc, .info = .{ kind_rect, 0, gradient, 0 } });
+        c.push(.{ .rect = m.toArray(), .clip = c.clip().toArray(), .color = color, .color2 = color2, .radii = radii, .params = .{ bw * c.scale, param, 0, 0 }, .extra = bc, .info = .{ kind_rect, @intFromBool(if (style.border) |b| b.dashed else false), gradient, 0 } });
+    }
+
+    /// 一条单边的虚线，一次提交整条；片元着色器按线宽分段。
+    pub fn dashedRule(c: *Canvas, r: Rect, horizontal: bool, col: Color) void {
+        c.push(.{ .rect = c.mapRect(r).toArray(), .clip = c.clip().toArray(), .color = col.browserBlended().premultiplied(), .info = .{ kind_rect, if (horizontal) 2 else 3, 0, 0 } });
     }
 
     pub fn fillRect(c: *Canvas, r: Rect, color: Color, radius: f32) void {

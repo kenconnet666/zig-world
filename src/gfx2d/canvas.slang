@@ -142,6 +142,39 @@ float4 rectFill(Prim p, float2 px, float2 q, float2 halfSize)
     return float4(srgbToLinear(rgb.r), srgbToLinear(rgb.g), srgbToLinear(rgb.b), 1.0);
 }
 
+// 虚线周期取整，使闭合轮廓首尾相接；一段实线约为两倍线宽，空隙约为一倍。
+float dashCoverage(float at, float extent, float width)
+{
+    float period = extent / max(1.0, round(extent / max(3.0 * width, 0.001)));
+    float distance = abs(frac(at / max(period, 0.001) + 0.5) - 0.5) * period;
+    return saturate(period / 3.0 + 0.5 - distance);
+}
+
+// 从顶边中点顺时针沿描边中心线量弧长，各角可用不同半径。
+float perimeterDash(float2 q, float2 halfSize, float4 radii, float bw)
+{
+    float2 halfLine = max(halfSize - bw * 0.5, float2(0.0));
+    float4 radius = max(radii - bw * 0.5, float4(0.0));
+    float4 sides = halfLine.x + halfLine.y - (2.0 - 1.5707963) * radius;
+    float perimeter = dot(sides, float4(1.0));
+    float r = q.y <= 0 ? (q.x >= 0 ? radius.y : radius.x) : (q.x >= 0 ? radius.z : radius.w);
+    float2 straight = halfLine - r;
+    float2 corner = abs(q) - straight;
+    float quarter = straight.x + 1.5707963 * r + straight.y;
+    float at;
+    if (all(corner > 0.0))
+        at = straight.x + r * atan2(corner.x, corner.y);
+    else if (corner.y >= corner.x)
+        at = min(abs(q.x), straight.x);
+    else
+        at = quarter - min(abs(q.y), straight.y);
+    if (q.y > 0.0)
+        at = sides.y + sides.z + (q.x >= 0.0 ? -at : at);
+    else if (q.x < 0.0)
+        at = perimeter - at;
+    return dashCoverage(at, perimeter, bw);
+}
+
 float4 shadeRect(Prim p, float2 px)
 {
     float2 center = (p.rect.xy + p.rect.zw) * 0.5;
@@ -155,9 +188,21 @@ float4 shadeRect(Prim p, float2 px)
     }
     float4 fill = rectFill(p, px, q, halfSize);
     float bw = p.params.x;
+    if (p.info.y >= 2u)
+    {
+        bool horizontal = p.info.y == 2u;
+        float extent = 2.0 * (horizontal ? halfSize.x : halfSize.y);
+        float width = 2.0 * (horizontal ? halfSize.y : halfSize.x);
+        return fill * (outer * dashCoverage(horizontal ? px.x - p.rect.x : px.y - p.rect.y, extent, width));
+    }
     if (bw <= 0.0)
         return fill * outer;
     float inner = saturate(0.5 - sdRoundBox(q, max(halfSize - bw, float2(0.0)), max(p.radii - bw, float4(0.0))));
+    if (p.info.y == 1u && outer > inner)
+    {
+        float border = (outer - inner) * perimeterDash(q, halfSize, p.radii, bw);
+        return fill * (outer - border) + p.extra * border;
+    }
     return fill * inner + p.extra * (outer - inner);
 }
 

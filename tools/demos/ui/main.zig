@@ -288,6 +288,11 @@ pub fn main(init: std.process.Init) !void {
     var reloader: ?hot.Reloader(panel.Ctx) = if (build_options.hot) try .start(gpa, io, &.{ build_options.zig_exe, "build", "hot-ui-demo", "--watch", "-fincremental", "--color", "off" }, ".zig-cache/hot") else null;
     defer if (reloader) |*r| r.stop(&ctx);
 
+    var file_queue: platform.files.Queue = .{ .gpa = gpa, .io = io };
+    defer file_queue.deinit();
+    var displayed_files: ?*platform.files.Job = null;
+    defer if (displayed_files) |job| job.destroy();
+    var file_point: ?[2]f32 = null;
     var interaction: ui.Interaction = .{};
     var pointer: ui.Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
     var last: ?ui.Arranged = null;
@@ -401,6 +406,25 @@ pub fn main(init: std.process.Init) !void {
                     },
                     else => {},
                 },
+                .drag_entered => |v| file_point = if (v.kind == .files) .{ v.x, v.y } else null,
+                .drag_moved => |point| if (file_point != null) {
+                    file_point = point;
+                },
+                .drag_left => file_point = null,
+                .dropped => |drop| {
+                    file_point = null;
+                    if (drop.data == .files) if (last) |*arranged| {
+                        if (ui.fileDropTarget(&u.core, arranged, .{ drop.x, drop.y })) |zone|
+                            try file_queue.submit(zone.token, drop.data.files, zone.directory);
+                    };
+                },
+                .open_paths => |picked| switch (picked.result) {
+                    .chosen => |paths| if (ui.hasFileReceiver(&u.core, picked.tag)) {
+                        try file_queue.submit(picked.tag, paths, picked.directory);
+                    },
+                    .cancelled => try file_queue.finish(picked.tag, .cancelled),
+                    .failed => try file_queue.finish(picked.tag, .failed),
+                },
                 .text => |s| try typed.appendSlice(gpa, s),
                 .settings_changed => |s| reduced_motion = s.reduce_motion,
                 .accessibility_requested => std.log.info("accessibility client connected, publishing UI changes", .{}),
@@ -469,7 +493,7 @@ pub fn main(init: std.process.Init) !void {
             const release_at = since + 1;
             if (elapsed >= release_at) graphics.close();
             settle = 2;
-            if (events.len == 0) {
+            if (events.len == 0 and !file_queue.ready()) {
                 platform.waitEvents(waitDuration(elapsed, if (graphics.active) release_at else null, seconds));
                 continue;
             }
@@ -482,7 +506,7 @@ pub fn main(init: std.process.Init) !void {
             }
             last_size = w.size();
         }
-        if (events.len != 0 or (hold != null and frame_count <= 5)) settle = 2;
+        if (events.len != 0 or file_queue.ready() or (hold != null and frame_count <= 5)) settle = 2;
 
         if (theme_watch) |*tw| {
             const t0 = std.Io.Clock.awake.now(io);
@@ -510,7 +534,14 @@ pub fn main(init: std.process.Init) !void {
             keys.typed = typed.items;
             keys.edits = edits.items;
             keys.paste = pasted.items;
-            const input = interaction.next(&u.core, last, pointer, keys, elapsed);
+            var input = interaction.next(&u.core, last, pointer, keys, elapsed);
+            if (file_point) |point| if (last) |*arranged| {
+                if (ui.fileDropTarget(&u.core, arranged, point)) |zone| input.file_drag = zone.token;
+            };
+            // 上一帧的文字可能借用文件名；做完上一帧的命中测试才释放。新批次一直活到下次构建。
+            if (displayed_files) |job| job.destroy();
+            displayed_files = file_queue.take();
+            if (displayed_files) |job| input.file_batch = job.result;
             u.core.reduced_motion = reduced_motion;
             u.beginFrame(input);
             if (reloader) |*r| {
@@ -525,6 +556,15 @@ pub fn main(init: std.process.Init) !void {
             u.endFrame();
             const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
             last = arranged;
+            if (u.core.file_request) |req| w.requestOpenPaths(req.target, req.options) catch {
+                try file_queue.finish(req.target, .failed);
+            };
+            if (file_point) |point| {
+                const zone = ui.fileDropTarget(&u.core, &arranged, point);
+                w.setDropEffect(if (zone != null) .copy else .none);
+                if ((if (zone) |v| v.token else 0) != input.file_drag) settle = 2;
+            }
+            for (file_queue.pending.items) |job| if (!ui.hasFileReceiver(&u.core, job.result.target)) job.stop.store(true, .release);
             // 有读屏客户端时才发布新构建的语义树，纯绘制帧继续使用已发布的快照。
             if (w.accessibilityActive()) {
                 const tree = try ui.a11y.Tree.create(gpa);

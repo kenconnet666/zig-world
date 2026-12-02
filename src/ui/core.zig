@@ -99,6 +99,14 @@ const IdContext = struct {
 /// provider 不挂在元素上，由作用域结束时撤掉
 const no_owner = std.math.maxInt(u32) - 1;
 
+pub const FileInput = struct {
+    pub const Entry = @import("platform").files.Entry;
+    pub const Batch = @import("platform").files.Batch;
+    pub const Options = @import("platform").OpenOptions;
+    pub const Zone = struct { token: u64 = 0, directory: bool = false };
+    pub const Request = struct { target: u64, options: Options };
+};
+
 pub const Input = struct {
     /// 指针下最近的可交互节点（可聚焦或设了光标）：点击、Response.hovered 按它
     hovered: u64 = 0,
@@ -133,6 +141,8 @@ pub const Input = struct {
     /// 程序给输入框设值（读屏的 SetValue、自动化）：target 是输入部件的 id，组件整个换掉自己的文字
     assign: Assign = .{},
     range_assign: RangeAssign = .{},
+    file_drag: u64 = 0,
+    file_batch: ?FileInput.Batch = null,
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
     time: f64 = 0,
     /// 按下的位置（物理像素）；空格按住和松开触发点击的那一帧 press_keyboard 为真。波纹从这里（键盘从中心）开始
@@ -235,6 +245,8 @@ pub const Core = struct {
     /// 这一帧组件要放进剪贴板的文字（在帧 arena 里）：宿主画完这一帧后 `takeCopy` 取走，交给平台层的剪贴板。
     /// 组件库不直接碰平台层（无头测试里也能跑，测试看这里就知道复制了什么）
     copy_request: ?[]const u8 = null,
+    file_request: ?FileInput.Request = null,
+    last_file_token: u64 = 0,
     /// 写进调用方的持久状态。宿主在本帧结束前给出结果，再开始下一帧。
     copy_receipt: ?*?CopyResult = null,
     /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
@@ -318,6 +330,19 @@ pub const Core = struct {
         ui.frame_index += 1;
         ui.wake_at = null;
         ui.copy_request = null;
+        ui.file_request = null;
+    }
+
+    /// 每次挂载分配一个接收标识；关闭后重开的同名组件不会接到旧对话框的结果。
+    pub fn fileZone(ui: *Core, id: u64, directory: bool) FileInput.Zone {
+        ui.unmemoizable();
+        const z = ui.state(FileInput.Zone, id, .{});
+        if (z.token == 0) {
+            ui.last_file_token += 1;
+            z.token = ui.last_file_token;
+        }
+        z.directory = directory;
+        return z.*;
     }
 
     /// 把文字放进剪贴板（这一帧画完后由宿主执行）；文字当场复制到帧 arena

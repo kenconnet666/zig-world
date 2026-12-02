@@ -163,7 +163,14 @@ pub const Layout = struct {
 };
 
 /// 边框：width 是各边的宽（借用间距的档位名）；width_bottom 单独改底边（按键的底边粗一档，同 vue-tsx-pro Kbd）
-pub const Border = struct { width: t.Space = .unset, color: t.Color = .unset, sides: t.Sides = .unset, width_bottom: t.Space = .unset };
+pub const Border = struct {
+    width: t.Space = .unset,
+    color: t.Color = .unset,
+    sides: t.Sides = .unset,
+    width_bottom: t.Space = .unset,
+    /// 虚线沿外框走，间距随边框宽度缩放。
+    dashed: t.Switch = .unset,
+};
 
 /// 改了只重画（边框宽度例外：它占空间，所以状态样式里没有宽度）
 pub const Look = struct {

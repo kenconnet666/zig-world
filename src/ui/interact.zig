@@ -39,6 +39,28 @@ fn deepestHit(core: *const Core, arranged: *const arrange_mod.Arranged, x: f32, 
     return null;
 }
 
+/// 外部文件按释放位置命中最上层可见的接收区，浮层隔断身后的接收区。
+pub fn fileDropTarget(core: *const Core, arranged: *const arrange_mod.Arranged, point: [2]f32) ?core_mod.FileInput.Zone {
+    if (arranged.boxes.len != core.nodes.items.len) return null;
+    var i = deepestHit(core, arranged, point[0], point[1]) orelse return null;
+    while (true) {
+        const n = &core.nodes.items[i];
+        if (core.currentState(core_mod.FileInput.Zone, n.id)) |z| {
+            if (!core_mod.isDisabled(n) and !n.flags.inert) return z.*;
+        }
+        if (n.parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(n.props)) return null;
+        i = n.parent;
+    }
+}
+
+/// 对话框和目录枚举可能晚于页面切换。接收标识按挂载分配，只识别当前仍可用的区域。
+pub fn hasFileReceiver(core: *const Core, token: u64) bool {
+    for (core.nodes.items) |*n| if (core.currentState(core_mod.FileInput.Zone, n.id)) |z| {
+        if (z.token == token) return !core_mod.isDisabled(n) and !n.flags.inert;
+    };
+    return false;
+}
+
 fn inside(b: arrange_mod.Box, x: f32, y: f32) bool {
     return x >= b.x and y >= b.y and x < b.x + b.w and y < b.y + b.h;
 }
