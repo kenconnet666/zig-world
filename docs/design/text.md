@@ -2,8 +2,9 @@
 
 用户 2026-11-30 定：
 - Unicode 数据：同意下载 UCD（待定 2 的 A）。
-- 整形：看过候选库的对比后，用户定**移植 harfrust**（待定 1 的 A）。按分步做：先通用 OpenType 路径，复杂整形器后补；
-  harfrust 的测试（HarfBuzz 的整形用例）移过来当验收。
+- 整形：看过候选库的对比后，用户定**移植 harfrust**（待定 1 的 A）。
+  用户 2026-12-02 定：组件库这轮修正整理之后就做（先于剩下的组件），**一次移完整个 harfrust**（全部整形器、AAT、可变字体）
+  并做双向（UAX #9）和换行（UAX #14）；harfrust 的测试（HarfBuzz 的整形用例）整个移过来当验收。做完换掉 `ui/simple_text.zig`。
 
 plan.md Z4 原定：OpenType 解析自己写（参考 fontations）；整形移植 kb_text_shape；Unicode 数据从 UCD 生成 Zig 表。
 动手前核对本机资源（2026-11-30）发现两处要用户定。
