@@ -35,6 +35,15 @@ const button = @import("../base/button.zig");
 const tag_mod = @import("../base/tag.zig");
 const text_field = @import("text_field.zig");
 const field_mod = @import("field.zig");
+const options = @import("options.zig");
+const Option = options.Option;
+const Value = options.Value;
+const displayOrder = options.displayOrder;
+const nearestEnabled = options.nearestEnabled;
+const positionOf = options.positionOf;
+const indexOfValue = options.indexOfValue;
+const Single = options.Single;
+const Many = options.Many;
 
 pub const Part = enum {
     root,
@@ -58,20 +67,6 @@ pub const Part = enum {
     check,
     pub const component = "select";
 };
-
-/// 一个选项（Select、以后的 Combobox、Listbox 共用，同对面的 ListboxOption）
-pub fn Option(comptime T: type) type {
-    return struct {
-        value: T,
-        label: []const u8,
-        icon: ?*const ui.Vector = null,
-        /// 文字下面的说明（小一号、次要色）
-        description: ?[]const u8 = null,
-        /// 分组名：同组的排在一起，组前有标题
-        group: ?[]const u8 = null,
-        disabled: bool = false,
-    };
-}
 
 pub const Variant = text_field.Variant;
 pub const Size = text_field.Size;
@@ -194,23 +189,6 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const Self = @This();
 
-/// 值指针 P（`*T` 或 `*?T`）里的 T
-pub fn Value(comptime P: type) type {
-    const C = @typeInfo(P).pointer.child;
-    return switch (@typeInfo(C)) {
-        .optional => |o| o.child,
-        else => C,
-    };
-}
-
-fn eql(comptime T: type, a: T, b: T) bool {
-    if (T == []const u8) return std.mem.eql(u8, a, b);
-    return std.meta.eql(a, b);
-}
-
-/// 按字母跳转：停手超过这么久（秒）重新开始攒字（同 React Aria 的 typeahead）
-const typeahead_reset = 1.0;
-
 /// 跨帧的状态（按触发框存）
 const State = struct {
     open: bool = false,
@@ -229,9 +207,7 @@ const State = struct {
     /// 上一帧的指针位置：指针动了才按悬停改高亮（同对面的 pointermove）
     pointer: [2]f32 = .{ -1, -1 },
     /// 按字母跳转攒的字
-    typed: [32]u8 = undefined,
-    typed_len: u8 = 0,
-    typed_at: f64 = 0,
+    typeahead: options.Typeahead = .{},
     /// 搜索词
     search: std.ArrayList(u8) = .empty,
     /// 上一帧列表、清空按钮、高亮的那一行的 id
@@ -250,123 +226,6 @@ const State = struct {
     }
 };
 
-/// 显示顺序：搜索词过滤后，没有分组的在前、各组按第一次出现的顺序、组内保持原顺序（同对面 list-state 的 grouped）
-fn displayOrder(comptime T: type, a: std.mem.Allocator, items: []const Option(T), query: []const u8) []usize {
-    var shown: std.ArrayList(usize) = .empty;
-    for (items, 0..) |it, i| {
-        if (query.len == 0 or std.ascii.findIgnoreCase(it.label, query) != null) shown.append(a, i) catch @panic("OOM");
-    }
-    var out = std.ArrayList(usize).initCapacity(a, shown.items.len) catch @panic("OOM");
-    for (shown.items) |i| if (items[i].group == null) out.appendAssumeCapacity(i);
-    var k: usize = 0;
-    while (k < shown.items.len) : (k += 1) {
-        const g = items[shown.items[k]].group orelse continue;
-        // 这一组第一次出现时把整组接上
-        const first = for (shown.items[0..k]) |j| {
-            if (items[j].group) |h| if (std.mem.eql(u8, g, h)) break false;
-        } else true;
-        if (!first) continue;
-        for (shown.items[k..]) |j| if (items[j].group) |h| if (std.mem.eql(u8, g, h)) out.appendAssumeCapacity(j);
-    }
-    return out.items;
-}
-
-/// 不可用的跳过：从位置 at 起朝 dir 找第一个可用的（找不到再朝反方向）
-fn nearestEnabled(comptime T: type, items: []const Option(T), order: []const usize, at: usize, dir: i2) ?usize {
-    if (order.len == 0) return null;
-    var p: isize = @intCast(@min(at, order.len - 1));
-    const d: isize = if (dir < 0) -1 else 1;
-    for (0..2) |pass| {
-        var q = p;
-        const step = if (pass == 0) d else -d;
-        while (q >= 0 and q < order.len) : (q += step) if (!items[order[@intCast(q)]].disabled) return @intCast(q);
-        p = @intCast(@min(at, order.len - 1));
-    }
-    return null;
-}
-
-fn positionOf(order: []const usize, item: ?usize) ?usize {
-    const i = item orelse return null;
-    return std.mem.findScalar(usize, order, i);
-}
-
-/// 单选的选择模型：值是 `*T` 或 `*?T`
-fn Single(comptime P: type) type {
-    return struct {
-        value: P,
-        changed: bool = false,
-        pub const T = Value(P);
-        pub const multiple = false;
-        pub const optional = @typeInfo(@typeInfo(P).pointer.child) == .optional;
-        const S = @This();
-        fn get(s: *const S) ?T {
-            return s.value.*;
-        }
-        fn count(s: *const S) usize {
-            return @intFromBool(s.get() != null);
-        }
-        fn at(s: *const S, _: usize) T {
-            return s.get().?;
-        }
-        fn isSelected(s: *const S, v: T) bool {
-            return if (s.get()) |x| eql(T, v, x) else false;
-        }
-        /// 再选已选的一项不取消（同原生 select；要清空用清空按钮）
-        fn pick(s: *S, v: T) void {
-            if (s.isSelected(v)) return;
-            s.value.* = v;
-            s.changed = true;
-        }
-        fn clear(s: *S) void {
-            if (optional and s.get() != null) {
-                s.value.* = null;
-                s.changed = true;
-            }
-        }
-        fn removeAt(_: *S, _: usize) void {}
-    };
-}
-
-/// 多选的选择模型：已选的值按选中的顺序放在调用方的列表里
-fn Many(comptime E: type) type {
-    return struct {
-        list: *std.ArrayList(E),
-        gpa: std.mem.Allocator,
-        changed: bool = false,
-        pub const T = E;
-        pub const multiple = true;
-        pub const optional = true;
-        const S = @This();
-        fn count(s: *const S) usize {
-            return s.list.items.len;
-        }
-        fn at(s: *const S, k: usize) T {
-            return s.list.items[k];
-        }
-        fn find(s: *const S, v: T) ?usize {
-            for (s.list.items, 0..) |x, k| if (eql(T, v, x)) return k;
-            return null;
-        }
-        fn isSelected(s: *const S, v: T) bool {
-            return s.find(v) != null;
-        }
-        /// 切换：已选的取消、没选的加在末尾
-        fn pick(s: *S, v: T) void {
-            if (s.find(v)) |k| _ = s.list.orderedRemove(k) else s.list.append(s.gpa, v) catch @panic("OOM");
-            s.changed = true;
-        }
-        fn clear(s: *S) void {
-            if (s.list.items.len == 0) return;
-            s.list.clearRetainingCapacity();
-            s.changed = true;
-        }
-        fn removeAt(s: *S, k: usize) void {
-            _ = s.list.orderedRemove(k);
-            s.changed = true;
-        }
-    };
-}
-
 pub fn select(g: *Gui, label: []const u8, value: anytype, items: []const Option(Value(@TypeOf(value))), o: Props) ui.Response {
     var sel: Single(@TypeOf(value)) = .{ .value = value };
     return run(g, label, &sel, items, o);
@@ -379,11 +238,6 @@ pub fn select(g: *Gui, label: []const u8, value: anytype, items: []const Option(
 pub fn multiSelect(g: *Gui, label: []const u8, list: anytype, items: []const Option(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child), o: Props) ui.Response {
     var sel: Many(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child) = .{ .list = list, .gpa = g.gpa() };
     return run(g, label, &sel, items, o);
-}
-
-fn indexOfValue(comptime T: type, items: []const Option(T), v: T) ?usize {
-    for (items, 0..) |it, i| if (eql(T, it.value, v)) return i;
-    return null;
 }
 
 /// 按宽度收起的标签：按上一帧各标签和“+N”的宽度，算这一行放得下几个（至少一个；数量变了先全排一帧量宽度）
@@ -444,7 +298,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
             st.active = if (current != null and !its[current.?].disabled) current else if (nearestEnabled(T, its, ord, if (last) ord.len else 0, if (last) -1 else 1)) |p| ord[p] else null;
             st.reveal = true;
             st.focus_search = search;
-            st.typed_len = 0;
+            st.typeahead.len = 0;
         }
     };
 
@@ -499,30 +353,13 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
             if (!focus_root and in.enter and s.active != null) picked = s.active;
         }
         // 按字母跳转（搜索框里打字是搜索）：开着时高亮；关着时单选直接选中（同原生 select），多选不动
-        if (focus_root and in.typed.len > 0 and (s.open or !Sel.multiple) and !(s.typed_len == 0 and std.mem.eql(u8, in.typed, " "))) {
-            if (now - s.typed_at > typeahead_reset) s.typed_len = 0;
-            s.typed_at = now;
-            const n = @min(in.typed.len, s.typed.len - s.typed_len);
-            @memcpy(s.typed[s.typed_len..][0..n], in.typed[0..n]);
-            s.typed_len += @intCast(n);
-            // 同一个字重复按（含只按了一个）：按这一个字从下一项开始找，在同一个字母开头的项间轮换（同原生 select）
-            const all_typed = s.typed[0..s.typed_len];
-            const repeated = n > 0 and all_typed.len % n == 0 and for (0..all_typed.len / n) |k| {
-                if (!std.mem.eql(u8, all_typed[k * n ..][0..n], in.typed[0..n])) break false;
-            } else true;
-            const word = if (repeated) all_typed[0..n] else all_typed;
+        if (focus_root and (s.open or !Sel.multiple)) {
             const cur = positionOf(order, if (s.open) s.active else first_selected);
-            const start = if (cur) |c| (if (repeated) c + 1 else c) else 0;
-            for (0..order.len) |k| {
-                const idx = order[(start + k) % order.len];
-                const it = items[idx];
-                if (!it.disabled and std.ascii.startsWithIgnoreCase(it.label, word)) {
-                    if (s.open) {
-                        s.active = idx;
-                        s.reveal = true;
-                    } else sel.pick(it.value);
-                    break;
-                }
+            if (s.typeahead.find(T, items, order, cur, in.typed, now)) |p| {
+                if (s.open) {
+                    s.active = order[p];
+                    s.reveal = true;
+                } else sel.pick(items[order[p]].value);
             }
         }
     }

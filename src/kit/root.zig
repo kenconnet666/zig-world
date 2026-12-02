@@ -73,7 +73,7 @@ pub const status_dot = @import("base/status_dot.zig");
 pub const breadcrumbs = @import("navigation/breadcrumbs.zig");
 pub const steps = @import("navigation/steps.zig");
 /// 列表类输入（Select 等）的一个选项：`kit.ListOption(T){ .value = …, .label = … }`
-pub const ListOption = select.Option;
+pub const ListOption = @import("input/options.zig").Option;
 pub const code_block = @import("base/code_block.zig");
 pub const table_of_contents = @import("navigation/table_of_contents.zig");
 /// lucide 图标（生成的，tools/gen/icons）：`ui.icon(&kit.lucide.search, .{})`
