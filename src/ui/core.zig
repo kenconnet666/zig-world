@@ -110,6 +110,8 @@ pub const Input = struct {
     focused: u64 = 0,
     /// Tab 关闭弹层时的触发器 id。焦点已经按移除弹层后的顺序前进或后退。
     tab_closed: u64 = 0,
+    /// 本帧 Tab 的前进 / 后退方向，供单元格编辑器提交后继续到相邻格。
+    tab_delta: i2 = 0,
     /// 焦点是键盘移过来的（显示焦点环；鼠标点出来的焦点只有文字输入显示，同 CSS 的 :focus-visible）
     focus_visible: bool = false,
     typed: []const u8 = "",

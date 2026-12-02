@@ -151,6 +151,7 @@ pub const Editor = struct {
     /// 上一帧有没有焦点
     focused: bool = false,
     access: enum { edit, readonly, disabled } = .edit,
+    select_on_focus: ?bool = null,
 
     pub const Frame = struct {
         focused: bool = false,
@@ -184,7 +185,9 @@ pub const Editor = struct {
         e.edit.clamp(text.items.len);
         if (f.gained) {
             // 刚拿到焦点：键盘移来的全选（同浏览器 Tab 进输入框），点出来的光标在点的地方（下面按按下处定）
-            if (in.focus_visible) {
+            const select = e.select_on_focus orelse in.focus_visible;
+            e.select_on_focus = null;
+            if (select) {
                 e.edit.anchor = 0;
                 e.edit.caret = @intCast(text.items.len);
             } else e.edit.collapse(@intCast(text.items.len));
@@ -335,6 +338,12 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
 /// 文本框的输入区这一帧有没有焦点（在 textField 之后调；调用方在失焦时提交：取色器、颜色输入的输入框）
 pub fn hasFocus(g: *Gui, r: ui.Response) bool {
     return g.state(State, r.id, .{}).editor.focused;
+}
+
+/// 把焦点交给新编辑器。在输入处理前设定选区，直接打字开始编辑时光标接在已输入的文字后。
+pub fn focusForEditing(g: *Gui, r: ui.Response, select: bool) void {
+    g.state(State, r.id, .{}).editor.select_on_focus = select;
+    g.core.focusFirstIn(r.id);
 }
 
 /// 全选文本框里的文字（在 textField 之后调；开始原地编辑时，同对面 input.select()）

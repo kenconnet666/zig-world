@@ -142,6 +142,7 @@ const ControlType = struct {
     const tree_item: i32 = 50024;
     const custom: i32 = 50025;
     const group: i32 = 50026;
+    const data_grid: i32 = 50028;
     const data_item: i32 = 50029;
     const window: i32 = 50032;
     const pane: i32 = 50033;
@@ -471,7 +472,8 @@ fn controlType(role: model.Role) i32 {
         .tabpanel => ControlType.pane,
         .tree => ControlType.tree,
         .treeitem => ControlType.tree_item,
-        .grid => ControlType.table,
+        .grid => ControlType.data_grid,
+        .table => ControlType.table,
         .row, .cell => ControlType.data_item,
         .columnheader => ControlType.header_item,
         .heading, .text, .status, .alert => ControlType.text,

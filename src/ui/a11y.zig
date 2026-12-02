@@ -125,9 +125,10 @@ const Builder = struct {
         // 文字框、数字框：值是文字、能设值、不算可点
         const editable_text = n.value_writable != null or role == .textbox or role == .spinbutton;
         if (editable_text and node.value == null) node.value = try a.dupe(u8, n.text);
+        const activatable = if (role == .cell) d.input.cursor == .text or d.input.cursor == .pointer else focusable or d.input.cursor == .pointer;
         node.actions = .{
             .focus = focusable,
-            .click = !disabled and !editable_text and (focusable or d.input.cursor == .pointer),
+            .click = !disabled and !editable_text and activatable,
             .set_value = !disabled and (n.value_writable orelse editable_text),
             .set_expanded = !disabled and d.a11y.expanded != .unset,
         };

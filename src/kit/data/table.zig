@@ -45,7 +45,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .layout = .{ .tracks = .auto, .width = .fill, .min_width = .none, .overflow = .clip },
         .look = .{ .foreground = .text },
         .text = .{ .line_height = .normal },
-        .a11y = .{ .role = .grid },
+        .a11y = .{ .role = .table },
     } },
     .variants = .{
         .variant = .{

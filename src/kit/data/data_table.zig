@@ -28,6 +28,8 @@ pub const Look = struct {};
 pub const Column = struct {
     title: []const u8,
     sortable: bool = false,
+    /// 可编辑表格里的这一列可进入编辑；只读入口始终只展示。
+    editable: bool = false,
     width: ui.Size = .auto,
     /// 指定逻辑像素时覆盖尺寸档位。
     width_px: ?f32 = null,
@@ -72,6 +74,8 @@ fn columnSize(col: Column) ui.KitDiv {
     return d;
 }
 
+pub const CellChange = @import("table_edit.zig").Change;
+
 /// 按行类型生成的组件
 pub fn Table(comptime Row: type) type {
     return struct {
@@ -113,17 +117,30 @@ fn SortCache(comptime Row: type) type {
 }
 
 pub fn dataTable(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: Table(Row).Props) ui.Response {
+    return render(g, Row, label, rows, o, {});
+}
+
+/// key_field 指定稳定且唯一的行键。change 只在提交的那一帧有效；调用方校验后写回自己的集合。
+pub fn editableDataTable(g: *Gui, comptime Row: type, comptime key_field: std.meta.FieldEnum(Row), label: []const u8, rows: []const Row, o: Table(Row).Props) @import("table_edit.zig").Result(Row, key_field) {
+    var edit: @import("table_edit.zig").Driver(Row, key_field) = .{};
+    const response = render(g, Row, label, rows, o, &edit);
+    return .{ .response = response, .change = edit.change };
+}
+
+fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: Table(Row).Props, edit: anytype) ui.Response {
+    const editable = @TypeOf(edit) != void;
     const C = Table(Row);
     const F = std.meta.FieldEnum(Row);
     const m = g.resolve(C, o);
     const el = g.open(C, label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     defer el.close();
     const columns = m.columns orelse Columns(Row){};
+    if (editable) edit.bind(g, el.id(), rows, columns);
     const sort = m.sort orelse g.state(Sort(Row), el.id(), .{});
     const size = m.row_height orelse 28;
     const row_height = if (std.math.isFinite(size) and size > 0) size else 28;
     const viewport = @max(0, m.viewport orelse 560);
-    el.patchRoot(&.{ .a11y = .{ .label = label } });
+    el.patchRoot(&.{ .a11y = .{ .label = label, .role = if (editable) .grid else .table } });
 
     const header = el.child(.header, "");
     inline for (@typeInfo(F).@"enum".field_names) |name| {
@@ -157,24 +174,36 @@ pub fn dataTable(g: *Gui, comptime Row: type, label: []const u8, rows: []const R
     const order = if (sort.by != null) sortedIndices(Row, g, el.id(), rows, sort.*, m.data_version) else null;
     const body = el.childWith(.body, "", &.{ .raw = .{ .max_height_px = viewport } });
     defer body.close();
-    @import("../layout/scroll_area.zig").keyboardScroll(g, body, 1);
+    if (!editable) @import("../layout/scroll_area.zig").keyboardScroll(g, body, 1);
     const scale = g.core.media.scale;
     const visible = if (g.core.lastRect(body.id())) |r| r[3] / scale else viewport;
+    if (editable) {
+        edit.body = body.id();
+        edit.order = order;
+        edit.row_height = row_height;
+        edit.viewport = visible;
+    }
     const range = @import("virtual_list.zig").fixedRange(rows.len, row_height, visible, g.core.scrollOffset(body.id())[1] / scale, 2);
     if (range.start > 0) body.leafWith(.spacer_before, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(range.start)) } });
     for (range.start..range.stop) |i| {
         const index = if (order) |indices| indices[i] else @as(u32, @intCast(i));
         const r = &rows[index];
-        _ = g.key(index);
+        if (editable) {
+            _ = g.key(@typeInfo(@TypeOf(edit)).pointer.child.keyOf(r));
+        } else {
+            _ = g.key(index);
+        }
         const row = body.childWith(.row, "", &.{ .layout = .{ .shrink = .off }, .raw = .{ .height_px = row_height } });
         defer row.close();
         inline for (@typeInfo(F).@"enum".field_names) |name| {
             if (@field(columns, name)) |col| {
                 _ = g.key(@backingInt(@field(F, name)));
-                row.leafWith(.cell, cellText(g, @field(r, name)), &columnSize(col));
+                const shown = cellText(g, @field(r, name));
+                if (editable) edit.cell(g, row, r, i, @field(F, name), col, shown, columnSize(col)) else row.leafWith(.cell, shown, &columnSize(col));
             }
         }
     }
+    if (editable) edit.finish(g, body.index);
     if (range.stop < rows.len) body.leafWith(.spacer_after, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(rows.len - range.stop)) } });
     return el.response();
 }
@@ -232,6 +261,130 @@ test "数据表：虚拟滚到末行、缩短和原地改值，表头与数据�
     try std.testing.expect(h.find(.{ .component = "data_table", .part = "empty" }) != null);
 }
 
+test "受控数据表：提交返回稳定行键和类型化字段，拒绝、取消和非法输入保留原值" {
+    const kit = @import("../root.zig");
+    const R = struct { key: []const u8, name: []const u8, qty: u16 };
+    const D = struct {
+        rows: [2]R = .{ .{ .key = "b", .name = "支架", .qty = 7 }, .{ .key = "a", .name = "导轨", .qty = 3 } },
+        order: Sort(R) = .{},
+        submitted: usize = 0,
+        accepted: usize = 0,
+        last_key: [1]u8 = .{'?'},
+        fn build(g: *Gui, d: *@This()) void {
+            const result = g.editableDataTable(R, .key, "采购明细", &d.rows, .{
+                .columns = .{ .name = .{ .title = "名称" }, .qty = .{ .title = "数量", .editable = true, .sortable = true } },
+                .sort = &d.order,
+            });
+            if (result.change) |change| {
+                std.testing.expectEqual(std.meta.FieldEnum(R).qty, change.column()) catch unreachable;
+                d.last_key[0] = change.row_key[0];
+                d.submitted += 1;
+                if (change.value.qty <= 10) {
+                    for (&d.rows) |*r| if (std.mem.eql(u8, r.key, change.row_key)) {
+                        r.qty = change.value.qty;
+                        break;
+                    };
+                    d.accepted += 1;
+                }
+            }
+            _ = g.button("结束", .{});
+        }
+    };
+    const Helpers = struct {
+        fn start(h: anytype, shown: []const u8, value: []const u8) !void {
+            const cell = try h.get(.{ .component = "data_table", .part = "cell", .text = shown });
+            try h.frameWith(.{ .focus = cell.id() });
+            try h.press(.f2);
+            try h.frame();
+            try h.frame();
+            try h.press(.select_all);
+            try h.typeText(value);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    try Helpers.start(&h, "7", "9");
+    d.order = .{ .by = .qty };
+    try h.frame();
+    try h.press(.enter);
+    try std.testing.expectEqualStrings("b", &d.last_key);
+    try std.testing.expectEqual(@as(u16, 9), d.rows[0].qty);
+    try h.frame();
+    try Helpers.start(&h, "9", "11");
+    try h.press(.enter);
+    try h.frame();
+    try std.testing.expectEqual(@as(usize, 2), d.submitted);
+    try std.testing.expectEqual(@as(usize, 1), d.accepted);
+    try std.testing.expectEqual(@as(u16, 9), d.rows[0].qty);
+    try Helpers.start(&h, "9", "wrong");
+    try h.press(.enter);
+    try h.frame();
+    try std.testing.expectEqual(ui.Switch.on, (try h.get(.{ .role = .textbox })).node.props.a11y.invalid);
+    try h.press(.escape);
+    try h.frame();
+    try std.testing.expect(h.find(.{ .role = .textbox }) == null);
+    try std.testing.expectEqual(@as(usize, 2), d.submitted);
+    try Helpers.start(&h, "3", "5");
+    try h.press(.tab);
+    try h.frame();
+    try h.frame();
+    try std.testing.expectEqual(@as(u16, 5), d.rows[1].qty);
+    try std.testing.expectEqualStrings("支架", h.focused().?.node.text);
+
+    // 第一段提交文字就在格上，第二段在刚获得焦点的编辑器里，不能覆盖第一段。
+    const qty_cell = (try h.get(.{ .component = "data_table", .part = "cell", .text = "9" })).id();
+    try h.frameWith(.{ .focus = qty_cell });
+    try h.typeText("1");
+    try h.typeText("0");
+    try h.press(.enter);
+    try h.frame();
+    try h.frame();
+    try std.testing.expectEqual(@as(u16, 10), d.rows[0].qty);
+    try std.testing.expectEqual(qty_cell, h.focused().?.id());
+    const before = d.submitted;
+    try h.press(.f2);
+    try h.frame();
+    d.rows[0].qty = 6;
+    try h.frame();
+    try h.press(.enter);
+    try std.testing.expectEqual(before, d.submitted);
+    try std.testing.expectEqual(@as(u16, 6), d.rows[0].qty);
+    try h.frame();
+    try h.frameWith(.{ .activate = qty_cell });
+    try h.frame();
+    try std.testing.expect(h.find(.{ .role = .textbox }) != null);
+}
+
+test "可空文字格：直接输入保留连续字符，提交空值带原行键，行数据仍由调用方持有" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, note: ?[]const u8 };
+    const D = struct {
+        rows: [1]R = .{.{ .id = 22, .note = "已有备注" }},
+        cleared: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            const result = g.editableDataTable(R, .id, "备注", &d.rows, .{
+                .columns = .{ .note = .{ .title = "备注", .editable = true, .sortable = true } },
+            });
+            if (result.change) |change| d.cleared = change.row_key == 22 and change.column() == .note and change.value.note == null;
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    try h.doubleClick(.{ .component = "data_table", .part = "cell", .text = "已有备注" });
+    try h.frame();
+    try h.press(.select_all);
+    try h.press(.backspace);
+    try h.press(.enter);
+    try std.testing.expect(d.cleared);
+    try std.testing.expectEqualStrings("已有备注", d.rows[0].note.?);
+}
+
 test "排序：同一文字缓冲原地改写后重新排列，相同值保持原行序，数据版本可显式失效" {
     const kit = @import("../root.zig");
     const R = struct { title: []const u8 };
@@ -253,11 +406,12 @@ test "排序：同一文字缓冲原地改写后重新排列，相同值保持�
 
 fn cellText(g: *Gui, v: anytype) []const u8 {
     const T = @TypeOf(v);
-    if (T == []const u8) return v;
+    if (T == []const u8 or T == []u8) return v;
     return switch (@typeInfo(T)) {
         .int, .float => g.fmt("{d}", .{v}),
         .@"enum" => @tagName(v),
         .bool => if (v) "是" else "否",
+        .optional => if (v) |value| cellText(g, value) else "—",
         else => @compileError("数据表不会显示 " ++ @typeName(T)),
     };
 }
@@ -270,10 +424,7 @@ fn sortedIndices(comptime Row: type, g: *Gui, id: u64, rows: []const Row, sort: 
         switch (sort.by.?) {
             inline else => |f| for (rows) |*row| {
                 const val = @field(row, @tagName(f));
-                if (@TypeOf(val) == []const u8) {
-                    hash.update(std.mem.asBytes(&val.len));
-                    hash.update(val);
-                } else hash.update(std.mem.asBytes(&val));
+                hashValue(&hash, val);
             },
         }
         break :blk hash.final();
@@ -301,11 +452,24 @@ fn sortedIndices(comptime Row: type, g: *Gui, id: u64, rows: []const Row, sort: 
     return cache.indices.items;
 }
 
-fn compare(a: anytype, b: @TypeOf(a)) std.math.Order {
+fn hashValue(hash: *std.hash.Wyhash, value: anytype) void {
+    const T = @TypeOf(value);
+    if (T == []const u8 or T == []u8) {
+        hash.update(std.mem.asBytes(&value.len));
+        hash.update(value);
+    } else if (@typeInfo(T) == .optional) {
+        hash.update(if (value != null) "\x01" else "\x00");
+        if (value) |v| hashValue(hash, v);
+    } else hash.update(std.mem.asBytes(&value));
+}
+
+pub fn compare(a: anytype, b: @TypeOf(a)) std.math.Order {
     const T = @TypeOf(a);
-    if (T == []const u8) return std.mem.order(u8, a, b);
+    if (T == []const u8 or T == []u8) return std.mem.order(u8, a, b);
     return switch (@typeInfo(T)) {
-        .int, .float => std.math.order(a, b),
+        .int => std.math.order(a, b),
+        .float => if (std.math.isNan(a)) (if (std.math.isNan(b)) .eq else .gt) else if (std.math.isNan(b)) .lt else std.math.order(a, b),
+        .optional => if (a) |left| (if (b) |right| compare(left, right) else .lt) else (if (b == null) .eq else .gt),
         .@"enum" => std.math.order(@backingInt(a), @backingInt(b)),
         .bool => std.math.order(@intFromBool(a), @intFromBool(b)),
         else => @compileError("不能按 " ++ @typeName(T) ++ " 排序"),
