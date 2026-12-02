@@ -154,7 +154,7 @@ pub const Interaction = struct {
         if (s.drag) |d| {
             if (p.down) {
                 const at = if (d.axis == .y) p.y else p.x;
-                core.scrollTo(d.id, @intFromEnum(d.axis), d.start_offset + (at - d.start_pointer) * d.ratio);
+                core.scrollTo(d.id, @backingInt(d.axis), d.start_offset + (at - d.start_pointer) * d.ratio);
             } else s.drag = null;
         }
         const bar = if (arranged) |*a| scrollbar.hit(core, a, .{ p.x, p.y }) else null;
@@ -233,14 +233,14 @@ pub const Interaction = struct {
             // 按在滑块上开始拖；按在轨道空白处朝那边翻 0.9 屏（焦点和按下状态不变）
             const b = bar.?;
             const id = core.nodes.items[b.index].id;
-            const off = core.scrollOffset(id)[@intFromEnum(b.axis)];
+            const off = core.scrollOffset(id)[@backingInt(b.axis)];
             const at = if (b.axis == .y) p.y else p.x;
             if (scrollbar.inside(b.g.thumb, .{ p.x, p.y })) {
                 s.drag = .{ .id = id, .axis = b.axis, .start_pointer = at, .start_offset = off, .ratio = b.g.ratio };
             } else {
                 const thumb_start = if (b.axis == .y) b.g.thumb.y else b.g.thumb.x;
                 const page = (if (at < thumb_start) -b.g.view else b.g.view) * 0.9;
-                core.scrollTo(id, @intFromEnum(b.axis), off + page);
+                core.scrollTo(id, @backingInt(b.axis), off + page);
             }
         }
         if (press_started) {
