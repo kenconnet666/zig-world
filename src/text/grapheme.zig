@@ -45,6 +45,67 @@ pub const Graphemes = struct {
     bytes: []const u8,
     index: usize = 0,
 
+    /// 将任意字节偏移吸附到左边的字素边界。常见字符只看相邻码点，旗帜、连写等按规则向前补足上下文。
+    pub fn floor(bytes: []const u8, offset: usize) usize {
+        if (offset >= bytes.len) return bytes.len;
+        var i = offset;
+        while (i > 0 and (bytes[i] & 0xc0) == 0x80) i -= 1;
+        while (i > 0 and !boundaryAt(bytes, i)) i = scalarBefore(bytes, i);
+        return i;
+    }
+
+    pub fn ceil(bytes: []const u8, offset: usize) usize {
+        const start = floor(bytes, offset);
+        if (start >= offset or start == bytes.len) return start;
+        var it: Graphemes = .{ .bytes = bytes, .index = start };
+        _ = it.next();
+        return it.index;
+    }
+
+    fn scalarBefore(bytes: []const u8, index: usize) usize {
+        var i = index - 1;
+        while (i > 0 and (bytes[i] & 0xc0) == 0x80) i -= 1;
+        return i;
+    }
+
+    fn at(bytes: []const u8, i: usize) Property {
+        var chars: std.unicode.Utf8Iterator = .{ .bytes = bytes, .i = i };
+        return property(chars.nextCodepoint().?);
+    }
+
+    fn boundaryAt(bytes: []const u8, i: usize) bool {
+        if (bytes[i - 1] < 128 and bytes[i] < 128) return bytes[i - 1] != '\r' or bytes[i] != '\n';
+        var prev = scalarBefore(bytes, i);
+        const left = at(bytes, prev);
+        const right = at(bytes, i);
+        var s: Context = .{};
+        s.accept(left);
+        if (right.kind == .Regional_Indicator and left.kind == .Regional_Indicator) {
+            while (prev > 0) {
+                prev = scalarBefore(bytes, prev);
+                if (at(bytes, prev).kind != .Regional_Indicator) break;
+                s.odd_regional = !s.odd_regional;
+            }
+        } else if (right.pictographic and left.kind == .ZWJ) {
+            while (prev > 0) {
+                prev = scalarBefore(bytes, prev);
+                const p = at(bytes, prev);
+                if (p.kind == .Extend) continue;
+                s.pictograph_zwj = p.pictographic;
+                break;
+            }
+        } else if (right.indic == .Consonant and left.indic == .Extend) {
+            while (prev > 0) {
+                prev = scalarBefore(bytes, prev);
+                const p = at(bytes, prev);
+                if (p.indic == .Extend) continue;
+                s.indic_linker = p.indic == .Linker;
+                break;
+            }
+        }
+        return !s.joins(right);
+    }
+
     pub fn next(it: *Graphemes) ?[]const u8 {
         if (it.index == it.bytes.len) return null;
         const start = it.index;
@@ -91,9 +152,15 @@ test "扩展字素簇：逐条核对 Unicode 18 官方边界用例" {
         }
         var it: Graphemes = .{ .bytes = text.items };
         for (boundaries.items) |end| {
+            const start = it.index;
             try std.testing.expect(it.next() != null);
             try std.testing.expectEqual(end, it.index);
+            for (start..end) |i| {
+                try std.testing.expectEqual(start, Graphemes.floor(text.items, i));
+                try std.testing.expectEqual(if (i == start) start else end, Graphemes.ceil(text.items, i));
+            }
         }
+        try std.testing.expectEqual(text.items.len, Graphemes.floor(text.items, text.items.len));
         try std.testing.expect(it.next() == null);
         count += 1;
     }

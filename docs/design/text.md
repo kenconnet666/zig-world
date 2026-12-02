@@ -10,7 +10,7 @@ plan.md Z4 原定：OpenType 解析自己写（参考 fontations）；整形移�
 
 ## 已接入的字素分段
 
-`zig build gen-unicode` 从仓库内 Unicode 18.0.0 的 Grapheme_Cluster_Break、Indic_Conjunct_Break 与 Extended_Pictographic 属性生成两级查询表。111 个不同的页加页索引共 32768 字节。`text.Graphemes` 顺序返回借用的 UTF-8 切片，执行扩展字素簇规则，包括 CRLF、组合音标、区域指示符、表情 ZWJ 序列和 Unicode 18 修订的 GB9c。官方 GraphemeBreakTest 的 853 条边界用例由 `zig build test-text` 逐条核对。[Unicode 文本分段规范](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules)
+`zig build gen-unicode` 从仓库内 Unicode 18.0.0 的 Grapheme_Cluster_Break、Indic_Conjunct_Break 与 Extended_Pictographic 属性生成两级查询表。111 个不同的页加页索引共 32768 字节。`text.Graphemes` 顺序返回借用的 UTF-8 切片，执行扩展字素簇规则，包括 CRLF、组合音标、区域指示符、表情 ZWJ 序列和 Unicode 18 修订的 GB9c。`Graphemes.floor` 和 `ceil` 将任意 UTF-8 字节偏移吸附到两侧的字素边界，单行与多行编辑共用。`zig build test-text` 遍历官方 GraphemeBreakTest 的 853 条用例，同时核对每个字素内各字节的正向与反向定位。[Unicode 文本分段规范](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules)
 
 界面文字叶子的 `text.truncate = .on` 按单行量尺寸，绘制时在字素簇边界保留放得下的最长前缀，再绘制省略号并按内容盒裁剪。读屏快照保留原文，可编辑文字保留光标定位。完整整形、双向排版和多行截断仍待实现。
 
