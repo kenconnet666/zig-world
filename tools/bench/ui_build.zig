@@ -3,6 +3,7 @@
 //!
 //!   zig build bench-ui -Doptimize=ReleaseFast [-- --check]
 //!
+//! `--profile <场景>` 只把这个场景的构建 + 排版连着跑 5 秒（给 VTune 采样）。
 //! `--check` 按 plan.md §2 的指标做回归：构建 + 排版超过 0.3 ms × max(节点数, 1000) / 1000、或界面稳定时每帧有堆分配就失败（退出码 1）。
 //! 一万行不虚拟化的文字是压力场景，超出指标的规模，不按时间指标检查（自己定的）。
 const std = @import("std");
@@ -153,9 +154,31 @@ pub fn main(init: std.process.Init) !void {
     defer for (&state.text) |*t| t.deinit(gpa);
 
     var check = false;
-    for (try init.minimal.args.toSlice(init.arena.allocator())) |a| if (std.mem.eql(u8, a, "--check")) {
-        check = true;
-    };
+    var profile: ?[]const u8 = null;
+    const argv = try init.minimal.args.toSlice(init.arena.allocator());
+    for (argv, 0..) |a, i| {
+        if (std.mem.eql(u8, a, "--check")) check = true;
+        if (std.mem.eql(u8, a, "--profile") and i + 1 < argv.len) profile = argv[i + 1];
+    }
+    if (profile) |name| {
+        for (scenarios) |s| if (std.mem.eql(u8, s.name, name)) {
+            var u = kit.Gui.init(gpa, &kit.default_theme, &kit.zh_cn);
+            defer u.deinit();
+            const metrics: ui.Metrics = .{ .scale = 1.5 };
+            const t0 = std.Io.Clock.awake.now(io);
+            var frames: usize = 0;
+            while (t0.untilNow(io, .awake).nanoseconds < 5 * std.time.ns_per_s) : (frames += 1) {
+                u.beginFrame(.{});
+                s.build(&u, &state);
+                u.endFrame();
+                _ = try ui.arrange(&u.core, .{ .width = 1600, .height = 1000 }, &metrics, ui.FixedText.backend);
+            }
+            std.debug.print("{s}: {d} 帧，每帧 {d:.3} ms\n", .{ name, frames, 5000.0 / @as(f64, @floatFromInt(frames)) });
+            return;
+        };
+        std.debug.print("没有场景 {s}\n", .{name});
+        return;
+    }
     var failures: usize = 0;
     std.debug.print("界面基准（中位数，200 帧；要加 -Doptimize=ReleaseFast）\n", .{});
     std.debug.print("{s:<20} {s:>7} {s:>10} {s:>10} {s:>12} {s:>14} {s:>12} {s:>10}\n", .{ "场景", "节点", "构建 ms", "分配/帧", "每节点 ns", "构建+排版 ms", "每千节点 ms", "稳定分配" });
