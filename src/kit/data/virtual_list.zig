@@ -244,6 +244,15 @@ fn rowIndex(index: f32, count: usize) usize {
     return if (index >= @as(f32, @floatFromInt(count))) count else @intFromFloat(index);
 }
 
+/// 列表和数据表共用的定长区间，stop 不包含在内。滚动的物理坐标由调用方换为逻辑像素。
+pub fn fixedRange(count: usize, extent: f32, viewport: f32, scroll: f32, overscan: usize) struct { start: usize, stop: usize } {
+    const total = @as(f32, @floatFromInt(count)) * extent;
+    const offset = std.math.clamp(scroll, 0, @max(0, total - viewport));
+    const first = rowIndex(@floor(offset / extent), count);
+    const last = rowIndex(@ceil((offset + viewport) / extent), count);
+    return .{ .start = first -| overscan, .stop = @min(count, last +| overscan) };
+}
+
 pub fn virtualList(g: *Gui, label: []const u8, count: usize, o: Props) VirtualList {
     return open(g, label, count, null, o);
 }
@@ -274,14 +283,9 @@ fn open(g: *Gui, label: []const u8, count: usize, measured: ?*MeasuredState, o: 
         if (start > 0) el.leafWith(.spacer_before, "", &sized(axis, @floatCast(s.sizes.offset(start))));
         return .{ .el = el, .next_index = start, .end_index = stop, .count = count, .row_height = s.sizes.estimate, .measured = s, .viewport = viewport, .axis = axis };
     }
-    const total = @as(f32, @floatFromInt(count)) * row_height;
-    const offset = std.math.clamp(g.core.scrollOffset(el.id())[axis] / scale, 0, @max(0, total - viewport));
-    const first = rowIndex(@floor(offset / row_height), count);
-    const last = rowIndex(@ceil((offset + viewport) / row_height), count);
-    const start = first -| overscan;
-    const stop = @min(count, last +| overscan);
-    if (start > 0) el.leafWith(.spacer_before, "", &sized(axis, @as(f32, @floatFromInt(start)) * row_height));
-    return .{ .el = el, .next_index = start, .end_index = stop, .count = count, .row_height = row_height, .viewport = viewport, .axis = axis };
+    const range = fixedRange(count, row_height, viewport, g.core.scrollOffset(el.id())[axis] / scale, overscan);
+    if (range.start > 0) el.leafWith(.spacer_before, "", &sized(axis, @as(f32, @floatFromInt(range.start)) * row_height));
+    return .{ .el = el, .next_index = range.start, .end_index = range.stop, .count = count, .row_height = row_height, .viewport = viewport, .axis = axis };
 }
 
 test "变高虚拟列表：两倍缩放、按键跳转、前插和改高度保持首行，卸下再挂回恢复位置" {

@@ -136,6 +136,7 @@ const scenarios = [_]Scenario{
             _ = u.dataTable(Entity, "实体", s.entities, .{
                 .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true } },
                 .sort = &s.sort,
+                .data_version = 0, // 这个场景的行在初始化后保持固定。
                 .viewport = 900,
             });
         }

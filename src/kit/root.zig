@@ -567,6 +567,7 @@ test {
     _ = kbd;
     _ = code;
     _ = table;
+    _ = data_table;
     _ = tooltip;
     _ = popover;
     _ = hover_card;
