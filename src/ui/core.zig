@@ -65,6 +65,21 @@ pub const Node = struct {
 
 pub const no_parent = std.math.maxInt(u32);
 
+test "字符串键：字面量与不同缓冲里的同一内容共享状态，原地改名得到新标识" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var a = [_]u8{ 'a', 'b' };
+    var b = [_]u8{ 'a', 'b' };
+    const left: []const u8 = &a;
+    const right: []const u8 = &b;
+    const id = c.key(left).scopeId(0);
+    try std.testing.expectEqual(id, c.key("ab").scopeId(0));
+    try std.testing.expectEqual(id, c.key(right).scopeId(0));
+    b[0] = 'c';
+    try std.testing.expect(id != c.key(right).scopeId(0));
+    try std.testing.expect(c.key(left.ptr).scopeId(0) != c.key(right.ptr).scopeId(0));
+}
+
 /// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）
 pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false };
 
@@ -784,7 +799,19 @@ pub const Core = struct {
     pub fn key(ui: *Core, k: anytype) *Core {
         // 字面量（comptime_int）按 u64 算
         const v = if (@TypeOf(k) == comptime_int) @as(u64, k) else k;
-        ui.next_key = std.hash.Wyhash.hash(0x9e37, std.mem.asBytes(&v));
+        const text_key = comptime switch (@typeInfo(@TypeOf(v))) {
+            .pointer => |p| switch (p.size) {
+                .slice => p.child == u8,
+                .one => switch (@typeInfo(p.child)) {
+                    .array => |a| a.child == u8,
+                    else => false,
+                },
+                else => false,
+            },
+            else => false,
+        };
+        // 文字的地址可以逐帧变化。需要按对象地址区分时传指针本身（例如 slice.ptr）。
+        ui.next_key = std.hash.Wyhash.hash(0x9e37, if (text_key) v else std.mem.asBytes(&v));
         return ui;
     }
 
