@@ -1,6 +1,6 @@
 //! 只用偏移表示的空间里的分配器（不碰真实内存）：切 GPU 的大块显存、描述符表、环形缓冲。
 //! 移植自 WorldEngine（C#）`Core/Collections/OffsetAllocator.cs`，它改写自 Sebastian Aaltonen 的 OffsetAllocator
-//! （https://github.com/sebbbi/OffsetAllocator，MIT 许可，(C) Sebastian Aaltonen 2023）。算法原样保留：
+//! （https://github.com/sebbbi/OffsetAllocator，MIT 许可，(C) Sebastian Aaltonen 2023）。沿用它的分桶和合并算法；查找从请求所在桶的表头开始，以便用足整块空间：
 //! 两级位图 + 256 个按"小浮点数"分级的空闲桶，分配和释放都是 O(1)，释放时和相邻的空闲块合并。
 //!
 //! 每块空闲空间按大小放进 256 个桶之一，桶的边界是 3 位尾数的小浮点数，所以每个桶里块的大小差不超过 12.5%。
@@ -74,9 +74,10 @@ pub const OffsetAllocator = struct {
     pub fn alloc(a: *OffsetAllocator, size: u32) ?Allocation {
         std.debug.assert(size > 0);
         if (a.free_offset == unused) return null; // 节点用完了
-        // 向上取整到桶号，保证桶里的块都放得下；接近 4 GiB 的请求向上取整会越界
-        // @min 会把结果收窄成 u8，显式写 u32
-        const min_bin_index: u32 = @min(smallFloatRoundUp(size), leaf_bin_count - 1);
+        // 空闲块按大小向下分桶。先试同桶的表头，放不下才去更大的桶；两次查找都是 O(1)。
+        var min_bin_index = smallFloatRoundDown(size);
+        const head = a.bin_indices[min_bin_index];
+        if (head != unused and a.nodes[head].data_size < size) min_bin_index += 1;
         const min_top = min_bin_index >> top_bins_index_shift;
         const min_leaf = min_bin_index & leaf_bins_index_mask;
         var top = min_top;
@@ -92,7 +93,7 @@ pub const OffsetAllocator = struct {
         const node_index = a.bin_indices[bin_index];
         const node = &a.nodes[node_index];
         const total = node.data_size;
-        if (total < size) return null; // 只在最大的桶被截断时发生
+        std.debug.assert(total >= size);
         node.data_size = size;
         node.used = true;
         a.bin_indices[bin_index] = node.bin_list_next;
@@ -215,16 +216,6 @@ const mantissa_bits = 3;
 const mantissa_value: u32 = 1 << mantissa_bits;
 const mantissa_mask: u32 = mantissa_value - 1;
 
-fn smallFloatRoundUp(size: u32) u32 {
-    if (size < mantissa_value) return size; // 非规格化：0..7 原样
-    const highest: u32 = 31 - @clz(size);
-    const start = highest - mantissa_bits;
-    const exponent = start + 1;
-    var mantissa = (size >> @intCast(start)) & mantissa_mask;
-    if (size & ((@as(u32, 1) << @intCast(start)) - 1) != 0) mantissa += 1;
-    return (exponent << mantissa_bits) + mantissa; // 用 + 让尾数进位到指数
-}
-
 fn smallFloatRoundDown(size: u32) u32 {
     if (size < mantissa_value) return size;
     const highest: u32 = 31 - @clz(size);
@@ -242,19 +233,19 @@ fn smallFloatToUint(v: u32) u32 {
 
 const testing = std.testing;
 
-test "小浮点数：向上 / 向下取整和反变换（对照上游的测试数据）" {
+test "小浮点数：桶下界不超过块大小，下一桶能容纳请求" {
     // 上游 offsetAllocatorTests.cpp 的 "numbers" 用例
     const precise = [_]u32{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40 };
     for (precise) |i| {
         // 0..15 可以精确表示
-        if (i < 16) try testing.expectEqual(i, smallFloatToUint(smallFloatRoundUp(i)));
-        try testing.expect(smallFloatToUint(smallFloatRoundUp(i)) >= i);
-        try testing.expect(smallFloatToUint(smallFloatRoundDown(i)) <= i);
+        const bin = smallFloatRoundDown(i);
+        if (i < 16) try testing.expectEqual(i, smallFloatToUint(bin));
+        try testing.expect(smallFloatToUint(bin) <= i);
+        try testing.expect(smallFloatToUint(bin + 1) > i);
     }
     // 2 的幂精确
     var p: u32 = 1;
     while (p < (1 << 30)) : (p <<= 1) {
-        try testing.expectEqual(p, smallFloatToUint(smallFloatRoundUp(p)));
         try testing.expectEqual(p, smallFloatToUint(smallFloatRoundDown(p)));
     }
 }
@@ -281,6 +272,32 @@ test "分配器：简单分配释放、合并回一整块、空间不够返回 n
     a.free(d);
     try testing.expectEqual(a.size, a.free_storage);
     try testing.expectEqual(null, a.alloc(a.size + 1));
+}
+
+test "分配器：能用整块未对齐桶边界的空间，较小的块不会被错配" {
+    for ([_]u32{ 17, 19, 1023, std.math.maxInt(u32) }) |size| {
+        var a = try OffsetAllocator.init(testing.allocator, size, 4);
+        defer a.deinit(testing.allocator);
+        if (size < std.math.maxInt(u32)) try testing.expect(a.alloc(size + 1) == null);
+        const whole = a.alloc(size) orelse return error.TestExpectedEqual;
+        try testing.expectEqual(size, a.allocationSize(whole));
+        try testing.expectEqual(0, a.free_storage);
+        a.free(whole);
+        try testing.expectEqual(size, a.free_storage);
+    }
+}
+
+test "分配器：同桶表头不够大时，继续从更大的桶分配" {
+    var a = try OffsetAllocator.init(testing.allocator, 96, 4);
+    defer a.deinit(testing.allocator);
+    const first = a.alloc(33).?;
+    const fence = a.alloc(1).?;
+    a.free(first);
+    const next = a.alloc(35).?;
+    try testing.expectEqual(34, next.offset);
+    a.free(fence);
+    a.free(next);
+    try testing.expectEqual(a.size, a.free_storage);
 }
 
 test "分配器：随机分配释放，空闲总量守恒、没有重叠，全部释放后回到一整块" {
