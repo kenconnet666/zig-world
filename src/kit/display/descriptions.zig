@@ -7,6 +7,7 @@
 //!   d.text("信用代码", code, .{ .copyable = true });                     值后面放复制按钮
 //!   { const v = d.item("状态", .{}); defer v.end(); _ = g.badge("已发货", .{}); }   值是任意内容
 //!   d.text("收货地址", address, .{ .span = 3 });                         跨列
+//!   { var l = d.labeled("Ctrl+K", .{}); g.kbd("Ctrl", .{}); const v = l.value(); defer v.end(); ... }   标签也是任意内容（名称只给读屏）
 //!
 //! columns 分栏，0 时按宽度自己定（每栏不窄于 min_item_width，最多 max_columns 栏）；容器窄于 32em（512 逻辑像素）时
 //! 排成一列。跨列按算出的栏数封顶。外观同对面：标签次要色、值正文色；栏间距 xl、行间距 md；横排时标签和值间距 md、
@@ -149,9 +150,33 @@ pub const Descriptions = struct {
         return .{ .el = v, .item = it };
     }
 
+    /// 标签是任意内容（键帽、图标）：先在返回的作用域里写标签，再 `value()` 开值；name 是读屏念的名称
+    pub fn labeled(d: *Descriptions, name: []const u8, o: Item) Label {
+        const g = d.g;
+        d.count += 1;
+        _ = g.core.key(@as(u64, d.count));
+        const it = d.el.child(.item, name);
+        it.patchRoot(&.{ .a11y = .{ .label = name } });
+        const span = @min(@max(o.span, 1), d.columns);
+        if (span > 1) it.patchRoot(&.{ .layout = .{ .span = @enumFromInt(span) } });
+        return .{ .d = d, .item = it, .label = d.el.childWith(.label, "", &.{ .layout = .{ .direction = .row, .wrap = .on, .align_items = .center } }) };
+    }
+
     pub fn end(d: Descriptions) void {
         d.list.close();
         d.el.close();
+    }
+};
+
+/// 写着标签的一项：写完标签 `value()` 开值
+pub const Label = struct {
+    d: *Descriptions,
+    item: ui.El(Self),
+    label: ui.El(Self),
+
+    pub fn value(l: Label) Value {
+        l.label.close();
+        return .{ .el = l.d.el.child(.value, ""), .item = l.item };
     }
 };
 

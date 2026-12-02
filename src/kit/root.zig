@@ -15,6 +15,9 @@ pub const animated_number = @import("display/animated_number.zig");
 pub const stat = @import("display/stat.zig");
 pub const timeline = @import("display/timeline.zig");
 pub const virtual_list = @import("data/virtual_list.zig");
+pub const tree = @import("data/tree.zig");
+/// 树的状态（展开、选中、勾选、加载中的 key）：调用方持有
+pub const TreeState = tree.TreeState;
 pub const data_table = @import("data/data_table.zig");
 pub const property_grid = @import("data/property_grid.zig");
 pub const text = @import("base/text.zig");
@@ -77,7 +80,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar, breadcrumbs, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, textarea, textarea.Count, number_field, toggle_group, toolbar, breadcrumbs, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -88,7 +91,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -136,6 +139,8 @@ pub const zh_cn: Lang = .init(.{
     .avatar_more_suffix = " 人",
     .indicator_count_suffix = " 条新消息",
     .indicator_dot = "有新消息",
+    .tree_empty = "暂无数据",
+    .tree_no_match = "没有匹配的节点",
 });
 
 pub const en_us: Lang = .init(.{
@@ -183,6 +188,8 @@ pub const en_us: Lang = .init(.{
     .avatar_more_suffix = " more",
     .indicator_count_suffix = " new",
     .indicator_dot = "New",
+    .tree_empty = "No data",
+    .tree_no_match = "No matching items",
 });
 
 /// 组件库的外观类型：内核 + 主题 + 语言 + 组件方法
@@ -210,6 +217,7 @@ pub const Gui = struct {
     pub const statGroup = @import("display/stat.zig").statGroup;
     pub const timeline = @import("display/timeline.zig").timeline;
     pub const virtualList = virtual_list.virtualList;
+    pub const tree = @import("data/tree.zig").tree;
     pub const dataTable = data_table.dataTable;
     pub const propertyGrid = property_grid.propertyGrid;
     pub const text = @import("base/text.zig").text;
@@ -407,6 +415,7 @@ test {
     _ = result;
     _ = indicator;
     _ = user_button;
+    _ = tree;
     _ = loading_overlay;
     _ = loading_bar;
     _ = link;
