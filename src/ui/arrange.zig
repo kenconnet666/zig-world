@@ -463,33 +463,34 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         h.update(std.mem.asBytes(&metrics.code_scale));
         break :blk h.final();
     };
+    // 属性的散列按指针记住（一帧里指针指的内容不变）：多数节点共用配方缓存里的同一份属性，只算一次
+    var memo = try PropsMemo.init(a, n);
     var i_rev: usize = n + 1;
     while (i_rev > 0) {
         i_rev -= 1;
         const i: u32 = if (i_rev == 0) root else @intCast(i_rev - 1);
-        var h: std.hash.Wyhash = .init(seed);
+        var h: u64 = undefined;
         if (i == root) {
-            h.update(std.mem.asBytes(&viewport.width));
-            h.update(std.mem.asBytes(&viewport.height));
+            h = std.hash.Wyhash.hash(seed, std.mem.asBytes(&[2]f32{ viewport.width, viewport.height }));
         } else {
-            const d = nodes[i].props;
-            h.update(std.mem.asBytes(&d.layout));
-            h.update(std.mem.asBytes(&d.text));
-            h.update(std.mem.asBytes(&d.look.border.width));
-            h.update(std.mem.asBytes(&d.look.border.width_bottom));
-            h.update(std.mem.asBytes(&d.look.border.sides));
-            hashRaw(&h, &d.raw);
-            h.update(std.mem.asBytes(&font_px[i]));
-            h.update(std.mem.asBytes(&control_px[i]));
-            h.update(std.mem.asBytes(&rem_px[i]));
-            h.update(std.mem.asBytes(&nowrap[i]));
-            h.update(std.mem.asBytes(&text_style[i]));
-            if (child_start[i + 1] == child_start[i]) h.update(nodes[i].text);
-            // 均衡的网格：列数跟着上一帧的宽度变
-            if (balanceOf(core, nodes[i], 0)) |b| h.update(std.mem.asBytes(&b.width));
+            const node = &nodes[i];
+            const leaf = child_start[i + 1] == child_start[i];
+            const ts = text_style[i];
+            // 节点自己的取值装进一个小数组一次算（只放数值，没有填充字节）
+            const words = [_]u64{
+                memo.get(node.props, seed),
+                @as(u64, @as(u32, @bitCast(font_px[i]))) << 32 | @as(u32, @bitCast(control_px[i])),
+                @as(u64, @as(u32, @bitCast(rem_px[i]))) << 32 | @intFromBool(nowrap[i]),
+                @as(u64, @as(u32, @bitCast(ts.size))) << 32 | @as(u32, @bitCast(ts.line_height)),
+                @as(u64, @intFromEnum(ts.weight)) << 8 | @intFromEnum(ts.family),
+                if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
+                // 均衡的网格：列数跟着上一帧的宽度变
+                if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
+            };
+            h = std.hash.Wyhash.hash(seed, std.mem.sliceAsBytes(&words));
         }
-        for (children[child_start[i]..child_start[i + 1]]) |c| h.update(std.mem.asBytes(&hashes[c]));
-        hashes[i] = h.final();
+        for (children[child_start[i]..child_start[i + 1]]) |c| h = foldChild(h, hashes[c]);
+        hashes[i] = h;
     }
 
     // 相连的容器：文档流里的孩子（不算绝对定位、浮层）按前后有没有兄弟记下位置（同 vue-tsx-pro utils/style/attached）
@@ -722,12 +723,66 @@ fn memoKey(nodes: []const core_mod.Node, i: usize, root: u32) u64 {
     return if (i == root) std.math.maxInt(u64) else nodes[i].id;
 }
 
-/// 逃生舱的全部字段进散列（按字段遍历：加字段不用记着来这里补；可空的没写时写一个标记，不碰填充字节）。
-/// 颜色也在里面：不影响排版，多算一次没有坏处
-fn hashRaw(h: *std.hash.Wyhash, raw: *const props.Raw) void {
-    inline for (@typeInfo(props.Raw).@"struct".field_names) |name| {
-        if (@field(raw.*, name)) |v| h.update(std.mem.asBytes(&v)) else h.update("-");
+/// 子节点的散列按顺序折进父节点（wyhash 的 mum 混合：顺序不同结果不同）
+fn foldChild(h: u64, c: u64) u64 {
+    const x: u128 = @as(u128, h ^ 0xa0761d6478bd642f) *% @as(u128, c ^ 0xe7037ed1a0b428db);
+    return @as(u64, @truncate(x)) ^ @as(u64, @truncate(x >> 64));
+}
+
+/// 一帧里属性指针 → 排版用到的那部分属性的散列（开放寻址、线性探测，内存在帧 arena 里）
+const PropsMemo = struct {
+    keys: []usize,
+    vals: []u64,
+    mask: usize,
+
+    fn init(a: std.mem.Allocator, n: usize) !PropsMemo {
+        const cap = std.math.ceilPowerOfTwo(usize, @max(16, n * 2)) catch return error.OutOfMemory;
+        const keys = try a.alloc(usize, cap);
+        @memset(keys, 0);
+        return .{ .keys = keys, .vals = try a.alloc(u64, cap), .mask = cap - 1 };
     }
+
+    fn get(m: *PropsMemo, d: *const props.Div, seed: u64) u64 {
+        const key = @intFromPtr(d);
+        var i = (key >> 4) *% 0x9E3779B97F4A7C15 >> 7 & m.mask;
+        while (true) : (i = (i + 1) & m.mask) {
+            if (m.keys[i] == key) return m.vals[i];
+            if (m.keys[i] == 0) break;
+        }
+        var h: std.hash.Wyhash = .init(seed);
+        h.update(std.mem.asBytes(&d.layout));
+        h.update(std.mem.asBytes(&d.text));
+        h.update(std.mem.asBytes(&d.look.border.width));
+        h.update(std.mem.asBytes(&d.look.border.width_bottom));
+        h.update(std.mem.asBytes(&d.look.border.sides));
+        hashRaw(&h, &d.raw);
+        m.keys[i] = key;
+        m.vals[i] = h.final();
+        return m.vals[i];
+    }
+};
+
+/// 逃生舱的全部字段进散列（按字段遍历：加字段不用记着来这里补；不碰可空值的填充字节）。颜色也在里面：不影响排版，多算一次没有坏处。
+/// 这是每帧每个节点都要走的路径：全空时（绝大多数节点）只写一个标记；有值时先编码进栈上的缓冲区、一次送进散列。
+/// 之前每个字段各调一次 update（四十几次小调用），占了稳定帧排版的一半时间（2026-12-01 VTune）
+fn hashRaw(h: *std.hash.Wyhash, raw: *const props.Raw) void {
+    const names = @typeInfo(props.Raw).@"struct".field_names;
+    const max = comptime blk: {
+        var n: usize = 0;
+        for (names) |name| n += 1 + @sizeOf(@typeInfo(@FieldType(props.Raw, name)).optional.child);
+        break :blk n;
+    };
+    var buf: [max]u8 = undefined;
+    var len: usize = 0;
+    inline for (names, 0..) |name, k| {
+        if (@field(raw.*, name)) |v| {
+            buf[len] = k;
+            len += 1;
+            @memcpy(buf[len..][0..@sizeOf(@TypeOf(v))], std.mem.asBytes(&v));
+            len += @sizeOf(@TypeOf(v));
+        }
+    }
+    if (len == 0) h.update("-") else h.update(buf[0..len]);
 }
 
 fn parentOf(node: core_mod.Node, root: u32) u32 {
