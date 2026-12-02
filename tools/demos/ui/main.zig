@@ -185,6 +185,45 @@ test "静止窗口：取组件定时和退出的较早期限，没有期限时�
     try std.testing.expectEqual(@as(?u64, 500_000_000), waitDuration(2, 9, 2.5));
 }
 
+/// 文档窗口独占的 GPU 对象。最小化后可整体归还，并用保留的组件状态和画布路径重建。
+const DesktopGraphics = struct {
+    dev: gpu.Device = undefined,
+    sc: gpu.Swapchain = undefined,
+    frames: gpu.FrameLoop = undefined,
+    renderer: gfx2d.Renderer = undefined,
+    bitmaps: gfx2d.BitmapCache = undefined,
+    active: bool = false,
+    repeat_present: bool = false,
+    previous_errors: u32 = 0,
+
+    fn open(self: *DesktopGraphics, gpa: std.mem.Allocator, io: std.Io, w: *platform.Window) !void {
+        try self.dev.init(gpa, io, .{ .app_name = "ui-demo" });
+        errdefer self.dev.deinit();
+        self.sc = try gpu.Swapchain.init(&self.dev, w.raw(), w.size(), .vsync);
+        errdefer self.sc.deinit(&self.dev);
+        self.frames = try gpu.FrameLoop.init(&self.dev);
+        errdefer self.frames.deinit(&self.dev);
+        self.renderer = try gfx2d.Renderer.init(&self.dev, .{ .color_format = self.sc.format });
+        self.bitmaps = .init(gpa, &self.dev);
+        // 静止页复用画布，切页后的过期贴图在下一次绘制按 GPU 时间线回收。
+        self.bitmaps.idle_frames = 1;
+        self.repeat_present = std.mem.eql(u8, self.dev.caps.deviceName(), "AMD Radeon RX 9070 GRE") and std.mem.eql(u8, self.dev.caps.driverInfo(), "26.11.2 (LLPC)");
+        self.active = true;
+    }
+
+    fn close(self: *DesktopGraphics) void {
+        if (!self.active) return;
+        self.dev.waitIdle();
+        self.bitmaps.deinit();
+        self.renderer.deinit(&self.dev);
+        self.frames.deinit(&self.dev);
+        self.sc.deinit(&self.dev);
+        self.dev.deinit();
+        self.previous_errors += self.dev.validationErrors();
+        self.active = false;
+    }
+};
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
@@ -215,20 +254,12 @@ pub fn main(init: std.process.Init) !void {
     const bg0 = scheme_palette.get(.background);
     const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .logical_width = 900, .logical_height = 720, .background = .{ @intCast(bg0 >> 24), @intCast((bg0 >> 16) & 0xFF), @intCast((bg0 >> 8) & 0xFF) } });
     defer w.destroy();
-    var dev: gpu.Device = undefined;
-    try dev.init(gpa, io, .{ .app_name = "ui-demo" });
-    defer dev.deinit();
-    // 此驱动在可见窗口停止呈现后忙等一个逻辑核。静止时只把已有的交换链图像再呈现。
-    const repeat_present = std.mem.eql(u8, dev.caps.deviceName(), "AMD Radeon RX 9070 GRE") and std.mem.eql(u8, dev.caps.driverInfo(), "26.11.2 (LLPC)");
-    var sc = try gpu.Swapchain.init(&dev, w.raw(), w.size(), .vsync);
-    defer sc.deinit(&dev);
-    var frames = try gpu.FrameLoop.init(&dev);
-    defer frames.deinit(&dev);
-    var renderer = try gfx2d.Renderer.init(&dev, .{ .color_format = sc.format });
-    defer {
-        dev.waitIdle();
-        renderer.deinit(&dev);
-    }
+    var graphics: DesktopGraphics = .{};
+    try graphics.open(gpa, io, w);
+    defer graphics.close();
+    const dev = &graphics.dev;
+    const sc = &graphics.sc;
+    const frames = &graphics.frames;
 
     // 字体：系统字体列表 → 界面回退链
     var fonts = try platform.systemFonts(gpa);
@@ -238,13 +269,6 @@ pub fn main(init: std.process.Init) !void {
 
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
-    var bitmaps: gfx2d.BitmapCache = .init(gpa, &dev);
-    // 文档切页后可能长时间复用同一张画布。只保留当前画布引用的图，实际释放仍按 GPU 时间线。
-    bitmaps.idle_frames = 1;
-    defer {
-        dev.waitIdle();
-        bitmaps.deinit();
-    }
     var simple: ui.SimpleText = try .init(gpa, &library, &fonts, &canvas);
     defer simple.deinit();
 
@@ -289,6 +313,8 @@ pub fn main(init: std.process.Init) !void {
     var refresh_images_at: f64 = 0;
     // 输入后再建一帧，接住在组件返回后写回的数据，以及按上一帧视口计算的布局。
     var settle: u2 = 2;
+    var minimized_since: ?f64 = null;
+    var last_size = w.size();
     var running = true;
     var shift_held = false;
     var ime_input: ImeInput = .{};
@@ -434,10 +460,26 @@ pub fn main(init: std.process.Init) !void {
         const now = std.Io.Clock.awake.now(io);
         const elapsed = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
         if (!running or elapsed >= (seconds orelse std.math.inf(f64))) break;
-        if (w.status().minimized and events.len == 0) {
-            platform.waitEvents(waitDuration(elapsed, null, seconds));
+        const minimized = w.status().minimized;
+        if (minimized) {
+            // 短暂切换直接复用，超过一秒后释放设备和呈现线程。恢复时显存内容由当前页面重录。
+            const since = minimized_since orelse elapsed;
+            minimized_since = since;
+            const release_at = since + 1;
+            if (elapsed >= release_at) graphics.close();
             settle = 2;
-            continue;
+            if (events.len == 0) {
+                platform.waitEvents(waitDuration(elapsed, if (graphics.active) release_at else null, seconds));
+                continue;
+            }
+        } else {
+            minimized_since = null;
+            if (!graphics.active) {
+                try graphics.open(gpa, io, w);
+                @memset(&current_images, false);
+                settle = 2;
+            }
+            last_size = w.size();
         }
         if (events.len != 0 or (hold != null and frame_count <= 5)) settle = 2;
 
@@ -451,7 +493,7 @@ pub fn main(init: std.process.Init) !void {
             }
         }
 
-        const size = w.size();
+        const size = last_size;
         const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else null;
         var metrics: ui.Metrics = if (loaded) |l| l.metrics else scheme.metrics();
         metrics.scale = w.scaleFactor();
@@ -508,37 +550,42 @@ pub fn main(init: std.process.Init) !void {
                 current_cursor = want;
             }
         }
+        if (minimized) {
+            // 保留上一可见视口处理 UIA 和输入事件，窗口隐藏期间不用上传或呈现。
+            if (theme_watch) |*tw| tw.endFrame();
+            continue;
+        }
         const repaint = rebuild or u.core.motion.animating;
         if (repaint) {
             paints += 1;
             canvas.begin(size.width, size.height);
-            try ui.paint(&u.core, last.?, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion, .bitmaps = &bitmaps });
+            try ui.paint(&u.core, last.?, &canvas, .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = reduced_motion, .bitmaps = &graphics.bitmaps });
         }
         // 此驱动长时间只做布局转换会额外占用显存。定期把保留的画布画回交换链，组件与排版仍可复用。
-        if (repaint or sc.stale or size.width != sc.extent.width or size.height != sc.extent.height or (repeat_present and elapsed >= refresh_images_at)) {
+        if (repaint or sc.stale or size.width != sc.extent.width or size.height != sc.extent.height or (graphics.repeat_present and elapsed >= refresh_images_at)) {
             @memset(&current_images, false);
             refresh_images_at = elapsed + 0.125;
         }
-        if (try frames.begin(&dev, &sc, size)) |begun| {
+        if (try frames.begin(dev, sc, size)) |begun| {
             var f = begun;
             if (current_images[f.image_index]) {
                 // 图像重新取得后仍保留上次的内容。只转换到 end 所需的布局，不清屏、不上传、不执行绘制。
-                gpu.imageBarrier(&dev, f.cmd, f.image, .present_src_khr, .color_attachment_optimal, .{ .color_attachment_output = true }, .{}, .{ .color_attachment_output = true }, .{ .color_attachment_write = true });
+                gpu.imageBarrier(dev, f.cmd, f.image, .present_src_khr, .color_attachment_optimal, .{ .color_attachment_output = true }, .{}, .{ .color_attachment_output = true }, .{ .color_attachment_write = true });
             } else {
                 const bg = palette.get(.background);
                 f.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
-                try renderer.drawCanvas(&dev, &frames, &f, &canvas);
+                try graphics.renderer.drawCanvas(dev, frames, &f, &canvas);
                 current_images[f.image_index] = true;
                 draws += 1;
             }
-            if (repaint) bitmaps.sweep(&frames);
+            if (repaint) graphics.bitmaps.sweep(frames);
             if (capture_path != null and frame_count == 20) frames.requestCapture();
-            try frames.end(&dev, &sc, &f);
+            try frames.end(dev, sc, &f);
             if (frames.takeCapture()) |shot| {
                 var cap = shot;
                 defer cap.deinit(gpa);
                 try cap.writeBmp(io, gpa, capture_path.?);
-                std.debug.print("captured {d}x{d} to {s}: {d} nodes, {d} prims, validation errors {d}\n", .{ cap.width, cap.height, capture_path.?, u.core.nodes.items.len, canvas.prims.items.len, dev.validationErrors() });
+                std.debug.print("captured {d}x{d} to {s}: {d} nodes, {d} prims, validation errors {d}\n", .{ cap.width, cap.height, capture_path.?, u.core.nodes.items.len, canvas.prims.items.len, graphics.previous_errors + dev.validationErrors() });
                 running = false;
             }
             frame_count += 1;
@@ -552,12 +599,13 @@ pub fn main(init: std.process.Init) !void {
             settle = 2;
         }
         if (theme_watch) |*tw| tw.endFrame();
-        if (!repeat_present and running and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !(hold != null and frame_count <= 5)) {
+        if (!graphics.repeat_present and running and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !(hold != null and frame_count <= 5)) {
             const after = @as(f64, @floatFromInt(start.untilNow(io, .awake).nanoseconds)) / 1e9;
             platform.waitEvents(waitDuration(after, u.core.wake_at, seconds));
             settle = 2;
         }
     }
     std.log.info("ui builds {d}, paints {d}, gpu draws {d}", .{ builds, paints, draws });
-    std.debug.print("frames {d}, validation errors {d}\n", .{ frame_count, dev.validationErrors() });
+    graphics.close();
+    std.debug.print("frames {d}, validation errors {d}\n", .{ frame_count, graphics.previous_errors });
 }
