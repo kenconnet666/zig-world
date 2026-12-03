@@ -21,7 +21,8 @@
 //! stack 叠成一摞（每层错开 0.75em、两边各收 0.65em 代替对面的缩小 5%，第三层之后看不见），悬停或聚焦时展开；
 //! 展开收起、前面一条关掉、新来一条时各条从旧位置移过去（内核 motion.layout，同对面 useLayoutAnimation）；
 //! 能关的通知横向拖过宽度的 35% 就沿滑动方向滑出并淡掉，不够就弹簧弹回（过一点头再停住，同对面 bounce 0.35）。
-//! 未做（记下）：模态打开时移进模态。
+//! 模态对话框开着时通知照样能点、能 Tab 到（区域在顶层，高于对话框的浮层），点通知不算点在对话框外面（`Core.pressedAbove`）：
+//! 效果同对面把通知区域 Teleport 进最上面的模态。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -570,6 +571,44 @@ pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
 }
 
 // ───────────── 测试 ─────────────
+
+test "通知在模态对话框上面：对话框开着也能点通知的关闭按钮，点通知不算点在对话框外面" {
+    const B = struct {
+        t: *Toaster,
+        open: bool = true,
+        fn build(g: *Gui, d: *@This()) void {
+            if (g.dialog("编辑资料", &d.open, .{})) |dlg| {
+                defer dlg.end();
+                _ = g.text("正文", .{});
+            }
+            _ = g.toaster(d.t, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var t: Toaster = .init(std.testing.allocator, .{});
+    defer t.deinit();
+    var d: B = .{ .t = &t };
+    var h = ui.Harness(Gui, *B).init(&g, &d, B.build, .{ .width = 800, .height = 600 });
+    _ = t.info("已保存草稿", .{});
+    try h.frame();
+    try h.frame();
+    try h.advance(0.4);
+    try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "alert", .part = "root", .text = "已保存草稿" }));
+    // 通知里的关闭按钮（最后一个“关闭”；对话框自己的关闭按钮在前面）
+    const closes = try h.all(.{ .component = "button", .part = "root", .text = "关闭" });
+    try std.testing.expect(closes.len >= 2);
+    h.pointer.x, h.pointer.y = closes[closes.len - 1].center();
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    // 关闭按钮点中了：先淡出（120 ms），然后这条通知关闭
+    for (0..12) |_| try h.advance(1.0 / 30.0);
+    try std.testing.expectEqual(Reason.dismissed, t.nextClosed().?.reason);
+    // 对话框还开着
+    try std.testing.expect(d.open);
+}
 
 test "通知叠放：收着时只有最新的一条占高度、更早的叠在后面；悬停就展开。横向滑动过了 35% 关闭、不够弹回" {
     const B = struct {

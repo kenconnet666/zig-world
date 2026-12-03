@@ -279,7 +279,8 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
     if (just_opened and !alert) g.core.focusFirstIn(id);
     // Esc、点遮罩（dismissible）关闭；等确认时关不掉
     if (g.core.takeEscape(id) and !pending) requested = .escape;
-    if ((m.dismissible orelse true) and !pending and !just_opened and g.core.pressedOutside(&.{id})) requested = .outside;
+    // 按在更高一层上（顶层的通知）不算点在外面（同对面把通知移进模态）
+    if ((m.dismissible orelse true) and !pending and !just_opened and g.core.pressedOutside(&.{id}) and !g.core.pressedAbove(.overlay)) requested = .outside;
     const head = buildHeader(C, g, el, title, m, pending, draggable);
     s.header = head.header;
     if (head.clicked) requested = .close_button;
