@@ -186,6 +186,11 @@ pub const Plan = struct {
         return if (p.find(t)) |f| f.needs_fallback else false;
     }
 
+    /// 特性所在的阶段（配 stageLookups 用）
+    pub fn featureStage(p: *const Plan, table: Table, t: Tag) ?usize {
+        return if (p.find(t)) |f| f.stage[@intFromEnum(table)] else null;
+    }
+
     pub fn featureIndex(p: *const Plan, table: Table, t: Tag) u16 {
         return if (p.find(t)) |f| f.index[@intFromEnum(table)] else layout.not_found;
     }

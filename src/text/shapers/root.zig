@@ -15,6 +15,7 @@ pub const thai = @import("thai.zig");
 pub const hangul = @import("hangul.zig");
 pub const syllables = @import("syllables.zig");
 pub const use = @import("use.zig");
+pub const indic = @import("indic.zig");
 
 test {
     _ = syllables;
@@ -26,10 +27,11 @@ pub const Data = union(enum) {
     arabic: arabic.PlanData,
     hangul: hangul.PlanData,
     use: use.PlanData,
+    indic: indic.PlanData,
 
     pub fn deinit(d: *Data, gpa: Allocator) void {
         switch (d.*) {
-            .none, .hangul => {},
+            .none, .hangul, .indic => {},
             .arabic => |*x| x.deinit(gpa),
             .use => |*x| x.deinit(gpa),
         }
@@ -50,13 +52,13 @@ pub fn categorize(script: ?Tag, direction: Direction, gsub_script: Tag) *const S
         tag("Hebr") => &hebrew.shaper,
         tag("Thai"), tag("Laoo") => &thai.shaper,
         tag("Hang") => &hangul.shaper,
-        // 印度系：字体按 DFLT / latn 做的用默认整形器，*3 新标签走 USE（印度系整形器还没做，其余暂走默认）
+        // 印度系：字体按 DFLT / latn 做的用默认整形器，*3 新标签走 USE
         tag("Beng"), tag("Deva"), tag("Gujr"), tag("Guru"), tag("Knda"), tag("Mlym"), tag("Orya"), tag("Taml"), tag("Telu") => if (dflt_or_latn)
             &plan.default_shaper
         else if (gsub_script & 0xFF == '3')
             &use.shaper
         else
-            &plan.default_shaper,
+            &indic.shaper,
         // 字体按 DFLT / latn 做的用默认整形器（有些简单脚本可能根本不需要 GSUB / GPOS）
         tag("Tibt"), tag("Mong"), tag("Sinh"), tag("Buhd"), tag("Hano"), tag("Tglg"), tag("Tagb"), tag("Limb"), tag("Tale"),
         tag("Bugi"), tag("Khar"), tag("Sylo"), tag("Tfng"), tag("Bali"), tag("Nkoo"), tag("Phag"), tag("Cham"), tag("Kali"),

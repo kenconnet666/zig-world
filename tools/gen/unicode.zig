@@ -3,7 +3,8 @@
 //! - `src/text/unicode/data.zig`：整形用的一般类别、组合类、脚本（各一张两级 u8 表，块 128 个码点、相同的块共用），
 //!   镜像字符、规范分解（一步）和组合（排好序的数组，二分查；韩文音节按算法、不进表）；
 //! - `src/text/shapers/arabic_data.zig`：阿拉伯整形器的连写类型和回退用的呈现形式；
-//! - `src/text/shapers/use_data.zig`：USE 类别（见 use.zig）。
+//! - `src/text/shapers/use_data.zig`：USE 类别和元音约束（见 use.zig）；
+//! - `src/text/shapers/indic_data.zig`：印度系 / 高棉 / 缅甸的类别和位置（见 indic.zig）。
 const std = @import("std");
 
 const Break = enum(u4) { Other, CR, LF, Control, Extend, ZWJ, Regional_Indicator, Prepend, SpacingMark, L, V, T, LV, LVT };
@@ -94,6 +95,7 @@ pub fn main(init: std.process.Init) !void {
     try shapingData(init);
     try arabicData(init);
     try @import("use.zig").generate(init);
+    try @import("indic.zig").generate(init);
 }
 
 // ───────────── 阿拉伯整形器的数据 ─────────────

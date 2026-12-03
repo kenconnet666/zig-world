@@ -34,7 +34,8 @@ pub fn Machine(comptime Category: type, comptime Kind: type, comptime definition
         const trans = tables[0];
         const accept = tables[1];
 
-        /// 从头切音节。ctx 要有 `category(i) u8` 和 `found(start, end, kind)`；可以有 `pub fn skip(i) bool`：
+        /// 从头切音节。ctx 要有 `category(i) u8` 和 `found(start, end, kind)`（返回 void，或返回 usize 表示从哪里接着扫）；
+        /// 可以有 `pub fn skip(i) bool`：
         /// 跳过的字形不参与匹配（同 USE 对 CGJ 等的过滤），开头的不属于任何音节，其余的归入前一个音节
         pub fn scan(ctx: anytype, len: usize) void {
             var p = skipFrom(ctx, 0, len);
@@ -55,8 +56,9 @@ pub fn Machine(comptime Category: type, comptime Kind: type, comptime definition
                 }
                 // 规则里没有 any 时也至少前进一个，归到最后一条规则
                 if (end == 0) end = skipFrom(ctx, p + 1, len);
-                ctx.found(p, end, rules[rule][1]);
-                p = end;
+                // found 可以返回从哪里接着扫（印度系的连接符串只切出前面几个，从最后一个重扫）
+                const next = ctx.found(p, end, rules[rule][1]);
+                p = if (@TypeOf(next) == usize) next else end;
             }
         }
 

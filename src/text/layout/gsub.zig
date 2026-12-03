@@ -58,6 +58,66 @@ pub fn apply(ctx: *Context, kind: u16, st: []const u8) Allocator.Error!bool {
     }
 }
 
+/// 不动缓冲区地问：第 lookup_index 个 GSUB 查找会不会把 glyphs 整串替换掉（同 HarfBuzz 的
+/// hb_ot_layout_lookup_would_substitute：单个 / 多重 / 替代 / 反向只看一个字形、连字要分量完全一致、上下文规则的输入要等长）。
+/// 印度系整形器用它判断辅音有没有下方 / 后方形式、有没有 reph
+pub fn wouldSubstitute(table: c.LayoutTable, lookup_index: u16, glyphs: []const u32, zero_context: bool) bool {
+    if (glyphs.len == 0 or lookup_index >= table.lookupCount()) return false;
+    const l = table.lookup(lookup_index);
+    // 第一个字形不在任何子表的覆盖范围里就不用看了（HarfBuzz 用摘要做这一步）
+    var covered = false;
+    for (0..l.subtable_count) |i| {
+        if (c.coverage(subtableCoverage(l.kind, l.subtable(i)), glyphs[0]) != null) {
+            covered = true;
+            break;
+        }
+    }
+    if (!covered) return false;
+    for (0..l.subtable_count) |i| if (wouldApply(l.kind, l.subtable(i), glyphs, zero_context)) return true;
+    return false;
+}
+
+fn subtableCoverage(kind: u16, st: []const u8) []const u8 {
+    return switch (kind) {
+        5 => apply_mod.contextCoverage(st, false),
+        6 => apply_mod.contextCoverage(st, true),
+        7 => blk: {
+            const e = apply_mod.unwrapExtension(st);
+            break :blk if (e.kind == 7) &.{} else subtableCoverage(e.kind, e.data);
+        },
+        else => c.off16(st, 2),
+    };
+}
+
+fn wouldApply(kind: u16, st: []const u8, glyphs: []const u32, zero_context: bool) bool {
+    const g = glyphs[0];
+    switch (kind) {
+        1, 2, 3, 8 => return glyphs.len == 1 and c.coverage(c.off16(st, 2), g) != null,
+        4 => {
+            if (u16At(st, 0) != 1) return false;
+            const index = c.coverage(c.off16(st, 2), g) orelse return false;
+            if (index >= u16At(st, 4)) return false;
+            const set = c.off16(st, 6 + index * 2);
+            for (0..u16At(set, 0)) |i| {
+                const lig = c.off16(set, 2 + i * 2);
+                if (u16At(lig, 2) != glyphs.len) continue;
+                for (glyphs[1..], 0..) |x, k| {
+                    if (u16At(lig, 4 + k * 2) != x) break;
+                } else return true;
+            }
+            return false;
+        },
+        5 => return apply_mod.wouldApplyContext(st, false, glyphs, zero_context),
+        6 => return apply_mod.wouldApplyContext(st, true, glyphs, zero_context),
+        7 => {
+            const e = apply_mod.unwrapExtension(st);
+            if (e.kind == 7) return false;
+            return wouldApply(e.kind, e.data, glyphs, zero_context);
+        },
+        else => return false,
+    }
+}
+
 /// 多重替换的一个序列：一个换多个（拆出来的记分量号）；一个是就地替换、零个是删除（规范不许，Uniscribe 允许）
 fn applySequence(ctx: *Context, seq: []const u8) Allocator.Error!bool {
     const b = ctx.buf;

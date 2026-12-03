@@ -30,7 +30,7 @@ pub const Match = union(enum) {
     coverage: []const u8,
     always,
 
-    fn matches(m: Match, g: u32, value: u16) bool {
+    pub fn matches(m: Match, g: u32, value: u16) bool {
         return switch (m) {
             .always => true,
             .glyph => g == value,
@@ -740,6 +740,64 @@ pub fn applyContext(ctx: *Context, st: []const u8, chained: bool) Allocator.Erro
         },
         else => return false,
     }
+}
+
+// ---- would apply：不动缓冲区地问“这串字形会不会被整个匹配”（同 HarfBuzz 的 hb_would_apply_context_t）----
+
+/// 上下文 / 链式上下文子表：规则的输入长度等于 glyphs 的长度且逐个对上；zero_context 时不许有回溯和前瞻。
+/// 同 HarfBuzz：格式 2、3 不看第一个字形的覆盖表（调用方先按整个查找的覆盖范围筛过）
+pub fn wouldApplyContext(st: []const u8, chained: bool, glyphs: []const u32, zero_context: bool) bool {
+    const g = glyphs[0];
+    switch (u16At(st, 0)) {
+        1 => {
+            const index = c.coverage(c.off16(st, 2), g) orelse return false;
+            if (index >= u16At(st, 4)) return false;
+            return wouldApplyRuleSet(c.off16(st, 6 + index * 2), chained, .glyph, glyphs, zero_context);
+        },
+        2 => {
+            const cd = c.off16(st, if (chained) 6 else 4);
+            const count_at: usize = if (chained) 10 else 6;
+            const klass = c.classOf(cd, g);
+            if (klass >= u16At(st, count_at)) return false;
+            return wouldApplyRuleSet(c.off16(st, count_at + 2 + @as(usize, klass) * 2), chained, .{ .class = cd }, glyphs, zero_context);
+        },
+        3 => {
+            const cov: Match = .{ .coverage = st };
+            if (!chained) {
+                const n: usize = u16At(st, 2);
+                return wouldMatchInput(n, .{ .data = st, .at = 8, .len = n -| 1 }, cov, glyphs);
+            }
+            const bt: usize = u16At(st, 2);
+            const at: usize = 4 + bt * 2;
+            const n: usize = u16At(st, at);
+            const la: usize = u16At(st, at + 2 + n * 2);
+            if (zero_context and (bt != 0 or la != 0)) return false;
+            return wouldMatchInput(n, .{ .data = st, .at = at + 4, .len = n -| 1 }, cov, glyphs);
+        },
+        else => return false,
+    }
+}
+
+fn wouldApplyRuleSet(set: []const u8, chained: bool, input: Match, glyphs: []const u32, zero_context: bool) bool {
+    for (0..u16At(set, 0)) |i| {
+        const r = parseRule(c.off16(set, 2 + i * 2), chained);
+        if (chained and zero_context and (r.backtrack.len != 0 or r.lookahead.len != 0)) continue;
+        if (wouldMatchInput(r.input_count, r.input, input, glyphs)) return true;
+    }
+    return false;
+}
+
+fn wouldMatchInput(count: usize, input: Values, m: Match, glyphs: []const u32) bool {
+    if (count != glyphs.len) return false;
+    for (1..count) |i| if (!m.matches(glyphs[i], input.get(i - 1))) return false;
+    return true;
+}
+
+/// 上下文子表的（第一个）覆盖表
+pub fn contextCoverage(st: []const u8, chained: bool) []const u8 {
+    if (u16At(st, 0) != 3) return c.off16(st, 2);
+    if (!chained) return c.off16(st, 6);
+    return c.off16(st, 6 + @as(usize, u16At(st, 2)) * 2);
 }
 
 /// 扩展子表：换成真正的类型和偏移
