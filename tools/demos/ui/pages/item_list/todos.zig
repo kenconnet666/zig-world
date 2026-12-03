@@ -2,12 +2,12 @@
 const kit = @import("kit");
 pub const source = @embedFile("todos.zig");
 
-const Todo = struct { node: []const u8, code: []const u8, returned: bool, deadline: []const u8, tone: kit.badge.Tone };
-// 今天是 2026-10-21：时限按工作日算好（剩 2 个工作日是快到期、超时是危险色）
+const Todo = struct { node: []const u8, code: []const u8, due: []const u8, returned: bool };
+const today = "2026-10-21";
 const todos = [_]Todo{
-    .{ .node = "资料审核", .code = "PO-2026-0187", .returned = false, .deadline = "剩 2 个工作日", .tone = .warning },
-    .{ .node = "方案设计", .code = "PO-2026-0214", .returned = true, .deadline = "超时 3 个工作日", .tone = .danger },
-    .{ .node = "财务复核", .code = "PO-2026-0233", .returned = false, .deadline = "剩 10 个工作日", .tone = .neutral },
+    .{ .node = "资料审核", .code = "PO-2026-0187", .due = "2026-10-23", .returned = false },
+    .{ .node = "方案设计", .code = "PO-2026-0214", .due = "2026-10-16", .returned = true },
+    .{ .node = "财务复核", .code = "PO-2026-0233", .due = "2026-11-04", .returned = false },
 };
 
 pub fn demo(g: *kit.Gui) void {
@@ -29,7 +29,7 @@ pub fn demo(g: *kit.Gui) void {
         }
         if (it.trailing()) |e| {
             defer e.end();
-            _ = g.badge(t.deadline, .{ .tone = t.tone });
+            _ = g.deadlineBadge(.{ .due = t.due, .today = today }, .{});
         }
         _ = it.end();
     }

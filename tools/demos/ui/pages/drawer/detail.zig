@@ -38,14 +38,9 @@ fn statusBadge(g: *kit.Gui, s: Status) void {
     _ = g.statusBadge(statuses, s, .{});
 }
 
-/// 时限：过了是危险色、当天是警告色（日期是同格式的字符串，按字典序比）
+/// 时限：按工作日算剩几天、超时几天（演示固定了今天）
 fn deadlineBadge(g: *kit.Gui, due: []const u8) void {
-    const order = @import("std").mem.order(u8, due, today);
-    _ = switch (order) {
-        .lt => g.badge(g.core.fmt("已逾期 · {s}", .{due[5..]}), .{ .tone = .danger, .variant = .soft }),
-        .eq => g.badge("今天到期", .{ .tone = .warning, .variant = .soft }),
-        .gt => g.badge(g.core.fmt("{s} 到期", .{due[5..]}), .{ .tone = .neutral, .variant = .soft }),
-    };
+    _ = g.deadlineBadge(.{ .due = due, .today = today }, .{});
 }
 
 const State = struct { active: usize = 0, open: bool = false };

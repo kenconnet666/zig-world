@@ -70,10 +70,11 @@ const pages = struct {
     const color_picker = @import("pages/color_picker/root.zig");
     const tree_select = @import("pages/tree_select/root.zig");
     const sortable = @import("pages/sortable/root.zig");
+    const deadline_badge = @import("pages/deadline_badge/root.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -133,6 +134,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .zoom_controls = .{ .title = "ZoomControls 缩放按钮", .group = .navigation, .desc = "缩小、当前比例、放大、适应：平移缩放的内容（画布、地图、网络图）配一组按钮，键盘与读屏用户不靠滚轮、手势也能缩放。", .vue = "/components/zoom-controls", .max_width = .page_md },
     .toolbar = .{ .title = "Toolbar 工具栏", .group = .navigation, .desc = "一组相关的按钮：整组只占一个 Tab 位置，组内用方向键移动（WAI-ARIA Toolbar 模式），键盘用户不必一个个 Tab 过去。", .vue = "/components/toolbar" },
     .dialog = .{ .title = "Dialog 对话框", .group = .overlay, .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
+    .deadline_badge = .{ .title = "DeadlineBadge 时限标记", .group = .patterns, .desc = "按工作日算还剩几天、今天到期、超时几天，颜色随状态：收件箱、待办、各种有时限的列表。", .vue = "/components/deadline-badge" },
     .popover = .{ .title = "Popover 弹出框", .group = .overlay, .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
 });
 
@@ -147,6 +149,7 @@ const Group = enum {
     input,
     tables,
     charts,
+    patterns,
     demo,
 
     fn label(group: Group) []const u8 {
@@ -160,6 +163,7 @@ const Group = enum {
             .input => "输入",
             .tables => "表格",
             .charts => "图表",
+            .patterns => "页面组合",
             .demo => "演示",
         };
     }
@@ -335,6 +339,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .breadcrumbs => pages.breadcrumbs.render(g),
             .card => pages.card.render(g),
             .badge => pages.badge.render(g),
+            .deadline_badge => pages.deadline_badge.render(g),
             .empty => pages.empty.render(g),
             .avatar => pages.avatar.render(g),
             .tree => pages.tree.render(g),
@@ -388,6 +393,11 @@ pub fn columns(g: *kit.Gui) ui.Scope(kit.flex) {
 /// 两列里的一列：两列平分宽度，至少 26rem（窄了就换行、占满整行）
 pub fn column(g: *kit.Gui) ui.Scope(kit.flex) {
     return g.flex(.{ .grow = true, .layout = .{ .direction = .column, .width = .none }, .raw = .{ .gap_px = 48, .min_width_px = 26 * 16 } });
+}
+
+/// 占满整行的一列（对面 ExampleColumn wide）：宽的表格这类示例
+pub fn wideColumn(g: *kit.Gui) ui.Scope(kit.flex) {
+    return g.flex(.{ .layout = .{ .direction = .column, .width = .fill }, .raw = .{ .gap_px = 48 } });
 }
 
 /// 一节示例的作用域：结束时先关示例框再关这一节

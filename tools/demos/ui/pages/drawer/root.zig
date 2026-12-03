@@ -1,7 +1,7 @@
 //! Drawer 抽屉页：章节、顺序、分栏（详情占满一行，下面两列）和示例内容同 vue-tsx-pro 文档站 /components/drawer（`zw ui diff drawer`）。
 //!
 //! 和对面故意不同（记下）：“命令式”一节改成“从表格的一行打开”——立即模式下不需要 useDrawer，开关就是一个 bool。
-//! 暂时不同（等做好再补）：时限徽标用徽标拼（还没有 DeadlineBadge）；数值范围、日期范围输入。
+//! 暂时不同（等做好再补）：数值范围、日期范围输入。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 

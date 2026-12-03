@@ -1,6 +1,4 @@
 //! ItemList 条目列表页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/item-list（`zw ui diff item_list`）。
-//!
-//! 暂时不同：时限标记是写好文字的 Badge（对面 DeadlineBadge 按工作日算，还没做）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
