@@ -623,7 +623,11 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
             const inner: Box = .{ .x = box.x + l.border.left, .y = box.y + l.border.top, .w = box.w - l.border.left - l.border.right, .h = box.h - l.border.top - l.border.bottom };
-            canvas.pushClip(.xywh(inner.x, inner.y, inner.w, inner.h));
+            if (node.props.raw.fade_x_em) |f| {
+                // 两端渐隐：宽度按这个节点的字号算（画布的局部单位是物理像素）
+                const em = arranged.font_px[i];
+                canvas.pushClipFadeX(.xywh(inner.x, inner.y, inner.w, inner.h), f[0] * em, f[1] * em);
+            } else canvas.pushClip(.xywh(inner.x, inner.y, inner.w, inner.h));
             const ir: gfx2d.Radii = .{
                 .top_left = @max(radii.top_left - @max(l.border.left, l.border.top), 0),
                 .top_right = @max(radii.top_right - @max(l.border.right, l.border.top), 0),

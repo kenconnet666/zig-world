@@ -28,6 +28,7 @@ struct Prim
     float4 params;  // 矩形：边框宽、渐变角度（弧度）；阴影：模糊半径、扩展
     float4 extra;   // 矩形：边框颜色
     uint4 info;     // kind、路径记录的起点（words 里的下标）/ 贴图下标、是否渐变、保留
+    float4 fadeX;   // 横向渐隐遮罩：左边 x 从 .x 到 .y 透明→不透明，右边从 .z 到 .w 不透明→透明（两端相等是没有）
 };
 
 // 和 src/gfx2d/render.zig 的 Push 一一对应
@@ -421,11 +422,18 @@ float4 shadeBitmap(Prim p, float2 px) {
     return sampled * (p.color.a * saturate(0.5 - distance));
 }
 
-[shader("fragment")]
-float4 fsMain(VOut i) : SV_Target
+// 横向渐隐遮罩的系数（同 CSS mask-image: linear-gradient，透明度线性变化）
+float fadeFactor(float4 f, float x)
 {
-    // 导数要在分支外算（分支内的导数没有定义）
-    float2 emsPerPixel = fwidth(i.em);
+    float k = 1.0;
+    if (f.y > f.x) k *= saturate((x - f.x) / (f.y - f.x));
+    if (f.w > f.z) k *= saturate((f.w - x) / (f.w - f.z));
+    return k;
+}
+
+// 一个图元在这个片元的颜色（线性预乘，还没乘渐隐遮罩）
+float4 shade(VOut i, float2 emsPerPixel)
+{
     Prim p = pc.prims[i.id];
     if (p.info.x == KIND_BITMAP) return shadeBitmap(p,i.px);
     if (p.info.x == KIND_RECT)
@@ -471,4 +479,12 @@ float4 fsMain(VOut i) : SV_Target
     if (alpha <= 0.0) return float4(0.0);
     float4 straight = float4(p.color.rgb / alpha, 1.0);
     return straight * browserCoverage(pathCoverage(p.info.y, i.em, emsPerPixel) * alpha, p.color);
+}
+
+[shader("fragment")]
+float4 fsMain(VOut i) : SV_Target
+{
+    // 导数要在分支外算（分支内的导数没有定义）
+    float2 emsPerPixel = fwidth(i.em);
+    return shade(i, emsPerPixel) * fadeFactor(pc.prims[i.id].fadeX, i.px.x);
 }

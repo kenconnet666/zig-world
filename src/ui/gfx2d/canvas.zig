@@ -142,7 +142,7 @@ pub const ImageView = struct {
     }
 };
 
-/// 一个图元，和着色器 canvas.slang 里的 `Prim` 一一对应（128 字节）。渲染器整块上传，不读里面的值
+/// 一个图元，和着色器 canvas.slang 里的 `Prim` 一一对应（144 字节）。渲染器整块上传，不读里面的值
 pub const Prim = extern struct {
     rect: [4]f32 = @splat(0),
     clip: [4]f32 = @splat(0),
@@ -152,6 +152,9 @@ pub const Prim = extern struct {
     params: [4]f32 = @splat(0),
     extra: [4]f32 = @splat(0),
     info: [4]u32 = @splat(0),
+    /// 横向渐隐遮罩（物理像素 x）：左边从 [0] 到 [1] 由透明渐到不透明，右边从 [2] 到 [3] 由不透明渐到透明；
+    /// 两端相等的一边没有渐隐。由裁剪栈带着（pushClipFadeX），push 时填进来
+    fade_x: [4]f32 = @splat(0),
 
     /// 实际会画到的范围：和着色器 vsMain 的外扩一致（抗锯齿 1 像素，阴影再加模糊和扩展）
     fn coverage(p: Prim) Rect {
@@ -161,7 +164,7 @@ pub const Prim = extern struct {
 };
 
 comptime {
-    std.debug.assert(@sizeOf(Prim) == 128);
+    std.debug.assert(@sizeOf(Prim) == 144);
 }
 
 pub const kind_rect = 0;
@@ -185,6 +188,8 @@ pub const Canvas = struct {
     gpa: std.mem.Allocator,
     prims: std.ArrayList(Prim) = .empty,
     clips: std.ArrayList(Rect) = .empty,
+    /// 和 clips 一一对应：那一层裁剪里的横向渐隐（见 Prim.fade_x；内层的普通裁剪沿用外层的）
+    fades: std.ArrayList([4]f32) = .empty,
     /// 当前变换：点 × scale + offset；栈里留着外层的
     offset: Vec2 = .{ 0, 0 },
     scale: f32 = 1,
@@ -208,6 +213,7 @@ pub const Canvas = struct {
     pub fn deinit(c: *Canvas) void {
         c.prims.deinit(c.gpa);
         c.clips.deinit(c.gpa);
+        c.fades.deinit(c.gpa);
         c.transforms.deinit(c.gpa);
         c.outlines.deinit();
         c.vectors.deinit(c.gpa);
@@ -217,6 +223,7 @@ pub const Canvas = struct {
     pub fn begin(c: *Canvas, width: u32, height: u32) void {
         c.prims.clearRetainingCapacity();
         c.clips.clearRetainingCapacity();
+        c.fades.clearRetainingCapacity();
         c.transforms.clearRetainingCapacity();
         c.offset = .{ 0, 0 };
         c.scale = 1;
@@ -273,9 +280,30 @@ pub const Canvas = struct {
 
     /// 之后的图元只画在这个矩形里（和外层取交集；矩形跟着当前变换走）
     pub fn pushClip(c: *Canvas, r: Rect) void {
-        c.clips.append(c.gpa, c.clip().intersect(c.mapRect(r))) catch {
+        c.appendClip(c.clip().intersect(c.mapRect(r)), c.fade());
+    }
+
+    /// 同 pushClip，并且左右两端各渐隐 start / end（局部单位）：横向滚动的列表还能往哪头滚，哪头淡出（同 CSS mask-image 的
+    /// linear-gradient）。渐隐按这个矩形自己的边算，里面再压的裁剪不改变它
+    pub fn pushClipFadeX(c: *Canvas, r: Rect, start: f32, end: f32) void {
+        const m = c.mapRect(r);
+        c.appendClip(c.clip().intersect(m), .{ m.min[0], m.min[0] + @max(start, 0) * c.scale, m.max[0] - @max(end, 0) * c.scale, m.max[0] });
+    }
+
+    fn appendClip(c: *Canvas, r: Rect, f: [4]f32) void {
+        c.clips.append(c.gpa, r) catch {
+            c.out_of_memory = true;
+            return;
+        };
+        c.fades.append(c.gpa, f) catch {
+            _ = c.clips.pop();
             c.out_of_memory = true;
         };
+    }
+
+    /// 当前的横向渐隐（没有时全是 0）
+    fn fade(c: *const Canvas) [4]f32 {
+        return c.fades.last() orelse @splat(0);
     }
 
     /// 只夹紧水平范围，垂直方向沿用外层
@@ -283,13 +311,12 @@ pub const Canvas = struct {
         var r = c.clip();
         r.min[0] = @max(r.min[0], c.point(.{ left, 0 })[0]);
         r.max[0] = @min(r.max[0], c.point(.{ right, 0 })[0]);
-        c.clips.append(c.gpa, r) catch {
-            c.out_of_memory = true;
-        };
+        c.appendClip(r, c.fade());
     }
 
     pub fn popClip(c: *Canvas) void {
         _ = c.clips.pop();
+        _ = c.fades.pop();
     }
 
     pub fn clip(c: *const Canvas) Rect {
@@ -301,10 +328,12 @@ pub const Canvas = struct {
         return !c.mapRect(r).inflate(1).intersect(c.clip()).isEmpty();
     }
 
-    fn push(c: *Canvas, p: Prim) void {
+    fn push(c: *Canvas, prim: Prim) void {
         // 整个落在裁剪区外的不画
-        const cl: Rect = .{ .min = .{ p.clip[0], p.clip[1] }, .max = .{ p.clip[2], p.clip[3] } };
-        if (cl.isEmpty() or p.coverage().intersect(cl).isEmpty()) return;
+        const cl: Rect = .{ .min = .{ prim.clip[0], prim.clip[1] }, .max = .{ prim.clip[2], prim.clip[3] } };
+        if (cl.isEmpty() or prim.coverage().intersect(cl).isEmpty()) return;
+        var p = prim;
+        p.fade_x = c.fade();
         c.prims.append(c.gpa, p) catch {
             c.out_of_memory = true;
         };
@@ -620,4 +649,19 @@ test "扇区：命中判断和着色器的轮廓一致（孔、超过半圈）" 
     const big: Sector = .{ .inner = 0, .outer = 10, .start = 0, .sweep = 1.5 * std.math.pi };
     try testing.expect(big.contains(.{ -5, -1 }));
     try testing.expect(!big.contains(.{ 5, -1 }));
+}
+
+test "横向渐隐：压入后的图元带着渐隐区间，里面再压的普通裁剪沿用；弹出后恢复" {
+    var c: Canvas = .init(testing.allocator);
+    defer c.deinit();
+    c.begin(200, 100);
+    c.pushClipFadeX(Rect.xywh(10, 0, 100, 50), 20, 0);
+    c.pushClip(Rect.xywh(0, 0, 60, 50));
+    c.fillRect(Rect.xywh(10, 0, 40, 10), .white, 0);
+    c.popClip();
+    c.popClip();
+    c.fillRect(Rect.xywh(10, 20, 40, 10), .white, 0);
+    // 左边 10～30 渐显，右边不渐隐（两端相等）
+    try testing.expectEqual([4]f32{ 10, 30, 110, 110 }, c.prims.items[0].fade_x);
+    try testing.expectEqual([4]f32{ 0, 0, 0, 0 }, c.prims.items[1].fade_x);
 }

@@ -26,8 +26,8 @@
 //! reorderable：拖动标签越过别的标签的中线就换位（按住移出 4px 才算拖，拖着的变淡），焦点在标签上按 Alt + ←→（竖排 ↑↓）挪一位并念新位置；
 //! 这一帧挪动的在 `t.moved`（标签按值给 key，挪了 id、焦点不变）。
 //! 横排放不下时列表横向滚动（滚动条藏起来），两头有滚动按钮（只给指针用、到头的不可用），切到或聚焦到滚在外面的标签时把它滚进来。
-//! 未做（记下）：放不下时两头的渐隐遮罩、
-//! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
+//! 放不下时还能往哪头滚，哪头渐隐 1.5em（内核 raw.fade_x_em，画布的横向渐隐遮罩，同对面 mask-image）。
+//! 未做（记下）：lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -524,6 +524,14 @@ pub fn tabs(g: *Gui, comptime T: type, value: *T, o: Props) Tabs(T) {
     if (list.node().props.a11y.label == null) list.patchRoot(&.{ .a11y = .{ .label = m.label } });
     // 横排放不下时收缩并横向滚动（滚动条藏起来，滚轮、触控板照样能滚）；放得下时不裁，当前标签的线压在分隔线上
     if (bar != null) list.patchRoot(if (s.overflowing) &.{ .layout = .{ .shrink = .on, .min_width = .none, .overflow = .scroll_x }, .look = .{ .scrollbar = .none } } else &.{ .layout = .{ .shrink = .on, .min_width = .none } });
+    // 放不下时还能往哪头滚，哪头渐隐 1.5em（被截断的标签不是生硬地切开，同对面 fadeMask）
+    if (bar != null and s.overflowing) {
+        // 还没有滚动状态（没滚过、还没量过范围）时当在开头：放不下说明结束边还有
+        const st = g.core.scrollState(list.id()) orelse ui.Core.ScrollState{};
+        const start: f32 = if (st.offset[0] > 1) 1.5 else 0;
+        const end: f32 = if (st.max[0] == 0 or st.offset[0] < st.max[0] - 1) 1.5 else 0;
+        if (start > 0 or end > 0) list.patchRoot(&.{ .raw = .{ .fade_x_em = .{ start, end } } });
+    }
     s.list = list.id();
     return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic, .reorderable = m.reorderable orelse false, .line = look.variant == .line, .vertical = look.orientation == .vertical, .s = s };
 }
@@ -696,9 +704,14 @@ test "标签页放不下：列表横向滚动、两头有滚动按钮（到头�
     try t.expect(list.box.x + list.box.w <= bar.box.x + bar.box.w + 0.5);
     const prev = try h.get(.{ .component = "button", .part = "root", .text = "往前滚" });
     try t.expect(prev.node.flags.disabled);
+    // 在最开头：只有结束边渐隐
+    try t.expectEqual([2]f32{ 0, 1.5 }, list.node.props.raw.fade_x_em.?);
     try h.click(.{ .component = "button", .part = "root", .text = "往后滚" });
     try h.frame();
     try t.expect(g.core.scrollOffset(list.id())[0] > 0);
+    // 滚过一点：起始边也渐隐
+    try h.frame();
+    try t.expectEqual(@as(f32, 1.5), (try h.get(.{ .component = "tabs", .part = "list" })).node.props.raw.fade_x_em.?[0]);
     // End 切到最后一个：它滚进来（右边在列表里）
     try h.press(.tab);
     try h.press(.end);

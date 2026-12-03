@@ -409,6 +409,35 @@ test "实机：图表线段、条带与圆弧按裁剪和边界绘制；相邻�
     }
 }
 
+test "实机：横向渐隐遮罩——两端按距离线性淡出，中间不变，弹出后的图元不受影响" {
+    var h: Harness = undefined;
+    try h.init("Fade verification", 160, 60);
+    defer h.deinit();
+    var c: canvas.Canvas = .init(std.testing.allocator);
+    defer c.deinit();
+    h.begin(&c);
+    c.pushClipFadeX(.xywh(0, 0, 120, 20), 40, 40);
+    c.fillRect(.xywh(0, 0, 160, 20), Color.white, 0);
+    c.popClip();
+    c.fillRect(.xywh(0, 30, 160, 20), Color.white, 0);
+    var cap = try h.render(&c);
+    defer cap.deinit(std.testing.allocator);
+    const t = std.testing;
+    const red = struct {
+        fn f(k: *const gpu.Capture, x: u32, y: u32) u8 {
+            return k.rgba(x, y)[0];
+        }
+    }.f;
+    // 中间是实的、两端最外面几乎透明、往里越来越实；裁剪外没画；下面一条不受影响
+    try t.expectEqual(255, red(&cap, 60, 10));
+    try t.expect(red(&cap, 0, 10) < 40);
+    try t.expect(red(&cap, 10, 10) < red(&cap, 30, 10));
+    try t.expect(red(&cap, 119, 10) < 40);
+    try t.expect(red(&cap, 110, 10) < red(&cap, 90, 10));
+    try t.expectEqual(0, red(&cap, 140, 10));
+    try t.expectEqual(255, red(&cap, 5, 40));
+}
+
 test "实机：位图的裁切、留白、原尺寸、圆角、旋转和透明插值" {
     var h: Harness = undefined;
     try h.init("Bitmap verification", 180, 140);

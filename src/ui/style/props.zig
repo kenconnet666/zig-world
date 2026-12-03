@@ -406,6 +406,9 @@ pub const Raw = struct {
     /// 网格线底纹（一格的边长，逻辑像素）：底色上每隔这么远一条 1px 的淡边框色横线和竖线，从内边距盒的左上角开始铺
     ///（同 CSS 两层 1px 的 linear-gradient + background-size：绘图画布、节点图的底）
     grid_lines_px: ?f32 = null,
+    /// 裁剪 / 滚动容器的左右两端渐隐（起始边、结束边各多宽，当前字号的倍数，0 是这头不渐隐）：子树在这两段里由实渐到透明
+    ///（同 CSS mask-image: linear-gradient：标签页放不下时还能往哪头滚哪头淡出）
+    fade_x_em: ?[2]f32 = null,
     /// 渐变层（同 CSS 的 background-image）：画在底色上面、内容下面，圆角跟节点；gradient_top 再叠在 gradient 上面（取色器的色板：白 → 色相、再压一层透明 → 黑）
     gradient: ?Gradient = null,
     gradient_top: ?Gradient = null,
