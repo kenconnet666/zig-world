@@ -377,8 +377,9 @@ fn reverseCursiveMinorOffset(pos: []GlyphPosition, i: usize, dir: Direction, new
 
 // ---- 标记附着 ----
 
-/// 基字的交叉方向偏移：沿草书连接链累加（同 HarfBuzz 的 resolve_cross_offset）
-fn resolveCrossOffset(b: *Buffer, glyph_pos: usize, dir: Direction) i32 {
+/// 基字的交叉方向偏移：沿草书连接链累加（同 HarfBuzz 的 resolve_cross_offset）。
+/// reversed：AAT kerx 在倒过来的缓冲区上调用，链仍是原顺序的
+pub fn resolveCrossOffset(b: *Buffer, glyph_pos: usize, dir: Direction, reversed: bool) i32 {
     const pos = b.positions();
     const horizontal = dir.horizontal();
     var p = glyph_pos;
@@ -387,7 +388,7 @@ fn resolveCrossOffset(b: *Buffer, glyph_pos: usize, dir: Direction) i32 {
     while (count + 1 < pos.len and pos[p].attach_type & attach_type_cursive != 0) : (count += 1) {
         const chain = pos[p].attach_chain;
         if (chain == 0) break;
-        const parent = @as(isize, @intCast(p)) + chain;
+        const parent = @as(isize, @intCast(p)) + (if (reversed) -@as(isize, chain) else chain);
         if (parent < 0 or parent >= pos.len) break;
         p = @intCast(parent);
         offset +|= if (horizontal) pos[p].y_offset else pos[p].x_offset;
@@ -417,7 +418,7 @@ fn markArrayApply(ctx: *Context, mark_array: []const u8, mark_index: u32, matrix
     b.unsafeToBreak(glyph_pos, b.idx + 1);
     const ma = anchor(ctx, mark_anchor);
     const ga = anchor(ctx, glyph_anchor);
-    const base_offset = resolveCrossOffset(b, glyph_pos, ctx.direction);
+    const base_offset = resolveCrossOffset(b, glyph_pos, ctx.direction, false);
     const mark = b.curPos();
     const chain = @as(isize, @intCast(glyph_pos)) - @as(isize, @intCast(b.idx));
     if (chain < std.math.minInt(i16) or chain > std.math.maxInt(i16)) {

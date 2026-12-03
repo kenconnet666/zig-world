@@ -130,7 +130,11 @@ pub const Font = struct {
         return if (which == 0) a else -a;
     }
 
-    fn scalefY(f: *const Font, v: f32) i32 {
+    pub fn scalefX(f: *const Font, v: f32) i32 {
+        return @intFromFloat(sfnt.roundHalfUp(v * f.x_multf));
+    }
+
+    pub fn scalefY(f: *const Font, v: f32) i32 {
         return @intFromFloat(sfnt.roundHalfUp(v * f.y_multf));
     }
 

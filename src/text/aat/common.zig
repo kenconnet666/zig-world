@@ -11,16 +11,10 @@ const Buffer = @import("../shape/buffer.zig").Buffer;
 const GlyphInfo = @import("../shape/info.zig").GlyphInfo;
 const Font = @import("../shape/font.zig").Font;
 
+pub const u8At = c.u8At;
 pub const u16At = c.u16At;
+pub const i16At = c.i16At;
 pub const u32At = c.u32At;
-
-pub fn u8At(d: []const u8, o: usize) u8 {
-    return if (o < d.len) d[o] else 0;
-}
-
-pub fn i16At(d: []const u8, o: usize) i16 {
-    return @bitCast(u16At(d, o));
-}
 
 /// 从 d 的 o 处起的切片（越界是空）
 pub fn from(d: []const u8, o: usize) []const u8 {
@@ -216,6 +210,10 @@ pub const Context = struct {
     range_flags: []const RangeFlags = &.{},
     subtable_flags: u32 = 0,
     buffer_is_reversed: bool = false,
+    // kerx / kern 用：计划里 kern（竖排 vkrn）特性的掩码、有没有要求字距、是不是同时跑 GPOS
+    kern_mask: u32 = 0,
+    requested_kerning: bool = false,
+    apply_gpos: bool = false,
 
     pub fn init(buf: *Buffer, font: *const Font) Context {
         return .{ .buf = buf, .font = font, .num_glyphs = font.num_glyphs, .has_glyph_classes = font.gdef.hasGlyphClasses() };

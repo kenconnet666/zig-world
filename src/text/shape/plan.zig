@@ -131,6 +131,9 @@ pub const Plan = struct {
 
     fallback_glyph_classes: bool = false,
     apply_gpos: bool = false,
+    apply_kerx: bool = false,
+    apply_kern: bool = false,
+    apply_trak: bool = false,
     apply_fallback_kern: bool = false,
     zero_marks: bool = false,
     has_gpos_mark: bool = false,
@@ -216,7 +219,7 @@ pub const Plan = struct {
         return all[start..end];
     }
 
-    /// 定位由谁负责、标记怎么处理（同 hb_ot_shape_planner_t::compile 的后半段；kerx / kern / trak 等 AAT 和 kern 表在后面的阶段加）
+    /// 定位由谁负责（GPOS、kerx、kern 表或回退）、标记怎么处理（同 hb_ot_shape_planner_t::compile 的后半段）
     fn decide(p: *Plan, font: *const Font, shaper: *const Shaper) void {
         p.frac_mask = p.oneMask(tag("frac"));
         p.numr_mask = p.oneMask(tag("numr"));
@@ -229,15 +232,30 @@ pub const Plan = struct {
         p.requested_kerning = p.kern_mask != 0;
         const disable_gpos = shaper.gpos_tag != 0 and shaper.gpos_tag != p.chosen_script[1];
         p.fallback_glyph_classes = !font.gdef.hasGlyphClasses();
-        p.apply_gpos = !disable_gpos and font.gpos.present();
+        const has_kerx = font.aat.hasPositioning();
+        const has_gsub = !p.apply_morx and font.gsub.present();
+        const has_gpos = !disable_gpos and font.gpos.present();
+        p.apply_gpos = has_gpos;
+        // 有 GSUB 时 GPOS 优先于 kerx（harfbuzz#3008）
+        if (has_kerx and !(has_gsub and has_gpos)) {
+            p.apply_kerx = true;
+            p.apply_gpos = false;
+        }
+        const has_gpos_kern = p.featureIndex(.gpos, kern_tag) != layout.not_found;
+        const needs_kerning = !has_gpos_kern or !p.apply_gpos;
+        if (needs_kerning and has_kerx) p.apply_kerx = true;
+        // 不是所有整形器都用旧的 kern 表
+        if (needs_kerning and !p.apply_kerx and font.aat.hasKerning()) p.apply_kern = shaper.fallback_position;
+        p.apply_fallback_kern = shaper.fallback_position and !(p.apply_gpos or p.apply_kerx or p.apply_kern);
         const script_zero_marks = shaper.zero_width_marks != .none;
-        p.apply_fallback_kern = shaper.fallback_position and !p.apply_gpos;
-        p.zero_marks = script_zero_marks;
+        p.zero_marks = script_zero_marks and (!p.apply_kerx or p.apply_gpos) and (!p.apply_kern or !font.aat.hasMachineKerning());
         p.has_gpos_mark = p.apply_gpos and p.oneMask(tag("mark")) != 0;
-        p.adjust_mark_positioning_when_zeroing = !p.apply_gpos;
+        p.adjust_mark_positioning_when_zeroing = !p.apply_gpos and !p.apply_kerx and (!p.apply_kern or !font.aat.hasCrossKerning());
         p.fallback_mark_positioning = p.adjust_mark_positioning_when_zeroing and shaper.fallback_position;
         // 用 morx 时不调整标记位置：苹果彩色表情拼序列时不指望这一步（harfbuzz#2967）
         if (p.apply_morx) p.adjust_mark_positioning_when_zeroing = false;
+        // “现代字体”（有 STAT 表）默认应用 trak
+        p.apply_trak = font.aat.hasTracking() and font.aat.has_stat;
     }
 };
 

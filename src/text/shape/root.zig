@@ -8,9 +8,8 @@
 //!   try shape.shape(&font, &buf, &.{});
 //!
 //! 流程对照 HarfBuzz 的 hb_ot_shape_internal：整形计划（plan.zig）→ 字符属性 → 虚线圆 → 组簇 → 转到脚本的书写方向 →
-//! 镜像 / 竖排替代 → 归一化 → 掩码 → 映射字形 → GSUB → 定位（默认前进、GPOS、标记宽度清零、附着偏移）→
-//! 变体选择符和可忽略字符的收尾 → 标志在簇内传播。
-//! 还没做的：空格回退的定位、回退标记定位和 kern 表、竖排前进、语言标签对照表、复杂整形器、AAT（见 text.md 的阶段）。
+//! 镜像 / 竖排替代 → 归一化 → 掩码 → 映射字形 → GSUB 或 morx → 定位（默认前进、GPOS / kerx / kern、trak、标记宽度清零、
+//! 附着偏移、回退标记定位）→ 变体选择符和可忽略字符的收尾 → 标志在簇内传播。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const unicode = @import("../unicode/root.zig");
@@ -402,6 +401,11 @@ const Context = struct {
         gpos.positionStart(b);
         if (p.zero_marks and p.shaper.zero_width_marks == .by_gdef_early) zeroMarkWidthsByGdef(b, adjust);
         if (p.apply_gpos) try apply.applyTable(p, c.font, b, .gpos);
+        const ko: aat.KernOptions = .{ .kern_mask = p.kern_mask, .requested_kerning = p.requested_kerning, .apply_gpos = p.apply_gpos };
+        if (p.apply_kerx) try aat.position(c.font, b, ko);
+        // 回退字距要字体函数给字距对，OpenType 字体没有（同 HarfBuzz 的 hb-ot-font），不做
+        if (p.apply_kern) try aat.kern(c.font, b, ko);
+        if (p.apply_trak) aat.track(c.font, b);
         if (p.zero_marks and p.shaper.zero_width_marks == .by_gdef_late) zeroMarkWidthsByGdef(b, adjust);
         c.zeroWidthDefaultIgnorables();
         gpos.positionFinishOffsets(b);

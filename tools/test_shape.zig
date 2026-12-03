@@ -174,6 +174,8 @@ const Case = struct {
     after: []const u21 = &.{},
     face_index: u32 = 0,
     font_size: ?[2]i32 = null,
+    font_ppem: ?[2]u32 = null,
+    font_ptem: f32 = 0,
     direction: ?shape.Direction = null,
     script: ?shape.Tag = null,
     language: ?[]const u8 = null,
@@ -315,8 +317,13 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
                 try list.append(arena, shape.parseVariation(s) orelse return error.Bad);
             }
             c.variations = list.items;
-        } else if (std.mem.eql(u8, name, "--font-ptem") or std.mem.eql(u8, name, "--font-ppem")) {
-            c.unsupported = "--font-ptem / --font-ppem";
+        } else if (std.mem.eql(u8, name, "--font-ppem")) {
+            var it = std.mem.splitScalar(u8, value, ',');
+            const x = try std.fmt.parseInt(u32, it.next() orelse "", 10);
+            const y = if (it.next()) |s| try std.fmt.parseInt(u32, s, 10) else x;
+            c.font_ppem = .{ x, y };
+        } else if (std.mem.eql(u8, name, "--font-ptem")) {
+            c.font_ptem = try std.fmt.parseFloat(f32, value);
         } else if (std.mem.eql(u8, name, "--font-slant") or std.mem.eql(u8, name, "--font-bold")) {
             c.unsupported = "--font-slant / --font-bold (synthetic styles)";
         } else if (std.mem.eql(u8, name, "--shapers") or std.mem.eql(u8, name, "--shaper")) {
@@ -360,6 +367,11 @@ fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out:
     var font = try shape.Font.init(data, c.face_index);
     defer font.deinit(gpa);
     if (c.font_size) |s| font.setScale(s[0], s[1]);
+    if (c.font_ppem) |p| {
+        font.x_ppem = p[0];
+        font.y_ppem = p[1];
+    }
+    font.ptem = c.font_ptem;
     if (c.variations.len > 0) font.setVariations(gpa, c.variations);
     var buf = shape.Buffer.init(gpa);
     defer buf.deinit();

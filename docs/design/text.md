@@ -26,8 +26,9 @@ HarfBuzz 的整形用例（`C:\code\refs\harfbuzz\test\shape\data`：in-house、
 
 做：OpenType 布局（GDEF、GSUB、GPOS 全部查找类型、上下文与链式上下文、扩展查找、特性变体、ItemVariationStore 的设备表）、
 特性规划（脚本 / 语言标签映射、默认特性、用户特性与范围、掩码）、Unicode 归一化（分解、组合、按 CCC 重排）、
-全部整形器（默认、阿拉伯含回退与 PUA、希伯来、韩文、泰文、印度系、高棉、缅甸、USE、元音约束）、回退的标记定位与 `kern` 表、
-AAT（morx、kerx、kern、trak）、可变字体、簇级别与缓冲区标志、hb-shape 的输出格式（测试用）。
+全部整形器（默认、阿拉伯含回退与 PUA、希伯来、韩文、泰文、印度系、高棉、缅甸、USE、元音约束）、回退的标记定位、
+AAT（morx / mort、kerx、OpenType 和苹果的 kern 表、ankr、trak）、可变字体、簇级别与缓冲区标志、hb-shape 的输出格式（测试用）。
+回退字距（`apply_fallback_kern`）在 HarfBuzz 里靠字体函数给字距对，它自己的 OpenType 字体函数不给，等于什么都不做，这里不做。
 
 不做：WASM 整形器、Graphite（harfrust 本来也没有）、C 接口、跟踪输出（tracing）、可替换的字体函数（字形前进、名字直接取我们自己的
 `src/text` 解析）。AAT 只在 macOS 字体里常见，放在最后一个整形阶段做。
@@ -39,7 +40,8 @@ AAT（morx、kerx、kern、trak）、可变字体、簇级别与缓冲区标志�
 
 结构按我们自己的来（自己定的，按职责分组）：`src/text/font/`（字体表的读取：sfnt、cmap、度量、name、字形名、glyf、彩色、可变字体）、
 `src/text/unicode/`（Unicode 属性和扩展字素簇，含生成的表）、`src/text/shape/`（缓冲区、计划、归一化、整形流程、整形用的字体、标签）、
-`src/text/shapers/`（`root.zig` 按脚本挑整形器、放整形器在计划里的数据，一个整形器一个文件）和 `src/text/layout/`（OpenType Layout：（GDEF / GSUB / GPOS 的表和它们的应用，按需读、不预先展开；
+`src/text/shapers/`（`root.zig` 按脚本挑整形器、放整形器在计划里的数据，一个整形器一个文件）、`src/text/aat/`（苹果的 morx / mort、kerx / kern、trak，
+共用的查找表、状态表和状态机驱动在 `common.zig`；kerx 和两种 kern 表的子表格式相同，按表头种类在编译期生成三份）和 `src/text/layout/`（OpenType Layout：（GDEF / GSUB / GPOS 的表和它们的应用，按需读、不预先展开；
 自己定的：表结构只给整形用，和应用放在一起，一个子表怎么读、怎么应用在一个文件里讲完）；
 表直接在字体映射的字节上读（同现有 `src/text` 的 cmap、glyf），不建对象树。
 音节状态机（`shapers/syllables.zig`，自己定的）：各整形器把 HarfBuzz .rl 里的正则原样写在自己的文件里，编译期用 Glushkov 位置自动机加子集构造编成 DFA，
@@ -50,7 +52,8 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 
 ### 阶段
 
-进度（`zig build test-shape`，限定用 ot 整形器的用例 6547 条；另有 106 条要 macOS 系统字体、本机没有，不计）：
+进度（`zig build test-shape`，限定用 ot 整形器的用例；要 macOS 系统字体的本机没有，不计）：
+剩下的失败：位图 / 彩色字体的墨水范围（CBDT、sbix、COLR，14 条，多数带 --font-ppem）、MVAR 调整的竖排度量（2 条）、harfbust（1 条）。
 
 | 时间 | 通过 | 失败 | 没跑（还没做的能力） |
 |---|---:|---:|---:|
@@ -66,6 +69,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 | 2026-12-02 T3 高棉、缅甸（含 Zawgyi）整形器；复杂整形器的用例全过 | 5987 | 376 | 184 |
 | 2026-12-02 嵌套查找保存 / 恢复外层的匹配位置；规则集 / 连字集快速路径用上下文迭代器（同 HarfBuzz） | 5991 | 372 | 184 |
 | 2026-12-02 T4 morx / mort（五种子表、链的标志和处理顺序、OpenType 特性 → AAT 特性、feat / ltag） | 6117 | 246 | 184 |
+| 2026-12-02 T4 kerx / kern（子表格式 0 / 1 / 2 / 3 / 4 / 6、配对字距机、交叉方向链、ankr 锚点）、trak，计划按 HarfBuzz 决定 GPOS / kerx / kern；test-shape 支持 --font-ptem / --font-ppem | 6376 | 17 | 154 |
 
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）
