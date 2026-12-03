@@ -72,6 +72,8 @@ pub const Own = struct {
     stepper_placement: ?StepperPlacement = null,
     /// 有值时显示清空按钮（值是可空类型时）
     clearable: ?bool = null,
+    /// 拖动微调（编辑器里的数值，同 Blender / Unity）：没在编辑时按住左右拖改值，只点不拖进入编辑
+    scrub: ?bool = null,
     disabled: ?bool = null,
     readonly: ?bool = null,
     invalid: ?bool = null,
@@ -98,6 +100,7 @@ pub const docs = .{
     .stepper = "显示减少 / 增加按钮，默认 true；只读时不显示",
     .stepper_placement = "按钮的位置：end 都在结束边（默认），sides 减号在起始边、加号在结束边、数字居中",
     .clearable = "有值时显示清空按钮（值是可空类型时）",
+    .scrub = "拖动微调：没在编辑时按住左右拖改值（每 4px 一个 step，Shift 十倍），松手提交；只点不拖进入编辑",
     .disabled = "不可用",
     .readonly = "只读：能聚焦、选中复制，不能改；不显示加减按钮",
     .invalid = "校验未通过",
@@ -327,6 +330,9 @@ const State = struct {
     dec: u64 = 0,
     inc: u64 = 0,
     hold_next: f64 = 0,
+    /// 拖动微调：按下时的值、已经拖起来了（过了 3px）
+    scrub_from: ?f64 = null,
+    scrubbing: bool = false,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.draft.deinit(gpa);
@@ -451,6 +457,28 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
         if (s.editor.input != 0) g.core.requestFocus(s.editor.input);
     }
     if (r.clicked and !f.focused and s.editor.input != 0) g.core.requestFocus(s.editor.input);
+    // 拖动微调（自己定的，对面没有；同 Blender / Unity 的数值框）：没在编辑时按住输入区，左右移过 3px 就是拖，
+    // 每 4px 一个 step（Shift 十倍），松手提交；只点不拖就进入编辑
+    const scrub = (m.scrub orelse false) and editable and !s.editing;
+    if (scrub and s.editor.input != 0) {
+        const scale = g.core.media.scale;
+        if (in.pressed == s.editor.input) {
+            if (in.press_started) {
+                s.scrub_from = get(value) orelse m.min orelse 0;
+                s.scrubbing = false;
+            }
+            const dx = (in.pointer[0] - in.press_point[0]) / scale;
+            if (@abs(dx) > 3) s.scrubbing = true;
+            if (s.scrubbing) if (s.scrub_from) |v0| {
+                const k = @round(dx / 4) * (if (in.shift) step * 10 else step);
+                put(value, snap(v0 + k, step, m.min, m.max));
+            };
+        } else if (s.scrub_from != null) {
+            if (s.scrubbing) r.committed = true else g.core.requestFocus(s.editor.input);
+            s.scrub_from = null;
+            s.scrubbing = false;
+        }
+    }
     // 不在编辑时文字跟着值（按钮、清空改了值）
     const cur = get(value);
     if (!s.editing) s.editor.set(g, &s.draft, if (cur) |v| display(a, v, fmt) else "");
@@ -469,7 +497,9 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     }
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (m.prefix) |p| el.leaf(.prefix, p);
-    s.editor.leaf(g, el, .input, s.draft.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid, .value_text = if (cur) |v| display(a, v, fmt) else "" });
+    // 拖动微调且没在编辑：左右调整的光标，按下不立刻聚焦（松手时没拖才进入编辑）
+    const scrub_look: ui.KitDiv = if (scrub) .{ .input = .{ .cursor = .resize_x, .focus_on_press = .off } } else .{};
+    s.editor.leaf(g, el, .input, s.draft.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid, .value_text = if (cur) |v| display(a, v, fmt) else "", .extra = scrub_look });
     ui.a11y.setRange(&g.core, s.editor.input, .{ .value = cur, .min = low, .max = high, .small = @max(0, step), .large = @max(0, m.big_step orelse step * 10), .readonly = !editable });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
@@ -493,6 +523,44 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
 }
 
 // ───────────── 测试 ─────────────
+
+test "数字框 scrub：没在编辑时按住左右拖改值（每 4px 一步、夹在范围里），松手 committed 不聚焦；只点不拖进入编辑" {
+    const D = struct {
+        value: f64 = 10,
+        committed: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            if (g.numberField("宽度", &d.value, .{ .scrub = true, .min = 0, .max = 30 }).committed) d.committed += 1;
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 200 });
+    try h.frame();
+    try h.frame();
+    const input = try h.get(.{ .component = "number_field", .part = "input" });
+    try t.expectEqual(ui.Cursor.resize_x, input.node.props.input.cursor);
+    h.pointer.x = input.box.x + input.box.w / 2;
+    h.pointer.y = input.box.y + input.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x += 20;
+    try h.frame();
+    try t.expectEqual(@as(f64, 15), d.value);
+    // 拖过头：夹在 max
+    h.pointer.x += 200;
+    try h.frame();
+    try t.expectEqual(@as(f64, 30), d.value);
+    h.pointer.down = false;
+    try h.frame();
+    try t.expectEqual(@as(u32, 1), d.committed);
+    try t.expect(h.input.focused != input.id());
+    // 只点不拖：进入编辑
+    try h.click(.{ .component = "number_field", .part = "input" });
+    try h.frame();
+    try t.expectEqual(input.id(), h.input.focused);
+}
 
 test "数字的格式与解析：千分位、小数位、百分比、缩放、单位；全角、相对输入；对齐步长没有浮点误差" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
