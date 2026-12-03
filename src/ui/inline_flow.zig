@@ -12,8 +12,8 @@
 //! 和 CSS 不同（自己定的，用到时再补）：没有 vertical-align（全按基线）、文字的两端对齐、标点挤压、direction: rtl；
 //! 行内盒子前后总能断（CSS 里要看相邻的字）；折行处不重新整形。
 const std = @import("std");
-const arrange = @import("../frame/arrange.zig");
-const t = @import("../style/tokens.zig");
+const arrange = @import("frame/arrange.zig");
+const t = @import("style/tokens.zig");
 const unicode = @import("text").unicode;
 const bidi = unicode.bidi;
 const LineBreaks = unicode.line_break.LineBreaks;
@@ -378,7 +378,7 @@ pub fn flowLines(
 
 // ───────────── 测试 ─────────────
 
-const FixedText = @import("../headless.zig").FixedText;
+const FixedText = @import("headless.zig").FixedText;
 
 test "换行风格：pretty 不让最后一行只剩一个字，balance 各行均衡，行数都不变" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);

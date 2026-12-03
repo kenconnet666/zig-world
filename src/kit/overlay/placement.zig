@@ -1,5 +1,5 @@
 //! 浮层组件（Tooltip、Popover、Menu……）共用：贴着锚点的 12 个方向（同 vue-tsx-pro 的 FloatingPlacement）、
-//! 把它写进浮层根的 `layout.placement`（排版时按它走 ui/overlay/floating.zig）、给触发器标上展开状态。
+//! 把它写进浮层根的 `layout.placement`（排版时按它走 ui/floating.zig）、给触发器标上展开状态。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;

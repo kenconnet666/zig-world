@@ -4,7 +4,7 @@
 //!   defer s.end();
 //!   const s = g.scrollArea(.{ .axis = .both, .type = .always });
 //!
-//! 滚动条是内核给每个滚动容器画的（ui/overlay/scrollbar.zig：悬停 / 滚动时出现、停下 0.6 秒后淡出、拖滑块、点轨道翻页），
+//! 滚动条是内核给每个滚动容器画的（ui/scrollbar.zig：悬停 / 滚动时出现、停下 0.6 秒后淡出、拖滑块、点轨道翻页），
 //! 所以这里只有一个节点：vue-tsx-pro 要外层定位、视口、内容三层（浏览器的原生滚动条要藏起来再自己画），这边不用。
 //! 内容超出时区域进 Tab 顺序（同对面 focusable：视口 tabindex=0），聚焦后同浏览器的键盘滚动：↑↓←→ 一次 40 像素、
 //! Page Up / Down 一次视口的 90%、Home / End 到两端。视口自己管焦点的（列表框、菜单）写 focusable = false。

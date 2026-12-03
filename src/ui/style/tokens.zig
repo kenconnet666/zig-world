@@ -83,7 +83,7 @@ pub const Position = enum(u4) { unset, flow, absolute };
 /// 层：raised / overlay / top 的节点脱离父节点的文档流，靠父节点放（见 placement），画在低层上面、先参与命中
 pub const Layer = enum(u4) { unset, base, raised, overlay, top };
 /// 浮层靠父节点放在哪里（同 vue-tsx-pro 的 FloatingPlacement：一侧 + 对齐，start / end 是逻辑方向）；center 是在视口里居中（对话框），
-/// screen_* 是贴着视口的六个位置（通知区域：不管在哪里建，都贴着窗口的角或边的中间）。空间不够时自动翻到对侧，见 ui/overlay/floating.zig
+/// screen_* 是贴着视口的六个位置（通知区域：不管在哪里建，都贴着窗口的角或边的中间）。空间不够时自动翻到对侧，见 ui/floating.zig
 pub const Placement = enum(u5) { unset, bottom_start, bottom, bottom_end, top_start, top, top_end, right_start, right, right_end, left_start, left, left_end, center, screen_top_start, screen_top, screen_top_end, screen_bottom_start, screen_bottom, screen_bottom_end };
 pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll };
 

@@ -17,8 +17,8 @@ const Core = node_tree.Core;
 const Div = props.Div;
 const lt = layout.types;
 const gfx2d = @import("../gfx2d/root.zig");
-const inline_flow = @import("../text/inline_flow.zig");
-const floating = @import("../overlay/floating.zig");
+const inline_flow = @import("../inline_flow.zig");
+const floating = @import("../floating.zig");
 
 /// 一段文字按什么样式量和画（沿树继承过的，同 CSS 的 font-size / font-weight / line-height / font-family 继承）
 pub const TextStyle = struct {
@@ -124,7 +124,7 @@ pub const Arranged = struct {
     /// 文字不折行（text.wrap = off，沿树继承，同 CSS 的 white-space: nowrap）
     nowrap: []bool,
     /// 浮层滚动条的尺寸（交互拿上一帧的排版算滚动条在哪）
-    scrollbar: @import("../overlay/scrollbar.zig").Sizes = .{},
+    scrollbar: @import("../scrollbar.zig").Sizes = .{},
     /// 行内段落里文字孩子排出的各块（屏幕坐标）：run_range[i] 是节点 i 的块在 runs 里的范围（不是这种孩子的为空）
     runs: []const Run = &.{},
     run_range: []const [2]u32 = &.{},
@@ -770,7 +770,7 @@ fn shiftOf(d: *const props.Div, style: TextStyle) ?f32 {
 /// 箭头边长（浮层字号的倍数，同 vue-tsx-pro floatingStyles.arrow 的 0.625em）
 pub const arrow_em = 0.625;
 
-/// 浮层靠锚点放（ui/overlay/floating.zig，同 vue-tsx-pro 的 computePlacement）：离锚点 6、离视口边缘 8 逻辑像素（同对面的默认值），
+/// 浮层靠锚点放（ui/floating.zig，同 vue-tsx-pro 的 computePlacement）：离锚点 6、离视口边缘 8 逻辑像素（同对面的默认值），
 /// 放不下翻到对侧再挪回视口；没写 placement 是 bottom_start；center 在视口里居中（对话框）。
 /// 有箭头（arrow 是边长）时离锚点多留 0.7 倍边长、箭头离浮层两端至少一个边长（同对面 anchorFloating）
 pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32, arrow: ?f32) floating.Result {

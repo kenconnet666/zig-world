@@ -10,8 +10,8 @@ const node_tree = @import("../node_tree.zig");
 const arrange_mod = @import("arrange.zig");
 const t_tokens = @import("../style/tokens.zig");
 const Core = node_tree.Core;
-const scrollbar = @import("../overlay/scrollbar.zig");
-const text_edit = @import("../text/text_edit.zig");
+const scrollbar = @import("../scrollbar.zig");
+const text_edit = @import("../text_edit.zig");
 
 /// 命中测试：返回指针下的可交互节点的 id（没有返回 0）
 pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32) u64 {

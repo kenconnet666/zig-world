@@ -111,7 +111,7 @@ pub const Buffer = impl.Buffer;
 zig-world/
   build.zig  build.zig.zon  AGENTS.md
   docs/          plan.md third-party.md conventions.md environment.md design/ research/
-  src/           platform/ core/（mem/ data/ math/ kernel/ hot/） gpu/ text/ image/ ecs/ ui/（gfx2d/ layout/ style/） kit/ scene/ render/
+  src/           platform/ core/（mem/ data/ math/ kernel/ hot/） gpu/ text/ image/ ecs/ ui/（frame/ gfx2d/ layout/ style/） kit/ scene/ render/
                  physics/ manifold/ navigation/（移植来的库）
   apps/          editor/ docs/
   tools/         demos/（手动验收的演示） bench/ gen/（vk.xml → Zig 绑定、类型 → JSON Schema）
@@ -200,14 +200,14 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   和 Chrome 对照：Taffy 的 2760 个弹性盒 XML 用例里 2552 个全过；跳过 208 个（flex-wrap: balance 136、块布局 44、网格 20、中间节点 position: static 8）。
 - [x] 内核搬正：原型的属性模型和节点树进 `src/ui`（`Core`，不知道有哪些组件），组件登记表 / 主题类型 / 带组件方法的 `Gui` 进 `src/kit`；原型删掉。
 - [x] token 取值（vue-tsx-pro 亮色主题；间距、圆角、控件尺寸用 em 随字号缩放）、排版桥接（Div → 弹性盒 → 屏幕矩形）、绘制（状态样式、继承的文字色和不透明度、多层阴影、焦点环、裁剪）、
-  命中测试和指针交互（用上一帧排版；悬停落到最近的可交互祖先）、文字后端（2026-12-02 换成整形的 `ui/text/shaped_text.zig`，见 design/text.md 的 T6）。
+  命中测试和指针交互（用上一帧排版；悬停落到最近的可交互祖先）、文字后端（2026-12-02 换成整形的 `ui/shaped_text.zig`，见 design/text.md 的 T6）。
   `zig build run-ui-demo`：原型组件搭的材质面板一路画到 Vulkan（59 个节点、验证层 0 报错）。
 - [x] 滚动容器（偏移按 id 存在内核、按排版的滚动范围夹紧、滚轮找最内层还能滚的容器、命中尊重裁剪）、键盘焦点（Tab 顺序按档位 + 文档顺序、:focus-visible 的焦点环、Enter / 空格激活）。
 - [x] 跨帧复用排版：每个节点算子树散列（layout / text 分组、边框宽、像素宽高、字号、叶子文字、孩子的散列），和上一帧同 id 的一样就接着用它的缓存和布局；
   整棵树没变时直接复制上一帧的最终布局。look / states 变了不影响散列，所以悬停、按下、换色调不重排。
   量过（`zig build bench-ui -Doptimize=ReleaseFast`，文字用假的定宽量法）：1000 个按钮（2001 个节点）构建 + 排版 0.37～0.45 ms，1 万行文字（不虚拟化） 3.0～3.5 ms
   （含元素 id 去重：同标签的兄弟原来共用一个 id，状态、焦点、读屏会串；去重让构建多了每个元素约 70 ns，1000 个按钮 0.143 → 0.17 ms）。
-- [x] 浮层：layer 为 raised / overlay / top 的节点脱离文档流、按 placement 靠父节点放（`ui/overlay/floating.zig`，移植 vue-tsx-pro 的 computePlacement：离锚点 6、离视口 8，放不下翻到对侧、沿对齐方向挪回视口、箭头、可用高度），
+- [x] 浮层：layer 为 raised / overlay / top 的节点脱离文档流、按 placement 靠父节点放（`ui/floating.zig`，移植 vue-tsx-pro 的 computePlacement：离锚点 6、离视口 8，放不下翻到对侧、沿对齐方向挪回视口、箭头、可用高度），
   按层分遍绘制、命中从高层往下、不被下层祖先裁掉；模态浮层（input.scope = modal）挡住下层的命中。演示里的提示截图看过。
 - [x] 颜色过渡（motion.transition = colors / all）：底色、文字色、边框色从当前显示的颜色缓到新颜色，途中改目标从途中接着过渡；
   文字色继承父节点这一帧显示的颜色；时长和缓动取自 vue-tsx-pro（fast 120 ms 等、Material 3 的曲线）；减少动效时直接到位。
@@ -291,5 +291,5 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 - 已做（用户 2026-12-02 定，2026-12-03 做完）：整理整个仓库——core / hot / kernel / math 合成核心包 `core`，gfx2d 并进 `ui`；
   manifold 分 boolean / geometry / mesh，ui 分 text / frame / overlay（`core.zig` 改名 `node_tree.zig`）；重复的函数合并
   （双向 L2 重排、下拉面板尺寸、高亮移动、列表骨架行、字段状态继承）；函数名统一成驼峰。
-- 已做（用户 2026-12-02 同意提议）：行内排版（`ui/text/inline_flow.zig`）接整形——各文字条目拼成一段，按 UAX #14 找断点、按双向层级重排每行的片段，
+- 已做（用户 2026-12-02 同意提议）：行内排版（`ui/inline_flow.zig`）接整形——各文字条目拼成一段，按 UAX #14 找断点、按双向层级重排每行的片段，
   宽度用 `TextBackend.advances_fn`（可选，没给的退回逐码点量宽）给的整段前进；可编辑文字的光标定位也用整行的前进。

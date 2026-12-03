@@ -14,12 +14,12 @@ const overrides = @import("style/overrides.zig");
 const arrange_mod = @import("frame/arrange.zig");
 const paint_mod = @import("frame/paint.zig");
 const interact = @import("frame/interact.zig");
-const shaped_text = @import("text/shaped_text.zig");
+const shaped_text = @import("shaped_text.zig");
 const motion = @import("frame/motion.zig");
 const headless = @import("headless.zig");
 pub const a11y = @import("frame/a11y.zig");
 /// 滚动容器的浮层滚动条（几何、显隐、拖动）
-pub const scrollbar = @import("overlay/scrollbar.zig");
+pub const scrollbar = @import("scrollbar.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -47,9 +47,9 @@ pub const Tracks = tokens.Tracks;
 pub const Placement = tokens.Placement;
 pub const Layer = tokens.Layer;
 /// 浮层贴锚点定位的纯函数（自己画贴着东西的浮层、测试看箭头的一侧时用）
-pub const floating = @import("overlay/floating.zig");
+pub const floating = @import("floating.zig");
 /// 单行文字的编辑（光标、选区、编辑键）：输入框组件用
-pub const text_edit = @import("text/text_edit.zig");
+pub const text_edit = @import("text_edit.zig");
 pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
@@ -96,7 +96,7 @@ pub const Node = node_tree.Node;
 pub const no_parent = node_tree.no_parent;
 pub const Input = node_tree.Input;
 pub const FileInput = node_tree.FileInput;
-pub const windowChrome = @import("overlay/window_chrome.zig").collect;
+pub const windowChrome = @import("window_chrome.zig").collect;
 pub const fileDropTarget = interact.fileDropTarget;
 pub const hasFileReceiver = interact.hasFileReceiver;
 pub const Response = node_tree.Response;
@@ -152,7 +152,7 @@ test {
     _ = headless;
     _ = a11y;
     _ = scrollbar;
-    _ = @import("text/inline_flow.zig");
+    _ = @import("inline_flow.zig");
     _ = floating;
     _ = text_edit;
 }

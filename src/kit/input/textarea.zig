@@ -5,7 +5,7 @@
 //!   _ = g.textarea("评论", &comment, .{ .rows = 2, .max_rows = 6, .max_length = 200, .show_count = true });
 //!   g.characterCount(bio_len, 30, .{});                 自己的输入组件显示字数
 //!
-//! 编辑同单行文本框（ui/text/text_edit.zig），另外：Enter 换行、粘贴保留换行；↑↓ 按上一帧的字符位置移到上一行 / 下一行
+//! 编辑同单行文本框（ui/text_edit.zig），另外：Enter 换行、粘贴保留换行；↑↓ 按上一帧的字符位置移到上一行 / 下一行
 //!（连续按时保持最初的列），Home / End 到本行的开头 / 末尾；点击按位置定位、拖动选择；光标跑出可见范围时滚过去。
 //! 折行和量高是内核的行内排版（输入区开 layout.inline_flow，里面一个可编辑的文字孩子），绘制按同一套行画选区和光标。
 //! 外观同对面：外壳上下内边距 xs、内容从顶部开始；输入区上下内边距 xs、至少 rows 行（默认 3）、最多 max_rows 行；

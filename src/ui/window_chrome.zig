@@ -1,8 +1,8 @@
 //! 把一个已挂载标题栏的排版换成系统非客户区。预览、滚动裁剪和盖在标题栏上面的浮层沿用界面命中顺序。
 const std = @import("std");
 const platform = @import("platform");
-const node_tree = @import("../node_tree.zig");
-const layout = @import("../frame/arrange.zig");
+const node_tree = @import("node_tree.zig");
+const layout = @import("frame/arrange.zig");
 const Box = layout.Box;
 
 /// 返回值借用当前构建帧；Window.setChrome 复制后可进入下一帧。只有指定根的子树能声明系统区域。

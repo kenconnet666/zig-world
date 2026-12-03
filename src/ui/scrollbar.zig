@@ -8,11 +8,11 @@
 //!   滚轮落在轨道上照样滚这个容器（命中的是容器）。
 //! 和 vue-tsx-pro 的不同：没有从右到左；视口获得焦点后用方向键滚动等组件需要时再加。
 const std = @import("std");
-const t = @import("../style/tokens.zig");
-const values = @import("../style/values.zig");
-const arrange_mod = @import("../frame/arrange.zig");
-const node_tree = @import("../node_tree.zig");
-const motion = @import("../frame/motion.zig");
+const t = @import("style/tokens.zig");
+const values = @import("style/values.zig");
+const arrange_mod = @import("frame/arrange.zig");
+const node_tree = @import("node_tree.zig");
+const motion = @import("frame/motion.zig");
 const Box = arrange_mod.Box;
 const Arranged = arrange_mod.Arranged;
 

@@ -9,8 +9,8 @@ const values = @import("../style/values.zig");
 const props = @import("../style/props.zig");
 const t = @import("../style/tokens.zig");
 const motion = @import("motion.zig");
-const scrollbar = @import("../overlay/scrollbar.zig");
-const inline_flow = @import("../text/inline_flow.zig");
+const scrollbar = @import("../scrollbar.zig");
+const inline_flow = @import("../inline_flow.zig");
 const Core = node_tree.Core;
 const Box = arrange_mod.Box;
 
@@ -504,7 +504,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 const caret_width = @max(1, scale);
                 var origin = content.x + @max(0, style.lineOffset(total));
                 if (node.id != 0 and core.input.focused == node.id) {
-                    const view = core.state(@import("../text/text_edit.zig").HorizontalView, node.id, .{});
+                    const view = core.state(@import("../text_edit.zig").HorizontalView, node.id, .{});
                     const span = @max(0, content.w - caret_width);
                     var offset = std.math.clamp(view.offset * scale, 0, @max(0, total - span));
                     if (caret < offset) offset = caret else if (caret > offset + span) offset = caret - span;
