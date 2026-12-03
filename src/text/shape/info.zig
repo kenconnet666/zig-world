@@ -3,7 +3,7 @@
 //! 整形器用的音节号和字符类别。语义对照 HarfBuzz 的 hb_glyph_info_t 和 hb-ot-layout.hh；
 //! HarfBuzz 用两个 u32 按阶段分配别名，这里拆成有名字的字段（同样 20 字节），只有归一化阶段借用字形属性那 4 字节存字形号。
 const std = @import("std");
-const unicode = @import("../unicode.zig");
+const unicode = @import("../unicode/root.zig");
 const GeneralCategory = unicode.GeneralCategory;
 
 /// 结果里每个字形的标志（同 HarfBuzz 的 hb_glyph_flags_t），存在掩码的低 3 位

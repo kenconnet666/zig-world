@@ -4,7 +4,7 @@
 //!
 //! 读数不报错：越界读出 0、偏移越界等于空表（HarfBuzz 先 sanitize，坐的偏移被清零、当成空；这里每次读都查边界，效果一样）。
 const std = @import("std");
-const var_tables = @import("../../variation.zig");
+const var_tables = @import("../font/variation.zig");
 
 pub const Tag = u32;
 
@@ -390,7 +390,7 @@ pub fn hintingDelta(d: []const u8, ppem: u32, scale: i32) i32 {
     return @intCast(@divTrunc(@as(i64, delta) * scale, ppem));
 }
 
-/// 可变字体的增量存储和索引映射（和 HVAR、avar 2 共用，定义在 text/variation.zig）
+/// 可变字体的增量存储和索引映射（和 HVAR、avar 2 共用，定义在 font/variation.zig）
 pub const VarStore = var_tables.VarStore;
 pub const deltaSetIndex = var_tables.deltaSetIndex;
 

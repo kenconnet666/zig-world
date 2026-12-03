@@ -1,6 +1,6 @@
 //! 从 Unicode 18 的官方属性文件生成查询表：
-//! - `src/text/grapheme_data.zig`：扩展字素簇的属性（同一页 256 个码点，属性完全一样的页共用）；
-//! - `src/text/unicode_data.zig`：整形用的一般类别、组合类、脚本（各一张两级 u8 表，块 128 个码点、相同的块共用），
+//! - `src/text/unicode/grapheme_data.zig`：扩展字素簇的属性（同一页 256 个码点，属性完全一样的页共用）；
+//! - `src/text/unicode/data.zig`：整形用的一般类别、组合类、脚本（各一张两级 u8 表，块 128 个码点、相同的块共用），
 //!   镜像字符、规范分解（一步）和组合（排好序的数组，二分查；韩文音节按算法、不进表）。
 const std = @import("std");
 
@@ -87,7 +87,7 @@ pub fn main(init: std.process.Init) !void {
         try w.writeAll("},\n");
     }
     try w.writeAll("};\n");
-    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/grapheme_data.zig", .data = output.written() });
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/unicode/grapheme_data.zig", .data = output.written() });
     std.debug.print("grapheme: {d} pages, {d} bytes\n", .{ pages.count(), pages.count() * 256 + indices.len * (index_bits / 8) });
     try shapingData(init);
     try arabicData(init);
@@ -95,7 +95,7 @@ pub fn main(init: std.process.Init) !void {
 
 // ───────────── 阿拉伯整形器的数据 ─────────────
 
-/// 连写类型的编号（和 src/text/shape/arabic.zig 的 JoiningType 一致）：U L R D(=C) 阿拉夫组 达拉特-里什组 T X（X 是没列出的，按一般类别取 U 或 T）
+/// 连写类型的编号（和 src/text/shapers/arabic.zig 的 JoiningType 一致）：U L R D(=C) 阿拉夫组 达拉特-里什组 T X（X 是没列出的，按一般类别取 U 或 T）
 const joining_x = 7;
 
 /// HarfBuzz 的回退整形只用这些连字（gen-arabic-table.py 的 LIGATURES）
@@ -114,7 +114,7 @@ const pua_ligature_lines = [_][]const u8{
     "F2EE;PUA ARABIC LIGATURE SHADDA WITH FATHATAN ISOLATED FORM;Lo;0;AL;<isolated> 0020 064B 0651;;;;N;;;;;",
 };
 
-/// 生成 src/text/shape/shapers/arabic_data.zig：连写类型表（ArabicShaping.txt），和回退整形用的呈现形式与连字
+/// 生成 src/text/shapers/arabic_data.zig：连写类型表（ArabicShaping.txt），和回退整形用的呈现形式与连字
 /// （UnicodeData 里 <initial> / <medial> / <final> / <isolated> 的兼容分解，同 HarfBuzz 的 gen-arabic-table.py）
 fn arabicData(init: std.process.Init) !void {
     const a = init.gpa;
@@ -271,7 +271,7 @@ fn arabicData(init: std.process.Init) !void {
         }
         try w.writeAll("\n};\n");
     }
-    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/shape/shapers/arabic_data.zig", .data = output.written() });
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/shapers/arabic_data.zig", .data = output.written() });
     std.debug.print("arabic: joining {d} bytes, {d} shapes, {d}+{d}+{d} ligatures\n", .{ jt_bytes, max_u - min_u + 1, lig2.items.len, lig_mark2.items.len, lig3.items.len });
 }
 
@@ -484,6 +484,6 @@ fn shapingData(init: std.process.Init) !void {
         try w.print(".{{0x{X},0x{X},0x{X}}},", .{ c.a, c.b, c.c });
     }
     try w.writeAll("\n};\n");
-    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/unicode_data.zig", .data = output.written() });
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/unicode/data.zig", .data = output.written() });
     std.debug.print("shaping: {d} scripts, tables {d} bytes, {d} mirrors, {d} decompositions, {d} compositions\n", .{ script_tags.items.len, bytes, mirrors.items.len, decomps.items.len, comps.items.len });
 }

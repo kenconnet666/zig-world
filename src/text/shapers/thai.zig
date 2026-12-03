@@ -4,11 +4,11 @@
 //!   把有下伸的辅音换成去掉下伸的形式（Windows 和 Mac 两套私用区都试）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const tag = @import("../tags.zig").tag;
-const plan_mod = @import("../plan.zig");
+const tag = @import("../shape/tags.zig").tag;
+const plan_mod = @import("../shape/plan.zig");
 const Plan = plan_mod.Plan;
-const Font = @import("../font.zig").Font;
-const Buffer = @import("../buffer.zig").Buffer;
+const Font = @import("../shape/font.zig").Font;
+const Buffer = @import("../shape/buffer.zig").Buffer;
 
 pub const shaper: plan_mod.Shaper = .{
     .preprocess_text = preprocessText,

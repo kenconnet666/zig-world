@@ -6,8 +6,8 @@ const c = @import("common.zig");
 const u16At = c.u16At;
 const apply_mod = @import("apply.zig");
 const Context = apply_mod.Context;
-const GlyphProps = @import("../info.zig").GlyphProps;
-const plan_mod = @import("../plan.zig");
+const GlyphProps = @import("../shape/info.zig").GlyphProps;
+const plan_mod = @import("../shape/plan.zig");
 
 /// 在当前位置应用一个 GSUB 子表；成功返回 true（游标已前进）
 pub fn apply(ctx: *Context, kind: u16, st: []const u8) Allocator.Error!bool {

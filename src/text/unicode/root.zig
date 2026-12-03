@@ -2,7 +2,7 @@
 //! 整形、双向、换行共用；表由 `zig build gen-unicode` 从 third_party/unicode 生成（unicode_data.zig）。
 //! 韩文音节的分解和组合按 Unicode 规范第 3.12 节的算法算，不进表。
 const std = @import("std");
-const data = @import("unicode_data.zig");
+const data = @import("data.zig");
 
 pub const GeneralCategory = data.GeneralCategory;
 

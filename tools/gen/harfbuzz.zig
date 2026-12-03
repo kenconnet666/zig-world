@@ -2,7 +2,7 @@
 //! - src/text/shape/lang_tags.zig：读 hb-ot-tag-table.hh，BCP 47 语言标签 → OpenType 语言系统标签的对照数据。表直接搬数据；
 //!   多个子标签的规则（hb_ot_tags_from_complex_language 里一条条的 if）认出四种写法转成数据：任意位置的子标签、整串相等、
 //!   前缀匹配到子标签边界、前缀加某个子标签；
-//! - src/text/cmap_pua.zig：读 ArabicPUASimplified.txt / ArabicPUATraditional.txt，旧的符号编码阿拉伯字体里 Unicode → 私用区的对照。
+//! - src/text/font/cmap_pua.zig：读 ArabicPUASimplified.txt / ArabicPUATraditional.txt，旧的符号编码阿拉伯字体里 Unicode → 私用区的对照。
 const std = @import("std");
 
 const Rule = struct {
@@ -77,7 +77,7 @@ fn arabicPua(init: std.process.Init, arena: std.mem.Allocator) !void {
         }
         try w.writeAll("\n};\n");
     }
-    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/cmap_pua.zig", .data = out.written() });
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/font/cmap_pua.zig", .data = out.written() });
 }
 
 /// 数组定义开始到 `};` 的那一段

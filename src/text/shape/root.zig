@@ -13,8 +13,8 @@
 //! 还没做的：空格回退的定位、回退标记定位和 kern 表、竖排前进、语言标签对照表、复杂整形器、AAT（见 text.md 的阶段）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const unicode = @import("../unicode.zig");
-const grapheme = @import("../grapheme.zig");
+const unicode = @import("../unicode/root.zig");
+const grapheme = @import("../unicode/grapheme.zig");
 pub const tags = @import("tags.zig");
 pub const Tag = tags.Tag;
 const buffer_mod = @import("buffer.zig");
@@ -33,8 +33,8 @@ pub const serialize = @import("serialize.zig");
 const normalize = @import("normalize.zig");
 pub const plan_mod = @import("plan.zig");
 pub const Plan = plan_mod.Plan;
-const apply = @import("layout/apply.zig");
-const gpos = @import("layout/gpos.zig");
+const apply = @import("../layout/apply.zig");
+const gpos = @import("../layout/gpos.zig");
 const fallback = @import("fallback.zig");
 
 /// 一个特性设置：标签、值、作用的簇范围（[start, end)，默认全部）
@@ -531,5 +531,5 @@ test {
     _ = plan_mod;
     _ = fallback;
     _ = @import("ot_tags.zig");
-    _ = @import("layout/common.zig");
+    _ = @import("../layout/common.zig");
 }

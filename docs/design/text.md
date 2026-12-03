@@ -37,7 +37,9 @@ AAT（morx、kerx、kern、trak）、可变字体、簇级别与缓冲区标志�
 替换阶段的输出区同 HarfBuzz（不变长时就地写），变长时用一个同容量的独立数组（HarfBuzz 借位置数组）；分配失败返回错误，
 长度和工作量超限同 HarfBuzz 只标记失败。
 
-结构按我们自己的来：`src/text/shape/`（缓冲区、计划、归一化）、`src/text/shape/shapers/`（`root.zig` 按脚本挑整形器、放整形器在计划里的数据，一个整形器一个文件）和 `src/text/shape/layout/`（GDEF / GSUB / GPOS 的表和它们的应用，按需读、不预先展开；
+结构按我们自己的来（自己定的，按职责分组）：`src/text/font/`（字体表的读取：sfnt、cmap、度量、name、字形名、glyf、彩色、可变字体）、
+`src/text/unicode/`（Unicode 属性和扩展字素簇，含生成的表）、`src/text/shape/`（缓冲区、计划、归一化、整形流程、整形用的字体、标签）、
+`src/text/shapers/`（`root.zig` 按脚本挑整形器、放整形器在计划里的数据，一个整形器一个文件）和 `src/text/layout/`（OpenType Layout：（GDEF / GSUB / GPOS 的表和它们的应用，按需读、不预先展开；
 自己定的：表结构只给整形用，和应用放在一起，一个子表怎么读、怎么应用在一个文件里讲完）；
 表直接在字体映射的字节上读（同现有 `src/text` 的 cmap、glyf），不建对象树；整形器的音节状态机按 HarfBuzz 的 Ragel 规格自己写成编译期生成的表。
 Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与 USE 类别、镜像、分解与组合）由 `gen-unicode` 生成，和字素表同一套两级表。

@@ -10,10 +10,10 @@ const Buffer = @import("buffer.zig").Buffer;
 const Direction = @import("buffer.zig").Direction;
 const Font = @import("font.zig").Font;
 const normalize = @import("normalize.zig");
-const layout = @import("layout/common.zig");
+const layout = @import("../layout/common.zig");
 const GlyphFlags = @import("info.zig").GlyphFlags;
 const ot_tags = @import("ot_tags.zig");
-const shapers = @import("shapers/root.zig");
+const shapers = @import("../shapers/root.zig");
 
 pub const max_bits = 8;
 pub const max_value: u32 = (1 << max_bits) - 1;

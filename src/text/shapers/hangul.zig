@@ -4,13 +4,13 @@
 //! - Uniscribe 不给韩文用 calt，有些字体把字母的查找全放在 calt 里：给 calt 单独分配位，只在字母上清掉。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const tags = @import("../tags.zig");
+const tags = @import("../shape/tags.zig");
 const tag = tags.tag;
-const plan_mod = @import("../plan.zig");
+const plan_mod = @import("../shape/plan.zig");
 const Plan = plan_mod.Plan;
 const Builder = plan_mod.Builder;
-const Font = @import("../font.zig").Font;
-const Buffer = @import("../buffer.zig").Buffer;
+const Font = @import("../shape/font.zig").Font;
+const Buffer = @import("../shape/buffer.zig").Buffer;
 
 pub const shaper: plan_mod.Shaper = .{
     .collect_features = collectFeatures,

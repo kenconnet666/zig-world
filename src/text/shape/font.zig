@@ -1,15 +1,15 @@
 //! 整形用的字体：在字体字节上直接读 cmap、hmtx 等表，按设定的缩放把字体单位换成输出单位（取整同 HarfBuzz 的 em_mult）。
 //! 字形名只在要的时候建（序列化、调试用）。
 const std = @import("std");
-const sfnt = @import("../sfnt.zig");
-const Cmap = @import("../cmap.zig").Cmap;
-const metrics = @import("../metrics.zig");
-const GlyphNames = @import("../glyph_names.zig").GlyphNames;
-const layout = @import("layout/common.zig");
-const Gdef = @import("layout/gdef.zig").Gdef;
-const glyf_mod = @import("../glyf.zig");
+const sfnt = @import("../font/sfnt.zig");
+const Cmap = @import("../font/cmap.zig").Cmap;
+const metrics = @import("../font/metrics.zig");
+const GlyphNames = @import("../font/glyph_names.zig").GlyphNames;
+const layout = @import("../layout/common.zig");
+const Gdef = @import("../layout/gdef.zig").Gdef;
+const glyf_mod = @import("../font/glyf.zig");
 const Glyf = glyf_mod.Glyf;
-const variation = @import("../variation.zig");
+const variation = @import("../font/variation.zig");
 
 /// 一个可变轴的设置（用户坐标，如 wght 600）
 pub const Variation = struct { tag: u32, value: f32 };

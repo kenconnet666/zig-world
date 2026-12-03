@@ -8,12 +8,12 @@ const u16At = c.u16At;
 const i16At = c.i16At;
 const apply_mod = @import("apply.zig");
 const Context = apply_mod.Context;
-const info_mod = @import("../info.zig");
+const info_mod = @import("../shape/info.zig");
 const GlyphPosition = info_mod.GlyphPosition;
-const Buffer = @import("../buffer.zig").Buffer;
-const Direction = @import("../buffer.zig").Direction;
-const Font = @import("../font.zig").Font;
-const sfnt = @import("../../sfnt.zig");
+const Buffer = @import("../shape/buffer.zig").Buffer;
+const Direction = @import("../shape/buffer.zig").Direction;
+const Font = @import("../shape/font.zig").Font;
+const sfnt = @import("../font/sfnt.zig");
 
 pub const attach_type_mark: u8 = 1;
 pub const attach_type_cursive: u8 = 2;

@@ -1,7 +1,7 @@
 //! GDEF：字形类别（基字 / 连字 / 标记 / 组件）、标记附着类、标记集合、变体存储。按 OpenType 规范 GDEF 一章，对照 HarfBuzz 的 GDEF.hh。
 const std = @import("std");
 const c = @import("common.zig");
-const GlyphProps = @import("../info.zig").GlyphProps;
+const GlyphProps = @import("../shape/info.zig").GlyphProps;
 
 pub const Gdef = struct {
     glyph_classes: []const u8 = &.{},

@@ -2,12 +2,12 @@
 //! 每个整形器一个文件，导出 `shaper: Shaper`；还没做的整形器先走默认整形器。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const tags = @import("../tags.zig");
+const tags = @import("../shape/tags.zig");
 const Tag = tags.Tag;
 const tag = tags.tag;
-const plan = @import("../plan.zig");
+const plan = @import("../shape/plan.zig");
 const Shaper = plan.Shaper;
-const Direction = @import("../buffer.zig").Direction;
+const Direction = @import("../shape/buffer.zig").Direction;
 
 pub const arabic = @import("arabic.zig");
 pub const hebrew = @import("hebrew.zig");

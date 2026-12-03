@@ -3,12 +3,12 @@
 //! - 重排：patah / qamats 后面是 sheva / hiriq 再是 meteg / 下方标记时，把后两个对调（SBL Hebrew 的顺序）；
 //! - 只有 GPOS 选中 hebr 脚本时才用 GPOS，否则走回退定位。
 const std = @import("std");
-const tag = @import("../tags.zig").tag;
-const unicode = @import("../../unicode.zig");
-const plan_mod = @import("../plan.zig");
+const tag = @import("../shape/tags.zig").tag;
+const unicode = @import("../unicode/root.zig");
+const plan_mod = @import("../shape/plan.zig");
 const Plan = plan_mod.Plan;
-const Font = @import("../font.zig").Font;
-const Buffer = @import("../buffer.zig").Buffer;
+const Font = @import("../shape/font.zig").Font;
+const Buffer = @import("../shape/buffer.zig").Buffer;
 
 pub const shaper: plan_mod.Shaper = .{
     .normalize = .{ .compose = compose, .reorder_marks = reorderMarks },

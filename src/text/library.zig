@@ -10,10 +10,10 @@
 //!   实测 Segoe UI Symbol 也有 😀 的单色字形，只按链的顺序会拿到它；把表情字体挑到前面又会让 ★ 这类默认文字样式的符号变彩色。
 //! 不是线程安全的（排版在一个线程里做）。
 const std = @import("std");
-const sfnt = @import("sfnt.zig");
-const metrics = @import("metrics.zig");
-const Cmap = @import("cmap.zig").Cmap;
-const name = @import("name.zig");
+const sfnt = @import("font/sfnt.zig");
+const metrics = @import("font/metrics.zig");
+const Cmap = @import("font/cmap.zig").Cmap;
+const name = @import("font/name.zig");
 
 const log = std.log.scoped(.text);
 
