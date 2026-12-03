@@ -34,6 +34,8 @@ pub const WrapStyle = tokens.WrapStyle;
 pub const Weight = tokens.Weight;
 pub const Family = tokens.Family;
 pub const Color = tokens.Color;
+/// 缓动曲线（standard / enter / exit）：组件自己按时间算过渡时配 `ease` 用
+pub const Easing = tokens.Easing;
 pub const Role = tokens.Role;
 pub const Cursor = tokens.Cursor;
 pub const Tri = tokens.Tri;

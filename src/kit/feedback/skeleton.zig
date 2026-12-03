@@ -51,7 +51,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .root = .{
             .look = .{ .background = .skeleton, .radius = .{ .all = .sm } },
             .a11y = .{ .hidden = .on },
-            .motion = .{ .shimmer = .on },
+            // 出现时淡入（同对面 shimmerStyles.reveal：lg 300 ms、enter 缓动），不硬切
+            .motion = .{ .shimmer = .on, .enter = .fade, .duration = .slow, .easing = .enter },
         },
         // 包着的内容：照常排版、看不见、点不到也不能聚焦
         .content = .{ .look = .{ .opacity = .hidden }, .input = .{ .inert = .on } },

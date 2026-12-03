@@ -24,6 +24,7 @@
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 const skeleton = @import("../feedback/skeleton.zig");
+const tween = @import("../motion/tween.zig");
 const delayed_loading = @import("../motion/delayed_loading.zig");
 
 pub const Part = enum {
@@ -136,6 +137,8 @@ pub const Card = struct {
     stash: ?ui.El(Self) = null,
     /// 显示骨架（加载中、过了防闪的延迟）
     skeleton: bool = false,
+    /// 出现过骨架之后换回内容：正文这一帧的不透明度（淡入中）
+    fade: ?f32 = null,
     lines: u32 = 3,
     /// 等着 extra() 的页头
     open_header: ?ui.El(Self) = null,
@@ -211,6 +214,7 @@ pub const Card = struct {
         _ = c.g.core.key(@intFromEnum(p));
         const el = c.root.child(p, "");
         if (!ui.isEmpty(o.*)) el.patchRoot(o);
+        if (p == .body) if (c.fade) |op| el.patchRoot(&.{ .raw = .{ .opacity = op } });
         // 加载中的正文：这一段里放骨架，返回收起来的那一层（正文本身在下一段或 end 里关）
         if (p == .body and c.skeleton) {
             c.auto_body = el;
@@ -225,6 +229,7 @@ pub const Card = struct {
     fn autoBody(c: *Card) void {
         _ = c.g.core.key(@intFromEnum(Part.body));
         const b = c.root.child(.body, "");
+        if (c.fade) |op| b.patchRoot(&.{ .raw = .{ .opacity = op } });
         c.auto_body = b;
         _ = c.fill(b);
     }
@@ -252,6 +257,8 @@ pub fn card(g: *Gui, o: Props) Card {
     const loading = m.loading orelse false;
     var c: Card = .{ .g = g, .root = el, .skeleton = delayed_loading.shown(g, el.id(), loading), .lines = m.skeleton_lines orelse 3 };
     if (loading) el.patchRoot(&.{ .a11y = .{ .busy = .on } });
+    // 出现过骨架之后，换回正文时淡入（同对面 shimmerStyles.reveal；一开始就有内容的不播）
+    c.fade = tween.reveal(g, g.state(tween.Reveal, el.id() ^ 0x2E7E_0000, .{}), c.skeleton);
     if (title.len > 0) {
         c.sectioned = true;
         el.patchRoot(&.{ .layout = .{ .padding = .{ .all = .none } } });

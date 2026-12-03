@@ -17,10 +17,12 @@
 //!
 //! 和 vue-tsx-pro 的不同：值是 f32（对面支持 bigint、Decimal）；value_text 是一段文字（对面是函数）；
 //! 环形的线头总是圆的（对面 radius = none 时是平的）；环形不确定进度一圈 0.8 秒（对面 1 秒，这边用内核统一的旋转）。
-//! 未做（记下）：进度变化时宽度的过渡动画；减少动效时不确定进度放慢。
+//! 进度变化时条的宽度、环的弧长 0.2 秒标准缓动过去（文字和读屏用终值）。
+//! 未做（记下）：减少动效时不确定进度放慢。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
+const motion = @import("../motion/tween.zig");
 const Gui = kit.Gui;
 
 pub const Part = enum {
@@ -188,6 +190,8 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
     defer el.close();
     const max = m.max orelse 100;
     const percent: ?f32 = if (m.value) |v| percentOf(v, max) else null;
+    // 画出来的进度随值变化过渡（同对面 width / stroke-dashoffset 的 md 0.2 秒标准缓动）；文字和读屏用终值
+    const drawn: ?f32 = if (percent) |p| @floatCast(motion.step(g, g.state(motion.State, el.id() ^ 0x7E3E_0000, .{}), p, .{})) else null;
     const target: ?f32 = if (m.target) |t| percentOf(t, max) else null;
     const pct_text = if (percent) |p| g.core.fmt("{d}%", .{@round(p)}) else "";
     const spoken: ?[]const u8 = if (percent == null) null else blk: {
@@ -205,7 +209,7 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
             c.patchRoot(&bar_a11y);
             if (range) |v| ui.a11y.setRange(&g.core, c.id(), v);
             c.vectorLeaf(.ring_track, &ring_full, null);
-            if (percent) |p| {
+            if (drawn) |p| {
                 if (p > 0) c.vectorLeaf(.ring_indicator, arc(g, p), null);
             } else {
                 c.vectorLeaf(.ring_indicator, &ring_quarter, &.{ .motion = .{ .spin = .on } });
@@ -228,7 +232,7 @@ pub fn progress(g: *Gui, o: Props) ui.Response {
     defer track.close();
     track.patchRoot(&bar_a11y);
     if (range) |v| ui.a11y.setRange(&g.core, track.id(), v);
-    if (percent) |p| {
+    if (drawn) |p| {
         track.leafWith(.indicator, "", &.{ .raw = .{ .width_pct = p } });
     } else {
         // 不确定进度：按时间算色块的位置，一直要下一帧

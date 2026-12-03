@@ -8,12 +8,13 @@
 //! 状态按调用位置记：循环里用时先 `g.core.key(...)`。
 //!
 //! 和 vue-tsx-pro 的不同：值是 f64（对面还支持 bigint、Decimal）；格式展开成几个参数（小数位、百分比、缩放、带符号），
-//! 不是 Intl.NumberFormat 的选项；金额的币种符号写在 prefix 里。减少动效时不跳过过渡（界面代码拿不到这个设置，记下）。
+//! 不是 Intl.NumberFormat 的选项；金额的币种符号写在 prefix 里。减少动效时直接到位（过渡用 kit/motion/tween.zig）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const number_field = @import("../input/number_field.zig");
+const motion = @import("../motion/tween.zig");
 
 pub const Part = enum {
     root,
@@ -89,9 +90,6 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     } },
 };
 
-/// 跨帧：过渡的起点、终点和开始的时刻
-const State = struct { from: f64, to: f64, start: f64 };
-
 /// 格式化（和滚动无关）：Stat 的变化量、读屏的终值也用
 pub fn format(a: std.mem.Allocator, v: f64, o: anytype) []const u8 {
     const f: number_field.Format = .{ .decimals = o.decimals, .min_decimals = o.min_decimals orelse 0, .percent = o.percent orelse false, .scale = o.scale };
@@ -102,15 +100,9 @@ pub fn format(a: std.mem.Allocator, v: f64, o: anytype) []const u8 {
 
 /// 这一帧显示的值（按调用位置记过渡）
 pub fn tween(g: *Gui, value: f64, duration: f64, from: ?f64) f64 {
-    const now = g.input().time;
     // 按调用位置：同一个父节点下第几个孩子（同一处的几个数字各记各的）
-    const s = g.state(State, g.core.scopeId(0xA1_4E6B ^ (@as(u64, g.core.childCount()) << 32)), .{ .from = from orelse value, .to = value, .start = now });
-    const k: f32 = @floatCast(std.math.clamp((now - s.start) / duration, 0, 1));
-    const current = s.from + (s.to - s.from) * ui.ease(.standard, k);
-    if (value != s.to) s.* = .{ .from = current, .to = value, .start = now };
-    const shown = if (value != s.to or s.start == now) s.from else current;
-    if (shown != value) g.core.wakeAt(now + 1.0 / 60.0);
-    return shown;
+    const s = g.state(motion.State, g.core.scopeId(0xA1_4E6B ^ (@as(u64, g.core.childCount()) << 32)), .{});
+    return motion.step(g, s, value, .{ .duration = duration, .from = from });
 }
 
 pub fn animatedNumber(g: *Gui, value: f64, o: Props) ui.Response {

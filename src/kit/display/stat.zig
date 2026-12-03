@@ -21,6 +21,7 @@ const Gui = kit.Gui;
 const animated = @import("animated_number.zig");
 const icon_mod = @import("../base/icon.zig");
 const skeleton = @import("../feedback/skeleton.zig");
+const tween = @import("../motion/tween.zig");
 const delayed_loading = @import("../motion/delayed_loading.zig");
 
 pub const Part = enum {
@@ -183,6 +184,8 @@ pub fn stat(g: *Gui, label: []const u8, o: Props) Stat {
     const value_text = m.value_text orelse if (m.value) |v| animated.format(a, v, fmt_opts) else "—";
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     const skel = delayed_loading.shown(g, el.id(), loading);
+    // 出现过骨架之后，换回数值时淡入（同对面 shimmerStyles.reveal）
+    const fade = tween.reveal(g, g.state(tween.Reveal, el.id() ^ 0x2E7E_0000, .{}), skel);
     el.patchRoot(&.{ .a11y = .{
         .label = std.mem.concat(a, u8, &.{ label, "：", value_text, m.unit orelse "" }) catch label,
         .busy = if (loading) .on else .unset,
@@ -206,6 +209,7 @@ pub fn stat(g: *Gui, label: []const u8, o: Props) Stat {
     if (m.change) |c| {
         const ch = el.child(.change, "");
         defer ch.close();
+        if (fade) |op| ch.patchRoot(&.{ .raw = .{ .opacity = op } });
         if (skel) {
             g.skeleton(.{ .shape = .none, .raw = .{ .width_em = 6, .height_em = 1.5 } });
         } else {
@@ -222,6 +226,7 @@ pub fn stat(g: *Gui, label: []const u8, o: Props) Stat {
     {
         const v = el.child(.value, "");
         defer v.close();
+        if (fade) |op| v.patchRoot(&.{ .raw = .{ .opacity = op } });
         if (skel) {
             g.skeleton(.{ .shape = .none, .text = .{ .size = .xxl }, .raw = .{ .width_em = 4, .height_em = 1.25 } });
         } else if (m.value_text) |txt| {
@@ -296,4 +301,13 @@ test "统计数值：指标名在上、数值在下；变化量在指标名那�
     try h.advance(0.3);
     try t.expect(h.count(.{ .component = "skeleton", .part = "root" }) >= 2);
     try t.expectEqual(@as(usize, 0), h.count(.{ .component = "animated_number", .part = "value", .text = "212" }));
+    // 加载完（骨架至少显示一会儿）：换回数值时淡入，0.3 秒后完全显示
+    d.loading = false;
+    try h.advance(0.6);
+    try h.frame();
+    // 第二个指标（响应时间）是加载的那个
+    const value = (try h.all(.{ .component = "stat", .part = "value" }))[1];
+    try t.expect(value.node.props.raw.opacity.? < 1);
+    try h.advance(0.4);
+    try t.expect((try h.all(.{ .component = "stat", .part = "value" }))[1].node.props.raw.opacity == null);
 }
