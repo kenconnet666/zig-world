@@ -76,10 +76,11 @@ const pages = struct {
     const asset_grid = @import("pages/asset_grid/root.zig");
     const gradient_field = @import("pages/gradient_field/root.zig");
     const track_timeline = @import("pages/track_timeline/root.zig");
+    const workbench = @import("pages/workbench/root.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -140,6 +141,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .toolbar = .{ .title = "Toolbar 工具栏", .group = .navigation, .desc = "一组相关的按钮：整组只占一个 Tab 位置，组内用方向键移动（WAI-ARIA Toolbar 模式），键盘用户不必一个个 Tab 过去。", .vue = "/components/toolbar" },
     .dialog = .{ .title = "Dialog 对话框", .group = .overlay, .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
     .json_viewer = .{ .title = "JsonViewer JSON 查看器", .group = .display, .desc = "看接口返回、日志、配置、导入的原始数据：展开收起的键值树，值按类型着色，可以搜索，选中一项复制它的值与路径。", .vue = "/components/json-viewer" },
+    .workbench = .{ .title = "Workbench 工作台", .group = .patterns, .desc = "IDE 式的整页骨架：中间是主内容，四周停着工具窗口，两侧竖条上的图标显示、收起它们，拖到别的边挪窗口，也能浮动。主内容在开关工具窗口时不重建。", .vue = "/components/workbench" },
     .track_timeline = .{ .title = "TrackTimeline 轨道时间轴", .group = .input, .desc = "剪辑、动画、过场编辑的时间轴：左边轨道名，右边时间尺和每条轨道上的关键帧、片段、标记，一根播放头；拖着定位、改关键帧的时刻，按帧吸附。", .vue = "/components/track-timeline" },
     .gradient_field = .{ .title = "GradientField 渐变", .group = .input, .desc = "编辑一条颜色渐变：拖动色标、双击加色标、选中的改颜色（带透明度）和位置。Gradient.sample 取某一点的颜色。", .vue = "/components/gradient-field" },
     .asset_grid = .{ .title = "AssetGrid 资源网格", .group = .display, .desc = "缩略图加名字的方格：材质、贴图、模型这类资源的浏览。上万项只建看得见的行，缩略图没来时是扫光占位；多选、键盘二维移动、双击打开。" },
@@ -355,6 +357,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .asset_grid => pages.asset_grid.render(g),
             .gradient_field => pages.gradient_field.render(g),
             .track_timeline => pages.track_timeline.render(g),
+            .workbench => pages.workbench.render(g),
             .empty => pages.empty.render(g),
             .avatar => pages.avatar.render(g),
             .tree => pages.tree.render(g),
