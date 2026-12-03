@@ -166,6 +166,8 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         // 进入效果：第一次画到时从 0 开始，所有效果都带淡入
         const m = node.props.motion;
         enter[i] = if (o.reduced_motion or m.enter == .unset or m.enter == .none) 1 else core.motion.enterProgress(core.gpa, node.id, o.now, motion.durationSeconds(if (m.duration == .unset) .normal else m.duration), if (m.easing == .unset) .enter else m.easing);
+        // 离场：组件按时间给进度（关掉的模态、抽屉再画一小会儿），进场效果反着放（缩回、滑出、遮罩一起淡出）
+        if (node.props.raw.leave) |l| enter[i] = @min(enter[i], 1 - std.math.clamp(l, 0, 1));
         alpha[i] = o.metrics.opacity.get(look.opacity) * (node.props.raw.opacity orelse 1) * (if (has_parent) alpha[node.parent] else 1) * enter[i];
     }
 
@@ -184,7 +186,8 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
                 start = ordinal;
             }
             // 模态浮层：先盖一层遮罩（同对面的 ::backdrop，跟着浮层的进场淡入）；不受祖先的裁剪
-            if (arranged.modal != null and arranged.modal.? == i) {
+            const leaving_modal = node.props.raw.leave != null and node.props.input.scope == .modal and arrange_mod.Arranged.isOverlayRoot(node.props);
+            if ((arranged.modal != null and arranged.modal.? == i) or leaving_modal) {
                 canvas.fillRect(.xywh(-1e5, -1e5, 2e5, 2e5), color(o.palette.get(.backdrop), enter[i]), 0);
             }
             try paintNode(a, core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);

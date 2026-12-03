@@ -454,7 +454,8 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         // 同层嵌套的浮层也按排版树顺序绘制与命中：子菜单排到父菜单的全部行之后。
         has_raised = has_raised or (node.props.raw.raised orelse false) or
             (node.parent != node_tree.no_parent and Arranged.isOverlayRoot(node.props) and own == layers[node.parent]);
-        if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal) {
+        // 离场中的模态（raw.leave）已经关了：不再挡住背后（遮罩照样画，跟着淡出）
+        if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal and node.props.raw.leave == null) {
             if (modal == null or @backingInt(layers[i]) >= @backingInt(layers[modal.?])) modal = @intCast(i);
         }
     }

@@ -14,7 +14,8 @@
 //!（默认 48）一窄条、让出后面的页面；内容保持最小 20rem，多出的部分被裁掉。拖过的宽度在 `d.width` 里（跨次打开记住）。
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法（同 Dialog）；宽度不是双向绑定，由组件自己记住（初始值写 width）；不分从右到左排版。
-//! 未做（记下）：离场滑回去的动画、beforeClose、命令式的 useDrawer。
+//! 关闭后整块滑回去 120 ms（同 Dialog 的离场，在 dialog.openModal 里）。
+//! 未做（记下）：beforeClose、命令式的 useDrawer。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -249,6 +250,10 @@ test "抽屉：贴着结束边、占满高度、宽度按档位；模态、确�
     try h.frame();
     try h.frame();
     try t.expectEqual((try h.get(.{ .component = "button", .text = "筛选" })).id(), h.input.focused);
+    // 关掉的先滑出去（120 ms），之后没有了
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "drawer", .part = "root" }));
+    try h.advance(0.2);
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "drawer", .part = "root" }));
     // 顶部的：占满宽度、高度随内容、没有拖动手柄
     try h.click(.{ .component = "button", .text = "通知" });
     try h.frame();

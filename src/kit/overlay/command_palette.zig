@@ -188,11 +188,7 @@ pub fn commandPalette(g: *Gui, open: *bool, items: anytype, o: Props) Result(@Fi
         s.active = null;
         s.last_count = std.math.maxInt(usize);
     }
-    if (!open.*) {
-        // 让对话框把焦点还回去（关着时它返回 null）
-        _ = dialog.dialog(g, label, open, .{});
-        return res;
-    }
+    // 关着时下面的对话框把焦点还回去、离场后返回 null；离场中照常画内容（不能交互）
 
     // ─── 对话框：停在视口上部，标题只给读屏，没有关闭按钮，正文贴边 ───
     const vh = g.core.media.viewport_px[1] / g.core.media.scale;

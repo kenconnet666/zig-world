@@ -406,6 +406,8 @@ pub const Raw = struct {
     shimmer_delay: ?f32 = null,
     /// 不透明度（0～1），乘在 look.opacity 上、子树继承：组件自己做的淡出（通知离场）、半透明的细条
     opacity: ?f32 = null,
+    /// 离场进度（0～1，组件按时间和缓动算好）：进场效果（motion.enter）反着放，连同淡出和模态遮罩（对话框缩回 96%、抽屉滑出去）
+    leave: ?f32 = null,
 };
 
 /// 一层渐变（没有填充字节：逐字节进散列）。颜色是 sRGB 的 0xRRGGBBAA，同浏览器在 sRGB 空间插值

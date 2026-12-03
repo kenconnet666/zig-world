@@ -13,13 +13,14 @@
 //! 行为同对面：打开时焦点移到第一个可聚焦的元素（同原生 dialog，一般是右上角的关闭按钮；AlertDialog 落在“取消”上，
 //! 误按 Enter 不会执行破坏性操作），关闭后焦点回到打开它的元素；Esc、点遮罩、关闭按钮、取消都关闭（dismissible = false 时点遮罩不关）；
 //! pending（确认要等接口）时确认按钮加载中、关不掉。AlertDialog 是 role alertdialog，没有关闭按钮，点遮罩不关。
-//! 外观：浮起的表面、1px 描边、阴影、圆角 xl，宽度按档位（xs 30rem 默认～xl 80rem），进场从 96% 放大淡入（200 ms）；
+//! 外观：浮起的表面、1px 描边、阴影、圆角 xl，宽度按档位（xs 30rem 默认～xl 80rem），进场从 96% 放大淡入（200 ms），
+//! 关闭后缩回、淡出 120 ms（exit 缓动，遮罩一起淡出；这期间不能交互、也不再挡住背后；减少动效时直接消失）；
 //! 标题行上 / 左右内边距 xl，正文上下 lg 左右 xl，页脚靠结束边、下 / 左右 xl。
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法，页脚用 `d.footer()` 开（确认 / 取消两个按钮在 end 里放在它后面）；确认的结果是这一帧的 `confirmed`，
 //! 不是回调（异步提交时调用方自己设 pending、成功后关）。
 //! 未做（记下）：正文内容长时只滚正文（ScrollArea）、高度上限（视口减 2em）、可拖动（draggable）、beforeClose、阴影 xl 档（现在用 lg）、
-//! 命令式的 useDialog / useConfirm、关闭时的离场动画、窄窗口时不超出视口（100vw - 2em）。
+//! 命令式的 useDialog / useConfirm、窄窗口时不超出视口（100vw - 2em）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -110,7 +111,10 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 const Self = @This();
 
 /// 跨帧的状态：打开它之前焦点在哪（关闭后还回去）、上一帧的取消 / 确认按钮的 id、是不是开着
-const State = struct { open: bool = false, return_to: u64 = 0, cancel: u64 = 0, confirm: u64 = 0 };
+const State = struct { open: bool = false, return_to: u64 = 0, cancel: u64 = 0, confirm: u64 = 0, closing: ?f64 = null };
+
+/// 离场时长（秒）：同对面离场用 exit 缓动和更短的 sm 时长
+const leave_s: f32 = 0.12;
 
 /// 打开着的对话框：正文写在作用域里，`defer d.end()`
 pub const Dialog = Modal(Self);
@@ -127,6 +131,8 @@ pub fn Modal(comptime C: type) type {
         alert: bool,
         /// 这一帧点了确认（随后关闭）
         confirmed: bool,
+        /// 已经关了、正在离场（照常画内容，但不能交互）
+        leaving: bool = false,
         /// 现在开着的段（正文 / 页脚）
         section: ?ui.El(C),
 
@@ -169,11 +175,11 @@ pub fn Modal(comptime C: type) type {
                 _ = g.core.key(0xC0F1);
                 d.s.confirm = g.button(d.m.confirm_text orelse g.t(.confirm), d.el.sub(.confirm, .{ .tone = tone, .loading = pending })).id;
                 // AlertDialog 刚打开：焦点落在“取消”上（误按 Enter 不会执行破坏性操作）
-                if (d.alert and !d.s.open) g.core.requestFocus(d.s.cancel);
+                if (d.alert and !d.s.open and !d.leaving) g.core.requestFocus(d.s.cancel);
             }
             if (footer_el) |sec| sec.close();
             // 这一帧开着（这一帧里关掉的，下一帧才知道刚关上、把焦点还回去）
-            d.s.open = true;
+            if (!d.leaving) d.s.open = true;
         }
     };
 }
@@ -193,14 +199,35 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
     const s = g.state(State, std.hash.Wyhash.hash(0x0D1A_1061, title) ^ @intFromPtr(open), .{});
     const in = g.input();
     const pending = m.pending orelse false;
+    // 离场：关上后再画 120 ms，进场效果反着放（对话框缩回、抽屉滑出、遮罩淡出），不能交互；减少动效时直接消失
+    var leave: ?f32 = null;
     if (!open.*) {
-        // 刚关上：焦点回到打开它的元素
-        if (s.open and s.return_to != 0) g.core.requestFocus(s.return_to);
-        s.open = false;
-        return null;
-    }
-    const just_opened = !s.open;
+        if (s.open) {
+            // 刚关上：焦点回到打开它的元素
+            if (s.return_to != 0) g.core.requestFocus(s.return_to);
+            s.open = false;
+            s.closing = if (g.core.reduced_motion) null else in.time;
+        }
+        const since = s.closing orelse return null;
+        const k: f32 = @floatCast((in.time - since) / leave_s);
+        if (k >= 1) {
+            s.closing = null;
+            return null;
+        }
+        g.core.wakeAt(since + leave_s);
+        leave = ui.ease(.exit, k);
+    } else s.closing = null;
+    const just_opened = !s.open and leave == null;
     if (just_opened) s.return_to = in.focused;
+    if (leave) |l| {
+        const el = g.open(C, title, &m, g.recipeParts(@TypeOf(C.recipe), &C.recipe, look));
+        el.patchRoot(&.{ .a11y = .{ .role = if (alert) .alertdialog else .dialog, .label = title }, .input = .{ .inert = .on }, .raw = .{ .leave = l } });
+        // 后面建的孩子按父节点的 flags 继承“不能交互”（建根时还没有 inert）
+        el.node().flags.inert = true;
+        buildHeader(C, g, el, title, m, open, true);
+        _ = g.core.key(0xB0D1);
+        return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = false, .leaving = true, .section = el.child(.body, "") };
+    }
     // 上一帧的按钮：确认、取消
     const confirmed = !pending and s.confirm != 0 and in.clicked == s.confirm;
     if (!pending and s.cancel != 0 and in.clicked == s.cancel) open.* = false;
@@ -213,18 +240,23 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
     // Esc、点遮罩（dismissible）关闭；等确认时关不掉
     if (g.core.takeEscape(id) and !pending) open.* = false;
     if ((m.dismissible orelse true) and !pending and !just_opened and g.core.pressedOutside(&.{id})) open.* = false;
+    buildHeader(C, g, el, title, m, open, pending);
+    _ = g.core.key(0xB0D1);
+    const body = el.child(.body, "");
+    return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = confirmed, .section = body };
+}
+
+/// 标题行（标题、关闭按钮）和说明；disabled 时关闭按钮不可用（等确认、离场中）
+fn buildHeader(comptime C: type, g: *Gui, el: ui.El(C), title: []const u8, m: C.Props, open: *bool, disabled: bool) void {
     {
         const h = el.child(.header, "");
         defer h.close();
         h.leaf(.title, title);
         if (m.closable orelse true) {
-            if (g.closeButton(el.sub(.close, .{ .disabled = pending })).clicked) open.* = false;
+            if (g.closeButton(el.sub(.close, .{ .disabled = disabled })).clicked) open.* = false;
         }
     }
     if (m.description) |desc| el.leaf(.description, desc);
-    _ = g.core.key(0xB0D1);
-    const body = el.child(.body, "");
-    return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = confirmed, .section = body };
 }
 
 pub fn dialog(g: *Gui, title: []const u8, open: *bool, o: Props) ?Dialog {
@@ -296,6 +328,39 @@ test "对话框：居中、模态（背后点不到、Tab 只在里面循环）�
     try h.frame();
     try h.frame();
     try std.testing.expectEqual((try h.get(.{ .component = "button", .text = "编辑" })).id(), h.input.focused);
+}
+
+test "对话框离场：关了以后再画 120 ms（缩回、淡出、不能交互、不再模态：背后马上能点），之后没有了；减少动效时直接没有" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: Demo = .{};
+    var h = harness(&g, &d);
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "编辑" });
+    try h.frame();
+    try h.press(.escape);
+    try h.frame();
+    try h.advance(0.05);
+    const leaving = try h.get(.{ .component = "dialog", .part = "root" });
+    try std.testing.expect(leaving.node.props.raw.leave.? > 0);
+    try std.testing.expect(leaving.node.flags.inert);
+    try std.testing.expect((try h.get(.{ .component = "button", .text = "保存" })).node.flags.inert);
+    try std.testing.expect(h.arranged.?.modal == null);
+    try h.click(.{ .component = "button", .text = "删除" });
+    try std.testing.expect(d.deleting);
+    try h.advance(0.2);
+    try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "dialog", .part = "root", .text = "编辑资料" }));
+
+    var g2 = kit.testGui();
+    defer g2.deinit();
+    var d2: Demo = .{};
+    var h2 = ui.Harness(Gui, *Demo).init(&g2, &d2, Demo.build, .{ .width = 800, .height = 600, .reduced_motion = true });
+    try h2.frame();
+    try h2.click(.{ .component = "button", .text = "编辑" });
+    try h2.frame();
+    try h2.press(.escape);
+    try h2.frame();
+    try std.testing.expectEqual(@as(usize, 0), h2.count(.{ .component = "dialog", .part = "root" }));
 }
 
 test "确认对话框：role alertdialog、焦点在取消上、点遮罩不关、Esc 关闭；确认执行" {
