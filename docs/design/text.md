@@ -88,17 +88,20 @@ COLR v0 彩色表情；整形结果按文字 + 字重档缓存、存 em 倍数�
 行内排版还是逐字素量宽（不含跨字素的字距和双向），改法记在 plan.md 的待定里。
 整形速度（`zig build bench-shape -Doptimize=ReleaseFast`，harfrust 的基准数据，逐行整形、缓存计划，20 遍取最快），对照是同机
 `-O2` 编的 HarfBuzz 原版和 harfrust 自己的 `cargo bench`（criterion 中位数）。字形数和 HarfBuzz 逐项一致。
-优化记录：加查找的覆盖摘要（`layout/accel.zig`，同 HarfBuzz 的 hb_set_digest）和展开的子表后快 1.5～6 倍。
+优化记录：加查找的覆盖摘要（`layout/accel.zig`，同 HarfBuzz 的 hb_set_digest）和展开的子表后快 1.5～6 倍；覆盖表 / 类定义二分时不逐次查边界、
+规则集快速路径先算好后面两个字形的类又快 3～15%（给上下文加按字形的类缓存试过，没有提升）。剖析：
+`vtune -collect hotspots -knob sampling-mode=sw -- bench-shape.exe Roboto`（参数是字体 / 文本名里的一段）。下一步：Roboto 的热点已分散
+（覆盖表二分、跳过字形的循环、摘要判断、迭代器），要做 HarfBuzz 的热子表覆盖 / 类缓存（hb_ot_lookup_cache_t）和按缓冲区摘要整个跳过查找。
 
 | 字体 / 文本 | 我们（ms） | HarfBuzz -O2（ms） | harfrust（ms） |
 |---|---:|---:|---:|
-| Roboto / en-thelittleprince | 38.9 | 8.2 | |
-| Roboto / en-words | 53.6 | 14.8 | |
-| Noto Nastaliq Urdu / fa-thelittleprince | 285.3 | 129.9 | 159.8 |
-| Noto Nastaliq Urdu / fa-words | 317.6 | 164.0 | 201.1 |
-| Noto Sans Devanagari / hi-words | 92.5 | 50.2 | 51.9 |
-| Amiri / fa-thelittleprince | 121.5 | 71.0 | 71.5 |
-| Source Serif Variable / react-dom | 360.8 | 128.6 | 127.9 |
+| Roboto / en-thelittleprince | 35.0 | 8.2 | |
+| Roboto / en-words | 50.7 | 14.8 | |
+| Noto Nastaliq Urdu / fa-thelittleprince | 240.2 | 129.9 | 159.8 |
+| Noto Nastaliq Urdu / fa-words | 272.1 | 164.0 | 201.1 |
+| Noto Sans Devanagari / hi-words | 96.5 | 50.2 | 51.9 |
+| Amiri / fa-thelittleprince | 121.7 | 71.0 | 71.5 |
+| Source Serif Variable / react-dom | 337.7 | 128.6 | 127.9 |
 
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）

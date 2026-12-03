@@ -1,6 +1,6 @@
 //! 整形基准：和 harfrust 的 benches/shaping.rs 同样的字体和文本（third_party/harfrust-bench），每行一个缓冲区整形（猜脚本和方向、
 //! 按脚本 + 方向缓存计划，同它的 ShapePlanCache），量整篇文本整形一遍的时间（取多次里最快的一次）。
-//! 用法：`zig build bench-shape -Doptimize=ReleaseFast`。
+//! 用法：`zig build bench-shape -Doptimize=ReleaseFast`（`-- <名字里的一段>` 只跑字体 / 文本名包含它的，剖析时用）。
 const std = @import("std");
 const text = @import("text");
 const shape = text.shape;
@@ -20,8 +20,13 @@ const root = "third_party/harfrust-bench/";
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
+    var args = try init.minimal.args.iterateAllocator(gpa);
+    defer args.deinit();
+    _ = args.skip();
+    const filter = args.next();
     std.debug.print("{s:<55} {s:>10} {s:>9}\n", .{ "字体 / 文本", "一遍（ms）", "行数" });
     for (benches) |bench| {
+        if (filter) |f| if (std.mem.indexOf(u8, bench[0], f) == null and std.mem.indexOf(u8, bench[1], f) == null) continue;
         const font_path = try std.fmt.allocPrint(gpa, root ++ "fonts/{s}", .{bench[0]});
         defer gpa.free(font_path);
         const font_data = try std.Io.Dir.cwd().readFileAlloc(io, font_path, gpa, .limited(16 << 20));
