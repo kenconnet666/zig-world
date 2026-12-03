@@ -12,48 +12,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("kit");
-
-/// 统计分配次数与实时占用。字节按成功的分配、改长和释放计算。
-const Counting = struct {
-    child: std.mem.Allocator,
-    count: usize = 0,
-    live: usize = 0,
-    peak: usize = 0,
-
-    fn resized(self: *Counting, old: usize, new: usize) void {
-        self.live = self.live - old + new;
-        self.peak = @max(self.peak, self.live);
-    }
-
-    fn allocator(self: *Counting) std.mem.Allocator {
-        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
-    }
-    fn alloc(ctx: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
-        const self: *Counting = @ptrCast(@alignCast(ctx));
-        self.count += 1;
-        const mem = self.child.rawAlloc(len, a, ra) orelse return null;
-        self.resized(0, len);
-        return mem;
-    }
-    fn resize(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
-        const self: *Counting = @ptrCast(@alignCast(ctx));
-        if (!self.child.rawResize(m, a, n, ra)) return false;
-        self.resized(m.len, n);
-        return true;
-    }
-    fn remap(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
-        const self: *Counting = @ptrCast(@alignCast(ctx));
-        self.count += 1;
-        const mem = self.child.rawRemap(m, a, n, ra) orelse return null;
-        self.resized(m.len, n);
-        return mem;
-    }
-    fn free(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
-        const self: *Counting = @ptrCast(@alignCast(ctx));
-        self.child.rawFree(m, a, ra);
-        self.live -= m.len;
-    }
-};
+const Counting = @import("core").Counting;
 
 const Entity = struct { id: u32, name: []const u8, kind: enum { mesh, light, camera } };
 

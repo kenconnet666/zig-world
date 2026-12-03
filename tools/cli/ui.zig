@@ -17,7 +17,7 @@ const Ctx = @import("main.zig").Ctx;
 
 pub const name = "ui";
 pub const summary = "无头跑界面的某一页：节点树、属性、读屏树、和 vue-tsx-pro 对照（计算样式、逐像素）、离屏截图";
-pub const commands = .{ Pages, Tree, Node, A11y, Clipboard, Compare, Diff, Shot };
+pub const commands = .{ Pages, Tree, Node, A11y, Clipboard, Compare, Diff, Shot, Soak };
 
 const Page = panel.Page;
 
@@ -122,6 +122,61 @@ const Tree = struct {
                 }
             }
         }
+    }
+};
+
+const Soak = struct {
+    pub const name = "soak";
+    pub const summary = "反复切页：每轮把几页各建几帧（构建、排版、画布录制），看界面和文字的堆会不会一直涨";
+    pub const details =
+        \\  只记这边的堆（组件状态、排版缓存、字形和路径库、帧 arena），不含驱动、窗口系统和显存；实窗的进程占用用 zw gpu usage 量。
+        \\  缓存都有上限时，现存的字节在前几轮之后应该不再涨。
+    ;
+    pub const Args = args.Merge(struct {
+        pages: []const u8 = "data_table,table,material",
+        rounds: u32 = 60,
+        frames: u32 = 3,
+    }, Common);
+    pub const docs = .{
+        .pages = "轮流切的页，逗号分隔（zw ui pages 列出）",
+        .rounds = "切几轮",
+        .frames = "每页建几帧",
+    };
+    pub const common_docs = ui_common_docs;
+    pub fn run(c: *Ctx, a: Args) !void {
+        var list: std.ArrayList(Page) = .empty;
+        var it = std.mem.splitScalar(u8, a.pages, ',');
+        while (it.next()) |raw| {
+            const n = std.mem.trim(u8, raw, " ");
+            try list.append(c.arena, std.meta.stringToEnum(Page, n) orelse {
+                try c.err.print("Unknown page: {s}\n", .{n});
+                return error.UnknownPage;
+            });
+        }
+        if (list.items.len == 0 or a.rounds == 0) return error.NothingToRun;
+        // 场景里的分配（字体库、画布、界面）都记账
+        var counting: core.Counting = .{ .child = c.gpa };
+        var cc = c.*;
+        cc.gpa = counting.allocator();
+        const s = try Scene.setup(&cc, list.items[0], common(a));
+        defer s.destroy();
+        const kib = struct {
+            fn f(bytes: usize) f64 {
+                return @as(f64, @floatFromInt(bytes)) / 1024;
+            }
+        }.f;
+        try c.out.print("{s:>6}  {s:>12}  {s:>12}\n", .{ "round", "live KiB", "peak KiB" });
+        var after_first: usize = 0;
+        for (0..a.rounds) |r| {
+            for (list.items) |p| {
+                s.driver.app.page = p;
+                for (0..a.frames) |_| try s.h.frame();
+            }
+            if (r == 0) after_first = counting.live;
+            if (r < 5 or (r + 1) % 10 == 0 or r + 1 == a.rounds) try c.out.print("{d:>6}  {d:>12.1}  {d:>12.1}\n", .{ r + 1, kib(counting.live), kib(counting.peak) });
+        }
+        const grown = @as(f64, @floatFromInt(counting.live)) - @as(f64, @floatFromInt(after_first));
+        try c.out.print("after round 1 -> last: {d:.1} -> {d:.1} KiB (change {d:.1} KiB over {d} rounds)\n", .{ kib(after_first), kib(counting.live), grown / 1024, a.rounds - 1 });
     }
 };
 

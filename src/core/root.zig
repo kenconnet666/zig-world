@@ -4,6 +4,8 @@ pub const Handle = handle.Handle;
 pub const Pool = handle.Pool;
 
 pub const FrameArena = @import("arena.zig").FrameArena;
+/// 记账的分配器（次数、现存、峰值）：基准和浸泡测试看堆用
+pub const Counting = @import("counting.zig").Counting;
 pub const OffsetAllocator = @import("offset_allocator.zig").OffsetAllocator;
 
 pub const tasks = @import("tasks.zig");
@@ -28,6 +30,7 @@ pub const stableName = migration.stableName;
 test {
     _ = handle;
     _ = @import("arena.zig");
+    _ = @import("counting.zig");
     _ = @import("offset_allocator.zig");
     _ = jsonc;
     _ = tasks;
