@@ -1,5 +1,5 @@
-//! 侧边导航：NavList（导航地标 + 一列）> NavSection（带小标题的一组，不能收起：文档站这类按主题分组的侧栏）> NavItem。
-//! 对照 vue-tsx-pro navigation/NavList（NavList、NavSection、NavItem）。
+//! 侧边导航：NavList（导航地标 + 一列）> NavSection（带小标题的一组，不能收起：文档站这类按主题分组的侧栏）
+//! / NavGroup（可展开的一组：后台的“订单 > 全部订单、退款”）> NavItem。对照 vue-tsx-pro navigation/NavList。
 //!
 //!   const nav = g.navList("文档", .{});
 //!   defer nav.end();
@@ -119,6 +119,137 @@ pub fn navSection(g: *Gui, label: []const u8, o: Section.Props) SectionScope {
     const named: ui.KitDiv = .{ .a11y = .{ .label = label } };
     list.patchRoot(&named);
     return .{ .list = list, .outer = el };
+}
+
+// ───────────── NavGroup ─────────────
+
+/// 可展开的一组：标题行（图标、文字、转 90° 的箭头）+ 展开时缩进的子列表（高度 0.2 秒过渡，同 Collapsible）。
+/// 紧凑时只剩图标，悬停、聚焦时子项从右边的卡片里弹出来（标题加完整的项，里面不再紧凑）。
+pub const Group = struct {
+    pub const Part = enum {
+        root,
+        /// 标题行（按钮）
+        trigger,
+        icon,
+        label,
+        chevron,
+        /// 子项的列表（由标题命名）
+        list,
+        /// 紧凑时弹出卡片里的标题
+        flyout_label,
+        pub const component = "nav_group";
+    };
+    pub const Look = struct {};
+    pub const Own = struct {
+        /// 标题前的图标（紧凑时只剩它）
+        icon: ?*const ui.Vector = null,
+        /// 展开着没有（父级持有）；不给时组件自己记
+        open: ?*bool = null,
+        /// 组里有当前页：变成 true 时自动展开（离开时不自动收起），紧凑时分组的图标是当前项的外观
+        current: ?bool = null,
+    };
+    pub const docs = .{
+        .icon = "标题前的图标；紧凑时只剩它，子项在悬停弹出的卡片里",
+        .open = "展开着没有（父级持有）；不给时组件自己记",
+        .current = "组里有当前页：变成 true 时自动展开，紧凑时分组图标高亮",
+    };
+    pub const Props = ui.PropsOf(@This());
+    pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{
+        .base = .{
+            .root = .{ .layout = .{ .direction = .column } },
+            // 标题行和链接行同一套（对面 trigger: row），只是按钮、没有波纹
+            .trigger = trigger: {
+                var d = Item.recipe.base.root;
+                d.a11y.role = .button;
+                d.motion.ripple = .unset;
+                break :trigger d;
+            },
+            .icon = icon_mod.box,
+            .label = .{ .layout = .{ .grow = .on, .min_width = .none }, .text = .{ .wrap = .off, .truncate = .on, .@"align" = .start } },
+            .chevron = muted: {
+                var d = icon_mod.box;
+                d.look.foreground = .text_muted;
+                break :muted d;
+            },
+            // 子列表缩进 lg、上边留 xs
+            .list = .{ .layout = .{ .direction = .column, .gap = .xs, .padding = .{ .left = .lg, .top = .xs } }, .a11y = .{ .role = .group } },
+            // 卡片里的标题：同小节标题行（内边距和链接行一致、正文色）
+            .flyout_label = .{ .layout = .{ .padding = .{ .y = .xs, .x = .md } }, .look = .{ .foreground = .text }, .text = .{ .weight = .medium, .wrap = .off } },
+        },
+    };
+};
+
+/// 分组里子项的作用域：结束时关掉列表、弹出卡片（或折叠区）和分组
+pub const GroupScope = struct {
+    g: *Gui,
+    outer: ui.El(Group),
+    list: ui.El(Group),
+    collapse: ?kit.collapsible.Collapse = null,
+    card: ?kit.hover_card.HoverCard = null,
+
+    pub fn end(s: GroupScope) void {
+        s.list.close();
+        if (s.collapse) |c| c.end();
+        if (s.card) |c| c.end();
+        s.outer.close();
+    }
+};
+
+/// 可展开的导航分组：展开着（或正在展开 / 收起、紧凑时卡片开着）返回子项的作用域，收起时 null（子项不建）。
+///
+///   if (g.navGroup("订单", .{ .icon = &L.package, .current = page.isOrder() })) |grp| {
+///       defer grp.end();
+///       if (g.navItem("全部订单", .{ .current = page == .orders }).clicked) page = .orders;
+///   }
+pub fn navGroup(g: *Gui, label: []const u8, o: Group.Props) ?GroupScope {
+    const m = g.resolve(Group, o);
+    const el = g.open(Group, label, &m, g.recipeParts(@TypeOf(Group.recipe), &Group.recipe, .{}));
+    const State = struct { own_open: bool = false, had_current: bool = false };
+    const s = g.state(State, el.id() ^ 0x96_0000, .{});
+    const open = m.open orelse &s.own_open;
+    const current = m.current orelse false;
+    // 进入含当前页的分组时自动展开；离开时不自动收起（用户可能还想看）
+    if (current and !s.had_current) open.* = true;
+    s.had_current = current;
+
+    if (m.icon != null and compactMode(g)) {
+        // 紧凑：只剩图标（组里有当前页时是当前项的外观），读屏名称是标题
+        var d: ui.KitDiv = .{ .layout = .{ .justify = .center, .padding = .{ .x = .none } }, .a11y = .{ .label = label } };
+        if (current) {
+            d.look.background = .accent_soft;
+            d.look.foreground = .accent_text;
+            d.states.hover = .{ .background = .accent_soft_hover, .foreground = .accent_text };
+        }
+        const t = el.childWith(.trigger, label, &d);
+        t.vectorLeaf(.icon, m.icon.?, null);
+        const r = t.response();
+        t.close();
+        // 悬停、聚焦时从右边弹出（对面 HoverCard right-start、延迟 150ms）；卡片比侧栏宽、放得下完整的文字
+        const card = g.hoverCard(r, .{ .delay = 0.15, .placement = .right_start, .layout = .{ .padding = .{ .all = .xs } }, .raw = .{ .min_width_em = 12 } }) orelse {
+            el.close();
+            return null;
+        };
+        g.provide(Compact, .{ .enabled = false });
+        el.leaf(.flyout_label, label);
+        const list = el.child(.list, label);
+        list.patchRoot(&.{ .layout = .{ .padding = .{ .left = .none, .top = .none } }, .a11y = .{ .label = label } });
+        return .{ .g = g, .outer = el, .list = list, .card = card };
+    }
+
+    const t = el.childWith(.trigger, label, &.{ .a11y = .{ .expanded = if (open.*) .yes else .no } });
+    if (m.icon) |v| t.vectorLeaf(.icon, v, null);
+    t.leaf(.label, label);
+    t.vectorLeaf(.chevron, &kit.lucide.chevron_right, &.{ .look = .{ .rotate = if (open.*) .quarter else .none } });
+    const r = t.response();
+    t.close();
+    if (r.clicked) open.* = !open.*;
+    const c = g.collapse(open.*, .{}) orelse {
+        el.close();
+        return null;
+    };
+    const list = el.child(.list, label);
+    list.patchRoot(&.{ .a11y = .{ .label = label } });
+    return .{ .g = g, .outer = el, .list = list, .collapse = c };
 }
 
 // ───────────── NavItem ─────────────
@@ -292,6 +423,72 @@ const Demo = struct {
 };
 
 const test_theme: kit.Theme = .{};
+
+/// 分组的测试：概览 + 订单分组（全部订单、退款）
+const GroupDemo = struct {
+    page: u8 = 0,
+    compact: bool = false,
+    fn build(g: *Gui, d: *@This()) void {
+        const nav = g.navList("后台", .{ .compact = d.compact, .raw = .{ .width_px = if (d.compact) 48 else 240 } });
+        defer nav.end();
+        if (g.navItem("概览", .{ .icon = &kit.lucide.house, .current = d.page == 0 }).clicked) d.page = 0;
+        if (g.navGroup("订单", .{ .icon = &kit.lucide.package, .current = d.page >= 1 })) |grp| {
+            defer grp.end();
+            if (g.navItem("全部订单", .{ .current = d.page == 1 }).clicked) d.page = 1;
+            if (g.navItem("退款", .{ .current = d.page == 2 }).clicked) d.page = 2;
+        }
+    }
+};
+
+test "导航分组：点标题展开、箭头转 90°、子项缩进 lg；再点收起后子项不建；变成含当前页时自动展开" {
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: GroupDemo = .{};
+    var h = ui.Harness(Gui, *GroupDemo).init(&g, &d, GroupDemo.build, .{});
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "nav_item", .part = "root", .text = "退款" }));
+    const trig = try h.get(.{ .component = "nav_group", .part = "trigger" });
+    try testing.expectEqual(ui.Tri.no, trig.node.props.a11y.expanded);
+    try testing.expectEqual(@as(f32, 32), trig.box.h);
+    try h.click(.{ .component = "nav_group", .part = "trigger" });
+    try h.advance(0.3);
+    try testing.expectEqual(ui.Tri.yes, (try h.get(.{ .component = "nav_group", .part = "trigger" })).node.props.a11y.expanded);
+    const item = try h.get(.{ .component = "nav_item", .part = "root", .text = "全部订单" });
+    // 子项缩进 lg（14）
+    try testing.expectApproxEqAbs(trig.box.x + 14, item.box.x, 0.5);
+    try h.click(.{ .component = "nav_item", .part = "root", .text = "退款" });
+    try testing.expectEqual(@as(u8, 2), d.page);
+    // 收起：动画走完后子项不建
+    try h.click(.{ .component = "nav_group", .part = "trigger" });
+    try h.advance(0.3);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "nav_item", .part = "root", .text = "退款" }));
+    // 离开再回到组里的页：自动展开
+    d.page = 0;
+    try h.frame();
+    d.page = 1;
+    try h.advance(0.3);
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "nav_item", .part = "root", .text = "退款" }));
+}
+
+test "紧凑导航分组：只剩图标（含当前页时高亮）；悬停时右边弹出卡片，里面是标题和完整的项" {
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: GroupDemo = .{ .compact = true, .page = 1 };
+    var h = ui.Harness(Gui, *GroupDemo).init(&g, &d, GroupDemo.build, .{});
+    try h.frame();
+    const trig = try h.get(.{ .component = "nav_group", .part = "trigger" });
+    try testing.expectEqualStrings("订单", trig.node.props.a11y.label.?);
+    try testing.expectEqual(ui.Color.accent_soft, trig.node.props.look.background);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "nav_group", .part = "label" }));
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "nav_item", .part = "root", .text = "退款" }));
+    try h.hover(.{ .component = "nav_group", .part = "trigger" });
+    try h.advance(0.3);
+    _ = try h.get(.{ .component = "nav_group", .part = "flyout_label", .text = "订单" });
+    // 卡片里不再紧凑：项显示文字，在图标右边
+    const item = try h.get(.{ .component = "nav_item", .part = "root", .text = "退款" });
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "nav_item", .part = "label", .text = "退款" }));
+    try testing.expect(item.box.x >= trig.box.x + trig.box.w);
+}
 
 test "导航：项高 32（控件高度）、内边距 md；第一节没有上边距、后面的隔 lg；点了换当前项，当前项品牌色浅底、读屏已选" {
     var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);

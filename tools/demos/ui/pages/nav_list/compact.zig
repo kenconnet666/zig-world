@@ -1,4 +1,4 @@
-// 侧栏宽度由应用选择，紧凑状态由 NavList 提供给所有后代。
+// 侧栏宽度由应用选择，紧凑状态由 NavList 提供给所有后代；分组悬停时子项从右边弹出来。
 const kit = @import("kit");
 pub const source = @embedFile("compact.zig");
 const L = kit.lucide;
@@ -14,6 +14,11 @@ pub fn demo(g: *kit.Gui) void {
     const nav = g.navList("销售管理", .{ .compact = s.compact });
     defer nav.end();
     if (g.navItem("首页", .{ .icon = &L.house, .current = s.current == 0 }).clicked) s.current = 0;
+    if (g.navGroup("审批", .{ .icon = &L.clipboard_check, .current = s.current == 5 or s.current == 6 })) |grp| {
+        defer grp.end();
+        if (g.navItem("待我审批", .{ .badge = 4, .current = s.current == 5 }).clicked) s.current = 5;
+        if (g.navItem("我发起的", .{ .current = s.current == 6 }).clicked) s.current = 6;
+    }
     {
         const group = g.navSection("项目", .{ .icon = &L.folder_kanban });
         defer group.end();

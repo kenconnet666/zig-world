@@ -9,7 +9,8 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "窄侧栏：只显示图标", "图标下的名称保留给读屏。悬停或用 Tab 聚焦时显示提示；有计数的项在紧凑状态显示圆点。切回展开模式可看完整文字和计数。", @import("compact.zig"));
+            site.example(g, "后台导航", "当前页由应用指定（`current`），读屏念“当前页面”并高亮；`navGroup` 是可展开的一组，组上的 `current` 变成 true 时自动展开。`navItemScope` 的作用域里放计数之类的尾部内容。", @import("admin.zig"));
+            site.example(g, "窄侧栏：只显示图标", "图标下的名称保留给读屏。悬停或用 Tab 聚焦时显示提示；有计数的项在紧凑状态显示圆点。紧凑时分组只剩图标，悬停、聚焦时子项从右边弹出来（完整的文字），组里有当前页时图标高亮。切回展开模式可看完整文字和计数。", @import("compact.zig"));
         }
         {
             const col = site.column(g);
@@ -21,5 +22,6 @@ pub fn render(g: *kit.Gui) void {
     site.apiHeading(g);
     site.propsTable(g, kit.nav_list, "NavList");
     site.propsTable(g, kit.nav_list.Section, "NavSection");
+    site.propsTable(g, kit.nav_list.Group, "NavGroup");
     site.propsTable(g, kit.nav_list.Item, "NavItem");
 }

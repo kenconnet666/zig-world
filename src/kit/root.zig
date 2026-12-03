@@ -427,6 +427,7 @@ pub const Gui = struct {
     pub const aspectRatio = aspect_ratio.aspectRatio;
     pub const navList = @import("navigation/nav_list.zig").navList;
     pub const navSection = @import("navigation/nav_list.zig").navSection;
+    pub const navGroup = @import("navigation/nav_list.zig").navGroup;
     pub const navItem = @import("navigation/nav_list.zig").navItem;
     pub const navItemScope = @import("navigation/nav_list.zig").navItemScope;
     pub const tableOfContents = @import("navigation/table_of_contents.zig").tableOfContents;
