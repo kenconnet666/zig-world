@@ -23,7 +23,7 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, a, "--show")) show = try std.fmt.parseInt(usize, args.next() orelse "0", 10);
     }
     var failed = false;
-    inline for (.{ .{ "BidiTest", bidiTest }, .{ "BidiCharacterTest", bidiCharacterTest } }) |t| {
+    inline for (.{ .{ "BidiTest", bidiTest }, .{ "BidiCharacterTest", bidiCharacterTest }, .{ "LineBreakTest", lineBreakTest } }) |t| {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, "third_party/unicode/" ++ t[0] ++ ".txt", gpa, .limited(64 << 20));
         defer gpa.free(bytes);
         const s = try t[1](gpa, bytes);
@@ -98,6 +98,45 @@ fn check(expect_levels: []const ?u8, levels: []const u8, expect_order: []const u
     if (expect_levels.len != levels.len) return false;
     for (expect_levels, levels) |e, l| if (e) |v| if (v != l) return false;
     return std.mem.eql(u32, expect_order, order);
+}
+
+/// 「× 0023 ÷ 0020 × … ÷」：÷ 是断行机会（不分强制与否），开头总是 ×、结尾总是 ÷
+fn lineBreakTest(gpa: std.mem.Allocator, bytes: []const u8) !Stats {
+    const lb = text.unicode.line_break;
+    var s: Stats = .{};
+    var utf8: std.ArrayList(u8) = .empty;
+    defer utf8.deinit(gpa);
+    var expect: std.ArrayList(usize) = .empty;
+    defer expect.deinit(gpa);
+    var got: std.ArrayList(usize) = .empty;
+    defer got.deinit(gpa);
+    var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
+    var line_no: usize = 0;
+    while (lines.next()) |raw| {
+        line_no += 1;
+        const line = std.mem.trim(u8, raw[0 .. std.mem.findScalar(u8, raw, '#') orelse raw.len], " \t\r");
+        if (line.len == 0) continue;
+        utf8.clearRetainingCapacity();
+        expect.clearRetainingCapacity();
+        var it = std.mem.tokenizeAny(u8, line, " \t");
+        while (it.next()) |tok| {
+            if (std.mem.eql(u8, tok, "÷")) {
+                if (utf8.items.len > 0) try expect.append(gpa, utf8.items.len);
+            } else if (std.mem.eql(u8, tok, "×")) {} else {
+                var buf: [4]u8 = undefined;
+                const n = try std.unicode.utf8Encode(try std.fmt.parseInt(u21, tok, 16), &buf);
+                try utf8.appendSlice(gpa, buf[0..n]);
+            }
+        }
+        got.clearRetainingCapacity();
+        var br: lb.LineBreaks = .init(utf8.items);
+        while (br.next()) |b| try got.append(gpa, b.index);
+        if (std.mem.eql(usize, expect.items, got.items)) s.pass += 1 else {
+            s.fail += 1;
+            report("LineBreakTest:{d} {s}\n  expect {any}\n  got    {any}", .{ line_no, raw, expect.items, got.items });
+        }
+    }
+    return s;
 }
 
 fn bidiCharacterTest(gpa: std.mem.Allocator, bytes: []const u8) !Stats {

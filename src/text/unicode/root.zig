@@ -5,6 +5,8 @@ const std = @import("std");
 const data = @import("data.zig");
 /// 双向算法（UAX #9）
 pub const bidi = @import("bidi.zig");
+/// 换行（UAX #14）
+pub const line_break = @import("line_break.zig");
 
 pub const GeneralCategory = data.GeneralCategory;
 
@@ -87,6 +89,7 @@ pub fn compose(a: u21, b: u21) ?u21 {
 
 test {
     _ = bidi;
+    _ = line_break;
 }
 
 test "Unicode 属性：类别、组合类、脚本、镜像、分解与组合（含韩文音节）" {
