@@ -65,6 +65,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 | 2026-12-02 T3 印度系整形器（类别 / 位置表由 gen-unicode 按 gen-indic-table.py 生成、和 HarfBuzz 逐码点一致；GSUB would-apply） | 5854 | 509 | 184 |
 | 2026-12-02 T3 高棉、缅甸（含 Zawgyi）整形器；复杂整形器的用例全过 | 5987 | 376 | 184 |
 | 2026-12-02 嵌套查找保存 / 恢复外层的匹配位置；规则集 / 连字集快速路径用上下文迭代器（同 HarfBuzz） | 5991 | 372 | 184 |
+| 2026-12-02 T4 morx / mort（五种子表、链的标志和处理顺序、OpenType 特性 → AAT 特性、feat / ltag） | 6117 | 246 | 184 |
 
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）

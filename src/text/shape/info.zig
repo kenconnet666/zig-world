@@ -55,7 +55,9 @@ pub const Scratch = packed struct(u16) {
     // ---- 整形器用的 ----
     /// 阿拉伯：stch 拆出了要铺满的部件
     arabic_has_stch: bool = false,
-    _pad: u7 = 0,
+    /// AAT：morx 删了字形（先标成已删除，定位前或后再真正移除）
+    aat_has_deleted: bool = false,
+    _pad: u6 = 0,
 };
 
 /// 空格回退的类型（字体没有这个空格时，用普通空格的字形、按这个宽度排）

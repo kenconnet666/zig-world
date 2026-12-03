@@ -6,6 +6,7 @@ const Cmap = @import("../font/cmap.zig").Cmap;
 const metrics = @import("../font/metrics.zig");
 const GlyphNames = @import("../font/glyph_names.zig").GlyphNames;
 const layout = @import("../layout/common.zig");
+const aat = @import("../aat/root.zig");
 const Gdef = @import("../layout/gdef.zig").Gdef;
 const glyf_mod = @import("../font/glyf.zig");
 const Glyf = glyf_mod.Glyf;
@@ -59,6 +60,8 @@ pub const Font = struct {
     gdef: Gdef = .{},
     gsub: layout.LayoutTable = .{},
     gpos: layout.LayoutTable = .{},
+    /// AAT 表（morx / mort / kerx / kern / trak 等）
+    aat: aat.Tables = .{},
     /// 可变字体：轴、字形增量、水平度量的变体表，和当前的归一化坐标（都是 0 是默认实例）
     fvar: ?variation.Fvar = null,
     gvar: ?variation.Gvar = null,
@@ -91,6 +94,7 @@ pub const Font = struct {
             .gdef = .init((face.table(sfnt.tag("GDEF")) catch null) orelse &.{}),
             .gsub = .init((face.table(sfnt.tag("GSUB")) catch null) orelse &.{}),
             .gpos = .init((face.table(sfnt.tag("GPOS")) catch null) orelse &.{}),
+            .aat = .init(&face),
             .vmtx = blk: {
                 const vhea = (face.table(sfnt.tag("vhea")) catch null) orelse break :blk null;
                 const vmtx = (face.table(sfnt.tag("vmtx")) catch null) orelse break :blk null;

@@ -14,6 +14,7 @@ const layout = @import("../layout/common.zig");
 const GlyphFlags = @import("info.zig").GlyphFlags;
 const ot_tags = @import("ot_tags.zig");
 const shapers = @import("../shapers/root.zig");
+const aat = @import("../aat/root.zig");
 
 pub const max_bits = 8;
 pub const max_value: u32 = (1 << max_bits) - 1;
@@ -64,6 +65,9 @@ pub const Shaper = struct {
 
 pub const default_shaper: Shaper = .{};
 
+/// 用 morx 时代替复杂整形器：和默认的一样，只是不清零标记宽度、不回退定位（harfbuzz#1528）
+pub const dumber_shaper: Shaper = .{ .zero_width_marks = .none, .fallback_position = false };
+
 pub const LookupMap = struct {
     index: u16,
     mask: u32,
@@ -111,6 +115,10 @@ pub const Plan = struct {
     variations: [2]?u32 = .{ null, null },
     /// 整形器的数据
     data: shapers.Data = .none,
+    /// 用 morx / mort 代替 GSUB（字体有 morx，且横排或没有 GSUB，harfbuzz#2124）
+    apply_morx: bool = false,
+    /// morx 各条链按簇范围的子表标志
+    aat_chain_flags: [][]aat.RangeFlags = &.{},
 
     frac_mask: u32 = 0,
     numr_mask: u32 = 0,
@@ -139,12 +147,15 @@ pub const Plan = struct {
         var b: Builder = .{ .gpa = gpa, .font = font, .props = props };
         defer b.deinit();
         b.selectLangSys();
-        const shaper = shapers.categorize(props.script, props.direction, b.chosen_script[0]);
+        const apply_morx = font.aat.hasSubstitution() and (props.direction.horizontal() or !font.gsub.present());
+        var shaper = shapers.categorize(props.script, props.direction, b.chosen_script[0]);
+        if (apply_morx and shaper != &default_shaper) shaper = &dumber_shaper;
         b.shaper = shaper;
         try collectFeatures(&b, user_features);
-        var plan: Plan = .{ .gpa = gpa, .shaper = shaper, .direction = props.direction, .script = props.script };
+        var plan: Plan = .{ .gpa = gpa, .shaper = shaper, .direction = props.direction, .script = props.script, .apply_morx = apply_morx };
         errdefer plan.deinit();
         try b.compile(&plan);
+        if (apply_morx) plan.aat_chain_flags = try aat.compileMap(gpa, font.aat, props.language, user_features);
         plan.decide(font, b.shaper);
         if (shaper.data_create) |f| try f(&plan, font);
         return plan;
@@ -155,6 +166,7 @@ pub const Plan = struct {
         for (&p.lookups) |*l| l.deinit(p.gpa);
         for (&p.stages) |*s| s.deinit(p.gpa);
         p.data.deinit(p.gpa);
+        if (p.apply_morx) aat.map.free(p.gpa, p.aat_chain_flags);
     }
 
     fn find(p: *const Plan, t: Tag) ?*const FeatureMap {
@@ -224,6 +236,8 @@ pub const Plan = struct {
         p.has_gpos_mark = p.apply_gpos and p.oneMask(tag("mark")) != 0;
         p.adjust_mark_positioning_when_zeroing = !p.apply_gpos;
         p.fallback_mark_positioning = p.adjust_mark_positioning_when_zeroing and shaper.fallback_position;
+        // 用 morx 时不调整标记位置：苹果彩色表情拼序列时不指望这一步（harfbuzz#2967）
+        if (p.apply_morx) p.adjust_mark_positioning_when_zeroing = false;
     }
 };
 

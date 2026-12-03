@@ -36,6 +36,7 @@ pub const Plan = plan_mod.Plan;
 const apply = @import("../layout/apply.zig");
 const gpos = @import("../layout/gpos.zig");
 const fallback = @import("fallback.zig");
+const aat = @import("../aat/root.zig");
 
 /// 一个特性设置：标签、值、作用的簇范围（[start, end)，默认全部）
 pub const Feature = struct {
@@ -198,11 +199,15 @@ const Context = struct {
         if (c.plan.fallback_mark_positioning) fallback.recategorizeMarks(c.buf);
         for (c.buf.infos()) |*i| i.codepoint = i.normalizerGlyph();
         c.substituteStart();
-        try apply.applyTable(c.plan, c.font, c.buf, .gsub);
+        if (c.plan.apply_morx) {
+            try aat.substitute(c.font, c.buf, c.plan.aat_chain_flags);
+            if (c.plan.apply_gpos) aat.removeDeletedGlyphs(c.buf);
+        } else try apply.applyTable(c.plan, c.font, c.buf, .gsub);
 
         try c.position();
         if (c.buf.direction.backward()) c.buf.reverse();
 
+        if (c.plan.apply_morx and !c.plan.apply_gpos) aat.removeDeletedGlyphs(c.buf);
         dealWithVariationSelectors(c.buf);
         c.hideDefaultIgnorables();
         if (c.plan.shaper.postprocess_glyphs) |f| try f(c.plan, c.font, c.buf);
