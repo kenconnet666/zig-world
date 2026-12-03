@@ -24,7 +24,8 @@
 //! `t.allMenu()` 在标签栏右边放“全部标签页”菜单（按显示的顺序，选了就切换）。
 //! reorderable：拖动标签越过别的标签的中线就换位（按住移出 4px 才算拖，拖着的变淡），焦点在标签上按 Alt + ←→（竖排 ↑↓）挪一位并念新位置；
 //! 这一帧挪动的在 `t.moved`（标签按值给 key，挪了 id、焦点不变）。
-//! 未做（记下）：切换时下划线滑过去的动画、放不下时的滚动按钮和渐隐、
+//! 横排放不下时列表横向滚动（滚动条藏起来），两头有滚动按钮（只给指针用、到头的不可用），切到或聚焦到滚在外面的标签时把它滚进来。
+//! 未做（记下）：切换时下划线滑过去的动画、放不下时两头的渐隐遮罩、
 //! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
@@ -47,6 +48,8 @@ pub const Part = enum {
     all,
     /// 挪动后给读屏念的话（看不见）
     announce,
+    /// 横排放不下时两头的滚动按钮
+    scroll,
     panel,
     pub const component = "tabs";
 };
@@ -79,7 +82,7 @@ pub const docs = .{
 };
 
 pub const managed = .{ .list = .{ .a11y = .{.role} }, .tab = .{ .a11y = .{ .role, .selected } }, .panel = .{ .a11y = .{.role} } };
-pub const sub = .{ .close = @import("../base/button.zig"), .add = @import("../base/button.zig"), .all = @import("../base/button.zig") };
+pub const sub = .{ .close = @import("../base/button.zig"), .add = @import("../base/button.zig"), .all = @import("../base/button.zig"), .scroll = @import("../base/button.zig") };
 pub const Props = ui.PropsOf(@This());
 
 /// 可关闭的标签结束边多留的位置（关闭按钮 1.25em，同对面 md + 1.25em）
@@ -108,6 +111,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .close = .{ .layout = .{ .position = .absolute, .inset = .{ .right = .xs } }, .input = .{ .focusable = .off }, .a11y = .{ .hidden = .on }, .raw = .{ .top_pct = 50, .translate_pct = .{ 0, -50 } } },
         .add = .{},
         .all = .{},
+        // 只给指针用：键盘在标签之间移动时，当前标签会自己滚进来
+        .scroll = .{ .input = .{ .focusable = .off } },
         .announce = .{ .layout = .{ .position = .absolute, .overflow = .clip }, .a11y = .{ .live = .polite }, .raw = .{ .width_px = 0, .height_px = 0 } },
         .panel = .{
             .layout = .{ .direction = .column, .grow = .on, .min_width = .none },
@@ -164,7 +169,15 @@ pub const TabScope = struct {
 };
 
 /// 跨帧：正在拖的标签（0 是没有）、最近一次键盘挪动给读屏念的话
-const DragState = struct { dragging: u64 = 0, announce: [256]u8 = undefined, announce_len: usize = 0 };
+/// 横排时还记着：上一帧列表的 id、放不放得下、当前 / 聚焦的标签（变了就把它滚进来）
+const DragState = struct {
+    dragging: u64 = 0,
+    announce: [256]u8 = undefined,
+    announce_len: usize = 0,
+    list: u64 = 0,
+    overflowing: bool = false,
+    revealed: u64 = 0,
+};
 
 /// 一项标签的选项
 pub const Tab = struct {
@@ -311,6 +324,7 @@ pub fn Tabs(comptime T: type) type {
             const g = t.g;
             const in = g.input();
             const items = t.entries.items;
+            if (t.bar != null) t.overflow(items);
             // Home / End：焦点在某个标签上时到第一个 / 最后一个可用的（automatic 时同时切换）
             for (items) |e| if (e.id == in.focused) {
                 for (in.edits) |p| if (p.key == .home or p.key == .end) {
@@ -335,6 +349,33 @@ pub fn Tabs(comptime T: type) type {
                 if (in.focused == e.id) g.core.requestFocus(next.id);
                 return;
             };
+        }
+
+        /// 横排：按上一帧量放不放得下（下一帧决定开不开滚动）、往后滚的按钮、切到或聚焦到滚在外面的标签时把它滚进来
+        fn overflow(t: *Me, items: []const Entry) void {
+            const g = t.g;
+            const s = t.s;
+            if (s.overflowing) scrollButton(g, t.root, s, 1);
+            const list = g.core.lastRect(s.list) orelse return;
+            if (items.len == 0) {
+                s.overflowing = false;
+                return;
+            }
+            const first = g.core.lastRect(items[0].id) orelse return;
+            const last = g.core.lastRect(items[items.len - 1].id) orelse return;
+            s.overflowing = last[0] + last[2] - first[0] > list[2] + 1;
+            if (!s.overflowing) return;
+            const in = g.input();
+            var target: u64 = 0;
+            for (items) |e| {
+                if (e.id == in.focused) target = e.id;
+                if (target == 0 and std.meta.eql(e.v, t.value.*)) target = e.id;
+            }
+            if (target == 0 or target == s.revealed) return;
+            const r = g.core.lastRect(target) orelse return;
+            const margin = 16 * g.core.media.scale;
+            if (r[0] < list[0]) g.core.scrollBy(s.list, r[0] - list[0] - margin, 0) else if (r[0] + r[2] > list[0] + list[2]) g.core.scrollBy(s.list, r[0] + r[2] - list[0] - list[2] + margin, 0);
+            s.revealed = target;
         }
 
         /// 拖动：越过别的标签的中线就换位（同 Sortable）；键盘：焦点在标签上按 Alt + ←→（竖排 ↑↓）往后、往前挪一位，读屏念新位置
@@ -386,16 +427,29 @@ pub fn tabs(g: *Gui, comptime T: type, value: *T, o: Props) Tabs(T) {
     const m = g.resolve(@This(), o);
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    const s = g.state(DragState, el.id() ^ 0x7AB3_0000, .{});
     var bar: ?ui.El(Self) = null;
     if (look.orientation == .horizontal) {
         _ = g.core.key(0x7AB0);
         bar = el.child(.bar, "");
+        if (s.overflowing) scrollButton(g, el, s, -1);
     }
     _ = g.core.key(0x7AB1);
     const list = (bar orelse el).child(.list, m.label orelse "");
     if (list.node().props.a11y.label == null) list.patchRoot(&.{ .a11y = .{ .label = m.label } });
-    const s = g.state(DragState, el.id() ^ 0x7AB3_0000, .{});
+    // 横排放不下时收缩并横向滚动（滚动条藏起来，滚轮、触控板照样能滚）；放得下时不裁，当前标签的线压在分隔线上
+    if (bar != null) list.patchRoot(if (s.overflowing) &.{ .layout = .{ .shrink = .on, .min_width = .none, .overflow = .scroll_x }, .look = .{ .scrollbar = .none } } else &.{ .layout = .{ .shrink = .on, .min_width = .none } });
+    s.list = list.id();
     return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic, .reorderable = m.reorderable orelse false, .s = s };
+}
+
+/// 横排放不下时两头的滚动按钮：往前（-1）或往后（1）滚列表宽的八成；到头的那一头不可用
+fn scrollButton(g: *Gui, root: ui.El(Self), s: *DragState, direction: i2) void {
+    const st = g.core.scrollState(s.list) orelse ui.Core.ScrollState{};
+    const can = if (direction < 0) st.offset[0] > 1 else st.offset[0] < st.max[0] - 1;
+    _ = g.core.key(if (direction < 0) @as(u64, 0x5C01) else 0x5C02);
+    const r = g.iconButton(g.t(if (direction < 0) .tab_scroll_previous else .tab_scroll_next), if (direction < 0) &kit.lucide.chevron_left else &kit.lucide.chevron_right, root.sub(.scroll, .{ .size = .sm, .variant = .ghost, .disabled = !can }));
+    if (r.clicked and can) if (g.core.lastRect(s.list)) |rect| g.core.scrollBy(s.list, @as(f32, @floatFromInt(direction)) * rect[2] * 0.8, 0);
 }
 
 // ───────────── 测试 ─────────────
@@ -499,6 +553,45 @@ test "标签页排序：Alt + → 往后挪一位、焦点留在它上面、读�
     try t.expectEqual([3]u8{ 2, 0, 1 }, d.order);
     h.pointer.down = false;
     try h.frame();
+}
+
+test "标签页放不下：列表横向滚动、两头有滚动按钮（到头的不可用）；切到滚在外面的标签时把它滚进来" {
+    const D = struct {
+        tab: u8 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            var t = g.tabs(u8, &d.tab, .{ .label = "文件" });
+            defer t.end();
+            const names = [_][]const u8{ "采购单 PO-2401", "采购单 PO-2402", "供应商：远山精密", "第三季度销售报表", "来料检验 IQC-88", "合同审批 CT-5" };
+            for (names, 0..) |n, i| _ = t.tab(n, @intCast(i), .{});
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400 });
+    try h.frame();
+    try h.frame();
+    try h.frame();
+    const list = try h.get(.{ .component = "tabs", .part = "list" });
+    const bar = try h.get(.{ .component = "tabs", .part = "bar" });
+    try t.expect(list.box.x + list.box.w <= bar.box.x + bar.box.w + 0.5);
+    const prev = try h.get(.{ .component = "button", .part = "root", .text = "往前滚" });
+    try t.expect(prev.node.flags.disabled);
+    try h.click(.{ .component = "button", .part = "root", .text = "往后滚" });
+    try h.frame();
+    try t.expect(g.core.scrollOffset(list.id())[0] > 0);
+    // End 切到最后一个：它滚进来（右边在列表里）
+    try h.press(.tab);
+    try h.press(.end);
+    try h.frame();
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(@as(u8, 5), d.tab);
+    const last = try h.get(.{ .component = "tabs", .part = "tab", .text = "合同审批 CT-5" });
+    const l2 = try h.get(.{ .component = "tabs", .part = "list" });
+    try t.expect(last.box.x + last.box.w <= l2.box.x + l2.box.w + 0.5);
+    try t.expect(last.box.x >= l2.box.x);
 }
 
 test "标签页：manual 时方向键只移焦点、Enter 才切换；End 到最后一个可用的" {
