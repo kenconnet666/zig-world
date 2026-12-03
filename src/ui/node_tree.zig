@@ -524,7 +524,14 @@ pub const Core = struct {
         ui.tab_exits.append(ui.arena(), .{ .source_start = source, .source_end = @intCast(ui.nodes.items.len), .popup = popup, .trigger = trigger }) catch @panic("OOM");
     }
 
-    pub const FocusRequest = union(enum) { none, node: u64, first_in: u64, last_in: u64 };
+    pub const FocusRequest = union(enum) { none, node: u64, first_in: u64, last_in: u64, after: u64 };
+
+    /// 下一帧把焦点交给 id 这棵子树后面第一个能 Tab 到的节点，没有就是前面最后一个（同 vue-tsx-pro focusAfterRemoval：
+    /// 提示条、横幅关闭后它要被移除，焦点不丢到窗口上）。按的是这一帧的树：在它被移除前一帧请求
+    pub fn focusAfter(ui: *Core, id: u64) void {
+        ui.unmemoizable();
+        ui.focus_request = .{ .after = id };
+    }
 
     /// 下一帧把焦点移到 id 这棵子树里最后一个可聚焦的节点（菜单用 ↑ 打开时聚焦最后一项）
     pub fn focusLastIn(ui: *Core, id: u64) void {

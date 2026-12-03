@@ -209,6 +209,9 @@ pub const Interaction = struct {
             .last_in => |id| if (firstFocusableIn(core, id, .last)) |f| {
                 s.focused = f;
             },
+            .after => |id| if (focusableAround(core, id)) |f| {
+                s.focused = f;
+            },
         }
         core.focus_request = .none;
         var tab_closed: u64 = 0;
@@ -430,6 +433,23 @@ fn firstFocusableIn(core: *const Core, id: u64, which: enum { first, last }) ?u6
         }
         return auto orelse found orelse if (focusable(root)) id else null;
     };
+    return null;
+}
+
+/// id 这棵子树后面第一个能 Tab 到的节点，没有就是前面最后一个（都不算子树里的）
+fn focusableAround(core: *const Core, id: u64) ?u64 {
+    const nodes = core.nodes.items;
+    const i = for (nodes, 0..) |*n, k| {
+        if (n.id == id) break k;
+    } else return null;
+    var end = i + 1;
+    while (end < nodes.len and nodes[end].depth > nodes[i].depth) end += 1;
+    for (nodes[end..]) |*n| if (tabbable(n)) return n.id;
+    var k = i;
+    while (k > 0) {
+        k -= 1;
+        if (tabbable(&nodes[k])) return nodes[k].id;
+    }
     return null;
 }
 

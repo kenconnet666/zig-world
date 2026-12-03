@@ -12,13 +12,16 @@
 //! 标题中等字重、和正文在同一段里折行；操作区中等字重。图标按色调选（同 Alert）。
 //! 读屏：页面加载时就在的横幅不播报（off，默认）；运行中才出现的用 polite / assertive（同 Alert）。
 //!
-//! 和 vue-tsx-pro 的不同：作用域写法（同 Alert），操作区用 `b.action()` 开；关闭是这一帧的 `closed`，没有离场淡出（同 Alert，记在清单里）。
+//! 关闭同 Alert：点了先淡出，淡完那一帧 `closed` 为真；焦点在里面的交给相邻元素（feedback/dismiss.zig）。
+//!
+//! 和 vue-tsx-pro 的不同：作用域写法（同 Alert），操作区用 `b.action()` 开；关闭是淡完那一帧的 `closed`（对面是 onClose）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const badge = @import("../base/badge.zig");
 const alert_mod = @import("alert.zig");
+const dismiss = @import("dismiss.zig");
 
 pub const Part = enum {
     root,
@@ -104,6 +107,7 @@ pub const Banner = struct {
     /// 这一帧点了关闭
     closed: bool,
     close_key: *u64,
+    ds: *dismiss.State,
 
     /// 开正文后的操作区（链接或小按钮）
     pub fn action(b: *Banner) void {
@@ -118,6 +122,7 @@ pub const Banner = struct {
             // 悬停、按下的底色取横幅的文字色（彩色横幅上不是一块灰），图标小一号
             b.close_key.* = b.g.closeButton(b.el.sub(.close, .{ .size = .sm, .variant = .ghost, .look = .{ .foreground = b.el.node().props.look.foreground } })).id;
         }
+        dismiss.settle(b.g, b.ds, b.el, b.closed);
         b.el.close();
     }
 };
@@ -141,14 +146,18 @@ pub fn banner(g: *Gui, text: []const u8, o: Props) Banner {
         },
     } });
     const close_key = g.state(u64, el.id() ^ 0xC105_E000, 0);
-    const closed = close_key.* != 0 and g.input().clicked == close_key.*;
+    // 点了关闭先淡出，淡完才报告 closed（焦点交给相邻元素）
+    const ds = g.state(dismiss.State, el.id() ^ 0xD15_0000, .{});
+    const fade = dismiss.step(g, ds, close_key.* != 0 and g.input().clicked == close_key.*);
+    if (fade.opacity) |op| el.patchRoot(&.{ .raw = .{ .opacity = op } });
+    const closed = fade.closed;
     if (!(m.no_icon orelse false)) el.vectorLeaf(.icon, m.icon orelse alert_mod.statusIcon(look.tone), null);
     _ = g.core.key(0xB0D);
     const content = el.child(.content, "");
     if (m.title) |t| content.leaf(.title, t);
     if (text.len > 0) content.leaf(.text, text);
     content.close();
-    return .{ .g = g, .el = el, .closable = look.closable, .closed = closed, .close_key = close_key };
+    return .{ .g = g, .el = el, .closable = look.closable, .closed = closed, .close_key = close_key, .ds = ds };
 }
 
 test "横幅：通栏、内容居中；关闭按钮贴结束边竖直居中、不参与居中，点了 closed；按色调选图标和颜色" {
@@ -185,6 +194,7 @@ test "横幅：通栏、内容居中；关闭按钮贴结束边竖直居中、�
     try t.expectApproxEqAbs(root.box.x + root.box.w - 7, close.box.x + close.box.w, 1);
     try t.expectEqual(root.node.props.look.foreground, close.node.props.look.foreground);
     try h.click(.{ .component = "button", .part = "root", .text = "关闭" });
+    try h.advance(0.2);
     try t.expect(!d.open);
     try h.frame();
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "banner", .part = "root" }));

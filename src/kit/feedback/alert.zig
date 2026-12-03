@@ -11,14 +11,17 @@
 //! 图标和第一行文字对齐；标题中等字重、说明是正文色；关闭按钮的悬停底色取提示条的文字色。
 //! 读屏：页面加载时就在的提示不播报（off，默认）；操作后才出现的用 polite（role status）或 assertive（role alert）。
 //!
-//! 和 vue-tsx-pro 的不同：作用域写法，额外内容写在作用域里、操作区用 `a.action()` 开；关闭是这一帧的 `closed`，没有淡出（自己定的：先不做离场动画）。
-//! 未做（记下）：关闭时的淡出、关闭后焦点交给相邻元素、横幅 Banner。
+//! 关闭同对面：点了先淡出（120 ms），淡完那一帧 `closed` 为真、调用方移除它；焦点在里面的交给相邻的元素（feedback/dismiss.zig）。
+//!
+//! 和 vue-tsx-pro 的不同：作用域写法，额外内容写在作用域里、操作区用 `a.action()` 开；关闭是淡完那一帧的 `closed`（对面是 onClose）。
+//! 贴着页面顶部的通栏通知用 Banner（feedback/banner.zig）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const badge = @import("../base/badge.zig");
 const icon_mod = @import("../base/icon.zig");
+const dismiss = @import("dismiss.zig");
 
 pub const Part = enum {
     root,
@@ -109,6 +112,7 @@ pub const Alert = struct {
     /// 这一帧点了关闭
     closed: bool,
     close_key: *u64,
+    ds: *dismiss.State,
 
     /// 关掉文字区，开右侧的操作区
     pub fn action(a: *Alert) void {
@@ -125,6 +129,7 @@ pub const Alert = struct {
             _ = a.g.core.key(0xC105E);
             a.close_key.* = a.g.closeButton(a.el.sub(.close, .{ .size = .sm, .variant = .ghost, .look = .{ .foreground = a.el.node().props.look.foreground } })).id;
         }
+        dismiss.settle(a.g, a.ds, a.el, a.closed);
         a.el.close();
     }
 };
@@ -150,7 +155,11 @@ pub fn alert(g: *Gui, o: Props) Alert {
     } });
     // 关闭按钮上一帧的 id：这一帧点了就是关闭
     const close_key = g.state(u64, el.id() ^ 0xC105_E000, 0);
-    const closed = close_key.* != 0 and g.input().clicked == close_key.*;
+    // 点了关闭先淡出，淡完才报告 closed（焦点交给相邻元素）
+    const ds = g.state(dismiss.State, el.id() ^ 0xD15_0000, .{});
+    const fade = dismiss.step(g, ds, close_key.* != 0 and g.input().clicked == close_key.*);
+    if (fade.opacity) |op| el.patchRoot(&.{ .raw = .{ .opacity = op } });
+    const closed = fade.closed;
     if (loading) {
         _ = g.core.key(0x1C0);
         _ = g.spinner(.{ .layout = .{ .shrink = .off, .margin = .{ .y = .xs } } });
@@ -161,7 +170,7 @@ pub fn alert(g: *Gui, o: Props) Alert {
     const body = el.child(.body, "");
     if (m.title) |t| body.leaf(.title, t);
     if (m.description) |d| body.leaf(.description, d);
-    return .{ .g = g, .el = el, .body = body, .closable = m.closable orelse false, .closed = closed, .close_key = close_key };
+    return .{ .g = g, .el = el, .body = body, .closable = m.closable orelse false, .closed = closed, .close_key = close_key, .ds = ds };
 }
 
 /// 每种色调默认的图标（同对面 statusIcons）
@@ -180,12 +189,17 @@ test "提示条：按色调选图标和颜色；assertive 是 role alert；关�
         open: bool = true,
         retries: u32 = 0,
         fn build(g: *Gui, d: *@This()) void {
-            if (!d.open) return;
-            var a = g.alert(.{ .tone = .danger, .title = "保存失败", .description = "网络断开了", .live = .assertive, .closable = true });
-            defer a.end();
-            if (a.closed) d.open = false;
-            a.action();
-            if (g.button("重试", .{ .size = .sm }).clicked) d.retries += 1;
+            const col = g.flex(.{ .layout = .{ .direction = .column } });
+            defer col.end();
+            if (d.open) {
+                var a = g.alert(.{ .tone = .danger, .title = "保存失败", .description = "网络断开了", .live = .assertive, .closable = true });
+                defer a.end();
+                if (a.closed) d.open = false;
+                a.action();
+                if (g.button("重试", .{ .size = .sm }).clicked) d.retries += 1;
+            }
+            // 提示条移除后兄弟的位置变了：给 key，id（焦点）才不变
+            _ = g.key(0x4E58).button("下一步", .{});
         }
     };
     var g = kit.testGui();
@@ -201,6 +215,15 @@ test "提示条：按色调选图标和颜色；assertive 是 role alert；关�
     const retry = try h.get(.{ .component = "button", .part = "root", .text = "重试" });
     const desc = try h.get(.{ .component = "alert", .part = "description" });
     try std.testing.expect(retry.box.x > desc.box.x);
+    // 点关闭：先淡出（还在、半透明），120 ms 后才 closed；焦点在关闭按钮上的交给提示条后面的“下一步”
     try h.click(.{ .component = "button", .part = "root", .text = "关闭" });
+    try std.testing.expect(d.open);
+    try h.advance(0.06);
+    const fading = try h.get(.{ .component = "alert", .part = "root" });
+    try std.testing.expect(fading.node.props.raw.opacity.? > 0 and fading.node.props.raw.opacity.? < 1);
+    try h.advance(0.1);
     try std.testing.expect(!d.open);
+    try h.frame();
+    try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "alert", .part = "root" }));
+    try std.testing.expectEqual((try h.get(.{ .component = "button", .part = "root", .text = "下一步" })).id(), h.input.focused);
 }

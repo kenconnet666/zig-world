@@ -1,7 +1,6 @@
 //! Alert 提示条页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/alert（`zw ui diff alert`）。
 //!
 //! 和对面故意不同（记下）：作用域写法，右侧的操作用 `a.action()` 开，关闭是这一帧的 `closed`；说明是一段文字（对面能放链接）。
-//! 暂时不同（等组件做好再补）：关闭时的淡出（Alert、Banner 都是），关闭后焦点交给相邻元素。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
