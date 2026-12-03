@@ -21,7 +21,7 @@ pub fn deinit(self: *Canvas, ctx: kernel.Ctx(@This())) void { ... }        // �
 pub fn reconfigure(self: *Canvas, ctx: kernel.Ctx(@This()), config: Config) bool { ... }  // 可选：能就地更新返回 true
 ```
 
-- 实现在 `src/kernel`（2026-11-30）。`init` 的第三个参数类型就是配置类型（没有配置写 `_: struct {}`），字段都要有默认值。
+- 实现在核心包的 `src/core/kernel`（`core.kernel`，2026-11-30；2026-12-02 并进核心包）。`init` 的第三个参数类型就是配置类型（没有配置写 `_: struct {}`），字段都要有默认值。
 - `ctx.get(T)`：`T` 必须在 `inject` 里，否则编译错误；`kernel.Optional(T)` 的返回 `?*T`。
 - `ctx.on(Event, self, handler, .{})` / `ctx.effect(说明, ptr, 撤销函数)` / `ctx.child(名字)`：都登记在插件的作用域里，卸载时按相反顺序撤销；服务由 App 在 `init` 成功后登记。
 - 按需激活（用户 2026-12-01 定要做，写法自己定的）：插件写 `pub const activation = .on_demand`，`app.start()` 不启动它；别的插件启动时必需的依赖是它就先拉起来，

@@ -2,7 +2,7 @@
 //! 可选 `supportingFace(dir: Vec3, out: *Face) void`。Jolt 用模板，这里用 Zig 的鸭子类型（编译期求值，零开销）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/ConvexSupport.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
 

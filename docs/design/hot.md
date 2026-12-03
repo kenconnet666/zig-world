@@ -1,7 +1,7 @@
 # 热重载（Z7）
 
 界面代码（以后还有编辑器面板、游戏逻辑）编成 DLL，改了源码后台增量编译、换库，状态按字段名搬到新库，编译失败保留旧代码并出横幅。
-代码在 `src/hot/`（插件接口和宿主 `plugin.zig`、后台构建 `watch.zig`、两者接起来的 `Reloader`），状态迁移在 `src/core/migrate.zig`。
+代码在核心包的 `src/core/hot/`（`core.hot`：插件接口和宿主 `plugin.zig`、后台构建 `watch.zig`、两者接起来的 `Reloader`），状态迁移在 `src/core/data/migrate.zig`。
 演示：`zig build run-ui-demo -Dhot=true`，改 `tools/demos/ui/panel.zig` 保存即生效。
 
 ## 流程

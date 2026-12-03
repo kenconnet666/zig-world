@@ -5,7 +5,7 @@
 //! 内存多一些——等量过大网格的内存再决定要不要压缩；子形状编号直接是三角形序号（上游是块号 + 块内序号）；
 //! 每个网格最多 256 种材质（上游 32 种），每片叶子最多 15 个三角形。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const active_edges = @import("../collision/active_edges.zig");
 const MassProperties = @import("mass.zig").MassProperties;

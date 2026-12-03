@@ -10,7 +10,7 @@
 //!   阶段结束时按先后挪进活动段，和当场唤醒的结果一样（`beginDeferredActivation` / `commitDeferredActivation`）。
 //! - 也是宽相要的 bodies 视图：`worldBounds`、`objectLayer`、`broadPhaseLayer`、`canCollidePair`、`setInBroadPhase`。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const settings_mod = @import("settings.zig");
 const shape_mod = @import("../shape/root.zig");
 const layers = @import("../broadphase/layers.zig");

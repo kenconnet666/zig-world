@@ -3,7 +3,7 @@
 //! 只有缩过凸半径的凸包要放一批点，用调用方给的 `Buffer`。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/ConvexShape.h 和各形状的 Support 类（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 
 const zero: Vec3 = @splat(0);

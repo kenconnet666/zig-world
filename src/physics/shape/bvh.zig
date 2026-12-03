@@ -4,7 +4,7 @@
 //! Physics/Collision/Shape/MeshShape.cpp（WalkTree）（MIT）。
 //! 和上游不同（自己定的）：节点包围盒存 f32（上游压成半精度），三角形和子形状用同一套树。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const Box4 = geometry.Box4;
 const Allocator = std.mem.Allocator;

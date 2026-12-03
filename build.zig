@@ -84,15 +84,24 @@ pub fn build(b: *std.Build) void {
         .check_step = b.step("check", "只编译纯 Zig 模块的测试，不出二进制、不运行（ZLS 保存时构建用）"),
     };
 
-    // ─── 基础层 ───
-    const core = c.lib("core", "src/core/root.zig", &.{}, "只跑 core 的测试（句柄池、帧 arena、jsonc 和按类型读写）").module;
-    _ = c.lib("kernel", "src/kernel/root.zig", &.{imp("core", core)}, "只跑 kernel 的测试（作用域、事件、插件表和生命周期）");
-    const math = c.lib("math", "src/math/root.zig", &.{}, "只跑 math 的测试（向量、矩阵、四元数、双精度变换）").module;
-
     // ─── platform：窗口、输入、输入法、剪贴板、系统设置（现在只有 Windows） ───
     const platform = c.lib("platform", "src/platform/root.zig", &.{}, "只跑平台层的测试").module;
     for ([_][]const u8{ "user32", "gdi32", "imm32", "dwmapi", "advapi32", "shell32", "ole32", "comdlg32", "oleaut32", "uiautomationcore", "dwrite" }) |l| platform.linkSystemLibrary(l, .{});
     _ = c.run("run-window-log", c.exe("window-log", c.module("tools/demos/window_log.zig", &.{imp("platform", platform)})), "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）", .{});
+
+    // ─── core：核心包（句柄池、分配器、jsonc 和按类型读写、任务、math、kernel、hot；用户 2026-12-02 定合成一个包） ───
+    const core_lib = c.lib("core", "src/core/root.zig", &.{imp("platform", platform)}, "只跑核心包的测试（句柄池、分配器、jsonc、任务、math、kernel、hot，含两版插件来回换 1000 次）");
+    const core = core_lib.module;
+    // 热重载的验收测试：两版状态布局不同的测试插件来回换 1000 次（插件 DLL 由这里编好，路径从构建选项传进去）
+    const hot_test_shared = c.module("src/core/hot/testdata/shared.zig", &.{});
+    const hot_test_paths = b.addOptions();
+    for ([_][]const u8{ "plugin_a", "plugin_b" }) |name| {
+        const plugin = b.addLibrary(.{ .name = b.fmt("hot-test-{s}", .{name}), .linkage = .dynamic, .root_module = c.module(b.fmt("src/core/hot/testdata/{s}.zig", .{name}), &.{ imp("core", core), imp("hot_test_shared", hot_test_shared) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
+        hot_test_paths.addOptionPath(name, plugin.getEmittedBin());
+    }
+    const hot_swap = c.testOf(c.module("src/core/hot/tests.zig", &.{ imp("core", core), imp("hot_test_shared", hot_test_shared), imp("hot_test_paths", hot_test_paths.createModule()) }));
+    c.test_step.dependOn(&hot_swap.step);
+    core_lib.step.dependOn(&hot_swap.step);
 
     const text_lib = c.lib("text", "src/text/root.zig", &.{}, "只跑文字的测试（字体解析与字素分段）");
     // 用例字体按仓库根目录的相对路径读（third_party/harfbuzz-shape-tests）
@@ -111,9 +120,9 @@ pub fn build(b: *std.Build) void {
     _ = c.run("run-vk-triangle", c.exe("vk-triangle", vk_triangle), "清屏 + 三角形并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）", .{});
 
     // ─── gfx2d：二维画布和它的 Vulkan 渲染（platform 只有实机测试用：开窗口、建交换链） ───
-    const gfx2d = c.lib("gfx2d", "src/gfx2d/root.zig", &.{ imp("math", math), imp("gpu", gpu), imp("text", text), imp("platform", platform) }, "只跑二维绘制的测试").module;
+    const gfx2d = c.lib("gfx2d", "src/gfx2d/root.zig", &.{ imp("core", core), imp("gpu", gpu), imp("text", text), imp("platform", platform) }, "只跑二维绘制的测试").module;
     gfx2d.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "src/gfx2d/canvas.slang") });
-    _ = c.run("run-canvas-demo", c.exe("canvas-demo", c.module("tools/demos/canvas.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("math", math) })), "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）", .{ .cwd_root = true });
+    _ = c.run("run-canvas-demo", c.exe("canvas-demo", c.module("tools/demos/canvas.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("core", core) })), "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）", .{ .cwd_root = true });
 
     // ─── ui：界面内核；kit：组件库 ───
     const ui_lib = c.lib("ui", "src/ui/root.zig", &.{ imp("gfx2d", gfx2d), imp("text", text), imp("core", core), imp("platform", platform) }, "只跑界面内核的测试");
@@ -125,31 +134,17 @@ pub fn build(b: *std.Build) void {
     _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gfx2d", gfx2d), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});
 
-    // ─── hot：热重载（插件的二进制接口、装库搬状态、后台增量编译） ───
-    const hot_lib = c.lib("hot", "src/hot/root.zig", &.{ imp("core", core), imp("platform", platform) }, "只跑热重载的测试（含两版插件来回换 1000 次）");
-    const hot = hot_lib.module;
-    // 验收测试：两版状态布局不同的测试插件来回换 1000 次（插件 DLL 由这里编好，路径从构建选项传进去）
-    const hot_test_shared = c.module("src/hot/testdata/shared.zig", &.{});
-    const hot_test_paths = b.addOptions();
-    for ([_][]const u8{ "plugin_a", "plugin_b" }) |name| {
-        const plugin = b.addLibrary(.{ .name = b.fmt("hot-test-{s}", .{name}), .linkage = .dynamic, .root_module = c.module(b.fmt("src/hot/testdata/{s}.zig", .{name}), &.{ imp("hot", hot), imp("hot_test_shared", hot_test_shared) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
-        hot_test_paths.addOptionPath(name, plugin.getEmittedBin());
-    }
-    const hot_swap = c.testOf(c.module("src/hot/tests.zig", &.{ imp("hot", hot), imp("hot_test_shared", hot_test_shared), imp("hot_test_paths", hot_test_paths.createModule()) }));
-    c.test_step.dependOn(&hot_swap.step);
-    hot_lib.step.dependOn(&hot_swap.step);
-
     // ─── 界面演示：界面代码是单独的模块，程序和热重载插件都导入它（两边的类型名一样，形状散列里有类型名） ───
     const hot_demo = b.option(bool, "hot", "界面演示开热重载：界面代码编成 DLL，改了源码自动换库") orelse false;
     const demo_options = b.addOptions();
     demo_options.addOption(bool, "hot", hot_demo);
     demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
     const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) });
-    const demo_host = c.lib("ui-demo", "tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("hot", hot), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) }, "只跑桌面文档宿主的输入事件测试").module;
+    const demo_host = c.lib("ui-demo", "tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) }, "只跑桌面文档宿主的输入事件测试").module;
     _ = c.run("run-ui-demo", c.exe("ui-demo", demo_host), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
     // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）。插件每次编成功后打印一行
     // `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：实测自己编的 exe 每次起进程 200～370 ms
-    const demo_plugin = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = c.module("tools/demos/ui/plugin.zig", &.{ imp("kit", kit), imp("hot", hot), imp("panel", demo_panel) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
+    const demo_plugin = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = c.module("tools/demos/ui/plugin.zig", &.{ imp("kit", kit), imp("core", core), imp("panel", demo_panel) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
     const notify_demo_plugin = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
     notify_demo_plugin.addArtifactArg(demo_plugin);
     b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_plugin.step);
@@ -168,7 +163,7 @@ pub fn build(b: *std.Build) void {
 
     // ─── 移植来的库（纯 Zig） ───
     // physics：Jolt 的 Zig 移植（docs/design/physics.md）；基准是 8000 个方块堆倒塌
-    const physics = c.lib("physics", "src/physics/root.zig", &.{ imp("math", math), imp("core", core) }, "只跑物理的测试").module;
+    const physics = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试").module;
     _ = c.run("bench-physics", c.exe("physics-bench", c.module("src/physics/bench.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
     // manifold：网格布尔运算的 Zig 移植（docs/design/manifold.md）；基准用 C 的 malloc，和当时比过的 C++ 版一样
     const manifold = c.lib("manifold", "src/manifold/root.zig", &.{}, "只跑 Manifold 的测试").module;
@@ -176,7 +171,7 @@ pub fn build(b: *std.Build) void {
     manifold_bench.link_libc = true;
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
     // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）；依赖物理（从物理世界取几何建网格，用户 2026-12-01 定）
-    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{ imp("core", core), imp("math", math), imp("physics", physics) }, "只跑导航的测试").module;
+    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{ imp("core", core), imp("physics", physics) }, "只跑导航的测试").module;
     addNavDemoMeshes(b, navigation);
 
     // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───

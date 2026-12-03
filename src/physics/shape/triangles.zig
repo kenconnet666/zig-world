@@ -8,7 +8,7 @@
 //!   和 Jolt 的 ConvexShape 一样（Jolt 给胶囊、圆柱、凸包另写了专门的三角化，这里统一用支撑函数，退化的三角形不影响用途）；
 //! - 装饰和复合形状：换算到内层 / 子形状的变换和缩放后递归。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const shape_mod = @import("shape.zig");
 const scale_helpers = @import("scale.zig");
 const cvx = @import("convex/support.zig");

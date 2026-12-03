@@ -1,7 +1,7 @@
 //! 一次处理 4 个轴对齐盒（SoA：每个分量一个 Vec4），BVH 遍历时一次测 4 个子节点。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/AABox4.h（MIT）；做成一个结构体的方法。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ray = @import("ray.zig");
 const Vec3 = math.Vec3;
 const Vec4 = math.Vec4;

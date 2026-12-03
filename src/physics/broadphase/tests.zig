@@ -1,6 +1,6 @@
 //! 宽相的测试：四叉树的加、删、移动、重建、查询和找物体对都和暴力算的结果比；多线程同时加物体。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const root = @import("root.zig");
 const BodyId = @import("../body/id.zig").BodyId;
 const query = @import("../shape/query.zig");

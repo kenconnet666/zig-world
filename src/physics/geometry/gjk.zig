@@ -3,7 +3,7 @@
 //!《Ray Casting against General Convex Objects with Application to Continuous Collision Detection》。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/GJKClosestPoint.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const cp = @import("closest_point.zig");
 const cs = @import("convex_support.zig");
 const Vec3 = math.Vec3;

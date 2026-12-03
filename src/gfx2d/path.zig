@@ -2,7 +2,7 @@
 //! 移植自 world_engine `crates/canvas/src/path.rs`。`Builder` 本身就是字形轮廓的 sink（`moveTo`、`lineTo`、`quadTo`、`close`），
 //! 可以直接交给 `text.Glyf.outline`。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec2 = math.Vec2;
 const Rect = @import("geometry.zig").Rect;
 

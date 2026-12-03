@@ -1,7 +1,7 @@
 //! 距离约束：两个物体上各一个点之间的距离保持在 [min, max]（相等时是一根硬杆；限位可以是软的）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/DistanceConstraint.h / .cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const AxisPart = @import("../parts/axis.zig").AxisPart;
 const SpringSettings = @import("../parts/spring.zig").SpringSettings;

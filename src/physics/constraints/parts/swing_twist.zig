@@ -4,7 +4,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h、Jolt/Geometry/Ellipse.h（MIT）；
 //! 椭圆最近点见 Gino van den Bergen "Rotation Joint Limits in Quaternion Space"（Game Engine Gems 3, 10.1）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("body.zig").ConstraintBody;
 const AnglePart = @import("angle.zig").AnglePart;
 const RotationEulerPart = @import("rotation_euler.zig").RotationEulerPart;

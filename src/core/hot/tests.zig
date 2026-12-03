@@ -2,7 +2,7 @@
 //! 每次换完调一次 update，计数和列表一直累加（状态每次都搬过去了），名字一直是第一版的字符串常量（从旧库里复制出来的），
 //! 测试分配器查泄漏。两个插件 DLL 由构建脚本编好，路径从构建选项传进来。
 const std = @import("std");
-const hot = @import("hot");
+const hot = @import("core").hot;
 const shared = @import("hot_test_shared");
 const paths = @import("hot_test_paths");
 

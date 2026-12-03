@@ -1,6 +1,6 @@
 //! 胶囊（沿 y 轴，中心在原点）。移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/CapsuleShape.cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ray_mod = @import("../../geometry/ray.zig");
 const Face = @import("../../geometry/convex_support.zig").Face;
 const settings = @import("../../settings.zig");

@@ -1,6 +1,6 @@
 //! 画布用的矩形和颜色。坐标是物理像素（左上角原点、y 向下）；颜色是线性空间、非预乘，交给 GPU 前预乘。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec2 = math.Vec2;
 
 pub const Rect = struct {

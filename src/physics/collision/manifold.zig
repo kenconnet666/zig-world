@@ -1,7 +1,7 @@
 //! 接触流形：两个支撑面互相裁剪得到一组接触点；点太多时精简到 4 个。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const clip = geometry.clip_poly;
 const Vec3 = math.Vec3;

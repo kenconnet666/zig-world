@@ -8,7 +8,7 @@
 //! - 每次 update 重新取全部静态三角形（比起建瓦片很便宜），瓦片网格（原点、行列数）变了就整个重建；
 //! - 区域按坡度标（pipeline 的默认），多边形标志都是 1。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const core = @import("core");
 const physics = @import("physics");
 const dt = @import("detour/root.zig");

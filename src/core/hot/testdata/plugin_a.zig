@@ -1,6 +1,6 @@
 //! 热重载测试插件 A：计数是 u32，名字的默认值是插件里的字符串常量（换库时要从旧库里复制出来）
 const std = @import("std");
-const hot = @import("hot");
+const hot = @import("core").hot;
 const shared = @import("hot_test_shared");
 
 pub const State = struct {

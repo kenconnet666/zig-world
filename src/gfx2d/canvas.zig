@@ -4,7 +4,7 @@
 //! 坐标是物理像素（左上角原点、y 向下），颜色是线性空间。图元按添加顺序叠放，后加的在上面。
 //! 整个落在裁剪区外的图元录的时候就剔掉（滚动区里屏外的行在这里去掉）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec2 = math.Vec2;
 const geometry = @import("geometry.zig");
 const Rect = geometry.Rect;

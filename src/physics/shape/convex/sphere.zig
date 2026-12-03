@@ -1,6 +1,6 @@
 //! 球（中心在原点）。移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/SphereShape.cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ray_mod = @import("../../geometry/ray.zig");
 const scale_helpers = @import("../scale.zig");
 const MassProperties = @import("../mass.zig").MassProperties;

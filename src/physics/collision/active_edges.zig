@@ -1,7 +1,7 @@
 //! 活动边：没有相邻三角形、或和相邻三角形夹角太大的边。撞到非活动边时用三角形法线代替算出来的法线，
 //! 物体在三角网格上滑动时就不会被内部边绊住。移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/ActiveEdges.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const cp = @import("../geometry/closest_point.zig");
 const Vec3 = math.Vec3;
 

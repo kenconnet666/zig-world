@@ -2,7 +2,7 @@
 //! CollidePointTests.cpp、RayShapeTests.cpp（TestScaledShapeRay）、OffsetCenterOfMassShapeTests.cpp（质量和惯性部分）（MIT），
 //! 加上自己的：质心、包围盒、法线、引用计数。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const root = @import("../root.zig");
 const tu = @import("util.zig");
 const Shape = root.Shape;

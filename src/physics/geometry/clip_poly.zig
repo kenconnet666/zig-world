@@ -2,7 +2,7 @@
 //! 输入是点的切片，输出是固定容量的 `Points(N)`（见 convex_support.zig），不分配。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/ClipPoly.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const cs = @import("convex_support.zig");
 const Vec3 = math.Vec3;
 

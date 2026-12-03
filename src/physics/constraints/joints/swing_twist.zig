@@ -2,7 +2,7 @@
 //! 约束空间：x 是扭转轴，z 是平面轴（plane axis），y = z × x。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/SwingTwistConstraint.h / .cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const PointPart = @import("../parts/point.zig").PointPart;
 const AnglePart = @import("../parts/angle.zig").AnglePart;

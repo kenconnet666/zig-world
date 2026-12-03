@@ -10,7 +10,7 @@
 //! - 设置里校验采样数、材质下标数和 sample_count 对得上（上游假定对得上）；
 //! - 还没移植：GetTrianglesStart / Next、软体顶点碰撞。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const active_edges_mod = @import("../collision/active_edges.zig");
 const MassProperties = @import("mass.zig").MassProperties;

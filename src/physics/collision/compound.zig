@@ -2,7 +2,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/CompoundShapeVisitors.h、CompoundShape.cpp（sCastCompoundVsShape）、
 //! StaticCompoundShape.cpp、MutableCompoundShape.cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const shape_root = @import("../shape/root.zig");
 const cd = @import("collide.zig");

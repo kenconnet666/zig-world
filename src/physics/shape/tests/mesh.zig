@@ -1,7 +1,7 @@
 //! 网格形状的测试：点测试移植自 JoltPhysics 56d45090 UnitTests/Physics/CollidePointTests.cpp 的 TestCollidePointVsMesh（MIT）；
 //! 其余是自己的：BVH 结构、射线和逐个三角形暴力求的结果对比、活动边、清理和报错。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../../geometry/root.zig");
 const root = @import("../root.zig");
 const Shape = root.Shape;

@@ -10,7 +10,7 @@
 //! - 内部刚体不能指定编号（上游 mInnerBodyIDOverride）；不做保存 / 恢复状态、调试绘制。
 //! - CharacterBase 只有这一个子类用，合进来。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const body_mod = @import("body/root.zig");
 const bodies_impl = @import("body/bodies.zig");
 const collision = @import("collision/root.zig");

@@ -3,7 +3,7 @@
 //! 和上游不同（自己定的）：顶点位置单独一列（支撑函数只扫这一列）；缩小的顶点放调用方的 Buffer；
 //! 扁平凸包的射线测试里上游读了面的末尾后一个下标（越界），这里用最后一个顶点。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Face = @import("../../geometry/convex_support.zig").Face;
 const hull_builder = @import("../../geometry/convex_hull.zig");
 const settings = @import("../../settings.zig");

@@ -7,7 +7,7 @@
 //! - 回调和上游一样在找碰撞的工作线程上来（要改接触设置只能当场做）；只想知道"碰上 / 分开了"的用 `ContactEvents`：
 //!   各线程原子地记进定长队列，步进后在所有者线程上按确定的顺序取。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const manifold_mod = @import("../collision/manifold.zig");
 const query = @import("../shape/query.zig");
 const body_mod = @import("../body/root.zig");

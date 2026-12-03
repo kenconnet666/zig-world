@@ -2,7 +2,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h（MIT）；
 //! 推导见 Daniel Chappuis "Constraints Derivation for Rigid Body Simulation in 3D" 2.4.5。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("body.zig").ConstraintBody;
 const spring = @import("spring.zig");
 const Vec3 = math.Vec3;

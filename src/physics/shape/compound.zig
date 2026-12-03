@@ -11,7 +11,7 @@
 //! - 两种复合形状的遍历给访问者同一套接口（visitNodes + visitShape），可变的也在每组里按距离从近到远访问。
 //! 碰撞 / 扫掠在 collision/compound.zig。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const MassProperties = @import("mass.zig").MassProperties;
 const query = @import("query.zig");

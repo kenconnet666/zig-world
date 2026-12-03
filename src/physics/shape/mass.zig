@@ -1,7 +1,7 @@
 //! 质量和惯性张量（建物体时用）。移植自 JoltPhysics 56d45090 Jolt/Physics/Body/MassProperties.cpp、
 //! Jolt/Math/EigenValueSymmetric.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
 

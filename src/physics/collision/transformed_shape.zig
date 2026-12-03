@@ -8,7 +8,7 @@
 //! - 收集器有 `body` 字段时把物体编号填进去（上游 SetContext），过滤器拿不到物体编号（上游 ShapeFilter::mBodyID2，用到时加）。
 //! 还没移植：CollectTransformedShapes、GetTriangles、GetSubShapeTransformedShape。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const shape_root = @import("../shape/root.zig");
 const cd = @import("collide.zig");

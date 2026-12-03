@@ -5,7 +5,7 @@
 //! 按两个物体的运动方式在编译期特化：静态物体不存它那边的量，运动学物体只存 r×axis（算 J·v 要用），
 //! 动态物体再存 I⁻¹·(r×axis)（加冲量要用）。不需要的字段类型是 void，不占空间（上游用模板特化做同样的事）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const MotionType = @import("../body/settings.zig").MotionType;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;

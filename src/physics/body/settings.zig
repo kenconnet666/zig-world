@@ -4,7 +4,7 @@
 //! 和上游不同（自己定的）：创建设置是普通结构体（jsonc 读写、Schema 自动生成，编辑器属性面板直接用），形状直接给 `*Shape`
 //! （形状设置先 `Shape.create`）；不做二进制流的保存和恢复。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const shape_mod = @import("../shape/root.zig");
 const layers = @import("../broadphase/layers.zig");
 const CollisionGroup = @import("../collision/collision_group.zig").CollisionGroup;

@@ -1,6 +1,6 @@
 //! 物体存储的测试：增删和序号、质心和包围盒、激活 / 入睡的顺序（和上游“最后一个填洞”一致）、逆质量和逆惯量、接上真的宽相找物体对。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const root = @import("root.zig");
 const Shape = @import("../shape/root.zig").Shape;
 const broadphase = @import("../broadphase/root.zig");

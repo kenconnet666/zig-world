@@ -1,6 +1,6 @@
 //! 两个约束方程的部件（铰链转动、双轴平移）用的 2×2 矩阵，列主序（`cols[c][r]`）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Math/Matrix.h 的 Matrix<2, 2>（MIT），运算顺序一样。
-const math = @import("math");
+const math = @import("core").math;
 
 pub const Vec2 = [2]f32;
 

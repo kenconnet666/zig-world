@@ -6,7 +6,7 @@
 //! - 三种形状都给出 `innerFrame`（内层形状的缩放和相对的变换），世界包围盒、支撑面和碰撞 / 扫掠的拆包
 //!   （collision/collide.zig 的分派）都用它，不再每种写一遍。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const MassProperties = @import("mass.zig").MassProperties;
 const query = @import("query.zig");

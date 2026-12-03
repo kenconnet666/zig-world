@@ -1,7 +1,7 @@
 //! 形状的测试：移植自 JoltPhysics 56d45090 UnitTests/Physics/ShapeTests.cpp（不依赖物理系统的部分，MIT），
 //! 加上自己的：每种凸形状的专用射线 / 点测试和 GJK 通用实现随机对比。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../../geometry/root.zig");
 const root = @import("../root.zig");
 const Shape = root.Shape;

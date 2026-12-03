@@ -7,7 +7,7 @@
 //! 和上游不同（自己定的）：包在任何收集器外面的泛型收集器；临时数组先用调用方给的分配器
 //!（上游是栈上 32 / 128 个、不够再堆），分配失败时这个结果不做去内部边、直接交给内层收集器。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const collide = @import("collide.zig");
 const query = @import("../shape/query.zig");
 const quick_sort = @import("../quick_sort.zig");

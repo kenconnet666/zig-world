@@ -4,7 +4,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/SubShapeID.h、RayCast.h、CastResult.h、
 //! CollisionCollectorImpl.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 pub const BodyId = @import("../body/id.zig").BodyId;
 

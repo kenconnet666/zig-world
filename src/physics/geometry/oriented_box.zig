@@ -2,7 +2,7 @@
 //! 出自 Christer Ericson《Real-Time Collision Detection》4.4.1。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/OrientedBox.cpp（MIT）；两个 Overlaps 合成一份实现。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;
 const Aabb = math.Aabb;

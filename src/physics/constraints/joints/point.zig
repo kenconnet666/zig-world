@@ -1,6 +1,6 @@
 //! 点约束：两个物体上各一个点重合（去掉三个平移自由度，转动自由）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/PointConstraint.h / .cpp（MIT）。
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const PointPart = @import("../parts/point.zig").PointPart;
 const Space = @import("../constraint.zig").Space;

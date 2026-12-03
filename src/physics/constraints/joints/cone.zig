@@ -2,7 +2,7 @@
 //! C = t₁·t₂ - cos θ，J = [0, -t₂×t₁, 0, t₂×t₁]，和 AnglePart 一样（轴取 t₂×t₁）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/ConeConstraint.h / .cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const PointPart = @import("../parts/point.zig").PointPart;
 const AnglePart = @import("../parts/angle.zig").AnglePart;

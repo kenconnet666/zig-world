@@ -1,6 +1,6 @@
 //! 单个三角形（可以带凸半径）。通常只在单独和一个三角形碰撞时用，网格里的三角形不走这里。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/TriangleShape.cpp（MIT）。
-const math = @import("math");
+const math = @import("core").math;
 const ray_mod = @import("../../geometry/ray.zig");
 const Face = @import("../../geometry/convex_support.zig").Face;
 const scale_helpers = @import("../scale.zig");

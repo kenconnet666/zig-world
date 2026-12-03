@@ -2,7 +2,7 @@
 //! 转动约束从物体 1 解：两个物体质量 / 惯量差得多时（运动学物体是无穷大），物体 1 应该是重的那个。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/SliderConstraint.h / .cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const DualAxisPart = @import("../parts/dual_axis.zig").DualAxisPart;
 const RotationEulerPart = @import("../parts/rotation_euler.zig").RotationEulerPart;

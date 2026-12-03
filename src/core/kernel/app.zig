@@ -20,7 +20,7 @@
 //! 卸载一个插件前先卸载依赖它的；重启提供者时依赖它的一起重启；配置变了先试 `reconfigure`，不行再重启。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("core");
+const core = @import("../root.zig");
 const jsonc = core.jsonc;
 const typed = core.typed;
 const Scope = @import("scope.zig").Scope;

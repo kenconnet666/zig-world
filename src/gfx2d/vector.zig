@@ -7,7 +7,7 @@
 //! 和 kurbo 不同的地方（自己定的）：先把曲线按误差拍成折线再偏移，代码短得多；图标的线段短、拐角密，
 //! 折线的段数和直接偏移曲线差不多。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const path = @import("path.zig");
 const Vec2 = math.Vec2;
 

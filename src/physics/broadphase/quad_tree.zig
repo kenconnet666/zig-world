@@ -10,7 +10,7 @@
 //! - 遍历栈满了不扩容，直接断言（上游退回堆分配并警告）：批量加物体、定期 update 时树不会这么深；
 //! - 节点用完时 panic（上游 abort）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const free_list = @import("free_list.zig");
 const layers = @import("layers.zig");

@@ -2,7 +2,7 @@
 //! 后半是三角形参与的部分。上游用物理系统和窄相查询做的，这里直接调分派函数；
 //! RotatedTranslated / Scaled 形状还没移植的，把变换和缩放直接写进参数。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const root = @import("root.zig");
 const geometry = @import("../geometry/root.zig");
 const shape_root = @import("../shape/root.zig");

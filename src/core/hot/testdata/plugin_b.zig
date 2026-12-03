@@ -1,6 +1,6 @@
 //! 热重载测试插件 B：计数换成 u64、多一个字段、字段顺序变了（状态布局和 A 不一样，换库时按字段名搬）
 const std = @import("std");
-const hot = @import("hot");
+const hot = @import("core").hot;
 const shared = @import("hot_test_shared");
 
 pub const State = struct {

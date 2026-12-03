@@ -1,7 +1,7 @@
 //! 约束三个转动自由度（只能平移）的部件：C = [Δθx, Δθy, Δθz]，J = [0, -E, 0, E]。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/ConstraintPart/RotationEulerConstraintPart.h（MIT）；
 //! 推导见 Daniel Chappuis "Constraints Derivation for Rigid Body Simulation in 3D" 2.5.1。
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("body.zig").ConstraintBody;
 const Vec3 = math.Vec3;
 const Vec4 = math.Vec4;

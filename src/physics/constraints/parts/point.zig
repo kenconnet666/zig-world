@@ -1,7 +1,7 @@
 //! 约束三个平移自由度（两个点重合）的部件：C = p₂ - p₁，Jᵀ = [-E, -r₁×, E, r₂×]。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h（MIT）；
 //! 推导见 Daniel Chappuis "Constraints Derivation for Rigid Body Simulation in 3D" 2.2.1。
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("body.zig").ConstraintBody;
 const Vec3 = math.Vec3;
 const Mat4 = math.Mat4;

@@ -14,7 +14,7 @@
 //! 进度：P4c 有重力、找碰撞对、窄相和接触约束、岛、速度 / 位置求解、积分、睡眠；连续碰撞检测和传感器是 P4d；
 //! 大岛拆分和多线程是 P4e。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const body_mod = @import("body/root.zig");
 const broadphase = @import("broadphase/root.zig");
 const collision = @import("collision/root.zig");

@@ -10,7 +10,7 @@
 //! - 凸形状还有 `support(mode, scale, *Buffer) Support`：没写 castRay / collidePoint 时用 GJK。
 //! 带子形状的种类（网格、装饰、复合……）声明 `pub const has_sub_shapes = true`，自己处理子形状编号和过滤。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const settings = @import("../settings.zig");
 const scale_helpers = @import("scale.zig");

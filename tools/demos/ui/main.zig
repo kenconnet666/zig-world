@@ -12,7 +12,7 @@ const text = @import("text");
 const gfx2d = @import("gfx2d");
 const ui = @import("ui");
 const kit = @import("kit");
-const hot = @import("hot");
+const hot = @import("core").hot;
 const build_options = @import("build_options");
 const panel = @import("panel");
 

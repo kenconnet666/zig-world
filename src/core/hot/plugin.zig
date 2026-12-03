@@ -14,7 +14,7 @@
 //! DLL 先复制一份再装（装载中的文件会被系统锁住，增量编译要原地改写它），换成功后删掉旧的副本。
 //! 旧状态里被丢掉、搬不了的字段持有的堆内存会漏掉（记在 `report` 里）。
 const std = @import("std");
-const core = @import("core");
+const core = @import("../root.zig");
 const platform = @import("platform");
 
 pub const abi_version: u32 = 1;

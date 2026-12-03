@@ -11,7 +11,7 @@
 //! - 不做二进制流的保存和恢复。
 //! - 摩擦超限时的缩放用精确的 a / √b（上游 SSE 版用近似倒数平方根加一次牛顿迭代）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const body_mod = @import("../body/root.zig");
 const bodies_impl = @import("../body/bodies.zig");
 const query = @import("../shape/query.zig");

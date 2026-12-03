@@ -33,7 +33,7 @@
 | `PhysicsMaterial` 引用 | 材质是 `u32` 编号 | 上游的材质只有调试名和颜色，摩擦、弹性在物体上 |
 | `ShapeSettings::Create` 返回带错误字符串的结果 | `Shape.create(gpa, Settings)` 返回错误联合（错误名就是原因），`acquire` / `release` 显式引用计数 | Zig 的错误处理；设置结构体给编辑器和 jsonc 用 |
 | 收集器、过滤器是虚接口 | 编译期泛型（`anytype` 上下文） | 零开销 |
-| `Vec3` / `Vec4` / `Mat44` 自己的 SIMD 类 | 我们的 `math`（`@Vector`），缺的运算补进 `math` | 一套数学类型 |
+| `Vec3` / `Vec4` / `Mat44` 自己的 SIMD 类 | 我们的 `core.math`（`@Vector`，`src/core/math`），缺的运算补进去 | 一套数学类型 |
 | `Real` 可切单 / 双精度 | 位置固定 f64，其余 f32 | 少一层编译开关；双精度只慢约 8%（实测） |
 | `Ref<>` 引用计数、自己的容器和 STL 分配器 | 句柄池（32 位代数）、`std.ArrayList`、显式分配器 | 和引擎其他部分一致 |
 | Body 对象逐个分配，BodyManager 存指针数组 | 物体列 + 运动列（`MultiArrayList`，活动的排前面），见下文 P4 | performance.md；用户定的方案 B |

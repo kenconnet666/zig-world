@@ -95,11 +95,11 @@ pub const Buffer = impl.Buffer;
 
 | 层 | 模块 | 内容 |
 |---|---|---|
-| L0 | `core`、`math`、`kernel` | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)） |
+| L0 | `core`（含 `core.math`、`core.kernel`、`core.hot`，用户 2026-12-02 定合成一个包；热重载要用 platform 装 DLL，所以 core 依赖 platform） | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)） |
 | L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics`、`manifold` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；物理（Jolt 的 Zig 移植）；网格布尔运算（Manifold 的 Zig 移植） |
 | L2 | `gfx2d`、`ecs`、`navigation` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS；导航（recastnavigation 的 Zig 移植，依赖物理：从物理世界取几何，用户 2026-12-01 定） |
 | L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
-| L4 | `kit`、`hot` | 组件库（定义带组件方法的 `Gui` 外观类型和主题结构）；热重载宿主 |
+| L4 | `kit` | 组件库（定义带组件方法的 `Gui` 外观类型和主题结构）（热重载宿主在 `core.hot`） |
 | L5 | `apps/editor`、`apps/docs`、`tools/*` | 编辑器、组件文档站、基准和生成器 |
 
 原型里内核 `tree.zig` 反过来 import 了组件登记表（为了 `ui.button()` 和主题类型），这在正式版里改掉：**内核只提供 `Core`**（节点树、状态、上下文、配方缓存），**组件库定义 `kit.Gui`**（包住 `Core`、挂组件方法、由登记表生成主题类型）。
@@ -238,7 +238,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - 监视源码、增量编译（不走安装步骤）、换库；着色器进程内 Slang 重编；主题文件热改。
 - 验收：改界面代码到看到 < 0.5 s、状态保留；换 1000 次不泄漏不崩溃。
 - [x] 跨 DLL 的按字段名搬状态（`core.TypeDesc` / `Snapshot` / `migrateFrom`，和编译期版本同一套规则、同样的用例）。
-- [x] 热重载宿主（`src/hot`，设计和取舍见 [design/hot.md](design/hot.md)）：后台 `zig build <步骤> --watch -fincremental`、认出编好和编译错误、
+- [x] 热重载宿主（`src/core/hot`，设计和取舍见 [design/hot.md](design/hot.md)）：后台 `zig build <步骤> --watch -fincremental`、认出编好和编译错误、
   换库（自带链接器的 DLL 只能装在固定地址：状态先抄成副本、卸旧库再装新库，装不上就装回旧库）。
   演示 `zig build run-ui-demo -Dhot=true`：改一行到换上 350～476 ms、状态保留，编译失败出横幅、修好自动换上；
   两版状态布局不同的测试插件来回换 1000 次不泄漏不崩溃（`zig build test-hot`，每次 59 ms）。主题热改在 Z6 做了。

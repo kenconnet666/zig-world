@@ -1,6 +1,6 @@
 //! 缩放向量的判断和修正。移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/Shape/ScaleHelpers.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const settings = @import("../settings.zig");
 const Vec3 = math.Vec3;
 

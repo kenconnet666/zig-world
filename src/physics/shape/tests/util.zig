@@ -1,7 +1,7 @@
 //! 形状测试共用的帮手：射线穿过形状的 7 种情形 × 4 种设置、点探测方向。
 //! 移植自 JoltPhysics 56d45090 UnitTests/Physics/RayShapeTests.cpp 的 TestRayHelper、CollidePointTests.cpp 的探测点（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const root = @import("../root.zig");
 const Shape = root.Shape;
 const query = root.query;

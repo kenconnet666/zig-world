@@ -4,7 +4,7 @@
 //! 三个平移都固定（且限位不软）时合成一个 PointPart，三个转动都固定时合成一个 RotationEulerPart。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/SixDOFConstraint.h / .cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const PointPart = @import("../parts/point.zig").PointPart;
 const AxisPart = @import("../parts/axis.zig").AxisPart;

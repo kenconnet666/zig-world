@@ -3,7 +3,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/ConvexHullBuilder.cpp、ConvexHullBuilder2D.cpp（MIT）。
 //! 和上游的不同：边和面存在下标池里（上游是 new / delete 的指针链表），删掉的放进空闲表复用；分配器显式传入。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const cp = @import("closest_point.zig");
 const Vec3 = math.Vec3;
 const Allocator = std.mem.Allocator;

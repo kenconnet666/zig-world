@@ -7,7 +7,7 @@
 //! - 锁用 std.Io.RwLock（要 io，init 时给）；
 //! - 只有一种宽相实现（上游有虚基类和暴力实现），编译期选定。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const layers = @import("layers.zig");
 const qt = @import("quad_tree.zig");

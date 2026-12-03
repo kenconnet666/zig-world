@@ -2,7 +2,7 @@
 //! 返回的 `set` 是最近的特征：第 i 位表示第 i 个顶点参与（1 = a、2 = b、4 = c、8 = d），边两位、面三位、内部四位。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/ClosestPoint.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 
 const flt_eps = std.math.floatEps(f32);

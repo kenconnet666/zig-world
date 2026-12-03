@@ -1,7 +1,7 @@
 //! 高度场的测试：移植自 JoltPhysics 56d45090 UnitTests/Physics/HeightFieldShapeTests.cpp（MIT）。
 //! 随机数换成我们自己的（上游是 mt19937），软体顶点、取三角形、克隆的测试等那些功能移植了再加。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const root = @import("../root.zig");
 const collision = @import("../../collision/root.zig");
 const Shape = root.Shape;

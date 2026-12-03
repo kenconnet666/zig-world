@@ -1,6 +1,6 @@
 //! 固定约束：把两个物体焊在一起，去掉全部六个自由度（转动用欧拉角形式的部件）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/FixedConstraint.h / .cpp（MIT）。
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const PointPart = @import("../parts/point.zig").PointPart;
 const RotationEulerPart = @import("../parts/rotation_euler.zig").RotationEulerPart;

@@ -2,7 +2,7 @@
 //! 做法：沿包围盒最长的轴对半递归切分（离切面 weld_distance 以内的点两边都放），点少了再两两比较。
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/Indexify.cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Allocator = std.mem.Allocator;
 const Vec3 = math.Vec3;
 

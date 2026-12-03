@@ -1,7 +1,7 @@
 //! 铰链约束：两个物体在一个点上连着，只能绕一个轴转；可以有转角限位（可软）、摩擦和马达。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Constraints/HingeConstraint.h / .cpp（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("../parts/body.zig").ConstraintBody;
 const PointPart = @import("../parts/point.zig").PointPart;
 const HingeRotationPart = @import("../parts/hinge_rotation.zig").HingeRotationPart;

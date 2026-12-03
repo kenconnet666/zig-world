@@ -9,7 +9,7 @@
 //!   物体过滤 `shouldCollide(BodyId)`、形状过滤同 shape.no_filter 的约定。收集器可以有 `body: BodyId` 字段（填物体编号）、
 //!   `context: ?*const TransformedShape` 字段（填当前物体的变换形状，上游 SetContext）、`onBody(BodyId)` / `onBodyEnd()` 方法。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const body_mod = @import("body/root.zig");
 const broadphase = @import("broadphase/root.zig");
 const collision = @import("collision/root.zig");

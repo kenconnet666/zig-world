@@ -4,7 +4,7 @@
 //! n 是约束轴（单位长，从物体 1 指向 2），r₁ = p₁ - x₁，r₂ = p₂ - x₂，u = p₂ - p₁。
 //! 物体的运动方式在运行时判断（关节约束不多，接触约束是编译期特化的另一份，见 contact_part.zig）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const ConstraintBody = @import("body.zig").ConstraintBody;
 const spring = @import("spring.zig");
 const Vec3 = math.Vec3;

@@ -3,7 +3,7 @@
 //! 自己定的："固定到世界"不建真的物体（上游 Body::sFixedToWorld 是一个原点处的静态物体），用无效编号表示，
 //! 位置是原点、旋转是单位，这样物体下标和上游一一对应（对照测试按编号比）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const body_mod = @import("../../body/root.zig");
 const bodies_impl = @import("../../body/bodies.zig");
 const Bodies = body_mod.Bodies;

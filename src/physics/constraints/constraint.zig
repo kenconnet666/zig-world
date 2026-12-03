@@ -9,7 +9,7 @@
 //!   约束的 `index` 是它在里面的位置（删除时最后一个填洞，和上游 mConstraintIndex 一样，同优先级时按它排求解顺序）。
 //! - 不做二进制流的保存 / 恢复、调试绘制。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const body_mod = @import("../body/root.zig");
 const IslandBuilder = @import("island_builder.zig").IslandBuilder;
 const SolverSteps = @import("contact_manager.zig").SolverSteps;

@@ -3,7 +3,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Collision/CollideShape.h、ShapeCast.h、CollisionDispatch.*、
 //! Shape/ConvexShape.cpp（sCollideConvexVsConvex、sCastConvexVsConvex）（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const geometry = @import("../geometry/root.zig");
 const settings_mod = @import("../settings.zig");
 const triangles = @import("triangles.zig");

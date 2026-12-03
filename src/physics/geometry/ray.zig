@@ -3,7 +3,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/RayAABox.h、RaySphere.h、RayTriangle.h、RayCylinder.h、RayCapsule.h、
 //! Jolt/Math/FindRoot.h（MIT）。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const Vec3 = math.Vec3;
 const Vec4 = math.Vec4;
 

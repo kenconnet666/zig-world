@@ -5,7 +5,7 @@
 //! 移植自 JoltPhysics 56d45090 Jolt/Geometry/EPAPenetrationDepth.h、EPAConvexHullBuilder.h（MIT）。
 //! 和上游的不同：三角形用固定数组 + u16 下标（上游是指针 + 空闲链表），语义相同，不怕结构体被移动。
 const std = @import("std");
-const math = @import("math");
+const math = @import("core").math;
 const gjk_mod = @import("gjk.zig");
 const cs = @import("convex_support.zig");
 const Vec3 = math.Vec3;
