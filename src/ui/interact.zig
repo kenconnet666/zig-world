@@ -8,6 +8,7 @@
 const std = @import("std");
 const core_mod = @import("core.zig");
 const arrange_mod = @import("arrange.zig");
+const t_tokens = @import("style/tokens.zig");
 const Core = core_mod.Core;
 const scrollbar = @import("scrollbar.zig");
 const text_edit = @import("text_edit.zig");
@@ -232,6 +233,15 @@ pub const Interaction = struct {
                 by_arrow = true;
             }
         }
+        // Home / End：方向键导航范围里的第一个 / 最后一个（同 WAI-ARIA 的标签页、工具栏、分段控件）
+        if (s.focused != 0 and !in_textbox) for (keys.edits) |e| switch (e.key) {
+            .home, .end => if (arrowEdge(core, s.focused, e.key == .end)) |id| {
+                s.focused = id;
+                s.focus_visible = true;
+                by_arrow = true;
+            },
+            else => {},
+        };
         var wheel_target: u64 = 0;
         if (arranged) |a| if (p.scroll != 0 or p.scroll_x != 0) {
             if (scrollTarget(core, a, p.x, p.y, p.scroll_x, p.scroll)) |j| {
@@ -397,19 +407,24 @@ fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
     return null;
 }
 
-/// 上一帧里 id 这棵子树先序第一个（last：最后一个）可聚焦的节点；子树里没有时是它自己（能聚焦的话）
+/// 上一帧里 id 这棵子树先序第一个（last：最后一个）可聚焦的节点；子树里没有时是它自己（能聚焦的话）。
+/// 找第一个时先要写了 input.autofocus 的（同浏览器打开 dialog、popover 时的 autofocus）
 fn firstFocusableIn(core: *const Core, id: u64, which: enum { first, last }) ?u64 {
     const nodes = core.nodes.items;
     for (nodes, 0..) |*root, i| if (root.id == id) {
         var found: ?u64 = null;
+        var auto: ?u64 = null;
         for (nodes[i + 1 ..]) |*n| {
             if (n.depth <= root.depth) break;
             if (focusable(n)) {
-                found = n.id;
-                if (which == .first) break;
+                if (which == .first and n.props.input.autofocus == .on) {
+                    auto = n.id;
+                    break;
+                }
+                if (which == .last or found == null) found = n.id;
             }
         }
-        return found orelse if (focusable(root)) id else null;
+        return auto orelse found orelse if (focusable(root)) id else null;
     };
     return null;
 }
@@ -472,15 +487,13 @@ fn tabbable(n: *const core_mod.Node) bool {
 /// 方向键导航：焦点节点最近的设了 arrow_nav 的祖先是导航范围，在它里面的可聚焦节点间移动。
 /// horizontal / vertical 按文档顺序走对应方向的键（到头不绕回，同 WAI-ARIA 工具栏的习惯）；
 /// both 按上一帧的位置找这个方向上最近的（网格）。没有可去的返回 null
-fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, arrow: [2]i2) ?u64 {
-    const nodes = core.nodes.items;
-    var cur: ?u32 = null;
-    for (nodes, 0..) |n, i| if (n.id == current) {
-        cur = @intCast(i);
-        break;
-    };
-    const c = cur orelse return null;
-    // 导航范围：最近的设了 arrow_nav 的祖先
+/// 焦点节点的方向键导航范围：最近的设了 arrow_nav 的祖先（none 时没有范围）
+const ArrowScope = struct { current: u32, scope: u32, mode: t_tokens.ArrowNav };
+
+fn arrowScope(nodes: []const core_mod.Node, current: u64) ?ArrowScope {
+    const c: u32 = for (nodes, 0..) |n, i| {
+        if (n.id == current) break @intCast(i);
+    } else return null;
     var scope: u32 = c;
     const mode = while (true) {
         if (nodes[scope].parent == core_mod.no_parent) return null;
@@ -489,6 +502,36 @@ fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, a
         if (m != .unset) break m;
     };
     if (mode == .none) return null;
+    return .{ .current = c, .scope = scope, .mode = mode };
+}
+
+/// Home / End：范围里第一个 / 最后一个可聚焦、不是不可用的节点（标签页、工具栏、分段控件、菜单）（跳过嵌在里面的浮层和自己用方向键的输入框）；已经在那里、没有范围时 null
+fn arrowEdge(core: *const Core, current: u64, last: bool) ?u64 {
+    const nodes = core.nodes.items;
+    const sc = arrowScope(nodes, current) orelse return null;
+    // 单选组不认 Home / End（同原生 radio；这里方向键移过去会顺手选中）
+    if (nodes[sc.current].props.a11y.role == .radio) return null;
+    var found: ?u64 = null;
+    var i = sc.scope + 1;
+    while (i < nodes.len and nodes[i].depth > nodes[sc.scope].depth) : (i += 1) {
+        if (arrange_mod.Arranged.isOverlayRoot(nodes[i].props)) {
+            const depth = nodes[i].depth;
+            while (i + 1 < nodes.len and nodes[i + 1].depth > depth) i += 1;
+            continue;
+        }
+        if (!focusable(&nodes[i]) or core_mod.isDisabled(&nodes[i]) or (i != sc.current and ownsArrows(&nodes[i]))) continue;
+        found = nodes[i].id;
+        if (!last) break;
+    }
+    return if (found != null and found.? != current) found else null;
+}
+
+fn arrowNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, arrow: [2]i2) ?u64 {
+    const nodes = core.nodes.items;
+    const sc = arrowScope(nodes, current) orelse return null;
+    const c = sc.current;
+    const scope = sc.scope;
+    const mode = sc.mode;
     const d: i2 = switch (mode) {
         .horizontal => arrow[0],
         .vertical => arrow[1],
@@ -742,6 +785,47 @@ test "方向键：工具栏里左右键按文档顺序移动焦点、到头停�
         try t.expectEqual(ids[s.want], input.focused);
         build(&c, input, &ids);
     }
+}
+
+test "方向键范围里 Home / End 到第一个 / 最后一个（跳过不可用的）；进子树时先要 autofocus 的" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    var it: Interaction = .{};
+    var ids: [4]u64 = undefined;
+    var root: u64 = 0;
+    const Build = struct {
+        fn f(core: *Core, input: core_mod.Input, out: *[4]u64, root_id: *u64, focus_first: bool) void {
+            core.beginFrame(input);
+            const p: TestToolbar.Props = .{};
+            const el = core.open(TestToolbar, "工具栏", &p, core.recipeParts(@TypeOf(TestToolbar.recipe), &TestToolbar.recipe, .{}));
+            root_id.* = el.id();
+            for (0..4) |k| {
+                _ = core.key(k);
+                // 最后一个不可用（仍可聚焦），第三个写了 autofocus
+                const d: core_mod.Div = .{ .input = .{ .disabled = if (k == 3) .on else .unset, .focus_when_disabled = if (k == 3) .on else .unset, .autofocus = if (k == 2) .on else .unset } };
+                out[k] = el.leafId(.item, "x", &d);
+            }
+            if (focus_first) core.focusFirstIn(el.id());
+            el.close();
+            core.endFrame();
+        }
+    };
+    const p: Interaction.Pointer = .{ .x = -1, .y = -1, .down = false, .was_down = false };
+    Build.f(&c, it.next(&c, null, p, .{}, 0), &ids, &root, false);
+    const t = std.testing;
+    var input = it.next(&c, null, p, .{ .tab = 1 }, 0);
+    try t.expectEqual(ids[0], input.focused);
+    Build.f(&c, input, &ids, &root, false);
+    input = it.next(&c, null, p, .{ .edits = &.{.{ .key = .end }} }, 0);
+    try t.expectEqual(ids[2], input.focused);
+    try t.expect(input.focus_visible);
+    Build.f(&c, input, &ids, &root, false);
+    input = it.next(&c, null, p, .{ .edits = &.{.{ .key = .home }} }, 0);
+    try t.expectEqual(ids[0], input.focused);
+    // 要求把焦点放进这棵子树：落在 autofocus 的第三个，不是第一个
+    Build.f(&c, input, &ids, &root, true);
+    input = it.next(&c, null, p, .{}, 0);
+    try t.expectEqual(ids[2], input.focused);
 }
 
 /// 测试用：网格（方向键按位置导航），每行是一个 TestRow

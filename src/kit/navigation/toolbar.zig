@@ -138,26 +138,9 @@ pub const Toolbar = struct {
     s: *State,
 
     pub fn end(tb: Toolbar) void {
+        // Home / End 由内核的方向键范围给（interact.zig 的 arrowEdge）
         const core = &tb.g.core;
-        const in = core.input;
-        const nodes = core.nodes.items;
         const root = tb.el.index;
-        // Home / End：焦点在栏里的项上时到第一项 / 最后一项
-        var first: ?u64 = null;
-        var last: ?u64 = null;
-        var focus_item = false;
-        var i: usize = root + 1;
-        while (i < nodes.len and nodes[i].depth > nodes[root].depth) : (i += 1) {
-            if (!isItem(&nodes[i])) continue;
-            if (first == null) first = nodes[i].id;
-            last = nodes[i].id;
-            if (nodes[i].id == in.focused) focus_item = true;
-        }
-        if (focus_item) for (in.edits) |e| switch (e.key) {
-            .home => if (first) |id| core.requestFocus(id),
-            .end => if (last) |id| core.requestFocus(id),
-            else => {},
-        };
         if (rovingStops(core, root, tb.s.last)) |kept| tb.s.last = kept;
         tb.el.close();
     }

@@ -327,6 +327,8 @@ Windows 11、RX 9070 GRE、200% 缩放，默认客户区 1800×1440。每个页�
 | `MouseEvent.detail`（双击、三击）、Shift 按着 | 内核做（`Input.click_count`：0.5 秒、4 像素以内算连击；`Input.shift`） |
 | 原生 input / textarea：Shift+点击扩展选区、双击选词、三击全选（textarea 选一段）、Ctrl+Z / Ctrl+Y 撤销重做 | TextField 的 Editor 和 Textarea 做（`text_edit.wordAt`、`text_edit.History`：接着打的字 1 秒内合并，光标挪过、替换选区就断开） |
 | `<label for>` 点标签聚焦控件 | Field 做（点标签聚焦字段里第一个可聚焦的） |
+| `autofocus`：打开 dialog、popover 时焦点先给写了它的元素 | 内核做（`focusFirstIn` 先找子树里 `input.autofocus = .on` 的，没有才是第一个） |
+| WAI-ARIA 标签页、工具栏、分段控件、菜单里 Home / End 到首尾（对面 roving-focus.ts） | 内核做（`interact.arrowEdge`：方向键导航范围里第一个 / 最后一个可用的，跳过嵌套的浮层和输入框；单选组不认，同原生 radio） |
 | VisuallyHidden 只给读屏的文字、`aria-hidden` 看得见但读屏不念 | 写在 a11y.label / a11y.hidden 上，**不能当叶子节点的文字**（叶子的文字会画出来；StatusDot、Icon 的 label 曾经画了出来）；字数计数念完整的句子 |
 | 未做（记下） | 普通文字可以选中复制（user-select）、输入框的右键菜单（剪切复制粘贴：内核还不能读剪贴板）、`title` 属性的原生提示（只有还没做的 RelativeTime 等用）、拖放文字、输入法预编辑、双击后按词拖动扩展 |
 
