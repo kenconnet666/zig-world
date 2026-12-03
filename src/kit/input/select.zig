@@ -38,8 +38,9 @@
 //! 和 vue-tsx-pro 的不同：值是任意类型的指针（对面是字符串值加 toOption）；高亮项没有 aria-activedescendant（读屏靠选项的 selected）；
 //! 远程加载不内置 load（防抖和中止由调用方做，同 Combobox）；新建用返回值的 created（对面是 onCreate）。
 //! 分页：列表滚到末尾时返回值的 reached_end 为真，调用方取下一页、取的时候写 loading_more（骨架接在已有的选项后面）。
+//! 虚拟滚动（同 Listbox）：按上一帧量出的选项行高和分组标题高算各行的位置，只建可见范围前后各 3 行，前后用占位撑出高度。
 //! 未做（记下）：标签移除的淡出动画、
-//! 拼音匹配、选项虚拟滚动、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
+//! 拼音匹配、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -207,10 +208,12 @@ const State = struct {
     typeahead: options.Typeahead = .{},
     /// 搜索词
     search: std.ArrayList(u8) = .empty,
-    /// 上一帧列表、清空按钮、高亮的那一行的 id
+    /// 上一帧列表、清空按钮的 id
     list: u64 = 0,
     clear: u64 = 0,
-    active_row: u64 = 0,
+    /// 上一帧量出的选项行高、分组标题高（物理像素；0 是还没量）：虚拟滚动、翻页、滚进视野用
+    option_h: f32 = 0,
+    group_h: f32 = 0,
     /// 多选的那排标签
     tag_row: TagRow = .{},
     /// 新建的文字（值指向它们，状态释放时一起释放）
@@ -350,9 +353,15 @@ pub fn Scope(comptime Sel: type) type {
         panel: ?ui.El(Component) = null,
         list: ?ui.El(listbox) = null,
         rows: []ui.El(listbox) = &.{},
+        /// order 里每一项前面有没有分组标题
+        heads: []bool = &.{},
+        /// 虚拟滚动：这一帧建 order[start..stop]，前后用占位撑出高度
+        start: usize = 0,
+        stop: usize = 0,
+        row_px: f32 = 0,
+        group_px: f32 = 0,
         next_k: usize = 0,
         moved: bool = false,
-        group: ?[]const u8 = null,
 
         /// 一行的作用域：在里面写自定义内容（不写就是图标、文字、说明、勾）；`defer row.end()`
         pub const Row = struct {
@@ -478,8 +487,8 @@ pub fn Scope(comptime Sel: type) type {
                     if (in.page != 0) {
                         // 一页：列表上一帧放得下几行
                         var per: isize = 10;
-                        if (g.core.lastRect(s.list)) |lr| if (g.core.lastRect(s.active_row)) |orect| if (orect[3] > 0) {
-                            per = @max(1, @as(isize, @intFromFloat(@floor(lr[3] / orect[3]))) - 1);
+                        if (g.core.lastRect(s.list)) |lr| if (s.option_h > 0) {
+                            per = @max(1, @as(isize, @intFromFloat(@floor(lr[3] / s.option_h))) - 1);
                         };
                         step += in.page * per;
                     }
@@ -592,32 +601,87 @@ pub fn Scope(comptime Sel: type) type {
                 }
             }
             // 先建各行，指针动了就按悬停改高亮，最后给高亮的那一行加底色
-            sc.rows = a.alloc(ui.El(listbox), sc.view.order.len) catch @panic("OOM");
+            const order = sc.view.order;
+            const n = order.len;
+            sc.rows = a.alloc(ui.El(listbox), n) catch @panic("OOM");
+            sc.heads = a.alloc(bool, n) catch @panic("OOM");
+            var prev: ?[]const u8 = null;
+            for (order, 0..) |i, k| {
+                const gname = sc.view.all[i].group;
+                sc.heads[k] = gname != null and (prev == null or !std.mem.eql(u8, prev.?, gname.?));
+                if (gname != null) prev = gname;
+            }
+            const scale = g.core.media.scale;
+            sc.row_px = if (s.option_h > 0) s.option_h else 36 * scale;
+            sc.group_px = if (s.group_h > 0) s.group_h else 30 * scale;
+            // 虚拟滚动：按上一帧的视口和滚动位置只建可见的几行（前后各多 3 行）；还没排过版先建前 40 行
+            if (g.core.lastRect(list.id())) |vr| {
+                const off = g.core.scrollOffset(list.id())[1];
+                var y: f32 = 0;
+                var k: usize = 0;
+                while (k < n) : (k += 1) {
+                    const h = sc.rowHeight(k);
+                    if (y + h >= off) break;
+                    y += h;
+                }
+                sc.start = k -| 3;
+                var bottom = y;
+                while (k < n and bottom < off + vr[3]) : (k += 1) bottom += sc.rowHeight(k);
+                sc.stop = @min(n, k + 3);
+            } else {
+                sc.start = 0;
+                sc.stop = @min(n, 40);
+            }
+            sc.next_k = sc.start;
+            if (sc.start > 0) {
+                _ = g.core.key(0xBEF0);
+                list.leafWith(.spacer, "", &.{ .raw = .{ .height_px = sc.heightOf(0, sc.start) / scale } });
+            }
             const in = g.input();
             sc.moved = in.pointer[0] != s.pointer[0] or in.pointer[1] != s.pointer[1];
             s.pointer = in.pointer;
+        }
+
+        /// order 里第 k 项（连同它前面的分组标题）占多高（物理像素）
+        fn rowHeight(sc: *const Self, k: usize) f32 {
+            return sc.row_px + (if (sc.heads[k]) sc.group_px else 0);
+        }
+
+        /// order[from..to] 这几项占多高（物理像素）
+        fn heightOf(sc: *const Self, from: usize, to: usize) f32 {
+            var h: f32 = 0;
+            for (from..to) |k| h += sc.rowHeight(k);
+            return h;
+        }
+
+        /// 上一帧量出的高度和记的不一样就记下、再跑一帧（占位和可见范围按新的算）
+        fn measure(g: *Gui, slot: *f32, id: u64) void {
+            if (g.core.lastRect(id)) |rect| if (rect[3] > 0 and @abs(rect[3] - slot.*) > 0.5) {
+                slot.* = rect[3];
+                g.core.wakeAt(g.input().time);
+            };
         }
 
         /// 弹层开着时一行一行给（分组标题自动插在前面）；关着时返回 null
         pub fn next(sc: *Self) ?Row {
             if (sc.phase == .trigger or sc.phase == .custom_value) sc.finishTrigger();
             const list = sc.list orelse return null;
-            if (sc.phase != .list or sc.next_k >= sc.view.order.len) return null;
+            if (sc.phase != .list or sc.next_k >= sc.stop) return null;
             const g = sc.g;
             const s = sc.s;
             const k = sc.next_k;
             sc.next_k += 1;
             const i = sc.view.order[k];
             const it = &sc.view.all[i];
-            if (it.group) |gname| if (sc.group == null or !std.mem.eql(u8, sc.group.?, gname)) {
+            if (sc.heads[k]) {
                 _ = g.core.key(0x6A0B_0000 + @as(u64, i));
-                list.leaf(.group_label, gname);
-                sc.group = gname;
-            };
+                measure(g, &s.group_h, list.leafId(.group_label, it.group.?, null));
+            }
             _ = g.core.key(@as(u64, i) + 1);
             const selected = sc.sel.isSelected(it.value);
             const opt = listbox.optionRow(list, T, it.*, selected, false, false);
             sc.rows[k] = opt;
+            if (k == sc.start) measure(g, &s.option_h, opt.id());
             const in = g.input();
             if (!it.disabled and sc.moved and in.hovered == opt.id()) s.active = i;
             if (in.clicked == opt.id() and !it.disabled) sc.pickItem(i);
@@ -632,20 +696,23 @@ pub fn Scope(comptime Sel: type) type {
             const in = g.input();
             if (sc.list) |list| {
                 const order = sc.view.order;
-                s.active_row = 0;
-                if (positionOf(order, s.active)) |k| {
-                    sc.rows[k].patchRoot(&.{ .look = .{ .background = .fill_hover } });
-                    s.active_row = sc.rows[k].id();
+                const scale = g.core.media.scale;
+                if (sc.stop < order.len) {
+                    _ = g.core.key(0xAF7E);
+                    list.leafWith(.spacer, "", &.{ .raw = .{ .height_px = sc.heightOf(sc.stop, order.len) / scale } });
                 }
-                // 高亮项滚进视野（按上一帧的位置；还没排过版就等下一帧）
+                if (positionOf(order, s.active)) |k| if (k >= sc.start and k < sc.stop) {
+                    sc.rows[k].patchRoot(&.{ .look = .{ .background = .fill_hover } });
+                };
+                // 高亮项滚进视野：按量出的行高算它的位置（不在可见范围里也能滚过去）；还没排过版就等下一帧
                 if (s.reveal) if (positionOf(order, s.active)) |k| {
-                    if (g.core.lastRect(list.id())) |lr| if (g.core.lastRect(sc.rows[k].id())) |orect| {
-                        const pad = 4 * g.core.media.scale;
-                        const top = lr[1] + pad;
-                        const bottom = lr[1] + lr[3] - pad;
-                        if (orect[1] < top) g.core.scrollBy(list.id(), 0, orect[1] - top) else if (orect[1] + orect[3] > bottom) g.core.scrollBy(list.id(), 0, orect[1] + orect[3] - bottom);
+                    if (g.core.lastRect(list.id())) |lr| {
+                        const pad = 4 * scale;
+                        const top = pad + sc.heightOf(0, k) + (if (sc.heads[k]) sc.group_px else 0);
+                        const off = g.core.scrollOffset(list.id())[1];
+                        if (top < off + pad) g.core.scrollTo(list.id(), 1, top - pad) else if (top + sc.row_px > off + lr[3] - pad) g.core.scrollTo(list.id(), 1, top + sc.row_px + pad - lr[3]);
                         s.reveal = false;
-                    };
+                    }
                 } else {
                     s.reveal = false;
                 };
@@ -656,8 +723,7 @@ pub fn Scope(comptime Sel: type) type {
                         kit.skeleton.listRows(g, 2, 10.5);
                     }
                     if (g.core.scrollState(list.id())) |ss| {
-                        const row_h = if (g.core.lastRect(sc.rows[order.len - 1].id())) |rr| rr[3] else 36 * g.core.media.scale;
-                        if (ss.max[1] - ss.offset[1] <= row_h) sc.res.reached_end = true;
+                        if (ss.max[1] - ss.offset[1] <= sc.row_px) sc.res.reached_end = true;
                     }
                 }
                 list.close();
@@ -1078,6 +1144,37 @@ test "下拉选择：分页——列表滚到末尾时 reached_end，正在取�
     d.more = true;
     try h.frame();
     try t.expect(h.count(.{ .component = "skeleton" }) > 0);
+}
+
+test "下拉选择：虚拟滚动——一千个选项只建看得见的几行，End 跳到最后一项并滚过去、Enter 选中" {
+    var names: [1000][16]u8 = undefined;
+    var thousand: [1000]Option(u32) = undefined;
+    for (&thousand, &names, 0..) |*o, *nb, k| o.* = .{ .value = @intCast(k), .label = try std.mem.print(nb, "件号 {d}", .{k}) };
+    const D = struct {
+        picked: ?u32 = null,
+        items: []const Option(u32),
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.select("件号", &d.picked, d.items, .{});
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .items = &thousand };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 500 });
+    try h.frame();
+    try h.press(.tab);
+    try h.press(.down);
+    try h.frame();
+    try h.frame();
+    try t.expect(h.count(.{ .component = "listbox", .part = "option" }) < 40);
+    try h.press(.end);
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "listbox", .part = "option", .text = "件号 999" }));
+    try t.expect(h.count(.{ .component = "listbox", .part = "option" }) < 40);
+    try h.press(.enter);
+    try t.expectEqual(@as(u32, 999), d.picked.?);
 }
 
 test "下拉选择：creatable 输入没有对应选项的文字时末尾多一项“新建”，选中后值就是它、报告 created、搜索词清空；同值的不出现" {
