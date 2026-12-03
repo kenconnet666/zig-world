@@ -37,7 +37,8 @@
 //!
 //! 和 vue-tsx-pro 的不同：值是任意类型的指针（对面是字符串值加 toOption）；高亮项没有 aria-activedescendant（读屏靠选项的 selected）；
 //! 远程加载不内置 load（防抖和中止由调用方做，同 Combobox）；新建用返回值的 created（对面是 onCreate）。
-//! 未做（记下）：标签移除的淡出动画、分页（load 的 next）、
+//! 分页：列表滚到末尾时返回值的 reached_end 为真，调用方取下一页、取的时候写 loading_more（骨架接在已有的选项后面）。
+//! 未做（记下）：标签移除的淡出动画、
 //! 拼音匹配、选项虚拟滚动、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
 const std = @import("std");
 const ui = @import("ui");
@@ -105,6 +106,8 @@ pub const Own = struct {
     loading: ?bool = null,
     /// 搜索词放在这里（调用方要读、要清空时给）；不给时组件自己存
     search_text: ?*std.ArrayList(u8) = null,
+    /// 正在取下一页：骨架接在已有的选项后面
+    loading_more: ?bool = null,
 };
 
 pub const docs = .{
@@ -125,6 +128,7 @@ pub const docs = .{
     .filter = "按搜索词本地过滤（默认开）；false 时调用方按搜索词换选项（远程加载，返回值的 search_changed 时发请求）",
     .loading = "加载中：没有选项时列表里是几行骨架",
     .search_text = "搜索词放在这里（调用方要读、要清空时给）；不给时组件自己存",
+    .loading_more = "正在取下一页：骨架接在已有的选项后面（分页时按返回值的 reached_end 取下一页）",
 };
 
 /// 角色、名称、值、展开状态由组件管
@@ -235,6 +239,8 @@ pub const Result = struct {
     search_changed: bool = false,
     /// 这一帧打开了弹层（打开时才去取选项的在这时发请求）
     opened: bool = false,
+    /// 列表滚到了末尾（剩不到一行，或者放得下全部选项）：分页时取下一页。取的时候每帧都可能为真，调用方自己记“正在取”
+    reached_end: bool = false,
     /// 这一帧新建的文字（creatable）：组件保管到它的状态释放，要长期留就复制一份
     created: ?[]const u8 = null,
 };
@@ -643,6 +649,17 @@ pub fn Scope(comptime Sel: type) type {
                 } else {
                     s.reveal = false;
                 };
+                // 分页：正在取下一页时骨架接在后面；滚到末尾（剩不到一行）就告诉调用方
+                if (order.len > 0) {
+                    if (sc.m.loading_more orelse false) {
+                        _ = g.core.key(0x9A6E);
+                        kit.skeleton.listRows(g, 2, 10.5);
+                    }
+                    if (g.core.scrollState(list.id())) |ss| {
+                        const row_h = if (g.core.lastRect(sc.rows[order.len - 1].id())) |rr| rr[3] else 36 * g.core.media.scale;
+                        if (ss.max[1] - ss.offset[1] <= row_h) sc.res.reached_end = true;
+                    }
+                }
                 list.close();
             }
             if (sc.panel) |p| p.close();
@@ -1028,6 +1045,39 @@ test "下拉选择：作用域写法自定义触发框里的已选内容和选�
     try t.expectEqual(@as(usize, 0), h.count(.{ .component = "listbox", .part = "option_label", .text = "需求" }));
     try h.click(.{ .component = "listbox", .part = "option", .text = "需求" });
     try t.expectEqual(Kind.feature, d.kind);
+}
+
+test "下拉选择：分页——列表滚到末尾时 reached_end，正在取下一页时骨架接在选项后面" {
+    const many = comptime blk: {
+        var out: [40]Option(u32) = undefined;
+        for (&out, 0..) |*o, k| o.* = .{ .value = k, .label = std.fmt.comptimePrint("供应商 {d}", .{k}) };
+        break :blk out;
+    };
+    const D = struct {
+        picked: ?u32 = null,
+        more: bool = false,
+        at_end: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            d.at_end = g.select("供应商", &d.picked, &many, .{ .loading_more = d.more }).reached_end;
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 500 });
+    try h.frame();
+    try h.click(.{ .component = "select", .part = "root" });
+    try h.frame();
+    try h.frame();
+    try t.expect(!d.at_end);
+    try h.scroll(.{ .component = "listbox", .part = "root" }, 100);
+    try h.frame();
+    try h.frame();
+    try t.expect(d.at_end);
+    d.more = true;
+    try h.frame();
+    try t.expect(h.count(.{ .component = "skeleton" }) > 0);
 }
 
 test "下拉选择：creatable 输入没有对应选项的文字时末尾多一项“新建”，选中后值就是它、报告 created、搜索词清空；同值的不出现" {
