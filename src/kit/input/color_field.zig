@@ -22,6 +22,7 @@ const picker = @import("color_picker.zig");
 const popover_mod = @import("../overlay/popover.zig");
 const text_field = @import("text_field.zig");
 const field_mod = @import("field.zig");
+const tween = @import("../motion/tween.zig");
 const Rgba = model.Rgba;
 
 pub const Part = enum {
@@ -108,6 +109,7 @@ const State = struct {
     synced_once: bool = false,
     open: bool = false,
     swatch: u64 = 0,
+    swatch_scale: tween.State = .{},
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.draft.deinit(gpa);
@@ -157,10 +159,13 @@ pub fn colorField(g: *Gui, label: []const u8, value: anytype, o: Props) Result {
     // 色块：打开取色器
     _ = g.core.key(0x5A7C);
     const locked = disabled or readonly;
+    // 悬停时略微放大到 1.1 倍（同对面 swatchStyles.interactive）；按上一帧的 id 认悬停
+    const hovered = !locked and s.swatch != 0 and in.hovered == s.swatch;
+    const k: f32 = @floatCast(tween.step(g, &s.swatch_scale, if (hovered) 1.1 else 1, .{ .duration = 0.12 }));
     s.swatch = el.leafId(.swatch, "", &.{
         .a11y = .{ .label = g.t(.color_pick) },
         .input = .{ .focusable = if (locked) .off else .on, .cursor = if (locked) .default else .pointer },
-        .raw = .{ .background_rgba = value.* },
+        .raw = .{ .background_rgba = value.*, .scale = if (k != 1) k else null },
     });
     var trigger: ui.Response = .{ .id = s.swatch, .clicked = !locked and in.clicked == s.swatch and s.swatch != 0 };
     if (locked) {
@@ -236,6 +241,10 @@ test "颜色输入：显示 #hex；输入颜色名回车规范成 #hex；写坏�
     try h.frame();
     try testing.expectEqualStrings("#ff6347", (try h.get(input_q)).node.text);
     try testing.expectEqual(@as(Rgba, 0xFF6347FF), d.c);
+    // 色块悬停放大到 1.1 倍
+    try h.hover(.{ .component = "color_field", .part = "swatch" });
+    try h.advance(0.2);
+    try testing.expectApproxEqAbs(@as(f32, 1.1), (try h.get(.{ .component = "color_field", .part = "swatch" })).node.props.raw.scale.?, 0.001);
     // 点色块：弹出取色器；点预设写回，输入框跟着
     try h.click(.{ .component = "color_field", .part = "swatch" });
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "color_picker", .part = "root" }));

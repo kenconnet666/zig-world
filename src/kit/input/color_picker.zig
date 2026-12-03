@@ -16,10 +16,12 @@
 //! 返回值：changed 颜色改了；committed 一次修改结束（松开色板、按键、选了预设、输入生效）。在 Field 里时沿用它的不可用。
 //!
 //! 和 vue-tsx-pro 的不同：值是整数（对面是 #hex 字符串，写法由 model.format 换算）。
+//! 把手白边内外各一圈 1px 30% 黑（外圈 halo、内圈 thumb_ring）；色格悬停放大到 1.1 倍（raw.scale）。
 //! 未做（记下）：吸管（对面只在支持 EyeDropper 的浏览器里出现；这边要从屏幕取像素，平台层还没有）、
-//! 把手的内圈 1px 暗边（box-shadow inset）、色格悬停放大 1.1 倍、最近使用跨界面保留（现在没有取色器的界面里会清掉）。
+//! 最近使用跨界面保留（现在没有取色器的界面里会清掉）。
 const std = @import("std");
 const ui = @import("ui");
+const tween = @import("../motion/tween.zig");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const model = @import("color.zig");
@@ -53,6 +55,8 @@ pub const Part = enum {
     label,
     swatches,
     swatch,
+    /// 把手白边里面的一圈暗边
+    thumb_ring,
     pub const component = "color_picker";
 };
 
@@ -106,6 +110,13 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .slider },
             .states = .{ .focus = .{ .ring = .accent } },
             .raw = .{ .width_em = 1, .height_em = 1, .translate_pct = .{ -50, -50 }, .border_rgba = 0xFFFFFFFF, .halo_rgba = 0x0000004D },
+        },
+        // 把手白边里面一圈 1px 30% 黑（同对面 box-shadow 的 inset 0 0 0 1px）：铺满白边里面，点不到、对读屏隐藏
+        .thumb_ring = .{
+            .look = .{ .radius = .{ .all = .full }, .border = .{ .width = .xxs } },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .left_pct = 0, .top_pct = 0, .width_pct = 100, .height_pct = 100, .border_rgba = 0x0000004D },
         },
         .tools = row,
         .sliders = .{ .layout = .{ .direction = .column, .gap = .xs, .grow = .on, .min_width = .none } },
@@ -169,6 +180,8 @@ const State = struct {
     swatch_ids: [64]u64 = undefined,
     swatch_colors: [64]Rgba = undefined,
     swatch_n: u8 = 0,
+    /// 每格悬停放大的过渡（按格的位置）
+    swatch_scale: [64]tween.State = @splat(.{}),
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.draft.deinit(gpa);
@@ -308,10 +321,13 @@ pub fn colorPicker(g: *Gui, label: []const u8, value: *Rgba, o: Props) Result {
         } });
         defer area.close();
         s.area = area.id();
-        s.thumb = area.leafId(.thumb, "", &.{
+        const thumb = area.childWith(.thumb, "", &.{
             .a11y = .{ .label = g.t(.color_area), .value_text = g.core.fmt("{s}{d}{s}{d}%", .{ g.t(.color_saturation_prefix), pct(s.hsva.s), g.t(.color_brightness_prefix), pct(s.hsva.v) }) },
             .raw = .{ .left_pct = s.hsva.s * 100, .top_pct = (1 - s.hsva.v) * 100, .background_rgba = opaque_color },
         });
+        thumb.leaf(.thumb_ring, "");
+        thumb.close();
+        s.thumb = thumb.id();
         ui.a11y.setRange(&g.core, s.thumb, .{ .value = @floatFromInt(pct(s.hsva.s)), .min = 0, .max = 100, .small = 1, .large = 10, .readonly = disabled });
     }
 
@@ -416,7 +432,11 @@ fn swatchRow(g: *Gui, el: ui.El(@This()), s: *State, title: []const u8, colors: 
         _ = g.core.key(key ^ ((@as(u64, i) + 1) << 16));
         var buf: [model.max_len]u8 = undefined;
         const name = g.core.fmt("{s}", .{model.format(&buf, c, .hex)});
-        const id = row_el.leafId(.swatch, "", &.{ .a11y = .{ .label = name, .checked = if (c == current) .yes else .no }, .raw = .{ .background_rgba = c } });
+        // 悬停时略微放大到 1.1 倍（同对面 swatchStyles.interactive：sm 0.12 秒、标准缓动）；按这个位置上一帧的 id 认悬停
+        const slot = s.swatch_n;
+        const hovered = slot < s.swatch_ids.len and g.input().hovered != 0 and g.input().hovered == s.swatch_ids[slot];
+        const k: f32 = if (slot < s.swatch_scale.len) @floatCast(tween.step(g, &s.swatch_scale[slot], if (hovered) 1.1 else 1, .{ .duration = 0.12 })) else 1;
+        const id = row_el.leafId(.swatch, "", &.{ .a11y = .{ .label = name, .checked = if (c == current) .yes else .no }, .raw = .{ .background_rgba = c, .scale = if (k != 1) k else null } });
         if (s.swatch_n < s.swatch_ids.len) {
             s.swatch_ids[s.swatch_n] = id;
             s.swatch_colors[s.swatch_n] = c;
@@ -474,6 +494,11 @@ test "取色器：拖色板改饱和度明度、松开记进最近使用；色�
     // 暗到接近黑色时 8 位值里的色相已经不准，组件记着的色相没丢：色板右端还是原来的纯色
     const pure = (try h.get(.{ .component = "color_picker", .part = "area" })).node.props.raw.gradient.?.to;
     try testing.expectApproxEqAbs(@as(f32, 226), model.toHsva(pure).h, 1.5);
+    // 色格悬停放大到 1.1 倍；把手白边里有一圈暗边
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "color_picker", .part = "thumb_ring" }));
+    try h.hover(.{ .component = "color_picker", .part = "swatch", .nth = 1 });
+    try h.advance(0.2);
+    try testing.expectApproxEqAbs(@as(f32, 1.1), (try h.get(.{ .component = "color_picker", .part = "swatch", .nth = 1 })).node.props.raw.scale.?, 0.001);
     // 点预设
     try h.click(.{ .component = "color_picker", .part = "swatch", .nth = 0 });
     try testing.expectEqual(@as(Rgba, 0xE5484DFF), d.c);
