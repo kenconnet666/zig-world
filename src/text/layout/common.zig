@@ -50,30 +50,36 @@ pub fn off32(d: []const u8, at: usize) []const u8 {
     return sub(d, u32At(d, at));
 }
 
+/// 已经确认在表内的读数（热路径用：条目数先按表长截过）
+inline fn rd16(t: []const u8, o: usize) u16 {
+    return std.mem.readInt(u16, t[o..][0..2], .big);
+}
+
+/// 从 at 开始、每条 size 字节的数组里最多能读几条（不超过声明的 n）
+inline fn fit(t: []const u8, at: usize, size: usize, n: usize) usize {
+    return if (t.len <= at) 0 else @min(n, (t.len - at) / size);
+}
+
 /// 覆盖表：字形在表里的序号；不在返回 null
 pub fn coverage(t: []const u8, g: u32) ?u32 {
     switch (u16At(t, 0)) {
         1 => {
-            const n = u16At(t, 2);
             var lo: usize = 0;
-            var hi: usize = n;
+            var hi: usize = fit(t, 4, 2, u16At(t, 2));
             while (lo < hi) {
                 const mid = (lo + hi) / 2;
-                const v = u16At(t, 4 + mid * 2);
+                const v = rd16(t, 4 + mid * 2);
                 if (g < v) hi = mid else if (g > v) lo = mid + 1 else return @intCast(mid);
             }
             return null;
         },
         2 => {
-            const n = u16At(t, 2);
             var lo: usize = 0;
-            var hi: usize = n;
+            var hi: usize = fit(t, 4, 6, u16At(t, 2));
             while (lo < hi) {
                 const mid = (lo + hi) / 2;
                 const r = 4 + mid * 6;
-                const start = u16At(t, r);
-                const end = u16At(t, r + 2);
-                if (g < start) hi = mid else if (g > end) lo = mid + 1 else return u16At(t, r + 4) + (g - start);
+                if (g < rd16(t, r)) hi = mid else if (g > rd16(t, r + 2)) lo = mid + 1 else return rd16(t, r + 4) + (g - rd16(t, r));
             }
             return null;
         },
@@ -86,20 +92,17 @@ pub fn classOf(t: []const u8, g: u32) u16 {
     switch (u16At(t, 0)) {
         1 => {
             const start = u16At(t, 2);
-            const n = u16At(t, 4);
+            const n = fit(t, 6, 2, u16At(t, 4));
             if (g < start or g - start >= n) return 0;
-            return u16At(t, 6 + (g - start) * 2);
+            return rd16(t, 6 + (g - start) * 2);
         },
         2 => {
-            const n = u16At(t, 2);
             var lo: usize = 0;
-            var hi: usize = n;
+            var hi: usize = fit(t, 4, 6, u16At(t, 2));
             while (lo < hi) {
                 const mid = (lo + hi) / 2;
                 const r = 4 + mid * 6;
-                const start = u16At(t, r);
-                const end = u16At(t, r + 2);
-                if (g < start) hi = mid else if (g > end) lo = mid + 1 else return u16At(t, r + 4);
+                if (g < rd16(t, r)) hi = mid else if (g > rd16(t, r + 2)) lo = mid + 1 else return rd16(t, r + 4);
             }
             return 0;
         },

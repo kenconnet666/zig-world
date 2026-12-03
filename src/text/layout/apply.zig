@@ -645,19 +645,24 @@ fn applyRuleSet(ctx: *Context, set: []const u8, chained: bool, m: Matches) Alloc
         second = b.info[it.idx];
         unsafe_to2 = it.idx + 1;
     }
+    // 后面两个字形在输入 / 前瞻序列里要比的值（字形号或类）先算好，不在每条规则里重查类定义
+    const first_in = keyOf(m.input, first.codepoint);
+    const first_la = keyOf(m.lookahead, first.codepoint);
+    const second_in = if (second) |s| keyOf(m.input, s.codepoint) else 0;
+    const second_la = if (second) |s| keyOf(m.lookahead, s.codepoint) else 0;
     var unsafe_to: ?usize = null;
     var i: usize = 0;
     while (i < n) : (i += 1) {
         const r = parseRule(c.off16(set, 2 + i * 2), chained);
         const len_p1 = r.input_count;
         const first_ok = if (len_p1 > 1)
-            m.input.matches(first.codepoint, r.input.get(0))
+            r.input.get(0) == first_in
         else
-            r.lookahead.len == 0 or m.lookahead.matches(first.codepoint, r.lookahead.get(0));
+            r.lookahead.len == 0 or r.lookahead.get(0) == first_la;
         if (first_ok) {
             const lp1 = @max(len_p1, 1);
-            const second_ok = if (second) |s|
-                (if (lp1 > 2) m.input.matches(s.codepoint, r.input.get(1)) else r.lookahead.len <= 2 - lp1 or m.lookahead.matches(s.codepoint, r.lookahead.get(2 - lp1)))
+            const second_ok = if (second != null)
+                (if (lp1 > 2) r.input.get(1) == second_in else r.lookahead.len <= 2 - lp1 or r.lookahead.get(2 - lp1) == second_la)
             else
                 true;
             if (second_ok) {
@@ -680,6 +685,15 @@ fn applyRuleSet(ctx: *Context, set: []const u8, chained: bool, m: Matches) Alloc
     }
     if (unsafe_to) |u| b.unsafeToConcat(b.idx, u);
     return false;
+}
+
+/// 规则集（格式 1 / 2）里字形和规则值比的是什么：字形号，或它在类定义里的类（只有这两种；格式 3 不走规则集）
+fn keyOf(m: Match, g: u32) u32 {
+    return switch (m) {
+        .class => |cd| c.classOf(cd, g),
+        .glyph => g,
+        else => unreachable,
+    };
 }
 
 fn applyRulesSlow(ctx: *Context, set: []const u8, n: usize, chained: bool, m: Matches) Allocator.Error!bool {
