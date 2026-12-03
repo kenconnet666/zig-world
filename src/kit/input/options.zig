@@ -31,6 +31,11 @@ pub fn eql(comptime T: type, a: T, b: T) bool {
     return std.meta.eql(a, b);
 }
 
+/// 值的散列（字符串按内容，其余按字节）：跨帧记“还是不是同一个值”、按值缓存文字时用
+pub fn hashValue(comptime T: type, v: T) u64 {
+    return if (T == []const u8) std.hash.Wyhash.hash(1, v) else std.hash.Wyhash.hash(1, std.mem.asBytes(&v));
+}
+
 pub fn indexOfValue(comptime T: type, items: []const Option(T), v: T) ?usize {
     for (items, 0..) |it, i| if (eql(T, it.value, v)) return i;
     return null;

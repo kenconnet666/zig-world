@@ -5,6 +5,10 @@
 //!   if (g.select("类型", &issue.kind, &kinds, .{}).changed) save();                               // kind: Kind（枚举）
 //!   _ = g.select("供应商", &supplier, &suppliers, .{ .searchable = true });
 //!   _ = g.multiSelect("标签", &issue.labels, &labels, .{ .clearable = true });                // labels: std.ArrayList([]const u8)
+//!   const r = g.multiSelect("标签", &issue.labels, tags.items, .{ .creatable = true });
+//!   if (r.created) |text| try tags.append(gpa, .{ .value = try gpa.dupe(u8, text), .label = ... });   // 新建了一项
+//!   const r = g.select("负责人", &owner, results, .{ .searchable = true, .search_text = &keyword, .filter = false, .loading = busy });
+//!   if (r.search_changed) request(keyword.items);                                            // 远程加载：按搜索词换选项
 //!
 //! 第一个参数是读屏名称（看得见的标签用 Field）。值是 `*T` 或 `*?T`：可空时没选显示占位文字、可以清空。
 //! 选项是 `ListOption(T)`（值、文字、图标、说明、分组、不可用）；分组同对面：没有分组的在前，各组按第一次出现的顺序。
@@ -23,9 +27,16 @@
 //! 选项是一行（图标、文字与说明、已选的勾），高亮是浅底、已选是品牌色文字、不可用变淡；分组标题小一号、次要色。
 //! 在 Field 里时沿用它的出错、不可用、只读；只读时能聚焦、能看，不能打开、不能清空。
 //!
-//! 和 vue-tsx-pro 的不同：值是任意类型的指针（对面是字符串值加 toOption）；高亮项没有 aria-activedescendant（读屏靠选项的 selected）。
-//! 未做（记下）：标签移除的淡出动画、creatable、远程加载与分页（load）、自定义选项内容和触发框内容（renderValue）、
-//! 拼音匹配、选项虚拟滚动、表单提交（name）、加载中的骨架行、原生下拉框（NativeSelect：桌面端用不上）。
+//! 新建（creatable，值是字符串时）：自带搜索框，输入的文字没有同值或同名（忽略 ASCII 大小写）的选项时，列表末尾多一项“新建“…””；
+//! 选中后值就是这段文字、搜索词清空，返回值的 created 报告它。文字由组件保管到它的状态释放：要长期留（加进选项、存服务端）就复制一份；
+//! 不加进选项时触发框里照样显示这段文字（字符串值不在选项里时显示值本身）。
+//! 远程加载：搜索词绑到 search_text、filter = false 关掉本地过滤，返回值的 search_changed 时调用方发请求、换 items，
+//! 等结果时写 loading（没有选项时列表里是骨架行）。已选的项不在这一批结果里时，触发框用记下的文字。
+//!
+//! 和 vue-tsx-pro 的不同：值是任意类型的指针（对面是字符串值加 toOption）；高亮项没有 aria-activedescendant（读屏靠选项的 selected）；
+//! 远程加载不内置 load（防抖和中止由调用方做，同 Combobox）；新建用返回值的 created（对面是 onCreate）。
+//! 未做（记下）：标签移除的淡出动画、分页（load 的 next）、自定义选项内容和触发框内容（renderValue）、
+//! 拼音匹配、选项虚拟滚动、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -84,6 +95,14 @@ pub const Own = struct {
     max_tag_count: ?u32 = null,
     /// 多选：标签排成一行、按宽度放，放不下的收进“+N”
     responsive_tags: ?bool = null,
+    /// 可以新建选项（值是字符串时；自带搜索框）
+    creatable: ?bool = null,
+    /// 按搜索词本地过滤（默认开）；false 时调用方按搜索词换选项（远程加载）
+    filter: ?bool = null,
+    /// 加载中：没有选项时列表里是几行骨架
+    loading: ?bool = null,
+    /// 搜索词放在这里（调用方要读、要清空时给）；不给时组件自己存
+    search_text: ?*std.ArrayList(u8) = null,
 };
 
 pub const docs = .{
@@ -100,6 +119,10 @@ pub const docs = .{
     .empty = "没有选项时列表里的说明；搜索没有匹配时是“没有匹配的选项”",
     .max_tag_count = "多选：触发框里最多显示几个标签，其余收进“+N”",
     .responsive_tags = "多选：标签排成一行、按宽度放，放不下的收进“+N”",
+    .creatable = "可以新建选项（值是字符串时，自带搜索框）：输入的文字没有对应选项时列表末尾多一项“新建“…””，选中后值就是这段文字，返回值的 created 报告它",
+    .filter = "按搜索词本地过滤（默认开）；false 时调用方按搜索词换选项（远程加载，返回值的 search_changed 时发请求）",
+    .loading = "加载中：没有选项时列表里是几行骨架",
+    .search_text = "搜索词放在这里（调用方要读、要清空时给）；不给时组件自己存",
 };
 
 /// 角色、名称、值、展开状态由组件管
@@ -186,15 +209,76 @@ const State = struct {
     active_row: u64 = 0,
     /// 多选的那排标签
     tag_row: TagRow = .{},
+    /// 新建的文字（值指向它们，状态释放时一起释放）
+    created: std.ArrayList([]u8) = .empty,
+    /// 远程加载时已选项的文字（按值的散列）：换了一批结果、已选的不在里面时触发框照样显示它
+    labels: std.AutoHashMapUnmanaged(u64, []u8) = .empty,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.typeahead.deinit(gpa);
         s.search.deinit(gpa);
         s.tag_row.deinit(gpa);
+        for (s.created.items) |t| gpa.free(t);
+        s.created.deinit(gpa);
+        var it = s.labels.valueIterator();
+        while (it.next()) |l| gpa.free(l.*);
+        s.labels.deinit(gpa);
     }
 };
 
-pub fn select(g: *Gui, label: []const u8, value: anytype, items: []const Option(Value(@TypeOf(value))), o: Props) ui.Response {
+/// 这一帧的结果
+pub const Result = struct {
+    id: u64,
+    /// 选择变了
+    changed: bool = false,
+    /// 搜索词变了（远程加载时按它发请求）
+    search_changed: bool = false,
+    /// 这一帧新建的文字（creatable）：组件保管到它的状态释放，要长期留就复制一份
+    created: ?[]const u8 = null,
+};
+
+/// 显示的选项：all 是 items（creatable 有新建项时末尾多一项），order 是显示顺序（all 里的下标）
+fn View(comptime T: type) type {
+    return struct { all: []const Option(T), order: []usize };
+}
+
+fn viewOf(comptime T: type, g: *Gui, items: []const Option(T), query: []const u8, filter: bool, creatable: bool) View(T) {
+    const a = g.core.arena();
+    const order = displayOrder(T, a, items, if (filter) query else "");
+    if (comptime T != []const u8) return .{ .all = items, .order = order };
+    const text = std.mem.trim(u8, query, " \t");
+    if (!creatable or text.len == 0) return .{ .all = items, .order = order };
+    for (items) |it| if (std.mem.eql(u8, it.value, text) or std.ascii.eqlIgnoreCase(it.label, text)) return .{ .all = items, .order = order };
+    const all = a.alloc(Option(T), items.len + 1) catch @panic("OOM");
+    @memcpy(all[0..items.len], items);
+    all[items.len] = .{ .value = text, .label = g.core.fmt("{s}{s}{s}", .{ g.t(.select_create), text, g.t(.select_create_end) }), .icon = &kit.lucide.plus };
+    const out = a.alloc(usize, order.len + 1) catch @panic("OOM");
+    @memcpy(out[0..order.len], order);
+    out[order.len] = items.len;
+    return .{ .all = all, .order = out };
+}
+
+/// 已选值的文字：选项里有就用它（远程加载时记下），没有时用记下的；字符串值最后显示值本身（新建的）
+fn labelOf(comptime T: type, g: *Gui, s: *State, items: []const Option(T), v: T, remember: bool) ?[]const u8 {
+    const key = options.hashValue(T, v);
+    if (indexOfValue(T, items, v)) |i| {
+        const label = items[i].label;
+        if (remember) {
+            const gpa = g.gpa();
+            const e = s.labels.getOrPut(gpa, key) catch @panic("OOM");
+            if (!e.found_existing or !std.mem.eql(u8, e.value_ptr.*, label)) {
+                if (e.found_existing) gpa.free(e.value_ptr.*);
+                e.value_ptr.* = gpa.dupe(u8, label) catch @panic("OOM");
+            }
+        }
+        return label;
+    }
+    if (s.labels.get(key)) |l| return l;
+    if (T == []const u8) return v;
+    return null;
+}
+
+pub fn select(g: *Gui, label: []const u8, value: anytype, items: []const Option(Value(@TypeOf(value))), o: Props) Result {
     var sel: Single(@TypeOf(value)) = .{ .value = value };
     return run(g, label, &sel, items, o);
 }
@@ -203,12 +287,12 @@ pub fn select(g: *Gui, label: []const u8, value: anytype, items: []const Option(
 ///
 ///   _ = g.multiSelect("标签", &issue.labels, &labels, .{ .clearable = true });
 ///   _ = g.multiSelect("抄送", &cc, &people, .{ .responsive_tags = true, .searchable = true });
-pub fn multiSelect(g: *Gui, label: []const u8, list: anytype, items: []const Option(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child), o: Props) ui.Response {
+pub fn multiSelect(g: *Gui, label: []const u8, list: anytype, items: []const Option(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child), o: Props) Result {
     var sel: Many(@typeInfo(@typeInfo(@TypeOf(list)).pointer.child.Slice).pointer.child) = .{ .list = list, .gpa = g.gpa() };
     return run(g, label, &sel, items, o);
 }
 
-fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(sel.*).T), o: Props) ui.Response {
+fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(sel.*).T), o: Props) Result {
     const Sel = @TypeOf(sel.*);
     const T = Sel.T;
     var m = g.resolve(@This(), o);
@@ -217,22 +301,27 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     const disabled = m.disabled orelse fs.disabled;
     const readonly = m.readonly orelse fs.readonly;
     if (m.readonly == null and readonly) m.readonly = true;
-    const searchable = m.searchable orelse false;
+    const creatable = T == []const u8 and (m.creatable orelse false);
+    const searchable = (m.searchable orelse false) or creatable;
+    const filter = m.filter orelse true;
+    const loading = m.loading orelse false;
     const responsive = Sel.multiple and (m.responsive_tags orelse false);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);
-    var r = el.response();
+    const r = el.response();
     const s = g.state(State, r.id ^ 0x5E1E_C700, .{});
+    const search = m.search_text orelse &s.search;
+    var res: Result = .{ .id = r.id };
     const in = g.input();
     const a = g.core.arena();
     const locked = disabled or readonly;
     if (locked) s.open = false;
 
-    var order = displayOrder(T, a, items, if (s.open and searchable) s.search.items else "");
+    var view = viewOf(T, g, items, if (s.open and searchable) search.items else "", filter, creatable);
     // 已选的项里显示顺序最靠前的：打开时高亮它、关着按字母从它往后找
-    const first_selected: ?usize = for (order) |i| {
-        if (sel.isSelected(items[i].value)) break i;
+    const first_selected: ?usize = for (view.order) |i| {
+        if (sel.isSelected(view.all[i].value)) break i;
     } else null;
 
     const kb_click = r.clicked and (in.flash == r.id or s.key_press);
@@ -242,13 +331,16 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     const kb = !locked and (focus_root or (s.open and s.focus_in_panel and in.focused != 0));
 
     const Ops = struct {
-        fn show(st: *State, its: []const Option(T), ord: []const usize, current: ?usize, last: bool, search: bool) void {
+        /// 打开：清掉搜索词（清掉了非空的返回 true）、高亮已选的项（没有时第一项 / 最后一项）
+        fn show(st: *State, srch: *std.ArrayList(u8), its: []const Option(T), ord: []const usize, current: ?usize, last: bool, with_search: bool) bool {
+            const had = srch.items.len > 0;
             st.open = true;
-            st.search.clearRetainingCapacity();
+            srch.clearRetainingCapacity();
+            defer st.typeahead.reset();
             st.active = if (current != null and !its[current.?].disabled) current else if (nearestEnabled(T, its, ord, if (last) ord.len else 0, if (last) -1 else 1)) |p| ord[p] else null;
             st.reveal = true;
-            st.focus_search = search;
-            st.typeahead.reset();
+            st.focus_search = with_search;
+            return had;
         }
     };
 
@@ -261,7 +353,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     var picked: ?usize = null;
     if (r.clicked and !locked) {
         if (!s.open) {
-            Ops.show(s, items, order, first_selected, false, searchable);
+            if (Ops.show(s, search, view.all, view.order, first_selected, false, searchable)) res.search_changed = true;
         } else if (kb_click and s.active != null) {
             picked = s.active;
         } else s.open = false;
@@ -269,14 +361,14 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     if (kb) {
         const now = in.time;
         // 多选：触发框上（或空的搜索框里）按 Backspace 移除最后一项
-        if (Sel.multiple and (focus_root or s.search.items.len == 0) and sel.count() > 0) for (in.edits) |e| {
+        if (Sel.multiple and (focus_root or search.items.len == 0) and sel.count() > 0) for (in.edits) |e| {
             if (e.key == .backspace) {
                 sel.removeAt(sel.count() - 1);
                 break;
             }
         };
         if (!s.open) {
-            if (in.arrow[1] != 0) Ops.show(s, items, order, first_selected, in.arrow[1] < 0 and first_selected == null, searchable);
+            if (in.arrow[1] != 0 and Ops.show(s, search, view.all, view.order, first_selected, in.arrow[1] < 0 and first_selected == null, searchable)) res.search_changed = true;
         } else {
             var step: isize = in.arrow[1];
             if (in.page != 0) {
@@ -288,12 +380,12 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
                 step += in.page * per;
             }
             if (focus_root) for (in.edits) |e| switch (e.key) {
-                .home => step = -@as(isize, @intCast(order.len)) - 1,
-                .end => step = @as(isize, @intCast(order.len)) + 1,
+                .home => step = -@as(isize, @intCast(view.order.len)) - 1,
+                .end => step = @as(isize, @intCast(view.order.len)) + 1,
                 else => {},
             };
             if (step != 0) {
-                if (options.stepActive(T, items, order, s.active, step)) |i| s.active = i;
+                if (options.stepActive(T, view.all, view.order, s.active, step)) |i| s.active = i;
                 s.reveal = true;
             }
             // 搜索框里的 Enter（触发框上的 Enter / 空格是上面的键盘点击）
@@ -301,16 +393,16 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
         }
         // 按字母跳转（搜索框里打字是搜索）：开着时高亮；关着时单选直接选中（同原生 select），多选不动
         if (focus_root and (s.open or !Sel.multiple)) {
-            const cur = positionOf(order, if (s.open) s.active else first_selected);
-            if (s.typeahead.find(g.gpa(), items, order, cur, in.typed, now)) |p| {
+            const cur = positionOf(view.order, if (s.open) s.active else first_selected);
+            if (s.typeahead.find(g.gpa(), view.all, view.order, cur, in.typed, now)) |p| {
                 if (s.open) {
-                    s.active = order[p];
+                    s.active = view.order[p];
                     s.reveal = true;
-                } else sel.pick(items[order[p]].value);
+                } else sel.pick(view.all[view.order[p]].value);
             }
         }
     }
-    if (picked) |i| choose(g, s, sel, items[i].value, r.id);
+    if (picked) |i| pickItem(g, s, sel, view.all, items.len, i, r.id, search, &res);
     // 点在外面关闭（弹层是触发框的子树）
     if (s.open and g.core.pressedOutside(&.{r.id})) s.open = false;
 
@@ -319,9 +411,9 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     {
         // 读屏的值：已选的全部文字（多选用顿号连起来，同对面 selectSummary）
         var summary: std.ArrayList(u8) = .empty;
-        for (0..n_sel) |k| if (indexOfValue(T, items, sel.at(k))) |i| {
+        for (0..n_sel) |k| if (labelOf(T, g, s, items, sel.at(k), !filter)) |l| {
             if (summary.items.len > 0) summary.appendSlice(a, g.t(.list_separator)) catch @panic("OOM");
-            summary.appendSlice(a, items[i].label) catch @panic("OOM");
+            summary.appendSlice(a, l) catch @panic("OOM");
         };
         var p: ui.KitDiv = .{ .a11y = .{ .label = label, .value_text = summary.items, .expanded = if (s.open) .yes else .no } };
         fs.describe(&p, m.invalid);
@@ -334,13 +426,13 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     if (Sel.multiple and n_sel > 0) {
         const list = a.alloc(TagItem, n_sel) catch @panic("OOM");
         var n_list: usize = 0;
-        for (0..n_sel) |k| if (indexOfValue(T, items, sel.at(k))) |idx| {
-            list[n_list] = .{ .label = items[idx].label, .key = idx, .at = k };
+        for (0..n_sel) |k| if (labelOf(T, g, s, items, sel.at(k), false)) |l| {
+            list[n_list] = .{ .label = l, .key = options.hashValue(T, sel.at(k)), .at = k };
             n_list += 1;
         };
         if (tagRow(g, el, &s.tag_row, list[0..n_list], m.max_tag_count, locked, responsive)) |k| sel.removeAt(list[k].at);
-    } else if (n_sel > 0 and indexOfValue(T, items, sel.at(0)) != null) {
-        el.leaf(.value, items[indexOfValue(T, items, sel.at(0)).?].label);
+    } else if (if (n_sel > 0) labelOf(T, g, s, items, sel.at(0), false) else null) |l| {
+        el.leaf(.value, l);
     } else el.leafWith(.value, m.placeholder orelse g.t(.select_placeholder), &.{ .look = .{ .foreground = .text_muted } });
     trailing(g, el, &s.clear, Sel.optional and (m.clearable orelse false) and sel.count() > 0 and !locked, s.open);
 
@@ -355,19 +447,23 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
         if (searchable) {
             const header = searchHeader(g, panel, &s.focus_search);
             defer header.close();
-            const sr = g.searchField(&s.search, panel.sub(.search, .{ .variant = .soft }));
+            const sr = g.searchField(search, panel.sub(.search, .{ .variant = .soft }));
             if (sr.changed) {
-                order = displayOrder(T, a, items, s.search.items);
-                s.active = if (nearestEnabled(T, items, order, 0, 1)) |p| order[p] else null;
+                res.search_changed = true;
+                view = viewOf(T, g, items, search.items, filter, creatable);
+                s.active = if (nearestEnabled(T, view.all, view.order, 0, 1)) |p| view.order[p] else null;
                 s.reveal = true;
             }
         }
         const list = listbox.embedded(g, label);
         defer list.close();
         s.list = list.id();
+        const order = view.order;
         if (order.len == 0) {
-            const msg = if (s.search.items.len > 0) g.t(.select_no_match) else m.empty orelse g.t(.empty);
-            g.empty(.{ .size = .sm, .title = msg }).end();
+            if (loading) kit.skeleton.listRows(g, 3, 10.5) else {
+                const msg = if (search.items.len > 0) g.t(.select_no_match) else m.empty orelse g.t(.empty);
+                g.empty(.{ .size = .sm, .title = msg }).end();
+            }
         }
         // 先建各行，指针动了就按悬停改高亮，最后给高亮的那一行加底色
         const rows = a.alloc(ui.El(listbox), order.len) catch @panic("OOM");
@@ -375,7 +471,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
         s.pointer = in.pointer;
         var group: ?[]const u8 = null;
         for (order, 0..) |i, k| {
-            const it = items[i];
+            const it = view.all[i];
             if (it.group) |gname| if (group == null or !std.mem.eql(u8, group.?, gname)) {
                 _ = g.core.key(0x6A0B_0000 + @as(u64, i));
                 list.leaf(.group_label, gname);
@@ -386,7 +482,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
             defer opt.close();
             rows[k] = opt;
             if (!it.disabled and moved and in.hovered == opt.id()) s.active = i;
-            if (opt.response().clicked) choose(g, s, sel, it.value, r.id);
+            if (opt.response().clicked) pickItem(g, s, sel, view.all, items.len, i, r.id, search, &res);
         }
         s.active_row = 0;
         if (positionOf(order, s.active)) |k| {
@@ -411,8 +507,23 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     if (s.open and s.focus_inside and !inside) s.open = false;
     s.focus_inside = inside;
     s.focus_in_panel = inside and !focus_root;
-    if (sel.changed) r.changed = true;
-    return r;
+    res.changed = sel.changed;
+    return res;
+}
+
+/// 选中 all 里的第 i 项；下标超出 items 的是“新建”那一项：文字复制进状态里保管、值就是它，搜索词清空，报告 created
+fn pickItem(g: *Gui, s: *State, sel: anytype, all: []const Option(@TypeOf(sel.*).T), n_items: usize, i: usize, root: u64, search: *std.ArrayList(u8), res: *Result) void {
+    if (comptime @TypeOf(sel.*).T == []const u8) if (i >= n_items) {
+        const gpa = g.gpa();
+        const owned = gpa.dupe(u8, all[i].value) catch @panic("OOM");
+        s.created.append(gpa, owned) catch @panic("OOM");
+        search.clearRetainingCapacity();
+        res.created = owned;
+        res.search_changed = true;
+        choose(g, s, sel, owned, root);
+        return;
+    };
+    choose(g, s, sel, all[i].value, root);
 }
 
 const TagParts = @typeInfo(@typeInfo(@FieldType(tag_mod.Props, "parts")).optional.child).pointer.child;
@@ -734,6 +845,84 @@ test "多选：点选项切换、弹层不关；已选的是标签、读屏念�
     try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "tag", .part = "root", .text = "Beijing" }));
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "tag", .part = "root", .text = "Shanghai" }));
     try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "tag", .part = "root", .text = "+2" }));
+}
+
+test "下拉选择：creatable 输入没有对应选项的文字时末尾多一项“新建”，选中后值就是它、报告 created、搜索词清空；同值的不出现" {
+    const D = struct {
+        tags: std.ArrayList([]const u8) = .empty,
+        created: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            const r = g.multiSelect("标签", &d.tags, &cities, .{ .creatable = true });
+            if (r.created) |t| {
+                d.created += 1;
+                std.debug.assert(std.mem.eql(u8, t, "shx"));
+            }
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.tags.deinit(t.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 600 });
+    try h.frame();
+    try h.click(.{ .component = "select", .part = "root" });
+    try h.frame();
+    try h.frame();
+    // “sh”是已有的值：没有“新建”
+    try h.typeText("sh");
+    try t.expectEqual(@as(usize, 2), (try h.all(.{ .component = "listbox", .part = "option" })).len);
+    // “shx”没有对应的：只剩“新建“shx””，高亮它，Enter 选中
+    try h.typeText("x");
+    const opts = try h.all(.{ .component = "listbox", .part = "option" });
+    try t.expectEqual(@as(usize, 1), opts.len);
+    try t.expectEqualStrings("新建“shx”", opts[0].node.text);
+    try h.press(.enter);
+    try t.expectEqual(@as(u32, 1), d.created);
+    try t.expectEqual(@as(usize, 1), d.tags.items.len);
+    try t.expectEqualStrings("shx", d.tags.items[0]);
+    try h.frame();
+    // 搜索词清空、触发框里的标签是这段文字（不在选项里也显示）
+    try t.expectEqual(@as(usize, 4), (try h.all(.{ .component = "listbox", .part = "option" })).len);
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "tag", .part = "root", .text = "shx" }));
+}
+
+test "下拉选择：远程加载——搜索词变了报告 search_changed、不本地过滤；加载中没有选项是骨架；已选的不在这一批里还显示记下的文字" {
+    const D = struct {
+        owner: ?Kind = null,
+        keyword: std.ArrayList(u8) = .empty,
+        results: []const Option(Kind) = &kinds,
+        loading: bool = false,
+        requests: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            const r = g.select("类型", &d.owner, d.results, .{ .searchable = true, .search_text = &d.keyword, .filter = false, .loading = d.loading });
+            if (r.search_changed) d.requests += 1;
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.keyword.deinit(t.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 600 });
+    try h.frame();
+    try h.click(.{ .component = "select", .part = "root" });
+    try h.click(.{ .component = "listbox", .part = "option", .text = "缺陷" });
+    try t.expectEqual(Kind.bug, d.owner.?);
+    // 打开、输入：报告搜索词变了，不过滤（四项都在）
+    try h.click(.{ .component = "select", .part = "root" });
+    try h.frame();
+    try h.frame();
+    try h.typeText("zz");
+    try t.expect(d.requests >= 1);
+    try t.expectEqualStrings("zz", d.keyword.items);
+    try t.expectEqual(@as(usize, 4), (try h.all(.{ .component = "listbox", .part = "option" })).len);
+    // 等结果：没有选项、加载中是骨架；触发框里照样是“缺陷”
+    d.results = &.{};
+    d.loading = true;
+    try h.frame();
+    try t.expect(h.count(.{ .component = "skeleton" }) > 0);
+    try t.expectEqualStrings("缺陷", (try h.get(.{ .component = "select", .part = "value" })).node.text);
 }
 
 test "多选：responsive_tags 排成一行，放不下的收进 +N（窄的触发框里只留放得下的）" {

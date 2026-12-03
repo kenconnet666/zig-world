@@ -157,8 +157,7 @@ pub const Result = struct {
 };
 
 fn valueHash(comptime T: type, v: ?T) u64 {
-    const x = v orelse return 0;
-    return if (T == []const u8) std.hash.Wyhash.hash(1, x) else std.hash.Wyhash.hash(1, std.mem.asBytes(&x));
+    return options.hashValue(T, v orelse return 0);
 }
 
 pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Option(options.Value(@TypeOf(value))), o: Props) Result {
