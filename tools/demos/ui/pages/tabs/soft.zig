@@ -1,4 +1,4 @@
-// 浅色底：像分段控件；标签可带图标
+// 浅色底：像分段控件；手动切换（方向键只移焦点，Enter / 空格才切换）；标签可带图标
 const kit = @import("kit");
 pub const source = @embedFile("soft.zig");
 
@@ -11,7 +11,7 @@ const snippet =
 pub fn demo(g: *kit.Gui) void {
     const L = kit.lucide;
     const view = g.state(View, g.core.scopeId(0), .preview);
-    var t = g.tabs(View, view, .{ .variant = .soft, .size = .sm, .label = "查看方式" });
+    var t = g.tabs(View, view, .{ .variant = .soft, .size = .sm, .activation = .manual, .label = "查看方式" });
     defer t.end();
     _ = t.tab("预览", .preview, .{ .icon = &L.eye });
     _ = t.tab("代码", .code, .{ .icon = &L.code_xml });
@@ -20,7 +20,7 @@ pub fn demo(g: *kit.Gui) void {
         defer p.end();
         const box = g.flex(.{ .layout = .{ .padding = .{ .all = .lg } }, .look = .{ .radius = .{ .all = .md }, .background = .fill } });
         defer box.end();
-        g.prose("这里是效果。方向键移动焦点并切换，不可用的标签跳过。", .{});
+        g.prose("这里是效果。activation = .manual：方向键只移动焦点，按 Enter / 空格才切换。", .{});
     }
     if (t.panel(.code)) |p| {
         defer p.end();

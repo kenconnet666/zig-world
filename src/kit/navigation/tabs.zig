@@ -3,19 +3,26 @@
 //!   var t = g.tabs(Tab, &app.tab, .{ .label = "订单" });   // 值是任意类型 T（枚举、整数……）
 //!   defer t.end();
 //!   _ = t.tab("全部", .all, .{});
-//!   _ = t.tab("已付款", .paid, .{});
+//!   _ = t.tab("已付款", .paid, .{ .closable = true });      // 可关闭：关闭按钮、标签上按 Delete
+//!   if (t.add()) app.newPage();                            // 列表末尾的“新建标签页”按钮（写在标签后面、面板前面）
 //!   if (t.panel(.all)) |p| {                                // 只有当前标签的面板会建
 //!       defer p.end();
 //!       ...
 //!   }
+//!   // end 之后看 t.closed：这一帧关掉的标签，调用方把它移除
 //!
-//! 键盘同对面：标签之间用方向键移动（横排左右、竖排上下，到头绕回），整组一个 Tab 位置（当前标签）；焦点移到哪个标签就切换到哪个（automatic）。
-//! 外观同对面：line 样式当前标签下方一条 2px 的品牌色线、压在列表 1px 的分隔线上；soft 样式像分段控件（浅色底里当前标签是表面色加阴影）；
-//! 标签文字中等字重、未选中是次要色、悬停和选中是正文色，一个控件高、左右内边距 md，焦点环画在里面（列表放不下滚动时不被裁掉）。
+//! 键盘同对面：标签之间用方向键移动（横排左右、竖排上下，到头绕回），Home / End 到两端，整组一个 Tab 位置（当前标签）；
+//! activation automatic（默认）时焦点移到哪个标签就切换到哪个，manual 时只移焦点、按 Enter / 空格才切换。
+//! 可关闭的标签：末尾一个圆形关闭按钮（只给指针用，读屏隐藏、不进 Tab 顺序），标签上按 Delete 也关闭；
+//! 关掉的是当前标签时选它后面（没有时前面）的一个，焦点在它上面时也跟过去。
+//! 外观同对面：line 样式当前标签下方一条 2px 的品牌色线、压在整行 1px 的分隔线上（横排时分隔线画在包着列表和按钮的那一行上，标签少也铺满）；
+//! soft 样式像分段控件（浅色底里当前标签是表面色加阴影）；标签文字中等字重、未选中是次要色、悬停和选中是正文色，
+//! 一个控件高、左右内边距 md，可关闭的结束边多留 1.25em，焦点环画在里面（列表放不下滚动时不被裁掉）。
 //!
-//! 和 vue-tsx-pro 的不同：作用域写法，标签和面板是作用域上的方法；下划线画在当前标签自己的底边上（对面是 TabList 里一条跟着滑动的指示条）。
-//! 未做（记下）：切换时下划线滑过去的动画、manual 激活、Home / End、可关闭 / 新建 / 拖动排序、放不下时的滚动按钮和渐隐、“全部标签页”菜单、
-//! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
+//! 和 vue-tsx-pro 的不同：作用域写法，标签和面板是作用域上的方法，关闭和新建是这一帧的结果（`t.closed`、`t.add()`）；
+//! 下划线画在当前标签自己的底边上（对面是 TabList 里一条跟着滑动的指示条）。
+//! 未做（记下）：切换时下划线滑过去的动画、拖动排序（Alt + ←→）、中键关闭（输入还没有中键）、放不下时的滚动按钮和渐隐、
+//! “全部标签页”菜单、lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -23,16 +30,23 @@ const Gui = kit.Gui;
 
 pub const Part = enum {
     root,
+    /// 横排时包着标签列表和右边按钮的一行（line 的分隔线画在它上面）
+    bar,
     list,
     tab,
     icon,
     label,
+    /// 可关闭标签的关闭按钮
+    close,
+    /// “新建标签页”按钮
+    add,
     panel,
     pub const component = "tabs";
 };
 
 pub const Variant = enum { line, soft };
 pub const Orientation = enum { horizontal, vertical };
+pub const Activation = enum { automatic, manual };
 pub const Size = enum { inherit, xs, sm, md, lg, xl };
 pub const Look = struct { variant: Variant = .line, orientation: Orientation = .horizontal, size: Size = .inherit };
 
@@ -40,6 +54,8 @@ pub const Own = struct {
     variant: ?Variant = null,
     orientation: ?Orientation = null,
     size: ?Size = null,
+    /// 焦点移动时是否同时切换
+    activation: ?Activation = null,
     /// 这组标签的读屏名称
     label: ?[]const u8 = null,
 };
@@ -48,15 +64,21 @@ pub const docs = .{
     .variant = "样式：line 下划线（默认），soft 浅色底像分段控件",
     .orientation = "方向：horizontal 横排（默认，左右键切换），vertical 竖排（标签在左侧，上下键切换）",
     .size = "字号档位；inherit 跟着上下文",
+    .activation = "automatic 焦点移到哪个标签就切换（默认，面板轻量时）；manual 方向键只移焦点，Enter / 空格才切换（切换要请求数据时）",
     .label = "这组标签的读屏名称",
 };
 
 pub const managed = .{ .list = .{ .a11y = .{.role} }, .tab = .{ .a11y = .{ .role, .selected } }, .panel = .{ .a11y = .{.role} } };
+pub const sub = .{ .close = @import("../base/button.zig"), .add = @import("../base/button.zig") };
 pub const Props = ui.PropsOf(@This());
+
+/// 可关闭的标签结束边多留的位置（关闭按钮 1.25em，同对面 md + 1.25em）
+const close_room_em: f32 = 0.75 + 1.25;
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = .{ .layout = .{ .direction = .column, .gap = .md, .min_width = .none } },
+        .bar = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .min_width = .none } },
         .list = .{
             .layout = .{ .direction = .row, .shrink = .off },
             .input = .{ .arrow_nav = .horizontal, .arrow_loop = .on },
@@ -72,6 +94,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .states = .{ .hover = .{ .foreground = .text }, .selected = .{ .foreground = .text }, .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
         .icon = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .a11y = .{ .hidden = .on } },
+        // 贴结束边、竖直居中（同对面 justify-self end、margin-inline-end xs）；只给指针用
+        .close = .{ .layout = .{ .position = .absolute, .inset = .{ .right = .xs } }, .input = .{ .focusable = .off }, .a11y = .{ .hidden = .on }, .raw = .{ .top_pct = 50, .translate_pct = .{ 0, -50 } } },
+        .add = .{},
         .panel = .{
             .layout = .{ .direction = .column, .grow = .on, .min_width = .none },
             .look = .{ .radius = .{ .all = .sm } },
@@ -82,21 +107,22 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
     .variants = .{
         .variant = .{
-            // 下划线：列表底边一条淡分隔线，当前标签的底边一条 2px 的品牌色线压在它上面
+            // 下划线：整行底边一条淡分隔线，当前标签的底边一条 2px 的品牌色线压在它上面
             .line = .{
-                .list = .{ .layout = .{ .gap = .md }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } } },
+                .bar = .{ .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } } },
+                .list = .{ .layout = .{ .gap = .md } },
                 .tab = .{ .look = .{ .border = .{ .width = .xs, .color = .transparent, .sides = .bottom } }, .states = .{ .selected = .{ .border_color = .accent } }, .raw = .{ .margin_px = .{ 0, 0, -1, 0 } } },
             },
-            // 浅色底：像分段控件
+            // 浅色底：像分段控件，按内容宽
             .soft = .{
-                // 按内容宽（下划线样式的分隔线要铺满整行，浅色底不用）
+                .bar = .{ .layout = .{ .align_self = .start } },
                 .list = .{ .layout = .{ .gap = .xs, .padding = .{ .all = .xs }, .align_self = .start }, .look = .{ .radius = .{ .all = .md }, .background = .fill } },
                 .tab = .{ .states = .{ .selected = .{ .background = .surface, .shadow = .sm } } },
             },
         },
         .orientation = .{
             .horizontal = .{},
-            // 竖排：标签在左侧一列，面板在右边
+            // 竖排：标签在左侧一列，面板在右边（没有 bar，分隔线画在列表的结束边）
             .vertical = .{
                 .root = .{ .layout = .{ .direction = .row, .align_items = .start } },
                 .list = .{ .layout = .{ .direction = .column }, .input = .{ .arrow_nav = .vertical } },
@@ -108,7 +134,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     .compound = &.{
         // 竖排的下划线在结束边：列表右边一条分隔线，当前标签右边的品牌色线压在它上面
         .{ .when = .{ .variant = .line, .orientation = .vertical }, .parts = .{
-            .list = .{ .layout = .{ .gap = .xs }, .look = .{ .border = .{ .sides = .right } } },
+            .list = .{ .layout = .{ .gap = .xs }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .right } } },
             .tab = .{ .look = .{ .border = .{ .sides = .right } }, .raw = .{ .margin_px = .{ 0, -1, 0, 0 } } },
         } },
     },
@@ -129,27 +155,37 @@ pub const TabScope = struct {
 pub const Tab = struct {
     disabled: bool = false,
     icon: ?*const ui.Vector = null,
+    /// 可以关闭：末尾有关闭按钮、按 Delete 关闭；这一帧关掉的在 `t.closed`
+    closable: bool = false,
 };
 
 pub fn Tabs(comptime T: type) type {
     return struct {
         g: *Gui,
         root: ui.El(Self),
+        bar: ?ui.El(Self),
         list: ?ui.El(Self),
         value: *T,
+        activation: Activation,
         count: u32 = 0,
         selected_label: ?[]const u8 = null,
+        /// 这一帧的标签（按顺序）：关掉当前标签时选旁边的、Home / End 用
+        entries: std.ArrayList(Entry) = .empty,
+        /// 这一帧关掉的标签：调用方在 end 之后把它移除
+        closed: ?T = null,
 
         const Me = @This();
+        const Entry = struct { v: T, id: u64, disabled: bool };
 
         /// 一个标签；changed 表示这一帧切换到了它
         pub fn tab(t: *Me, label: []const u8, v: T, o: Tab) ui.Response {
             const s = t.tabScope(label, v, o) orelse return .{ .id = 0 };
-            // 有图标时图标和文字是孩子（没有时标签自己就是文字）
-            if (o.icon) |ic| {
-                s.el.vectorLeaf(.icon, ic, null);
+            // 有图标或关闭按钮时文字是孩子（没有时标签自己就是文字）
+            if (o.icon != null or o.closable) {
+                if (o.icon) |ic| s.el.vectorLeaf(.icon, ic, null);
                 s.el.leaf(.label, label);
             }
+            if (o.closable) t.closeButton(s.el, label, v, o.disabled);
             s.el.close();
             return s.response;
         }
@@ -157,28 +193,57 @@ pub fn Tabs(comptime T: type) type {
         /// 标签里放自己的内容（文字加计数徽标）：label 是读屏名称，内容写在作用域里、横排
         pub fn tabScope(t: *Me, label: []const u8, v: T, o: Tab) ?TabScope {
             const list = t.list orelse return null;
-            _ = t.g.core.key(@as(u64, t.count) + 1);
+            const g = t.g;
+            // 按值给 key：前面的标签关掉、拖动换了顺序，同一个标签的 id（焦点、状态）不变
+            var hasher = std.hash.Wyhash.init(0x7AB2);
+            std.hash.autoHashStrat(&hasher, v, .Deep);
+            _ = g.core.key(hasher.final());
             t.count += 1;
             const selected = std.meta.eql(t.value.*, v);
             const el = list.child(.tab, label);
             el.setDisabled(o.disabled);
             el.setFlags(.{ .selected = selected });
             // 整组一个 Tab 位置：当前标签
-            el.patchRoot(&.{ .a11y = .{ .selected = if (selected) .yes else .no }, .input = .{ .tab_stop = if (selected) .unset else .skip } });
+            var patch: ui.KitDiv = .{ .a11y = .{ .selected = if (selected) .yes else .no }, .input = .{ .tab_stop = if (selected) .unset else .skip } };
+            if (o.closable) patch.raw.padding_right_em = close_room_em;
+            el.patchRoot(&patch);
             var r = el.response();
-            const in = t.g.input();
-            // 点击、或方向键把焦点移过来（automatic）都切换
-            if (!selected and !o.disabled and (r.clicked or (in.focus_by_arrow and in.focused == r.id))) {
+            const in = g.input();
+            // 点击（Enter / 空格）切换；automatic 时方向键把焦点移过来也切换
+            if (!selected and !o.disabled and (r.clicked or (t.activation == .automatic and in.focus_by_arrow and in.focused == r.id))) {
                 t.value.* = v;
                 r.changed = true;
             }
+            // Delete 关闭（同对面 aria-keyshortcuts Delete）
+            if (o.closable and !o.disabled and in.focused == r.id) {
+                for (in.edits) |e| if (e.key == .delete) {
+                    t.closed = v;
+                };
+            }
             if (selected or r.changed) t.selected_label = el.node().props.a11y.label orelse label;
+            t.entries.append(g.core.arena(), .{ .v = v, .id = r.id, .disabled = o.disabled }) catch @panic("OOM");
             return .{ .el = el, .response = r };
+        }
+
+        /// 关闭按钮（tabScope 里自己写内容时也可以调）：圆形、xs、只给指针用
+        pub fn closeButton(t: *Me, tab_el: ui.El(Self), label: []const u8, v: T, disabled: bool) void {
+            const g = t.g;
+            _ = g.core.key(0xC105E);
+            const r = g.closeButtonNamed(g.core.fmt("{s} {s}", .{ g.t(.close), label }), tab_el.sub(.close, .{ .size = .xs, .variant = .ghost, .radius = .full, .disabled = disabled }));
+            if (r.clicked and !disabled) t.closed = v;
+        }
+
+        /// 列表末尾的“新建标签页”按钮（写在标签后面、面板前面）：这一帧点了返回 true
+        pub fn add(t: *Me) bool {
+            // 列表关了以后当前打开的是 bar（竖排时是根）：按钮建在列表后面
+            t.closeList();
+            _ = t.g.core.key(0xADD);
+            return t.g.iconButton(t.g.t(.tab_add), &kit.lucide.plus, t.root.sub(.add, .{ .size = .sm, .variant = .ghost })).clicked;
         }
 
         /// 当前标签的面板（不是当前的返回 null，里面的界面代码不执行）
         pub fn panel(t: *Me, v: T) ?ui.Scope(Self) {
-            t.closeList();
+            t.closeBar();
             if (!std.meta.eql(t.value.*, v)) return null;
             _ = t.g.core.key(0xA4E1);
             const panel_el = t.root.child(.panel, "");
@@ -187,24 +252,64 @@ pub fn Tabs(comptime T: type) type {
         }
 
         pub fn end(t: *Me) void {
-            t.closeList();
+            t.closeBar();
             t.root.close();
         }
 
+        /// 标签都建完了：Home / End、关掉当前标签后选旁边的
         fn closeList(t: *Me) void {
-            if (t.list) |l| l.close();
+            const l = t.list orelse return;
+            l.close();
             t.list = null;
+            const g = t.g;
+            const in = g.input();
+            const items = t.entries.items;
+            // Home / End：焦点在某个标签上时到第一个 / 最后一个可用的（automatic 时同时切换）
+            for (items) |e| if (e.id == in.focused) {
+                for (in.edits) |p| if (p.key == .home or p.key == .end) {
+                    var k: usize = 0;
+                    while (k < items.len) : (k += 1) {
+                        const target = items[if (p.key == .home) k else items.len - 1 - k];
+                        if (target.disabled) continue;
+                        g.core.requestFocus(target.id);
+                        if (t.activation == .automatic) t.value.* = target.v;
+                        break;
+                    }
+                };
+                break;
+            };
+            // 关掉的是当前标签：选后面的（没有时前面的），焦点在它上面时跟过去
+            const c = t.closed orelse return;
+            if (!std.meta.eql(c, t.value.*)) return;
+            for (items, 0..) |e, i| if (std.meta.eql(e.v, c)) {
+                const next = if (i + 1 < items.len) items[i + 1] else if (i > 0) items[i - 1] else return;
+                t.value.* = next.v;
+                if (in.focused == e.id) g.core.requestFocus(next.id);
+                return;
+            };
+        }
+
+        fn closeBar(t: *Me) void {
+            t.closeList();
+            if (t.bar) |b| b.close();
+            t.bar = null;
         }
     };
 }
 
 pub fn tabs(g: *Gui, comptime T: type, value: *T, o: Props) Tabs(T) {
     const m = g.resolve(@This(), o);
-    const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    const look = ui.lookOf(Look, m);
+    const el = g.open(@This(), m.label orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    var bar: ?ui.El(Self) = null;
+    if (look.orientation == .horizontal) {
+        _ = g.core.key(0x7AB0);
+        bar = el.child(.bar, "");
+    }
     _ = g.core.key(0x7AB1);
-    const list = el.child(.list, m.label orelse "");
+    const list = (bar orelse el).child(.list, m.label orelse "");
     if (list.node().props.a11y.label == null) list.patchRoot(&.{ .a11y = .{ .label = m.label } });
-    return .{ .g = g, .root = el, .list = list, .value = value };
+    return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic };
 }
 
 // ───────────── 测试 ─────────────
@@ -246,14 +351,96 @@ test "标签页：点击切换、只建当前面板；方向键移动并切换�
     const panel_el = try h.get(.{ .component = "tabs", .part = "panel" });
     try std.testing.expectEqualStrings("全部", panel_el.node.props.a11y.label.?);
     try std.testing.expectEqual(ui.Color.accent, all.node.props.lookFor(all.node.flags).border.color);
+    // 当前标签的品牌色线压在整行的分隔线上（底边对齐）
+    const bar = try h.get(.{ .component = "tabs", .part = "bar" });
+    try std.testing.expectApproxEqAbs(bar.box.y + bar.box.h, all.box.y + all.box.h, 0.5);
     try h.click(.{ .component = "tabs", .part = "tab", .text = "已付款" });
     try std.testing.expectEqual(Which.paid, d.tab);
     try h.frame();
     try std.testing.expectEqual(@as(usize, 1), h.count(.{ .component = "text", .text = "已付款的订单" }));
-    // 方向键：右移到“已发货”不可用（跳过？不可用的不能聚焦）→ 绕回“全部”
+    // 方向键：右移到“已发货”不可用（不可用的不能聚焦）→ 绕回“全部”
     try h.press(.right);
     try std.testing.expectEqual(Which.all, d.tab);
-    // Tab 从外面进来停在当前标签上
     try h.press(.left);
     try std.testing.expectEqual(Which.paid, d.tab);
+    // Home 到第一个
+    try h.press(.home);
+    try h.frame();
+    try std.testing.expectEqual(Which.all, d.tab);
+}
+
+test "标签页：manual 时方向键只移焦点、Enter 才切换；End 到最后一个可用的" {
+    const D = struct {
+        tab: Which = .all,
+        fn build(g: *Gui, d: *@This()) void {
+            var t = g.tabs(Which, &d.tab, .{ .label = "订单", .activation = .manual });
+            defer t.end();
+            _ = t.tab("全部", .all, .{});
+            _ = t.tab("已付款", .paid, .{});
+            _ = t.tab("已发货", .shipped, .{});
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    try h.click(.{ .component = "tabs", .part = "tab", .text = "全部" });
+    try h.press(.right);
+    try t.expectEqual(Which.all, d.tab);
+    try t.expectEqual((try h.get(.{ .component = "tabs", .part = "tab", .text = "已付款" })).id(), h.input.focused);
+    try h.press(.enter);
+    try t.expectEqual(Which.paid, d.tab);
+    try h.press(.end);
+    try h.frame();
+    try t.expectEqual(Which.paid, d.tab);
+    try t.expectEqual((try h.get(.{ .component = "tabs", .part = "tab", .text = "已发货" })).id(), h.input.focused);
+}
+
+test "标签页：可关闭的标签点关闭按钮或按 Delete 关闭；关掉当前的选后面的、焦点跟过去；新建按钮" {
+    const E = struct {
+        open: [4]bool = .{ true, true, true, true },
+        tab: u8 = 1,
+        added: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            var t = g.tabs(u8, &d.tab, .{ .label = "打开的页面" });
+            const names = [_][]const u8{ "工作台", "采购单", "供应商", "报表" };
+            for (names, 0..) |n, i| {
+                if (!d.open[i]) continue;
+                _ = t.tab(n, @intCast(i), .{ .closable = i != 0 });
+            }
+            if (t.add()) d.added += 1;
+            t.end();
+            if (t.closed) |c| d.open[c] = false;
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: E = .{};
+    var h = ui.Harness(Gui, *E).init(&g, &d, E.build, .{ .width = 800 });
+    try h.frame();
+    // 工作台不能关：三个关闭按钮；关闭按钮读屏隐藏、贴在标签结束边里
+    try t.expectEqual(@as(usize, 3), h.count(.{ .component = "button", .part = "root", .text = "关闭 采购单" }) + h.count(.{ .component = "button", .part = "root", .text = "关闭 供应商" }) + h.count(.{ .component = "button", .part = "root", .text = "关闭 报表" }));
+    const tab1 = try h.get(.{ .component = "tabs", .part = "tab", .text = "采购单" });
+    const close1 = try h.get(.{ .component = "button", .part = "root", .text = "关闭 采购单" });
+    try t.expect(close1.box.x + close1.box.w <= tab1.box.x + tab1.box.w);
+    try t.expect(close1.box.x > tab1.box.x + tab1.box.w / 2);
+    // 点当前标签（采购单）的关闭：选后面的供应商
+    try h.click(.{ .component = "button", .part = "root", .text = "关闭 采购单" });
+    try h.frame();
+    try t.expect(!d.open[1]);
+    try t.expectEqual(@as(u8, 2), d.tab);
+    // 焦点在供应商上按 Delete：关掉，选后面的报表，焦点跟过去
+    try h.click(.{ .component = "tabs", .part = "tab", .text = "供应商" });
+    try h.press(.delete);
+    try h.frame();
+    try t.expect(!d.open[2]);
+    try t.expectEqual(@as(u8, 3), d.tab);
+    try h.frame();
+    try t.expectEqual((try h.get(.{ .component = "tabs", .part = "tab", .text = "报表" })).id(), h.input.focused);
+    // 新建
+    try h.click(.{ .component = "button", .part = "root", .text = "新建标签页" });
+    try t.expectEqual(@as(u32, 1), d.added);
 }
