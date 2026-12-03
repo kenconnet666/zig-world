@@ -694,6 +694,7 @@ test "树形选择多选：勾上父节点勾上整枝，值按取法整理；�
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "tag", .part = "root", .text = "Mfg" }));
     // × 取消 Budget
     try h.click(.{ .component = "button", .text = "移除 Budget" });
+    try h.advance(0.2);
     try testing.expect(!d.many.has("budget"));
     try testing.expectEqual(@as(usize, 3), d.many.count());
     // Backspace 移除最后一个（Mfg 整枝）

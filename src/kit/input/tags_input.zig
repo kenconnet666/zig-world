@@ -448,6 +448,7 @@ test "标签输入：回车、逗号加标签，重复的不加，空着时退�
     try testing.expectEqualStrings("c", d.tags.slice()[3]);
     // 移除按钮
     try h.click(.{ .component = "button", .text = "移除 a" });
+    try h.advance(0.2);
     try h.frame();
     try testing.expectEqual(@as(usize, 3), d.tags.len());
     // 失焦：没确认的文字加成标签

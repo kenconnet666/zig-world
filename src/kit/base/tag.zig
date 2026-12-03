@@ -7,14 +7,18 @@
 //! 1.5em 见方、上下负外边距不撑高标签、圆形、颜色跟着标签的文字（同对面）。移除按钮这个部件本身是 Button。
 //! 读屏：移除按钮的名称是“移除 标签文字”。
 //!
-//! 和 vue-tsx-pro 的不同：移除是返回值的 removed（对面是 onRemove）。
-//! 未做（记下）：移除时先淡出缩小再报告（usePresence）、移除后焦点交给同组的下一个、可选中的标签（_selected / aria-pressed）。
+//! 移除同对面：点了 × 先淡出（0.12 秒，motion/dismiss.zig），淡完那一帧 removed 为真、调用方移除它（没移除就重新显示）；
+//! 焦点在它里面的交给后面（没有就前面）能 Tab 到的元素。
+//!
+//! 和 vue-tsx-pro 的不同：移除是返回值的 removed（对面是 onRemove）；离场只淡出，对面还缩到 0.8 倍（内核还没有整棵子树的缩放）。
+//! 未做（记下）：离场缩小、可选中的标签（_selected / aria-pressed）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const badge = @import("badge.zig");
 const button = @import("button.zig");
+const dismiss = @import("../motion/dismiss.zig");
 
 pub const Part = enum {
     root,
@@ -73,7 +77,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 };
 
 pub const Result = struct {
-    /// 这一帧点了移除按钮
+    /// 移除：点了 × 之后淡完的那一帧为真（调用方这时移除它）
     removed: bool = false,
     /// 移除按钮的 id（没有时是 0）
     remove_id: u64 = 0,
@@ -93,7 +97,12 @@ pub fn tag(g: *Gui, label: []const u8, o: Props) Result {
         const name = m.remove_label orelse g.fmt("{s} {s}", .{ g.t(.remove), label });
         const r = g.closeButtonNamed(name, el.sub(.remove, .{ .radius = .full, .look = .{ .foreground = fg } }));
         out.remove_id = r.id;
-        out.removed = r.clicked;
+        // 先淡出，淡完才报告移除（焦点交给相邻的元素）
+        const ds = g.state(dismiss.State, el.id() ^ 0xD15_7A60, .{});
+        const fade = dismiss.step(g, ds, r.clicked);
+        if (fade.opacity) |op| el.patchRoot(&.{ .raw = .{ .opacity = op } });
+        dismiss.settle(g, ds, el, fade.closed);
+        out.removed = fade.closed;
     }
     return out;
 }
@@ -180,6 +189,12 @@ test "标签：默认同 Badge；可移除时有“移除 文字”按钮、点�
     try std.testing.expectApproxEqAbs(x.box.w, x.box.h, 0.5);
     try std.testing.expect(x.box.h < removable.box.h);
     try std.testing.expectEqual(ui.Color.accent_text, x.node.props.look.foreground);
+    // 点了先淡出，0.12 秒后才报告移除
     try h.click(.{ .component = "button", .text = "移除 前端" });
+    try std.testing.expectEqual(@as(u32, 0), d.removed);
+    try h.advance(0.06);
+    const fading = try h.get(.{ .component = "tag", .part = "root", .text = "前端" });
+    try std.testing.expect(fading.node.props.raw.opacity.? > 0 and fading.node.props.raw.opacity.? < 1);
+    try h.advance(0.1);
     try std.testing.expectEqual(@as(u32, 1), d.removed);
 }

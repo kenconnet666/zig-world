@@ -293,3 +293,7 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   （双向 L2 重排、下拉面板尺寸、高亮移动、列表骨架行、字段状态继承）；函数名统一成驼峰。
 - 已做（用户 2026-12-02 同意提议）：行内排版（`ui/inline_flow.zig`）接整形——各文字条目拼成一段，按 UAX #14 找断点、按双向层级重排每行的片段，
   宽度用 `TextBackend.advances_fn`（可选，没给的退回逐码点量宽）给的整段前进；可编辑文字的光标定位也用整行的前进。
+- 待定（2026-12-03 记）：选项过滤的拼音匹配（Select / Combobox / Tree / CommandPalette 的搜索认全拼、首字母和混写，“bj”“beijing”“beij”都搜得到“北京”）。
+  对面是 createUi 的 `textMatcher: createPinyinMatcher()`，用 pinyin-pro（MIT，字典约 300 KB，可选依赖）。建议：字典和匹配算法移植成 Zig
+  （字典进 third_party、编译期打成紧凑表），组件库加一个全局的文字匹配器设置（`options.matches` 走它），默认只按字面、开启后认拼音；
+  文档站开启（同对面）。要改组件库的公共配置、跨几个组件，等用户定。

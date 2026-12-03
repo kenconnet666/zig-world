@@ -39,8 +39,7 @@
 //! 远程加载不内置 load（防抖和中止由调用方做，同 Combobox）；新建用返回值的 created（对面是 onCreate）。
 //! 分页：列表滚到末尾时返回值的 reached_end 为真，调用方取下一页、取的时候写 loading_more（骨架接在已有的选项后面）。
 //! 虚拟滚动（同 Listbox）：按上一帧量出的选项行高和分组标题高算各行的位置，只建可见范围前后各 3 行，前后用占位撑出高度。
-//! 未做（记下）：标签移除的淡出动画、
-//! 拼音匹配、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
+//! 未做（记下）：//! 拼音匹配、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -1066,8 +1065,9 @@ test "多选：点选项切换、弹层不关；已选的是标签、读屏念�
     const root = try h.get(.{ .component = "select", .part = "root" });
     const root_id = root.id();
     try std.testing.expectEqualStrings("Beijing、Shenzhen", root.node.props.a11y.value_text.?);
-    // 标签的 ×：移除、焦点留在触发框上
+    // 标签的 ×：淡出后移除、焦点留在触发框上
     try h.click(.{ .component = "button", .text = "移除 Beijing" });
+    try h.advance(0.2);
     try std.testing.expectEqual(@as(usize, 1), d.picked.items.len);
     try std.testing.expectEqual(root_id, h.input.focused);
     // Backspace 移除最后一项
