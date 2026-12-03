@@ -7,7 +7,10 @@
 //! width 是父元素的宽度（逻辑像素）；null 表示还没拖过（父元素按自己的规则定宽），开始拖时量父元素上一帧的宽。
 //! 父元素要是定位的容器（手柄是绝对定位的）。
 //!
-//! 和 vue-tsx-pro 的不同：只有竖线（调宽度），没做横线（调高度）；不分从右到左排版；触屏上不扩命中区。
+//! orientation = .horizontal 时是一条横线，贴着父元素的下边（edge = .start 时是上边，如从底部升起的抽屉），
+//! 拖动或用 ↑ / ↓ 调的是高度：width、min、max、default_width 这时都指高度（同对面）。
+//!
+//! 和 vue-tsx-pro 的不同（桌面差异）：不分从右到左排版；触屏上不扩命中区。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -19,11 +22,14 @@ pub const Part = enum {
 };
 
 pub const Edge = enum { start, end };
-pub const Look = struct { edge: Edge = .end };
+pub const Orientation = enum { vertical, horizontal };
+pub const Look = struct { edge: Edge = .end, orientation: Orientation = .vertical };
 
 pub const Own = struct {
-    /// 手柄在父元素的哪一边，默认 end；start 时往起始方向拖是变宽
+    /// 手柄在父元素的哪一边，默认 end；start 时往起始方向拖是变宽；横线时 start 是上边、end 是下边
     edge: ?Edge = null,
+    /// vertical（默认）竖线调宽度；horizontal 横线调高度
+    orientation: ?Orientation = null,
     /// 最小宽度（逻辑像素），默认 0
     min: ?f32 = null,
     /// 最大宽度（逻辑像素），默认不限
@@ -35,7 +41,8 @@ pub const Own = struct {
 };
 
 pub const docs = .{
-    .edge = "手柄在父元素的哪一边，默认 end；start 时往起始方向拖是变宽（从结束边滑入的抽屉）",
+    .edge = "手柄在父元素的哪一边，默认 end；start 时往起始方向拖是变宽（从结束边滑入的抽屉）；横线时 start 是上边、end 是下边",
+    .orientation = "vertical（默认）竖线，调宽度（← / →）；horizontal 横线，调高度（↑ / ↓），这时 width、min、max、default_width 都指高度",
     .min = "最小宽度（逻辑像素）",
     .max = "最大宽度（逻辑像素）",
     .default_width = "双击回到的宽度；不写时双击回到没拖过的样子",
@@ -48,18 +55,25 @@ pub const Props = ui.PropsOf(@This());
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = .{
-            .layout = .{ .position = .absolute, .inset = .{ .y = .none } },
-            .input = .{ .focusable = .on, .cursor = .resize_x, .cursor_pressed = .resize_x },
+            .layout = .{ .position = .absolute },
+            .input = .{ .focusable = .on },
             .a11y = .{ .role = .separator },
             // 悬停、拖动时深色，键盘聚焦时强调色（同对面 Splitter 的分隔条）
             .states = .{ .hover = .{ .background = .border_strong }, .pressed = .{ .background = .border_strong }, .focus = .{ .background = .accent, .ring = .transparent } },
-            .raw = .{ .width_em = 0.5 },
         },
     },
-    .variants = .{ .edge = .{
-        .start = .{ .root = .{ .layout = .{ .inset = .{ .left = .none } } } },
-        .end = .{ .root = .{ .layout = .{ .inset = .{ .right = .none } } } },
+    .variants = .{ .orientation = .{
+        // 竖线：撑满高、宽 0.5em，左右调整的光标
+        .vertical = .{ .root = .{ .layout = .{ .inset = .{ .y = .none } }, .input = .{ .cursor = .resize_x, .cursor_pressed = .resize_x }, .raw = .{ .width_em = 0.5 } } },
+        // 横线：撑满宽、高 0.5em（对面 space.sm），上下调整的光标
+        .horizontal = .{ .root = .{ .layout = .{ .inset = .{ .x = .none } }, .input = .{ .cursor = .resize_y, .cursor_pressed = .resize_y }, .raw = .{ .height_em = 0.5 } } },
     } },
+    .compound = &.{
+        .{ .when = .{ .orientation = .vertical, .edge = .start }, .parts = .{ .root = .{ .layout = .{ .inset = .{ .left = .none } } } } },
+        .{ .when = .{ .orientation = .vertical, .edge = .end }, .parts = .{ .root = .{ .layout = .{ .inset = .{ .right = .none } } } } },
+        .{ .when = .{ .orientation = .horizontal, .edge = .start }, .parts = .{ .root = .{ .layout = .{ .inset = .{ .top = .none } } } } },
+        .{ .when = .{ .orientation = .horizontal, .edge = .end }, .parts = .{ .root = .{ .layout = .{ .inset = .{ .bottom = .none } } } } },
+    },
 };
 
 /// 两次点击间隔多久以内算双击（秒）
@@ -82,19 +96,21 @@ pub fn resizeHandle(g: *Gui, label: []const u8, width: *?f32, o: Props) bool {
     const max = m.max orelse std.math.inf(f32);
     // 往起始方向拖是变宽（手柄在起始边）
     const sign: f32 = if (look.edge == .start) -1 else 1;
+    // 横线按 y 量、调高度：下面的 axis 是指针和上一帧矩形里用哪一维
+    const axis: usize = if (look.orientation == .horizontal) 1 else 0;
     // 上一帧的位置和指针是物理像素，宽度是逻辑像素
     const scale = core.media.scale;
-    const current = width.* orelse if (core.lastRect(parent_id)) |r| r[2] / scale else 0;
+    const current = width.* orelse if (core.lastRect(parent_id)) |r| r[2 + axis] / scale else 0;
     const before = width.*;
     const upper = @min(max, std.math.floatMax(f32));
     const step = m.step orelse 16;
     if (in.range_assign.forNode(id, min, upper)) |requested| width.* = @floatCast(requested);
     if (in.pressed == id) {
         if (!s.dragging) {
-            s.* = .{ .dragging = true, .from_w = current, .from_x = in.pointer[0], .last_click = s.last_click };
-        } else if (in.pointer[0] != s.from_x) {
+            s.* = .{ .dragging = true, .from_w = current, .from_x = in.pointer[axis], .last_click = s.last_click };
+        } else if (in.pointer[axis] != s.from_x) {
             s.moved = true;
-            width.* = std.math.clamp(s.from_w + sign * (in.pointer[0] - s.from_x) / scale, min, max);
+            width.* = std.math.clamp(s.from_w + sign * (in.pointer[axis] - s.from_x) / scale, min, max);
         }
     } else s.dragging = false;
     // 双击（没拖动的两次点击）回到初始宽度
@@ -107,9 +123,13 @@ pub fn resizeHandle(g: *Gui, label: []const u8, width: *?f32, o: Props) bool {
     if (in.clicked == id) s.moved = false;
     if (in.focused == id) {
         for (in.edits) |e| {
-            const d: f32 = switch (e.key) {
+            const d: f32 = if (axis == 0) switch (e.key) {
                 .right => step,
                 .left => -step,
+                else => continue,
+            } else switch (e.key) {
+                .down => step,
+                .up => -step,
                 else => continue,
             };
             width.* = std.math.clamp((width.* orelse current) + d * sign, min, max);
@@ -161,4 +181,38 @@ test "宽度调整手柄：拖动改宽度（起始边的手柄反向）、夹�
     try h.click(.{ .component = "resize_handle" });
     try h.click(.{ .component = "resize_handle" });
     try t.expectEqual(@as(?f32, null), d.w);
+}
+
+test "高度调整手柄（横线）：贴着下边、撑满宽；往下拖变高，↓ / ↑ 调高度" {
+    const D = struct {
+        h: ?f32 = null,
+        fn build(g: *Gui, d: *@This()) void {
+            const panel = g.flex(.{ .raw = .{ .width_px = 300, .height_px = d.h orelse 120 } });
+            defer panel.end();
+            _ = g.resizeHandle("调整高度", &d.h, .{ .orientation = .horizontal, .min = 80, .max = 200 });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    const t = std.testing;
+    try h.frame();
+    const hd = try h.get(.{ .component = "resize_handle" });
+    try t.expectApproxEqAbs(@as(f32, 300), hd.box.w, 0.5);
+    try t.expectApproxEqAbs(@as(f32, 7), hd.box.h, 0.5);
+    try t.expectApproxEqAbs(@as(f32, 120), hd.box.y + hd.box.h, 0.5);
+    try t.expectEqual(ui.Cursor.resize_y, hd.node.props.input.cursor);
+    h.pointer.x = hd.box.x + 50;
+    h.pointer.y = hd.box.y + 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.y += 40;
+    try h.frame();
+    try t.expectApproxEqAbs(@as(f32, 160), d.h.?, 0.5);
+    h.pointer.down = false;
+    try h.frame();
+    h.input.focused = (try h.get(.{ .component = "resize_handle" })).id();
+    try h.press(.up);
+    try t.expectEqual(@as(f32, 144), d.h.?);
 }
