@@ -175,6 +175,166 @@ pub fn histogramBins(a: std.mem.Allocator, values: []const f64, bins: ?usize, bi
     return out;
 }
 
+// ───────────── 时间（墙上时间的毫秒：不做时区换算，按公历换算日期） ─────────────
+
+pub const second_ms: i64 = 1000;
+pub const minute_ms: i64 = 60 * second_ms;
+pub const hour_ms: i64 = 60 * minute_ms;
+pub const day_ms: i64 = 24 * hour_ms;
+
+/// 公历的年月日 → 从 1970-01-01 起的天数（Howard Hinnant 的 days_from_civil）
+pub fn daysFromCivil(year: i64, month: i64, day: i64) i64 {
+    const y = if (month <= 2) year - 1 else year;
+    const era = @divFloor(y, 400);
+    const yoe = y - era * 400;
+    const mp = @mod(month + 9, 12);
+    const doy = @divFloor(153 * mp + 2, 5) + day - 1;
+    const doe = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
+    return era * 146097 + doe - 719468;
+}
+
+pub const Civil = struct { year: i64, month: i64, day: i64 };
+
+/// 天数 → 公历的年月日（civil_from_days）
+pub fn civilFromDays(days: i64) Civil {
+    const z = days + 719468;
+    const era = @divFloor(z, 146097);
+    const doe = z - era * 146097;
+    const yoe = @divFloor(doe - @divFloor(doe, 1460) + @divFloor(doe, 36524) - @divFloor(doe, 146096), 365);
+    const doy = doe - (365 * yoe + @divFloor(yoe, 4) - @divFloor(yoe, 100));
+    const mp = @divFloor(5 * doy + 2, 153);
+    const d = doy - @divFloor(153 * mp + 2, 5) + 1;
+    const m = if (mp < 10) mp + 3 else mp - 9;
+    return .{ .year = yoe + era * 400 + @intFromBool(m <= 2), .month = m, .day = d };
+}
+
+/// 解析 ISO 的日期（“2026-03-01”）或日期时间（“2026-10-24T08:00”、带秒），返回墙上时间的毫秒和是不是只有日期
+pub fn parseIso(s: []const u8) ?struct { ms: i64, date_only: bool } {
+    if (s.len < 10 or s[4] != '-' or s[7] != '-') return null;
+    const y = std.fmt.parseInt(i64, s[0..4], 10) catch return null;
+    const mo = std.fmt.parseInt(i64, s[5..7], 10) catch return null;
+    const d = std.fmt.parseInt(i64, s[8..10], 10) catch return null;
+    if (mo < 1 or mo > 12 or d < 1 or d > 31) return null;
+    var ms = daysFromCivil(y, mo, d) * day_ms;
+    if (s.len == 10) return .{ .ms = ms, .date_only = true };
+    if (s.len < 16 or (s[10] != 'T' and s[10] != ' ') or s[13] != ':') return null;
+    const h = std.fmt.parseInt(i64, s[11..13], 10) catch return null;
+    const mi = std.fmt.parseInt(i64, s[14..16], 10) catch return null;
+    ms += h * hour_ms + mi * minute_ms;
+    if (s.len >= 19 and s[16] == ':') ms += (std.fmt.parseInt(i64, s[17..19], 10) catch return null) * second_ms;
+    return .{ .ms = ms, .date_only = false };
+}
+
+/// 时间刻度的单位
+pub const TimeUnit = enum { second, minute, hour, day, week, month, year };
+
+const year_ms: i64 = 365 * day_ms;
+/// 可选的间隔：单位、几个单位一格、大约多少毫秒（同 d3 的 tickIntervals）
+const intervals = [_]struct { unit: TimeUnit, every: i64, ms: i64 }{
+    .{ .unit = .second, .every = 1, .ms = second_ms },
+    .{ .unit = .second, .every = 5, .ms = 5 * second_ms },
+    .{ .unit = .second, .every = 15, .ms = 15 * second_ms },
+    .{ .unit = .second, .every = 30, .ms = 30 * second_ms },
+    .{ .unit = .minute, .every = 1, .ms = minute_ms },
+    .{ .unit = .minute, .every = 5, .ms = 5 * minute_ms },
+    .{ .unit = .minute, .every = 15, .ms = 15 * minute_ms },
+    .{ .unit = .minute, .every = 30, .ms = 30 * minute_ms },
+    .{ .unit = .hour, .every = 1, .ms = hour_ms },
+    .{ .unit = .hour, .every = 3, .ms = 3 * hour_ms },
+    .{ .unit = .hour, .every = 6, .ms = 6 * hour_ms },
+    .{ .unit = .hour, .every = 12, .ms = 12 * hour_ms },
+    .{ .unit = .day, .every = 1, .ms = day_ms },
+    .{ .unit = .day, .every = 2, .ms = 2 * day_ms },
+    .{ .unit = .week, .every = 1, .ms = 7 * day_ms },
+    .{ .unit = .month, .every = 1, .ms = 30 * day_ms },
+    .{ .unit = .month, .every = 3, .ms = 90 * day_ms },
+    .{ .unit = .year, .every = 1, .ms = year_ms },
+};
+
+/// 这个单位的起点：月取 1 日 0 点、周取周日 0 点
+fn floorTime(t: i64, unit: TimeUnit) i64 {
+    const days = @divFloor(t, day_ms);
+    return switch (unit) {
+        .second => t - @mod(t, second_ms),
+        .minute => t - @mod(t, minute_ms),
+        .hour => t - @mod(t, hour_ms),
+        .day => days * day_ms,
+        // 1970-01-01 是周四
+        .week => (days - @mod(days + 4, 7)) * day_ms,
+        .month => blk: {
+            const c = civilFromDays(days);
+            break :blk daysFromCivil(c.year, c.month, 1) * day_ms;
+        },
+        .year => daysFromCivil(civilFromDays(days).year, 1, 1) * day_ms,
+    };
+}
+
+/// 往后数一个单位（按日历走：大小月都对）
+fn nextTime(t: i64, unit: TimeUnit) i64 {
+    return switch (unit) {
+        .second => t + second_ms,
+        .minute => t + minute_ms,
+        .hour => t + hour_ms,
+        .day => t + day_ms,
+        .week => t + 7 * day_ms,
+        .month, .year => blk: {
+            const days = @divFloor(t, day_ms);
+            const c = civilFromDays(days);
+            const rest = t - days * day_ms;
+            const n = if (unit == .month) daysFromCivil(c.year + @divFloor(c.month, 12), @mod(c.month, 12) + 1, c.day) else daysFromCivil(c.year + 1, c.month, c.day);
+            break :blk n * day_ms + rest;
+        },
+    };
+}
+
+/// 几个单位一格时按哪个字段取整：每 3 个月取 1、4、7、10 月，每 6 小时取 0、6、12、18 点
+fn timeField(t: i64, unit: TimeUnit) i64 {
+    const c = civilFromDays(@divFloor(t, day_ms));
+    return switch (unit) {
+        .second => @divFloor(@mod(t, minute_ms), second_ms),
+        .minute => @divFloor(@mod(t, hour_ms), minute_ms),
+        .hour => @divFloor(@mod(t, day_ms), hour_ms),
+        .day => c.day - 1,
+        .week => 0,
+        .month => c.month - 1,
+        .year => c.year,
+    };
+}
+
+/// [start, stop]（毫秒）之间约 count 个整齐的时间刻度：整秒、整分、整点、日、周日、月初、年初（同对面 timeTicks）
+pub fn timeTicks(a: std.mem.Allocator, start: i64, stop: i64, count: f64) ![]i64 {
+    if (stop < start) return &.{};
+    const target = @as(f64, @floatFromInt(stop - start)) / count;
+    var unit: TimeUnit = .second;
+    var every: i64 = 1;
+    var index: ?usize = null;
+    for (intervals, 0..) |iv, k| if (@as(f64, @floatFromInt(iv.ms)) > target) {
+        index = k;
+        break;
+    };
+    if (index) |k| {
+        if (k > 0) {
+            // 取与目标间隔之比更接近 1 的那一档
+            const before = intervals[k - 1];
+            const after = intervals[k];
+            const pick = if (target / @as(f64, @floatFromInt(before.ms)) < @as(f64, @floatFromInt(after.ms)) / target) before else after;
+            unit = pick.unit;
+            every = pick.every;
+        }
+    } else {
+        // 比一年还长：年份按“好看”的步长
+        unit = .year;
+        const yf: f64 = @floatFromInt(year_ms);
+        every = @max(1, @as(i64, @intFromFloat(tickIncrement(@as(f64, @floatFromInt(start)) / yf, @as(f64, @floatFromInt(stop)) / yf, count))));
+    }
+    var out: std.ArrayList(i64) = .empty;
+    var t = floorTime(start, unit);
+    while (t <= stop) : (t = nextTime(t, unit)) {
+        if (t >= start and @mod(timeField(t, unit), every) == 0) try out.append(a, t);
+    }
+    return out.items;
+}
+
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
@@ -193,6 +353,30 @@ test "刻度：好看的步长、小数步长没有浮点尾差、范围扩到�
     try testing.expectEqual(@as(f64, 50), niceStep(41));
     try testing.expectEqual(@as(f64, 4), tickCount(200, false));
     try testing.expectEqual(@as(f64, 6), tickCount(1000, true));
+}
+
+test "时间刻度：公历换算、ISO 解析；跨几个月是各月 1 日、一天之内是整点" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqual(@as(i64, 0), daysFromCivil(1970, 1, 1));
+    try testing.expectEqual(Civil{ .year = 2026, .month = 2, .day = 28 }, civilFromDays(daysFromCivil(2026, 3, 1) - 1));
+    const p = parseIso("2026-10-24T08:30").?;
+    try testing.expect(!p.date_only);
+    try testing.expectEqual(daysFromCivil(2026, 10, 24) * day_ms + 8 * hour_ms + 30 * minute_ms, p.ms);
+    try testing.expect(parseIso("2026-3-1") == null);
+    // 2026-03-01～2027-01-31，约 6 格（一格 56 天）：离 3 个月更近 → 4、7、10、1 月的 1 日；约 12 格 → 每月 1 日
+    const ticks = try timeTicks(a, parseIso("2026-03-01").?.ms, parseIso("2027-01-31").?.ms, 6);
+    try testing.expectEqual(@as(usize, 4), ticks.len);
+    try testing.expectEqual(Civil{ .year = 2026, .month = 4, .day = 1 }, civilFromDays(@divFloor(ticks[0], day_ms)));
+    try testing.expectEqual(Civil{ .year = 2027, .month = 1, .day = 1 }, civilFromDays(@divFloor(ticks[3], day_ms)));
+    const monthly = try timeTicks(a, parseIso("2026-03-01").?.ms, parseIso("2027-01-31").?.ms, 12);
+    try testing.expectEqual(Civil{ .year = 2026, .month = 3, .day = 1 }, civilFromDays(@divFloor(monthly[0], day_ms)));
+    try testing.expectEqual(@as(usize, 11), monthly.len);
+    const hours = try timeTicks(a, parseIso("2026-10-24T08:00").?.ms, parseIso("2026-10-24T20:00").?.ms, 6);
+    // 12 小时约 6 格（一格 2 小时）：离 3 小时更近 → 9、12、15、18 点
+    try testing.expectEqual(@as(usize, 4), hours.len);
+    try testing.expectEqual(@as(i64, 12), @divFloor(@mod(hours[1], day_ms), hour_ms));
 }
 
 test "堆叠与直方图分档：正负分开叠；档宽好看、最大值落在边界时不多一档" {

@@ -135,8 +135,8 @@ pub const Paint = union(enum) {
 
 pub const palette = [_]ui.Color{ .chart1, .chart2, .chart3, .chart4, .chart5, .chart6, .chart7, .chart8 };
 
-/// 图例里的一项
-pub const LegendItem = struct { label: []const u8, paint: Paint };
+/// 图例里的一项；opacity 是色块的不透明度（时间条图的计划轨道是系列色的 30%）
+pub const LegendItem = struct { label: []const u8, paint: Paint, opacity: f32 = 1 };
 
 /// 提示框的一行：名字、色块（null 时透明占位，各行的名字对齐）、格式化好的数值
 pub const TipRow = struct { label: []const u8, paint: ?Paint, value: []const u8 };
@@ -213,6 +213,7 @@ pub fn open(g: *Gui, label: []const u8, opts: Options, o: Props) Frame {
                 if (in.clicked != 0 and in.clicked == it.id()) opts.hidden.* ^= bit;
                 // 隐藏的系列：色块变空心（系列色的描边）
                 var sw = item.paint.fill();
+                if (item.opacity < 1) sw.raw.opacity = item.opacity;
                 if (off) sw = switch (item.paint) {
                     .token => |t| .{ .look = .{ .border = .{ .width = .sm, .color = t } } },
                     .rgba => |c| .{ .look = .{ .border = .{ .width = .sm } }, .raw = .{ .border_rgba = c } },
