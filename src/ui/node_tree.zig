@@ -19,6 +19,7 @@ pub const Div = props.Div;
 pub const Flags = props.Flags;
 const Cursor = @import("style/tokens.zig").Cursor;
 const Color = @import("style/tokens.zig").Color;
+const Layer = @import("style/tokens.zig").Layer;
 const Size = @import("style/tokens.zig").Size;
 
 /// 节点不可用：组件按状态设的（`setDisabled`）或者属性里写的（`input.disabled`）
@@ -175,6 +176,8 @@ pub const Input = struct {
     /// 指针这一帧刚按下（不在滚动条上）和按到的节点连同祖先的 id（上一帧的树，从里到外）：浮层判断点在了外面用（`pressedOutside`）
     press_started: bool = false,
     press_path: []const u64 = &.{},
+    /// 按到的节点所在的层（模态对话框不把按在更高一层上的——顶层的通知——当成点在外面，见 `pressedAbove`）
+    press_layer: Layer = .unset,
     /// 这一帧按的方向键（右 / 下是 +1）：组件自己响应的用（菜单的触发器上 ↓ / ↑ 打开）；焦点在导航范围里移动由内核做
     arrow: [2]i2 = .{ 0, 0 },
     /// 焦点是这一帧按方向键移过来的（单选组：方向键移到哪个就选哪个，Tab 进来不选，同原生 radio）
@@ -570,6 +573,13 @@ pub const Core = struct {
         if (!ui.input.press_started) return false;
         for (ui.input.press_path) |p| for (ids) |id| if (p == id) return false;
         return true;
+    }
+
+    /// 这一帧按在了比 layer 更高的层上（模态对话框开着时点顶层的通知：不算点在对话框外面，
+    /// 同 vue-tsx-pro 把通知区域移进最上面的模态）
+    pub fn pressedAbove(ui: *const Core, layer: Layer) bool {
+        ui.unmemoizable();
+        return ui.input.press_started and @backingInt(ui.input.press_layer) > @backingInt(layer);
     }
 
     /// 这一帧已经建了的节点（从后往前找：刚建的触发器很快就找到）：弹层给触发器标上展开状态用
