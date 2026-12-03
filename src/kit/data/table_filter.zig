@@ -48,7 +48,8 @@ pub fn valueText(g: *kit.Gui, value: anytype) []const u8 {
         .bool => if (value) "true" else "false",
         .int, .float => g.fmt("{d}", .{value}),
         .@"enum" => @tagName(value),
-        else => @compileError("此类型无法作为列筛选值：" ++ @typeName(T)),
+        // 不认识的类型（结构、切片……）不参与筛选
+        else => "",
     };
 }
 

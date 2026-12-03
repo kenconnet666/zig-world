@@ -49,63 +49,48 @@ fn deadlineBadge(g: *kit.Gui, due: []const u8) void {
 }
 
 const State = struct { active: usize = 0, open: bool = false };
+/// 示例状态按固定的 key 存：单元格回调里的编号按钮也要打开抽屉
+const state_key = 0xD7A0_1E7A;
 
-/// 一行里的一格：整行可点（只是鼠标的捷径，键盘用编号按钮）；正在看的一行品牌色浅底，第一格起始边一条 3px 的竖线
-fn rowCell(g: *kit.Gui, s: *State, i: usize, first: bool, o: kit.table.Cell.Props) @typeInfo(@TypeOf(kit.table.tableCell)).@"fn".return_type.? {
-    var p = o;
-    const active = s.open and s.active == i;
-    p.input.cursor = .pointer;
-    p.input.focus_on_press = .off;
-    if (active) p.look.background = .accent_soft;
-    const c = g.tableCell(p);
-    if (c.el.response().clicked) {
-        s.active = i;
-        s.open = true;
+/// 自定义单元格：编号是链接按钮（键盘的入口）、状态和时限是徽标；其余列照常是文字
+fn cell(g: *kit.Gui, p: *const Project, f: @import("std").meta.FieldEnum(Project)) bool {
+    switch (f) {
+        .code => if (g.button(p.code, .{ .size = .sm, .variant = .link }).clicked) {
+            const s = g.state(State, state_key, .{});
+            for (&projects, 0..) |*x, i| if (x == p) {
+                s.active = i;
+            };
+            s.open = true;
+        },
+        .status => statusBadge(g, p.status),
+        .due => deadlineBadge(g, p.due),
+        else => return false,
     }
-    if (active and first) g.flex(.{ .layout = .{ .position = .absolute, .inset = .{ .left = .none, .top = .none, .bottom = .none } }, .look = .{ .background = .accent }, .raw = .{ .width_px = 3 } }).end();
-    return c;
+    return true;
 }
 
 pub fn demo(g: *kit.Gui) void {
-    const s = g.state(State, g.core.scopeId(0), .{});
+    const s = g.state(State, state_key, .{});
     {
-        const tb = g.table(.{ .columns = 6, .density = .compact });
-        defer tb.end();
-        for ([_][]const u8{ "编号", "名称", "责任团队", "状态", "预计年节省", "当前环节时限" }) |h| g.tableHeaderCell(h, .{});
-        for (projects, 0..) |p, i| {
-            _ = g.core.key(@as(u64, i));
-            {
-                const c = rowCell(g, s, i, true, .{});
-                defer c.end();
-                if (g.button(p.code, .{ .size = .sm, .variant = .link }).clicked) {
-                    s.active = i;
-                    s.open = true;
-                }
-            }
-            {
-                const c = rowCell(g, s, i, false, .{});
-                defer c.end();
-                _ = g.text(p.name, .{});
-            }
-            {
-                const c = rowCell(g, s, i, false, .{});
-                defer c.end();
-                _ = g.text(p.team, .{});
-            }
-            {
-                const c = rowCell(g, s, i, false, .{});
-                defer c.end();
-                statusBadge(g, p.status);
-            }
-            {
-                const c = rowCell(g, s, i, false, .{ .layout = .{ .justify = .end } });
-                defer c.end();
-                _ = g.text(p.saving, .{ .text = .{ .tabular = .on } });
-            }
-            const c = rowCell(g, s, i, false, .{});
-            defer c.end();
-            deadlineBadge(g, p.due);
-        }
+        // 正在看的一行：打开时是它、关着时没有（同对面 activeKey={open ? active : null}）；点一行就打开它
+        var current: ?usize = if (s.open) s.active else null;
+        _ = g.dataTable(Project, "项目", &projects, .{
+            .columns = .{
+                .code = .{ .title = "编号", .min_width_px = 150 },
+                .name = .{ .title = "名称", .min_width_px = 240 },
+                .team = .{ .title = "责任团队", .min_width_px = 140 },
+                .status = .{ .title = "状态", .min_width_px = 120 },
+                .saving = .{ .title = "预计年节省", .min_width_px = 140, .alignment = .end },
+                .due = .{ .title = "当前环节时限", .min_width_px = 150 },
+            },
+            .active = &current,
+            .render_cell = cell,
+            .row_height = 32,
+        });
+        if (current) |i| if (!s.open or i != s.active) {
+            s.active = i;
+            s.open = true;
+        };
     }
     const p = projects[s.active];
     var d = g.drawer(p.name, &s.open, .{ .size = .sm, .description = g.core.fmt("{s} · {s}", .{ p.code, p.team }) }) orelse return;

@@ -32,6 +32,8 @@ pub const Part = enum {
     /// 当前行起始边的竖线
     active_edge,
     cell,
+    /// 给了 render_cell 时，没自己画的格子里的文字（格子变成容器）
+    cell_text,
     empty,
     pub const component = "data_table";
 };
@@ -101,6 +103,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .spacer_after = spacer,
         .row = .{ .layout = .{ .direction = .row }, .a11y = .{ .role = .row }, .states = .{ .hover = .{ .background = .fill_hover } } },
         .cell = .{ .layout = .{ .padding = .{ .x = .sm } }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .role = .cell } },
+        .cell_text = .{ .layout = .{ .min_width = .none }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .hidden = .on } },
         // 主从视图里正在看的一行：起始边一条 3px 的强调色竖线（同对面 activeEdge 的 inset 3px 阴影，不占排版）
         .active_edge = .{
             .layout = .{ .position = .absolute, .inset = .{ .left = .none, .top = .none, .bottom = .none } },
@@ -150,6 +153,9 @@ fn columnSize(comptime T: type, col: Column) ui.KitDiv {
 
 pub const CellChange = @import("table_edit.zig").Change;
 
+/// 行的色调：整行浅色底（导入校验的错误行、即将超期的行）
+pub const RowTone = enum { info, success, warning, danger };
+
 /// 按行类型生成的组件
 pub fn Table(comptime Row: type) type {
     return struct {
@@ -167,6 +173,10 @@ pub fn Table(comptime Row: type) type {
             column_widths: ?*ColumnWidths(Row) = null,
             /// 主从视图里正在看的一行（rows 里的下标）：整行品牌色浅底、起始边一条竖线、读屏 current；点一行就把它设成这一行
             active: ?*?usize = null,
+            /// 行的色调：整行浅色底、悬停深一档；当前行的品牌色压过它
+            row_tone: ?*const fn (*const Row) ?RowTone = null,
+            /// 自定义单元格（同 ColumnTable）：在格子作用域里运行，返回 true 表示内容已经画了，false 时照常显示文字
+            render_cell: ?*const fn (*Gui, *const Row, std.meta.FieldEnum(Row)) bool = null,
         };
         pub const docs = .{
             .columns = "列定义：行类型的每个字段一个可空的 Column",
@@ -179,6 +189,8 @@ pub fn Table(comptime Row: type) type {
             .viewport = "表体最大可见高度，逻辑像素，默认 560",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
             .active = "主从视图里正在看的一行（rows 里的下标）：整行品牌色浅底、起始边一条竖线、读屏念当前项；点一行就把它设成这一行（打开详情抽屉），只是鼠标的捷径：行里要有键盘能到的入口",
+            .render_cell = "在格内绘制组件（状态徽标、链接按钮），返回 true 时采用该内容；读屏名称、排序和筛选仍用列的显示文字；可编辑的列不走它",
+            .row_tone = "行的色调（info / success / warning / danger）：导入校验的错误行、即将超期的行整行着浅色底，悬停深一档；返回 null 不着色",
         };
         pub const sub = .{
             .filter_trigger = @import("../base/button.zig"),
@@ -349,6 +361,13 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
             .raw = .{ .height_px = row_height },
             .a11y = .{ .position_in_set = @intCast(@min(i +| 2, std.math.maxInt(i32))), .size_of_set = logical_rows },
         };
+        // 行的色调：整行浅色底、悬停深一档（同对面 dataTableRowToneStyles）
+        if (m.row_tone) |tone_of| if (tone_of(r)) |tone| switch (tone) {
+            inline else => |tn| {
+                row_div.look.background = @field(ui.Color, @tagName(tn) ++ "_soft");
+                row_div.states.hover.background = @field(ui.Color, @tagName(tn) ++ "_soft_hover");
+            },
+        };
         // 主从视图：整行可点（打开这一行的详情）；正在看的一行品牌色浅底（悬停深一档）、读屏 current
         if (m.active != null) {
             row_div.input = .{ .cursor = .pointer, .focus_on_press = .off };
@@ -372,7 +391,24 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
             if (@field(columns, name)) |col| {
                 _ = g.key(@backingInt(@field(F, name)));
                 const shown = displayText(g, @field(r, name), col);
-                if (editable) edit.cell(g, row, r, i, @field(F, name), col, shown, columnSize(@FieldType(Row, name), col)) else row.leafWith(.cell, shown, &columnSize(@FieldType(Row, name), col));
+                if (editable) {
+                    edit.cell(g, row, r, i, @field(F, name), col, shown, columnSize(@FieldType(Row, name), col));
+                } else if (m.render_cell) |draw| {
+                    // 格子变成容器（读屏名称仍是显示文字），里面放调用方的内容；没画就放文字
+                    var box = columnSize(@FieldType(Row, name), col);
+                    box.layout.direction = .row;
+                    box.layout.align_items = .center;
+                    box.layout.gap = .xs;
+                    // 容器里的内容按列的对齐放（数字靠结束边）
+                    box.layout.justify = switch (box.text.@"align") {
+                        .end => .end,
+                        .center => .center,
+                        else => .start,
+                    };
+                    const cell = row.childWith(.cell, shown, &box);
+                    defer cell.close();
+                    if (!draw(g, r, @field(F, name))) cell.leaf(.cell_text, shown);
+                } else row.leafWith(.cell, shown, &columnSize(@FieldType(Row, name), col));
             }
         }
     }
@@ -418,6 +454,61 @@ test "数据表当前行：点一行设成当前行，整行品牌色浅底、�
     const sorted = try h.all(.{ .component = "data_table", .part = "row" });
     try t.expectEqual(ui.Color.accent_soft, sorted[1].node.props.look.background);
     try t.expectEqual(ui.Color.unset, sorted[0].node.props.look.background);
+}
+
+test "数据表自定义单元格：render_cell 给状态列画徽标，其余列照常是文字；格子的读屏名称仍是显示文字" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, status: []const u8 };
+    const Cells = struct {
+        fn render(g: *Gui, r: *const R, f: std.meta.FieldEnum(R)) bool {
+            if (f != .status) return false;
+            _ = g.badge(r.status, .{ .tone = .success });
+            return true;
+        }
+    };
+    const D = struct {
+        rows: []const R,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.dataTable(R, "项目", d.rows, .{ .columns = .{ .id = .{ .title = "编号" }, .status = .{ .title = "状态" } }, .render_cell = Cells.render });
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    const data = [_]R{ .{ .id = 7, .status = "已完成" } };
+    var d: D = .{ .rows = &data };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 300 });
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "badge", .part = "root", .text = "已完成" }));
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "data_table", .part = "cell_text", .text = "7" }));
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "data_table", .part = "cell", .text = "已完成" }));
+}
+
+test "数据表行色调：row_tone 给整行着浅色底、悬停深一档" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, estimate: ?u32 };
+    const Tone = struct {
+        fn of(r: *const R) ?RowTone {
+            return if (r.estimate == null) .danger else null;
+        }
+    };
+    const D = struct {
+        rows: []const R,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.dataTable(R, "台账", d.rows, .{ .columns = .{ .id = .{ .title = "编号" }, .estimate = .{ .title = "估算" } }, .row_tone = Tone.of });
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    const data = [_]R{ .{ .id = 1, .estimate = 3 }, .{ .id = 2, .estimate = null } };
+    var d: D = .{ .rows = &data };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 300 });
+    try h.frame();
+    const rows = try h.all(.{ .component = "data_table", .part = "row" });
+    try t.expectEqual(ui.Color.unset, rows[0].node.props.look.background);
+    try t.expectEqual(ui.Color.danger_soft, rows[1].node.props.look.background);
+    try t.expectEqual(ui.Color.danger_soft_hover, rows[1].node.props.states.hover.background);
 }
 
 test "数据表：虚拟滚到末行、缩短和原地改值，表头与数据列保持同宽" {
@@ -855,6 +946,8 @@ pub fn displayText(g: *Gui, v: anytype, col: Column) []const u8 {
     return if (col.format) |format| format(g, raw) else raw;
 }
 
+/// 单元格的文字：文字、数字、枚举、布尔、可空；别的类型（结构、切片……）是空串——行类型里可以有这种字段（详情里的记录），
+/// 不配列就不显示，配了列就用 render_cell 自己画；它们也不参与排序和筛选
 pub fn cellText(g: *Gui, v: anytype) []const u8 {
     const T = @TypeOf(v);
     if (T == []const u8 or T == []u8) return v;
@@ -863,7 +956,7 @@ pub fn cellText(g: *Gui, v: anytype) []const u8 {
         .@"enum" => @tagName(v),
         .bool => if (v) "是" else "否",
         .optional => if (v) |value| cellText(g, value) else "—",
-        else => @compileError("数据表不会显示 " ++ @typeName(T)),
+        else => "",
     };
 }
 
@@ -926,6 +1019,7 @@ pub fn compare(a: anytype, b: @TypeOf(a)) std.math.Order {
         .optional => if (a) |left| (if (b) |right| compare(left, right) else .lt) else (if (b == null) .eq else .gt),
         .@"enum" => std.math.order(@backingInt(a), @backingInt(b)),
         .bool => std.math.order(@intFromBool(a), @intFromBool(b)),
-        else => @compileError("不能按 " ++ @typeName(T) ++ " 排序"),
+        // 不认识的类型不参与排序：都算相等，保留原序
+        else => .eq,
     };
 }
