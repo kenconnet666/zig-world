@@ -418,7 +418,9 @@ const Diff = struct {
                 try c.err.print("这一页在 vue-tsx-pro 没有对应的页，用 --url 或 --ref 给\n", .{});
                 return error.NoReference;
             };
-            const file = try c.arena.print("{s}.ref.png", .{a.out[0 .. std.mem.findLast(u8, a.out, ".png") orelse a.out.len]});
+            // 脚本在 vue-tsx-pro 的目录里跑：相对路径先按这边的当前目录变成绝对路径（不然图写进对面的仓库、这边读不到）
+            const rel = try c.arena.print("{s}.ref.png", .{a.out[0 .. std.mem.findLast(u8, a.out, ".png") orelse a.out.len]});
+            const file = if (std.Io.Dir.path.isAbsolute(rel)) rel else try std.Io.Dir.path.join(c.arena, &.{ try std.Io.Dir.cwd().realPathFileAlloc(c.io, ".", c.arena), rel });
             const script = try c.arena.print("{s}/scripts/docs/shot.mjs", .{a.vue_root});
             const r = try std.process.run(c.gpa, c.io, .{ .argv = &.{
                 "node",
