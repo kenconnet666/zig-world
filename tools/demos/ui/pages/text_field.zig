@@ -2,7 +2,7 @@
 //!
 //! 和对面故意不同（记下）：值是调用方的 `std.ArrayList(u8)`，返回值的 changed / committed 代替 onUpdate / onSearch。
 //! 暂时不同（等组件做好再补）：“手机号、身份证号、银行卡号”（format）、“统一定制”两节；
-//! 注册表单里的密码框（显示 / 隐藏）和字数计数；Textarea 的拖动调高；搜索结果用的 List；键盘说明表。
+//! 注册表单里的密码框（显示 / 隐藏）和字数计数；Textarea 的拖动调高；搜索结果用的 List。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
@@ -24,6 +24,9 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "图标、前后缀、清空与字数", "`icon` / `icon_end` 放在框的两头，`prefix` / `suffix` 是不算在值里的固定文字，`clearable` 有内容时显示清空按钮。Field 的 `err` 让框标红并显示错误。自己做的输入组件用 `characterCount` 显示字数，超出上限时变成危险色。", @import("text_field/adornments.zig"));
         }
     }
+    site.keyboard(g, null, &.{
+        .{ "Enter", "搜索框：立即触发 committed（不等停手）" },
+    });
     site.apiHeading(g);
     site.propsTable(g, kit.text_field, "TextField / SearchField");
     site.propsTable(g, kit.textarea, "Textarea");

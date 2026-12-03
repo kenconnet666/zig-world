@@ -2,7 +2,7 @@
 //!
 //! 和对面故意不同（记下）：作用域写法（`g.tabs` 返回作用域，标签、面板是它的方法），值是任意类型；
 //! 订单列表用简单的行（对面是 ItemList）。
-//! 暂时不同（等组件做好再补）：“多页签：关闭、新建、拖动与全部标签页”一节；浅色底一节的 manual 激活；键盘说明表；下划线的滑动动画。
+//! 暂时不同（等组件做好再补）：“多页签：关闭、新建、拖动与全部标签页”一节；浅色底一节的 manual 激活；下划线的滑动动画；键盘表里没有 manual、Delete 关闭、Alt + 方向键挪动这几行（还没做）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
@@ -22,6 +22,11 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "竖排", "`orientation = .vertical`：标签在左、内容在右，键盘改用 ↑↓。设置页这类分组多、标签文字长的场景。", @import("tabs/vertical.zig"));
         }
     }
+    site.keyboard(g, null, &.{
+        .{ "Tab", "标签栏只占一个 Tab 位置（停在当前标签上），再按 Tab 进入面板" },
+        .{ "→ / ←", "移到下一个 / 上一个标签并切换（竖排时用 ↓ / ↑），到头后循环" },
+        .{ "Home / End", "移到第一个 / 最后一个标签" },
+    });
     site.apiHeading(g);
     site.propsTable(g, kit.tabs, "Tabs");
 }

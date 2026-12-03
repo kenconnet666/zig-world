@@ -2,8 +2,7 @@
 //!
 //! 和对面故意不同（记下）：组的写法是 Zig 的（复选组每项绑自己的 bool、单选组绑 `*T`，没有 items / toOption / name）；
 //! 没有原生 input 和表单提交，“必选与出错”用按钮代替 submit。
-//! 暂时不同（等组件做好再补）：开关的轨道里放图标、loading（云端同步那一行）；“统一定制”一节（等 Slider、Rating、ToggleGroup）；
-//! 键盘说明表（KeyboardReference）。
+//! 暂时不同（等组件做好再补）：开关的轨道里放图标、loading（云端同步那一行）；“统一定制”一节（等 Slider、Rating、ToggleGroup）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
@@ -26,6 +25,11 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "必选与出错", "提交时才检查：Field 的 `required` 标出必填，`err` 让整组标红并显示错误；单个复选框（同意条款）同样包在 Field 里显示错误。", @import("checkbox/validation.zig"));
         }
     }
+    site.keyboard(g, "角色、勾选状态和键盘由界面内核给（对面是原生 input）；样式自己画。", &.{
+        .{ "Space", "复选框、开关：切换勾选" },
+        .{ "↓ / → / ↑ / ←", "单选组里：移到下一个 / 上一个选项并选中，到头绕回（整组一个 Tab 位置）" },
+        .{ "Tab", "复选框、开关各占一个 Tab 位置；单选组只停在已选（或第一个）选项上" },
+    });
     site.apiHeading(g);
     site.propsTable(g, kit.choice, "Checkbox / Radio / Switch");
     site.propsTable(g, kit.choice.Group, "CheckboxGroup / RadioGroup");

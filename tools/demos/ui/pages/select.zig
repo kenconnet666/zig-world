@@ -3,7 +3,7 @@
 //! 和对面故意不同（记下）：值是任意类型的指针、选项是 `kit.ListOption(T)`（对面是字符串值加 toOption）；
 //! 没有“原生下拉框”一节（NativeSelect 是浏览器和手机的系统列表，桌面端没有对应的）。
 //! 暂时不同（等组件做好再补）：“多选的标签”一节的工单标签（creatable）、标签移除的淡出、
-//! 自定义选项内容（负责人的头像）、“异步加载与自定义显示”“远程搜索与分页”两节、拼音匹配、键盘说明表；
+//! 自定义选项内容（负责人的头像）、“异步加载与自定义显示”“远程搜索与分页”两节、拼音匹配；
 //! “单选与多选”的网格最小宽用 item_md（14rem，对面 13rem）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
@@ -25,6 +25,17 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "图标、外观与状态", "`icon`、`variant`、`size`、`radius` 与其他输入框同一套。只读时能聚焦、能看到已选的内容，不能打开、不能清空；Field 上的 `required`、`readonly`、`disabled`、`err` 都交给里面的 Select。", @import("select/appearance.zig"));
         }
     }
+    site.keyboard(g, "焦点一直留在触发框上（可搜索时在搜索框里）；读屏靠选项的选中状态，没有 aria-activedescendant。", &.{
+        .{ "↓ / Enter / Space", "关闭时：打开列表，高亮已选的项（没有时是第一项）" },
+        .{ "↑", "关闭时：打开列表并高亮最后一项" },
+        .{ "字母键", "关闭时（单选）：直接选中下一个以它开头的项；打开时移动高亮" },
+        .{ "↓ / ↑", "打开时：移动高亮" },
+        .{ "Home / End / PageUp / PageDown", "打开时：移到第一项、最后一项，或按一屏移动" },
+        .{ "Enter / Space", "打开时：选中高亮的项；单选随后关闭，多选切换勾选" },
+        .{ "Esc / Tab", "关闭列表；焦点一直在触发框上" },
+        .{ "Backspace", "多选：移除最后一个已选项（触发框上，或空的搜索框里）" },
+        .{ "输入（searchable）", "打开时焦点在搜索框里：输入过滤选项，↑↓、Enter 同上，Esc 关闭并回到触发框" },
+    });
     site.apiHeading(g);
     site.propsTable(g, kit.select, "Select");
 }

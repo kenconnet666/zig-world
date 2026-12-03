@@ -3,7 +3,7 @@
 //! 和对面故意不同（记下）：触发器先建、浮层按它的返回值开关（立即模式），不是把属性展开到触发器上（没有 mergeProps）；
 //! 提示里放快捷键用 `tooltipScope`。
 //! 暂时不同（等组件做好再补）：“自己算位置”一节（computePlacement 的可视化演示）；
-//! 分享链接的输入框只读（等 TextField 按对面重写）；资料卡的链接写在段落里跟着文字折行（等段落里的链接）；键盘说明表。
+//! 分享链接的输入框只读（等 TextField 按对面重写）；资料卡的链接写在段落里跟着文字折行（等段落里的链接）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
@@ -25,6 +25,11 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "显示的时机", "Tooltip 的 `delay` 是指针停多久才显示（默认 0.5 秒），工具栏这类连续的按钮可以设成 0；`disabled` 时只有触发器。HoverCard 的 `delay` / `close_delay` 分别控制打开与离开后关闭的等待。", @import("popover/timing.zig"));
         }
     }
+    site.keyboard(g, "焦点离开 HoverCard 的触发器与卡片时卡片关闭；Tooltip 不可交互，焦点不会进入提示。", &.{
+        .{ "Enter / Space", "Popover 的触发器：打开或关闭；打开后焦点移到第一个可聚焦元素（写了 autofocus 的优先）" },
+        .{ "Tab", "聚焦 Tooltip 的触发器时立即显示提示；聚焦 HoverCard 的触发器时打开卡片，再按 Tab 进入卡片" },
+        .{ "Esc", "关闭弹出层或隐藏提示；Popover 关闭后焦点回到触发器" },
+    });
     site.apiHeading(g);
     site.propsTable(g, kit.popover, "Popover");
     site.propsTable(g, kit.tooltip, "Tooltip");
