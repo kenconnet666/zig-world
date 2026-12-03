@@ -95,8 +95,10 @@ pub fn build(b: *std.Build) void {
     _ = c.run("run-window-log", c.exe("window-log", c.module("tools/demos/window_log.zig", &.{imp("platform", platform)})), "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）", .{});
 
     const text_lib = c.lib("text", "src/text/root.zig", &.{}, "只跑文字的测试（字体解析与字素分段）");
+    // 用例字体按仓库根目录的相对路径读（third_party/harfbuzz-shape-tests）
     text_lib.tests.setCwd(b.path("."));
     const text = text_lib.module;
+    _ = c.run("test-shape", c.exe("test-shape", c.module("tools/test_shape.zig", &.{imp("text", text)})), "整形验收：逐条跑 HarfBuzz 的 7126 条用例（-- --group in-house / --filter 字体名 / --failures 文件 / --show N）", .{ .cwd_root = true });
 
     // ─── gpu：图形接口层（现在只有 Vulkan 1.4） ───
     const gpu = c.lib("gpu", "src/gpu/root.zig", &.{ imp("platform", platform), imp("core", core) }, "只跑图形层的测试").module;

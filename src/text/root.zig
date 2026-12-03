@@ -7,6 +7,10 @@ pub const Metrics = @import("metrics.zig").Metrics;
 pub const HMetrics = @import("metrics.zig").HMetrics;
 pub const Cmap = @import("cmap.zig").Cmap;
 pub const name = @import("name.zig");
+/// 字形名（post 表、CFF 的 charset）
+pub const GlyphNames = @import("glyph_names.zig").GlyphNames;
+/// 文字整形（码点 → 字形和位置）
+pub const shape = @import("shape/root.zig");
 pub const Glyf = @import("glyf.zig").Glyf;
 pub const GlyfInstance = @import("glyf.zig").Instance;
 pub const variation = @import("variation.zig");
@@ -30,6 +34,8 @@ test {
     _ = @import("metrics.zig");
     _ = @import("cmap.zig");
     _ = name;
+    _ = @import("glyph_names.zig");
+    _ = shape;
     _ = @import("glyf.zig");
     _ = library;
     _ = variation;
