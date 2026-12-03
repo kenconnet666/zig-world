@@ -32,7 +32,7 @@ pub const Part = enum {
 
 /// 字号档位；inherit 跟着上下文
 pub const Size = enum { inherit, xs, sm, md, lg, xl, xxl, xxxl };
-pub const Weight = enum { inherit, regular, medium, semibold, bold };
+pub const Weight = enum { inherit, light, regular, medium, semibold, bold };
 /// 色调（同 vue-tsx-pro TextTone）；inherit 跟着上下文
 pub const Tone = enum { inherit, neutral, muted, accent, danger, success, warning, info };
 pub const Align = enum { inherit, start, center, end };

@@ -5031,6 +5031,9 @@
           "weight": null,
           "tone": null,
           "align": null,
+          "truncate": null,
+          "line_clamp": null,
+          "wrap": null,
           "layout": {
             "width": "unset",
             "height": "unset",
@@ -36580,6 +36583,9 @@
             "weight": null,
             "tone": null,
             "align": null,
+            "truncate": null,
+            "line_clamp": null,
+            "wrap": null,
             "layout": {
               "width": "unset",
               "height": "unset",
@@ -62941,6 +62947,7 @@
     "style.tokens.Weight": {
       "enum": [
         "unset",
+        "light",
         "regular",
         "medium",
         "semibold",
@@ -93279,6 +93286,7 @@
     "base.text.Weight": {
       "enum": [
         "inherit",
+        "light",
         "regular",
         "medium",
         "semibold",
@@ -100604,6 +100612,41 @@
           "anyOf": [
             {
               "$ref": "#/$defs/base.text.Align"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "truncate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "line_clamp": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/style.tokens.WrapStyle"
             },
             {
               "type": "null"

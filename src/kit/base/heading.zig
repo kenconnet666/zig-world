@@ -5,8 +5,9 @@
 //!   _ = g.heading(2, "收货地址", .{ .size = .lg });
 //!
 //! 级别要连续，不要为了字号跳级（字号用 size 改）。
-//! 和 vue-tsx-pro 的不同：级别是参数（vue-tsx-pro 是六个组件，因为它们是不同的 HTML 元素）；没有锚点链接（桌面上没有地址栏）；
-//! 大字号收紧字距、balance 换行等文字整形做好再接。
+//! 外观同对面：紧凑行高、默认 semibold、换行默认 balance（各行长度均衡）、大字号收紧字距；truncate / line_clamp / wrap 同 Text。
+//! 和 vue-tsx-pro 的不同：级别是参数（vue-tsx-pro 是六个组件，因为它们是不同的 HTML 元素）；
+//! 没有锚点链接 anchor（自己定的：桌面上没有地址栏可复制，本页目录已经能跳到各节）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -24,6 +25,9 @@ pub const Own = struct {
     weight: ?text.Weight = null,
     tone: ?text.Tone = null,
     @"align": ?text.Align = null,
+    truncate: ?bool = null,
+    line_clamp: ?u8 = null,
+    wrap: ?ui.WrapStyle = null,
 };
 
 pub const docs = .{
@@ -31,13 +35,16 @@ pub const docs = .{
     .weight = "字重，默认 semibold",
     .tone = "色调；不写时继承",
     .@"align" = "水平对齐；不写时继承",
+    .truncate = "单行省略",
+    .line_clamp = "最多显示几行，超出的省略（同 Text）",
+    .wrap = "换行方式，默认 balance（各行长度均衡）；同 Text 的 wrap",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .level } } };
 pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
-    .base = .{ .root = .{ .text = .{ .line_height = .tight }, .a11y = .{ .role = .heading } } },
+    .base = .{ .root = .{ .text = .{ .line_height = .tight, .wrap_style = .balance }, .a11y = .{ .role = .heading } } },
     .variants = .{
         .size = ui.axisTable(Part, .root, "text", "size", text.Size),
         .weight = ui.axisTable(Part, .root, "text", "weight", text.Weight),
@@ -66,7 +73,10 @@ pub fn heading(g: *Gui, comptime level: u3, s: []const u8, o: Props) ui.Response
     };
     const el = g.open(@This(), s, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
     // 级别给读屏（按级别跳）和本页目录（收集 2、3 级）
-    const d: ui.KitDiv = .{ .a11y = .{ .level = comptime ui.Level.of(level) } };
+    var d: ui.KitDiv = .{ .a11y = .{ .level = comptime ui.Level.of(level) } };
+    if (m.truncate) |on| d.text.truncate = if (on) .on else .off;
+    if (m.line_clamp) |n| d.text.line_clamp = n;
+    if (m.wrap) |w| d.text.wrap_style = w;
     el.patchRoot(&d);
     el.close();
     return el.response();

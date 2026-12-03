@@ -18,7 +18,7 @@ pub fn demo(g: *kit.Gui) void {
     {
         const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });
         defer col.end();
-        inline for (.{ .regular, .medium, .semibold, .bold }) |weight| {
+        inline for (.{ .light, .regular, .medium, .semibold, .bold }) |weight| {
             const row = g.flex(.{ .layout = .{ .align_items = .baseline, .gap = .md } });
             defer row.end();
             _ = g.text(@tagName(weight), .{ .size = .xs, .tone = .muted, .raw = .{ .width_em = 5 }, .layout = .{ .shrink = .off } });
