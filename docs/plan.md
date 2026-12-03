@@ -288,7 +288,8 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
   顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（2026-12-01：
   N1～N5 完成，见 design/navigation.md）→ 组件库。
-- 已定（用户 2026-12-02）：当前这轮（行内排版接整形、整形提速）做完后整理整个仓库：`src/core`、`src/hot`、`src/kernel`、`src/math`
-  合成一个核心包，其他包依赖它；`src/gfx2d` 和 `src/ui` 也合成一个包；整理文件、文件夹层级、函数命名，合并重复的函数和代码文件。
+- 已做（用户 2026-12-02 定，2026-12-03 做完）：整理整个仓库——core / hot / kernel / math 合成核心包 `core`，gfx2d 并进 `ui`；
+  manifold 分 boolean / geometry / mesh，ui 分 text / frame / overlay（`core.zig` 改名 `node_tree.zig`）；重复的函数合并
+  （双向 L2 重排、下拉面板尺寸、高亮移动、列表骨架行、字段状态继承）；函数名统一成驼峰。
 - 已做（用户 2026-12-02 同意提议）：行内排版（`ui/text/inline_flow.zig`）接整形——各文字条目拼成一段，按 UAX #14 找断点、按双向层级重排每行的片段，
   宽度用 `TextBackend.advances_fn`（可选，没给的退回逐码点量宽）给的整段前进；可编辑文字的光标定位也用整行的前进。
