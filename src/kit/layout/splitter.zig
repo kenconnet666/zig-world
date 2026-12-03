@@ -60,6 +60,8 @@ pub const Own = struct {
     collapse_control: ?CollapseControl = null,
     /// 分隔条的读屏名称，默认“调整分栏”
     label: ?[]const u8 = null,
+    /// 两栏各自滚动（默认）；false 时栏不滚动、内容铺满（套分栏、自己管滚动的内容）
+    scroll: ?bool = null,
 };
 
 pub const docs = .{
@@ -71,6 +73,7 @@ pub const docs = .{
     .collapsed = "可收起的那一侧收着：调用方存着，组件按按钮、Enter、拖动改它",
     .collapse_control = "收起由谁管：button 分隔条中间的小按钮（默认）；external 外面的控件，收起时分隔条也不显示",
     .label = "分隔条的读屏名称，默认“调整分栏”",
+    .scroll = "两栏各自滚动，默认 true；false 时栏不滚动、内容铺满（套分栏、自己管滚动的内容，如 Workbench）",
 };
 
 pub const managed = .{ .handle = .{ .a11y = .{ .role, .label, .value_text } } };
@@ -140,6 +143,8 @@ pub const Splitter = struct {
     max: f32,
     open: ?ui.El(Self) = null,
     scroll: ?ui.Scope(scroll_area) = null,
+    /// 栏里套滚动区域（scroll 参数）
+    scrolls: bool = true,
     built_track: bool = false,
 
     /// 开始一栏：之后写的内容放进这一栏（各自滚动），到下一个 pane 或 end 为止。收起的那一栏返回 false
@@ -164,7 +169,7 @@ pub const Splitter = struct {
             },
         };
         sp.open = p;
-        sp.scroll = scroll_area.scrollArea(g, sp.el.sub(.scroll, .{ .axis = .both }));
+        if (sp.scrolls) sp.scroll = scroll_area.scrollArea(g, sp.el.sub(.scroll, .{ .axis = .both }));
         return true;
     }
 
@@ -307,6 +312,7 @@ pub fn splitter(g: *Gui, size: *f32, o: Props) Splitter {
         .label = m.label orelse g.t(.splitter_resize),
         .min = min,
         .max = max,
+        .scrolls = m.scroll orelse true,
     };
 }
 
