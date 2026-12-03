@@ -137,6 +137,8 @@ pub const Rotate = enum(u4) { unset, none, quarter, half, three_quarters };
 pub const Color = enum(u8) {
     unset,
     transparent,
+    /// 这个节点的文字色（同 CSS 的 currentColor）：底色、边框写它就跟着文字色走（列表的圆点）；写在文字色上就是继承
+    current,
     background,
     surface,
     surface_alt,

@@ -162,7 +162,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
         const has_parent = node.parent != node_tree.no_parent;
-        fg[i] = if (node.props.raw.foreground_rgba) |c| c else if (look.foreground != .unset) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
+        fg[i] = if (node.props.raw.foreground_rgba) |c| c else if (look.foreground != .unset and look.foreground != .current) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
         // 进入效果：第一次画到时从 0 开始，所有效果都带淡入
         const m = node.props.motion;
         enter[i] = if (o.reduced_motion or m.enter == .unset or m.enter == .none) 1 else core.motion.enterProgress(core.gpa, node.id, o.now, motion.durationSeconds(if (m.duration == .unset) .normal else m.duration), if (m.easing == .unset) .enter else m.easing);
@@ -377,8 +377,8 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         // 底色和边框
         const l = arranged.layouts[i];
         const bw = @max(@max(l.border.left, l.border.right), @max(l.border.top, l.border.bottom));
-        const bg = node.props.raw.background_rgba orelse shown(core, o, node, .background, o.palette.get(look.background));
-        const bc = node.props.raw.border_rgba orelse shown(core, o, node, .border, o.palette.get(look.border.color));
+        const bg = node.props.raw.background_rgba orelse shown(core, o, node, .background, colorOf(o, look.background, fg[i]));
+        const bc = node.props.raw.border_rgba orelse shown(core, o, node, .border, colorOf(o, look.border.color, fg[i]));
         const all_sides = switch (look.border.sides) {
             .unset, .all => true,
             else => false,
@@ -702,6 +702,11 @@ fn gradientFill(g: props.Gradient, alpha: f32) gfx2d.Fill {
     };
 }
 
+/// 颜色 token 的取值：current 是这个节点的文字色（同 CSS 的 currentColor）
+fn colorOf(o: PaintOptions, c: t.Color, fg: values.Rgba) values.Rgba {
+    return if (c == .current) fg else o.palette.get(c);
+}
+
 /// sRGB RGBA → 画布的线性颜色，乘上继承的不透明度
 fn color(rgba: values.Rgba, alpha: f32) gfx2d.Color {
     const a: f32 = @floatFromInt(rgba & 0xFF);
@@ -858,6 +863,37 @@ test "颜色过渡：悬停后底色在 120 ms 里从白缓到品牌色；减少
     try std.testing.expect(!c.motion.animating);
     // 减少动效：离开悬停立刻是白色
     try std.testing.expectEqual(white, try Frame.run(&c, &canvas, &m, backend, false, 1.3, true));
+}
+
+test "颜色 current：底色跟着节点的文字色（自己写的或继承来的）" {
+    const gpa = std.testing.allocator;
+    var c: Core = .init(gpa);
+    defer c.deinit();
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    const m: values.Metrics = .{};
+    c.beginFrame(.{});
+    const p: TestHover.Props = .{};
+    const parts = c.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{});
+    const outer = c.open(TestHover, "outer", &p, parts);
+    outer.patchRoot(&.{ .look = .{ .background = .current, .foreground = .danger_text } });
+    const inner = c.open(TestHover, "inner", &p, parts);
+    inner.patchRoot(&.{ .look = .{ .background = .current } });
+    inner.close();
+    outer.close();
+    // 对照：直接写同一个颜色的底色
+    const ref = c.open(TestHover, "ref", &p, parts);
+    ref.patchRoot(&.{ .look = .{ .background = .danger_text } });
+    ref.close();
+    c.endFrame();
+    const r = try arrange_mod.arrange(&c, .{ .width = 200, .height = 200 }, &m, FixedText.backend);
+    canvas.begin(200, 200);
+    try paint(&c, r, &canvas, .{ .metrics = &m, .text = FixedText.backend });
+    const prims = canvas.prims.items;
+    try std.testing.expectEqual(@as(usize, 3), prims.len);
+    try std.testing.expectEqual(prims[2].color, prims[0].color);
+    // 里面的没写文字色：继承外面的，底色也是它
+    try std.testing.expectEqual(prims[2].color, prims[1].color);
 }
 
 /// 测试用：带缩放进入效果的盒子

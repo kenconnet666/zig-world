@@ -347,6 +347,8 @@ pub const Raw = struct {
     height_em: ?f32 = null,
     /// 左外边距（当前字号的倍数，可以是负的：滑块往左挪半个、中心对准取值）：写了就盖过左外边距
     margin_left_em: ?f32 = null,
+    /// 上外边距（当前字号的倍数：列表里的图标下移 0.2em 和第一行文字对齐）：写了就盖过上外边距
+    margin_top_em: ?f32 = null,
     /// 左右外边距（当前字号的倍数，可以是负的：输入框里的小按钮各负 0.25em）：写了就盖过左右的外边距（margin_left_em 再盖左边）
     margin_x_em: ?f32 = null,
     /// 宽是父级内容宽的百分之几（0～100：进度条的着色部分）：写了就盖过 layout.width

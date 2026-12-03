@@ -29,6 +29,8 @@ pub const Palette = std.enums.EnumArray(t.Color, Rgba);
 pub const light_palette: Palette = .init(.{
     .unset = 0,
     .transparent = 0,
+    // 绘制时换成节点的文字色，这里的值不用
+    .current = 0,
     .background = rgb(0xf9f9fb),
     .surface = rgb(0xffffff),
     .surface_alt = rgb(0xf4f4f7),
@@ -105,6 +107,7 @@ pub const light_palette: Palette = .init(.{
 pub const dark_palette: Palette = .init(.{
     .unset = 0,
     .transparent = 0,
+    .current = 0,
     .background = rgb(0x111113),
     .surface = rgb(0x18191b),
     .surface_alt = rgb(0x18191b),
