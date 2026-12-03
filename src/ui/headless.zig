@@ -119,7 +119,7 @@ pub const Found = struct {
     }
 };
 
-pub const Key = enum { tab, shift_tab, enter, ctrl_enter, f2, space, left, right, alt_left, alt_right, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down, context_menu };
+pub const Key = enum { tab, shift_tab, enter, ctrl_enter, f2, f8, space, left, right, alt_left, alt_right, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down, context_menu };
 
 pub const Options = struct {
     /// 视口（物理像素）
@@ -151,6 +151,8 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         input: node_tree.Input = .{},
         /// 模拟的时钟（秒）：不自己走，`advance` 拨动；每帧作为 `Input.time` 交给界面
         time: f64 = 0,
+        /// 模拟的窗口是不是活动窗口（切到后台时设 false）：每帧作为 `Input.window_active` 交给界面
+        window_active: bool = true,
 
         const Self = @This();
 
@@ -163,7 +165,9 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         }
 
         /// 跑一帧（键盘输入只在这一帧有效）
-        pub fn frameWith(h: *Self, keys: Interaction.Keys) !void {
+        pub fn frameWith(h: *Self, keys_in: Interaction.Keys) !void {
+            var keys = keys_in;
+            keys.window_active = h.window_active;
             h.input = h.interaction.next(h.core(), h.arranged, h.pointer, keys, h.time);
             h.pointer.was_down = h.pointer.down;
             h.pointer.scroll = 0;
@@ -329,7 +333,8 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .shift_tab => .{ .tab = -1 },
                 .enter => .{ .enter = true },
                 .ctrl_enter => .{ .enter = true, .ctrl = true },
-                .f2 => .{ .rename = true },
+                .f2 => .{ .rename = true, .function_key = 2 },
+                .f8 => .{ .function_key = 8 },
                 .space => unreachable,
                 // ←→ 同时是焦点导航和编辑键（同宿主）
                 .left => .{ .arrow = .{ -1, 0 }, .edits = &.{.{ .key = .left }} },

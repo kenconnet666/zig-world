@@ -17,7 +17,8 @@
 //!
 //! 和 vue-tsx-pro 的不同：操作是一个按钮的文字（action），点了哪条在 g.toaster 的返回值里；onClose 是控制器里的事件队列（nextClosed）；
 //! 没有 promise（调用方先 loading、完成后用同一个 key 换成结果）。key 最长 32 字节。
-//! 未做（记下）：叠成一摘（stack）、横向滑动关闭、F8 跳到通知区域、关闭后焦点交给相邻的通知、页面切到后台时暂停、模态打开时移进模态。
+//! F8 跳到通知区域；关掉焦点所在的一条后焦点交给相邻的，最后一条关掉后回到进入区域之前的位置；窗口切到后台（失焦、最小化）时暂停。
+//! 未做（记下）：叠成一摘（stack）、横向滑动关闭、模态打开时移进模态。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -88,8 +89,10 @@ pub const Toaster = struct {
     seq: Id = 0,
     /// 默认显示时长（秒）
     duration: f32 = 5,
-    /// 计时暂停中（指针在通知上、焦点在里面）
+    /// 计时暂停中（指针在通知上、焦点在里面、窗口切到后台）
     paused: bool = false,
+    /// 进入通知区域之前焦点所在的节点：最后一条被关掉后焦点回到这里
+    outside_focus: u64 = 0,
     /// 上一次计时的时刻
     last_time: ?f64 = null,
 
@@ -394,6 +397,11 @@ pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
         else => false,
     };
     var hovered = false;
+    // F8 跳到通知区域（同对面、Radix Toast；输入框里也能用）
+    if (in.function_key == 8 and items.len > first) g.core.focusFirstIn(el.id());
+    // 这一帧各项的 id（显示顺序）、有没有在离场；焦点所在的那条被用户关掉时把焦点交给相邻的
+    const shown = g.core.arena().alloc(struct { id: u64, closing: bool }, items.len - first) catch @panic("OOM");
+    var handoff: ?usize = null;
     // 新通知靠近所在的边：在顶部时最新的在最上面
     for (0..items.len - first) |k| {
         const i = if (from_top) items.len - 1 - k else first + k;
@@ -401,6 +409,11 @@ pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
         _ = g.core.key(r.id);
         const it = el.child(.item, "");
         defer it.close();
+        const was_closing = r.closing;
+        defer shown[k] = .{ .id = it.id(), .closing = r.closing };
+        defer if (!was_closing and r.closing and in.focused != 0 and it.contains(in.focused)) {
+            handoff = k;
+        };
         if (r.closing) {
             // 离场：先淡出，同时高度收起（从开始离场时的高度收到 0）
             const since: f32 = if (r.closing_at) |c| @floatCast(in.time - c) else 0;
@@ -444,12 +457,77 @@ pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
             if (p[0] >= rect[0] and p[0] < rect[0] + rect[2] and p[1] >= rect[1] and p[1] < rect[1] + rect[3]) hovered = true;
         }
     }
-    // 指针停在通知上、焦点在区域里：暂停计时
-    t.paused = hovered or (in.focused != 0 and el.contains(in.focused));
+    // 焦点在区域外时记下它：最后一条关掉后还回去（同对面 outsideFocus）。通知建完了才看得出在不在里面
+    const focus_inside = in.focused != 0 and el.contains(in.focused);
+    if (in.focused != 0 and !focus_inside) t.outside_focus = in.focused;
+    // 关掉了焦点所在的那条：交给相邻的（后面的，没有就前面的），都没有就回到进入区域之前的位置（同对面 focusAfterRemoval）
+    if (handoff) |h| {
+        var next: ?u64 = null;
+        for (shown[h + 1 ..]) |s| if (!s.closing) {
+            next = s.id;
+            break;
+        };
+        if (next == null) {
+            var k = h;
+            while (k > 0) {
+                k -= 1;
+                if (!shown[k].closing) {
+                    next = shown[k].id;
+                    break;
+                }
+            }
+        }
+        if (next) |id| g.core.focusFirstIn(id) else if (t.outside_focus != 0) g.core.requestFocus(t.outside_focus);
+    }
+    // 指针停在通知上、焦点在区域里、窗口切到后台：暂停计时
+    t.paused = hovered or focus_inside or !in.window_active;
     return out;
 }
 
 // ───────────── 测试 ─────────────
+
+test "通知：F8 跳进通知区域；Esc 关掉一条后焦点交给相邻的，最后一条关掉后回到进来之前的地方；窗口切到后台时暂停" {
+    const B = struct {
+        t: *Toaster,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{});
+            defer col.end();
+            _ = g.button("保存", .{});
+            _ = g.toaster(d.t, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var t: Toaster = .init(std.testing.allocator, .{});
+    defer t.deinit();
+    var d: B = .{ .t = &t };
+    var h = ui.Harness(Gui, *B).init(&g, &d, B.build, .{ .width = 800, .height = 600 });
+    const tst = std.testing;
+    _ = t.show(.{ .title = "第一条", .action = "撤销" });
+    _ = t.show(.{ .title = "第二条", .action = "重试" });
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "保存" });
+    const save = (try h.get(.{ .component = "button", .text = "保存" })).id();
+    // 窗口切到后台：暂停
+    h.window_active = false;
+    try h.frame();
+    try tst.expect(t.paused);
+    h.window_active = true;
+    try h.frame();
+    try tst.expect(!t.paused);
+    // F8：焦点进到通知区域（第一条的第一个按钮）
+    try h.press(.f8);
+    try h.frame();
+    try tst.expectEqual((try h.get(.{ .component = "button", .text = "撤销" })).id(), h.input.focused);
+    // Esc 关掉第一条：焦点到第二条
+    try h.press(.escape);
+    try h.frame();
+    try tst.expectEqual((try h.get(.{ .component = "button", .text = "重试" })).id(), h.input.focused);
+    // 再 Esc 关掉第二条：焦点回到“保存”
+    try h.press(.escape);
+    try h.frame();
+    try tst.expectEqual(save, h.input.focused);
+}
 
 test "通知：贴着视口右下角；5 秒后到时关闭并离场移除；指针停在上面暂停；同一个 key 只有一条；操作按钮在返回值里；max 限制条数" {
     const B = struct {

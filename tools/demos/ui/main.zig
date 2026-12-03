@@ -401,6 +401,9 @@ pub fn main(init: std.process.Init) !void {
     var last_size = w.size();
     var running = true;
     var shift_held = false;
+    // 窗口有没有键盘焦点、是不是最小化了：合起来是 Input.window_active（通知切到后台时暂停计时）
+    var window_focused = true;
+    var window_minimized = false;
     var ime_input: ImeInput = .{};
     var pending_events: []const platform.Event = &.{};
     while (running) {
@@ -422,8 +425,15 @@ pub fn main(init: std.process.Init) !void {
             // 快捷键（命令面板的 Ctrl+K）：带 Ctrl / Alt 的字母、数字键另记一份，编辑键照常交给输入框
             if (e == .key and e.key.pressed and (e.key.modifiers.ctrl or e.key.modifiers.alt)) if (hotkeyChar(e.key.key)) |c|
                 try hotkeys.append(gpa, .{ .key = c, .ctrl = e.key.modifiers.ctrl, .shift = e.key.modifiers.shift, .alt = e.key.modifiers.alt });
+            // 功能键（F1～F24）：全局键用（F8 跳到通知区域）；F2、Shift+F10 下面另有处理
+            if (e == .key and e.key.pressed) {
+                const n = @intFromEnum(e.key.key);
+                if (n >= @intFromEnum(platform.Key.f1) and n <= @intFromEnum(platform.Key.f24)) keys.function_key = @intCast(n - @intFromEnum(platform.Key.f1) + 1);
+            }
             switch (e) {
                 .close_requested => running = false,
+                .focused => |f| window_focused = f,
+                .status_changed => |st| window_minimized = st.minimized,
                 .key => |k| if (k.key == .shift_left or k.key == .shift_right) {
                     // Shift 按着：Shift+点击扩展选区
                     shift_held = k.pressed;
@@ -576,6 +586,7 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         keys.shift = shift_held;
+        keys.window_active = window_focused and !window_minimized;
         keys.hotkeys = hotkeys.items;
         if (hold) |hp| if (frame_count >= 5) {
             pointer.x = hp[0] * w.scaleFactor();

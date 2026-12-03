@@ -134,6 +134,10 @@ pub const Input = struct {
     alt: bool = false,
     /// 这一帧在它上面松开了中键的可交互节点（0 是没有）：标签页中键关闭
     middle_clicked: u64 = 0,
+    /// 这一帧按的功能键（1～24 是 F1～F24，0 是没有）：通知区域的 F8
+    function_key: u8 = 0,
+    /// 窗口是活动窗口（有键盘焦点、没有最小化）：通知在窗口切到后台时暂停计时（同网页 document.hidden）
+    window_active: bool = true,
     /// 这一帧按的带 Ctrl / Alt 的字母、数字键（快捷键：命令面板的 Ctrl+K），用 `Core.hotkey` 问
     hotkeys: []const Hotkey = &.{},
     /// 同一目标上的指针连击次数（1 单击、2 双击、3 三击；键盘和读屏激活是 0）：输入框双击选词、三击全选
