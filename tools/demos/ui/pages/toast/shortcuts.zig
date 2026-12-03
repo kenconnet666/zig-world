@@ -1,4 +1,4 @@
-// 快捷方法；同一个 key 只留一条（连点保存不会堆一摘）；先 loading、完成后原地换成结果；关闭事件里有原因
+// 快捷方法；同一个 key 只留一条（连点保存不会堆一摞）；先 loading、完成后原地换成结果；关闭事件里有原因
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("shortcuts.zig");

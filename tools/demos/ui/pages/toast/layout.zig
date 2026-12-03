@@ -1,4 +1,4 @@
-// 这个示例自己的控制器与显示区域：位置、条数、剩余时间条这些设置不影响页面上别的示例
+// 这个示例自己的控制器与显示区域：位置、条数、叠放、剩余时间条这些设置不影响页面上别的示例
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("layout.zig");
@@ -23,6 +23,7 @@ const samples = [_]struct { kit.toast.Tone, []const u8 }{
 const State = struct {
     toaster: kit.Toaster,
     placement: Placement = .top_end,
+    stack: bool = true,
     progress: bool = true,
     max: u32 = 3,
     count: u32 = 0,
@@ -47,7 +48,12 @@ pub fn demo(g: *kit.Gui) void {
         defer f.end();
         _ = g.select("最多同时显示", &s.max, &limits, .{});
     }
-    _ = g.switch_("剩余时间条", &s.progress, .{});
+    {
+        const row = g.flex(.{ .layout = .{ .gap = .lg, .wrap = .on } });
+        defer row.end();
+        _ = g.switch_("叠成一摞", &s.stack, .{});
+        _ = g.switch_("剩余时间条", &s.progress, .{});
+    }
     {
         const row = g.flex(.{ .layout = .{ .gap = .sm, .wrap = .on } });
         defer row.end();
@@ -58,5 +64,5 @@ pub fn demo(g: *kit.Gui) void {
         }
         if (g.button("全部关闭", .{ .variant = .soft, .tone = .neutral }).clicked) s.toaster.dismiss(null);
     }
-    _ = g.toaster(&s.toaster, .{ .placement = s.placement, .progress = s.progress, .max = s.max });
+    _ = g.toaster(&s.toaster, .{ .placement = s.placement, .stack = s.stack, .progress = s.progress, .max = s.max });
 }
