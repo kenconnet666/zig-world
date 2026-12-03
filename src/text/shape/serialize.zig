@@ -37,6 +37,9 @@ pub fn write(w: *std.Io.Writer, gpa: std.mem.Allocator, buf: *const Buffer, font
             const fl = info.mask & GlyphFlags.defined;
             if (fl != 0) try w.print("#{X}", .{fl});
         }
+        if (o.extents) {
+            if (font.extents(info.codepoint)) |e| try w.print("<{d},{d},{d},{d}>", .{ e.x_bearing, e.y_bearing, e.width, e.height });
+        }
         if (!o.advances) {
             x +|= p.x_advance;
             y +|= p.y_advance;

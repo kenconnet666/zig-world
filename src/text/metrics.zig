@@ -82,12 +82,15 @@ pub const HMetrics = struct {
     num_glyphs: u16,
 
     pub fn init(f: *const sfnt.Font, num_glyphs: u16) Error!HMetrics {
-        const hhea = try f.requireTable(tag("hhea"));
-        const long_count = try read(u16, hhea, 34);
+        return initTables(try f.requireTable(tag("hhea")), try f.requireTable(tag("hmtx")), num_glyphs);
+    }
+
+    /// 从 hhea + hmtx 或结构相同的 vhea + vmtx 建（竖排时是前进高度和上侧距）
+    pub fn initTables(hea: []const u8, mtx: []const u8, num_glyphs: u16) Error!HMetrics {
+        const long_count = try read(u16, hea, 34);
         if (long_count == 0) return error.Malformed;
-        const hmtx = try f.requireTable(tag("hmtx"));
-        if (hmtx.len < @as(usize, long_count) * 4) return error.Malformed;
-        return .{ .hmtx = hmtx, .long_count = long_count, .num_glyphs = num_glyphs };
+        if (mtx.len < @as(usize, long_count) * 4) return error.Malformed;
+        return .{ .hmtx = mtx, .long_count = long_count, .num_glyphs = num_glyphs };
     }
 
     /// 前进宽度（字体单位）

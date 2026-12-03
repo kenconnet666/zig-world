@@ -12,6 +12,7 @@ const Font = @import("font.zig").Font;
 const normalize = @import("normalize.zig");
 const layout = @import("layout/common.zig");
 const GlyphFlags = @import("info.zig").GlyphFlags;
+const ot_tags = @import("ot_tags.zig");
 
 pub const max_bits = 8;
 pub const max_value: u32 = (1 << max_bits) - 1;
@@ -288,18 +289,15 @@ pub const Builder = struct {
 
     /// 选脚本和语言系统（同 hb_ot_shape_langsys_t::init）
     fn selectLangSys(b: *Builder) void {
-        var script_tags: [3]Tag = undefined;
-        const sn = scriptTags(b.props.script orelse 0, &script_tags);
-        var lang_tags: [3]Tag = undefined;
-        const ln = languageTags(b.props.language, &lang_tags);
+        const ot = ot_tags.fromScriptAndLanguage(b.props.script, b.props.language);
         for (0..2) |ti| {
             const tb = b.table(ti);
-            const r = selectScript(tb, script_tags[0..sn]);
+            const r = selectScript(tb, ot.scripts[0..ot.script_count]);
             b.script_index[ti] = r.index;
             b.chosen_script[ti] = r.tag;
             b.found_script[ti] = r.found;
             const s = tb.script(r.index);
-            b.language_index[ti] = for (lang_tags[0..ln]) |lt| {
+            b.language_index[ti] = for (ot.languages[0..ot.language_count]) |lt| {
                 if (s.findLangSys(lt)) |i| break i;
             } else s.findLangSys(tag("dflt")) orelse layout.not_found;
         }
@@ -545,67 +543,6 @@ fn collectFeatures(b: *Builder, user_features: anytype) Allocator.Error!void {
     if (b.shaper.override_features) |f| try f(b);
 }
 
-/// 脚本 → OpenType 脚本标签（新的印度系标签 dev3 / dev2 在前，再是旧标签），同 hb_ot_all_tags_from_script
-fn scriptTags(script: Tag, out: *[3]Tag) usize {
-    if (script == 0) return 0;
-    var n: usize = 0;
-    const new: Tag = switch (script) {
-        tag("Beng") => tag("bng2"),
-        tag("Deva") => tag("dev2"),
-        tag("Gujr") => tag("gjr2"),
-        tag("Guru") => tag("gur2"),
-        tag("Knda") => tag("knd2"),
-        tag("Mlym") => tag("mlm2"),
-        tag("Orya") => tag("ory2"),
-        tag("Taml") => tag("tml2"),
-        tag("Telu") => tag("tel2"),
-        tag("Mymr") => tag("mym2"),
-        else => 0,
-    };
-    if (new != 0) {
-        if (new != tag("mym2")) {
-            out[n] = (new & 0xFFFFFF00) | '3';
-            n += 1;
-        }
-        out[n] = new;
-        n += 1;
-    }
-    const old: Tag = switch (script) {
-        tag("Zmth") => tag("math"),
-        tag("Hira"), tag("Hrkt") => tag("kana"),
-        tag("Laoo") => tag("lao "),
-        tag("Yiii") => tag("yi  "),
-        tag("Nkoo") => tag("nko "),
-        tag("Vaii") => tag("vai "),
-        else => script | 0x20000000,
-    };
-    out[n] = old;
-    return n + 1;
-}
-
-/// 语言（BCP 47）→ OpenType 语言标签。现在只做私用子标签 -hbot-xxxx 和三字母代码大写；
-/// HarfBuzz 的完整对照表（hb-ot-tag-table.hh）在后面由 gen 工具生成
-fn languageTags(language: ?[]const u8, out: *[3]Tag) usize {
-    const lang = language orelse return 0;
-    if (std.mem.indexOf(u8, lang, "-hbot")) |at| {
-        var s = lang[at + 5 ..];
-        if (s.len > 0 and s[0] == '-') s = s[1..];
-        var t: [4]u8 = @splat(' ');
-        var i: usize = 0;
-        while (i < 4 and i < s.len and std.ascii.isAlphanumeric(s[i])) : (i += 1) t[i] = std.ascii.toUpper(s[i]);
-        if (i == 0) return 0;
-        out[0] = std.mem.readInt(u32, &t, .big);
-        return 1;
-    }
-    const first = std.mem.indexOfScalar(u8, lang, '-') orelse lang.len;
-    if (first == 3) {
-        var t: [4]u8 = .{ std.ascii.toUpper(lang[0]), std.ascii.toUpper(lang[1]), std.ascii.toUpper(lang[2]), ' ' };
-        out[0] = std.mem.readInt(u32, &t, .big);
-        return 1;
-    }
-    return 0;
-}
-
 fn selectScript(tb: layout.LayoutTable, script_tags: []const Tag) struct { index: u16, tag: Tag, found: bool } {
     for (script_tags) |t| if (tb.findScript(t)) |i| return .{ .index = i, .tag = t, .found = true };
     for ([_]Tag{ tag("DFLT"), tag("dflt"), tag("latn") }) |t| {
@@ -614,13 +551,7 @@ fn selectScript(tb: layout.LayoutTable, script_tags: []const Tag) struct { index
     return .{ .index = layout.not_found, .tag = 0, .found = false };
 }
 
-test "计划：脚本标签和位数" {
-    const t = std.testing;
-    var out: [3]Tag = undefined;
-    try t.expectEqual(@as(usize, 3), scriptTags(tag("Deva"), &out));
-    try t.expectEqual(tag("dev3"), out[0]);
-    try t.expectEqual(tag("deva"), out[2]);
-    try t.expectEqual(@as(usize, 1), scriptTags(tag("Latn"), &out));
-    try t.expectEqual(tag("latn"), out[0]);
-    try t.expectEqual(@as(u32, 8), bitStorage(255));
+test "计划：特性的位数" {
+    try std.testing.expectEqual(@as(u32, 8), bitStorage(255));
+    try std.testing.expectEqual(@as(u32, 1), bitStorage(1));
 }

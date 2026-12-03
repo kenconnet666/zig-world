@@ -158,6 +158,7 @@ pub fn build(b: *std.Build) void {
     c.run("gen-vk", c.exe("gen-vk", gen_vk), "从 third_party/vulkan/vk.xml 重新生成 src/gpu/vulkan/vk.zig", .{ .cwd_root = true }).addArgs(&.{ "third_party/vulkan/vk.xml", "src/gpu/vulkan/vk.zig" });
     // ─── tools/gen/icons：lucide 的 SVG → src/kit/base/lucide.zig（生成结果进仓库；版本跟 vue-tsx-pro 用的 @lucide/icons 一致） ───
     _ = c.run("gen-unicode", c.exe("gen-unicode", c.module("tools/gen/unicode.zig", &.{})), "从 UCD 重新生成扩展字素簇属性表", .{ .cwd_root = true });
+    _ = c.run("gen-langtags", c.exe("gen-langtags", c.module("tools/gen/langtags.zig", &.{})), "从 HarfBuzz 的 hb-ot-tag-table.hh 重新生成语言标签对照表（src/text/shape/lang_tags.zig）", .{ .cwd_root = true });
 
     const gen_icons = c.lib("gen-icons", "tools/gen/icons.zig", &.{}, "只跑图标生成器的测试").module;
     const lucide_dir = b.option([]const u8, "lucide", "lucide 仓库 icons 目录（默认 C:/code/refs/lucide-1.69.0/icons）") orelse "C:/code/refs/lucide-1.69.0/icons";

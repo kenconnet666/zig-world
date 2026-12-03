@@ -251,7 +251,7 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
         } else if (std.mem.eql(u8, name, "--show-flags")) {
             c.out.flags = true;
         } else if (std.mem.eql(u8, name, "--show-extents")) {
-            c.unsupported = "--show-extents (glyph extents)";
+            c.out.extents = true;
         } else if (std.mem.eql(u8, name, "--font-size")) {
             var it = std.mem.splitScalar(u8, value, ',');
             const x = try std.fmt.parseInt(i32, it.next() orelse "", 10);

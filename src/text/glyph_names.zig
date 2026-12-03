@@ -22,20 +22,23 @@ pub const GlyphNames = struct {
         cff: struct { sids: []u16, strings: Index },
     } = .none,
 
+    /// 先看 post（格式 1 / 2），没有名字再看 CFF 的 charset（同 HarfBuzz 的顺序）
     pub fn init(gpa: std.mem.Allocator, f: *const sfnt.Font) (Error || error{OutOfMemory})!GlyphNames {
+        if (try f.table(sfnt.tag("post"))) |post| {
+            switch (read(u32, post, 0) catch 0) {
+                0x00010000 => return .{ .source = .mac_standard },
+                0x00020000 => if (initPost2(gpa, post)) |n| return n else |e| switch (e) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => {},
+                },
+                else => {},
+            }
+        }
         if (f.hasCff()) if (try f.table(sfnt.tag("CFF "))) |cff| return initCff(gpa, cff) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return .{},
         };
-        const post = (try f.table(sfnt.tag("post"))) orelse return .{};
-        return switch (try read(u32, post, 0)) {
-            0x00010000 => .{ .source = .mac_standard },
-            0x00020000 => initPost2(gpa, post) catch |e| switch (e) {
-                error.OutOfMemory => error.OutOfMemory,
-                else => .{},
-            },
-            else => .{},
-        };
+        return .{};
     }
 
     pub fn deinit(n: *GlyphNames, gpa: std.mem.Allocator) void {
@@ -98,6 +101,8 @@ pub const GlyphNames = struct {
         while (try it.next()) |entry| switch (entry.op) {
             15 => charset_offset = @intCast(@max(entry.operand, 0)),
             17 => charstrings_offset = @intCast(@max(entry.operand, 0)),
+            // ROS：CID 字体的 charset 是 CID 不是字符串号，没有字形名
+            1230 => return .{},
             else => {},
         };
         const charstrings = try Index.parse(cff, charstrings_offset orelse return error.Malformed);

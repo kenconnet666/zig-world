@@ -34,6 +34,7 @@ pub const plan_mod = @import("plan.zig");
 pub const Plan = plan_mod.Plan;
 const apply = @import("layout/apply.zig");
 const gpos = @import("layout/gpos.zig");
+const fallback = @import("fallback.zig");
 
 /// 一个特性设置：标签、值、作用的簇范围（[start, end)，默认全部）
 pub const Feature = struct {
@@ -179,6 +180,8 @@ const Context = struct {
         c.rotateChars();
         try normalize.normalize(c.buf, c.font, &c.plan.shaper.normalize);
         c.setupMasks();
+        // 要回退摆放标记时先把组合类换成位置类（还是码点时做）
+        if (c.plan.fallback_mark_positioning) fallback.recategorizeMarks(c.buf);
         for (c.buf.infos()) |*i| i.codepoint = i.normalizerGlyph();
         c.substituteStart();
         try apply.applyTable(c.plan, c.font, c.buf, .gsub);
@@ -366,7 +369,15 @@ const Context = struct {
         b.clearPositions();
         if (b.direction.horizontal()) {
             for (b.infos(), b.positions()) |i, *pos| pos.x_advance = c.font.hAdvance(i.codepoint);
+        } else {
+            for (b.infos(), b.positions()) |i, *pos| {
+                pos.y_advance = c.font.vAdvance(i.codepoint);
+                const o = c.font.vOrigin(i.codepoint);
+                pos.x_offset -|= o.x;
+                pos.y_offset -|= o.y;
+            }
         }
+        if (b.scratch.space_fallback) fallback.spaces(c.font, b);
         // 字体没有 GPOS 时，顺向清零标记宽度时把标记往回挪一个前进，悬在前一个字形上；逆向不挪，反转后就悬在后一个上
         const adjust = p.adjust_mark_positioning_when_zeroing and b.direction.forward();
         gpos.positionStart(b);
@@ -375,6 +386,7 @@ const Context = struct {
         if (p.zero_marks and p.shaper.zero_width_marks == .by_gdef_late) zeroMarkWidthsByGdef(b, adjust);
         c.zeroWidthDefaultIgnorables();
         gpos.positionFinishOffsets(b);
+        if (p.fallback_mark_positioning) fallback.positionMarks(p, c.font, b, adjust);
     }
 
     fn zeroWidthDefaultIgnorables(c: *Context) void {
@@ -503,5 +515,7 @@ test {
     _ = buffer_mod;
     _ = normalize;
     _ = plan_mod;
+    _ = fallback;
+    _ = @import("ot_tags.zig");
     _ = @import("layout/common.zig");
 }
