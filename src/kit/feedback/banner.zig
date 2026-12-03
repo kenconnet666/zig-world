@@ -12,7 +12,7 @@
 //! 标题中等字重、和正文在同一段里折行；操作区中等字重。图标按色调选（同 Alert）。
 //! 读屏：页面加载时就在的横幅不播报（off，默认）；运行中才出现的用 polite / assertive（同 Alert）。
 //!
-//! 关闭同 Alert：点了先淡出，淡完那一帧 `closed` 为真；焦点在里面的交给相邻元素（feedback/dismiss.zig）。
+//! 关闭同 Alert：点了先淡出，淡完那一帧 `closed` 为真；焦点在里面的交给相邻元素（motion/dismiss.zig）。
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法（同 Alert），操作区用 `b.action()` 开；关闭是淡完那一帧的 `closed`（对面是 onClose）。
 const std = @import("std");
@@ -21,7 +21,7 @@ const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const badge = @import("../base/badge.zig");
 const alert_mod = @import("alert.zig");
-const dismiss = @import("dismiss.zig");
+const dismiss = @import("../motion/dismiss.zig");
 
 pub const Part = enum {
     root,

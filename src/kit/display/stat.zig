@@ -21,7 +21,7 @@ const Gui = kit.Gui;
 const animated = @import("animated_number.zig");
 const icon_mod = @import("../base/icon.zig");
 const skeleton = @import("../feedback/skeleton.zig");
-const delayed_loading = @import("../feedback/delayed_loading.zig");
+const delayed_loading = @import("../motion/delayed_loading.zig");
 
 pub const Part = enum {
     root,

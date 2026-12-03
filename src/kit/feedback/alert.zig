@@ -11,7 +11,7 @@
 //! 图标和第一行文字对齐；标题中等字重、说明是正文色；关闭按钮的悬停底色取提示条的文字色。
 //! 读屏：页面加载时就在的提示不播报（off，默认）；操作后才出现的用 polite（role status）或 assertive（role alert）。
 //!
-//! 关闭同对面：点了先淡出（120 ms），淡完那一帧 `closed` 为真、调用方移除它；焦点在里面的交给相邻的元素（feedback/dismiss.zig）。
+//! 关闭同对面：点了先淡出（120 ms），淡完那一帧 `closed` 为真、调用方移除它；焦点在里面的交给相邻的元素（motion/dismiss.zig）。
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法，额外内容写在作用域里、操作区用 `a.action()` 开；关闭是淡完那一帧的 `closed`（对面是 onClose）。
 //! 贴着页面顶部的通栏通知用 Banner（feedback/banner.zig）。
@@ -21,7 +21,7 @@ const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const badge = @import("../base/badge.zig");
 const icon_mod = @import("../base/icon.zig");
-const dismiss = @import("dismiss.zig");
+const dismiss = @import("../motion/dismiss.zig");
 
 pub const Part = enum {
     root,
