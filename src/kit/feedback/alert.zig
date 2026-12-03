@@ -94,7 +94,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
         .size = ui.axisTable(Part, .root, "text", "size", Size),
     },
-    .compound = &badge.status_compounds(Part, Look, .root, null),
+    .compound = &badge.statusCompounds(Part, Look, .root, null),
 };
 
 const Self = @This();

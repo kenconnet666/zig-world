@@ -450,7 +450,7 @@ const Affected = struct {
     kind: enum { intrinsic_min, min_or_max_content_min, auto_or_max_content_min, auto_min, max_content_min, intrinsic_max, max_content_alike_max, all },
     basis: ?f32 = null,
 
-    fn test_(s: Affected, t: GridTrack) bool {
+    fn covers(s: Affected, t: GridTrack) bool {
         return switch (s.kind) {
             // min 不是确定值（内容尺寸，或者基准不确定的百分比）
             .intrinsic_min => t.min.definiteValue(s.basis) == null,
@@ -467,7 +467,7 @@ const Affected = struct {
 };
 
 fn spansMatching(it: *const GridItem, axis: AbsoluteAxis, tracks: []const GridTrack, affected: Affected) bool {
-    for (it.spannedTracks(axis, tracks)) |t| if (affected.test_(t)) return true;
+    for (it.spannedTracks(axis, tracks)) |t| if (affected.covers(t)) return true;
     return false;
 }
 
@@ -513,7 +513,7 @@ fn distributeItemSpaceToBaseSize(is_flex: bool, space: f32, tracks: []GridTrack,
         // 受影响的弹性轨道 fr 之和大于 0 时按 fr 的比例分，否则平分（规范说按跨过的所有弹性轨道算、小于 1 时混合，
         // Chrome 只算受影响的、和非零就按比例，照 Chrome）
         var sum: f32 = 0;
-        for (tracks) |t| if (t.isFlexible() and affected.test_(t)) {
+        for (tracks) |t| if (t.isFlexible() and affected.covers(t)) {
             sum += t.flexFactor();
         };
         distributeToBaseSizeInner(space, tracks, affected, true, sum > 0, limit, contribution);
@@ -527,7 +527,7 @@ fn distributeToBaseSizeInner(space: f32, tracks: []GridTrack, affected: Affected
         beyond: ?ContributionType = null,
         fn ok(p: @This(), t: GridTrack) bool {
             if (p.flex_only and !t.isFlexible()) return false;
-            if (!p.affected.test_(t)) return false;
+            if (!p.affected.covers(t)) return false;
             if (p.beyond) |b| return switch (b) {
                 .minimum => t.max.isIntrinsic(),
                 .maximum => t.max.isMaxOrFitContent(),
@@ -566,7 +566,7 @@ fn distributeToBaseSizeInner(space: f32, tracks: []GridTrack, affected: Affected
 fn distributeItemSpaceToGrowthLimit(space: f32, tracks: []GridTrack, affected: Affected) void {
     if (space == 0) return;
     var any = false;
-    for (tracks) |t| any = any or affected.test_(t);
+    for (tracks) |t| any = any or affected.covers(t);
     if (!any) return;
     var sizes: f32 = 0;
     for (tracks) |t| sizes += if (t.growth_limit == inf) t.base_size else t.growth_limit;
@@ -575,7 +575,7 @@ fn distributeItemSpaceToGrowthLimit(space: f32, tracks: []GridTrack, affected: A
     const Growable = struct {
         affected: Affected,
         fn ok(p: @This(), t: GridTrack) bool {
-            return p.affected.test_(t) and (t.infinitely_growable or t.growth_limit == inf);
+            return p.affected.covers(t) and (t.infinitely_growable or t.growth_limit == inf);
         }
     };
     extra = distributeSpaceUpToLimits(extra, tracks, Growable{ .affected = affected }, false, .growth_limit_or_base_size, .fit_content_limit);
@@ -584,7 +584,7 @@ fn distributeItemSpaceToGrowthLimit(space: f32, tracks: []GridTrack, affected: A
         const All = struct {
             affected: Affected,
             fn ok(p: @This(), t: GridTrack) bool {
-                return p.affected.test_(t);
+                return p.affected.covers(t);
             }
         };
         _ = distributeSpaceUpToLimits(extra, tracks, All{ .affected = affected }, false, .growth_limit_or_base_size, .fit_content_limit);

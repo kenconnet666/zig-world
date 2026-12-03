@@ -5,7 +5,7 @@
 //!   _ = g.badge("待审核", .{ .tone = .warning, .dot = true });   文字前一个同色的圆点：表格里的状态
 //!
 //! 默认值同 vue-tsx-pro：soft 样式、中性色、字号 sm、圆角 sm；一行高 1.75em，不随内容的图标撑高。
-//! 样式 × 色调的色表（`status_compounds`）和 Tag、Alert 共用（同 vue-tsx-pro 的 statusToneCompound）。
+//! 样式 × 色调的色表（`statusCompounds`）和 Tag、Alert 共用（同 vue-tsx-pro 的 statusToneCompound）。
 //!
 //! 状态映射（`StatusMap(E)`，同 vue-tsx-pro createStatusMap）：一处写好每种状态的名字、色调、图标、说明，标记、表格的状态列、
 //! 筛选的选项共用，枚举的顺序就是阶段的顺序：
@@ -73,13 +73,13 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .size = ui.axisTable(Part, .root, "text", "size", Size),
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
     },
-    .compound = &status_compounds(Part, Look, .root, .dot),
+    .compound = &statusCompounds(Part, Look, .root, .dot),
 };
 
 /// 样式 × 色调 → 文字色、底色、描边（中性色的实底是反色表面、浅底是填充、描边是普通边框）；圆点跟着文字色。
 /// L 是组件的档位（要有 variant: Variant、tone: Tone），part 是上色的部件，dot 是跟着文字色的圆点部件（没有就写 null）。
 /// Tag、Alert 用同一张表
-pub fn status_compounds(comptime P: type, comptime L: type, comptime part: P, comptime dot: ?P) [@typeInfo(Variant).@"enum".field_names.len * @typeInfo(Tone).@"enum".field_names.len]ui.Recipe(P, L).Compound {
+pub fn statusCompounds(comptime P: type, comptime L: type, comptime part: P, comptime dot: ?P) [@typeInfo(Variant).@"enum".field_names.len * @typeInfo(Tone).@"enum".field_names.len]ui.Recipe(P, L).Compound {
     @setEvalBranchQuota(10_000);
     const C = ui.Recipe(P, L).Compound;
     var list: [@typeInfo(Variant).@"enum".field_names.len * @typeInfo(Tone).@"enum".field_names.len]C = undefined;

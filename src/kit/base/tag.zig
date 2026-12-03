@@ -69,7 +69,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
         .removable = .{ .@"true" = .{ .root = .{ .layout = .{ .padding = .{ .right = .xs } } } } },
     },
-    .compound = &badge.status_compounds(Part, Look, .root, null),
+    .compound = &badge.statusCompounds(Part, Look, .root, null),
 };
 
 pub const Result = struct {

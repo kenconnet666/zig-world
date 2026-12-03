@@ -97,7 +97,7 @@ const Tree = struct {
     pub fn run(c: *Ctx, a: Args) !void {
         const s = try Scene.create(c, a.page, common(a));
         defer s.destroy();
-        const nodes = s.ui_core().nodes.items;
+        const nodes = s.uiCore().nodes.items;
         var start: usize = 0;
         var end: usize = nodes.len;
         if (a.query) |q| {
@@ -231,7 +231,7 @@ const A11y = struct {
         defer s.destroy();
         const tr = try ui.a11y.Tree.create(c.gpa);
         defer tr.release();
-        try ui.a11y.build(tr, s.ui_core(), &s.h.arranged.?, .{ a.width * a.scale, a.height * a.scale }, s.h.interaction.focused);
+        try ui.a11y.build(tr, s.uiCore(), &s.h.arranged.?, .{ a.width * a.scale, a.height * a.scale }, s.h.interaction.focused);
         if (tr.nodes.items.len > 0) try writeA11y(c.out, tr, 0, 0, a.scale);
     }
 
@@ -359,7 +359,7 @@ const Shot = struct {
         const rgba = try c.arena.alloc(u8, @as(usize, cw) * ch * 4);
         for (0..ch) |yy| @memcpy(rgba[yy * cw * 4 ..][0 .. cw * 4], full[((y0 + yy) * w + x0) * 4 ..][0 .. cw * 4]);
         try writePng(c, a.out, cw, ch, rgba);
-        try c.out.print("{s}  {d}×{d}（物理像素，{d} 个节点）\n", .{ a.out, cw, ch, s.ui_core().nodes.items.len });
+        try c.out.print("{s}  {d}×{d}（物理像素，{d} 个节点）\n", .{ a.out, cw, ch, s.uiCore().nodes.items.len });
     }
 
     fn clampPx(v: f32, max: u32) u32 {
@@ -501,7 +501,7 @@ fn render(c: *Ctx, s: *Scene, w: u32, h: u32) ![]u8 {
     var bitmaps: gfx2d.BitmapCache = .init(c.gpa, &dev);
     defer bitmaps.deinit();
     s.canvas.begin(w, h);
-    try ui.paint(s.ui_core(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time, .reduced_motion = s.h.options.reduced_motion, .bitmaps = &bitmaps });
+    try ui.paint(s.uiCore(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time, .reduced_motion = s.h.options.reduced_motion, .bitmaps = &bitmaps });
     var frame = try frames.beginOffscreen(&dev, &target);
     const bg = s.palette.get(.background);
     frame.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
@@ -677,7 +677,7 @@ const Scene = struct {
         s.gpa.destroy(s);
     }
 
-    fn ui_core(s: *Scene) *ui.Core {
+    fn uiCore(s: *Scene) *ui.Core {
         return s.h.core();
     }
 
@@ -690,7 +690,7 @@ const Scene = struct {
 
     /// 组件.部件「文字」 x,y w×h [状态]
     fn writeIdentity(s: *Scene, w: *std.Io.Writer, i: usize) !void {
-        const n = &s.ui_core().nodes.items[i];
+        const n = &s.uiCore().nodes.items[i];
         const b = s.h.arranged.?.boxes[i];
         try w.print("{s}.{s}", .{ n.component, n.part });
         if (n.text.len > 0) try w.print("「{s}」", .{n.text});
@@ -704,7 +704,7 @@ const Scene = struct {
     /// 节点在给定交互状态下、按 CSS 计算样式的名字和写法换算出来的值（和 vue-tsx-pro 导出的对照用）
     fn computed(s: *Scene, a: std.mem.Allocator, i: usize, flags: ui.Flags) !std.array_hash_map.String([]const u8) {
         var out: std.array_hash_map.String([]const u8) = .empty;
-        const nodes = s.ui_core().nodes.items;
+        const nodes = s.uiCore().nodes.items;
         const n = &nodes[i];
         const arr = s.h.arranged.?;
         const m = &s.h.options.metrics;
