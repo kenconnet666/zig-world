@@ -67,4 +67,10 @@ Cascadia Code 不在注册表里，是 Windows Terminal 应用包的共享字体
 |---|---|---|
 | Vulkan SDK | `C:\VulkanSDK\1.4.363.1` | 验证层登记在 HKLM；`share\vulkan\registry\vk.xml` 是生成绑定的输入；`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 开验证层 |
 | Slang 2026.22.1 | `C:\code\tools\slang\bin`（`slangc.exe`、`slang.dll`、`slang-glslang.dll`） | 进程内用时要告诉它下游编译器的目录，否则不优化。同版本源码只读克隆在 `C:\code\refs\slang`（标签 v2026.22.1） |
-| AMD Radeon GPU Analyzer | `C:\code\tools\rga\rga.exe` | 看着色器的寄存器占用（`-c gfx1201`） |
+| Radeon Developer Tool Suite 2026-10-02 | `C:\soft\RadeonDeveloperToolSuite-2026-10-02-1872`（用户级环境变量 `RDTS_HOME`） | AMD 的一套工具，下面几行是里面用得上的；每个都有环境变量，PowerShell 里 `& $env:RGA ...` |
+| Radeon GPU Analyzer 2.15 | `$env:RGA`（rga.exe） | 把 SPIR-V 编成 RDNA4 机器指令，看寄存器和占用率：`& $env:RGA -s vk-spv-offline -c gfx1201 --isa out.isa --livereg out.txt x.spv`（RX 9070 GRE 是 gfx1201；取代了 `C:\code\tools\rga` 的旧版） |
+| Radeon GPU Profiler | `$env:RGP`（看）、`$env:RDP_CLI`（抓） | GPU 时间线和逐个绘制 / 调度的耗时：先开着程序，`& $env:RDP_CLI -m profiling -p ui-demo -a frame:60 -o x.rgp` 抓第 60 帧，再用 RGP 打开 |
+| Radeon Memory Visualizer | `$env:RMV`（抓：`$env:RDP_CLI -m memory`） | 显存分配和堆的情况 |
+| Radeon GPU Detective | `$env:RGD`（抓：`$env:RDP_CLI -m crash`） | 设备丢失（VK_ERROR_DEVICE_LOST）时定位出事的命令 |
+| 套件里的 Vulkan 小工具 | `$env:RDTS_HOME\utils\vulkan`（spirv-dis、spirv-as、glslangValidator） | 看 / 改 SPIR-V 文本 |
+| Intel VTune 2026.7 | `C:\Program Files (x86)\Intel\oneAPI\vtune\2026.7\bin64\vtune.exe`（不在 PATH 里） | CPU 热点：`-collect hotspots -knob sampling-mode=sw -r <目录> -- <exe>`，`-report hotspots` / `-report gprof-cc` 看结果 |
