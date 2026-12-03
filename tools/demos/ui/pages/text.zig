@@ -1,8 +1,8 @@
 //! Text 文字与列表页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/text。
 //! 每个示例一个文件（`text/*.zig`：效果和源码同一份）。
 //!
-//! 暂时不同（等组件做好再补）：没有“截断与换行”（多行截断、pretty / balance 换行）、“行内语义”（Em、Mark、Sub / Sup、
-//! Del / Ins、Strike、Abbr、Blockquote）、“编号与数字”（mono、等宽数字）三节和“行内元素”表；字重没有 light；标题没有 anchor。
+//! 暂时不同（等组件做好再补）：没有“截断与换行”（多行截断、pretty / balance 换行）、“编号与数字”（mono、等宽数字）两节
+//! 和“行内元素”表；字重没有 light；标题没有 anchor。
 //! 故意不同：链接一节里的外部链接换成 Zig 的地址、用系统浏览器打开。
 const kit = @import("kit");
 const site = @import("../panel.zig");
@@ -22,6 +22,7 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
+            site.example(g, "行内语义", "一个元素一个组件，读屏认得语义；各自什么时候用见各函数的说明。", @import("text/inline.zig"));
             site.example(g, "链接", "`link` 默认带下划线（WCAG 1.4.1：正文里的链接不能只靠颜色区分）；导航这类上下文明确的地方可以 `underline = .hover` 或 none。给了 `url` 是外部链接：用系统浏览器打开，带图标，读屏会念出“在浏览器中打开”。按钮样式的链接用 linkButton。", @import("text/links.zig"));
             site.example(g, "标题", "`heading(1…6, …)` 是六级标题，默认字号依次减小；级别要连续，视觉层级用 `size` 单独改。", @import("text/headings.zig"));
         }
@@ -31,4 +32,6 @@ pub fn render(g: *kit.Gui) void {
     site.propsTable(g, kit.heading, "Heading");
     site.propsTable(g, kit.link, "Link");
     site.propsTable(g, kit.list, "List / OrderedList");
+    site.propsTable(g, kit.abbr, "Abbr");
+    site.propsTable(g, kit.blockquote, "Blockquote");
 }

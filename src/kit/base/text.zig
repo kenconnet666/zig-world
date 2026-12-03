@@ -11,7 +11,14 @@
 //!
 //!   g.prose("运行 `zig build` 编译，**不要**用安装步骤。", .{});   // 同上，用简单标记写：`行内代码`、**加粗**
 //!
-//! 和 vue-tsx-pro 的不同：Paragraph 不默认 text-wrap: pretty（等整形）；没有 Em / Sub / Sup / Del / Ins（编辑器用不上，用到再加）；
+//! 行内元素（写在段落里，外观参数同 Text）：`em` 语气上的强调（斜体）、`sub` / `sup` 上下标（小一号、不撑高所在的行）、`del` 删掉的内容（划线、次要色）、
+//! `ins` 加进来的内容（浅绿底）、`strike` 不再有效的内容（原价）、`mark` 高亮（搜索命中）：
+//!
+//!   const p = g.paragraph(.{});
+//!   defer p.end();
+//!   _ = g.text("仓库面积 860 m", .{}); _ = g.sup("2", .{}); _ = g.text("，会员价 ", .{}); _ = g.strike("¥199", .{ .tone = .muted });
+//!
+//! 和 vue-tsx-pro 的不同：Paragraph 不默认 text-wrap: pretty（等整形）；
 //! 用 text.truncate 开启单行省略，按扩展字素簇保留前缀。多行截断和等宽数字仍待接入。prose 是这边加的写法（文档站的说明文字用）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -118,6 +125,73 @@ pub const Paragraph = struct {
 
 const Self = @This();
 
+/// 自带一层样式的行内元素（同 vue-tsx-pro createText 生成的 Sub、Sup、Del、Ins、Strike 和 Mark）：
+/// 外观参数同 Text，组件名各自一个（主题里按名字定制）
+fn Tagged(comptime name: []const u8, comptime base: ui.KitDiv) type {
+    return struct {
+        pub const Part = enum {
+            root,
+            pub const component = name;
+        };
+        pub const Look = Self.Look;
+        pub const Own = Self.Own;
+        pub const docs = Self.docs;
+        pub const Props = ui.PropsOf(@This());
+        pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{
+            .base = .{ .root = base },
+            .variants = .{
+                .size = ui.axisTable(@This().Part, .root, "text", "size", Size),
+                .weight = ui.axisTable(@This().Part, .root, "text", "weight", Weight),
+                .tone = toneTable(@This().Part),
+                .@"align" = ui.axisTable(@This().Part, .root, "text", "align", Align),
+            },
+        };
+    };
+}
+
+/// 语气上的强调：斜体（中文没有斜体字体，画成倾斜的，同 Chrome）
+pub const Em = Tagged("em", .{ .text = .{ .italic = .on } });
+/// 上下标：0.75 倍字号、相对基线挪位置、不撑高所在的行（同对面 normalize.css 的做法：下标下移 0.25em、上标上移 0.5em）
+pub const Sub = Tagged("sub", .{ .raw = .{ .font_scale = 0.75, .baseline_shift_em = -0.25 } });
+pub const Sup = Tagged("sup", .{ .raw = .{ .font_scale = 0.75, .baseline_shift_em = 0.5 } });
+/// 文档里删掉的内容：划线、次要色
+pub const Del = Tagged("del", .{ .look = .{ .foreground = .text_muted, .decoration = .strikethrough } });
+/// 文档里加进来的内容：浅绿底（不用下划线，和链接分不清）
+pub const Ins = Tagged("ins", .{ .look = .{ .background = .success_soft, .radius = .{ .all = .xs }, .decoration = .none }, .raw = .{ .padding_x_em = 0.15 } });
+/// 不再准确、不再有效的内容（原价、过期的说明）：划线
+pub const Strike = Tagged("strike", .{ .look = .{ .decoration = .strikethrough } });
+/// 高亮标记：搜索命中、要留意的一句；底色是主题的 highlight，文字色不变
+pub const Mark = Tagged("mark", .{ .look = .{ .background = .highlight, .radius = .{ .all = .xs } }, .raw = .{ .padding_x_em = 0.15 } });
+
+fn showTagged(comptime C: type, g: *Gui, s: []const u8, o: C.Props) ui.Response {
+    const m = g.resolve(C, o);
+    const el = g.open(C, s, &m, g.recipeParts(@TypeOf(C.recipe), &C.recipe, ui.lookOf(C.Look, m)));
+    el.close();
+    return el.response();
+}
+
+pub fn em(g: *Gui, s: []const u8, o: Em.Props) ui.Response {
+    return showTagged(Em, g, s, o);
+}
+pub fn sub(g: *Gui, s: []const u8, o: Sub.Props) ui.Response {
+    return showTagged(Sub, g, s, o);
+}
+pub fn sup(g: *Gui, s: []const u8, o: Sup.Props) ui.Response {
+    return showTagged(Sup, g, s, o);
+}
+pub fn del(g: *Gui, s: []const u8, o: Del.Props) ui.Response {
+    return showTagged(Del, g, s, o);
+}
+pub fn ins(g: *Gui, s: []const u8, o: Ins.Props) ui.Response {
+    return showTagged(Ins, g, s, o);
+}
+pub fn strike(g: *Gui, s: []const u8, o: Strike.Props) ui.Response {
+    return showTagged(Strike, g, s, o);
+}
+pub fn mark(g: *Gui, s: []const u8, o: Mark.Props) ui.Response {
+    return showTagged(Mark, g, s, o);
+}
+
 pub fn paragraph(g: *Gui, o: Paragraph.Props) ui.Scope(Paragraph) {
     const m = g.resolve(Paragraph, o);
     const el = g.open(Paragraph, "", &m, g.recipeParts(@TypeOf(Paragraph.recipe), &Paragraph.recipe, ui.lookOf(Paragraph.Look, m)));
@@ -180,6 +254,77 @@ test "简单标记：行内代码、加粗、没配对的照原样" {
     try std.testing.expect(s5.kind == .text);
     try std.testing.expectEqualStrings("用 ` 和 **x", s5.text);
     try std.testing.expect(it.next() == null);
+}
+
+test "行内元素：上下标小一号、不撑高行、基线上下挪；删改、划线、高亮的样式" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .width = .page_xs } });
+            defer col.end();
+            {
+                const p = g.paragraph(.{});
+                defer p.end();
+                _ = g.text("面积 m", .{});
+            }
+            {
+                const p = g.paragraph(.{});
+                defer p.end();
+                _ = g.text("面积 m", .{});
+                _ = g.sup("2", .{});
+                _ = g.text(" H", .{});
+                _ = g.sub("2", .{});
+                _ = g.text("O ", .{});
+                _ = g.del("旧", .{});
+                _ = g.ins("新", .{});
+                _ = g.strike("¥199", .{ .tone = .muted });
+                _ = g.mark("命中", .{});
+            }
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 800, .height = 400 });
+    try h.frame();
+    const a = h.arranged.?;
+    const t = std.testing;
+    const plain = try h.get(.{ .component = "paragraph", .nth = 0 });
+    const with = try h.get(.{ .component = "paragraph", .nth = 1 });
+    // 上下标不撑高所在的行（行高 17.5，两段在不同的 y 上取整，差不到 1 像素）
+    try t.expectApproxEqAbs(plain.box.h, with.box.h, 1);
+    const base = a.runsOf((try h.get(.{ .component = "text", .text = "面积 m", .nth = 1 })).index)[0];
+    const up = try h.get(.{ .component = "sup" });
+    const down = try h.get(.{ .component = "sub" });
+    // 定宽假字：14px 的 0.75 倍 10.5；上标上移 0.5em = 5.25、下标下移 2.625
+    try t.expectApproxEqAbs(@as(f32, 10.5), a.text_style[up.index].size, 0.01);
+    try t.expectApproxEqAbs(base.baseline - 5.25, a.runsOf(up.index)[0].baseline, 0.01);
+    try t.expectApproxEqAbs(base.baseline + 2.625, a.runsOf(down.index)[0].baseline, 0.01);
+    try t.expectEqual(ui.Decoration.strikethrough, (try h.get(.{ .component = "del" })).node.props.look.decoration);
+    try t.expectEqual(ui.Color.text_muted, (try h.get(.{ .component = "del" })).node.props.look.foreground);
+    try t.expectEqual(ui.Color.success_soft, (try h.get(.{ .component = "ins" })).node.props.look.background);
+    try t.expectEqual(ui.Color.text_muted, (try h.get(.{ .component = "strike" })).node.props.look.foreground);
+    try t.expectEqual(ui.Color.highlight, (try h.get(.{ .component = "mark" })).node.props.look.background);
+}
+
+test "强调：斜体沿树继承到文字样式" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const p = g.paragraph(.{});
+            defer p.end();
+            _ = g.text("普通", .{});
+            _ = g.em("强调", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 400, .height = 200 });
+    try h.frame();
+    const a = h.arranged.?;
+    try std.testing.expect(!a.text_style[(try h.get(.{ .component = "text" })).index].italic);
+    try std.testing.expect(a.text_style[(try h.get(.{ .component = "em" })).index].italic);
 }
 
 test "段落：文字和行内代码跨片段折行，行内盒子按基线放，文字孩子的外包围覆盖它的各块" {
