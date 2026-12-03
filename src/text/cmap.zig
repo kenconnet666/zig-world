@@ -1,14 +1,18 @@
-//! cmap：码点 → 字形号。挑子表的顺序：Unicode 全平面（格式 12：(3,10) 或 (0,4)/(0,6)）→ BMP（格式 4：(3,1) 或 (0,3)）；
-//! 另有格式 14 的变体选择子表（表情 U+FE0F、汉字异体 IVS）。格式按 OpenType 规范 cmap 一章，对照 read-fonts tables/cmap.rs。
+//! cmap：码点 → 字形号。按平台 / 编码挑子表（同 HarfBuzz 的 find_best_subtable）：全平面 (3,10) → (0,6) → (0,4)，
+//! BMP (3,1) → (0,3) → (0,2) → (0,1) → (0,0)，最后是符号字体 (3,0)（码点在 U+F000 起的私用区，ASCII 范围查不到时加 0xF000 再查）。
+//! 子表格式支持 0、4、6、10、12、13；另有格式 14 的变体选择子表（表情 U+FE0F、汉字异体 IVS）。
+//! 格式按 OpenType 规范 cmap 一章，对照 read-fonts tables/cmap.rs。
 const std = @import("std");
 const sfnt = @import("sfnt.zig");
 const read = sfnt.read;
 const Error = sfnt.Error;
 
 pub const Cmap = struct {
-    /// 主子表（格式 4 或 12）
+    /// 主子表
     main: []const u8,
     format: u16,
+    /// 符号字体（(3,0) 子表）
+    symbol: bool = false,
     /// 格式 14（可能没有）
     variations: ?[]const u8 = null,
 
@@ -18,6 +22,7 @@ pub const Cmap = struct {
         var best: ?[]const u8 = null;
         var best_rank: u8 = 0;
         var best_format: u16 = 0;
+        var best_symbol = false;
         var variations: ?[]const u8 = null;
         for (0..n) |i| {
             const rec = 4 + i * 8;
@@ -31,26 +36,54 @@ pub const Cmap = struct {
                 if (platform == 0 and encoding == 5) variations = sub;
                 continue;
             }
-            // 越大越好：全平面的格式 12 > BMP 的格式 4
-            const rank: u8 = switch (format) {
-                12 => if ((platform == 3 and encoding == 10) or (platform == 0 and (encoding == 4 or encoding == 6))) 4 else 0,
-                4 => if ((platform == 3 and encoding == 1) or (platform == 0 and encoding == 3)) 2 else if (platform == 0) 1 else 0,
+            switch (format) {
+                0, 4, 6, 10, 12, 13 => {},
+                else => continue,
+            }
+            // 越大越好
+            const rank: u8 = switch (platform) {
+                3 => switch (encoding) {
+                    10 => 9,
+                    1 => 6,
+                    0 => 1,
+                    else => 0,
+                },
+                0 => switch (encoding) {
+                    6 => 8,
+                    4 => 7,
+                    3 => 5,
+                    2 => 4,
+                    1 => 3,
+                    0 => 2,
+                    else => 0,
+                },
                 else => 0,
             };
             if (rank > best_rank) {
                 best_rank = rank;
                 best = sub;
                 best_format = format;
+                best_symbol = platform == 3 and encoding == 0;
             }
         }
-        return .{ .main = best orelse return error.Unsupported, .format = best_format, .variations = variations };
+        return .{ .main = best orelse return error.Unsupported, .format = best_format, .symbol = best_symbol, .variations = variations };
     }
 
     /// 码点的字形号；没有返回 0（.notdef）
     pub fn glyph(c: *const Cmap, cp: u21) u16 {
+        const g = c.lookup(cp);
+        if (g == 0 and c.symbol and cp <= 0x00FF) return c.lookup(0xF000 + cp);
+        return g;
+    }
+
+    fn lookup(c: *const Cmap, cp: u21) u16 {
         return switch (c.format) {
+            0 => format0(c.main, cp) catch 0,
             4 => format4(c.main, cp) catch 0,
-            12 => format12(c.main, cp) catch 0,
+            6 => format6(c.main, cp) catch 0,
+            10 => format10(c.main, cp) catch 0,
+            12 => groups(c.main, cp, false) catch 0,
+            13 => groups(c.main, cp, true) catch 0,
             else => 0,
         };
     }
@@ -90,7 +123,30 @@ fn format4(t: []const u8, cp: u21) Error!u16 {
     return if (g == 0) 0 else g +% delta;
 }
 
-fn format12(t: []const u8, cp: u21) Error!u16 {
+/// 格式 0：单字节编码，256 个字形号
+fn format0(t: []const u8, cp: u21) Error!u16 {
+    if (cp > 0xFF) return 0;
+    return (try sfnt.slice(t, 6 + @as(usize, cp), 1))[0];
+}
+
+/// 格式 6：一段连续码点的字形号数组
+fn format6(t: []const u8, cp: u21) Error!u16 {
+    const first = try read(u16, t, 6);
+    const count = try read(u16, t, 8);
+    if (cp < first or cp - first >= count) return 0;
+    return read(u16, t, 10 + (@as(usize, cp) - first) * 2);
+}
+
+/// 格式 10：同格式 6，码点是 32 位
+fn format10(t: []const u8, cp: u21) Error!u16 {
+    const first = try read(u32, t, 12);
+    const count = try read(u32, t, 16);
+    if (cp < first or cp - first >= count) return 0;
+    return read(u16, t, 20 + (@as(usize, cp) - first) * 2);
+}
+
+/// 格式 12（区间内字形号递增）和 13（区间内是同一个字形，如兜底字体）
+fn groups(t: []const u8, cp: u21, constant: bool) Error!u16 {
     const n = try read(u32, t, 12);
     var lo: usize = 0;
     var hi: usize = n;
@@ -99,7 +155,10 @@ fn format12(t: []const u8, cp: u21) Error!u16 {
         const g = 16 + mid * 12;
         const start = try read(u32, t, g);
         const end = try read(u32, t, g + 4);
-        if (cp < start) hi = mid else if (cp > end) lo = mid + 1 else return @truncate(try read(u32, t, g + 8) + (cp - start));
+        if (cp < start) hi = mid else if (cp > end) lo = mid + 1 else {
+            const base = try read(u32, t, g + 8);
+            return @truncate(if (constant) base else base + (cp - start));
+        }
     }
     return 0;
 }
