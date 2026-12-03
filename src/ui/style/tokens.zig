@@ -225,8 +225,8 @@ pub const Color = enum(u8) {
     code_comment,
 };
 
-/// help 是带问号的箭头（缩写：停上去看全称）
-pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy, crosshair, help };
+/// help 是带问号的箭头（缩写：停上去看全称）；move 是四向箭头（拖动对话框的标题栏）
+pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy, crosshair, help, move };
 pub const ArrowNav = enum(u4) { unset, none, horizontal, vertical, both };
 /// Tab 顺序：不用任意数字，只分几档
 pub const TabStop = enum(u4) { unset, skip, first, normal, last };

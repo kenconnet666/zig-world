@@ -653,6 +653,15 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 .screen_top_end, .screen_bottom_end => boxes[i].x -= l.margin.right,
                 else => {},
             }
+            // 放好之后再平移（同 CSS translate 对 fixed 元素也生效：拖动的对话框）
+            if (node.props.raw.translate_pct) |tp| {
+                boxes[i].x += tp[0] / 100 * l.size.width;
+                boxes[i].y += tp[1] / 100 * l.size.height;
+            }
+            if (node.props.raw.translate_px) |tp| {
+                boxes[i].x += tp[0] * metrics.scale;
+                boxes[i].y += tp[1] * metrics.scale;
+            }
             if (r.arrow) |off| try arrows.append(a, .{ .index = @intCast(i), .side = r.side, .offset = off, .size = arrow_px.? });
             clips[i] = view;
         } else {

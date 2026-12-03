@@ -2,7 +2,7 @@
 //!
 //! 和对面故意不同（记下）：作用域写法，确认的结果是这一帧的 `d.confirmed`，异步提交时调用方设 `pending`、完成后再关；
 //! 正文里的“部门”“简介”用 TextField（对面是 Select、Textarea）。
-//! 暂时不同（等组件做好再补）：“命令式与关闭的原因”（useDialog / useConfirm）、“进行中的任务”（Progress）、“可以拖动”三节；
+//! 暂时不同（等组件做好再补）：“命令式与关闭的原因”（useDialog / useConfirm）、“进行中的任务”（Progress）两节；
 //! 长内容只滚正文（ScrollArea）和 full 档；宽度档位用按钮组代替 ToggleGroup。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
@@ -21,6 +21,7 @@ pub fn render(g: *kit.Gui) void {
             const col = site.column(g);
             defer col.end();
             site.example(g, "宽度与页脚", "`size` 与页面宽度同档（xs–xl）。`d.footer()` 开页脚，里面的内容靠结束边排；要撑满一行时给它 `grow`。", @import("terms.zig"));
+            site.example(g, "可以拖动", "`draggable` 时按住标题栏能把对话框挪开（核对数据时看后面被挡住的内容），拖到哪都不超出窗口，下次打开回到正中；标题栏上的关闭按钮照常点。位移用 `raw.translate_px`，不影响进场动画。", @import("draggable.zig"));
         }
     }
     site.keyboard(g, "打开时焦点落在写了 `input.autofocus` 的元素上，没有就是第一个可聚焦的元素。", &.{

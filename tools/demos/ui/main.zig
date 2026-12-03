@@ -123,6 +123,7 @@ fn cursorOf(c: ui.Cursor) platform.Cursor {
         .busy => .progress,
         .crosshair => .crosshair,
         .help => .help,
+        .move => .move,
         .unset, .default => .arrow,
     };
 }

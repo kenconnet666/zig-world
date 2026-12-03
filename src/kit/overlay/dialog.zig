@@ -20,7 +20,8 @@
 //! 和 vue-tsx-pro 的不同：作用域写法，页脚用 `d.footer()` 开（确认 / 取消两个按钮在 end 里放在它后面）；确认的结果是这一帧的 `confirmed`，
 //! 不是回调（异步提交时调用方自己设 pending、成功后关）。
 //! 高度最多到视口减 2em，内容长时只滚正文（标题、页脚固定）。
-//! 未做（记下）：可拖动（draggable）、阴影 xl 档（现在用 lg）、
+//! draggable：按住标题栏把对话框挪开（看被挡住的内容），不超出窗口，每次打开回到正中；标题栏上的关闭按钮照常点（同对面）。
+//! 未做（记下）：阴影 xl 档（现在用 lg）、
 //! 命令式的 useDialog / useConfirm、窄窗口时不超出视口（100vw - 2em）。
 const std = @import("std");
 const ui = @import("ui");
@@ -66,6 +67,8 @@ pub const Own = struct {
     /// 关闭前问调用方（同对面 beforeClose）：Esc、点遮罩、关闭按钮、取消不直接关，这一帧的 `close_requested` 给出原因，
     /// 调用方同意就 `d.close()`（有没保存的改动时先弹确认）；确认按钮不问
     ask_before_close: ?bool = null,
+    /// 可以拖动：按住标题栏把对话框挪开，不超出窗口；每次打开回到正中
+    draggable: ?bool = null,
 };
 
 /// 用户要关闭的方式（同对面 OpenChangeReasons 里模态用到的几种）
@@ -82,6 +85,7 @@ pub const docs = .{
     .tone = "确认按钮的色调，默认 accent；破坏性操作用 danger",
     .pending = "确认要等接口：确认按钮加载中，这期间关不掉",
     .ask_before_close = "关闭前问调用方：Esc、点遮罩、关闭按钮、取消只在 close_requested 里给出原因，调用方同意就 close()（未保存的改动先确认）",
+    .draggable = "可以拖动：按住标题栏把对话框挪开（看被挡住的内容），不超出窗口；每次打开回到正中",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .label } } };
@@ -120,7 +124,19 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 const Self = @This();
 
 /// 跨帧的状态：打开它之前焦点在哪（关闭后还回去）、上一帧的取消 / 确认按钮的 id、是不是开着
-const State = struct { open: bool = false, return_to: u64 = 0, cancel: u64 = 0, confirm: u64 = 0, closing: ?f64 = null };
+/// 拖动（draggable）时还记着：上一帧的标题栏和根的 id、现在的位移、按下时的位移和能挪的范围（逻辑像素，x0 x1 y0 y1）
+const State = struct {
+    open: bool = false,
+    return_to: u64 = 0,
+    cancel: u64 = 0,
+    confirm: u64 = 0,
+    closing: ?f64 = null,
+    header: u64 = 0,
+    root: u64 = 0,
+    offset: [2]f32 = .{ 0, 0 },
+    drag_from: ?[2]f32 = null,
+    drag_range: [4]f32 = .{ 0, 0, 0, 0 },
+};
 
 /// 离场时长（秒）：同对面离场用 exit 缓动和更短的 sm 时长
 const leave_s: f32 = 0.12;
@@ -238,7 +254,8 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
         el.patchRoot(&.{ .a11y = .{ .role = if (alert) .alertdialog else .dialog, .label = title }, .input = .{ .inert = .on }, .raw = .{ .leave = l } });
         // 后面建的孩子按父节点的 flags 继承“不能交互”（建根时还没有 inert）
         el.node().flags.inert = true;
-        _ = buildHeader(C, g, el, title, m, true);
+        if (s.offset[0] != 0 or s.offset[1] != 0) el.patchRoot(&.{ .raw = .{ .translate_px = s.offset } });
+        _ = buildHeader(C, g, el, title, m, true, false);
         _ = g.core.key(0xB0D1);
         return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = false, .leaving = true, .section = el.child(.body, "") };
     }
@@ -250,31 +267,71 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
     if (!pending and s.cancel != 0 and in.clicked == s.cancel) requested = .cancel;
     if (confirmed) open.* = false;
 
+    // 拖动：按住上一帧的标题栏移动；按下时算好还能往四边挪多少（拖到哪都不超出窗口）；每次打开回到正中
+    const draggable = @hasField(C.Props, "draggable") and (if (@hasField(C.Props, "draggable")) m.draggable orelse false else false);
+    if (just_opened) s.offset = .{ 0, 0 };
+    if (draggable) dragStep(g, s);
     const el = g.open(C, title, &m, g.recipeParts(@TypeOf(C.recipe), &C.recipe, look));
     el.patchRoot(&.{ .a11y = .{ .role = if (alert) .alertdialog else .dialog, .label = title } });
+    if (s.offset[0] != 0 or s.offset[1] != 0) el.patchRoot(&.{ .raw = .{ .translate_px = s.offset } });
     const id = el.id();
+    s.root = id;
     if (just_opened and !alert) g.core.focusFirstIn(id);
     // Esc、点遮罩（dismissible）关闭；等确认时关不掉
     if (g.core.takeEscape(id) and !pending) requested = .escape;
     if ((m.dismissible orelse true) and !pending and !just_opened and g.core.pressedOutside(&.{id})) requested = .outside;
-    if (buildHeader(C, g, el, title, m, pending)) requested = .close_button;
+    const head = buildHeader(C, g, el, title, m, pending, draggable);
+    s.header = head.header;
+    if (head.clicked) requested = .close_button;
     if (requested != null and !ask) open.* = false;
     _ = g.core.key(0xB0D1);
     const body = el.child(.body, "");
     return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = confirmed, .close_requested = if (ask) requested else null, .section = body };
 }
 
-/// 标题行（标题、关闭按钮）和说明；disabled 时关闭按钮不可用（等确认、离场中）。返回这一帧点了关闭按钮没有
-fn buildHeader(comptime C: type, g: *Gui, el: ui.El(C), title: []const u8, m: C.Props, disabled: bool) bool {
+/// 标题行（标题、关闭按钮）和说明；disabled 时关闭按钮不可用（等确认、离场中）；draggable 时标题栏是把手（移动指针、按下不抢焦点）。
+/// 返回这一帧点了关闭按钮没有、标题栏的 id
+fn buildHeader(comptime C: type, g: *Gui, el: ui.El(C), title: []const u8, m: C.Props, disabled: bool, draggable: bool) struct { clicked: bool, header: u64 } {
     var clicked = false;
+    var header: u64 = 0;
     {
-        const h = el.child(.header, "");
+        const h = el.childWith(.header, "", if (draggable) &.{ .input = .{ .cursor = .move, .focus_on_press = .off } } else null);
         defer h.close();
+        header = h.id();
         h.leaf(.title, title);
         if (m.closable orelse true) clicked = g.closeButton(el.sub(.close, .{ .disabled = disabled })).clicked;
     }
     if (m.description) |desc| el.leaf(.description, desc);
-    return clicked;
+    return .{ .clicked = clicked, .header = header };
+}
+
+/// 拖动一帧：按着标题栏时按指针移了多少挪（夹在按下时算好的范围里），松开就停
+fn dragStep(g: *Gui, s: *State) void {
+    const core = &g.core;
+    const in = core.input;
+    if (s.header == 0 or in.pressed != s.header) {
+        s.drag_from = null;
+        return;
+    }
+    const k = core.media.scale;
+    if (s.drag_from == null) {
+        s.drag_from = s.offset;
+        const rect = core.lastRect(s.root) orelse return;
+        const vw = core.media.viewport_px[0];
+        const vh = core.media.viewport_px[1];
+        s.drag_range = .{
+            s.offset[0] - rect[0] / k,
+            s.offset[0] + (vw - rect[0] - rect[2]) / k,
+            s.offset[1] - rect[1] / k,
+            s.offset[1] + (vh - rect[1] - rect[3]) / k,
+        };
+    }
+    const from = s.drag_from.?;
+    const r = s.drag_range;
+    s.offset = .{
+        std.math.clamp(from[0] + (in.pointer[0] - in.press_point[0]) / k, @min(r[0], r[1]), @max(r[0], r[1])),
+        std.math.clamp(from[1] + (in.pointer[1] - in.press_point[1]) / k, @min(r[2], r[3]), @max(r[2], r[3])),
+    };
 }
 
 pub fn dialog(g: *Gui, title: []const u8, open: *bool, o: Props) ?Dialog {
@@ -287,6 +344,54 @@ pub fn alertDialog(g: *Gui, title: []const u8, open: *bool, o: Props) ?Dialog {
 }
 
 // ───────────── 测试 ─────────────
+
+test "对话框拖动：按住标题栏挪开、不超出窗口；标题栏是移动指针；重新打开回到正中" {
+    const D = struct {
+        open: bool = true,
+        fn build(g: *Gui, d: *@This()) void {
+            if (g.dialog("编辑资料", &d.open, .{ .draggable = true })) |dlg| {
+                defer dlg.end();
+                _ = g.text("正文", .{});
+            }
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 900, .height = 700 });
+    try h.frame();
+    try h.advance(0.3);
+    const root = try h.get(.{ .component = "dialog", .part = "root" });
+    const head = try h.get(.{ .component = "dialog", .part = "header" });
+    try t.expectEqual(ui.Cursor.move, head.node.props.input.cursor);
+    // 按住标题栏往右下挪 100、50
+    h.pointer.x = head.box.x + 40;
+    h.pointer.y = head.box.y + head.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x += 100;
+    h.pointer.y += 50;
+    try h.frame();
+    try h.frame();
+    const moved = try h.get(.{ .component = "dialog", .part = "root" });
+    try t.expectApproxEqAbs(root.box.x + 100, moved.box.x, 1);
+    try t.expectApproxEqAbs(root.box.y + 50, moved.box.y, 1);
+    // 再往右拖很远：右边停在窗口边上
+    h.pointer.x += 2000;
+    try h.frame();
+    try h.frame();
+    const clamped = try h.get(.{ .component = "dialog", .part = "root" });
+    try t.expectApproxEqAbs(@as(f32, 900), clamped.box.x + clamped.box.w, 1);
+    h.pointer.down = false;
+    try h.frame();
+    // 关掉再打开：回到正中
+    d.open = false;
+    try h.advance(0.3);
+    d.open = true;
+    try h.advance(0.3);
+    try t.expectApproxEqAbs(root.box.x, (try h.get(.{ .component = "dialog", .part = "root" })).box.x, 1);
+}
 
 const Demo = struct {
     open: bool = false,
