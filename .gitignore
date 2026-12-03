@@ -7,3 +7,5 @@ build-*/
 docgen_tmp/
 .zbscanhelper.zig
 /.idea/
+# zw ui diff 的输出图
+/zw-diff*.png
