@@ -20,12 +20,13 @@
 //! 一个控件高、左右内边距 md，可关闭的结束边多留 1.25em，焦点环画在里面（列表放不下滚动时不被裁掉）。
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法，标签和面板是作用域上的方法，关闭和新建是这一帧的结果（`t.closed`、`t.add()`）；
-//! 下划线画在当前标签自己的底边上（对面是 TabList 里一条跟着滑动的指示条）。
+//! 下划线平时画在当前标签自己的底边上（位置和标签一起排版，不用量）；切换时列表里临时画一条指示条，
+//! 按旧、新标签上一帧的位置 0.2 秒标准缓动滑过去（同对面 useActiveIndicator），滑完交还给标签自己的底边。
 //! `t.allMenu()` 在标签栏右边放“全部标签页”菜单（按显示的顺序，选了就切换）。
 //! reorderable：拖动标签越过别的标签的中线就换位（按住移出 4px 才算拖，拖着的变淡），焦点在标签上按 Alt + ←→（竖排 ↑↓）挪一位并念新位置；
 //! 这一帧挪动的在 `t.moved`（标签按值给 key，挪了 id、焦点不变）。
 //! 横排放不下时列表横向滚动（滚动条藏起来），两头有滚动按钮（只给指针用、到头的不可用），切到或聚焦到滚在外面的标签时把它滚进来。
-//! 未做（记下）：切换时下划线滑过去的动画、放不下时两头的渐隐遮罩、
+//! 未做（记下）：放不下时两头的渐隐遮罩、
 //! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
@@ -50,6 +51,8 @@ pub const Part = enum {
     announce,
     /// 横排放不下时两头的滚动按钮
     scroll,
+    /// line 样式切换时滑过去的下划线
+    indicator,
     panel,
     pub const component = "tabs";
 };
@@ -114,6 +117,13 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 只给指针用：键盘在标签之间移动时，当前标签会自己滚进来
         .scroll = .{ .input = .{ .focusable = .off } },
         .announce = .{ .layout = .{ .position = .absolute, .overflow = .clip }, .a11y = .{ .live = .polite }, .raw = .{ .width_px = 0, .height_px = 0 } },
+        // 滑动的下划线：绝对定位在列表里，位置和长度按进度写（同对面 indicator：圆角 sm、品牌色）
+        .indicator = .{
+            .layout = .{ .position = .absolute, .inset = .{ .left = .none, .top = .none } },
+            .look = .{ .background = .accent, .radius = .{ .all = .sm } },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .hidden = .on },
+        },
         .panel = .{
             .layout = .{ .direction = .column, .grow = .on, .min_width = .none },
             .look = .{ .radius = .{ .all = .sm } },
@@ -177,7 +187,16 @@ const DragState = struct {
     list: u64 = 0,
     overflowing: bool = false,
     revealed: u64 = 0,
+    /// 下划线滑动：上一帧的当前标签；滑向哪个标签、从什么时候开始、起止位置（列表里的逻辑像素：x / y / 宽 / 高）
+    sel_id: u64 = 0,
+    slide_to: u64 = 0,
+    slide_start: f64 = -1,
+    slide_from: [4]f32 = .{ 0, 0, 0, 0 },
+    slide_end: [4]f32 = .{ 0, 0, 0, 0 },
 };
+
+/// 下划线滑动的时长（秒，对面主题时长 md）
+const slide_s: f64 = 0.2;
 
 /// 一项标签的选项
 pub const Tab = struct {
@@ -204,6 +223,9 @@ pub fn Tabs(comptime T: type) type {
         /// 这一帧挪动的标签（reorderable 时）：调用方把 v 挪到第 to 个（按显示的顺序，从 0 数）
         moved: ?Move = null,
         reorderable: bool = false,
+        /// line 样式、竖排（下划线滑动用）
+        line: bool = false,
+        vertical: bool = false,
         s: *DragState,
 
         const Me = @This();
@@ -241,6 +263,8 @@ pub fn Tabs(comptime T: type) type {
             if (o.closable) patch.raw.padding_right_em = close_room_em;
             const in = g.input();
             const id = el.id();
+            // 下划线正滑向它：先不画它自己底边的线（滑完再交还）
+            if (t.s.slide_start >= 0 and t.s.slide_to == id) patch.states.selected.border_color = .transparent;
             // 拖动排序：按住标签移出 4px 才算拖（同对面 threshold: 4）；拖着的标签变淡
             if (t.reorderable and !o.disabled) {
                 if (in.pressed == id and t.s.dragging == 0) {
@@ -319,6 +343,7 @@ pub fn Tabs(comptime T: type) type {
         /// 标签都建完了：Home / End、关掉当前标签后选旁边的
         fn closeList(t: *Me) void {
             const l = t.list orelse return;
+            if (t.line) t.slide(l);
             l.close();
             t.list = null;
             const g = t.g;
@@ -415,6 +440,66 @@ pub fn Tabs(comptime T: type) type {
             };
         }
 
+        /// 下划线滑动：当前标签换了就从旧标签的位置滑到新标签（位置取上一帧，换算成列表里的逻辑像素，算上横向滚动）；
+        /// 滑的时候在列表里画指示条，滑完交还给标签自己的底边
+        fn slide(t: *Me, list: ui.El(Self)) void {
+            const g = t.g;
+            const core = &g.core;
+            const s = t.s;
+            const now = core.input.time;
+            const cur: u64 = for (t.entries.items) |e| {
+                if (std.meta.eql(e.v, t.value.*)) break e.id;
+            } else 0;
+            const rel = struct {
+                fn of(c: *ui.Core, list_id: u64, id: u64) ?[4]f32 {
+                    const r = c.lastRect(id) orelse return null;
+                    const lr = c.lastRect(list_id) orelse return null;
+                    const off = c.scrollOffset(list_id);
+                    const k = c.media.scale;
+                    return .{ (r[0] - lr[0] + off[0]) / k, (r[1] - lr[1] + off[1]) / k, r[2] / k, r[3] / k };
+                }
+            };
+            if (cur != 0 and cur != s.sel_id) {
+                const reduced = core.reduced_motion;
+                if (!reduced and s.sel_id != 0) if (rel.of(core, list.id(), s.sel_id)) |from| if (rel.of(core, list.id(), cur)) |to| {
+                    s.slide_from = from;
+                    s.slide_end = to;
+                    s.slide_to = cur;
+                    s.slide_start = now;
+                };
+                s.sel_id = cur;
+            }
+            if (s.slide_start < 0) return;
+            const k: f32 = @floatCast((now - s.slide_start) / slide_s);
+            if (k >= 1 or s.slide_to != cur) {
+                s.slide_start = -1;
+                core.wakeAt(now);
+                return;
+            }
+            core.wakeAt(now + 1.0 / 60.0);
+            const e = ui.ease(.standard, k);
+            const a = s.slide_from;
+            const b = s.slide_end;
+            const lerp = struct {
+                fn f(x: f32, y: f32, p: f32) f32 {
+                    return x + (y - x) * p;
+                }
+            }.f;
+            // 横排：压在标签底边（2px），滑 x 和宽；竖排：压在标签结束边，滑 y 和高
+            var d: ui.KitDiv = .{};
+            if (t.vertical) {
+                d.raw.translate_px = .{ b[0] + b[2] - 2, lerp(a[1], b[1], e) };
+                d.raw.width_px = 2;
+                d.raw.height_px = lerp(a[3], b[3], e);
+            } else {
+                d.raw.translate_px = .{ lerp(a[0], b[0], e), b[1] + b[3] - 2 };
+                d.raw.width_px = lerp(a[2], b[2], e);
+                d.raw.height_px = 2;
+            }
+            _ = core.key(0x1D1C);
+            list.leafWith(.indicator, "", &d);
+        }
+
         fn closeBar(t: *Me) void {
             t.closeList();
             if (t.bar) |b| b.close();
@@ -440,7 +525,7 @@ pub fn tabs(g: *Gui, comptime T: type, value: *T, o: Props) Tabs(T) {
     // 横排放不下时收缩并横向滚动（滚动条藏起来，滚轮、触控板照样能滚）；放得下时不裁，当前标签的线压在分隔线上
     if (bar != null) list.patchRoot(if (s.overflowing) &.{ .layout = .{ .shrink = .on, .min_width = .none, .overflow = .scroll_x }, .look = .{ .scrollbar = .none } } else &.{ .layout = .{ .shrink = .on, .min_width = .none } });
     s.list = list.id();
-    return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic, .reorderable = m.reorderable orelse false, .s = s };
+    return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic, .reorderable = m.reorderable orelse false, .line = look.variant == .line, .vertical = look.orientation == .vertical, .s = s };
 }
 
 /// 横排放不下时两头的滚动按钮：往前（-1）或往后（1）滚列表宽的八成；到头的那一头不可用
@@ -507,6 +592,39 @@ test "标签页：点击切换、只建当前面板；方向键移动并切换�
     try h.press(.home);
     try h.frame();
     try std.testing.expectEqual(Which.all, d.tab);
+}
+
+test "标签页下划线：切换时从旧标签滑到新标签（0.2 秒），滑的时候新标签不画自己的线，滑完交还" {
+    const D = struct {
+        tab: u8 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            var t = g.tabs(u8, &d.tab, .{ .label = "订单" });
+            _ = t.tab("全部", 0, .{});
+            _ = t.tab("已付款的订单", 1, .{});
+            _ = t.tab("退款", 2, .{});
+            t.end();
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600 });
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "tabs", .part = "indicator" }));
+    const a = try h.get(.{ .component = "tabs", .part = "tab", .text = "全部" });
+    const c = try h.get(.{ .component = "tabs", .part = "tab", .text = "退款" });
+    try h.click(.{ .component = "tabs", .part = "tab", .text = "退款" });
+    try h.advance(0.1);
+    const ind = try h.get(.{ .component = "tabs", .part = "indicator" });
+    try t.expect(ind.box.x > a.box.x + 1 and ind.box.x < c.box.x - 1);
+    try t.expectApproxEqAbs(c.box.y + c.box.h - 2, ind.box.y, 1);
+    try t.expectEqual(ui.Color.transparent, (try h.get(.{ .component = "tabs", .part = "tab", .text = "退款" })).node.props.states.selected.border_color);
+    try h.advance(0.2);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "tabs", .part = "indicator" }));
+    try t.expectEqual(ui.Color.accent, (try h.get(.{ .component = "tabs", .part = "tab", .text = "退款" })).node.props.states.selected.border_color);
 }
 
 test "标签页排序：Alt + → 往后挪一位、焦点留在它上面、读屏念新位置；拖过别的标签的中线就换位" {
