@@ -5,5 +5,7 @@
 - `GraphemeBreakProperty.txt` 和 `GraphemeBreakTest.txt` 来自上游的 `auxiliary/`。
 - `emoji-data.txt` 来自上游的 `emoji/`，使用 Extended_Pictographic 属性。
 - `DerivedCoreProperties.txt` 提供 Indic_Conjunct_Break 属性。
+- 整形用：`UnicodeData.txt`（一般类别、组合类、规范分解）、`Scripts.txt` 和 `PropertyValueAliases.txt`（脚本，取 ISO 15924 四字母代码）、
+  `BidiMirroring.txt`（镜像字符）、`DerivedNormalizationProps.txt`（Full_Composition_Exclusion：哪些分解不能反过来组合）。
 
-`zig build gen-unicode` 生成运行时查表数据，`zig build test-text` 执行原版扩展字素簇边界用例。
+`zig build gen-unicode` 生成运行时查表数据（`src/text/grapheme_data.zig`、`src/text/unicode_data.zig`），`zig build test-text` 执行原版扩展字素簇边界用例。
