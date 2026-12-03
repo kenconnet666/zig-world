@@ -48,6 +48,7 @@ pub const drawer = @import("overlay/drawer.zig");
 pub const popconfirm = @import("overlay/popconfirm.zig");
 pub const tabs = @import("navigation/tabs.zig");
 pub const alert = @import("feedback/alert.zig");
+pub const banner = @import("feedback/banner.zig");
 pub const empty = @import("feedback/empty.zig");
 pub const progress = @import("feedback/progress.zig");
 pub const result = @import("feedback/result.zig");
@@ -115,7 +116,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -435,6 +436,7 @@ pub const Gui = struct {
     pub const popconfirm = @import("overlay/popconfirm.zig").popconfirm;
     pub const tabs = @import("navigation/tabs.zig").tabs;
     pub const alert = @import("feedback/alert.zig").alert;
+    pub const banner = @import("feedback/banner.zig").banner;
     pub const empty = @import("feedback/empty.zig").empty;
     pub const progress = @import("feedback/progress.zig").progress;
     pub const result = @import("feedback/result.zig").result;
@@ -663,6 +665,7 @@ test {
     _ = popconfirm;
     _ = tabs;
     _ = alert;
+    _ = banner;
     _ = empty;
     _ = progress;
     _ = result;

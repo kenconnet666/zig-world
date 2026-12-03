@@ -955,6 +955,7 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
         s.padding.left = .{ .length = e * em };
         s.padding.right = .{ .length = e * em };
     }
+    if (d.raw.padding_right_em) |e| s.padding.right = .{ .length = e * em };
     s.margin = edges(lt.LengthPercentageAuto, L.margin, em, m);
     if (d.raw.margin_px) |p| s.margin = .{ .top = .{ .length = p[0] * m.scale }, .right = .{ .length = p[1] * m.scale }, .bottom = .{ .length = p[2] * m.scale }, .left = .{ .length = p[3] * m.scale } };
     if (d.raw.margin_x_em) |e| {

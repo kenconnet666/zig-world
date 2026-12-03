@@ -384,6 +384,8 @@ pub const Raw = struct {
     margin_px: ?[4]f32 = null,
     /// 左右内边距（当前字号的倍数，如开关轨道的 0.1875em）：写了就盖过左右的内边距
     padding_x_em: ?f32 = null,
+    /// 右内边距（当前字号的倍数，横幅给关闭按钮留的 lg + 2em = 3em）：写了就盖过右内边距（在 padding_x_em 之后）
+    padding_right_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
     /// 边框颜色（取色器把手的白边：亮色、暗色主题里都是白的）：写了就盖过 look.border.color

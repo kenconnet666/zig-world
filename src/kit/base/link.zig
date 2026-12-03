@@ -28,7 +28,7 @@ pub const Part = enum {
     pub const component = "link";
 };
 
-pub const Tone = enum { accent, neutral, muted, info, success, warning, danger };
+pub const Tone = enum { accent, neutral, muted, info, success, warning, danger, inherit };
 pub const Underline = enum { always, hover, none };
 pub const Look = struct { tone: Tone = .accent, underline: Underline = .always };
 
@@ -42,7 +42,7 @@ pub const Own = struct {
 };
 
 pub const docs = .{
-    .tone = "色调，默认 accent；muted 悬停时换成正文色（导航、页脚的次要链接）",
+    .tone = "色调，默认 accent；muted 悬停时换成正文色（导航、页脚的次要链接）；inherit 跟着所在处的文字色（实底横幅里）",
     .underline = "下划线：always 一直有（正文里，默认），hover 悬停才有（列表、卡片里），none 没有（导航菜单）",
     .icon = "文字前的图标（整块是链接，下划线只画在文字上）",
     .url = "外部链接的地址（http / https / mailto）：点了用系统浏览器打开，文字后有外链图标、读屏提示，右键可复制地址",
@@ -75,6 +75,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .success = .{ .root = .{ .look = .{ .foreground = .success_text } } },
             .warning = .{ .root = .{ .look = .{ .foreground = .warning_text } } },
             .danger = .{ .root = .{ .look = .{ .foreground = .danger_text } } },
+            // 跟着所在处的文字色（实底横幅、提示条里，对比度才够）
+            .inherit = .{ .root = .{ .look = .{ .foreground = .current } } },
         },
         .underline = .{
             .always = .{ .root = .{ .look = .{ .decoration = .underline } }, .label = .{ .look = .{ .decoration = .underline } } },
