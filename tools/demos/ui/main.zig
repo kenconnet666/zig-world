@@ -588,6 +588,8 @@ pub fn main(init: std.process.Init) !void {
         }
         keys.shift = shift_held;
         keys.window_active = window_focused and !window_minimized;
+        const date = platform.localDate();
+        keys.today = kit.deadline_badge.fromCivil(date.year, date.month, date.day);
         keys.hotkeys = hotkeys.items;
         if (hold) |hp| if (frame_count >= 5) {
             pointer.x = hp[0] * w.scaleFactor();

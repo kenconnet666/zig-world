@@ -155,6 +155,9 @@ pub const Input = struct {
     file_batch: ?FileInput.Batch = null,
     /// 这一帧的时间（秒，单调递增）：组件做延迟显示、计时用，要在某个时刻重画就 `wakeAt`
     time: f64 = 0,
+    /// 宿主给的本地日期（1970-01-01 起的天数；同网页里按浏览器时区的“今天”）：时限标记默认按它算；
+    /// 无头、宿主没给时是 null
+    today: ?i32 = null,
     /// 按下的位置（物理像素）；空格按住和松开触发点击的那一帧 press_keyboard 为真。波纹从这里（键盘从中心）开始
     press_point: [2]f32 = .{ 0, 0 },
     press_keyboard: bool = false,
@@ -659,6 +662,30 @@ pub const Core = struct {
             if (k > top and n.depth <= nodes[top].depth) break;
             if (n.props.input.follow_parent == .on and n.parent != no_parent and nodes[n.parent].flags.hovered) n.flags.hovered = true;
         }
+    }
+
+    /// 指针在这个节点（这一帧已经建了的，按 id 找）或它的子树上：见 `El.hoverWithin`。刚关上的组件拿返回值的 id 问
+    pub fn hoverWithin(ui: *const Core, id: u64) bool {
+        if (ui.input.hover_deep == 0) return false;
+        const nodes = ui.nodes.items;
+        var k = nodes.len;
+        while (k > 0) {
+            k -= 1;
+            if (nodes[k].id == id) return ui.hoverWithinAt(@intCast(k));
+        }
+        return false;
+    }
+
+    fn hoverWithinAt(ui: *const Core, index: u32) bool {
+        const deep = ui.input.hover_deep;
+        if (deep == 0) return false;
+        const nodes = ui.nodes.items;
+        const depth = nodes[index].depth;
+        for (nodes[index..], index..) |n, k| {
+            if (k > index and n.depth <= depth) break;
+            if (n.id == deep) return true;
+        }
+        return false;
     }
 
     /// flagsFor 加上从父节点继承的 inert（自己写了 input.inert，或者父节点在 inert 的子树里）
@@ -1358,6 +1385,12 @@ pub fn El(comptime C: type) type {
             var n = el.node();
             n.flags.selected = f.selected;
             n.flags.open = f.open;
+        }
+
+        /// 指针在这个节点或它的子树上（同 CSS 的 :hover，上一帧的命中），不要求节点可交互：给不可交互的标记做悬停提示
+        /// （同网页的 title），又不抢走外层可点的行的点击。子节点都建完后问（close 前后都行）
+        pub fn hoverWithin(el: Self) bool {
+            return el.core.hoverWithinAt(el.index);
         }
 
         pub fn response(el: Self) Response {

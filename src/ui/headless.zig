@@ -153,6 +153,8 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         time: f64 = 0,
         /// 模拟的窗口是不是活动窗口（切到后台时设 false）：每帧作为 `Input.window_active` 交给界面
         window_active: bool = true,
+        /// 模拟的本地日期（1970-01-01 起的天数）：每帧作为 `Input.today` 交给界面；不写是 null（组件要调用方给日期）
+        today: ?i32 = null,
 
         const Self = @This();
 
@@ -168,6 +170,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         pub fn frameWith(h: *Self, keys_in: Interaction.Keys) !void {
             var keys = keys_in;
             keys.window_active = h.window_active;
+            keys.today = h.today;
             h.input = h.interaction.next(h.core(), h.arranged, h.pointer, keys, h.time);
             h.pointer.was_down = h.pointer.down;
             h.pointer.scroll = 0;

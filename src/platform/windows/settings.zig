@@ -75,6 +75,21 @@ fn highContrast() ?root.SystemColors {
     };
 }
 
+const SYSTEMTIME = extern struct { year: u16, month: u16, day_of_week: u16, day: u16, hour: u16, minute: u16, second: u16, milliseconds: u16 };
+extern "kernel32" fn GetLocalTime(*SYSTEMTIME) callconv(.winapi) void;
+
+/// 系统时区的今天
+pub fn localDate() root.LocalDate {
+    var st: SYSTEMTIME = undefined;
+    GetLocalTime(&st);
+    return .{ .year = st.year, .month = @intCast(st.month), .day = @intCast(st.day) };
+}
+
+test "本地日期在合理范围内" {
+    const d = localDate();
+    try std.testing.expect(d.year >= 2026 and d.month >= 1 and d.month <= 12 and d.day >= 1 and d.day <= 31);
+}
+
 test "读到的系统设置在合理范围内" {
     const s = read();
     try std.testing.expect(s.text_scale >= 1 and s.text_scale <= 2.25);

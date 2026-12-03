@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "ProcessGroup", "copyFile" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "ProcessGroup", "copyFile" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "requestOpenPaths", "setDropEffect" }) |name| {
@@ -34,6 +34,9 @@ pub const waitEvents: fn (?u64) void = impl.waitEvents;
 pub const wake = impl.wake;
 /// 系统设置的当前值（之后的变化以 `Event.settings_changed` 送来）
 pub const systemSettings: fn () SystemSettings = impl.systemSettings;
+/// 本地日期（系统时区的今天）：宿主每帧问一次，作为界面的 `Input.today`
+pub const localDate: fn () LocalDate = impl.localDate;
+pub const LocalDate = struct { year: u16, month: u8, day: u8 };
 /// 所有显示器的工作区（屏幕物理像素，去掉任务栏），调用方释放；恢复上次的窗口位置时用来确认还在屏幕上
 pub const monitorWorkAreas: fn (std.mem.Allocator) error{OutOfMemory}![]PhysicalRect = impl.monitorWorkAreas;
 /// 按语言排序和搜索（中文按拼音、数字按数值、忽略大小写和重音）：`init(locale)`、`sortKey`、`order`、`contains`

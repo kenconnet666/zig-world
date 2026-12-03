@@ -4,6 +4,7 @@ pub const Window = window.Window;
 pub const waitEvents = @import("wake.zig").waitEvents;
 pub const wake = @import("wake.zig").wake;
 pub const systemSettings = @import("settings.zig").read;
+pub const localDate = @import("settings.zig").localDate;
 pub const monitorWorkAreas = @import("frame.zig").monitorWorkAreas;
 pub const Collator = @import("collation.zig").Collator;
 pub const FileWatcher = @import("watch.zig").FileWatcher;
