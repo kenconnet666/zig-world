@@ -22,14 +22,17 @@ const gpos = @import("gpos.zig");
 pub const max_nesting_level = 64;
 pub const max_context_length = 64;
 
-/// 规则里的一个值和字形怎么比：字形号、类（类定义）、覆盖表（值是相对 base 的偏移）
+/// 规则里的一个值和字形怎么比：字形号、类（类定义）、覆盖表（值是相对 base 的偏移）；
+/// always 是什么都算对上（同 HarfBuzz 的 match_always，快速路径取下一个字形用：可能跳过的字形也停下）
 pub const Match = union(enum) {
     glyph,
     class: []const u8,
     coverage: []const u8,
+    always,
 
     fn matches(m: Match, g: u32, value: u16) bool {
         return switch (m) {
+            .always => true,
             .glyph => g == value,
             .class => |cd| c.classOf(cd, g) == value,
             .coverage => |base| c.coverage(c.sub(base, value), g) != null,
@@ -602,7 +605,8 @@ fn applyRuleSet(ctx: *Context, set: []const u8, chained: bool, m: Matches) Alloc
     const n: usize = u16At(set, 0);
     if (n <= 4) return applyRulesSlow(ctx, set, n, chained, m);
 
-    var it = ctx.iter(true);
+    var it = ctx.iter(false);
+    it.match = .always;
     it.reset(b.idx);
     var unsafe_to1: usize = 0;
     if (!it.next(&unsafe_to1, 0)) {

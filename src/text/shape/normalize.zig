@@ -11,6 +11,7 @@ const info_mod = @import("info.zig");
 const GlyphInfo = info_mod.GlyphInfo;
 const Buffer = @import("buffer.zig").Buffer;
 const Font = @import("font.zig").Font;
+const Plan = @import("plan.zig").Plan;
 
 pub const Mode = enum {
     none,
@@ -28,22 +29,23 @@ pub const max_combining_marks = 32;
 /// 整形器可以换的部分
 pub const Hooks = struct {
     mode: Mode = .auto,
-    decompose: *const fn (font: *const Font, ab: u21) ?unicode.Decomposition = defaultDecompose,
-    compose: *const fn (font: *const Font, a: u21, b: u21) ?u21 = defaultCompose,
+    decompose: *const fn (plan: *const Plan, font: *const Font, ab: u21) ?unicode.Decomposition = defaultDecompose,
+    compose: *const fn (plan: *const Plan, font: *const Font, a: u21, b: u21) ?u21 = defaultCompose,
     /// 按组合类重排之后对 [start, end) 再调整（希伯来、阿拉伯用）
     reorder_marks: ?*const fn (buf: *Buffer, start: usize, end: usize) void = null,
 };
 
-fn defaultDecompose(_: *const Font, ab: u21) ?unicode.Decomposition {
+fn defaultDecompose(_: *const Plan, _: *const Font, ab: u21) ?unicode.Decomposition {
     return unicode.decompose(ab);
 }
 
-fn defaultCompose(_: *const Font, a: u21, b: u21) ?u21 {
+fn defaultCompose(_: *const Plan, _: *const Font, a: u21, b: u21) ?u21 {
     return unicode.compose(a, b);
 }
 
 const Context = struct {
     buf: *Buffer,
+    plan: *const Plan,
     font: *const Font,
     hooks: *const Hooks,
 
@@ -70,7 +72,7 @@ const Context = struct {
 
     /// 递归分解 ab 并输出；返回输出了几个字符（0 是没分解）。shortest：字体有第一个就不再往下分
     fn decompose(c: Context, shortest: bool, ab: u21) Allocator.Error!u32 {
-        const d = c.hooks.decompose(c.font, ab) orelse return 0;
+        const d = c.hooks.decompose(c.plan, c.font, ab) orelse return 0;
         const a_glyph = c.glyph(d.a);
         var b_glyph: ?u32 = null;
         if (d.b != 0) b_glyph = c.glyph(d.b) orelse return 0;
@@ -168,11 +170,13 @@ fn greaterClass(a: GlyphInfo, b: GlyphInfo) bool {
     return a.modifiedCombiningClass() > b.modifiedCombiningClass();
 }
 
-pub fn normalize(buf: *Buffer, font: *const Font, hooks: *const Hooks) Allocator.Error!void {
+/// 按计划里整形器的归一化设置归一化
+pub fn normalize(buf: *Buffer, plan: *const Plan, font: *const Font) Allocator.Error!void {
     if (buf.len == 0) return;
+    const hooks = &plan.shaper.normalize;
     // auto：HarfBuzz 曾经在字体有 GPOS 标记定位时用分解形式，现在一律用组合形式
     const mode: Mode = if (hooks.mode == .auto) .composed_diacritics else hooks.mode;
-    const c: Context = .{ .buf = buf, .font = font, .hooks = hooks };
+    const c: Context = .{ .buf = buf, .plan = plan, .font = font, .hooks = hooks };
     const always_short_circuit = mode == .none;
     const might_short_circuit = always_short_circuit or (mode != .decomposed and mode != .composed_diacritics_no_short_circuit);
 
@@ -248,7 +252,7 @@ pub fn normalize(buf: *Buffer, font: *const Font, hooks: *const Hooks) Allocator
         // 起始字符和它之间的字符组合类都要更小，否则被挡住
         if (cur.isUnicodeMark() and (starter == buf.out_len - 1 or buf.prev().modifiedCombiningClass() < cur.modifiedCombiningClass())) {
             const s = buf.outInfo()[starter];
-            if (hooks.compose(font, @intCast(s.codepoint), @intCast(cur.codepoint))) |composed| {
+            if (hooks.compose(plan, font, @intCast(s.codepoint), @intCast(cur.codepoint))) |composed| {
                 if (font.glyph(composed)) |g| {
                     try buf.nextGlyph();
                     if (!buf.successful) return;

@@ -123,7 +123,8 @@ fn applyLigatureSet(ctx: *Context, set: []const u8) Allocator.Error!bool {
     const b = ctx.buf;
     const n: usize = u16At(set, 0);
     if (n > 1) fast: {
-        var it = ctx.iter(true);
+        var it = ctx.iter(false);
+        it.match = .always;
         it.reset(b.idx);
         var unsafe_to: usize = 0;
         if (!it.next(&unsafe_to, 0)) break :fast;

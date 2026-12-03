@@ -10,15 +10,19 @@ const Shaper = plan.Shaper;
 const Direction = @import("../buffer.zig").Direction;
 
 pub const arabic = @import("arabic.zig");
+pub const hebrew = @import("hebrew.zig");
+pub const thai = @import("thai.zig");
+pub const hangul = @import("hangul.zig");
 
 /// 整形器在计划里的数据（data_create 时建，计划释放时一起释放）
 pub const Data = union(enum) {
     none,
     arabic: arabic.PlanData,
+    hangul: hangul.PlanData,
 
     pub fn deinit(d: *Data, gpa: Allocator) void {
         switch (d.*) {
-            .none => {},
+            .none, .hangul => {},
             .arabic => |*x| x.deinit(gpa),
         }
         d.* = .none;
@@ -34,6 +38,9 @@ pub fn categorize(script: ?Tag, direction: Direction, gsub_script: Tag) *const S
             &arabic.shaper
         else
             &plan.default_shaper,
+        tag("Hebr") => &hebrew.shaper,
+        tag("Thai"), tag("Laoo") => &thai.shaper,
+        tag("Hang") => &hangul.shaper,
         // 其余复杂脚本的整形器在后面的步骤里加，在那之前走默认整形器
         else => &plan.default_shaper,
     };

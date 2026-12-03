@@ -192,7 +192,7 @@ const Context = struct {
 
         // 替换：默认处理、GSUB
         c.rotateChars();
-        try normalize.normalize(c.buf, c.font, &c.plan.shaper.normalize);
+        try normalize.normalize(c.buf, c.plan, c.font);
         c.setupMasks();
         // 要回退摆放标记时先把组合类换成位置类（还是码点时做）
         if (c.plan.fallback_mark_positioning) fallback.recategorizeMarks(c.buf);
