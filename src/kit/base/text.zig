@@ -18,9 +18,9 @@
 //!   defer p.end();
 //!   _ = g.text("仓库面积 860 m", .{}); _ = g.sup("2", .{}); _ = g.text("，会员价 ", .{}); _ = g.strike("¥199", .{ .tone = .muted });
 //!
-//! 和 vue-tsx-pro 的不同：Paragraph 不默认 text-wrap: pretty（等整形）；
+//! 和 vue-tsx-pro 的不同：
 //! truncate 单行省略、line_clamp 多行截断、wrap 的 pretty / balance、numeric 等宽数字、mono 等宽字体同对面；
-//! 多行截断和 pretty / balance 只管一段文字（g.text），段落（行内排版）里还不支持，所以 Paragraph 不默认 pretty。
+//! Paragraph 换行默认 pretty（同对面）；多行截断只管一段文字（g.text），段落（行内排版）里还不支持。
 //! prose 是这边加的写法（文档站的说明文字用）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -143,7 +143,8 @@ pub const Paragraph = struct {
     pub const docs = Self.docs;
     pub const Props = ui.PropsOf(@This());
     pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{
-        .base = .{ .root = .{ .layout = .{ .inline_flow = .on } } },
+        // 换行默认 pretty（同对面）：最后一行不只剩一个字
+        .base = .{ .root = .{ .layout = .{ .inline_flow = .on }, .text = .{ .wrap_style = .pretty } } },
         .variants = .{
             .size = ui.axisTable(@This().Part, .root, "text", "size", Size),
             .weight = ui.axisTable(@This().Part, .root, "text", "weight", Weight),
