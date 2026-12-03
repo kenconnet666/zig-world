@@ -18,7 +18,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：值是任意类型的指针（对面是字符串值加 toOption）；自定义内容是迭代器里的行作用域；
 //! 点选（onPick）是 `end()` 的返回值；点击在下一帧生效。未做（记下）：网格时的虚拟滚动、远程分页接在末尾的骨架（loading = more）、
-//! 读屏的位置（aria-setsize / posinset）、拼音匹配。
+//! 读屏的位置（aria-setsize / posinset）。不做：拼音匹配（用户 2026-12-03 定）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");

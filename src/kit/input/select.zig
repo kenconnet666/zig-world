@@ -39,7 +39,7 @@
 //! 远程加载不内置 load（防抖和中止由调用方做，同 Combobox）；新建用返回值的 created（对面是 onCreate）。
 //! 分页：列表滚到末尾时返回值的 reached_end 为真，调用方取下一页、取的时候写 loading_more（骨架接在已有的选项后面）。
 //! 虚拟滚动（同 Listbox）：按上一帧量出的选项行高和分组标题高算各行的位置，只建可见范围前后各 3 行，前后用占位撑出高度。
-//! 未做（记下）：//! 拼音匹配、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
+//! 不做：拼音匹配（用户 2026-12-03 定）、表单提交（name）、原生下拉框（NativeSelect：桌面端用不上）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");

@@ -1,6 +1,6 @@
 //! Tree 树页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/tree（`zw ui diff tree`）。
 //!
-//! 暂时不同（等做好再补）：搜索不认拼音（拼音匹配待用户定，见 plan.md）。
+//! 和对面故意不同：搜索不认拼音（用户 2026-12-03 定不做）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
