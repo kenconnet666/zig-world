@@ -11,10 +11,11 @@
 //! 对读屏隐藏；标题大一号（1.29em）半粗；说明次要色、最宽 36em；操作区上方多留 md。只是展示，不带角色。
 //!
 //! 和 vue-tsx-pro 的不同：操作区是作用域上开的段；状态是枚举（forbidden / not_found / server_error）。
-//! 未做（记下）：图标挂载时一笔画出（draw，要描边的分段动画）。
+//! 图标第一次显示时一笔画出（draw，默认开；0.5 秒 enter 缓动，减少动效时直接画好，同对面）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
+const icon_mod = @import("../base/icon.zig");
 const Gui = kit.Gui;
 const empty = @import("empty.zig");
 const alert = @import("alert.zig");
@@ -44,6 +45,8 @@ pub const Own = struct {
     icon: ?*const ui.Vector = null,
     /// 不显示图标
     no_icon: ?bool = null,
+    /// 图标第一次显示时一笔画出，默认 true
+    draw: ?bool = null,
     title: ?[]const u8 = null,
     description: ?[]const u8 = null,
 };
@@ -54,6 +57,7 @@ pub const docs = .{
     .tone = "色调：success（默认）、danger、warning、info，决定图标与颜色",
     .icon = "图标；不写时按色调选",
     .no_icon = "不显示图标",
+    .draw = "图标第一次显示时一笔画出（0.5 秒），默认 true；减少动效时直接画好",
     .title = "标题",
     .description = "说明",
 };
@@ -106,9 +110,15 @@ pub fn result(g: *Gui, o: Props) Result {
         const v = m.icon orelse if (preset) |p| p.icon else alert.statusIcon(switch (tone) {
             inline else => |t| @field(alert.Tone, @tagName(t)),
         });
+        // 第一次显示时一笔画出：第一帧记下开始的时刻
+        const d = g.state(struct { start: ?f64 = null, seen: bool = false }, el.id() ^ 0xD8A3_0000, .{});
+        if (!d.seen) {
+            d.seen = true;
+            if (m.draw orelse true) d.start = g.input().time;
+        }
         el.vectorLeaf(.icon, v, &.{ .look = .{ .foreground = switch (tone) {
             inline else => |t| @field(ui.Color, @tagName(t) ++ "_text"),
-        } } });
+        } }, .raw = .{ .draw_progress = icon_mod.drawProgress(g, &d.start) } });
     }
     if (preset) |p| el.leaf(.code, p.code);
     if (title) |t| el.leaf(.title, t);
@@ -140,6 +150,13 @@ test "结果页：按色调选图标和颜色、居中竖排；状态 404 有状
     const icon = try h.get(.{ .component = "result", .part = "icon" });
     try t.expectEqual(ui.Color.danger_text, icon.node.props.look.foreground);
     try t.expectApproxEqAbs(@as(f32, 56), icon.box.w, 0.5);
+    // 第一次显示时一笔画出：从 0 开始，0.5 秒后画完
+    try t.expectEqual(@as(f32, 0), icon.node.props.raw.draw_progress.?);
+    try h.advance(0.25);
+    const mid = (try h.get(.{ .component = "result", .part = "icon" })).node.props.raw.draw_progress.?;
+    try t.expect(mid > 0 and mid < 1);
+    try h.advance(0.3);
+    try t.expect((try h.get(.{ .component = "result", .part = "icon" })).node.props.raw.draw_progress == null);
     const btn = try h.get(.{ .component = "button", .text = "换一张卡" });
     try t.expect(btn.box.y > icon.box.y + icon.box.h);
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "result", .part = "code", .text = "404" }));

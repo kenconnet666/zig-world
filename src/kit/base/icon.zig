@@ -3,8 +3,10 @@
 //!   g.icon(&kit.lucide.search, .{});                                装饰性：读屏看不到
 //!   g.icon(&kit.lucide.trash_2, .{ .label = "删除", .tone = .danger }); 有名称：读屏念成图片
 //!
+//! 描线动画（一笔画出）是 `drawProgress`：组件记下开始的时刻，把进度写进图标叶子的 raw.draw_progress（Checkbox 的对勾、Result 的图标）。
+//!
 //! 和 vue-tsx-pro 的不同（写法）：图标数据是编译期常量（生成的 `kit.lucide`），不按名字查；
-//! 数字像素的 size 不做（组件库里只用档位），描线动画（draw）等用到再加。
+//! 数字像素的 size 不做（组件库里只用档位）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
@@ -12,6 +14,23 @@ pub const Part = enum {
     root,
     pub const component = "icon";
 };
+
+/// 描线动画的时长（秒）：同对面 Icon 的 draw，主题 xl（500 ms）、enter 缓动
+pub const draw_s: f64 = 0.5;
+
+/// 描线动画这一帧的进度：start 是开始的时刻（组件存着，null 是没在画）；画完或减少动效时把 start 清掉、返回 null（画完整的），
+/// 画的时候要下一帧。返回值写进图标叶子的 raw.draw_progress
+pub fn drawProgress(g: *Gui, start: *?f64) ?f32 {
+    const s = start.* orelse return null;
+    const now = g.input().time;
+    const x: f32 = @floatCast((now - s) / draw_s);
+    if (x >= 1 or g.core.reduced_motion) {
+        start.* = null;
+        return null;
+    }
+    g.core.wakeAt(now + 1.0 / 120.0);
+    return ui.ease(.enter, @max(x, 0));
+}
 
 /// 字号档位；inherit 跟着所在文字（vue-tsx-pro 的 1em）
 pub const Size = enum { inherit, xs, sm, md, lg, xl, xxl };

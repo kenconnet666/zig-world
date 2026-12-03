@@ -60,14 +60,14 @@ test "复选框：点击切换、这一帧就画新状态；读屏是 checkbox �
     try std.testing.expectEqual(ui.Color.accent, box.node.props.look.background);
     // 方框 1.125em（默认 14px 字号；排版取整到像素）
     try std.testing.expectApproxEqAbs(@as(f32, 14 * 1.125), box.box.w, 0.5);
-    // 对勾一笔画出：点的那一帧从 0 开始，0.1 秒时画了一部分，0.2 秒后画完；跟着同一个值变的另一个复选框（外部改值）不播
+    // 对勾一笔画出：点的那一帧从 0 开始，0.1 秒时画了一部分，0.5 秒后画完；跟着同一个值变的另一个复选框（外部改值）不播
     const marks = try h.all(.{ .component = "choice", .part = "indicator" });
     try std.testing.expectEqual(@as(f32, 0), marks[0].node.props.raw.draw_progress.?);
     try std.testing.expect(marks[2].node.props.raw.draw_progress == null);
     try h.advance(0.1);
     const mid = (try h.all(.{ .component = "choice", .part = "indicator" }))[0].node.props.raw.draw_progress.?;
     try std.testing.expect(mid > 0 and mid < 1);
-    try h.advance(0.15);
+    try h.advance(0.45);
     try std.testing.expect((try h.all(.{ .component = "choice", .part = "indicator" }))[0].node.props.raw.draw_progress == null);
 
     try h.click(.{ .component = "choice", .text = "只读" });
