@@ -237,13 +237,14 @@ pub const Color = enum(u8) {
     danger_soft_hover,
     danger_text,
     danger_border,
-    // 代码高亮（vue-tsx-pro 的 code* token：在代码块背景上都满足 4.5:1）：关键字、字符串、数字和常量、函数名、类型、注释
+    // 代码高亮（vue-tsx-pro 的 code* token：在代码块背景上都满足 4.5:1）：关键字、字符串、数字和常量、函数名、类型、注释、属性名（JSON 的键）
     code_keyword,
     code_string,
     code_number,
     code_function,
     code_type,
     code_comment,
+    code_attribute,
 };
 
 /// help 是带问号的箭头（缩写：停上去看全称）；move 是四向箭头（拖动对话框的标题栏）
