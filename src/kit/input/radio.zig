@@ -93,4 +93,12 @@ test "单选组：点击选中、再点不取消；整组一个 Tab 位置（选
     try h.press(.down);
     try std.testing.expectEqual(Shipping.pickup, d.shipping);
     try std.testing.expectEqual(ui.Tri.yes, (try h.get(.{ .component = "choice", .text = "门店自提" })).node.props.a11y.checked);
+    // 圆点从 0 放大：刚选中时还小，0.12 秒后 0.45em；取消选中的缩到 0
+    try std.testing.expect((try h.all(.{ .component = "choice", .part = "indicator" }))[2].box.w < 14 * 0.45 - 1);
+    // 上一项在同一帧里先建，下一帧才知道自己取消了：多走一段
+    try h.advance(0.2);
+    try h.advance(0.2);
+    const dots = try h.all(.{ .component = "choice", .part = "indicator" });
+    try std.testing.expectApproxEqAbs(@as(f32, 14 * 0.45), dots[2].box.w, 0.5);
+    try std.testing.expectEqual(@as(f32, 0), dots[1].box.w);
 }
