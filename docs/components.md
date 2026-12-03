@@ -50,7 +50,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 **怎么取**（自己定的）：跑 vue-tsx-pro 的文档站（`apps/docs`），用浏览器 MCP 打开组件页，对每个部件、每种状态（默认、悬停、
 键盘焦点、鼠标焦点、按下、禁用、选中、加载、出错；亮暗两套主题）导出：① DOM 结构和全部属性（role、aria-*、tabindex、原生属性）；
 ② 一组固定属性的 `getComputedStyle`（下表）；③ 截图。导出脚本做成浏览器 MCP 的一个功能（不顺手就改工具），
-结果存成 `docs/components/<组件>.json` 当对照依据；Zig 这边的无头测试按同一份清单断言节点属性。
+结果存成 `docs/vue-ref/<组件>.json` 当对照依据；Zig 这边的无头测试按同一份清单断言节点属性。
 
 **取什么**（每个组件对照时逐项过一遍，没有的写「不适用」）：
 
@@ -86,7 +86,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 
 | 状态 | 组件 | vue-tsx-pro 参考 | 对比重点 | 结论 |
 |---|---|---|---|---|
-| [x] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | `zw ui compare` 和文档站“样式”一节的 6 种样式 + 不可用、亮暗两套逐项比过（`docs/components/button/*.{light,dark}.json`）：默认 / 悬停 / 键盘焦点 / 按下各 103 项一致，只有宽度差 0.5～1.5px（字重，见下）。对齐：波纹（按下处 / 键盘从中心，300ms 扩到最远的角、松开 200ms 淡出、文字色 22%、减少动效时只是按下时变色；桌面差异：画在内容下面，Enter 是闪一下）、尺寸（md 32、xs 24、lg 36、内边距 0.25em / 1em、链接不撑高、图标按钮方形）、36 条样式 × 色调的颜色（亮色逐个和文档站的计算值比过）、焦点环 2px 离边 2px 只在键盘时画、过渡 120ms、不可用半透明 + not-allowed、`focusable_when_disabled`、加载（立即忙碌和拦点击，转圈 0.2 秒延迟、至少 0.5 秒，内容透明保留宽度）、Enter / 空格、图标按钮在按钮组里用强调色。写法不同：没有 content 部件，占满宽度、关波纹直接写 layout.width / motion.ripple。字重 500 按 Segoe UI Semibold + 雅黑 UI 常规体（同 Chrome） |
+| [x] | Button、IconButton | `base/Button.tsx`、`IconButton.tsx`、`ButtonBase.tsx`、`button-core.ts` | 默认外观（实底强调色 / 图标按钮中性 ghost）、延迟加载 200 / 500 ms、Enter 按下和空格松开激活、波纹 | `zw ui compare` 和文档站“样式”一节的 6 种样式 + 不可用、亮暗两套逐项比过（`docs/vue-ref/button/*.{light,dark}.json`）：默认 / 悬停 / 键盘焦点 / 按下各 103 项一致，只有宽度差 0.5～1.5px（字重，见下）。对齐：波纹（按下处 / 键盘从中心，300ms 扩到最远的角、松开 200ms 淡出、文字色 22%、减少动效时只是按下时变色；桌面差异：画在内容下面，Enter 是闪一下）、尺寸（md 32、xs 24、lg 36、内边距 0.25em / 1em、链接不撑高、图标按钮方形）、36 条样式 × 色调的颜色（亮色逐个和文档站的计算值比过）、焦点环 2px 离边 2px 只在键盘时画、过渡 120ms、不可用半透明 + not-allowed、`focusable_when_disabled`、加载（立即忙碌和拦点击，转圈 0.2 秒延迟、至少 0.5 秒，内容透明保留宽度）、Enter / 空格、图标按钮在按钮组里用强调色。写法不同：没有 content 部件，占满宽度、关波纹直接写 layout.width / motion.ripple。字重 500 按 Segoe UI Semibold + 雅黑 UI 常规体（同 Chrome） |
 | [~] | LinkButton、IconLinkButton | `base/LinkButton.tsx`、`IconLinkButton.tsx`、`Link.tsx` | 外部链接图标、右键菜单 | 做了（`kit/base/button.zig` 的 `linkButton` / `iconLinkButton`，外链行为在 `kit/base/link.zig` 的 `external`，Link 加了 `url`）：外观、加载、波纹同 Button / IconButton，读屏角色 link；给了地址是外部链接：文字后 arrow-up-right（没写 icon_end 时）、读屏名称补“（在浏览器中打开）”、点了经 `Core.openUrl` 由宿主交给系统浏览器、右键 / Shift+F10 弹“打开链接、复制链接地址”；地址写 null 是程序里的链接（看 clicked）；不可用时不能聚焦、仍是 link。桌面差异：没有站内路由，href + external 合成一个地址参数。文档站 Button 页加了“链接按钮”一节。未做：和对面逐像素对照这一节 |
 | [x] | ButtonGroup | `base/ButtonGroup.tsx` | 相邻边框只占一道接缝；组就是 provider（原型已验证） | 对齐：相连（第二个起往回叠一个边框、相邻一侧没有圆角，跳过绝对定位和浮层的孩子）、横 / 竖排、组上的外观是默认值、图标按钮在组里用强调色、role group。写法不同：相连是内核的 `layout.attached`（ControlGroup 也用）；焦点环一律放在本层最后画（同 CSS outline 的绘制顺序），代替 vue-tsx-pro 的 z-index 提升 |
 | [x] | CopyButton | `base/CopyButton.tsx` | 复制成功反馈、失败处理 | 普通文字或点击后按需取值，异步等待显示忙碌并抑制重复点击。`copyButtonWith` 返回一次完成结果，区分取值错误与平台写入错误；成功后打勾、失败显示提示图标，焦点留在原按钮，UIA 分别礼貌或优先播报。已验点击后 800ms 生成邀请链接、计数仅在写入成功后递增，失败重试、多个按钮隔离及超时复原。 |

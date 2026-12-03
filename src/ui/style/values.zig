@@ -267,7 +267,7 @@ pub const Metrics = struct {
 
 test "取值：控件高度按 vue-tsx-pro 的规则（xs 2 倍、其余 2.25 倍，取整到 4 像素）" {
     const m: Metrics = .{};
-    // 和 vue-tsx-pro 文档站量到的一致（docs/components/button/size_xs、solid、size_lg）
+    // 和 vue-tsx-pro 文档站量到的一致（docs/vue-ref/button/size_xs、solid、size_lg）
     try std.testing.expectEqual(@as(f32, 24), m.control(.xs));
     try std.testing.expectEqual(@as(f32, 28), m.control(.sm));
     try std.testing.expectEqual(@as(f32, 32), m.control(.md));

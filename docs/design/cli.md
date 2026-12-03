@@ -36,7 +36,7 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 
 右键菜单用 `--right-click <查询>` 弹出后再截图或看节点树。`ui clipboard` 读取本次交互写入的内存剪贴板。`--deny-copy` 可和 `ui a11y`、`ui shot` 一起检查失败反馈。
 
-`ui compare` 是组件对照的主要工具：浏览器 MCP 的 `states` 工具在 vue-tsx-pro 文档站导出 JSON（`docs/components/<组件>/*.json`），
+`ui compare` 是组件对照的主要工具：浏览器 MCP 的 `states` 工具在 vue-tsx-pro 文档站导出 JSON（`docs/vue-ref/<组件>/*.json`），
 这里把同一个组件节点在默认、悬停、键盘焦点、按下下的样式换算成 CSS 的名字和写法逐项比，只列不同的（`--all` 全列）。
 
 `ui diff` 是整页对照（用户 2026-12-01 定：文档站和网页两边窗口一样大、像素级对齐，有理由的不同先记下、后面再改）：

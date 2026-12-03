@@ -277,7 +277,7 @@ const Compare = struct {
     pub const required = .{ "query", "vue" };
     pub const docs = .{
         .query = "Zig 这边的节点（查询）",
-        .vue = "states 工具导出的 JSON 文件（docs/components/<组件>/*.json）",
+        .vue = "states 工具导出的 JSON 文件（docs/vue-ref/<组件>/*.json）",
         .node = "比 JSON 里的第几个节点（先序，0 是根）",
         .all = "一致的也列出来（默认只列不同的）",
     };

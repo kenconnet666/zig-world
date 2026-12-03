@@ -391,7 +391,7 @@ Windows 11、RX 9070 GRE、200% 缩放，默认客户区 1800×1440。每个页�
 
 `g.navList` 的 `compact` 可以覆盖外层设置。NavItem、NavSection 有图标时缩成图标行，无图标时保留标题或链接文字。展开的 `badge` 在末尾显示，超过 99 显示 99+；紧凑时角标变成圆点，链接读屏名称带完整计数。自定义尾部放在 `g.navItemScope` 的 `show_end` 范围内。导航成为当前项时，若它超出最近的纵向滚动容器，就将它居中并夹在可滚范围内；用户接着手动滚动或键盘阅读时保持原位。桌面文档正文同网页 body 一样作为自动定位的边界。
 
-语义树的 `a11y.current` 区分当前页、位置和步骤。UIA 通过 `AriaProperties` 提供 `current=page/location/step`，状态变动会发属性通知；`zw ui a11y` 可读到同一个值。导航链接沿用 Enter 激活，空格留给滚动；禁用项不进入 Tab 顺序。网页的 DOM、计算样式与强制状态快照在 `docs/components/nav-list/`。[W3C 当前项的平台映射](https://www.w3.org/TR/core-aam-1.2/#ariaCurrent)
+语义树的 `a11y.current` 区分当前页、位置和步骤。UIA 通过 `AriaProperties` 提供 `current=page/location/step`，状态变动会发属性通知；`zw ui a11y` 可读到同一个值。导航链接沿用 Enter 激活，空格留给滚动；禁用项不进入 Tab 顺序。网页的 DOM、计算样式与强制状态快照在 `docs/vue-ref/nav-list/`。[W3C 当前项的平台映射](https://www.w3.org/TR/core-aam-1.2/#ariaCurrent)
 
 在 932 逻辑像素宽、200% 缩放下，真实网页与桌面截图中，文档小节区域均为 448×868 物理像素，紧凑的收益小节均为 94×193。按任一 RGB 通道相差超过 16 计，亮色／暗色文档小节分别有 3.80%／3.97% 的像素不同，紧凑小节分别为 2.32%／3.06%。禁用行文字与尾标的淡化、字形边缘仍有差异。ReleaseFast 的一万条普通导航链接共 20001 个节点，稳定构建加排版中位数 4.273 ms，每帧零次堆分配。组内当前项改变时实测 Windows UIA 旧链接清空 AriaProperties，新链接收到 `current=page`；切换紧凑外观后仍是同一可访问元素。
 

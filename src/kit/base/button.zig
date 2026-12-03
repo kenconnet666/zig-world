@@ -1,5 +1,5 @@
 //! 按钮家族：Button（有文字）和 IconButton（只有图标，宽高相等）。对照 vue-tsx-pro base/Button、IconButton、button-core
-//!（各状态的计算样式和属性导出在 docs/components/button/）。
+//!（各状态的计算样式和属性导出在 docs/vue-ref/button/）。
 //!
 //!   if (g.button("保存", .{ .icon = &kit.lucide.check }).clicked) save();
 //!   _ = g.button("删除", .{ .tone = .danger, .variant = .soft });
@@ -288,7 +288,7 @@ fn finish(b: Begun, trail: ?*const ui.Vector) ui.Response {
     return r;
 }
 
-// ───────────── 测试（数字和 vue-tsx-pro 文档站量到的对照：docs/components/button/*.json） ─────────────
+// ───────────── 测试（数字和 vue-tsx-pro 文档站量到的对照：docs/vue-ref/button/*.json） ─────────────
 
 const std = @import("std");
 const kit = @import("../root.zig");
