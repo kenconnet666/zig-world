@@ -234,7 +234,7 @@ pub const Core = struct {
     frame_index: u64 = 0,
     /// 上一次排版的节点缓存。命中项先拷入本帧工作区，排完后原位重填这张表。
     layout_memo: std.AutoHashMapUnmanaged(u64, LayoutMemo) = .empty,
-    /// 上一帧整棵树的散列和最终布局（按节点下标，最后一个是看不见的根）：界面没变时整份复制，不排版
+    /// 上一帧整棵树的散列（排版树 + 节点先序）和最终布局（按节点下标，最后一个是看不见的根）：界面没变时整份复制，不排版
     last_tree_hash: u64 = 0,
     last_final: std.ArrayList(layout.types.Layout) = .empty,
     /// 颜色过渡的状态（按节点 id）；`motion.animating` 为真时宿主要接着出下一帧
@@ -248,6 +248,8 @@ pub const Core = struct {
     /// 这一帧组件要放进剪贴板的文字（在帧 arena 里）：宿主画完这一帧后 `takeCopy` 取走，交给平台层的剪贴板。
     /// 组件库不直接碰平台层（无头测试里也能跑，测试看这里就知道复制了什么）
     copy_request: ?[]const u8 = null,
+    /// 这一帧组件要用系统浏览器打开的地址（外部链接）：宿主 `takeOpenUrl` 取走交给平台层，同 copy_request
+    open_url_request: ?[]const u8 = null,
     file_request: ?FileInput.Request = null,
     last_file_token: u64 = 0,
     /// 写进调用方的持久状态。宿主在本帧结束前给出结果，再开始下一帧。
@@ -333,6 +335,7 @@ pub const Core = struct {
         ui.frame_index += 1;
         ui.wake_at = null;
         ui.copy_request = null;
+        ui.open_url_request = null;
         ui.file_request = null;
     }
 
@@ -386,6 +389,18 @@ pub const Core = struct {
     pub fn takeCopy(ui: *Core) ?[]const u8 {
         defer ui.copy_request = null;
         return ui.copy_request;
+    }
+
+    /// 用系统浏览器打开地址（这一帧画完后由宿主执行；平台层只接受 http / https / mailto）；地址当场复制到帧 arena
+    pub fn openUrl(ui: *Core, url: []const u8) void {
+        ui.unmemoizable();
+        ui.open_url_request = ui.arena().dupe(u8, url) catch null;
+    }
+
+    /// 宿主用：取走这一帧要打开的地址（下一帧开始前有效）
+    pub fn takeOpenUrl(ui: *Core) ?[]const u8 {
+        defer ui.open_url_request = null;
+        return ui.open_url_request;
     }
 
     /// 这一帧要在 id 这棵子树里弹右键菜单时返回弹出的位置（物理像素）

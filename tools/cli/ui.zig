@@ -37,6 +37,7 @@ const Common = struct {
     focus: ?[]const u8 = null,
     click: ?[]const u8 = null,
     double_click: ?[]const u8 = null,
+    right_click: ?[]const u8 = null,
     keys: ?[]const u8 = null,
     type_text: ?[]const u8 = null,
     time: f64 = 0,
@@ -59,6 +60,7 @@ const common_docs = .{
     .focus = "键盘焦点移到这个节点（查询；画焦点环）",
     .click = "先点一下这个节点再看（查询；展开代码、切换页面这类）",
     .double_click = "在节点中心双击后再看（查询；打开树节点或在文字框中选词）",
+    .right_click = "在节点中心点右键后再看（查询；看右键菜单）",
     .keys = "点击或聚焦后依次按键，逗号分隔，如 down,enter、tab,shift_tab 或 escape",
     .type_text = "点击或聚焦后输入已提交的文字，在 --keys 之前执行",
     .time = "交互之后再过多少秒（看过渡、波纹、延迟出现的转圈）",
@@ -586,6 +588,11 @@ const Scene = struct {
         if (o.click) |q| {
             _ = try s.get(c, q);
             try s.h.click(try parseQuery(q));
+            try s.h.frame();
+        }
+        if (o.right_click) |q| {
+            _ = try s.get(c, q);
+            try s.h.rightClick(try parseQuery(q));
             try s.h.frame();
         }
         if (o.double_click) |q| {

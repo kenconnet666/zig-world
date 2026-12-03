@@ -34,7 +34,7 @@ zig build zw -- ui diff button --out d.png   # 和 vue-tsx-pro 文档站同尺�
 
 桌面标题栏可用 `zw ui shot title_bar --crop title_bar.root:资源编辑器` 查看页内预览，`zw ui a11y title_bar` 查看窗口按钮名称和禁用状态。运行 `zig build run-ui-demo -fincremental -- --page title_bar --borderless` 可操作真窗口的拖动、双击、系统菜单和贴靠布局；加 `--fixed-size` 验证固定尺寸窗口。
 
-`ui clipboard` 读取本次交互写入的内存剪贴板。`--deny-copy` 可和 `ui a11y`、`ui shot` 一起检查失败反馈。
+右键菜单用 `--right-click <查询>` 弹出后再截图或看节点树。`ui clipboard` 读取本次交互写入的内存剪贴板。`--deny-copy` 可和 `ui a11y`、`ui shot` 一起检查失败反馈。
 
 `ui compare` 是组件对照的主要工具：浏览器 MCP 的 `states` 工具在 vue-tsx-pro 文档站导出 JSON（`docs/components/<组件>/*.json`），
 这里把同一个组件节点在默认、悬停、键盘焦点、按下下的样式换算成 CSS 的名字和写法逐项比，只列不同的（`--all` 全列）。

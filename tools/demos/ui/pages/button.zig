@@ -1,7 +1,8 @@
 //! Button 按钮页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/button（`zw ui diff button` 逐像素对照）。
 //! 每个示例一个文件（`button/*.zig`：效果和源码同一份）。
 //!
-//! 和对面故意不同（记下）：导入那一行是 Zig 的（`const kit = @import("kit");`）；示例里的话题换成 Zig 的（基础用法卡片的文章标题）；没有“表单里的按钮与波纹”（桌面没有 HTML 表单的 submit / reset）和“链接按钮”（没有路由和 a 元素）两节。
+//! 和对面故意不同（记下）：导入那一行是 Zig 的（`const kit = @import("kit");`）；示例里的话题换成 Zig 的（基础用法卡片的文章标题）；没有“表单里的按钮与波纹”一节（桌面没有 HTML 表单的 submit / reset）；“链接按钮”里外部链接用系统浏览器打开（对面是新窗口），
+//! 程序里的链接看返回值（对面是站内路由），话题换成 Zig 的地址。
 //! 暂时不同（等组件做好再补）：
 //! 按钮组外面的 Toolbar（方向键漫游）。
 const kit = @import("kit");
@@ -29,6 +30,7 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "图标按钮", "`IconButton` 宽高相等，默认 ghost 样式、中性色（一排图标不会满屏品牌色）；样式、色调、尺寸、圆角同 Button。没有文字，读屏名称是必填的第一个参数。", @import("button/icon_buttons.zig"));
             site.exampleWith(g, "关闭、清空与复制", "常用的几种按钮带好了图标与读屏名称，直接用。", @import("button/presets.zig"), presetsTable);
             site.example(g, "占满宽度", "`full_width` 让按钮占满容器宽度，并排的几个平分：登录框、底部的操作。", @import("button/full_width.zig"));
+            site.example(g, "链接按钮", "去别处用 `linkButton` 而不是 Button 加点击：读屏念“链接”，外观同 Button。给了地址是外部链接：用系统浏览器打开、文字后有外链图标和读屏提示，右键能复制地址；地址写 `null` 的是程序里的链接，看返回值的 `clicked`。只有图标的链接用 `iconLinkButton`。", @import("button/links.zig"));
             site.example(g, "按钮组", "ButtonGroup 把相关的按钮连成一条：拆分按钮、翻页、缩放、对齐方式。组上写的 `variant`、`tone`、`size` 是组里按钮的默认值；`orientation = .vertical` 竖排。", @import("button/group.zig"));
         }
     }

@@ -5,6 +5,9 @@
 //!   _ = g.button("删除", .{ .tone = .danger, .variant = .soft });
 //!   _ = g.iconButton("设置", &kit.lucide.settings, .{});            // 读屏名称必填
 //!
+//!   _ = g.linkButton("文档", "https://ziglang.org", .{ .variant = .outline });   // 外观是按钮的链接（读屏念“链接”）
+//!   _ = g.iconLinkButton("使用手册", &kit.lucide.book_open, "https://ziglang.org/learn/", .{});
+//!
 //!   const b = g.buttonScope("搜索", .{ .icon = &kit.lucide.search });   // 文字旁放快捷键、角标：内容写在作用域里
 //!   defer b.end();
 //!   _ = g.text("搜索", .{});
@@ -27,6 +30,7 @@ const Gui = @import("../root.zig").Gui;
 const icon_mod = @import("icon.zig");
 const delayed_loading = @import("../delayed_loading.zig");
 const lucide = @import("lucide.zig");
+const link_mod = @import("link.zig");
 
 pub const Part = enum {
     root,
@@ -169,11 +173,43 @@ pub fn button(g: *Gui, label: []const u8, o: Props) ui.Response {
 pub fn iconButton(g: *Gui, label: []const u8, v: *const ui.Vector, o: Props) ui.Response {
     var merged: Props = undefined;
     const m = g.resolveRef(@This(), &o, &merged);
+    return render(g, label, m, iconLook(g, m), v, null, null);
+}
+
+/// 只有图标时的外观：方形，没写时 ghost + 中性色（在 ButtonGroup 里用 Button 的默认色调）
+fn iconLook(g: *Gui, m: *const Props) Look {
     var look = ui.lookOf(Look, m.*);
     look.shape = .square;
     if (m.variant == null) look.variant = .ghost;
     if (m.tone == null and g.core.inject(InGroup) == null) look.tone = .neutral;
-    return render(g, label, m, look, v, null, null);
+    return look;
+}
+
+const link_role: ui.KitDiv = .{ .a11y = .{ .role = .link } };
+
+/// 外观是按钮的链接（对照 vue-tsx-pro base/LinkButton）：样式、图标、加载中、波纹同 Button，读屏念“链接”。
+/// 去别处（另一页、网页）的按钮用它。url 是外部地址：点了用系统浏览器打开、文字后加外链图标（没写 icon_end 时）、
+/// 读屏提示、右键复制地址（同 Link）；null 时是站内链接，看返回值的 clicked。不可用时不能聚焦（对面去掉 href 的 a）
+pub fn linkButton(g: *Gui, label: []const u8, url: ?[]const u8, o: Props) ui.Response {
+    var merged: Props = undefined;
+    const m = g.resolveRef(@This(), &o, &merged);
+    const trail = m.icon_end orelse if (url != null and link_mod.opensBrowser(url.?)) &lucide.arrow_up_right else null;
+    const b = begin(g, link_mod.externalName(g, label, url), m, ui.lookOf(Look, m.*), m.icon, label, url != null);
+    b.el.patchRoot(&link_role);
+    const r = finish(b, trail);
+    if (url) |u| link_mod.external(g, r, u);
+    return r;
+}
+
+/// 只有图标的链接（对照 vue-tsx-pro base/IconLinkButton）：外观同 iconButton，行为同 linkButton；label 是读屏名称（必填）
+pub fn iconLinkButton(g: *Gui, label: []const u8, v: *const ui.Vector, url: ?[]const u8, o: Props) ui.Response {
+    var merged: Props = undefined;
+    const m = g.resolveRef(@This(), &o, &merged);
+    const b = begin(g, link_mod.externalName(g, label, url), m, iconLook(g, m), v, null, true);
+    b.el.patchRoot(&link_role);
+    const r = finish(b, null);
+    if (url) |u| link_mod.external(g, r, u);
+    return r;
 }
 
 /// 内容自己写的按钮：`label` 是读屏念的名称，内容（文字、Kbd、Badge……）写在返回的作用域里；

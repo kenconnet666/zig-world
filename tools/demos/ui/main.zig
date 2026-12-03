@@ -686,6 +686,9 @@ pub fn main(init: std.process.Init) !void {
                 w.setAccessibilityTree(tree);
             }
 
+            // 外部链接：用系统浏览器打开（系统打不开时窗口发 open_url_failed）
+            if (u.core.takeOpenUrl()) |url| w.openUrl(url) catch |err| std.log.warn("open url: {t}", .{err});
+
             // 组件要复制的文字（复制按钮、代码块）放进剪贴板
             if (u.core.takeCopy()) |copied| {
                 if (w.clipboardSet(copied)) {
