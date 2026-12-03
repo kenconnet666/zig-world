@@ -10,4 +10,8 @@
   `ArabicShaping.txt`（连写类型）、`IndicSyllabicCategory.txt` 和 `IndicPositionalCategory.txt`（USE 类别、印度系类别）、
   `Blocks.txt`（印度系类别只看哪些区块、元音符号按区块定位置）。
 
-`zig build gen-unicode` 生成运行时查表数据（`src/text/unicode/grapheme_data.zig`、`src/text/unicode/data.zig`），`zig build test-text` 执行原版扩展字素簇边界用例。
+- 双向和换行：`DerivedBidiClass.txt`（来自上游的 `extracted/`，Bidi_Class 含 @missing 默认值）、`BidiBrackets.txt`（成对括号）、
+  `LineBreak.txt`、`EastAsianWidth.txt`；对照用例 `BidiTest.txt`、`BidiCharacterTest.txt`、`LineBreakTest.txt`（来自上游的 `auxiliary/`）。
+
+`zig build gen-unicode` 生成运行时查表数据（`src/text/unicode/grapheme_data.zig`、`data.zig`、`segment_data.zig`），`zig build test-text` 执行原版扩展字素簇边界用例，
+`zig build test-segment` 执行双向和换行的对照用例。

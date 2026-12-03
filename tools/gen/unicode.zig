@@ -44,13 +44,13 @@ fn load(init: std.process.Init, table: []Property, file: []const u8, kind: enum 
     }
 }
 
-fn enumDecl(w: *std.Io.Writer, comptime E: type, label: []const u8) !void {
+pub fn enumDecl(w: *std.Io.Writer, comptime E: type, label: []const u8) !void {
     try w.print("pub const {s} = enum(u{d}) {{ ", .{ label, @bitSizeOf(E) });
     for (@typeInfo(E).@"enum".field_names) |name| try w.print("{s}, ", .{name});
     try w.writeAll("};\n");
 }
 
-fn row(w: *std.Io.Writer, values: anytype) !void {
+pub fn row(w: *std.Io.Writer, values: anytype) !void {
     for (values, 0..) |v, i| {
         if (i % 32 == 0) try w.writeAll("\n    ");
         try w.print("{d},", .{v});
@@ -96,6 +96,7 @@ pub fn main(init: std.process.Init) !void {
     try arabicData(init);
     try @import("use.zig").generate(init);
     try @import("indic.zig").generate(init);
+    try @import("segment.zig").generate(init);
 }
 
 // ───────────── 阿拉伯整形器的数据 ─────────────

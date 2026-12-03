@@ -1,8 +1,10 @@
 //! Unicode 字符属性（Unicode 18.0）：一般类别、规范组合类、脚本（ISO 15924 四字母代码）、镜像字符、规范分解（一步）与组合。
-//! 整形、双向、换行共用；表由 `zig build gen-unicode` 从 third_party/unicode 生成（unicode_data.zig）。
+//! 整形、双向、换行共用；表由 `zig build gen-unicode` 从 third_party/unicode 生成（data.zig、双向和换行的 segment_data.zig）。
 //! 韩文音节的分解和组合按 Unicode 规范第 3.12 节的算法算，不进表。
 const std = @import("std");
 const data = @import("data.zig");
+/// 双向算法（UAX #9）
+pub const bidi = @import("bidi.zig");
 
 pub const GeneralCategory = data.GeneralCategory;
 
@@ -81,6 +83,10 @@ pub fn compose(a: u21, b: u21) ?u21 {
         }
     }.cmp) orelse return null;
     return data.compositions[i][2];
+}
+
+test {
+    _ = bidi;
 }
 
 test "Unicode 属性：类别、组合类、脚本、镜像、分解与组合（含韩文音节）" {
