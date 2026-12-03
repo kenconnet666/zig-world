@@ -14,10 +14,10 @@
 //! 动画同对面（时长 fast 0.12 秒、标准缓动，组件按时间算，motion/tween.zig）：开关的滑块滑过去（排好之后平移，行程是轨道宽减轨道高，
 //! 取上一帧的轨道；对面是 margin-inline-start 的过渡），单选的圆点从 0 放大（对面是 scale 0 → 1，这里改圆点的宽高，中心不动）。
 //! 开关的加载中（loading）：滑块里转圈（0.75em、色调色，防闪烁同对面 useDelayedLoading），点击无效、读屏 busy。
-//! 开关轨道里的文字（checked_content / unchecked_content）：两份都排进轨道、不显示的那份高度为 0，轨道宽取较宽的（切换时宽度不跳），
+//! 开关轨道里的文字或图标（checked_content / unchecked_content、checked_icon / unchecked_icon）：两份都排进轨道、不显示的那份高度为 0，轨道宽取较宽的（切换时宽度不跳），
 //! 对读屏隐藏；文字在滑块的另一侧，小一号、半粗，打开时是色调的对比色。对面叠在网格的同一格里，这里滑块在排版流里、文字区撑开
 //!（左右位置和对面一样：滑块那侧让出滑块加边距，另一侧 0.3125em）。
-//! 未做（记下）：勾上时对勾的描线动画（要虚线 / 描线进度，内核还没有）、轨道里放图标（现在是文字）、结束边放任意内容（现在是一段文字）。
+//! 未做（记下）：勾上时对勾的描线动画（要虚线 / 描线进度，内核还没有）、结束边放任意内容（现在是一段文字）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -33,6 +33,8 @@ pub const Part = enum {
     content,
     /// 轨道里的一份文字（开、关各一份）
     content_text,
+    /// 轨道里的一个图标（开、关各一个）
+    content_icon,
     label,
     text,
     description,
@@ -68,6 +70,10 @@ pub const Own = struct {
     checked_content: ?[]const u8 = null,
     /// 开关：关着时轨道里的文字（“关”）
     unchecked_content: ?[]const u8 = null,
+    /// 开关：打开时轨道里的图标（月亮），写了就不显示 checked_content
+    checked_icon: ?*const ui.Vector = null,
+    /// 开关：关着时轨道里的图标（太阳）
+    unchecked_icon: ?*const ui.Vector = null,
 };
 
 pub const docs = .{
@@ -83,6 +89,8 @@ pub const docs = .{
     .loading = "开关切换中：滑块里转圈，点击无效",
     .checked_content = "开关打开时轨道里的文字；轨道随文字加宽",
     .unchecked_content = "开关关着时轨道里的文字",
+    .checked_icon = "开关打开时轨道里的图标（盖过 checked_content）",
+    .unchecked_icon = "开关关着时轨道里的图标（盖过 unchecked_content）",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .checked, .busy } } };
@@ -153,6 +161,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         // 小一号、半粗、行高 1（对面 relativeFontSizes.xs、semibold）
         .content_text = .{ .text = .{ .weight = .semibold, .line_height = .none, .wrap = .off }, .raw = .{ .font_scale = 0.86 } },
+        // 图标 1em（按小一号的字号，同对面 contentText 里的 Icon）
+        .content_icon = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .raw = .{ .font_scale = 0.86 } },
         .label = .{ .layout = .{ .direction = .column, .min_width = .none } },
         // 次要颜色、小一号（对面 relativeFontSizes.xs）
         .description = .{ .look = .{ .foreground = .text_muted }, .raw = .{ .font_scale = 0.86 } },
@@ -302,7 +312,7 @@ pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) u
     const readonly = m.readonly orelse fs.readonly;
     var look = ui.lookOf(Look, m);
     look.kind = spec.kind;
-    look.wide = spec.kind == .switch_ and (m.checked_content != null or m.unchecked_content != null);
+    look.wide = spec.kind == .switch_ and (m.checked_content != null or m.unchecked_content != null or m.checked_icon != null or m.unchecked_icon != null);
     // 部分勾选也算勾上（方框是实底）
     look.checked = checked.* or (m.indeterminate orelse false);
     var el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
@@ -390,12 +400,18 @@ fn buildTrack(g: *Gui, el: ui.El(@This()), box: ui.El(@This()), m: anytype, look
     if (look.wide and !look.checked) buildContent(g, box, m, look.checked);
 }
 
-/// 轨道里的文字：开、关两份都排进去，不显示的那份高 0、透明（只占宽度，轨道取较宽的）
+/// 轨道里的文字或图标：开、关两份都排进去，不显示的那份高 0、透明（只占宽度，轨道取较宽的）
 fn buildContent(g: *Gui, box: ui.El(@This()), m: anytype, checked: bool) void {
     _ = g.core.key(0xC047);
     const c = box.child(.content, "");
     defer c.close();
     const hidden: ui.KitDiv = .{ .look = .{ .opacity = .hidden }, .raw = .{ .height_px = 0 } };
-    c.leafWith(.content_text, m.checked_content orelse "", if (checked) null else &hidden);
-    c.leafWith(.content_text, m.unchecked_content orelse "", if (checked) &hidden else null);
+    const sides = [2]struct { icon: ?*const ui.Vector, text: ?[]const u8, shown: bool }{
+        .{ .icon = m.checked_icon, .text = m.checked_content, .shown = checked },
+        .{ .icon = m.unchecked_icon, .text = m.unchecked_content, .shown = !checked },
+    };
+    for (sides) |s| {
+        const extra: ?*const ui.KitDiv = if (s.shown) null else &hidden;
+        if (s.icon) |v| c.vectorLeaf(.content_icon, v, extra) else c.leafWith(.content_text, s.text orelse "", extra);
+    }
 }
