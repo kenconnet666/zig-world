@@ -16,7 +16,8 @@
 //!
 //! 和 vue-tsx-pro 的不同：值是 `kit.TagList`（组件替调用方复制、释放文字）；建议是 `kit.ListOption([]const u8)`
 //!（值是字符串）或字符串切片；没有表单提交（name）、自定义过滤函数和自定义建议内容。
-//! 未做（记下）：标签增删时其余的平移补位、异步建议换了 items 之后已选的仍按之前的文字显示。
+//! 标签增删时其余的平移补位（内核 motion.layout，同对面 useLayoutAnimation）。
+//! 未做（记下）：异步建议换了 items 之后已选的仍按之前的文字显示。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -358,7 +359,8 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
         const shown_label = for (opts) |it| {
             if (std.mem.eql(u8, it.value, t)) break it.label;
         } else t;
-        if (g.tag(shown_label, el.sub(.tag, .{ .variant = .surface, .removable = !locked })).removed) remove_at = i;
+        // 标签增删时其余的平移补位（同对面 useLayoutAnimation）
+        if (g.tag(shown_label, el.sub(.tag, .{ .variant = .surface, .removable = !locked, .motion = .{ .layout = .on } })).removed) remove_at = i;
     }
     // 固定的键：前面的标签增减时输入区的 id 不变（焦点跟着 id 走）
     _ = g.core.key(0x1A9E);
@@ -458,6 +460,35 @@ test "标签输入：回车、逗号加标签，重复的不加，空着时退�
     try h.frame();
     try testing.expectEqual(@as(usize, 4), d.tags.len());
     try testing.expectEqualStrings("zig", d.tags.slice()[3]);
+}
+
+test "标签输入：删掉一个标签后后面的从原位置平移补位（带绘制跑）" {
+    const D = struct {
+        tags: TagList = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.tagsInput("关键词", &d.tags, &[_][]const u8{}, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.tags.deinit(testing.allocator);
+    try d.tags.append(testing.allocator, "设计");
+    try d.tags.append(testing.allocator, "开发");
+    var canvas: ui.Canvas = .init(testing.allocator);
+    defer canvas.deinit();
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 200, .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    try h.frame();
+    try h.frame();
+    const second = (try h.get(.{ .component = "tag", .part = "root", .text = "开发" })).id();
+    try testing.expectEqual([2]f32{ 0, 0 }, g.core.motion.entries.get(second).?.shift.?.from);
+    // 点第一个的移除：淡出后移掉，第二个往左挪，画的时候先加上向右的偏移
+    try h.click(.{ .component = "button", .part = "root", .text = "移除 设计" });
+    try h.advance(0.2);
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), d.tags.len());
+    try testing.expect(g.core.motion.entries.get(second).?.shift.?.from[0] > 20);
 }
 
 test "标签输入：只能从建议里选——打字过滤并高亮第一条，回车加入，再选去掉；不在建议里的不加；↓ 打开" {
