@@ -73,13 +73,15 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .text = .{ .weight = .semibold },
             .a11y = .{ .hidden = .on },
             .raw = .{ .font_scale = 0.93, .width_em = 2, .height_em = 2 },
+            // 走到下一步时圆圈的底色、边框、文字色过渡（同对面 md 标准缓动）
+            .motion = .{ .transition = .colors, .duration = .normal, .easing = .standard },
         },
         .indicator_icon = icon_mod.box,
         .number = .{ .text = .{ .line_height = .none } },
         .text = .{ .layout = .{ .direction = .column, .gap = .xs, .min_width = .none }, .raw = .{ .padding_px = .{ 4.2, 0, 0, 0 } } },
         .title = .{ .text = .{ .weight = .medium } },
         .description = .{ .look = .{ .foreground = .text_muted }, .raw = .{ .font_scale = 0.93 } },
-        .connector = .{ .look = .{ .background = .border }, .a11y = .{ .hidden = .on } },
+        .connector = .{ .look = .{ .background = .border }, .a11y = .{ .hidden = .on }, .motion = .{ .transition = .colors, .duration = .normal, .easing = .standard } },
     },
     .variants = .{
         .orientation = .{
@@ -215,6 +217,8 @@ test "步骤条：之前的已完成（对勾）、当前、之后未开始（�
     try h.frame();
     try t.expectEqual(@as(usize, 2), h.count(.{ .component = "steps", .part = "indicator_icon" }));
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "steps", .part = "number", .text = "3" }));
+    // 圆圈换色过渡
+    try t.expect((try h.all(.{ .component = "steps", .part = "indicator" }))[0].node.props.motion.transition == .colors);
     try t.expectEqualStrings("购物车（已完成）", (try h.get(.{ .component = "steps", .part = "title", .text = "购物车" })).node.props.a11y.label.?);
     try h.click(.{ .component = "steps", .part = "trigger", .text = "地址" });
     try t.expectEqual(@as(usize, 1), d.step);
