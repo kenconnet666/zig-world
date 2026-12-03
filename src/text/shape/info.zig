@@ -272,6 +272,45 @@ pub const GlyphInfo = extern struct {
         i.glyph_props &= ~GlyphProps.substituted;
     }
 
+    // ---- 连字属性（lig_props）----
+    // 形成连字时：连字字形和夹在中间的标记拿到同一个新的连字编号；连字字形记分量数，标记记它附在第几个分量上（GPOS 的
+    // MarkLigPos 据此附着到对的分量）。多重替换拆出的字形连字编号为 0、分量号依次是 0、1、2……（同 HarfBuzz）
+
+    const is_lig_base: u8 = 0x10;
+
+    pub fn ligId(i: GlyphInfo) u8 {
+        return i.lig_props >> 5;
+    }
+
+    fn ligatedInternal(i: GlyphInfo) bool {
+        return i.lig_props & is_lig_base != 0;
+    }
+
+    pub fn ligComp(i: GlyphInfo) u8 {
+        return if (i.ligatedInternal()) 0 else i.lig_props & 0x0F;
+    }
+
+    pub fn ligNumComps(i: GlyphInfo) u8 {
+        return if (i.glyph_props & GlyphProps.ligature != 0 and i.ligatedInternal()) i.lig_props & 0x0F else 1;
+    }
+
+    /// 作为连字的一部分时贡献几个分量：多重替换拆出的非第一个字形不算（和 MarkBasePos 只附着第一个一致）
+    pub fn ligNumCompsInLigation(i: GlyphInfo) u8 {
+        return if (i.multiplied() and i.ligComp() != 0) 0 else i.ligNumComps();
+    }
+
+    pub fn setLigPropsForLigature(i: *GlyphInfo, lig_id: u8, num_comps: u8) void {
+        i.lig_props = (lig_id << 5) | is_lig_base | (num_comps & 0x0F);
+    }
+
+    pub fn setLigPropsForMark(i: *GlyphInfo, lig_id: u8, comp: u8) void {
+        i.lig_props = (lig_id << 5) | (comp & 0x0F);
+    }
+
+    pub fn setLigPropsForComponent(i: *GlyphInfo, comp: u8) void {
+        i.setLigPropsForMark(0, comp);
+    }
+
     // ---- 归一化阶段借用 glyph_props / lig_props / syllable 这 4 字节存字形号（之后才分配给 GSUB） ----
 
     pub fn normalizerGlyph(i: GlyphInfo) u32 {

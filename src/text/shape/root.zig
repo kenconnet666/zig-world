@@ -7,9 +7,10 @@
 //!   buf.guessSegmentProperties();
 //!   try shape.shape(&font, &buf, &.{});
 //!
-//! 流程对照 HarfBuzz 的 hb_ot_shape_internal：字符属性 → 虚线圆 → 组簇 → 转到脚本的书写方向 →
-//! 镜像 / 竖排替代 → 归一化 → 掩码 → 映射字形 → GSUB → 定位（默认前进、GPOS、标记宽度清零）→ 变体选择符和可忽略字符的收尾 → 标志在簇内传播。
-//! 还没做的：特性规划和掩码、GDEF / GSUB / GPOS、空格回退的定位、竖排前进、各整形器（见 text.md 的阶段）。
+//! 流程对照 HarfBuzz 的 hb_ot_shape_internal：整形计划（plan.zig）→ 字符属性 → 虚线圆 → 组簇 → 转到脚本的书写方向 →
+//! 镜像 / 竖排替代 → 归一化 → 掩码 → 映射字形 → GSUB → 定位（默认前进、GPOS、标记宽度清零、附着偏移）→
+//! 变体选择符和可忽略字符的收尾 → 标志在簇内传播。
+//! 还没做的：空格回退的定位、回退标记定位和 kern 表、竖排前进、语言标签对照表、复杂整形器、AAT（见 text.md 的阶段）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const unicode = @import("../unicode.zig");
@@ -29,6 +30,10 @@ const GlyphProps = info_mod.GlyphProps;
 pub const Font = @import("font.zig").Font;
 pub const serialize = @import("serialize.zig");
 const normalize = @import("normalize.zig");
+pub const plan_mod = @import("plan.zig");
+pub const Plan = plan_mod.Plan;
+const apply = @import("layout/apply.zig");
+const gpos = @import("layout/gpos.zig");
 
 /// 一个特性设置：标签、值、作用的簇范围（[start, end)，默认全部）
 pub const Feature = struct {
@@ -38,46 +43,206 @@ pub const Feature = struct {
     end: u32 = std.math.maxInt(u32),
 };
 
+/// 解析一个特性字符串（同 hb_feature_from_string）：`kern`、`+kern`、`-kern`、`kern=0`、`aalt=2`、`kern[3:5]=1`、
+/// `kern[3]`、CSS 写法 `"liga" 0`、`liga=on`；不合法返回 null
+pub fn parseFeature(s: []const u8) ?Feature {
+    var p: FeatureParser = .{ .s = s };
+    var f: Feature = .{ .tag = 0 };
+    p.space();
+    if (p.char('-')) f.value = 0 else _ = p.char('+');
+    f.tag = p.parseTag() orelse return null;
+    p.space();
+    if (p.char('[')) {
+        const start = p.uint();
+        if (start) |v| f.start = v;
+        if (p.char(':') or p.char(';')) {
+            if (p.uint()) |v| f.end = v;
+        } else if (start) |v| f.end = v +% 1;
+        if (!p.char(']')) return null;
+    }
+    p.space();
+    const had_equal = p.char('=');
+    var had_value = false;
+    if (p.uint()) |v| {
+        f.value = v;
+        had_value = true;
+    } else if (p.word("on")) {
+        f.value = 1;
+        had_value = true;
+    } else if (p.word("off")) {
+        f.value = 0;
+        had_value = true;
+    }
+    if (had_equal and !had_value) return null;
+    p.space();
+    return if (p.i == s.len) f else null;
+}
+
+const FeatureParser = struct {
+    s: []const u8,
+    i: usize = 0,
+
+    fn space(p: *FeatureParser) void {
+        while (p.i < p.s.len and (p.s[p.i] == ' ' or p.s[p.i] == '\t')) p.i += 1;
+    }
+
+    fn char(p: *FeatureParser, ch: u8) bool {
+        p.space();
+        if (p.i < p.s.len and p.s[p.i] == ch) {
+            p.i += 1;
+            return true;
+        }
+        return false;
+    }
+
+    fn uint(p: *FeatureParser) ?u32 {
+        p.space();
+        const start = p.i;
+        while (p.i < p.s.len and std.ascii.isDigit(p.s[p.i])) p.i += 1;
+        if (p.i == start) return null;
+        return std.fmt.parseInt(u32, p.s[start..p.i], 10) catch null;
+    }
+
+    fn word(p: *FeatureParser, w: []const u8) bool {
+        p.space();
+        if (!std.mem.startsWith(u8, p.s[p.i..], w)) return false;
+        p.i += w.len;
+        return true;
+    }
+
+    /// 标签：字母数字和下划线，可以加引号（加引号时必须正好 4 个字符）
+    fn parseTag(p: *FeatureParser) ?Tag {
+        p.space();
+        var quote: u8 = 0;
+        if (p.i < p.s.len and (p.s[p.i] == '\'' or p.s[p.i] == '"')) {
+            quote = p.s[p.i];
+            p.i += 1;
+        }
+        const start = p.i;
+        while (p.i < p.s.len and (std.ascii.isAlphanumeric(p.s[p.i]) or p.s[p.i] == '_')) p.i += 1;
+        if (p.i == start or p.i - start > 4) return null;
+        const t = tags.parse(p.s[start..p.i]);
+        if (quote != 0) {
+            if (p.i - start != 4 or p.i >= p.s.len or p.s[p.i] != quote) return null;
+            p.i += 1;
+        }
+        return t;
+    }
+};
+
+test "特性字符串：前缀、范围、值、CSS 写法" {
+    const t = std.testing;
+    try t.expectEqual(Feature{ .tag = tags.tag("kern") }, parseFeature("kern").?);
+    try t.expectEqual(Feature{ .tag = tags.tag("kern"), .value = 0 }, parseFeature("-kern").?);
+    try t.expectEqual(Feature{ .tag = tags.tag("aalt"), .value = 2 }, parseFeature("aalt=2").?);
+    try t.expectEqual(Feature{ .tag = tags.tag("liga"), .value = 0, .start = 3, .end = 5 }, parseFeature("liga[3:5]=0").?);
+    try t.expectEqual(Feature{ .tag = tags.tag("liga"), .start = 3, .end = 4 }, parseFeature("liga[3]").?);
+    try t.expectEqual(Feature{ .tag = tags.tag("liga"), .value = 0 }, parseFeature("\"liga\" 0").?);
+    try t.expectEqual(Feature{ .tag = tags.tag("cv1 ") }, parseFeature("cv1").?);
+    try t.expectEqual(@as(?Feature, null), parseFeature("kern="));
+}
+
 /// 整形。features 是调用方的特性设置（叠在默认特性上）。缓冲区的方向没设时按从左到右
 pub fn shape(font: *const Font, buf: *Buffer, features: []const Feature) Allocator.Error!void {
-    _ = features;
     if (buf.direction == .invalid) buf.direction = .ltr;
+    var plan = try Plan.init(buf.gpa, font, .{ .direction = buf.direction, .script = buf.script, .language = buf.language }, features);
+    defer plan.deinit();
+    try shapeWithPlan(&plan, font, buf, features);
+}
+
+/// 用现成的计划整形（同一字体、方向、脚本、语言、特性的多次整形可以共用一个计划）
+pub fn shapeWithPlan(plan: *const Plan, font: *const Font, buf: *Buffer, features: []const Feature) Allocator.Error!void {
     buf.enter();
     defer buf.leave();
     if (buf.len == 0) return;
     const target = buf.direction;
-    var ctx: Context = .{ .font = font, .buf = buf, .target_direction = target };
+    var ctx: Context = .{ .plan = plan, .font = font, .buf = buf, .features = features, .target_direction = target };
     try ctx.run();
     buf.direction = target;
 }
 
 const Context = struct {
+    plan: *const Plan,
     font: *const Font,
     buf: *Buffer,
+    features: []const Feature,
     target_direction: Direction,
-    /// 全局特性的掩码、镜像特性 rtlm 的掩码（特性规划接入后由计划给出）
-    global_mask: u32 = 0,
-    rtlm_mask: u32 = 0,
-    has_vert: bool = false,
 
     fn run(c: *Context) Allocator.Error!void {
         c.setUnicodeProps();
         try c.insertDottedCircle();
         c.formClusters();
         c.ensureNativeDirection();
+        if (c.plan.shaper.preprocess_text) |f| try f(c.plan, c.font, c.buf);
 
-        // 替换前的默认处理
+        // 替换：默认处理、GSUB
         c.rotateChars();
-        try normalize.normalize(c.buf, c.font, &.{});
+        try normalize.normalize(c.buf, c.font, &c.plan.shaper.normalize);
+        c.setupMasks();
         for (c.buf.infos()) |*i| i.codepoint = i.normalizerGlyph();
-        // 还没有 GDEF：按一般类别合成字形类别
-        synthesizeGlyphClasses(c.buf);
+        c.substituteStart();
+        try apply.applyTable(c.plan, c.font, c.buf, .gsub);
 
-        c.position();
+        try c.position();
+        if (c.buf.direction.backward()) c.buf.reverse();
 
         dealWithVariationSelectors(c.buf);
         c.hideDefaultIgnorables();
+        if (c.plan.shaper.postprocess_glyphs) |f| try f(c.plan, c.font, c.buf);
         propagateFlags(c.buf);
+    }
+
+    /// 掩码：自动分数、整形器的掩码、用户特性的簇范围
+    fn setupMasks(c: *Context) void {
+        c.setupFractionMasks();
+        if (c.plan.shaper.setup_masks) |f| f(c.plan, c.font, c.buf);
+        for (c.features) |f| {
+            const global = f.start == 0 and f.end == std.math.maxInt(u32);
+            if (global or c.plan.isGlobal(f.tag)) continue;
+            const ms = c.plan.maskAndShift(f.tag);
+            c.buf.setMasks(f.value << ms[1], ms[0], f.start, f.end);
+        }
+    }
+
+    /// 分数斜线 U+2044 两边的数字：前面的当分子、后面的当分母（从右到左时反过来）
+    fn setupFractionMasks(c: *Context) void {
+        const b = c.buf;
+        const p = c.plan;
+        if (!b.scratch.fraction_slash or !p.has_frac) return;
+        const pre_mask = if (b.direction.forward()) p.numr_mask | p.frac_mask else p.frac_mask | p.dnom_mask;
+        const post_mask = if (b.direction.forward()) p.frac_mask | p.dnom_mask else p.numr_mask | p.frac_mask;
+        const items = b.infos();
+        var i: usize = 0;
+        while (i < items.len) {
+            if (items[i].codepoint != 0x2044) {
+                i += 1;
+                continue;
+            }
+            var start = i;
+            while (start > 0 and items[start - 1].generalCategory() == .Nd) start -= 1;
+            var end = i + 1;
+            while (end < items.len and items[end].generalCategory() == .Nd) end += 1;
+            if (start == i or end == i + 1) {
+                if (start == i) b.unsafeToConcat(start, start + 1);
+                if (end == i + 1) b.unsafeToConcat(end - 1, end);
+                i += 1;
+                continue;
+            }
+            b.unsafeToBreak(start, end);
+            for (items[start..i]) |*x| x.mask |= pre_mask;
+            items[i].mask |= p.frac_mask;
+            for (items[i + 1 .. end]) |*x| x.mask |= post_mask;
+            i = end;
+        }
+    }
+
+    /// GSUB 之前：字形属性取 GDEF 的类别（没有就按一般类别合成），连字属性清零
+    fn substituteStart(c: *Context) void {
+        for (c.buf.infos()) |*i| {
+            i.glyph_props = c.font.gdef.glyphProps(i.codepoint);
+            i.lig_props = 0;
+        }
+        if (c.plan.fallback_glyph_classes) synthesizeGlyphClasses(c.buf);
     }
 
     /// 每项设全局掩码和 Unicode 属性；顺带实现够用的字素规则（标记、肤色修饰、旗帜对、ZWJ 序列、其他延续符），
@@ -88,7 +253,7 @@ const Context = struct {
         var i: usize = 0;
         while (i < items.len) : (i += 1) {
             const x = &items[i];
-            x.mask = c.global_mask;
+            x.mask = c.plan.global_mask;
             x.initUnicodeProps(&b.scratch);
             if (x.codepoint < 0x80) continue;
             switch (x.generalCategory()) {
@@ -106,7 +271,7 @@ const Context = struct {
                 x.setContinuation(&b.scratch);
                 if (i + 1 < items.len and grapheme.isExtendedPictographic(@intCast(items[i + 1].codepoint))) {
                     i += 1;
-                    items[i].mask = c.global_mask;
+                    items[i].mask = c.plan.global_mask;
                     items[i].initUnicodeProps(&b.scratch);
                     items[i].setContinuation(&b.scratch);
                 }
@@ -183,10 +348,10 @@ const Context = struct {
                         continue;
                     }
                 }
-                i.mask |= c.rtlm_mask;
+                i.mask |= c.plan.rtlm_mask;
             }
         }
-        if (c.target_direction.vertical() and !c.has_vert) {
+        if (c.target_direction.vertical() and !c.plan.has_vert) {
             for (b.infos()) |*i| {
                 if (verticalForm(@intCast(i.codepoint))) |v| {
                     if (c.font.glyph(v) != null) i.codepoint = v;
@@ -195,16 +360,21 @@ const Context = struct {
         }
     }
 
-    fn position(c: *Context) void {
+    fn position(c: *Context) Allocator.Error!void {
         const b = c.buf;
+        const p = c.plan;
         b.clearPositions();
         if (b.direction.horizontal()) {
-            for (b.infos(), b.positions()) |i, *p| p.x_advance = c.font.hAdvance(i.codepoint);
+            for (b.infos(), b.positions()) |i, *pos| pos.x_advance = c.font.hAdvance(i.codepoint);
         }
-        // 没有 GPOS 时标记宽度清零；顺向时把标记往回挪一个前进，悬在前一个字形上
-        zeroMarkWidthsByGdef(b, b.direction.forward());
+        // 字体没有 GPOS 时，顺向清零标记宽度时把标记往回挪一个前进，悬在前一个字形上；逆向不挪，反转后就悬在后一个上
+        const adjust = p.adjust_mark_positioning_when_zeroing and b.direction.forward();
+        gpos.positionStart(b);
+        if (p.zero_marks and p.shaper.zero_width_marks == .by_gdef_early) zeroMarkWidthsByGdef(b, adjust);
+        if (p.apply_gpos) try apply.applyTable(p, c.font, b, .gpos);
+        if (p.zero_marks and p.shaper.zero_width_marks == .by_gdef_late) zeroMarkWidthsByGdef(b, adjust);
         c.zeroWidthDefaultIgnorables();
-        if (b.direction.backward()) b.reverse();
+        gpos.positionFinishOffsets(b);
     }
 
     fn zeroWidthDefaultIgnorables(c: *Context) void {
@@ -332,4 +502,6 @@ test {
     _ = info_mod;
     _ = buffer_mod;
     _ = normalize;
+    _ = plan_mod;
+    _ = @import("layout/common.zig");
 }

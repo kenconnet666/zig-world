@@ -5,6 +5,8 @@ const sfnt = @import("../sfnt.zig");
 const Cmap = @import("../cmap.zig").Cmap;
 const metrics = @import("../metrics.zig");
 const GlyphNames = @import("../glyph_names.zig").GlyphNames;
+const layout = @import("layout/common.zig");
+const Gdef = @import("layout/gdef.zig").Gdef;
 
 pub const Font = struct {
     face: sfnt.Font,
@@ -15,6 +17,9 @@ pub const Font = struct {
     /// 缩放：字体单位 × mult >> 16（同 HarfBuzz：没设缩放时是 1 << 16，输出就是字体单位）
     x_mult: i64 = 1 << 16,
     y_mult: i64 = 1 << 16,
+    /// 同上的浮点版（锚点坐标保留小数用）
+    x_multf: f32 = 1,
+    y_multf: f32 = 1,
     x_scale: i32,
     y_scale: i32,
     /// 点大小（trak、光学尺寸用）和每 em 像素数（设备表用）；0 是没设
@@ -22,6 +27,11 @@ pub const Font = struct {
     x_ppem: u32 = 0,
     y_ppem: u32 = 0,
     names: ?GlyphNames = null,
+    gdef: Gdef = .{},
+    gsub: layout.LayoutTable = .{},
+    gpos: layout.LayoutTable = .{},
+    /// 可变字体的归一化坐标（F2Dot14）；空是默认实例
+    coords: []const i16 = &.{},
 
     /// 缺表也能整形（同 HarfBuzz）：没有 head 时每 em 按 1000 单位，没有 maxp 时字形数按 hmtx 算，没有 hhea / hmtx 时前进是 0
     pub fn init(data: []const u8, index: u32) sfnt.Error!Font {
@@ -44,6 +54,9 @@ pub const Font = struct {
             .num_glyphs = num_glyphs,
             .x_scale = upem,
             .y_scale = upem,
+            .gdef = .init((face.table(sfnt.tag("GDEF")) catch null) orelse &.{}),
+            .gsub = .init((face.table(sfnt.tag("GSUB")) catch null) orelse &.{}),
+            .gpos = .init((face.table(sfnt.tag("GPOS")) catch null) orelse &.{}),
         };
     }
 
@@ -58,6 +71,8 @@ pub const Font = struct {
         f.y_scale = y;
         f.x_mult = multFromScale(x, f.upem);
         f.y_mult = multFromScale(y, f.upem);
+        f.x_multf = @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(f.upem));
+        f.y_multf = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(f.upem));
     }
 
     fn multFromScale(scale: i32, upem: u16) i64 {

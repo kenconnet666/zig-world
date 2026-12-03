@@ -99,12 +99,12 @@ pub fn main(init: std.process.Init) !u8 {
                 }
                 var actual: std.Io.Writer.Allocating = .init(gpa);
                 defer actual.deinit();
-                runCase(gpa, io, g, &case, &actual.writer) catch |e| {
+                const passed = runCase(gpa, io, g, &case, &actual) catch |e| {
                     counts.skip += 1;
                     try bump(&skip_reasons, arena, if (e == error.FileNotFound and std.mem.startsWith(u8, case.font, "/")) "macOS system font (not on this machine)" else try std.fmt.allocPrint(arena, "{s}: {s}", .{ @errorName(e), case.font }));
                     continue;
                 };
-                if (std.mem.eql(u8, actual.written(), case.expected)) {
+                if (passed) {
                     counts.pass += 1;
                 } else {
                     counts.fail += 1;
@@ -294,7 +294,14 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
         } else if (std.mem.eql(u8, name, "--not-found-variation-selector-glyph")) {
             c.not_found_vs = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, name, "--features")) {
-            if (value.len > 0) c.unsupported = "--features (feature settings)";
+            // 逗号分隔的特性字符串（同 hb-shape）
+            var list: std.ArrayList(shape.Feature) = .empty;
+            var it = std.mem.splitScalar(u8, value, ',');
+            while (it.next()) |s| {
+                if (std.mem.trim(u8, s, " ").len == 0) continue;
+                try list.append(arena, shape.parseFeature(s) orelse return error.Bad);
+            }
+            c.features = list.items;
         } else if (std.mem.eql(u8, name, "--variations")) {
             if (value.len > 0) c.unsupported = "--variations (variable fonts)";
         } else if (std.mem.eql(u8, name, "--font-ptem") or std.mem.eql(u8, name, "--font-ppem")) {
@@ -312,7 +319,14 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
     return c;
 }
 
-fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out: *std.Io.Writer) !void {
+/// 跑一条；返回是否通过。同 HarfBuzz 的 run-tests.py：期望是 `*` 时只要跑得通；否则加上产出不可拼接、可插入 tatweel 标志；
+/// 结果不同且我们的输出里有 gidN（字体没有那个字形名）时，把两边的字形名都换成字形号再比
+fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out: *std.Io.Writer.Allocating) !bool {
+    const any = std.mem.eql(u8, c.expected, "*");
+    if (!any) {
+        c.flags.produce_unsafe_to_concat = true;
+        c.flags.produce_safe_to_insert_tatweel = true;
+    }
     // 字体路径相对用例文件所在的 tests 目录（`../fonts/x.ttf`）
     const path = try std.fmt.allocPrint(gpa, root ++ "/{s}/tests/{s}", .{ group, c.font });
     defer gpa.free(path);
@@ -335,5 +349,39 @@ fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out:
     buf.flags = c.flags;
     buf.not_found_variation_selector = c.not_found_vs;
     try shape.shape(&font, &buf, c.features);
-    try shape.serialize.write(out, gpa, &buf, &font, c.out);
+    try shape.serialize.write(&out.writer, gpa, &buf, &font, c.out);
+    if (any) return true;
+    const named = out.written();
+    if (std.mem.eql(u8, named, c.expected)) return true;
+    if (std.mem.indexOf(u8, named, "gid") == null) return false;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ours = try namesToIds(arena, named, &font, gpa);
+    const theirs = try namesToIds(arena, c.expected, &font, gpa);
+    return std.mem.eql(u8, ours, theirs);
+}
+
+/// hb-shape 的输出里的字形名换成字形号（gidN 是 N）
+fn namesToIds(arena: std.mem.Allocator, s: []const u8, font: *shape.Font, gpa: std.mem.Allocator) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        try o.append(arena, ch);
+        i += 1;
+        if (ch != '[' and ch != '|') continue;
+        const start = i;
+        while (i < s.len and std.mem.indexOfScalar(u8, "=@+#<|]", s[i]) == null) i += 1;
+        const name = s[start..i];
+        const id: ?u32 = if (std.mem.startsWith(u8, name, "gid")) std.fmt.parseInt(u32, name[3..], 10) catch null else blk: {
+            var g: u32 = 0;
+            while (g < font.num_glyphs) : (g += 1) {
+                if (font.glyphName(gpa, g)) |n| if (std.mem.eql(u8, n, name)) break :blk g;
+            }
+            break :blk null;
+        };
+        if (id) |v| try o.print(arena, "{d}", .{v}) else try o.appendSlice(arena, name);
+    }
+    return o.items;
 }
