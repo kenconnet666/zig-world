@@ -12,6 +12,7 @@ const arrange_mod = @import("arrange.zig");
 const paint_mod = @import("paint.zig");
 const interact = @import("interact.zig");
 const simple_text = @import("simple_text.zig");
+const shaped_text = @import("shaped_text.zig");
 const motion = @import("motion.zig");
 const headless = @import("headless.zig");
 pub const a11y = @import("a11y.zig");
@@ -125,6 +126,8 @@ pub const focusable = interact.focusable;
 pub const ease = motion.ease;
 pub const ownsArrows = interact.ownsArrows;
 pub const SimpleText = simple_text.SimpleText;
+/// 整形的文字后端（分段、整形、UAX #14 换行、双向、彩色表情）
+pub const ShapedText = shaped_text.ShapedText;
 
 // 无头测试
 pub const Harness = headless.Harness;
@@ -142,6 +145,7 @@ test {
     _ = paint_mod;
     _ = interact;
     _ = simple_text;
+    _ = shaped_text;
     _ = motion;
     _ = headless;
     _ = a11y;

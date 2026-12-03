@@ -110,7 +110,7 @@ const Measure = struct {
         defer library.deinit();
         var canvas: gfx2d.Canvas = .init(c.gpa);
         defer canvas.deinit();
-        var simple: ui.SimpleText = try .init(c.gpa, &library, &fonts, &canvas);
+        var simple: ui.ShapedText = try .init(c.gpa, &library, &fonts, &canvas);
         defer simple.deinit();
         const s = simple.backend().measure(a.text, .{ .size = a.size, .weight = a.weight, .line_height = a.line_height, .family = if (a.mono) .mono else .unset }, a.width);
         try c.out.print("宽 {d}  高 {d}  行 {d}\n", .{ s.width, s.height, @round(s.height / (a.size * a.line_height)) });

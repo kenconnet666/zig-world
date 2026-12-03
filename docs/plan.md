@@ -287,3 +287,8 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
   顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（2026-12-01：
   N1～N5 完成，见 design/navigation.md）→ 组件库。
+- 待定（2026-12-02 提）：行内排版（`ui/inline_flow.zig`）接整形。现在文字后端已换成整形的 `ShapedText`（接口 `TextBackend` 没变），
+  独立的文字节点整段整形、按 UAX #14 换行、按双向重排；但行内排版仍逐个字素调 `width` 量宽、用简单的换行规则（`ui/line_break.zig`），
+  量出来的宽度不含跨字素的字距、连字，也没有双向。建议：`TextBackend` 加一个「整段整形、给出每个簇的前进」的函数，
+  行内排版把段落里各文字条目拼起来整形（按条目的样式分段）、按 UAX #14 在拼起来的文字上找断点、每行按双向层级重排片段；
+  这样 `ui/line_break.zig` 的简单规则可以删掉。改动在界面内核（接口加一个函数、行内排版重写一半），等用户定。

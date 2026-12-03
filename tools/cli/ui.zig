@@ -563,7 +563,7 @@ const Scene = struct {
     fonts: platform.FontList,
     library: text.Library,
     canvas: gfx2d.Canvas,
-    simple: ui.SimpleText,
+    simple: ui.ShapedText,
     loaded: ?*kit.LoadedTheme = null,
     default_theme: kit.Theme = .{},
     u: kit.Gui,

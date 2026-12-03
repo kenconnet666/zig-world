@@ -178,7 +178,7 @@ pub const Font = struct {
         return v;
     }
 
-    /// 浮点的字体单位缩放后取整（同 HarfBuzz 的 em_multf：roundf 后限在 i32 内）
+    /// 浮点的字体单位缩放后取整（同 HarfBuzz 的 em_multf：取整后限在 i32 内；HarfBuzz 的 roundf 是 floor(x + 0.5)）
     pub fn scalefX(f: *const Font, v: f32) i32 {
         return clampRound(v * f.x_multf);
     }
@@ -188,7 +188,7 @@ pub const Font = struct {
     }
 
     fn clampRound(v: f32) i32 {
-        return @intFromFloat(std.math.clamp(@round(@as(f64, v)), std.math.minInt(i32), std.math.maxInt(i32)));
+        return @intFromFloat(std.math.clamp(@floor(@as(f64, v) + 0.5), std.math.minInt(i32), std.math.maxInt(i32)));
     }
 
     /// MVAR 里度量 tag 在当前坐标的增量（字体单位）；没有是 0
@@ -288,9 +288,9 @@ pub const Font = struct {
         return f.glyfExtents(g);
     }
 
-    /// v × k 四舍五入（离零远，同 roundf）并限在 i32 内
+    /// v × k 取整（HarfBuzz 的 roundf，即 floor(x + 0.5)）并限在 i32 内
     fn roundClamp(v: i32, k: f32) i32 {
-        const r = @round(@as(f64, @floatFromInt(v)) * k);
+        const r = @floor(@as(f64, @floatFromInt(v)) * k + 0.5);
         return @intFromFloat(std.math.clamp(r, std.math.minInt(i32), std.math.maxInt(i32)));
     }
 

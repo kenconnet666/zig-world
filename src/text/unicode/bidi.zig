@@ -571,7 +571,7 @@ pub fn visualRuns(gpa: Allocator, levels: []const u8) Allocator.Error![]Run {
 
 test "双向：英文里夹希伯来文和数字" {
     const t = std.testing;
-    // "ab אב 12"
+    // ab、空格、两个希伯来字母（阿莱夫、贝特）、空格、12
     const cps = [_]u21{ 'a', 'b', ' ', 0x05D0, 0x05D1, ' ', '1', '2' };
     var classes: [cps.len]Class = undefined;
     for (cps, &classes) |c, *k| k.* = class(c);

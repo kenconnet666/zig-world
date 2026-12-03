@@ -99,6 +99,7 @@ pub fn build(b: *std.Build) void {
     text_lib.tests.setCwd(b.path("."));
     const text = text_lib.module;
     _ = c.run("test-shape", c.exe("test-shape", c.module("tools/test_shape.zig", &.{imp("text", text)})), "整形验收：逐条跑 HarfBuzz 的 7126 条用例（-- --group in-house / --filter 字体名 / --failures 文件 / --show N）", .{ .cwd_root = true });
+    _ = c.run("bench-shape", c.exe("bench-shape", c.module("tools/bench/shape.zig", &.{imp("text", text)})), "整形基准：和 harfrust 的 benches/shaping.rs 同样的字体和文本（配 -Doptimize=ReleaseFast）", .{ .cwd_root = true });
     _ = c.run("test-segment", c.exe("test-segment", c.module("tools/test_segment.zig", &.{imp("text", text)})), "双向和换行验收：逐条跑 Unicode 的 BidiTest / BidiCharacterTest / LineBreakTest（-- --show N）", .{ .cwd_root = true });
 
     // ─── gpu：图形接口层（现在只有 Vulkan 1.4） ───

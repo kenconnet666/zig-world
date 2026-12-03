@@ -24,6 +24,8 @@ pub const Face = struct {
     /// 字体集里按这个族名挑（null 取第 0 个）
     family: ?[]const u8,
     state: enum { unloaded, ready, failed } = .unloaded,
+    /// 字体集里的第几个（整形用的字体要按它再打开一遍）
+    index: u32 = 0,
     file: ?std.Io.File = null,
     map: ?std.Io.File.MemoryMap = null,
     font: sfnt.Font = undefined,
@@ -206,6 +208,7 @@ pub const Library = struct {
         f.map = try file.createMemoryMap(lib.io, .{ .len = @intCast(len), .protection = .{ .read = true }, .populate = false });
         const data: []const u8 = f.map.?.memory[0..@intCast(len)];
         const index = try pickIndex(data, f.family);
+        f.index = index;
         f.font = try .init(data, index);
         f.metrics = try .init(&f.font);
         f.hmetrics = try .init(&f.font, f.metrics.num_glyphs);

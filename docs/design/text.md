@@ -82,6 +82,23 @@ T5（2026-12-02）：`zig build test-segment` 跑 Unicode 18.0 的对照用例�
 （Common / Inherited 跟随、括号配对，同 ICU 的 UScriptRun）、字体（回退链里第一个有这个字的，同 Chrome）、显示样式（UTS #51）切段，按逻辑顺序给出；
 按行的 L1 / L2 重排留到换行之后（T6 的段落排版）。
 
+T6（2026-12-02 进行中）：界面的文字后端换成整形的 `ui/shaped_text.zig`（分段 → 按段整形 → UAX #14 贪心换行 → 每行按双向层级重排、
+COLR v0 彩色表情；整形结果按文字 + 字重档缓存、存 em 倍数，计划按字体 + 脚本 + 方向缓存），`TextBackend` 接口没变。文档站 51 页和 vue-tsx-pro
+逐像素对照：31 页差异变小、2 页大 0.01%、其余持平（总和 297.69% → 296.74%，整页差异主要是内容整体错位，不在文字）。
+行内排版还是逐字素量宽（不含跨字素的字距和双向），改法记在 plan.md 的待定里。
+整形速度（`zig build bench-shape -Doptimize=ReleaseFast`，harfrust 的基准数据，逐行整形、缓存计划，20 遍取最快），对照是同机
+`-O2` 编的 HarfBuzz 原版（harfrust 的 cargo bench 要联网取 harfbuzz_rs，没跑）。字形数和 HarfBuzz 逐项一致，速度还差很多：
+
+| 字体 / 文本 | 我们（ms） | HarfBuzz（ms） |
+|---|---:|---:|
+| Roboto / en-thelittleprince | 140.2 | 8.2 |
+| Roboto / en-words | 158.3 | 14.8 |
+| Noto Nastaliq Urdu / fa-thelittleprince | 437.7 | 129.9 |
+| Noto Nastaliq Urdu / fa-words | 429.4 | 164.0 |
+| Noto Sans Devanagari / hi-words | 454.5 | 50.2 |
+| Amiri / fa-thelittleprince | 718.7 | 71.0 |
+| Source Serif Variable / react-dom | 691.4 | 128.6 |
+
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）
 用 `zig c++ -O2 -DHB_NO_MT` 编成临时工具（约 25 秒；加 `-DHB_DEBUG_APPLY=8` 还能看到每层嵌套查找），不进仓库。

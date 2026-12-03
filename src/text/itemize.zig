@@ -212,7 +212,9 @@ test "分段：中英混排按字体切、希伯来文单独成从右到左的�
     var r: Resolver = .{};
     var chain = try lib.addChain(t.allocator, &library.default_ui_chain, &r);
     defer chain.deinit(t.allocator);
-    const s = "Hi 你好 שלום 😀";
+    // 希伯来文用转义写（源码里直接写从右到左的字，编辑器里的显示顺序会乱）
+    const shalom = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
+    const s = "Hi 你好 " ++ shalom ++ " 😀";
     const runs = try itemize(t.allocator, &lib, chain, s, .{});
     defer t.allocator.free(runs);
     // 段首尾相接、覆盖整段
@@ -224,7 +226,7 @@ test "分段：中英混排按字体切、希伯来文单独成从右到左的�
     var saw_hani = false;
     for (runs) |run| {
         const piece = s[run.start..run.end];
-        if (std.mem.indexOf(u8, piece, "שלום") != null) {
+        if (std.mem.indexOf(u8, piece, shalom) != null) {
             saw_rtl = true;
             try t.expectEqual(@as(u8, 1), run.level);
             try t.expectEqual(tag("Hebr"), run.script);

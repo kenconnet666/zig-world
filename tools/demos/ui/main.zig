@@ -345,7 +345,7 @@ pub fn main(init: std.process.Init) !void {
 
     var canvas: gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
-    var simple: ui.SimpleText = try .init(gpa, &library, &fonts, &canvas);
+    var simple: ui.ShapedText = try .init(gpa, &library, &fonts, &canvas);
     defer simple.deinit();
 
     const default_theme: kit.Theme = .{};
