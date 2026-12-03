@@ -643,6 +643,40 @@ test "通知叠放：收着时只有最新的一条占高度、更早的叠在�
     try tst.expect(out[0] > n2.box.w * 0.5 + 1);
 }
 
+test "通知叠放：展开时更早的一条从叠着的位置移过去（带绘制跑，看布局动画的偏移）" {
+    const B = struct {
+        t: *Toaster,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.toaster(d.t, .{ .stack = true });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var t: Toaster = .init(std.testing.allocator, .{});
+    defer t.deinit();
+    var d: B = .{ .t = &t };
+    var canvas: ui.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    var h = ui.Harness(Gui, *B).init(&g, &d, B.build, .{ .width = 800, .height = 600, .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    const tst = std.testing;
+    _ = t.info("第一条", .{});
+    _ = t.info("第二条", .{});
+    try h.frame();
+    // 进场淡入走完（完全透明时不画，也不记位置）
+    try h.advance(0.3);
+    try h.frame();
+    const items = try h.all(.{ .component = "toaster", .part = "item" });
+    const older = items[0].id();
+    try tst.expectEqual([2]f32{ 0, 0 }, g.core.motion.entries.get(older).?.shift.?.from);
+    try h.hover(.{ .component = "alert", .part = "root", .text = "第二条" });
+    try h.frame();
+    try h.frame();
+    // 展开了：更早的一条往上挪了一条的高度，画的时候先加上向下的偏移（从叠着的地方开始）
+    const s = g.core.motion.entries.get(older).?.shift.?;
+    try tst.expect(s.from[1] > 20);
+    try tst.expect(g.core.motion.animating);
+}
+
 test "通知：F8 跳进通知区域；Esc 关掉一条后焦点交给相邻的，最后一条关掉后回到进来之前的地方；窗口切到后台时暂停" {
     const B = struct {
         t: *Toaster,

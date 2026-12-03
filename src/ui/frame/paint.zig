@@ -158,9 +158,9 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
     core.motion.beginFrame();
     defer core.motion.endFrame(a);
-    // 窗口（根节点）这一帧变了大小：布局动画直接到位（拖窗口边框时不追赶）
-    if (arranged.boxes.len > 0) {
-        const size: [2]f32 = .{ arranged.boxes[0].w, arranged.boxes[0].h };
+    // 窗口这一帧变了大小：布局动画直接到位（拖窗口边框时不追赶）
+    {
+        const size = core.media.viewport_px;
         core.motion.resized = size[0] != core.motion.viewport[0] or size[1] != core.motion.viewport[1];
         core.motion.viewport = size;
     }
