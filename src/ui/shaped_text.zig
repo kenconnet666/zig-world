@@ -88,7 +88,8 @@ const Shaped = struct {
 
 /// tabular：等宽数字（整形开 tnum）；spacing：字距（em，按位比）
 const ShapedKey = struct { hash: u64, slot: Slot, tabular: bool, spacing: u32 };
-const PlanKey = struct { face: text.FaceId, script: u32, rtl: bool, tabular: bool };
+/// mono：等宽链的文字关掉连字（liga、calt）：代码里的 => 不显示成 ⇒，照着抄的人不会看错（同 vue-tsx-pro 代码块的 font-variant-ligatures: none）
+const PlanKey = struct { face: text.FaceId, script: u32, rtl: bool, tabular: bool, mono: bool };
 /// oblique：合成斜体（斜切过的轮廓单独存一份）
 const OutlineKey = struct { face: text.FaceId, glyph: u16, oblique: bool };
 const Outline = struct {
@@ -206,12 +207,22 @@ pub const ShapedText = struct {
         return fd;
     }
 
-    fn plan(s: *ShapedText, id: text.FaceId, fd: *FaceData, script: u32, rtl: bool, tabular: bool) ?*shape.Plan {
-        const key: PlanKey = .{ .face = id, .script = script, .rtl = rtl, .tabular = tabular };
+    fn plan(s: *ShapedText, id: text.FaceId, fd: *FaceData, script: u32, rtl: bool, tabular: bool, mono: bool) ?*shape.Plan {
+        const key: PlanKey = .{ .face = id, .script = script, .rtl = rtl, .tabular = tabular, .mono = mono };
         if (s.plans.get(key)) |p| return p;
         const p = s.gpa.create(shape.Plan) catch return null;
-        const tnum = [_]shape.Feature{.{ .tag = std.mem.readInt(u32, "tnum", .big) }};
-        p.* = shape.Plan.init(s.gpa, &fd.font, .{ .direction = if (rtl) .rtl else .ltr, .script = scriptTag(script) }, if (tabular) &tnum else &.{}) catch {
+        var features: [3]shape.Feature = undefined;
+        var n: usize = 0;
+        if (tabular) {
+            features[n] = .{ .tag = std.mem.readInt(u32, "tnum", .big) };
+            n += 1;
+        }
+        if (mono) {
+            features[n] = .{ .tag = std.mem.readInt(u32, "liga", .big), .value = 0 };
+            features[n + 1] = .{ .tag = std.mem.readInt(u32, "calt", .big), .value = 0 };
+            n += 2;
+        }
+        p.* = shape.Plan.init(s.gpa, &fd.font, .{ .direction = if (rtl) .rtl else .ltr, .script = scriptTag(script) }, features[0..n]) catch {
             s.gpa.destroy(p);
             return null;
         };
@@ -262,7 +273,7 @@ pub const ShapedText = struct {
         for (items) |item| {
             const glyph_start: u32 = @intCast(glyphs.items.len);
             const rtl = item.level & 1 != 0;
-            if (item.face) |face_id| if (s.faceData(face_id)) |fd| if (s.plan(face_id, fd, item.script, rtl, tabular)) |p| {
+            if (item.face) |face_id| if (s.faceData(face_id)) |fd| if (s.plan(face_id, fd, item.script, rtl, tabular, slot == .mono)) |p| {
                 const b = &s.buffer;
                 b.clear();
                 b.direction = if (rtl) .rtl else .ltr;
