@@ -546,6 +546,8 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
                 // 均衡的网格：列数跟着上一帧的宽度变
                 if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
+                // 自己的 id：复用一棵子树时子孙的布局按 id 取回，子孙换了 id（没写 key、按位置算的随滚动变）就不能复用
+                node.id,
             };
             h = std.hash.Wyhash.hash(seed, std.mem.sliceAsBytes(&words));
         }
@@ -1224,6 +1226,35 @@ test "跨帧复用排版：浮层换了逻辑父节点（排版树不变、节�
     try std.testing.expectEqual(r.boxes[1].w, r.boxes[3].w);
     try std.testing.expectEqual(r.boxes[1].h, r.boxes[3].h);
     try std.testing.expect(r.boxes[3].y >= r.boxes[1].y + r.boxes[1].h);
+}
+
+/// 外层卡片里一张内层卡片，内层的 id 按 key 算：换 key 时排版树和属性都不变，只有子孙的 id 变
+fn buildKeyedInner(c: *Core, key: u64) void {
+    c.beginFrame(.{});
+    const props_: TestCard.Props = .{};
+    const parts = c.recipeParts(@TypeOf(TestCard.recipe), &TestCard.recipe, .{});
+    const outer = c.open(TestCard, "outer", &props_, parts);
+    _ = c.key(key);
+    const el = c.open(TestCard, "inner", &props_, parts);
+    el.leaf(.title, "Title");
+    el.close();
+    outer.close();
+    c.endFrame();
+}
+
+test "跨帧复用排版：子树的属性没变、子孙换了 id 时重新排（不留下 0 大小的子孙）" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    const m: values.Metrics = .{};
+    const vp: lt.Size(f32) = .{ .width = 400, .height = 300 };
+    buildKeyedInner(&c, 1);
+    const before = try arrange(&c, vp, &m, FixedText.backend);
+    const inner_h = before.boxes[1].h;
+    try std.testing.expect(inner_h > 0);
+    buildKeyedInner(&c, 2);
+    const r = try arrange(&c, vp, &m, FixedText.backend);
+    try std.testing.expectEqual(inner_h, r.boxes[1].h);
+    try std.testing.expect(r.boxes[2].w > 0);
 }
 
 test "空帧只排视口根，前后切换有内容的帧不残留节点" {
