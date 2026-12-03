@@ -2,7 +2,7 @@
 //!
 //! 和对面故意不同（记下）：组的写法是 Zig 的（复选组每项绑自己的 bool、单选组绑 `*T`，没有 items / toOption / name）；
 //! 没有原生 input 和表单提交，“必选与出错”用按钮代替 submit。
-//! 暂时不同（等组件做好再补）：“统一定制”一节（等 Rating、ToggleGroup）。
+//! “统一定制”一节没有评分（Rating 不做，见 docs/components.md）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
@@ -23,6 +23,7 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "开关", "Switch 是立即生效的设置（需要提交才生效的用 Checkbox）。切换要等接口时写 `loading`：滑块里转圈、点击无效，开关绑一份副本，`changed` 时发请求，接口回来再改值。轨道里可以放图标或文字，对读屏隐藏。", @import("settings.zig"));
             site.example(g, "单选", "单选组绑一个值（枚举、整数都行）：Tab 只停在选中项，方向键在组内移动并选中，同原生 radio。说明写在 `description`，价格这类放在结束边的写 `end`；`orientation = .horizontal` 横排。", @import("shipping.zig"));
             site.example(g, "必选与出错", "提交时才检查：Field 的 `required` 标出必填，`err` 让整组标红并显示错误；单个复选框（同意条款）同样包在 Field 里显示错误。", @import("validation.zig"));
+            site.example(g, "统一定制", "Checkbox、Radio、Switch 共用 `choice`（部件 root、control、input、indicator、content、label、description、end），滑块、分段控件各有 `slider`、`toggle_group`：在主题或 `g.provider` 里写默认的色调、字号，`parts` 按部件追加样式（圆角的复选框、方形的滑块、胶囊形的分段）。控件上显式写的仍然优先。", @import("customize.zig"));
         }
     }
     site.keyboard(g, "角色、勾选状态和键盘由界面内核给（对面是原生 input）；样式自己画。", &.{
