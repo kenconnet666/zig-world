@@ -31,6 +31,8 @@ pub const Own = struct {
     delay: ?f32 = null,
     /// 不显示（触发器照常）
     disabled: ?bool = null,
+    /// 受控：写了就按它显示或隐藏，不看悬停和聚焦（同对面的 open；引导、截图用）
+    open: ?bool = null,
 };
 
 pub const docs = .{
@@ -38,6 +40,7 @@ pub const docs = .{
     .arrow = "显示指向触发器的箭头",
     .delay = "指针停留多久后显示（秒），默认 0.5",
     .disabled = "不显示（触发器照常）",
+    .open = "受控：写了就按它显示或隐藏，不看悬停和聚焦（引导、截图用）",
 };
 
 pub const Props = ui.PropsOf(@This());
@@ -73,7 +76,8 @@ pub fn tooltipScope(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) 
     const group = g.state(hover_intent.Group, 0x7001_7001, .{});
     const key = trigger.id ^ 0x7001_0000_0000;
     const s = g.state(hover_intent.State, key, .{});
-    if (!hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = m.disabled orelse false })) return null;
+    const shown = hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = m.disabled orelse false });
+    if (!(m.open orelse shown)) return null;
 
     const look = ui.lookOf(Look, m);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));

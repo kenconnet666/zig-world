@@ -31,29 +31,6 @@ pub const State = struct {
     params_open: bool = true,
 };
 
-/// 演示浮层用的最小提示组件（正式的 Tooltip 在组件库里按 vue-tsx-pro 做，临时的）
-const Tip = struct {
-    pub const Part = enum {
-        root,
-        pub const component = "demo_tip";
-    };
-    pub const Look = struct {};
-    pub const Own = struct {};
-    pub const docs = .{};
-    pub const Props = ui.PropsOf(@This());
-    pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
-        .layout = .{ .layer = .overlay, .placement = .bottom_start, .padding = .{ .x = .sm, .y = .xs } },
-        .look = .{ .background = .inverse_surface, .foreground = .inverse_text, .radius = .{ .all = .sm }, .shadow = .md },
-        .text = .{ .size = .sm },
-        .motion = .{ .enter = .scale, .duration = .fast },
-    } } };
-
-    fn show(g: *kit.Gui, s: []const u8) void {
-        const p: Props = .{};
-        g.open(@This(), s, &p, g.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
-    }
-};
-
 pub fn render(st: *State, g: *kit.Gui, force_tip: bool) void {
     var c = g.card(.{ .title = "岩石材质", .layout = .{ .padding = .{ .all = .lg }, .width = .auto }, .look = .{ .shadow = .sm } });
     defer c.end();
@@ -72,8 +49,8 @@ pub fn render(st: *State, g: *kit.Gui, force_tip: bool) void {
             _ = g.button("导出", .{ .loading = true });
             _ = g.iconButton("更多", &kit.lucide.chevron_down, .{});
         }
-        // 悬停在“保存”上时在按钮组下方弹出提示（浮层：不占文档流、画在最上面）
-        if (save.hovered or force_tip) Tip.show(g, "保存到材质库（Ctrl+S）");
+        // 悬停在“保存”上时弹出提示（浮层：不占文档流、画在最上面）；`--tip` 时一直显示（截图看浮层）
+        g.tooltip(save, "保存到材质库（Ctrl+S）", .{ .placement = .bottom_start, .open = if (force_tip) true else null });
     }
     {
         const p = g.provider(.{ .button = .{ .variant = .soft }, .text = .{ .tone = .muted } });
