@@ -56,6 +56,7 @@ pub const loading_bar = @import("feedback/loading_bar.zig");
 /// 加载条控制器：应用建一个，`g.loadingBar(&bar, .{})` 显示
 pub const LoadingBar = loading_bar.LoadingBar;
 pub const link = @import("base/link.zig");
+pub const list = @import("base/list.zig");
 pub const avatar = @import("display/avatar.zig");
 pub const image = @import("display/image.zig");
 pub const indicator = @import("base/indicator.zig");
@@ -438,6 +439,8 @@ pub const Gui = struct {
     pub const loadingOverlay = @import("feedback/loading_overlay.zig").loadingOverlay;
     pub const loadingBar = @import("feedback/loading_bar.zig").loadingBar;
     pub const link = @import("base/link.zig").link;
+    pub const list = @import("base/list.zig").list;
+    pub const orderedList = @import("base/list.zig").orderedList;
     pub const avatar = @import("display/avatar.zig").avatar;
     pub const image = @import("display/image.zig").image;
     pub const avatarGroup = @import("display/avatar.zig").avatarGroup;
