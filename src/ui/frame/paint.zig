@@ -257,9 +257,10 @@ fn paintRuns(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         const x = run.x + (if (run.first) pad.left else 0);
         const w = run.w - (if (run.first) pad.left else 0) - (if (run.last) pad.right else 0);
         o.text.draw(canvas, node.text[run.start..run.end], .{ .x = x, .y = run.top, .w = std.math.floatMax(f32) / 4, .h = style.size * style.line_height }, style, text_color);
-        if (look.decoration == .underline or look.decoration == .strikethrough) {
-            const y = if (look.decoration == .underline) run.baseline + lm.descent * 0.5 else run.baseline - lm.ascent * 0.35;
-            canvas.line(.{ x, y }, .{ x + w, y }, @max(1, o.metrics.scale), text_color);
+        switch (look.decoration) {
+            .underline, .dotted => decorationLine(canvas, look.decoration, .{ x, run.baseline + lm.descent * 0.5 }, w, @max(1, o.metrics.scale), text_color),
+            .strikethrough => decorationLine(canvas, .strikethrough, .{ x, run.baseline - lm.ascent * 0.35 }, w, @max(1, o.metrics.scale), text_color),
+            else => {},
         }
     }
 }
@@ -520,11 +521,11 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
                 recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else o.text.draw(canvas, displayed, draw_box, style, text_color);
-            if (look.decoration == .underline or look.decoration == .strikethrough) {
+            if (look.decoration == .underline or look.decoration == .dotted or look.decoration == .strikethrough) {
                 const size = o.text.measure(displayed, arranged.text_style[i], if (truncate) null else content.w);
-                const y = content.y + (if (look.decoration == .underline) size.height * 0.92 else size.height * 0.55);
+                const y = content.y + (if (look.decoration == .strikethrough) size.height * 0.55 else size.height * 0.92);
                 const x = content.x + style.lineOffset(size.width);
-                canvas.line(.{ x, y }, .{ x + size.width, y }, @max(1, scale), text_color);
+                decorationLine(canvas, look.decoration, .{ x, y }, size.width, @max(1, scale), text_color);
             }
         }
 
@@ -700,6 +701,15 @@ fn gradientFill(g: props.Gradient, alpha: f32) gfx2d.Fill {
         .linear => .{ .linear = .{ .from = color(g.from, alpha), .to = color(g.to, alpha), .angle = angle } },
         .hue => .{ .hue = angle },
     };
+}
+
+/// 文字的装饰线：下划线、删除线是一条线，点状下划线是一串圆点（同浏览器的 dotted：点径等于线粗、间隔等于线粗）
+fn decorationLine(canvas: *gfx2d.Canvas, d: t.Decoration, from: [2]f32, w: f32, thickness: f32, c: gfx2d.Color) void {
+    if (d != .dotted) return canvas.line(from, .{ from[0] + w, from[1] }, thickness, c);
+    var x = from[0];
+    while (x + thickness <= from[0] + w + 0.01) : (x += thickness * 2) {
+        canvas.rect(.xywh(x, from[1] - thickness / 2, thickness, thickness), .{ .fill = .{ .solid = c }, .radii = .all(thickness / 2) });
+    }
 }
 
 /// 颜色 token 的取值：current 是这个节点的文字色（同 CSS 的 currentColor）

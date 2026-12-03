@@ -32,6 +32,8 @@ pub const Item = union(enum) {
         /// 装饰的左右内边距（行内代码）：只加在片段的开头和结尾
         pad_start: f32 = 0,
         pad_end: f32 = 0,
+        /// 基线上移多少（像素，负的是下移：上下标）；给了就不算进行高
+        shift: ?f32 = null,
     };
     pub const Box = struct {
         w: f32,
@@ -251,7 +253,7 @@ pub fn flowLines(
         var above = strut_above;
         var below = strut_h - strut_above;
         for (units.items[ln.start..ln.end]) |u| switch (items[u.item]) {
-            .text => |tx| {
+            .text => |tx| if (tx.shift == null) {
                 const ab = backend.baseline(tx.style);
                 above = @max(above, ab);
                 below = @max(below, tx.style.size * tx.style.line_height - ab);
@@ -299,8 +301,8 @@ pub fn flowLines(
                         .end = last_unit.end,
                         .x = 0,
                         .w = w,
-                        .baseline = baseline,
-                        .top = baseline - backend.baseline(tx.style),
+                        .baseline = baseline - (tx.shift orelse 0),
+                        .top = baseline - (tx.shift orelse 0) - backend.baseline(tx.style),
                         .first = first_unit.start == 0,
                         .last = last_unit.end == tx.text.len,
                     },
@@ -325,6 +327,23 @@ pub fn flowLines(
 // ───────────── 测试 ─────────────
 
 const FixedText = @import("../headless.zig").FixedText;
+
+test "上下标：基线按 shift 挪，不撑高所在的行" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plain = [_]Item{.{ .text = .{ .text = "m", .style = style(10) } }};
+    const r0 = try flow(a, FixedText.backend, &plain, style(10), null, .start, null);
+    // 大一号的上标：不撑高行，基线上移 5
+    const items = [_]Item{
+        .{ .text = .{ .text = "m", .style = style(10) } },
+        .{ .text = .{ .text = "2", .style = style(20), .shift = 5 } },
+    };
+    var pieces: std.ArrayList(Piece) = .empty;
+    const r = try flow(a, FixedText.backend, &items, style(10), null, .start, &pieces);
+    try std.testing.expectEqual(r0.height, r.height);
+    try std.testing.expectEqual(pieces.items[0].baseline - 5, pieces.items[1].baseline);
+}
 
 fn style(size: f32) TextStyle {
     return .{ .size = size, .line_height = 1.5 };

@@ -100,7 +100,8 @@ pub const Elevation = enum(u4) { unset, none, sm, md, lg };
 /// inset 画在元素里面（外层会裁掉外面的环：滚动区、标签页面板）
 pub const RingPlace = enum(u4) { unset, outside, within, inset };
 pub const Opacity = enum(u4) { unset, full, muted, disabled, hidden };
-pub const Decoration = enum(u4) { unset, none, underline, strikethrough };
+/// 文字的装饰线：dotted 是点状下划线（缩写，和链接的实线分开）
+pub const Decoration = enum(u4) { unset, none, underline, strikethrough, dotted };
 /// 边框画在哪几边（没写是四边）：x 是左右、y 是上下；只有一边的：顶栏的下边线、侧栏的竖线、表格的行线
 pub const Sides = enum(u4) {
     unset,
@@ -160,6 +161,8 @@ pub const Color = enum(u8) {
     backdrop,
     /// 选中文字的底色（同 vue-tsx-pro selection：indigo 5）
     selection,
+    /// 高亮标记的底色：搜索命中、Mark（同 vue-tsx-pro highlight：amber 4）
+    highlight,
     /// 骨架屏的底色：正文色的 9%（同 vue-tsx-pro Skeleton：叠在任何表面上都深一档）；扫光是它再叠一层
     skeleton,
     /// 色块的内描边：正文色的 14%（同 vue-tsx-pro swatchStyles.ring：亮色、暗色主题里都看得见色块的边界）
@@ -220,7 +223,8 @@ pub const Color = enum(u8) {
     code_comment,
 };
 
-pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy, crosshair };
+/// help 是带问号的箭头（缩写：停上去看全称）
+pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy, crosshair, help };
 pub const ArrowNav = enum(u4) { unset, none, horizontal, vertical, both };
 /// Tab 顺序：不用任意数字，只分几档
 pub const TabStop = enum(u4) { unset, skip, first, normal, last };

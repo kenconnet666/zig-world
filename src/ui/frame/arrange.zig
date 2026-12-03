@@ -28,6 +28,7 @@ pub const TextStyle = struct {
     /// 行高：字号的倍数
     line_height: f32 = 1.25,
     family: t.Family = .unset,
+    italic: bool = false,
     alignment: t.TextAlign = .start,
     /// 绘制独立文字节点时的内容宽。行内片段的位置已由排版器算好，此时保留 null。
     alignment_width: ?f32 = null,
@@ -296,7 +297,7 @@ const Tree = struct {
             const node = tr.core.nodes.items[c];
             if (tr.childCount(c) == 0 and (node.text.len > 0 or node.edit != null)) {
                 const inset = tr.contentInset(c, parent_width);
-                items[count] = .{ .text = .{ .text = node.text, .style = tr.text_style[c], .editable = node.edit != null, .pad_start = inset.left, .pad_end = inset.right } };
+                items[count] = .{ .text = .{ .text = node.text, .style = tr.text_style[c], .editable = node.edit != null, .pad_start = inset.left, .pad_end = inset.right, .shift = shiftOf(node.props, tr.text_style[c]) } };
             } else {
                 const out = try layout.computeCachedLayout(tr, c, .{ .known_dimensions = lt.none_size, .parent_size = .{ .width = parent_width, .height = null }, .available_space = lt.max_content_size, .sizing_mode = .inherent_size, .axis = .both, .run_mode = .perform_layout });
                 const m = lt.resolveRectOrZero(st.margin, parent_width);
@@ -488,6 +489,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             .weight = if (tx.weight != .unset) tx.weight else ps.weight,
             .line_height = if (tx.line_height != .unset) metrics.line_height.get(tx.line_height) else ps.line_height,
             .family = if (tx.family != .unset) tx.family else ps.family,
+            .italic = if (tx.italic != .unset) tx.italic == .on else ps.italic,
             .alignment = if (tx.@"align" != .unset) tx.@"align" else ps.alignment,
         };
     }
@@ -529,7 +531,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 @as(u64, @as(u32, @bitCast(font_px[i]))) << 32 | @as(u32, @bitCast(control_px[i])),
                 @as(u64, @as(u32, @bitCast(rem_px[i]))) << 32 | @intFromBool(nowrap[i]),
                 @as(u64, @as(u32, @bitCast(ts.size))) << 32 | @as(u32, @bitCast(ts.line_height)),
-                @as(u64, @backingInt(ts.weight)) << 16 | @as(u64, @backingInt(ts.family)) << 8 | @backingInt(ts.alignment),
+                @as(u64, @intFromBool(ts.italic)) << 24 | @as(u64, @backingInt(ts.weight)) << 16 | @as(u64, @backingInt(ts.family)) << 8 | @backingInt(ts.alignment),
                 if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
                 // 均衡的网格：列数跟着上一帧的宽度变
                 if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
@@ -732,7 +734,7 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const node_tree.
     for (kids, items) |c, *it| {
         const l = final[c];
         it.* = if (child_start[c + 1] == child_start[c] and (nodes[c].text.len > 0 or nodes[c].edit != null))
-            .{ .text = .{ .text = nodes[c].text, .style = text_style[c], .editable = nodes[c].edit != null, .pad_start = l.padding.left, .pad_end = l.padding.right } }
+            .{ .text = .{ .text = nodes[c].text, .style = text_style[c], .editable = nodes[c].edit != null, .pad_start = l.padding.left, .pad_end = l.padding.right, .shift = shiftOf(nodes[c].props, text_style[c]) } }
         else
             .{ .box = .{ .w = l.size.width + l.margin.left + l.margin.right, .h = l.size.height + l.margin.top + l.margin.bottom, .baseline = if (l.first_baseline) |b| b + l.margin.top else null } };
     }
@@ -750,6 +752,11 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const node_tree.
         try runs.append(a, .{ .x = cx + p.x, .w = p.w, .top = cy + p.top, .baseline = cy + p.baseline, .start = p.start, .end = p.end, .first = p.first, .last = p.last });
         run_range[c][1] = @intCast(runs.items.len);
     }
+}
+
+/// 段落里的文字把基线上移多少像素（raw.baseline_shift_em 按自己的字号换算）
+fn shiftOf(d: *const props.Div, style: TextStyle) ?f32 {
+    return if (d.raw.baseline_shift_em) |e| e * style.size else null;
 }
 
 /// 箭头边长（浮层字号的倍数，同 vue-tsx-pro floatingStyles.arrow 的 0.625em）

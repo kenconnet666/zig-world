@@ -223,6 +223,8 @@ pub const Text = struct {
     rem: t.TextSize = .unset,
     weight: t.Weight = .unset,
     family: t.Family = .unset,
+    /// 斜体（Em）：字体有斜体就用它（Segoe UI Italic），没有的（中文）画成倾斜 0.25 的斜体（同 Chrome）；没写继承
+    italic: t.Switch = .unset,
     line_height: t.LineHeight = .unset,
     @"align": t.TextAlign = .unset,
     wrap: t.Switch = .unset,
@@ -349,6 +351,9 @@ pub const Raw = struct {
     margin_left_em: ?f32 = null,
     /// 上外边距（当前字号的倍数：列表里的图标下移 0.2em 和第一行文字对齐）：写了就盖过上外边距
     margin_top_em: ?f32 = null,
+    /// 段落里的文字把基线上移多少（自己字号的倍数，负的是下移：上标 0.5、下标 -0.25）：写了就不算进行高（不撑高所在的行，
+    /// 同 vue-tsx-pro 上下标的 position: relative + line-height: 0）
+    baseline_shift_em: ?f32 = null,
     /// 左右外边距（当前字号的倍数，可以是负的：输入框里的小按钮各负 0.25em）：写了就盖过左右的外边距（margin_left_em 再盖左边）
     margin_x_em: ?f32 = null,
     /// 宽是父级内容宽的百分之几（0～100：进度条的着色部分）：写了就盖过 layout.width

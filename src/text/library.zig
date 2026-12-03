@@ -89,6 +89,17 @@ pub fn uiChain(w: UiWeight) []const ChainEntry {
     };
 }
 
+/// 斜体的回退链（按字重档）：Segoe UI 有斜体文件（400 / 600 / 700，500 同正体用 600），
+/// 后面的字体（中文等）没有斜体，和正体共用、画的时候倾斜（同 Chrome 的合成斜体）
+pub fn uiItalicChain(w: UiWeight) []const ChainEntry {
+    return switch (w) {
+        .regular => &(.{ChainEntry{ .file = "segoeuii.ttf" }} ++ default_ui_chain[1..].*),
+        .medium => &(.{ ChainEntry{ .file = "seguisbi.ttf" }, ChainEntry{ .file = "msyh.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
+        .semibold => &(.{ ChainEntry{ .file = "seguisbi.ttf" }, ChainEntry{ .file = "msyhbd.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
+        .bold => &(.{ ChainEntry{ .file = "segoeuiz.ttf" }, ChainEntry{ .file = "msyhbd.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
+    };
+}
+
 /// 界面文字（常规体）的回退链
 pub const default_ui_chain = [_]ChainEntry{
     .{ .file = "segoeui.ttf" },

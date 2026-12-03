@@ -28,6 +28,7 @@ pub const default_ui_chain = library.default_ui_chain;
 pub const UiWeight = library.UiWeight;
 pub const uiWeight = library.uiWeight;
 pub const uiChain = library.uiChain;
+pub const uiItalicChain = library.uiItalicChain;
 pub const default_mono_chain = library.default_mono_chain;
 /// 分段：按双向层级、脚本、字体、显示样式切成能各自整形的段
 pub const itemize = @import("itemize.zig");

@@ -19,13 +19,17 @@ const bidi = text.unicode.bidi;
 const LineBreaks = text.unicode.line_break.LineBreaks;
 const TextStyle = arrange.TextStyle;
 
-/// 用哪条回退链：界面字体的四档字重、等宽
-const Slot = enum(u3) {
+/// 用哪条回退链：界面字体的四档字重、等宽、四档字重的斜体（等宽的斜体用等宽链、画的时候倾斜）
+const Slot = enum(u4) {
     regular,
     medium,
     semibold,
     bold,
     mono,
+    regular_italic,
+    medium_italic,
+    semibold_italic,
+    bold_italic,
 
     fn of(style: TextStyle) Slot {
         if (style.family == .mono) return .mono;
@@ -36,13 +40,16 @@ const Slot = enum(u3) {
             .bold => 700,
         };
         return switch (text.uiWeight(css)) {
-            .regular => .regular,
-            .medium => .medium,
-            .semibold => .semibold,
-            .bold => .bold,
+            .regular => if (style.italic) .regular_italic else .regular,
+            .medium => if (style.italic) .medium_italic else .medium,
+            .semibold => if (style.italic) .semibold_italic else .semibold,
+            .bold => if (style.italic) .bold_italic else .bold,
         };
     }
 };
+
+/// 合成斜体的倾斜：x 加上 y 的 0.25 倍（约 14°，同 Skia / Chrome 的合成斜体；在 vue-tsx-pro 文档站量过中文的 em）
+const oblique_skew = 0.25;
 
 /// 整形出来的一个字形（位置是 em 的倍数）
 const Glyph = struct {
@@ -81,7 +88,8 @@ const Shaped = struct {
 
 const ShapedKey = struct { hash: u64, slot: Slot };
 const PlanKey = struct { face: text.FaceId, script: u32, rtl: bool };
-const OutlineKey = struct { face: text.FaceId, glyph: u16 };
+/// oblique：合成斜体（斜切过的轮廓单独存一份）
+const OutlineKey = struct { face: text.FaceId, glyph: u16, oblique: bool };
 const Outline = struct {
     id: ?gfx2d.OutlineId = null,
     /// 加进路径库时的代数：路径库超预算清空过（代数变了）就重新加
@@ -103,8 +111,8 @@ const max_shaped = 4096;
 pub const ShapedText = struct {
     gpa: std.mem.Allocator,
     library: *text.Library,
-    /// 每种字重档和等宽各一条回退链（按 Slot 的顺序）
-    chains: [5]text.Chain,
+    /// 每种字重档、等宽、斜体各一条回退链（按 Slot 的顺序）
+    chains: [@typeInfo(Slot).@"enum".field_names.len]text.Chain,
     canvas: *gfx2d.Canvas,
     faces: std.AutoHashMapUnmanaged(text.FaceId, *FaceData) = .empty,
     plans: std.AutoHashMapUnmanaged(PlanKey, *shape.Plan) = .empty,
@@ -120,10 +128,10 @@ pub const ShapedText = struct {
 
     /// 登记各条回退链：`resolver.find(file)` 把文件名换成完整路径（`platform.FontList` 就是），字体用到才打开
     pub fn init(gpa: std.mem.Allocator, library: *text.Library, resolver: anytype, canvas: *gfx2d.Canvas) error{OutOfMemory}!ShapedText {
-        var chains: [5]text.Chain = undefined;
+        var chains: [@typeInfo(Slot).@"enum".field_names.len]text.Chain = undefined;
         var made: usize = 0;
         errdefer for (chains[0..made]) |*c| c.deinit(gpa);
-        inline for (.{ text.uiChain(.regular), text.uiChain(.medium), text.uiChain(.semibold), text.uiChain(.bold), &text.default_mono_chain }, 0..) |entries, i| {
+        inline for (.{ text.uiChain(.regular), text.uiChain(.medium), text.uiChain(.semibold), text.uiChain(.bold), &text.default_mono_chain, text.uiItalicChain(.regular), text.uiItalicChain(.medium), text.uiItalicChain(.semibold), text.uiItalicChain(.bold) }, 0..) |entries, i| {
             chains[i] = try library.addChain(gpa, entries, resolver);
             made += 1;
         }
@@ -468,7 +476,7 @@ pub const ShapedText = struct {
                 if (x > right) return;
                 defer x += g.advance * font_px;
                 if (x < left) continue;
-                s.drawGlyph(canvas, g, x + g.dx * font_px, baseline - g.dy * font_px, font_px, color);
+                s.drawGlyph(canvas, g, x + g.dx * font_px, baseline - g.dy * font_px, font_px, color, style.italic);
             }
         }
     }
@@ -477,9 +485,10 @@ pub const ShapedText = struct {
         return c >= a and c < b;
     }
 
-    /// 画一个字形：彩色表情按 COLR v0 的层从下往上画，否则画轮廓
-    fn drawGlyph(s: *ShapedText, canvas: *gfx2d.Canvas, g: Glyph, x: f32, y: f32, font_px: f32, color: gfx2d.Color) void {
+    /// 画一个字形：彩色表情按 COLR v0 的层从下往上画，否则画轮廓。要斜体而字体本身不是斜体时画合成斜体
+    fn drawGlyph(s: *ShapedText, canvas: *gfx2d.Canvas, g: Glyph, x: f32, y: f32, font_px: f32, color: gfx2d.Color, italic: bool) void {
         const fd = s.faceData(g.face) orelse return;
+        const oblique = italic and !g.emoji and if (s.library.face(g.face)) |f| !f.metrics.italic else false;
         const k = font_px / fd.upem;
         const xf: gfx2d.PathTransform = .{ .scale = .{ k, -k }, .translate = .{ x, y } };
         if (g.emoji) if (fd.colr) |*colr| if (colr.layers(g.id)) |layers| {
@@ -489,28 +498,52 @@ pub const ShapedText = struct {
                     const rgba = if (fd.cpal) |*cpal| cpal.color(0, pi) else null;
                     break :blk if (rgba) |v| gfx2d.Color.srgb(v[0], v[1], v[2], @as(f32, @floatFromInt(v[3])) / 255 * color.a) else color;
                 } else color;
-                if (s.outline(canvas, g.face, fd, layer.glyph)) |id| canvas.path(id, xf, c);
+                if (s.outline(canvas, g.face, fd, layer.glyph, false)) |id| canvas.path(id, xf, c);
             }
             return;
         };
-        if (s.outline(canvas, g.face, fd, g.id)) |id| canvas.path(id, xf, color);
+        if (s.outline(canvas, g.face, fd, g.id, oblique)) |id| canvas.path(id, xf, color);
     }
 
     /// 字形轮廓在画布路径库里的 id（第一次用到或路径库清空过时加进去）；空字形是 null
-    fn outline(s: *ShapedText, canvas: *gfx2d.Canvas, face: text.FaceId, fd: *FaceData, glyph: u16) ?gfx2d.OutlineId {
-        const key: OutlineKey = .{ .face = face, .glyph = glyph };
+    fn outline(s: *ShapedText, canvas: *gfx2d.Canvas, face: text.FaceId, fd: *FaceData, glyph: u16, oblique: bool) ?gfx2d.OutlineId {
+        const key: OutlineKey = .{ .face = face, .glyph = glyph, .oblique = oblique };
         const gen = canvas.outlines.generation;
         if (s.outlines.get(key)) |o| if (o.generation == gen) return o.id;
         var id: ?gfx2d.OutlineId = null;
         if (fd.glyf) |gl| {
             s.builder.reset();
-            gl.outline(s.gpa, glyph, &s.builder) catch {};
+            if (oblique) {
+                var sheared: Sheared = .{ .b = &s.builder };
+                gl.outline(s.gpa, glyph, &sheared) catch {};
+            } else gl.outline(s.gpa, glyph, &s.builder) catch {};
             if (s.builder.finish()) |curves| {
                 id = canvas.outlines.add(curves) catch null;
             } else |_| {}
         }
         s.outlines.put(s.gpa, key, .{ .id = id, .generation = gen }) catch {};
         return id;
+    }
+};
+
+/// 把轮廓斜切后交给路径构造器（合成斜体：字体坐标 y 向上，x += y × 0.25）
+const Sheared = struct {
+    b: *gfx2d.path.Builder,
+
+    fn x(px: f32, py: f32) f32 {
+        return px + py * oblique_skew;
+    }
+    pub fn moveTo(s: *Sheared, px: f32, py: f32) void {
+        s.b.moveTo(x(px, py), py);
+    }
+    pub fn lineTo(s: *Sheared, px: f32, py: f32) void {
+        s.b.lineTo(x(px, py), py);
+    }
+    pub fn quadTo(s: *Sheared, cx: f32, cy: f32, px: f32, py: f32) void {
+        s.b.quadTo(x(cx, cy), cy, x(px, py), py);
+    }
+    pub fn close(s: *Sheared) void {
+        s.b.close();
     }
 };
 
