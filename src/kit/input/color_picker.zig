@@ -20,13 +20,13 @@
 //! 把手的内圈 1px 暗边（box-shadow inset）、色格悬停放大 1.1 倍、最近使用跨界面保留（现在没有取色器的界面里会清掉）。
 const std = @import("std");
 const ui = @import("ui");
-const kit = @import("../../root.zig");
+const kit = @import("../root.zig");
 const Gui = kit.Gui;
-const model = @import("model.zig");
-const slider = @import("../slider.zig");
-const toggle_group = @import("../toggle_group.zig");
-const text_field = @import("../text_field.zig");
-const field_mod = @import("../field.zig");
+const model = @import("color.zig");
+const slider = @import("slider.zig");
+const toggle_group = @import("toggle_group.zig");
+const text_field = @import("text_field.zig");
+const field_mod = @import("field.zig");
 const Rgba = model.Rgba;
 
 pub const Part = enum {

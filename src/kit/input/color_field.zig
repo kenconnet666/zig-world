@@ -15,13 +15,13 @@
 //! 未做（记下）：色块悬停放大 1.1 倍、表单提交（name）。
 const std = @import("std");
 const ui = @import("ui");
-const kit = @import("../../root.zig");
+const kit = @import("../root.zig");
 const Gui = kit.Gui;
-const model = @import("model.zig");
-const picker = @import("picker.zig");
-const popover_mod = @import("../../overlay/popover.zig");
-const text_field = @import("../text_field.zig");
-const field_mod = @import("../field.zig");
+const model = @import("color.zig");
+const picker = @import("color_picker.zig");
+const popover_mod = @import("../overlay/popover.zig");
+const text_field = @import("text_field.zig");
+const field_mod = @import("field.zig");
 const Rgba = model.Rgba;
 
 pub const Part = enum {
