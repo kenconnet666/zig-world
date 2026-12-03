@@ -102,6 +102,9 @@ pub const windowChrome = @import("window_chrome.zig").collect;
 pub const fileDropTarget = interact.fileDropTarget;
 pub const hasFileReceiver = interact.hasFileReceiver;
 pub const Response = node_tree.Response;
+/// 文字节点上的光标、选区和分段颜色（`Node.edit`）：输入组件、代码编辑器用
+pub const EditMark = node_tree.EditMark;
+pub const ColorRun = node_tree.ColorRun;
 /// 快捷键（大写字母或数字 + Ctrl / Shift / Alt）：`core.hotkey(.{ .key = 'K', .ctrl = true })`
 pub const Hotkey = node_tree.Hotkey;
 pub const ProviderScope = node_tree.ProviderScope;
