@@ -9,7 +9,8 @@
 //! 外观：反色底、圆角 sm、字号 sm、正文行高、最大宽 20em，淡入。
 //!
 //! 和 vue-tsx-pro 的不同：是函数不是包住触发器的组件（立即模式：触发器先建，提示按它的返回值决定显示不显示、贴着它定位）；
-//! 未做（记下）：触发器上的 aria-describedby（读屏树还没有“描述”的关系）。
+//! 提示文字是触发器的读屏描述（对面是 aria-describedby 指向提示；这里没有节点间的引用，直接写进触发器的 description，
+//! 提示没显示时也在）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 const placement = @import("placement.zig");
@@ -76,7 +77,9 @@ pub fn tooltipScope(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) 
     const group = g.state(hover_intent.Group, 0x7001_7001, .{});
     const key = trigger.id ^ 0x7001_0000_0000;
     const s = g.state(hover_intent.State, key, .{});
-    const shown = hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = m.disabled orelse false });
+    const disabled = m.disabled orelse false;
+    const shown = hover_intent.update(g, group, s, trigger, key, .{ .delay = m.delay orelse 0.5, .close_delay = close_delay, .disabled = disabled });
+    if (!disabled) describe(g, trigger.id, label);
     if (!(m.open orelse shown)) return null;
 
     const look = ui.lookOf(Look, m);
@@ -84,6 +87,18 @@ pub fn tooltipScope(g: *Gui, trigger: ui.Response, label: []const u8, o: Props) 
     el.anchorTo(trigger.id);
     placement.apply(el, look.placement);
     return .{ .g = g, .el = el, .s = s };
+}
+
+/// 提示文字作触发器的读屏描述（UIA HelpText，同对面触发器上的 aria-describedby）。自己定的：不等提示显示出来，
+/// 描述一直在（网页上提示随聚焦弹出后读屏才念到，效果一样，这里不依赖时机）；和触发器名称相同时不重复；调用方写了描述的不动
+fn describe(g: *Gui, id: u64, label: []const u8) void {
+    const n = g.core.nodeById(id) orelse return;
+    if (label.len == 0 or n.props.a11y.description != null) return;
+    if (std.mem.eql(u8, label, n.props.a11y.label orelse n.text)) return;
+    const d = g.core.arena().create(ui.Div) catch @panic("OOM");
+    d.* = n.props.*;
+    d.a11y.description = label;
+    n.props = d;
 }
 
 const Self = @This();
@@ -129,6 +144,35 @@ test "提示：带箭头时离触发器多留出箭头的高度，箭头对着�
     try std.testing.expectApproxEqAbs(button.box.y - 6 - size * 0.7, tip.box.y + tip.box.h, 1);
     try std.testing.expectEqual(ui.floating.Side.top, arrows[0].side);
     try std.testing.expectApproxEqAbs(button.box.x + button.box.w / 2, tip.box.x + arrows[0].offset + size / 2, 1);
+}
+
+test "提示：文字是触发器的读屏描述（没显示时也在）；和名称相同、不可用时不写" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const box = g.flex(.{});
+            defer box.end();
+            g.tooltip(g.button("复制", .{}), "复制（Ctrl+C）", .{});
+            g.tooltip(g.button("粘贴", .{}), "粘贴", .{});
+            g.tooltip(g.button("剪切", .{}), "剪切（Ctrl+X）", .{ .disabled = true });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 600, .height = 300 });
+    try h.frame();
+    const tr = try ui.a11y.Tree.create(std.testing.allocator);
+    defer tr.release();
+    try ui.a11y.build(tr, &g.core, &h.arranged.?, .{ 600, 300 }, h.input.focused);
+    const of = struct {
+        fn f(hh: anytype, t: anytype, text: []const u8) ![]const u8 {
+            return t.get((try hh.get(.{ .component = "button", .text = text })).id()).?.description;
+        }
+    }.f;
+    try std.testing.expectEqualStrings("复制（Ctrl+C）", try of(&h, tr, "复制"));
+    try std.testing.expectEqualStrings("", try of(&h, tr, "粘贴"));
+    try std.testing.expectEqualStrings("", try of(&h, tr, "剪切"));
 }
 
 test "提示：停 0.5 秒后显示、贴着触发器上方；离开 0.1 秒后隐藏" {
