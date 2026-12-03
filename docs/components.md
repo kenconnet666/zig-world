@@ -180,7 +180,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Viewport（视口宿主） | 没有对应 | 渲染图输出的纹理 + 输入转发 + 指针锁定 | |
 | [ ] | Diagram（节点图） | `diagram/Diagram.tsx`、`DiagramNode.tsx`、`DiagramPortNode.tsx`、`DiagramMinimap.tsx`、`DiagramControls.tsx` | 端口连线、框选、缩放平移、小地图 | |
 | [x] | LogView | 没有对应 | 十万行虚拟化文本、按级别过滤、可选中复制 | 做了（`kit/display/log_view.zig`）：`g.logView(名称, *State, []const Line, o)`，数据和状态都在调用方；只追加时每帧只扫新行，行数变少或过滤变了整个重扫；行是行号、级别缩写（按级别着色）、时间、来源、正文，错误 / 警告行浅红 / 浅黄底；工具栏的级别开关（带行数）、搜索（不分大小写，命中处 highlight 底）、留下 / 总行数、自动换行（折行时按实际高度测量）、复制选中；停在底部时跟随新行，往上翻停下、右下角“跳到最新”；按行选中（点击、Shift+点击、↑↓ / 翻页 / Home / End 带 Shift、Ctrl+A、Ctrl+C、Esc），选区记原数组下标。十万行只建约 20 行（测试）。文档站页三节（日志流、十万行、构建输出折行）加键盘表。自己定的：按行选中而不是任意文字选区（`text.selectable` 还没做）。做的时候修了内核跨帧复用排版的漏洞（子孙换 id 时排成 0 大小，2288ad9） |
-| [ ] | AssetGrid | 没有对应 | 缩略图网格虚拟化、异步加载占位 | |
+| [x] | AssetGrid | 没有对应 | 缩略图网格虚拟化、异步加载占位 | 做了（`kit/data/asset_grid.zig`）：`g.assetGrid(名称, *State, keys, o)` 迭代看得见的格，格里 `cell.image`（Image 的扫光占位 / 失败图标）、`cell.icon` 或自己画，`cell.label` 写名字（也是读屏名称）；按行虚拟化（建在 VirtualList 上），列数按宽度和 tile_px 算；点击单选、Ctrl 加选、Shift 连选、双击 / Enter 打开；←→↑↓、翻页、Home / End（Shift 扩展）、Ctrl+A、Esc；选中按键记。一万项宽 600 时 5 列、只建 10～25 格（测试）。文档站页：两千项资源浏览（筛选、方格大小、模拟异步加载）、空文件夹、键盘表。未做：拖出去、框选、就地改名、列表视图、读屏的可多选（内核 A11y 还没有 multiselectable） |
 | [ ] | CodeEditor（轻量，放最后） | `code-editor/CodeEditor.tsx` | 先只读加语法高亮 | |
 
 ## 4. 不做

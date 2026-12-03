@@ -125,7 +125,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .message = .{ .layout = .{ .direction = .row, .grow = .on, .min_width = .none, .overflow = .clip } },
         .text = .{ .layout = .{ .shrink = .off } },
         .match = .{ .layout = .{ .shrink = .off }, .look = .{ .background = .highlight, .radius = .{ .all = .xs } } },
-        .empty = .{ .layout = .{ .grow = .on, .align_items = .center, .justify = .center, .padding = .{ .all = .lg } }, .look = .{ .foreground = .text_muted }, .text = .{ .family = .ui } },
+        // 说明在整块中间
+        .empty = .{ .layout = .{ .padding = .{ .all = .lg } }, .look = .{ .foreground = .text_muted }, .text = .{ .family = .ui, .@"align" = .center } },
         // 贴右下角（同聊天窗口的“回到底部”）
         .latest = .{ .layout = .{ .position = .absolute, .inset = .{ .right = .md, .bottom = .md } }, .text = .{ .family = .ui } },
     },
@@ -330,6 +331,7 @@ pub fn logView(g: *Gui, label: []const u8, s: *State, lines: []const Line, o: Pr
     if (m.height_px) |h| body.patchRoot(&.{ .raw = .{ .height_px = h } }) else body.patchRoot(&.{ .layout = .{ .grow = .on } });
     if (count == 0) {
         s.list_id = 0;
+        body.patchRoot(&.{ .layout = .{ .justify = .center } });
         body.leaf(.empty, g.t(if (lines.len == 0) .log_empty else .log_no_match));
         return;
     }
