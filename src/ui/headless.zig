@@ -57,6 +57,7 @@ pub const FixedText = struct {
             line_w += adv;
         }
         widest = @max(widest, line_w);
+        if (style.max_lines > 0) lines = @min(lines, @as(f32, @floatFromInt(style.max_lines)));
         return .{ .width = widest, .height = lines * font_px * style.line_height };
     }
 

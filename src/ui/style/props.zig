@@ -228,7 +228,12 @@ pub const Text = struct {
     line_height: t.LineHeight = .unset,
     @"align": t.TextAlign = .unset,
     wrap: t.Switch = .unset,
+    /// 换行的风格（pretty / balance）；没写继承
+    wrap_style: t.WrapStyle = .unset,
     truncate: t.Switch = .unset,
+    /// 最多显示几行，超出的在最后一行末尾省略（没写不限；只管这个节点，不继承）
+    line_clamp: ?u8 = null,
+    /// 等宽数字（OpenType tnum）：金额、计数上下对齐；没写继承
     tabular: t.Switch = .unset,
     selectable: t.Switch = .unset,
 };

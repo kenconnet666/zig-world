@@ -94,6 +94,8 @@ pub const Family = enum(u4) { unset, ui, mono };
 /// 行高（同 vue-tsx-pro lineHeights）：none 1 图标、单行徽标，tight 1.25 单行控件、标题，snug 1.375 紧凑的多行，normal 1.5 正文，relaxed 1.75 长文
 pub const LineHeight = enum(u4) { unset, none, tight, snug, normal, relaxed };
 pub const TextAlign = enum(u4) { unset, start, center, end };
+/// 换行的风格（同 CSS text-wrap-style）：auto 贪心；pretty 最后一行不只剩一个字（一个词）；balance 各行长度均衡（标题）
+pub const WrapStyle = enum(u4) { unset, auto, pretty, balance };
 
 pub const Elevation = enum(u4) { unset, none, sm, md, lg };
 /// 焦点环画在哪（同 vue-tsx-pro focusRingStyles）：outside 离边框 2px（默认，visible / tight），within 压住 1px 的边框（输入框外壳），

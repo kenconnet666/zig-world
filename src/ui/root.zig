@@ -30,6 +30,7 @@ pub const Align = tokens.Align;
 pub const Switch = tokens.Switch;
 pub const TextSize = tokens.TextSize;
 pub const TextAlign = tokens.TextAlign;
+pub const WrapStyle = tokens.WrapStyle;
 pub const Weight = tokens.Weight;
 pub const Family = tokens.Family;
 pub const Color = tokens.Color;

@@ -86,8 +86,9 @@ const Shaped = struct {
     }
 };
 
-const ShapedKey = struct { hash: u64, slot: Slot };
-const PlanKey = struct { face: text.FaceId, script: u32, rtl: bool };
+/// tabular：等宽数字（整形开 tnum）
+const ShapedKey = struct { hash: u64, slot: Slot, tabular: bool };
+const PlanKey = struct { face: text.FaceId, script: u32, rtl: bool, tabular: bool };
 /// oblique：合成斜体（斜切过的轮廓单独存一份）
 const OutlineKey = struct { face: text.FaceId, glyph: u16, oblique: bool };
 const Outline = struct {
@@ -205,11 +206,12 @@ pub const ShapedText = struct {
         return fd;
     }
 
-    fn plan(s: *ShapedText, id: text.FaceId, fd: *FaceData, script: u32, rtl: bool) ?*shape.Plan {
-        const key: PlanKey = .{ .face = id, .script = script, .rtl = rtl };
+    fn plan(s: *ShapedText, id: text.FaceId, fd: *FaceData, script: u32, rtl: bool, tabular: bool) ?*shape.Plan {
+        const key: PlanKey = .{ .face = id, .script = script, .rtl = rtl, .tabular = tabular };
         if (s.plans.get(key)) |p| return p;
         const p = s.gpa.create(shape.Plan) catch return null;
-        p.* = shape.Plan.init(s.gpa, &fd.font, .{ .direction = if (rtl) .rtl else .ltr, .script = scriptTag(script) }, &[_]shape.Feature{}) catch {
+        const tnum = [_]shape.Feature{.{ .tag = std.mem.readInt(u32, "tnum", .big) }};
+        p.* = shape.Plan.init(s.gpa, &fd.font, .{ .direction = if (rtl) .rtl else .ltr, .script = scriptTag(script) }, if (tabular) &tnum else &.{}) catch {
             s.gpa.destroy(p);
             return null;
         };
@@ -229,11 +231,12 @@ pub const ShapedText = struct {
         return if (script == z or script == zinh or script == zzzz) null else script;
     }
 
-    /// 取一段文字的整形结果（缓存）
-    fn get(s: *ShapedText, str: []const u8, slot: Slot) ?*Shaped {
-        const key: ShapedKey = .{ .hash = std.hash.Wyhash.hash(0, str), .slot = slot };
+    /// 取一段文字的整形结果（缓存）：按样式选回退链、要不要等宽数字
+    fn get(s: *ShapedText, str: []const u8, style: TextStyle) ?*Shaped {
+        const slot = Slot.of(style);
+        const key: ShapedKey = .{ .hash = std.hash.Wyhash.hash(0, str), .slot = slot, .tabular = style.tabular };
         if (s.shaped.get(key)) |v| if (std.mem.eql(u8, v.text, str)) return v;
-        const v = s.shapeText(str, slot) catch return null;
+        const v = s.shapeText(str, slot, style.tabular) catch return null;
         if (s.shaped.count() >= max_shaped) s.clearShaped();
         if (s.shaped.fetchPut(s.gpa, key, v) catch null) |old| {
             old.value.deinit(s.gpa);
@@ -242,7 +245,7 @@ pub const ShapedText = struct {
         return v;
     }
 
-    fn shapeText(s: *ShapedText, str: []const u8, slot: Slot) !*Shaped {
+    fn shapeText(s: *ShapedText, str: []const u8, slot: Slot, tabular: bool) !*Shaped {
         const gpa = s.gpa;
         const chain = s.chains[@backingInt(slot)];
         // 基本方向从左到右（同浏览器元素默认的 direction: ltr）
@@ -258,7 +261,7 @@ pub const ShapedText = struct {
         for (items) |item| {
             const glyph_start: u32 = @intCast(glyphs.items.len);
             const rtl = item.level & 1 != 0;
-            if (item.face) |face_id| if (s.faceData(face_id)) |fd| if (s.plan(face_id, fd, item.script, rtl)) |p| {
+            if (item.face) |face_id| if (s.faceData(face_id)) |fd| if (s.plan(face_id, fd, item.script, rtl, tabular)) |p| {
                 const b = &s.buffer;
                 b.clear();
                 b.direction = if (rtl) .rtl else .ltr;
@@ -382,20 +385,79 @@ pub const ShapedText = struct {
         return e;
     }
 
+    fn countLines(sh: *const Shaped, max_em: ?f32) usize {
+        return lines(sh, max_em, {}, struct {
+            fn f(_: void, _: LineSpan) void {}
+        }.f);
+    }
+
+    /// 最后一行
+    fn lastLine(sh: *const Shaped, max_em: ?f32) LineSpan {
+        var last: LineSpan = .{ .start = 0, .end = 0, .width = 0 };
+        _ = lines(sh, max_em, &last, struct {
+            fn f(l: *LineSpan, span: LineSpan) void {
+                l.* = span;
+            }
+        }.f);
+        return last;
+    }
+
+    /// 一行里还能不能再折（中间有没有换行机会）
+    fn breakable(sh: *const Shaped, l: LineSpan) bool {
+        var br: LineBreaks = .init(sh.text[0..l.end]);
+        while (br.next()) |b| if (b.index > l.start and b.index < l.end) return true;
+        return false;
+    }
+
+    /// 按换行风格定折行用的宽度（em）：只改在哪里断，行数不变。
+    /// balance（同 Chrome：2～6 行）二分出行数不变的最窄宽度；pretty 在最后一行是一个不能再折的字（词）时，
+    /// 一点点收窄（至多到四分之三），直到最后一行多分到字
+    fn breakWidth(sh: *const Shaped, max_em: ?f32, style: TextStyle) ?f32 {
+        const mw = max_em orelse return null;
+        switch (style.wrap_style) {
+            .balance => {
+                const n = countLines(sh, mw);
+                if (n < 2 or n > 6) return mw;
+                var lo: f32 = 0;
+                var hi: f32 = mw;
+                for (0..14) |_| {
+                    const mid = (lo + hi) / 2;
+                    if (countLines(sh, mid) > n) lo = mid else hi = mid;
+                }
+                return hi;
+            },
+            .pretty => {
+                const n = countLines(sh, mw);
+                if (n < 2 or breakable(sh, lastLine(sh, mw))) return mw;
+                var w = mw;
+                while (w > mw * 0.75) {
+                    w -= 0.25;
+                    if (countLines(sh, w) != n) return mw;
+                    if (breakable(sh, lastLine(sh, w))) return w;
+                }
+                return mw;
+            },
+            else => return mw,
+        }
+    }
+
     // ---- TextBackend ----
 
     fn measureFn(ctx: *anyopaque, str: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32) {
         const s: *ShapedText = @ptrCast(@alignCast(ctx)); // 安全：ctx 只由 backend() 设成 *ShapedText
         const h1 = style.size * style.line_height;
         if (str.len == 0) return .{ .width = 0, .height = h1 };
-        const sh = s.get(str, Slot.of(style)) orelse return .{ .width = 0, .height = h1 };
-        var widest: f32 = 0;
-        const n = lines(sh, if (max_width) |w| w / style.size else null, &widest, struct {
-            fn f(w: *f32, l: LineSpan) void {
-                w.* = @max(w.*, l.width);
+        const sh = s.get(str, style) orelse return .{ .width = 0, .height = h1 };
+        // 只算显示出来的行（line_clamp）
+        const Widest = struct { w: f32 = 0, n: usize = 0, max: usize };
+        var acc: Widest = .{ .max = if (style.max_lines > 0) style.max_lines else std.math.maxInt(usize) };
+        _ = lines(sh, breakWidth(sh, if (max_width) |w| w / style.size else null, style), &acc, struct {
+            fn f(a: *Widest, l: LineSpan) void {
+                if (a.n < a.max) a.w = @max(a.w, l.width);
+                a.n += 1;
             }
         }.f);
-        return .{ .width = @ceil(widest * style.size), .height = @as(f32, @floatFromInt(n)) * h1 };
+        return .{ .width = @ceil(acc.w * style.size), .height = @as(f32, @floatFromInt(@min(acc.n, acc.max))) * h1 };
     }
 
     /// 每个字节位置的前进（簇的第一个字节是整个簇的前进，含字距和连字）
@@ -403,14 +465,14 @@ pub const ShapedText = struct {
         const s: *ShapedText = @ptrCast(@alignCast(ctx)); // 安全：同上
         @memset(out, 0);
         if (str.len == 0) return;
-        const sh = s.get(str, Slot.of(style)) orelse return;
+        const sh = s.get(str, style) orelse return;
         for (out, 0..) |*o, i| o.* = (sh.prefix[i + 1] - sh.prefix[i]) * style.size;
     }
 
     fn widthFn(ctx: *anyopaque, str: []const u8, style: TextStyle) f32 {
         const s: *ShapedText = @ptrCast(@alignCast(ctx)); // 安全：同上
         if (str.len == 0) return 0;
-        const sh = s.get(str, Slot.of(style)) orelse return 0;
+        const sh = s.get(str, style) orelse return 0;
         return sh.prefix[str.len] * style.size;
     }
 
@@ -425,15 +487,47 @@ pub const ShapedText = struct {
     fn drawFn(ctx: *anyopaque, canvas: *gfx2d.Canvas, str: []const u8, content: arrange.Box, style: TextStyle, color: gfx2d.Color) void {
         const s: *ShapedText = @ptrCast(@alignCast(ctx)); // 安全：同上
         if (str.len == 0) return;
-        const sh = s.get(str, Slot.of(style)) orelse return;
-        const Ctx = struct { s: *ShapedText, sh: *Shaped, canvas: *gfx2d.Canvas, x: f32, y: f32, style: TextStyle, color: gfx2d.Color };
-        var c: Ctx = .{ .s = s, .sh = sh, .canvas = canvas, .x = content.x, .y = content.y, .style = style, .color = color };
-        _ = lines(sh, (content.w + 0.5) / style.size, &c, struct {
+        const sh = s.get(str, style) orelse return;
+        const max_em = (content.w + 0.5) / style.size;
+        const at = breakWidth(sh, max_em, style);
+        // line_clamp：行数超了时，最后一行是从它开始的全部文字、在宽度里省略
+        const clamp: usize = if (style.max_lines > 0 and countLines(sh, at) > style.max_lines) style.max_lines else 0;
+        const Ctx = struct { s: *ShapedText, sh: *Shaped, canvas: *gfx2d.Canvas, x: f32, y: f32, style: TextStyle, color: gfx2d.Color, n: usize = 0, clamp: usize, max_em: f32 };
+        var c: Ctx = .{ .s = s, .sh = sh, .canvas = canvas, .x = content.x, .y = content.y, .style = style, .color = color, .clamp = clamp, .max_em = max_em };
+        _ = lines(sh, at, &c, struct {
             fn f(cc: *Ctx, l: LineSpan) void {
+                defer cc.n += 1;
+                if (cc.clamp > 0 and cc.n >= cc.clamp) return;
+                if (cc.clamp > 0 and cc.n + 1 == cc.clamp) return cc.s.drawClampedLine(cc.canvas, cc.sh, l.start, cc.x, cc.y, cc.max_em, cc.style, cc.color);
                 cc.s.drawLine(cc.canvas, cc.sh, l, cc.x + cc.style.lineOffset(l.width * cc.style.size), cc.y, cc.style, cc.color);
                 cc.y += cc.style.size * cc.style.line_height;
             }
         }.f);
+    }
+
+    /// 多行截断的最后一行：从 start 到文字末尾当一行，留出“…”的宽度后在码点边界上断，省略号接在后面
+    fn drawClampedLine(s: *ShapedText, canvas: *gfx2d.Canvas, sh: *const Shaped, start: usize, x: f32, y: f32, max_em: f32, style: TextStyle, color: gfx2d.Color) void {
+        const mark = s.get("\u{2026}", style) orelse return;
+        const room = max_em - mark.prefix[mark.text.len];
+        const str = sh.text;
+        var end = start;
+        var it: std.unicode.Utf8Iterator = .{ .bytes = str, .i = start };
+        while (true) {
+            const before = it.i;
+            const cp = it.nextCodepoint() orelse break;
+            if (cp == '\n' or cp == '\r') break;
+            if (sh.width(start, it.i) > room) {
+                end = before;
+                break;
+            }
+            end = it.i;
+        }
+        end = trimEnd(str, start, end);
+        const w = sh.width(start, end);
+        const line: LineSpan = .{ .start = start, .end = end, .width = w };
+        const x0 = x + style.lineOffset((w + mark.prefix[mark.text.len]) * style.size);
+        s.drawLine(canvas, sh, line, x0, y, style, color);
+        s.drawLine(canvas, mark, .{ .start = 0, .end = mark.text.len, .width = mark.prefix[mark.text.len] }, x0 + w * style.size, y, style, color);
     }
 
     /// 一行里的一块：某段在这行里的字形范围

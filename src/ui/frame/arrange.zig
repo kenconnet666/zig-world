@@ -29,6 +29,10 @@ pub const TextStyle = struct {
     line_height: f32 = 1.25,
     family: t.Family = .unset,
     italic: bool = false,
+    tabular: bool = false,
+    wrap_style: t.WrapStyle = .unset,
+    /// 最多几行，超出的在最后一行末尾省略（0 不限）
+    max_lines: u16 = 0,
     alignment: t.TextAlign = .start,
     /// 绘制独立文字节点时的内容宽。行内片段的位置已由排版器算好，此时保留 null。
     alignment_width: ?f32 = null,
@@ -490,6 +494,9 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             .line_height = if (tx.line_height != .unset) metrics.line_height.get(tx.line_height) else ps.line_height,
             .family = if (tx.family != .unset) tx.family else ps.family,
             .italic = if (tx.italic != .unset) tx.italic == .on else ps.italic,
+            .tabular = if (tx.tabular != .unset) tx.tabular == .on else ps.tabular,
+            .wrap_style = if (tx.wrap_style != .unset) tx.wrap_style else ps.wrap_style,
+            .max_lines = tx.line_clamp orelse 0,
             .alignment = if (tx.@"align" != .unset) tx.@"align" else ps.alignment,
         };
     }
@@ -531,7 +538,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 @as(u64, @as(u32, @bitCast(font_px[i]))) << 32 | @as(u32, @bitCast(control_px[i])),
                 @as(u64, @as(u32, @bitCast(rem_px[i]))) << 32 | @intFromBool(nowrap[i]),
                 @as(u64, @as(u32, @bitCast(ts.size))) << 32 | @as(u32, @bitCast(ts.line_height)),
-                @as(u64, @intFromBool(ts.italic)) << 24 | @as(u64, @backingInt(ts.weight)) << 16 | @as(u64, @backingInt(ts.family)) << 8 | @backingInt(ts.alignment),
+                @as(u64, ts.max_lines) << 32 | @as(u64, @backingInt(ts.wrap_style)) << 28 | @as(u64, @intFromBool(ts.tabular)) << 25 | @as(u64, @intFromBool(ts.italic)) << 24 | @as(u64, @backingInt(ts.weight)) << 16 | @as(u64, @backingInt(ts.family)) << 8 | @backingInt(ts.alignment),
                 if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
                 // 均衡的网格：列数跟着上一帧的宽度变
                 if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
