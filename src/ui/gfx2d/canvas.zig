@@ -486,21 +486,29 @@ pub const Canvas = struct {
     /// 矢量图标：画布（v.size 见方）缩放到 box，线宽 stroke_width 是图标画布的单位（lucide 默认 2）；
     /// angle 不为 0 时绕 box 中心旋转（转圈）。第一次画某个图标、某个线宽时描边加进路径库，之后直接引用
     pub fn vector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: f32, color: Color, angle: f32) void {
-        c.drawVector(v, box, stroke_width, color, angle);
+        c.drawVector(v, box, stroke_width, color, angle, 1);
+    }
+
+    /// 描线动画中的矢量图标：每条子路径只画前 progress（0～1，对勾一笔画出）。进度按 1/32 取整后缓存，
+    /// 一个图标动画一次最多加 32 条路径
+    pub fn vectorProgress(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: f32, color: Color, progress: f32) void {
+        c.drawVector(v, box, stroke_width, color, 0, @round(std.math.clamp(progress, 0, 1) * 32) / 32);
     }
 
     /// 实心的矢量形状：同 `vector`，但闭合的子路径直接填满不描边（浮层的箭头）
     pub fn fillVector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, color: Color, angle: f32) void {
-        c.drawVector(v, box, null, color, angle);
+        c.drawVector(v, box, null, color, angle, 1);
     }
 
-    /// stroke_width 是 null 时填充
-    fn drawVector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: ?f32, color: Color, angle: f32) void {
+    /// stroke_width 是 null 时填充；progress < 1 时只描前一段（描线动画）
+    fn drawVector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: ?f32, color: Color, angle: f32, progress: f32) void {
+        if (progress <= 0) return;
         var h: std.hash.Wyhash = .init(0);
         h.update(std.mem.sliceAsBytes(v.cmds));
         h.update(std.mem.asBytes(&v.size));
         const w_key: f32 = stroke_width orelse -1;
         h.update(std.mem.asBytes(&w_key));
+        if (progress < 1) h.update(std.mem.asBytes(&progress));
         const gop = c.vectors.getOrPut(c.gpa, h.final()) catch {
             c.out_of_memory = true;
             return;
@@ -509,7 +517,7 @@ pub const Canvas = struct {
             gop.value_ptr.* = null;
             var b: path_mod.Builder = .init(c.gpa, 0.01);
             defer b.deinit();
-            if (stroke_width) |w| vector_mod.stroke(&b, v.cmds, w, 0.01) catch {} else vector_mod.fill(&b, v.cmds);
+            if (stroke_width) |w| vector_mod.strokeTrimmed(&b, v.cmds, w, 0.01, progress) catch {} else vector_mod.fill(&b, v.cmds);
             if (b.finish()) |curves| {
                 gop.value_ptr.* = c.outlines.add(curves) catch null;
             } else |_| {}

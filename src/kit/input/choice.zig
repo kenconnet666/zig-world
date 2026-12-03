@@ -303,6 +303,9 @@ pub const Spec = struct {
     tab_skip: bool = false,
 };
 
+/// 对勾描线的时长（秒）：对面 useAnimate 取主题的 md（200 ms）、标准缓动
+const draw_s: f64 = 0.2;
+
 pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) ui.Response {
     var m = g.resolve(@This(), o);
     // 在字段里时沿用字段的状态（控件上自己写了的优先）
@@ -348,7 +351,7 @@ pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) u
         defer c.close();
         const box = c.child(.input, "");
         defer box.close();
-        // 滑块、圆点这一帧走到哪（0 关 → 1 开）；复选框的对勾没有动画
+        // 滑块、圆点这一帧走到哪（0 关 → 1 开）；复选框的对勾不走这个，是下面的描线
         const target: f32 = if (look.checked) 1 else 0;
         const k: f32 = if (spec.kind == .checkbox) target else @floatCast(tween.step(g, g.state(tween.State, el.id() ^ 0x7E3E_0000, .{}), target, .{ .duration = 0.12 }));
         switch (spec.kind) {
@@ -358,7 +361,22 @@ pub fn build(g: *Gui, spec: Spec, label: []const u8, checked: *bool, o: Props) u
                 const dot: ui.KitDiv = .{ .raw = .{ .width_em = 0.45 * k, .height_em = 0.45 * k } };
                 box.leafWith(.indicator, "", if (k < 1) &dot else null);
             },
-            .checkbox => if (spec.indicator) |v| box.vectorLeaf(.indicator, v, null) else box.leaf(.indicator, ""),
+            .checkbox => if (spec.indicator) |v| {
+                // 用户点击勾上时对勾一笔画出（同对面 Icon draw）；初次显示、外部改值、部分勾选不播，减少动效时直接画好
+                const drawn = g.state(?f64, el.id() ^ 0xD8A3_0000, null);
+                const now = in.time;
+                if (r.changed and checked.* and !(m.indeterminate orelse false) and !g.core.reduced_motion) drawn.* = now;
+                if (!look.checked) drawn.* = null;
+                var p: f32 = 1;
+                if (drawn.*) |start| {
+                    const x: f32 = @floatCast((now - start) / draw_s);
+                    if (x >= 1) drawn.* = null else {
+                        p = ui.ease(.standard, x);
+                        g.core.wakeAt(now + 1.0 / 120.0);
+                    }
+                }
+                box.vectorLeaf(.indicator, v, if (p < 1) &.{ .raw = .{ .draw_progress = p } } else null);
+            } else box.leaf(.indicator, ""),
         }
     }
     if (m.description) |d| {
