@@ -60,7 +60,14 @@ pub fn demo(g: *kit.Gui) void {
         }
         const f = g.field("负责人", .{});
         defer f.end();
-        _ = g.select("负责人", &s.assignee, &members, .{ .placeholder = "未分配", .clearable = true });
+        // 作用域写法自定义选项内容：头像加名字
+        var sc = g.selectScope("负责人", &s.assignee, &members, .{ .placeholder = "未分配", .clearable = true });
+        while (sc.next()) |row| {
+            defer row.end();
+            _ = g.avatar(row.item.label, .{ .size = .xs });
+            _ = g.text(row.item.label, .{});
+        }
+        _ = sc.end();
     }
     {
         const f = g.field("标签", .{ .description = "多选：已选的在触发框里显示成标签" });

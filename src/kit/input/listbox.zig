@@ -153,7 +153,8 @@ pub fn optionRow(list: ui.El(Component), comptime T: type, it: Option(T), select
     return opt;
 }
 
-fn defaultContent(opt: ui.El(Component), comptime T: type, it: Option(T), selected: bool) void {
+/// 选项行的默认内容：图标、名称与说明、已选的勾（Select 的行作用域里没写内容时也用它）
+pub fn defaultContent(opt: ui.El(Component), comptime T: type, it: Option(T), selected: bool) void {
     if (it.icon) |v| opt.vectorLeaf(.option_icon, v, null);
     {
         const c = opt.child(.option_content, "");

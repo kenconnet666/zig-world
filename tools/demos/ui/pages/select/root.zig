@@ -3,7 +3,7 @@
 //! 和对面故意不同（记下）：值是任意类型的指针、选项是 `kit.ListOption(T)`（对面是字符串值加 toOption）；
 //! 没有“原生下拉框”一节（NativeSelect 是浏览器和手机的系统列表，桌面端没有对应的）。
 //! 暂时不同（等组件做好再补）：标签移除的淡出、
-//! 自定义选项内容（负责人的头像）、“异步加载与自定义显示”“远程搜索与分页”两节、拼音匹配；
+//! “远程搜索与分页”一节、拼音匹配；
 //! “单选与多选”的网格最小宽用 item_md（14rem，对面 13rem）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
@@ -15,8 +15,9 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "单选与多选", "选项是 `ListOption`（值、文字、图标、说明、分组、不可用），值可以是枚举、字符串等任意类型；值是可空类型时没选显示 `placeholder`、`clearable` 能清空。`multiSelect` 多选（值是 `std.ArrayList(T)`），已选的显示成可移除的标签。键盘同原生 select：关闭时按字母直接选中以它开头的项。", @import("assign.zig"));
+            site.example(g, "单选与多选", "选项是 `ListOption`（值、文字、图标、说明、分组、不可用），值可以是枚举、字符串等任意类型；作用域写法 `selectScope` 自定义选项内容。值是可空类型时没选显示 `placeholder`、`clearable` 能清空。`multiSelect` 多选（值是 `std.ArrayList(T)`），已选的显示成可移除的标签。键盘同原生 select：关闭时按字母直接选中以它开头的项。", @import("assign.zig"));
             site.example(g, "多选的标签：收起、移除与新建", "多选时已选的项是触发框里的一排标签，点 × 移除。`max_tag_count` 只显示前几个，`responsive_tags` 排成一行、按宽度放，其余收进“+N”。这排标签只给指针用：读屏从触发框里念出全部已选内容，键盘在列表里取消勾选，或按 Backspace 移除最后一项。`creatable` 自带搜索框，输入的文字没有对应选项时列表末尾多一项“新建“…””，选中后值就是这段文字，返回值的 `created` 报告它，复制一份加进选项。", @import("tags.zig"));
+            site.example(g, "异步加载与自定义显示", "返回值的 `opened` 表示这一帧打开了弹层，调用方这时发请求（searchable 时绑 `search_text`、`filter = false`，按 `search_changed` 再请求），请求期间写 `loading`，列表里是骨架行。作用域写法 `selectScope` / `multiSelectScope`：`value()` 为真时自己写触发框里的已选内容（这里是头像叠放加名字），`next()` 给出的行里写选项内容；分组来自选项的 `group`。", @import("members.zig"));
         }
         {
             const col = site.column(g);
