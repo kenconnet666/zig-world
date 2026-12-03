@@ -19,7 +19,9 @@
 //!   _ = g.text("仓库面积 860 m", .{}); _ = g.sup("2", .{}); _ = g.text("，会员价 ", .{}); _ = g.strike("¥199", .{ .tone = .muted });
 //!
 //! 和 vue-tsx-pro 的不同：Paragraph 不默认 text-wrap: pretty（等整形）；
-//! 用 text.truncate 开启单行省略，按扩展字素簇保留前缀。多行截断和等宽数字仍待接入。prose 是这边加的写法（文档站的说明文字用）。
+//! truncate 单行省略、line_clamp 多行截断、wrap 的 pretty / balance、numeric 等宽数字、mono 等宽字体同对面；
+//! 多行截断和 pretty / balance 只管一段文字（g.text），段落（行内排版）里还不支持，所以 Paragraph 不默认 pretty。
+//! prose 是这边加的写法（文档站的说明文字用）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
@@ -42,6 +44,16 @@ pub const Own = struct {
     weight: ?Weight = null,
     tone: ?Tone = null,
     @"align": ?Align = null,
+    /// 单行省略
+    truncate: ?bool = null,
+    /// 最多显示几行，超出的在最后一行末尾省略
+    line_clamp: ?u8 = null,
+    /// 换行的风格：pretty 最后一行不只剩一个字，balance 各行长度均衡
+    wrap: ?ui.WrapStyle = null,
+    /// 等宽数字：金额、计数上下对齐、变化时不跳动
+    numeric: ?bool = null,
+    /// 等宽字体：编号、件号、代码片段
+    mono: ?bool = null,
 };
 
 pub const docs = .{
@@ -49,7 +61,24 @@ pub const docs = .{
     .weight = "字重；不写时继承（Strong 默认 semibold）",
     .tone = "色调：muted 次要说明，其余是品牌色和提示色的文字色；不写时继承",
     .@"align" = "水平对齐；不写时继承",
+    .truncate = "单行省略（放不下的部分换成“…”，按字素簇保留前缀）",
+    .line_clamp = "最多显示几行，超出的在最后一行末尾省略",
+    .wrap = "换行的风格：pretty 最后一行不只剩一个字，balance 各行长度均衡（标题）；不写时继承",
+    .numeric = "等宽数字（tabular-nums）：金额、计数、日期，上下对齐、变化时不跳动",
+    .mono = "等宽字体：编号、件号、代码片段",
 };
+
+/// 不进配方档位的几项（单行省略、行数、换行风格、等宽）写到根上；都没写时不动
+fn applyExtras(el: anytype, m: anytype) void {
+    if (m.truncate == null and m.line_clamp == null and m.wrap == null and m.numeric == null and m.mono == null) return;
+    var d: ui.KitDiv = .{};
+    if (m.truncate) |on| d.text.truncate = if (on) .on else .off;
+    if (m.line_clamp) |n| d.text.line_clamp = n;
+    if (m.wrap) |w| d.text.wrap_style = w;
+    if (m.numeric) |on| d.text.tabular = if (on) .on else .off;
+    if (m.mono orelse false) d.text.family = .mono;
+    el.patchRoot(&d);
+}
 
 pub const Props = ui.PropsOf(@This());
 
@@ -83,6 +112,7 @@ fn show(g: *Gui, s: []const u8, o: Props, comptime defaults: Look) ui.Response {
     if (m.size == null) look.size = defaults.size;
     if (m.weight == null) look.weight = defaults.weight;
     const el = g.open(@This(), s, &m, g.recipeParts(@TypeOf(recipe), &recipe, look));
+    applyExtras(el, m);
     el.close();
     return el.response();
 }
@@ -166,6 +196,7 @@ pub const Mark = Tagged("mark", .{ .look = .{ .background = .highlight, .radius 
 fn showTagged(comptime C: type, g: *Gui, s: []const u8, o: C.Props) ui.Response {
     const m = g.resolve(C, o);
     const el = g.open(C, s, &m, g.recipeParts(@TypeOf(C.recipe), &C.recipe, ui.lookOf(C.Look, m)));
+    applyExtras(el, m);
     el.close();
     return el.response();
 }
@@ -195,6 +226,7 @@ pub fn mark(g: *Gui, s: []const u8, o: Mark.Props) ui.Response {
 pub fn paragraph(g: *Gui, o: Paragraph.Props) ui.Scope(Paragraph) {
     const m = g.resolve(Paragraph, o);
     const el = g.open(Paragraph, "", &m, g.recipeParts(@TypeOf(Paragraph.recipe), &Paragraph.recipe, ui.lookOf(Paragraph.Look, m)));
+    applyExtras(el, m);
     return el.scope();
 }
 
@@ -305,6 +337,35 @@ test "行内元素：上下标小一号、不撑高行、基线上下挪；删�
     try t.expectEqual(ui.Color.success_soft, (try h.get(.{ .component = "ins" })).node.props.look.background);
     try t.expectEqual(ui.Color.text_muted, (try h.get(.{ .component = "strike" })).node.props.look.foreground);
     try t.expectEqual(ui.Color.highlight, (try h.get(.{ .component = "mark" })).node.props.look.background);
+}
+
+test "文字：line_clamp 限制行数（高度只算显示的行）；truncate、numeric、mono、wrap 写到文字样式" {
+    const kit = @import("../root.zig");
+    const long = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十";
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column }, .raw = .{ .width_px = 140 } });
+            defer col.end();
+            _ = g.text(long, .{});
+            _ = g.text(long, .{ .line_clamp = 2 });
+            _ = g.text("PO-0276", .{ .mono = true, .numeric = true, .truncate = true, .wrap = .balance });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    const t = std.testing;
+    // 定宽假字：14px 一个字、一行 10 个、行高 17.5：不限是 4 行、70，限 2 行是 35
+    try t.expectApproxEqAbs(@as(f32, 70), (try h.get(.{ .component = "text", .nth = 0 })).box.h, 1);
+    try t.expectApproxEqAbs(@as(f32, 35), (try h.get(.{ .component = "text", .nth = 1 })).box.h, 1);
+    const code = try h.get(.{ .component = "text", .text = "PO-0276" });
+    const st = h.arranged.?.text_style[code.index];
+    try t.expect(st.tabular);
+    try t.expectEqual(ui.WrapStyle.balance, st.wrap_style);
+    try t.expectEqual(ui.Family.mono, code.node.props.text.family);
+    try t.expectEqual(ui.Switch.on, code.node.props.text.truncate);
 }
 
 test "强调：斜体沿树继承到文字样式" {
