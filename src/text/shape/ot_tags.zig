@@ -1,6 +1,6 @@
 //! 脚本和语言 → OpenType 的脚本标签、语言系统标签（同 HarfBuzz 的 hb_ot_tags_from_script_and_language）。
 //! 语言按 BCP 47：先看私用子标签 -hbsc-xxxx / -hbot-xxxx（直接指定标签），再看多个子标签的规则（如 zh-hant-hk），
-//! 再查两 / 三字母代码的对照表（lang_tags.zig，由 gen-langtags 从 HarfBuzz 的表生成），三字母代码查不到就大写当标签用。
+//! 再查两 / 三字母代码的对照表（lang_tags.zig，由 gen-harfbuzz 从 HarfBuzz 的表生成），三字母代码查不到就大写当标签用。
 const std = @import("std");
 const tags = @import("tags.zig");
 const Tag = tags.Tag;

@@ -13,6 +13,7 @@ const normalize = @import("normalize.zig");
 const layout = @import("layout/common.zig");
 const GlyphFlags = @import("info.zig").GlyphFlags;
 const ot_tags = @import("ot_tags.zig");
+const shapers = @import("shapers/root.zig");
 
 pub const max_bits = 8;
 pub const max_value: u32 = (1 << max_bits) - 1;
@@ -52,6 +53,8 @@ pub const Shaper = struct {
     preprocess_text: ?*const fn (plan: *const Plan, font: *const Font, buf: *Buffer) Allocator.Error!void = null,
     postprocess_glyphs: ?*const fn (plan: *const Plan, font: *const Font, buf: *Buffer) Allocator.Error!void = null,
     setup_masks: ?*const fn (plan: *const Plan, font: *const Font, buf: *Buffer) void = null,
+    /// 计划编译完后建整形器自己的数据（放在 plan.data，计划释放时一起释放）
+    data_create: ?*const fn (plan: *Plan, font: *const Font) Allocator.Error!void = null,
     normalize: normalize.Hooks = .{},
     /// 不是 0 时，只有 GPOS 选中的脚本标签是它才用 GPOS，否则走回退定位
     gpos_tag: Tag = 0,
@@ -106,6 +109,8 @@ pub const Plan = struct {
     found_script: [2]bool = .{ false, false },
     /// 特性变体选中的记录（GSUB / GPOS）
     variations: [2]?u32 = .{ null, null },
+    /// 整形器的数据
+    data: shapers.Data = .none,
 
     frac_mask: u32 = 0,
     numr_mask: u32 = 0,
@@ -134,13 +139,14 @@ pub const Plan = struct {
         var b: Builder = .{ .gpa = gpa, .font = font, .props = props };
         defer b.deinit();
         b.selectLangSys();
-        const shaper = &default_shaper;
+        const shaper = shapers.categorize(props.script, props.direction, b.chosen_script[0]);
         b.shaper = shaper;
         try collectFeatures(&b, user_features);
         var plan: Plan = .{ .gpa = gpa, .shaper = shaper, .direction = props.direction, .script = props.script };
         errdefer plan.deinit();
         try b.compile(&plan);
         plan.decide(font, b.shaper);
+        if (shaper.data_create) |f| try f(&plan, font);
         return plan;
     }
 
@@ -148,6 +154,7 @@ pub const Plan = struct {
         p.features.deinit(p.gpa);
         for (&p.lookups) |*l| l.deinit(p.gpa);
         for (&p.stages) |*s| s.deinit(p.gpa);
+        p.data.deinit(p.gpa);
     }
 
     fn find(p: *const Plan, t: Tag) ?*const FeatureMap {

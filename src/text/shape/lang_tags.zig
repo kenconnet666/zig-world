@@ -1,5 +1,5 @@
 //! 生成自 HarfBuzz 15.2.0 的 hb-ot-tag-table.hh（OpenType 语言标签登记表 + IANA 语言子标签登记表）。
-//! 不要手改，运行 zig build gen-langtags。许可见 third_party/harfbuzz/COPYING。
+//! 不要手改，运行 zig build gen-harfbuzz。许可见 third_party/harfbuzz/COPYING。
 // zig fmt: off
 pub const LangTag = struct { lang: u32, tag: u32 };
 pub const LangRange = struct { lang: u32, offset: u16, count: u8 };

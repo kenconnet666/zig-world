@@ -767,6 +767,13 @@ pub fn applyTable(plan: *const Plan, font: *const Font, buf: *Buffer, table: Tab
     }
 }
 
+/// 单独应用一个不在字体里的 GSUB 查找（整形器合成的，如阿拉伯文的回退）；只支持不嵌套的查找类型
+pub fn applySynthesized(font: *const Font, buf: *Buffer, lookup: []const u8, mask: u32) Allocator.Error!void {
+    var ctx: Context = .{ .table = .gsub, .font = font, .buf = buf, .layout = .{}, .gdef = &font.gdef, .direction = buf.direction };
+    ctx.setLookupMask(mask);
+    try applyString(&ctx, .init(lookup));
+}
+
 fn applyString(ctx: *Context, l: c.Lookup) Allocator.Error!void {
     const b = ctx.buf;
     if (b.len == 0 or ctx.lookup_mask == 0) return;

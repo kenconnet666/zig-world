@@ -1,6 +1,8 @@
-//! 从 HarfBuzz 的 hb-ot-tag-table.hh（third_party/harfbuzz）生成 src/text/shape/lang_tags.zig：
-//! BCP 47 语言标签 → OpenType 语言系统标签的对照数据。表直接搬数据；多个子标签的规则（hb_ot_tags_from_complex_language
-//! 里一条条的 if）认出四种写法转成数据：任意位置的子标签、整串相等、前缀匹配到子标签边界、前缀加某个子标签。
+//! 从 HarfBuzz 的数据文件（third_party/harfbuzz）生成：
+//! - src/text/shape/lang_tags.zig：读 hb-ot-tag-table.hh，BCP 47 语言标签 → OpenType 语言系统标签的对照数据。表直接搬数据；
+//!   多个子标签的规则（hb_ot_tags_from_complex_language 里一条条的 if）认出四种写法转成数据：任意位置的子标签、整串相等、
+//!   前缀匹配到子标签边界、前缀加某个子标签；
+//! - src/text/cmap_pua.zig：读 ArabicPUASimplified.txt / ArabicPUATraditional.txt，旧的符号编码阿拉伯字体里 Unicode → 私用区的对照。
 const std = @import("std");
 
 const Rule = struct {
@@ -23,7 +25,7 @@ pub fn main(init: std.process.Init) !void {
     const w = &out.writer;
     try w.writeAll(
         \\//! 生成自 HarfBuzz 15.2.0 的 hb-ot-tag-table.hh（OpenType 语言标签登记表 + IANA 语言子标签登记表）。
-        \\//! 不要手改，运行 zig build gen-langtags。许可见 third_party/harfbuzz/COPYING。
+        \\//! 不要手改，运行 zig build gen-harfbuzz。许可见 third_party/harfbuzz/COPYING。
         \\// zig fmt: off
         \\pub const LangTag = struct { lang: u32, tag: u32 };
         \\pub const LangRange = struct { lang: u32, offset: u16, count: u8 };
@@ -40,6 +42,42 @@ pub fn main(init: std.process.Init) !void {
     try ranges(w, src, "ot_languages3_multi[]", "multi3");
     try complexRules(arena, w, src);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/shape/lang_tags.zig", .data = out.written() });
+    try arabicPua(init, arena);
+}
+
+/// 两张私用区对照表 → 按 Unicode 排好的 [Unicode, 私用区] 对；同一个 Unicode 出现多次时取最后一行（同 gen-arabic-pua.py 的字典）
+fn arabicPua(init: std.process.Init, arena: std.mem.Allocator) !void {
+    var out: std.Io.Writer.Allocating = .init(init.gpa);
+    defer out.deinit();
+    const w = &out.writer;
+    try w.writeAll(
+        \\//! 生成自 HarfBuzz 15.2.0 的 ArabicPUASimplified.txt / ArabicPUATraditional.txt：旧的符号编码（(3,0) cmap）阿拉伯字体，
+        \\//! OS/2 字体页是简化 / 传统阿拉伯文时 Unicode → 私用区的对照。不要手改，运行 zig build gen-harfbuzz。许可见 third_party/harfbuzz/COPYING。
+        \\// zig fmt: off
+        \\
+    );
+    for ([_][2][]const u8{ .{ "ArabicPUASimplified.txt", "simplified" }, .{ "ArabicPUATraditional.txt", "traditional" } }) |f| {
+        const path = try std.fmt.allocPrint(arena, "third_party/harfbuzz/{s}", .{f[0]});
+        const src = try std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 20));
+        var map: std.AutoArrayHashMapUnmanaged(u16, u16) = .empty;
+        var lines = std.mem.tokenizeScalar(u8, src, '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0 or line[0] == '#') continue;
+            var cols = std.mem.tokenizeAny(u8, line, "\t\r ");
+            const pua = try std.fmt.parseInt(u16, cols.next() orelse continue, 0);
+            const u = try std.fmt.parseInt(u16, cols.next() orelse return error.Malformed, 0);
+            try map.put(arena, u, pua);
+        }
+        const keys = try arena.dupe(u16, map.keys());
+        std.mem.sort(u16, keys, {}, std.sort.asc(u16));
+        try w.print("pub const {s} = [_][2]u16{{", .{f[1]});
+        for (keys, 0..) |k, i| {
+            if (i % 8 == 0) try w.writeAll("\n   ");
+            try w.print(" .{{ 0x{X:0>4}, 0x{X:0>4} }},", .{ k, map.get(k).? });
+        }
+        try w.writeAll("\n};\n");
+    }
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/cmap_pua.zig", .data = out.written() });
 }
 
 /// 数组定义开始到 `};` 的那一段

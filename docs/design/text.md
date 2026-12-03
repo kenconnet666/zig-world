@@ -37,10 +37,12 @@ AAT（morx、kerx、kern、trak）、可变字体、簇级别与缓冲区标志�
 替换阶段的输出区同 HarfBuzz（不变长时就地写），变长时用一个同容量的独立数组（HarfBuzz 借位置数组）；分配失败返回错误，
 长度和工作量超限同 HarfBuzz 只标记失败。
 
-结构按我们自己的来：`src/text/shape/`（缓冲区、计划、归一化、各整形器）和 `src/text/shape/layout/`（GDEF / GSUB / GPOS 的表和它们的应用，按需读、不预先展开；
+结构按我们自己的来：`src/text/shape/`（缓冲区、计划、归一化）、`src/text/shape/shapers/`（`root.zig` 按脚本挑整形器、放整形器在计划里的数据，一个整形器一个文件）和 `src/text/shape/layout/`（GDEF / GSUB / GPOS 的表和它们的应用，按需读、不预先展开；
 自己定的：表结构只给整形用，和应用放在一起，一个子表怎么读、怎么应用在一个文件里讲完）；
 表直接在字体映射的字节上读（同现有 `src/text` 的 cmap、glyf），不建对象树；整形器的音节状态机按 HarfBuzz 的 Ragel 规格自己写成编译期生成的表。
 Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与 USE 类别、镜像、分解与组合）由 `gen-unicode` 生成，和字素表同一套两级表。
+阿拉伯文的回退整形同 HarfBuzz：字体没有 init / medi / fina / isol / rlig 时，建计划时把 cmap 里有的 Unicode 呈现形式序列化成 GSUB 查找的字节，
+和字体里的查找走同一套应用代码。HarfBuzz 还有给 Windows-1256 编码字体手写的一套 GSUB，没有用例覆盖，暂不做。
 
 ### 阶段
 
@@ -53,6 +55,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 | 2026-12-02 T2 特性规划、GDEF / GSUB / GPOS 全部查找、特性字符串；test-shape 同 run-tests.py 加上不可拼接 / tatweel 标志、`*` 只要跑通、有 gidN 时按字形号比 | 4617 | 1477 | 312 |
 | 2026-12-02 T2 回退的空格和标记定位、竖排度量、墨水范围、语言标签对照表、CID 字体没有字形名 | 4701 | 1398 | 307 |
 | 2026-12-02 T2 可变字体（归一化同 HarfBuzz、avar 1 / 2、HVAR / gvar 前进、条件格式 2、查找变体），舍入同 HarfBuzz 的 floor(x + 0.5) | 4962 | 1401 | 43 |
+| 2026-12-02 T3 阿拉伯整形器（连写状态机、特性顺序和停顿、用 Unicode 呈现形式合成的回退查找、stch 铺满、修饰组合标记重排），cmap 符号子表优先、旧阿拉伯字体的私用区映射、MacRoman | 5112 | 1251 | 184 |
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|

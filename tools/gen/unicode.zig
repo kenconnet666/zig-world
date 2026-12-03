@@ -90,6 +90,189 @@ pub fn main(init: std.process.Init) !void {
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/grapheme_data.zig", .data = output.written() });
     std.debug.print("grapheme: {d} pages, {d} bytes\n", .{ pages.count(), pages.count() * 256 + indices.len * (index_bits / 8) });
     try shapingData(init);
+    try arabicData(init);
+}
+
+// ───────────── 阿拉伯整形器的数据 ─────────────
+
+/// 连写类型的编号（和 src/text/shape/arabic.zig 的 JoiningType 一致）：U L R D(=C) 阿拉夫组 达拉特-里什组 T X（X 是没列出的，按一般类别取 U 或 T）
+const joining_x = 7;
+
+/// HarfBuzz 的回退整形只用这些连字（gen-arabic-table.py 的 LIGATURES）
+const fallback_ligatures = [_]u32{
+    0xF2EE, 0xFC08, 0xFC0E, 0xFC12, 0xFC32, 0xFC3F, 0xFC40, 0xFC41, 0xFC42, 0xFC43, 0xFC44, 0xFC4E, 0xFC5E, 0xFC60, 0xFC61, 0xFC62,
+    0xFC6A, 0xFC6D, 0xFC6F, 0xFC70, 0xFC73, 0xFC75, 0xFC86, 0xFC8F, 0xFC91, 0xFC94, 0xFC9C, 0xFC9D, 0xFC9E, 0xFC9F, 0xFCA1, 0xFCA2,
+    0xFCA3, 0xFCA4, 0xFCA8, 0xFCAA, 0xFCAC, 0xFCB0, 0xFCC9, 0xFCCA, 0xFCCB, 0xFCCC, 0xFCCD, 0xFCCE, 0xFCCF, 0xFCD0, 0xFCD1, 0xFCD2,
+    0xFCD3, 0xFCD5, 0xFCDA, 0xFCDB, 0xFCDC, 0xFCDD, 0xFD30, 0xFD88, 0xFEF5, 0xFEF6, 0xFEF7, 0xFEF8, 0xFEF9, 0xFEFA, 0xFEFB, 0xFEFC,
+    0xF201, 0xF211,
+};
+
+/// 三个私用区的连字（旧字体里用，HarfBuzz 补进 UnicodeData 一起处理）
+const pua_ligature_lines = [_][]const u8{
+    "F201;PUA ARABIC LIGATURE LELLAH ISOLATED FORM;Lo;0;AL;<isolated> 0644 0644 0647;;;;N;;;;;",
+    "F211;PUA ARABIC LIGATURE LAM WITH MEEM WITH JEEM INITIAL FORM;Lo;0;AL;<initial> 0644 0645 062C;;;;N;;;;;",
+    "F2EE;PUA ARABIC LIGATURE SHADDA WITH FATHATAN ISOLATED FORM;Lo;0;AL;<isolated> 0020 064B 0651;;;;N;;;;;",
+};
+
+/// 生成 src/text/shape/shapers/arabic_data.zig：连写类型表（ArabicShaping.txt），和回退整形用的呈现形式与连字
+/// （UnicodeData 里 <initial> / <medial> / <final> / <isolated> 的兼容分解，同 HarfBuzz 的 gen-arabic-table.py）
+fn arabicData(init: std.process.Init) !void {
+    const a = init.gpa;
+    const jt = try a.alloc(u8, 0x110000);
+    defer a.free(jt);
+    @memset(jt, joining_x);
+    {
+        const bytes = try readFile(init, "third_party/unicode/ArabicShaping.txt");
+        defer a.free(bytes);
+        var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
+        while (lines.next()) |line| {
+            const f = Fields.of(line);
+            if (f.len < 4 or f.items[0].len == 0) continue;
+            const cp = try std.fmt.parseInt(u32, f.items[0], 16);
+            jt[cp] = if (std.mem.eql(u8, f.items[3], "ALAPH")) 4 else if (std.mem.eql(u8, f.items[3], "DALATH RISH")) 5 else switch (f.items[2][0]) {
+                'U' => 0,
+                'L' => 1,
+                'R' => 2,
+                'D', 'C' => 3,
+                'T' => 6,
+                else => return error.UnknownJoiningType,
+            };
+        }
+    }
+
+    // 呈现形式：基字符 → [initial, medial, final, isolated]；连字：分量序列 → 各形式的连字字符（保持在 UnicodeData 里出现的顺序）
+    const Shape = enum { initial, medial, final, isolated, mark };
+    var shapes: std.AutoArrayHashMapUnmanaged(u32, [4]u32) = .empty;
+    defer shapes.deinit(a);
+    const LigKey = struct { cps: [3]u32, len: u8 };
+    const LigForms = std.ArrayList(struct { shape: Shape, c: u32 });
+    var ligatures: std.AutoArrayHashMapUnmanaged(LigKey, LigForms) = .empty;
+    defer {
+        for (ligatures.values()) |*v| v.deinit(a);
+        ligatures.deinit(a);
+    }
+    const ud = try readFile(init, "third_party/unicode/UnicodeData.txt");
+    defer a.free(ud);
+    var all_lines: std.ArrayList([]const u8) = .empty;
+    defer all_lines.deinit(a);
+    var ud_lines = std.mem.tokenizeScalar(u8, ud, '\n');
+    while (ud_lines.next()) |l| try all_lines.append(a, l);
+    for (pua_ligature_lines) |l| try all_lines.append(a, l);
+    for (all_lines.items) |line| {
+        const f = Fields.of(line);
+        if (f.len < 6 or f.items[5].len == 0 or f.items[5][0] != '<') continue;
+        var parts = std.mem.tokenizeScalar(u8, f.items[5], ' ');
+        const tag_str = parts.next().?;
+        var shape: Shape = if (std.mem.eql(u8, tag_str, "<initial>")) .initial else if (std.mem.eql(u8, tag_str, "<medial>")) .medial else if (std.mem.eql(u8, tag_str, "<final>")) .final else if (std.mem.eql(u8, tag_str, "<isolated>")) .isolated else continue;
+        var key: LigKey = .{ .cps = .{ 0, 0, 0 }, .len = 0 };
+        var items: [32]u32 = undefined;
+        var n: usize = 0;
+        while (parts.next()) |p| : (n += 1) {
+            if (n == items.len) return error.LongDecomposition;
+            items[n] = try std.fmt.parseInt(u32, p, 16);
+        }
+        const c = try std.fmt.parseInt(u32, f.items[0], 16);
+        if (n != 1) {
+            // 标记连字以空格开头、按视觉顺序：去掉空格、反过来
+            if (items[0] == 0x20) {
+                std.mem.reverse(u32, items[1..n]);
+                std.mem.copyForwards(u32, items[0 .. n - 1], items[1..n]);
+                n -= 1;
+                shape = .mark;
+            }
+            if (std.mem.indexOfScalar(u32, &fallback_ligatures, c) == null) continue;
+            if (n > 3) return error.LongLigature;
+            @memcpy(key.cps[0..n], items[0..n]);
+            key.len = @intCast(n);
+            const gop = try ligatures.getOrPut(a, key);
+            if (!gop.found_existing) gop.value_ptr.* = .empty;
+            try gop.value_ptr.append(a, .{ .shape = shape, .c = c });
+        } else {
+            const gop = try shapes.getOrPut(a, items[0]);
+            if (!gop.found_existing) gop.value_ptr.* = .{ 0, 0, 0, 0 };
+            gop.value_ptr[@intFromEnum(shape)] = c;
+        }
+    }
+    var min_u: u32 = std.math.maxInt(u32);
+    var max_u: u32 = 0;
+    for (shapes.keys()) |k| {
+        min_u = @min(min_u, k);
+        max_u = @max(max_u, k);
+    }
+    // 连字换成呈现形式之间的替换：两个分量的、两个分量的标记连字、三个分量的
+    const Lig = struct { first: u32, rest: [2]u32, lig: u32 };
+    var lig2: std.ArrayList(Lig) = .empty;
+    defer lig2.deinit(a);
+    var lig_mark2: std.ArrayList(Lig) = .empty;
+    defer lig_mark2.deinit(a);
+    var lig3: std.ArrayList(Lig) = .empty;
+    defer lig3.deinit(a);
+    const form = struct {
+        fn f(s: *const std.AutoArrayHashMapUnmanaged(u32, [4]u32), cp: u32, which: Shape) u32 {
+            return (s.get(cp) orelse return 0)[@intFromEnum(which)];
+        }
+    }.f;
+    for (ligatures.keys(), ligatures.values()) |k, forms| {
+        for (forms.items) |fm| {
+            if (k.len == 3) {
+                const l: Lig = switch (fm.shape) {
+                    .isolated => .{ .first = form(&shapes, k.cps[0], .initial), .rest = .{ form(&shapes, k.cps[1], .medial), form(&shapes, k.cps[2], .final) }, .lig = fm.c },
+                    .final => .{ .first = form(&shapes, k.cps[0], .medial), .rest = .{ form(&shapes, k.cps[1], .medial), form(&shapes, k.cps[2], .final) }, .lig = fm.c },
+                    .initial => .{ .first = form(&shapes, k.cps[0], .initial), .rest = .{ form(&shapes, k.cps[1], .medial), form(&shapes, k.cps[2], .medial) }, .lig = fm.c },
+                    else => return error.UnexpectedShape,
+                };
+                try lig3.append(a, l);
+            } else if (k.len == 2) {
+                const l: Lig = switch (fm.shape) {
+                    .mark => {
+                        try lig_mark2.append(a, .{ .first = k.cps[0], .rest = .{ k.cps[1], 0 }, .lig = fm.c });
+                        continue;
+                    },
+                    .isolated => .{ .first = form(&shapes, k.cps[0], .initial), .rest = .{ form(&shapes, k.cps[1], .final), 0 }, .lig = fm.c },
+                    .final => .{ .first = form(&shapes, k.cps[0], .medial), .rest = .{ form(&shapes, k.cps[1], .final), 0 }, .lig = fm.c },
+                    .initial => .{ .first = form(&shapes, k.cps[0], .initial), .rest = .{ form(&shapes, k.cps[1], .medial), 0 }, .lig = fm.c },
+                    else => return error.UnexpectedShape,
+                };
+                try lig2.append(a, l);
+            } else return error.UnexpectedLigature;
+        }
+    }
+    // 按第一个分量稳定排序（同一个第一分量的连字保持原来的先后，先匹配的先试）
+    for ([_]*std.ArrayList(Lig){ &lig2, &lig_mark2, &lig3 }) |list| std.sort.insertion(Lig, list.items, {}, struct {
+        fn lt(_: void, x: Lig, y: Lig) bool {
+            return x.first < y.first;
+        }
+    }.lt);
+
+    var output: std.Io.Writer.Allocating = .init(a);
+    defer output.deinit();
+    const w = &output.writer;
+    try w.writeAll("//! 生成自 Unicode 18.0.0（阿拉伯整形器：连写类型、回退整形用的呈现形式和连字）。不要手改，运行 zig build gen-unicode。数据许可见 third_party/unicode/LICENSE.txt。\n// zig fmt: off\n");
+    try w.print("pub const block = {d};\n", .{block});
+    const jt_bytes = try emitTable(a, w, "joining", jt);
+    try w.print("/// 呈现形式：U+{X:0>4}..U+{X:0>4} 每个字符的 [initial, medial, final, isolated]（0 是没有）\npub const shaping_first = 0x{X};\npub const shaping = [_][4]u16{{", .{ min_u, max_u, min_u });
+    var u = min_u;
+    while (u <= max_u) : (u += 1) {
+        if ((u - min_u) % 4 == 0) try w.writeAll("\n    ");
+        const s = shapes.get(u) orelse [4]u32{ 0, 0, 0, 0 };
+        try w.print(".{{0x{X},0x{X},0x{X},0x{X}}},", .{ s[0], s[1], s[2], s[3] });
+    }
+    try w.writeAll("\n};\n");
+    const lists = [_]struct { []const u8, []const u8, []const Lig, usize }{
+        .{ "两个分量的连字（分量是呈现形式）：[第一, 第二, 连字]", "ligatures2", lig2.items, 2 },
+        .{ "两个分量的标记连字（分量是普通字符）：[第一, 第二, 连字]", "mark_ligatures2", lig_mark2.items, 2 },
+        .{ "三个分量的连字：[第一, 第二, 第三, 连字]", "ligatures3", lig3.items, 3 },
+    };
+    inline for (lists) |l| {
+        try w.print("/// {s}，按第一个分量排好\npub const {s} = [_][{d}]u16{{", .{ l[0], l[1], l[3] + 1 });
+        for (l[2], 0..) |x, i| {
+            if (i % 4 == 0) try w.writeAll("\n    ");
+            if (l[3] == 2) try w.print(".{{0x{X},0x{X},0x{X}}},", .{ x.first, x.rest[0], x.lig }) else try w.print(".{{0x{X},0x{X},0x{X},0x{X}}},", .{ x.first, x.rest[0], x.rest[1], x.lig });
+        }
+        try w.writeAll("\n};\n");
+    }
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/shape/shapers/arabic_data.zig", .data = output.written() });
+    std.debug.print("arabic: joining {d} bytes, {d} shapes, {d}+{d}+{d} ligatures\n", .{ jt_bytes, max_u - min_u + 1, lig2.items.len, lig_mark2.items.len, lig3.items.len });
 }
 
 // ───────────── 整形用的属性 ─────────────

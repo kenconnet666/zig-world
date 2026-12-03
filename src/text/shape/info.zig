@@ -43,7 +43,7 @@ pub const GlyphProps = struct {
 };
 
 /// 缓冲区在整形过程中记下的“有没有出现过”，后面的步骤据此跳过不需要的工作（同 HarfBuzz 的 scratch flags）
-pub const Scratch = packed struct(u8) {
+pub const Scratch = packed struct(u16) {
     fraction_slash: bool = false,
     default_ignorables: bool = false,
     space_fallback: bool = false,
@@ -52,6 +52,10 @@ pub const Scratch = packed struct(u8) {
     broken_syllable: bool = false,
     variation_selector_fallback: bool = false,
     continuations: bool = false,
+    // ---- 整形器用的 ----
+    /// 阿拉伯：stch 拆出了要铺满的部件
+    arabic_has_stch: bool = false,
+    _pad: u7 = 0,
 };
 
 /// 空格回退的类型（字体没有这个空格时，用普通空格的字形、按这个宽度排）
