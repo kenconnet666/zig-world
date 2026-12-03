@@ -173,6 +173,8 @@ pub const SystemSettings = struct {
     mouse_vanish: bool = false,
     /// 开着高对比度时的系统配色
     high_contrast: ?SystemColors = null,
+    /// 应用用深色（Windows「个性化 > 颜色 > 默认应用模式」，同 CSS 的 prefers-color-scheme: dark）；主题「跟随系统」按它选
+    prefers_dark: bool = false,
 
     pub const default_caret_blink_ms: u32 = 530;
 };

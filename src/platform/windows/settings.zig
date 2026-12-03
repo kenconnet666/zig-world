@@ -11,6 +11,7 @@ pub fn read() root.SystemSettings {
         .text_scale = textScale(),
         .mouse_vanish = mouseVanish(),
         .high_contrast = highContrast(),
+        .prefers_dark = prefersDark(),
     };
 }
 
@@ -42,6 +43,16 @@ fn textScale() f32 {
     var len: u32 = @sizeOf(u32);
     if (win.RegGetValueW(win.HKEY_CURRENT_USER, key, name, win.RRF_RT_REG_DWORD, null, &percent, &len) != 0) return 1;
     return std.math.clamp(@as(f32, @floatFromInt(percent)) / 100, 1, 2.25);
+}
+
+/// 「默认应用模式」是深色：AppsUseLightTheme = 0（没有这个值时当浅色，同系统的默认）
+fn prefersDark() bool {
+    const key = std.unicode.utf8ToUtf16LeStringLiteral("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    const name = std.unicode.utf8ToUtf16LeStringLiteral("AppsUseLightTheme");
+    var light: u32 = 1;
+    var len: u32 = @sizeOf(u32);
+    if (win.RegGetValueW(win.HKEY_CURRENT_USER, key, name, win.RRF_RT_REG_DWORD, null, &light, &len) != 0) return false;
+    return light == 0;
 }
 
 fn highContrast() ?root.SystemColors {
