@@ -303,6 +303,10 @@ pub const Motion = struct {
     /// 骨架屏的扫光：一道光带从起始边扫到结束边（2 秒一轮，1.4 秒扫过、停 0.6 秒；光带是底色再叠一层），
     /// 延迟见 raw.shimmer_delay；减少动效时不扫
     shimmer: t.Switch = .unset,
+    /// 排版位置变了就从旧位置移过去（同网页的 FLIP 布局动画：叠放的通知展开收起、前面的一项删掉后面的上移）；
+    /// 时长、缓动按 duration / easing（没写是 normal、standard）。位置按扣掉祖先滚动偏移的坐标算，滚动、窗口变大小不动画；
+    /// 只移位置，尺寸直接变；减少动效时直接到位
+    layout: t.Switch = .unset,
 };
 
 /// 状态样式：只能改 look 的子集，悬停、按下不会重新排版

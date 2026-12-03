@@ -19,8 +19,9 @@
 //! 没有 promise（调用方先 loading、完成后用同一个 key 换成结果）。key 最长 32 字节。
 //! F8 跳到通知区域；关掉焦点所在的一条后焦点交给相邻的，最后一条关掉后回到进入区域之前的位置；窗口切到后台（失焦、最小化）时暂停。
 //! stack 叠成一摞（每层错开 0.75em、两边各收 0.65em 代替对面的缩小 5%，第三层之后看不见），悬停或聚焦时展开；
-//! 能关的通知横向拖过宽度的 35% 就关、不够弹回。
-//! 未做（记下）：展开 / 收起时各项平移过去的动画、弹回的弹簧动画、模态打开时移进模态。
+//! 展开收起、前面一条关掉、新来一条时各条从旧位置移过去（内核 motion.layout，同对面 useLayoutAnimation）；
+//! 能关的通知横向拖过宽度的 35% 就沿滑动方向滑出并淡掉，不够就弹簧弹回（过一点头再停住，同对面 bounce 0.35）。
+//! 未做（记下）：模态打开时移进模态。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -131,6 +132,10 @@ pub const Toaster = struct {
         /// 横向滑动：按下时指针的 x（物理像素）、现在跟手移了多少（逻辑像素）
         swipe_from: ?f32 = null,
         swipe: f32 = 0,
+        /// 松开时没过阈值：从这里（逻辑像素）弹回原位的弹簧动画
+        swipe_back: ?struct { from: f32, start: f64 } = null,
+        /// 滑动关掉的：离场时从 swipe 继续滑到这里（± 宽度）
+        swipe_out: f32 = 0,
 
         pub fn key(r: *const Record) []const u8 {
             return r.key_buf[0..r.key_len];
@@ -337,6 +342,14 @@ pub const Own = struct {
 
 /// 滑动超过宽度的这个比例就关闭（同对面 SWIPE_RATIO）
 const swipe_ratio: f32 = 0.35;
+/// 弹回的时长（秒）：衰减的余弦，过一点头（约 5%）再停住，同对面 animate 的 bounce 0.35
+const spring_s: f32 = 0.45;
+
+/// 弹回进度 p（0～1）时还剩多少位移（1 是起点、0 是原位，中间过一点头是负的）
+fn springBack(p: f32) f32 {
+    if (p >= 1) return 0;
+    return @exp(-5 * p) * @cos(2.6 * std.math.pi * p);
+}
 
 pub const docs = .{
     .placement = "显示位置：视口的六个位置，默认 bottom_end",
@@ -422,6 +435,8 @@ pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
         _ = g.core.key(r.id);
         const it = el.child(.item, "");
         defer it.close();
+        // 叠放的展开收起、前面一条关掉、新来一条：各条从旧位置移过去（对面 useLayoutAnimation，md 标准缓动）
+        it.patchRoot(&.{ .motion = .{ .layout = .on, .duration = .normal, .easing = .standard } });
         const was_closing = r.closing;
         defer shown[k] = .{ .id = it.id(), .closing = r.closing };
         defer if (!was_closing and r.closing and in.focused != 0 and it.contains(in.focused)) {
@@ -478,13 +493,34 @@ pub fn toaster(g: *Gui, t: *Toaster, o: Props) Result {
             if (in.pressed == aid) {
                 if (r.swipe_from == null) r.swipe_from = in.press_point[0];
                 r.swipe = (in.pointer[0] - r.swipe_from.?) / scale;
+                r.swipe_back = null;
             } else if (r.swipe_from != null) {
                 r.swipe_from = null;
                 const w = if (g.core.lastRect(aid)) |rect| rect[2] / scale else 0;
-                if (w > 0 and @abs(r.swipe) > w * swipe_ratio) t.close(r, .dismissed) else r.swipe = 0;
+                if (w > 0 and @abs(r.swipe) > w * swipe_ratio) {
+                    // 过了阈值：沿滑动方向滑出一个宽度、同时淡出，再收起
+                    r.swipe_out = if (g.core.reduced_motion) r.swipe else std.math.sign(r.swipe) * w;
+                    t.close(r, .dismissed);
+                } else {
+                    // 不够：弹簧弹回（减少动效时直接回去）
+                    if (!g.core.reduced_motion and r.swipe != 0) r.swipe_back = .{ .from = r.swipe, .start = in.time };
+                    r.swipe = 0;
+                }
             }
         }
-        if (r.swipe != 0) a.el.patchRoot(&.{ .raw = .{ .translate_px = .{ r.swipe, 0 } } });
+        var dx = r.swipe;
+        if (r.swipe_back) |b| {
+            const p: f32 = @floatCast((in.time - b.start) / spring_s);
+            if (p >= 1) r.swipe_back = null else {
+                dx = b.from * springBack(p);
+                g.core.wakeAt(in.time + 1.0 / 120.0);
+            }
+        }
+        if (r.closing and r.swipe_out != 0) {
+            const since: f32 = if (r.closing_at) |c| @floatCast(in.time - c) else 0;
+            dx = r.swipe + (r.swipe_out - r.swipe) * ui.ease(.exit, std.math.clamp(since / fade_s, 0, 1));
+        }
+        if (dx != 0) a.el.patchRoot(&.{ .raw = .{ .translate_px = .{ dx, 0 } } });
         if (r.action) |label| {
             a.action();
             if (g.button(label, .{ .size = .sm, .variant = .soft, .tone = r.action_tone orelse .accent }).clicked) out.action = r.id;
@@ -581,6 +617,16 @@ test "通知叠放：收着时只有最新的一条占高度、更早的叠在�
     try h.frame();
     try tst.expect(!t.toasts.items[2].closing);
     try tst.expectEqual(@as(f32, 0), t.toasts.items[2].swipe);
+    // 弹簧弹回：松开后还在右边一点，0.45 秒后回到原位
+    const back = (try h.get(.{ .component = "alert", .part = "root", .text = "第三条" })).node.props.raw.translate_px;
+    try tst.expect(back != null and back.?[0] > 0 and back.?[0] <= n2.box.w * 0.3 + 1);
+    try h.advance(0.1);
+    const mid = (try h.get(.{ .component = "alert", .part = "root", .text = "第三条" })).node.props.raw.translate_px.?;
+    try tst.expect(mid[0] < back.?[0]);
+    try h.advance(0.5);
+    try tst.expect((try h.get(.{ .component = "alert", .part = "root", .text = "第三条" })).node.props.raw.translate_px == null);
+    // 各条开了布局动画：展开收起时从旧位置移过去
+    try tst.expectEqual(ui.Switch.on, (try h.get(.{ .component = "toaster", .part = "item" })).node.props.motion.layout);
     // 再拖 50%：关闭
     h.pointer.x = n2.box.x + 20;
     h.pointer.down = true;
@@ -590,6 +636,11 @@ test "通知叠放：收着时只有最新的一条占高度、更早的叠在�
     h.pointer.down = false;
     try h.frame();
     try tst.expect(t.toasts.items[2].closing);
+    // 沿滑动方向继续滑出：离场一半时已经超过松手时的位置
+    try h.advance(0.03);
+    try h.advance(0.03);
+    const out = (try h.get(.{ .component = "alert", .part = "root", .text = "第三条" })).node.props.raw.translate_px.?;
+    try tst.expect(out[0] > n2.box.w * 0.5 + 1);
 }
 
 test "通知：F8 跳进通知区域；Esc 关掉一条后焦点交给相邻的，最后一条关掉后回到进来之前的地方；窗口切到后台时暂停" {

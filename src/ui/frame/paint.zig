@@ -158,6 +158,12 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
     core.motion.beginFrame();
     defer core.motion.endFrame(a);
+    // 窗口（根节点）这一帧变了大小：布局动画直接到位（拖窗口边框时不追赶）
+    if (arranged.boxes.len > 0) {
+        const size: [2]f32 = .{ arranged.boxes[0].w, arranged.boxes[0].h };
+        core.motion.resized = size[0] != core.motion.viewport[0] or size[1] != core.motion.viewport[1];
+        core.motion.viewport = size;
+    }
     defer scrollbar.sweep(core, a);
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
@@ -309,6 +315,21 @@ fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
     }
 }
 
+/// 节点扣掉祖先滚动偏移的位置（物理像素）：布局动画按它判断位置变没变，滚动不算。到浮层的根为止（浮层不跟着外面滚）
+fn unscrolled(core: *const Core, arranged: arrange_mod.Arranged, i: usize) [2]f32 {
+    const nodes = core.nodes.items;
+    var p: [2]f32 = .{ arranged.boxes[i].x, arranged.boxes[i].y };
+    var j = i;
+    while (nodes[j].parent != node_tree.no_parent and !arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) {
+        j = nodes[j].parent;
+        if (core.scroll_offsets.get(nodes[j].id)) |s| {
+            p[0] += s.offset[0];
+            p[1] += s.offset[1];
+        }
+    }
+    return p;
+}
+
 fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: node_tree.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) error{OutOfMemory}!void {
     {
         while (scopes.items.len > 0 and node.depth <= scopes.items[scopes.items.len - 1].depth) popScope(canvas, scopes);
@@ -321,6 +342,16 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 try scopes.append(a, .{ .depth = node.depth, .kind = .clip });
             }
             return;
+        }
+
+        // 布局动画：排版位置变了，这个节点和它的子树从旧位置移过去
+        if (node.props.motion.layout == .on) {
+            const m = node.props.motion;
+            const shift = core.motion.layoutShift(core.gpa, node.id, unscrolled(core, arranged, i), o.now, motion.durationSeconds(if (m.duration == .unset) .normal else m.duration), if (m.easing == .unset) .standard else m.easing, o.reduced_motion or core.motion.resized);
+            if (shift[0] != 0 or shift[1] != 0) {
+                canvas.pushOffset(shift);
+                try scopes.append(a, .{ .depth = node.depth, .kind = .transform });
+            }
         }
 
         // 进入效果的变换（缩放、滑入）套在这个节点和它的子树上

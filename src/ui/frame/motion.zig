@@ -84,6 +84,9 @@ pub const Animator = struct {
     /// 这一帧还有没走完的过渡（宿主要接着出下一帧）
     animating: bool = false,
     frame: u64 = 0,
+    /// 上一帧的窗口大小、这一帧变没变（变了时布局动画直接到位）
+    viewport: [2]f32 = .{ 0, 0 },
+    resized: bool = false,
 
     const Track = struct { from: Rgba, to: Rgba, start: f64, duration: f32, easing: t.Easing };
     /// 一圈波纹：origin 是节点局部坐标（物理像素）
@@ -98,6 +101,8 @@ pub const Animator = struct {
         held: bool = false,
         /// 图标的旋转（弧度）
         turn: ?struct { from: f32, to: f32, start: f64 } = null,
+        /// 布局动画：上一帧的位置（扣掉滚动的物理像素）、这一段动画起点的偏移和时刻
+        shift: ?struct { last: [2]f32, from: [2]f32 = .{ 0, 0 }, start: f64 = 0 } = null,
     };
 
     /// 旋转过渡的时长（vue-tsx-pro durations.sm）
@@ -182,6 +187,34 @@ pub const Animator = struct {
         return out[0..n];
     }
 
+    /// 布局动画（motion.layout）：节点 id 这一帧在 pos（扣掉滚动的物理像素），返回画的时候要加的偏移：位置变了就从这一帧显示的地方
+    /// （旧位置加上没走完的偏移）按缓动移到新位置；第一次见到、snap（窗口变了大小、减少动效）时直接在新位置
+    pub fn layoutShift(a: *Animator, gpa: std.mem.Allocator, id: u64, pos: [2]f32, now: f64, duration: f32, easing: t.Easing, snap: bool) [2]f32 {
+        if (id == 0) return .{ 0, 0 };
+        const gop = a.entries.getOrPut(gpa, id) catch return .{ 0, 0 };
+        if (!gop.found_existing) gop.value_ptr.* = .{};
+        const e = gop.value_ptr;
+        e.seen = a.frame;
+        var s = e.shift orelse {
+            e.shift = .{ .last = pos };
+            return .{ 0, 0 };
+        };
+        const x: f32 = if (duration <= 0) 1 else @floatCast((now - s.start) / duration);
+        const k = 1 - ease(easing, x);
+        var current: [2]f32 = if (x >= 1) .{ 0, 0 } else .{ s.from[0] * k, s.from[1] * k };
+        if (snap or duration <= 0) {
+            current = .{ 0, 0 };
+            s = .{ .last = pos };
+        } else if (pos[0] != s.last[0] or pos[1] != s.last[1]) {
+            // 从这一帧显示的地方开始：旧位置 + 没走完的偏移 − 新位置
+            current = .{ current[0] + s.last[0] - pos[0], current[1] + s.last[1] - pos[1] };
+            s = .{ .last = pos, .from = current, .start = now };
+        }
+        e.shift = s;
+        if (current[0] != 0 or current[1] != 0) a.animating = true;
+        return current;
+    }
+
     /// 进入效果的进度（0～1，已按缓动曲线）：节点第一次画到时从 0 开始
     pub fn enterProgress(a: *Animator, gpa: std.mem.Allocator, id: u64, now: f64, duration: f32, easing: t.Easing) f32 {
         if (duration <= 0 or id == 0) return 1;
@@ -245,6 +278,24 @@ pub const Animator = struct {
         for (stale.items) |id| _ = a.entries.remove(id);
     }
 };
+
+test "布局动画：位置变了从旧位置移过去；中途再变从当前显示的地方接着移；snap 直接到位" {
+    const gpa = std.testing.allocator;
+    var a: Animator = .{};
+    defer a.deinit(gpa);
+    const t_ = std.testing;
+    const e: t.Easing = .standard;
+    try t_.expectEqual([2]f32{ 0, 0 }, a.layoutShift(gpa, 7, .{ 0, 100 }, 0, 0.2, e, false));
+    // 往上移了 40：这一帧还画在旧位置（偏移 +40），一半时间时按缓动走了一部分，到时间 0
+    try t_.expectEqual([2]f32{ 0, 40 }, a.layoutShift(gpa, 7, .{ 0, 60 }, 1, 0.2, e, false));
+    try t_.expect(a.animating);
+    const mid = 40 * (1 - ease(e, 0.5));
+    try t_.expectApproxEqAbs(mid, a.layoutShift(gpa, 7, .{ 0, 60 }, 1.1, 0.2, e, false)[1], 0.01);
+    // 中途又往下移回 100：从当前显示的地方（60 + mid）开始
+    try t_.expectApproxEqAbs(mid - 40, a.layoutShift(gpa, 7, .{ 0, 100 }, 1.1, 0.2, e, false)[1], 0.01);
+    try t_.expectEqual([2]f32{ 0, 0 }, a.layoutShift(gpa, 7, .{ 0, 100 }, 1.5, 0.2, e, false));
+    try t_.expectEqual([2]f32{ 0, 0 }, a.layoutShift(gpa, 7, .{ 0, 0 }, 1.6, 0.2, e, true));
+}
 
 test "波纹：按下的那一帧开一圈，300ms 扩到头；松开后 200ms 淡完去掉；减少动效时没有过程；Enter 闪一下" {
     const gpa = std.testing.allocator;
