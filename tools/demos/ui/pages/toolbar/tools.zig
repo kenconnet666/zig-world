@@ -33,7 +33,7 @@ pub fn demo(g: *kit.Gui) void {
             g.tooltip(r, t.name, .{ .placement = .right });
         }
     }
-    const canvas = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs, .grow = .on, .padding = .{ .all = .sm } }, .look = .{ .background = .fill, .radius = .{ .all = .md } }, .raw = .{ .min_height_px = 16 * 16 } });
+    const canvas = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs, .grow = .on, .padding = .{ .all = .sm } }, .look = .{ .background = .fill, .radius = .{ .all = .md } }, .raw = .{ .min_height_px = 16 * 16, .grid_lines_px = 24 } });
     defer canvas.end();
     _ = g.small(g.core.fmt("当前工具：{s}", .{tools[s.tool].name}), .{ .tone = .muted });
 }

@@ -18,7 +18,7 @@
 //! alternate 左右交替（时间在对侧），容器窄于 32em 时排回一侧。
 //!
 //! 和 vue-tsx-pro 的不同：项是作用域上的方法、按显示顺序写（对面是 items 按时间给、reverse 倒过来）；正序时收起多少按上一帧的
-//! 项数算；收起那段的虚线是实线（内核还没有虚线）；窄容器按上一帧的宽度算（对面是容器查询）。
+//! 项数算；窄容器按上一帧的宽度算（对面是容器查询）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -106,8 +106,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .description = .{ .layout = .{ .direction = .column, .gap = .xs, .align_items = .start }, .look = .{ .foreground = .text } },
         // 交替时对侧的一格（时间）
         .opposite = .{ .layout = .{ .grow = .on, .width = .none, .min_width = .none }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm }, .raw = .{ .padding_px = .{ 1.75, 0, 0, 0 } } },
-        // 收起的那几项的位置：节点列一段线
-        .toggle_line = .{ .layout = .{ .grow = .on }, .look = .{ .background = .border_muted }, .raw = .{ .width_px = 2, .min_height_em = 2 } },
+        // 收起的那几项的位置：节点列一段虚线（同对面起始边 sm 宽的 dashed 边框）
+        .toggle_line = .{ .layout = .{ .grow = .on }, .look = .{ .border = .{ .width = .sm, .color = .border_muted, .sides = .left, .dashed = .on } }, .raw = .{ .width_px = 2, .min_height_em = 2 } },
     },
     .variants = .{ .size = ui.axisTable(Part, .root, "text", "size", Size) },
 };
@@ -122,6 +122,8 @@ pub const Item = struct {
     description: ?[]const u8 = null,
     /// 操作人：显示在时间前面（带头像的首字母）
     actor: ?[]const u8 = null,
+    /// 操作人的头像图片；不写（或还没加载好）时是首字母（同对面 item.avatar）
+    avatar: ?*const ui.Bitmap = null,
     /// 节点的图标；不写时是圆点
     icon: ?*const ui.Vector = null,
     /// 节点的色调，默认 neutral
@@ -224,7 +226,7 @@ pub const Timeline = struct {
             {
                 const a = c.child(.actor, "");
                 defer a.close();
-                _ = g.avatar(who, .{ .raw = .{ .width_em = 1.75, .height_em = 1.75 } });
+                _ = g.avatar(who, .{ .image = o.avatar, .raw = .{ .width_em = 1.75, .height_em = 1.75 } });
                 a.leaf(.name, who);
             }
             if (inline_time) |t| meta.leaf(.time, t);
@@ -360,6 +362,8 @@ test "时间线：节点在左、内容在右；最后一项没有连接线；pe
     try t.expect(pend.box.y > title.box.y);
     // 收起：只有最新的两项，按钮写着其余 2 条
     try t.expectEqual(@as(usize, 0), h.count(.{ .component = "timeline", .part = "title", .text = "第二次" }));
+    // 收起那段的节点列是虚线
+    try t.expectEqual(ui.Switch.on, (try h.get(.{ .component = "timeline", .part = "toggle_line" })).node.props.look.border.dashed);
     try h.click(.{ .component = "button", .text = "展开其余 2 条" });
     try h.frame();
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "timeline", .part = "title", .text = "第一次" }));

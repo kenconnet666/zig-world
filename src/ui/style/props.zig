@@ -403,6 +403,9 @@ pub const Raw = struct {
     /// 棋盘格垫底（一格的边长，当前字号的倍数）：画在底色下面，颜色是主题的 fill 和 surface（同 vue-tsx-pro swatchStyles.checkerboard：
     /// repeating-conic-gradient 铺 0.5em 的图块，一格是 0.25em）。半透明的颜色叠在上面看得出来
     checker_em: ?f32 = null,
+    /// 网格线底纹（一格的边长，逻辑像素）：底色上每隔这么远一条 1px 的淡边框色横线和竖线，从内边距盒的左上角开始铺
+    ///（同 CSS 两层 1px 的 linear-gradient + background-size：绘图画布、节点图的底）
+    grid_lines_px: ?f32 = null,
     /// 渐变层（同 CSS 的 background-image）：画在底色上面、内容下面，圆角跟节点；gradient_top 再叠在 gradient 上面（取色器的色板：白 → 色相、再压一层透明 → 黑）
     gradient: ?Gradient = null,
     gradient_top: ?Gradient = null,

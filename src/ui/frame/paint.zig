@@ -461,6 +461,30 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         // 渐变层：底色上面、内容下面（同 CSS 的 background-image，多层时后写的在上面）
         inline for (.{ node.props.raw.gradient, node.props.raw.gradient_top }) |layer| if (layer) |g| canvas.rect(r, .{ .fill = gradientFill(g, alpha[i]), .radii = radii });
 
+        // 网格线底纹：内边距盒里每隔一格一条 1px 淡边框色的横线和竖线（不压在边框上）
+        if (node.props.raw.grid_lines_px) |cell| if (cell > 0) {
+            const px = box.x + l.border.left;
+            const py = box.y + l.border.top;
+            const pw = box.w - l.border.left - l.border.right;
+            const ph = box.h - l.border.top - l.border.bottom;
+            const step = cell * scale;
+            const c = color(o.palette.get(.border_muted), alpha[i]);
+            canvas.pushClip(.xywh(px, py, pw, ph));
+            defer canvas.popClip();
+            // 圆角：靠近上下边的横线、靠近左右边的竖线两端各缩进一个半径，不画到圆角外面（CSS 按圆角裁背景）
+            const rad = @max(@max(radii.top_left, radii.top_right), @max(radii.bottom_left, radii.bottom_right));
+            var y = py;
+            while (y < py + ph) : (y += step) {
+                const k: f32 = if (y < py + rad or y + scale > py + ph - rad) rad else 0;
+                canvas.fillRect(.xywh(px + k, y, pw - 2 * k, scale), c, 0);
+            }
+            var x = px;
+            while (x < px + pw) : (x += step) {
+                const k: f32 = if (x < px + rad or x + scale > px + pw - rad) rad else 0;
+                canvas.fillRect(.xywh(x, py + k, scale, ph - 2 * k), c, 0);
+            }
+        };
+
         // 位图：铺满内容盒（cover），圆角跟节点；原图一个像素是一个逻辑像素（同网页的 img）
         if (node.bitmap) |b| if (o.bitmaps) |cache| {
             const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
