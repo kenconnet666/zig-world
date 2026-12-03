@@ -10,8 +10,8 @@
 //! 移除同对面：点了 × 先淡出（0.12 秒，motion/dismiss.zig），淡完那一帧 removed 为真、调用方移除它（没移除就重新显示）；
 //! 焦点在它里面的交给后面（没有就前面）能 Tab 到的元素。
 //!
-//! 和 vue-tsx-pro 的不同：移除是返回值的 removed（对面是 onRemove）；离场只淡出，对面还缩到 0.8 倍（内核还没有整棵子树的缩放）。
-//! 未做（记下）：离场缩小、可选中的标签（_selected / aria-pressed）。
+//! 离场淡出同时缩到 0.8 倍（内核 raw.scale）。
+//! 和 vue-tsx-pro 的不同：移除是返回值的 removed（对面是 onRemove）；可选中的标签是另一个函数 tagToggle。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -100,7 +100,8 @@ pub fn tag(g: *Gui, label: []const u8, o: Props) Result {
         // 先淡出，淡完才报告移除（焦点交给相邻的元素）
         const ds = g.state(dismiss.State, el.id() ^ 0xD15_7A60, .{});
         const fade = dismiss.step(g, ds, r.clicked);
-        if (fade.opacity) |op| el.patchRoot(&.{ .raw = .{ .opacity = op } });
+        // 淡出同时缩到 0.8 倍（同对面 removing：opacity 0、scale 0.8，同一条缓动）
+        if (fade.opacity) |op| el.patchRoot(&.{ .raw = .{ .opacity = op, .scale = 0.8 + 0.2 * op } });
         dismiss.settle(g, ds, el, fade.closed);
         out.removed = fade.closed;
     }
@@ -195,6 +196,8 @@ test "标签：默认同 Badge；可移除时有“移除 文字”按钮、点�
     try h.advance(0.06);
     const fading = try h.get(.{ .component = "tag", .part = "root", .text = "前端" });
     try std.testing.expect(fading.node.props.raw.opacity.? > 0 and fading.node.props.raw.opacity.? < 1);
+    // 同时缩小：在 0.8～1 之间，和不透明度走同一条缓动
+    try std.testing.expectApproxEqAbs(0.8 + 0.2 * fading.node.props.raw.opacity.?, fading.node.props.raw.scale.?, 1e-4);
     try h.advance(0.1);
     try std.testing.expectEqual(@as(u32, 1), d.removed);
 }

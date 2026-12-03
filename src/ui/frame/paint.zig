@@ -354,6 +354,12 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             }
         }
 
+        // 组件给的缩放（raw.scale）：绕中心套在这个节点和它的子树上
+        if (node.props.raw.scale) |s| if (s != 1) {
+            canvas.pushScaleAbout(.{ box.x + box.w / 2, box.y + box.h / 2 }, s);
+            try scopes.append(a, .{ .depth = node.depth, .kind = .transform });
+        };
+
         // 进入效果的变换（缩放、滑入）套在这个节点和它的子树上
         if (enter[i] < 1) {
             const k = enter[i];

@@ -412,6 +412,8 @@ pub const Raw = struct {
     opacity: ?f32 = null,
     /// 离场进度（0～1，组件按时间和缓动算好）：进场效果（motion.enter）反着放，连同淡出和模态遮罩（对话框缩回 96%、抽屉滑出去）
     leave: ?f32 = null,
+    /// 画的时候绕中心等比缩放这个节点和它的子树（不影响排版和命中，同 CSS 的 scale）：标签移除时缩到 0.8 倍
+    scale: ?f32 = null,
 };
 
 /// 一层渐变（没有填充字节：逐字节进散列）。颜色是 sRGB 的 0xRRGGBBAA，同浏览器在 sRGB 空间插值
