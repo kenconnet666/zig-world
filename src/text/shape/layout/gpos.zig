@@ -13,6 +13,7 @@ const GlyphPosition = info_mod.GlyphPosition;
 const Buffer = @import("../buffer.zig").Buffer;
 const Direction = @import("../buffer.zig").Direction;
 const Font = @import("../font.zig").Font;
+const sfnt = @import("../../sfnt.zig");
 
 pub const attach_type_mark: u8 = 1;
 pub const attach_type_cursive: u8 = 2;
@@ -60,9 +61,9 @@ fn valueLen(format: u16) usize {
 fn deviceDelta(ctx: *const Context, d: []const u8, horizontal: bool) i32 {
     const f = ctx.font;
     if (u16At(d, 4) == 0x8000) {
-        if (f.coords.len == 0) return 0;
-        const delta = ctx.gdef.var_store.delta((@as(u32, u16At(d, 0)) << 16) | u16At(d, 2), f.coords);
-        return @intFromFloat(@round(delta * (if (horizontal) f.x_multf else f.y_multf)));
+        if (!f.hasNonzeroCoords()) return 0;
+        const delta = ctx.gdef.var_store.delta((@as(u32, u16At(d, 0)) << 16) | u16At(d, 2), f.coords());
+        return @intFromFloat(sfnt.roundHalfUp(delta * (if (horizontal) f.x_multf else f.y_multf)));
     }
     return if (horizontal) c.hintingDelta(d, f.x_ppem, f.x_scale) else c.hintingDelta(d, f.y_ppem, f.y_scale);
 }
@@ -70,8 +71,8 @@ fn deviceDelta(ctx: *const Context, d: []const u8, horizontal: bool) i32 {
 fn deviceDeltaF(ctx: *const Context, d: []const u8, horizontal: bool) f32 {
     const f = ctx.font;
     if (u16At(d, 4) == 0x8000) {
-        if (f.coords.len == 0) return 0;
-        const delta = ctx.gdef.var_store.delta((@as(u32, u16At(d, 0)) << 16) | u16At(d, 2), f.coords);
+        if (!f.hasNonzeroCoords()) return 0;
+        const delta = ctx.gdef.var_store.delta((@as(u32, u16At(d, 0)) << 16) | u16At(d, 2), f.coords());
         return delta * (if (horizontal) f.x_multf else f.y_multf);
     }
     return @floatFromInt(deviceDelta(ctx, d, horizontal));
@@ -110,8 +111,8 @@ fn applyValue(ctx: *const Context, format: u16, base: []const u8, at_: usize, po
         at += 2;
     }
     if (format & ValueFlag.devices == 0) return ret;
-    const use_x = f.x_ppem != 0 or f.coords.len != 0;
-    const use_y = f.y_ppem != 0 or f.coords.len != 0;
+    const use_x = f.x_ppem != 0 or f.hasNonzeroCoords();
+    const use_y = f.y_ppem != 0 or f.hasNonzeroCoords();
     if (!use_x and !use_y) return ret;
     if (format & ValueFlag.x_pla_device != 0) {
         if (use_x) {
@@ -160,8 +161,8 @@ fn anchor(ctx: *const Context, a: []const u8) Anchor {
         3 => {
             r.x = @as(f32, @floatFromInt(i16At(a, 2))) * f.x_multf;
             r.y = @as(f32, @floatFromInt(i16At(a, 4))) * f.y_multf;
-            if ((f.x_ppem != 0 or f.coords.len != 0) and u16At(a, 6) != 0) r.x += deviceDeltaF(ctx, c.off16(a, 6), true);
-            if ((f.y_ppem != 0 or f.coords.len != 0) and u16At(a, 8) != 0) r.y += deviceDeltaF(ctx, c.off16(a, 8), false);
+            if ((f.x_ppem != 0 or f.hasNonzeroCoords()) and u16At(a, 6) != 0) r.x += deviceDeltaF(ctx, c.off16(a, 6), true);
+            if ((f.y_ppem != 0 or f.hasNonzeroCoords()) and u16At(a, 8) != 0) r.y += deviceDeltaF(ctx, c.off16(a, 8), false);
         },
         else => {},
     }
@@ -169,7 +170,7 @@ fn anchor(ctx: *const Context, a: []const u8) Anchor {
 }
 
 fn roundI32(v: f32) i32 {
-    const r = @round(v);
+    const r = sfnt.roundHalfUp(v);
     if (r >= 2147483647.0) return std.math.maxInt(i32);
     if (r <= -2147483648.0) return std.math.minInt(i32);
     return @intFromFloat(r);

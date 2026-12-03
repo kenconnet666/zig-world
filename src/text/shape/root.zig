@@ -28,6 +28,7 @@ pub const GlyphInfo = info_mod.GlyphInfo;
 pub const GlyphPosition = info_mod.GlyphPosition;
 const GlyphProps = info_mod.GlyphProps;
 pub const Font = @import("font.zig").Font;
+pub const Variation = @import("font.zig").Variation;
 pub const serialize = @import("serialize.zig");
 const normalize = @import("normalize.zig");
 pub const plan_mod = @import("plan.zig");
@@ -77,6 +78,19 @@ pub fn parseFeature(s: []const u8) ?Feature {
     if (had_equal and !had_value) return null;
     p.space();
     return if (p.i == s.len) f else null;
+}
+
+/// 解析一个可变轴设置（同 hb_variation_from_string）：`wght=600`、`"wdth" 75`；不合法返回 null
+pub fn parseVariation(s: []const u8) ?Variation {
+    var p: FeatureParser = .{ .s = s };
+    const t = p.parseTag() orelse return null;
+    _ = p.char('=');
+    p.space();
+    const start = p.i;
+    while (p.i < s.len and (std.ascii.isDigit(s[p.i]) or s[p.i] == '.' or s[p.i] == '-' or s[p.i] == '+' or s[p.i] == 'e' or s[p.i] == 'E')) p.i += 1;
+    const v = std.fmt.parseFloat(f32, s[start..p.i]) catch return null;
+    p.space();
+    return if (p.i == s.len) .{ .tag = t, .value = v } else null;
 }
 
 const FeatureParser = struct {

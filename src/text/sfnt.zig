@@ -32,6 +32,11 @@ pub fn slice(data: []const u8, offset: usize, len: usize) Error![]const u8 {
     return data[offset..][0..len];
 }
 
+/// 四舍五入，正好一半时往 +∞ 进（-4.5 → -4）。HarfBuzz 把 roundf 全部换成 floor(x + 0.5)，整形结果要和它一致就都用这个
+pub fn roundHalfUp(x: f32) f32 {
+    return @floatCast(@floor(@as(f64, x) + 0.5));
+}
+
 /// F2Dot14 定点数（复合字形的缩放矩阵）
 pub fn f2dot14(v: i16) f32 {
     return @as(f32, @floatFromInt(v)) / 16384.0;

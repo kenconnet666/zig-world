@@ -70,59 +70,202 @@ pub const Fvar = struct {
         return null;
     }
 
-    /// 用户坐标（按轴的 tag 给，没给的取默认）→ 归一化坐标（夹到范围内、过 avar）
+    /// 用户坐标（按轴的 tag 给，没给的取默认）→ 归一化坐标（同 HarfBuzz 的 hb_ot_var_normalize_variations：
+    /// 先按轴范围归一化成 16.16 定点、过 avar（1.0 的分段映射和 2.0 的增量），最后四舍五入成 F2Dot14）
     pub fn normalize(v: *const Fvar, settings: []const struct { sfnt.Tag, f32 }) Coords {
-        var c: Coords = .{ .len = @intCast(v.axis_count) };
-        for (0..v.axis_count) |i| {
+        var c16: [max_axes]i32 = @splat(0);
+        const n: usize = v.axis_count;
+        // 同 hb_font_set_variations：一个设置作用在所有同标签的轴上，后面的覆盖前面的
+        for (0..n) |i| {
             const a = v.axis(i);
-            var value = a.default;
+            var value: ?f32 = null;
             for (settings) |s| if (s[0] == a.tag) {
                 value = s[1];
             };
-            value = std.math.clamp(value, a.min, a.max);
-            var n: f32 = 0;
-            if (value < a.default and a.default > a.min) n = -(a.default - value) / (a.default - a.min);
-            if (value > a.default and a.max > a.default) n = (value - a.default) / (a.max - a.default);
-            c.values[i] = toF2dot14(n);
+            if (value) |val| c16[i] = @intFromFloat(sfnt.roundHalfUp(normalizeAxis(a, val) * 65536.0));
         }
-        if (v.avar) |avar| applyAvar(avar, &c) catch {};
+        if (v.avar) |avar| applyAvar(avar, c16[0..n]);
+        var c: Coords = .{ .len = @intCast(n) };
+        for (0..n) |i| c.values[i] = @intCast(std.math.clamp((c16[i] + 2) >> 2, std.math.minInt(i16), std.math.maxInt(i16)));
         return c;
     }
 };
 
-fn toF2dot14(v: f32) i16 {
-    return @intFromFloat(@round(std.math.clamp(v, -2, 1.99993896484375) * 16384));
+/// 同 HarfBuzz 的 normalize_axis_value：范围先保证 min ≤ default ≤ max，等于默认值就是 0
+fn normalizeAxis(a: Axis, value_in: f32) f32 {
+    const lo = @min(a.default, a.min);
+    const hi = @max(a.default, a.max);
+    const value = std.math.clamp(value_in, lo, hi);
+    if (value == a.default) return 0;
+    if (value < a.default) return (value - a.default) / (a.default - lo);
+    return (value - a.default) / (hi - a.default);
 }
 
-/// avar 1.0：每个轴一组 (from, to) 分段线性映射
-fn applyAvar(t: []const u8, c: *Coords) Error!void {
-    const count = try read(u16, t, 6);
+// ---- 不报错的读数（avar 2、ItemVariationStore 用：越界读出 0）----
+
+fn rd16(d: []const u8, o: usize) u16 {
+    if (o + 2 > d.len) return 0;
+    return std.mem.readInt(u16, d[o..][0..2], .big);
+}
+
+fn rdi16(d: []const u8, o: usize) i16 {
+    return @bitCast(rd16(d, o));
+}
+
+fn rd32(d: []const u8, o: usize) u32 {
+    if (o + 4 > d.len) return 0;
+    return std.mem.readInt(u32, d[o..][0..4], .big);
+}
+
+fn rd8(d: []const u8, o: usize) u8 {
+    return if (o < d.len) d[o] else 0;
+}
+
+fn sub32(d: []const u8, at: usize) []const u8 {
+    const off = rd32(d, at);
+    if (off == 0 or off >= d.len) return &.{};
+    return d[off..];
+}
+
+/// avar：每个轴一组 (from, to) 分段映射（1.0），2.0 在后面再加按 ItemVariationStore 算的增量；坐标是 16.16
+fn applyAvar(t: []const u8, c: []i32) void {
+    const major = rd16(t, 0);
+    if (major != 1 and major != 2) return;
+    const count: usize = rd16(t, 6);
     var off: usize = 8;
     for (0..count) |i| {
-        const pairs = try read(u16, t, off);
-        const maps = off + 2;
-        off = maps + @as(usize, pairs) * 4;
-        if (i >= c.len or pairs < 2) continue;
-        const v = c.values[i];
-        var prev_from = try read(i16, t, maps);
-        var prev_to = try read(i16, t, maps + 2);
-        if (v <= prev_from) {
-            c.values[i] = prev_to;
-            continue;
+        const pairs: usize = rd16(t, off);
+        if (i < c.len) {
+            const mapped = mapSegment(t[@min(off + 2, t.len)..], pairs, @as(f32, @floatFromInt(c[i])) / 65536.0);
+            c[i] = @intFromFloat(sfnt.roundHalfUp(mapped * 65536.0));
         }
-        for (1..pairs) |k| {
-            const from = try read(i16, t, maps + k * 4);
-            const to = try read(i16, t, maps + k * 4 + 2);
-            if (v <= from) {
-                const span: i32 = @as(i32, from) - prev_from;
-                c.values[i] = if (span == 0) to else @intCast(prev_to + @divTrunc((@as(i32, v) - prev_from) * (@as(i32, to) - prev_to), span));
-                break;
-            }
-            prev_from = from;
-            prev_to = to;
-        } else c.values[i] = prev_to;
+        off += 2 + pairs * 4;
     }
+    if (major < 2) return;
+    // avar 2：轴到变体索引的映射和增量存储（偏移从表头算）
+    const map = sub32(t, off);
+    const store: VarStore = .{ .data = sub32(t, off + 4) };
+    var c214: [max_axes]i16 = undefined;
+    for (c, 0..) |v, i| c214[i] = @intFromFloat(sfnt.roundHalfUp(@as(f32, @floatFromInt(v)) / 4.0));
+    var out: [max_axes]i32 = undefined;
+    for (c, 0..) |v, i| {
+        const delta = store.delta(deltaSetIndex(map, @intCast(i)), c214[0..c.len]);
+        const d = std.math.clamp(delta * 4, -@as(f32, 1 << 17), @as(f32, 1 << 17));
+        out[i] = std.math.clamp(v + @as(i32, @intFromFloat(sfnt.roundHalfUp(d))), -(1 << 16), 1 << 16);
+    }
+    @memcpy(c, out[0..c.len]);
 }
+
+/// 分段映射（同 HarfBuzz 的 SegmentMaps::map_float，含它对不规范数据的容错：两头重复的 ±1 去掉、多个相同 from 取靠近 0 的、段外平移）
+fn mapSegment(m: []const u8, len: usize, value: f32) f32 {
+    const from = struct {
+        fn f(d: []const u8, k: usize) f32 {
+            return @as(f32, @floatFromInt(rdi16(d, k * 4))) / 16384.0;
+        }
+    }.f;
+    const to = struct {
+        fn f(d: []const u8, k: usize) f32 {
+            return @as(f32, @floatFromInt(rdi16(d, k * 4 + 2))) / 16384.0;
+        }
+    }.f;
+    if (len == 0) return value;
+    if (len == 1) return value - from(m, 0) + to(m, 0);
+    var start: usize = 0;
+    var end: usize = len;
+    if (from(m, 0) == -1 and to(m, 0) == -1 and from(m, 1) == -1) start += 1;
+    if (from(m, end - 1) == 1 and to(m, end - 1) == 1 and from(m, end - 2) == 1) end -= 1;
+    // 先找相等的
+    var i = start;
+    while (i < end and value != from(m, i)) i += 1;
+    if (i < end) {
+        var j = i;
+        while (j + 1 < end and value == from(m, j + 1)) j += 1;
+        if (i == j) return to(m, i);
+        if (i + 2 == j) return to(m, i + 1);
+        if (value < 0) return to(m, j);
+        if (value > 0) return to(m, i);
+        return if (@abs(to(m, i)) < @abs(to(m, j))) to(m, i) else to(m, j);
+    }
+    i = start;
+    while (i < end and !(value < from(m, i))) i += 1;
+    if (i == start) return value - from(m, start) + to(m, start);
+    if (i == end) return value - from(m, end - 1) + to(m, end - 1);
+    const denom = from(m, i) - from(m, i - 1);
+    return to(m, i - 1) + ((to(m, i) - to(m, i - 1)) * (value - from(m, i - 1))) / denom;
+}
+
+/// DeltaSetIndexMap：序号（字形号、轴号……）→ 变体索引 outer << 16 | inner；表是空的就是恒等映射，超出范围用最后一项（同 HarfBuzz）
+pub fn deltaSetIndex(map: []const u8, index: u32) u32 {
+    if (map.len == 0) return index;
+    const format = rd8(map, 0);
+    const entry_format = rd8(map, 1);
+    const count: u32 = if (format == 0) rd16(map, 2) else rd32(map, 2);
+    if (count == 0) return 0;
+    const data_at: usize = if (format == 0) 4 else 6;
+    const width: usize = ((entry_format >> 4) & 3) + 1;
+    const inner_bits: u5 = @intCast((entry_format & 0xF) + 1);
+    const i = @min(index, count - 1);
+    var v: u32 = 0;
+    for (0..width) |k| v = (v << 8) | rd8(map, data_at + @as(usize, i) * width + k);
+    return ((v >> inner_bits) << 16) | (v & ((@as(u32, 1) << inner_bits) - 1));
+}
+
+/// ItemVariationStore（GDEF 的设备表变体索引、HVAR、avar 2 等共用的增量存储）。索引是 outer << 16 | inner，
+/// 增量是各区域增量乘以区域在当前坐标下的比例之和（字体单位，带小数）。同 HarfBuzz 的 ItemVariationStore::get_delta
+pub const VarStore = struct {
+    data: []const u8 = &.{},
+
+    pub fn delta(s: VarStore, index: u32, coords: []const i16) f32 {
+        if (s.data.len == 0 or coords.len == 0) return 0;
+        const outer = index >> 16;
+        const inner = index & 0xFFFF;
+        if (outer >= rd16(s.data, 6)) return 0;
+        const regions = sub32(s.data, 2);
+        const axis_count = rd16(regions, 0);
+        const region_count = rd16(regions, 2);
+        const item = sub32(s.data, 8 + @as(usize, outer) * 4);
+        if (inner >= rd16(item, 0)) return 0;
+        const word_field = rd16(item, 2);
+        const long_words = word_field & 0x8000 != 0;
+        const word_count: usize = word_field & 0x7FFF;
+        const region_index_count: usize = rd16(item, 4);
+        const word_size: usize = if (long_words) 4 else 2;
+        const small_size: usize = if (long_words) 2 else 1;
+        const row_size = word_count * word_size + (region_index_count -| word_count) * small_size;
+        var at = 6 + region_index_count * 2 + @as(usize, inner) * row_size;
+        var sum: f32 = 0;
+        for (0..region_index_count) |i| {
+            const region = rd16(item, 6 + i * 2);
+            const d: i32 = if (i < word_count)
+                (if (long_words) @as(i32, @bitCast(rd32(item, at))) else rdi16(item, at))
+            else if (long_words) rdi16(item, at) else @as(i8, @bitCast(rd8(item, at)));
+            at += if (i < word_count) word_size else small_size;
+            if (d == 0 or region >= region_count) continue;
+            sum += @as(f32, @floatFromInt(d)) * regionScalar(regions, region, axis_count, coords);
+        }
+        return sum;
+    }
+
+    fn regionScalar(regions: []const u8, region: u16, axis_count: u16, coords: []const i16) f32 {
+        var v: f32 = 1;
+        for (0..axis_count) |a| {
+            const r = 4 + (@as(usize, region) * axis_count + a) * 6;
+            const start: i32 = rdi16(regions, r);
+            const peak: i32 = rdi16(regions, r + 2);
+            const end: i32 = rdi16(regions, r + 4);
+            const coord: i32 = if (a < coords.len) coords[a] else 0;
+            if (start > peak or peak > end) continue;
+            if (start < 0 and end > 0 and peak != 0) continue;
+            if (peak == 0 or coord == peak) continue;
+            if (coord <= start or end <= coord) return 0;
+            v *= if (coord < peak)
+                @as(f32, @floatFromInt(coord - start)) / @as(f32, @floatFromInt(peak - start))
+            else
+                @as(f32, @floatFromInt(end - coord)) / @as(f32, @floatFromInt(end - peak));
+        }
+        return v;
+    }
+};
 
 /// 一个元组在这组坐标下的权重（0 表示不起作用）
 fn scalarFor(peak: []const i16, intermediate: ?[2][]const i16, coords: []const i16) f32 {

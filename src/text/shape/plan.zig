@@ -310,7 +310,7 @@ pub const Builder = struct {
         p.global_mask = global_bit;
         p.chosen_script = b.chosen_script;
         p.found_script = b.found_script;
-        for (0..2) |ti| p.variations[ti] = b.table(ti).findVariation(b.font.coords);
+        for (0..2) |ti| p.variations[ti] = b.table(ti).findVariation(b.vars());
 
         var required_index: [2]u16 = undefined;
         var required_tag: [2]Tag = undefined;
@@ -464,12 +464,21 @@ pub const Builder = struct {
         return null;
     }
 
+    fn vars(b: *const Builder) layout.Vars {
+        return .{ .coords = b.font.coords(), .store = b.font.gdef.var_store };
+    }
+
     fn addLookups(b: *const Builder, p: *Plan, ti: usize, feature_index: u16, proto: LookupMap) Allocator.Error!void {
         const tb = b.table(ti);
         const lookup_count = tb.lookupCount();
         const f = tb.feature(feature_index, p.variations[ti]);
-        for (0..f.lookupCount()) |i| {
-            const li = f.lookupIndex(i);
+        var varied: std.ArrayList(u16) = .empty;
+        defer varied.deinit(b.gpa);
+        const indices: []const u16 = if (try tb.lookupVariations(b.gpa, feature_index, f, b.vars(), &varied)) varied.items else blk: {
+            for (0..f.lookupCount()) |i| try varied.append(b.gpa, f.lookupIndex(i));
+            break :blk varied.items;
+        };
+        for (indices) |li| {
             if (li >= lookup_count) continue;
             var l = proto;
             l.index = li;

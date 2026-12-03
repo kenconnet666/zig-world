@@ -7,7 +7,20 @@ const metrics = @import("../metrics.zig");
 const GlyphNames = @import("../glyph_names.zig").GlyphNames;
 const layout = @import("layout/common.zig");
 const Gdef = @import("layout/gdef.zig").Gdef;
-const Glyf = @import("../glyf.zig").Glyf;
+const glyf_mod = @import("../glyf.zig");
+const Glyf = glyf_mod.Glyf;
+const variation = @import("../variation.zig");
+
+/// 一个可变轴的设置（用户坐标，如 wght 600）
+pub const Variation = struct { tag: u32, value: f32 };
+
+/// 只要前进宽度时丢掉轮廓
+const NullSink = struct {
+    pub fn moveTo(_: *NullSink, _: f32, _: f32) void {}
+    pub fn lineTo(_: *NullSink, _: f32, _: f32) void {}
+    pub fn quadTo(_: *NullSink, _: f32, _: f32, _: f32, _: f32) void {}
+    pub fn close(_: *NullSink) void {}
+};
 
 /// 字形的墨水范围（输出单位）：原点到左上角的距离和宽高（高是负的，y 向上，同 HarfBuzz 的 hb_glyph_extents_t）
 pub const Extents = struct {
@@ -46,8 +59,13 @@ pub const Font = struct {
     gdef: Gdef = .{},
     gsub: layout.LayoutTable = .{},
     gpos: layout.LayoutTable = .{},
-    /// 可变字体的归一化坐标（F2Dot14）；空是默认实例
-    coords: []const i16 = &.{},
+    /// 可变字体：轴、字形增量、水平度量的变体表，和当前的归一化坐标（都是 0 是默认实例）
+    fvar: ?variation.Fvar = null,
+    gvar: ?variation.Gvar = null,
+    hvar: []const u8 = &.{},
+    var_coords: variation.Coords = .{},
+    /// 用 gvar 算前进宽度时取轮廓要的临时内存（setVariations 时给）
+    var_gpa: ?std.mem.Allocator = null,
 
     /// 缺表也能整形（同 HarfBuzz）：没有 head 时每 em 按 1000 单位，没有 maxp 时字形数按 hmtx 算，没有 hhea / hmtx 时前进是 0
     pub fn init(data: []const u8, index: u32) sfnt.Error!Font {
@@ -79,6 +97,9 @@ pub const Font = struct {
                 break :blk metrics.HMetrics.initTables(vhea, vmtx, num_glyphs) catch null;
             },
             .vorg = (face.table(sfnt.tag("VORG")) catch null) orelse &.{},
+            .fvar = variation.Fvar.init(&face) catch null,
+            .gvar = variation.Gvar.init(&face) catch null,
+            .hvar = (face.table(sfnt.tag("HVAR")) catch null) orelse &.{},
             .ascender = ascDesc(&face, 0),
             .descender = ascDesc(&face, 1),
             .glyf = blk: {
@@ -106,7 +127,7 @@ pub const Font = struct {
     }
 
     fn scalefY(f: *const Font, v: f32) i32 {
-        return @intFromFloat(@round(v * f.y_multf));
+        return @intFromFloat(sfnt.roundHalfUp(v * f.y_multf));
     }
 
     /// 横排字体的上、下空（输出单位）；没有时上取 0.8 em、下取上减 1 em（同 HarfBuzz 的 get_h_extents_with_fallback）
@@ -200,6 +221,25 @@ pub const Font = struct {
         f.names = null;
     }
 
+    /// 设可变轴（同 hb_font_set_variations）：用户坐标按 fvar 归一化、过 avar；不是可变字体时忽略。
+    /// gpa 只在字体没有 HVAR、要从 gvar 算前进宽度时用
+    pub fn setVariations(f: *Font, gpa: std.mem.Allocator, settings: []const Variation) void {
+        const fv = f.fvar orelse return;
+        var list: [variation.max_axes]struct { sfnt.Tag, f32 } = undefined;
+        const n = @min(settings.len, list.len);
+        for (settings[0..n], 0..) |s, i| list[i] = .{ s.tag, s.value };
+        f.var_coords = fv.normalize(list[0..n]);
+        f.var_gpa = gpa;
+    }
+
+    pub fn coords(f: *const Font) []const i16 {
+        return f.var_coords.slice();
+    }
+
+    pub fn hasNonzeroCoords(f: *const Font) bool {
+        return !f.var_coords.isDefault();
+    }
+
     /// 设缩放（同 hb_font_set_scale）：输出单位里一个 em 是多少
     pub fn setScale(f: *Font, x: i32, y: i32) void {
         f.x_scale = x;
@@ -239,9 +279,22 @@ pub const Font = struct {
 
     /// 横排的前进宽度（输出单位）
     pub fn hAdvance(f: *const Font, g: u32) i32 {
-        const h = f.hmtx orelse return 0;
+        // 没有 hmtx 时默认半个 em（同 HarfBuzz）
+        const h = f.hmtx orelse return f.scaleX(@divTrunc(f.upem, 2));
         if (g >= f.num_glyphs) return 0;
-        return f.scaleX(h.advance(@intCast(g)));
+        const base: i32 = h.advance(@intCast(g));
+        if (!f.hasNonzeroCoords()) return f.scaleX(base);
+        // 可变：有 HVAR 用它的增量，否则 glyf 字体用 gvar 里幻影点的增量
+        var adv: f32 = @floatFromInt(base);
+        if (f.hvar.len != 0) {
+            const store: layout.VarStore = .{ .data = layout.off32(f.hvar, 4) };
+            adv += sfnt.roundHalfUp(store.delta(layout.deltaSetIndex(layout.off32(f.hvar, 8), g), f.coords()));
+        } else if (f.gvar != null and f.glyf != null and f.var_gpa != null) {
+            const inst: glyf_mod.Instance = .{ .gvar = &f.gvar.?, .coords = f.coords(), .hmetrics = &f.hmtx.? };
+            var sink: NullSink = .{};
+            if (f.glyf.?.outlineAt(f.var_gpa.?, @intCast(g), inst, &sink) catch null) |a| adv = sfnt.roundHalfUp(a);
+        }
+        return f.scaleX(@intFromFloat(std.math.clamp(adv, 0, 2147483647.0)));
     }
 
     /// 字形名（第一次用时建表）；没有返回 null

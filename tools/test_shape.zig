@@ -177,6 +177,7 @@ const Case = struct {
     flags: shape.BufferFlags = .{},
     out: shape.serialize.Options = .{},
     features: []const shape.Feature = &.{},
+    variations: []const shape.Variation = &.{},
     not_found_vs: ?u32 = null,
     /// 还没做的能力：不跑、记原因
     unsupported: ?[]const u8 = null,
@@ -303,7 +304,13 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
             }
             c.features = list.items;
         } else if (std.mem.eql(u8, name, "--variations")) {
-            if (value.len > 0) c.unsupported = "--variations (variable fonts)";
+            var list: std.ArrayList(shape.Variation) = .empty;
+            var it = std.mem.splitScalar(u8, value, ',');
+            while (it.next()) |s| {
+                if (std.mem.trim(u8, s, " ").len == 0) continue;
+                try list.append(arena, shape.parseVariation(s) orelse return error.Bad);
+            }
+            c.variations = list.items;
         } else if (std.mem.eql(u8, name, "--font-ptem") or std.mem.eql(u8, name, "--font-ppem")) {
             c.unsupported = "--font-ptem / --font-ppem";
         } else if (std.mem.eql(u8, name, "--font-slant") or std.mem.eql(u8, name, "--font-bold")) {
@@ -335,6 +342,7 @@ fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out:
     var font = try shape.Font.init(data, c.face_index);
     defer font.deinit(gpa);
     if (c.font_size) |s| font.setScale(s[0], s[1]);
+    if (c.variations.len > 0) font.setVariations(gpa, c.variations);
     var buf = shape.Buffer.init(gpa);
     defer buf.deinit();
     try buf.addSlice(c.text);

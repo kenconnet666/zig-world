@@ -4,6 +4,7 @@
 //!
 //! 读数不报错：越界读出 0、偏移越界等于空表（HarfBuzz 先 sanitize，坐的偏移被清零、当成空；这里每次读都查边界，效果一样）。
 const std = @import("std");
+const var_tables = @import("../../variation.zig");
 
 pub const Tag = u32;
 
@@ -252,15 +253,51 @@ pub const LayoutTable = struct {
     }
 
     /// 特性变体：第一个条件集成立的记录（坐标是归一化的 F2Dot14，缺的轴按 0）
-    pub fn findVariation(t: LayoutTable, coords: []const i16) ?u32 {
+    pub fn findVariation(t: LayoutTable, vars: Vars) ?u32 {
         const v = t.variations;
         const n = u32At(v, 4);
         var i: u32 = 0;
         while (i < n) : (i += 1) {
             const rec = 8 + @as(usize, i) * 8;
-            if (conditionSet(v, u32At(v, rec), coords)) return i;
+            if (conditionSet(v, u32At(v, rec), vars)) return i;
         }
         return null;
+    }
+
+    /// 特性变体 1.1 的查找变体：这个特性有记录时，它用的查找是条件成立（或没有条件）的各组查找、
+    /// 再加上（标志位 0 打开时）特性表自己的，去重后按序号排好（同 HarfBuzz 的 get_lookup_variations）。没有记录返回 false
+    pub fn lookupVariations(t: LayoutTable, gpa: std.mem.Allocator, feature_index: u16, feat: Feature, vars: Vars, out: *std.ArrayList(u16)) std.mem.Allocator.Error!bool {
+        const v = t.variations;
+        if (u16At(v, 0) != 1 or u16At(v, 2) < 1) return false;
+        const records_at = 8 + @as(usize, u32At(v, 4)) * 8;
+        const n = u32At(v, records_at);
+        var i: u32 = 0;
+        const rec = while (i < n) : (i += 1) {
+            const r = records_at + 4 + @as(usize, i) * 6;
+            if (u16At(v, r) == feature_index) break r;
+        } else return false;
+        const fl = off32(v, rec + 2);
+        if (u16At(fl, 4) & 1 != 0) {
+            for (0..feat.lookupCount()) |k| try out.append(gpa, feat.lookupIndex(k));
+        }
+        const count = u32At(fl, 6);
+        var k: u32 = 0;
+        while (k < count) : (k += 1) {
+            const r = 10 + @as(usize, k) * 8;
+            const cond_off = u32At(fl, r);
+            if (cond_off != 0 and !condition(sub(fl, cond_off), vars, 0)) continue;
+            const list = off32(fl, r + 4);
+            for (0..u16At(list, 0)) |j| try out.append(gpa, u16At(list, 2 + j * 2));
+        }
+        std.sort.pdq(u16, out.items, {}, std.sort.asc(u16));
+        var w: usize = 0;
+        for (out.items, 0..) |x, j| {
+            if (j != 0 and x == out.items[w - 1]) continue;
+            out.items[w] = x;
+            w += 1;
+        }
+        out.shrinkRetainingCapacity(w);
+        return true;
     }
 
     fn substituteFeature(t: LayoutTable, variation: u32, feature_index: u16) ?Feature {
@@ -280,37 +317,43 @@ pub const LayoutTable = struct {
     }
 };
 
-fn conditionSet(v: []const u8, off: u32, coords: []const i16) bool {
+/// 条件求值用的可变状态：归一化坐标，和格式 2 条件取增量的变体存储（GDEF 的）
+pub const Vars = struct {
+    coords: []const i16 = &.{},
+    store: VarStore = .{},
+};
+
+fn conditionSet(v: []const u8, off: u32, vars: Vars) bool {
     const set = sub(v, off);
     const n = u16At(set, 0);
     for (0..n) |i| {
-        if (!condition(sub(set, u32At(set, 2 + i * 4)), coords, 0)) return false;
+        if (!condition(sub(set, u32At(set, 2 + i * 4)), vars, 0)) return false;
     }
     return true;
 }
 
-/// 条件：格式 1 是轴的范围，3 / 4 / 5 是与 / 或 / 非（格式 2 要变体存储，没做，按默认值算）；空条件为真
-fn condition(c: []const u8, coords: []const i16, depth: u8) bool {
+/// 条件：格式 1 是轴的范围，2 是默认值加变体增量大于 0，3 / 4 / 5 是与 / 或 / 非；空条件为真
+fn condition(c: []const u8, vars: Vars, depth: u8) bool {
     if (depth > 64) return false;
     return switch (u16At(c, 0)) {
         0 => true,
         1 => blk: {
             const axis = u16At(c, 2);
-            const coord: i32 = if (axis < coords.len) coords[axis] else 0;
+            const coord: i32 = if (axis < vars.coords.len) vars.coords[axis] else 0;
             break :blk i16At(c, 4) <= coord and coord <= i16At(c, 6);
         },
-        2 => i16At(c, 2) > 0,
+        2 => @as(f64, @floatFromInt(i16At(c, 2))) + vars.store.delta(u32At(c, 4), vars.coords) > 0,
         3, 4 => blk: {
             const n = u8At(c, 2);
             const want_all = u16At(c, 0) == 3;
             for (0..n) |i| {
-                const r = condition(sub(c, u24At(c, 3 + i * 3)), coords, depth + 1);
+                const r = condition(sub(c, u24At(c, 3 + i * 3)), vars, depth + 1);
                 if (want_all and !r) break :blk false;
                 if (!want_all and r) break :blk true;
             }
             break :blk want_all;
         },
-        5 => !condition(sub(c, u24At(c, 2)), coords, depth + 1),
+        5 => !condition(sub(c, u24At(c, 2)), vars, depth + 1),
         else => false,
     };
 }
@@ -347,65 +390,9 @@ pub fn hintingDelta(d: []const u8, ppem: u32, scale: i32) i32 {
     return @intCast(@divTrunc(@as(i64, delta) * scale, ppem));
 }
 
-/// ItemVariationStore（可变字体的增量存储：GDEF 的设备表变体索引、HVAR 等共用）。索引是 outer << 16 | inner，
-/// 增量是各区域增量乘以区域在当前坐标下的比例之和（字体单位，带小数）。同 HarfBuzz 的 ItemVariationStore::get_delta。
-pub const VarStore = struct {
-    data: []const u8 = &.{},
-
-    pub fn delta(s: VarStore, index: u32, coords: []const i16) f32 {
-        if (s.data.len == 0 or coords.len == 0) return 0;
-        const outer = index >> 16;
-        const inner = index & 0xFFFF;
-        if (outer >= u16At(s.data, 6)) return 0;
-        const regions = off32(s.data, 2);
-        const axis_count = u16At(regions, 0);
-        const region_count = u16At(regions, 2);
-        const item = off32(s.data, 8 + @as(usize, outer) * 4);
-        const item_count = u16At(item, 0);
-        if (inner >= item_count) return 0;
-        const word_field = u16At(item, 2);
-        const long_words = word_field & 0x8000 != 0;
-        const word_count: usize = word_field & 0x7FFF;
-        const region_index_count: usize = u16At(item, 4);
-        const word_size: usize = if (long_words) 4 else 2;
-        const small_size: usize = if (long_words) 2 else 1;
-        const row_size = word_count * word_size + (region_index_count -| word_count) * small_size;
-        const row = 6 + region_index_count * 2 + @as(usize, inner) * row_size;
-        var sum: f32 = 0;
-        var at = row;
-        for (0..region_index_count) |i| {
-            const region = u16At(item, 6 + i * 2);
-            const d: i32 = if (i < word_count)
-                (if (long_words) @as(i32, @bitCast(u32At(item, at))) else i16At(item, at))
-            else if (long_words) i16At(item, at) else @as(i8, @bitCast(u8At(item, at)));
-            at += if (i < word_count) word_size else small_size;
-            if (d == 0 or region >= region_count) continue;
-            const scalar = regionScalar(regions, region, axis_count, coords);
-            sum += @as(f32, @floatFromInt(d)) * scalar;
-        }
-        return sum;
-    }
-
-    fn regionScalar(regions: []const u8, region: u16, axis_count: u16, coords: []const i16) f32 {
-        var v: f32 = 1;
-        for (0..axis_count) |a| {
-            const r = 4 + (@as(usize, region) * axis_count + a) * 6;
-            const start: i32 = i16At(regions, r);
-            const peak: i32 = i16At(regions, r + 2);
-            const end: i32 = i16At(regions, r + 4);
-            const coord: i32 = if (a < coords.len) coords[a] else 0;
-            if (start > peak or peak > end) continue;
-            if (start < 0 and end > 0 and peak != 0) continue;
-            if (peak == 0 or coord == peak) continue;
-            if (coord <= start or end <= coord) return 0;
-            v *= if (coord < peak)
-                @as(f32, @floatFromInt(coord - start)) / @as(f32, @floatFromInt(peak - start))
-            else
-                @as(f32, @floatFromInt(end - coord)) / @as(f32, @floatFromInt(end - peak));
-        }
-        return v;
-    }
-};
+/// 可变字体的增量存储和索引映射（和 HVAR、avar 2 共用，定义在 text/variation.zig）
+pub const VarStore = var_tables.VarStore;
+pub const deltaSetIndex = var_tables.deltaSetIndex;
 
 test "布局公共表：覆盖表两种格式、类定义、越界当空" {
     const t = std.testing;
