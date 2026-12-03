@@ -8,6 +8,11 @@ fn property(cp: u21) Property {
     return @bitCast(data.pages[data.index[cp >> 8]][cp & 255]);
 }
 
+/// Extended_Pictographic（表情等图形字符，整形组簇时判断 ZWJ 序列也用）
+pub fn isExtendedPictographic(cp: u21) bool {
+    return property(cp).pictographic;
+}
+
 const Context = struct {
     previous: data.Break = .Other,
     odd_regional: bool = false,

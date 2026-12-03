@@ -83,7 +83,8 @@ pub const Font = struct {
     /// 变体选择符指定的字形；没有专门的映射返回 null
     pub fn variant(f: *const Font, cp: u21, selector: u21) ?u32 {
         const c = f.cmap orelse return null;
-        return c.variant(cp, selector);
+        const g = c.variant(cp, selector) orelse return null;
+        return if (g == 0) null else g;
     }
 
     /// 横排的前进宽度（输出单位）

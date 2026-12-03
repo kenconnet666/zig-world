@@ -266,7 +266,7 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
                 else => return error.Bad,
             };
         } else if (std.mem.eql(u8, name, "--script")) {
-            c.script = shape.tags.parse(value);
+            c.script = shape.tags.script(value);
         } else if (std.mem.eql(u8, name, "--language")) {
             c.language = value;
         } else if (std.mem.eql(u8, name, "--cluster-level")) {
@@ -324,11 +324,13 @@ fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out:
     var buf = shape.Buffer.init(gpa);
     defer buf.deinit();
     try buf.addSlice(c.text);
-    try buf.setPreContext(c.before);
-    try buf.setPostContext(c.after);
+    buf.setPreContext(c.before);
+    buf.setPostContext(c.after);
     if (c.direction) |d| buf.direction = d;
     buf.script = c.script;
     buf.language = c.language;
+    // 同 hb-shape：没给的脚本和方向按文字猜
+    buf.guessSegmentProperties();
     buf.cluster_level = c.cluster_level;
     buf.flags = c.flags;
     buf.not_found_variation_selector = c.not_found_vs;

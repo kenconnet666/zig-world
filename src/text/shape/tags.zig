@@ -15,6 +15,25 @@ pub fn parse(s: []const u8) ?Tag {
     return std.mem.readInt(u32, &b, .big);
 }
 
+/// 脚本名（ISO 15924，大小写不计）→ 脚本标签：首字母大写、其余小写，几个变体代码归到主脚本（同 hb_script_from_string）；不是四个字母返回 null
+pub fn script(s: []const u8) ?Tag {
+    if (s.len < 4) return null;
+    var b: [4]u8 = undefined;
+    for (s[0..4], &b, 0..) |c, *o, i| {
+        if (!std.ascii.isAlphabetic(c)) return null;
+        o.* = if (i == 0) std.ascii.toUpper(c) else std.ascii.toLower(c);
+    }
+    const t = std.mem.readInt(u32, &b, .big);
+    return switch (t) {
+        tag("Qaai") => tag("Zinh"),
+        tag("Qaac") => tag("Copt"),
+        tag("Cyrs") => tag("Cyrl"),
+        tag("Latf"), tag("Latg") => tag("Latn"),
+        tag("Syre"), tag("Syrj"), tag("Syrn") => tag("Syrc"),
+        else => t,
+    };
+}
+
 pub fn bytes(t: Tag) [4]u8 {
     var b: [4]u8 = undefined;
     std.mem.writeInt(u32, &b, t, .big);
@@ -26,4 +45,7 @@ test "标签：拼成大端整数、短的补空格" {
     try std.testing.expectEqual(tag("cv1 "), parse("cv1").?);
     try std.testing.expectEqual(null, parse(""));
     try std.testing.expectEqualStrings("kern", &bytes(tag("kern")));
+    try std.testing.expectEqual(tag("Arab"), script("arab").?);
+    try std.testing.expectEqual(tag("Latn"), script("LATF").?);
+    try std.testing.expectEqual(null, script("ab"));
 }
