@@ -23,7 +23,7 @@ fn mention(g: *kit.Gui, p: Person) void {
         const who = g.flex(.{ .layout = .{ .direction = .column } });
         defer who.end();
         _ = g.strong(p.name, .{});
-        _ = g.text(p.handle, .{ .size = .sm, .tone = .muted });
+        _ = g.small(p.handle, .{ .tone = .muted });
     }
     g.prose(p.bio, .{ .size = .sm });
     const meta = g.flex(.{ .layout = .{ .gap = .md, .wrap = .on }, .text = .{ .size = .sm } });

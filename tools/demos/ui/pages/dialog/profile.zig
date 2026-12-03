@@ -41,7 +41,7 @@ pub fn demo(g: *kit.Gui) void {
             const c = g.flex(.{ .grow = true, .layout = .{ .direction = .column, .gap = .xs } });
             defer c.end();
             _ = g.strong(s.name.items, .{});
-            _ = g.text(g.core.fmt("{s} · {s}", .{ s.department.items, s.bio.items }), .{ .size = .sm, .tone = .muted });
+            _ = g.small(g.core.fmt("{s} · {s}", .{ s.department.items, s.bio.items }), .{ .tone = .muted });
         }
         if (g.button("编辑", .{ .variant = .soft, .icon = &kit.lucide.pencil }).clicked) {
             copy(gpa, &s.draft_name, s.name.items);

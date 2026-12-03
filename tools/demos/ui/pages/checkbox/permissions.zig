@@ -60,6 +60,6 @@ pub fn demo(g: *kit.Gui) void {
             any = true;
         };
         if (!any) w.writeAll("无") catch {};
-        _ = g.text(g.core.fmt("{s}", .{w.buffered()}), .{ .size = .sm, .tone = .muted });
+        _ = g.small(g.core.fmt("{s}", .{w.buffered()}), .{ .tone = .muted });
     }
 }

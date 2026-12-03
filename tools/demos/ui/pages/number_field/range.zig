@@ -25,7 +25,7 @@ pub fn demo(g: *kit.Gui) void {
             defer f.end();
             _ = g.numberRangeField("", &s.saving, .{ .scale = 10_000, .decimals = 2, .suffix = "万元", .min = 0 });
         }
-        _ = g.text(g.fmt("保存的值：{s} ～ {s}", .{ endpoint(g, s.saving[0], " 元", "不限"), endpoint(g, s.saving[1], " 元", "不限") }), .{ .size = .sm, .tone = .muted });
+        _ = g.small(g.fmt("保存的值：{s} ～ {s}", .{ endpoint(g, s.saving[0], " 元", "不限"), endpoint(g, s.saving[1], " 元", "不限") }), .{ .tone = .muted });
     }
     {
         const col = g.flex(column);
@@ -35,7 +35,7 @@ pub fn demo(g: *kit.Gui) void {
             defer f.end();
             _ = g.numberRangeField("", &s.stores, .{ .min = 0, .suffix = "家", .separator = "至" });
         }
-        _ = g.text(g.fmt("值：[{s},{s}]", .{ endpoint(g, s.stores[0], "", "null"), endpoint(g, s.stores[1], "", "null") }), .{ .size = .sm, .tone = .muted });
+        _ = g.small(g.fmt("值：[{s},{s}]", .{ endpoint(g, s.stores[0], "", "null"), endpoint(g, s.stores[1], "", "null") }), .{ .tone = .muted });
     }
     const col = g.flex(column);
     defer col.end();
@@ -44,5 +44,5 @@ pub fn demo(g: *kit.Gui) void {
         defer f.end();
         _ = g.numberRangeField("", &s.price, .{ .min = 0, .prefix = "$", .variant = .soft, .size = .sm, .radius = .full });
     }
-    _ = g.text(g.fmt("值：[{s},{s}]", .{ endpoint(g, s.price[0], "", "null"), endpoint(g, s.price[1], "", "null") }), .{ .size = .sm, .tone = .muted });
+    _ = g.small(g.fmt("值：[{s},{s}]", .{ endpoint(g, s.price[0], "", "null"), endpoint(g, s.price[1], "", "null") }), .{ .tone = .muted });
 }

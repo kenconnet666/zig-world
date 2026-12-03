@@ -71,5 +71,5 @@ pub fn demo(g: *kit.Gui) void {
         w.writeAll(name) catch {};
         any = true;
     };
-    _ = g.text(g.core.fmt("筛选：{s}", .{if (any) w.buffered() else "全部状态"}), .{ .size = .sm, .tone = .muted });
+    _ = g.small(g.core.fmt("筛选：{s}", .{if (any) w.buffered() else "全部状态"}), .{ .tone = .muted });
 }

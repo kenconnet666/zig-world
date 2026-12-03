@@ -48,5 +48,5 @@ pub fn demo(g: *kit.Gui) void {
             w.writeAll(s.requests[(s.count - shown + i) % 3]) catch {};
         }
     }
-    _ = g.text(g.core.fmt("列表跟着每个字过滤；committed 只在停手 0.3 秒、回车、清空时为真，最近几次：{s}", .{w.buffered()}), .{ .size = .sm, .tone = .muted });
+    _ = g.small(g.core.fmt("列表跟着每个字过滤；committed 只在停手 0.3 秒、回车、清空时为真，最近几次：{s}", .{w.buffered()}), .{ .tone = .muted });
 }

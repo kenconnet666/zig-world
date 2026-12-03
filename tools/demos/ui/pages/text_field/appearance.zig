@@ -35,7 +35,7 @@ pub fn demo(g: *kit.Gui) void {
         inline for (.{ kit.text_field.Variant.surface, kit.text_field.Variant.soft }, 0..) |variant, vi| {
             const c = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });
             defer c.end();
-            _ = g.text("variant=\"" ++ @tagName(variant) ++ "\"", .{ .size = .sm, .tone = .muted });
+            _ = g.small("variant=\"" ++ @tagName(variant) ++ "\"", .{ .tone = .muted });
             inline for (sizes, 0..) |size, si| {
                 _ = g.textField(@tagName(variant) ++ " " ++ @tagName(size), &s.blank[vi][si], .{ .variant = variant, .size = size, .icon = &kit.lucide.search, .placeholder = "size=\"" ++ @tagName(size) ++ "\"" });
             }

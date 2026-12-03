@@ -45,5 +45,5 @@ pub fn demo(g: *kit.Gui) void {
             _ = g.strong(o.amount, .{});
         };
     };
-    _ = g.text("方向键在标签之间移动，焦点到哪个就切到哪个", .{ .size = .sm, .tone = .muted });
+    _ = g.small("方向键在标签之间移动，焦点到哪个就切到哪个", .{ .tone = .muted });
 }

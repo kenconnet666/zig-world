@@ -46,7 +46,7 @@ pub fn demo(g: *kit.Gui) void {
         const t = g.flex(.{ .layout = .{ .direction = .column } });
         defer t.end();
         _ = g.strong("周一航", .{});
-        _ = g.text("设计中心 · 高级交互设计师", .{ .size = .sm, .tone = .muted });
+        _ = g.small("设计中心 · 高级交互设计师", .{ .tone = .muted });
     }
     _ = g.text("发布于 3 天前", .{ .tone = .muted });
 }

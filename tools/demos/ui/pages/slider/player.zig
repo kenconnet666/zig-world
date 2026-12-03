@@ -24,8 +24,8 @@ pub fn demo(g: *kit.Gui) void {
         _ = g.slider("播放进度", &s.position, .{ .max = duration, .value_text = g.core.fmt("{s} / {s}", .{ clock(g, s.position), clock(g, duration) }) });
         const r = g.flex(.{ .layout = .{ .justify = .between } });
         defer r.end();
-        _ = g.text(clock(g, s.position), .{ .size = .sm, .tone = .muted });
-        _ = g.text(g.core.fmt("-{s}", .{clock(g, duration - s.position)}), .{ .size = .sm, .tone = .muted });
+        _ = g.small(clock(g, s.position), .{ .tone = .muted });
+        _ = g.small(g.core.fmt("-{s}", .{clock(g, duration - s.position)}), .{ .tone = .muted });
     }
     {
         const r = g.flex(.{ .layout = .{ .align_items = .center, .gap = .sm } });

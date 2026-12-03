@@ -10,7 +10,7 @@ pub fn demo(g: *kit.Gui) void {
     const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .align_items = .start } });
     defer col.end();
     if (g.button("删除项目", .{ .variant = .soft, .tone = .danger, .icon = &kit.lucide.trash_2 }).clicked) s.open = true;
-    _ = g.text(s.result, .{ .size = .sm, .tone = .muted });
+    _ = g.small(s.result, .{ .tone = .muted });
     // 删除要等 1 秒（模拟接口）：这期间确认按钮加载中、关不掉，完成后关闭
     if (s.removing_since) |t| {
         if (now - t >= 1) {
