@@ -26,7 +26,7 @@ const Gui = kit.Gui;
 const icon_mod = @import("../base/icon.zig");
 const field_mod = @import("field.zig");
 const options = @import("options.zig");
-const delayed_loading = @import("../delayed_loading.zig");
+const delayed_loading = @import("../feedback/delayed_loading.zig");
 const Option = options.Option;
 /// 这个文件本身就是组件
 const Component = @This();

@@ -15,7 +15,7 @@ const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const spinner = @import("../base/spinner.zig");
-const delayed_loading = @import("../delayed_loading.zig");
+const delayed_loading = @import("delayed_loading.zig");
 
 pub const Part = enum {
     root,

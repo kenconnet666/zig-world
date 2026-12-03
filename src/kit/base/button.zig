@@ -28,7 +28,7 @@
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 const icon_mod = @import("icon.zig");
-const delayed_loading = @import("../delayed_loading.zig");
+const delayed_loading = @import("../feedback/delayed_loading.zig");
 const lucide = @import("lucide.zig");
 const link_mod = @import("link.zig");
 

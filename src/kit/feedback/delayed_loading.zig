@@ -3,7 +3,7 @@
 //! 第一次见到时已经在加载就立即显示（没有内容可看，空白比指示更糟）。
 //!
 //!   const shown = delayed_loading.shown(g, el.id(), loading);   // 渲染里用它决定显示转圈、骨架
-const Gui = @import("root.zig").Gui;
+const Gui = @import("../root.zig").Gui;
 
 /// 开始加载后过多久才显示（秒）
 pub const delay = 0.2;
