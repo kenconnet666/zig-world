@@ -1,6 +1,6 @@
 //! CommandPalette 命令面板页：章节、顺序、两列的分法同 vue-tsx-pro 文档站 /components/command-palette（`zw ui diff command_palette`）。
 //!
-//! 暂时不同：“任意数据”一节没有自定义选项内容（头像）和自定义空状态，邮箱放在选项的说明里。
+//! 和对面故意不同：“任意数据”一节的邮箱放在选项的说明里（过滤认说明，对面是自定义 filter 函数）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 

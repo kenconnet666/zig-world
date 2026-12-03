@@ -509,6 +509,7 @@ pub const Gui = struct {
     pub const splitter = @import("layout/splitter.zig").splitter;
     pub const itemList = @import("display/item_list.zig").itemList;
     pub const commandPalette = @import("overlay/command_palette.zig").commandPalette;
+    pub const commandPaletteScope = @import("overlay/command_palette.zig").commandPaletteScope;
     pub const treeSelect = @import("input/tree_select.zig").treeSelect;
     pub const dragHandle = @import("base/drag_handle.zig").dragHandle;
     pub const themeSwitcher = @import("layout/theme_switcher.zig").themeSwitcher;
