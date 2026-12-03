@@ -29,6 +29,8 @@ pub const UiWeight = library.UiWeight;
 pub const uiWeight = library.uiWeight;
 pub const uiChain = library.uiChain;
 pub const default_mono_chain = library.default_mono_chain;
+/// 分段：按双向层级、脚本、字体、显示样式切成能各自整形的段
+pub const itemize = @import("itemize.zig");
 
 test {
     _ = @import("unicode/grapheme.zig");
@@ -44,6 +46,7 @@ test {
     _ = @import("shapers/root.zig");
     _ = @import("font/glyf.zig");
     _ = library;
+    _ = itemize;
     _ = variation;
     _ = color;
 }

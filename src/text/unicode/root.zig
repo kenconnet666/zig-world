@@ -3,6 +3,7 @@
 //! 韩文音节的分解和组合按 Unicode 规范第 3.12 节的算法算，不进表。
 const std = @import("std");
 const data = @import("data.zig");
+const segment_data = @import("segment_data.zig");
 /// 双向算法（UAX #9）
 pub const bidi = @import("bidi.zig");
 /// 换行（UAX #14）
@@ -27,6 +28,18 @@ pub fn combiningClass(cp: u21) u8 {
 /// 脚本的四字母代码（大端拼成的 u32，同 OpenType 标签：`Latn`、`Hani`；没分配的码点是 `Zzzz`）
 pub fn script(cp: u21) u32 {
     return std.mem.readInt(u32, data.script_tags[lookup(data.sc_index, data.sc_blocks, cp)], .big);
+}
+
+/// Emoji_Presentation：默认按表情（彩色）显示的字
+pub fn emojiPresentation(cp: u21) bool {
+    const r = &segment_data.emoji_presentation;
+    var lo: usize = 0;
+    var hi: usize = r.len;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (cp < r[mid][0]) hi = mid else if (cp > r[mid][1]) lo = mid + 1 else return true;
+    }
+    return false;
 }
 
 pub fn isMark(c: GeneralCategory) bool {

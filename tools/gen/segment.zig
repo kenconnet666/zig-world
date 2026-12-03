@@ -97,6 +97,27 @@ pub fn generate(init: std.process.Init) !void {
             for (lb[r[0] .. r[1] + 1]) |*v| v.* |= pictographic_bit;
         }
     }
+    // Emoji_Presentation：默认按表情显示的字（分段时定显示样式用），合并相邻的范围
+    var emoji_presentation: std.ArrayList([2]u32) = .empty;
+    defer emoji_presentation.deinit(a);
+    {
+        const bytes = try ucd.readFile(init, "third_party/unicode/emoji-data.txt");
+        defer a.free(bytes);
+        var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
+        while (lines.next()) |line| {
+            const f = ucd.Fields.of(line);
+            if (f.len < 2 or !std.mem.eql(u8, f.items[1], "Emoji_Presentation")) continue;
+            const r = try ucd.range(f.items[0]);
+            if (emoji_presentation.items.len > 0 and emoji_presentation.items[emoji_presentation.items.len - 1][1] + 1 == r[0]) {
+                emoji_presentation.items[emoji_presentation.items.len - 1][1] = r[1];
+            } else try emoji_presentation.append(a, r);
+        }
+    }
+    std.mem.sort([2]u32, emoji_presentation.items, {}, struct {
+        fn lt(_: void, x: [2]u32, y: [2]u32) bool {
+            return x[0] < y[0];
+        }
+    }.lt);
     var brackets: std.ArrayList([3]u32) = .empty;
     defer brackets.deinit(a);
     {
@@ -125,6 +146,11 @@ pub fn generate(init: std.process.Init) !void {
     for (brackets.items, 0..) |b, i| {
         if (i % 8 == 0) try w.writeAll("\n    ");
         try w.print(".{{0x{X},0x{X},{d}}},", .{ b[0], b[1], b[2] });
+    }
+    try w.writeAll("\n};\n/// Emoji_Presentation 的范围（含两端）；按起点排好序\npub const emoji_presentation = [_][2]u21{");
+    for (emoji_presentation.items, 0..) |r, i| {
+        if (i % 8 == 0) try w.writeAll("\n    ");
+        try w.print(".{{0x{X},0x{X}}},", .{ r[0], r[1] });
     }
     try w.writeAll("\n};\n");
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = "src/text/unicode/segment_data.zig", .data = output.written() });

@@ -80,6 +80,18 @@ pub fn resolveParagraph(gpa: Allocator, classes: []const Class, codepoints: ?[]c
     return para;
 }
 
+pub const Bracket = struct { pair: u21, open: bool };
+
+/// 成对括号（Bidi_Paired_Bracket）：配对的码点和是不是开括号；不是括号返回 null
+pub fn pairedBracket(cp: u21) ?Bracket {
+    const i = std.sort.binarySearch([3]u21, &data.brackets, cp, struct {
+        fn cmp(key: u21, e: [3]u21) std.math.Order {
+            return std.math.order(key, e[0]);
+        }
+    }.cmp) orelse return null;
+    return .{ .pair = data.brackets[i][1], .open = data.brackets[i][2] == 1 };
+}
+
 /// 整段文字：按 P1 在段落分隔符后切段，每段各自算层级（auto 时每段各自定方向）
 pub fn resolve(gpa: Allocator, classes: []const Class, codepoints: ?[]const u21, direction: Direction, levels: []u8) Allocator.Error!void {
     var start: usize = 0;
@@ -383,14 +395,6 @@ const Resolver = struct {
         };
     }
 
-    fn bracketInfo(cp: u21) ?struct { pair: u21, open: bool } {
-        const i = std.sort.binarySearch([3]u21, &data.brackets, cp, struct {
-            fn cmp(key: u21, e: [3]u21) std.math.Order {
-                return std.math.order(key, e[0]);
-            }
-        }.cmp) orelse return null;
-        return .{ .pair = data.brackets[i][1], .open = data.brackets[i][2] == 1 };
-    }
 
     /// N0：成对括号取括号内强方向 / 前文方向（BD16 找配对）
     fn brackets(r: *Resolver, idx: []const u32, cps: []const u21, level: u8, sos: Class) Allocator.Error!void {
@@ -403,7 +407,7 @@ const Resolver = struct {
         var depth: usize = 0;
         for (idx, 0..) |i, p| {
             if (t[i] != .ON) continue;
-            const info = bracketInfo(cps[i]) orelse continue;
+            const info = pairedBracket(cps[i]) orelse continue;
             if (info.open) {
                 if (depth == max_bracket_stack) break;
                 stack[depth] = .{ .closer = canonicalBracket(info.pair), .pos = @intCast(p) };

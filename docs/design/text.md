@@ -76,6 +76,12 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 | 2026-12-02 墨水范围补 sbix / CBDT（选 strike 同 HarfBuzz）、可变字体按套了 gvar 的轮廓点算；MVAR 调整上下空；glyf 展开成点再画，支持按点对齐的复合字形和缩放的偏移 | 6392 | 1 | 154 |
 | 2026-12-02 布局表加载时的结构检查（同 HarfBuzz 的 sanitize），T4 完成 | 6393 | 0 | 154 |
 
+T5（2026-12-02）：`zig build test-segment` 跑 Unicode 18.0 的对照用例，BidiTest 770241 条、BidiCharacterTest 91707 条、LineBreakTest 19346 条全部通过。
+双向（`unicode/bidi.zig`）和换行（`unicode/line_break.zig`，UAX #14 第 57 版）自己按规范写（自己定的：参考库里没有跟上
+新版 UAX #14 的实现，ICU4X 是编译规则表的做法不好对照）；换行在 UTF-8 上流式迭代、不分配内存。分段（`itemize.zig`）按双向层级、脚本
+（Common / Inherited 跟随、括号配对，同 ICU 的 UScriptRun）、字体（回退链里第一个有这个字的，同 Chrome）、显示样式（UTS #51）切段，按逻辑顺序给出；
+按行的 L1 / L2 重排留到换行之后（T6 的段落排版）。
+
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）
 用 `zig c++ -O2 -DHB_NO_MT` 编成临时工具（约 25 秒；加 `-DHB_DEBUG_APPLY=8` 还能看到每层嵌套查找），不进仓库。
