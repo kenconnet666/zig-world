@@ -19,7 +19,7 @@ const bidi = text.unicode.bidi;
 const LineBreaks = text.unicode.line_break.LineBreaks;
 const TextStyle = arrange.TextStyle;
 
-/// 用哪条回退链：界面字体的四档字重、等宽、四档字重的斜体（等宽的斜体用等宽链、画的时候倾斜）
+/// 用哪条回退链：界面字体的五档字重、等宽、五档字重的斜体（等宽的斜体用等宽链、画的时候倾斜）。顺序和 init 里登记链的顺序一致
 const Slot = enum(u4) {
     regular,
     medium,
@@ -30,16 +30,20 @@ const Slot = enum(u4) {
     medium_italic,
     semibold_italic,
     bold_italic,
+    light,
+    light_italic,
 
     fn of(style: TextStyle) Slot {
         if (style.family == .mono) return .mono;
         const css: u16 = switch (style.weight) {
+            .light => 300,
             .unset, .regular => 400,
             .medium => 500,
             .semibold => 600,
             .bold => 700,
         };
         return switch (text.uiWeight(css)) {
+            .light => if (style.italic) .light_italic else .light,
             .regular => if (style.italic) .regular_italic else .regular,
             .medium => if (style.italic) .medium_italic else .medium,
             .semibold => if (style.italic) .semibold_italic else .semibold,
@@ -133,7 +137,7 @@ pub const ShapedText = struct {
         var chains: [@typeInfo(Slot).@"enum".field_names.len]text.Chain = undefined;
         var made: usize = 0;
         errdefer for (chains[0..made]) |*c| c.deinit(gpa);
-        inline for (.{ text.uiChain(.regular), text.uiChain(.medium), text.uiChain(.semibold), text.uiChain(.bold), &text.default_mono_chain, text.uiItalicChain(.regular), text.uiItalicChain(.medium), text.uiItalicChain(.semibold), text.uiItalicChain(.bold) }, 0..) |entries, i| {
+        inline for (.{ text.uiChain(.regular), text.uiChain(.medium), text.uiChain(.semibold), text.uiChain(.bold), &text.default_mono_chain, text.uiItalicChain(.regular), text.uiItalicChain(.medium), text.uiItalicChain(.semibold), text.uiItalicChain(.bold), text.uiChain(.light), text.uiItalicChain(.light) }, 0..) |entries, i| {
             chains[i] = try library.addChain(gpa, entries, resolver);
             made += 1;
         }

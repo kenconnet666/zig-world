@@ -90,7 +90,8 @@ pub const Overflow = enum(u4) { unset, visible, clip, scroll_x, scroll_y, scroll
 
 /// 字号档；code 是相对档：父级字号的 0.9 倍（等宽字体的字面显得大，代码比周围的文字略小，同 vue-tsx-pro 代码块的 0.9em）
 pub const TextSize = enum(u4) { unset, xs, sm, md, lg, xl, xxl, xxxl, code };
-pub const Weight = enum(u4) { unset, regular, medium, semibold, bold };
+/// 字重（同 vue-tsx-pro fontWeights）：light 300、regular 400（对面叫 normal）、medium 500、semibold 600、bold 700
+pub const Weight = enum(u4) { unset, light, regular, medium, semibold, bold };
 pub const Family = enum(u4) { unset, ui, mono };
 /// 行高（同 vue-tsx-pro lineHeights）：none 1 图标、单行徽标，tight 1.25 单行控件、标题，snug 1.375 紧凑的多行，normal 1.5 正文，relaxed 1.75 长文
 pub const LineHeight = enum(u4) { unset, none, tight, snug, normal, relaxed };

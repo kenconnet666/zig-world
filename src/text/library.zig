@@ -64,13 +64,15 @@ pub const Chain = struct {
 pub const Presentation = enum { text, emoji };
 
 /// 界面文字的字重档：系统的静态字体只有这几种文件的组合
-pub const UiWeight = enum { regular, medium, semibold, bold };
+pub const UiWeight = enum { light, regular, medium, semibold, bold };
 
 /// CSS 字重（100～900）→ 用哪一档。Chrome 在 Windows 上由 DirectWrite 在每个家族里取最接近的字重、一样近取粗的
 /// （2026-12-01 用 CDP 的 CSS.getPlatformFontsForNode 量过 vue-tsx-pro 文档站）：
 /// Segoe UI 有 400 / 600 / 700、雅黑 UI 有 400 / 700，所以 500 是 Segoe UI Semibold + 雅黑 UI 常规体，
 /// 600 是 Segoe UI Semibold + 雅黑 UI 粗体，700 是两边的粗体
+/// Segoe UI Light 300、雅黑 UI Light 290：小于 400 的字重取不大于它的里最接近的（CSS 字重匹配），300 就是两边的 Light
 pub fn uiWeight(css: u16) UiWeight {
+    if (css < 350) return .light;
     if (css < 450) return .regular;
     if (css < 550) return .medium;
     if (css < 650) return .semibold;
@@ -82,6 +84,7 @@ pub fn uiWeight(css: u16) UiWeight {
 /// system-ui 是静态的 Segoe UI（不是 Segoe UI Variable），中文回退到微软雅黑 UI；前两项按字重换文件，后面的共用
 pub fn uiChain(w: UiWeight) []const ChainEntry {
     return switch (w) {
+        .light => &(.{ ChainEntry{ .file = "segoeuil.ttf" }, ChainEntry{ .file = "msyhl.ttc", .family = "Microsoft YaHei UI Light" } } ++ ui_chain_rest),
         .regular => &default_ui_chain,
         .medium => &(.{ ChainEntry{ .file = "seguisb.ttf" }, ChainEntry{ .file = "msyh.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
         .semibold => &(.{ ChainEntry{ .file = "seguisb.ttf" }, ChainEntry{ .file = "msyhbd.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
@@ -93,6 +96,7 @@ pub fn uiChain(w: UiWeight) []const ChainEntry {
 /// 后面的字体（中文等）没有斜体，和正体共用、画的时候倾斜（同 Chrome 的合成斜体）
 pub fn uiItalicChain(w: UiWeight) []const ChainEntry {
     return switch (w) {
+        .light => &(.{ ChainEntry{ .file = "seguili.ttf" }, ChainEntry{ .file = "msyhl.ttc", .family = "Microsoft YaHei UI Light" } } ++ ui_chain_rest),
         .regular => &(.{ChainEntry{ .file = "segoeuii.ttf" }} ++ default_ui_chain[1..].*),
         .medium => &(.{ ChainEntry{ .file = "seguisbi.ttf" }, ChainEntry{ .file = "msyh.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
         .semibold => &(.{ ChainEntry{ .file = "seguisbi.ttf" }, ChainEntry{ .file = "msyhbd.ttc", .family = "Microsoft YaHei UI" } } ++ ui_chain_rest),
@@ -348,4 +352,7 @@ test "字体库：同一个文件 + 族名只登记一次；打不开的字体�
     try t.expectEqual(null, lib.face(missing));
     const wrong_family = try lib.add("C:\\Windows\\Fonts\\msyh.ttc", "Not A Family");
     try t.expectEqual(null, lib.face(wrong_family));
+    // 细体：雅黑的细体集里按族名挑出 UI 那一个
+    const light = try lib.add("C:\\Windows\\Fonts\\msyhl.ttc", "Microsoft YaHei UI Light");
+    try t.expect(lib.face(light) != null);
 }

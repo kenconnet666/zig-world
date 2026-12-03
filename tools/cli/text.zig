@@ -10,8 +10,8 @@ pub const name = "text";
 pub const summary = "文字：界面字体的回退链、每个字选到哪个字体和字形、量一段文字的宽高";
 pub const commands = .{ Fonts, Glyph, Measure };
 
-/// 哪条回退链：界面字体的三档字重（同文字后端按字重选的）、等宽
-const Chain = enum { ui, medium, semibold, bold, mono };
+/// 哪条回退链：界面字体的各档字重（同文字后端按字重选的；ui 是常规）、等宽
+const Chain = enum { ui, light, medium, semibold, bold, mono };
 
 /// 系统字体 + 字体库 + 一条回退链
 const Fonts_ = struct {
@@ -24,6 +24,7 @@ const Fonts_ = struct {
         s.library = .init(c.gpa, c.io);
         s.chain = try s.library.addChain(c.gpa, switch (which) {
             .ui => text.uiChain(.regular),
+            .light => text.uiChain(.light),
             .medium => text.uiChain(.medium),
             .semibold => text.uiChain(.semibold),
             .bold => text.uiChain(.bold),

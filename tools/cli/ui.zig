@@ -746,6 +746,7 @@ const Scene = struct {
         try put(&out, a, "line-height", "{d}px", .{px(ts.size * ts.line_height, k)});
         try out.put(a, "font-family", if (ts.family == .mono) "mono" else "ui");
         try put(&out, a, "font-weight", "{d}", .{@as(u32, switch (ts.weight) {
+            .light => 300,
             .unset, .regular => 400,
             .medium => 500,
             .semibold => 600,
