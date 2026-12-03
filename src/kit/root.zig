@@ -19,6 +19,8 @@ pub const virtual_list = @import("data/virtual_list.zig");
 pub const tree = @import("data/tree.zig");
 /// 树的状态（展开、选中、勾选、加载中的 key）：调用方持有
 pub const TreeState = tree.TreeState;
+/// 树里移动节点的目标（放到哪个节点下的第几位）
+pub const TreeMoveTarget = tree.MoveTarget;
 pub const data_table = @import("data/data_table.zig");
 pub const property_grid = @import("data/property_grid.zig");
 pub const text = @import("base/text.zig");
@@ -142,7 +144,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, select_create, select_create_end, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary, range_min, range_max, chart_label_separator, chart_item_separator, file_drop_hint, window_minimize, window_maximize, window_restore, theme_label, theme_system, theme_light, theme_dark, link_new_window, link_open, link_copy, tab_add, tab_list, tab_moved, tab_scroll_previous, tab_scroll_next, password_show };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, select_create, select_create_end, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, tree_moved, tree_moved_root, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary, range_min, range_max, chart_label_separator, chart_item_separator, file_drop_hint, window_minimize, window_maximize, window_restore, theme_label, theme_system, theme_light, theme_dark, link_new_window, link_open, link_copy, tab_add, tab_list, tab_moved, tab_scroll_previous, tab_scroll_next, password_show };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -213,6 +215,8 @@ pub const zh_cn: Lang = .init(.{
     .indicator_dot = "有新消息",
     .tree_empty = "暂无数据",
     .tree_no_match = "没有匹配的节点",
+    .tree_moved = "{0}移到{1}下第 {2} 位",
+    .tree_moved_root = "{0}移到第一层第 {1} 位",
     .color_area = "饱和度与明度",
     .color_saturation_prefix = "饱和度 ",
     .color_brightness_prefix = "%，明度 ",
@@ -327,6 +331,8 @@ pub const en_us: Lang = .init(.{
     .indicator_dot = "New",
     .tree_empty = "No data",
     .tree_no_match = "No matching items",
+    .tree_moved = "{0} moved into {1}, position {2}",
+    .tree_moved_root = "{0} moved to the top level, position {1}",
     .color_area = "Saturation and brightness",
     .color_saturation_prefix = "Saturation ",
     .color_brightness_prefix = "%, brightness ",

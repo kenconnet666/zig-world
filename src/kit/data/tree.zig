@@ -8,6 +8,7 @@
 //!       pub fn icon(e: *const Entry, expanded: bool) ?*const ui.Vector { ... }       // 可选
 //!       pub fn hasChildren(e: *const Entry) bool { ... }    // 可选：子节点还没取回来也能展开（按需加载）
 //!       pub fn disabled(e: *const Entry) bool { ... }       // 可选：能经过、展开，不能选中
+//!       pub fn canDrop(e: *const Entry, to: kit.TreeMoveTarget) bool { ... }   // 可选：移动时能不能放到这里
 //!   };
 //!   var t = g.tree(Entry, Files, "项目文件", &files, &app.tree, .{ .selection = .single });
 //!   defer t.end();                                          // 不写循环时 end 按默认样子建各行
@@ -26,13 +27,17 @@
 //!   check_strictly 时父子不联动。
 //! - 过滤：留下文字包含它的节点和它们的上级（上级展开），匹配的加粗；清空后回到原来的展开状态。
 //! - 虚拟滚动：行高按上一帧量出来的（第一帧估 32px），只建可见范围前后各 3 行，前后各一块占位；高度写 raw.max_height_px。
+//! - 移动节点（reorderable，同对面 onMove）：按住一项移出 4px 就是拖（拖着的变淡），指针在一项的上四分之一放在它前面、下四分之一放在后面（画一条线）、
+//!   中间放进它里面（描一圈品牌色），放不下的地方（自己和子孙里、canDrop 说不行的）不显示落点；拖到上下边缘自动滚动，在收起的节点里停 0.6 秒展开它。
+//!   键盘：Alt + ↑↓ 在同级里挪，Alt + → 放进上一个同级的最后（展开它），Alt + ← 移到父节点后面。松手（或按键）那一帧 `t.moved` 报告
+//!   移到哪个节点下的第几位（按移走之后的同级算），调用方改数据；读屏念“X 移到 Y 下第 N 位”。
 //! 外观同对面：行是列表行（悬停浅底、选中品牌色浅底和文字、有焦点时当前项浅底、不可用变淡），上下各留 1px；
 //! 每层缩进 1.25em；箭头 1.5em 见方、次要色、展开时转 90°；勾选框同 Checkbox。
 //!
 //! 和 vue-tsx-pro 的不同：取数据的函数放在一个编译期的命名空间里；自定义内容是迭代器里的行作用域（不是 renderItem）；
 //! 按需加载是报告要加载的节点（`t.load`），调用方取回后放进数据，不是返回 Promise；点击、展开在下一帧生效。
-//! 未做（记下）：拖动和 Alt + 方向键移动节点（onMove / moveNode / canDrop）、拼音匹配、
-//! 读屏的层级和位置（aria-level / setsize / posinset，内核的读屏属性还没有）、从右到左。
+//! 移动是报告（`t.moved`），数据由调用方改（对面还有生成新数组的 moveNode：这边数据结构是调用方自己的）。
+//! 未做（记下）：拼音匹配、从右到左。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -60,7 +65,18 @@ pub const Part = enum {
     /// 文字部分（自定义内容写在这里）
     label,
     label_text,
+    /// 拖动时放在一项前面 / 后面的落点线
+    drop_line,
+    /// 移动后给读屏念的话（看不见）
+    announce,
     pub const component = "tree";
+};
+
+/// 移动的目标：放到 parent（null 是第一层）下的第 index 位（从 0 数，按移走之后的同级算；last 是最后）
+pub const MoveTarget = struct {
+    parent: ?[]const u8,
+    index: usize,
+    pub const last = std.math.maxInt(usize);
 };
 
 pub const Selection = enum { none, single, multiple };
@@ -84,6 +100,8 @@ pub const Own = struct {
     loading: ?bool = null,
     /// 没有节点时的说明；默认“暂无数据”（过滤时“没有匹配的节点”）
     empty_text: ?[]const u8 = null,
+    /// 能拖动节点（或按 Alt + 方向键）改变层级和顺序：这一帧的移动在 t.moved，调用方改数据
+    reorderable: ?bool = null,
 };
 
 pub const docs = .{
@@ -95,6 +113,7 @@ pub const docs = .{
     .expand_all = "全部展开、不能收起（服务端搜索的结果）；不改 TreeState.expanded，关掉后回到原来的展开状态",
     .loading = "整棵树还没取回来：显示几行骨架",
     .empty_text = "没有节点时的说明；默认“暂无数据”（过滤时“没有匹配的节点”）",
+    .reorderable = "能拖动节点（或 Alt + 方向键）改变层级与顺序；松手那一帧 t.moved 报告移到哪个节点下的第几位，调用方改数据；取数据的命名空间里的 canDrop 可以拒绝某些落点",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .label } } };
@@ -146,6 +165,15 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 占满剩余宽度，一行放不下时省略
         .label = .{ .layout = .{ .direction = .row, .align_items = .center, .grow = .on, .min_width = .none } },
         .label_text = .{ .text = .{ .wrap = .off, .truncate = .on } },
+        // 落点线：贴在一项的上边或下边（压在两行之间），从文字的缩进处到结束边，2px 品牌色（同对面 dropLine）
+        .drop_line = .{
+            .layout = .{ .position = .absolute, .inset = .{ .left = .none, .right = .none } },
+            .look = .{ .background = .accent, .radius = .{ .all = .full } },
+            .a11y = .{ .hidden = .on },
+            .input = .{ .passthrough = .on },
+            .raw = .{ .height_px = 2 },
+        },
+        .announce = .{ .layout = .{ .position = .absolute, .overflow = .clip }, .a11y = .{ .live = .polite }, .raw = .{ .width_px = 0, .height_px = 0 } },
     },
 };
 
@@ -226,6 +254,21 @@ const Internal = struct {
     typed: [32]u8 = undefined,
     typed_len: u8 = 0,
     typed_at: f64 = -10,
+    /// 正在拖的节点（key 的散列，0 是没有）和上一帧的落点
+    dragging: u64 = 0,
+    drop: ?Spot = null,
+    /// 在收起的节点里停着：哪个节点、从什么时候开始（停够 0.6 秒展开它）
+    hover_expand: u64 = 0,
+    hover_since: f64 = 0,
+    /// 最近一次移动给读屏念的话
+    announce: [256]u8 = undefined,
+    announce_len: usize = 0,
+};
+
+/// 拖动的落点：放在哪一项（key 的散列）的前面、后面或里面
+const Spot = struct {
+    hash: u64,
+    zone: enum { before, after, inside },
 };
 
 fn hashKey(key: []const u8) u64 {
@@ -260,6 +303,10 @@ pub fn Tree(comptime T: type, comptime A: type) type {
         const has_icon = @hasDecl(A, "icon");
         const has_lazy = @hasDecl(A, "hasChildren");
         const has_disabled = @hasDecl(A, "disabled");
+        const has_can_drop = @hasDecl(A, "canDrop");
+
+        /// 一次移动：把 node（key）移到 target
+        pub const Move = struct { node: *const T, key: []const u8, target: MoveTarget };
 
         pub const Row = struct {
             node: *const T,
@@ -297,9 +344,18 @@ pub fn Tree(comptime T: type, comptime A: type) type {
         picked: ?*const T = null,
         /// 这一帧双击行或按 Enter 打开的节点，建完各行后读取
         activated: ?*const T = null,
+        /// 这一帧的移动（reorderable：拖动松手、Alt + 方向键），调用方按它改数据；在建完各行（end）之后看
+        moved: ?Move = null,
         /// 这一帧改了状态（结构变了）：再出一帧
         dirty: bool = false,
         row_px: f32 = 0,
+        /// 第一层共有几个节点（不管过滤）：读屏念移到第几位时夹住
+        items_len: usize = 0,
+        /// 拖着的节点在 rows 里的下标（拖动中）；这一帧指针下的落点
+        drag_index: ?usize = null,
+        spot_now: ?Spot = null,
+        /// 拖动松手的那一帧：松开时的点击不算
+        suppress_click: bool = false,
 
         fn gpa(s: *const Self) std.mem.Allocator {
             return s.g.core.gpa;
@@ -459,6 +515,87 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             }
         }
 
+        // ─── 移动节点 ───
+
+        fn rowIndex(s: *const Self, hash: u64) ?usize {
+            for (s.rows, 0..) |r, i| if (r.hash == hash) return i;
+            return null;
+        }
+
+        fn sameParent(a: ?u32, b: ?u32) bool {
+            if (a) |x| return b != null and b.? == x;
+            return b == null;
+        }
+
+        /// 第 i 行是不是第 ancestor 行自己或它的子孙（看得见的行里，祖先总是看得见的）
+        fn isWithin(s: *const Self, i: usize, ancestor: usize) bool {
+            var at: ?usize = i;
+            while (at) |a| : (at = if (s.rows[a].parent) |p| p else null) if (a == ancestor) return true;
+            return false;
+        }
+
+        /// 落点换算成移动的目标（按移走之后的同级算）；放不下（自己和子孙里、canDrop 说不行）时 null
+        fn targetOf(s: *const Self, moving: usize, spot: Spot) ?MoveTarget {
+            const ri = s.rowIndex(spot.hash) orelse return null;
+            if (s.isWithin(ri, moving)) return null;
+            const row = s.rows[ri];
+            const mv = s.rows[moving];
+            var target: MoveTarget = undefined;
+            if (spot.zone == .inside) {
+                target = .{ .parent = row.key, .index = MoveTarget.last };
+            } else {
+                const offset: usize = if (spot.zone == .before) row.position - 1 else row.position;
+                // 同一层里从前面移过来：移走之后，后面的都往前挪了一位
+                const shift: usize = if (sameParent(mv.parent, row.parent) and mv.position <= offset) 1 else 0;
+                target = .{ .parent = if (row.parent) |p| s.rows[p].key else null, .index = offset - shift };
+            }
+            if (has_can_drop and !A.canDrop(mv.node, target)) return null;
+            return target;
+        }
+
+        /// 报告移动，并告诉读屏移到了哪里
+        fn emitMove(s: *Self, moving: usize, target: MoveTarget) void {
+            const g = s.g;
+            const r = s.rows[moving];
+            s.moved = .{ .node = r.node, .key = r.key, .target = target };
+            const parent: ?usize = if (target.parent) |pk| s.rowIndex(hashKey(pk)) else null;
+            // 移走之后的同级个数：同一层里移动时要去掉自己
+            const total: usize = if (parent) |p| (if (childrenOf(s.rows[p].node)) |c| c.len else 0) else s.items_len;
+            const same = if (parent) |p| r.parent != null and r.parent.? == p else r.parent == null;
+            const position = g.fmt("{d}", .{@min(target.index, total -| @intFromBool(same)) + 1});
+            const text = if (parent) |p|
+                g.tf(.tree_moved, &.{ A.label(r.node), A.label(s.rows[p].node), position })
+            else
+                g.tf(.tree_moved_root, &.{ A.label(r.node), position });
+            s.in.announce_len = @min(text.len, s.in.announce.len);
+            @memcpy(s.in.announce[0..s.in.announce_len], text[0..s.in.announce_len]);
+            s.dirty = true;
+        }
+
+        /// Alt + ↑↓ 在同级里挪一位，Alt + → 放进上一个同级的最后（展开它，移过去之后还看得见），Alt + ← 移到父节点后面
+        fn moveByKey(s: *Self) void {
+            const in = &s.g.core.input;
+            const cur = s.active orelse return;
+            const r = s.rows[cur];
+            const parent_key: ?[]const u8 = if (r.parent) |p| s.rows[p].key else null;
+            const set_size = if (r.parent) |p| s.rows[p].visible_children else s.root_count;
+            var target: ?MoveTarget = null;
+            if (in.arrow[1] < 0) {
+                if (r.position > 1) target = .{ .parent = parent_key, .index = r.position - 2 };
+            } else if (in.arrow[1] > 0) {
+                if (r.position < set_size) target = .{ .parent = parent_key, .index = r.position };
+            } else if (in.arrow[0] > 0) {
+                for (s.rows) |x| if (sameParent(x.parent, r.parent) and x.position + 1 == r.position) {
+                    target = .{ .parent = x.key, .index = MoveTarget.last };
+                    s.state.expanded.put(s.gpa(), x.key);
+                    break;
+                };
+            } else if (in.arrow[0] < 0) {
+                if (r.parent) |p| target = .{ .parent = if (s.rows[p].parent) |pp| s.rows[pp].key else null, .index = s.rows[p].position };
+            }
+            if (target) |t| if (!has_can_drop or A.canDrop(r.node, t)) s.emitMove(cur, t);
+        }
+
         // ─── 键盘 ───
 
         fn moveActive(s: *Self, to: usize) void {
@@ -483,6 +620,11 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             const in = &s.g.core.input;
             const n = s.rows.len;
             if (n == 0) return;
+            // Alt 按着：方向键是移动节点（内核在 Alt 按着时不移焦点）
+            if (in.alt and (s.m.reorderable orelse false)) {
+                if (in.arrow[0] != 0 or in.arrow[1] != 0) s.moveByKey();
+                return;
+            }
             const cur = s.active orelse 0;
             if (in.arrow[1] != 0) {
                 s.moveActive(if (in.arrow[1] > 0) @min(cur + 1, n - 1) else cur -| 1);
@@ -551,10 +693,26 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             item: ui.El(Component),
             label: ui.El(Component),
             mark: usize,
+            /// 拖动的落点在这一项前面 / 后面时画线
+            drop: ?@FieldType(Spot, "zone") = null,
 
             pub fn end(r: RowScope) void {
                 if (r.s.g.core.nodes.items.len == r.mark) r.label.leaf(.label_text, A.label(r.node));
                 r.label.close();
+                // 放在前面 / 后面：从文字的缩进处画一条线，压在两行之间（最后一个孩子：出现、消失不影响前面兄弟的 id）
+                if (r.drop) |z| if (z != .inside) {
+                    const indent = r.s.m.indent orelse 1.25;
+                    var line: ui.KitDiv = .{ .raw = .{ .margin_left_em = @as(f32, @floatFromInt(r.depth)) * indent + 1.75 } };
+                    if (z == .before) {
+                        line.layout.inset = .{ .left = .none, .right = .none, .top = .none };
+                        line.raw.translate_px = .{ 0, -1 };
+                    } else {
+                        line.layout.inset = .{ .left = .none, .right = .none, .bottom = .none };
+                        line.raw.translate_px = .{ 0, 1 };
+                    }
+                    _ = r.s.g.core.key(0xD7_0B);
+                    r.item.leafWith(.drop_line, "", &line);
+                };
                 r.item.close();
                 r.row.close();
             }
@@ -606,8 +764,37 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 d.look.opacity = .disabled;
                 d.input.cursor = .not_allowed;
             }
+            // 拖动：拖着的变淡；指针在这一行时按上一帧的位置算落点（上四分之一前面、下四分之一后面、中间里面）
+            var zone: ?@FieldType(Spot, "zone") = null;
+            if (s.drag_index) |mi| {
+                if (mi == i) d.look.opacity = .muted;
+                if (g.core.lastRect(row.id())) |rect| {
+                    const py = g.core.input.pointer[1];
+                    if (rect[3] > 0 and py >= rect[1] and py < rect[1] + rect[3]) {
+                        const ratio = (py - rect[1]) / rect[3];
+                        const spot: Spot = .{ .hash = r.hash, .zone = if (ratio < 0.25) .before else if (ratio > 0.75) .after else .inside };
+                        if (s.targetOf(mi, spot) != null) {
+                            s.spot_now = spot;
+                            zone = spot.zone;
+                        }
+                    }
+                }
+            }
+            if (zone == .inside) {
+                d.look.ring = .accent;
+                d.look.ring_place = .within;
+            }
             const item = row.childWith(.item, A.label(r.node), &d);
             item.setDisabled(disabled);
+            // 按住一项移出 4px 就是拖（同对面 threshold: 4）
+            if ((s.m.reorderable orelse false) and s.in.dragging == 0 and g.core.input.pressed == item.id()) {
+                const ip = g.core.input;
+                const limit = 4 * g.core.media.scale;
+                if (@abs(ip.pointer[0] - ip.press_point[0]) > limit or @abs(ip.pointer[1] - ip.press_point[1]) > limit) {
+                    s.in.dragging = r.hash;
+                    s.dirty = true;
+                }
+            }
             if (r.depth > 0) item.leafWith(.indent, "", &.{ .raw = .{ .width_em = @as(f32, @floatFromInt(r.depth)) * (s.m.indent orelse 1.25) } });
             const toggle = item.childWith(.toggle, "", &.{ .input = .{ .cursor = if (r.expandable) .pointer else .unset }, .a11y = .{ .hidden = .on } });
             if (r.loading) {
@@ -630,7 +817,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
 
             // 上一帧的点击（节点的 id 按 key 算，滚动、增删都不变）
             const clicked = g.core.input.clicked;
-            if (clicked != 0) {
+            if (clicked != 0 and !s.suppress_click) {
                 if (clicked == toggle_id and r.expandable) {
                     s.in.active = r.hash;
                     s.setExpanded(i, !r.expanded);
@@ -643,7 +830,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                     if (!disabled and g.input().click_count == 2) s.activated = r.node;
                 }
             }
-            return .{ .s = s, .i = i, .node = r.node, .depth = r.depth, .expanded = r.expanded, .selected = selected, .checked = checked, .active = active, .row = row, .item = item, .label = label, .mark = g.core.nodes.items.len };
+            return .{ .s = s, .i = i, .node = r.node, .depth = r.depth, .expanded = r.expanded, .selected = selected, .checked = checked, .active = active, .row = row, .item = item, .label = label, .mark = g.core.nodes.items.len, .drop = zone };
         }
 
         pub fn end(s: *Self) void {
@@ -654,10 +841,104 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 _ = g.core.key(0xAF7E);
                 s.el.leafWith(.spacer, "", &.{ .raw = .{ .height_px = @as(f32, @floatFromInt(after)) * s.row_px / g.core.media.scale } });
             }
+            if (s.in.dragging != 0) s.dragFrame();
+            if (s.in.announce_len > 0) {
+                _ = g.core.key(0xA77);
+                s.el.leaf(.announce, s.in.announce[0..s.in.announce_len]);
+            }
             if (s.dirty) g.core.wakeAt(g.core.input.time);
             s.el.close();
         }
+
+        /// 拖动中每帧：记下落点（松手时用）、拖到上下边缘自动滚动、在收起的节点里停 0.6 秒展开它
+        fn dragFrame(s: *Self) void {
+            const g = s.g;
+            const core = &g.core;
+            const now = core.input.time;
+            s.in.drop = s.spot_now;
+            if (core.lastRect(s.el.id())) |rect| {
+                const py = core.input.pointer[1];
+                const edge = 32 * core.media.scale;
+                if (py < rect[1] + edge) core.scrollBy(s.el.id(), 0, -12 * core.media.scale) else if (py > rect[1] + rect[3] - edge) core.scrollBy(s.el.id(), 0, 12 * core.media.scale);
+            }
+            const hover: ?usize = if (s.spot_now) |sp| (if (sp.zone == .inside) s.rowIndex(sp.hash) else null) else null;
+            const collapsed: ?usize = if (hover) |hi| (if (s.rows[hi].expandable and !s.rows[hi].expanded) hi else null) else null;
+            if (collapsed) |hi| {
+                if (s.in.hover_expand != s.rows[hi].hash) {
+                    s.in.hover_expand = s.rows[hi].hash;
+                    s.in.hover_since = now;
+                } else if (now - s.in.hover_since >= 0.6) {
+                    s.setExpanded(hi, true);
+                    s.in.hover_expand = 0;
+                }
+            } else s.in.hover_expand = 0;
+            core.wakeAt(now + 1.0 / 60.0);
+        }
     };
+}
+
+/// 生成移动之后的新数据（同对面 moveNode）：E 有 key / children / withChildren(node, children) T。
+/// 只复制改动路径上的节点和切片，其余共用；新的切片从 a 分配（调用方用 arena，旧数据留到 arena 释放）。
+/// 找不到节点或目标父节点时返回 null。
+///
+///   if (t.moved) |mv| if (try kit.tree.moveNode(Section, Sections, arena, app.sections, mv.key, mv.target)) |next| app.sections = next;
+pub fn moveNode(comptime T: type, comptime E: type, a: std.mem.Allocator, items: []const T, key: []const u8, target: MoveTarget) !?[]const T {
+    const Ops = struct {
+        /// 去掉 key 这个节点：找到了返回新切片并写进 out，没找到原样返回
+        fn remove(al: std.mem.Allocator, list: []const T, k: []const u8, out: *?T) ![]const T {
+            for (list, 0..) |*n, i| {
+                if (std.mem.eql(u8, E.key(n), k)) {
+                    out.* = n.*;
+                    const next = try al.alloc(T, list.len - 1);
+                    @memcpy(next[0..i], list[0..i]);
+                    @memcpy(next[i..], list[i + 1 ..]);
+                    return next;
+                }
+                if (E.children(n)) |kids| {
+                    const nk = try remove(al, kids, k, out);
+                    if (out.* != null) return try replaced(al, list, i, E.withChildren(n, nk));
+                }
+            }
+            return list;
+        }
+
+        /// 把 node 放进 parent 的子节点的第 index 位（夹在末尾）；没找到 parent 时 done 不变
+        fn insert(al: std.mem.Allocator, list: []const T, parent: []const u8, index: usize, node: T, done: *bool) ![]const T {
+            for (list, 0..) |*n, i| {
+                if (std.mem.eql(u8, E.key(n), parent)) {
+                    done.* = true;
+                    return try replaced(al, list, i, E.withChildren(n, try insertAt(al, E.children(n) orelse &.{}, index, node)));
+                }
+                if (E.children(n)) |kids| {
+                    const nk = try insert(al, kids, parent, index, node, done);
+                    if (done.*) return try replaced(al, list, i, E.withChildren(n, nk));
+                }
+            }
+            return list;
+        }
+
+        fn insertAt(al: std.mem.Allocator, list: []const T, index: usize, node: T) ![]const T {
+            const at = @min(index, list.len);
+            const next = try al.alloc(T, list.len + 1);
+            @memcpy(next[0..at], list[0..at]);
+            next[at] = node;
+            @memcpy(next[at + 1 ..], list[at..]);
+            return next;
+        }
+
+        fn replaced(al: std.mem.Allocator, list: []const T, i: usize, node: T) ![]const T {
+            const next = try al.dupe(T, list);
+            next[i] = node;
+            return next;
+        }
+    };
+    var node: ?T = null;
+    const without = try Ops.remove(a, items, key, &node);
+    const moving = node orelse return null;
+    const parent = target.parent orelse return try Ops.insertAt(a, without, target.index, moving);
+    var done = false;
+    const next = try Ops.insert(a, without, parent, target.index, moving, &done);
+    return if (done) next else null;
 }
 
 pub fn tree(g: *Gui, comptime T: type, comptime A: type, label: []const u8, items: []const T, state: *TreeState, o: Props) Tree(T, A) {
@@ -668,6 +949,18 @@ pub fn tree(g: *Gui, comptime T: type, comptime A: type, label: []const u8, item
     const in = g.state(Internal, el.id() ^ 0x7ee5, .{});
     var s: S = .{ .g = g, .el = el, .state = state, .in = in, .m = m, .rows = &.{} };
     if (!(m.loading orelse false)) s.flatten(items);
+    s.items_len = items.len;
+    // 拖动：松手那一帧按上一帧的落点报告移动（松开时的点击不算）；拖着时记下它在哪一行
+    if (in.dragging != 0) {
+        if (g.core.input.pressed == 0) {
+            if (in.drop) |spot| if (s.rowIndex(in.dragging)) |mi| if (s.targetOf(mi, spot)) |target| s.emitMove(mi, target);
+            in.dragging = 0;
+            in.drop = null;
+            in.hover_expand = 0;
+            s.suppress_click = true;
+            s.dirty = true;
+        } else s.drag_index = s.rowIndex(in.dragging);
+    }
     const scale = g.core.media.scale;
     s.row_px = if (in.row_h > 0) in.row_h else 32 * scale;
 
@@ -761,6 +1054,17 @@ const TestData = struct {
         var t = g.tree(Node, Acc, "地区", d.items, &d.state, d.o);
         t.end();
         d.opened = t.activated;
+    }
+};
+
+/// 移动的测试：记下最近一次移动（key、目标父节点、位置）
+const MoveData = struct {
+    state: TreeState = .{},
+    moved: ?struct { key: []const u8, parent: ?[]const u8, index: usize } = null,
+    fn build(g: *Gui, d: *@This()) void {
+        var t = g.tree(Node, Acc, "地区", &sample, &d.state, .{ .reorderable = true, .raw = .{ .max_height_px = 300 } });
+        t.end();
+        if (t.moved) |mv| d.moved = .{ .key = mv.key, .parent = mv.target.parent, .index = mv.target.index };
     }
 };
 
@@ -892,6 +1196,127 @@ test "树：勾选父子联动、半选；过滤留下匹配的和上级、匹�
     d.o.filter = "xyz";
     try h.frame();
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "empty", .part = "description", .text = "没有匹配的节点" }));
+}
+
+test "树移动：Alt + ↓ 同级里往后挪、Alt + → 放进上一个同级的最后（展开它）、Alt + ← 移到父节点后面；读屏念移到哪里" {
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: MoveData = .{};
+    defer d.state.deinit(t.allocator);
+    d.state.expanded.put(t.allocator, "east");
+    var h = ui.Harness(Gui, *MoveData).init(&g, &d, MoveData.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    // 行：east、sh、zj、south；焦点到树上、↓ 到 sh
+    try h.press(.tab);
+    try h.press(.down);
+    try h.press(.alt_down);
+    try t.expectEqualStrings("sh", d.moved.?.key);
+    try t.expectEqualStrings("east", d.moved.?.parent.?);
+    try t.expectEqual(@as(usize, 1), d.moved.?.index);
+    try h.frame();
+    _ = try h.get(.{ .component = "tree", .part = "announce", .text = "sh移到east下第 2 位" });
+    // zj 的上一个同级是 sh：放进 sh 的最后，sh 展开
+    try h.press(.down);
+    try h.press(.alt_right);
+    try t.expectEqualStrings("zj", d.moved.?.key);
+    try t.expectEqualStrings("sh", d.moved.?.parent.?);
+    try t.expectEqual(MoveTarget.last, d.moved.?.index);
+    try t.expect(d.state.expanded.has("sh"));
+    // zj 的父节点是 east（第一层第 1 位）：Alt + ← 移到 east 后面
+    try h.press(.alt_left);
+    try t.expect(d.moved.?.parent == null);
+    try t.expectEqual(@as(usize, 1), d.moved.?.index);
+    try h.frame();
+    _ = try h.get(.{ .component = "tree", .part = "announce", .text = "zj移到第一层第 2 位" });
+}
+
+test "树移动：拖动一项到另一项的下半部是放在后面、中间是放进里面（描品牌色圈）；拖到自己的子孙上不放；松手不算点击" {
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: MoveData = .{};
+    defer d.state.deinit(t.allocator);
+    d.state.expanded.put(t.allocator, "east");
+    var h = ui.Harness(Gui, *MoveData).init(&g, &d, MoveData.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    try h.frame();
+    const sh = try h.get(.{ .component = "tree", .part = "item", .text = "sh" });
+    const south = try h.get(.{ .component = "tree", .part = "item", .text = "south" });
+    // 按住 sh、拖到 south 的下四分之一：落点线，松手放在 south 后面（第一层第 2 位）
+    h.pointer.x = sh.box.x + 40;
+    h.pointer.y = sh.box.y + sh.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.y = south.box.y + south.box.h * 0.9;
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "tree", .part = "drop_line" }));
+    h.pointer.down = false;
+    try h.frame();
+    try t.expectEqualStrings("sh", d.moved.?.key);
+    try t.expect(d.moved.?.parent == null);
+    try t.expectEqual(@as(usize, 2), d.moved.?.index);
+    try t.expectEqual(@as(usize, 0), d.state.selected.count());
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "tree", .part = "drop_line" }));
+    // 按住 east、拖到 south 中间：放进 south（它描品牌色圈）；拖到自己的子孙 zj 上没有落点
+    d.moved = null;
+    const east = try h.get(.{ .component = "tree", .part = "item", .text = "east" });
+    const zj = try h.get(.{ .component = "tree", .part = "item", .text = "zj" });
+    h.pointer.x = east.box.x + 40;
+    h.pointer.y = east.box.y + east.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.y = zj.box.y + zj.box.h / 2;
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(ui.Color.unset, (try h.get(.{ .component = "tree", .part = "item", .text = "zj" })).node.props.look.ring);
+    h.pointer.y = south.box.y + south.box.h / 2;
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(ui.Color.accent, (try h.get(.{ .component = "tree", .part = "item", .text = "south" })).node.props.look.ring);
+    h.pointer.down = false;
+    try h.frame();
+    try t.expectEqualStrings("east", d.moved.?.key);
+    try t.expectEqualStrings("south", d.moved.?.parent.?);
+    try t.expectEqual(MoveTarget.last, d.moved.?.index);
+}
+
+test "树移动：moveNode 生成新数据：同级里挪、放进别的节点、移到第一层；没动的子树共用" {
+    const Edit = struct {
+        pub fn key(n: *const Node) []const u8 {
+            return n.name;
+        }
+        pub fn children(n: *const Node) ?[]const Node {
+            return n.children;
+        }
+        pub fn withChildren(n: *const Node, kids: []const Node) Node {
+            var out = n.*;
+            out.children = kids;
+            return out;
+        }
+    };
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // sh 挪到 east 下第 2 位：east 的子节点变成 zj、sh；south 没动（共用）
+    const a1 = (try moveNode(Node, Edit, a, &sample, "sh", .{ .parent = "east", .index = 1 })).?;
+    try t.expectEqualStrings("zj", a1[0].children.?[0].name);
+    try t.expectEqualStrings("sh", a1[0].children.?[1].name);
+    try t.expectEqual(sample[1].children.?.ptr, a1[1].children.?.ptr);
+    // hz 放进 south 的最后
+    const a2 = (try moveNode(Node, Edit, a, a1, "hz", .{ .parent = "south", .index = MoveTarget.last })).?;
+    try t.expectEqualStrings("hz", a2[1].children.?[1].name);
+    try t.expectEqual(@as(usize, 1), a2[0].children.?[0].children.?.len);
+    // zj 移到第一层最前面
+    const a3 = (try moveNode(Node, Edit, a, a2, "zj", .{ .parent = null, .index = 0 })).?;
+    try t.expectEqualStrings("zj", a3[0].name);
+    try t.expectEqual(@as(usize, 3), a3.len);
+    // 找不到节点或目标
+    try t.expect((try moveNode(Node, Edit, a, a3, "没有", .{ .parent = null, .index = 0 })) == null);
+    try t.expect((try moveNode(Node, Edit, a, a3, "sh", .{ .parent = "没有", .index = 0 })) == null);
 }
 
 test "树：虚拟滚动只建看得见的行，前后是占位" {
