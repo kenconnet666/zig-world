@@ -21,7 +21,7 @@
 //! 下移 0.2em 对着第一行、和文字间距 sm。标记和图标是装饰，读屏念“列表，几项”。
 //!
 //! 和 vue-tsx-pro 的不同：项是作用域里依次写的（`item` / `text`），不靠上下文传图标；图标的颜色写 icon_tone
-//!（对面是 propsIcon.tone）；没有 reversed。
+//!（对面是 propsIcon.tone）；reversed 没写 start 时按上一帧的项数开始数（项数变了再画一帧）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -56,6 +56,8 @@ pub const Own = struct {
     icon_tone: ?icon_mod.Tone = null,
     /// 有序列表的第一个编号（同 ol 的 start）
     start: ?u32 = null,
+    /// 有序列表倒序编号（同 ol 的 reversed）：从 start（没写时是项数）往下数
+    reversed: ?bool = null,
 };
 
 pub const docs = .{
@@ -63,7 +65,8 @@ pub const docs = .{
     .gap = "项与项之间的间距，默认 xs；每项是一段话时用 md",
     .icon = "用图标代替圆点（功能清单的对勾），项的 icon 可以逐项覆盖；有序列表里不用",
     .icon_tone = "图标的色调（success 的对勾、muted 的减号），项的 icon_tone 可以逐项覆盖",
-    .start = "有序列表的第一个编号，默认 1（接着上一个列表编号）",
+    .start = "有序列表的第一个编号，默认 1（接着上一个列表编号）；reversed 时默认是项数",
+    .reversed = "有序列表倒序编号（同 ol 的 reversed：最新的在前、排行榜），从 start 往下数",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{.role} } };
@@ -115,7 +118,12 @@ pub const List = struct {
     ordered: bool,
     icon: ?*const ui.Vector,
     icon_tone: ?icon_mod.Tone,
-    next: u32,
+    next: i64,
+    /// 编号每项加几：倒序时是 -1
+    step: i64 = 1,
+    /// 写了几项；倒序且没写 start 时记下来（下一帧从它开始数）
+    count: u32 = 0,
+    counted: ?*u32 = null,
 
     /// 一项，内容写在返回的作用域里（`defer it.end()`）
     pub fn item(l: *List, o: ItemOptions) Item {
@@ -132,7 +140,8 @@ pub const List = struct {
             // 同浏览器的标记：编号是文字“N. ”（不换行的空格，行尾也量宽），圆点是画出来的实心圆
             if (l.ordered) mark.leaf(.marker_text, g.core.fmt("{d}.\u{a0}", .{l.next})) else mark.leaf(.dot, "");
         }
-        l.next += 1;
+        l.next += l.step;
+        l.count += 1;
         const content = row.child(.content, "");
         if (shown != null) content.patchRoot(&.{ .layout = .{ .padding = .{ .left = .none } } });
         return .{ .row = row, .content = content };
@@ -150,6 +159,11 @@ pub const List = struct {
     }
 
     pub fn end(l: List) void {
+        // 倒序且没写 start：项数变了就再画一帧（这一帧的编号是按上一帧的项数数的）
+        if (l.counted) |c| if (c.* != l.count) {
+            c.* = l.count;
+            l.g.core.wakeAt(l.g.input().time);
+        };
         l.el.close();
     }
 };
@@ -158,7 +172,16 @@ fn open(g: *Gui, o: Props, ordered: bool) List {
     const m = g.resolve(@This(), o);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     if (m.gap) |sp| el.patchRoot(&.{ .layout = .{ .gap = sp } });
-    return .{ .g = g, .el = el, .ordered = ordered, .icon = m.icon, .icon_tone = m.icon_tone, .next = m.start orelse 1 };
+    var l: List = .{ .g = g, .el = el, .ordered = ordered, .icon = m.icon, .icon_tone = m.icon_tone, .next = m.start orelse 1 };
+    if (ordered and (m.reversed orelse false)) {
+        l.step = -1;
+        if (m.start == null) {
+            const c = g.state(u32, el.id() ^ 0x8E7E_85ED, 0);
+            l.counted = c;
+            l.next = c.*;
+        }
+    }
+    return l;
 }
 
 /// 无序列表：圆点，或 icon 代替圆点
@@ -201,6 +224,13 @@ test "列表：缩进 1.5em、文字再往里 xs、项间距 xs；嵌套的列�
                 ol.text("乙");
             }
             {
+                var rv = g.orderedList(.{ .reversed = true });
+                defer rv.end();
+                rv.text("丙");
+                rv.text("丁");
+                rv.text("戊");
+            }
+            {
                 var ok = g.list(.{ .icon = &kit.lucide.check, .icon_tone = .success, .size = .sm, .gap = .sm });
                 defer ok.end();
                 ok.text("不限项目");
@@ -233,6 +263,11 @@ test "列表：缩进 1.5em、文字再往里 xs、项间距 xs；嵌套的列�
     const ol_root = try h.get(.{ .component = "list", .part = "root", .nth = 2 });
     try testing.expectApproxEqAbs(ol_root.box.x + 21, four.box.x + four.box.w, 0.6);
     _ = try h.get(.{ .component = "list", .part = "marker_text", .text = "5.\u{a0}" });
+    // 倒序：从项数往下数（3. 2. 1.），项数按上一帧算：第二帧起对
+    try h.frame();
+    const marks = try h.all(.{ .component = "list", .part = "marker_text" });
+    try testing.expectEqualStrings("3.\u{a0}", marks[marks.len - 3].node.text);
+    try testing.expectEqualStrings("1.\u{a0}", marks[marks.len - 1].node.text);
     try testing.expectEqual(ui.Toggle.on, (try h.get(.{ .component = "list", .part = "marker" })).node.props.a11y.hidden);
     // 图标列表：sm 13px：图标 13、下移 2.6、文字在图标后 13 + 6.5（对面 333.5 - 314）
     const icons = try h.all(.{ .component = "icon" });
