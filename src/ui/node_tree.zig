@@ -132,6 +132,8 @@ pub const Input = struct {
     shift: bool = false,
     /// Alt 和这一帧的方向键一起按着（标签页 Alt + ←→ 挪位置；这时内核不按方向键移焦点）
     alt: bool = false,
+    /// 这一帧在它上面松开了中键的可交互节点（0 是没有）：标签页中键关闭
+    middle_clicked: u64 = 0,
     /// 这一帧按的带 Ctrl / Alt 的字母、数字键（快捷键：命令面板的 Ctrl+K），用 `Core.hotkey` 问
     hotkeys: []const Hotkey = &.{},
     /// 同一目标上的指针连击次数（1 单击、2 双击、3 三击；键盘和读屏激活是 0）：输入框双击选词、三击全选

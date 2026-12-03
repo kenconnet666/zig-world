@@ -13,7 +13,7 @@
 //!
 //! 键盘同对面：标签之间用方向键移动（横排左右、竖排上下，到头绕回），Home / End 到两端，整组一个 Tab 位置（当前标签）；
 //! activation automatic（默认）时焦点移到哪个标签就切换到哪个，manual 时只移焦点、按 Enter / 空格才切换。
-//! 可关闭的标签：末尾一个圆形关闭按钮（只给指针用，读屏隐藏、不进 Tab 顺序），标签上按 Delete 也关闭；
+//! 可关闭的标签：末尾一个圆形关闭按钮（只给指针用，读屏隐藏、不进 Tab 顺序），标签上按 Delete、鼠标中键点也关闭；
 //! 关掉的是当前标签时选它后面（没有时前面）的一个，焦点在它上面时也跟过去。
 //! 外观同对面：line 样式当前标签下方一条 2px 的品牌色线、压在整行 1px 的分隔线上（横排时分隔线画在包着列表和按钮的那一行上，标签少也铺满）；
 //! soft 样式像分段控件（浅色底里当前标签是表面色加阴影）；标签文字中等字重、未选中是次要色、悬停和选中是正文色，
@@ -24,7 +24,7 @@
 //! `t.allMenu()` 在标签栏右边放“全部标签页”菜单（按显示的顺序，选了就切换）。
 //! reorderable：拖动标签越过别的标签的中线就换位（按住移出 4px 才算拖，拖着的变淡），焦点在标签上按 Alt + ←→（竖排 ↑↓）挪一位并念新位置；
 //! 这一帧挪动的在 `t.moved`（标签按值给 key，挪了 id、焦点不变）。
-//! 未做（记下）：切换时下划线滑过去的动画、中键关闭（输入还没有中键）、放不下时的滚动按钮和渐隐、
+//! 未做（记下）：切换时下划线滑过去的动画、放不下时的滚动按钮和渐隐、
 //! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
@@ -243,9 +243,10 @@ pub fn Tabs(comptime T: type) type {
                 t.value.* = v;
                 r.changed = true;
             }
-            // Delete 关闭（同对面 aria-keyshortcuts Delete）
-            if (o.closable and !o.disabled and in.focused == r.id) {
-                for (in.edits) |e| if (e.key == .delete) {
+            // Delete 关闭（同对面 aria-keyshortcuts Delete）、鼠标中键关闭（同浏览器的标签页）
+            if (o.closable and !o.disabled) {
+                if (in.middle_clicked == r.id) t.closed = v;
+                if (in.focused == r.id) for (in.edits) |e| if (e.key == .delete) {
                     t.closed = v;
                 };
             }
@@ -581,5 +582,10 @@ test "标签页：可关闭的标签点关闭按钮或按 Delete 关闭；关掉
     try t.expectEqual(@as(usize, 2), items.len);
     try t.expectEqual(ui.Tri.yes, items[1].node.props.a11y.checked);
     try h.click(.{ .component = "menu", .part = "item", .text = "工作台" });
+    try t.expectEqual(@as(u8, 0), d.tab);
+    // 中键关闭（不是当前标签：当前的不变）
+    try h.frame();
+    try h.middleClick(.{ .component = "tabs", .part = "tab", .text = "报表" });
+    try t.expect(!d.open[3]);
     try t.expectEqual(@as(u8, 0), d.tab);
 }

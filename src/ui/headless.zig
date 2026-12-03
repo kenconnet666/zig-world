@@ -168,6 +168,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             h.pointer.was_down = h.pointer.down;
             h.pointer.scroll = 0;
             h.pointer.context = false;
+            h.pointer.middle = false;
             h.pointer.scroll_x = 0;
             h.pointer.pinch = null;
             h.core().reduced_motion = h.options.reduced_motion;
@@ -288,6 +289,14 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
             const f = try h.get(q);
             h.pointer.x, h.pointer.y = f.center();
             h.pointer.context = true;
+            try h.frame();
+        }
+
+        /// 在节点上点中键（松开时触发，同浏览器的 auxclick）
+        pub fn middleClick(h: *Self, q: Query) !void {
+            const f = try h.get(q);
+            h.pointer.x, h.pointer.y = f.center();
+            h.pointer.middle = true;
             try h.frame();
         }
 

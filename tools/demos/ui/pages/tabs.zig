@@ -2,12 +2,12 @@
 //!
 //! 和对面故意不同（记下）：作用域写法（`g.tabs` 返回作用域，标签、面板是它的方法），值是任意类型；
 //! 订单列表用简单的行（对面是 ItemList）。
-//! 暂时不同（等组件做好再补）：多页签一节放不下时还没有滚动按钮，中键不关闭；下划线的滑动动画。
+//! 暂时不同（等组件做好再补）：多页签一节放不下时还没有滚动按钮；下划线的滑动动画。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
 pub fn render(g: *kit.Gui) void {
-    site.example(g, "多页签：关闭、新建、拖动与全部标签页", "标签写了 `closable` 就有关闭按钮（不进 Tab 顺序，焦点在标签上时按 Delete 也关）；这一帧关掉的在 `t.closed`，调用方移除它，关掉的是当前标签时选它后面的一个，焦点跟过去。`t.add()` 在标签栏末尾放“新建标签页”，点了返回 true；`t.allMenu()` 在右边放“全部标签页”的菜单。`reorderable` 让标签能拖动排序（键盘：Alt + ← →），这一帧挪动的在 `t.moved`，调用方按它重排。", @import("tabs/workspace.zig"));
+    site.example(g, "多页签：关闭、新建、拖动与全部标签页", "标签写了 `closable` 就有关闭按钮（不进 Tab 顺序，焦点在标签上时按 Delete，鼠标中键也关）；这一帧关掉的在 `t.closed`，调用方移除它，关掉的是当前标签时选它后面的一个，焦点跟过去。`t.add()` 在标签栏末尾放“新建标签页”，点了返回 true；`t.allMenu()` 在右边放“全部标签页”的菜单。`reorderable` 让标签能拖动排序（键盘：Alt + ← →），这一帧挪动的在 `t.moved`，调用方按它重排。", @import("tabs/workspace.zig"));
     {
         const cols = site.columns(g);
         defer cols.end();

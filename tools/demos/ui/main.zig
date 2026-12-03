@@ -409,6 +409,7 @@ pub fn main(init: std.process.Init) !void {
         pointer.scroll_x = 0;
         pointer.pinch = null;
         pointer.context = false;
+        pointer.middle = false;
         typed.clearRetainingCapacity();
         edits.clearRetainingCapacity();
         pasted.clearRetainingCapacity();
@@ -548,6 +549,12 @@ pub fn main(init: std.process.Init) !void {
                     // 松开右键：弹右键菜单
                     .right => if (!b.pressed) {
                         pointer.context = true;
+                        pointer.x = b.x;
+                        pointer.y = b.y;
+                    },
+                    // 松开中键：标签页中键关闭
+                    .middle => if (!b.pressed) {
+                        pointer.middle = true;
                         pointer.x = b.x;
                         pointer.y = b.y;
                     },
