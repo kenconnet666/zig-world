@@ -1,11 +1,94 @@
 //! zw gpu：显卡能力、Windows 文档窗口的进程资源采样（不开窗口）。
 const std = @import("std");
 const gpu = @import("gpu").vulkan;
+const platform = @import("platform");
 const Ctx = @import("main.zig").Ctx;
 
 pub const name = "gpu";
 pub const summary = "显卡和 Vulkan 设备：型号、驱动、显存、可选功能、验证层";
-pub const commands = .{ Info, Usage };
+pub const commands = .{ Info, Usage, Hold };
+
+/// 分阶段建显卡这一套，停住等另一个进程量（zw gpu usage <PID>）：看每一步占多少内存、显存
+const Hold = struct {
+    pub const name = "hold";
+    pub const summary = "按阶段建显卡这一套（驱动库 → 实例 → 设备 → 窗口 → 交换链 → 每帧清屏呈现）后停住，用 zw gpu usage 量每一步的占用";
+    pub const Stage = enum { loader, instance, device, window, swapchain, present };
+    pub const Args = struct {
+        stage: Stage = .present,
+        seconds: f64 = 30,
+        images: u32 = 3,
+        bindless_images: u32 = 1 << 16,
+        storage_images: u32 = 1 << 14,
+        width: u32 = 900,
+        height: u32 = 720,
+        immediate: bool = false,
+    };
+    pub const positional = .{"stage"};
+    pub const docs = .{
+        .stage = "停在哪一步：loader 只加载 vulkan-1.dll、instance 建实例、device 建设备（含 bindless 表、显存分配器）、window 再开窗口、swapchain 再建交换链、present 再每个垂直同步清屏呈现",
+        .seconds = "停多久（秒）",
+        .images = "交换链至少几张图（默认 3）",
+        .bindless_images = "bindless 表的采样图像槽数（默认 65536）",
+        .storage_images = "bindless 表的存储图像槽数（默认 16384）",
+        .width = "窗口宽（逻辑像素，同文档站默认 900）",
+        .height = "窗口高（逻辑像素，同文档站默认 720）",
+        .immediate = "不等垂直同步呈现（对照用）",
+    };
+
+    pub fn run(c: *Ctx, a: Args) !void {
+        try c.out.print("PID {d}, stage {t}\n", .{ std.os.windows.GetCurrentProcessId(), a.stage });
+        try c.out.flush();
+        const lib = try gpu.Library.open();
+        defer lib.close();
+        if (a.stage == .loader) return wait(c, a.seconds);
+        if (a.stage == .instance) {
+            const base = try gpu.vk.loadBase(lib.getInstanceProcAddr);
+            const app: gpu.vk.ApplicationInfo = .{ .p_application_name = "zw", .application_version = 1, .p_engine_name = "zig-world", .engine_version = 1, .api_version = gpu.vk.api_version_1_4 };
+            var instance: gpu.vk.Instance = .null_handle;
+            try gpu.check(base.createInstance(&.{ .p_application_info = &app }, null, &instance), "vkCreateInstance");
+            const ivk = try gpu.vk.loadInstance(instance, lib.getInstanceProcAddr);
+            defer ivk.destroyInstance(instance, null);
+            return wait(c, a.seconds);
+        }
+        var dev: gpu.Device = undefined;
+        try dev.init(c.gpa, c.io, .{ .app_name = "zw", .validation = false, .bindless = .{ .sampled_images = a.bindless_images, .storage_images = a.storage_images } });
+        defer dev.deinit();
+        if (a.stage == .device) return wait(c, a.seconds);
+        const w = try platform.Window.create(c.gpa, .{ .title = "zw gpu hold", .logical_width = a.width, .logical_height = a.height, .background = .{ 255, 255, 255 } });
+        defer w.destroy();
+        if (a.stage == .window) return pump(c, w, a.seconds);
+        var sc = try gpu.Swapchain.initWith(&dev, w.raw(), w.size(), .{ .min_images = a.images, .present = if (a.immediate) .immediate else .vsync });
+        defer sc.deinit(&dev);
+        try c.out.print("swapchain {d}x{d}, {d} images, {t}\n", .{ sc.extent.width, sc.extent.height, sc.image_count, sc.mode });
+        try c.out.flush();
+        if (a.stage == .swapchain) return pump(c, w, a.seconds);
+        var frames = try gpu.FrameLoop.init(&dev);
+        defer frames.deinit(&dev);
+        const start = std.Io.Clock.awake.now(c.io);
+        while (true) {
+            for (w.poll()) |e| if (e == .close_requested) return;
+            if (@as(f64, @floatFromInt(start.untilNow(c.io, .awake).nanoseconds)) / 1e9 >= a.seconds) return;
+            if (try frames.begin(&dev, &sc, w.size())) |begun| {
+                var f = begun;
+                f.beginRendering(.{ 1, 1, 1, 1 });
+                try frames.end(&dev, &sc, &f);
+            } else platform.waitEvents(16 * std.time.ns_per_ms);
+        }
+    }
+
+    fn wait(c: *Ctx, seconds: f64) !void {
+        try c.io.sleep(.fromNanoseconds(@intFromFloat(seconds * std.time.ns_per_s)), .awake);
+    }
+
+    /// 窗口开着、不呈现：只处理消息
+    fn pump(c: *Ctx, w: *platform.Window, seconds: f64) !void {
+        const start = std.Io.Clock.awake.now(c.io);
+        while (@as(f64, @floatFromInt(start.untilNow(c.io, .awake).nanoseconds)) / 1e9 < seconds) {
+            for (w.poll()) |e| if (e == .close_requested) return;
+            platform.waitEvents(100 * std.time.ns_per_ms);
+        }
+    }
+};
 
 const Info = struct {
     pub const name = "info";

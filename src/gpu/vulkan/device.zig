@@ -82,6 +82,8 @@ pub const Options = struct {
     /// 管线缓存文件（驱动编好的着色器，下次启动直接用）；null 不存盘。内存归调用方，要活得比设备久。
     /// 一般放 `%LOCALAPPDATA%\zig-world\cache\vk-pipelines.bin`
     pipeline_cache: ?[]const u8 = null,
+    /// bindless 表的容量（描述符堆按它开）；只画二维界面时可以开小
+    bindless: bindless.Bindless.Capacity = .{},
 };
 
 /// 必需的设备扩展（核心 1.4 以外）
@@ -191,7 +193,7 @@ pub const Device = struct {
         };
         errdefer self.dvk.destroyDevice(self.device, null);
         self.dvk.getDeviceQueue(self.device, pick.family, 0, &self.queue);
-        self.bindless = try .init(gpa, io, self.device, &self.dvk, .{});
+        self.bindless = try .init(gpa, io, self.device, &self.dvk, options.bindless);
         errdefer self.bindless.deinit();
         const range: vk.PushConstantRange = .{ .stage_flags = vk.ShaderStageFlags.all, .offset = 0, .size = push_constant_bytes };
         try check(self.dvk.createPipelineLayout(self.device, &.{ .set_layout_count = 1, .p_set_layouts = @ptrCast(&self.bindless.set_layout), .push_constant_range_count = 1, .p_push_constant_ranges = @ptrCast(&range) }, null, &self.pipeline_layout), "vkCreatePipelineLayout");

@@ -33,8 +33,17 @@ pub const Swapchain = struct {
     mode: vk.PresentModeKHR = .fifo,
     /// 尺寸变了或交换链过期：下一帧开始前重建
     stale: bool = false,
+    /// 至少要几张图（不少于表面要求的）：3 张让 CPU 不等显示；2 张少一张图的显存（1800×1440 是 9.9 MiB），但呈现要排队时 CPU 会等
+    min_images: u32 = 3,
+
+    pub const Options = struct { present: PresentMode = .vsync, min_images: u32 = 3 };
 
     pub fn init(dev: *const Device, window: platform.RawWindow, initial_size: platform.PhysicalSize, present: PresentMode) Error!Swapchain {
+        return initWith(dev, window, initial_size, .{ .present = present });
+    }
+
+    pub fn initWith(dev: *const Device, window: platform.RawWindow, initial_size: platform.PhysicalSize, o: Options) Error!Swapchain {
+        const present = o.present;
         const w = window.windows;
         var surface: vk.SurfaceKHR = .null_handle;
         try check(dev.ivk.createWin32SurfaceKHR.?(dev.instance, &.{ .hinstance = w.hinstance, .hwnd = w.hwnd }, null, &surface), "vkCreateWin32SurfaceKHR");
@@ -45,7 +54,7 @@ pub const Swapchain = struct {
             log.err("queue family cannot present to this window", .{});
             return error.NoSuitableDevice;
         }
-        var sc: Swapchain = .{ .surface = surface, .present = present };
+        var sc: Swapchain = .{ .surface = surface, .present = present, .min_images = o.min_images };
         try sc.rebuild(dev, initial_size);
         return sc;
     }
@@ -103,7 +112,7 @@ pub const Swapchain = struct {
             .immediate => if (has(modes[0..mcount], .immediate)) .immediate else .fifo,
         };
         dev.waitIdle();
-        var count = @max(caps.min_image_count + 1, 3);
+        var count = @max(caps.min_image_count, self.min_images);
         if (caps.max_image_count > 0) count = @min(count, caps.max_image_count);
         count = @min(count, max_images);
         const old = self.handle;
