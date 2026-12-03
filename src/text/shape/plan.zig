@@ -15,6 +15,7 @@ const GlyphFlags = @import("info.zig").GlyphFlags;
 const ot_tags = @import("ot_tags.zig");
 const shapers = @import("../shapers/root.zig");
 const aat = @import("../aat/root.zig");
+const accel = @import("../layout/accel.zig");
 
 pub const max_bits = 8;
 pub const max_value: u32 = (1 << max_bits) - 1;
@@ -107,6 +108,8 @@ pub const Plan = struct {
     script: ?Tag,
     features: std.ArrayList(FeatureMap) = .empty,
     lookups: [2]std.ArrayList(LookupMap) = .{ .empty, .empty },
+    /// 和 lookups 一一对应的加速数据（展开的子表和覆盖摘要）
+    accels: [2][]accel.Lookup = .{ &.{}, &.{} },
     stages: [2]std.ArrayList(Stage) = .{ .empty, .empty },
     global_mask: u32 = 0,
     chosen_script: [2]Tag = .{ 0, 0 },
@@ -158,6 +161,15 @@ pub const Plan = struct {
         var plan: Plan = .{ .gpa = gpa, .shaper = shaper, .direction = props.direction, .script = props.script, .apply_morx = apply_morx };
         errdefer plan.deinit();
         try b.compile(&plan);
+        // 每个查找的加速数据（展开扩展、覆盖摘要）
+        inline for (.{ Table.gsub, Table.gpos }, .{ accel.Table.gsub, accel.Table.gpos }) |t, at| {
+            const maps = plan.lookups[@intFromEnum(t)].items;
+            const list = try gpa.alloc(accel.Lookup, maps.len);
+            @memset(list, .{});
+            plan.accels[@intFromEnum(t)] = list;
+            const lt = if (t == .gsub) font.gsub else font.gpos;
+            for (maps, list) |m, *a| a.* = try accel.build(gpa, at, lt.lookup(m.index));
+        }
         if (apply_morx) plan.aat_chain_flags = try aat.compileMap(gpa, font.aat, props.language, user_features);
         plan.decide(font, b.shaper);
         if (shaper.data_create) |f| try f(&plan, font);
@@ -167,6 +179,10 @@ pub const Plan = struct {
     pub fn deinit(p: *Plan) void {
         p.features.deinit(p.gpa);
         for (&p.lookups) |*l| l.deinit(p.gpa);
+        for (p.accels) |list| {
+            for (list) |*a| a.deinit(p.gpa);
+            p.gpa.free(list);
+        }
         for (&p.stages) |*s| s.deinit(p.gpa);
         p.data.deinit(p.gpa);
         if (p.apply_morx) aat.map.free(p.gpa, p.aat_chain_flags);

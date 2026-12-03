@@ -17,6 +17,7 @@ const plan_mod = @import("../shape/plan.zig");
 const Plan = plan_mod.Plan;
 const Table = plan_mod.Table;
 const gsub = @import("gsub.zig");
+const accel = @import("accel.zig");
 const gpos = @import("gpos.zig");
 
 pub const max_nesting_level = 64;
@@ -832,7 +833,7 @@ pub fn applyTable(plan: *const Plan, font: *const Font, buf: *Buffer, table: Tab
             ctx.auto_zwnj = lm.auto_zwnj;
             ctx.random = lm.random;
             ctx.per_syllable = lm.per_syllable;
-            try applyString(&ctx, lt.lookup(lm.index));
+            try applyString(&ctx, lt.lookup(lm.index), &plan.accels[@intFromEnum(table)][i]);
             if (buf.trace) |t| t.f(t.ctx, buf, @tagName(table), lm.index);
         }
         if (stage.pause) |p| _ = try p(plan, font, buf);
@@ -843,10 +844,21 @@ pub fn applyTable(plan: *const Plan, font: *const Font, buf: *Buffer, table: Tab
 pub fn applySynthesized(font: *const Font, buf: *Buffer, lookup: []const u8, mask: u32) Allocator.Error!void {
     var ctx: Context = .{ .table = .gsub, .font = font, .buf = buf, .layout = .{}, .gdef = &font.gdef, .direction = buf.direction };
     ctx.setLookupMask(mask);
-    try applyString(&ctx, .init(lookup));
+    try applyString(&ctx, .init(lookup), null);
 }
 
-fn applyString(ctx: *Context, l: c.Lookup) Allocator.Error!void {
+/// 按加速数据在当前位置应用一个查找：子表已展开扩展，字形不在子表的摘要里就不解析它
+fn applyAccel(ctx: *Context, a: *const accel.Lookup) Allocator.Error!bool {
+    const g = ctx.buf.cur(0).codepoint;
+    for (a.subtables) |s| {
+        if (!s.digest.mayHave(g)) continue;
+        if (try ctx.applySubtable(s.kind, s.data)) return true;
+        if (!ctx.buf.successful) return false;
+    }
+    return false;
+}
+
+fn applyString(ctx: *Context, l: c.Lookup, a: ?*const accel.Lookup) Allocator.Error!void {
     const b = ctx.buf;
     if (b.len == 0 or ctx.lookup_mask == 0) return;
     // 每遍都记走一遍缓冲区的工作量（跳过字形很便宜，所以除以 16）
@@ -855,15 +867,18 @@ fn applyString(ctx: *Context, l: c.Lookup) Allocator.Error!void {
     if (!isReverse(ctx, l)) {
         if (ctx.table == .gsub) b.clearOutput();
         b.idx = 0;
-        try applyForward(ctx, l);
+        try applyForward(ctx, l, a);
         if (ctx.table == .gsub) _ = try b.sync();
     } else {
         std.debug.assert(!b.have_output);
         b.idx = b.len - 1;
         while (true) {
             const cur = b.cur(0).*;
-            if (cur.mask & ctx.lookup_mask != 0 and ctx.checkGlyphProperty(cur, ctx.lookup_props))
-                _ = try ctx.applyLookup(l);
+            if (cur.mask & ctx.lookup_mask != 0 and ctx.checkGlyphProperty(cur, ctx.lookup_props)) {
+                if (a) |acc| {
+                    if (acc.digest.mayHave(cur.codepoint)) _ = try applyAccel(ctx, acc);
+                } else _ = try ctx.applyLookup(l);
+            }
             // 反向查找不移动游标
             if (b.idx == 0 or !b.successful) break;
             b.idx -= 1;
@@ -871,14 +886,20 @@ fn applyString(ctx: *Context, l: c.Lookup) Allocator.Error!void {
     }
 }
 
-fn applyForward(ctx: *Context, l: c.Lookup) Allocator.Error!void {
+fn applyForward(ctx: *Context, l: c.Lookup, a: ?*const accel.Lookup) Allocator.Error!void {
     const b = ctx.buf;
+    const digest = if (a) |acc| acc.digest else accel.Digest.full;
     while (b.successful) {
+        // 跳过不开这个特性、被查找标志忽略、不可能被覆盖的字形
         var j = b.idx;
-        while (j < b.len and !(b.info[j].mask & ctx.lookup_mask != 0 and ctx.checkGlyphProperty(b.info[j], ctx.lookup_props))) j += 1;
+        while (j < b.len) : (j += 1) {
+            const info = b.info[j];
+            if (info.mask & ctx.lookup_mask != 0 and digest.mayHave(info.codepoint) and ctx.checkGlyphProperty(info, ctx.lookup_props)) break;
+        }
         if (j > b.idx) try b.nextGlyphs(j - b.idx);
         if (b.idx >= b.len) break;
-        if (!try ctx.applyLookup(l)) try b.nextGlyph();
+        const applied = if (a) |acc| try applyAccel(ctx, acc) else try ctx.applyLookup(l);
+        if (!applied) try b.nextGlyph();
     }
 }
 
