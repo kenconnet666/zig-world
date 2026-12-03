@@ -31,7 +31,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、菜单按它的返回值开关（立即模式）；菜单项是作用域上的方法，返回这一帧执行了没有。
 //! 未做（记下）：菜单项与命令系统的集成，
-//! 包括关着时的快捷键；波纹。
+//! 包括关着时的快捷键。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -120,7 +120,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .text = .{ .line_height = .normal },
             .input = .{ .focusable = .on, .cursor = .pointer, .tab_stop = .skip },
             .a11y = .{ .role = .menuitem },
-            .motion = .{ .transition = .colors, .duration = .fast },
+            // 按下的波纹（同对面菜单项的 useRipple）；全站关掉在主题里写 menu.parts.item.motion.ripple = off
+            .motion = .{ .transition = .colors, .duration = .fast, .ripple = .on },
             .states = .{ .hover = .{ .background = .fill_hover }, .focus = .{ .ring = .accent }, .disabled = .{ .opacity = .disabled } },
         },
         .icon = icon_mod.box,
@@ -574,7 +575,9 @@ test "菜单：点触发器打开、焦点到第一项、贴着下方起始边�
     try std.testing.expectApproxEqAbs(trig.box.x, panel.box.x, 1);
     try std.testing.expectEqual(ui.Tri.yes, trig.node.props.a11y.expanded);
     try h.frame();
-    try std.testing.expectEqual((try h.get(.{ .component = "menu", .part = "item", .text = "编辑" })).id(), h.input.focused);
+    const edit = try h.get(.{ .component = "menu", .part = "item", .text = "编辑" });
+    try std.testing.expectEqual(edit.id(), h.input.focused);
+    try std.testing.expectEqual(ui.Switch.on, edit.node.props.motion.ripple);
     try h.click(.{ .component = "menu", .part = "item", .text = "编辑" });
     try std.testing.expectEqual(@as(u32, 1), d.edits);
     try h.frame(); // 关闭从下一帧开始
