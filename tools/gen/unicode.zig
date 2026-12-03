@@ -1,7 +1,9 @@
 //! 从 Unicode 18 的官方属性文件生成查询表：
 //! - `src/text/unicode/grapheme_data.zig`：扩展字素簇的属性（同一页 256 个码点，属性完全一样的页共用）；
 //! - `src/text/unicode/data.zig`：整形用的一般类别、组合类、脚本（各一张两级 u8 表，块 128 个码点、相同的块共用），
-//!   镜像字符、规范分解（一步）和组合（排好序的数组，二分查；韩文音节按算法、不进表）。
+//!   镜像字符、规范分解（一步）和组合（排好序的数组，二分查；韩文音节按算法、不进表）；
+//! - `src/text/shapers/arabic_data.zig`：阿拉伯整形器的连写类型和回退用的呈现形式；
+//! - `src/text/shapers/use_data.zig`：USE 类别（见 use.zig）。
 const std = @import("std");
 
 const Break = enum(u4) { Other, CR, LF, Control, Extend, ZWJ, Regional_Indicator, Prepend, SpacingMark, L, V, T, LV, LVT };
@@ -91,6 +93,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("grapheme: {d} pages, {d} bytes\n", .{ pages.count(), pages.count() * 256 + indices.len * (index_bits / 8) });
     try shapingData(init);
     try arabicData(init);
+    try @import("use.zig").generate(init);
 }
 
 // ───────────── 阿拉伯整形器的数据 ─────────────
@@ -280,17 +283,17 @@ fn arabicData(init: std.process.Init) !void {
 /// 一般类别：顺序同 HarfBuzz 的 hb_unicode_general_category_t（整形器按这个数值比较、拼位掩码）
 const Gc = enum(u8) { Cc, Cf, Cn, Co, Cs, Ll, Lm, Lo, Lt, Lu, Mc, Me, Mn, Nd, Nl, No, Pc, Pd, Pe, Pf, Pi, Po, Ps, Sc, Sk, Sm, So, Zl, Zp, Zs };
 
-const block = 128;
+pub const block = 128;
 
-fn readFile(init: std.process.Init, path: []const u8) ![]u8 {
+pub fn readFile(init: std.process.Init, path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(init.io, path, init.gpa, .limited(8 << 20));
 }
 
 /// 每行去掉注释、按分号切字段（去空格）
-const Fields = struct {
+pub const Fields = struct {
     items: [16][]const u8 = undefined,
     len: usize = 0,
-    fn of(line: []const u8) Fields {
+    pub fn of(line: []const u8) Fields {
         var f: Fields = .{};
         const content = line[0 .. std.mem.findScalar(u8, line, '#') orelse line.len];
         var it = std.mem.splitScalar(u8, content, ';');
@@ -303,7 +306,7 @@ const Fields = struct {
     }
 };
 
-fn range(s: []const u8) ![2]u32 {
+pub fn range(s: []const u8) ![2]u32 {
     var b = std.mem.splitSequence(u8, s, "..");
     const first = try std.fmt.parseInt(u32, b.next().?, 16);
     const last = if (b.next()) |e| try std.fmt.parseInt(u32, e, 16) else first;
@@ -311,7 +314,7 @@ fn range(s: []const u8) ![2]u32 {
 }
 
 /// 两级 u8 表：块索引（u16）+ 去重后的块
-fn emitTable(a: std.mem.Allocator, w: *std.Io.Writer, name: []const u8, values: []const u8) !usize {
+pub fn emitTable(a: std.mem.Allocator, w: *std.Io.Writer, name: []const u8, values: []const u8) !usize {
     var blocks: std.array_hash_map.Auto([block]u8, void) = .empty;
     defer blocks.deinit(a);
     var idx: std.ArrayList(u16) = .empty;

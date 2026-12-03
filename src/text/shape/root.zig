@@ -531,5 +531,4 @@ test {
     _ = plan_mod;
     _ = fallback;
     _ = @import("ot_tags.zig");
-    _ = @import("../layout/common.zig");
 }

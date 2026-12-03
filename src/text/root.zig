@@ -39,6 +39,8 @@ test {
     _ = name;
     _ = @import("font/glyph_names.zig");
     _ = shape;
+    _ = @import("layout/common.zig");
+    _ = @import("shapers/root.zig");
     _ = @import("font/glyf.zig");
     _ = library;
     _ = variation;

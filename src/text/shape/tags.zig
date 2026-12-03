@@ -34,6 +34,11 @@ pub fn script(s: []const u8) ?Tag {
     };
 }
 
+/// 运行时的四个字节 → 标签（tag 要求编译期已知）
+pub fn fromBytes(s: *const [4]u8) Tag {
+    return std.mem.readInt(u32, s, .big);
+}
+
 pub fn bytes(t: Tag) [4]u8 {
     var b: [4]u8 = undefined;
     std.mem.writeInt(u32, &b, t, .big);

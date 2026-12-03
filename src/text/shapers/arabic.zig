@@ -115,13 +115,27 @@ fn collectFeatures(b: *Builder) Allocator.Error!void {
 }
 
 fn dataCreate(p: *Plan, font: *const Font) Allocator.Error!void {
+    p.data = .{ .arabic = try planData(p, font) };
+}
+
+/// 连写用的计划数据（USE 整形器给阿拉伯式连写的脚本也用）
+pub fn planData(p: *const Plan, font: *const Font) Allocator.Error!PlanData {
     var d: PlanData = .{ .do_fallback = p.script == tag("Arab"), .has_stch = p.oneMask(tag("stch")) != 0 };
     for (features, 0..) |f, i| {
         d.masks[i] = p.oneMask(f);
         d.do_fallback = d.do_fallback and (isSyriacFeature(f) or p.needsFallback(f));
     }
     if (d.do_fallback) try buildFallback(p, font, &d);
-    p.data = .{ .arabic = d };
+    return d;
+}
+
+/// 用阿拉伯式连写的脚本（同 HarfBuzz 的 has_arabic_joining）
+pub fn hasJoining(script: ?tags.Tag) bool {
+    const s = script orelse return false;
+    return switch (s) {
+        tag("Adlm"), tag("Arab"), tag("Chrs"), tag("Rohg"), tag("Mand"), tag("Mani"), tag("Mong"), tag("Nkoo"), tag("Ougr"), tag("Phag"), tag("Phlp"), tag("Sogd"), tag("Syrc") => true,
+        else => false,
+    };
 }
 
 /// 给每个字形定连写动作（同 HarfBuzz 的 arabic_joining），并按动作加掩码
