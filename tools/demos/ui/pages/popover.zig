@@ -2,8 +2,9 @@
 //!
 //! 和对面故意不同（记下）：触发器先建、浮层按它的返回值开关（立即模式），不是把属性展开到触发器上（没有 mergeProps）；
 //! 提示里放快捷键用 `tooltipScope`。
-//! 暂时不同（等组件做好再补）：“自己算位置”一节（computePlacement 的可视化演示）；
-//! 分享链接的输入框只读（等 TextField 按对面重写）；资料卡的链接写在段落里跟着文字折行（等段落里的链接）。
+//! “自己算位置”一节用内核的 `ui.floating.computePlacement`（对面导出 computePlacement / anchorFloating / autoUpdate，
+//! 这边贴着节点定位由内核做，组件库只露出纯函数）。
+//! 暂时不同（等组件做好再补）：分享链接的输入框只读（等 TextField 按对面重写）；资料卡的链接写在段落里跟着文字折行（等段落里的链接）。
 const kit = @import("kit");
 const site = @import("../panel.zig");
 
@@ -16,6 +17,7 @@ pub fn render(g: *kit.Gui) void {
             defer col.end();
             site.example(g, "Popover", "写在触发器后面，传触发器的返回值和打开状态：点击开关、`arrow` 画箭头。打开时焦点移进去，点外面、Esc 关闭，焦点回到触发器；`p.close()` 从里面关。弹出层是 role dialog，名称默认取触发器的文字。", @import("popover/share.zig"));
             site.example(g, "Tooltip", "给图标按钮补一句用途和快捷键。指针停一会儿显示，在一排按钮上移动时不用每次都等；键盘聚焦立即显示，Esc 隐藏。提示里要放快捷键时用 `tooltipScope`，触发器自己要有名称，提示里不放可交互的内容。", @import("popover/toolbar.zig"));
+            site.example(g, "自己算位置", "定位规则是一个纯函数 `ui.floating.computePlacement`：给锚点的矩形、浮层的大小和边界，返回左上角、最后落在哪一侧、箭头的位置与可用高度，不碰节点树。想要的一侧放不下换对侧，都放不下选空间大的一侧，再沿边缘挪回边界里。贴着节点的浮层不用自己算：写 `layout.placement`，排版时内核按同一个函数放。", @import("popover/compute.zig"));
         }
         {
             const col = site.column(g);

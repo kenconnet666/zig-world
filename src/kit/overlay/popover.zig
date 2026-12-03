@@ -14,7 +14,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、弹出框按它的返回值开关和定位（立即模式），不是传给弹出框的渲染函数。
 //! 气泡确认（Popconfirm）建在它上面，把角色换成 alertdialog。
-//! 未做（记下）：面板高度按可用高度限制（fitHeight）。
+//! 没有箭头时面板最高到触发器上下更宽裕的一侧（同对面 fitHeight: !arrow），超出纵向滚动；有箭头时不限高、不裁剪。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -44,7 +44,11 @@ pub const docs = .{
 
 pub const Props = ui.PropsOf(@This());
 
-pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{ .@"true" = .{ .root = .{ .layout = .{ .arrow = .on } } } } }, .base = .{ .root = .{
+/// 没有箭头时面板限高、超出纵向滚动（同对面 fitHeight: !arrow）；有箭头时不裁剪（箭头画在面板外）
+pub const recipe: ui.Recipe(Part, Look) = .{ .variants = .{ .arrow = .{
+    .@"true" = .{ .root = .{ .layout = .{ .arrow = .on } } },
+    .@"false" = .{ .root = .{ .layout = .{ .overflow = .scroll_y } } },
+} }, .base = .{ .root = .{
     .layout = .{ .layer = .overlay, .direction = .column, .padding = .{ .all = .md } },
     // 浮起的表面（同对面 floatingStyles.surface）：面板写在触发器旁边，标题、粗体里打开时不跟着粗
     .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .lg }, .shadow = .lg, .border = .{ .width = .xxs, .color = .border } },
@@ -87,6 +91,7 @@ pub fn popover(g: *Gui, trigger: ui.Response, open: *bool, o: Props) ?Popover {
     el.anchorTo(trigger.id);
     if (m.label) |explicit| el.patchRoot(&.{ .a11y = .{ .label = explicit } });
     placement.apply(el, look.placement);
+    if (!look.arrow) placement.fitHeight(g, el, trigger.id);
     const id = el.id();
     // 刚打开：焦点移进去（按的是键盘时显示焦点环）
     if (!was_open) g.core.focusFirstIn(id);
@@ -154,6 +159,42 @@ test "弹出框：点触发器打开、贴着下方起始边、焦点进到第�
     try h.click(.{ .component = "button", .text = "筛选" });
     try std.testing.expect(!d.open);
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "popover" }));
+}
+
+test "弹出框：没有箭头时面板限高到可用空间、超出纵向滚动；有箭头时不限高" {
+    const Tall = struct {
+        open: bool = true,
+        arrow: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            const box = g.flex(.{ .raw = .{ .padding_px = .{ 20, 20, 20, 20 } } });
+            defer box.end();
+            const r = g.button("详情", .{});
+            if (g.popover(r, &d.open, .{ .arrow = d.arrow })) |p| {
+                defer p.end();
+                for (0..30) |i| {
+                    _ = g.key(i);
+                    _ = g.text("一行内容", .{});
+                }
+            }
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: Tall = .{};
+    var h = ui.Harness(Gui, *Tall).init(&g, &d, Tall.build, .{ .width = 400, .height = 300 });
+    try h.frame();
+    try h.frame();
+    const t = std.testing;
+    const panel = try h.get(.{ .component = "popover" });
+    try t.expect(panel.node.props.layout.overflow == .scroll_y);
+    // 触发器在顶上 20～52：下方 300 - 52 - 14 = 234 是最高
+    try t.expectApproxEqAbs(@as(f32, 234), panel.box.h, 1);
+    d.arrow = true;
+    try h.frame();
+    try h.frame();
+    const with_arrow = try h.get(.{ .component = "popover" });
+    try t.expect(with_arrow.node.props.raw.max_height_px == null);
+    try t.expect(with_arrow.box.h > 300);
 }
 
 test "弹出框：点里面不关、点外面关；Esc 关闭并把焦点还给触发器；里面的按钮 close 也还焦点" {
