@@ -32,7 +32,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | 漫游焦点（方向键在一组里移动） | Toolbar、ToggleGroup、Tabs、Menu、Radio 组 | `utils/dom/roving-focus.ts` |
 | 绘图节点（组件交出线段、条带、弧、虚线）：没做 | XyChart、Sparkline、TimelineChart、FlameChart、CurveField、Diagram、TrackTimeline | `charts/plot.tsx`、`charts/marks.tsx` |
 | 子树平移缩放（绘制和命中都换算）：没做 | Diagram、FlameChart | `diagram/Diagram.tsx` 的 useDiagram |
-| 静态文字可选中复制（`text.selectable` 还没实现） | Text、LogView、JsonViewer、CodeEditor | — |
+| 静态文字可选中复制（`text.selectable` 还没实现；LogView 先做了按行选中复制） | Text、LogView、JsonViewer、CodeEditor | — |
 | 宿主纹理节点、指针锁定：没做 | Viewport | 没有对应 |
 
 ## 2. 对照流程
@@ -179,7 +179,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | [ ] | Workbench（停靠工具窗口） | `patterns/Workbench.tsx` | 左右各两处、下边一处；竖条按钮；挪动、浮动、停靠；布局持久化；主内容不重建 | |
 | [ ] | Viewport（视口宿主） | 没有对应 | 渲染图输出的纹理 + 输入转发 + 指针锁定 | |
 | [ ] | Diagram（节点图） | `diagram/Diagram.tsx`、`DiagramNode.tsx`、`DiagramPortNode.tsx`、`DiagramMinimap.tsx`、`DiagramControls.tsx` | 端口连线、框选、缩放平移、小地图 | |
-| [ ] | LogView | 没有对应 | 十万行虚拟化文本、按级别过滤、可选中复制 | |
+| [x] | LogView | 没有对应 | 十万行虚拟化文本、按级别过滤、可选中复制 | 做了（`kit/display/log_view.zig`）：`g.logView(名称, *State, []const Line, o)`，数据和状态都在调用方；只追加时每帧只扫新行，行数变少或过滤变了整个重扫；行是行号、级别缩写（按级别着色）、时间、来源、正文，错误 / 警告行浅红 / 浅黄底；工具栏的级别开关（带行数）、搜索（不分大小写，命中处 highlight 底）、留下 / 总行数、自动换行（折行时按实际高度测量）、复制选中；停在底部时跟随新行，往上翻停下、右下角“跳到最新”；按行选中（点击、Shift+点击、↑↓ / 翻页 / Home / End 带 Shift、Ctrl+A、Ctrl+C、Esc），选区记原数组下标。十万行只建约 20 行（测试）。文档站页三节（日志流、十万行、构建输出折行）加键盘表。自己定的：按行选中而不是任意文字选区（`text.selectable` 还没做）。做的时候修了内核跨帧复用排版的漏洞（子孙换 id 时排成 0 大小，2288ad9） |
 | [ ] | AssetGrid | 没有对应 | 缩略图网格虚拟化、异步加载占位 | |
 | [ ] | CodeEditor（轻量，放最后） | `code-editor/CodeEditor.tsx` | 先只读加语法高亮 | |
 
