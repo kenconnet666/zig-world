@@ -19,7 +19,8 @@
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法，页脚用 `d.footer()` 开（确认 / 取消两个按钮在 end 里放在它后面）；确认的结果是这一帧的 `confirmed`，
 //! 不是回调（异步提交时调用方自己设 pending、成功后关）。
-//! 未做（记下）：正文内容长时只滚正文（ScrollArea）、高度上限（视口减 2em）、可拖动（draggable）、beforeClose、阴影 xl 档（现在用 lg）、
+//! 高度最多到视口减 2em，内容长时只滚正文（标题、页脚固定）。
+//! 未做（记下）：可拖动（draggable）、beforeClose、阴影 xl 档（现在用 lg）、
 //! 命令式的 useDialog / useConfirm、窄窗口时不超出视口（100vw - 2em）。
 const std = @import("std");
 const ui = @import("ui");
@@ -96,7 +97,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 关闭按钮上下各收 xs、结束边收 sm（同对面 ModalCore 的负外边距）：不把标题行撑高、图标对齐内容的结束边
         .close = .{ .layout = .{ .shrink = .off }, .raw = .{ .margin_px = .{ -3.5, -7, -3.5, 0 } } },
         .description = .{ .layout = .{ .margin = .{ .top = .xs }, .padding = .{ .x = .xl } }, .look = .{ .foreground = .text_muted } },
-        .body = .{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .padding = .{ .y = .lg, .x = .xl } } },
+        // 内容长时只滚正文，标题和页脚固定（同对面 ModalCore 的 Body 是 ScrollArea）
+        .body = .{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .padding = .{ .y = .lg, .x = .xl }, .overflow = .scroll_y } },
         .footer = .{ .layout = .{ .direction = .row, .justify = .end, .gap = .sm, .wrap = .on, .padding = .{ .bottom = .xl, .x = .xl } } },
     },
     .variants = .{ .size = .{
@@ -186,6 +188,9 @@ pub fn Modal(comptime C: type) type {
 
 fn openDialog(g: *Gui, title: []const u8, open: *bool, o: Props, alert: bool) ?Dialog {
     var m = g.resolve(@This(), o);
+    // 高度上限：视口高减 2em（四周各留 1em，同对面 calc(100dvh - 2em)；正文字号 14），超出的滚正文
+    const md = g.core.media;
+    if (m.raw.max_height_px == null and std.math.isFinite(md.viewport_px[1])) m.raw.max_height_px = @max(0, md.viewport_px[1] / md.scale - 2 * 14);
     if (alert) {
         m.closable = false;
         if (m.dismissible == null) m.dismissible = false;
@@ -361,6 +366,34 @@ test "对话框离场：关了以后再画 120 ms（缩回、淡出、不能交�
     try h2.press(.escape);
     try h2.frame();
     try std.testing.expectEqual(@as(usize, 0), h2.count(.{ .component = "dialog", .part = "root" }));
+}
+
+test "对话框：内容长时高度到视口减 2em 为止，只滚正文、标题和页脚留在里面" {
+    const D = struct {
+        open: bool = true,
+        fn build(g: *Gui, d: *@This()) void {
+            if (g.dialog("条款", &d.open, .{ .confirm = true })) |dlg| {
+                defer dlg.end();
+                for (0..60) |i| {
+                    _ = g.key(i);
+                    _ = g.text("第几条条款的内容", .{});
+                }
+            }
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 800, .height = 500 });
+    try h.frame();
+    try h.frame();
+    const root = try h.get(.{ .component = "dialog", .part = "root" });
+    try t.expectApproxEqAbs(@as(f32, 500 - 28), root.box.h, 1);
+    const body = try h.get(.{ .component = "dialog", .part = "body" });
+    try t.expect(body.node.props.layout.overflow == .scroll_y);
+    const confirm = try h.get(.{ .component = "button", .part = "root", .text = "确定" });
+    try t.expect(confirm.box.y + confirm.box.h <= root.box.y + root.box.h);
 }
 
 test "确认对话框：role alertdialog、焦点在取消上、点遮罩不关、Esc 关闭；确认执行" {
