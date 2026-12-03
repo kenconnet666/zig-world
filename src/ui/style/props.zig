@@ -363,6 +363,8 @@ pub const Raw = struct {
     margin_x_em: ?f32 = null,
     /// 宽是父级内容宽的百分之几（0～100：进度条的着色部分）：写了就盖过 layout.width
     width_pct: ?f32 = null,
+    /// 高是父级内容高的百分之几（0～100：竖向滑块的已选范围）：写了就盖过 layout.height
+    height_pct: ?f32 = null,
     /// 绝对定位到父级内容宽的百分之几（可以是负的：不确定进度里从左边外滑进来的色块）：写了就是绝对定位、上边贴父级
     left_pct: ?f32 = null,
     /// 绝对定位到父级内容高的百分之几（取色器色板上的把手）：写了就是绝对定位，盖过 left_pct 的上边贴父级
@@ -386,6 +388,8 @@ pub const Raw = struct {
     padding_x_em: ?f32 = null,
     /// 右内边距（当前字号的倍数，横幅给关闭按钮留的 lg + 2em = 3em）：写了就盖过右内边距（在 padding_x_em 之后）
     padding_right_em: ?f32 = null,
+    /// 上下内边距（当前字号的倍数，竖向滑块两端各留半个滑块的 0.625em）：写了就盖过上下的内边距
+    padding_y_em: ?f32 = null,
     background_rgba: ?u32 = null,
     foreground_rgba: ?u32 = null,
     /// 边框颜色（取色器把手的白边：亮色、暗色主题里都是白的）：写了就盖过 look.border.color
