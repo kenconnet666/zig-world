@@ -1,5 +1,7 @@
 //! glyf + loca：TrueType 二次曲线轮廓。简单字形（标志重复、坐标短 / 长编码、相邻控制点之间隐含的落点）和复合字形
-//! （偏移、缩放、2×2 变换，限制嵌套深度）。轮廓交给 sink（`moveTo`、`lineTo`、`quadTo`、`close`），坐标是字体单位、y 向上。
+//! （偏移或按点对齐、缩放、2×2 变换、缩放的偏移，限制嵌套深度）。先把整个字形展开成一串点（复合字形逐层变换部件的点，
+//! 按点对齐要用已经放好的点，同 HarfBuzz 的 Glyph::get_points），再把轮廓交给 sink（`moveTo`、`lineTo`、`quadTo`、`close`），
+//! 坐标是字体单位、y 向上。
 //! 按 OpenType 规范 glyf 一章写，对照 read-fonts tables/glyf.rs 和 model/glyph/outline/glyf.rs。字形指令（hinting）不执行。
 const std = @import("std");
 const sfnt = @import("sfnt.zig");
@@ -23,6 +25,11 @@ const have_scale = 0x0008;
 const more_components = 0x0020;
 const have_xy_scale = 0x0040;
 const have_2x2 = 0x0080;
+const use_my_metrics = 0x0200;
+const scaled_component_offset = 0x0800;
+
+/// 一个字形展开后最多多少点（同 HarfBuzz 的 HB_GLYF_MAX_POINTS，防坏字体）
+const max_points = 20000;
 
 /// 复合字形最多嵌几层（防坏字体死循环）
 const max_depth = 8;
@@ -36,20 +43,9 @@ pub const Transform = struct {
     e: f32 = 0,
     f: f32 = 0,
 
-    fn apply(t: Transform, x: f32, y: f32) [2]f32 {
-        return .{ t.a * x + t.c * y + t.e, t.b * x + t.d * y + t.f };
-    }
-
-    /// 先做 inner 再做 t
-    fn then(inner: Transform, t: Transform) Transform {
-        return .{
-            .a = t.a * inner.a + t.c * inner.b,
-            .b = t.b * inner.a + t.d * inner.b,
-            .c = t.a * inner.c + t.c * inner.d,
-            .d = t.b * inner.c + t.d * inner.d,
-            .e = t.a * inner.e + t.c * inner.f + t.e,
-            .f = t.b * inner.e + t.d * inner.f + t.f,
-        };
+    /// 只做矩阵部分（平移由调用方按顺序加）
+    fn linear(t: Transform, p: Point) Point {
+        return .{ .x = t.a * p.x + t.c * p.y, .y = t.b * p.x + t.d * p.y };
     }
 };
 
@@ -90,10 +86,18 @@ pub const Glyf = struct {
     pub fn outlineAt(g: *const Glyf, gpa: std.mem.Allocator, id: u16, inst: ?Instance, sink: anytype) (Error || error{OutOfMemory})!?f32 {
         var s: Scratch = .{ .gpa = gpa };
         defer s.deinit();
-        return g.emit(&s, id, .{}, inst, sink, 0);
+        const advance = try g.emit(&s, id, inst, 0);
+        // 每个轮廓：起点取第一个落点（第一个是控制点时，取最后一个落点或两个控制点的中点）
+        var start: usize = 0;
+        for (s.ends.items) |end| {
+            try contour(s.pts.items[start .. end + 1], s.on.items[start .. end + 1], sink);
+            start = end + 1;
+        }
+        return advance;
     }
 
-    fn emit(g: *const Glyf, s: *Scratch, id: u16, t: Transform, inst: ?Instance, sink: anytype, depth: u8) (Error || error{OutOfMemory})!?f32 {
+    /// 把字形的点接在 s 后面（自己的坐标系），返回套了变体的前进宽度
+    fn emit(g: *const Glyf, s: *Scratch, id: u16, inst: ?Instance, depth: u8) (Error || error{OutOfMemory})!?f32 {
         const d = try g.data(id);
         if (d.len == 0) {
             // 没有轮廓的字形（空格）也可能有宽度的变体
@@ -107,7 +111,7 @@ pub const Glyf = struct {
             return null;
         }
         const contours = try read(i16, d, 0);
-        if (contours >= 0) return simple(s, d, id, @intCast(contours), t, inst, sink);
+        if (contours >= 0) return simple(s, d, id, @intCast(contours), inst);
         if (depth >= max_depth) return error.Malformed;
         // 复合字形：先读出所有部件（变体按部件的偏移给增量），再一个个画
         var comps: [max_components]Component = undefined;
@@ -116,16 +120,22 @@ pub const Glyf = struct {
         while (true) {
             if (n == max_components) return error.Unsupported;
             const flags = try read(u16, d, off);
-            var c: Component = .{ .glyph = try read(u16, d, off + 2) };
+            var c: Component = .{ .glyph = try read(u16, d, off + 2), .flags = flags };
             off += 4;
+            // 参数是偏移（有符号）或按点对齐的两个点号（无符号：父字形已有的点、部件的点）
             if (flags & arg_words != 0) {
-                if (flags & args_xy != 0) c.local = .{ .e = @floatFromInt(try read(i16, d, off)), .f = @floatFromInt(try read(i16, d, off + 2)) };
+                if (flags & args_xy != 0) {
+                    c.local.e = @floatFromInt(try read(i16, d, off));
+                    c.local.f = @floatFromInt(try read(i16, d, off + 2));
+                } else c.anchor = .{ try read(u16, d, off), try read(u16, d, off + 2) };
                 off += 4;
             } else {
-                if (flags & args_xy != 0) c.local = .{ .e = @floatFromInt(try read(i8, d, off)), .f = @floatFromInt(try read(i8, d, off + 1)) };
+                if (flags & args_xy != 0) {
+                    c.local.e = @floatFromInt(try read(i8, d, off));
+                    c.local.f = @floatFromInt(try read(i8, d, off + 1));
+                } else c.anchor = .{ try read(u8, d, off), try read(u8, d, off + 1) };
                 off += 2;
             }
-            // 按点对齐（args_xy 为 0）很少见，没实现：当成不偏移
             if (flags & have_scale != 0) {
                 c.local.a = sfnt.f2dot14(try read(i16, d, off));
                 c.local.d = c.local.a;
@@ -161,7 +171,32 @@ pub const Glyf = struct {
             }
             advance = pts[n + 1].x - pts[n].x;
         }
-        for (comps[0..n]) |c| _ = try g.emit(s, c.glyph, c.local.then(t), inst, sink, depth + 1);
+        // 一个个部件展开、变换到这一层的坐标系；按点对齐的父点号从这个复合字形自己的第一个点数
+        const start = s.pts.items.len;
+        for (comps[0..n]) |c| {
+            const old = s.pts.items.len;
+            const child_advance = try g.emit(s, c.glyph, inst, depth + 1);
+            if (c.flags & use_my_metrics != 0 and child_advance != null) advance = child_advance;
+            const cp = s.pts.items[old..];
+            const tr: Point = .{ .x = c.local.e, .y = c.local.f };
+            const scaled = c.flags & scaled_component_offset != 0;
+            for (cp) |*p| {
+                // 缩放的偏移：先平移再变换；否则先变换再平移
+                const q: Point = if (scaled) .{ .x = p.x + tr.x, .y = p.y + tr.y } else p.*;
+                const r = c.local.linear(q);
+                p.* = if (scaled) r else .{ .x = r.x + tr.x, .y = r.y + tr.y };
+            }
+            if (c.anchor) |a| {
+                if (a[0] < old - start and a[1] < cp.len) {
+                    const dx = s.pts.items[start + a[0]].x - cp[a[1]].x;
+                    const dy = s.pts.items[start + a[0]].y - cp[a[1]].y;
+                    for (cp) |*p| {
+                        p.x += dx;
+                        p.y += dy;
+                    }
+                }
+            }
+        }
         return advance;
     }
 };
@@ -174,7 +209,14 @@ pub const Instance = struct {
 };
 
 const max_components = 64;
-const Component = struct { glyph: u16, local: Transform = .{} };
+const Component = struct {
+    glyph: u16,
+    flags: u16,
+    /// 变换；e / f 是偏移（按点对齐时是 0，只套 gvar 的增量）
+    local: Transform = .{},
+    /// 按点对齐：父字形已有的第几个点对齐部件的第几个点
+    anchor: ?[2]u16 = null,
+};
 const Point = variation.Point;
 
 /// 幻影点：前两个的 x 差是前进宽度（规范的"phantom points"），后两个是竖排用的，这里只占位
@@ -183,11 +225,14 @@ fn phantoms(in: Instance, id: u16, x_min: i16) [4]Point {
     return .{ .{ .x = x0, .y = 0 }, .{ .x = x0 + @as(f32, @floatFromInt(in.hmetrics.advance(id))), .y = 0 }, .{ .x = 0, .y = 0 }, .{ .x = 0, .y = 0 } };
 }
 
-/// 一次取轮廓用的缓冲（复合字形的递归共用，简单字形是叶子，依次用）
+/// 一次取轮廓用的缓冲：展开后的点、是不是落点、轮廓的结束点号（都是整个字形里的下标），
+/// 和解一个简单字形用的临时区（简单字形是叶子，依次用）
 const Scratch = struct {
     gpa: std.mem.Allocator,
     pts: std.ArrayList(Point) = .empty,
     on: std.ArrayList(bool) = .empty,
+    ends: std.ArrayList(usize) = .empty,
+    local: std.ArrayList(Point) = .empty,
     flags: std.ArrayList(u8) = .empty,
     orig: std.ArrayList(Point) = .empty,
     tmp: std.ArrayList(Point) = .empty,
@@ -195,23 +240,25 @@ const Scratch = struct {
     fn deinit(s: *Scratch) void {
         s.pts.deinit(s.gpa);
         s.on.deinit(s.gpa);
+        s.ends.deinit(s.gpa);
+        s.local.deinit(s.gpa);
         s.flags.deinit(s.gpa);
         s.orig.deinit(s.gpa);
         s.tmp.deinit(s.gpa);
     }
 };
 
-fn simple(s: *Scratch, d: []const u8, id: u16, contours: usize, t: Transform, inst: ?Instance, sink: anytype) (Error || error{OutOfMemory})!?f32 {
+fn simple(s: *Scratch, d: []const u8, id: u16, contours: usize, inst: ?Instance) (Error || error{OutOfMemory})!?f32 {
     if (contours == 0) return null;
     const ends = 10;
     const n_points: usize = @as(usize, try read(u16, d, ends + (contours - 1) * 2)) + 1;
+    if (s.pts.items.len + n_points > max_points) return error.Malformed;
     const instr_len = try read(u16, d, ends + contours * 2);
     var off = ends + contours * 2 + 2 + instr_len;
     // 点后面留 4 个幻影点
-    try s.pts.resize(s.gpa, n_points + 4);
-    try s.on.resize(s.gpa, n_points);
+    try s.local.resize(s.gpa, n_points + 4);
     try s.flags.resize(s.gpa, n_points);
-    const pts = s.pts.items;
+    const pts = s.local.items;
     const fls = s.flags.items;
     // 标志（带重复）
     var i: usize = 0;
@@ -227,7 +274,6 @@ fn simple(s: *Scratch, d: []const u8, id: u16, contours: usize, t: Transform, in
         @memset(fls[i..][0..reps], fl);
         i += reps;
     }
-    for (s.on.items, fls) |*o, fl| o.* = fl & on_curve != 0;
     // x 坐标，再 y 坐标
     inline for (.{ .{ x_short, x_same_or_positive, "x" }, .{ y_short, y_same_or_positive, "y" } }) |axis| {
         var v: i32 = 0;
@@ -256,18 +302,21 @@ fn simple(s: *Scratch, d: []const u8, id: u16, contours: usize, t: Transform, in
         try in.gvar.apply(id, in.coords, s.orig.items, pts, end_buf[0..contours], s.tmp.items);
         advance = pts[n_points + 1].x - pts[n_points].x;
     }
-    // 每个轮廓：起点取第一个落点（第一个是控制点时，取最后一个落点或两个控制点的中点）
+    // 接到整个字形的点后面（不含幻影点）
+    const base = s.pts.items.len;
     var start: usize = 0;
     for (end_buf[0..contours]) |e| {
         const end: usize = e;
         if (end < start or end >= n_points) return error.Malformed;
-        try contour(pts[start .. end + 1], s.on.items[start .. end + 1], t, sink);
+        try s.ends.append(s.gpa, base + end);
         start = end + 1;
     }
+    try s.pts.appendSlice(s.gpa, pts[0..n_points]);
+    for (fls) |fl| try s.on.append(s.gpa, fl & on_curve != 0);
     return advance;
 }
 
-fn contour(pts: []const Point, on: []const bool, t: Transform, sink: anytype) !void {
+fn contour(pts: []const Point, on: []const bool, sink: anytype) !void {
     if (pts.len == 0) return;
     const f = struct {
         fn xy(p: Point) [2]f32 {
@@ -291,7 +340,7 @@ fn contour(pts: []const Point, on: []const bool, t: Transform, sink: anytype) !v
         start = f.mid(f.xy(pts[0]), f.xy(pts[n - 1]));
         first = 0;
     }
-    const s = t.apply(start[0], start[1]);
+    const s = start;
     sink.moveTo(s[0], s[1]);
     var ctrl: ?[2]f32 = null;
     var k: usize = 0;
@@ -301,27 +350,18 @@ fn contour(pts: []const Point, on: []const bool, t: Transform, sink: anytype) !v
         const idx = (first + k) % n;
         const xy = f.xy(pts[idx]);
         if (on[idx]) {
-            const e = t.apply(xy[0], xy[1]);
-            if (ctrl) |c| {
-                const cc = t.apply(c[0], c[1]);
-                sink.quadTo(cc[0], cc[1], e[0], e[1]);
-            } else sink.lineTo(e[0], e[1]);
+            if (ctrl) |c| sink.quadTo(c[0], c[1], xy[0], xy[1]) else sink.lineTo(xy[0], xy[1]);
             ctrl = null;
         } else {
             if (ctrl) |c| {
                 // 两个相邻控制点之间隐含一个落点
                 const m = f.mid(c, xy);
-                const cc = t.apply(c[0], c[1]);
-                const mm = t.apply(m[0], m[1]);
-                sink.quadTo(cc[0], cc[1], mm[0], mm[1]);
+                sink.quadTo(c[0], c[1], m[0], m[1]);
             }
             ctrl = xy;
         }
     }
-    if (ctrl) |c| {
-        const cc = t.apply(c[0], c[1]);
-        sink.quadTo(cc[0], cc[1], s[0], s[1]);
-    }
+    if (ctrl) |c| sink.quadTo(c[0], c[1], s[0], s[1]);
     sink.close();
 }
 

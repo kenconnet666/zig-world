@@ -11,6 +11,7 @@ const Gdef = @import("../layout/gdef.zig").Gdef;
 const glyf_mod = @import("../font/glyf.zig");
 const Glyf = glyf_mod.Glyf;
 const variation = @import("../font/variation.zig");
+const color = @import("../font/color.zig");
 
 /// 一个可变轴的设置（用户坐标，如 wght 600）
 pub const Variation = struct { tag: u32, value: f32 };
@@ -21,6 +22,37 @@ const NullSink = struct {
     pub fn lineTo(_: *NullSink, _: f32, _: f32) void {}
     pub fn quadTo(_: *NullSink, _: f32, _: f32, _: f32, _: f32) void {}
     pub fn close(_: *NullSink) void {}
+};
+
+/// 收集轮廓点（含控制点）的包围盒。两个控制点之间隐含的落点在它们中间，不影响结果，所以和按字体里的点算一样
+const BoundsSink = struct {
+    min_x: f32 = std.math.inf(f32),
+    min_y: f32 = std.math.inf(f32),
+    max_x: f32 = -std.math.inf(f32),
+    max_y: f32 = -std.math.inf(f32),
+
+    fn add(s: *BoundsSink, x: f32, y: f32) void {
+        s.min_x = @min(s.min_x, x);
+        s.min_y = @min(s.min_y, y);
+        s.max_x = @max(s.max_x, x);
+        s.max_y = @max(s.max_y, y);
+    }
+
+    fn empty(s: BoundsSink) bool {
+        return s.min_x > s.max_x;
+    }
+
+    pub fn moveTo(s: *BoundsSink, x: f32, y: f32) void {
+        s.add(x, y);
+    }
+    pub fn lineTo(s: *BoundsSink, x: f32, y: f32) void {
+        s.add(x, y);
+    }
+    pub fn quadTo(s: *BoundsSink, cx: f32, cy: f32, x: f32, y: f32) void {
+        s.add(cx, cy);
+        s.add(x, y);
+    }
+    pub fn close(_: *BoundsSink) void {}
 };
 
 /// 字形的墨水范围（输出单位）：原点到左上角的距离和宽高（高是负的，y 向上，同 HarfBuzz 的 hb_glyph_extents_t）
@@ -39,9 +71,14 @@ pub const Font = struct {
     vmtx: ?metrics.HMetrics = null,
     vorg: []const u8 = &.{},
     glyf: ?Glyf = null,
-    /// 横排的上、下空（字体单位，下是负的）；null 是字体没有 hhea
+    /// 彩色位图（墨水范围先看它们，同 HarfBuzz）
+    cbdt: ?color.Cbdt = null,
+    sbix: ?color.Sbix = null,
+    /// 横排的上、下空（字体单位，表里的原值，取绝对值在加上 MVAR 之后）；null 是字体没有 hhea
     ascender: ?i16 = null,
     descender: ?i16 = null,
+    /// 可变字体的度量变体（上下空等按坐标的增量）
+    mvar: []const u8 = &.{},
     upem: u16,
     num_glyphs: u16,
     /// 缩放：字体单位 × mult >> 16（同 HarfBuzz：没设缩放时是 1 << 16，输出就是字体单位）
@@ -101,9 +138,12 @@ pub const Font = struct {
                 break :blk metrics.HMetrics.initTables(vhea, vmtx, num_glyphs) catch null;
             },
             .vorg = (face.table(sfnt.tag("VORG")) catch null) orelse &.{},
+            .cbdt = color.Cbdt.init(&face),
+            .sbix = color.Sbix.init(&face, num_glyphs),
             .fvar = variation.Fvar.init(&face) catch null,
             .gvar = variation.Gvar.init(&face) catch null,
             .hvar = (face.table(sfnt.tag("HVAR")) catch null) orelse &.{},
+            .mvar = (face.table(sfnt.tag("MVAR")) catch null) orelse &.{},
             .ascender = ascDesc(&face, 0),
             .descender = ascDesc(&face, 1),
             .glyf = blk: {
@@ -115,7 +155,7 @@ pub const Font = struct {
         };
     }
 
-    /// 上 / 下空（which 0 / 1）：OS/2 要求用 typo 度量时取 typo，否则 hhea；上取绝对值、下取负的绝对值（同 HarfBuzz）
+    /// 上 / 下空（which 0 / 1）的原值：OS/2 要求用 typo 度量时取 typo，否则 hhea（同 HarfBuzz）
     fn ascDesc(face: *const sfnt.Font, which: u1) ?i16 {
         var v: ?i16 = null;
         if (face.table(sfnt.tag("OS/2")) catch null) |os2| {
@@ -126,21 +166,51 @@ pub const Font = struct {
             const hhea = (face.table(sfnt.tag("hhea")) catch null) orelse return null;
             v = sfnt.read(i16, hhea, if (which == 0) 4 else 6) catch return null;
         }
-        const a: i16 = if (v.? == std.math.minInt(i16)) std.math.maxInt(i16) else @intCast(@abs(v.?));
-        return if (which == 0) a else -a;
+        return v;
     }
 
+    /// 浮点的字体单位缩放后取整（同 HarfBuzz 的 em_multf：roundf 后限在 i32 内）
     pub fn scalefX(f: *const Font, v: f32) i32 {
-        return @intFromFloat(sfnt.roundHalfUp(v * f.x_multf));
+        return clampRound(v * f.x_multf);
     }
 
     pub fn scalefY(f: *const Font, v: f32) i32 {
-        return @intFromFloat(sfnt.roundHalfUp(v * f.y_multf));
+        return clampRound(v * f.y_multf);
     }
 
-    /// 横排字体的上、下空（输出单位）；没有时上取 0.8 em、下取上减 1 em（同 HarfBuzz 的 get_h_extents_with_fallback）
+    fn clampRound(v: f32) i32 {
+        return @intFromFloat(std.math.clamp(@round(@as(f64, v)), std.math.minInt(i32), std.math.maxInt(i32)));
+    }
+
+    /// MVAR 里度量 tag 在当前坐标的增量（字体单位）；没有是 0
+    pub fn metricDelta(f: *const Font, comptime t: *const [4]u8) f32 {
+        const m = f.mvar;
+        if (m.len < 12 or !f.hasNonzeroCoords()) return 0;
+        const rec_size: usize = layout.u16At(m, 6);
+        const count: usize = layout.u16At(m, 8);
+        if (rec_size < 8) return 0;
+        const key = sfnt.tag(t);
+        var lo: usize = 0;
+        var hi: usize = count;
+        while (lo < hi) {
+            const mid = (lo + hi) / 2;
+            const at = 12 + mid * rec_size;
+            const k = layout.u32At(m, at);
+            if (key < k) hi = mid else if (key > k) lo = mid + 1 else {
+                const store: layout.VarStore = .{ .data = layout.off16(m, 10) };
+                return store.delta((@as(u32, layout.u16At(m, at + 4)) << 16) | layout.u16At(m, at + 6), f.coords());
+            }
+        }
+        return 0;
+    }
+
+    /// 横排字体的上、下空（输出单位）：原值加 MVAR 增量后上取绝对值、下取负的绝对值；
+    /// 没有时上取 0.8 em、下取上减 1 em（同 HarfBuzz 的 get_h_extents_with_fallback）
     pub fn hExtents(f: *const Font) struct { ascender: i32, descender: i32 } {
-        if (f.ascender) |a| if (f.descender) |d| return .{ .ascender = f.scalefY(@floatFromInt(a)), .descender = f.scalefY(@floatFromInt(d)) };
+        if (f.ascender) |a| if (f.descender) |d| return .{
+            .ascender = f.scalefY(@abs(@as(f32, @floatFromInt(a)) + f.metricDelta("hasc"))),
+            .descender = f.scalefY(-@abs(@as(f32, @floatFromInt(d)) + f.metricDelta("hdsc"))),
+        };
         const asc: i32 = @intFromFloat(@as(f64, @floatFromInt(f.y_scale)) * 0.8);
         return .{ .ascender = asc, .descender = asc - f.y_scale };
     }
@@ -184,15 +254,57 @@ pub const Font = struct {
         }
         const e = f.hExtents();
         const font_advance = e.ascender -| e.descender;
-        const y = if (f.extents(g)) |ext| ext.y_bearing + ((font_advance + ext.height) >> 1) else e.ascender;
+        const y: i32 = if (f.extents(g)) |ext|
+            @intCast(std.math.clamp(@as(i64, ext.y_bearing) + ((@as(i64, font_advance) + ext.height) >> 1), std.math.minInt(i32), std.math.maxInt(i32)))
+        else
+            e.ascender;
         return .{ .x = x, .y = y };
     }
 
-    /// 字形的墨水范围；没有轮廓表或字形号越界返回 null。glyf 取字形头的包围盒、左边用 hmtx 的左侧距
-    /// （光栅化器的惯例），缩放后向外取整（同 HarfBuzz 的 get_extents_without_var_scaled）
+    /// 字形的墨水范围；都没有返回 null。顺序同 HarfBuzz 的 hb_ot_get_glyph_extents：sbix、CBDT 的位图，再是 glyf
     pub fn extents(f: *const Font, g: u32) ?Extents {
+        const ppem = @max(f.x_ppem, f.y_ppem);
+        if (f.sbix) |s| if (s.extents(g, ppem)) |e| {
+            // 像素按 strike 换成字体单位、再缩放
+            const k = @as(f32, @floatFromInt(f.upem)) / @as(f32, @floatFromInt(e.ppem_x));
+            return f.scaleExtents(.{ .x_bearing = roundClamp(e.x_bearing, k), .y_bearing = roundClamp(e.y_bearing, k), .width = roundClamp(e.width, k), .height = roundClamp(e.height, k) });
+        };
+        if (f.cbdt) |c| if (c.extents(g, ppem)) |e| {
+            // CBDT 反过来：先把像素当字体单位缩放，再乘 upem / ppem（同 HarfBuzz）
+            const s = f.scaleExtents(.{ .x_bearing = e.x_bearing, .y_bearing = e.y_bearing, .width = e.width, .height = e.height });
+            const kx = @as(f32, @floatFromInt(f.upem)) / @as(f32, @floatFromInt(e.ppem_x));
+            const ky = @as(f32, @floatFromInt(f.upem)) / @as(f32, @floatFromInt(e.ppem_y));
+            return .{ .x_bearing = roundClamp(s.x_bearing, kx), .y_bearing = roundClamp(s.y_bearing, ky), .width = roundClamp(s.width, kx), .height = roundClamp(s.height, ky) };
+        };
+        return f.glyfExtents(g);
+    }
+
+    /// v × k 四舍五入（离零远，同 roundf）并限在 i32 内
+    fn roundClamp(v: i32, k: f32) i32 {
+        const r = @round(@as(f64, @floatFromInt(v)) * k);
+        return @intFromFloat(std.math.clamp(r, std.math.minInt(i32), std.math.maxInt(i32)));
+    }
+
+    /// 字体单位的范围缩放后向外取整（同 HarfBuzz 的 scale_glyph_extents）
+    fn scaleExtents(f: *const Font, e: Extents) Extents {
+        const x1 = @as(f32, @floatFromInt(e.x_bearing)) * f.x_multf;
+        const y1 = @as(f32, @floatFromInt(e.y_bearing)) * f.y_multf;
+        return roundExtents(x1, y1, x1 + @as(f32, @floatFromInt(e.width)) * f.x_multf, y1 + @as(f32, @floatFromInt(e.height)) * f.y_multf);
+    }
+
+    /// glyf 取字形头的包围盒、左边用 hmtx 的左侧距（光栅化器的惯例），缩放后向外取整
+    /// （同 HarfBuzz 的 get_extents_without_var_scaled）
+    fn glyfExtents(f: *const Font, g: u32) ?Extents {
         const gl = f.glyf orelse return null;
         if (g >= f.num_glyphs) return null;
+        if (f.hasNonzeroCoords() and f.gvar != null and f.var_gpa != null and f.hmtx != null) {
+            // 可变：取套了 gvar 的轮廓点的包围盒（带小数），缩放后再取整（同 HarfBuzz 的 glyf points_aggregator_t）
+            const inst: glyf_mod.Instance = .{ .gvar = &f.gvar.?, .coords = f.coords(), .hmetrics = &f.hmtx.? };
+            var sink: BoundsSink = .{};
+            _ = gl.outlineAt(f.var_gpa.?, @intCast(g), inst, &sink) catch return null;
+            if (sink.empty()) return .{};
+            return roundExtents(sink.min_x * f.x_multf, sink.max_y * f.y_multf, sink.max_x * f.x_multf, sink.min_y * f.y_multf);
+        }
         const d = gl.data(@intCast(g)) catch return null;
         if (d.len < 10) return .{};
         const x_min = sfnt.read(i16, d, 2) catch 0;
@@ -203,11 +315,7 @@ pub const Font = struct {
         if (f.hmtx) |h| lsb = h.leftBearing(@intCast(g));
         const width: i32 = @as(i32, @max(x_min, x_max)) - @min(x_min, x_max);
         const height: i32 = @as(i32, @min(y_min, y_max)) - @max(y_min, y_max);
-        const x1 = @as(f32, @floatFromInt(lsb)) * f.x_multf;
-        const y1 = @as(f32, @floatFromInt(@max(y_min, y_max))) * f.y_multf;
-        const x2 = x1 + @as(f32, @floatFromInt(width)) * f.x_multf;
-        const y2 = y1 + @as(f32, @floatFromInt(height)) * f.y_multf;
-        return roundExtents(x1, y1, x2, y2);
+        return f.scaleExtents(.{ .x_bearing = lsb, .y_bearing = @max(y_min, y_max), .width = width, .height = height });
     }
 
     /// 从原点角 (x1, y1) 和对角 (x2, y2) 向外取整（缩放反向时也向外）

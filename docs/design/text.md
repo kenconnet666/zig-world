@@ -53,7 +53,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 ### 阶段
 
 进度（`zig build test-shape`，限定用 ot 整形器的用例；要 macOS 系统字体的本机没有，不计）：
-剩下的失败：位图 / 彩色字体的墨水范围（CBDT、sbix、COLR，14 条，多数带 --font-ppem）、MVAR 调整的竖排度量（2 条）、harfbust（1 条）。
+剩下的失败：harfbust（1 条）——HarfBuzz 的 sanitize 不再清零坏偏移，任何一个偏移越界就整张表不要；我们读时把坏偏移当空表，其余照用。
 
 | 时间 | 通过 | 失败 | 没跑（还没做的能力） |
 |---|---:|---:|---:|
@@ -70,6 +70,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 | 2026-12-02 嵌套查找保存 / 恢复外层的匹配位置；规则集 / 连字集快速路径用上下文迭代器（同 HarfBuzz） | 5991 | 372 | 184 |
 | 2026-12-02 T4 morx / mort（五种子表、链的标志和处理顺序、OpenType 特性 → AAT 特性、feat / ltag） | 6117 | 246 | 184 |
 | 2026-12-02 T4 kerx / kern（子表格式 0 / 1 / 2 / 3 / 4 / 6、配对字距机、交叉方向链、ankr 锚点）、trak，计划按 HarfBuzz 决定 GPOS / kerx / kern；test-shape 支持 --font-ptem / --font-ppem | 6376 | 17 | 154 |
+| 2026-12-02 墨水范围补 sbix / CBDT（选 strike 同 HarfBuzz）、可变字体按套了 gvar 的轮廓点算；MVAR 调整上下空；glyf 展开成点再画，支持按点对齐的复合字形和缩放的偏移 | 6392 | 1 | 154 |
 
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）
