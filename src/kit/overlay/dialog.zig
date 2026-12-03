@@ -20,7 +20,7 @@
 //! 和 vue-tsx-pro 的不同：作用域写法，页脚用 `d.footer()` 开（确认 / 取消两个按钮在 end 里放在它后面）；确认的结果是这一帧的 `confirmed`，
 //! 不是回调（异步提交时调用方自己设 pending、成功后关）。
 //! 高度最多到视口减 2em，内容长时只滚正文（标题、页脚固定）。
-//! 未做（记下）：可拖动（draggable）、beforeClose、阴影 xl 档（现在用 lg）、
+//! 未做（记下）：可拖动（draggable）、阴影 xl 档（现在用 lg）、
 //! 命令式的 useDialog / useConfirm、窄窗口时不超出视口（100vw - 2em）。
 const std = @import("std");
 const ui = @import("ui");
@@ -63,7 +63,13 @@ pub const Own = struct {
     tone: ?Tone = null,
     /// 确认要等接口：确认按钮加载中，取消、Esc、遮罩、关闭按钮暂不可用
     pending: ?bool = null,
+    /// 关闭前问调用方（同对面 beforeClose）：Esc、点遮罩、关闭按钮、取消不直接关，这一帧的 `close_requested` 给出原因，
+    /// 调用方同意就 `d.close()`（有没保存的改动时先弹确认）；确认按钮不问
+    ask_before_close: ?bool = null,
 };
+
+/// 用户要关闭的方式（同对面 OpenChangeReasons 里模态用到的几种）
+pub const CloseReason = enum { escape, outside, close_button, cancel };
 
 pub const docs = .{
     .size = "宽度档位：xs 30rem（默认）、sm 40rem、md 48rem、lg 64rem、xl 80rem",
@@ -75,6 +81,7 @@ pub const docs = .{
     .cancel_text = "取消按钮的文字，默认“取消”",
     .tone = "确认按钮的色调，默认 accent；破坏性操作用 danger",
     .pending = "确认要等接口：确认按钮加载中，这期间关不掉",
+    .ask_before_close = "关闭前问调用方：Esc、点遮罩、关闭按钮、取消只在 close_requested 里给出原因，调用方同意就 close()（未保存的改动先确认）",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .label } } };
@@ -135,6 +142,8 @@ pub fn Modal(comptime C: type) type {
         confirmed: bool,
         /// 已经关了、正在离场（照常画内容，但不能交互）
         leaving: bool = false,
+        /// ask_before_close 时这一帧用户要关闭（没关）：调用方同意就 `close()`
+        close_requested: ?CloseReason = null,
         /// 现在开着的段（正文 / 页脚）
         section: ?ui.El(C),
 
@@ -229,13 +238,16 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
         el.patchRoot(&.{ .a11y = .{ .role = if (alert) .alertdialog else .dialog, .label = title }, .input = .{ .inert = .on }, .raw = .{ .leave = l } });
         // 后面建的孩子按父节点的 flags 继承“不能交互”（建根时还没有 inert）
         el.node().flags.inert = true;
-        buildHeader(C, g, el, title, m, open, true);
+        _ = buildHeader(C, g, el, title, m, true);
         _ = g.core.key(0xB0D1);
         return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = false, .leaving = true, .section = el.child(.body, "") };
     }
+    // 用户要关闭：等确认时不关；ask_before_close 时只记下原因，由调用方定（同对面 requestClose）
+    var requested: ?CloseReason = null;
+    const ask = m.ask_before_close orelse false;
     // 上一帧的按钮：确认、取消
     const confirmed = !pending and s.confirm != 0 and in.clicked == s.confirm;
-    if (!pending and s.cancel != 0 and in.clicked == s.cancel) open.* = false;
+    if (!pending and s.cancel != 0 and in.clicked == s.cancel) requested = .cancel;
     if (confirmed) open.* = false;
 
     const el = g.open(C, title, &m, g.recipeParts(@TypeOf(C.recipe), &C.recipe, look));
@@ -243,25 +255,26 @@ pub fn openModal(comptime C: type, g: *Gui, title: []const u8, open: *bool, m_in
     const id = el.id();
     if (just_opened and !alert) g.core.focusFirstIn(id);
     // Esc、点遮罩（dismissible）关闭；等确认时关不掉
-    if (g.core.takeEscape(id) and !pending) open.* = false;
-    if ((m.dismissible orelse true) and !pending and !just_opened and g.core.pressedOutside(&.{id})) open.* = false;
-    buildHeader(C, g, el, title, m, open, pending);
+    if (g.core.takeEscape(id) and !pending) requested = .escape;
+    if ((m.dismissible orelse true) and !pending and !just_opened and g.core.pressedOutside(&.{id})) requested = .outside;
+    if (buildHeader(C, g, el, title, m, pending)) requested = .close_button;
+    if (requested != null and !ask) open.* = false;
     _ = g.core.key(0xB0D1);
     const body = el.child(.body, "");
-    return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = confirmed, .section = body };
+    return .{ .g = g, .el = el, .m = m, .s = s, .open = open, .alert = alert, .confirmed = confirmed, .close_requested = if (ask) requested else null, .section = body };
 }
 
-/// 标题行（标题、关闭按钮）和说明；disabled 时关闭按钮不可用（等确认、离场中）
-fn buildHeader(comptime C: type, g: *Gui, el: ui.El(C), title: []const u8, m: C.Props, open: *bool, disabled: bool) void {
+/// 标题行（标题、关闭按钮）和说明；disabled 时关闭按钮不可用（等确认、离场中）。返回这一帧点了关闭按钮没有
+fn buildHeader(comptime C: type, g: *Gui, el: ui.El(C), title: []const u8, m: C.Props, disabled: bool) bool {
+    var clicked = false;
     {
         const h = el.child(.header, "");
         defer h.close();
         h.leaf(.title, title);
-        if (m.closable orelse true) {
-            if (g.closeButton(el.sub(.close, .{ .disabled = disabled })).clicked) open.* = false;
-        }
+        if (m.closable orelse true) clicked = g.closeButton(el.sub(.close, .{ .disabled = disabled })).clicked;
     }
     if (m.description) |desc| el.leaf(.description, desc);
+    return clicked;
 }
 
 pub fn dialog(g: *Gui, title: []const u8, open: *bool, o: Props) ?Dialog {
@@ -394,6 +407,56 @@ test "对话框：内容长时高度到视口减 2em 为止，只滚正文、标
     try t.expect(body.node.props.layout.overflow == .scroll_y);
     const confirm = try h.get(.{ .component = "button", .part = "root", .text = "确定" });
     try t.expect(confirm.box.y + confirm.box.h <= root.box.y + root.box.h);
+}
+
+test "对话框 ask_before_close：Esc、点遮罩、关闭按钮、取消不直接关，close_requested 给出原因；调用方 close() 才关；确认不问" {
+    const D = struct {
+        open: bool = true,
+        allow: bool = false,
+        last: ?CloseReason = null,
+        fn build(g: *Gui, d: *@This()) void {
+            if (g.dialog("编辑", &d.open, .{ .confirm = true, .ask_before_close = true })) |dlg| {
+                defer dlg.end();
+                if (dlg.close_requested) |r| {
+                    d.last = r;
+                    if (d.allow) dlg.close();
+                }
+            }
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 800, .height = 600 });
+    try h.frame();
+    try h.frame();
+    try h.press(.escape);
+    try t.expectEqual(CloseReason.escape, d.last.?);
+    try t.expect(d.open);
+    try h.click(.{ .component = "button", .part = "root", .text = "关闭" });
+    try t.expectEqual(CloseReason.close_button, d.last.?);
+    try h.click(.{ .component = "button", .part = "root", .text = "取消" });
+    try t.expectEqual(CloseReason.cancel, d.last.?);
+    try t.expect(d.open);
+    // 调用方同意：这次就关
+    d.allow = true;
+    h.pointer.x = 5;
+    h.pointer.y = 5;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try t.expectEqual(CloseReason.outside, d.last.?);
+    try t.expect(!d.open);
+    // 确认不问
+    d.open = true;
+    d.allow = false;
+    d.last = null;
+    try h.advance(0.2);
+    try h.click(.{ .component = "button", .part = "root", .text = "确定" });
+    try t.expect(!d.open);
+    try t.expect(d.last == null);
 }
 
 test "确认对话框：role alertdialog、焦点在取消上、点遮罩不关、Esc 关闭；确认执行" {

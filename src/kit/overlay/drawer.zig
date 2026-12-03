@@ -15,7 +15,8 @@
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法（同 Dialog）；宽度不是双向绑定，由组件自己记住（初始值写 width）；不分从右到左排版。
 //! 关闭后整块滑回去 120 ms（同 Dialog 的离场，在 dialog.openModal 里）。
-//! 未做（记下）：beforeClose、命令式的 useDrawer。
+//! ask_before_close 同 Dialog（关闭前问调用方）。
+//! 未做（记下）：命令式的 useDrawer。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -64,6 +65,8 @@ pub const Own = struct {
     cancel_text: ?[]const u8 = null,
     tone: ?Tone = null,
     pending: ?bool = null,
+    /// 关闭前问调用方（同 Dialog）：这一帧的 `close_requested` 给出原因，同意就 `d.close()`
+    ask_before_close: ?bool = null,
 };
 
 pub const docs = .{
@@ -80,6 +83,7 @@ pub const docs = .{
     .cancel_text = "取消按钮的文字，默认“取消”",
     .tone = "确认按钮的色调，默认 accent",
     .pending = "确认要等接口：确认按钮加载中，这期间关不掉",
+    .ask_before_close = "关闭前问调用方：Esc、点遮罩、关闭按钮、取消只在 close_requested 里给出原因，调用方同意就 close()（未保存的改动先确认）",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .label } } };
@@ -137,6 +141,8 @@ pub const Drawer = struct {
     modal: dialog.Modal(Self),
     /// 这一帧点了确认（随后关闭）
     confirmed: bool,
+    /// ask_before_close 时这一帧用户要关闭（没关）：同意就 `close()`
+    close_requested: ?dialog.CloseReason,
     /// 当前宽度（拖过或给了 width 时；按档位时是 null）
     width: ?f32,
     s: *State,
@@ -185,7 +191,7 @@ pub fn drawer(g: *Gui, title: []const u8, open: *bool, o: Props) ?Drawer {
     };
     var modal = dialog.openModal(Self, g, title, open, m, look, false) orelse return null;
     if (inline_side) if (s.width) |w| modal.el.patchRoot(&.{ .raw = .{ .width_px = w } });
-    return .{ .modal = modal, .confirmed = modal.confirmed, .width = s.width, .s = s, .look = look };
+    return .{ .modal = modal, .confirmed = modal.confirmed, .close_requested = modal.close_requested, .width = s.width, .s = s, .look = look };
 }
 
 // ───────────── 测试 ─────────────

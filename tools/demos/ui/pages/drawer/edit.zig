@@ -1,5 +1,5 @@
 // 在抽屉里编辑、列表留在原处：靠正文的一边可以拖宽、拖到几乎关上（宽度组件自己记住）；
-// 保存时按钮加载中、关不掉，没改过时保存不可用
+// 有没保存的改动时，取消、关闭按钮、Esc、点遮罩都先确认（ask_before_close）；保存时按钮加载中、关不掉，没改过时保存不可用
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("edit.zig");
@@ -9,6 +9,8 @@ const initial_note = "两件合并为一件，减少紧固件";
 
 const State = struct {
     open: bool = false,
+    /// “放弃未保存的改动？”开着
+    asking: bool = false,
     /// 保存完成的时刻（正在保存时）
     saving_until: ?f64 = null,
     name: std.ArrayList(u8) = .empty,
@@ -60,8 +62,16 @@ pub fn demo(g: *kit.Gui) void {
     const dirty = !std.mem.eql(u8, s.draft_name.items, s.name.items) or !std.mem.eql(u8, s.draft_note.items, s.note.items);
     const saving = s.saving_until != null;
     // 保存自己放在页脚（要等 0.6 秒、成功后再关），确认按钮不用
-    var d = g.drawer("编辑项目", &s.open, .{ .width = 560, .pending = saving, .description = "左边的竖线可以拖动调宽，往右拖到底只剩一窄条；双击回到 560" }) orelse return;
+    var d = g.drawer("编辑项目", &s.open, .{ .width = 560, .pending = saving, .ask_before_close = true, .description = "改了没保存时关闭会先确认；左边的竖线可以拖动调宽，往右拖到底只剩一窄条" }) orelse return;
     defer d.end();
+    // 要关：没改过直接关，改过先问要不要放弃
+    if (d.close_requested != null) {
+        if (dirty) s.asking = true else d.close();
+    }
+    if (g.alertDialog("放弃未保存的改动？", &s.asking, .{ .tone = .danger, .confirm_text = "放弃" })) |a| {
+        defer a.end();
+        if (a.confirmed) d.close();
+    }
     {
         const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
         defer col.end();
@@ -75,6 +85,8 @@ pub fn demo(g: *kit.Gui) void {
         _ = g.textarea("简要描述", &s.draft_note, .{ .rows = 4, .disabled = saving });
     }
     d.footer();
-    if (g.button("取消", .{ .variant = .soft, .tone = .neutral, .disabled = saving }).clicked) s.open = false;
+    if (g.button("取消", .{ .variant = .soft, .tone = .neutral, .disabled = saving }).clicked) {
+        if (dirty) s.asking = true else d.close();
+    }
     if (g.button("保存", .{ .disabled = !dirty, .loading = saving }).clicked) s.saving_until = now + 0.6;
 }

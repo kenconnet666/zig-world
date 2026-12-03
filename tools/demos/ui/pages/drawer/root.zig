@@ -16,7 +16,7 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "编辑：拖宽度", "左右两侧的抽屉靠正文的一边默认可以拖动（也能聚焦后用方向键，双击回到初始宽度），一直拖到只剩一窄条、让出后面的页面，再拖回来接着填；内容不会挤成一列，多出的部分被裁掉。`width` 是初始宽度，拖过的宽度组件自己记住；`resizable = false` 关掉。`confirm` 是保存：`pending` 时按钮加载中、关不掉。", @import("edit.zig"));
+            site.example(g, "编辑：拖宽度与关闭前确认", "左右两侧的抽屉靠正文的一边默认可以拖动（也能聚焦后用方向键，双击回到初始宽度），一直拖到只剩一窄条、让出后面的页面，再拖回来接着填；内容不会挤成一列，多出的部分被裁掉。`width` 是初始宽度，拖过的宽度组件自己记住；`resizable = false` 关掉。`pending` 时保存按钮加载中、关不掉。`ask_before_close` 时 Esc、点遮罩、关闭按钮、取消只在这一帧的 `close_requested` 里给出原因：没改过就 `d.close()`，改过先弹确认。", @import("edit.zig"));
             site.example(g, "方向与宽度", "`side` 取 start、end（默认）、top、bottom；`size` 与 Dialog 同档，只管左右两侧的宽度，上下两侧的高度随内容。", @import("sides.zig"));
         }
         {
