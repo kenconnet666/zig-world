@@ -15,7 +15,9 @@
 //! 在 Field 里时沿用它的不可用、只读；只读时按下的照常显示、能聚焦，点了不切换。
 //!
 //! 和 vue-tsx-pro 的不同：一组里的项自己说是单选（option，绑一个值）还是开关（toggle，绑一个 bool），不用 selectionMode。
-//! 未做（记下）：单选时选中底色滑过去的动画（现在直接画在按下的项上）、放进 Toolbar 时把焦点交给工具栏、折行（wrap）。
+//! 单选（option）时选中底色是组里的滑块（indicator 部件，压在项下面），换选中项时位置和宽高 0.2 秒标准缓动滑过去
+//!（同对面 useActiveIndicator）；滑块按上一帧按下的项的位置画，还没有位置时（第一帧）按下的项自己画底色。
+//! 未做（记下）：放进 Toolbar 时把焦点交给工具栏、折行（wrap）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -23,10 +25,13 @@ const Gui = kit.Gui;
 const button = @import("../base/button.zig");
 const field_mod = @import("field.zig");
 const toolbar = @import("../navigation/toolbar.zig");
+const tween = @import("../motion/tween.zig");
 
 pub const Part = enum {
     root,
     item,
+    /// 单选时选中项下面滑动的块
+    indicator,
     pub const component = "toggle_group";
 };
 
@@ -66,6 +71,12 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .group },
         },
         .item = .{},
+        // 同按钮的 surface accent：浅品牌底、品牌色描边、圆角 sm；位置和宽高由组件写
+        .indicator = .{
+            .look = .{ .background = .accent_soft, .border = .{ .width = .xxs, .color = .accent_border }, .radius = .{ .all = .sm } },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .hidden = .on },
+        },
     },
     .variants = .{
         // 方向键的范围由组件设（在工具栏里时不设，并入工具栏）
@@ -97,6 +108,11 @@ pub const ToggleGroup = struct {
     /// 在工具栏里：方向键和 Tab 位置交给工具栏
     in_toolbar: bool,
     count: u32 = 0,
+    slide: *Slide,
+    /// 这一帧画了滑块：按下的单选项不再画底色
+    sliding: bool,
+    /// 这一帧按下的单选项（下一帧滑块按它的位置画）
+    pressed_option: u64 = 0,
 
     /// 单选的一项：按下时 value == v；点了把 value 设成 v（可空且不 required 时再点弹起）。返回这一帧改了没有
     pub fn option(grp: *ToggleGroup, label: []const u8, value: anytype, v: anytype, o: Item) bool {
@@ -107,13 +123,18 @@ pub const ToggleGroup = struct {
         };
         const cur: ?T = value.*;
         const pressed = if (cur) |c| std.meta.eql(c, @as(T, v)) else false;
-        if (grp.item(label, pressed, o)) {
+        const r = grp.item(label, pressed, grp.sliding, o);
+        if (pressed) grp.pressed_option = r.id;
+        if (r.clicked and !grp.readonly) {
+            // 滑块这一帧就记下新的一项（不等下一帧重建）
             if (!pressed) {
                 value.* = v;
+                grp.pressed_option = r.id;
                 return true;
             }
             if (@typeInfo(C) == .optional and !grp.required) {
                 value.* = null;
+                grp.pressed_option = 0;
                 return true;
             }
         }
@@ -122,20 +143,20 @@ pub const ToggleGroup = struct {
 
     /// 开关的一项（多选）：点了切换 on；返回这一帧切换了没有
     pub fn toggle(grp: *ToggleGroup, label: []const u8, on: *bool, o: Item) bool {
-        if (grp.item(label, on.*, o)) {
+        if (grp.item(label, on.*, false, o).clicked and !grp.readonly) {
             on.* = !on.*;
             return true;
         }
         return false;
     }
 
-    /// 一项：按钮（按下是 accent 浅底加描边，否则 ghost 中性色）；整组一个 Tab 位置；返回这一帧点了没有（只读时总是 false）
-    fn item(grp: *ToggleGroup, label: []const u8, pressed: bool, o: Item) bool {
+    /// 一项：按钮（按下是 accent 浅底加描边——有滑块时底色由滑块画，否则 ghost 中性色）；整组一个 Tab 位置
+    fn item(grp: *ToggleGroup, label: []const u8, pressed: bool, slid: bool, o: Item) ui.Response {
         const g = grp.g;
         grp.count += 1;
         _ = g.core.key(@as(u64, grp.count));
         var p = grp.el.sub(.item, .{
-            .variant = if (pressed) .surface else .ghost,
+            .variant = if (pressed and !slid) .surface else .ghost,
             .tone = if (pressed) .accent else .neutral,
             .radius = .sm,
             .icon = if (o.icon_only) null else o.icon,
@@ -147,8 +168,7 @@ pub const ToggleGroup = struct {
             p.input.cursor = .default;
             p.states.hover.background = .transparent;
         }
-        const r = if (o.icon_only and o.icon != null) button.iconButton(g, label, o.icon.?, p) else g.button(label, p);
-        return r.clicked and !grp.readonly;
+        return if (o.icon_only and o.icon != null) button.iconButton(g, label, o.icon.?, p) else g.button(label, p);
     }
 
     /// 整组一个 Tab 位置（漫游焦点）：焦点在组里就是焦点所在的项（方向键移到哪，Tab 出去再回来就在哪），
@@ -168,9 +188,37 @@ pub const ToggleGroup = struct {
             }
             _ = toolbar.rovingStops(core, root, pressed);
         }
+        grp.slide.target = grp.pressed_option;
         grp.el.close();
     }
 };
+
+/// 滑块跨帧记的：上一帧按下的单选项、上一次画在哪一项上、位置和宽高的过渡
+const Slide = struct {
+    target: u64 = 0,
+    shown: u64 = 0,
+    box: [4]tween.State = @splat(.{}),
+};
+
+/// 在上一帧按下的单选项下面画滑块（相对组的位置、逻辑像素）；换了一项就缓过去，同一项（字体、宽度变了）直接对齐。
+/// 返回画了没有
+fn indicator(g: *Gui, el: ui.El(Self), s: *Slide) bool {
+    if (s.target == 0) return false;
+    const item = g.core.lastRect(s.target) orelse return false;
+    const root = g.core.lastRect(el.id()) orelse return false;
+    const sc = g.core.media.scale;
+    const target = [4]f32{ (item[0] - root[0]) / sc, (item[1] - root[1]) / sc, item[2] / sc, item[3] / sc };
+    const moved = s.shown != 0 and s.shown != s.target;
+    s.shown = s.target;
+    var box: [4]f32 = undefined;
+    for (&s.box, target, &box) |*st, v, *out| {
+        if (!moved and (!st.init or st.to != v)) st.* = .{ .from = v, .to = v, .init = true };
+        out.* = @floatCast(tween.step(g, st, v, .{}));
+    }
+    _ = g.core.key(0x511DE);
+    el.leafWith(.indicator, "", &.{ .raw = .{ .left_pct = 0, .top_pct = 0, .translate_px = .{ box[0], box[1] }, .width_px = box[2], .height_px = box[3] } });
+    return true;
+}
 
 pub fn toggleGroup(g: *Gui, label: []const u8, o: Props) ToggleGroup {
     const m = g.resolve(@This(), o);
@@ -182,7 +230,10 @@ pub fn toggleGroup(g: *Gui, label: []const u8, o: Props) ToggleGroup {
         .a11y = .{ .label = label },
         .input = .{ .arrow_nav = if (in_toolbar) .unset else if (look.orientation == .vertical) .vertical else .horizontal },
     });
+    const slide = g.state(Slide, el.id() ^ 0x511DE, .{});
     return .{
+        .slide = slide,
+        .sliding = indicator(g, el, slide),
         .in_toolbar = in_toolbar,
         .g = g,
         .el = el,
@@ -254,4 +305,45 @@ test "切换按钮组：单选点了切换、required 时再点不弹起、可�
     try h.press(.tab);
     // 下一个 Tab 位置是第二组（没有按下的项：第一项）
     try t.expectEqual((try h.get(.{ .component = "button", .text = "日" })).id(), h.input.focused);
+}
+
+test "切换按钮组：单选的选中底色是滑块，压在按下的项下面；换一项时位置和宽度 0.2 秒缓过去" {
+    const View = enum { list, board, grid };
+    const D = struct {
+        view: View = .list,
+        fn build(g: *Gui, d: *@This()) void {
+            var grp = g.toggleGroup("视图", .{ .required = true });
+            defer grp.end();
+            _ = grp.option("列表", &d.view, View.list, .{});
+            _ = grp.option("看板视图", &d.view, View.board, .{});
+            _ = grp.option("卡片", &d.view, View.grid, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 200 });
+    const t = std.testing;
+    try h.frame();
+    try h.frame();
+    const list = try h.get(.{ .component = "button", .text = "列表" });
+    var ind = try h.get(.{ .component = "toggle_group", .part = "indicator" });
+    // 滑块盖住按下的项，按下的项自己不画底色；滑块在项前面（先画，压在下面）
+    try t.expectApproxEqAbs(list.box.x, ind.box.x, 0.5);
+    try t.expectApproxEqAbs(list.box.y, ind.box.y, 0.5);
+    try t.expectApproxEqAbs(list.box.w, ind.box.w, 0.5);
+    try t.expect(list.node.props.look.background != ui.Color.accent_soft);
+    try t.expect(ind.index < list.index);
+    try h.click(.{ .component = "button", .text = "看板视图" });
+    try h.frame();
+    const board = try h.get(.{ .component = "button", .text = "看板视图" });
+    // 滑到一半：在两项之间、宽度也在两者之间
+    try h.advance(0.1);
+    ind = try h.get(.{ .component = "toggle_group", .part = "indicator" });
+    try t.expect(ind.box.x > list.box.x + 1 and ind.box.x < board.box.x - 1);
+    try t.expect(ind.box.w > list.box.w + 1 and ind.box.w < board.box.w - 1);
+    try h.advance(0.2);
+    ind = try h.get(.{ .component = "toggle_group", .part = "indicator" });
+    try t.expectApproxEqAbs(board.box.x, ind.box.x, 0.5);
+    try t.expectApproxEqAbs(board.box.w, ind.box.w, 0.5);
 }
