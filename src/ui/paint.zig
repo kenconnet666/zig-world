@@ -74,15 +74,25 @@ fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []co
     const ys = a.alloc(f32, count) catch return;
     var index: usize = 0;
     for (lines) |ln| {
-        var it: @import("text").Graphemes = .{ .bytes = node.text[ln.start..ln.end] };
+        const line_text = node.text[ln.start..ln.end];
+        // 后端能整段给前进时一行只整形一次，按字素累加
+        const adv: ?[]f32 = if (text.advances_fn != null) blk: {
+            const buf = a.alloc(f32, line_text.len) catch return;
+            text.advances(line_text, style, buf);
+            break :blk buf;
+        } else null;
+        var it: @import("text").Graphemes = .{ .bytes = line_text };
         var advance: f32 = 0;
         while (true) {
             offsets[index] = ln.start + @as(u32, @intCast(it.index));
             xs[index] = x0 + ln.x + advance;
             ys[index] = y0 + ln.top;
             index += 1;
+            const start = it.index;
             const cluster = it.next() orelse break;
-            advance = if (additive) advance + text.width(cluster, style) else text.width(it.bytes[0..it.index], style);
+            if (adv) |v| {
+                for (v[start..it.index]) |x| advance += x;
+            } else advance = if (additive) advance + text.width(cluster, style) else text.width(it.bytes[0..it.index], style);
         }
     }
     core.text_hits.put(a, node.id, .{ .offsets = offsets, .xs = xs, .ys = ys, .line_h = line_h }) catch {};
@@ -473,7 +483,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             if (truncate) {
                 const clip = gfx2d.Rect.xywh(content.x, content.y, content.w, content.h);
                 if (clip.isEmpty() or !canvas.visible(clip)) break :draw_text;
-                displayed = try ellipsize(a, o.text, try @import("line_break.zig").singleLine(a, node.text), style, content.w);
+                displayed = try ellipsize(a, o.text, try inline_flow.singleLine(a, node.text), style, content.w);
                 draw_box.w = std.math.floatMax(f32) / 4;
                 canvas.pushClip(clip);
             }
@@ -617,7 +627,7 @@ test "单行省略：原文合适时不分配，超宽时保留整簇并给省�
     try check.expectEqualStrings("A…", try ellipsize(a, backend, "Ae\u{301}中国", style, 23));
     try check.expectEqualStrings("Ae\u{301}…", try ellipsize(a, backend, "Ae\u{301}中国", style, 30));
     try check.expectEqualStrings("…", try ellipsize(a, backend, "🇨🇳中国", style, 25));
-    try check.expectEqualStrings("第一 第二", try @import("line_break.zig").singleLine(a, "第一\r\n第二"));
+    try check.expectEqualStrings("第一 第二", try inline_flow.singleLine(a, "第一\r\n第二"));
 }
 
 /// 转圈一周的时长（秒）：vue-tsx-pro Spinner 的 spin 动画（减少动效时 1.6）

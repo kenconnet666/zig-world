@@ -1,18 +1,22 @@
 //! 行内排版（CSS 的 inline formatting context 的简化版）：段落里的文字片段和行内盒子排成一行一行。
-//! - 文字片段跨片段按 line_break.zig 的换行机会贪心折行（简单规则；接整段整形和 UAX #14 的改法见 plan.md 的待定）；带装饰的片段（行内代码：底色、左右内边距）
-//!   可以折开，内边距只在开头和结尾（box-decoration-break: slice）；
-//! - 行内盒子（Kbd、Badge 这类有自己排版的孩子）不拆，折行时按 U+FFFC 算（前后都能断）；
+//! - 各文字片段拼成一段文字（行内盒子算 U+FFFC）：按 UAX #14 在整段上找断行机会（U+FFFC 是 CB，前后都能断），
+//!   有从右到左的字时按 UAX #9 算双向层级（基本方向从左到右）；每个片段用后端整段整形的前进量宽（含字距和连字），
+//!   跨片段贪心折行；每行按条目和双向层级切成块、按 L2 排成视觉顺序；
+//! - 带装饰的片段（行内代码：底色、左右内边距）可以折开，内边距只在开头和结尾（box-decoration-break: slice）；
+//! - 行内盒子（Kbd、Badge 这类有自己排版的孩子）不拆；
 //! - 每一行按基线对齐：文字按行高的半行距放（基线 = 行框顶 + (行高 - 上伸 - 下伸) / 2 + 上伸），盒子按自己的第一条基线
 //!   （没有就底边）落在基线上；段落自己的样式是每行的支柱（strut），空行、只有小字的行也至少这么高；
 //! - 行首的空格不占位置、行尾的空格不算宽度；`\n` 强制换行；按 text.align 在行里对齐。
 //! 纯函数：同样的输入和宽度得到同样的结果。排版时用它量尺寸、定孩子的位置，画的时候按最终宽度再排一遍拿每块文字的位置。
 //!
-//! 和 CSS 不同（自己定的，用到时再补）：没有 vertical-align（全按基线）、文字的两端对齐、双向文字、标点挤压；
-//! 行内盒子前后总能断（CSS 里要看相邻的字）。
+//! 和 CSS 不同（自己定的，用到时再补）：没有 vertical-align（全按基线）、文字的两端对齐、标点挤压、direction: rtl；
+//! 行内盒子前后总能断（CSS 里要看相邻的字）；折行处不重新整形。
 const std = @import("std");
 const arrange = @import("arrange.zig");
-const line_break = @import("line_break.zig");
 const t = @import("style/tokens.zig");
+const unicode = @import("text").unicode;
+const bidi = unicode.bidi;
+const LineBreaks = unicode.line_break.LineBreaks;
 const TextStyle = arrange.TextStyle;
 const TextBackend = arrange.TextBackend;
 
@@ -66,7 +70,84 @@ const Unit = struct {
     end: u32,
     w: f32,
     cp: u21,
+    /// 在拼起来的段落文字里的位置（查断点和双向层级）
+    para_at: u32,
 };
+
+/// 行内盒子在段落文字里算成的字符（UAX #14 的 CB）
+const object_utf8 = "\u{FFFC}";
+
+/// 单行截断时把显式换行显示为间隔。节点本身保留原文，普通无换行的标签直接借用切片
+pub fn singleLine(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const first = std.mem.findAny(u8, text, "\r\n") orelse return text;
+    const out = try a.alloc(u8, text.len - std.mem.count(u8, text[first..], "\r\n"));
+    @memcpy(out[0..first], text[0..first]);
+    var written = first;
+    var i = first;
+    while (i < text.len) : (i += 1) {
+        out[written] = switch (text[i]) {
+            '\r', '\n' => ' ',
+            else => text[i],
+        };
+        written += 1;
+        if (text[i] == '\r' and i + 1 < text.len and text[i + 1] == '\n') i += 1;
+    }
+    return out[0..written];
+}
+
+/// 段落文字每个字节的双向层级（基本方向从左到右）；没有从右到左的字时是 null（全是 0，不用算）
+fn byteLevels(a: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[]u8 {
+    var cps: std.ArrayList(u21) = .empty;
+    var classes: std.ArrayList(bidi.Class) = .empty;
+    var rtl = false;
+    var it: std.unicode.Utf8Iterator = .{ .bytes = text, .i = 0 };
+    while (it.nextCodepoint()) |cp| {
+        const k = bidi.class(cp);
+        switch (k) {
+            .R, .AL, .AN, .RLE, .RLO, .RLI, .FSI => rtl = true,
+            else => {},
+        }
+        try cps.append(a, cp);
+        try classes.append(a, k);
+    }
+    if (!rtl) return null;
+    const levels = try a.alloc(u8, cps.items.len);
+    try bidi.resolve(a, classes.items, cps.items, .ltr, levels);
+    const out = try a.alloc(u8, text.len);
+    it = .{ .bytes = text, .i = 0 };
+    var k: usize = 0;
+    while (true) : (k += 1) {
+        const at = it.i;
+        _ = it.nextCodepoint() orelse break;
+        @memset(out[at..it.i], levels[k]);
+    }
+    return out;
+}
+
+/// 一行里的块按 L2 排成视觉顺序（从最高层级到最低的奇数层级，反转不低于该层级的连续块）
+fn reorder(ps: []LinePiece) void {
+    var highest: u8 = 0;
+    var lowest: u8 = 255;
+    for (ps) |p| {
+        highest = @max(highest, p.level);
+        lowest = @min(lowest, p.level);
+    }
+    var level = highest;
+    while (level >= (lowest | 1) and level > 0) : (level -= 1) {
+        var i: usize = 0;
+        while (i < ps.len) {
+            if (ps[i].level < level) {
+                i += 1;
+                continue;
+            }
+            const s = i;
+            while (i < ps.len and ps[i].level >= level) i += 1;
+            std.mem.reverse(LinePiece, ps[s..i]);
+        }
+    }
+}
+
+const LinePiece = struct { piece: Piece, level: u8 };
 
 /// 排一段：max_width 为 null 不折行、0 是每个换行机会都折（最小内容宽度）。给了 pieces 就把每块的位置追加进去
 pub fn flow(
@@ -93,24 +174,47 @@ pub fn flowLines(
     out_lines: ?*std.ArrayList(Line),
 ) std.mem.Allocator.Error!Result {
     const editable = items.len == 1 and items[0] == .text and items[0].text.editable;
-    // 拆成单位（字素 / 盒子）；装饰的内边距加在条目的第一个、最后一个单位上
+    // 段落文字：各条目拼起来（盒子算 U+FFFC），在它上面找断点、算双向层级
+    var para: std.ArrayList(u8) = .empty;
+    const item_at = try a.alloc(u32, items.len);
+    for (items, item_at) |it, *at| {
+        at.* = @intCast(para.items.len);
+        try para.appendSlice(a, switch (it) {
+            .text => |tx| tx.text,
+            .box => object_utf8,
+        });
+    }
+    const text = para.items;
+    const can_break = try a.alloc(bool, text.len + 1);
+    @memset(can_break, false);
+    var br: LineBreaks = .init(text);
+    while (br.next()) |b| can_break[b.index] = true;
+    const levels = try byteLevels(a, text);
+
+    // 拆成单位（字素 / 盒子）；文字的宽是整段整形后字素里各簇前进之和；装饰的内边距加在条目的第一个、最后一个单位上
     var units: std.ArrayList(Unit) = .empty;
     for (items, 0..) |it, idx| switch (it) {
         .text => |tx| {
             const first = units.items.len;
+            const adv = try a.alloc(f32, tx.text.len);
+            backend.advances(tx.text, tx.style, adv);
             var iter: @import("text").Graphemes = .{ .bytes = tx.text };
             while (iter.next()) |cluster| {
                 var chars: std.unicode.Utf8Iterator = .{ .bytes = cluster, .i = 0 };
                 const cp = if (cluster[0] == '\r') @as(u21, '\n') else chars.nextCodepoint().?;
-                const w = if (cp == '\n') 0 else backend.width(cluster, tx.style);
-                try units.append(a, .{ .item = @intCast(idx), .start = @intCast(iter.index - cluster.len), .end = @intCast(iter.index), .w = w, .cp = cp });
+                const start = iter.index - cluster.len;
+                var w: f32 = 0;
+                if (cp != '\n') for (adv[start..iter.index]) |x| {
+                    w += x;
+                };
+                try units.append(a, .{ .item = @intCast(idx), .start = @intCast(start), .end = @intCast(iter.index), .w = w, .cp = cp, .para_at = item_at[idx] + @as(u32, @intCast(start)) });
             }
             if (units.items.len > first) {
                 units.items[first].w += tx.pad_start;
                 units.items[units.items.len - 1].w += tx.pad_end;
             }
         },
-        .box => |b| try units.append(a, .{ .item = @intCast(idx), .start = 0, .end = 0, .w = b.w, .cp = line_break.object }),
+        .box => |b| try units.append(a, .{ .item = @intCast(idx), .start = 0, .end = 0, .w = b.w, .cp = 0xFFFC, .para_at = item_at[idx] }),
     };
 
     // 贪心折行：先求出每一行的单位范围
@@ -129,7 +233,7 @@ pub fn flowLines(
             brk = null;
             continue;
         }
-        if (k > line_start and line_break.canBreak(units.items[k - 1].cp, u.cp)) brk = k;
+        if (k > line_start and can_break[u.para_at]) brk = k;
         const boundary: ?usize = brk orelse if (editable) @as(?usize, k) else null;
         if (max_width) |mw| if (line_w + u.w > mw and k > line_start) if (boundary) |at| {
             try lines.append(a, .{ .start = line_start, .end = at });
@@ -195,16 +299,20 @@ pub fn flowLines(
             try ol.append(a, .{ .start = s, .end = e, .top = y, .height = above + below, .x = offset });
         }
         if (pieces) |out| {
-            var x = offset;
             // 行首的空格不占位置（折行时已跳过；强制换行后的行首空格照常占）
             var p = ln.start;
             var e = ln.end;
             while (!editable and e > p and units.items[e - 1].cp == ' ') e -= 1;
+            // 按条目和双向层级切成块（逻辑顺序），再按 L2 排成视觉顺序
+            var line_pieces: std.ArrayList(LinePiece) = .empty;
+            var mixed = false;
             while (p < e) {
                 const item = units.items[p].item;
+                const level: u8 = if (levels) |lv| lv[units.items[p].para_at] else 0;
                 var q = p;
                 var w: f32 = 0;
-                while (q < e and units.items[q].item == item) : (q += 1) w += units.items[q].w;
+                while (q < e and units.items[q].item == item and (if (levels) |lv| lv[units.items[q].para_at] == level else true)) : (q += 1) w += units.items[q].w;
+                if (level != 0) mixed = true;
                 const first_unit = units.items[p];
                 const last_unit = units.items[q - 1];
                 const piece: Piece = switch (items[item]) {
@@ -212,18 +320,24 @@ pub fn flowLines(
                         .item = item,
                         .start = first_unit.start,
                         .end = last_unit.end,
-                        .x = x,
+                        .x = 0,
                         .w = w,
                         .baseline = baseline,
                         .top = baseline - backend.baseline(tx.style),
                         .first = first_unit.start == 0,
                         .last = last_unit.end == tx.text.len,
                     },
-                    .box => |b| .{ .item = item, .x = x, .w = w, .baseline = baseline, .top = baseline - (b.baseline orelse b.h), .first = true, .last = true },
+                    .box => |b| .{ .item = item, .x = 0, .w = w, .baseline = baseline, .top = baseline - (b.baseline orelse b.h), .first = true, .last = true },
                 };
-                try out.append(a, piece);
-                x += w;
+                try line_pieces.append(a, .{ .piece = piece, .level = level });
                 p = q;
+            }
+            if (mixed) reorder(line_pieces.items);
+            var x = offset;
+            for (line_pieces.items) |*lp| {
+                lp.piece.x = x;
+                x += lp.piece.w;
+                try out.append(a, lp.piece);
             }
         }
         y += above + below;
@@ -300,6 +414,27 @@ test "行内排版：盒子按基线放，撑高所在的行；装饰片段的�
     try std.testing.expectEqual(@as(f32, 5 + 20), pieces.items[2].x);
     try std.testing.expectEqual(@as(f32, 2 + 10 + 3), pieces.items[2].w);
     try std.testing.expect(pieces.items[2].first and pieces.items[2].last);
+}
+
+test "行内排版：从右到左的两个片段在行里倒过来排；句号不放行首；盒子前后能断" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 两个条目都是希伯来文（转义写）：视觉上后一个在左边
+    const rtl = [_]Item{ .{ .text = .{ .text = "\u{05D0}\u{05D1} ", .style = style(10) } }, .{ .text = .{ .text = "\u{05D2}\u{05D3}", .style = style(10) } } };
+    var pieces: std.ArrayList(Piece) = .empty;
+    _ = try flow(a, FixedText.backend, &rtl, style(10), null, .start, &pieces);
+    try std.testing.expectEqual(@as(usize, 2), pieces.items.len);
+    try std.testing.expectEqual(@as(u32, 1), pieces.items[0].item);
+    try std.testing.expectEqual(@as(f32, 0), pieces.items[0].x);
+    try std.testing.expect(pieces.items[1].x > 0);
+    // 窄到每个机会都折：“文。”连在一起（句号是 CL，前面不断）
+    const zh = [_]Item{.{ .text = .{ .text = "中文。", .style = style(10) } }};
+    const min = try flow(a, FixedText.backend, &zh, style(10), 0, .start, null);
+    try std.testing.expectEqual(@as(f32, 20), min.width);
+    // 盒子前后都能断：最小宽度是最宽的那一块
+    const boxed = [_]Item{ .{ .text = .{ .text = "ab", .style = style(10) } }, .{ .box = .{ .w = 30, .h = 10 } }, .{ .text = .{ .text = "cd", .style = style(10) } } };
+    try std.testing.expectEqual(@as(f32, 30), (try flow(a, FixedText.backend, &boxed, style(10), 0, .start, null)).width);
 }
 
 test "行内排版：居中、强制换行、空段落按支柱的高" {

@@ -49,13 +49,29 @@ pub const LineMetrics = struct { ascent: f32, descent: f32 };
 /// 文字的量和画（使用方实现；整形做好之前可以用字形前进宽度的简单实现）。坐标都是物理像素。
 /// measure：给定最大宽度返回文字块尺寸（null 不换行；0 是每个换行机会都换）；
 /// width：一段文字不换行的精确宽度（不取整；行内排版逐段累加）；metrics：这种样式的上伸、下伸；
-/// draw：在内容盒里画（左上对齐，按内容盒宽换行；只画一行时给足宽度）
+/// draw：在内容盒里画（左上对齐，按内容盒宽换行；只画一行时给足宽度）；
+/// advances（可选）：整段整形后每个簇的前进，写在簇的第一个字节上（其余字节是 0），含字距和连字；行内排版和光标定位用。
+/// 没给的后端退回逐码点量宽
 pub const TextBackend = struct {
     ctx: *anyopaque,
     measure_fn: *const fn (ctx: *anyopaque, text: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32),
     width_fn: *const fn (ctx: *anyopaque, text: []const u8, style: TextStyle) f32,
     metrics_fn: *const fn (ctx: *anyopaque, style: TextStyle) LineMetrics,
     draw_fn: *const fn (ctx: *anyopaque, canvas: *gfx2d.Canvas, text: []const u8, content: Box, style: TextStyle, color: gfx2d.Color) void,
+    advances_fn: ?*const fn (ctx: *anyopaque, text: []const u8, style: TextStyle, out: []f32) void = null,
+
+    /// 每个字节位置的前进（out.len == text.len）
+    pub fn advances(m: TextBackend, text: []const u8, style: TextStyle, out: []f32) void {
+        std.debug.assert(out.len == text.len);
+        if (m.advances_fn) |f| return f(m.ctx, text, style, out);
+        @memset(out, 0);
+        var it: std.unicode.Utf8Iterator = .{ .bytes = text, .i = 0 };
+        while (true) {
+            const at = it.i;
+            _ = it.nextCodepoint() orelse break;
+            out[at] = m.width(text[at..it.i], style);
+        }
+    }
 
     pub fn measure(m: TextBackend, text: []const u8, style: TextStyle, max_width: ?f32) lt.Size(f32) {
         return m.measure_fn(m.ctx, text, style, max_width);
@@ -248,7 +264,7 @@ const Tree = struct {
         if (tr.measuresChildren(n)) return tr.measureInline(n, inputs) catch @panic("OOM");
         const node = tr.core.nodes.items[n];
         const truncate = node.edit == null and node.props.text.truncate == .on;
-        const label = if (truncate) @import("line_break.zig").singleLine(tr.arena, node.text) catch @panic("OOM") else node.text;
+        const label = if (truncate) inline_flow.singleLine(tr.arena, node.text) catch @panic("OOM") else node.text;
         var out = layout.computeLeaf(inputs, &tr.styles[n], TextLeaf{ .tree = tr, .text = label, .style = tr.text_style[n], .nowrap = tr.nowrap[n] or truncate, .editable = node.edit != null });
         // 文字叶子的第一条基线：内边距 + 边框 + 首行的半行距 + 上伸（弹性盒按基线对齐、行内段落放盒子都用它）
         if (node.text.len > 0 and tr.childCount(n) == 0) {

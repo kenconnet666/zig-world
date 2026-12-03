@@ -147,7 +147,6 @@ test {
     _ = headless;
     _ = a11y;
     _ = scrollbar;
-    _ = @import("line_break.zig");
     _ = @import("inline_flow.zig");
     _ = floating;
     _ = text_edit;

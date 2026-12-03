@@ -161,7 +161,7 @@ pub const ShapedText = struct {
     }
 
     pub fn backend(s: *ShapedText) arrange.TextBackend {
-        return .{ .ctx = s, .measure_fn = measureFn, .width_fn = widthFn, .metrics_fn = metricsFn, .draw_fn = drawFn };
+        return .{ .ctx = s, .measure_fn = measureFn, .width_fn = widthFn, .metrics_fn = metricsFn, .draw_fn = drawFn, .advances_fn = advancesFn };
     }
 
     /// 这条链的首选字体（链里第一个打得开的）：行框和基线按它的度量算
@@ -237,7 +237,8 @@ pub const ShapedText = struct {
     fn shapeText(s: *ShapedText, str: []const u8, slot: Slot) !*Shaped {
         const gpa = s.gpa;
         const chain = s.chains[@backingInt(slot)];
-        const items = try text.itemize.itemize(gpa, s.library, chain, str, .{});
+        // 基本方向从左到右（同浏览器元素默认的 direction: ltr）
+        const items = try text.itemize.itemize(gpa, s.library, chain, str, .{ .direction = .ltr });
         defer gpa.free(items);
         var glyphs: std.ArrayList(Glyph) = .empty;
         errdefer glyphs.deinit(gpa);
@@ -387,6 +388,15 @@ pub const ShapedText = struct {
             }
         }.f);
         return .{ .width = @ceil(widest * style.size), .height = @as(f32, @floatFromInt(n)) * h1 };
+    }
+
+    /// 每个字节位置的前进（簇的第一个字节是整个簇的前进，含字距和连字）
+    fn advancesFn(ctx: *anyopaque, str: []const u8, style: TextStyle, out: []f32) void {
+        const s: *ShapedText = @ptrCast(@alignCast(ctx)); // 安全：同上
+        @memset(out, 0);
+        if (str.len == 0) return;
+        const sh = s.get(str, Slot.of(style)) orelse return;
+        for (out, 0..) |*o, i| o.* = (sh.prefix[i + 1] - sh.prefix[i]) * style.size;
     }
 
     fn widthFn(ctx: *anyopaque, str: []const u8, style: TextStyle) f32 {
