@@ -22,7 +22,9 @@
 //! 和 vue-tsx-pro 的不同：作用域写法，标签和面板是作用域上的方法，关闭和新建是这一帧的结果（`t.closed`、`t.add()`）；
 //! 下划线画在当前标签自己的底边上（对面是 TabList 里一条跟着滑动的指示条）。
 //! `t.allMenu()` 在标签栏右边放“全部标签页”菜单（按显示的顺序，选了就切换）。
-//! 未做（记下）：切换时下划线滑过去的动画、拖动排序（Alt + ←→）、中键关闭（输入还没有中键）、放不下时的滚动按钮和渐隐、
+//! reorderable：拖动标签越过别的标签的中线就换位（按住移出 4px 才算拖，拖着的变淡），焦点在标签上按 Alt + ←→（竖排 ↑↓）挪一位并念新位置；
+//! 这一帧挪动的在 `t.moved`（标签按值给 key，挪了 id、焦点不变）。
+//! 未做（记下）：切换时下划线滑过去的动画、中键关闭（输入还没有中键）、放不下时的滚动按钮和渐隐、
 //! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
@@ -43,6 +45,8 @@ pub const Part = enum {
     add,
     /// “全部标签页”菜单的按钮
     all,
+    /// 挪动后给读屏念的话（看不见）
+    announce,
     panel,
     pub const component = "tabs";
 };
@@ -59,6 +63,8 @@ pub const Own = struct {
     size: ?Size = null,
     /// 焦点移动时是否同时切换
     activation: ?Activation = null,
+    /// 能拖动标签（或在标签上按 Alt + ←→）改变顺序：这一帧挪动的在 `t.moved`，调用方按它重排
+    reorderable: ?bool = null,
     /// 这组标签的读屏名称
     label: ?[]const u8 = null,
 };
@@ -68,6 +74,7 @@ pub const docs = .{
     .orientation = "方向：horizontal 横排（默认，左右键切换），vertical 竖排（标签在左侧，上下键切换）",
     .size = "字号档位；inherit 跟着上下文",
     .activation = "automatic 焦点移到哪个标签就切换（默认，面板轻量时）；manual 方向键只移焦点，Enter / 空格才切换（切换要请求数据时）",
+    .reorderable = "能拖动标签（或在标签上按 Alt + ←→）改变顺序；这一帧挪动的在 t.moved（哪个标签、挪到第几个），调用方按它重排",
     .label = "这组标签的读屏名称",
 };
 
@@ -101,6 +108,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .close = .{ .layout = .{ .position = .absolute, .inset = .{ .right = .xs } }, .input = .{ .focusable = .off }, .a11y = .{ .hidden = .on }, .raw = .{ .top_pct = 50, .translate_pct = .{ 0, -50 } } },
         .add = .{},
         .all = .{},
+        .announce = .{ .layout = .{ .position = .absolute, .overflow = .clip }, .a11y = .{ .live = .polite }, .raw = .{ .width_px = 0, .height_px = 0 } },
         .panel = .{
             .layout = .{ .direction = .column, .grow = .on, .min_width = .none },
             .look = .{ .radius = .{ .all = .sm } },
@@ -155,6 +163,9 @@ pub const TabScope = struct {
     }
 };
 
+/// 跨帧：正在拖的标签（0 是没有）、最近一次键盘挪动给读屏念的话
+const DragState = struct { dragging: u64 = 0, announce: [256]u8 = undefined, announce_len: usize = 0 };
+
 /// 一项标签的选项
 pub const Tab = struct {
     disabled: bool = false,
@@ -177,8 +188,13 @@ pub fn Tabs(comptime T: type) type {
         entries: std.ArrayList(Entry) = .empty,
         /// 这一帧关掉的标签：调用方在 end 之后把它移除
         closed: ?T = null,
+        /// 这一帧挪动的标签（reorderable 时）：调用方把 v 挪到第 to 个（按显示的顺序，从 0 数）
+        moved: ?Move = null,
+        reorderable: bool = false,
+        s: *DragState,
 
         const Me = @This();
+        pub const Move = struct { v: T, to: usize };
         const Entry = struct { v: T, id: u64, disabled: bool, label: []const u8 };
 
         /// 一个标签；changed 表示这一帧切换到了它
@@ -210,9 +226,18 @@ pub fn Tabs(comptime T: type) type {
             // 整组一个 Tab 位置：当前标签
             var patch: ui.KitDiv = .{ .a11y = .{ .selected = if (selected) .yes else .no }, .input = .{ .tab_stop = if (selected) .unset else .skip } };
             if (o.closable) patch.raw.padding_right_em = close_room_em;
+            const in = g.input();
+            const id = el.id();
+            // 拖动排序：按住标签移出 4px 才算拖（同对面 threshold: 4）；拖着的标签变淡
+            if (t.reorderable and !o.disabled) {
+                if (in.pressed == id and t.s.dragging == 0) {
+                    const d = [2]f32{ in.pointer[0] - in.press_point[0], in.pointer[1] - in.press_point[1] };
+                    if (@abs(d[0]) > 4 * g.core.media.scale or @abs(d[1]) > 4 * g.core.media.scale) t.s.dragging = id;
+                }
+                if (t.s.dragging == id) patch.look.opacity = .muted;
+            }
             el.patchRoot(&patch);
             var r = el.response();
-            const in = g.input();
             // 点击（Enter / 空格）切换；automatic 时方向键把焦点移过来也切换
             if (!selected and !o.disabled and (r.clicked or (t.activation == .automatic and in.focus_by_arrow and in.focused == r.id))) {
                 t.value.* = v;
@@ -270,6 +295,10 @@ pub fn Tabs(comptime T: type) type {
 
         pub fn end(t: *Me) void {
             t.closeBar();
+            if (t.s.announce_len > 0) {
+                _ = t.g.core.key(0xA77);
+                t.root.leaf(.announce, t.s.announce[0..t.s.announce_len]);
+            }
             t.root.close();
         }
 
@@ -295,6 +324,7 @@ pub fn Tabs(comptime T: type) type {
                 };
                 break;
             };
+            if (t.reorderable) t.reorder(items);
             // 关掉的是当前标签：选后面的（没有时前面的），焦点在它上面时跟过去
             const c = t.closed orelse return;
             if (!std.meta.eql(c, t.value.*)) return;
@@ -302,6 +332,43 @@ pub fn Tabs(comptime T: type) type {
                 const next = if (i + 1 < items.len) items[i + 1] else if (i > 0) items[i - 1] else return;
                 t.value.* = next.v;
                 if (in.focused == e.id) g.core.requestFocus(next.id);
+                return;
+            };
+        }
+
+        /// 拖动：越过别的标签的中线就换位（同 Sortable）；键盘：焦点在标签上按 Alt + ←→（竖排 ↑↓）往后、往前挪一位，读屏念新位置
+        fn reorder(t: *Me, items: []const Entry) void {
+            const g = t.g;
+            const in = g.input();
+            if (in.pressed == 0) t.s.dragging = 0;
+            if (t.s.dragging != 0) {
+                const from = for (items, 0..) |e, i| {
+                    if (e.id == t.s.dragging) break i;
+                } else return;
+                const vertical = t.root.node().props.layout.direction == .row;
+                const p = in.pointer[@intFromBool(vertical)];
+                for (items, 0..) |e, j| {
+                    if (j == from) continue;
+                    const rect = g.core.lastRect(e.id) orelse continue;
+                    const lo = rect[@intFromBool(vertical)];
+                    const size = rect[2 + @as(usize, @intFromBool(vertical))];
+                    if (p < lo or p > lo + size) continue;
+                    // 往后挪时要过了它的中线，往前挪时要回到中线之前
+                    if ((j > from) == (p > lo + size / 2)) t.moved = .{ .v = items[from].v, .to = j };
+                    break;
+                }
+                return;
+            }
+            if (!in.alt) return;
+            const step: i32 = if (in.arrow[0] != 0) in.arrow[0] else in.arrow[1];
+            if (step == 0) return;
+            for (items, 0..) |e, i| if (e.id == in.focused) {
+                const to = @as(i32, @intCast(i)) + step;
+                if (to < 0 or to >= items.len) return;
+                t.moved = .{ .v = e.v, .to = @intCast(to) };
+                const text = g.tf(.tab_moved, &.{ e.label, g.fmt("{d}", .{to + 1}), g.fmt("{d}", .{items.len}) });
+                t.s.announce_len = @min(text.len, t.s.announce.len);
+                @memcpy(t.s.announce[0..t.s.announce_len], text[0..t.s.announce_len]);
                 return;
             };
         }
@@ -326,7 +393,8 @@ pub fn tabs(g: *Gui, comptime T: type, value: *T, o: Props) Tabs(T) {
     _ = g.core.key(0x7AB1);
     const list = (bar orelse el).child(.list, m.label orelse "");
     if (list.node().props.a11y.label == null) list.patchRoot(&.{ .a11y = .{ .label = m.label } });
-    return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic };
+    const s = g.state(DragState, el.id() ^ 0x7AB3_0000, .{});
+    return .{ .g = g, .root = el, .bar = bar, .list = list, .value = value, .activation = m.activation orelse .automatic, .reorderable = m.reorderable orelse false, .s = s };
 }
 
 // ───────────── 测试 ─────────────
@@ -384,6 +452,52 @@ test "标签页：点击切换、只建当前面板；方向键移动并切换�
     try h.press(.home);
     try h.frame();
     try std.testing.expectEqual(Which.all, d.tab);
+}
+
+test "标签页排序：Alt + → 往后挪一位、焦点留在它上面、读屏念新位置；拖过别的标签的中线就换位" {
+    const D = struct {
+        order: [3]u8 = .{ 0, 1, 2 },
+        tab: u8 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            var t = g.tabs(u8, &d.tab, .{ .label = "文件", .reorderable = true });
+            const names = [_][]const u8{ "甲", "乙", "丙" };
+            for (d.order) |i| _ = t.tab(names[i], i, .{});
+            t.end();
+            if (t.moved) |mv| {
+                const from = std.mem.findScalar(u8, &d.order, mv.v).?;
+                const v = d.order[from];
+                if (from < mv.to) @memmove(d.order[from..mv.to], d.order[from + 1 .. mv.to + 1]) else @memmove(d.order[mv.to + 1 .. from + 1], d.order[mv.to..from]);
+                d.order[mv.to] = v;
+            }
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600 });
+    try h.frame();
+    try h.click(.{ .component = "tabs", .part = "tab", .text = "乙" });
+    const yi = (try h.get(.{ .component = "tabs", .part = "tab", .text = "乙" })).id();
+    try h.press(.alt_right);
+    try t.expectEqual([3]u8{ 0, 2, 1 }, d.order);
+    try h.frame();
+    try t.expectEqual(yi, h.input.focused);
+    try t.expectEqual(@as(u8, 1), d.tab);
+    _ = try h.get(.{ .component = "tabs", .part = "announce", .text = "乙移到第 3 个，共 3 个" });
+    // 拖“甲”过“丙”（现在第二个）的中线：甲到第二个
+    const jia = try h.get(.{ .component = "tabs", .part = "tab", .text = "甲" });
+    const bing = try h.get(.{ .component = "tabs", .part = "tab", .text = "丙" });
+    h.pointer.x = jia.box.x + jia.box.w / 2;
+    h.pointer.y = jia.box.y + jia.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x = bing.box.x + bing.box.w * 0.75;
+    try h.frame();
+    try h.frame();
+    try t.expectEqual([3]u8{ 2, 0, 1 }, d.order);
+    h.pointer.down = false;
+    try h.frame();
 }
 
 test "标签页：manual 时方向键只移焦点、Enter 才切换；End 到最后一个可用的" {

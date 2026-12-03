@@ -446,18 +446,22 @@ pub fn main(init: std.process.Init) !void {
                     .tab => keys.tab = if (k.modifiers.shift) -1 else 1,
                     // ←→ 既是焦点导航（工具栏、菜单）也是输入框里的光标移动（内核按焦点在不在文字框里分开）
                     .arrow_left => {
+                        keys.alt = k.modifiers.alt;
                         keys.arrow[0] = -1;
                         try edits.append(gpa, .{ .key = .left, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
                     },
                     .arrow_right => {
+                        keys.alt = k.modifiers.alt;
                         keys.arrow[0] = 1;
                         try edits.append(gpa, .{ .key = .right, .shift = k.modifiers.shift, .word = k.modifiers.ctrl });
                     },
                     .arrow_up => {
+                        keys.alt = k.modifiers.alt;
                         keys.arrow[1] = -1;
                         try edits.append(gpa, .{ .key = .up, .shift = k.modifiers.shift });
                     },
                     .arrow_down => {
+                        keys.alt = k.modifiers.alt;
                         keys.arrow[1] = 1;
                         try edits.append(gpa, .{ .key = .down, .shift = k.modifiers.shift });
                     },

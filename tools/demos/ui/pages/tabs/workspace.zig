@@ -1,4 +1,4 @@
-// 工作区的页签（同后台系统的多页签）：打开的单据各占一个标签，可以关闭、新建；首页固定，不能关
+// 工作区的页签（同后台系统的多页签）：打开的单据各占一个标签，可以关闭、新建、拖动排序；右边“全部标签页”一眼找到并切过去。首页固定，不能关
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("workspace.zig");
@@ -27,7 +27,7 @@ pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), State.init());
     var card = g.card(.{ .padding = .sm });
     defer card.end();
-    var t = g.tabs(u32, &s.current, .{ .label = "打开的页面" });
+    var t = g.tabs(u32, &s.current, .{ .label = "打开的页面", .reorderable = true });
     for (s.pages[0..s.len]) |id| _ = t.tab(title(g, id), id, .{ .closable = id != 0 });
     t.allMenu();
     if (t.add() and s.len < s.pages.len) {
@@ -42,9 +42,16 @@ pub fn demo(g: *kit.Gui) void {
         const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs, .padding = .{ .y = .lg } } });
         defer col.end();
         _ = g.text(title(g, id), .{ .weight = .semibold });
-        _ = g.small(g.fmt("Delete 关闭聚焦的标签，关掉当前的会选后面的一个；共 {d} 个页签", .{s.len}), .{ .tone = .muted });
+        _ = g.small(g.fmt("拖动标签换顺序（或在标签上按 Alt + ← →），Delete 关闭；共 {d} 个页签", .{s.len}), .{ .tone = .muted });
     };
     t.end();
+    // 挪动的标签由调用方重排：把它挪到第 to 个
+    if (t.moved) |mv| {
+        const pages = s.pages[0..s.len];
+        const from = std.mem.findScalar(u32, pages, mv.v) orelse return;
+        if (from < mv.to) @memmove(pages[from..mv.to], pages[from + 1 .. mv.to + 1]) else @memmove(pages[mv.to + 1 .. from + 1], pages[mv.to..from]);
+        pages[mv.to] = mv.v;
+    }
     // 关掉的标签由调用方移除
     if (t.closed) |c| {
         const i = std.mem.findScalar(u32, s.pages[0..s.len], c) orelse return;
