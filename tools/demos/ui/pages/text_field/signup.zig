@@ -1,4 +1,4 @@
-// 注册表单：放进 Field，标签、说明、错误关联起来；prefix / suffix 是固定的文字，不进值里
+// 注册表单：放进 Field，标签、说明、错误关联起来；密码框带显示密码的按钮；prefix / suffix 是固定的文字，不进值里；用户名显示字数
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("signup.zig");
@@ -34,12 +34,12 @@ pub fn demo(g: *kit.Gui) void {
             const short = s.password.items.len > 0 and s.password.items.len < 8;
             const f = g.field("密码", .{ .required = true, .description = "至少 8 位，包含字母和数字", .err = if (short) g.core.fmt("还差 {d} 位", .{8 - s.password.items.len}) else null });
             defer f.end();
-            _ = g.textField("密码", &s.password, .{});
+            _ = g.textField("密码", &s.password, .{ .password = true });
         }
         {
             const f = g.field("用户名", .{});
             defer f.end();
-            _ = g.textField("用户名", &s.handle, .{ .icon = &L.at_sign });
+            _ = g.textField("用户名", &s.handle, .{ .icon = &L.at_sign, .max_length = 20, .show_count = true });
         }
         {
             const f = g.field("手机号", .{});

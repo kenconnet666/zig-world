@@ -15,7 +15,9 @@
 //!
 //! 和 vue-tsx-pro 的不同：没有原生 input，编辑、光标、选区由内核画（ui/text_edit.zig、paint.zig）。
 //! 单行文字随光标横向滚动，失焦回到开头。移动、删除和双击选词保留完整字素，撤销历史随组件保留。
-//! 待补密码显示、字数计数、输入格式、输入法预编辑和占位文字专用色。
+//! password：文字显示成圆点（每个字素一个）、不能复制剪切、双击全选，末尾“显示密码”按钮（按下状态表示显示与否）；
+//! show_count 末尾显示字数，max_length 超出的输不进去。
+//! 待补输入格式（format）、输入法预编辑和占位文字专用色；读屏的密码属性（UIA IsPassword）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -32,6 +34,10 @@ pub const Part = enum {
     prefix,
     suffix,
     clear,
+    /// 密码框的“显示密码”按钮
+    reveal,
+    /// 字数计数
+    count,
     pub const component = "text_field";
 };
 
@@ -56,6 +62,12 @@ pub const Own = struct {
     prefix: ?[]const u8 = null,
     /// 输入区后的固定文字（如 .com、元），不算在值里
     suffix: ?[]const u8 = null,
+    /// 密码框：文字显示成圆点、不能复制，末尾有“显示密码”的按钮
+    password: ?bool = null,
+    /// 显示字数计数；有 max_length 时是“12 / 20”
+    show_count: ?bool = null,
+    /// 字数上限（码点数）：超出的输不进去（同浏览器的 maxlength）
+    max_length: ?u32 = null,
 };
 
 pub const docs = .{
@@ -71,12 +83,15 @@ pub const docs = .{
     .icon_end = "后置图标",
     .prefix = "输入区前的固定文字（如 https://、¥），不算在值里",
     .suffix = "输入区后的固定文字（如 .com、元），不算在值里",
+    .password = "密码框：文字显示成圆点、不能复制剪切，末尾“显示密码”按钮（按下时显示原文）",
+    .show_count = "显示字数计数；有 max_length 时是“12 / 20”，超出用危险色",
+    .max_length = "字数上限（码点数）：超出的输不进去",
 };
 
 /// 输入区的角色、名称、值由组件管
 pub const managed = .{ .input = .{ .a11y = .{ .role, .label, .value_text } } };
-/// 清空按钮是 Button 组件
-pub const sub = .{ .clear = button };
+/// 清空、显示密码是 Button 组件，字数是计数组件
+pub const sub = .{ .clear = button, .reveal = button, .count = @import("textarea.zig").Count };
 pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
@@ -110,6 +125,13 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .look = .{ .foreground = .text_muted },
             .raw = .{ .width_em = 1.5, .height_em = 1.5, .min_width_px = 24, .min_height_px = 24, .margin_x_em = -0.25 },
         },
+        // 显示密码：同清空按钮（对面 s.button 是同一个部件）
+        .reveal = .{
+            .layout = .{ .min_height = .auto, .padding = .{ .x = .none } },
+            .look = .{ .foreground = .text_muted },
+            .raw = .{ .width_em = 1.5, .height_em = 1.5, .min_width_px = 24, .min_height_px = 24, .margin_x_em = -0.25 },
+        },
+        .count = .{ .layout = .{ .shrink = .off } },
     },
     .variants = .{
         .variant = .{
@@ -153,6 +175,8 @@ pub const Editor = struct {
     access: enum { edit, readonly, disabled } = .edit,
     select_on_focus: ?bool = null,
     has_history: bool = false,
+    /// 密码框：显示成每个字素一个“•”，点击位置和光标在两边换算；不能复制、剪切，双击全选（同浏览器的 password）
+    secret: bool = false,
 
     pub const Frame = struct {
         focused: bool = false,
@@ -201,12 +225,12 @@ pub const Editor = struct {
         // 点在输入区上定位光标、按着拖动扩展选区
         if (e.input != 0 and in.pressed == e.input and !o.disabled) {
             if (g.core.textIndexAt(e.input, in.pointer[0])) |at| {
-                const idx: u32 = @intCast(ui.text_edit.Graphemes.floor(text.items, at));
+                const idx: u32 = if (e.secret) fromMasked(text.items, at) else @intCast(ui.text_edit.Graphemes.floor(text.items, at));
                 // 同浏览器的 input：Shift+点击扩展选区，双击选词，三击全选；按着拖动扩展选区（双击、三击后不动）
                 if (in.press_started) {
                     if (in.shift) e.edit.caret = idx else switch (in.click_count) {
                         2 => {
-                            const w = ui.text_edit.wordAt(text.items, idx);
+                            const w = if (e.secret) [2]u32{ 0, @intCast(text.items.len) } else ui.text_edit.wordAt(text.items, idx);
                             e.edit.anchor = w[0];
                             e.edit.caret = w[1];
                         },
@@ -223,6 +247,7 @@ pub const Editor = struct {
             for (in.edits) |p| {
                 if (!o.home_end and (p.key == .home or p.key == .end)) continue;
                 if (!o.up_down and (p.key == .up or p.key == .down)) continue;
+                if (e.secret and (p.key == .copy or p.key == .cut)) continue;
                 if (editable or readonlyKey(p)) {
                     keys[n] = p;
                     n += 1;
@@ -291,30 +316,80 @@ pub const Editor = struct {
     pub fn leaf(e: *Editor, g: *Gui, el: anytype, comptime part: anytype, text: []const u8, o: struct { placeholder: []const u8 = "", label: []const u8, value_text: ?[]const u8 = null, invalid: ?bool = null, extra: ui.KitDiv = .{} }) void {
         const now = g.input().time;
         const empty = text.len == 0;
+        // 密码框：画和读屏都只有“•”，光标和选区换算到它上面
+        const shown = if (e.secret) masked(g.core.arena(), text) else text;
+        const caret = if (e.secret) toMasked(text, e.edit.caret) else e.edit.caret;
+        const anchor = if (e.secret) toMasked(text, e.edit.anchor) else e.edit.anchor;
         const extra = g.core.arena().create(ui.KitDiv) catch @panic("OOM");
         extra.* = o.extra;
         field_mod.stateOf(g).describe(extra, o.invalid);
         if (empty and o.placeholder.len > 0) extra.look.foreground = placeholder_look.look.foreground;
         extra.a11y.label = o.label;
-        extra.a11y.value_text = o.value_text orelse text;
+        extra.a11y.value_text = o.value_text orelse shown;
         if (g.core.next_key == null) _ = g.key(@tagName(part));
-        e.input = el.leafId(part, if (empty) o.placeholder else text, extra);
+        e.input = el.leafId(part, if (empty) o.placeholder else shown, extra);
         if (e.focused) _ = g.state(ui.text_edit.HorizontalView, e.input, .{});
         if (g.core.nodeById(e.input)) |node| {
             if (e.access == .disabled) node.flags.disabled = true;
             node.value_writable = e.access == .edit;
             const phase = @mod(now - e.active_at, 2 * blink);
-            node.edit = .{ .caret = if (empty) 0 else e.edit.caret, .anchor = if (empty) 0 else e.edit.anchor, .caret_visible = e.focused and phase < blink };
+            node.edit = .{ .caret = if (empty) 0 else caret, .anchor = if (empty) 0 else anchor, .caret_visible = e.focused and phase < blink };
             if (e.focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
         }
     }
 };
 
+/// 密码框里代替每个字素的圆点（U+2022，UTF-8 三个字节）
+const bullet = "\u{2022}";
+
+fn graphemeCount(text: []const u8, end: usize) usize {
+    var it: ui.text_edit.Graphemes = .{ .bytes = text[0..end] };
+    var n: usize = 0;
+    while (it.next() != null) n += 1;
+    return n;
+}
+
+/// 遮住的显示文字：每个字素一个圆点
+fn masked(a: std.mem.Allocator, text: []const u8) []const u8 {
+    const n = graphemeCount(text, text.len);
+    const out = a.alloc(u8, n * bullet.len) catch @panic("OOM");
+    for (0..n) |i| @memcpy(out[i * bullet.len ..][0..bullet.len], bullet);
+    return out;
+}
+
+/// 真实文字里的字节位置 → 遮住的文字里的字节位置
+fn toMasked(text: []const u8, at: u32) u32 {
+    return @intCast(graphemeCount(text, @min(at, text.len)) * bullet.len);
+}
+
+/// 遮住的文字里的字节位置 → 真实文字里对应的字素边界
+fn fromMasked(text: []const u8, at: usize) u32 {
+    var k = at / bullet.len;
+    var it: ui.text_edit.Graphemes = .{ .bytes = text };
+    while (k > 0) : (k -= 1) if (it.next() == null) break;
+    return @intCast(it.index);
+}
+
 /// 跨帧的状态：输入区的编辑、清空按钮上一帧的 id
 const State = struct {
     editor: Editor = .{},
     clear: u64 = 0,
+    /// 密码框：显示着原文
+    revealed: bool = false,
 };
+
+/// 超出上限的码点截掉（断在字素边界上），光标和选区夹回来
+fn clampLength(text: *std.ArrayList(u8), edit: *ui.text_edit.Edit, max: u32) bool {
+    var it: std.unicode.Utf8Iterator = .{ .bytes = text.items, .i = 0 };
+    var n: u32 = 0;
+    while (n < max) : (n += 1) if (it.nextCodepoint() == null) return false;
+    if (it.i >= text.items.len) return false;
+    const cut = ui.text_edit.Graphemes.floor(text.items, it.i);
+    text.shrinkRetainingCapacity(cut);
+    edit.caret = @min(edit.caret, @as(u32, @intCast(cut)));
+    edit.anchor = @min(edit.anchor, @as(u32, @intCast(cut)));
+    return true;
+}
 
 pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     var m = g.resolve(@This(), o);
@@ -327,8 +402,13 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
     const s = g.state(State, r.id, .{});
     const in = g.input();
     const editable = !disabled and !readonly;
+    const password = m.password orelse false;
+    s.editor.secret = password and !s.revealed;
     const f = s.editor.update(g, text, .{ .disabled = disabled, .readonly = readonly });
     if (f.changed) r.changed = true;
+    if (f.changed) if (m.max_length) |max| {
+        _ = clampLength(text, &s.editor.edit, max);
+    };
     // 点在外壳的空白处（内边距、图标、前后缀）：焦点交给输入区
     if (r.clicked and !f.focused and s.editor.input != 0) g.core.requestFocus(s.editor.input);
     if (editable and in.clicked == s.clear and s.clear != 0 and text.items.len > 0) {
@@ -347,6 +427,15 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
         // 组件给清空按钮的默认 ← 配方里 clear 部件的 Div ← 调用方（含主题、provider）对 clear 的覆盖；button 再叠它自己的主题、provider 和配方
         const clear_props = el.sub(.clear, .{ .size = .sm, .radius = .full });
         s.clear = g.clearButton(clear_props).id;
+    }
+    // 显示密码：名称不变、按下状态表示显示与否（同对面 aria-pressed：名称跟着变会和按下状态打架）
+    if (password) {
+        _ = g.core.key(0x2E7E);
+        if (g.iconButton(g.t(.password_show), if (s.revealed) &kit.lucide.eye_off else &kit.lucide.eye, el.sub(.reveal, .{ .size = .sm, .radius = .full, .disabled = disabled, .a11y = .{ .checked = if (s.revealed) .yes else .no } })).clicked) s.revealed = !s.revealed;
+    }
+    if (m.show_count orelse false) {
+        _ = g.core.key(0xC0_7E);
+        @import("textarea.zig").characterCount(g, std.unicode.utf8CountCodepoints(text.items) catch text.items.len, if (m.max_length) |x| x else null, el.sub(.count, .{}));
     }
     if (m.icon_end) |v| el.vectorLeaf(.icon_end, v, null);
     el.reflectChildren();
@@ -512,6 +601,46 @@ test "搜索框：停手 0.3 秒才 committed、同一个词不重复；回车�
     try h.typeText("座");
     try h.press(.enter);
     try std.testing.expectEqual(@as(u32, 2), s.searches);
+}
+
+test "密码框：显示成圆点、读屏也只有圆点、不能复制；显示密码按钮切换原文（按下状态）。max_length 超出的输不进去，字数计数" {
+    const D = struct {
+        pw: std.ArrayList(u8) = .empty,
+        code: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column } });
+            defer col.end();
+            _ = g.textField("密码", &d.pw, .{ .password = true });
+            _ = g.textField("验证码", &d.code, .{ .max_length = 4, .show_count = true });
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.pw.deinit(t.allocator);
+    defer d.code.deinit(t.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 300 });
+    try h.frame();
+    try h.click(.{ .component = "text_field", .part = "input" });
+    try h.typeText("ab密");
+    try t.expectEqualStrings("ab密", d.pw.items);
+    const input = (try h.all(.{ .component = "text_field", .part = "input" }))[0];
+    try t.expectEqualStrings("\u{2022}\u{2022}\u{2022}", input.node.text);
+    try t.expectEqualStrings("\u{2022}\u{2022}\u{2022}", input.node.props.a11y.value_text.?);
+    // 光标在末尾：遮住的文字里是 9 个字节
+    try t.expectEqual(@as(u32, 9), input.node.edit.?.caret);
+    // 显示密码：原文、按钮是按下的
+    try h.click(.{ .component = "button", .part = "root", .text = "显示密码" });
+    try h.frame();
+    try t.expectEqualStrings("ab密", (try h.all(.{ .component = "text_field", .part = "input" }))[0].node.text);
+    try t.expectEqual(ui.Tri.yes, (try h.get(.{ .component = "button", .part = "root", .text = "显示密码" })).node.props.a11y.checked);
+    // 上限 4：打 6 个只进 4 个；计数“4 / 4”
+    try h.click(.{ .component = "text_field", .part = "input", .nth = 1 });
+    try h.typeText("123456");
+    try t.expectEqualStrings("1234", d.code.items);
+    try h.frame();
+    _ = try h.get(.{ .component = "character_count", .part = "root" });
 }
 
 test "输入框：键盘 Tab 进来全选，打字替换；只读的不能改但能移动光标" {
