@@ -7,7 +7,7 @@
 //!   缓存命中时不再整形。缓存超过上限就整个清空重来（简单，界面里不同的文字有限）；
 //! - 整形计划按「字体 + 脚本 + 方向」缓存（同 HarfBuzz 的 shape plan 缓存）；
 //! - 换行不重新整形断开处（整段整形的结果直接切开）；一行里的字共用链首字体的基线（同浏览器的行框）。
-//! 字重和回退链同以前的简单后端：每种字重档和等宽各一条（text.uiChain，和 Chrome 显示 vue-tsx-pro 时一致）。
+//! 字重和回退链：每种字重档和等宽各一条（text.uiChain，和 Chrome 显示 vue-tsx-pro 时一致）。
 const std = @import("std");
 const text = @import("text");
 const gfx2d = @import("gfx2d");
@@ -351,7 +351,7 @@ pub const ShapedText = struct {
                 }
             };
             if (b.mandatory and b.index < str.len or (b.mandatory and b.index == str.len and isNewline(str[str.len - 1]))) {
-                // 强制换行前的空格照算宽度（只有自动折行处的行尾空格不算，同以前的简单后端和行内排版）
+                // 强制换行前的空格照算宽度（只有自动折行处的行尾空格不算，同行内排版）
                 const e = trimNewline(str, line_start, b.index);
                 visit(ctx, .{ .start = line_start, .end = e, .width = sh.width(line_start, e) });
                 count += 1;

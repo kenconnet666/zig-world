@@ -23,6 +23,11 @@ const Node = core_mod.Node;
 const Box = arrange_mod.Box;
 const Interaction = interact.Interaction;
 
+/// 这个后端量宽是不是逐码点累加（只有定宽的假文字是）：是就逐字素加，否则（整形，有字距和连字）量完整的前缀
+pub fn hasIndependentAdvances(backend: arrange_mod.TextBackend) bool {
+    return backend.width_fn == FixedText.width;
+}
+
 /// 定宽的假文字：ASCII 0.5em 宽、其他码点（中日韩等）1em 宽，行高按样式（没写是 1.25）；按宽度贪心折行（逐码点断）。
 /// 测试和基准用：不加载字体，排版结果确定
 pub const FixedText = struct {

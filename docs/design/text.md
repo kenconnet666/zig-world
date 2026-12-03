@@ -4,7 +4,7 @@
 - Unicode 数据用 UCD（2026-11-30）：完整的 UCD 18.0.0 在 `C:\code\refs\unicode-ucd\ucd`（含 LineBreakTest、BidiTest、BidiCharacterTest、NormalizationTest），用到的文件复制进 `third_party/unicode`、由 `zig build gen-unicode` 生成 Zig 表。
 - 整形移植 harfrust（2026-11-30，候选对比见下文「为什么是 harfrust」）。
   2026-12-02 定：组件库这轮修正整理之后就做（先于剩下的组件），**一次做完整个 harfrust 的能力**（全部整形器、AAT、可变字体）并做双向（UAX #9）和换行（UAX #14），
-  HarfBuzz 的整形用例整个移过来当验收，做完换掉 `ui/simple_text.zig`。
+  HarfBuzz 的整形用例整个移过来当验收，做完换掉了原来的简单文字后端（2026-12-02，现在是 `ui/shaped_text.zig`）。
   同日定：**不机械照搬**，按能力筛选、选合适的方式自己做出同样的功能（结果和 HarfBuzz 用例一致即可，结构和数据布局按我们自己的 `src/text` 与 Zig 的长处来）。
 
 ## 已接入的字素分段

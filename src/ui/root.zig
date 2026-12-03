@@ -11,7 +11,6 @@ const overrides = @import("style/overrides.zig");
 const arrange_mod = @import("arrange.zig");
 const paint_mod = @import("paint.zig");
 const interact = @import("interact.zig");
-const simple_text = @import("simple_text.zig");
 const shaped_text = @import("shaped_text.zig");
 const motion = @import("motion.zig");
 const headless = @import("headless.zig");
@@ -125,7 +124,6 @@ pub const focusable = interact.focusable;
 /// 缓动曲线（组件自己按时间算位置的动画用：不确定进度的色块）
 pub const ease = motion.ease;
 pub const ownsArrows = interact.ownsArrows;
-pub const SimpleText = simple_text.SimpleText;
 /// 整形的文字后端（分段、整形、UAX #14 换行、双向、彩色表情）
 pub const ShapedText = shaped_text.ShapedText;
 
@@ -144,7 +142,6 @@ test {
     _ = arrange_mod;
     _ = paint_mod;
     _ = interact;
-    _ = simple_text;
     _ = shaped_text;
     _ = motion;
     _ = headless;

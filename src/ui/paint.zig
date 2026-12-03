@@ -63,7 +63,7 @@ fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").typ
 fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []const inline_flow.Line, line_h: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
     const a = (core.text_hit_arena orelse return).allocator();
     // 先数边界，再按实数分配。交错扩容三个数组会在帧 arena 里留下每一轮的旧容量。
-    const additive = @import("simple_text.zig").hasIndependentAdvances(text);
+    const additive = @import("headless.zig").hasIndependentAdvances(text);
     var count = lines.len;
     for (lines) |ln| {
         var it: @import("text").Graphemes = .{ .bytes = node.text[ln.start..ln.end] };
