@@ -20,7 +20,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 写法见 [design/ui.md](design/ui.md)（Div 分组属性、配方 / 档位 / 组合档位、主题 → provider → 调用方三层合并、
 部件透传、`defer` 作用域、可空作用域、迭代器虚拟化）。
 
-组件之间共用的底座（第一次用到时做，放在 `src/kit` 外面或 `kit/common`）：
+组件之间共用的底座（第一次用到时做，放在 `src/kit` 外面或 `kit/common`）。剩下的组件要哪些、先后顺序见 [design/components-next.md](design/components-next.md)：
 
 | 底座 | 谁用 | vue-tsx-pro 参考 |
 |---|---|---|
@@ -30,6 +30,10 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | 虚拟化（行高不等、滚动到某项、记住位置） | VirtualList、Tree、DataTable、Listbox、LogView、AssetGrid | `display/list/VirtualList.tsx` |
 | 进出场动效（减少动效时跳过） | Dialog、Toast、Popover、Collapsible | `utils/motion/presence.ts` |
 | 漫游焦点（方向键在一组里移动） | Toolbar、ToggleGroup、Tabs、Menu、Radio 组 | `utils/dom/roving-focus.ts` |
+| 绘图节点（组件交出线段、条带、弧、虚线）：没做 | XyChart、Sparkline、TimelineChart、FlameChart、CurveField、Diagram、TrackTimeline | `charts/plot.tsx`、`charts/marks.tsx` |
+| 子树平移缩放（绘制和命中都换算）：没做 | Diagram、FlameChart | `diagram/Diagram.tsx` 的 useDiagram |
+| 静态文字可选中复制（`text.selectable` 还没实现） | Text、LogView、JsonViewer、CodeEditor | — |
+| 宿主纹理节点、指针锁定：没做 | Viewport | 没有对应 |
 
 ## 2. 对照流程
 
