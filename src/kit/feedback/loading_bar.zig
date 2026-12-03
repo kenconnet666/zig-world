@@ -9,8 +9,9 @@
 //! delay（默认 0.2 秒）之内就完成的不显示；finish 走满后淡出，error 变成危险色走满后淡出。
 //! 它只是视觉提示：读屏读到的应该是内容区域的 a11y.busy。条高 3px、accent 色，宽度变化有 0.2 秒的过渡。
 //!
-//! 和 vue-tsx-pro 的不同：控制器的方法不带时间，只记下命令，由显示的那一帧按帧时间推进（没有定时器）；
-//! 没有对面条上 8px 的 accent 光晕（阴影还不支持彩色）。
+//! 条上 8px 的 accent 光晕（内核 raw.glow_px），失败时没有。
+//!
+//! 和 vue-tsx-pro 的不同：控制器的方法不带时间，只记下命令，由显示的那一帧按帧时间推进（没有定时器）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -31,9 +32,11 @@ pub const Props = ui.PropsOf(@This());
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = .{ .layout = .{ .position = .absolute, .inset = .{ .top = .none, .x = .none } }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .progressbar }, .raw = .{ .height_px = 3 } },
-        .bar = .{ .layout = .{ .height = .fill }, .look = .{ .background = .accent } },
+        // 8px 的品牌色光晕（同对面 box-shadow: 0 0 8px accent）
+        .bar = .{ .layout = .{ .height = .fill }, .look = .{ .background = .accent }, .raw = .{ .glow_px = 8 } },
     },
-    .variants = .{ .failed = .{ .true = .{ .bar = .{ .look = .{ .background = .danger } } }, .false = .{} } },
+    // 失败：危险色、没有光晕（同对面）
+    .variants = .{ .failed = .{ .true = .{ .bar = .{ .look = .{ .background = .danger }, .raw = .{ .glow_px = 0 } } }, .false = .{} } },
 };
 
 /// 加载条的控制器：方法只记下命令，`g.loadingBar` 按帧时间推进
@@ -188,4 +191,27 @@ test "加载条：延迟内完成的不显示；显示后先快后慢地涨、�
     _ = b.tick(30.9);
     try t.expectEqual(@as(f32, 0), b.progress);
     try t.expectEqual(LoadingBar.Phase.idle, b.phase);
+}
+
+test "加载条：条上 8px 的品牌色光晕，失败时没有" {
+    const D = struct {
+        b: LoadingBar = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            g.loadingBar(&d.b, .{});
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 100 });
+    d.b.start();
+    try h.frame();
+    try h.advance(0.3);
+    try t.expectEqual(@as(f32, 8), (try h.get(.{ .component = "loading_bar", .part = "bar" })).node.props.raw.glow_px.?);
+    d.b.@"error"();
+    try h.advance(0.05);
+    try h.frame();
+    try t.expect(d.b.failed);
+    try t.expectEqual(@as(f32, 0), (try h.get(.{ .component = "loading_bar", .part = "bar" })).node.props.raw.glow_px.?);
 }

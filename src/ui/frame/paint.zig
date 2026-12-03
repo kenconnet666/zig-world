@@ -408,6 +408,11 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             canvas.shadow(sr, radii, color(layer.rgba, alpha[i]), layer.blur * scale, layer.spread * scale);
         }
 
+        // 光晕：底色的一圈模糊（不偏移）
+        if (node.props.raw.glow_px) |blur| if (blur > 0) {
+            canvas.shadow(r, radii, color(colorOf(o, look.background, fg[i]), alpha[i]), blur * scale, 0);
+        };
+
         // 棋盘格垫在底色下面（半透明的颜色叠在上面看得出来）
         if (node.props.raw.checker_em) |cell| canvas.rect(r, .{ .fill = .{ .checker = .{
             .a = color(o.palette.get(.fill), alpha[i]),
