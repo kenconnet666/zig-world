@@ -21,8 +21,8 @@
 //! 不是回调（异步提交时调用方自己设 pending、成功后关）。
 //! 高度最多到视口减 2em，内容长时只滚正文（标题、页脚固定）。
 //! draggable：按住标题栏把对话框挪开（看被挡住的内容），不超出窗口，每次打开回到正中；标题栏上的关闭按钮照常点（同对面）。
-//! 未做（记下）：阴影 xl 档（现在用 lg）、
-//! 命令式的 useDialog / useConfirm、窄窗口时不超出视口（100vw - 2em）。
+//! 命令式的确认（useConfirm）是 overlay/confirmer.zig 的 Confirmer。
+//! 未做（记下）：阴影 xl 档（现在用 lg）、命令式的 useDialog、窄窗口时不超出视口（100vw - 2em）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");

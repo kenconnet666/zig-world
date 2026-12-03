@@ -2,7 +2,8 @@
 //!
 //! 和对面故意不同（记下）：作用域写法，确认的结果是这一帧的 `d.confirmed`，异步提交时调用方设 `pending`、完成后再关；
 //! 正文里的“部门”“简介”用 TextField（对面是 Select、Textarea）。
-//! 暂时不同（等组件做好再补）：“命令式与关闭的原因”（useDialog / useConfirm）、“进行中的任务”（Progress）两节；
+//! 命令式的确认（Confirmer，同对面 useConfirm）在“确认操作”一节（同对面的示例）。
+//! 暂时不同：“命令式与关闭的原因”（useDialog）、“进行中的任务”（Progress）两节；
 //! 长内容只滚正文（ScrollArea）和 full 档；宽度档位用按钮组代替 ToggleGroup。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
@@ -15,7 +16,7 @@ pub fn render(g: *kit.Gui) void {
             const col = site.column(g);
             defer col.end();
             site.example(g, "编辑表单", "打开状态绑一个 `bool`；标题与 `description` 是对话框的读屏名称与描述。写了 `confirm` 页脚就有“取消 / 确认”，点确认这一帧 `d.confirmed` 为真、随后关闭；校验没过时调用方把它重新设成打开。打开时焦点落在第一个可聚焦的元素上，关闭后回到打开它的按钮。", @import("profile.zig"));
-            site.example(g, "确认操作", "AlertDialog 用于不可撤销的操作：role alertdialog，焦点先落在取消上，点遮罩不关闭。确认要等接口时设 `pending`：确认按钮加载中、这期间关不掉，完成后再关。", @import("confirm.zig"));
+            site.example(g, "确认操作", "AlertDialog 用于不可撤销的操作：role alertdialog，焦点先落在取消上，点遮罩不关闭。确认要等接口时设 `pending`：确认按钮加载中、这期间关不掉，完成后再关。不想自己放对话框时用 `kit.Confirmer`：`ask` 问一句、`g.confirmHost` 弹出来、`take(票号)` 取结果；写了 `reason` 时多一个理由输入框，得到填的理由。", @import("confirm.zig"));
         }
         {
             const col = site.column(g);
