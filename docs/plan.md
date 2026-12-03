@@ -295,3 +295,13 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   宽度用 `TextBackend.advances_fn`（可选，没给的退回逐码点量宽）给的整段前进；可编辑文字的光标定位也用整行的前进。
 - 已定（用户 2026-12-03）：选项过滤的拼音匹配不做（对面 createUi 的 `textMatcher: createPinyinMatcher()`，Select / Combobox / Tree / CommandPalette
   的搜索认全拼和首字母）。这边的过滤只按字面（忽略 ASCII 大小写），文档站里对面“试试 bj”这类拼音的提示不照搬。
+- **待定（2026-12-03 提）：PropertyGrid（属性面板）的数据模型**。对面是运行时的字段描述（`PropertyField`：number / bool / string / enum /
+  vector / color / list / object / union / json + 使用方自己的种类）加 JSON 式的值，修改是“路径 + 值（或按原值算的函数）”，多选时不同的地方是
+  `PROPERTY_MIXED`。这边有三种做法：
+  1. 只做编译期反射：绑 `*T`（结构体），字段类型决定编辑器，标签、范围、单位写在 `T` 的声明里。写法最短、类型安全、零分配；
+     但引擎里运行时才知道的结构（脚本组件、着色器参数、插件配置）和多选做不了。
+  2. 只做运行时描述（同对面）：字段描述是数据，值是一个动态值类型（类似 std.json.Value，加 MIXED），修改发“路径 + 值”给调用方；
+     编辑器、脚本、多选都能用，但普通 Zig 结构体要先转换。
+  3. **建议：两层**——底层是 2（运行时描述 + 路径修改 + MIXED，Z12 的检查器、撤销按路径记录），另有一个编译期的
+     `describe(T)` 从结构体生成描述、把路径修改写回 `*T`，普通结构体一行接上。代价是底层多一个动态值类型。
+  定之前先做不依赖它的组件（JsonViewer、LogView、图表……）。
