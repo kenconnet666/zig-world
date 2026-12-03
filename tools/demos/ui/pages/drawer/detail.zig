@@ -1,4 +1,5 @@
-// 详情抽屉：列表留在原处，点一行的编号从结束边滑出详情——关键信息、时限、流转记录；关上后焦点回到那一行的编号
+// 详情抽屉：列表留在原处，点一行（或它的编号）从结束边滑出详情——关键信息、时限、流转记录；
+// 正在看的那一行一直高亮（品牌色浅底、起始边一条竖线）；关上后焦点回到那一行的编号
 const kit = @import("kit");
 pub const source = @embedFile("detail.zig");
 
@@ -49,6 +50,22 @@ fn deadlineBadge(g: *kit.Gui, due: []const u8) void {
 
 const State = struct { active: usize = 0, open: bool = false };
 
+/// 一行里的一格：整行可点（只是鼠标的捷径，键盘用编号按钮）；正在看的一行品牌色浅底，第一格起始边一条 3px 的竖线
+fn rowCell(g: *kit.Gui, s: *State, i: usize, first: bool, o: kit.table.Cell.Props) @typeInfo(@TypeOf(kit.table.tableCell)).@"fn".return_type.? {
+    var p = o;
+    const active = s.open and s.active == i;
+    p.input.cursor = .pointer;
+    p.input.focus_on_press = .off;
+    if (active) p.look.background = .accent_soft;
+    const c = g.tableCell(p);
+    if (c.el.response().clicked) {
+        s.active = i;
+        s.open = true;
+    }
+    if (active and first) g.flex(.{ .layout = .{ .position = .absolute, .inset = .{ .left = .none, .top = .none, .bottom = .none } }, .look = .{ .background = .accent }, .raw = .{ .width_px = 3 } }).end();
+    return c;
+}
+
 pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), .{});
     {
@@ -58,7 +75,7 @@ pub fn demo(g: *kit.Gui) void {
         for (projects, 0..) |p, i| {
             _ = g.core.key(@as(u64, i));
             {
-                const c = g.tableCell(.{});
+                const c = rowCell(g, s, i, true, .{});
                 defer c.end();
                 if (g.button(p.code, .{ .size = .sm, .variant = .link }).clicked) {
                     s.active = i;
@@ -66,26 +83,26 @@ pub fn demo(g: *kit.Gui) void {
                 }
             }
             {
-                const c = g.tableCell(.{});
+                const c = rowCell(g, s, i, false, .{});
                 defer c.end();
                 _ = g.text(p.name, .{});
             }
             {
-                const c = g.tableCell(.{});
+                const c = rowCell(g, s, i, false, .{});
                 defer c.end();
                 _ = g.text(p.team, .{});
             }
             {
-                const c = g.tableCell(.{});
+                const c = rowCell(g, s, i, false, .{});
                 defer c.end();
                 statusBadge(g, p.status);
             }
             {
-                const c = g.tableCell(.{ .layout = .{ .justify = .end } });
+                const c = rowCell(g, s, i, false, .{ .layout = .{ .justify = .end } });
                 defer c.end();
                 _ = g.text(p.saving, .{ .text = .{ .tabular = .on } });
             }
-            const c = g.tableCell(.{});
+            const c = rowCell(g, s, i, false, .{});
             defer c.end();
             deadlineBadge(g, p.due);
         }

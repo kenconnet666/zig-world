@@ -29,6 +29,8 @@ pub const Part = enum {
     spacer_before,
     spacer_after,
     row,
+    /// 当前行起始边的竖线
+    active_edge,
     cell,
     empty,
     pub const component = "data_table";
@@ -99,6 +101,14 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .spacer_after = spacer,
         .row = .{ .layout = .{ .direction = .row }, .a11y = .{ .role = .row }, .states = .{ .hover = .{ .background = .fill_hover } } },
         .cell = .{ .layout = .{ .padding = .{ .x = .sm } }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .role = .cell } },
+        // 主从视图里正在看的一行：起始边一条 3px 的强调色竖线（同对面 activeEdge 的 inset 3px 阴影，不占排版）
+        .active_edge = .{
+            .layout = .{ .position = .absolute, .inset = .{ .left = .none, .top = .none, .bottom = .none } },
+            .look = .{ .background = .accent },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .width_px = 3 },
+        },
         .empty = .{ .look = .{ .foreground = .text_muted } },
     },
 };
@@ -155,6 +165,8 @@ pub fn Table(comptime Row: type) type {
             data_version: ?u64 = null,
             resizable: ?bool = null,
             column_widths: ?*ColumnWidths(Row) = null,
+            /// 主从视图里正在看的一行（rows 里的下标）：整行品牌色浅底、起始边一条竖线、读屏 current；点一行就把它设成这一行
+            active: ?*?usize = null,
         };
         pub const docs = .{
             .columns = "列定义：行类型的每个字段一个可空的 Column",
@@ -166,6 +178,7 @@ pub fn Table(comptime Row: type) type {
             .row_height = "定高虚拟行的逻辑像素高度，默认 28",
             .viewport = "表体最大可见高度，逻辑像素，默认 560",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
+            .active = "主从视图里正在看的一行（rows 里的下标）：整行品牌色浅底、起始边一条竖线、读屏念当前项；点一行就把它设成这一行（打开详情抽屉），只是鼠标的捷径：行里要有键盘能到的入口",
         };
         pub const sub = .{
             .filter_trigger = @import("../base/button.zig"),
@@ -330,12 +343,31 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         } else {
             _ = g.key(index);
         }
-        const row = body.childWith(.row, "", &.{
+        const is_active = if (m.active) |act| act.* != null and act.*.? == index else false;
+        var row_div: ui.KitDiv = .{
             .layout = .{ .shrink = .off },
             .raw = .{ .height_px = row_height },
             .a11y = .{ .position_in_set = @intCast(@min(i +| 2, std.math.maxInt(i32))), .size_of_set = logical_rows },
-        });
+        };
+        // 主从视图：整行可点（打开这一行的详情）；正在看的一行品牌色浅底（悬停深一档）、读屏 current
+        if (m.active != null) {
+            row_div.input = .{ .cursor = .pointer, .focus_on_press = .off };
+            if (is_active) {
+                row_div.look.background = .accent_soft;
+                row_div.states.hover.background = .accent_soft_hover;
+                row_div.a11y.current = .true;
+            }
+        }
+        const row = body.childWith(.row, "", &row_div);
         defer row.close();
+        if (m.active) |act| if (g.input().clicked == row.id()) {
+            act.* = index;
+            g.core.wakeAt(g.input().time);
+        };
+        if (is_active) {
+            _ = g.key(0xAC7E);
+            row.leaf(.active_edge, "");
+        }
         inline for (@typeInfo(F).@"enum".field_names) |name| {
             if (@field(columns, name)) |col| {
                 _ = g.key(@backingInt(@field(F, name)));
@@ -347,6 +379,45 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     if (editable) edit.finish(g, body.index);
     if (range.stop < row_count) body.leafWith(.spacer_after, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(row_count - range.stop)) } });
     return el.response();
+}
+
+test "数据表当前行：点一行设成当前行，整行品牌色浅底、起始边 3px 竖线、读屏 current；排序后按原下标认" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, name: []const u8 };
+    const D = struct {
+        rows: []const R,
+        active: ?usize = null,
+        sort: Sort(R) = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.dataTable(R, "订单", d.rows, .{ .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "客户" } }, .active = &d.active, .sort = &d.sort });
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    const data = [_]R{ .{ .id = 1, .name = "甲" }, .{ .id = 2, .name = "乙" }, .{ .id = 3, .name = "丙" } };
+    var d: D = .{ .rows = &data };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "data_table", .part = "active_edge" }));
+    try h.click(.{ .component = "data_table", .part = "cell", .text = "乙" });
+    try t.expectEqual(@as(?usize, 1), d.active);
+    try h.frame();
+    const rows = try h.all(.{ .component = "data_table", .part = "row" });
+    try t.expectEqual(ui.Color.accent_soft, rows[1].node.props.look.background);
+    try t.expectEqual(@TypeOf(rows[1].node.props.a11y.current).true, rows[1].node.props.a11y.current);
+    const edge = try h.get(.{ .component = "data_table", .part = "active_edge" });
+    try t.expectApproxEqAbs(rows[1].box.x, edge.box.x, 0.5);
+    try t.expectApproxEqAbs(rows[1].box.h, edge.box.h, 0.5);
+    try t.expectApproxEqAbs(@as(f32, 3), edge.box.w, 0.5);
+    // 降序：“乙”仍是当前行（按 rows 的下标）
+    d.sort = .{ .by = .id, .descending = true };
+    try h.frame();
+    try h.frame();
+    const sorted = try h.all(.{ .component = "data_table", .part = "row" });
+    try t.expectEqual(ui.Color.accent_soft, sorted[1].node.props.look.background);
+    try t.expectEqual(ui.Color.unset, sorted[0].node.props.look.background);
 }
 
 test "数据表：虚拟滚到末行、缩短和原地改值，表头与数据列保持同宽" {
