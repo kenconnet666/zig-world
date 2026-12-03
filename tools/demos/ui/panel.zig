@@ -226,6 +226,9 @@ pub const Ctx = struct {
     resizable: bool = true,
     chrome_root: ?u32 = null,
     window_action: ?kit.title_bar.Action = null,
+    /// 窗口现在是不是全屏（宿主每帧填；无头工具没有窗口，是 null）；外壳要进入 / 退出全屏时填 fullscreen_request，宿主照做
+    window_fullscreen: ?bool = null,
+    fullscreen_request: ?bool = null,
     /// 宿主持有的主题选择：给了就在顶栏放主题切换，宿主按它换调色板（无头工具不给）
     theme: ?*kit.ThemeChoice = null,
 
@@ -262,28 +265,32 @@ pub fn update(app: *App, ctx: *Ctx) void {
     const page = app.page orelse ctx.page;
     const navigated = app.shown != null and app.shown.? != page;
     app.shown = page;
-    var shell = g.appShell(if (ctx.borderless) .{ .parts = &.{
+    // 无边框窗口的顶栏是标题栏（自己有最大化等窗口按钮）：不再放全屏按钮
+    var shell = g.appShell(if (ctx.borderless) .{ .fullscreenable = false, .parts = &.{
         .header = .{ .layout = .{ .padding = .{ .all = .none, .x = .none, .left = .none }, .gap = .none }, .look = .{ .border = .{ .width = .none } }, .raw = .{ .height_em = 2.25 }, .text = .{ .size = .sm } },
         .header_content = .{ .layout = .{ .height = .fill } },
     } } else .{});
     defer shell.end();
+    // 外壳的全屏按钮让窗口全屏；窗口被别处还原了（系统快捷键），外壳也退出
+    if (shell.fullscreen_changed) ctx.fullscreen_request = shell.fullscreen else if (ctx.window_fullscreen) |on| if (shell.fullscreen and !on) shell.setFullscreen(false);
     if (ctx.borderless) {
-        const header = shell.header();
-        defer header.end();
-        const bar = g.key("window").titleBar("zig-world ui", .{ .icon = &kit.lucide.box, .maximized = ctx.maximized, .resizable = ctx.resizable, .layout = .{ .height = .fill } });
-        ctx.chrome_root = bar.root.index;
-        if (g.iconButton("文档首页", &kit.lucide.house, .{ .size = .sm }).clicked) app.page = .material;
-        headerTools(g, app, ctx);
-        ctx.window_action = bar.end();
+        if (shell.header()) |header| {
+            defer header.end();
+            const bar = g.key("window").titleBar("zig-world ui", .{ .icon = &kit.lucide.box, .maximized = ctx.maximized, .resizable = ctx.resizable, .layout = .{ .height = .fill } });
+            ctx.chrome_root = bar.root.index;
+            if (g.iconButton("文档首页", &kit.lucide.house, .{ .size = .sm }).clicked) app.page = .material;
+            headerTools(g, app, ctx);
+            ctx.window_action = bar.end();
+        }
     } else {
-        {
-            const b = shell.brand();
+        if (shell.brand()) |b| {
             defer b.end();
             if (g.appShellBrand("zig-world", &kit.lucide.box, .{}).clicked) app.page = .material;
         }
-        const header = shell.header();
-        defer header.end();
-        headerTools(g, app, ctx);
+        if (shell.header()) |header| {
+            defer header.end();
+            headerTools(g, app, ctx);
+        }
     }
     if (shell.sidebar()) |side| {
         defer side.end();

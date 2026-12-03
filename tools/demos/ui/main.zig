@@ -673,6 +673,8 @@ pub fn main(init: std.process.Init) !void {
             ctx.maximized = status.maximized;
             ctx.chrome_root = null;
             ctx.window_action = null;
+            ctx.window_fullscreen = status.fullscreen;
+            ctx.fullscreen_request = null;
             if (reloader) |*r| {
                 if (r.poll(&ctx)) {
                     const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
@@ -696,6 +698,8 @@ pub fn main(init: std.process.Init) !void {
                     .close => w.requestClose(),
                 };
             }
+            // 外壳的全屏按钮（或 Esc 退出）：窗口跟着全屏 / 还原
+            if (ctx.fullscreen_request) |on| w.setFullscreen(on);
             if (u.core.file_request) |req| w.requestOpenPaths(req.target, req.options) catch {
                 try file_queue.finish(req.target, .failed);
             };

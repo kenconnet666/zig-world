@@ -6981,6 +6981,8 @@
         },
         "app_shell": {
           "sidebar": null,
+          "sidebar_collapsible": null,
+          "fullscreenable": null,
           "layout": {
             "width": "unset",
             "height": "unset",
@@ -38551,9 +38553,11 @@
           }
         },
         "app_shell": {
-          "$ref": "#/$defs/style.props.Extend_layout.app_shell.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_801__",
+          "$ref": "#/$defs/style.props.Extend_layout.app_shell.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_802__",
           "default": {
             "sidebar": null,
+            "sidebar_collapsible": null,
+            "fullscreenable": null,
             "layout": {
               "width": "unset",
               "height": "unset",
@@ -38832,7 +38836,7 @@
           }
         },
         "app_shell_brand": {
-          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_804_",
+          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_805_",
           "default": {
             "layout": {
               "width": "unset",
@@ -39389,7 +39393,7 @@
           }
         },
         "nav_section": {
-          "$ref": "#/$defs/style.props.Extend_navigation.nav_list.Section.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_807__",
+          "$ref": "#/$defs/style.props.Extend_navigation.nav_list.Section.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_808__",
           "default": {
             "icon": null,
             "layout": {
@@ -39670,7 +39674,7 @@
           }
         },
         "nav_item": {
-          "$ref": "#/$defs/style.props.Extend_navigation.nav_list.Item.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_812__",
+          "$ref": "#/$defs/style.props.Extend_navigation.nav_list.Item.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_813__",
           "default": {
             "current": null,
             "icon": null,
@@ -39952,7 +39956,7 @@
           }
         },
         "table_of_contents": {
-          "$ref": "#/$defs/style.props.Extend_navigation.table_of_contents.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_815__",
+          "$ref": "#/$defs/style.props.Extend_navigation.table_of_contents.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_816__",
           "default": {
             "scroll_root": null,
             "title": null,
@@ -40232,7 +40236,7 @@
           }
         },
         "code_block": {
-          "$ref": "#/$defs/style.props.Extend_base.code_block.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_817__",
+          "$ref": "#/$defs/style.props.Extend_base.code_block.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_818__",
           "default": {
             "lang": null,
             "copyable": null,
@@ -41657,7 +41661,7 @@
           }
         },
         "table": {
-          "$ref": "#/$defs/style.props.Extend_data.table.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_818__",
+          "$ref": "#/$defs/style.props.Extend_data.table.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_819__",
           "default": {
             "columns": null,
             "caption": null,
@@ -43357,7 +43361,7 @@
           }
         },
         "menu": {
-          "$ref": "#/$defs/style.props.Extend_overlay.menu.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__",
+          "$ref": "#/$defs/style.props.Extend_overlay.menu.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_822__",
           "default": {
             "placement": null,
             "size": null,
@@ -43639,7 +43643,7 @@
           }
         },
         "dialog": {
-          "$ref": "#/$defs/style.props.Extend_overlay.dialog.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_825__",
+          "$ref": "#/$defs/style.props.Extend_overlay.dialog.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_826__",
           "default": {
             "size": null,
             "description": null,
@@ -43928,7 +43932,7 @@
           }
         },
         "drawer": {
-          "$ref": "#/$defs/style.props.Extend_overlay.drawer.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_829__",
+          "$ref": "#/$defs/style.props.Extend_overlay.drawer.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_830__",
           "default": {
             "side": null,
             "size": null,
@@ -44220,7 +44224,7 @@
           }
         },
         "popconfirm": {
-          "$ref": "#/$defs/style.props.Extend_overlay.popconfirm.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_831__",
+          "$ref": "#/$defs/style.props.Extend_overlay.popconfirm.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_832__",
           "default": {
             "placement": null,
             "arrow": null,
@@ -44510,7 +44514,7 @@
           }
         },
         "tabs": {
-          "$ref": "#/$defs/style.props.Extend_navigation.tabs.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_837__",
+          "$ref": "#/$defs/style.props.Extend_navigation.tabs.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_838__",
           "default": {
             "variant": null,
             "orientation": null,
@@ -44796,7 +44800,7 @@
           }
         },
         "alert": {
-          "$ref": "#/$defs/style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_841__",
+          "$ref": "#/$defs/style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_842__",
           "default": {
             "variant": null,
             "tone": null,
@@ -45084,7 +45088,7 @@
           }
         },
         "banner": {
-          "$ref": "#/$defs/style.props.Extend_feedback.banner.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_845__",
+          "$ref": "#/$defs/style.props.Extend_feedback.banner.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_846__",
           "default": {
             "variant": null,
             "tone": null,
@@ -45370,7 +45374,7 @@
           }
         },
         "empty": {
-          "$ref": "#/$defs/style.props.Extend_feedback.empty.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_846__",
+          "$ref": "#/$defs/style.props.Extend_feedback.empty.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_847__",
           "default": {
             "size": null,
             "icon": null,
@@ -45655,7 +45659,7 @@
           }
         },
         "result": {
-          "$ref": "#/$defs/style.props.Extend_feedback.result.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_847__",
+          "$ref": "#/$defs/style.props.Extend_feedback.result.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_848__",
           "default": {
             "size": null,
             "status": null,
@@ -45943,7 +45947,7 @@
           }
         },
         "progress": {
-          "$ref": "#/$defs/style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_851__",
+          "$ref": "#/$defs/style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_852__",
           "default": {
             "shape": null,
             "tone": null,
@@ -46235,7 +46239,7 @@
           }
         },
         "loading_overlay": {
-          "$ref": "#/$defs/style.props.Extend_feedback.loading_overlay.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_855__",
+          "$ref": "#/$defs/style.props.Extend_feedback.loading_overlay.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_856__",
           "default": {
             "label": null,
             "layout": {
@@ -46515,7 +46519,7 @@
           }
         },
         "loading_bar": {
-          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_858_",
+          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_859_",
           "default": {
             "layout": {
               "width": "unset",
@@ -46790,7 +46794,7 @@
           }
         },
         "link": {
-          "$ref": "#/$defs/style.props.Extend_base.link.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_861__",
+          "$ref": "#/$defs/style.props.Extend_base.link.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_862__",
           "default": {
             "tone": null,
             "underline": null,
@@ -47073,7 +47077,7 @@
           }
         },
         "avatar": {
-          "$ref": "#/$defs/style.props.Extend_display.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_864__",
+          "$ref": "#/$defs/style.props.Extend_display.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_865__",
           "default": {
             "variant": null,
             "tone": null,
@@ -47358,7 +47362,7 @@
           }
         },
         "image": {
-          "$ref": "#/$defs/style.props.Extend_display.image.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_868__",
+          "$ref": "#/$defs/style.props.Extend_display.image.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_869__",
           "default": {
             "fit": null,
             "radius": null,
@@ -47639,7 +47643,7 @@
           }
         },
         "avatar_group": {
-          "$ref": "#/$defs/style.props.Extend_display.avatar.group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_871__",
+          "$ref": "#/$defs/style.props.Extend_display.avatar.group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_872__",
           "default": {
             "max": null,
             "total": null,
@@ -47920,7 +47924,7 @@
           }
         },
         "indicator": {
-          "$ref": "#/$defs/style.props.Extend_base.indicator.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_811__",
+          "$ref": "#/$defs/style.props.Extend_base.indicator.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_812__",
           "default": {
             "tone": null,
             "count": null,
@@ -48208,7 +48212,7 @@
           }
         },
         "user_button": {
-          "$ref": "#/$defs/style.props.Extend_display.user_button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_874__",
+          "$ref": "#/$defs/style.props.Extend_display.user_button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_875__",
           "default": {
             "compact": null,
             "description": null,
@@ -48491,7 +48495,7 @@
           }
         },
         "tag": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
           "default": {
             "variant": null,
             "tone": null,
@@ -49060,7 +49064,7 @@
           }
         },
         "skeleton_text": {
-          "$ref": "#/$defs/style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
+          "$ref": "#/$defs/style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_878__",
           "default": {
             "lines": null,
             "delay": null,
@@ -49342,7 +49346,7 @@
           }
         },
         "toaster": {
-          "$ref": "#/$defs/style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_881__",
+          "$ref": "#/$defs/style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_882__",
           "default": {
             "placement": null,
             "max": null,
@@ -49623,7 +49627,7 @@
           }
         },
         "choice": {
-          "$ref": "#/$defs/style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_884__",
+          "$ref": "#/$defs/style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_885__",
           "default": {
             "tone": null,
             "size": null,
@@ -50198,7 +50202,7 @@
           }
         },
         "field": {
-          "$ref": "#/$defs/style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_887__",
+          "$ref": "#/$defs/style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_888__",
           "default": {
             "description": null,
             "err": null,
@@ -50484,7 +50488,7 @@
           }
         },
         "slider": {
-          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_890__",
+          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_891__",
           "default": {
             "tone": null,
             "size": null,
@@ -50776,7 +50780,7 @@
           }
         },
         "select": {
-          "$ref": "#/$defs/style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_894__",
+          "$ref": "#/$defs/style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_895__",
           "default": {
             "placeholder": null,
             "clearable": null,
@@ -51070,7 +51074,7 @@
           }
         },
         "listbox": {
-          "$ref": "#/$defs/style.props.Extend_input.listbox.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_897__",
+          "$ref": "#/$defs/style.props.Extend_input.listbox.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_898__",
           "default": {
             "required": null,
             "disabled": null,
@@ -51354,7 +51358,7 @@
           }
         },
         "combobox": {
-          "$ref": "#/$defs/style.props.Extend_input.combobox.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_901__",
+          "$ref": "#/$defs/style.props.Extend_input.combobox.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_902__",
           "default": {
             "placeholder": null,
             "clearable": null,
@@ -51650,7 +51654,7 @@
           }
         },
         "textarea": {
-          "$ref": "#/$defs/style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_905__",
+          "$ref": "#/$defs/style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_906__",
           "default": {
             "placeholder": null,
             "rows": null,
@@ -52223,7 +52227,7 @@
           }
         },
         "code_editor": {
-          "$ref": "#/$defs/style.props.Extend_input.code_editor.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_908__",
+          "$ref": "#/$defs/style.props.Extend_input.code_editor.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_909__",
           "default": {
             "lang": null,
             "readonly": null,
@@ -52510,7 +52514,7 @@
           }
         },
         "number_field": {
-          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_912__",
+          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_913__",
           "default": {
             "min": null,
             "max": null,
@@ -52814,7 +52818,7 @@
           }
         },
         "number_range_field": {
-          "$ref": "#/$defs/style.props.Extend_input.number_range_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_917__",
+          "$ref": "#/$defs/style.props.Extend_input.number_range_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_918__",
           "default": {
             "min": null,
             "max": null,
@@ -53113,7 +53117,7 @@
           }
         },
         "file_drop": {
-          "$ref": "#/$defs/style.props.Extend_input.file_drop.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_920__",
+          "$ref": "#/$defs/style.props.Extend_input.file_drop.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_921__",
           "default": {
             "accept": null,
             "multiple": null,
@@ -53402,7 +53406,7 @@
           }
         },
         "toggle_group": {
-          "$ref": "#/$defs/style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_924__",
+          "$ref": "#/$defs/style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_925__",
           "default": {
             "orientation": null,
             "size": null,
@@ -53686,7 +53690,7 @@
           }
         },
         "color_picker": {
-          "$ref": "#/$defs/style.props.Extend_input.color_picker.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_929__",
+          "$ref": "#/$defs/style.props.Extend_input.color_picker.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_930__",
           "default": {
             "alpha": null,
             "presets": null,
@@ -53972,7 +53976,7 @@
           }
         },
         "color_field": {
-          "$ref": "#/$defs/style.props.Extend_input.color_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_934__",
+          "$ref": "#/$defs/style.props.Extend_input.color_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_935__",
           "default": {
             "disabled": null,
             "readonly": null,
@@ -54260,7 +54264,7 @@
           }
         },
         "inline_edit": {
-          "$ref": "#/$defs/style.props.Extend_input.inline_edit.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_938__",
+          "$ref": "#/$defs/style.props.Extend_input.inline_edit.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_939__",
           "default": {
             "placeholder": null,
             "multiline": null,
@@ -54548,7 +54552,7 @@
           }
         },
         "tags_input": {
-          "$ref": "#/$defs/style.props.Extend_input.tags_input.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_942__",
+          "$ref": "#/$defs/style.props.Extend_input.tags_input.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_943__",
           "default": {
             "placeholder": null,
             "clearable": null,
@@ -54844,7 +54848,7 @@
           }
         },
         "splitter": {
-          "$ref": "#/$defs/style.props.Extend_layout.splitter.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_946__",
+          "$ref": "#/$defs/style.props.Extend_layout.splitter.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_947__",
           "default": {
             "orientation": null,
             "min_size": null,
@@ -55133,7 +55137,7 @@
           }
         },
         "item_list": {
-          "$ref": "#/$defs/style.props.Extend_display.item_list.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_949__",
+          "$ref": "#/$defs/style.props.Extend_display.item_list.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_950__",
           "default": {
             "divided": null,
             "hoverable": null,
@@ -55415,7 +55419,7 @@
           }
         },
         "command_palette": {
-          "$ref": "#/$defs/style.props.Extend_overlay.command_palette.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_952__",
+          "$ref": "#/$defs/style.props.Extend_overlay.command_palette.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_953__",
           "default": {
             "hotkey": null,
             "placeholder": null,
@@ -55702,7 +55706,7 @@
           }
         },
         "command_palette_trigger": {
-          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_955_",
+          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_956_",
           "default": {
             "layout": {
               "width": "unset",
@@ -55979,7 +55983,7 @@
           }
         },
         "tree_select": {
-          "$ref": "#/$defs/style.props.Extend_input.tree_select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_957__",
+          "$ref": "#/$defs/style.props.Extend_input.tree_select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_958__",
           "default": {
             "placeholder": null,
             "clearable": null,
@@ -56552,7 +56556,7 @@
           }
         },
         "sortable": {
-          "$ref": "#/$defs/style.props.Extend_display.sortable.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_963__",
+          "$ref": "#/$defs/style.props.Extend_display.sortable.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_964__",
           "default": {
             "orientation": null,
             "disabled": null,
@@ -57116,7 +57120,7 @@
           }
         },
         "title_bar": {
-          "$ref": "#/$defs/style.props.Extend_navigation.title_bar.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_967__",
+          "$ref": "#/$defs/style.props.Extend_navigation.title_bar.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_968__",
           "default": {
             "icon": null,
             "maximized": null,
@@ -57399,7 +57403,7 @@
           }
         },
         "zoom_controls": {
-          "$ref": "#/$defs/style.props.Extend_navigation.zoom_controls.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_969__",
+          "$ref": "#/$defs/style.props.Extend_navigation.zoom_controls.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_970__",
           "default": {
             "size": null,
             "can_zoom_in": null,
@@ -57687,7 +57691,7 @@
           }
         },
         "breadcrumbs": {
-          "$ref": "#/$defs/style.props.Extend_navigation.breadcrumbs.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_973__",
+          "$ref": "#/$defs/style.props.Extend_navigation.breadcrumbs.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_974__",
           "default": {
             "max_items": null,
             "separator": null,
@@ -57967,7 +57971,7 @@
           }
         },
         "pager": {
-          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_974_",
+          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_975_",
           "default": {
             "layout": {
               "width": "unset",
@@ -58247,7 +58251,7 @@
           }
         },
         "steps": {
-          "$ref": "#/$defs/style.props.Extend_navigation.steps.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_977__",
+          "$ref": "#/$defs/style.props.Extend_navigation.steps.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_978__",
           "default": {
             "orientation": null,
             "size": null,
@@ -58809,7 +58813,7 @@
           }
         },
         "json_viewer": {
-          "$ref": "#/$defs/style.props.Extend_display.json_viewer.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_978__",
+          "$ref": "#/$defs/style.props.Extend_display.json_viewer.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_979__",
           "default": {
             "expand_depth": null,
             "max_height_px": null,
@@ -59092,7 +59096,7 @@
           }
         },
         "log_view": {
-          "$ref": "#/$defs/style.props.Extend_display.log_view.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_980__",
+          "$ref": "#/$defs/style.props.Extend_display.log_view.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_981__",
           "default": {
             "height_px": null,
             "row_height": null,
@@ -59378,7 +59382,7 @@
           }
         },
         "asset_grid": {
-          "$ref": "#/$defs/style.props.Extend_data.asset_grid.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_981__",
+          "$ref": "#/$defs/style.props.Extend_data.asset_grid.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_982__",
           "default": {
             "tile_px": null,
             "height_px": null,
@@ -59661,7 +59665,7 @@
           }
         },
         "gradient_field": {
-          "$ref": "#/$defs/style.props.Extend_input.gradient_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_985__",
+          "$ref": "#/$defs/style.props.Extend_input.gradient_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_986__",
           "default": {
             "disabled": null,
             "readonly": null,
@@ -59945,7 +59949,7 @@
           }
         },
         "track_timeline": {
-          "$ref": "#/$defs/style.props.Extend_input.track_timeline.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_988__",
+          "$ref": "#/$defs/style.props.Extend_input.track_timeline.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_989__",
           "default": {
             "duration": null,
             "frame_rate": null,
@@ -60228,286 +60232,6 @@
           }
         },
         "workbench": {
-          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_990_",
-          "default": {
-            "layout": {
-              "width": "unset",
-              "height": "unset",
-              "min_width": "unset",
-              "min_height": "unset",
-              "max_width": "unset",
-              "max_height": "unset",
-              "aspect": "unset",
-              "padding": {
-                "all": "unset",
-                "x": "unset",
-                "y": "unset",
-                "top": "unset",
-                "right": "unset",
-                "bottom": "unset",
-                "left": "unset"
-              },
-              "margin": {
-                "all": "unset",
-                "x": "unset",
-                "y": "unset",
-                "top": "unset",
-                "right": "unset",
-                "bottom": "unset",
-                "left": "unset"
-              },
-              "gap": "unset",
-              "row_gap": "unset",
-              "direction": "unset",
-              "align_items": "unset",
-              "justify": "unset",
-              "wrap": "unset",
-              "align_self": "unset",
-              "grow": "unset",
-              "shrink": "unset",
-              "position": "unset",
-              "inset": {
-                "all": "unset",
-                "x": "unset",
-                "y": "unset",
-                "top": "unset",
-                "right": "unset",
-                "bottom": "unset",
-                "left": "unset"
-              },
-              "overflow": "unset",
-              "attached": "unset",
-              "inline_flow": "unset",
-              "columns": "unset",
-              "tracks": "unset",
-              "min_item": "unset",
-              "auto_fill": "unset",
-              "balanced": "unset",
-              "flow": "unset",
-              "justify_items": "unset",
-              "span": "unset",
-              "row_span": "unset",
-              "layer": "unset",
-              "placement": "unset",
-              "push_end": "unset",
-              "arrow": "unset"
-            },
-            "look": {
-              "background": "unset",
-              "foreground": "unset",
-              "border": {
-                "width": "unset",
-                "color": "unset",
-                "sides": "unset",
-                "width_bottom": "unset",
-                "dashed": "unset"
-              },
-              "radius": {
-                "all": "unset",
-                "top": "unset",
-                "bottom": "unset",
-                "top_left": "unset",
-                "top_right": "unset",
-                "bottom_left": "unset",
-                "bottom_right": "unset"
-              },
-              "shadow": "unset",
-              "halo": "unset",
-              "ring": "unset",
-              "ring_place": "unset",
-              "opacity": "unset",
-              "decoration": "unset",
-              "stroke": "unset",
-              "rotate": "unset",
-              "scrollbar": "unset"
-            },
-            "text": {
-              "size": "unset",
-              "rem": "unset",
-              "weight": "unset",
-              "family": "unset",
-              "italic": "unset",
-              "line_height": "unset",
-              "align": "unset",
-              "wrap": "unset",
-              "wrap_style": "unset",
-              "truncate": "unset",
-              "line_clamp": null,
-              "tabular": "unset",
-              "letter_spacing": "unset",
-              "selectable": "unset"
-            },
-            "input": {
-              "focusable": "unset",
-              "focus_when_disabled": "unset",
-              "focus_on_press": "unset",
-              "capture_wheel": "unset",
-              "autofocus": "unset",
-              "tab_stop": "unset",
-              "arrow_nav": "unset",
-              "arrow_loop": "unset",
-              "cursor": "unset",
-              "cursor_pressed": "unset",
-              "passthrough": "unset",
-              "follow_parent": "unset",
-              "inert": "unset",
-              "disabled": "unset",
-              "scope": "unset",
-              "window": "unset"
-            },
-            "a11y": {
-              "role": "unset",
-              "label": null,
-              "description": null,
-              "live": "unset",
-              "hidden": "unset",
-              "required": "unset",
-              "invalid": "unset",
-              "busy": "unset",
-              "expanded": "unset",
-              "selected": "unset",
-              "current": "unset",
-              "checked": "unset",
-              "value_text": null,
-              "level": "unset",
-              "position_in_set": null,
-              "size_of_set": null,
-              "hierarchy_level": null
-            },
-            "motion": {
-              "transition": "unset",
-              "duration": "unset",
-              "easing": "unset",
-              "enter": "unset",
-              "exit": "unset",
-              "spin": "unset",
-              "ripple": "unset",
-              "shimmer": "unset",
-              "layout": "unset"
-            },
-            "states": {
-              "hover": {
-                "background": "unset",
-                "foreground": "unset",
-                "border_color": "unset",
-                "shadow": "unset",
-                "ring": "unset",
-                "opacity": "unset",
-                "decoration": "unset",
-                "rotate": "unset"
-              },
-              "pressed": {
-                "background": "unset",
-                "foreground": "unset",
-                "border_color": "unset",
-                "shadow": "unset",
-                "ring": "unset",
-                "opacity": "unset",
-                "decoration": "unset",
-                "rotate": "unset"
-              },
-              "focus": {
-                "background": "unset",
-                "foreground": "unset",
-                "border_color": "unset",
-                "shadow": "unset",
-                "ring": "unset",
-                "opacity": "unset",
-                "decoration": "unset",
-                "rotate": "unset"
-              },
-              "selected": {
-                "background": "unset",
-                "foreground": "unset",
-                "border_color": "unset",
-                "shadow": "unset",
-                "ring": "unset",
-                "opacity": "unset",
-                "decoration": "unset",
-                "rotate": "unset"
-              },
-              "disabled": {
-                "background": "unset",
-                "foreground": "unset",
-                "border_color": "unset",
-                "shadow": "unset",
-                "ring": "unset",
-                "opacity": "unset",
-                "decoration": "unset",
-                "rotate": "unset"
-              },
-              "open": {
-                "background": "unset",
-                "foreground": "unset",
-                "border_color": "unset",
-                "shadow": "unset",
-                "ring": "unset",
-                "opacity": "unset",
-                "decoration": "unset",
-                "rotate": "unset"
-              }
-            },
-            "raw": {
-              "width_px": null,
-              "height_px": null,
-              "min_width_px": null,
-              "min_height_px": null,
-              "max_width_px": null,
-              "max_height_px": null,
-              "min_height_em": null,
-              "max_height_em": null,
-              "min_item_em": null,
-              "row_span": null,
-              "column_span": null,
-              "grid_columns": null,
-              "padding_px": null,
-              "gap_px": null,
-              "row_gap_px": null,
-              "font_px": null,
-              "font_scale": null,
-              "min_width_em": null,
-              "max_width_em": null,
-              "width_em": null,
-              "height_em": null,
-              "margin_left_em": null,
-              "margin_top_em": null,
-              "baseline_shift_em": null,
-              "margin_x_em": null,
-              "width_pct": null,
-              "height_pct": null,
-              "left_pct": null,
-              "top_pct": null,
-              "grow": null,
-              "aspect_ratio": null,
-              "translate_pct": null,
-              "translate_px": null,
-              "raised": null,
-              "margin_pct": null,
-              "margin_px": null,
-              "padding_x_em": null,
-              "padding_right_em": null,
-              "padding_y_em": null,
-              "background_rgba": null,
-              "foreground_rgba": null,
-              "border_rgba": null,
-              "halo_rgba": null,
-              "checker_em": null,
-              "grid_lines_px": null,
-              "fade_x_em": null,
-              "draw_progress": null,
-              "fill_vector": null,
-              "glow_px": null,
-              "gradient": null,
-              "gradient_top": null,
-              "shimmer_delay": null,
-              "opacity": null,
-              "leave": null,
-              "scale": null
-            },
-            "parts": null
-          }
-        },
-        "chart": {
           "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_991_",
           "default": {
             "layout": {
@@ -60787,8 +60511,288 @@
             "parts": null
           }
         },
+        "chart": {
+          "$ref": "#/$defs/style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_992_",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            },
+            "parts": null
+          }
+        },
         "xy_chart": {
-          "$ref": "#/$defs/style.props.Extend_chart.xy_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_992__",
+          "$ref": "#/$defs/style.props.Extend_chart.xy_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_993__",
           "default": {
             "stacked": null,
             "orientation": null,
@@ -61084,7 +61088,7 @@
           }
         },
         "timeline_chart": {
-          "$ref": "#/$defs/style.props.Extend_chart.timeline_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_993__",
+          "$ref": "#/$defs/style.props.Extend_chart.timeline_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_994__",
           "default": {
             "today": null,
             "markers": null,
@@ -61372,7 +61376,7 @@
           }
         },
         "flame_chart": {
-          "$ref": "#/$defs/style.props.Extend_chart.flame_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_994__",
+          "$ref": "#/$defs/style.props.Extend_chart.flame_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_995__",
           "default": {
             "budget": null,
             "row_height": null,
@@ -103381,10 +103385,32 @@
         "horizontal"
       ]
     },
-    "style.props.Extend_layout.app_shell.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_801__": {
+    "style.props.Extend_layout.app_shell.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_802__": {
       "type": "object",
       "properties": {
         "sidebar": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sidebar_collapsible": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fullscreenable": {
           "anyOf": [
             {
               "type": "boolean"
@@ -103989,6 +104015,291 @@
             }
           }
         },
+        "menu_button": {
+          "$ref": "#/$defs/style.props.Extend_base.button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...____.input___.__...______style.meta.PropsOf__struct_748__",
+          "default": {
+            "variant": null,
+            "tone": null,
+            "size": null,
+            "radius": null,
+            "icon": null,
+            "icon_end": null,
+            "disabled": null,
+            "focusable_when_disabled": null,
+            "loading": null,
+            "full_width": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            },
+            "parts": null
+          }
+        },
         "brand": {
           "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
           "default": {
@@ -104268,6 +104579,291 @@
             }
           }
         },
+        "collapse_button": {
+          "$ref": "#/$defs/style.props.Extend_base.button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...____.input___.__...______style.meta.PropsOf__struct_748__",
+          "default": {
+            "variant": null,
+            "tone": null,
+            "size": null,
+            "radius": null,
+            "icon": null,
+            "icon_end": null,
+            "disabled": null,
+            "focusable_when_disabled": null,
+            "loading": null,
+            "full_width": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            },
+            "parts": null
+          }
+        },
         "header_content": {
           "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
           "default": {
@@ -104545,6 +105141,576 @@
               "leave": null,
               "scale": null
             }
+          }
+        },
+        "fullscreen_button": {
+          "$ref": "#/$defs/style.props.Extend_base.button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...____.input___.__...______style.meta.PropsOf__struct_748__",
+          "default": {
+            "variant": null,
+            "tone": null,
+            "size": null,
+            "radius": null,
+            "icon": null,
+            "icon_end": null,
+            "disabled": null,
+            "focusable_when_disabled": null,
+            "loading": null,
+            "full_width": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            },
+            "parts": null
+          }
+        },
+        "fullscreen_exit": {
+          "$ref": "#/$defs/style.props.Extend_base.button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...____.input___.__...______style.meta.PropsOf__struct_748__",
+          "default": {
+            "variant": null,
+            "tone": null,
+            "size": null,
+            "radius": null,
+            "icon": null,
+            "icon_end": null,
+            "disabled": null,
+            "focusable_when_disabled": null,
+            "loading": null,
+            "full_width": null,
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            },
+            "parts": null
           }
         },
         "body": {
@@ -105105,7 +106271,565 @@
             }
           }
         },
+        "column": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            }
+          }
+        },
         "main": {
+          "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
+          "default": {
+            "layout": {
+              "width": "unset",
+              "height": "unset",
+              "min_width": "unset",
+              "min_height": "unset",
+              "max_width": "unset",
+              "max_height": "unset",
+              "aspect": "unset",
+              "padding": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "margin": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "gap": "unset",
+              "row_gap": "unset",
+              "direction": "unset",
+              "align_items": "unset",
+              "justify": "unset",
+              "wrap": "unset",
+              "align_self": "unset",
+              "grow": "unset",
+              "shrink": "unset",
+              "position": "unset",
+              "inset": {
+                "all": "unset",
+                "x": "unset",
+                "y": "unset",
+                "top": "unset",
+                "right": "unset",
+                "bottom": "unset",
+                "left": "unset"
+              },
+              "overflow": "unset",
+              "attached": "unset",
+              "inline_flow": "unset",
+              "columns": "unset",
+              "tracks": "unset",
+              "min_item": "unset",
+              "auto_fill": "unset",
+              "balanced": "unset",
+              "flow": "unset",
+              "justify_items": "unset",
+              "span": "unset",
+              "row_span": "unset",
+              "layer": "unset",
+              "placement": "unset",
+              "push_end": "unset",
+              "arrow": "unset"
+            },
+            "look": {
+              "background": "unset",
+              "foreground": "unset",
+              "border": {
+                "width": "unset",
+                "color": "unset",
+                "sides": "unset",
+                "width_bottom": "unset",
+                "dashed": "unset"
+              },
+              "radius": {
+                "all": "unset",
+                "top": "unset",
+                "bottom": "unset",
+                "top_left": "unset",
+                "top_right": "unset",
+                "bottom_left": "unset",
+                "bottom_right": "unset"
+              },
+              "shadow": "unset",
+              "halo": "unset",
+              "ring": "unset",
+              "ring_place": "unset",
+              "opacity": "unset",
+              "decoration": "unset",
+              "stroke": "unset",
+              "rotate": "unset",
+              "scrollbar": "unset"
+            },
+            "text": {
+              "size": "unset",
+              "rem": "unset",
+              "weight": "unset",
+              "family": "unset",
+              "italic": "unset",
+              "line_height": "unset",
+              "align": "unset",
+              "wrap": "unset",
+              "wrap_style": "unset",
+              "truncate": "unset",
+              "line_clamp": null,
+              "tabular": "unset",
+              "letter_spacing": "unset",
+              "selectable": "unset"
+            },
+            "input": {
+              "focusable": "unset",
+              "focus_when_disabled": "unset",
+              "focus_on_press": "unset",
+              "capture_wheel": "unset",
+              "autofocus": "unset",
+              "tab_stop": "unset",
+              "arrow_nav": "unset",
+              "arrow_loop": "unset",
+              "cursor": "unset",
+              "cursor_pressed": "unset",
+              "passthrough": "unset",
+              "follow_parent": "unset",
+              "inert": "unset",
+              "disabled": "unset",
+              "scope": "unset",
+              "window": "unset"
+            },
+            "a11y": {
+              "role": "unset",
+              "label": null,
+              "description": null,
+              "live": "unset",
+              "hidden": "unset",
+              "required": "unset",
+              "invalid": "unset",
+              "busy": "unset",
+              "expanded": "unset",
+              "selected": "unset",
+              "current": "unset",
+              "checked": "unset",
+              "value_text": null,
+              "level": "unset",
+              "position_in_set": null,
+              "size_of_set": null,
+              "hierarchy_level": null
+            },
+            "motion": {
+              "transition": "unset",
+              "duration": "unset",
+              "easing": "unset",
+              "enter": "unset",
+              "exit": "unset",
+              "spin": "unset",
+              "ripple": "unset",
+              "shimmer": "unset",
+              "layout": "unset"
+            },
+            "states": {
+              "hover": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "pressed": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "focus": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "selected": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "disabled": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              },
+              "open": {
+                "background": "unset",
+                "foreground": "unset",
+                "border_color": "unset",
+                "shadow": "unset",
+                "ring": "unset",
+                "opacity": "unset",
+                "decoration": "unset",
+                "rotate": "unset"
+              }
+            },
+            "raw": {
+              "width_px": null,
+              "height_px": null,
+              "min_width_px": null,
+              "min_height_px": null,
+              "max_width_px": null,
+              "max_height_px": null,
+              "min_height_em": null,
+              "max_height_em": null,
+              "min_item_em": null,
+              "row_span": null,
+              "column_span": null,
+              "grid_columns": null,
+              "padding_px": null,
+              "gap_px": null,
+              "row_gap_px": null,
+              "font_px": null,
+              "font_scale": null,
+              "min_width_em": null,
+              "max_width_em": null,
+              "width_em": null,
+              "height_em": null,
+              "margin_left_em": null,
+              "margin_top_em": null,
+              "baseline_shift_em": null,
+              "margin_x_em": null,
+              "width_pct": null,
+              "height_pct": null,
+              "left_pct": null,
+              "top_pct": null,
+              "grow": null,
+              "aspect_ratio": null,
+              "translate_pct": null,
+              "translate_px": null,
+              "raised": null,
+              "margin_pct": null,
+              "margin_px": null,
+              "padding_x_em": null,
+              "padding_right_em": null,
+              "padding_y_em": null,
+              "background_rgba": null,
+              "foreground_rgba": null,
+              "border_rgba": null,
+              "halo_rgba": null,
+              "checker_em": null,
+              "grid_lines_px": null,
+              "fade_x_em": null,
+              "draw_progress": null,
+              "fill_vector": null,
+              "glow_px": null,
+              "gradient": null,
+              "gradient_top": null,
+              "shimmer_delay": null,
+              "opacity": null,
+              "leave": null,
+              "scale": null
+            }
+          }
+        },
+        "footer": {
           "$ref": "#/$defs/style.props.Omit_style.props.Div_.___",
           "default": {
             "layout": {
@@ -105666,7 +107390,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_804_": {
+    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_805_": {
       "type": "object",
       "properties": {
         "layout": {
@@ -106867,7 +108591,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.nav_list.Section.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_807__": {
+    "style.props.Extend_navigation.nav_list.Section.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_808__": {
       "type": "object",
       "properties": {
         "icon": {
@@ -108315,7 +110039,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.nav_list.Item.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_812__": {
+    "style.props.Extend_navigation.nav_list.Item.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_813__": {
       "type": "object",
       "properties": {
         "current": {
@@ -109642,7 +111366,7 @@
           }
         },
         "indicator": {
-          "$ref": "#/$defs/style.props.Extend_base.indicator.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_811__",
+          "$ref": "#/$defs/style.props.Extend_base.indicator.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_812__",
           "default": {
             "tone": null,
             "count": null,
@@ -109932,7 +111656,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_base.indicator.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_811__": {
+    "style.props.Extend_base.indicator.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_812__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -110927,7 +112651,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.table_of_contents.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_815__": {
+    "style.props.Extend_navigation.table_of_contents.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_816__": {
       "type": "object",
       "properties": {
         "scroll_root": {
@@ -112107,7 +113831,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_base.code_block.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_817__": {
+    "style.props.Extend_base.code_block.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_818__": {
       "type": "object",
       "properties": {
         "lang": {
@@ -115619,7 +117343,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_data.table.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_818__": {
+    "style.props.Extend_data.table.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_819__": {
       "type": "object",
       "properties": {
         "columns": {
@@ -118051,7 +119775,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_overlay.menu.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_821__": {
+    "style.props.Extend_overlay.menu.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_822__": {
       "type": "object",
       "properties": {
         "placement": {
@@ -121483,7 +123207,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_overlay.dialog.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_825__": {
+    "style.props.Extend_overlay.dialog.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_826__": {
       "type": "object",
       "properties": {
         "size": {
@@ -124192,7 +125916,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_overlay.drawer.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_829__": {
+    "style.props.Extend_overlay.drawer.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_830__": {
       "type": "object",
       "properties": {
         "side": {
@@ -127206,7 +128930,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_overlay.popconfirm.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_831__": {
+    "style.props.Extend_overlay.popconfirm.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_832__": {
       "type": "object",
       "properties": {
         "placement": {
@@ -129891,7 +131615,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.tabs.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_837__": {
+    "style.props.Extend_navigation.tabs.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_838__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -134090,7 +135814,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_841__": {
+    "style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_842__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -136326,7 +138050,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.banner.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_845__": {
+    "style.props.Extend_feedback.banner.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_846__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -138527,7 +140251,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.empty.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_846__": {
+    "style.props.Extend_feedback.empty.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_847__": {
       "type": "object",
       "properties": {
         "size": {
@@ -140029,7 +141753,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.result.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_847__": {
+    "style.props.Extend_feedback.result.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_848__": {
       "type": "object",
       "properties": {
         "size": {
@@ -141848,7 +143572,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_851__": {
+    "style.props.Extend_feedback.progress.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_852__": {
       "type": "object",
       "properties": {
         "shape": {
@@ -145130,7 +146854,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.loading_overlay.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_855__": {
+    "style.props.Extend_feedback.loading_overlay.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_856__": {
       "type": "object",
       "properties": {
         "label": {
@@ -146137,7 +147861,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_858_": {
+    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_859_": {
       "type": "object",
       "properties": {
         "layout": {
@@ -146820,7 +148544,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_base.link.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_861__": {
+    "style.props.Extend_base.link.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_862__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -148040,7 +149764,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_864__": {
+    "style.props.Extend_display.avatar.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_865__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -149445,7 +151169,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.image.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_868__": {
+    "style.props.Extend_display.image.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_869__": {
       "type": "object",
       "properties": {
         "fit": {
@@ -151327,7 +153051,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.avatar.group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_871__": {
+    "style.props.Extend_display.avatar.group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_872__": {
       "type": "object",
       "properties": {
         "max": {
@@ -152241,7 +153965,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.user_button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_874__": {
+    "style.props.Extend_display.user_button.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_875__": {
       "type": "object",
       "properties": {
         "compact": {
@@ -153731,7 +155455,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__": {
+    "style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__": {
       "type": "object",
       "properties": {
         "variant": {
@@ -155321,7 +157045,7 @@
         "disc"
       ]
     },
-    "style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__": {
+    "style.props.Extend_feedback.skeleton.Text.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_878__": {
       "type": "object",
       "properties": {
         "lines": {
@@ -155945,7 +157669,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_881__": {
+    "style.props.Extend_feedback.toast.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_882__": {
       "type": "object",
       "properties": {
         "placement": {
@@ -156596,7 +158320,7 @@
           }
         },
         "toast": {
-          "$ref": "#/$defs/style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_841__",
+          "$ref": "#/$defs/style.props.Extend_feedback.alert.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_842__",
           "default": {
             "variant": null,
             "tone": null,
@@ -157444,7 +159168,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_884__": {
+    "style.props.Extend_input.choice.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_885__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -161211,7 +162935,7 @@
         "horizontal"
       ]
     },
-    "style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_887__": {
+    "style.props.Extend_input.field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_888__": {
       "type": "object",
       "properties": {
         "description": {
@@ -163272,7 +164996,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_890__": {
+    "style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_891__": {
       "type": "object",
       "properties": {
         "tone": {
@@ -165453,7 +167177,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_894__": {
+    "style.props.Extend_input.select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_895__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -166935,7 +168659,7 @@
           }
         },
         "tag": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
           "default": {
             "variant": null,
             "tone": null,
@@ -167222,7 +168946,7 @@
           }
         },
         "more": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
           "default": {
             "variant": null,
             "tone": null,
@@ -168928,7 +170652,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.listbox.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_897__": {
+    "style.props.Extend_input.listbox.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_898__": {
       "type": "object",
       "properties": {
         "required": {
@@ -171836,7 +173560,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.combobox.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_901__": {
+    "style.props.Extend_input.combobox.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_902__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -174030,7 +175754,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_905__": {
+    "style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_906__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -176178,7 +177902,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.code_editor.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_908__": {
+    "style.props.Extend_input.code_editor.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_909__": {
       "type": "object",
       "properties": {
         "lang": {
@@ -178247,7 +179971,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_912__": {
+    "style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_913__": {
       "type": "object",
       "properties": {
         "min": {
@@ -180810,7 +182534,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.number_range_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_917__": {
+    "style.props.Extend_input.number_range_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_918__": {
       "type": "object",
       "properties": {
         "min": {
@@ -181367,7 +183091,7 @@
       "type": "object",
       "properties": {
         "start": {
-          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_912__",
+          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_913__",
           "default": {
             "min": null,
             "max": null,
@@ -181949,7 +183673,7 @@
           }
         },
         "end": {
-          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_912__",
+          "$ref": "#/$defs/style.props.Extend_input.number_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_913__",
           "default": {
             "min": null,
             "max": null,
@@ -182676,7 +184400,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.file_drop.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_920__": {
+    "style.props.Extend_input.file_drop.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_921__": {
       "type": "object",
       "properties": {
         "accept": {
@@ -183943,7 +185667,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_924__": {
+    "style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_925__": {
       "type": "object",
       "properties": {
         "orientation": {
@@ -184898,7 +186622,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.color_picker.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_929__": {
+    "style.props.Extend_input.color_picker.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_930__": {
       "type": "object",
       "properties": {
         "alpha": {
@@ -186410,7 +188134,7 @@
           }
         },
         "hue": {
-          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_890__",
+          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_891__",
           "default": {
             "tone": null,
             "size": null,
@@ -186702,7 +188426,7 @@
           }
         },
         "alpha": {
-          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_890__",
+          "$ref": "#/$defs/style.props.Extend_input.slider.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_891__",
           "default": {
             "tone": null,
             "size": null,
@@ -187552,7 +189276,7 @@
           }
         },
         "format": {
-          "$ref": "#/$defs/style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_924__",
+          "$ref": "#/$defs/style.props.Extend_input.toggle_group.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_925__",
           "default": {
             "orientation": null,
             "size": null,
@@ -189929,7 +191653,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.color_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_934__": {
+    "style.props.Extend_input.color_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_935__": {
       "type": "object",
       "properties": {
         "disabled": {
@@ -191177,7 +192901,7 @@
           }
         },
         "picker": {
-          "$ref": "#/$defs/style.props.Extend_input.color_picker.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_929__",
+          "$ref": "#/$defs/style.props.Extend_input.color_picker.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_930__",
           "default": {
             "alpha": null,
             "presets": null,
@@ -191465,7 +193189,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.inline_edit.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_938__": {
+    "style.props.Extend_input.inline_edit.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_939__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -193570,7 +195294,7 @@
           }
         },
         "textarea": {
-          "$ref": "#/$defs/style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_905__",
+          "$ref": "#/$defs/style.props.Extend_input.textarea.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_906__",
           "default": {
             "placeholder": null,
             "rows": null,
@@ -194144,7 +195868,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.tags_input.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_942__": {
+    "style.props.Extend_input.tags_input.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_943__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -194923,7 +196647,7 @@
           }
         },
         "tag": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
           "default": {
             "variant": null,
             "tone": null,
@@ -196051,7 +197775,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_layout.splitter.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_946__": {
+    "style.props.Extend_layout.splitter.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_947__": {
       "type": "object",
       "properties": {
         "orientation": {
@@ -198450,7 +200174,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.item_list.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_949__": {
+    "style.props.Extend_display.item_list.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_950__": {
       "type": "object",
       "properties": {
         "divided": {
@@ -200493,7 +202217,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_overlay.command_palette.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_952__": {
+    "style.props.Extend_overlay.command_palette.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_953__": {
       "type": "object",
       "properties": {
         "hotkey": {
@@ -201748,7 +203472,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_955_": {
+    "style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_956_": {
       "type": "object",
       "properties": {
         "layout": {
@@ -203006,7 +204730,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.tree_select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_957__": {
+    "style.props.Extend_input.tree_select.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_958__": {
       "type": "object",
       "properties": {
         "placeholder": {
@@ -204354,7 +206078,7 @@
           }
         },
         "tag": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
           "default": {
             "variant": null,
             "tone": null,
@@ -204641,7 +206365,7 @@
           }
         },
         "more": {
-          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_876__",
+          "$ref": "#/$defs/style.props.Extend_base.tag.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_877__",
           "default": {
             "variant": null,
             "tone": null,
@@ -207081,7 +208805,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.sortable.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_963__": {
+    "style.props.Extend_display.sortable.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_964__": {
       "type": "object",
       "properties": {
         "orientation": {
@@ -209522,7 +211246,7 @@
         "lg"
       ]
     },
-    "style.props.Extend_navigation.title_bar.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_967__": {
+    "style.props.Extend_navigation.title_bar.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_968__": {
       "type": "object",
       "properties": {
         "icon": {
@@ -211847,7 +213571,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.zoom_controls.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_969__": {
+    "style.props.Extend_navigation.zoom_controls.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_970__": {
       "type": "object",
       "properties": {
         "size": {
@@ -213450,7 +215174,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.breadcrumbs.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_973__": {
+    "style.props.Extend_navigation.breadcrumbs.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_974__": {
       "type": "object",
       "properties": {
         "max_items": {
@@ -214070,7 +215794,7 @@
           }
         },
         "label": {
-          "$ref": "#/$defs/style.props.Extend_base.link.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_861__",
+          "$ref": "#/$defs/style.props.Extend_base.link.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_862__",
           "default": {
             "tone": null,
             "underline": null,
@@ -215477,7 +217201,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_974_": {
+    "style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_975_": {
       "type": "object",
       "properties": {
         "layout": {
@@ -217193,7 +218917,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_navigation.steps.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_977__": {
+    "style.props.Extend_navigation.steps.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_978__": {
       "type": "object",
       "properties": {
         "orientation": {
@@ -220351,7 +222075,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.json_viewer.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_978__": {
+    "style.props.Extend_display.json_viewer.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_979__": {
       "type": "object",
       "properties": {
         "expand_depth": {
@@ -222660,7 +224384,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_display.log_view.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_980__": {
+    "style.props.Extend_display.log_view.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_981__": {
       "type": "object",
       "properties": {
         "height_px": {
@@ -226680,7 +228404,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_data.asset_grid.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_981__": {
+    "style.props.Extend_data.asset_grid.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_982__": {
       "type": "object",
       "properties": {
         "tile_px": {
@@ -228708,7 +230432,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.gradient_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_985__": {
+    "style.props.Extend_input.gradient_field.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_986__": {
       "type": "object",
       "properties": {
         "disabled": {
@@ -230475,7 +232199,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_input.track_timeline.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_988__": {
+    "style.props.Extend_input.track_timeline.Own_style.props.Extend_style.props.Omit_style.props.Div_.__.a11y___.__...______style.meta.PropsOf__struct_989__": {
       "type": "object",
       "properties": {
         "duration": {
@@ -235024,7 +236748,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_990_": {
+    "style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_991_": {
       "type": "object",
       "properties": {
         "layout": {
@@ -239536,7 +241260,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_991_": {
+    "style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_992_": {
       "type": "object",
       "properties": {
         "layout": {
@@ -243763,7 +245487,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_chart.xy_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_992__": {
+    "style.props.Extend_chart.xy_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_993__": {
       "type": "object",
       "properties": {
         "stacked": {
@@ -246313,7 +248037,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_chart.timeline_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_993__": {
+    "style.props.Extend_chart.timeline_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_994__": {
       "type": "object",
       "properties": {
         "today": {
@@ -248708,7 +250432,7 @@
       },
       "additionalProperties": false
     },
-    "style.props.Extend_chart.flame_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_994__": {
+    "style.props.Extend_chart.flame_chart.Own_style.props.Extend_style.props.Omit_style.props.Div_.____style.meta.PropsOf__struct_995__": {
       "type": "object",
       "properties": {
         "budget": {
