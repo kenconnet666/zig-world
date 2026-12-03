@@ -88,6 +88,16 @@ pub fn positionOf(order: []const usize, item: ?usize) ?usize {
     return std.mem.findScalar(usize, order, i);
 }
 
+/// ↑↓ / Page 移动高亮：从当前高亮项走 step 步（没有高亮时从头或尾算起）、夹在两端，落到不可用的就朝走的方向找最近的可用项。
+/// 返回新的高亮项（items 的下标）；step 为 0 或没有可选的项时返回 null
+pub fn stepActive(comptime T: type, items: []const Option(T), order: []const usize, active: ?usize, step: isize) ?usize {
+    if (step == 0 or order.len == 0) return null;
+    const n: isize = @intCast(order.len);
+    const target: isize = if (positionOf(order, active)) |c| @as(isize, @intCast(c)) + step else if (step > 0) step - 1 else n + step;
+    const p = nearestEnabled(T, items, order, @intCast(std.math.clamp(target, 0, n - 1)), if (step > 0) 1 else -1) orelse return null;
+    return order[p];
+}
+
 /// 单选的选择模型：值是 `*T` 或 `*?T`
 pub fn Single(comptime P: type) type {
     return struct {

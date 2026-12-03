@@ -36,6 +36,7 @@ const tag_mod = @import("../base/tag.zig");
 const text_field = @import("text_field.zig");
 const field_mod = @import("field.zig");
 const options = @import("options.zig");
+const placement = @import("../overlay/placement.zig");
 const listbox = @import("listbox.zig");
 const Option = options.Option;
 const Value = options.Value;
@@ -292,10 +293,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
                 else => {},
             };
             if (step != 0) {
-                const cur = positionOf(order, s.active);
-                const target: isize = if (cur) |c| @as(isize, @intCast(c)) + step else if (step > 0) step - 1 else @as(isize, @intCast(order.len)) + step;
-                const clamped: usize = @intCast(std.math.clamp(target, 0, @max(@as(isize, @intCast(order.len)) - 1, 0)));
-                if (nearestEnabled(T, items, order, clamped, if (step > 0) 1 else -1)) |p| s.active = order[p];
+                if (options.stepActive(T, items, order, s.active, step)) |i| s.active = i;
                 s.reveal = true;
             }
             // 搜索框里的 Enter（触发框上的 Enter / 空格是上面的键盘点击）
@@ -357,13 +355,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
         _ = g.core.key(0x9A4E);
         const panel = el.child(.panel, label);
         defer panel.close();
-        // 不窄于触发框；最高到视口里上下更宽裕的一侧（放不下时浮层翻到上方；离锚点 6、离视口边缘 8，同 ui/frame/arrange.zig 的 place）
-        if (g.core.lastRect(r.id)) |rect| {
-            const md = g.core.media;
-            const below = md.viewport_px[1] - (rect[1] + rect[3]);
-            const room = @max(below, rect[1]) - 14 * md.scale;
-            panel.patchRoot(&.{ .raw = .{ .min_width_px = rect[2] / md.scale, .max_height_px = if (std.math.isFinite(room)) @max(room / md.scale, 80) else null } });
-        }
+        placement.fitDropdown(g, panel, r.id);
         if (g.core.takeEscape(panel.id())) {
             s.open = false;
             g.core.requestFocus(r.id);

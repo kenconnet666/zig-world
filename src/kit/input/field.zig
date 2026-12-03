@@ -138,14 +138,15 @@ pub fn stateOf(g: *Gui) State {
     return if (g.core.inject(State)) |s| s.* else .{};
 }
 
-/// 输入控件接上所在字段的状态：参数里没写的 invalid / readonly 跟着字段（写进 m，配方的档位用），返回最终的不可用、只读。
+/// 输入控件接上所在字段的状态：参数里没写的 invalid / readonly 跟着字段（写进 m，配方的档位用），
+/// 返回最终的（不可用, 只读）：`const disabled, const readonly = field.inherit(g, &m);`。
 /// m 是带 invalid / disabled / readonly 三个 ?bool 的组件参数
-pub fn inherit(g: *Gui, m: anytype) struct { disabled: bool, readonly: bool } {
+pub fn inherit(g: *Gui, m: anytype) struct { bool, bool } {
     const fs = stateOf(g);
     if (m.invalid == null and fs.invalid) m.invalid = true;
     const readonly = m.readonly orelse fs.readonly;
     if (m.readonly == null and readonly) m.readonly = true;
-    return .{ .disabled = m.disabled orelse fs.disabled, .readonly = readonly };
+    return .{ m.disabled orelse fs.disabled, readonly };
 }
 
 // ───────────── 测试 ─────────────

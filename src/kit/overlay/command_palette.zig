@@ -223,14 +223,7 @@ pub fn commandPalette(g: *Gui, open: *bool, items: anytype, o: Props) Result(@Fi
     // 焦点一直在输入框里：↑↓ / Page 移动高亮，Enter 执行
     var picked: ?usize = null;
     if (f.focused) {
-        var step: isize = in.arrow[1];
-        step += @as(isize, in.page) * 8;
-        if (step != 0 and order.len > 0) {
-            const cur = options.positionOf(order, s.active);
-            const target: isize = if (cur) |c| @as(isize, @intCast(c)) + step else if (step > 0) step - 1 else @as(isize, @intCast(order.len)) + step;
-            const clamped: usize = @intCast(std.math.clamp(target, 0, @as(isize, @intCast(order.len)) - 1));
-            if (options.nearestEnabled(T, opts, order, clamped, if (step > 0) 1 else -1)) |p| s.active = order[p];
-        }
+        if (options.stepActive(T, opts, order, s.active, @as(isize, in.arrow[1]) + @as(isize, in.page) * 8)) |i| s.active = i;
         if (f.enter) picked = s.active;
     }
 
@@ -251,7 +244,7 @@ pub fn commandPalette(g: *Gui, open: *bool, items: anytype, o: Props) Result(@Fi
         const max_h = @min(384, if (std.math.isFinite(vh)) vh * 0.5 else 384);
         list.patchRoot(&.{ .input = .{ .focusable = .off, .focus_on_press = .off }, .a11y = .{ .label = label }, .raw = .{ .max_height_px = max_h } });
         if (m.loading orelse false) {
-            inline for (0..3) |k| g.skeleton(.{ .shape = .text, .delay = @as(f32, k) * 0.12, .raw = .{ .width_pct = 85 - @as(f32, k) * 15, .margin_px = .{ 10.5, 8, 10.5, 8 } } });
+            kit.skeleton.listRows(g, 3, 10.5);
         } else if (order.len == 0) {
             g.empty(.{ .size = .sm, .no_icon = true, .description = g.t(.search_empty) }).end();
         } else {

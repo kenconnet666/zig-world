@@ -336,10 +336,7 @@ const State = struct {
 pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Response {
     const optional = @typeInfo(@typeInfo(@TypeOf(value)).pointer.child) == .optional;
     var m = g.resolve(@This(), o);
-    const disabled, const readonly = blk: {
-        const st = field_mod.inherit(g, &m);
-        break :blk .{ st.disabled, st.readonly };
-    };
+    const disabled, const readonly = field_mod.inherit(g, &m);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);

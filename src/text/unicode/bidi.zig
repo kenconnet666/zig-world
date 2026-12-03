@@ -501,72 +501,49 @@ pub fn resetWhitespace(classes: []const Class, levels: []u8, para: u8, start: us
     }
 }
 
-/// L2：一行层级的视觉顺序，order[k] 是左起第 k 个位置上的字符（下标相对 levels 开头）
-pub fn reorder(levels: []const u8, order: []u32) void {
-    std.debug.assert(order.len == levels.len);
-    for (order, 0..) |*o, i| o.* = @intCast(i);
-    if (levels.len == 0) return;
+/// L2：把一行里的东西（字符下标、块、段……）排成视觉顺序。levelOf(ctx, item) 给出层级；从最高层级到“最低的奇数层级”
+/// （最低层级是偶数时取它加一，包括文字里没有的中间层级），逐层反转不低于该层级的连续一段
+pub fn reorderBy(comptime T: type, items: []T, ctx: anytype, comptime levelOf: fn (@TypeOf(ctx), T) u8) void {
+    if (items.len < 2) return;
     var highest: u8 = 0;
     var lowest: u8 = 255;
-    for (levels) |l| {
-        highest = @max(highest, l);
-        lowest = @min(lowest, l);
+    for (items) |x| {
+        highest = @max(highest, levelOf(ctx, x));
+        lowest = @min(lowest, levelOf(ctx, x));
     }
-    // 从最高层级到“最低的奇数层级”（最低层级是偶数时取它加一，包括文字里没有的中间层级）
-    const lowest_odd = lowest | 1;
     var level = highest;
-    while (level >= lowest_odd and level > 0) : (level -= 1) {
+    while (level >= (lowest | 1) and level > 0) : (level -= 1) {
         var i: usize = 0;
-        while (i < levels.len) {
-            if (levels[order[i]] < level) {
+        while (i < items.len) {
+            if (levelOf(ctx, items[i]) < level) {
                 i += 1;
                 continue;
             }
             const s = i;
-            while (i < levels.len and levels[order[i]] >= level) i += 1;
-            std.mem.reverse(u32, order[s..i]);
+            while (i < items.len and levelOf(ctx, items[i]) >= level) i += 1;
+            std.mem.reverse(T, items[s..i]);
         }
     }
 }
 
-/// 一行里同层级的连续字符按视觉顺序排好的段（排版按段整形用）
-pub const Run = struct { start: u32, end: u32, level: u8 };
+/// reorderBy 的常见用法：元素自己带 `level` 字段
+pub fn reorderByLevel(comptime T: type, items: []T) void {
+    reorderBy(T, items, {}, struct {
+        fn f(_: void, x: T) u8 {
+            return x.level;
+        }
+    }.f);
+}
 
-/// 按 L2 把一行分成视觉顺序的段；返回的切片归调用方
-pub fn visualRuns(gpa: Allocator, levels: []const u8) Allocator.Error![]Run {
-    var runs: std.ArrayList(Run) = .empty;
-    errdefer runs.deinit(gpa);
-    var s: usize = 0;
-    for (1..levels.len + 1) |i| {
-        if (i == levels.len or levels[i] != levels[s]) {
-            try runs.append(gpa, .{ .start = @intCast(s), .end = @intCast(i), .level = levels[s] });
-            s = i;
+/// L2：一行层级的视觉顺序，order[k] 是左起第 k 个位置上的字符（下标相对 levels 开头）
+pub fn reorder(levels: []const u8, order: []u32) void {
+    std.debug.assert(order.len == levels.len);
+    for (order, 0..) |*o, i| o.* = @intCast(i);
+    reorderBy(u32, order, levels, struct {
+        fn f(ls: []const u8, i: u32) u8 {
+            return ls[i];
         }
-    }
-    const items = runs.items;
-    if (items.len > 1) {
-        var highest: u8 = 0;
-        var lowest: u8 = 255;
-        for (items) |r| {
-            highest = @max(highest, r.level);
-            lowest = @min(lowest, r.level);
-        }
-        const lowest_odd = lowest | 1;
-        var level = highest;
-        while (level >= lowest_odd and level > 0) : (level -= 1) {
-            var i: usize = 0;
-            while (i < items.len) {
-                if (items[i].level < level) {
-                    i += 1;
-                    continue;
-                }
-                const st = i;
-                while (i < items.len and items[i].level >= level) i += 1;
-                std.mem.reverse(Run, items[st..i]);
-            }
-        }
-    }
-    return runs.toOwnedSlice(gpa);
+    }.f);
 }
 
 test "双向：英文里夹希伯来文和数字" {
@@ -584,8 +561,9 @@ test "双向：英文里夹希伯来文和数字" {
     reorder(&levels, &order);
     // 视觉上数字在希伯来文左边
     try t.expectEqualSlices(u32, &.{ 0, 1, 2, 6, 7, 5, 4, 3 }, &order);
-    const runs = try visualRuns(t.allocator, &levels);
-    defer t.allocator.free(runs);
-    try t.expectEqual(@as(usize, 3), runs.len);
-    try t.expectEqual(Run{ .start = 6, .end = 8, .level = 2 }, runs[1]);
+    // 按块排：同层级的块整块移动
+    const Block = struct { start: u8, level: u8 };
+    var blocks = [_]Block{ .{ .start = 0, .level = 0 }, .{ .start = 3, .level = 1 }, .{ .start = 6, .level = 2 } };
+    reorderByLevel(Block, &blocks);
+    try t.expectEqualSlices(u8, &.{ 0, 6, 3 }, &.{ blocks[0].start, blocks[1].start, blocks[2].start });
 }

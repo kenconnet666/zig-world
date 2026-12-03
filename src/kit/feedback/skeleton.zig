@@ -75,6 +75,15 @@ fn delayed(m: Props) ui.KitDiv {
     return .{ .raw = .{ .shimmer_delay = m.delay } };
 }
 
+/// 列表加载中的几行骨架（Listbox、下拉、树、命令面板）：一行一个文字条、依次扫过、越往下越短；
+/// pad_y 是每条的上下外边距（让骨架行和那个列表的行一样高）
+pub fn listRows(g: *Gui, n: usize, pad_y: f32) void {
+    for (0..n) |k| {
+        const f: f32 = @floatFromInt(k);
+        skeleton(g, .{ .shape = .text, .delay = f * stagger, .raw = .{ .width_pct = 85 - f * 15, .margin_px = .{ pad_y, 8, pad_y, 8 } } });
+    }
+}
+
 /// 不包内容的占位（形状或调用方给大小）
 pub fn skeleton(g: *Gui, o: Props) void {
     const m = g.resolve(@This(), o);

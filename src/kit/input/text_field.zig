@@ -318,10 +318,7 @@ const State = struct {
 
 pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) ui.Response {
     var m = g.resolve(@This(), o);
-    const disabled, const readonly = blk: {
-        const st = field_mod.inherit(g, &m);
-        break :blk .{ st.disabled, st.readonly };
-    };
+    const disabled, const readonly = field_mod.inherit(g, &m);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);

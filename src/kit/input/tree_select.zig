@@ -32,6 +32,7 @@ const button = @import("../base/button.zig");
 const tag_mod = @import("../base/tag.zig");
 const text_field = @import("text_field.zig");
 const field_mod = @import("field.zig");
+const placement = @import("../overlay/placement.zig");
 const select_mod = @import("select.zig");
 const tree_mod = @import("../data/tree.zig");
 const KeySet = tree_mod.KeySet;
@@ -301,10 +302,7 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
     comptime if (!multiple and @TypeOf(value) != *?[]const u8) @compileError("treeSelect: value 要是 *?[]const u8（单选）或 *KeySet（多选）");
     const W = Walk(T, A);
     var m = g.resolve(@This(), o);
-    const disabled, const readonly = blk: {
-        const st = field_mod.inherit(g, &m);
-        break :blk .{ st.disabled, st.readonly };
-    };
+    const disabled, const readonly = field_mod.inherit(g, &m);
     const searchable = m.searchable orelse false;
     const strategy = m.checked_strategy orelse .all;
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
@@ -478,13 +476,7 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
         _ = g.core.key(0x9A4E);
         const panel = el.child(.panel, label);
         defer panel.close();
-        // 不窄于触发框；最高到视口里上下更宽裕的一侧（同 Select）
-        if (g.core.lastRect(r.id)) |rect| {
-            const md = g.core.media;
-            const below = md.viewport_px[1] - (rect[1] + rect[3]);
-            const room = @max(below, rect[1]) - 14 * md.scale;
-            panel.patchRoot(&.{ .raw = .{ .min_width_px = rect[2] / md.scale, .max_height_px = if (std.math.isFinite(room)) @max(room / md.scale, 80) else null } });
-        }
+        placement.fitDropdown(g, panel, r.id);
         if (g.core.takeEscape(panel.id())) {
             s.open = false;
             g.core.requestFocus(r.id);

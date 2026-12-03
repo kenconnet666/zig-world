@@ -461,7 +461,7 @@ pub const ShapedText = struct {
             pieces[n] = .{ .glyph_start = gs, .glyph_end = ge, .level = r.level };
             n += 1;
         }
-        reorderPieces(pieces[0..n]);
+        bidi.reorderByLevel(Piece, pieces[0..n]);
         var x = x0;
         for (pieces[0..n]) |p| {
             for (sh.glyphs[p.glyph_start..p.glyph_end]) |g| {
@@ -475,30 +475,6 @@ pub const ShapedText = struct {
 
     fn inRange(c: u32, a: usize, b: usize) bool {
         return c >= a and c < b;
-    }
-
-    /// L2：从最高层级到最低的奇数层级，反转连续的不低于该层级的块
-    fn reorderPieces(ps: []Piece) void {
-        if (ps.len < 2) return;
-        var highest: u8 = 0;
-        var lowest: u8 = 255;
-        for (ps) |p| {
-            highest = @max(highest, p.level);
-            lowest = @min(lowest, p.level);
-        }
-        var level = highest;
-        while (level >= (lowest | 1) and level > 0) : (level -= 1) {
-            var i: usize = 0;
-            while (i < ps.len) {
-                if (ps[i].level < level) {
-                    i += 1;
-                    continue;
-                }
-                const st = i;
-                while (i < ps.len and ps[i].level >= level) i += 1;
-                std.mem.reverse(Piece, ps[st..i]);
-            }
-        }
     }
 
     /// 画一个字形：彩色表情按 COLR v0 的层从下往上画，否则画轮廓

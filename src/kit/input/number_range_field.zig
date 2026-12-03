@@ -86,9 +86,7 @@ pub fn numberRangeField(g: *kit.Gui, label: []const u8, value: anytype, o: Props
 
     var m = g.resolve(@This(), o);
     var fs = field.stateOf(g);
-    const access = field.inherit(g, &m);
-    fs.disabled = access.disabled;
-    fs.readonly = access.readonly;
+    fs.disabled, fs.readonly = field.inherit(g, &m);
     fs.invalid = m.invalid orelse fs.invalid;
     fs.required = m.required orelse fs.required;
     fs.description = m.a11y.description orelse fs.description;

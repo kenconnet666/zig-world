@@ -722,7 +722,7 @@ pub fn tree(g: *Gui, comptime T: type, comptime A: type, label: []const u8, item
 
     // 没有行：加载中是几行骨架，否则是空状态
     if (m.loading orelse false) {
-        inline for (0..4) |k| g.skeleton(.{ .shape = .text, .delay = @as(f32, k) * 0.12, .raw = .{ .width_pct = 85 - @as(f32, k) * 15, .margin_px = .{ 8.75, 8, 8.75, 8 } } });
+        kit.skeleton.listRows(g, 4, 8.75);
     } else if (n == 0) {
         const msg = m.empty_text orelse if (s.filtering) g.t(.tree_no_match) else g.t(.tree_empty);
         g.empty(.{ .size = .sm, .no_icon = true, .description = msg }).end();

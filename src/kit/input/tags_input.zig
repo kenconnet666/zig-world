@@ -26,6 +26,7 @@ const tag_mod = @import("../base/tag.zig");
 const text_field = @import("text_field.zig");
 const field_mod = @import("field.zig");
 const options = @import("options.zig");
+const placement = @import("../overlay/placement.zig");
 const listbox = @import("listbox.zig");
 const Option = options.Option([]const u8);
 
@@ -259,10 +260,7 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
         break :blk out;
     } else items;
     var m = g.resolve(@This(), o);
-    const disabled, const readonly = blk: {
-        const st = field_mod.inherit(g, &m);
-        break :blk .{ st.disabled, st.readonly };
-    };
+    const disabled, const readonly = field_mod.inherit(g, &m);
     const locked = disabled or readonly;
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
@@ -322,14 +320,7 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
     var enter_done = false;
     if (f.focused and !locked) {
         if (s.open and suggestions) {
-            var step: isize = in.arrow[1];
-            step += @as(isize, in.page) * 8;
-            if (step != 0 and order.len > 0) {
-                const cur = options.positionOf(order, s.active);
-                const target: isize = if (cur) |k| @as(isize, @intCast(k)) + step else if (step > 0) step - 1 else @as(isize, @intCast(order.len)) + step;
-                const clamped: usize = @intCast(std.math.clamp(target, 0, @as(isize, @intCast(order.len)) - 1));
-                if (options.nearestEnabled([]const u8, opts, order, clamped, if (step > 0) 1 else -1)) |p| s.active = order[p];
-            }
+            if (options.stepActive([]const u8, opts, order, s.active, @as(isize, in.arrow[1]) + @as(isize, in.page) * 8)) |i| s.active = i;
             if (f.enter) if (s.active) |i| {
                 c.toggle(opts[i].value);
                 s.editor.set(g, text, "");
@@ -388,12 +379,7 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
         _ = g.core.key(0x9A4E);
         const panel = el.child(.panel, label);
         defer panel.close();
-        if (g.core.lastRect(root.id)) |rect| {
-            const md = g.core.media;
-            const below = md.viewport_px[1] - (rect[1] + rect[3]);
-            const room = @max(below, rect[1]) - 14 * md.scale;
-            panel.patchRoot(&.{ .raw = .{ .min_width_px = rect[2] / md.scale, .max_height_px = if (std.math.isFinite(room)) @max(room / md.scale, 80) else null } });
-        }
+        placement.fitDropdown(g, panel, root.id);
         if (g.core.takeEscape(panel.id())) s.open = false;
         _ = g.core.key(0x115);
         const lm = g.resolve(listbox, .{});
@@ -401,7 +387,7 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
         defer list.close();
         list.patchRoot(&.{ .layout = .{ .grow = .on, .min_height = .none }, .input = .{ .focusable = .off, .focus_on_press = .off }, .a11y = .{ .label = label }, .raw = .{ .max_height_px = 1e6 } });
         if (m.loading orelse false) {
-            inline for (0..3) |k| g.skeleton(.{ .shape = .text, .delay = @as(f32, k) * 0.12, .raw = .{ .width_pct = 85 - @as(f32, k) * 15, .margin_px = .{ 10.5, 8, 10.5, 8 } } });
+            kit.skeleton.listRows(g, 3, 10.5);
         } else if (order.len == 0) {
             g.empty(.{ .size = .sm, .no_icon = true, .title = if (text.items.len > 0) g.t(.select_no_match) else g.t(.empty) }).end();
         } else {

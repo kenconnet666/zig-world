@@ -124,29 +124,6 @@ fn byteLevels(a: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[
     return out;
 }
 
-/// 一行里的块按 L2 排成视觉顺序（从最高层级到最低的奇数层级，反转不低于该层级的连续块）
-fn reorder(ps: []LinePiece) void {
-    var highest: u8 = 0;
-    var lowest: u8 = 255;
-    for (ps) |p| {
-        highest = @max(highest, p.level);
-        lowest = @min(lowest, p.level);
-    }
-    var level = highest;
-    while (level >= (lowest | 1) and level > 0) : (level -= 1) {
-        var i: usize = 0;
-        while (i < ps.len) {
-            if (ps[i].level < level) {
-                i += 1;
-                continue;
-            }
-            const s = i;
-            while (i < ps.len and ps[i].level >= level) i += 1;
-            std.mem.reverse(LinePiece, ps[s..i]);
-        }
-    }
-}
-
 const LinePiece = struct { piece: Piece, level: u8 };
 
 /// 排一段：max_width 为 null 不折行、0 是每个换行机会都折（最小内容宽度）。给了 pieces 就把每块的位置追加进去
@@ -332,7 +309,7 @@ pub fn flowLines(
                 try line_pieces.append(a, .{ .piece = piece, .level = level });
                 p = q;
             }
-            if (mixed) reorder(line_pieces.items);
+            if (mixed) bidi.reorderByLevel(LinePiece, line_pieces.items);
             var x = offset;
             for (line_pieces.items) |*lp| {
                 lp.piece.x = x;

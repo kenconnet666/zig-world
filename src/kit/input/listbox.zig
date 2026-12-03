@@ -468,7 +468,7 @@ fn open(g: *Gui, comptime Sel: type, label: []const u8, sel: Sel, items: []const
     }
     // 加载中：几行骨架（和选项行一样高）
     if (shown) {
-        inline for (0..4) |k| g.skeleton(.{ .shape = .text, .delay = @as(f32, k) * 0.12, .raw = .{ .width_pct = 85 - @as(f32, k) * 15, .margin_px = .{ 10.5, 8, 10.5, 8 } } });
+        kit.skeleton.listRows(g, 4, 10.5);
     }
     return s;
 }

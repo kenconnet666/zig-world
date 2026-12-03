@@ -100,8 +100,8 @@ pub fn fileDrop(g: *kit.Gui, label: []const u8, options: Props) Result {
 pub fn fileDropScope(g: *kit.Gui, label: []const u8, options: Props) Area {
     var m = g.resolve(@This(), options);
     var fs = field.stateOf(g);
-    const access = field.inherit(g, &m);
-    const locked = access.disabled or access.readonly;
+    const disabled, const readonly = field.inherit(g, &m);
+    const locked = disabled or readonly;
     fs.required = m.required orelse fs.required;
     const name = m.a11y.label orelse if (label.len != 0) label else fs.label orelse m.hint orelse g.t(.file_drop_hint);
     const el = g.open(@This(), name, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{ .invalid = m.invalid orelse false, .locked = locked }));
