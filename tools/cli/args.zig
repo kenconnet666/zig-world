@@ -33,7 +33,12 @@ pub fn parse(comptime C: type, arena: std.mem.Allocator, argv: []const []const u
             inline for (info.field_names, info.field_types, 0..) |name, T, k| if (sameName(name, key)) {
                 matched = true;
                 if (T == bool and eq == null) {
-                    @field(out, name) = true;
+                    // 开关可以只写名字，也可以跟着写 true / false（帮助里就是这么写的）
+                    const next: ?[]const u8 = if (i + 1 < argv.len) argv[i + 1] else null;
+                    if (next != null and (std.mem.eql(u8, next.?, "true") or std.mem.eql(u8, next.?, "false"))) {
+                        @field(out, name) = std.mem.eql(u8, next.?, "true");
+                        i += 1;
+                    } else @field(out, name) = true;
                 } else {
                     const text = if (eq) |e| body[e + 1 ..] else blk: {
                         i += 1;
@@ -192,4 +197,8 @@ test "参数：位置参数、--名字 值、--名字=值、布尔开关、枚�
     try std.testing.expectError(error.BadArgs, parse(C, arena.allocator(), &.{"--nope"}, &sink.writer));
     try std.testing.expectError(error.BadArgs, parse(C, arena.allocator(), &.{ "a", "q", "extra" }, &sink.writer));
     try std.testing.expectError(error.Help, parse(C, arena.allocator(), &.{"--help"}, &sink.writer));
+    // 开关后面可以跟 true / false（不当位置参数）
+    try std.testing.expect((try parse(C, arena.allocator(), &.{ "--fixed-text", "true", "b" }, &sink.writer)).fixed_text);
+    const off = try parse(C, arena.allocator(), &.{ "--fixed-text", "false" }, &sink.writer);
+    try std.testing.expect(!off.fixed_text);
 }
