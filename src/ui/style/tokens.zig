@@ -247,8 +247,9 @@ pub const Color = enum(u8) {
     code_attribute,
 };
 
-/// help 是带问号的箭头（缩写：停上去看全称）；move 是四向箭头（拖动对话框的标题栏）
-pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, not_allowed, busy, crosshair, help, move };
+/// help 是带问号的箭头（缩写：停上去看全称）；move 是四向箭头（拖动对话框的标题栏）；
+/// resize_nwse / resize_nesw 是斜向的改大小（浮动窗口的右下、左下角）；copy 是箭头加小加号（双击会加一项：渐变条）
+pub const Cursor = enum(u8) { unset, default, pointer, text, grab, grabbing, resize_x, resize_y, resize_nwse, resize_nesw, not_allowed, busy, crosshair, help, move, copy };
 pub const ArrowNav = enum(u4) { unset, none, horizontal, vertical, both };
 /// Tab 顺序：不用任意数字，只分几档
 pub const TabStop = enum(u4) { unset, skip, first, normal, last };

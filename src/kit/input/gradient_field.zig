@@ -8,12 +8,12 @@
 //! 同对面：上面是渐变条（透明的地方露出棋盘格），下面是色标；选中的色标在最下面改颜色（ColorField，带透明度）和位置（NumberField，百分数），
 //! 还有删除按钮（至少留一个）。拖色标改位置（按 step 对齐，越过别的色标时重新排序、选中跟着它），双击渐变条在那里加一个色标
 //!（颜色取渐变在那一点的颜色）。色标按顺序各占一个 Tab 位置（role slider，读屏念“色标 N”和“位置%，颜色”）；
-//! ←→↑↓ 按 step 挪（Shift 十倍）、Home / End 到两端、Delete / Backspace 删除。外观：渐变条高 1.25em、圆角 sm、细描边；
+//! ←→↑↓ 按 step 挪（Shift 十倍）、Home / End 到两端、Delete / Backspace 删除。外观：渐变条高 1.25em、圆角 sm、细描边、“复制”光标；
 //! 色标 1em 见方、圆角 sm、粗描边，选中是品牌色描边加一圈；轨道两头各留半个色标。
 //!
 //! 和 vue-tsx-pro 的不同：值是定长的 `Gradient`（最多 16 个色标，颜色是 0xRRGGBBAA 整数；不用分配器、能整个复制给撤销），
 //! 对面是 GradientStop 数组和 #hex 字符串；结果是这一帧的 changed / committed（对面是 onValueCommit）。
-//! 未做（记下）：Insert 在两个色标中间加一个（内核的编辑键里还没有 Insert）、渐变条的“复制”光标（内核光标里没有，用手型）。
+//! 未做（记下）：Insert 在两个色标中间加一个（内核的编辑键里还没有 Insert）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -67,7 +67,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .bar = .{
             .layout = .{ .width = .fill, .overflow = .clip },
             .look = .{ .radius = .{ .all = .sm }, .border = .{ .width = .xxs, .color = .border } },
-            .input = .{ .cursor = .pointer },
+            .input = .{ .cursor = .copy },
             .raw = .{ .height_em = 1.25, .checker_em = 0.36 },
         },
         .segment = .{ .layout = .{ .position = .absolute, .height = .fill }, .a11y = .{ .hidden = .on } },
