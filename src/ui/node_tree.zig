@@ -18,6 +18,7 @@ const text_edit = @import("text_edit.zig");
 pub const Div = props.Div;
 pub const Flags = props.Flags;
 const Cursor = @import("style/tokens.zig").Cursor;
+const Color = @import("style/tokens.zig").Color;
 const Size = @import("style/tokens.zig").Size;
 
 /// 节点不可用：组件按状态设的（`setDisabled`）或者属性里写的（`input.disabled`）
@@ -80,8 +81,12 @@ test "字符串键：字面量与不同缓冲里的同一内容共享状态，�
     try std.testing.expect(c.key(left.ptr).scopeId(0) != c.key(right.ptr).scopeId(0));
 }
 
-/// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）
-pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false };
+/// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）。
+/// runs 给单行的可编辑文字分段上色（代码编辑器的语法高亮），按 end 递增排；行内排版容器里的多行文字不看它
+pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false, runs: []const ColorRun = &.{} };
+
+/// 一段文字的颜色：从上一段的 end（第一段从 0）到这一段的 end（字节偏移，不含）；unset 是节点的文字色，最后一段之后的也是
+pub const ColorRun = struct { end: u32, color: Color };
 
 /// 上一帧画出来的可编辑文字：各字素边界的字节偏移、屏幕 x 和所在行的顶 y（物理像素），行高。
 /// 多行时一行的边界从行首到行尾（含），折行处同一个偏移可能出现两次（上一行末、下一行首）

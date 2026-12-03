@@ -586,7 +586,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                     const xa = origin + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
                     canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
                 }
-                o.text.draw(canvas, node.text, draw_box, style, text_color);
+                drawColored(canvas, o, node.text, e.runs, draw_box, style, text_color, alpha[i]);
                 if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
                 recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else o.text.draw(canvas, displayed, draw_box, style, text_color);
@@ -793,6 +793,23 @@ fn decorationLine(canvas: *gfx2d.Canvas, d: t.Decoration, from: [2]f32, w: f32, 
     }
 }
 
+/// 单行文字按 runs 分段上色画（代码编辑器的语法高亮）：每段接着上一段的宽往右画；没有 runs 时整段用文字色
+fn drawColored(canvas: *gfx2d.Canvas, o: PaintOptions, text: []const u8, runs: []const node_tree.ColorRun, box: anytype, style: anytype, text_color: gfx2d.Color, alpha: f32) void {
+    if (runs.len == 0) return o.text.draw(canvas, text, box, style, text_color);
+    var b = box;
+    var start: usize = 0;
+    for (runs) |run| {
+        const end = @min(text.len, @max(start, run.end));
+        if (end > start) {
+            const c = if (run.color == .unset) text_color else color(o.palette.get(run.color), alpha);
+            o.text.draw(canvas, text[start..end], b, style, c);
+            b.x += o.text.width(text[start..end], style);
+        }
+        start = end;
+    }
+    if (start < text.len) o.text.draw(canvas, text[start..], b, style, text_color);
+}
+
 /// 颜色 token 的取值：current 是这个节点的文字色（同 CSS 的 currentColor）
 fn colorOf(o: PaintOptions, c: t.Color, fg: values.Rgba) values.Rgba {
     return if (c == .current) fg else o.palette.get(c);
@@ -854,6 +871,48 @@ test "普通文字继承居中和右对齐，输入命中坐标与显示文字�
         try std.testing.expectApproxEqAbs(x, hit.xs[0], 0.01);
         try std.testing.expectApproxEqAbs(x + advance, hit.xs[2], 0.01);
     }
+}
+
+test "可编辑的单行文字按 runs 分段上色：每段接着前一段的宽画，unset 和最后一段之后用文字色" {
+    const Rec = struct {
+        const Call = struct { text: []const u8, x: f32, color: gfx2d.Color };
+        var calls: [8]Call = undefined;
+        var n: usize = 0;
+        fn draw(_: *anyopaque, _: *gfx2d.Canvas, s: []const u8, box: Box, _: arrange_mod.TextStyle, c: gfx2d.Color) void {
+            calls[n] = .{ .text = s, .x = box.x, .color = c };
+            n += 1;
+        }
+    };
+    var backend = FixedText.backend;
+    backend.draw_fn = Rec.draw;
+    var core: Core = .init(std.testing.allocator);
+    defer core.deinit();
+    var canvas: gfx2d.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    const metrics: values.Metrics = .{};
+    core.beginFrame(.{});
+    const props_: TestHover.Props = .{ .text = .{ .wrap = .off }, .raw = .{ .width_px = 150 } };
+    const leaf = core.open(TestHover, "const x = 1;", &props_, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+    leaf.node().edit = .{ .caret = 0, .anchor = 0, .runs = &.{ .{ .end = 6, .color = .code_keyword }, .{ .end = 10, .color = .unset }, .{ .end = 11, .color = .code_number } } };
+    leaf.close();
+    core.endFrame();
+    const r = try arrange_mod.arrange(&core, .{ .width = 200, .height = 100 }, &metrics, backend);
+    canvas.begin(200, 100);
+    Rec.n = 0;
+    try paint(&core, r, &canvas, .{ .metrics = &metrics, .text = backend, .palette = &values.light_palette });
+    const c = Rec.calls[0..Rec.n];
+    try std.testing.expectEqual(@as(usize, 4), c.len);
+    try std.testing.expectEqualStrings("const ", c[0].text);
+    try std.testing.expectEqualStrings("x = ", c[1].text);
+    try std.testing.expectEqualStrings("1", c[2].text);
+    try std.testing.expectEqualStrings(";", c[3].text);
+    // 定宽假字 ASCII 0.5em：每段从前面各段的宽开始
+    const em = r.font_px[0] * 0.5;
+    try std.testing.expectApproxEqAbs(c[0].x + 6 * em, c[1].x, 0.01);
+    try std.testing.expectApproxEqAbs(c[0].x + 11 * em, c[3].x, 0.01);
+    try std.testing.expect(!std.meta.eql(c[0].color, c[1].color));
+    try std.testing.expectEqual(c[1].color, c[3].color);
+    try std.testing.expectEqual(color(values.light_palette.get(.code_number), 1), c[2].color);
 }
 
 test "光标位置沿用自定义后端整段量宽，包括连字调整" {
