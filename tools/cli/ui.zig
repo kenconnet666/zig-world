@@ -41,6 +41,7 @@ const Common = struct {
     keys: ?[]const u8 = null,
     type_text: ?[]const u8 = null,
     time: f64 = 0,
+    settle: f64 = 1,
     fixed_text: bool = false,
     dark: bool = false,
 };
@@ -64,6 +65,7 @@ const common_docs = .{
     .keys = "点击或聚焦后依次按键，逗号分隔，如 down,enter、tab,shift_tab 或 escape",
     .type_text = "点击或聚焦后输入已提交的文字，在 --keys 之前执行",
     .time = "交互之后再过多少秒（看过渡、波纹、延迟出现的转圈）",
+    .settle = "加载后、交互之前先跑多少秒（一次性的进场、描线动画走完；要看它们写 0）",
     .fixed_text = "用定宽的假文字排版（同无头测试，结果确定；默认用系统字体）",
     .dark = "暗色主题（没给 --theme 时；主题文件里写 scheme）",
 };
@@ -576,7 +578,8 @@ const Scene = struct {
     palette: ui.Palette,
     scale: f32,
 
-    /// 建一页并跑到要看的状态：两帧（排好版）→ 键盘焦点 → 悬停 → 按住 → 过 time 秒
+    /// 建一页并跑到要看的状态：两帧（排好版）→ 跑 settle 秒（一次性的进场、描线动画走完，同对面截图时的样子）
+    /// → 键盘焦点 → 悬停 → 按住 → 过 time 秒
     fn create(c: *Ctx, page: Page, o: Common) !*Scene {
         if ((o.drag_by != null or o.release) and o.press == null) {
             try c.err.writeAll("--drag-by and --release require --press\n");
@@ -587,6 +590,7 @@ const Scene = struct {
         errdefer s.destroy();
         try s.h.frame();
         try s.h.frame();
+        if (o.settle > 0) try s.h.run(o.settle);
         if (o.click) |q| {
             _ = try s.get(c, q);
             try s.h.click(try parseQuery(q));
