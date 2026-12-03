@@ -26,6 +26,25 @@ pub fn fitDropdown(g: *Gui, panel: anytype, anchor: u64) void {
     panel.patchRoot(&.{ .raw = .{ .min_width_px = rect[2] / md.scale, .max_height_px = if (std.math.isFinite(room)) @max(room / md.scale, 80) else null } });
 }
 
+/// 浮层的最大高度限制在视口剩余的空间里（同 vue-tsx-pro anchorFloating 的 fitHeight；菜单、弹出框用，浮层自己设滚动）：
+/// 上下弹出时取锚点上下更宽裕的一侧，左右弹出（侧向子菜单）可用整个视口高度。已经写了 em 或档位上限的不动
+pub fn fitHeight(g: *Gui, el: anytype, anchor: u64) void {
+    const d = el.node().props;
+    if (d.raw.max_height_em != null or d.layout.max_height != .unset) return;
+    const media = g.core.media;
+    if (!std.math.isFinite(media.viewport_px[1])) return;
+    const height = media.viewport_px[1] / media.scale;
+    var room = height - 16;
+    switch (d.layout.placement) {
+        .left, .left_start, .left_end, .right, .right_start, .right_end => {},
+        else => {
+            const rect = if (el.node().anchor_point) |p| [4]f32{ p[0], p[1], 0, 0 } else g.core.lastRect(anchor) orelse return;
+            room = @max(rect[1] / media.scale, height - (rect[1] + rect[3]) / media.scale) - 14;
+        },
+    }
+    el.patchRoot(&.{ .raw = .{ .max_height_px = @min(d.raw.max_height_px orelse std.math.inf(f32), @max(0, room)) } });
+}
+
 /// 浮层根按 p 贴着锚点放（el 是组件的根 `ui.El(...)`）
 pub fn apply(el: anytype, p: Placement) void {
     el.patchRoot(&.{ .layout = .{ .placement = switch (p) {

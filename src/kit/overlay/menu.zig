@@ -283,7 +283,7 @@ pub const Menu = struct {
         const panel_el = it.child(.submenu, label);
         ss.panel_id = panel_el.id();
         panel_el.anchorTo(row_id);
-        fitHeight(g, panel_el, row_id);
+        placement.fitHeight(g, panel_el, row_id);
         if (!was_open) ss.search.reset();
         switch (ss.focus_on_open) {
             .none => {},
@@ -417,28 +417,10 @@ fn towardPanel(start: [2]f32, point: [2]f32, panel: [4]f32) bool {
     return point[1] >= top and point[1] <= top + t * panel[3];
 }
 
-/// 高度按视口和锚点换算。显式的 em 或档位上限由调用方决定，侧向子菜单可用整个视口高度。
-fn fitHeight(g: *Gui, el: ui.El(Self), anchor: u64) void {
-    const d = el.node().props;
-    if (d.raw.max_height_em != null or d.layout.max_height != .unset) return;
-    const media = g.core.media;
-    if (!std.math.isFinite(media.viewport_px[1])) return;
-    const height = media.viewport_px[1] / media.scale;
-    var room = height - 16;
-    switch (d.layout.placement) {
-        .left, .left_start, .left_end, .right, .right_start, .right_end => {},
-        else => {
-            const rect = if (el.node().anchor_point) |p| [4]f32{ p[0], p[1], 0, 0 } else g.core.lastRect(anchor) orelse return;
-            room = @max(rect[1] / media.scale, height - (rect[1] + rect[3]) / media.scale) - 14;
-        },
-    }
-    el.patchRoot(&.{ .raw = .{ .max_height_px = @min(d.raw.max_height_px orelse std.math.inf(f32), @max(0, room)) } });
-}
-
 /// 打开弹层后的共同处理：移入焦点、Esc 关闭并还焦点、点外面关闭
 fn begin(g: *Gui, el: ui.El(Self), s: *State, open: *bool, back: u64, was_open: bool, outside_also: u64) Menu {
     const id = el.id();
-    fitHeight(g, el, outside_also);
+    placement.fitHeight(g, el, outside_also);
     if (!was_open) s.search.reset();
     switch (s.focus_on_open) {
         .none => {},
