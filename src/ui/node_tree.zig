@@ -1219,6 +1219,11 @@ pub fn El(comptime C: type) type {
             _ = el.addLeaf(p, "", v, extra);
         }
 
+        /// 同 vectorLeaf，返回叶子的 id（组件下一帧要知道按在了它上面：拖柄）
+        pub fn vectorLeafId(el: Self, comptime p: P, v: *const gfx2d.Vector, extra: ?*const props.KitDiv) u64 {
+            return el.addLeaf(p, "", v, extra);
+        }
+
         /// 位图的叶子（部件的 layout 给尺寸，位图等比铺满、裁掉多的）
         pub fn bitmapLeaf(el: Self, comptime p: P, b: *const gfx2d.Bitmap, extra: ?*const props.KitDiv) void {
             el.bitmapLeafFit(p, b, .cover, extra);

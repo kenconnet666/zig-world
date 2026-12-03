@@ -11,8 +11,9 @@
 //! 外观同对面：外壳上下内边距 xs、内容从顶部开始；输入区上下内边距 xs、至少 rows 行（默认 3）、最多 max_rows 行；
 //! 清空按钮贴第一行、字数贴右下角（都有时叠成一列）。在 Field 里时沿用它的出错、不可用、只读。
 //!
-//! 和 vue-tsx-pro 的不同：没有原生 textarea；fixed 是固定 rows 行高、超出滚动（不能拖右下角改高度）。
-//! 未做（记下）：拖动调整高度、Ctrl+Home / End、折行处光标的亲和性（总是画在下一行首）、字数的读屏句子（现在念“12 / 200”）、
+//! fixed 是固定 rows 行高、超出滚动，右下角有拖柄上下拖改高度（同对面 resize: vertical，至少 rows 行）。
+//! 和 vue-tsx-pro 的不同：没有原生 textarea，编辑、光标、拖柄由内核和组件画。
+//! 未做（记下）：Ctrl+Home / End、折行处光标的亲和性（总是画在下一行首）、字数的读屏句子（现在念“12 / 200”）、
 //! 超出 max_length 时拦住输入（现在只变色）、输入法组合中的预编辑文字。
 const std = @import("std");
 const ui = @import("ui");
@@ -29,6 +30,8 @@ pub const Part = enum {
     trailing,
     clear,
     count,
+    /// fixed 时右下角的拖柄：上下拖改高度
+    grip,
     pub const component = "textarea";
 };
 
@@ -61,7 +64,7 @@ pub const docs = .{
     .placeholder = "空的时候显示的提示",
     .rows = "至少显示几行，默认 3",
     .max_rows = "最多增高到几行，之后出现滚动；默认不限",
-    .fixed = "不随内容增高，固定为 rows 行（超出滚动）",
+    .fixed = "不随内容增高，固定为 rows 行（超出滚动）；右下角有拖柄，上下拖改高度（至少 rows 行）",
     .clearable = "有内容时在右上角显示清空按钮",
     .show_count = "显示字数（右下角）；有 max_length 时超出用危险色",
     .max_length = "字数上限（按码点数）",
@@ -108,6 +111,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             break :blk d;
         },
         .count = .{ .layout = .{ .align_self = .end, .padding = .{ .bottom = .xs } } },
+        // 拖柄：贴着外壳的右下角、两道斜线（同浏览器 textarea 的 resize: vertical），只给指针用
+        .grip = .{ .layout = .{ .position = .absolute, .inset = .{ .right = .xxs, .bottom = .xxs } }, .look = .{ .foreground = .text_muted }, .input = .{ .cursor = .resize_y }, .a11y = .{ .hidden = .on }, .raw = .{ .width_em = 0.75, .height_em = 0.75 } },
     },
     .variants = .{
         .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
@@ -159,11 +164,18 @@ const State = struct {
     goal_x: ?f32 = null,
     history: ui.text_edit.History = .{},
     reveal: bool = false,
+    /// 拖柄：上一帧的 id、拖过的高度（逻辑像素）、按下时的高度
+    grip: u64 = 0,
+    height: ?f32 = null,
+    drag_from: ?f32 = null,
 
     pub fn deinit(s: *@This(), gpa: std.mem.Allocator) void {
         s.history.deinit(gpa);
     }
 };
+
+/// 拖柄的两道斜线（24 格的画布里靠右下角）
+const grip_lines: ui.Vector = .{ .cmds = &.{ .{ .move = .{ 21, 9 } }, .{ .line = .{ 9, 21 } }, .{ .move = .{ 21, 16 } }, .{ .line = .{ 16, 21 } } } };
 
 fn stateOf(g: *Gui, r: ui.Response) *State {
     return g.state(State, r.id ^ 0x7E47_A000, .{});
@@ -330,6 +342,14 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
     const fixed = m.fixed orelse false;
     const line_em = 1.5;
     const pad_em = 0.5;
+    // 拖柄：按住上下拖，高度 = 按下时的实际高度 + 指针移了多少；低于 rows 行时排版按 min_height_em 夹住
+    if (fixed and s.grip != 0) {
+        const scale = g.core.media.scale;
+        if (in.pressed == s.grip) {
+            if (s.drag_from == null) s.drag_from = if (g.core.lastRect(s.input)) |rect| rect[3] / scale else null;
+            if (s.drag_from) |h0| s.height = @max(0, h0 + (in.pointer[1] - in.press_point[1]) / scale);
+        } else s.drag_from = null;
+    }
     _ = g.core.key(0x1A);
     const input = el.child(.input, "");
     {
@@ -339,7 +359,9 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
             .raw = .{
                 // 至少 rows 行（加上下内边距），最多 max_rows 行（同对面：最大高度含内边距）；固定时就是 rows 行
                 .min_height_em = rows * line_em + pad_em,
-                .max_height_em = if (fixed) rows * line_em + pad_em else if (m.max_rows) |mr| @as(f32, @floatFromInt(mr)) * line_em else null,
+                .max_height_em = if (fixed) (if (s.height == null) rows * line_em + pad_em else null) else if (m.max_rows) |mr| @as(f32, @floatFromInt(mr)) * line_em else null,
+                // 拖过拖柄：就是拖出来的高度
+                .height_px = if (fixed) s.height else null,
             },
         };
         field_mod.stateOf(g).describe(&patch, m.invalid);
@@ -369,11 +391,55 @@ pub fn textarea(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) 
         if (clearable) s.clear = g.clearButton(el.sub(.clear, .{ .size = .sm, .radius = .full })).id;
         if (show_count) characterCount(g, std.unicode.utf8CountCodepoints(text.items) catch text.items.len, if (m.max_length) |x| x else null, el.sub(.count, .{}));
     }
+    s.grip = 0;
+    if (fixed and !disabled) {
+        _ = g.core.key(0x6219);
+        s.grip = el.vectorLeafId(.grip, &grip_lines, null);
+    }
     el.reflectChildren();
     return r;
 }
 
 // ───────────── 测试 ─────────────
+
+test "多行文本框 fixed：右下角的拖柄上下拖改高度，往上拖不会小于 rows 行" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.textarea("备注", &d.text, .{ .rows = 2, .fixed = true });
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(t.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    try h.frame();
+    const before = try h.get(.{ .component = "textarea", .part = "input" });
+    const grip = try h.get(.{ .component = "textarea", .part = "grip" });
+    try t.expectEqual(ui.Cursor.resize_y, grip.node.props.input.cursor);
+    // 拖柄在外壳右下角
+    const root = try h.get(.{ .component = "textarea", .part = "root" });
+    try t.expect(grip.box.x + grip.box.w > root.box.x + root.box.w - 6 and grip.box.y + grip.box.h > root.box.y + root.box.h - 6);
+    h.pointer.x = grip.box.x + grip.box.w / 2;
+    h.pointer.y = grip.box.y + grip.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.y += 60;
+    try h.frame();
+    try h.frame();
+    const taller = try h.get(.{ .component = "textarea", .part = "input" });
+    try t.expectApproxEqAbs(before.box.h + 60, taller.box.h, 1);
+    // 往上拖过头：停在 rows 行
+    h.pointer.y -= 200;
+    try h.frame();
+    try h.frame();
+    try t.expectApproxEqAbs(before.box.h, (try h.get(.{ .component = "textarea", .part = "input" })).box.h, 1);
+    h.pointer.down = false;
+    try h.frame();
+}
 
 test "多行文本框：至少 rows 行、随内容增高到 max_rows；Enter 换行；↑↓ 在行间移动、Home / End 到本行两端；字数超出变危险色" {
     const D = struct {

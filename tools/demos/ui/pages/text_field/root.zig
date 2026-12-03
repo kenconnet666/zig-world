@@ -2,7 +2,7 @@
 //!
 //! 和对面故意不同（记下）：值是调用方的 `std.ArrayList(u8)`，返回值的 changed / committed 代替 onUpdate / onSearch。
 //! 暂时不同（等组件做好再补）：“手机号、身份证号、银行卡号”（format）、“统一定制”两节；
-//! Textarea 的拖动调高；搜索结果用的 List。
+//! 搜索结果用的 List。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
