@@ -104,6 +104,11 @@ const max_ops_factor = 65536;
 const max_ops_min = 524_288;
 const max_ops_default = 0x3FFF_FFFF;
 
+pub const Trace = struct {
+    ctx: *anyopaque,
+    f: *const fn (ctx: *anyopaque, buf: *const Buffer, table: []const u8, lookup: u16) void,
+};
+
 pub const Buffer = struct {
     gpa: Allocator,
     /// 三个数组同容量（cap）；字形和位置的有效部分是 [0, len)，out 是独立输出区
@@ -124,6 +129,8 @@ pub const Buffer = struct {
     not_found_variation_selector: ?u32 = null,
     /// 隐藏的默认可忽略字符用的字形；null 是用空格的字形
     invisible: ?u32 = null,
+    /// 调试用：每个 GSUB / GPOS 查找应用完后调用（同 HarfBuzz 的 buffer message，test-shape --trace 用它和 hb-shape --trace 对照）
+    trace: ?Trace = null,
     /// 前文（离正文近的在前）和后文，只给整形器看，不出现在结果里
     pre_context: [context_length]u21 = undefined,
     pre_len: u8 = 0,

@@ -1,6 +1,6 @@
 //! 整形验收：逐条跑 HarfBuzz 的整形用例（third_party/harfbuzz-shape-tests 下三组 `.tests`），按组报通过数。
 //!
-//!   zig build test-shape [-Doptimize=ReleaseFast] [-- --group in-house] [--filter 字体名的一部分] [--failures out.txt] [--show 5]
+//!   zig build test-shape [-Doptimize=ReleaseFast] [-- --group in-house] [--filter 字体名的一部分] [--failures out.txt] [--show 5] [--trace]
 //!
 //! 每行用例是 `字体;hb-shape 选项;码点;期望`。`@shapers=` 不含 ot 的文件（别的整形器的用例）和上游 DISABLED 里列的文件跳过；
 //! 认不得的选项、还没做的能力不算失败也不算通过，单独计数（“没跑”）并在 --failures 里写原因。
@@ -17,6 +17,8 @@ const Options = struct {
     filter: ?[]const u8 = null,
     failures: ?[]const u8 = null,
     show: usize = 0,
+    /// 每个查找后把缓冲区打到标准错误（配 --filter 只跑一条）
+    trace: bool = false,
 };
 
 const Counts = struct { pass: usize = 0, fail: usize = 0, skip: usize = 0 };
@@ -40,6 +42,8 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, a, "--failures")) {
             o.failures = v;
             i += 1;
+        } else if (std.mem.eql(u8, a, "--trace")) {
+            o.trace = true;
         } else if (std.mem.eql(u8, a, "--show")) {
             o.show = try std.fmt.parseInt(usize, v, 10);
             i += 1;
@@ -99,7 +103,7 @@ pub fn main(init: std.process.Init) !u8 {
                 }
                 var actual: std.Io.Writer.Allocating = .init(gpa);
                 defer actual.deinit();
-                const passed = runCase(gpa, io, g, &case, &actual) catch |e| {
+                const passed = runCase(gpa, io, g, &case, &actual, o.trace) catch |e| {
                     counts.skip += 1;
                     try bump(&skip_reasons, arena, if (e == error.FileNotFound and std.mem.startsWith(u8, case.font, "/")) "macOS system font (not on this machine)" else try std.fmt.allocPrint(arena, "{s}: {s}", .{ @errorName(e), case.font }));
                     continue;
@@ -328,7 +332,21 @@ fn parseCase(arena: std.mem.Allocator, line: []const u8) !Case {
 
 /// 跑一条；返回是否通过。同 HarfBuzz 的 run-tests.py：期望是 `*` 时只要跑得通；否则加上产出不可拼接、可插入 tatweel 标志；
 /// 结果不同且我们的输出里有 gidN（字体没有那个字形名）时，把两边的字形名都换成字形号再比
-fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out: *std.Io.Writer.Allocating) !bool {
+/// --trace：每个查找后打一行（字形名、簇、标志，和 hb-shape --trace 的 end lookup 行对照）
+const Tracer = struct {
+    gpa: std.mem.Allocator,
+    font: *shape.Font,
+
+    fn f(ctx: *anyopaque, buf: *const shape.Buffer, table: []const u8, lookup: u16) void {
+        const t: *Tracer = @ptrCast(@alignCast(ctx));
+        var w: std.Io.Writer.Allocating = .init(t.gpa);
+        defer w.deinit();
+        shape.serialize.write(&w.writer, t.gpa, buf, t.font, .{ .positions = table[1] == 'p', .flags = true }) catch return;
+        std.debug.print("{s} lookup {d:<4} {s}\n", .{ table, lookup, w.written() });
+    }
+};
+
+fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out: *std.Io.Writer.Allocating, trace: bool) !bool {
     const any = std.mem.eql(u8, c.expected, "*");
     if (!any) {
         c.flags.produce_unsafe_to_concat = true;
@@ -356,6 +374,8 @@ fn runCase(gpa: std.mem.Allocator, io: std.Io, group: []const u8, c: *Case, out:
     buf.cluster_level = c.cluster_level;
     buf.flags = c.flags;
     buf.not_found_variation_selector = c.not_found_vs;
+    var tracer: Tracer = .{ .gpa = gpa, .font = &font };
+    if (trace) buf.trace = .{ .ctx = &tracer, .f = Tracer.f };
     try shape.shape(&font, &buf, c.features);
     try shape.serialize.write(&out.writer, gpa, &buf, &font, c.out);
     if (any) return true;

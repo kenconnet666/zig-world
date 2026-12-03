@@ -183,7 +183,8 @@ fn applyLigatureSet(ctx: *Context, set: []const u8) Allocator.Error!bool {
     const b = ctx.buf;
     const n: usize = u16At(set, 0);
     if (n > 1) fast: {
-        var it = ctx.iter(false);
+        // 同 HarfBuzz：上下文迭代器加“总是匹配”；可能跳过的字形会停下来转慢路径
+        var it = ctx.iter(true);
         it.match = .always;
         it.reset(b.idx);
         var unsafe_to: usize = 0;

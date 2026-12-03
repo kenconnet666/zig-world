@@ -249,15 +249,23 @@ pub const Context = struct {
         if (index >= ctx.layout.lookupCount()) return false;
         ctx.nesting_level_left -= 1;
         defer ctx.nesting_level_left += 1;
+        // 嵌套的上下文查找会覆盖 match_positions，外层规则应用完这个记录后还要接着用：保存、恢复（同 HarfBuzz）
+        const saved_positions = ctx.match_positions;
         const saved_props = ctx.lookup_props;
         const saved_index = ctx.lookup_index;
         defer {
+            ctx.match_positions = saved_positions;
             ctx.lookup_props = saved_props;
             ctx.lookup_index = saved_index;
+            ctx.last_base = -1;
+            ctx.last_base_until = 0;
         }
         const l = ctx.layout.lookup(index);
         ctx.lookup_index = index;
         ctx.lookup_props = l.props();
+        // 换了查找标志，往回找基字的缓存不再有效
+        ctx.last_base = -1;
+        ctx.last_base_until = 0;
         return ctx.applyLookup(l);
     }
 
@@ -605,7 +613,8 @@ fn applyRuleSet(ctx: *Context, set: []const u8, chained: bool, m: Matches) Alloc
     const n: usize = u16At(set, 0);
     if (n <= 4) return applyRulesSlow(ctx, set, n, chained, m);
 
-    var it = ctx.iter(false);
+    // 同 HarfBuzz：用上下文迭代器（不跳过默认可忽略字符之外的东西，harfbuzz#4813）加“总是匹配”
+    var it = ctx.iter(true);
     it.match = .always;
     it.reset(b.idx);
     var unsafe_to1: usize = 0;
@@ -824,6 +833,7 @@ pub fn applyTable(plan: *const Plan, font: *const Font, buf: *Buffer, table: Tab
             ctx.random = lm.random;
             ctx.per_syllable = lm.per_syllable;
             try applyString(&ctx, lt.lookup(lm.index));
+            if (buf.trace) |t| t.f(t.ctx, buf, @tagName(table), lm.index);
         }
         if (stage.pause) |p| _ = try p(plan, font, buf);
     }
