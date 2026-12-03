@@ -21,8 +21,9 @@
 //!
 //! 和 vue-tsx-pro 的不同：作用域写法，标签和面板是作用域上的方法，关闭和新建是这一帧的结果（`t.closed`、`t.add()`）；
 //! 下划线画在当前标签自己的底边上（对面是 TabList 里一条跟着滑动的指示条）。
+//! `t.allMenu()` 在标签栏右边放“全部标签页”菜单（按显示的顺序，选了就切换）。
 //! 未做（记下）：切换时下划线滑过去的动画、拖动排序（Alt + ←→）、中键关闭（输入还没有中键）、放不下时的滚动按钮和渐隐、
-//! “全部标签页”菜单、lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
+//! lazy（面板第一次显示后保留）、soft 样式的 xs 阴影档（现在用 sm）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -40,6 +41,8 @@ pub const Part = enum {
     close,
     /// “新建标签页”按钮
     add,
+    /// “全部标签页”菜单的按钮
+    all,
     panel,
     pub const component = "tabs";
 };
@@ -69,7 +72,7 @@ pub const docs = .{
 };
 
 pub const managed = .{ .list = .{ .a11y = .{.role} }, .tab = .{ .a11y = .{ .role, .selected } }, .panel = .{ .a11y = .{.role} } };
-pub const sub = .{ .close = @import("../base/button.zig"), .add = @import("../base/button.zig") };
+pub const sub = .{ .close = @import("../base/button.zig"), .add = @import("../base/button.zig"), .all = @import("../base/button.zig") };
 pub const Props = ui.PropsOf(@This());
 
 /// 可关闭的标签结束边多留的位置（关闭按钮 1.25em，同对面 md + 1.25em）
@@ -97,6 +100,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 贴结束边、竖直居中（同对面 justify-self end、margin-inline-end xs）；只给指针用
         .close = .{ .layout = .{ .position = .absolute, .inset = .{ .right = .xs } }, .input = .{ .focusable = .off }, .a11y = .{ .hidden = .on }, .raw = .{ .top_pct = 50, .translate_pct = .{ 0, -50 } } },
         .add = .{},
+        .all = .{},
         .panel = .{
             .layout = .{ .direction = .column, .grow = .on, .min_width = .none },
             .look = .{ .radius = .{ .all = .sm } },
@@ -175,7 +179,7 @@ pub fn Tabs(comptime T: type) type {
         closed: ?T = null,
 
         const Me = @This();
-        const Entry = struct { v: T, id: u64, disabled: bool };
+        const Entry = struct { v: T, id: u64, disabled: bool, label: []const u8 };
 
         /// 一个标签；changed 表示这一帧切换到了它
         pub fn tab(t: *Me, label: []const u8, v: T, o: Tab) ui.Response {
@@ -221,7 +225,7 @@ pub fn Tabs(comptime T: type) type {
                 };
             }
             if (selected or r.changed) t.selected_label = el.node().props.a11y.label orelse label;
-            t.entries.append(g.core.arena(), .{ .v = v, .id = r.id, .disabled = o.disabled }) catch @panic("OOM");
+            t.entries.append(g.core.arena(), .{ .v = v, .id = r.id, .disabled = o.disabled, .label = label }) catch @panic("OOM");
             return .{ .el = el, .response = r };
         }
 
@@ -239,6 +243,19 @@ pub fn Tabs(comptime T: type) type {
             t.closeList();
             _ = t.g.core.key(0xADD);
             return t.g.iconButton(t.g.t(.tab_add), &kit.lucide.plus, t.root.sub(.add, .{ .size = .sm, .variant = .ghost })).clicked;
+        }
+
+        /// 标签栏右边“全部标签页”的菜单（标签多、放不下时一眼找到并切过去）：按显示的顺序列出，选了就切换；写在标签后面、面板前面
+        pub fn allMenu(t: *Me) void {
+            t.closeList();
+            const g = t.g;
+            _ = g.core.key(0xA11);
+            const name = g.t(.tab_list);
+            const trigger = g.iconButton(name, &kit.lucide.chevron_down, t.root.sub(.all, .{ .size = .sm, .variant = .ghost }));
+            const m = g.menu(trigger, .{ .placement = .bottom_end }) orelse return;
+            defer m.end();
+            m.groupLabel(name);
+            for (t.entries.items) |e| _ = m.radioItem(e.label, t.value, e.v, .{ .disabled = e.disabled });
         }
 
         /// 当前标签的面板（不是当前的返回 null，里面的界面代码不执行）
@@ -410,6 +427,7 @@ test "标签页：可关闭的标签点关闭按钮或按 Delete 关闭；关掉
                 if (!d.open[i]) continue;
                 _ = t.tab(n, @intCast(i), .{ .closable = i != 0 });
             }
+            t.allMenu();
             if (t.add()) d.added += 1;
             t.end();
             if (t.closed) |c| d.open[c] = false;
@@ -443,4 +461,11 @@ test "标签页：可关闭的标签点关闭按钮或按 Delete 关闭；关掉
     // 新建
     try h.click(.{ .component = "button", .part = "root", .text = "新建标签页" });
     try t.expectEqual(@as(u32, 1), d.added);
+    // 全部标签页：菜单按顺序列出剩下的标签，当前的勾上，选了就切换
+    try h.click(.{ .component = "button", .part = "root", .text = "全部标签页" });
+    const items = try h.all(.{ .component = "menu", .part = "item" });
+    try t.expectEqual(@as(usize, 2), items.len);
+    try t.expectEqual(ui.Tri.yes, items[1].node.props.a11y.checked);
+    try h.click(.{ .component = "menu", .part = "item", .text = "工作台" });
+    try t.expectEqual(@as(u8, 0), d.tab);
 }

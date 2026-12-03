@@ -29,6 +29,7 @@ pub fn demo(g: *kit.Gui) void {
     defer card.end();
     var t = g.tabs(u32, &s.current, .{ .label = "打开的页面" });
     for (s.pages[0..s.len]) |id| _ = t.tab(title(g, id), id, .{ .closable = id != 0 });
+    t.allMenu();
     if (t.add() and s.len < s.pages.len) {
         s.created += 1;
         const id: u32 = @intCast(initial.len + s.created - 1);
