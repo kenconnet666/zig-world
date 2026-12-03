@@ -568,8 +568,9 @@ fn requiredFields(comptime info: std.lang.Type.Struct) []const []const u8 {
 /// 从 T 能走到的所有命名类型（去重，遇到已经记下的就停，所以自己引用自己不会死循环）。
 fn namedTypes(comptime T: type) []const type {
     comptime {
-        // 类型多时（如界面主题：几十个组件参数 × 各分组）去重的线性查找会超过默认的 1000 次分支
-        @setEvalBranchQuota(200_000);
+        // 类型多时（如界面主题：上百个组件参数 × 各分组）去重的线性查找按类型数的平方增长：
+        // 2026-12-03 组件到 120 个左右时超过了 20 万次分支
+        @setEvalBranchQuota(2_000_000);
         var list: []const type = &.{};
         collect(T, &list);
         return list;

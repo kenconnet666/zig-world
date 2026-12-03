@@ -81,10 +81,11 @@ const pages = struct {
     const histogram_chart = @import("pages/histogram_chart/root.zig");
     const timeline_chart = @import("pages/timeline_chart/root.zig");
     const flame_chart = @import("pages/flame_chart/root.zig");
+    const code_editor = @import("pages/code_editor/root.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, histogram_chart, timeline_chart, flame_chart };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, histogram_chart, timeline_chart, flame_chart, code_editor };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -151,6 +152,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .histogram_chart = .{ .title = "HistogramChart 直方图", .group = .charts, .desc = "一组数值分成等宽的几档，每档一根柱子，高度是落在这一档里的个数：看订单金额、交付天数、响应时间怎么分布。", .vue = "/components/histogram-chart" },
     .workbench = .{ .title = "Workbench 工作台", .group = .patterns, .desc = "IDE 式的整页骨架：中间是主内容，四周停着工具窗口，两侧竖条上的图标显示、收起它们，拖到别的边挪窗口，也能浮动。主内容在开关工具窗口时不重建。", .vue = "/components/workbench" },
     .track_timeline = .{ .title = "TrackTimeline 轨道时间轴", .group = .input, .desc = "剪辑、动画、过场编辑的时间轴：左边轨道名，右边时间尺和每条轨道上的关键帧、片段、标记，一根播放头；拖着定位、改关键帧的时刻，按帧吸附。", .vue = "/components/track-timeline" },
+    .code_editor = .{ .title = "CodeEditor 代码编辑器", .group = .input, .desc = "写代码、改配置：行号、语法高亮、当前行底色、撤销重做，外壳同输入框，颜色和字体跟着主题；只建看得见的行。", .vue = "/components/code-editor" },
     .gradient_field = .{ .title = "GradientField 渐变", .group = .input, .desc = "编辑一条颜色渐变：拖动色标、双击加色标、选中的改颜色（带透明度）和位置。Gradient.sample 取某一点的颜色。", .vue = "/components/gradient-field" },
     .asset_grid = .{ .title = "AssetGrid 资源网格", .group = .display, .desc = "缩略图加名字的方格：材质、贴图、模型这类资源的浏览。上万项只建看得见的行，缩略图没来时是扫光占位；多选、键盘二维移动、双击打开。" },
     .log_view = .{ .title = "LogView 日志查看器", .group = .display, .desc = "运行日志、构建输出、服务端的日志流：十万行也只建看得见的行，按级别过滤、搜索高亮、按行选中复制，停在底部时跟随最新。" },
@@ -370,6 +372,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .histogram_chart => pages.histogram_chart.render(g),
             .timeline_chart => pages.timeline_chart.render(g),
             .flame_chart => pages.flame_chart.render(g),
+            .code_editor => pages.code_editor.render(g),
             .empty => pages.empty.render(g),
             .avatar => pages.avatar.render(g),
             .tree => pages.tree.render(g),

@@ -1,0 +1,671 @@
+//! 代码编辑器：外壳同输入框（边框、悬停、焦点环），里面是行号、语法高亮、当前行底色的多行编辑区。
+//! 对照 vue-tsx-pro code-editor/CodeEditor（对面包的是 CodeMirror 6）。
+//!
+//!   const r = g.codeEditor("代码", &source, .{ .lang = .typescript });
+//!   if (r.changed) app.dirty = true;
+//!   if (jump) |p| r.goTo(p.line, p.column);          // 编译错误列表点一条跳过去：光标移到那里、滚到中间、聚焦
+//!   _ = g.codeEditor("字段清单", &manifest, .{ .lang = .json, .readonly = true, .height_px = 192 });
+//!
+//! 编辑：键位同多行文本框（←→ 按字、Ctrl 按词，Shift 选区，退格 / Delete，Ctrl+A / C / X / V，Ctrl+Z / Y 撤销重做）；
+//! ↑↓ 按列移到上一行 / 下一行（连续按时保持最初的列），PageUp / PageDown 翻一屏，Home 先到本行第一个非空白字符、再按到行首
+//!（同 CodeMirror），End 到行尾，Ctrl+Home / End 到开头 / 末尾；Enter 换行并沿用本行的缩进。点击定位、拖动选择（拖出上下边时跟着滚）、
+//! 双击选词、三击选一行。高亮按语言（typescript 默认、json、zig、plain；分词器在 base/code_block.zig），颜色取主题的 code* token，
+//! 括号和分隔符用注释色（同对面）；文字变了才重新分词（按内容散列缓存每行的分段）。只建看得见的行，几万行的文件也只有几十个节点。
+//!
+//! 外观同对面：外壳 320 高（20rem）、左右不留内边距；字号 sm、等宽、行高 1.6；内容上下各留 12px，每行左 6px、右 2px；
+//! 行号在左（注释色、右对齐、至少 20px，左 5px 右 3px），后面是折叠栏占的 0.74em；当前行和它的行号浅底（surface_alt）、行号正文色。
+//! 只读：能选中、复制，不能改；在 Field 里时沿用它的只读、不可用、出错。
+//!
+//! 和 vue-tsx-pro 的不同：没有 CodeMirror，编辑和高亮自己做、同步出结果；Tab 移焦点、不缩进（内核的 Tab 走焦点，
+//! 同 CodeMirror 按 Esc 之后的 tab-focus 模式）；句柄的 goTo / undo / redo 在下一帧生效（这一帧的节点借着文字）。
+//! 未做（记下）：折叠（折叠栏只占位）、括号匹配和自动闭合、自动补全、搜索面板、选中词的同名高亮、跨行选区在行尾不画换行符的底色、
+//! ↑↓ 的列按码点数算（中文占两列时会偏）、横向滚动条在可见行的底下（只建可见行，列宽按可见行算）、输入法预编辑、JSX 标签和属性的颜色。
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("../root.zig");
+const Gui = kit.Gui;
+const text_field = @import("text_field.zig");
+const field_mod = @import("field.zig");
+const code_block = @import("../base/code_block.zig");
+
+pub const Part = enum {
+    root,
+    /// 滚动区（纵向），也是能聚焦的编辑区（读屏的 textbox）
+    body,
+    /// 行号栏和代码列（上下的内边距替看不见的行占位）
+    content,
+    gutter,
+    number,
+    /// 代码列（横向滚动）
+    code,
+    /// 一行代码：可编辑的文字叶子，分段上色
+    line,
+    pub const component = "code_editor";
+};
+
+pub const Lang = code_block.Lang;
+pub const Look = struct { radius: ui.Radius = .md, invalid: bool = false };
+
+pub const Own = struct {
+    lang: ?Lang = null,
+    readonly: ?bool = null,
+    disabled: ?bool = null,
+    invalid: ?bool = null,
+    /// 左边的行号（默认显示）
+    line_numbers: ?bool = null,
+    /// 高度（逻辑像素），默认 320
+    height_px: ?f32 = null,
+    radius: ?ui.Radius = null,
+};
+
+pub const docs = .{
+    .lang = "语言：typescript（默认，也用于 JavaScript）、json、zig、plain",
+    .readonly = "只读：能选中、复制，不能改",
+    .disabled = "不可用：不能聚焦和编辑",
+    .invalid = "校验未通过：危险色描边和焦点环",
+    .line_numbers = "左边的行号，默认显示",
+    .height_px = "高度（逻辑像素），默认 320（同对面的 20rem）",
+    .radius = "圆角，默认 md",
+};
+
+pub const managed = .{ .body = .{ .a11y = .{ .role, .label, .value_text } } };
+pub const Props = ui.PropsOf(@This());
+
+const tf = text_field.recipe;
+/// 折叠栏占的宽（CodeMirror 的折叠标记列，13px 时 9.6px）
+const fold_em = 0.74;
+/// 内容上下的留白（同对面 .cm-content 的 paddingBlock）
+const pad_y = 12;
+
+pub const recipe: ui.Recipe(Part, Look) = .{
+    .base = .{
+        // 外壳：同输入框，改成整块、左右不留内边距（同对面的 styles.root）；等宽 sm、不折行
+        .root = blk: {
+            var d = tf.base.root;
+            d.layout.direction = .column;
+            d.layout.align_items = .stretch;
+            d.layout.padding = .{};
+            d.layout.overflow = .clip;
+            d.text.family = .mono;
+            d.text.size = .sm;
+            d.text.wrap = .off;
+            break :blk d;
+        },
+        .body = .{
+            .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .overflow = .scroll_y },
+            .input = .{ .focusable = .on, .cursor = .text },
+            .a11y = .{ .role = .textbox },
+            .look = .{ .scrollbar = .hover },
+        },
+        .content = .{ .layout = .{ .direction = .row, .align_items = .start, .shrink = .off } },
+        .gutter = .{ .layout = .{ .direction = .column, .shrink = .off }, .look = .{ .foreground = .code_comment }, .raw = .{ .padding_right_em = fold_em } },
+        // 行高 1.5 加上下各 0.05em 是 1.6（同对面）
+        .number = .{ .text = .{ .@"align" = .end }, .raw = .{ .min_width_px = 20, .padding_px = .{ 0, 3, 0, 5 }, .padding_y_em = 0.05 } },
+        .code = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .overflow = .scroll_x }, .look = .{ .scrollbar = .hover } },
+        .line = .{ .raw = .{ .padding_px = .{ 0, 2, 0, 6 }, .padding_y_em = 0.05 } },
+    },
+    .variants = .{
+        .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
+        .invalid = .{ .true = .{ .root = tf.variants.invalid.true.root } },
+    },
+};
+
+const active_line: ui.KitDiv = .{ .look = .{ .background = .surface_alt } };
+const active_number: ui.KitDiv = .{ .look = .{ .background = .surface_alt, .foreground = .text } };
+
+/// 光标闪烁：亮 0.53 秒、灭 0.53 秒（同文本框）
+const blink = 0.53;
+/// 可见行上下多建几行，滚动时不闪
+const overscan = 2;
+
+/// 句柄上的操作：等到下一帧开头再做（这一帧的节点借着文字）
+const Op = union(enum) { goto: [2]usize, undo, redo, insert: []u8 };
+
+/// 跨帧：光标和选区、撤销历史、上一帧的各个 id、建了哪些行、量到的行高、缓存的高亮
+pub const State = struct {
+    edit: ui.text_edit.Edit = .{},
+    history: ui.text_edit.History = .{},
+    active_at: f64 = 0,
+    focused: bool = false,
+    body: u64 = 0,
+    code: u64 = 0,
+    /// 上一帧建了的行：第一行的序号和每行叶子的 id（点击按 x 定位、横向滚到光标处用）
+    first: usize = 0,
+    line_ids: std.ArrayList(u64) = .empty,
+    /// 一行的高（逻辑像素）：按上一帧量的，第一帧估 13 × 1.6
+    line_px: f32 = 20.8,
+    /// 连续 ↑↓ 时保持的列（码点数）
+    goal: ?usize = null,
+    /// 把光标所在的行滚进视野（center：goTo 滚到中间）；纵向当帧做，横向等那一行画过再做
+    reveal: enum { none, nearest, center } = .none,
+    reveal_x: bool = false,
+    pending: std.ArrayList(Op) = .empty,
+    /// 高亮缓存：文字和语言的散列、所有行的分段（行内偏移）、每行第一段在哪里
+    hl_hash: ?u64 = null,
+    runs: std.ArrayList(ui.ColorRun) = .empty,
+    run_start: std.ArrayList(u32) = .empty,
+
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.history.deinit(gpa);
+        s.line_ids.deinit(gpa);
+        for (s.pending.items) |op| if (op == .insert) gpa.free(op.insert);
+        s.pending.deinit(gpa);
+        s.runs.deinit(gpa);
+        s.run_start.deinit(gpa);
+    }
+
+    fn runsOf(s: *const State, line: usize) []const ui.ColorRun {
+        if (line + 1 >= s.run_start.items.len) return &.{};
+        return s.runs.items[s.run_start.items[line]..s.run_start.items[line + 1]];
+    }
+};
+
+/// codeEditor 的结果，也是句柄：goTo / undo / redo 在下一帧生效
+pub const Result = struct {
+    g: *Gui,
+    state: *State,
+    id: u64,
+    /// 这一帧文字改了
+    changed: bool,
+    focused: bool,
+    /// 一共几行；光标在第几行、第几列（都从 1 起，列按码点数）
+    lines: usize,
+    line: usize,
+    column: usize,
+
+    /// 光标移到第 line 行第 column 列（都从 1 起，超出时取最近的）、滚到中间并聚焦
+    pub fn goTo(r: Result, line: usize, column: usize) void {
+        r.push(.{ .goto = .{ line, column } });
+    }
+    /// 撤销一步（外面的“撤销”按钮）
+    pub fn undo(r: Result) void {
+        r.push(.undo);
+    }
+    pub fn redo(r: Result) void {
+        r.push(.redo);
+    }
+    /// 在光标处插入一段（有选区时替换它）并聚焦，当作用户的修改：进撤销历史、这一帧 changed（同对面的 edit）
+    pub fn insert(r: Result, s: []const u8) void {
+        r.push(.{ .insert = r.g.gpa().dupe(u8, s) catch @panic("OOM") });
+    }
+    /// 还有没有可撤销 / 可重做的（按钮的不可用状态）
+    pub fn canUndo(r: Result) bool {
+        return r.state.history.undo_stack.items.len > 0;
+    }
+    pub fn canRedo(r: Result) bool {
+        return r.state.history.redo_stack.items.len > 0;
+    }
+
+    fn push(r: Result, op: Op) void {
+        r.state.pending.append(r.g.gpa(), op) catch @panic("OOM");
+        r.g.core.wakeAt(r.g.input().time);
+    }
+};
+
+fn readonlyKey(p: ui.text_edit.Press) bool {
+    return switch (p.key) {
+        .left, .right, .up, .down, .home, .end, .select_all, .copy => true,
+        else => false,
+    };
+}
+
+pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props) Result {
+    var m = g.resolve(@This(), o);
+    const disabled, const readonly = field_mod.inherit(g, &m);
+    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
+    defer el.close();
+    el.setDisabled(disabled);
+    el.patchRoot(&.{ .raw = .{ .height_px = m.height_px orelse 320 } });
+    const s = g.state(State, el.id() ^ 0xC0DE_ED00, .{});
+    const in = g.input();
+    const now = in.time;
+    const gpa = g.gpa();
+    const arena = g.core.arena();
+    const scale = g.core.media.scale;
+    const editable = !disabled and !readonly;
+    const focused = in.focused == s.body and s.body != 0 and !disabled;
+    var changed = false;
+    s.edit.alignToText(text.items);
+    if (!focused or in.press_started) s.history.last_typing = -1;
+    if (focused and !s.focused) s.active_at = now;
+    // 行高按上一帧画出来的一行量（字号跟主题和上下文）
+    if (s.line_ids.items.len > 0) if (g.core.lastRect(s.line_ids.items[0])) |r| if (r[3] > 0) {
+        s.line_px = r[3] / scale;
+    };
+    const lh = s.line_px;
+    var starts = lineStarts(arena, text.items);
+
+    // 句柄上一帧留下的操作
+    for (s.pending.items) |op| switch (op) {
+        .goto => |p| {
+            const li = std.math.clamp(p[0], 1, starts.len) - 1;
+            const ls = starts[li];
+            const line_text = text.items[ls..lineEnd(starts, text.items, li)];
+            s.edit.collapse(@intCast(ls + byteOfColumn(line_text, p[1] -| 1)));
+            s.goal = null;
+            s.reveal = .center;
+            s.active_at = now;
+            if (s.body != 0) g.core.requestFocus(s.body);
+        },
+        .undo, .redo => if (editable) {
+            const did = (if (op == .undo) s.history.undo(gpa, text, &s.edit) else s.history.redo(gpa, text, &s.edit)) catch @panic("OOM");
+            if (did) {
+                changed = true;
+                s.reveal = .nearest;
+                starts = lineStarts(arena, text.items);
+            }
+        },
+        .insert => |ins| {
+            defer gpa.free(ins);
+            if (!editable) continue;
+            const before = arena.dupe(u8, text.items) catch @panic("OOM");
+            const before_edit = s.edit;
+            const res = ui.text_edit.applyWith(&s.edit, gpa, arena, text, &.{}, ins, "", .{ .multiline = true }) catch @panic("OOM");
+            if (res.changed) {
+                s.history.record(gpa, before, before_edit, s.edit.caret, false, now) catch @panic("OOM");
+                changed = true;
+                starts = lineStarts(arena, text.items);
+            }
+            s.reveal = .nearest;
+            s.active_at = now;
+            if (s.body != 0) g.core.requestFocus(s.body);
+        },
+    };
+    s.pending.clearRetainingCapacity();
+
+    // 点在编辑区上：按 y 选行、按那一行上一帧的字符位置选列；按着拖动扩展选区（拖出上下边时滚过去）
+    if (s.body != 0 and in.pressed == s.body and !disabled) if (g.core.lastRect(s.body)) |box| {
+        const y = (in.pointer[1] - box[1] + g.core.scrollOffset(s.body)[1]) / scale - pad_y;
+        const li: usize = @intFromFloat(std.math.clamp(@floor(y / lh), 0, @as(f32, @floatFromInt(starts.len - 1))));
+        const ls = starts[li];
+        const le = lineEnd(starts, text.items, li);
+        var col: u32 = 0;
+        if (li >= s.first and li - s.first < s.line_ids.items.len) if (g.core.textIndexAt(s.line_ids.items[li - s.first], in.pointer[0])) |at| {
+            col = at;
+        };
+        const idx: u32 = @intCast(ui.text_edit.Graphemes.floor(text.items, ls + @min(col, le - ls)));
+        if (in.press_started) {
+            if (in.shift) s.edit.caret = idx else switch (in.click_count) {
+                2 => {
+                    const w = ui.text_edit.wordAt(text.items, idx);
+                    s.edit.anchor = w[0];
+                    s.edit.caret = w[1];
+                },
+                3 => {
+                    s.edit.anchor = ls;
+                    s.edit.caret = @intCast(if (le < text.items.len) le + 1 else le);
+                },
+                else => s.edit.collapse(idx),
+            }
+        } else if (in.click_count == 1) s.edit.caret = idx;
+        s.active_at = now;
+        s.goal = null;
+        s.reveal = .nearest;
+    };
+
+    if (focused) {
+        const keys = arena.alloc(ui.text_edit.Press, in.edits.len) catch @panic("OOM");
+        var n: usize = 0;
+        for (in.edits) |p| {
+            if (!(editable or readonlyKey(p))) continue;
+            switch (p.key) {
+                .up, .down => {
+                    moveLines(s, text.items, starts, if (p.key == .up) -1 else 1, p.shift);
+                    continue;
+                },
+                // Home：先到缩进后的第一个字符，已经在那里就到行首；End 到行尾；带 Ctrl 是整篇的开头 / 末尾
+                .home, .end => {
+                    const li = lineOf(starts, s.edit.caret);
+                    const ls = starts[li];
+                    const le = lineEnd(starts, text.items, li);
+                    const indent: u32 = @intCast(ls + leadingSpace(text.items[ls..le]).len);
+                    s.edit.caret = if (p.word)
+                        (if (p.key == .home) 0 else @intCast(text.items.len))
+                    else if (p.key == .end)
+                        @intCast(le)
+                    else if (s.edit.caret != indent) indent else @intCast(ls);
+                    if (!p.shift) s.edit.anchor = s.edit.caret;
+                    s.goal = null;
+                    s.active_at = now;
+                    s.reveal = .nearest;
+                    continue;
+                },
+                .undo, .redo => continue,
+                else => {},
+            }
+            s.goal = null;
+            keys[n] = p;
+            n += 1;
+        }
+        // PageUp / PageDown：翻一屏（按上一帧的视口高）
+        if (in.page != 0) {
+            const view = if (g.core.lastRect(s.body)) |r| r[3] / scale else m.height_px orelse 320;
+            const per: isize = @max(1, @as(isize, @intFromFloat(view / lh)) - 1);
+            moveLines(s, text.items, starts, per * in.page, in.shift);
+        }
+        if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
+            const did = (if (p.key == .undo) s.history.undo(gpa, text, &s.edit) else s.history.redo(gpa, text, &s.edit)) catch @panic("OOM");
+            if (did) {
+                changed = true;
+                s.active_at = now;
+                s.reveal = .nearest;
+            }
+        };
+        // Enter：换行并沿用本行（光标之前）的缩进
+        var typed: []const u8 = if (editable) in.typed else "";
+        if (editable and in.enter and !in.ctrl) {
+            const ls = starts[lineOf(starts, s.edit.start())];
+            const indent = leadingSpace(text.items[ls..s.edit.start()]);
+            typed = std.mem.concat(arena, u8, &.{ "\n", indent, typed }) catch @panic("OOM");
+        }
+        const before: ?[]const u8 = if (editable and ui.text_edit.mayChange(keys[0..n], typed)) arena.dupe(u8, text.items) catch @panic("OOM") else null;
+        const before_edit = s.edit;
+        const res = ui.text_edit.applyWith(&s.edit, gpa, arena, text, keys[0..n], typed, if (editable) in.paste else "", .{ .multiline = true }) catch @panic("OOM");
+        if (res.changed) if (before) |b| s.history.record(gpa, b, before_edit, s.edit.caret, n == 0 and !in.enter, now) catch @panic("OOM");
+        if (res.moved and !res.changed) s.history.last_typing = -1;
+        if (res.copied) |c| g.core.copyText(c);
+        if (res.changed) changed = true;
+        if (res.changed or res.moved) {
+            s.active_at = now;
+            s.reveal = .nearest;
+        }
+    }
+    if (editable and in.assign.target == s.body and s.body != 0) {
+        if (!std.mem.eql(u8, text.items, in.assign.text)) {
+            text.replaceRange(gpa, 0, text.items.len, in.assign.text) catch @panic("OOM");
+            s.history.reset(gpa);
+        }
+        s.edit.collapse(@intCast(text.items.len));
+        changed = true;
+    }
+    if (!focused and s.reveal != .center) s.edit.anchor = s.edit.caret;
+    s.focused = focused;
+    if (changed) starts = lineStarts(arena, text.items);
+    const caret_line = lineOf(starts, s.edit.caret);
+
+    // 滚到光标：纵向按行号算（当帧），横向按那一行上一帧画出来的光标位置（等它画过）
+    if (s.reveal != .none and s.body != 0) if (g.core.lastRect(s.body)) |box| {
+        const top = (pad_y + @as(f32, @floatFromInt(caret_line)) * lh) * scale;
+        const h = lh * scale;
+        const off = g.core.scrollOffset(s.body)[1];
+        const target: ?f32 = switch (s.reveal) {
+            .center => top - (box[3] - h) / 2,
+            .nearest => if (top - pad_y * scale < off) top - pad_y * scale else if (top + h + pad_y * scale > off + box[3]) top + h + pad_y * scale - box[3] else null,
+            .none => null,
+        };
+        if (target) |t| g.core.scrollTo(s.body, 1, @max(0, t));
+        s.reveal = .none;
+        s.reveal_x = true;
+    };
+    if (s.reveal_x and s.reveal == .none and s.code != 0) {
+        const visible = caret_line >= s.first and caret_line - s.first < s.line_ids.items.len;
+        const cr = if (visible) g.core.caretRect(s.line_ids.items[caret_line - s.first], s.edit.caret - starts[caret_line]) else null;
+        if (cr) |c| {
+            if (g.core.lastRect(s.code)) |box| {
+                const pad = 8 * scale;
+                if (c[0] < box[0] + pad) g.core.scrollBy(s.code, c[0] - box[0] - pad, 0) else if (c[0] > box[0] + box[2] - pad) g.core.scrollBy(s.code, c[0] - (box[0] + box[2] - pad), 0);
+            }
+            s.reveal_x = false;
+        } else g.core.wakeAt(now);
+    }
+
+    // ─── 节点 ───
+    refreshHighlight(s, gpa, arena, text.items, starts, m.lang orelse .typescript);
+    const count = starts.len;
+    const view = if (s.body != 0) (if (g.core.lastRect(s.body)) |r| r[3] / scale else m.height_px orelse 320) else m.height_px orelse 320;
+    const off = if (s.body != 0) g.core.scrollOffset(s.body)[1] / scale else 0;
+    const first: usize = @min(count, @as(usize, @intFromFloat(@max(0, @floor((off - pad_y) / lh)))) -| overscan);
+    const stop: usize = @min(count, @as(usize, @intFromFloat(@max(0, @ceil((off + view - pad_y) / lh)))) + overscan);
+
+    _ = g.core.key(0xB0D7);
+    const body = el.child(.body, "");
+    defer body.close();
+    var patch: ui.KitDiv = .{ .a11y = .{ .label = label, .value_text = text.items } };
+    field_mod.stateOf(g).describe(&patch, m.invalid);
+    body.patchRoot(&patch);
+    body.setDisabled(disabled);
+    body.node().value_writable = editable;
+    s.body = body.id();
+    const content = el.child(.content, "");
+    defer content.close();
+    // 看不见的行用上下内边距占位
+    const fl: f32 = @floatFromInt(first);
+    const rest: f32 = @floatFromInt(count - stop);
+    content.patchRoot(&.{ .raw = .{ .padding_px = .{ pad_y + fl * lh, 0, pad_y + rest * lh, 0 } } });
+    if (m.line_numbers orelse true) {
+        _ = g.core.key(0x6077);
+        const gutter = el.child(.gutter, "");
+        defer gutter.close();
+        // 行号按最大的位数左补空格（等宽）：滚动时栏宽不跟着可见行变
+        const digits = std.fmt.count("{d}", .{count});
+        for (first..stop) |i| {
+            _ = g.core.key(i);
+            const num = arena.alloc(u8, digits) catch @panic("OOM");
+            @memset(num, ' ');
+            const d = std.mem.print(num[digits - std.fmt.count("{d}", .{i + 1}) ..], "{d}", .{i + 1}) catch unreachable;
+            _ = d;
+            gutter.leafWith(.number, num, if (i == caret_line) &active_number else null);
+        }
+    }
+    {
+        _ = g.core.key(0xC0DE);
+        const code = el.child(.code, "");
+        defer code.close();
+        s.code = code.id();
+        s.first = first;
+        s.line_ids.clearRetainingCapacity();
+        const lo = s.edit.start();
+        const hi = s.edit.end();
+        const phase = @mod(now - s.active_at, 2 * blink);
+        for (first..stop) |i| {
+            const ls = starts[i];
+            const le = lineEnd(starts, text.items, i);
+            _ = g.core.key(i);
+            const id = code.leafId(.line, text.items[ls..le], if (i == caret_line) &active_line else null);
+            s.line_ids.append(gpa, id) catch @panic("OOM");
+            // 光标只在它那一行；选区按行切成各行里的一段
+            var mark: ui.EditMark = .{ .caret = 0, .anchor = 0, .runs = s.runsOf(i) };
+            if (i == caret_line) {
+                mark.caret = s.edit.caret - ls;
+                mark.anchor = std.math.clamp(s.edit.anchor, ls, le) - ls;
+                mark.caret_visible = focused and phase < blink;
+            } else if (hi > lo and hi > ls and lo <= le) {
+                mark.anchor = @max(lo, ls) - ls;
+                mark.caret = @min(hi, le) - ls;
+            }
+            g.core.nodes.items[g.core.nodes.items.len - 1].edit = mark;
+        }
+        if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
+    }
+    const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
+    return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
+}
+
+/// 每行开头的字节偏移（至少一行；末尾的换行后面还有一个空行）
+fn lineStarts(a: std.mem.Allocator, t: []const u8) []const u32 {
+    var list: std.ArrayList(u32) = .empty;
+    list.append(a, 0) catch @panic("OOM");
+    var i: usize = 0;
+    while (std.mem.findScalarPos(u8, t, i, '\n')) |nl| {
+        list.append(a, @intCast(nl + 1)) catch @panic("OOM");
+        i = nl + 1;
+    }
+    return list.items;
+}
+
+/// 偏移在第几行
+fn lineOf(starts: []const u32, offset: u32) usize {
+    var lo: usize = 0;
+    var hi: usize = starts.len;
+    while (hi - lo > 1) {
+        const mid = (lo + hi) / 2;
+        if (starts[mid] <= offset) lo = mid else hi = mid;
+    }
+    return lo;
+}
+
+/// 第 i 行的结束（不含换行）
+fn lineEnd(starts: []const u32, t: []const u8, i: usize) u32 {
+    return if (i + 1 < starts.len) starts[i + 1] - 1 else @intCast(t.len);
+}
+
+/// 开头的空格和制表符
+fn leadingSpace(line: []const u8) []const u8 {
+    var i: usize = 0;
+    while (i < line.len and (line[i] == ' ' or line[i] == '\t')) i += 1;
+    return line[0..i];
+}
+
+/// 一行里第 col 个码点的字节偏移（超出时是行尾）
+fn byteOfColumn(line: []const u8, col: usize) usize {
+    var it: std.unicode.Utf8Iterator = .{ .bytes = line, .i = 0 };
+    var k: usize = 0;
+    while (k < col) : (k += 1) if (it.nextCodepointSlice() == null) break;
+    return it.i;
+}
+
+/// 光标上下移 delta 行，按最初的列；已经在第一行 / 最后一行时到开头 / 末尾（同浏览器）
+fn moveLines(s: *State, t: []const u8, starts: []const u32, delta: isize, extend: bool) void {
+    const li = lineOf(starts, s.edit.caret);
+    const ls = starts[li];
+    if (s.goal == null) s.goal = std.unicode.utf8CountCodepoints(t[ls..s.edit.caret]) catch 0;
+    const last: isize = @intCast(starts.len - 1);
+    const want = @as(isize, @intCast(li)) + delta;
+    if (want < 0) s.edit.caret = 0 else if (want > last) s.edit.caret = @intCast(t.len) else {
+        const to: usize = @intCast(want);
+        const line_text = t[starts[to]..lineEnd(starts, t, to)];
+        s.edit.caret = @intCast(starts[to] + byteOfColumn(line_text, s.goal.?));
+    }
+    if (!extend) s.edit.anchor = s.edit.caret;
+    s.reveal = .nearest;
+}
+
+/// 文字或语言变了才重新分词：把每行的分段换成行内偏移存在状态里（缓冲会搬家，不存指针）
+fn refreshHighlight(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator, t: []const u8, starts: []const u32, lang: Lang) void {
+    const h = std.hash.Wyhash.hash(@intFromEnum(lang), t);
+    if (s.hl_hash == h) return;
+    s.hl_hash = h;
+    s.runs.clearRetainingCapacity();
+    s.run_start.clearRetainingCapacity();
+    const lines = code_block.highlight(arena, t, lang) catch &.{};
+    for (starts, 0..) |ls, i| {
+        s.run_start.append(gpa, @intCast(s.runs.items.len)) catch @panic("OOM");
+        if (i >= lines.len) continue;
+        for (lines[i]) |seg| {
+            const end = @intFromPtr(seg.text.ptr) + seg.text.len - @intFromPtr(t.ptr) - ls;
+            s.runs.append(gpa, .{ .end = @intCast(end), .color = seg.color }) catch @panic("OOM");
+        }
+    }
+    s.run_start.append(gpa, @intCast(s.runs.items.len)) catch @panic("OOM");
+}
+
+// ───────────── 测试 ─────────────
+
+const testing = std.testing;
+
+test "代码编辑器：行号、当前行底色、按语言分段上色；只建看得见的行；Enter 沿用缩进，↑↓ 保持列，Home 先到缩进" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .height_px = 200 });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "function total(items: Item[]) {\n  return 0;\n}");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 3), h.count(.{ .component = "code_editor", .part = "line" }));
+    try testing.expectEqual(@as(usize, 3), h.count(.{ .component = "code_editor", .part = "number" }));
+    // 第一行：关键字、函数名、括号各自一段；光标在开头，它是当前行
+    const line0 = try h.get(.{ .component = "code_editor", .part = "line", .text = "function total(items: Item[]) {" });
+    const runs = line0.node.edit.?.runs;
+    try testing.expectEqual(ui.Color.code_keyword, runs[0].color);
+    try testing.expect(for (runs) |r| {
+        if (r.color == .code_function) break true;
+    } else false);
+    try testing.expectEqual(ui.Color.surface_alt, line0.node.props.look.background);
+    // 行高 1.6 倍字号
+    const font = h.arranged.?.font_px[line0.index];
+    try testing.expectApproxEqAbs(font * 1.6, line0.box.h, 0.5);
+    const num = try h.get(.{ .component = "code_editor", .part = "number", .text = "1" });
+    try testing.expectEqual(ui.Color.text, num.node.props.look.foreground);
+    try testing.expectApproxEqAbs(line0.box.y, num.box.y, 0.5);
+
+    // 点第二行、End、Enter：新行沿用两个空格的缩进
+    try h.click(.{ .component = "code_editor", .part = "line", .text = "  return 0;" });
+    try testing.expectEqual(@as(usize, 2), d.r.?.line);
+    try h.press(.end);
+    try h.press(.enter);
+    try h.typeText("x");
+    try testing.expectEqualStrings("function total(items: Item[]) {\n  return 0;\n  x\n}", d.text.items);
+    // Home 先到缩进后，再按到行首
+    try h.press(.home);
+    try h.frame();
+    try testing.expectEqual(@as(usize, 3), d.r.?.column);
+    try h.press(.home);
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), d.r.?.column);
+    // ↑ 到上一行同一列，再 ↑ 到第一行
+    try h.press(.end);
+    try h.press(.up);
+    try h.frame();
+    try testing.expectEqual(@as(usize, 2), d.r.?.line);
+    try testing.expectEqual(@as(usize, 4), d.r.?.column);
+    try h.press(.up);
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), d.r.?.line);
+    try testing.expectEqual(@as(usize, 4), d.r.?.column);
+    // 撤销回到打字之前
+    try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
+    try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
+    try testing.expectEqualStrings("function total(items: Item[]) {\n  return 0;\n}", d.text.items);
+}
+
+test "代码编辑器：一万行只建可见的几十行；goTo 把光标移过去、滚到中间、聚焦；只读打字不改" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        readonly: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("日志", &d.text, .{ .lang = .plain, .height_px = 240, .readonly = d.readonly });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    for (0..10000) |i| {
+        var buf: [32]u8 = undefined;
+        try d.text.appendSlice(testing.allocator, try std.mem.print(&buf, "line {d}\n", .{i + 1}));
+    }
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 10001), d.r.?.lines);
+    try testing.expect(h.count(.{ .component = "code_editor", .part = "line" }) < 20);
+    d.r.?.goTo(5000, 3);
+    try h.frame();
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 5000), d.r.?.line);
+    try testing.expectEqual(@as(usize, 3), d.r.?.column);
+    try testing.expect(d.r.?.focused);
+    // 第 5000 行建了、在视口中间附近
+    const body = try h.get(.{ .component = "code_editor", .part = "body" });
+    const target = try h.get(.{ .component = "code_editor", .part = "line", .text = "line 5000" });
+    try testing.expectApproxEqAbs(body.box.y + body.box.h / 2, target.box.y + target.box.h / 2, target.box.h);
+    try testing.expect(h.count(.{ .component = "code_editor", .part = "line" }) < 20);
+    // 只读：打字不改，光标还能动
+    d.readonly = true;
+    const len = d.text.items.len;
+    try h.typeText("zz");
+    try h.press(.down);
+    try h.frame();
+    try testing.expectEqual(len, d.text.items.len);
+    try testing.expectEqual(@as(usize, 5001), d.r.?.line);
+}

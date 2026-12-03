@@ -104,6 +104,7 @@ pub const select = @import("input/select.zig");
 pub const listbox = @import("input/listbox.zig");
 pub const combobox = @import("input/combobox.zig");
 pub const textarea = @import("input/textarea.zig");
+pub const code_editor = @import("input/code_editor.zig");
 pub const number_field = @import("input/number_field.zig");
 pub const number_range_field = @import("input/number_range_field.zig");
 pub const file_drop = @import("input/file_drop.zig");
@@ -144,7 +145,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, chart_frame, xy_chart, timeline_chart, flame_chart };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, code_editor, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, chart_frame, xy_chart, timeline_chart, flame_chart };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -648,6 +649,7 @@ pub const Gui = struct {
     pub const autocomplete = @import("input/combobox.zig").autocomplete;
     pub const textarea = @import("input/textarea.zig").textarea;
     pub const characterCount = @import("input/textarea.zig").characterCount;
+    pub const codeEditor = code_editor.codeEditor;
     pub const numberField = @import("input/number_field.zig").numberField;
     pub const fileDrop = file_drop.fileDrop;
     pub const fileDropScope = file_drop.fileDropScope;
@@ -884,6 +886,7 @@ test {
     _ = slider;
     _ = select;
     _ = textarea;
+    _ = code_editor;
     _ = number_field;
     _ = file_drop;
     _ = toggle_group;
