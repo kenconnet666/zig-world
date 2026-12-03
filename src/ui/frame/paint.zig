@@ -621,6 +621,10 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                     const period: f64 = if (o.reduced_motion) spin_period * 2 else spin_period;
                     break :blk @floatCast(@mod(o.now, period) / period * std.math.tau);
                 } else core.motion.angle(core.gpa, node.id, turned, o.now, o.reduced_motion);
+                if (node.props.raw.fill_vector orelse false) {
+                    canvas.fillVector(v, icon, color(fg[i], alpha[i]), angle);
+                    break :draw_vector;
+                }
                 if (node.props.raw.draw_progress) |p| if (p < 1 and angle == 0) {
                     canvas.vectorProgress(v, icon, stroke, color(fg[i], alpha[i]), p);
                     break :draw_vector;

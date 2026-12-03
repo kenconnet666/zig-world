@@ -413,6 +413,8 @@ pub const Raw = struct {
     fade_x_em: ?[2]f32 = null,
     /// 矢量图标的描线进度（0～1）：每一笔只画从起点起的这么多（同 SVG pathLength = 1 的 stroke-dashoffset：勾上时对勾一笔画出）
     draw_progress: ?f32 = null,
+    /// 矢量画成实心：闭合的子路径直接填满、不描边（轨道时间轴的关键帧菱形）
+    fill_vector: ?bool = null,
     /// 光晕：按节点自己的底色画一圈模糊（模糊半径，逻辑像素；同 CSS box-shadow: 0 0 N 底色：加载条的 8px 品牌色光晕）
     glow_px: ?f32 = null,
     /// 渐变层（同 CSS 的 background-image）：画在底色上面、内容下面，圆角跟节点；gradient_top 再叠在 gradient 上面（取色器的色板：白 → 色相、再压一层透明 → 黑）
