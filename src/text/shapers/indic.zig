@@ -67,7 +67,8 @@ pub fn properties(cp: u32) struct { u8, u8 } {
     return .{ data.category_blocks[b][cp % data.block], data.position_blocks[data.position_index[cp / data.block]][cp % data.block] };
 }
 
-const Kind = enum(u8) { consonant, vowel, standalone, symbol, broken, non_indic, joiner_run };
+/// 音节类型（other 是 HarfBuzz 的 non_indic_cluster；joiner_run 只在切音节时用）
+const Kind = enum(u8) { consonant, vowel, standalone, symbol, broken, other, joiner_run };
 
 const machine = syllables.Machine(Category, Kind,
     \\c = (C | Ra);
@@ -95,10 +96,10 @@ const machine = syllables.Machine(Category, Kind,
     .{ "vowel_syllable", .vowel },
     .{ "standalone_cluster", .standalone },
     .{ "symbol_cluster", .symbol },
-    .{ "SMPst", .non_indic },
+    .{ "SMPst", .other },
     .{ "broken_cluster", .broken },
     .{ "joiner_run", .joiner_run },
-    .{ "any", .non_indic },
+    .{ "any", .other },
 });
 
 const RephMode = enum {
@@ -298,39 +299,12 @@ fn ligatedNotMultiplied(i: GlyphInfo) bool {
 
 // ---- 切音节 ----
 
-const Scan = struct {
-    buf: *Buffer,
-    marker: syllables.Marker = .{},
-
-    pub fn category(s: *Scan, i: usize) u8 {
-        return s.buf.info[i].shaper_category;
-    }
-
-    pub fn found(s: *Scan, start: usize, end: usize, kind: Kind) usize {
-        if (kind == .joiner_run) {
-            // 连接符串：除最后一个外各自成一个非印度系音节，从最后一个重扫（它可能和后面组成音节）。
-            // 结果和逐个当 other 一样，只是避免长串连接符的二次方扫描（同 HarfBuzz 的 found_joiner_run）
-            for (start..end - 1) |i| s.marker.mark(s.buf, i, i + 1, @intFromEnum(Kind.non_indic));
-            return end - 1;
-        }
-        s.marker.mark(s.buf, start, end, @intFromEnum(kind));
-        if (kind == .broken) s.buf.scratch.broken_syllable = true;
-        return end;
-    }
-};
-
 fn kindOf(i: GlyphInfo) Kind {
-    return @enumFromInt(@min(i.syllable & 0x0F, @intFromEnum(Kind.non_indic)));
+    return @enumFromInt(@min(i.syllable & 0x0F, @intFromEnum(Kind.other)));
 }
 
 fn setupSyllables(_: *const Plan, _: *const Font, buf: *Buffer) Allocator.Error!bool {
-    var s: Scan = .{ .buf = buf };
-    machine.scan(&s, buf.len);
-    var it = syllables.iterate(buf);
-    while (it.next()) |r| {
-        syllables.recordCut(buf, r.start, r.end);
-        buf.unsafeToBreak(r.start, r.end);
-    }
+    syllables.setup(machine, Kind, buf);
     return false;
 }
 

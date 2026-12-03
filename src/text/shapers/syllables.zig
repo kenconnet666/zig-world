@@ -119,6 +119,44 @@ pub const Marker = struct {
     }
 };
 
+/// 印度系 / 高棉 / 缅甸共用的切音节上下文：类别取 shaper_category，破碎音节（Kind.broken）记到 scratch；
+/// Kind 有 joiner_run 时，连接符串除最后一个外各自成一个 Kind.other 音节、从最后一个重扫（它可能和后面组成音节）。
+/// 结果和逐个当 other 一样，只是避免长串连接符的二次方扫描（同 HarfBuzz 的 found_joiner_run）
+pub fn Scan(comptime Kind: type) type {
+    return struct {
+        const Self = @This();
+        buf: *Buffer,
+        marker: Marker = .{},
+
+        pub fn category(s: *Self, i: usize) u8 {
+            return s.buf.info[i].shaper_category;
+        }
+
+        pub fn found(s: *Self, start: usize, end: usize, kind: Kind) usize {
+            if (comptime @hasField(Kind, "joiner_run")) {
+                if (kind == .joiner_run) {
+                    for (start..end - 1) |i| s.marker.mark(s.buf, i, i + 1, @intFromEnum(Kind.other));
+                    return end - 1;
+                }
+            }
+            s.marker.mark(s.buf, start, end, @intFromEnum(kind));
+            if (kind == .broken) s.buf.scratch.broken_syllable = true;
+            return end;
+        }
+    };
+}
+
+/// 切音节、记下超长音节的切口、音节内不可断开（印度系 / 高棉 / 缅甸的 setup_syllables）
+pub fn setup(comptime M: type, comptime Kind: type, buf: *Buffer) void {
+    var s: Scan(Kind) = .{ .buf = buf };
+    M.scan(&s, buf.len);
+    var it = iterate(buf);
+    while (it.next()) |r| {
+        recordCut(buf, r.start, r.end);
+        buf.unsafeToBreak(r.start, r.end);
+    }
+}
+
 /// 超长音节切成 max_length 的几段时记下切口（同 hb_syllabic_record_cut）：替换出的字形继承 syllable，
 /// 后面的遍历看到一样的分段；各段不是独立的音节，不能在中间断开，所以合并成一个簇
 pub fn recordCut(buf: *Buffer, start_in: usize, end_in: usize) void {

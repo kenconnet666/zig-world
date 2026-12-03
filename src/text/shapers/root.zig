@@ -16,6 +16,8 @@ pub const hangul = @import("hangul.zig");
 pub const syllables = @import("syllables.zig");
 pub const use = @import("use.zig");
 pub const indic = @import("indic.zig");
+pub const khmer = @import("khmer.zig");
+pub const myanmar = @import("myanmar.zig");
 
 test {
     _ = syllables;
@@ -28,10 +30,11 @@ pub const Data = union(enum) {
     hangul: hangul.PlanData,
     use: use.PlanData,
     indic: indic.PlanData,
+    khmer: khmer.PlanData,
 
     pub fn deinit(d: *Data, gpa: Allocator) void {
         switch (d.*) {
-            .none, .hangul, .indic => {},
+            .none, .hangul, .indic, .khmer => {},
             .arabic => |*x| x.deinit(gpa),
             .use => |*x| x.deinit(gpa),
         }
@@ -59,6 +62,10 @@ pub fn categorize(script: ?Tag, direction: Direction, gsub_script: Tag) *const S
             &use.shaper
         else
             &indic.shaper,
+        tag("Khmr") => &khmer.shaper,
+        // 缅甸文：字体按 DFLT / latn 或规范之前的 mymr 标签做的用默认整形器（规范用 mym2）
+        tag("Mymr") => if (dflt_or_latn or gsub_script == tag("mymr")) &plan.default_shaper else &myanmar.shaper,
+        tag("Qaag") => &myanmar.zawgyi,
         // 字体按 DFLT / latn 做的用默认整形器（有些简单脚本可能根本不需要 GSUB / GPOS）
         tag("Tibt"), tag("Mong"), tag("Sinh"), tag("Buhd"), tag("Hano"), tag("Tglg"), tag("Tagb"), tag("Limb"), tag("Tale"),
         tag("Bugi"), tag("Khar"), tag("Sylo"), tag("Tfng"), tag("Bali"), tag("Nkoo"), tag("Phag"), tag("Cham"), tag("Kali"),
