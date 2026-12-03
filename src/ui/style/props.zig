@@ -332,6 +332,8 @@ pub const Raw = struct {
     padding_px: ?[4]f32 = null,
     /// 间距（两个方向，逻辑像素）：写了就盖过 layout.gap
     gap_px: ?f32 = null,
+    /// 换行后行与行之间的间距（逻辑像素）：写了就盖过 layout.row_gap 和 gap_px 的那一半
+    row_gap_px: ?f32 = null,
     /// 字号（逻辑像素）：写了就盖过 text.size，子树继承
     font_px: ?f32 = null,
     /// 字号是父级的几倍（同 vue-tsx-pro 的相对字号 0.86em 等）：写了就盖过 text.size，子树继承

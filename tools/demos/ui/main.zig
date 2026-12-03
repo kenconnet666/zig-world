@@ -1,6 +1,7 @@
 //! 桌面文档站：组件库（kit）按输入和定时任务构建界面并排版，绘制动画复用排版，静止页面复用已画好的内容。
 //! 鼠标悬停、按下、点击、滚轮经 `ui.Interaction` 用上一帧的排版做命中测试。
-//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc] [--page icons] [--dark]`。Esc 退出。
+//! `zig build run-ui-demo -- [--capture x.bmp] [--seconds N] [--theme tools/demos/ui/theme.jsonc] [--page icons] [--dark | --light]`。Esc 退出。
+//! 不写 `--dark` / `--light` 时主题跟随系统（默认应用模式），顶栏的主题切换可以改。
 //! `--theme`：从 jsonc 读主题，文件保存后重新读、下一帧生效（热改）；写错了打印行列号，继续用原来的主题。
 //! `-Dhot=true`：界面代码（panel.zig）编成 DLL，后台 `zig build hot-ui-demo --watch -fincremental`，改了源码自动换库、状态保留；
 //! 编译失败时界面上出横幅、继续用上一版。
@@ -302,8 +303,8 @@ pub fn main(init: std.process.Init) !void {
     var borderless = false;
     var resizable = true;
     var page: panel.Page = .material;
-    // `--dark`：没给主题文件时用暗色主题（主题文件里写 scheme）
-    var scheme: ui.Scheme = .light;
+    // 主题：默认跟随系统（Windows 的默认应用模式），`--dark` / `--light` 固定；顶栏的主题切换会改它。给了主题文件时按文件
+    var theme_choice: kit.ThemeChoice = .system;
     // `--hold x,y`：第 5 帧起在这个位置（逻辑像素）按住主按钮（截图看按下的样子、波纹）
     var hold: ?[2]f32 = null;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -313,7 +314,8 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--borderless")) borderless = true;
         if (std.mem.eql(u8, arg, "--fixed-size")) resizable = false;
         if (std.mem.eql(u8, arg, "--tip")) force_tip = true;
-        if (std.mem.eql(u8, arg, "--dark")) scheme = .dark;
+        if (std.mem.eql(u8, arg, "--dark")) theme_choice = .dark;
+        if (std.mem.eql(u8, arg, "--light")) theme_choice = .light;
         if (std.mem.eql(u8, arg, "--hold") and i + 1 < args.len) {
             var it = std.mem.splitScalar(u8, args[i + 1], ',');
             hold = .{ try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold), try std.fmt.parseFloat(f32, it.next() orelse return error.BadHold) };
@@ -322,7 +324,9 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--seconds") and i + 1 < args.len) seconds = try std.fmt.parseFloat(f64, args[i + 1]);
     }
 
-    const scheme_palette = scheme.palette();
+    var prefers_dark = platform.systemSettings().prefers_dark;
+    var scheme = theme_choice.scheme(prefers_dark);
+    var scheme_palette = scheme.palette();
     const bg0 = scheme_palette.get(.background);
     const w = try platform.Window.create(gpa, .{ .title = "zig-world ui", .decorations = !borderless, .resizable = resizable, .logical_width = 900, .logical_height = 720, .background = .{ @intCast(bg0 >> 24), @intCast((bg0 >> 16) & 0xFF), @intCast((bg0 >> 8) & 0xFF) } });
     defer w.destroy();
@@ -353,7 +357,7 @@ pub fn main(init: std.process.Init) !void {
     // 主题文件改了之后的第一帧：量从发现变化到画出来的时间
     var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
 
-    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip, .page = page, .resizable = resizable };
+    var ctx: panel.Ctx = .{ .ui = &u, .force_tip = force_tip, .page = page, .resizable = resizable, .theme = &theme_choice };
     var max_button: ?platform.PhysicalRect = null;
     var native_max_press = false;
     // 不开热重载：界面代码编在程序里，状态在这里；开了：状态归热重载会话（换库时按字段名搬）
@@ -502,7 +506,10 @@ pub fn main(init: std.process.Init) !void {
                     .failed => try file_queue.finish(picked.tag, .failed),
                 },
                 .text => |s| try typed.appendSlice(gpa, s),
-                .settings_changed => |s| reduced_motion = s.reduce_motion,
+                .settings_changed => |s| {
+                    reduced_motion = s.reduce_motion;
+                    prefers_dark = s.prefers_dark;
+                },
                 .accessibility_requested => std.log.info("accessibility client connected, publishing UI changes", .{}),
                 // 读屏的操作当普通输入（设值的文字活到下一次 poll，这一帧里用完）
                 .accessibility_action => |r| switch (r.action) {
@@ -599,6 +606,13 @@ pub fn main(init: std.process.Init) !void {
             }
         }
 
+        // 主题选择或系统的深浅色变了：换调色板、重建重画
+        const want_scheme = theme_choice.scheme(prefers_dark);
+        if (want_scheme != scheme) {
+            scheme = want_scheme;
+            scheme_palette = scheme.palette();
+            settle = 2;
+        }
         const size = last_size;
         const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else null;
         var metrics: ui.Metrics = if (loaded) |l| l.metrics else scheme.metrics();

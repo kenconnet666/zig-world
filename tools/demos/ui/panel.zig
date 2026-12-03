@@ -7,7 +7,8 @@
 //! - 导入语句、示例的源码、属性表都是 Zig 的（`g.button(...)`、`Own` + `docs` 生成的表），内容和长度自然和对面不同；
 //! - 顶栏里没有 easy-query-ts 链接和 GitHub 按钮（对面站点自己的外链）。
 //!
-//! 还是临时的（组件做好换掉）：示例框暂用 Card。顶栏搜索尚待接入已有的 CommandPalette，主题切换尚待接入 ThemeSwitcher。
+//! 顶栏同对面：搜索是 CommandPalette（Ctrl+K，列出各页），主题切换是 ThemeSwitcher（宿主给 `Ctx.theme` 时）；
+//! 没有对面按示例搜索的那一组、字体切换和演练场按钮。示例框同对面 docs-kit 的 CodePreview：Card（outline、padding none）加源码和收起。
 //! 属性表（propsTable）、说明表（textTable）是组件库的静态 Table 拼的，对应对面 docs-kit 的 PropsTable、TextTable。
 //!
 //! `zig build run-ui-demo -Dhot=true` 时由 plugin.zig 编成 DLL（改了这个模块、组件库的代码，后台增量编译、换库，
@@ -195,6 +196,8 @@ pub const Ctx = struct {
     resizable: bool = true,
     chrome_root: ?u32 = null,
     window_action: ?kit.title_bar.Action = null,
+    /// 宿主持有的主题选择：给了就在顶栏放主题切换，宿主按它换调色板（无头工具不给）
+    theme: ?*kit.ThemeChoice = null,
 
     /// 热重载卸旧插件之前（宿主调）：清掉界面内核里指着插件代码和常量的东西
     pub fn pluginUnloading(c: *Ctx) void {
@@ -208,7 +211,21 @@ pub const App = struct {
     page: ?Page = null,
     shown: ?Page = null,
     material: pages.material.State = .{},
+    /// 顶栏的搜索面板开着
+    search_open: bool = false,
 };
+
+/// 顶栏靠结束边的工具：搜索页面的命令面板（Ctrl+K，默认触发框是带快捷键提示的搜索框）、主题切换（同对面 App.tsx 的 tools）
+fn headerTools(g: *kit.Gui, app: *App, ctx: *Ctx) void {
+    // 占满顶栏剩下的宽、内容靠结束边（对面是 margin-inline-start: auto）
+    const tools = g.flex(.{ .layout = .{ .align_items = .center, .justify = .end, .gap = .md, .grow = .on, .min_width = .none } });
+    defer tools.end();
+    const all = std.enums.values(Page);
+    const items = g.core.arena().alloc(kit.ListOption(Page), all.len) catch @panic("OOM");
+    for (all, items) |p, *it| it.* = .{ .value = p, .label = info.get(p).title, .description = info.get(p).desc, .group = info.get(p).group.label() };
+    if (g.commandPalette(&app.search_open, items, .{ .label = g.t(.search_placeholder), .placeholder = g.t(.search_placeholder) }).picked) |p| app.page = p;
+    if (ctx.theme) |t| _ = g.themeSwitcher(t, .{});
+}
 
 pub fn update(app: *App, ctx: *Ctx) void {
     const g = ctx.ui;
@@ -226,11 +243,17 @@ pub fn update(app: *App, ctx: *Ctx) void {
         const bar = g.key("window").titleBar("zig-world ui", .{ .icon = &kit.lucide.box, .maximized = ctx.maximized, .resizable = ctx.resizable, .layout = .{ .height = .fill } });
         ctx.chrome_root = bar.root.index;
         if (g.iconButton("文档首页", &kit.lucide.house, .{ .size = .sm }).clicked) app.page = .material;
+        headerTools(g, app, ctx);
         ctx.window_action = bar.end();
     } else {
-        const b = shell.brand();
-        defer b.end();
-        if (g.appShellBrand("zig-world", &kit.lucide.box, .{}).clicked) app.page = .material;
+        {
+            const b = shell.brand();
+            defer b.end();
+            if (g.appShellBrand("zig-world", &kit.lucide.box, .{}).clicked) app.page = .material;
+        }
+        const header = shell.header();
+        defer header.end();
+        headerTools(g, app, ctx);
     }
     if (shell.sidebar()) |side| {
         defer side.end();
@@ -353,14 +376,15 @@ pub fn deinit(app: *App, ctx: *Ctx) void {
 
 /// 示例分左右两列（对面 Examples：列间距 2rem、上下两个示例 3rem，每页在代码里写定哪些示例在哪一列）：
 ///   { const cols = site.columns(g); defer cols.end(); { const c = site.column(g); defer c.end(); ... } ... }
-/// 临时：一直是两列（对面窄于 54rem 时上下排，等容器查询 / 网格做好再接）
+/// 对面在示例区窄于 54rem 时上下排（容器查询）：这里用换行做同样的效果——每列至少 26rem（(54 − 2) / 2），
+/// 放不下两列就各占一行、行间距 3rem，没有一帧的滞后
 pub fn columns(g: *kit.Gui) ui.Scope(kit.flex) {
-    return g.flex(.{ .layout = .{ .direction = .row, .align_items = .start, .width = .fill }, .raw = .{ .gap_px = 32 } });
+    return g.flex(.{ .layout = .{ .direction = .row, .align_items = .start, .width = .fill, .wrap = .on }, .raw = .{ .gap_px = 32, .row_gap_px = 48 } });
 }
 
-/// 两列里的一列：两列平分宽度
+/// 两列里的一列：两列平分宽度，至少 26rem（窄了就换行、占满整行）
 pub fn column(g: *kit.Gui) ui.Scope(kit.flex) {
-    return g.flex(.{ .grow = true, .layout = .{ .direction = .column, .width = .none }, .raw = .{ .gap_px = 48 } });
+    return g.flex(.{ .grow = true, .layout = .{ .direction = .column, .width = .none }, .raw = .{ .gap_px = 48, .min_width_px = 26 * 16 } });
 }
 
 /// 一节示例的作用域：结束时先关示例框再关这一节

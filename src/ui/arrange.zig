@@ -950,7 +950,8 @@ fn styleOf(a: std.mem.Allocator, d: *const Div, sz: Em, m: *const values.Metrics
     };
     // gap 是两个方向的，row_gap 单独改行之间的
     const gap = if (d.raw.gap_px) |g| g * m.scale else m.space_em.get(L.gap) * em;
-    s.gap = .{ .width = .{ .length = gap }, .height = .{ .length = if (L.row_gap != .unset) m.space_em.get(L.row_gap) * em else gap } };
+    const row_gap = if (d.raw.row_gap_px) |g| g * m.scale else if (L.row_gap != .unset) m.space_em.get(L.row_gap) * em else gap;
+    s.gap = .{ .width = .{ .length = gap }, .height = .{ .length = row_gap } };
     s.flex_direction = if (L.direction == .column) .column else .row;
     if (L.wrap == .on) s.flex_wrap = .wrap;
     s.align_items = alignItems(L.align_items) orelse .normal;
