@@ -245,6 +245,9 @@ pub const Color = enum(u8) {
     code_type,
     code_comment,
     code_attribute,
+    /// 代码块 diff 的新增行、删除行底色（vue-tsx-pro codeInserted / codeDeleted）
+    code_inserted,
+    code_deleted,
     // 图表的系列色（vue-tsx-pro 的 chart1～chart8）：系列默认按顺序取，第一个同品牌色
     chart1,
     chart2,
