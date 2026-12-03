@@ -10,7 +10,8 @@
 //! 外观同对面：透明底、悬停浅底；内边距上下 xs、起始 xs、结束 sm；头像 sm；名字 0.93em 中等、说明 0.86em 次要色，
 //! 放不下省略；箭头次要色。名字写在旁边时头像只是装饰（不然按钮的名称里名字出现两遍）。
 //!
-//! 和 vue-tsx-pro 的不同：按钮的行为（角色、焦点、Enter / 空格）是内核给的，不套 ButtonBase；波纹没开。
+//! 按下有波纹（同对面 ButtonBase；关掉写 `.motion = .{ .ripple = .off }`）。
+//! 和 vue-tsx-pro 的不同：按钮的行为（角色、焦点、Enter / 空格）是内核给的，不套 ButtonBase。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -64,7 +65,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .text = .{ .@"align" = .start },
             .input = .{ .focusable = .on, .cursor = .pointer },
             .a11y = .{ .role = .button },
-            .motion = .{ .transition = .colors, .duration = .fast },
+            // 按下的波纹同对面 ButtonBase（默认开）
+            .motion = .{ .transition = .colors, .duration = .fast, .ripple = .on },
             .states = .{ .hover = .{ .background = .fill_hover }, .focus = .{ .ring = .accent } },
         },
         .text = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none } },
@@ -118,6 +120,7 @@ test "用户按钮：头像 + 名字 + 箭头，头像是装饰；有说明时�
     try h.frame();
     const first = try h.get(.{ .component = "user_button", .text = "林小满" });
     try t.expectEqual(ui.Role.button, first.node.props.a11y.role);
+    try t.expectEqual(ui.Switch.on, first.node.props.motion.ripple);
     const av = try h.get(.{ .component = "avatar", .text = "林小满" });
     try t.expectEqual(ui.Switch.on, av.node.props.a11y.hidden);
     try t.expect(first.box.w < 200);
