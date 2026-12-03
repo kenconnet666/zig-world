@@ -6,6 +6,7 @@ const Cmap = @import("../font/cmap.zig").Cmap;
 const metrics = @import("../font/metrics.zig");
 const GlyphNames = @import("../font/glyph_names.zig").GlyphNames;
 const layout = @import("../layout/common.zig");
+const sanitize = @import("../layout/sanitize.zig");
 const aat = @import("../aat/root.zig");
 const Gdef = @import("../layout/gdef.zig").Gdef;
 const glyf_mod = @import("../font/glyf.zig");
@@ -128,9 +129,10 @@ pub const Font = struct {
             .num_glyphs = num_glyphs,
             .x_scale = upem,
             .y_scale = upem,
-            .gdef = .init((face.table(sfnt.tag("GDEF")) catch null) orelse &.{}),
-            .gsub = .init((face.table(sfnt.tag("GSUB")) catch null) orelse &.{}),
-            .gpos = .init((face.table(sfnt.tag("GPOS")) catch null) orelse &.{}),
+            // 结构不对的整张表不要（同 HarfBuzz 的 sanitize）
+            .gdef = .init(sanitized(&face, "GDEF")),
+            .gsub = .init(sanitized(&face, "GSUB")),
+            .gpos = .init(sanitized(&face, "GPOS")),
             .aat = .init(&face),
             .vmtx = blk: {
                 const vhea = (face.table(sfnt.tag("vhea")) catch null) orelse break :blk null;
@@ -153,6 +155,13 @@ pub const Font = struct {
                 break :blk .{ .loca = loca, .glyf = glyf, .long_loca = long, .num_glyphs = num_glyphs };
             },
         };
+    }
+
+    /// 布局表的字节；没有或结构不对是空
+    fn sanitized(face: *const sfnt.Font, comptime t: *const [4]u8) []const u8 {
+        const d = (face.table(sfnt.tag(t)) catch null) orelse return &.{};
+        const ok = if (comptime std.mem.eql(u8, t, "GDEF")) sanitize.gdef(d) else sanitize.layout(d, if (comptime std.mem.eql(u8, t, "GSUB")) .gsub else .gpos);
+        return if (ok) d else &.{};
     }
 
     /// 上 / 下空（which 0 / 1）的原值：OS/2 要求用 typo 度量时取 typo，否则 hhea（同 HarfBuzz）

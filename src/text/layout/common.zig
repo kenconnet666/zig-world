@@ -2,7 +2,8 @@
 //! 覆盖表、类定义、脚本 / 语言系统 / 特性 / 查找列表、特性变体、设备表。按 OpenType 规范「OpenType Layout Common Table Formats」写，
 //! 行为对照 HarfBuzz（hb-ot-layout-common.hh）。
 //!
-//! 读数不报错：越界读出 0、偏移越界等于空表（HarfBuzz 先 sanitize，坐的偏移被清零、当成空；这里每次读都查边界，效果一样）。
+//! 读数不报错：越界读出 0、偏移越界等于空表。整张表要不要在加载时由 sanitize.zig 判断（同 HarfBuzz：有一处越界就整张表不要），
+//! 这里的边界检查管 GPOS 推迟到用时才查的部分（锚点矩阵、草书锚点、值记录的设备表）和防御性的读取。
 const std = @import("std");
 const var_tables = @import("../font/variation.zig");
 

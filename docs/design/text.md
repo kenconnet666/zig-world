@@ -31,7 +31,10 @@ AAT（morx / mort、kerx、OpenType 和苹果的 kern 表、ankr、trak）、可
 回退字距（`apply_fallback_kern`）在 HarfBuzz 里靠字体函数给字距对，它自己的 OpenType 字体函数不给，等于什么都不做，这里不做。
 
 不做：WASM 整形器、Graphite（harfrust 本来也没有）、C 接口、跟踪输出（tracing）、可替换的字体函数（字形前进、名字直接取我们自己的
-`src/text` 解析）。AAT 只在 macOS 字体里常见，放在最后一个整形阶段做。
+`src/text` 解析）。自己定的也不做：合成粗体 / 斜体（HarfBuzz 的做法是移植 FreeType 的轮廓加粗、再按绘制结果算墨水范围，
+要用时在渲染侧做）、苹果资源分支封装的 .dfont（只有旧 macOS 字体），各 1–2 条用例不跑。
+布局表的结构检查（`layout/sanitize.zig`）同 HarfBuzz：加载时走遍 GSUB / GPOS / GDEF 所有能到的偏移，有一处越界就整张表不要
+（不再把坏偏移当空、其余照用——数据重叠时那样会“造出”字体里没有的规则，见 harfbust）。
 
 缓冲区的项（自己定的）：HarfBuzz 用两个 u32 按阶段分配别名存各种属性，这里拆成有名字的字段（字形属性、连字号、音节、Unicode 属性、整形器类别），
 仍是 20 字节（不增加内存带宽），只有归一化阶段借字形属性那 4 字节存字形号；编译器能查字段类型，不用运行时的“变量分配”检查。
@@ -53,7 +56,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 ### 阶段
 
 进度（`zig build test-shape`，限定用 ot 整形器的用例；要 macOS 系统字体的本机没有，不计）：
-剩下的失败：harfbust（1 条）——HarfBuzz 的 sanitize 不再清零坏偏移，任何一个偏移越界就整张表不要；我们读时把坏偏移当空表，其余照用。
+本机能跑的用例全部通过；没跑的是要 macOS 系统字体的、其他整形器（coretext 等）的、合成粗体 / 斜体和 .dfont（见上面的不做）。
 
 | 时间 | 通过 | 失败 | 没跑（还没做的能力） |
 |---|---:|---:|---:|
@@ -71,6 +74,7 @@ Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与
 | 2026-12-02 T4 morx / mort（五种子表、链的标志和处理顺序、OpenType 特性 → AAT 特性、feat / ltag） | 6117 | 246 | 184 |
 | 2026-12-02 T4 kerx / kern（子表格式 0 / 1 / 2 / 3 / 4 / 6、配对字距机、交叉方向链、ankr 锚点）、trak，计划按 HarfBuzz 决定 GPOS / kerx / kern；test-shape 支持 --font-ptem / --font-ppem | 6376 | 17 | 154 |
 | 2026-12-02 墨水范围补 sbix / CBDT（选 strike 同 HarfBuzz）、可变字体按套了 gvar 的轮廓点算；MVAR 调整上下空；glyf 展开成点再画，支持按点对齐的复合字形和缩放的偏移 | 6392 | 1 | 154 |
+| 2026-12-02 布局表加载时的结构检查（同 HarfBuzz 的 sanitize），T4 完成 | 6393 | 0 | 154 |
 
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）
