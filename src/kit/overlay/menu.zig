@@ -11,6 +11,7 @@
 //!       _ = m.checkboxItem("显示网格", &app.grid, .{});
 //!       _ = m.radioItem("按名称", &app.sort, .name, .{});
 //!       if (m.item("删除", .{ .tone = .danger })) remove();
+//!       _ = m.linkItem("帮助文档", "https://example.com/docs", .{});    // 链接项：系统浏览器打开
 //!       if (m.sub("移动到", .{ .icon = &kit.lucide.folder_input })) |s| {   // 子菜单
 //!           defer s.end();
 //!           if (s.item("设计稿", .{})) move(0);
@@ -30,7 +31,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：触发器先建、菜单按它的返回值开关（立即模式）；菜单项是作用域上的方法，返回这一帧执行了没有。
 //! 未做（记下）：菜单项与命令系统的集成，
-//! 包括关着时的快捷键；桌面链接目标与波纹。
+//! 包括关着时的快捷键；波纹。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -38,6 +39,7 @@ const Gui = kit.Gui;
 const placement = @import("placement.zig");
 const options = @import("../input/options.zig");
 const icon_mod = @import("../base/icon.zig");
+const link = @import("../base/link.zig");
 
 pub const Part = enum {
     root,
@@ -49,6 +51,8 @@ pub const Part = enum {
     indicator,
     shortcut,
     chevron,
+    /// 链接项右端的外链图标（由浏览器打开的地址）
+    external,
     group_label,
     /// 子菜单的弹层（外观同根）
     submenu,
@@ -125,6 +129,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .label = .{ .layout = .{ .grow = .on, .min_width = .none } },
         .description = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm } },
         .chevron = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .look = .{ .foreground = .text_muted }, .a11y = .{ .hidden = .on } },
+        .external = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .look = .{ .foreground = .text_muted }, .a11y = .{ .hidden = .on } },
         // 复选、单选的标记占一列，有没有勾都对齐
         .indicator = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .a11y = .{ .hidden = .on } },
         .shortcut = .{ .layout = .{ .shrink = .off, .margin = .{ .left = .lg } }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .sm } },
@@ -201,6 +206,24 @@ pub const Menu = struct {
         const r = m.row(label, o, &kit.lucide.check, .menuitemradio, on);
         if (r) {
             value.* = v;
+            if (o.close_on_select orelse true) m.closeAndReturn();
+        }
+        return r;
+    }
+
+    /// 链接项（同对面 MenuLinkItem）：执行时把 url 交给系统打开（`Core.openUrl`），默认随后关闭菜单；返回这一帧打开了没有。
+    /// 由浏览器打开的地址（http / https）右端是外链图标、读屏名称后补“（在浏览器中打开）”，同 Link 的外部链接；
+    /// 应用里的跳转用普通项（桌面程序没有站内地址）
+    pub fn linkItem(m: Menu, label: []const u8, url: []const u8, o: Item) bool {
+        const it = m.openRow(label, o, null, .menuitem, null);
+        if (link.opensBrowser(url)) {
+            it.vectorLeaf(.external, &kit.lucide.external_link, null);
+            it.patchRoot(&.{ .a11y = .{ .label = link.externalName(m.g, label, url) } });
+        }
+        const r = it.response().clicked;
+        it.close();
+        if (r) {
+            m.g.core.openUrl(url);
             if (o.close_on_select orelse true) m.closeAndReturn();
         }
         return r;
@@ -558,6 +581,39 @@ test "菜单：点触发器打开、焦点到第一项、贴着下方起始边�
     try std.testing.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
     try h.frame();
     try std.testing.expectEqual(trig.id(), h.input.focused);
+}
+
+test "菜单链接项：执行时交给系统打开地址并关闭；浏览器地址有外链图标和读屏提示，邮件地址没有" {
+    const Links = struct {
+        opened: u32 = 0,
+        fn build(g: *Gui, d: *@This()) void {
+            const box = g.flex(.{ .raw = .{ .padding_px = .{ 20, 20, 20, 20 } } });
+            defer box.end();
+            if (g.menu(g.button("帮助", .{}), .{})) |m| {
+                defer m.end();
+                if (m.linkItem("文档", "https://ziglang.org/documentation/", .{ .icon = &kit.lucide.book_open })) d.opened += 1;
+                _ = m.linkItem("反馈", "mailto:team@example.com", .{});
+            }
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: Links = .{};
+    var h = ui.Harness(Gui, *Links).init(&g, &d, Links.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    try h.click(.{ .component = "button", .text = "帮助" });
+    const doc = try h.get(.{ .component = "menu", .part = "item", .text = "文档" });
+    try t.expectEqual(ui.Role.menuitem, doc.node.props.a11y.role);
+    try t.expectEqualStrings("文档（在浏览器中打开）", doc.node.props.a11y.label.?);
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "menu", .part = "external" }));
+    const mail = try h.get(.{ .component = "menu", .part = "item", .text = "反馈" });
+    try t.expect(mail.node.props.a11y.label == null);
+    try h.click(.{ .component = "menu", .part = "item", .text = "文档" });
+    try t.expectEqual(@as(u32, 1), d.opened);
+    try t.expectEqualStrings("https://ziglang.org/documentation/", g.core.takeOpenUrl().?);
+    try h.frame();
+    try t.expectEqual(@as(usize, 0), h.count(.{ .component = "menu", .part = "root" }));
 }
 
 test "菜单：↑↓ 移动到头绕回；空格切换复选项不关菜单；单选项选中后关闭；Esc 关闭回到触发器" {

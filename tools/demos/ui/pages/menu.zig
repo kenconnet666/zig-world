@@ -1,7 +1,7 @@
 //! Menu 菜单页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/menu（`zw ui diff menu`）。
 //!
 //! 和对面故意不同（记下）：触发器先建、菜单按它的返回值开关；菜单项是作用域上的方法（返回这一帧执行了没有）；
-//! 没有“账户菜单：链接项”一节（桌面端没有链接导航和 UserButton，用普通项）。
+//! “账户菜单：链接项”里应用内的页面是普通项（桌面程序没有站内地址），只有帮助文档是外部链接项。
 //! 键盘说明对应菜单按钮、子菜单和文件区右键菜单的实际操作。
 const kit = @import("kit");
 const site = @import("../panel.zig");
@@ -20,6 +20,7 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
+            site.example(g, "账户菜单：链接项", "触发器可以是任何返回 `ui.Response` 的组件（这里是 UserButton）。`m.linkItem(名称, 地址, …)` 把地址交给系统打开：浏览器地址右端是外链图标，读屏在名称后补“在浏览器中打开”；应用里的页面用普通项。`disabled` 的项方向键跳过。", @import("menu/account.zig"));
             site.example(g, "尺寸与连续操作", "`size` 是菜单的字号档位，菜单项、图标、内边距随之缩放；不写时跟随上下文。`close_on_select = false` 让执行后不关菜单，适合放大、缩小这类要连按几次的操作。", @import("menu/zoom.zig"));
             site.example(g, "右键菜单", "`g.contextMenu(范围, …)` 的菜单项与 Menu 完全相同。在范围里点右键从指针处弹出；键盘用户聚焦里面的元素后按 Shift + F10 或菜单键，从元素左下角弹出；关闭后焦点回到原处。这里的文件是单选组的卡片：方向键换选中的文件，右键先选中再弹菜单。", @import("menu/files.zig"));
         }
