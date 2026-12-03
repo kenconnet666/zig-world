@@ -128,6 +128,90 @@ fn byteLevels(a: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[
 
 const LinePiece = struct { piece: Piece, level: u8 };
 
+/// 一行的单位范围
+const Span = struct { start: usize, end: usize };
+
+/// 贪心折行：每一行的单位范围（max_width 为 null 不折）
+fn breakLines(a: std.mem.Allocator, units: []const Unit, can_break: []const bool, editable: bool, max_width: ?f32) std.mem.Allocator.Error!std.ArrayList(Span) {
+    var lines: std.ArrayList(Span) = .empty;
+    var line_start: usize = 0;
+    var line_w: f32 = 0;
+    var brk: ?usize = null;
+    var k: usize = 0;
+    while (k < units.len) : (k += 1) {
+        const u = units[k];
+        if (u.cp == '\n') {
+            try lines.append(a, .{ .start = line_start, .end = k });
+            line_start = k + 1;
+            line_w = 0;
+            brk = null;
+            continue;
+        }
+        if (k > line_start and can_break[u.para_at]) brk = k;
+        const boundary: ?usize = brk orelse if (editable) @as(?usize, k) else null;
+        if (max_width) |mw| if (line_w + u.w > mw and k > line_start) if (boundary) |at| {
+            try lines.append(a, .{ .start = line_start, .end = at });
+            // 正文折行跳过行首空格；编辑区保留它们和对应的光标位置。
+            var s = at;
+            while (!editable and s < k and units[s].cp == ' ') s += 1;
+            line_start = s;
+            line_w = 0;
+            for (units[s..k]) |x| line_w += x.w;
+            brk = null;
+            if (!editable and u.cp == ' ' and line_start == k) {
+                line_start = k + 1;
+                continue;
+            }
+        };
+        line_w += u.w;
+    }
+    try lines.append(a, .{ .start = line_start, .end = units.len });
+    return lines;
+}
+
+/// 一行里还能不能再折：中间有换行机会（不算行尾的空格）
+fn breakable(units: []const Unit, can_break: []const bool, l: Span) bool {
+    var e = l.end;
+    while (e > l.start and units[e - 1].cp == ' ') e -= 1;
+    if (e <= l.start + 1) return false;
+    for (units[l.start + 1 .. e]) |u| if (can_break[u.para_at]) return true;
+    return false;
+}
+
+/// 按换行风格定折行用的宽度（同整形后端独立文字的规则）：只改在哪里断，行数不变。
+/// balance（同 Chrome：2～6 行）二分出行数不变的最窄宽度；pretty 在最后一行是一个不能再折的字（词）时，
+/// 按 0.25em 一步步收窄（至多到四分之三），直到最后一行多分到字
+fn wrapWidth(a: std.mem.Allocator, units: []const Unit, can_break: []const bool, editable: bool, mw: f32, para_style: TextStyle) std.mem.Allocator.Error!f32 {
+    if (editable) return mw;
+    switch (para_style.wrap_style) {
+        .balance => {
+            const n = (try breakLines(a, units, can_break, false, mw)).items.len;
+            if (n < 2 or n > 6) return mw;
+            var lo: f32 = 0;
+            var hi: f32 = mw;
+            for (0..14) |_| {
+                const mid = (lo + hi) / 2;
+                if ((try breakLines(a, units, can_break, false, mid)).items.len > n) lo = mid else hi = mid;
+            }
+            return hi;
+        },
+        .pretty => {
+            const first = try breakLines(a, units, can_break, false, mw);
+            const n = first.items.len;
+            if (n < 2 or breakable(units, can_break, first.items[n - 1])) return mw;
+            var w = mw;
+            while (w > mw * 0.75) {
+                w -= para_style.size * 0.25;
+                const next = try breakLines(a, units, can_break, false, w);
+                if (next.items.len != n) return mw;
+                if (breakable(units, can_break, next.items[n - 1])) return w;
+            }
+            return mw;
+        },
+        else => return mw,
+    }
+}
+
 /// 排一段：max_width 为 null 不折行、0 是每个换行机会都折（最小内容宽度）。给了 pieces 就把每块的位置追加进去
 pub fn flow(
     a: std.mem.Allocator,
@@ -196,41 +280,9 @@ pub fn flowLines(
         .box => |b| try units.append(a, .{ .item = @intCast(idx), .start = 0, .end = 0, .w = b.w, .cp = 0xFFFC, .para_at = item_at[idx] }),
     };
 
-    // 贪心折行：先求出每一行的单位范围
-    const Span = struct { start: usize, end: usize };
-    var lines: std.ArrayList(Span) = .empty;
-    var line_start: usize = 0;
-    var line_w: f32 = 0;
-    var brk: ?usize = null;
-    var k: usize = 0;
-    while (k < units.items.len) : (k += 1) {
-        const u = units.items[k];
-        if (u.cp == '\n') {
-            try lines.append(a, .{ .start = line_start, .end = k });
-            line_start = k + 1;
-            line_w = 0;
-            brk = null;
-            continue;
-        }
-        if (k > line_start and can_break[u.para_at]) brk = k;
-        const boundary: ?usize = brk orelse if (editable) @as(?usize, k) else null;
-        if (max_width) |mw| if (line_w + u.w > mw and k > line_start) if (boundary) |at| {
-            try lines.append(a, .{ .start = line_start, .end = at });
-            // 正文折行跳过行首空格；编辑区保留它们和对应的光标位置。
-            var s = at;
-            while (!editable and s < k and units.items[s].cp == ' ') s += 1;
-            line_start = s;
-            line_w = 0;
-            for (units.items[s..k]) |x| line_w += x.w;
-            brk = null;
-            if (!editable and u.cp == ' ' and line_start == k) {
-                line_start = k + 1;
-                continue;
-            }
-        };
-        line_w += u.w;
-    }
-    try lines.append(a, .{ .start = line_start, .end = units.items.len });
+    // 折行：按换行风格（段落自己的样式）定折行用的宽度，再贪心求出每一行的单位范围；对齐仍按原来的宽度
+    const at_width = if (max_width) |mw| try wrapWidth(a, units.items, can_break, editable, mw, strut) else null;
+    const lines = try breakLines(a, units.items, can_break, editable, at_width);
 
     // 各行的宽（不算行尾的空格）
     const widths = try a.alloc(f32, lines.items.len);
@@ -327,6 +379,30 @@ pub fn flowLines(
 // ───────────── 测试 ─────────────
 
 const FixedText = @import("../headless.zig").FixedText;
+
+test "换行风格：pretty 不让最后一行只剩一个字，balance 各行均衡，行数都不变" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 定宽假字 10px：11 个字、宽 100 → 贪心是 10 + 1
+    const items = [_]Item{.{ .text = .{ .text = "一二三四五六七八九十甲", .style = style(10) } }};
+    var strut = style(10);
+    var lines: std.ArrayList(Line) = .empty;
+    _ = try flowLines(a, FixedText.backend, &items, strut, 100, .start, null, &lines);
+    try std.testing.expectEqual(@as(usize, 2), lines.items.len);
+    try std.testing.expectEqual(@as(u32, 30), lines.items[1].start);
+    strut.wrap_style = .pretty;
+    lines.clearRetainingCapacity();
+    _ = try flowLines(a, FixedText.backend, &items, strut, 100, .start, null, &lines);
+    try std.testing.expectEqual(@as(usize, 2), lines.items.len);
+    try std.testing.expect(lines.items[1].end - lines.items[1].start >= 6);
+    strut.wrap_style = .balance;
+    lines.clearRetainingCapacity();
+    _ = try flowLines(a, FixedText.backend, &items, strut, 100, .start, null, &lines);
+    try std.testing.expectEqual(@as(usize, 2), lines.items.len);
+    // 11 个字分成 6 + 5
+    try std.testing.expectEqual(@as(u32, 18), lines.items[1].start);
+}
 
 test "上下标：基线按 shift 挪，不撑高所在的行" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
