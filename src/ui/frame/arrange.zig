@@ -557,8 +557,15 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         }
     };
 
+    // 整棵树复用上一帧的最终布局是按下标对应的：除了排版树的散列，节点的先序（id 序列）也要一样。
+    // 浮层的根挂在看不见的根下，换一个逻辑父节点（右键菜单从这个链接换到那个按钮）时排版树不变、下标却变了
+    const tree_key = blk: {
+        var ids: std.hash.Wyhash = .init(seed);
+        for (nodes) |node| ids.update(std.mem.asBytes(&node.id));
+        break :blk foldChild(hashes[root], ids.final());
+    };
     const final = try a.alloc(lt.Layout, n + 1);
-    if (hashes[root] == core.last_tree_hash and core.last_final.items.len == n + 1) {
+    if (tree_key == core.last_tree_hash and core.last_final.items.len == n + 1) {
         // 整棵树和上一帧一样（界面稳定时的常见情况）：直接用上一帧的最终布局，不换算样式、不排版、不取整
         @memcpy(final, core.last_final.items);
     } else {
@@ -598,7 +605,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         core.layout_memo.clearRetainingCapacity();
         for (0..n + 1) |i| core.layout_memo.putAssumeCapacity(memoKey(nodes, i, root), .{ .hash = hashes[i], .cache = caches[i], .unrounded = unrounded[i] });
         @memcpy(core.last_final.items, final);
-        core.last_tree_hash = hashes[root];
+        core.last_tree_hash = tree_key;
     }
 
     // 相对父节点的位置累加成屏幕坐标（先序）；滚动容器的子树按偏移平移，偏移先按滚动范围夹紧
@@ -1144,6 +1151,45 @@ fn buildCard(c: *Core, title: []const u8) void {
     el.leaf(.action, "OK");
     el.close();
     c.endFrame();
+}
+
+/// 两张卡片，浮层跟在第一张（或第二张）后面：排版树里浮层挂在看不见的根下，两种写法的排版树一样、节点下标不一样
+fn buildCardsWithOverlay(c: *Core, after_first: bool) void {
+    c.beginFrame(.{});
+    const props_: TestCard.Props = .{};
+    const parts = c.recipeParts(@TypeOf(TestCard.recipe), &TestCard.recipe, .{});
+    // 外面包一层：浮层的逻辑父节点是它，排版时却挂到看不见的根下
+    const outer = c.open(TestCard, "outer", &props_, parts);
+    for ([_][]const u8{ "A", "B" }, 0..) |title, k| {
+        const el = c.open(TestCard, title, &props_, parts);
+        el.leaf(.title, title);
+        el.close();
+        if ((k == 0) == after_first) {
+            const pop = c.open(TestCard, "pop", &props_, parts);
+            pop.patchRoot(&.{ .layout = .{ .layer = .overlay } });
+            pop.leaf(.title, "Pop");
+            pop.leaf(.action, "OK");
+            pop.close();
+        }
+    }
+    outer.close();
+    c.endFrame();
+}
+
+test "跨帧复用排版：浮层换了逻辑父节点（排版树不变、节点下标变了）时不按下标复用上一帧的布局" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    const m: values.Metrics = .{};
+    const vp: lt.Size(f32) = .{ .width = 400, .height = 300 };
+    buildCardsWithOverlay(&c, true);
+    _ = try arrange(&c, vp, &m, FixedText.backend);
+    buildCardsWithOverlay(&c, false);
+    const r = try arrange(&c, vp, &m, FixedText.backend);
+    // 先序：外层、A、A 的标题、B、B 的标题、浮层……（上一帧下标 3 是浮层）
+    try std.testing.expectEqualStrings("B", c.nodes.items[3].text);
+    try std.testing.expectEqual(r.boxes[1].w, r.boxes[3].w);
+    try std.testing.expectEqual(r.boxes[1].h, r.boxes[3].h);
+    try std.testing.expect(r.boxes[3].y >= r.boxes[1].y + r.boxes[1].h);
 }
 
 test "空帧只排视口根，前后切换有内容的帧不残留节点" {
