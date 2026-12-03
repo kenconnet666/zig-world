@@ -10,7 +10,7 @@
 //! 字重和回退链：每种字重档和等宽各一条（text.uiChain，和 Chrome 显示 vue-tsx-pro 时一致）。
 const std = @import("std");
 const text = @import("text");
-const gfx2d = @import("gfx2d");
+const gfx2d = @import("gfx2d/root.zig");
 const arrange = @import("arrange.zig");
 const lt = @import("layout/root.zig").types;
 

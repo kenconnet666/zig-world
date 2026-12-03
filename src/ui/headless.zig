@@ -16,7 +16,7 @@ const paint_mod = @import("paint.zig");
 const values = @import("style/values.zig");
 const t = @import("style/tokens.zig");
 const lt = @import("layout/root.zig").types;
-const gfx2d = @import("gfx2d");
+const gfx2d = @import("gfx2d/root.zig");
 
 const Core = core_mod.Core;
 const Node = core_mod.Node;

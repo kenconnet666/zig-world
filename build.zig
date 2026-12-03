@@ -119,19 +119,18 @@ pub fn build(b: *std.Build) void {
     vk_triangle.addAnonymousImport("triangle.spv", .{ .root_source_file = compileShader(b, slangc, "tools/demos/vk_triangle.slang") });
     _ = c.run("run-vk-triangle", c.exe("vk-triangle", vk_triangle), "清屏 + 三角形并量帧（Z3 验收；-- --fullscreen --immediate --seconds N）", .{});
 
-    // ─── gfx2d：二维画布和它的 Vulkan 渲染（platform 只有实机测试用：开窗口、建交换链） ───
-    const gfx2d = c.lib("gfx2d", "src/gfx2d/root.zig", &.{ imp("core", core), imp("gpu", gpu), imp("text", text), imp("platform", platform) }, "只跑二维绘制的测试").module;
-    gfx2d.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "src/gfx2d/canvas.slang") });
-    _ = c.run("run-canvas-demo", c.exe("canvas-demo", c.module("tools/demos/canvas.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("core", core) })), "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）", .{ .cwd_root = true });
 
     // ─── ui：界面内核；kit：组件库 ───
-    const ui_lib = c.lib("ui", "src/ui/root.zig", &.{ imp("gfx2d", gfx2d), imp("text", text), imp("core", core), imp("platform", platform) }, "只跑界面内核的测试");
+    // ui 包含二维画布和它的 Vulkan 渲染（ui/gfx2d；用户 2026-12-02 定合成一个包）
+    const ui_lib = c.lib("ui", "src/ui/root.zig", &.{ imp("gpu", gpu), imp("text", text), imp("core", core), imp("platform", platform) }, "只跑界面包的测试（界面内核和二维画布）");
+    ui_lib.module.addAnonymousImport("canvas.spv", .{ .root_source_file = compileShader(b, slangc, "src/ui/gfx2d/canvas.slang") });
     // 排版对照用例按仓库根目录的相对路径读（third_party/taffy/fixtures）
     ui_lib.tests.setCwd(b.path("."));
     const ui = ui_lib.module;
+    _ = c.run("run-canvas-demo", c.exe("canvas-demo", c.module("tools/demos/canvas.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("core", core) })), "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）", .{ .cwd_root = true });
     const kit = c.lib("kit", "src/kit/root.zig", &.{ imp("ui", ui), imp("core", core) }, "只跑组件库的测试").module;
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
-    _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gfx2d", gfx2d), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
+    _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});
 
     // ─── 界面演示：界面代码是单独的模块，程序和热重载插件都导入它（两边的类型名一样，形状散列里有类型名） ───
@@ -140,7 +139,7 @@ pub fn build(b: *std.Build) void {
     demo_options.addOption(bool, "hot", hot_demo);
     demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
     const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) });
-    const demo_host = c.lib("ui-demo", "tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("gfx2d", gfx2d), imp("ui", ui), imp("kit", kit), imp("core", core), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) }, "只跑桌面文档宿主的输入事件测试").module;
+    const demo_host = c.lib("ui-demo", "tools/demos/ui/main.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("kit", kit), imp("core", core), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) }, "只跑桌面文档宿主的输入事件测试").module;
     _ = c.run("run-ui-demo", c.exe("ui-demo", demo_host), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
     // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）。插件每次编成功后打印一行
     // `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：实测自己编的 exe 每次起进程 200～370 ms
@@ -175,7 +174,7 @@ pub fn build(b: *std.Build) void {
     addNavDemoMeshes(b, navigation);
 
     // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───
-    const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gfx2d", gfx2d), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel), imp("physics", physics), imp("manifold", manifold), imp("navigation", navigation) }, "只跑调试命令行的测试").module;
+    const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel), imp("physics", physics), imp("manifold", manifold), imp("navigation", navigation) }, "只跑调试命令行的测试").module;
     _ = c.run("zw", c.exe("zw", zw), "调试命令行：zig build zw -- <组> <命令> [参数]（zig build zw 列出各组）", .{ .cwd_root = true });
 
     const nav_bench = c.module("src/navigation/bench.zig", &.{ imp("navigation", navigation), imp("core", core) });

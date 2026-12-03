@@ -3,7 +3,7 @@ const std = @import("std");
 const text = @import("text");
 const platform = @import("platform");
 const ui = @import("ui");
-const gfx2d = @import("gfx2d");
+const gfx2d = @import("ui").gfx2d;
 const Ctx = @import("main.zig").Ctx;
 
 pub const name = "text";

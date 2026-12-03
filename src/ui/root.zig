@@ -1,5 +1,8 @@
-//! 界面内核（L3）：节点树、属性合并、排版、命中测试、焦点、滚动、浮层、动画、读屏树。不知道有哪些组件（组件库在 kit）。
-//! 见 docs/plan.md Z6。
+//! 界面包（L3）：界面内核——节点树、属性合并、排版、命中测试、焦点、滚动、浮层、动画、读屏树，
+//! 和它用的二维画布及 Vulkan 渲染（`gfx2d/`，`ui.gfx2d`；用户 2026-12-02 定和界面合成一个包）。
+//! 不知道有哪些组件（组件库在 kit）。见 docs/plan.md Z6。
+/// 二维画布（CPU 侧记录图元）和它的 Vulkan 渲染
+pub const gfx2d = @import("gfx2d/root.zig");
 pub const layout = @import("layout/root.zig");
 const tokens = @import("style/tokens.zig");
 const props = @import("style/props.zig");
@@ -49,12 +52,12 @@ pub const text_edit = @import("text_edit.zig");
 pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
-pub const Vector = @import("gfx2d").Vector;
+pub const Vector = gfx2d.Vector;
 /// 位图（CPU 侧的像素 + 稳定的 key）：节点的 `bitmap`、`El.bitmapLeaf` 用，宿主的 BitmapCache 画时上传
-pub const Bitmap = @import("gfx2d").Bitmap;
-pub const ImageFit = @import("gfx2d").ImageFit;
+pub const Bitmap = gfx2d.Bitmap;
+pub const ImageFit = gfx2d.ImageFit;
 /// 2D 画布（CPU 侧只记录图元）：测试里给 Harness 的 paint 用（要上一帧画出来的字符位置时）
-pub const Canvas = @import("gfx2d").Canvas;
+pub const Canvas = gfx2d.Canvas;
 
 // 属性模型
 pub const Div = props.Div;
@@ -134,6 +137,7 @@ pub const Query = headless.Query;
 pub const FixedText = headless.FixedText;
 
 test {
+    _ = gfx2d;
     _ = layout;
     _ = props;
     _ = core;

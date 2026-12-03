@@ -10,7 +10,7 @@
 //! 移自原型 `prototypes/ui-sketch/src/ui/tree.zig`。
 const std = @import("std");
 const core_lib = @import("core");
-const gfx2d = @import("gfx2d");
+const gfx2d = @import("gfx2d/root.zig");
 const props = @import("style/props.zig");
 const layout = @import("layout/root.zig");
 const text_edit = @import("text_edit.zig");

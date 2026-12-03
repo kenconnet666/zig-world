@@ -95,10 +95,11 @@ pub const Buffer = impl.Buffer;
 
 | 层 | 模块 | 内容 |
 |---|---|---|
-| L0 | `core`（含 `core.math`、`core.kernel`、`core.hot`，用户 2026-12-02 定合成一个包；热重载要用 platform 装 DLL，所以 core 依赖 platform） | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)） |
-| L1 | `platform`（接口 + `windows/`）、`gpu`（接口 + `vulkan/`）、`text`、`image`、`physics`、`manifold` | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则；Vulkan 设备层；字体解析、整形、分段、换行；图片解码；物理（Jolt 的 Zig 移植）；网格布尔运算（Manifold 的 Zig 移植） |
-| L2 | `gfx2d`、`ecs`、`navigation` | 二维画布（录制、裁剪、剔除）和它的 Vulkan 渲染（含 Slug 矢量文字）；ECS；导航（recastnavigation 的 Zig 移植，依赖物理：从物理世界取几何，用户 2026-12-01 定） |
-| L3 | `ui`、`scene`、`render` | 界面内核（不知道有哪些组件）；场景；三维渲染 |
+| L0 | `platform`（接口 + `windows/`，不依赖任何包） | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则 |
+| L1 | `core`（含 `core.math`、`core.kernel`、`core.hot`，用户 2026-12-02 定合成一个包；热重载要用 platform 装 DLL，所以 core 依赖 platform） | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)）；热重载 |
+| L2 | `gpu`（接口 + `vulkan/`）、`text`、`image`、`physics`、`manifold` | Vulkan 设备层；字体解析、整形、分段、换行；图片解码；物理（Jolt 的 Zig 移植）；网格布尔运算（Manifold 的 Zig 移植） |
+| L3 | `ecs`、`navigation` | ECS；导航（recastnavigation 的 Zig 移植，依赖物理：从物理世界取几何，用户 2026-12-01 定） |
+| L3 | `ui`（含 `ui.gfx2d`，用户 2026-12-02 定合成一个包）、`scene`、`render` | 界面内核（不知道有哪些组件）和它的二维画布（录制、裁剪、剔除）及 Vulkan 渲染（含 Slug 矢量文字）；场景；三维渲染 |
 | L4 | `kit` | 组件库（定义带组件方法的 `Gui` 外观类型和主题结构）（热重载宿主在 `core.hot`） |
 | L5 | `apps/editor`、`apps/docs`、`tools/*` | 编辑器、组件文档站、基准和生成器 |
 
@@ -110,7 +111,7 @@ pub const Buffer = impl.Buffer;
 zig-world/
   build.zig  build.zig.zon  AGENTS.md
   docs/          plan.md third-party.md conventions.md environment.md design/ research/
-  src/           core/ math/ platform/ gpu/ text/ image/ gfx2d/ ecs/ ui/ kit/ kernel/ scene/ render/ hot/
+  src/           platform/ core/（mem/ data/ math/ kernel/ hot/） gpu/ text/ image/ ecs/ ui/（gfx2d/ layout/ style/） kit/ scene/ render/
                  physics/ manifold/ navigation/（移植来的库）
   apps/          editor/ docs/
   tools/         demos/（手动验收的演示） bench/ gen/（vk.xml → Zig 绑定、类型 → JSON Schema）
@@ -118,7 +119,7 @@ zig-world/
   assets/        主题、字体、图标
 ```
 
-Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），构建时用 slangc 编成 SPIR-V 嵌进去（自己定的：一个组件一个文件夹讲完）。
+Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`），构建时用 slangc 编成 SPIR-V 嵌进去（自己定的：一个组件一个文件夹讲完）。
 
 ## 4. 阶段（天数都是估计）
 
@@ -180,7 +181,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - 画布：从 world_engine `world-canvas` 移植（图元、裁剪、按覆盖范围剔除）。
 - 渲染：从 `world-render2d` 移植（实例化矩形、圆角 SDF、边框、阴影、图片），Slug 矢量文字（参考 `C:\code\refs\Slug` 和 C# 版着色器）。
 - 验收：截图和 Rust 版逐像素比较（容差内）；一万行文字绘制录制 < 1 ms。
-- [x] 画布（`src/gfx2d/`）：矩形（圆角、边框、线性渐变、光带）、水波纹、线段、横 / 竖条带、扇区和圆弧、阴影、路径（Slug）、旋转路径、位图（object-fit、缩放平移、直角旋转、圆角）；变换和裁剪栈、录制时剔除、`visible` 整行剔除。
+- [x] 画布（`src/ui/gfx2d/`）：矩形（圆角、边框、线性渐变、光带）、水波纹、线段、横 / 竖条带、扇区和圆弧、阴影、路径（Slug）、旋转路径、位图（object-fit、缩放平移、直角旋转、圆角）；变换和裁剪栈、录制时剔除、`visible` 整行剔除。
 - [x] 渲染（`render.zig` + `canvas.slang`）：一次实例化绘制；路径数据只追加同步、放不下翻倍换缓冲。位图改成 bindless sRGB 贴图 + 硬件采样（自己定的：贴图存“线性预乘后编码成 sRGB”，解码即线性预乘色，和 Rust 版手算的结果一致，省掉着色器里的四次取像素和 pow）。
 - [x] 验收（本机）：world_engine `render2d` 的三个实机像素测试（图表图元和条带接缝、位图、水波纹）移植过来，断言的像素值和 Rust 版一致，全过、验证层 0 报错；一万行文字在滚动区里录制（按行剔除）中位数 0.198 ms（ReleaseFast，`zig build run-canvas-demo -- --bench`；不按行、逐字形剔除是 16.7 ms，花在演示里逐字查哈希表上，整形做完后字形串会缓存）。演示场景 2560×1400 下 GPU 0.2 ms。
 - [ ] 离屏快照（Rust 版的 `capture_offscreen` / `render_snapshot`，导出图片用）、COLR v1 要的径向 / 锥形渐变：用到时加。

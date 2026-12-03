@@ -2,7 +2,7 @@
 //! 焦点环、文字；裁剪和滚动容器裁掉子树。文字颜色和不透明度沿树继承（同 CSS 的 color 和 opacity 的视觉效果；
 //! 不透明度这里按颜色的透明度相乘近似，不做离屏合成）。
 const std = @import("std");
-const gfx2d = @import("gfx2d");
+const gfx2d = @import("gfx2d/root.zig");
 const core_mod = @import("core.zig");
 const arrange_mod = @import("arrange.zig");
 const values = @import("style/values.zig");

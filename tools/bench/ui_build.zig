@@ -320,7 +320,7 @@ fn measurePaint(io: std.Io, gpa: std.mem.Allocator, scene: Scenario, state: *Sta
     defer fonts.deinit();
     var library: @import("text").Library = .init(gpa, io);
     defer library.deinit();
-    var canvas: @import("gfx2d").Canvas = .init(gpa);
+    var canvas: @import("ui").gfx2d.Canvas = .init(gpa);
     defer canvas.deinit();
     var simple: ui.ShapedText = try .init(gpa, &library, &fonts, &canvas);
     defer simple.deinit();

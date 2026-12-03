@@ -16,7 +16,7 @@ const t = @import("style/tokens.zig");
 const Core = core_mod.Core;
 const Div = props.Div;
 const lt = layout.types;
-const gfx2d = @import("gfx2d");
+const gfx2d = @import("gfx2d/root.zig");
 const inline_flow = @import("inline_flow.zig");
 const floating = @import("floating.zig");
 
