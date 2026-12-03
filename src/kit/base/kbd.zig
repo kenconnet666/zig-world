@@ -28,3 +28,29 @@ pub fn kbd(g: *Gui, key: []const u8, o: Props) void {
     const el = g.open(@This(), key, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     el.close();
 }
+
+test "按键：在段落里是行内块，边框、内边距、最小宽都算上，和前后的文字在同一行" {
+    const std = @import("std");
+    const kit = @import("../root.zig");
+    const D = struct {
+        fn build(g: *Gui, _: *@This()) void {
+            const p = g.paragraph(.{});
+            defer p.end();
+            _ = g.text("按 ", .{});
+            kbd(g, "K", .{});
+            _ = g.text(" 搜索", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{});
+    try h.frame();
+    const k = try h.get(.{ .component = "kbd" });
+    const font = h.arranged.?.font_px[k.index];
+    // 单个字母也有 1.6em 宽，高含上下边框（底边粗一档）
+    try std.testing.expectApproxEqAbs(font * 1.6, k.box.w, 0.5);
+    try std.testing.expect(k.box.h > font * 1.375);
+    const before = try h.get(.{ .text = "按 " });
+    try std.testing.expect(k.box.x >= before.box.x and k.box.y < before.box.y + before.box.h);
+}

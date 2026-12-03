@@ -301,7 +301,7 @@ const Tree = struct {
                 continue;
             }
             const node = tr.core.nodes.items[c];
-            if (tr.childCount(c) == 0 and (node.text.len > 0 or node.edit != null)) {
+            if (inlineText(&node, tr.childCount(c) == 0)) {
                 const inset = tr.contentInset(c, parent_width);
                 items[count] = .{ .text = .{ .text = node.text, .style = tr.text_style[c], .editable = node.edit != null, .pad_start = inset.left, .pad_end = inset.right, .shift = shiftOf(node.props, tr.text_style[c]) } };
             } else {
@@ -748,6 +748,17 @@ fn raisedOrder(a: std.mem.Allocator, nodes: []const node_tree.Node, children: []
     return order;
 }
 
+/// 行内段落里的孩子按文字排（能跨行、底色每行一段）还是当一个行内块：没有孩子的文字叶子按文字，
+/// 但带边框的（按键）当行内块：边框、内边距、最小宽都算上（同 CSS 的 inline-flex）；可编辑的总是按文字
+fn inlineText(node: *const node_tree.Node, childless: bool) bool {
+    if (!childless or (node.text.len == 0 and node.edit == null)) return false;
+    if (node.edit != null) return true;
+    return switch (node.props.look.border.width) {
+        .unset, .none => true,
+        else => false,
+    };
+}
+
 /// 行内段落 i 的文字孩子在屏幕上的各块：条目和排版时一样（文字用继承的样式和记下的装饰内边距，盒子用最终尺寸和记下的基线），
 /// 宽度用最终的内容宽（取整可能比排版时窄零点几像素，多给半像素免得折出不同的行）
 fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const node_tree.Node, children: []const u32, child_start: []const u32, final: []const lt.Layout, boxes: []const Box, text_style: []const TextStyle, i: u32, runs: *std.ArrayList(Arranged.Run), run_range: [][2]u32) !void {
@@ -755,7 +766,7 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const node_tree.
     const items = try a.alloc(inline_flow.Item, kids.len);
     for (kids, items) |c, *it| {
         const l = final[c];
-        it.* = if (child_start[c + 1] == child_start[c] and (nodes[c].text.len > 0 or nodes[c].edit != null))
+        it.* = if (inlineText(&nodes[c], child_start[c + 1] == child_start[c]))
             .{ .text = .{ .text = nodes[c].text, .style = text_style[c], .editable = nodes[c].edit != null, .pad_start = l.padding.left, .pad_end = l.padding.right, .shift = shiftOf(nodes[c].props, text_style[c]) } }
         else
             .{ .box = .{ .w = l.size.width + l.margin.left + l.margin.right, .h = l.size.height + l.margin.top + l.margin.bottom, .baseline = if (l.first_baseline) |b| b + l.margin.top else null } };
