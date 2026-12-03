@@ -41,6 +41,12 @@ pub const Digest = struct {
         return true;
     }
 
+    /// 两个摘要可能有共同的字形（三层都有交集）
+    pub fn mayIntersect(d: Digest, o: Digest) bool {
+        inline for (0..3) |i| if (d.masks[i] & o.masks[i] == 0) return false;
+        return true;
+    }
+
     pub fn merge(d: *Digest, o: Digest) void {
         for (&d.masks, o.masks) |*m, x| m.* |= x;
     }

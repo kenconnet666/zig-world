@@ -109,6 +109,21 @@ pub const Trace = struct {
     f: *const fn (ctx: *anyopaque, buf: *const Buffer, table: []const u8, lookup: u16) void,
 };
 
+/// 缓冲区里的整形缓存：码点 → 字形（同 HarfBuzz 字体上的 cmap 缓存）和热子表的覆盖 / 类查询（同 hb_ot_lookup_cache_t）。
+/// 按字体编号失效；查询缓存的表地址都在这个字体的数据里，换字体时一起清
+pub const Caches = struct {
+    font: u32 = 0,
+    /// (码点 + 1) << 32 | 字形（没有字形是 0xFFFFFFFF），0 是空
+    glyph: [256]u64 = @splat(0),
+    lookup: [256]LookupEntry = @splat(.{}),
+
+    pub const LookupEntry = struct { table: usize = 0, glyph: u32 = 0xFFFFFFFF, value: u32 = 0 };
+
+    pub fn use(c: *Caches, font_id: u32) void {
+        if (c.font != font_id) c.* = .{ .font = font_id };
+    }
+};
+
 pub const Buffer = struct {
     gpa: Allocator,
     /// 三个数组同容量（cap）；字形和位置的有效部分是 [0, len)，out 是独立输出区
@@ -132,6 +147,8 @@ pub const Buffer = struct {
     /// 调试用：每个 GSUB / GPOS 查找应用完后调用（同 HarfBuzz 的 buffer message，test-shape --trace 用它和 hb-shape --trace 对照）
     trace: ?Trace = null,
     /// 前文（离正文近的在前）和后文，只给整形器看，不出现在结果里
+    /// 整形用的缓存（缓冲区按行复用、clear 不清，换字体时清空）
+    caches: Caches = .{},
     pre_context: [context_length]u21 = undefined,
     pre_len: u8 = 0,
     post_context: [context_length]u21 = undefined,
@@ -162,7 +179,20 @@ pub const Buffer = struct {
 
     /// 清空内容和属性，保留已分配的内存
     pub fn clear(b: *Buffer) void {
-        b.* = .{ .gpa = b.gpa, .info = b.info, .pos = b.pos, .out = b.out, .cap = b.cap };
+        b.* = .{ .gpa = b.gpa, .info = b.info, .pos = b.pos, .out = b.out, .cap = b.cap, .caches = b.caches };
+    }
+
+    /// 字体里码点的字形（带缓存）；font 要有 `id` 和 `glyph(cp) ?u32`
+    pub fn cachedGlyph(b: *Buffer, font: anytype, cp: u21) ?u32 {
+        b.caches.use(font.id);
+        const slot = &b.caches.glyph[cp % b.caches.glyph.len];
+        if (slot.* >> 32 == @as(u64, cp) + 1) {
+            const g: u32 = @truncate(slot.*);
+            return if (g == 0xFFFFFFFF) null else g;
+        }
+        const g = font.glyph(cp);
+        slot.* = ((@as(u64, cp) + 1) << 32) | (g orelse 0xFFFFFFFF);
+        return g;
     }
 
     pub fn infos(b: *const Buffer) []GlyphInfo {

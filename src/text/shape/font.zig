@@ -107,10 +107,15 @@ pub const Font = struct {
     var_coords: variation.Coords = .{},
     /// 用 gvar 算前进宽度时取轮廓要的临时内存（setVariations 时给）
     var_gpa: ?std.mem.Allocator = null,
+    /// 全局唯一的编号（缓冲区里的缓存按它失效；不用地址，释放后同一地址可能是另一个字体）
+    id: u32 = 0,
+
+    var next_id: std.atomic.Value(u32) = .init(1);
 
     /// 缺表也能整形（同 HarfBuzz）：没有 head 时每 em 按 1000 单位，没有 maxp 时字形数按 hmtx 算，没有 hhea / hmtx 时前进是 0
     pub fn init(data: []const u8, index: u32) sfnt.Error!Font {
         const face = try sfnt.Font.init(data, index);
+        const id = next_id.fetchAdd(1, .monotonic);
         const head = face.table(sfnt.tag("head")) catch null;
         const upem: u16 = blk: {
             const h = head orelse break :blk 1000;
@@ -123,6 +128,7 @@ pub const Font = struct {
         };
         return .{
             .face = face,
+            .id = id,
             .cmap = Cmap.init(&face) catch null,
             .hmtx = metrics.HMetrics.init(&face, num_glyphs) catch null,
             .upem = upem,

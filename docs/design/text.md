@@ -89,19 +89,22 @@ COLR v0 彩色表情；整形结果按文字 + 字重档缓存、存 em 倍数�
 整形速度（`zig build bench-shape -Doptimize=ReleaseFast`，harfrust 的基准数据，逐行整形、缓存计划，20 遍取最快），对照是同机
 `-O2` 编的 HarfBuzz 原版和 harfrust 自己的 `cargo bench`（criterion 中位数）。字形数和 HarfBuzz 逐项一致。
 优化记录：加查找的覆盖摘要（`layout/accel.zig`，同 HarfBuzz 的 hb_set_digest）和展开的子表后快 1.5～6 倍；覆盖表 / 类定义二分时不逐次查边界、
-规则集快速路径先算好后面两个字形的类又快 3～15%（给上下文加按字形的类缓存试过，没有提升）。剖析：
-`vtune -collect hotspots -knob sampling-mode=sw -- bench-shape.exe Roboto`（参数是字体 / 文本名里的一段）。下一步：Roboto 的热点已分散
-（覆盖表二分、跳过字形的循环、摘要判断、迭代器），要做 HarfBuzz 的热子表覆盖 / 类缓存（hb_ot_lookup_cache_t）和按缓冲区摘要整个跳过查找。
+规则集快速路径先算好后面两个字形的类又快 3～15%；按缓冲区摘要整个跳过没有交集的查找（同 HarfBuzz 的
+`accel->digest.may_intersect (c.digest)`，替换出的新字形加进摘要、整形器停顿后重算）、缓冲区里的 cmap 缓存和热子表查询缓存
+（`shape/buffer.zig` 的 `Caches`：256 项直接映射，按字体的全局编号失效；查询缓存现在用在成对调整的覆盖和类上）又快 10～30%。
+缓存放在上下文里每次清空会让短行变慢，所以放在按行复用的缓冲区里。剖析：
+`vtune -collect hotspots -knob sampling-mode=sw -- bench-shape.exe Roboto`（参数是字体 / 文本名里的一段）。还慢在：连字集和上下文规则的逐条尝试、
+跳过字形的迭代器、带边界检查的读数。
 
 | 字体 / 文本 | 我们（ms） | HarfBuzz -O2（ms） | harfrust（ms） |
 |---|---:|---:|---:|
-| Roboto / en-thelittleprince | 35.0 | 8.2 | |
-| Roboto / en-words | 50.7 | 14.8 | |
-| Noto Nastaliq Urdu / fa-thelittleprince | 240.2 | 129.9 | 159.8 |
-| Noto Nastaliq Urdu / fa-words | 272.1 | 164.0 | 201.1 |
-| Noto Sans Devanagari / hi-words | 96.5 | 50.2 | 51.9 |
-| Amiri / fa-thelittleprince | 121.7 | 71.0 | 71.5 |
-| Source Serif Variable / react-dom | 337.7 | 128.6 | 127.9 |
+| Roboto / en-thelittleprince | 27.1 | 8.2 | |
+| Roboto / en-words | 35.4 | 14.8 | |
+| Noto Nastaliq Urdu / fa-thelittleprince | 245.5 | 129.9 | 159.8 |
+| Noto Nastaliq Urdu / fa-words | 267.9 | 164.0 | 201.1 |
+| Noto Sans Devanagari / hi-words | 80.1 | 50.2 | 51.9 |
+| Amiri / fa-thelittleprince | 117.1 | 71.0 | 71.5 |
+| Source Serif Variable / react-dom | 263.4 | 128.6 | 127.9 |
 
 调试和 HarfBuzz 不一致的用例：`zig build test-shape -- --filter <用例里的一段> --trace` 在每个查找后打印缓冲区（`Buffer.trace` 回调）；
 本机没有 hb-shape，对照时把 `C:\code\refs\harfbuzz\src\harfbuzz.cc` 和一个几十行的 C 驱动（`hb_buffer_set_message_func` 打印每个查找前后的缓冲区）

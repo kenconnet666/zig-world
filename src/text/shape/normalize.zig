@@ -50,7 +50,7 @@ const Context = struct {
     hooks: *const Hooks,
 
     fn glyph(c: Context, cp: u21) ?u32 {
-        return c.font.glyph(cp);
+        return c.buf.cachedGlyph(c.font, cp);
     }
 
     /// 输出一个字符（属性拷当前项、重新算 Unicode 属性），不前进
@@ -193,7 +193,7 @@ pub fn normalize(buf: *Buffer, plan: *const Plan, font: *const Font) Allocator.E
             // 字体直接有的字符整段过，遇到没有的停下来逐个处理
             var done: usize = 0;
             for (buf.info[buf.idx..end]) |*i| {
-                const g = font.glyph(@intCast(i.codepoint)) orelse break;
+                const g = buf.cachedGlyph(font, @intCast(i.codepoint)) orelse break;
                 i.setNormalizerGlyph(g);
                 done += 1;
             }
@@ -253,7 +253,7 @@ pub fn normalize(buf: *Buffer, plan: *const Plan, font: *const Font) Allocator.E
         if (cur.isUnicodeMark() and (starter == buf.out_len - 1 or buf.prev().modifiedCombiningClass() < cur.modifiedCombiningClass())) {
             const s = buf.outInfo()[starter];
             if (hooks.compose(plan, font, @intCast(s.codepoint), @intCast(cur.codepoint))) |composed| {
-                if (font.glyph(composed)) |g| {
+                if (buf.cachedGlyph(font, composed)) |g| {
                     try buf.nextGlyph();
                     if (!buf.successful) return;
                     // 合并簇、去掉第二个，改起始字符

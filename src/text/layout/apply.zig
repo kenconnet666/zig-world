@@ -185,6 +185,42 @@ pub const Context = struct {
     last_base: i32 = -1,
     last_base_until: usize = 0,
     match_positions: [max_context_length]u32 = undefined,
+    /// 缓冲区里字形的摘要（只增不减：替换出的新字形加进来），和查找的摘要没有交集就整个跳过这个查找
+    digest: accel.Digest = .full,
+    /// 带缓存的覆盖表查询（缓存在缓冲区里，按字体失效；值是覆盖序号 + 1，0 是不在）
+    pub fn coverageOf(ctx: *Context, cov: []const u8, g: u32) ?u32 {
+        const v = ctx.cached(cov, g, 0) orelse blk: {
+            const r: u32 = if (c.coverage(cov, g)) |i| i + 1 else 0;
+            ctx.store(cov, g, 0, r);
+            break :blk r;
+        };
+        return if (v == 0) null else v - 1;
+    }
+
+    /// 带缓存的类定义查询
+    pub fn classOf(ctx: *Context, cd: []const u8, g: u32) u16 {
+        if (ctx.cached(cd, g, 1)) |v| return @intCast(v);
+        const k = c.classOf(cd, g);
+        ctx.store(cd, g, 1, k);
+        return k;
+    }
+
+    fn slotOf(cache: []const @import("../shape/buffer.zig").Caches.LookupEntry, table: []const u8, g: u32, kind: u1) usize {
+        const key = @intFromPtr(table.ptr) ^ kind;
+        return (g ^ @as(u32, @truncate(key >> 3))) % cache.len;
+    }
+
+    fn cached(ctx: *const Context, table: []const u8, g: u32, kind: u1) ?u32 {
+        const cache = &ctx.buf.caches.lookup;
+        const e = cache[slotOf(cache, table, g, kind)];
+        if (e.table == (@intFromPtr(table.ptr) ^ kind) and e.glyph == g) return e.value;
+        return null;
+    }
+
+    fn store(ctx: *Context, table: []const u8, g: u32, kind: u1, v: u32) void {
+        const cache = &ctx.buf.caches.lookup;
+        cache[slotOf(cache, table, g, kind)] = .{ .table = @intFromPtr(table.ptr) ^ kind, .glyph = g, .value = v };
+    }
 
     pub fn setLookupMask(ctx: *Context, mask: u32) void {
         ctx.lookup_mask = mask;
@@ -273,6 +309,7 @@ pub const Context = struct {
     /// 替换后设字形属性：有 GDEF 用 GDEF 的类别，否则用猜的类别；保留替换 / 连字 / 拆分标志
     fn setGlyphClass(ctx: *Context, glyph: u32, class_guess: u16, ligature: bool, component: bool) void {
         const cur = ctx.buf.cur(0);
+        ctx.digest.add(glyph);
         var props = cur.glyph_props | GlyphProps.substituted;
         if (ligature) {
             props |= GlyphProps.ligated;
@@ -837,21 +874,39 @@ pub fn applyTable(plan: *const Plan, font: *const Font, buf: *Buffer, table: Tab
     const lt = if (table == .gsub) font.gsub else font.gpos;
     var ctx: Context = .{ .table = table, .font = font, .buf = buf, .layout = lt, .gdef = &font.gdef, .direction = buf.direction };
     const lookups = plan.lookups[@intFromEnum(table)].items;
+    const accels = plan.accels[@intFromEnum(table)];
+    ctx.digest = bufferDigest(buf);
+    buf.caches.use(font.id);
     var i: usize = 0;
     for (plan.stages[@intFromEnum(table)].items) |stage| {
         while (i < stage.last_lookup and buf.successful) : (i += 1) {
             const lm = lookups[i];
+            // 缓冲区里没有这个查找可能覆盖的字形：整个跳过（同 HarfBuzz 的 accel->digest.may_intersect (c.digest)）
+            if (!accels[i].digest.mayIntersect(ctx.digest)) {
+                if (buf.trace) |t| t.f(t.ctx, buf, @tagName(table), lm.index);
+                continue;
+            }
             ctx.lookup_index = lm.index;
             ctx.setLookupMask(lm.mask);
             ctx.auto_zwj = lm.auto_zwj;
             ctx.auto_zwnj = lm.auto_zwnj;
             ctx.random = lm.random;
             ctx.per_syllable = lm.per_syllable;
-            try applyString(&ctx, lt.lookup(lm.index), &plan.accels[@intFromEnum(table)][i]);
+            try applyString(&ctx, lt.lookup(lm.index), &accels[i]);
             if (buf.trace) |t| t.f(t.ctx, buf, @tagName(table), lm.index);
         }
-        if (stage.pause) |p| _ = try p(plan, font, buf);
+        if (stage.pause) |p| {
+            _ = try p(plan, font, buf);
+            // 整形器的停顿可能插入字形（虚线圆等）：重算摘要
+            ctx.digest = bufferDigest(buf);
+        }
     }
+}
+
+fn bufferDigest(buf: *const Buffer) accel.Digest {
+    var d: accel.Digest = .{};
+    for (buf.infos()) |info| d.add(info.codepoint);
+    return d;
 }
 
 /// 单独应用一个不在字体里的 GSUB 查找（整形器合成的，如阿拉伯文的回退）；只支持不嵌套的查找类型

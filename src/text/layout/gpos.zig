@@ -196,7 +196,7 @@ fn applySingle(ctx: *Context, st: []const u8) Allocator.Error!bool {
 
 fn applyPair(ctx: *Context, st: []const u8) Allocator.Error!bool {
     const b = ctx.buf;
-    const index = c.coverage(c.off16(st, 2), b.cur(0).codepoint) orelse return false;
+    const index = ctx.coverageOf(c.off16(st, 2), b.cur(0).codepoint) orelse return false;
     const f1 = u16At(st, 4);
     const f2 = u16At(st, 6);
     var it = ctx.iter(false);
@@ -236,8 +236,8 @@ fn applyPair(ctx: *Context, st: []const u8) Allocator.Error!bool {
             at = 2 + r * record_size + 2;
         },
         2 => {
-            const klass1 = c.classOf(c.off16(st, 8), b.cur(0).codepoint);
-            const klass2 = c.classOf(c.off16(st, 10), b.info[pos].codepoint);
+            const klass1 = ctx.classOf(c.off16(st, 8), b.cur(0).codepoint);
+            const klass2 = ctx.classOf(c.off16(st, 10), b.info[pos].codepoint);
             const count1 = u16At(st, 12);
             const count2 = u16At(st, 14);
             if (klass1 >= count1 or klass2 >= count2) {
