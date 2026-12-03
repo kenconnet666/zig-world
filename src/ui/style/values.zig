@@ -103,6 +103,14 @@ pub const light_palette: Palette = .init(.{
     .code_attribute = rgb(0x815e46),
     .code_type = rgb(0x007590),
     .code_comment = rgb(0x60646c),
+    .chart1 = rgb(0x3e63dd),
+    .chart2 = rgb(0x0d9b8a),
+    .chart3 = rgb(0xef5f00),
+    .chart4 = rgb(0xe93d82),
+    .chart5 = rgb(0x6e56cf),
+    .chart6 = rgb(0x0797b9),
+    .chart7 = rgb(0x3e9b4f),
+    .chart8 = rgb(0xab6400),
 });
 
 /// 暗色主题的颜色（vue-tsx-pro dark.ts，Radix Colors 暗色色阶）。中性色调的换法同亮色
@@ -181,6 +189,14 @@ pub const dark_palette: Palette = .init(.{
     .code_attribute = rgb(0xdbb594),
     .code_type = rgb(0x4ccce6),
     .code_comment = rgb(0xb0b4ba),
+    .chart1 = rgb(0x3e63dd),
+    .chart2 = rgb(0x12a594),
+    .chart3 = rgb(0xf76b15),
+    .chart4 = rgb(0xe93d82),
+    .chart5 = rgb(0x6e56cf),
+    .chart6 = rgb(0x00a2c7),
+    .chart7 = rgb(0x46a758),
+    .chart8 = rgb(0xffc53d),
 });
 
 /// 亮 / 暗：主题以哪一套为底（颜色和阴影不同，尺寸一样）

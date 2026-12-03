@@ -245,6 +245,15 @@ pub const Color = enum(u8) {
     code_type,
     code_comment,
     code_attribute,
+    // 图表的系列色（vue-tsx-pro 的 chart1～chart8）：系列默认按顺序取，第一个同品牌色
+    chart1,
+    chart2,
+    chart3,
+    chart4,
+    chart5,
+    chart6,
+    chart7,
+    chart8,
 };
 
 /// help 是带问号的箭头（缩写：停上去看全称）；move 是四向箭头（拖动对话框的标题栏）；
