@@ -85,6 +85,8 @@ pub fn demo(g: *kit.Gui) void {
             },
             .active = &current,
             .render_cell = cell,
+            .density = .compact,
+            // 行里有小号链接按钮：按钮高加上下内边距（同对面 32.3）
             .row_height = 32,
         });
         if (current) |i| if (!s.open or i != s.active) {

@@ -96,13 +96,25 @@ pub fn Sort(comptime Row: type) type {
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
         .root = .{ .layout = .{ .direction = .column, .min_width = .none, .overflow = .scroll_x }, .look = .{ .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .md } }, .a11y = .{ .role = .grid } },
-        .header = .{ .layout = .{ .direction = .row }, .look = .{ .background = .surface_alt }, .text = .{ .weight = .semibold }, .a11y = .{ .role = .row } },
-        .header_cell = .{ .layout = .{ .padding = .{ .x = .sm }, .min_height = .control }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .role = .columnheader } },
+        .header = .{ .layout = .{ .direction = .row }, .a11y = .{ .role = .row } },
+        // 同静态 Table 和对面 tablePartStyles.headerCell：浅底、次要色、字号 sm、字重 medium、左右 md、底边一条边框色的线；上下内边距按密度
+        .header_cell = .{
+            .layout = .{ .padding = .{ .x = .md } },
+            .look = .{ .background = .fill, .foreground = .text_muted, .border = .{ .width = .xxs, .color = .border, .sides = .bottom } },
+            .text = .{ .size = .sm, .weight = .medium, .wrap = .off, .truncate = .on },
+            .a11y = .{ .role = .columnheader },
+        },
         .body = .{ .layout = .{ .direction = .column, .min_height = .none, .overflow = .scroll_y } },
         .spacer_before = spacer,
         .spacer_after = spacer,
         .row = .{ .layout = .{ .direction = .row }, .a11y = .{ .role = .row }, .states = .{ .hover = .{ .background = .fill_hover } } },
-        .cell = .{ .layout = .{ .padding = .{ .x = .sm } }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .role = .cell } },
+        // 同对面 tablePartStyles.cell：左右 md、底边一条淡线、数字等宽（金额、数量、日期上下对齐）
+        .cell = .{
+            .layout = .{ .padding = .{ .x = .md }, .justify = .center },
+            .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } },
+            .text = .{ .wrap = .off, .truncate = .on, .tabular = .on },
+            .a11y = .{ .role = .cell },
+        },
         .cell_text = .{ .layout = .{ .min_width = .none }, .text = .{ .wrap = .off, .truncate = .on }, .a11y = .{ .hidden = .on } },
         // 主从视图里正在看的一行：起始边一条 3px 的强调色竖线（同对面 activeEdge 的 inset 3px 阴影，不占排版）
         .active_edge = .{
@@ -166,6 +178,8 @@ pub fn Table(comptime Row: type) type {
             sort: ?*Sort(Row) = null,
             filters: ?*FilterState(Row) = null,
             filter_match: ?*const fn (*const Row, std.meta.FieldEnum(Row), []const []const u8) ?bool = null,
+            /// 密度：表头格的上下内边距和默认行高；compact 时字号也小一档（同静态 Table）
+            density: ?@import("table.zig").Density = null,
             row_height: ?f32 = null,
             viewport: ?f32 = null,
             data_version: ?u64 = null,
@@ -185,7 +199,8 @@ pub fn Table(comptime Row: type) type {
             .filter_match = "自定义每列的匹配，返回 null 时采用该列默认规则",
             .resizable = "列标题的结束边可以拖动或用左右键调宽，双击恢复列定义",
             .column_widths = "按字段保存用户调整后的逻辑像素宽度；不传时由组件保存",
-            .row_height = "定高虚拟行的逻辑像素高度，默认 28",
+            .density = "密度：compact 紧凑（字号小一档）、standard 标准（默认）、comfortable 宽松；定表头的上下内边距和默认行高",
+            .row_height = "定高虚拟行的逻辑像素高度；默认按密度：紧凑 27、标准 36、宽松 43（一行文字加上下内边距和底线）",
             .viewport = "表体最大可见高度，逻辑像素，默认 560",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
             .active = "主从视图里正在看的一行（rows 里的下标）：整行品牌色浅底、起始边一条竖线、读屏念当前项；点一行就把它设成这一行（打开详情抽屉），只是鼠标的捷径：行里要有键盘能到的入口",
@@ -254,8 +269,21 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     if (editable) edit.bind(g, el.id(), rows, columns);
     var filters = m.filters;
     const sort = m.sort orelse g.state(Sort(Row), el.id(), .{});
-    const size = m.row_height orelse 28;
-    const row_height = if (std.math.isFinite(size) and size > 0) size else 28;
+    const density = m.density orelse .standard;
+    const default_height: f32 = switch (density) {
+        .compact => 27,
+        .standard => 36,
+        .comfortable => 43,
+    };
+    const size = m.row_height orelse default_height;
+    const row_height = if (std.math.isFinite(size) and size > 0) size else default_height;
+    // 紧凑时字号小一档（同静态 Table）；表头格的上下内边距按密度
+    if (density == .compact) el.patchRoot(&.{ .text = .{ .size = .sm } });
+    const header_pad: ui.Space = switch (density) {
+        .compact => .xs,
+        .standard => .sm,
+        .comfortable => .md,
+    };
     const viewport = @max(0, m.viewport orelse 560);
     el.patchRoot(&.{ .a11y = .{ .label = label, .role = if (editable) .grid else .table } });
 
@@ -267,6 +295,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
             const mark: []const u8 = if (sort.by == f) (if (sort.descending) " ↓" else " ↑") else "";
             const title = if (mark.len == 0) col.title else g.fmt("{s}{s}", .{ col.title, mark });
             var div = columnSize(@FieldType(Row, name), col);
+            div.layout.padding.y = header_pad;
             if (col.sortable) {
                 div.input = .{ .focusable = .on, .cursor = .pointer };
                 div.states = .{ .hover = .{ .background = .fill_hover }, .focus = .{ .ring = .accent } };

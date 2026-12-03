@@ -203,7 +203,7 @@ pub fn button(g: *kit.Gui, owner: anytype, comptime Row: type, comptime f: std.m
     }
     const name = g.tf(.table_filter_column, &.{col.title});
     const active = state.get(f).len > 0;
-    const trig = g.key(1).iconButton(if (active) g.tf(.table_filter_active, &.{col.title}) else name, &kit.lucide.funnel, owner.sub(.filter_trigger, .{ .size = .xs, .variant = .ghost, .tone = if (active) .accent else .neutral }));
+    const trig = g.key(1).iconButton(if (active) g.tf(.table_filter_active, &.{col.title}) else name, &kit.lucide.funnel, owner.sub(.filter_trigger, .{ .size = .xs, .variant = .ghost, .tone = if (active) .accent else .neutral, .layout = .{ .shrink = .off }, .raw = .{ .margin_px = .{ -3, 0, -3, 0 } } }));
     const pop = g.popover(trig, &s.open, owner.sub(.filter_panel, .{ .placement = .bottom_end, .label = name })) orelse return;
     defer pop.end();
     const panel = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm }, .raw = .{ .min_width_px = 192 } });
