@@ -342,34 +342,19 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
     } else if (n_sel > 0 and indexOfValue(T, items, sel.at(0)) != null) {
         el.leaf(.value, items[indexOfValue(T, items, sel.at(0)).?].label);
     } else el.leafWith(.value, m.placeholder orelse g.t(.select_placeholder), &.{ .look = .{ .foreground = .text_muted } });
-    s.clear = 0;
-    if (Sel.optional and (m.clearable orelse false) and sel.count() > 0 and !locked) {
-        s.clear = g.clearButton(el.sub(.clear, .{ .size = .sm, .radius = .full })).id;
-        if (in.hovered == s.clear) el.node().flags.hovered = true;
-    }
-    el.vectorLeaf(.chevron, if (s.open) &kit.lucide.chevron_up else &kit.lucide.chevron_down, null);
+    trailing(g, el, &s.clear, Sel.optional and (m.clearable orelse false) and sel.count() > 0 and !locked, s.open);
 
     // ─── 弹层 ───
     if (s.open) {
-        // 固定的 key：触发框里的孩子（标签、清空按钮）数量变了，弹层和选项的 id 也不变（按下、松开要落在同一个 id 上）
-        _ = g.core.key(0x9A4E);
-        const panel = el.child(.panel, label);
+        const panel = placement.openDropdown(g, el, label, r.id);
         defer panel.close();
-        placement.fitDropdown(g, panel, r.id);
         if (g.core.takeEscape(panel.id())) {
             s.open = false;
             g.core.requestFocus(r.id);
         }
         if (searchable) {
-            _ = g.core.key(0x5EA);
-            const header = panel.child(.header, "");
+            const header = searchHeader(g, panel, &s.focus_search);
             defer header.close();
-            // 搜索词只用于筛选选项，外层字段的必填和错误属于选择值。
-            g.core.provide(field_mod.State, .{});
-            if (s.focus_search) {
-                g.core.focusFirstIn(header.id());
-                s.focus_search = false;
-            }
             const sr = g.searchField(&s.search, panel.sub(.search, .{ .variant = .soft }));
             if (sr.changed) {
                 order = displayOrder(T, a, items, s.search.items);
@@ -377,18 +362,8 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
                 s.reveal = true;
             }
         }
-        // 列表是嵌在弹层里的 Listbox（同对面：下拉列表和 Listbox 是同一个列表，主题里改 listbox 两处一起变）：
-        // 不自己限高（弹层限）、不接焦点（焦点在触发框上）
-        _ = g.core.key(0x115);
-        const lm = g.resolve(listbox, .{});
-        const list = g.open(listbox, label, &lm, g.recipeParts(@TypeOf(listbox.recipe), &listbox.recipe, .{}));
+        const list = listbox.embedded(g, label);
         defer list.close();
-        list.patchRoot(&.{
-            .layout = .{ .grow = .on, .min_height = .none },
-            .input = .{ .focusable = .off, .focus_on_press = .off },
-            .a11y = .{ .label = label },
-            .raw = .{ .max_height_px = 1e6 },
-        });
         s.list = list.id();
         if (order.len == 0) {
             const msg = if (s.search.items.len > 0) g.t(.select_no_match) else m.empty orelse g.t(.empty);
@@ -483,6 +458,30 @@ pub const TagRow = struct {
         return @max(k, 1);
     }
 };
+
+/// 触发框末尾（Select、TreeSelect 共用；el 的组件要有 clear、chevron 两个部件）：能清空时一个圆形清空按钮
+/// （指针停在它上面时触发框也算悬停），再是展开 / 收起的箭头。clear 记下清空按钮的 id（没有是 0）
+pub fn trailing(g: *Gui, el: anytype, clear: *u64, show_clear: bool, open: bool) void {
+    clear.* = 0;
+    if (show_clear) {
+        clear.* = g.clearButton(el.sub(.clear, .{ .size = .sm, .radius = .full })).id;
+        if (g.input().hovered == clear.*) el.node().flags.hovered = true;
+    }
+    el.vectorLeaf(.chevron, if (open) &kit.lucide.chevron_up else &kit.lucide.chevron_down, null);
+}
+
+/// 下拉面板顶上放搜索框的那一行（Select、TreeSelect 共用；panel 的组件要有 header 部件）：搜索词只筛选选项，
+/// 外层字段的必填和错误属于选择值、不传进来；focus 为真时（刚打开）把焦点移进搜索框。返回打开着的一行：`defer header.close()`
+pub fn searchHeader(g: *Gui, panel: anytype, focus: *bool) @TypeOf(panel) {
+    _ = g.core.key(0x5EA);
+    const header = panel.child(.header, "");
+    g.core.provide(field_mod.State, .{});
+    if (focus.*) {
+        g.core.focusFirstIn(header.id());
+        focus.* = false;
+    }
+    return header;
+}
 
 /// 一个已选标签：文字、稳定的 key（算标签的 id）、调用方自己的序号（移除时按它找）
 pub const TagItem = struct { label: []const u8, key: u64, at: usize = 0 };

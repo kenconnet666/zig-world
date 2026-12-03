@@ -376,16 +376,11 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
 
     // ─── 建议 ───
     if (shown) {
-        _ = g.core.key(0x9A4E);
-        const panel = el.child(.panel, label);
+        const panel = placement.openDropdown(g, el, label, root.id);
         defer panel.close();
-        placement.fitDropdown(g, panel, root.id);
         if (g.core.takeEscape(panel.id())) s.open = false;
-        _ = g.core.key(0x115);
-        const lm = g.resolve(listbox, .{});
-        const list = g.open(listbox, label, &lm, g.recipeParts(@TypeOf(listbox.recipe), &listbox.recipe, .{}));
+        const list = listbox.embedded(g, label);
         defer list.close();
-        list.patchRoot(&.{ .layout = .{ .grow = .on, .min_height = .none }, .input = .{ .focusable = .off, .focus_on_press = .off }, .a11y = .{ .label = label }, .raw = .{ .max_height_px = 1e6 } });
         if (m.loading orelse false) {
             kit.skeleton.listRows(g, 3, 10.5);
         } else if (order.len == 0) {

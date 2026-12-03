@@ -124,6 +124,21 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
+/// 嵌在下拉面板里的列表（Select、Combobox、TagsInput；同对面，下拉列表和 Listbox 是同一个列表，主题里改 listbox 两处一起变）：
+/// 不自己限高（面板限）、不接焦点（焦点在触发框或输入框上）。返回打开着的列表：`defer list.close()`
+pub fn embedded(g: *Gui, label: []const u8) ui.El(Component) {
+    _ = g.core.key(0x115);
+    const lm = g.resolve(Component, .{});
+    const list = g.open(Component, label, &lm, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    list.patchRoot(&.{
+        .layout = .{ .grow = .on, .min_height = .none },
+        .input = .{ .focusable = .off, .focus_on_press = .off },
+        .a11y = .{ .label = label },
+        .raw = .{ .max_height_px = 1e6 },
+    });
+    return list;
+}
+
 /// 一项选项的行：图标、名称与说明、已选的勾（Select 的下拉列表也用）。返回打开着的行（调用方 close）；
 /// content 为 false 时不建默认内容（调用方在行里自己写）
 pub fn optionRow(list: ui.El(Component), comptime T: type, it: Option(T), selected: bool, active: bool, content: bool) ui.El(Component) {

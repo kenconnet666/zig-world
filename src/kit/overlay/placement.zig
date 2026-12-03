@@ -26,6 +26,15 @@ pub fn fitDropdown(g: *Gui, panel: anytype, anchor: u64) void {
     panel.patchRoot(&.{ .raw = .{ .min_width_px = rect[2] / md.scale, .max_height_px = if (std.math.isFinite(room)) @max(room / md.scale, 80) else null } });
 }
 
+/// 打开下拉面板（Select、TreeSelect、Combobox、TagsInput；el 的组件要有 panel 部件）：固定的 key（触发框里的孩子——标签、
+/// 清空按钮——数量变了，面板和选项的 id 也不变，按下、松开落在同一个 id 上），再按触发框限宽限高（fitDropdown）。`defer panel.close()`
+pub fn openDropdown(g: *Gui, el: anytype, label: []const u8, anchor: u64) @TypeOf(el) {
+    _ = g.core.key(0x9A4E);
+    const panel = el.child(.panel, label);
+    fitDropdown(g, panel, anchor);
+    return panel;
+}
+
 /// 浮层的最大高度限制在视口剩余的空间里（同 vue-tsx-pro anchorFloating 的 fitHeight；菜单、弹出框用，浮层自己设滚动）：
 /// 上下弹出时取锚点上下更宽裕的一侧，左右弹出（侧向子菜单）可用整个视口高度。已经写了 em 或档位上限的不动
 pub fn fitHeight(g: *Gui, el: anytype, anchor: u64) void {

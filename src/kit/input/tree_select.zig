@@ -464,33 +464,19 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
     } else if (shown.items.len > 0) {
         el.leaf(.value, shown.items[0].label);
     } else el.leafWith(.value, m.placeholder orelse g.t(.select_placeholder), &.{ .look = .{ .foreground = .text_muted } });
-    s.clear = 0;
-    if ((m.clearable orelse false) and shown.items.len > 0 and !locked) {
-        s.clear = g.clearButton(el.sub(.clear, .{ .size = .sm, .radius = .full })).id;
-        if (in.hovered == s.clear) el.node().flags.hovered = true;
-    }
-    el.vectorLeaf(.chevron, if (s.open) &kit.lucide.chevron_up else &kit.lucide.chevron_down, null);
+    select_mod.trailing(g, el, &s.clear, (m.clearable orelse false) and shown.items.len > 0 and !locked, s.open);
 
     // ─── 弹层 ───
     if (s.open) {
-        _ = g.core.key(0x9A4E);
-        const panel = el.child(.panel, label);
+        const panel = placement.openDropdown(g, el, label, r.id);
         defer panel.close();
-        placement.fitDropdown(g, panel, r.id);
         if (g.core.takeEscape(panel.id())) {
             s.open = false;
             g.core.requestFocus(r.id);
         }
         if (searchable) {
-            _ = g.core.key(0x5EA);
-            const header = panel.child(.header, "");
+            const header = select_mod.searchHeader(g, panel, &s.focus_search);
             defer header.close();
-            // 搜索词只用于筛选选项，外层字段的必填和错误属于选择值。
-            g.core.provide(field_mod.State, .{});
-            if (s.focus_search) {
-                g.core.focusFirstIn(header.id());
-                s.focus_search = false;
-            }
             if (g.searchField(text, panel.sub(.search, .{ .variant = .soft })).changed) res.text_changed = true;
             g.core.tabLeavesPopup(header.index, panel.index, el.index);
             // 搜索框里 ↓ 进到树
