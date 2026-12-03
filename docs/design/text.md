@@ -1,14 +1,11 @@
 # 文字（Z4）方案
 
-用户 2026-11-30 定：
-- Unicode 数据：同意下载 UCD（待定 2 的 A）。
-- 整形：看过候选库的对比后，用户定**移植 harfrust**（待定 1 的 A）。
-  用户 2026-12-02 定：组件库这轮修正整理之后就做（先于剩下的组件），**一次移完整个 harfrust**（全部整形器、AAT、可变字体）
-  并做双向（UAX #9）和换行（UAX #14）；harfrust 的测试（HarfBuzz 的整形用例）整个移过来当验收。做完换掉 `ui/simple_text.zig`。
-  用户 2026-12-02 定：**不机械照搬**，按能力筛选、选合适的方式自己做出同样的功能（结果和 HarfBuzz 用例一致即可，结构、数据布局按我们自己的 `src/text` 和 Zig 的长处来）。
-
-plan.md Z4 原定：OpenType 解析自己写（参考 fontations）；整形移植 kb_text_shape；Unicode 数据从 UCD 生成 Zig 表。
-动手前核对本机资源（2026-11-30）发现两处要用户定。
+用户定：
+- Unicode 数据用 UCD（2026-11-30）：完整的 UCD 18.0.0 在 `C:\code\refs\unicode-ucd\ucd`（含 LineBreakTest、BidiTest、BidiCharacterTest、NormalizationTest），用到的文件复制进 `third_party/unicode`、由 `zig build gen-unicode` 生成 Zig 表。
+- 整形移植 harfrust（2026-11-30，候选对比见下文「为什么是 harfrust」）。
+  2026-12-02 定：组件库这轮修正整理之后就做（先于剩下的组件），**一次做完整个 harfrust 的能力**（全部整形器、AAT、可变字体）并做双向（UAX #9）和换行（UAX #14），
+  HarfBuzz 的整形用例整个移过来当验收，做完换掉 `ui/simple_text.zig`。
+  同日定：**不机械照搬**，按能力筛选、选合适的方式自己做出同样的功能（结果和 HarfBuzz 用例一致即可，结构和数据布局按我们自己的 `src/text` 与 Zig 的长处来）。
 
 ## 已接入的字素分段
 
@@ -16,46 +13,42 @@ plan.md Z4 原定：OpenType 解析自己写（参考 fontations）；整形移�
 
 界面文字叶子的 `text.truncate = .on` 按单行量尺寸，绘制时在字素簇边界保留放得下的最长前缀，再绘制省略号并按内容盒裁剪。读屏快照保留原文，可编辑文字保留光标定位。完整整形、双向排版和多行截断仍待实现。
 
-## 本机已有的
+## 整形：做法和取舍
 
-| 东西 | 位置 | 许可 | 说明 |
-|---|---|---|---|
-| harfrust 0.15.0 | `%USERPROFILE%\.cargo\registry\src\…\harfrust-0.15.0` | MIT | HarfBuzz 整形的 Rust 移植，3.86 万行；表解析用 read-fonts |
-| read-fonts 0.46 / skrifa 0.49（fontations） | 同上；`C:\code\refs\fontations` | MIT / Apache-2.0 | OpenType 表解析、轮廓、度量 |
-| unicode-segmentation 1.13 | 同上 | MIT / Apache-2.0 | 字素 / 词 / 句分段，表由 UCD 生成 |
-| UCD 18.0.0（不全） | `C:\code\refs\jdk\src\java.base\share\data\unicodedata` | Unicode | 有 UnicodeData、Scripts、GraphemeBreakProperty、emoji-data、DerivedCoreProperties；**没有 LineBreak、EastAsianWidth、WordBreakProperty、BidiBrackets、DerivedBidiClass 和换行测试** |
-| kb_text_shape | 没有 | 待核对 | 要从网上克隆 |
+### 验收
 
-## 待定 1：整形移植哪个
+HarfBuzz 的整形用例（`C:\code\refs\harfbuzz\test\shape\data`：in-house、aots、text-rendering-tests 三组，321 个文件、7126 条，字体约 7 MB）
+连同字体复制进 `third_party/harfbuzz-shape-tests`（记上游版本）。每条是「字体;选项;码点;期望」，期望是 hb-shape 的序列化输出
+（`[字形名=簇@x偏移,y偏移+前进|…]`，选项决定显示哪些字段）。`zig build test-shape` 逐条跑、按组报通过数，没过的列出原因；
+每个阶段提交时记下通过数，目标是全部通过（harfrust 自己的已知差异见它的 HARFBUZZ.md，遇到时逐条核对 HarfBuzz 的行为）。
 
-### 候选库对比（2026-11-30 克隆到 `C:\code\refs` 看过）
+### 能力取舍（自己定的）
 
-| 库 | 语言 / 规模 | 许可 | 覆盖 | 测试 | 维护 | 移植成 Zig |
-|---|---|---|---|---|---|---|
-| HarfBuzz（`refs/harfbuzz`） | C++，src 19 万行（含子集化、绘制、CFF……） | Old MIT | 标准：全部文字、30 个整形器文件、AAT（morx/kerx）、可变字体、Graphite | 7260 条整形用例（`test/shape/data`），所有人的对照基准 | 很活跃 | 不移：C++ 模板重、量最大；当对照（编 C++ 比结果，和 Jolt 的做法一样） |
-| harfrust（`refs/harfrust`） | Rust，4.6 万行 | MIT | 对齐 HarfBuzz 15.2.0：全部 OpenType 整形器、AAT、可变字体；不做 Graphite | 7022 个测试（HarfBuzz 的整形用例移过来的），少数已知差异记在 HARFBUZZ.md | Google Fonts 主导，很活跃 | 量大；表解析靠 read-fonts，要并进我们自己的 `src/text`；测试可以整个移过来当验收 |
-| rustybuzz（`refs/rustybuzz`） | Rust，2.6 万行 | MIT | 较旧的 HarfBuzz，自带 ttf-parser | 移了 HarfBuzz 的用例 | 2026-07 之后少了，已被 harfrust 取代 | 不选 |
-| kb_text_shape（`refs/kb`） | C 单文件，3 万行（v2.33） | zlib | 整形器：默认、阿拉伯、韩文、希伯来、印度系、高棉、缅甸、藏文、USE；可变字体的 GSUB/GPOS 变体；**没有 AAT**；**自带分段**（双向、换行、脚本、词、字素，表内置） | 没有自己的测试集，注释里说对着 HarfBuzz 的用例调过 | 一个人，活跃（最近 2026-11-29） | 最好移：C → Zig 基本是直译；作者声明不保证安全（不要喂不可信的字体），我们只用系统字体 |
-| swash（`refs/swash`） | Rust，2.5 万行（整形 4500 行） | MIT / Apache-2.0 | 基础整形 + 阿拉伯连写 + USE 处理复杂文字（没有单独的印度系等整形器）；还有字形缩放和光栅化 | 少 | 一般 | 不选：复杂文字不如上面几个全 |
-| allsorts（`refs/allsorts`） | Rust，5.4 万行（含子集化、CFF） | Apache-2.0 | 多数文字的整形，Prince XML 在用 | 有，和 HarfBuzz 用例对照得少 | 2026-05 之后少了 | 不选 |
+做：OpenType 布局（GDEF、GSUB、GPOS 全部查找类型、上下文与链式上下文、扩展查找、特性变体、ItemVariationStore 的设备表）、
+特性规划（脚本 / 语言标签映射、默认特性、用户特性与范围、掩码）、Unicode 归一化（分解、组合、按 CCC 重排）、
+全部整形器（默认、阿拉伯含回退与 PUA、希伯来、韩文、泰文、印度系、高棉、缅甸、USE、元音约束）、回退的标记定位与 `kern` 表、
+AAT（morx、kerx、kern、trak）、可变字体、簇级别与缓冲区标志、hb-shape 的输出格式（测试用）。
 
-结论：真正可选的是 **harfrust**（最全、和 HarfBuzz 等价、有 7000 条对照用例、量大）和 **kb_text_shape**（量小一半、直译快、顺带解决双向和换行、没有 AAT、没有现成测试集）。
-AAT 只在 macOS 的字体里常见，这台机器只用 Windows 系统字体，用不到。两种都拿 HarfBuzz 的 7260 条用例当验收（对 kb 的移植要自己接这套用例）。
+不做：WASM 整形器、Graphite（harfrust 本来也没有）、C 接口、跟踪输出（tracing）、可替换的字体函数（字形前进、名字直接取我们自己的
+`src/text` 解析）。AAT 只在 macOS 字体里常见，放在最后一个整形阶段做。
 
-- **A. 移植 harfrust（推荐）**：本机就有、MIT、HarfBuzz 级别（所有文字、AAT、USE 等）。分步移植：先通用 OpenType 路径（GSUB / GPOS 查找、默认整形器、标记定位）——中文、拉丁、符号、表情都够；阿拉伯、印度系等复杂整形器后补。表解析一并参考 read-fonts（它本来就用）。代价：量大，全移完约 3 万行 Zig。
-- **B. 按原计划移植 kb_text_shape**：单文件 C、体量小，但要联网克隆、许可待核对，成熟度不如 HarfBuzz 系。
-- **C. 先自己写最小整形**（cmap + GSUB 连字 / ccmp + GPOS 字距 / 标记），复杂文字以后再移植 A 或 B。最快出结果，但等于写一套以后要扔的。
+结构按我们自己的来：`src/text/shape/`（缓冲区、计划、各整形器）和 `src/text/layout/`（GDEF / GSUB / GPOS 的表结构，按需读、不预先展开）；
+表直接在字体映射的字节上读（同现有 `src/text` 的 cmap、glyf），不建对象树；整形器的音节状态机按 HarfBuzz 的 Ragel 规格自己写成编译期生成的表。
+Unicode 属性（一般类别、组合类、脚本、连写类型、印度系与 USE 类别、镜像、分解与组合）由 `gen-unicode` 生成，和字素表同一套两级表。
 
-## 待定 2：Unicode 数据从哪来
+### 阶段
 
-换行（UAX #14）、东亚宽度、词分段、双向（UAX #9）要的 LineBreak.txt、EastAsianWidth.txt、WordBreakProperty.txt、
-DerivedBidiClass.txt、BidiBrackets.txt、BidiMirroring.txt 和对应的测试文件本机没有文本版。
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| T1 | 用例和字体进仓库、`test-shape` 跑起来；hb-shape 输出格式；字形名（post 表、CFF 的 charset）、hmtx / vmtx 前进 | 每条用例都能跑出结果（不支持的报原因） |
+| T2 | 缓冲区、Unicode 属性表、归一化、GDEF / GSUB / GPOS 全部查找、特性规划、默认整形器、可变字体、回退标记定位与 kern | 默认整形器的用例全过 |
+| T3 | 复杂整形器（阿拉伯、希伯来、韩文、泰文、印度系、高棉、缅甸、USE、元音约束） | 对应用例全过 |
+| T4 | AAT（morx、kerx、kern、trak） | 全部 7126 条用例通过 |
+| T5 | 双向（UAX #9）、换行（UAX #14）、按脚本 / 方向 / 回退字体切分文字 | BidiTest、BidiCharacterTest、LineBreakTest 全过 |
+| T6 | 接进界面换掉 simple_text；量性能（和 harfrust 的 hr-shape 比同一批文本）和文档站像素对照 | 文档站对照不比现在差、整形速度有数字 |
 
-- **A. 下载 UCD（推荐）**：从 unicode.org 下载 `UCD.zip`（Unicode 18.0.0，约 7 MB，Unicode 许可），解出要用的 txt 进
-  `third_party/unicode`，`tools/gen/unicode` 生成 Zig 表。要用户同意下载。
-- **B. 只用本机的**：JDK 的 UCD 加 unicode-segmentation 的表；换行和双向先自己按规则近似，没有官方测试文件对照。不推荐。
+## 为什么是 harfrust
 
-## 不用等的
-
-不论上面怎么定都要做、可以先做的：OpenType 表解析（cmap、hmtx / hhea、name、OS/2、glyf / loca、CFF、GSUB / GPOS 的表结构），
-从注册表读系统字体名 → 文件、按回退链逐字查 cmap 选字体。参考 read-fonts。
+2026-11-30 克隆到 `C:\code\refs` 对比过 HarfBuzz（C++ 19 万行，当对照不移）、harfrust（Rust 4.6 万行，对齐 HarfBuzz 15.2.0，移了 7022 个 HarfBuzz 用例）、
+rustybuzz（已被 harfrust 取代）、kb_text_shape（C 单文件，没有 AAT、没有现成测试集）、swash、allsorts（复杂文字不全或少维护）。
+harfrust 能力最全、和 HarfBuzz 等价、有现成的对照用例，用户选了它。

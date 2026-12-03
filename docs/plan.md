@@ -168,7 +168,7 @@ Slang 着色器放在用它的组件旁边（如 `src/gfx2d/canvas.slang`），�
 - Unicode：扩展字素簇已按 Unicode 18.0.0 实现，`gen-unicode` 从 `third_party/unicode` 生成查询表，853 条官方边界用例通过。词分段、换行（UAX #14）和双向（UAX #9）仍待实现。
 - 字体：只用系统字体（用户定）。从注册表 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`（和用户字体目录）读字体名 → 文件，按 environment.md 的回退链逐字查 cmap 选字体；链在主题 jsonc 里可改，缺的字体跳过并记日志。
 - 文字缓存：`TextId`（内容哈希 + 字体 + 字号）→ 整形和排版结果，按"多少帧没用到"淘汰。
-- 验收：和 Rust 版（parley）对同一批文本比换行位置和字形；一万行文字排版有数字。
+- 验收：HarfBuzz 的 7126 条整形用例全过（`zig build test-shape`）、UCD 的 BidiTest / BidiCharacterTest / LineBreakTest 全过；一万行文字排版有数字。阶段 T1～T6 见 [design/text.md](design/text.md)。
 - 用户定：整形移植 harfrust、下载 UCD（已下到 `C:\code\refs\unicode-ucd`），见 [design/text.md](design/text.md)。
 - [x] OpenType 解析第一批（`src/text/`）：sfnt 目录和字体集（.ttc）、head / hhea / maxp / hmtx / OS/2 / post 度量（USE_TYPO_METRICS）、name、cmap（格式 4 / 12 / 14）、glyf 轮廓（简单 + 复合）。Segoe UI、Consolas、Arial、微软雅黑、Segoe UI Emoji 每个字形都解得出来。
 - [x] 系统字体列表（`platform.systemFonts`，注册表 HKLM + HKCU）；字体库（用到才映射文件、字体集按族名挑）和回退链选字（表情样式先问表情字体）；界面和等宽两条默认链。
