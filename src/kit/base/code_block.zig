@@ -1,7 +1,15 @@
-//! 代码块：等宽字体、语法高亮、长行横向滚动、右上角的复制按钮。对照 vue-tsx-pro base/CodeBlock。
+//! 代码块：等宽字体、语法高亮、长行横向滚动（或自动换行）、复制按钮、标题栏、行号、强调行和 diff 行、长代码折叠。
+//! 对照 vue-tsx-pro base/CodeBlock。
 //!
 //!   g.codeBlock(source, .{ .lang = .zig });
 //!   g.codeBlock("zig build test", .{ .copyable = false });
+//!   g.codeBlock(source, .{ .lang = .typescript, .title = "main.ts", .line_numbers = true, .highlight_lines = "2,4-5", .max_lines = 20 });
+//!   g.codeBlock(patch, .{ .added_lines = "3", .removed_lines = "2" });
+//!
+//! 外观同对面：淡边框面板；标题栏（通常是文件名）至少一个控件高、左 lg 右 xs、下边框、surface_alt 底、次要色等宽 0.86 倍字号，
+//! 标题放不下时省略，有标题时复制按钮在标题栏里；代码 0.9 倍字号、上下 md、每行左右 lg；行号注释色、右对齐、至少两个字宽、右边空 lg；
+//! 强调的行 fill 底、新增的行 code_inserted、删除的行 code_deleted（行号写法 "2,4-5"，从 1 起）；
+//! 超过 max_lines 行时折叠，底下一条“展开全部 / 收起”的按钮（上边框、surface_alt 底、箭头展开时翻转）。
 //!
 //! 高亮：Zig 用标准库的 `std.zig.Tokenizer` 分词（和编译器同一个词法），颜色同 vue-tsx-pro 的 code* token：
 //! 关键字、字符串、数字和常量（true / false / null / undefined）、函数名（后面跟括号的标识符、@内建函数）、
@@ -10,9 +18,9 @@
 //! 分词器也给 CodeEditor（input/code_editor.zig）用。
 //! 一行是一排，相邻同色的词合成一段；代码只在内容变了时重新分词（按内容散列缓存在状态里）。
 //!
-//! 和 vue-tsx-pro 的不同：高亮器内置（Zig、纯文本两种，桌面上没有 Shiki），同步出结果。
-//! 没做（记下，用到时做）：标题栏（文件名）、行号、强调行和 diff 行、超过 maxLines 折叠、自动换行；
-//! 有复制按钮时右边留的位置是 xxl（对面是 md + 一个控件宽）。
+//! 和 vue-tsx-pro 的不同：高亮器内置（Zig、TypeScript、JSON、纯文本，桌面上没有 Shiki），同步出结果；总是按行建节点；
+//! 自动换行时换出来的行缩在行号右边（对面折到行号下面）。
+//! 未做：横向滚动时短行的底色只到视口宽（对面 code 是 inline-block min-width 100%）、有复制按钮时右边留的是 xxl（对面 md + 一个控件宽）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -20,10 +28,20 @@ const copy_button = @import("copy_button.zig");
 
 pub const Part = enum {
     root,
+    /// 标题栏和里面的标题
+    header,
+    title,
     body,
     pre,
+    /// 一行：行号 + 代码段落（里面是各个同色的段）
     line,
+    number,
+    code,
     seg,
+    /// 展开 / 收起长代码的按钮和它的箭头
+    expand,
+    expand_label,
+    expand_icon,
     pub const component = "code_block";
 };
 
@@ -31,21 +49,43 @@ pub const Part = enum {
 pub const Lang = enum { plain, zig, typescript, json };
 pub const Flush = enum { off, on };
 
-pub const Look = struct { flush: Flush = .off };
+pub const Look = struct { flush: Flush = .off, wrap: bool = false };
 
 pub const Own = struct {
     lang: ?Lang = null,
-    /// 右上角的复制按钮（默认有）
+    /// 复制按钮（默认有）：右上角，有标题时在标题栏里
     copyable: ?bool = null,
     /// 嵌在已经有外框的容器里（示例卡片、标签页）：去掉自己的边框、圆角和底色
     flush: ?bool = null,
+    /// 标题栏（通常是文件名）
+    title: ?[]const u8 = null,
+    line_numbers: ?bool = null,
+    /// 长行自动换行（不横向滚动）
+    wrap: ?bool = null,
+    /// 超过这么多行时折叠，底下的按钮展开
+    max_lines: ?u32 = null,
+    /// 强调的行："2,4-5"（从 1 起）
+    highlight_lines: ?[]const u8 = null,
+    /// 新增的行（diff）：绿色底
+    added_lines: ?[]const u8 = null,
+    /// 删除的行（diff）：红色底
+    removed_lines: ?[]const u8 = null,
 };
 
 pub const docs = .{
     .lang = "语言：zig 按 Zig 的词法高亮，typescript（也用于 JavaScript）、json，plain（默认）是纯文本",
-    .copyable = "右上角的复制按钮，默认有",
+    .copyable = "复制按钮，默认有；有标题时在标题栏里",
     .flush = "嵌在已经有外框的容器里：去掉自己的边框、圆角和底色",
+    .title = "标题栏（通常是文件名），放不下时省略",
+    .line_numbers = "显示行号",
+    .wrap = "长行自动换行，而不是横向滚动",
+    .max_lines = "超过这么多行时折叠，底下的按钮展开或收起；不写时不折叠",
+    .highlight_lines = "强调的行：\"2,4-5\"（从 1 起）",
+    .added_lines = "新增的行（diff）：绿色底",
+    .removed_lines = "删除的行（diff）：红色底",
 };
+
+pub const sub = .{ .expand_icon = @import("icon.zig") };
 
 pub const Props = ui.PropsOf(@This());
 
@@ -56,18 +96,40 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .layout = .{ .direction = .column, .min_width = .none, .overflow = .clip },
             .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border_muted }, .radius = .{ .all = .md } },
         },
+        .header = .{
+            .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .min_height = .control, .padding = .{ .left = .lg, .right = .xs } },
+            .look = .{ .background = .surface_alt, .foreground = .text_muted, .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } },
+            .text = .{ .family = .mono },
+            // 对面是 max(control, minTarget)：标题栏 0.86 倍字号下是 28，加下边框 29
+            .raw = .{ .font_scale = 0.86, .min_height_px = 29 },
+        },
+        .title = .{ .layout = .{ .grow = .on, .min_width = .none }, .text = .{ .truncate = .on, .wrap = .off } },
         .body = .{ .layout = .{ .direction = .column } },
-        // 代码比周围的文字小一点（0.9 倍）、等宽、正文行高、不换行，长行横向滚动
+        // 代码比周围的文字小一点（0.9 倍）、等宽、正文行高、不换行，长行横向滚动；左右的 lg 在每一行上（行的底色铺满）
         .pre = .{
-            .layout = .{ .direction = .column, .padding = .{ .y = .md, .x = .lg }, .overflow = .scroll_x },
+            .layout = .{ .direction = .column, .padding = .{ .y = .md }, .overflow = .scroll_x },
             .look = .{ .foreground = .text },
             .text = .{ .family = .mono, .size = .code, .line_height = .normal, .wrap = .off },
         },
-        .line = .{ .layout = .{ .direction = .row } },
+        .line = .{ .layout = .{ .direction = .row, .align_items = .start, .padding = .{ .x = .lg } } },
+        .number = .{ .layout = .{ .shrink = .off, .margin = .{ .right = .lg } }, .look = .{ .foreground = .code_comment }, .text = .{ .@"align" = .end }, .raw = .{ .min_width_em = 1.2 } },
+        .code = .{ .layout = .{ .inline_flow = .on, .grow = .on, .min_width = .none } },
         .seg = .{},
+        .expand_label = .{},
+        .expand = .{
+            .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .gap = .xs, .width = .fill, .min_height = .control },
+            .look = .{ .background = .surface_alt, .foreground = .text_muted, .border = .{ .width = .xxs, .color = .border_muted, .sides = .top }, .ring_place = .inset },
+            .text = .{ .size = .sm },
+            .input = .{ .focusable = .on, .cursor = .pointer },
+            .a11y = .{ .role = .button },
+            .states = .{ .hover = .{ .background = .fill }, .focus = .{ .ring = .accent } },
+        },
+        // 展开后箭头朝上（跟着按钮的 open 状态）
+        .expand_icon = .{ .input = .{ .follow_parent = .on }, .states = .{ .open = .{ .rotate = .half } } },
     },
     .variants = .{
         .flush = .{ .on = .{ .root = .{ .look = .{ .background = .transparent, .border = .{ .width = .none }, .radius = .{ .all = .none } } } } },
+        .wrap = .{ .true = .{ .pre = .{ .text = .{ .wrap = .on } } } },
     },
 };
 
@@ -77,38 +139,104 @@ pub const Seg = struct { text: []const u8, color: ui.Color = .unset };
 /// 有复制按钮时代码区右边留出按钮的位置（第一行的末尾不被盖住）
 const with_copy: ui.KitDiv = .{ .layout = .{ .padding = .{ .right = .xxl } } };
 
+/// 标记的行的底色：强调、新增、删除
+const Mark = enum(u2) { none, highlighted, added, removed };
+const mark_look = std.EnumArray(Mark, ui.KitDiv).init(.{
+    .none = .{},
+    .highlighted = .{ .look = .{ .background = .fill } },
+    .added = .{ .look = .{ .background = .code_inserted } },
+    .removed = .{ .look = .{ .background = .code_deleted } },
+});
+
 pub fn codeBlock(g: *Gui, code: []const u8, o: Props) void {
     const m = g.resolve(@This(), o);
-    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{ .flush = if (m.flush orelse false) .on else .off }));
+    const wrap = m.wrap orelse false;
+    const el = g.open(@This(), m.title orelse "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{ .flush = if (m.flush orelse false) .on else .off, .wrap = wrap }));
     defer el.close();
     const copyable = m.copyable orelse true;
-    const body = el.child(.body, "");
-    defer body.close();
+    const arena = g.core.arena();
+    const lines = highlight(arena, code, m.lang orelse .plain) catch &.{};
+    // 折叠：超过 max_lines 行时只显示前面那些（按行高限高），底下的按钮展开
+    const State = struct { expanded: bool = false, expand: u64 = 0 };
+    const s = g.state(State, el.id() ^ 0xC0DE_B10C, .{});
+    if (s.expand != 0 and g.input().clicked == s.expand) s.expanded = !s.expanded;
+    const collapsible = if (m.max_lines) |n| lines.len > n else false;
+    const collapsed = collapsible and !s.expanded;
+    // 每行的标记（后写的盖前面的：删除 > 新增 > 强调，同对面样式的叠放顺序）
+    const marks = arena.alloc(Mark, lines.len) catch @panic("OOM");
+    @memset(marks, .none);
+    markLines(marks, m.highlight_lines, .highlighted);
+    markLines(marks, m.added_lines, .added);
+    markLines(marks, m.removed_lines, .removed);
+    if (m.title) |title| {
+        _ = g.core.key(0x4EAD);
+        const header = el.child(.header, "");
+        defer header.close();
+        header.leaf(.title, title);
+        if (copyable) _ = copy_button.copyButton(g, code, .{ .size = .sm, .tone = .neutral, .variant = .ghost });
+    }
     {
-        const pre = el.child(.pre, "");
-        if (copyable) pre.patchRoot(&with_copy);
-        defer pre.close();
-        const lines = highlight(g.core.arena(), code, m.lang orelse .plain) catch &.{};
-        for (lines, 0..) |segs, i| {
-            _ = g.core.key(i);
-            const row = pre.child(.line, "");
-            defer row.close();
-            // 空行也占一行高
-            if (segs.len == 0) row.leaf(.seg, " ");
-            for (segs, 0..) |s, k| {
-                _ = g.core.key(k);
-                const d: ui.KitDiv = .{ .look = .{ .foreground = s.color } };
-                row.leafWith(.seg, s.text, if (s.color != .unset) &d else null);
+        _ = g.core.key(0xB0D);
+        const body = el.child(.body, "");
+        defer body.close();
+        {
+            const pre = el.child(.pre, "");
+            defer pre.close();
+            if (copyable and m.title == null) pre.patchRoot(&with_copy);
+            // 折叠后的高：N 行加上下各 0.75em（同对面的 calc(N * 1lh + 2 * 0.75em)）
+            if (collapsed) pre.patchRoot(&.{ .raw = .{ .max_height_em = @as(f32, @floatFromInt(m.max_lines.?)) * 1.5 + 1.5 } });
+            const line_numbers = m.line_numbers orelse false;
+            for (lines, 0..) |segs, i| {
+                _ = g.core.key(i);
+                const row = pre.child(.line, "");
+                defer row.close();
+                if (marks[i] != .none) row.patchRoot(mark_look.getPtrConst(marks[i]));
+                if (line_numbers) row.leafWith(.number, g.fmt("{d}", .{i + 1}), &.{ .a11y = .{ .hidden = .on } });
+                const para = pre.child(.code, "");
+                defer para.close();
+                // 空行也占一行高
+                if (segs.len == 0) para.leaf(.seg, " ");
+                for (segs, 0..) |seg, k| {
+                    _ = g.core.key(k);
+                    const d: ui.KitDiv = .{ .look = .{ .foreground = seg.color } };
+                    para.leafWith(.seg, seg.text, if (seg.color != .unset) &d else null);
+                }
             }
         }
+        if (copyable and m.title == null) {
+            // 右上角，不透明的底（横向滚动的长行从下面经过时字不和图标叠在一起）
+            _ = copy_button.copyButton(g, code, .{
+                .size = .sm,
+                .tone = .neutral,
+                .variant = .ghost,
+                .layout = .{ .position = .absolute, .inset = .{ .top = .xs, .right = .xs } },
+                .look = .{ .background = .surface },
+            });
+        }
     }
-    if (copyable) {
-        // 右上角，不透明的底（横向滚动的长行从下面经过时字不和图标叠在一起）
-        _ = copy_button.copyButton(g, code, .{
-            .size = .sm,
-            .layout = .{ .position = .absolute, .inset = .{ .top = .xs, .right = .xs } },
-            .look = .{ .background = .surface },
-        });
+    s.expand = 0;
+    if (collapsible) {
+        _ = g.core.key(0xE7A);
+        const label = g.t(if (s.expanded) .code_collapse else .code_expand);
+        const ex = el.child(.expand, label);
+        defer ex.close();
+        ex.patchRoot(&.{ .a11y = .{ .label = label, .expanded = if (s.expanded) .yes else .no } });
+        ex.setFlags(.{ .open = s.expanded });
+        ex.leaf(.expand_label, label);
+        g.icon(&@import("lucide.zig").chevron_down, el.sub(.expand_icon, .{}));
+        s.expand = ex.id();
+    }
+}
+
+/// 把 "2,4-5" 写到的行（从 1 起）标成 mark；写错的一段跳过
+fn markLines(marks: []Mark, spec: ?[]const u8, mark: Mark) void {
+    var parts = std.mem.splitScalar(u8, spec orelse return, ',');
+    while (parts.next()) |part| {
+        var ends = std.mem.splitScalar(u8, part, '-');
+        const from = std.fmt.parseInt(usize, std.mem.trim(u8, ends.first(), " "), 10) catch continue;
+        const to = if (ends.next()) |t| std.fmt.parseInt(usize, std.mem.trim(u8, t, " "), 10) catch continue else from;
+        var line = @max(from, 1);
+        while (line <= to and line <= marks.len) : (line += 1) marks[line - 1] = mark;
     }
 }
 
@@ -347,6 +475,51 @@ const Demo = struct {
 };
 
 const test_theme: kit.Theme = .{};
+
+test "代码块：标题栏里放复制按钮、行号、强调和 diff 行的底色、超过 max_lines 折叠并能展开、自动换行" {
+    const D = struct {
+        wrap: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .width = .fill } });
+            defer col.end();
+            g.codeBlock("a\nb\nc\nd\ne\nf\n", .{ .title = "main.ts", .line_numbers = true, .highlight_lines = "2", .added_lines = "3-4", .removed_lines = "5, x, 9", .max_lines = 4 });
+            if (d.wrap) g.codeBlock("const words = alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega;", .{ .wrap = true, .copyable = false });
+        }
+    };
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 600 });
+    try h.frame();
+    // 标题栏：标题和复制按钮在同一行，代码区里没有复制按钮
+    const title = try h.get(.{ .component = "code_block", .part = "title", .text = "main.ts" });
+    const copy = try h.get(.{ .component = "button", .part = "root" });
+    try testing.expectApproxEqAbs(title.box.y + title.box.h / 2, copy.box.y + copy.box.h / 2, 1);
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "button", .part = "root" }));
+    // 六行都建了、行号从 1 起；底色按标记（写错的一段和超出的行跳过）
+    const rows = try h.all(.{ .component = "code_block", .part = "line" });
+    try testing.expectEqual(@as(usize, 6), rows.len);
+    const want = [_]ui.Color{ .unset, .fill, .code_inserted, .code_inserted, .code_deleted, .unset };
+    for (rows, want) |r, c| try testing.expectEqual(c, r.node.props.look.background);
+    try testing.expect(h.find(.{ .component = "code_block", .part = "number", .text = "6" }) != null);
+    // 折叠：代码区限高（不到六行），按钮“展开全部”；点了展开、按钮变“收起”、箭头翻转
+    const pre = try h.get(.{ .component = "code_block", .part = "pre" });
+    const line_h = rows[0].box.h;
+    try testing.expect(pre.box.h < line_h * 5.5);
+    try h.click(.{ .component = "code_block", .part = "expand" });
+    try h.frame();
+    const open = try h.get(.{ .component = "code_block", .part = "expand" });
+    try testing.expectEqual(ui.Tri.yes, open.node.props.a11y.expanded);
+    try testing.expect(h.find(.{ .component = "code_block", .part = "expand_label", .text = "收起" }) != null);
+    try testing.expect((try h.get(.{ .component = "code_block", .part = "pre" })).box.h > line_h * 6);
+    // 自动换行：一行很长的代码折成好几行，不超出容器
+    d.wrap = true;
+    try h.frame();
+    try h.frame();
+    const para = (try h.all(.{ .component = "code_block", .part = "code" }))[6];
+    try testing.expect(para.box.h > line_h * 2);
+    try testing.expect(para.box.w <= 400);
+}
 
 test "代码块：每行一排、等宽 0.9 倍字号；复制按钮在右上角、点了复制整段代码" {
     var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);

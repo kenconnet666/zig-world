@@ -82,10 +82,11 @@ const pages = struct {
     const timeline_chart = @import("pages/timeline_chart/root.zig");
     const flame_chart = @import("pages/flame_chart/root.zig");
     const code_editor = @import("pages/code_editor/root.zig");
+    const code = @import("pages/code/root.zig");
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, histogram_chart, timeline_chart, flame_chart, code_editor };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -135,6 +136,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .sparkline = .{ .title = "Sparkline 小图", .group = .charts, .desc = "嵌在指标卡和工作台里的小图。比例条按各部分的数量分段，用图例说明工单、存储空间和资源预算的构成。", .vue = "/components/sparkline" },
     .stat = .{ .title = "Stat 统计数值", .group = .display, .desc = "指标名、数值与单位、可选的图标与环比变化。仪表盘顶部的一排卡片、详情页的关键指标；数值变化时滚动到新值。", .vue = "/components/stat" },
     .descriptions = .{ .title = "Descriptions 描述列表", .group = .display, .desc = "键值对的详情：订单信息、用户资料。可分栏、可跨列，标签在左或在上，也可以是带边框的表格样式。", .vue = "/components/descriptions" },
+    .code = .{ .title = "Code 代码", .group = .base, .desc = "行内代码（Code、文案里的 codeText）与代码块（CodeBlock：标题、行号、高亮行、增删、折叠）。", .vue = "/components/code" },
     .badge = .{ .title = "Badge 标记", .group = .base, .desc = "状态、计数、分类等短文字：Badge 只展示，Tag 可以移除、可以选中，StatusDot 是更轻的色点；状态映射把名字与色调写在一处。", .vue = "/components/badge" },
     .avatar = .{ .title = "Avatar 头像", .group = .display, .desc = "用户、团队的头像：没有图片时显示首字母；头像组叠放并折叠成“+N”；角标（Indicator）标出未读数与在线状态；用户按钮（UserButton）做账号菜单的触发器。", .vue = "/components/avatar" },
     .card = .{ .title = "Card 卡片", .group = .display, .desc = "把一组相关内容放在一块表面上：可选的页头、页脚与正文之间有分隔线，正文可以显示加载骨架。", .vue = "/components/card" },
@@ -373,6 +375,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .timeline_chart => pages.timeline_chart.render(g),
             .flame_chart => pages.flame_chart.render(g),
             .code_editor => pages.code_editor.render(g),
+            .code => pages.code.render(g),
             .empty => pages.empty.render(g),
             .avatar => pages.avatar.render(g),
             .tree => pages.tree.render(g),
