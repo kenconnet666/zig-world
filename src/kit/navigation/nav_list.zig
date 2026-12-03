@@ -12,7 +12,7 @@
 //! 当前页由使用方给（`current`）：桌面应用没有路由地址，哪一页是当前页应用自己知道。当前项品牌色浅底、品牌色文字，读屏念“已选”。
 //!
 //! compact 沿导航作用域继承，有图标的链接显示为图标并提供提示，无图标的项保留文字。计数在展开时为徽标，紧凑时为圆点。
-//! 自定义尾部用 navItemScope；当前项按最近的纵向滚动容器居中显示，焦点和手动滚动独立。小节标题字距随文字整形补齐。
+//! 自定义尾部用 navItemScope；当前项按最近的纵向滚动容器居中显示，焦点和手动滚动独立。小节标题字距 wide（0.02em，同对面）。
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
@@ -79,7 +79,8 @@ pub const Section = struct {
                 d.look.foreground = .text_muted;
                 break :muted d;
             },
-            .text = .{ .text = .{ .size = .sm, .weight = .medium }, .a11y = .{ .role = .heading } },
+            // 小号标签的字距 wide（0.02em，同对面 sectionText）
+            .text = .{ .text = .{ .size = .sm, .weight = .medium, .letter_spacing = .wide }, .a11y = .{ .role = .heading } },
             .list = .{ .layout = .{ .direction = .column, .gap = .xs }, .a11y = .{ .role = .group } },
         },
     };

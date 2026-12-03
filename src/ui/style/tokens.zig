@@ -94,6 +94,26 @@ pub const Weight = enum(u4) { unset, regular, medium, semibold, bold };
 pub const Family = enum(u4) { unset, ui, mono };
 /// 行高（同 vue-tsx-pro lineHeights）：none 1 图标、单行徽标，tight 1.25 单行控件、标题，snug 1.375 紧凑的多行，normal 1.5 正文，relaxed 1.75 长文
 pub const LineHeight = enum(u4) { unset, none, tight, snug, normal, relaxed };
+/// 字距（同 vue-tsx-pro letterSpacings，字号的倍数）：tighter -0.02 大标题、tight -0.01 小标题、normal 0 正文、
+/// wide 0.02 小字号的标签、wider 0.05 全大写的英文标签；没写继承
+pub const LetterSpacing = enum(u4) {
+    unset,
+    tighter,
+    tight,
+    normal,
+    wide,
+    wider,
+
+    pub fn em(s: LetterSpacing) f32 {
+        return switch (s) {
+            .unset, .normal => 0,
+            .tighter => -0.02,
+            .tight => -0.01,
+            .wide => 0.02,
+            .wider => 0.05,
+        };
+    }
+};
 pub const TextAlign = enum(u4) { unset, start, center, end };
 /// 换行的风格（同 CSS text-wrap-style）：auto 贪心；pretty 最后一行不只剩一个字（一个词）；balance 各行长度均衡（标题）
 pub const WrapStyle = enum(u4) { unset, auto, pretty, balance };

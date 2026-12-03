@@ -44,6 +44,11 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .tone = text.toneTable(Part),
         .@"align" = ui.axisTable(Part, .root, "text", "align", text.Align),
     },
+    // 大字号略收紧字距（同对面：xxl tight -0.01em、xxxl tighter -0.02em）
+    .compound = &.{
+        .{ .when = .{ .size = .xxl }, .parts = .{ .root = .{ .text = .{ .letter_spacing = .tight } } } },
+        .{ .when = .{ .size = .xxxl }, .parts = .{ .root = .{ .text = .{ .letter_spacing = .tighter } } } },
+    },
 };
 
 /// level：1～6
@@ -65,4 +70,27 @@ pub fn heading(g: *Gui, comptime level: u3, s: []const u8, o: Props) ui.Response
     el.patchRoot(&d);
     el.close();
     return el.response();
+}
+
+test "标题：大字号收紧字距——H1（xxxl）-0.02em、H2（xxl）-0.01em、H3 不变" {
+    const kit = @import("../root.zig");
+    const D = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .align_items = .start } });
+            defer col.end();
+            _ = g.heading(1, "标题", .{});
+            _ = g.heading(2, "标题", .{});
+            _ = g.heading(3, "标题", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, D.build, .{ .width = 600, .height = 300 });
+    try h.frame();
+    const hs = try h.all(.{ .component = "heading" });
+    // 定宽文字：汉字 1em；xxxl 30px、xxl 24px、xl 18px
+    try std.testing.expectApproxEqAbs(@as(f32, 2 * (1 - 0.02) * 30), hs[0].box.w, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 2 * (1 - 0.01) * 24), hs[1].box.w, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 2 * 18), hs[2].box.w, 0.5);
 }

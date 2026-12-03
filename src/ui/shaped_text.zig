@@ -86,8 +86,8 @@ const Shaped = struct {
     }
 };
 
-/// tabular：等宽数字（整形开 tnum）
-const ShapedKey = struct { hash: u64, slot: Slot, tabular: bool };
+/// tabular：等宽数字（整形开 tnum）；spacing：字距（em，按位比）
+const ShapedKey = struct { hash: u64, slot: Slot, tabular: bool, spacing: u32 };
 const PlanKey = struct { face: text.FaceId, script: u32, rtl: bool, tabular: bool };
 /// oblique：合成斜体（斜切过的轮廓单独存一份）
 const OutlineKey = struct { face: text.FaceId, glyph: u16, oblique: bool };
@@ -234,9 +234,9 @@ pub const ShapedText = struct {
     /// 取一段文字的整形结果（缓存）：按样式选回退链、要不要等宽数字
     fn get(s: *ShapedText, str: []const u8, style: TextStyle) ?*Shaped {
         const slot = Slot.of(style);
-        const key: ShapedKey = .{ .hash = std.hash.Wyhash.hash(0, str), .slot = slot, .tabular = style.tabular };
+        const key: ShapedKey = .{ .hash = std.hash.Wyhash.hash(0, str), .slot = slot, .tabular = style.tabular, .spacing = @bitCast(style.letter_spacing) };
         if (s.shaped.get(key)) |v| if (std.mem.eql(u8, v.text, str)) return v;
-        const v = s.shapeText(str, slot, style.tabular) catch return null;
+        const v = s.shapeText(str, slot, style.tabular, style.letter_spacing) catch return null;
         if (s.shaped.count() >= max_shaped) s.clearShaped();
         if (s.shaped.fetchPut(s.gpa, key, v) catch null) |old| {
             old.value.deinit(s.gpa);
@@ -245,7 +245,8 @@ pub const ShapedText = struct {
         return v;
     }
 
-    fn shapeText(s: *ShapedText, str: []const u8, slot: Slot, tabular: bool) !*Shaped {
+    /// spacing：字距（em），加在每个簇的第一个字形的前进上（同 CSS letter-spacing 加在每个字后面）
+    fn shapeText(s: *ShapedText, str: []const u8, slot: Slot, tabular: bool, spacing: f32) !*Shaped {
         const gpa = s.gpa;
         const chain = s.chains[@backingInt(slot)];
         // 基本方向从左到右（同浏览器元素默认的 direction: ltr）
@@ -275,12 +276,15 @@ pub const ShapedText = struct {
                 setContext(b, str, item.start, item.end);
                 try shape.shapeWithPlan(p, &fd.font, b, &.{});
                 const k = 1 / fd.upem;
+                var last_cluster: ?u32 = null;
                 for (b.infos(), b.positions()) |info, pos| {
+                    const first_in_cluster = last_cluster == null or last_cluster.? != info.cluster;
+                    last_cluster = info.cluster;
                     const g: Glyph = .{
                         .face = face_id,
                         .id = @intCast(info.codepoint),
                         .cluster = info.cluster,
-                        .advance = @as(f32, @floatFromInt(pos.x_advance)) * k,
+                        .advance = @as(f32, @floatFromInt(pos.x_advance)) * k + (if (first_in_cluster) spacing else 0),
                         .dx = @as(f32, @floatFromInt(pos.x_offset)) * k,
                         .dy = @as(f32, @floatFromInt(pos.y_offset)) * k,
                         .emoji = item.presentation == .emoji,

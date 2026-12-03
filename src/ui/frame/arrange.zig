@@ -30,6 +30,8 @@ pub const TextStyle = struct {
     family: t.Family = .unset,
     italic: bool = false,
     tabular: bool = false,
+    /// 字距：字号的倍数，加在每个簇的前进上（同 CSS letter-spacing）
+    letter_spacing: f32 = 0,
     wrap_style: t.WrapStyle = .unset,
     /// 最多几行，超出的在最后一行末尾省略（0 不限）
     max_lines: u16 = 0,
@@ -496,6 +498,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             .family = if (tx.family != .unset) tx.family else ps.family,
             .italic = if (tx.italic != .unset) tx.italic == .on else ps.italic,
             .tabular = if (tx.tabular != .unset) tx.tabular == .on else ps.tabular,
+            .letter_spacing = if (tx.letter_spacing != .unset) tx.letter_spacing.em() else ps.letter_spacing,
             .wrap_style = if (tx.wrap_style != .unset) tx.wrap_style else ps.wrap_style,
             .max_lines = tx.line_clamp orelse 0,
             .alignment = if (tx.@"align" != .unset) tx.@"align" else ps.alignment,

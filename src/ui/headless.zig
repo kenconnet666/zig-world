@@ -48,7 +48,7 @@ pub const FixedText = struct {
                 lines += 1;
                 continue;
             }
-            const adv = advanceEm(cp) * font_px;
+            const adv = (advanceEm(cp) + style.letter_spacing) * font_px;
             if (max_width) |mw| if (line_w > 0 and line_w + adv > mw) {
                 widest = @max(widest, line_w);
                 line_w = 0;
@@ -64,7 +64,7 @@ pub const FixedText = struct {
     pub fn width(_: *anyopaque, s: []const u8, style: arrange_mod.TextStyle) f32 {
         var w: f32 = 0;
         var it = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
-        while (it.nextCodepoint()) |cp| w += advanceEm(cp) * style.size;
+        while (it.nextCodepoint()) |cp| w += (advanceEm(cp) + style.letter_spacing) * style.size;
         return w;
     }
 

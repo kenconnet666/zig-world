@@ -70,7 +70,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .icon = .{ .layout = .{ .margin = .{ .bottom = .sm } }, .look = .{ .stroke = .sm }, .raw = .{ .width_em = 4, .height_em = 4 }, .a11y = .{ .hidden = .on } },
         // 状态码：大号、次要色、等宽数字，压在标题上方；标题已经说明了状态，对读屏隐藏
         .code = .{ .look = .{ .foreground = .text_muted }, .text = .{ .weight = .bold, .line_height = .none, .tabular = .on }, .a11y = .{ .hidden = .on }, .raw = .{ .font_scale = 2.5 } },
-        .title = .{ .text = .{ .weight = .semibold, .line_height = .tight }, .raw = .{ .font_scale = 1.29 } },
+        .title = .{ .text = .{ .weight = .semibold, .line_height = .tight, .letter_spacing = .tight }, .raw = .{ .font_scale = 1.29 } },
         .description = .{ .look = .{ .foreground = .text_muted }, .raw = .{ .max_width_em = 36 } },
         .action = .{ .layout = .{ .direction = .row, .wrap = .on, .justify = .center, .gap = .sm, .margin = .{ .top = .md } } },
     },

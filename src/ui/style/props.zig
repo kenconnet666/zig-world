@@ -235,6 +235,8 @@ pub const Text = struct {
     line_clamp: ?u8 = null,
     /// 等宽数字（OpenType tnum）：金额、计数上下对齐；没写继承
     tabular: t.Switch = .unset,
+    /// 字距（每个字后面加多少，同 CSS letter-spacing）；没写继承
+    letter_spacing: t.LetterSpacing = .unset,
     selectable: t.Switch = .unset,
 };
 
