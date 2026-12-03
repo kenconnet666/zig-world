@@ -10,7 +10,8 @@
 //! 外观同 vue-tsx-pro：surface（表面色、外框、圆角 lg）/ ghost（页面底色、没有外框）；密度 compact / standard / comfortable
 //! 是单元格的上下内边距（紧凑时字号也小一档）；表头浅底、次要色、字号 sm、字重 medium、不折行；单元格底边一条淡线。
 //!
-//! 列使用 auto 网格轨道，放下内容后的富余宽度由各列均分。HTML 表格会按各列的最大内容宽分配富余宽度。
+//! 列宽同对面的 table-layout: auto（内核 `tracks = .table`）：宽度在各列最窄和内容宽之间时按（内容宽 − 最窄）的比例长，
+//! 都放开后还有富余按内容宽的比例分；放不下时横向滚动。
 //! caption 是题注，striped 按实际数据行交替着色。按字段生成、合并和汇总明细可用 columnTable。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -46,7 +47,7 @@ pub const Props = ui.PropsOf(@This());
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{ .root = .{
-        .layout = .{ .tracks = .auto, .width = .fill, .min_width = .none, .overflow = .scroll_x },
+        .layout = .{ .tracks = .table, .width = .fill, .min_width = .none, .overflow = .scroll_x },
         .look = .{ .foreground = .text },
         .text = .{ .line_height = .normal },
         .a11y = .{ .role = .table },
@@ -194,6 +195,43 @@ test "紧凑表格：窄视口中的不折行数字保留两边的内边距，�
     const inset = h.arranged.?.layouts[cell.index].padding;
     try std.testing.expect(cell.box.w + 1 >= label.box.w + inset.left + inset.right);
     try std.testing.expect(g.core.scrollState((try h.get(.{ .role = .table })).id()).?.max[0] > 0);
+}
+
+test "静态表格：列宽同 table-layout: auto，短内容的列不和长文字列平分富余" {
+    const kit = @import("../root.zig");
+    const t = std.testing;
+    const D = struct {
+        width: f32,
+        fn build(x: *Gui, d: *@This()) void {
+            const tb = x.table(.{ .columns = 2, .variant = .ghost, .raw = .{ .width_px = d.width } });
+            defer tb.end();
+            inline for (.{ "一二三四五六七八九十", "长说明长说明长说明长说明长说明长说明长说明长说明长说明长说明长说明长说明" }) |s| {
+                const c = x.tableCell(.{});
+                defer c.end();
+                _ = x.text(s, .{});
+            }
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .width = 300 };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 1600, .height = 300 });
+    try h.frame();
+    // 窄：两列都折行，第一列按差额的比例只长一点（网格平分时它会长到放下整行）
+    var cells = try h.all(.{ .component = "table_cell" });
+    const one = try h.get(.{ .text = "一二三四五六七八九十" });
+    try t.expect(cells[0].box.w < cells[1].box.w / 2);
+    try t.expect(one.box.h > 30);
+    // 宽：都放开后富余按内容宽的比例分，两列宽度之比等于内容宽（含内边距）之比
+    d.width = 1500;
+    try h.frame();
+    try h.frame();
+    cells = try h.all(.{ .component = "table_cell" });
+    const texts = [2]f32{ (try h.get(.{ .text = "一二三四五六七八九十" })).box.w, (try h.all(.{ .component = "text" }))[1].box.w };
+    const pad = h.arranged.?.layouts[cells[0].index].padding;
+    const inset = pad.left + pad.right;
+    try t.expectApproxEqAbs((texts[0] + inset) / (texts[1] + inset), cells[0].box.w / cells[1].box.w, 0.01);
+    try t.expectApproxEqAbs(@as(f32, 1500), cells[0].box.w + cells[1].box.w, 1);
 }
 
 test "静态表格：题注与行标题保留名称，部分复用的行仍按文档位置交替着色" {

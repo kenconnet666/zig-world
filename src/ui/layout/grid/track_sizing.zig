@@ -119,7 +119,8 @@ fn Measurer(comptime Tree: type) type {
     };
 }
 
-/// 轨道尺寸算法。has_baseline_aligned_item 只在量列（行内方向）时生效
+/// 轨道尺寸算法。has_baseline_aligned_item 只在量列（行内方向）时生效；
+/// table_columns：富余宽度按 HTML 表格（table-layout: auto）分，见 maximiseTableTracks / stretchTableTracks
 pub fn trackSizingAlgorithm(
     tree: anytype,
     a: std.mem.Allocator,
@@ -135,6 +136,7 @@ pub fn trackSizingAlgorithm(
     items: []GridItem,
     estimate: Estimate,
     has_baseline_aligned_item: bool,
+    table_columns: bool,
 ) Error!void {
     // 11.4 初始化
     const percentage_basis = inner_node_size.get(axis) orelse axis_min_size;
@@ -163,7 +165,7 @@ pub fn trackSizingAlgorithm(
     // 11.5 按内容定尺寸
     try resolveIntrinsicTrackSizes(tree, a, axis, axis_tracks, other_tracks, items, available_grid_space.get(axis), inner_node_size, estimate);
     // 11.6 把剩余空间分给有限的增长上限
-    maximiseTracks(axis_tracks, available_grid_space.get(axis));
+    if (table_columns) maximiseTableTracks(axis_tracks, available_grid_space.get(axis)) else maximiseTracks(axis_tracks, available_grid_space.get(axis));
 
     // 最后两步（展开 fr、拉伸 auto）只往容器自己的尺寸（样式给的或父节点拉伸给的）里长，不往随便什么可用空间里长：
     // 内部尺寸不确定时把确定的可用空间当 max-content；块方向的 min-content 也当 max-content（网格容器的块方向 min-content 就是 max-content）
@@ -174,7 +176,9 @@ pub fn trackSizingAlgorithm(
     // 11.7 展开弹性轨道
     try expandFlexibleTracks(tree, axis, axis_tracks, other_tracks, items, axis_min_size, axis_max_size, expansion, inner_node_size, estimate);
     // 11.8 拉伸 auto 轨道
-    if (axis_alignment.keyword == .stretch and axis_alignment.safety == .default) stretchAutoTracks(axis_tracks, axis_min_size, expansion);
+    if (axis_alignment.keyword == .stretch and axis_alignment.safety == .default) {
+        if (table_columns) stretchTableTracks(axis_tracks, axis_min_size, expansion) else stretchAutoTracks(axis_tracks, axis_min_size, expansion);
+    }
 }
 
 fn initializeTrackSizes(tracks: []GridTrack, basis: ?f32) void {
@@ -698,6 +702,43 @@ fn stretchAutoTracks(tracks: []GridTrack, axis_min_size: ?f32, space: AvailableS
     }
 }
 
+/// 表格版的 11.6：宽度在各列 min-content 和 max-content 之间时，每列按自己的（max − min）等比例长（同浏览器的
+/// 自动表格布局，css-tables-3 的尺寸猜测之间线性插值）；内容短的列不会像网格那样和长文字列平分出一大片空白
+fn maximiseTableTracks(tracks: []GridTrack, space: AvailableSpace) void {
+    var used: f32 = 0;
+    var range: f32 = 0;
+    for (tracks) |t| {
+        used += t.base_size;
+        if (t.growth_limit != inf) range += t.growth_limit - t.base_size;
+    }
+    const free = space.computeFreeSpace(used);
+    if (free <= 0 or range <= 0) return;
+    const k = @min(1, free / range);
+    for (tracks) |*t| if (t.growth_limit != inf) {
+        t.base_size += (t.growth_limit - t.base_size) * k;
+    };
+}
+
+/// 表格版的 11.8：各列长到 max-content 后还有富余，按各列宽度的比例分给 auto 列（同浏览器：按 max-content 的比例）；
+/// 都是 0 宽时平分
+fn stretchTableTracks(tracks: []GridTrack, axis_min_size: ?f32, space: AvailableSpace) void {
+    var n: usize = 0;
+    var weight: f32 = 0;
+    var used: f32 = 0;
+    for (tracks) |t| {
+        used += t.base_size;
+        if (t.max != .auto) continue;
+        n += 1;
+        weight += t.base_size;
+    }
+    if (n == 0) return;
+    const free: f32 = if (space == .definite) space.computeFreeSpace(used) else if (axis_min_size) |s| s - used else 0;
+    if (free <= 0) return;
+    for (tracks) |*t| if (t.max == .auto) {
+        t.base_size += if (weight > 0) free * t.base_size / weight else free / @as(f32, @floatFromInt(n));
+    };
+}
+
 /// 分空间时增加的是哪个量
 const Property = enum {
     base_size,
@@ -743,6 +784,25 @@ fn distributeSpaceUpToLimits(space_to_distribute: f32, tracks: []GridTrack, affe
 
 fn proportion(t: GridTrack, by_flex_factor: bool) f32 {
     return if (by_flex_factor) t.flexFactor() else 1;
+}
+
+test "表格列：富余先按（max − min）的比例长到 max-content，再按 max-content 的比例分" {
+    const t = std.testing;
+    var tracks = [_]GridTrack{ .track(.auto, .auto), .track(.auto, .auto) };
+    tracks[0].base_size = 10;
+    tracks[0].growth_limit = 30;
+    tracks[1].base_size = 20;
+    tracks[1].growth_limit = 100;
+    // 富余 40，差额 20 + 80：各长到差额的 40%（网格会各分 20）
+    maximiseTableTracks(&tracks, .{ .definite = 70 });
+    try t.expectApproxEqAbs(@as(f32, 18), tracks[0].base_size, 0.01);
+    try t.expectApproxEqAbs(@as(f32, 52), tracks[1].base_size, 0.01);
+    // 够宽：都到 max-content，剩下的 130 按 30 : 100 分
+    maximiseTableTracks(&tracks, .{ .definite = 260 });
+    try t.expectEqual(@as(f32, 30), tracks[0].base_size);
+    stretchTableTracks(&tracks, null, .{ .definite = 260 });
+    try t.expectApproxEqAbs(@as(f32, 60), tracks[0].base_size, 0.01);
+    try t.expectApproxEqAbs(@as(f32, 200), tracks[1].base_size, 0.01);
 }
 
 test "求 fr 的大小：比基础尺寸小的弹性轨道当非弹性重算" {

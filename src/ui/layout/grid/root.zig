@@ -138,7 +138,7 @@ pub fn compute(tree: anytype, node: NodeId, inputs: LayoutInput) Error!LayoutOut
     var has_baseline_item = false;
     for (items.items) |*it| has_baseline_item = has_baseline_item or it.participatesInBaselineAlignment();
 
-    try track_sizing.trackSizingAlgorithm(tree, a, .horizontal, inner_min.width, inner_max.width, justify_content, align_content, available_grid_space, inner_node_size, cols, rws, items.items, .max_definite, has_baseline_item);
+    try track_sizing.trackSizingAlgorithm(tree, a, .horizontal, inner_min.width, inner_max.width, justify_content, align_content, available_grid_space, inner_node_size, cols, rws, items.items, .max_definite, has_baseline_item, style.grid_table_columns);
     const initial_col_sum = sumBaseSizes(cols);
     inner_node_size.width = inner_node_size.width orelse initial_col_sum;
 
@@ -150,7 +150,7 @@ pub fn compute(tree: anytype, node: NodeId, inputs: LayoutInput) Error!LayoutOut
 
     for (items.items) |*it| it.grid_area_size_cache = null;
     // 块方向的基线对齐还没做（同上游）
-    try track_sizing.trackSizingAlgorithm(tree, a, .vertical, inner_min.height, inner_max.height, align_content, justify_content, available_grid_space, inner_node_size, rws, cols, items.items, .base_size, false);
+    try track_sizing.trackSizingAlgorithm(tree, a, .vertical, inner_min.height, inner_max.height, align_content, justify_content, available_grid_space, inner_node_size, rws, cols, items.items, .base_size, false, false);
     const initial_row_sum = sumBaseSizes(rws);
 
     // ─── 7. 容器尺寸 ───
@@ -186,7 +186,7 @@ pub fn compute(tree: anytype, node: NodeId, inputs: LayoutInput) Error!LayoutOut
     if (rerun_rows) for (items.items) |*it| clearContributionCaches(it, .vertical);
 
     if (rerun_cols) {
-        try track_sizing.trackSizingAlgorithm(tree, a, .horizontal, inner_min.width, inner_max.width, justify_content, align_content, available_grid_space, inner_node_size, cols, rws, items.items, .base_size, has_baseline_item);
+        try track_sizing.trackSizingAlgorithm(tree, a, .horizontal, inner_min.width, inner_max.width, justify_content, align_content, available_grid_space, inner_node_size, cols, rws, items.items, .base_size, has_baseline_item, style.grid_table_columns);
         // 列宽可能变了：重新量项目的 min-content 高（行要重算时缓存已经清了）
         if (!rerun_rows) {
             for (items.items) |*it| {
@@ -197,7 +197,7 @@ pub fn compute(tree: anytype, node: NodeId, inputs: LayoutInput) Error!LayoutOut
         }
     }
     if (rerun_rows) {
-        try track_sizing.trackSizingAlgorithm(tree, a, .vertical, inner_min.height, inner_max.height, align_content, justify_content, available_grid_space, inner_node_size, rws, cols, items.items, .base_size, false);
+        try track_sizing.trackSizingAlgorithm(tree, a, .vertical, inner_min.height, inner_max.height, align_content, justify_content, available_grid_space, inner_node_size, rws, cols, items.items, .base_size, false, false);
     }
     // 内容贡献变了导致轨道变了：容器尺寸跟着变（有百分比轨道时不变，免得循环）
     if (col_contribution_changed and !has_percent_col) {

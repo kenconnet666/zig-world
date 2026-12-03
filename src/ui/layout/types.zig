@@ -710,6 +710,9 @@ pub const Style = struct {
     grid_auto_flow: GridAutoFlow = .row,
     /// 网格项目在格子里的横向对齐（normal 按 stretch）
     justify_items: AlignItems = .normal,
+    /// 列的富余宽度按 HTML 表格（table-layout: auto）分：先按各列（max-content − min-content）的比例长到 max-content，
+    /// 再按 max-content 的比例分剩下的（CSS 网格是平分）。不是 CSS 属性，静态表格用
+    grid_table_columns: bool = false,
     // 网格项目
     grid_row: Line(GridPlacement) = .{ .start = .auto, .end = .auto },
     grid_column: Line(GridPlacement) = .{ .start = .auto, .end = .auto },
