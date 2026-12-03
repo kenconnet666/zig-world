@@ -28,6 +28,12 @@ pub const gradient_field = @import("input/gradient_field.zig");
 pub const track_timeline = @import("input/track_timeline.zig");
 /// 工作台（IDE 式的整页骨架：主内容和四周停靠、可浮动的工具窗口）
 pub const workbench = @import("layout/workbench.zig");
+/// 图表的刻度、堆叠、分档
+pub const chart_scale = @import("chart/scale.zig");
+/// 图表共用的外层（单位、图例、绘图区、提示框）
+pub const chart_frame = @import("chart/frame.zig");
+/// 直角坐标图表（柱状图、直方图）
+pub const xy_chart = @import("chart/xy_chart.zig");
 /// 工作日历（法定节假日与调休）：`g.provide(kit.WorkCalendar, cal)` 给范围里的时限标记用
 pub const WorkCalendar = deadline_badge.WorkCalendar;
 pub const timeline = @import("display/timeline.zig");
@@ -134,7 +140,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, chart_frame, xy_chart };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -160,7 +166,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, select_create, select_create_end, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, tree_moved, tree_moved_root, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary, range_min, range_max, chart_label_separator, chart_item_separator, file_drop_hint, window_minimize, window_maximize, window_restore, theme_label, theme_system, theme_light, theme_dark, link_new_window, link_open, link_copy, tab_add, tab_list, tab_moved, tab_scroll_previous, tab_scroll_next, password_show, deadline_remaining, deadline_remaining_one, deadline_due, deadline_overdue, deadline_overdue_one, deadline_overdue_today, deadline_done, deadline_done_late, deadline_done_late_one, deadline_on, json_items, json_items_one, json_search, json_expand_all, json_collapse_all, json_copy_value, json_copy_path, json_path_hint, log_levels, log_trace, log_debug, log_info, log_warn, log_error, log_search, log_shown, log_wrap, log_copy, log_latest, log_empty, log_no_match, gradient_add_hint, gradient_stop, gradient_stop_value, gradient_stop_color, gradient_stop_offset, gradient_stop_remove, workbench_stripe_start, workbench_stripe_end, workbench_hide, workbench_options, workbench_move_to, workbench_left, workbench_left_bottom, workbench_right, workbench_right_bottom, workbench_bottom, workbench_float, workbench_dock };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, select_create, select_create_end, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, tree_moved, tree_moved_root, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary, range_min, range_max, chart_label_separator, chart_item_separator, file_drop_hint, window_minimize, window_maximize, window_restore, theme_label, theme_system, theme_light, theme_dark, link_new_window, link_open, link_copy, tab_add, tab_list, tab_moved, tab_scroll_previous, tab_scroll_next, password_show, deadline_remaining, deadline_remaining_one, deadline_due, deadline_overdue, deadline_overdue_one, deadline_overdue_today, deadline_done, deadline_done_late, deadline_done_late_one, deadline_on, json_items, json_items_one, json_search, json_expand_all, json_collapse_all, json_copy_value, json_copy_path, json_path_hint, log_levels, log_trace, log_debug, log_info, log_warn, log_error, log_search, log_shown, log_wrap, log_copy, log_latest, log_empty, log_no_match, gradient_add_hint, gradient_stop, gradient_stop_value, gradient_stop_color, gradient_stop_offset, gradient_stop_remove, workbench_stripe_start, workbench_stripe_end, workbench_hide, workbench_options, workbench_move_to, workbench_left, workbench_left_bottom, workbench_right, workbench_right_bottom, workbench_bottom, workbench_float, workbench_dock, chart_empty, chart_count };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -282,6 +288,8 @@ pub const zh_cn: Lang = .init(.{
     .workbench_bottom = "下边",
     .workbench_float = "浮动",
     .workbench_dock = "停靠",
+    .chart_empty = "暂无数据",
+    .chart_count = "个数",
     .color_area = "饱和度与明度",
     .color_saturation_prefix = "饱和度 ",
     .color_brightness_prefix = "%，明度 ",
@@ -447,6 +455,8 @@ pub const en_us: Lang = .init(.{
     .workbench_bottom = "Bottom",
     .workbench_float = "Float",
     .workbench_dock = "Dock",
+    .chart_empty = "No data",
+    .chart_count = "Count",
     .color_area = "Saturation and brightness",
     .color_saturation_prefix = "Saturation ",
     .color_brightness_prefix = "%, brightness ",
@@ -651,6 +661,9 @@ pub const Gui = struct {
     pub const gradientField = gradient_field.gradientField;
     pub const trackTimeline = track_timeline.trackTimeline;
     pub const workbench = @import("layout/workbench.zig").workbench;
+    pub const xyChart = xy_chart.xyChart;
+    pub const barChart = xy_chart.barChart;
+    pub const histogramChart = xy_chart.histogramChart;
     pub const tagToggle = @import("base/tag.zig").tagToggle;
     pub const breadcrumbs = @import("navigation/breadcrumbs.zig").breadcrumbs;
     pub const pager = @import("navigation/pager.zig").pager;
@@ -795,6 +808,9 @@ test {
     _ = gradient_field;
     _ = track_timeline;
     _ = workbench;
+    _ = chart_scale;
+    _ = chart_frame;
+    _ = xy_chart;
     _ = timeline;
     _ = scroll_area;
     _ = resize_handle;
