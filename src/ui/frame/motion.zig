@@ -5,8 +5,8 @@
 //! 时长和缓动取自 vue-tsx-pro（tokens.ts 的 durations / easings，参考 Material 3）：
 //! fast 120 ms（悬停的颜色变化）、normal 200 ms、slow 300 ms；standard / enter / exit 三条三次贝塞尔曲线。
 const std = @import("std");
-const t = @import("style/tokens.zig");
-const values = @import("style/values.zig");
+const t = @import("../style/tokens.zig");
+const values = @import("../style/values.zig");
 const Rgba = values.Rgba;
 
 pub fn durationSeconds(d: t.Duration) f32 {

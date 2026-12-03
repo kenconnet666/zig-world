@@ -10,10 +10,10 @@
 //! - 动作：能聚焦的可以聚焦；能聚焦或手形光标、不是输入框、没禁用的可以点击；输入框可以设值；有展开状态的可以展开。
 const std = @import("std");
 const model = @import("platform").a11y;
-const core_mod = @import("core.zig");
+const node_tree = @import("../node_tree.zig");
 const arrange_mod = @import("arrange.zig");
-const t = @import("style/tokens.zig");
-const Core = core_mod.Core;
+const t = @import("../style/tokens.zig");
+const Core = node_tree.Core;
 const Arranged = arrange_mod.Arranged;
 pub const none = model.none;
 
@@ -37,7 +37,7 @@ pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: 
     // 主内容：顶层节点（浮层的根另外按层挂）；有模态浮层时主内容和更低的浮层都不进
     const modal_layer: ?t.Layer = if (arranged.modal) |m| arranged.layers[m] else null;
     if (modal_layer == null) {
-        for (nodes, 0..) |n, i| if (n.parent == core_mod.no_parent and !Arranged.isOverlayRoot(n.props)) try b.visit(@intCast(i), 0, false, false);
+        for (nodes, 0..) |n, i| if (n.parent == node_tree.no_parent and !Arranged.isOverlayRoot(n.props)) try b.visit(@intCast(i), 0, false, false);
     }
     // 浮层：按层从下到上，同层按先序；模态那一层里只留模态浮层和画在它上面的（先序在它后面的）
     inline for (.{ t.Layer.raised, t.Layer.overlay, t.Layer.top }) |layer| {
@@ -91,7 +91,7 @@ pub const TableCursor = struct {
         return .{ .occupied = occupied };
     }
 
-    pub fn advance(c: *TableCursor, d: *const @import("style/props.zig").Div) model.CellRange {
+    pub fn advance(c: *TableCursor, d: *const @import("../style/props.zig").Div) model.CellRange {
         const columns: u32 = @intCast(c.occupied.len);
         const across = if (d.layout.span == .full) columns else @min(columns, @max(1, @as(u32, d.raw.column_span orelse d.layout.span.value())));
         const down: u32 = @max(1, d.raw.row_span orelse d.layout.row_span.value());
@@ -134,7 +134,7 @@ fn scrollInfo(core: *const Core, arranged: *const Arranged, i: usize) ?model.Scr
 pub fn applyScroll(core: *Core, arranged: *const Arranged, id: u64, request: model.ScrollRequest) void {
     for (core.nodes.items, 0..) |*n, i| {
         if (n.id != id) continue;
-        if (core_mod.isDisabled(n) or n.flags.inert or !arranged.reachable(core.nodes.items, @intCast(i))) return;
+        if (node_tree.isDisabled(n) or n.flags.inert or !arranged.reachable(core.nodes.items, @intCast(i))) return;
         const scroll = scrollInfo(core, arranged, i) orelse return;
         request.validate(scroll) catch return;
         for (scroll, 0..) |s, axis| {
@@ -168,8 +168,8 @@ const Builder = struct {
         if (d.a11y.hidden == .on) return;
         const leaf_text = b.a.text_leaf[i] and n.text.len > 0;
         const role: model.Role = if (d.a11y.role == .unset or d.a11y.role == .none) (if (leaf_text) .text else .generic) else roleOf(d.a11y.role);
-        const disabled = core_mod.isDisabled(n);
-        const focusable = d.input.focusable == .on and (!disabled or core_mod.focusableWhenDisabled(n));
+        const disabled = node_tree.isDisabled(n);
+        const focusable = d.input.focusable == .on and (!disabled or node_tree.focusableWhenDisabled(n));
         const live = d.a11y.live == .polite or d.a11y.live == .assertive;
         const scroll = scrollInfo(b.core, b.a, i);
         const semantic = role != .generic or (d.a11y.current != .unset and d.a11y.current != .none) or d.a11y.label != null or focusable or live or scroll != null;
@@ -379,16 +379,16 @@ const Builder = struct {
         } else null;
         while (cur) |i| {
             if (b.included[i] != none) return b.tr.nodes.items[b.included[i]].id;
-            cur = if (nodes[i].parent == core_mod.no_parent) null else nodes[i].parent;
+            cur = if (nodes[i].parent == node_tree.no_parent) null else nodes[i].parent;
         }
         return null;
     }
 };
 
-const recipe_mod = @import("style/recipe.zig");
-const meta = @import("style/meta.zig");
-const values = @import("style/values.zig");
-const FixedText = @import("headless.zig").FixedText;
+const recipe_mod = @import("../style/recipe.zig");
+const meta = @import("../style/meta.zig");
+const values = @import("../style/values.zig");
+const FixedText = @import("../headless.zig").FixedText;
 
 /// 测试用：页面（一个按钮、一段给读屏藏起来的文字、一段静态文字）
 const TestPage = struct {

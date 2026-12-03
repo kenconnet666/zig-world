@@ -5,7 +5,7 @@
 //! 和上游不同（自己定的）：查询是泛型回调（`collisions(queries, ctx, f)`，f(ctx, query_idx, leaf_idx)），
 //! 串行跑（上游可以并行加线程局部记录器，热点再按需要并行）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const Allocator = std.mem.Allocator;
 const Box = la.Box;
 const Vec3 = la.Vec3;

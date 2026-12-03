@@ -5,7 +5,7 @@
 
 ```
 src/ui/style/  属性模型：tokens.zig（取值）props.zig（Div 和分组、合并、类型运算）recipe.zig（配方）meta.zig（组件参数、主题类型、文档）
-src/ui/core.zig  内核 Core：节点树、合并的各层、provider、配方缓存、状态（不知道有哪些组件）
+src/ui/node_tree.zig  内核 Core：节点树、合并的各层、provider、配方缓存、状态（不知道有哪些组件）
 src/ui/layout/   排版（弹性盒和网格，移植自 Taffy）
 src/kit/theme_file.zig  主题文件（jsonc）：token 覆盖（src/ui/style/overrides.zig）+ 组件定制；Schema 在 docs/theme.schema.json
 src/ui/headless.zig  无头测试：`ui.Harness` 按帧跑交互 → 构建 → 排版，模拟点击 / 打字 / 按键，按组件 / 部件 / 文字 / 角色查节点；文字用定宽的 `FixedText` 量
@@ -305,8 +305,8 @@ Windows 11、RX 9070 GRE、200% 缩放，默认客户区 1800×1440。每个页�
 用户 2026-12-01 定"行内富文本按能做完整的路线做"，方案自己定的：
 
 - **内核**：Div 写 `layout.inline_flow = .on` 的节点是段落。排版树对它说"自己量孩子"（`Tree.measuresChildren`，layout/tree.zig 的可选钩子），
-  弹性盒 / 网格把它当叶子，孩子由段落排：`ui/inline_flow.zig` 是纯函数（条目 + 宽度 → 尺寸、第一条基线、每块的位置）。
-  - 只有文字的叶子是**文字片段**，跨片段按 `ui/line_break.zig` 的换行机会贪心折行（简单规则；独立的文字节点由整形后端 `ui/shaped_text.zig` 按 UAX #14 换行）；
+  弹性盒 / 网格把它当叶子，孩子由段落排：`ui/text/inline_flow.zig` 是纯函数（条目 + 宽度 → 尺寸、第一条基线、每块的位置）。
+  - 只有文字的叶子是**文字片段**，各片段拼成一段、在整段上按 UAX #14 找断点贪心折行，宽度用后端整段整形给的前进（`TextBackend.advances_fn`，含字距和连字），有从右到左的字时每行按双向层级排序；
     有底色、左右内边距的是**带装饰的片段**（行内代码）：能折开，底色每行一段、只盖字的上伸到下伸，圆角和内边距只在首尾（同 CSS 行内元素）。
   - 别的孩子是**行内盒子**（Kbd、Badge）：先按最大内容量尺寸和第一条基线，整块不拆，折行时当 U+FFFC。
   - 每行按基线对齐：文字按半行距放，盒子按自己的第一条基线；段落自己的样式是支柱（空行也有高）。text.align 在行里对齐。
@@ -409,7 +409,7 @@ Windows 11 25H2（26200.10075）在自绘按钮上收到了 `HTMAXBUTTON`，但 
 ## 9. 设计（没写代码）
 
 - **表单**：结构体 + `rules` 声明代替 zod；校验、必填、长度、范围都从声明里推出来，错误按 `FieldEnum` 存。
-- **浮层**：可空作用域 `if (u.dialog(&open, .{..})) |d|`；浮层节点进单独的层。贴着别的节点定位用 `el.anchorTo(锚点 id)`：锚点要在先序里更早（提示写在触发器后面），排版时按锚点这一帧的盒子和 `layout.placement` 走 `ui/floating.zig`。
+- **浮层**：可空作用域 `if (u.dialog(&open, .{..})) |d|`；浮层节点进单独的层。贴着别的节点定位用 `el.anchorTo(锚点 id)`：锚点要在先序里更早（提示写在触发器后面），排版时按锚点这一帧的盒子和 `layout.placement` 走 `ui/overlay/floating.zig`。
 - **相邻按钮的圆角**、延迟显示加载、读屏树（UIA）、热重载（DLL + 按字段名搬状态）。
 
 ## 10. 代价和约定

@@ -13,7 +13,7 @@ const core_lib = @import("core");
 const gfx2d = @import("gfx2d/root.zig");
 const props = @import("style/props.zig");
 const layout = @import("layout/root.zig");
-const text_edit = @import("text_edit.zig");
+const text_edit = @import("text/text_edit.zig");
 
 pub const Div = props.Div;
 pub const Flags = props.Flags;
@@ -163,7 +163,7 @@ pub const Input = struct {
     arrow: [2]i2 = .{ 0, 0 },
     /// 焦点是这一帧按方向键移过来的（单选组：方向键移到哪个就选哪个，Tab 进来不选，同原生 radio）
     focus_by_arrow: bool = false,
-    /// 这一帧的编辑键（←→ Home End 退格 Delete Ctrl+A/C/X/V）和粘贴的文字：焦点所在的输入框用（ui/text_edit.zig）
+    /// 这一帧的编辑键（←→ Home End 退格 Delete Ctrl+A/C/X/V）和粘贴的文字：焦点所在的输入框用（ui/text/text_edit.zig）
     edits: []const text_edit.Press = &.{},
     paste: []const u8 = "",
     /// Page Up -1、Page Down +1
@@ -238,11 +238,11 @@ pub const Core = struct {
     last_tree_hash: u64 = 0,
     last_final: std.ArrayList(layout.types.Layout) = .empty,
     /// 颜色过渡的状态（按节点 id）；`motion.animating` 为真时宿主要接着出下一帧
-    motion: @import("motion.zig").Animator = .{},
+    motion: @import("frame/motion.zig").Animator = .{},
     /// 组件要求最晚在这个时刻（`Input.time` 的时钟）再跑一帧；宿主等事件时不要睡过它。每帧清空
     wake_at: ?f64 = null,
     /// 滚动容器的浮层滚动条显隐（按节点 id，见 scrollbar.zig）
-    scrollbars: std.AutoHashMapUnmanaged(u64, @import("scrollbar.zig").State) = .empty,
+    scrollbars: std.AutoHashMapUnmanaged(u64, @import("overlay/scrollbar.zig").State) = .empty,
     /// 上一帧排版时的视口（响应式的组件按它决定显示什么，见 `viewportAtLeast`）
     media: Media = .{},
     /// 这一帧组件要放进剪贴板的文字（在帧 arena 里）：宿主画完这一帧后 `takeCopy` 取走，交给平台层的剪贴板。

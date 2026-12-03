@@ -6,10 +6,10 @@
 //! 和上游不同（自己定的）：上游用 std::map 按键收集每条边上的点再按键的顺序处理，这里收集成（键, 序号）的数组排序，
 //! 顺序一样；配对前的划分照 libc++ 的 std::partition 写（两头往中间交换），同位置的点先后和上游一致。
 const std = @import("std");
-const la = @import("linalg.zig");
-const impl_mod = @import("impl.zig");
+const la = @import("../geometry/linalg.zig");
+const impl_mod = @import("../mesh/impl.zig");
 const boolean3 = @import("boolean3.zig");
-const face_op = @import("face_op.zig");
+const face_op = @import("../mesh/face_op.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Halfedge = impl_mod.Halfedge;

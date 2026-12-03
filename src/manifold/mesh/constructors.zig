@@ -3,12 +3,12 @@
 //! 移植自 Manifold v3.5.2 src/constructors.cpp、manifold.cpp（Quality）（Apache-2.0）。
 //! 不移植 Smooth（要半边切线）、Compose（用批量布尔代替）、Decompose（M3 再做）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
-const polygon = @import("polygon.zig");
+const polygon = @import("../geometry/polygon.zig");
 const subdivision = @import("subdivision.zig");
-const trig = @import("trig.zig");
-const Manifold = @import("manifold.zig").Manifold;
+const trig = @import("../geometry/trig.zig");
+const Manifold = @import("../manifold.zig").Manifold;
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec2 = la.Vec2;

@@ -4,7 +4,7 @@
 - Unicode 数据用 UCD（2026-11-30）：完整的 UCD 18.0.0 在 `C:\code\refs\unicode-ucd\ucd`（含 LineBreakTest、BidiTest、BidiCharacterTest、NormalizationTest），用到的文件复制进 `third_party/unicode`、由 `zig build gen-unicode` 生成 Zig 表。
 - 整形移植 harfrust（2026-11-30，候选对比见下文「为什么是 harfrust」）。
   2026-12-02 定：组件库这轮修正整理之后就做（先于剩下的组件），**一次做完整个 harfrust 的能力**（全部整形器、AAT、可变字体）并做双向（UAX #9）和换行（UAX #14），
-  HarfBuzz 的整形用例整个移过来当验收，做完换掉了原来的简单文字后端（2026-12-02，现在是 `ui/shaped_text.zig`）。
+  HarfBuzz 的整形用例整个移过来当验收，做完换掉了原来的简单文字后端（2026-12-02，现在是 `ui/text/shaped_text.zig`）。
   同日定：**不机械照搬**，按能力筛选、选合适的方式自己做出同样的功能（结果和 HarfBuzz 用例一致即可，结构和数据布局按我们自己的 `src/text` 与 Zig 的长处来）。
 
 ## 已接入的字素分段
@@ -82,7 +82,7 @@ T5（2026-12-02）：`zig build test-segment` 跑 Unicode 18.0 的对照用例�
 （Common / Inherited 跟随、括号配对，同 ICU 的 UScriptRun）、字体（回退链里第一个有这个字的，同 Chrome）、显示样式（UTS #51）切段，按逻辑顺序给出；
 按行的 L1 / L2 重排留到换行之后（T6 的段落排版）。
 
-T6（2026-12-02 进行中）：界面的文字后端换成整形的 `ui/shaped_text.zig`（分段 → 按段整形 → UAX #14 贪心换行 → 每行按双向层级重排、
+T6（2026-12-02 进行中）：界面的文字后端换成整形的 `ui/text/shaped_text.zig`（分段 → 按段整形 → UAX #14 贪心换行 → 每行按双向层级重排、
 COLR v0 彩色表情；整形结果按文字 + 字重档缓存、存 em 倍数，计划按字体 + 脚本 + 方向缓存），`TextBackend` 接口没变。文档站 51 页和 vue-tsx-pro
 逐像素对照：31 页差异变小、2 页大 0.01%、其余持平（总和 297.69% → 296.74%，整页差异主要是内容整体错位，不在文字）。
 行内排版还是逐字素量宽（不含跨字素的字距和双向），改法记在 plan.md 的待定里。

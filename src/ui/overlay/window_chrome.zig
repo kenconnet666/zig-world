@@ -1,12 +1,12 @@
 //! 把一个已挂载标题栏的排版换成系统非客户区。预览、滚动裁剪和盖在标题栏上面的浮层沿用界面命中顺序。
 const std = @import("std");
 const platform = @import("platform");
-const core_mod = @import("core.zig");
-const layout = @import("arrange.zig");
+const node_tree = @import("../node_tree.zig");
+const layout = @import("../frame/arrange.zig");
 const Box = layout.Box;
 
 /// 返回值借用当前构建帧；Window.setChrome 复制后可进入下一帧。只有指定根的子树能声明系统区域。
-pub fn collect(core: *core_mod.Core, arranged: *const layout.Arranged, root: u32) error{OutOfMemory}!platform.Chrome {
+pub fn collect(core: *node_tree.Core, arranged: *const layout.Arranged, root: u32) error{OutOfMemory}!platform.Chrome {
     const nodes = core.nodes.items;
     if (nodes.len != arranged.boxes.len or root >= nodes.len or !arranged.reachable(nodes, root)) return .{};
     const root_box = layout.intersect(arranged.boxes[root], arranged.clips[root]);
@@ -18,7 +18,7 @@ pub fn collect(core: *core_mod.Core, arranged: *const layout.Arranged, root: u32
         if (index != root and node.depth <= nodes[root].depth) break;
         const kind = node.props.input.window;
         if (kind != .drag and kind != .maximize_button) continue;
-        if (node.flags.inert or core_mod.isDisabled(node) or node.props.input.passthrough == .on) continue;
+        if (node.flags.inert or node_tree.isDisabled(node) or node.props.input.passthrough == .on) continue;
         const i: u32 = @intCast(index);
         const bounds = layout.intersect(root_box, layout.intersect(arranged.boxes[i], arranged.clips[i]));
         if (bounds.w <= 0 or bounds.h <= 0) continue;
@@ -44,13 +44,13 @@ pub fn collect(core: *core_mod.Core, arranged: *const layout.Arranged, root: u32
 }
 
 // 标题文字、图标跟随父区域；子控件、显式客户区及单独浮层有自己的命中行为。
-fn inheritsRegion(nodes: []const core_mod.Node, index: u32, owner: u32) bool {
+fn inheritsRegion(nodes: []const node_tree.Node, index: u32, owner: u32) bool {
     var j = index;
     while (j != owner) {
         const node = &nodes[j];
         const input = node.props.input;
         if (input.window != .unset or input.focusable == .on or input.cursor != .unset or layout.Arranged.isOverlayRoot(node.props)) return false;
-        if (node.parent == core_mod.no_parent or node.depth <= nodes[owner].depth) return false;
+        if (node.parent == node_tree.no_parent or node.depth <= nodes[owner].depth) return false;
         j = node.parent;
     }
     return true;

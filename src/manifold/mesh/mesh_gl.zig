@@ -5,7 +5,7 @@
 //!
 //! 和上游不同（自己定的）：序号总是 u32（不需要 40 亿以上的顶点）；不带半边切线（不移植光滑细分）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;

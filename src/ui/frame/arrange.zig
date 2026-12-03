@@ -8,17 +8,17 @@
 //! - 跨帧复用：每个节点算子树散列（影响排版的分组、字号、叶子文字、孩子的散列），和上一帧同 id 的一样就接着用它的缓存；
 //!   整棵树没变直接复制上一帧的最终布局。
 const std = @import("std");
-const core_mod = @import("core.zig");
-const layout = @import("layout/root.zig");
-const values = @import("style/values.zig");
-const props = @import("style/props.zig");
-const t = @import("style/tokens.zig");
-const Core = core_mod.Core;
+const node_tree = @import("../node_tree.zig");
+const layout = @import("../layout/root.zig");
+const values = @import("../style/values.zig");
+const props = @import("../style/props.zig");
+const t = @import("../style/tokens.zig");
+const Core = node_tree.Core;
 const Div = props.Div;
 const lt = layout.types;
-const gfx2d = @import("gfx2d/root.zig");
-const inline_flow = @import("inline_flow.zig");
-const floating = @import("floating.zig");
+const gfx2d = @import("../gfx2d/root.zig");
+const inline_flow = @import("../text/inline_flow.zig");
+const floating = @import("../overlay/floating.zig");
 
 /// 一段文字按什么样式量和画（沿树继承过的，同 CSS 的 font-size / font-weight / line-height / font-family 继承）
 pub const TextStyle = struct {
@@ -119,7 +119,7 @@ pub const Arranged = struct {
     /// 文字不折行（text.wrap = off，沿树继承，同 CSS 的 white-space: nowrap）
     nowrap: []bool,
     /// 浮层滚动条的尺寸（交互拿上一帧的排版算滚动条在哪）
-    scrollbar: @import("scrollbar.zig").Sizes = .{},
+    scrollbar: @import("../overlay/scrollbar.zig").Sizes = .{},
     /// 行内段落里文字孩子排出的各块（屏幕坐标）：run_range[i] 是节点 i 的块在 runs 里的范围（不是这种孩子的为空）
     runs: []const Run = &.{},
     run_range: []const [2]u32 = &.{},
@@ -171,20 +171,20 @@ pub const Arranged = struct {
     };
 
     /// 模态浮层开着时这个节点能不能参与命中：在模态浮层里，或者在更高的层（对话框上的提示）
-    pub fn reachable(r: *const Arranged, nodes: []const core_mod.Node, i: u32) bool {
+    pub fn reachable(r: *const Arranged, nodes: []const node_tree.Node, i: u32) bool {
         const m = r.modal orelse return true;
         if (@backingInt(r.layers[i]) > @backingInt(r.layers[m])) return true;
         var j = i;
         while (true) {
             if (j == m) return true;
-            if (nodes[j].parent == core_mod.no_parent) return false;
+            if (nodes[j].parent == node_tree.no_parent) return false;
             j = nodes[j].parent;
         }
     }
 
     /// 节点自己是不是浮层的根（脱离父节点的文档流）
     pub fn isOverlayRoot(d: *const Div) bool {
-        return core_mod.isOverlayRootDiv(d);
+        return node_tree.isOverlayRootDiv(d);
     }
 
     /// 节点是不是裁剪子树（overflow 不是 visible）
@@ -445,10 +445,10 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     var has_raised = false;
     for (nodes, 0..) |node, i| {
         const own = node.props.layout.layer;
-        layers[i] = if (own != .unset) own else if (node.parent == core_mod.no_parent) .base else layers[node.parent];
+        layers[i] = if (own != .unset) own else if (node.parent == node_tree.no_parent) .base else layers[node.parent];
         // 同层嵌套的浮层也按排版树顺序绘制与命中：子菜单排到父菜单的全部行之后。
         has_raised = has_raised or (node.props.raw.raised orelse false) or
-            (node.parent != core_mod.no_parent and Arranged.isOverlayRoot(node.props) and own == layers[node.parent]);
+            (node.parent != node_tree.no_parent and Arranged.isOverlayRoot(node.props) and own == layers[node.parent]);
         if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal) {
             if (modal == null or @backingInt(layers[i]) >= @backingInt(layers[modal.?])) modal = @intCast(i);
         }
@@ -692,7 +692,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
 }
 
 /// 按排版树先序输出，每个父节点里把抬高的子树整块放到普通兄弟之后。浮层根仍归各自所在的层。
-fn raisedOrder(a: std.mem.Allocator, nodes: []const core_mod.Node, children: []const u32, child_start: []const u32) ![]u32 {
+fn raisedOrder(a: std.mem.Allocator, nodes: []const node_tree.Node, children: []const u32, child_start: []const u32) ![]u32 {
     const root: u32 = @intCast(nodes.len);
     const order = try a.alloc(u32, nodes.len);
     var pending: std.ArrayList(u32) = .empty;
@@ -719,7 +719,7 @@ fn raisedOrder(a: std.mem.Allocator, nodes: []const core_mod.Node, children: []c
 
 /// 行内段落 i 的文字孩子在屏幕上的各块：条目和排版时一样（文字用继承的样式和记下的装饰内边距，盒子用最终尺寸和记下的基线），
 /// 宽度用最终的内容宽（取整可能比排版时窄零点几像素，多给半像素免得折出不同的行）
-fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.Node, children: []const u32, child_start: []const u32, final: []const lt.Layout, boxes: []const Box, text_style: []const TextStyle, i: u32, runs: *std.ArrayList(Arranged.Run), run_range: [][2]u32) !void {
+fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const node_tree.Node, children: []const u32, child_start: []const u32, final: []const lt.Layout, boxes: []const Box, text_style: []const TextStyle, i: u32, runs: *std.ArrayList(Arranged.Run), run_range: [][2]u32) !void {
     const kids = children[child_start[i]..child_start[i + 1]];
     const items = try a.alloc(inline_flow.Item, kids.len);
     for (kids, items) |c, *it| {
@@ -748,7 +748,7 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const core_mod.N
 /// 箭头边长（浮层字号的倍数，同 vue-tsx-pro floatingStyles.arrow 的 0.625em）
 pub const arrow_em = 0.625;
 
-/// 浮层靠锚点放（ui/floating.zig，同 vue-tsx-pro 的 computePlacement）：离锚点 6、离视口边缘 8 逻辑像素（同对面的默认值），
+/// 浮层靠锚点放（ui/overlay/floating.zig，同 vue-tsx-pro 的 computePlacement）：离锚点 6、离视口边缘 8 逻辑像素（同对面的默认值），
 /// 放不下翻到对侧再挪回视口；没写 placement 是 bottom_start；center 在视口里居中（对话框）。
 /// 有箭头（arrow 是边长）时离锚点多留 0.7 倍边长、箭头离浮层两端至少一个边长（同对面 anchorFloating）
 pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32, arrow: ?f32) floating.Result {
@@ -794,7 +794,7 @@ pub fn place(pl: t.Placement, anchor: Box, w: f32, h: f32, view: Box, scale: f32
     return r;
 }
 /// 排版里的父节点：浮层的根挂在看不见的根下面
-fn layoutParent(node: core_mod.Node, root: u32) u32 {
+fn layoutParent(node: node_tree.Node, root: u32) u32 {
     return if (Arranged.isOverlayRoot(node.props)) root else parentOf(node, root);
 }
 
@@ -804,7 +804,7 @@ pub fn paddingBox(b: Box, l: lt.Layout) Box {
 }
 
 /// 跨帧缓存的键：节点 id；看不见的根用一个固定值
-fn memoKey(nodes: []const core_mod.Node, i: usize, root: u32) u64 {
+fn memoKey(nodes: []const node_tree.Node, i: usize, root: u32) u64 {
     return if (i == root) std.math.maxInt(u64) else nodes[i].id;
 }
 
@@ -871,8 +871,8 @@ fn hashRaw(h: *std.hash.Wyhash, raw: *const props.Raw) void {
     if (len == 0) h.update("-") else h.update(buf[0..len]);
 }
 
-fn parentOf(node: core_mod.Node, root: u32) u32 {
-    return if (node.parent == core_mod.no_parent) root else node.parent;
+fn parentOf(node: node_tree.Node, root: u32) u32 {
+    return if (node.parent == node_tree.no_parent) root else node.parent;
 }
 
 /// 节点的三个尺度（物理像素）：字号（em）、这一档的控件高度、子树的基准字号（rem）
@@ -891,7 +891,7 @@ pub fn balancedColumns(count: u32, fits: u32) u32 {
 }
 
 /// 文档流里的孩子数（不算绝对定位、浮层）
-fn inFlowCount(nodes: []const core_mod.Node, kids: []const u32) u32 {
+fn inFlowCount(nodes: []const node_tree.Node, kids: []const u32) u32 {
     var n: u32 = 0;
     for (kids) |c| {
         if (nodes[c].props.layout.position == .absolute or Arranged.isOverlayRoot(nodes[c].props)) continue;
@@ -901,7 +901,7 @@ fn inFlowCount(nodes: []const core_mod.Node, kids: []const u32) u32 {
 }
 
 /// 均衡的网格节点这一帧用的上一帧宽度：没有就是 null（先按自动换列排）
-fn balanceOf(core: *const Core, node: core_mod.Node, items: u32) ?Balance {
+fn balanceOf(core: *const Core, node: node_tree.Node, items: u32) ?Balance {
     const L = node.props.layout;
     if (L.balanced != .on or (L.min_item == .unset and node.props.raw.min_item_em == null)) return null;
     const r = core.last_rects.get(node.id) orelse return null;
@@ -1099,8 +1099,8 @@ fn alignItems(a: t.Align) ?lt.AlignItems {
 
 // ─── 测试 ───
 
-const recipe_mod = @import("style/recipe.zig");
-const meta = @import("style/meta.zig");
+const recipe_mod = @import("../style/recipe.zig");
+const meta = @import("../style/meta.zig");
 
 /// 测试用的最小组件：竖排的卡片，里面一个标题和一个按钮大小的盒子
 const TestCard = struct {
@@ -1121,7 +1121,7 @@ const TestCard = struct {
     } };
 };
 
-const FixedText = @import("headless.zig").FixedText;
+const FixedText = @import("../headless.zig").FixedText;
 
 /// 数量了多少次文字
 const CountingText = struct {

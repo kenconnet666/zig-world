@@ -5,8 +5,8 @@
 //! 和上游不同（自己定的）：没有惰性的 CSG 树，输入已经是算好的网格（变换已经做过，所以 Compose 不用边拷边变换）；
 //! 节点要么借用调用方的网格、要么拥有中间结果。
 const std = @import("std");
-const la = @import("linalg.zig");
-const impl_mod = @import("impl.zig");
+const la = @import("../geometry/linalg.zig");
+const impl_mod = @import("../mesh/impl.zig");
 const boolean3 = @import("boolean3.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;

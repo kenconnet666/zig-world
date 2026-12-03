@@ -4,17 +4,17 @@
 //! 和上游不同（自己定的，见 docs/design/manifold.md）：不是惰性的 CSG 树，每个操作立刻算出结果
 //! （连续的变换上游会先合并矩阵再变换一次，这里每次都变换；多个物体的并用 batchBoolean 显式合并）。
 const std = @import("std");
-const la = @import("linalg.zig");
-const impl_mod = @import("impl.zig");
-const mesh_gl = @import("mesh_gl.zig");
-const constructors = @import("constructors.zig");
-const csg = @import("csg.zig");
-const boolean3 = @import("boolean3.zig");
-const face_op = @import("face_op.zig");
-const subdivision = @import("subdivision.zig");
-const quickhull = @import("quickhull.zig");
-const properties = @import("properties.zig");
-const trig = @import("trig.zig");
+const la = @import("geometry/linalg.zig");
+const impl_mod = @import("mesh/impl.zig");
+const mesh_gl = @import("mesh/mesh_gl.zig");
+const constructors = @import("mesh/constructors.zig");
+const csg = @import("boolean/csg.zig");
+const boolean3 = @import("boolean/boolean3.zig");
+const face_op = @import("mesh/face_op.zig");
+const subdivision = @import("mesh/subdivision.zig");
+const quickhull = @import("geometry/quickhull.zig");
+const properties = @import("mesh/properties.zig");
+const trig = @import("geometry/trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec3 = la.Vec3;
@@ -22,8 +22,8 @@ const Mat3x4 = la.Mat3x4;
 
 pub const Error = impl_mod.Error;
 /// 布尔运算：并、差、交
-pub const OpType = @import("boolean3.zig").OpType;
-pub const RayHit = @import("boolean3.zig").RayHit;
+pub const OpType = @import("boolean/boolean3.zig").OpType;
+pub const RayHit = @import("boolean/boolean3.zig").RayHit;
 /// 多边形结果（切片、投影），用 freePolygons 释放
 pub const OwnedPolygons = face_op.OwnedPolygons;
 pub const freePolygons = face_op.freePolygons;

@@ -8,11 +8,11 @@
 //!   滚轮落在轨道上照样滚这个容器（命中的是容器）。
 //! 和 vue-tsx-pro 的不同：没有从右到左；视口获得焦点后用方向键滚动等组件需要时再加。
 const std = @import("std");
-const t = @import("style/tokens.zig");
-const values = @import("style/values.zig");
-const arrange_mod = @import("arrange.zig");
-const core_mod = @import("core.zig");
-const motion = @import("motion.zig");
+const t = @import("../style/tokens.zig");
+const values = @import("../style/values.zig");
+const arrange_mod = @import("../frame/arrange.zig");
+const node_tree = @import("../node_tree.zig");
+const motion = @import("../frame/motion.zig");
 const Box = arrange_mod.Box;
 const Arranged = arrange_mod.Arranged;
 
@@ -99,7 +99,7 @@ pub const State = struct {
 
 /// 这一帧容器 id 的滚动条显示到多少（0～1）：hovered 指针在容器上、dragging 正在拖它的滑块。
 /// 还在变化或等着淡出时要求再出一帧
-pub fn opacity(core: *core_mod.Core, id: u64, mode: t.ScrollbarMode, offset: [2]f32, hovered: bool, dragging: bool, now: f64, reduced: bool) f32 {
+pub fn opacity(core: *node_tree.Core, id: u64, mode: t.ScrollbarMode, offset: [2]f32, hovered: bool, dragging: bool, now: f64, reduced: bool) f32 {
     if (mode == .none) return 0;
     if (mode == .always) return 1;
     const gop = core.scrollbars.getOrPut(core.gpa, id) catch return 1;
@@ -129,7 +129,7 @@ pub fn opacity(core: *core_mod.Core, id: u64, mode: t.ScrollbarMode, offset: [2]
 }
 
 test "滚动条：指针停在 scroll 区也按期淡出，悬停静置很久后离开重新计时" {
-    var core: core_mod.Core = .init(std.testing.allocator);
+    var core: node_tree.Core = .init(std.testing.allocator);
     defer core.deinit();
     const id: u64 = 1;
     core.state(Timing, id, .{ .delay = 0.4 }).* = .{ .delay = 0.4 };
@@ -146,7 +146,7 @@ test "滚动条：指针停在 scroll 区也按期淡出，悬停静置很久后
 }
 
 /// 这一帧没画到的容器不再记
-pub fn sweep(core: *core_mod.Core, scratch: std.mem.Allocator) void {
+pub fn sweep(core: *node_tree.Core, scratch: std.mem.Allocator) void {
     var stale: std.ArrayList(u64) = .empty;
     defer stale.deinit(scratch);
     var it = core.scrollbars.iterator();
@@ -164,7 +164,7 @@ pub const Drag = struct {
 };
 
 /// 指针下的滚动条（高层先、同层画在上面的先）：返回容器下标、方向和几何
-pub fn hit(core: *const core_mod.Core, arr: *const Arranged, p: [2]f32) ?struct { index: u32, axis: Axis, g: Geometry } {
+pub fn hit(core: *const node_tree.Core, arr: *const Arranged, p: [2]f32) ?struct { index: u32, axis: Axis, g: Geometry } {
     const nodes = core.nodes.items;
     var it = arr.hitOrder();
     while (it.next()) |i| {

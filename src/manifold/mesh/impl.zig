@@ -6,7 +6,7 @@
 //! 和上游不同（自己定的）：容器是 std.ArrayList + 显式分配器（上游 Vec / SharedVec 写时复制，这里要复制时显式 clone）；
 //! 网格编号到关系的表是按编号排好的数组（上游 std::map，要按编号顺序遍历）；不做取消 / 进度、切线（光滑）、OBJ 读写。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const Allocator = std.mem.Allocator;
 const Vec3 = la.Vec3;
 const IVec3 = la.IVec3;
@@ -14,8 +14,8 @@ const Box = la.Box;
 const Mat3x4 = la.Mat3x4;
 const sort = @import("sort.zig");
 const edge_op = @import("edge_op.zig");
-const collider_mod = @import("collider.zig");
-const trig = @import("trig.zig");
+const collider_mod = @import("../boolean/collider.zig");
+const trig = @import("../geometry/trig.zig");
 
 /// 出错的原因（上游 Manifold::Error）
 pub const Error = enum(u8) {

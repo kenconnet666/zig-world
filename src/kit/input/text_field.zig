@@ -5,7 +5,7 @@
 //!   _ = g.textField("预算", &budget, .{ .prefix = "¥", .suffix = "万元" });
 //!   _ = g.textField("搜索", &q, .{ .icon = &kit.lucide.search, .radius = .full });
 //!
-//! 第一个参数是读屏名称（看得见的标签用 Field）。编辑键位同浏览器的 input（ui/text_edit.zig）：←→ Home End、Shift 选区、
+//! 第一个参数是读屏名称（看得见的标签用 Field）。编辑键位同浏览器的 input（ui/text/text_edit.zig）：←→ Home End、Shift 选区、
 //! Ctrl 按词、退格 / Delete、Ctrl+A / C / X / V；点击定位光标、拖动选择；键盘聚焦时全选（同浏览器 Tab 进输入框）。
 //! 返回值：changed 文字改了，committed 按了 Enter。在 Field 里时沿用它的出错、不可用、只读。
 //!
@@ -13,7 +13,7 @@
 //! soft 样式是浅色底没有描边；只读底色变浅、不显示悬停；出错是危险色描边和焦点环；不可用变淡。
 //! 清空按钮这个部件本身是 Button：`.parts.clear` 的类型就是 `button.Props`，调用方能一路改到按钮的图标部件。
 //!
-//! 和 vue-tsx-pro 的不同：没有原生 input，编辑、光标、选区由内核画（ui/text_edit.zig、paint.zig）。
+//! 和 vue-tsx-pro 的不同：没有原生 input，编辑、光标、选区由内核画（ui/text/text_edit.zig、paint.zig）。
 //! 单行文字随光标横向滚动，失焦回到开头。移动、删除和双击选词保留完整字素，撤销历史随组件保留。
 //! 待补密码显示、字数计数、输入格式、输入法预编辑和占位文字专用色。
 const std = @import("std");

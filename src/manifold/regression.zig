@@ -1,7 +1,7 @@
 //! 回归测试：一组覆盖主要功能的用例，和 C++ 版 Manifold v3.5.2 的结果比（数值由对照测试生成，
 //! 当时两边的顶点、三角形顺序和位置都逐个对过）。删掉 C++ 对照层以后靠它发现回归。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("geometry/linalg.zig");
 const Manifold = @import("manifold.zig").Manifold;
 const testing = std.testing;
 const gpa = testing.allocator;

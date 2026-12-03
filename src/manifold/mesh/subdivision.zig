@@ -5,7 +5,7 @@
 //! 和上游不同（自己定的）：不移植半边切线，所以没有「四边形」（两个三角形按切线标成一个四边形一起细分），
 //! 划分只有三角形一种；划分的缓存只在一次细分里有效（上游全局缓存加锁）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;

@@ -2,16 +2,16 @@
 //! 焦点环、文字；裁剪和滚动容器裁掉子树。文字颜色和不透明度沿树继承（同 CSS 的 color 和 opacity 的视觉效果；
 //! 不透明度这里按颜色的透明度相乘近似，不做离屏合成）。
 const std = @import("std");
-const gfx2d = @import("gfx2d/root.zig");
-const core_mod = @import("core.zig");
+const gfx2d = @import("../gfx2d/root.zig");
+const node_tree = @import("../node_tree.zig");
 const arrange_mod = @import("arrange.zig");
-const values = @import("style/values.zig");
-const props = @import("style/props.zig");
-const t = @import("style/tokens.zig");
+const values = @import("../style/values.zig");
+const props = @import("../style/props.zig");
+const t = @import("../style/tokens.zig");
 const motion = @import("motion.zig");
-const scrollbar = @import("scrollbar.zig");
-const inline_flow = @import("inline_flow.zig");
-const Core = core_mod.Core;
+const scrollbar = @import("../overlay/scrollbar.zig");
+const inline_flow = @import("../text/inline_flow.zig");
+const Core = node_tree.Core;
 const Box = arrange_mod.Box;
 
 pub const PaintOptions = struct {
@@ -29,7 +29,7 @@ pub const PaintOptions = struct {
 };
 
 /// 节点某个颜色通道这一帧显示的颜色（声明了颜色过渡的节点经过动画）
-fn shown(core: *Core, o: PaintOptions, node: core_mod.Node, channel: motion.Channel, target: values.Rgba) values.Rgba {
+fn shown(core: *Core, o: PaintOptions, node: node_tree.Node, channel: motion.Channel, target: values.Rgba) values.Rgba {
     const m = node.props.motion;
     if (o.reduced_motion or (m.transition != .colors and m.transition != .all)) return target;
     return core.motion.color(core.gpa, node.id, channel, target, o.now, motion.durationSeconds(m.duration), m.easing);
@@ -38,7 +38,7 @@ fn shown(core: *Core, o: PaintOptions, node: core_mod.Node, channel: motion.Chan
 /// 浮层指向锚点的箭头（同 vue-tsx-pro floatingStyles.arrow：边长 s 的方块转 45°，中心在对着锚点那条边的内边距盒边上，
 /// 底色跟浮层、只有朝外的两条边画边框）。画法：朝外的半个菱形用边框色填满，再把缩进一个边框宽的菱形用底色盖上
 ///（也盖住浮层这一段自己的边框）。按“浮层在下、箭头朝上”的形状画，其他三边绕中心转。尖角的 2px 小圆角省了（自己定的）
-fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").types.Layout, ar: arrange_mod.Arranged.Arrow, bg: gfx2d.Color, border: ?gfx2d.Color) void {
+fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("../layout/root.zig").types.Layout, ar: arrange_mod.Arranged.Arrow, bg: gfx2d.Color, border: ?gfx2d.Color) void {
     const h = ar.size / std.math.sqrt2;
     // 菱形中心：沿边方向在内边距盒里的 offset + s/2（同对面的 left / top 相对内边距盒），垂直方向在那条边的内边距盒边上
     const along = ar.offset + ar.size / 2;
@@ -60,10 +60,10 @@ fn paintArrow(canvas: *gfx2d.Canvas, box: Box, l: @import("layout/root.zig").typ
 
 /// 记下可编辑文字各字素边界的字节偏移、x 和行顶（下一帧点击定位、上下移光标：`Core.textIndexAtPoint` 等）。
 /// 单行时 lines 只有一行（整段文字）
-fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []const inline_flow.Line, line_h: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
+fn recordTextHit(core: *Core, node: node_tree.Node, x0: f32, y0: f32, lines: []const inline_flow.Line, line_h: f32, style: arrange_mod.TextStyle, text: arrange_mod.TextBackend) void {
     const a = (core.text_hit_arena orelse return).allocator();
     // 先数边界，再按实数分配。交错扩容三个数组会在帧 arena 里留下每一轮的旧容量。
-    const additive = @import("headless.zig").hasIndependentAdvances(text);
+    const additive = @import("../headless.zig").hasIndependentAdvances(text);
     var count = lines.len;
     for (lines) |ln| {
         var it: @import("text").Graphemes = .{ .bytes = node.text[ln.start..ln.end] };
@@ -100,7 +100,7 @@ fn recordTextHit(core: *Core, node: core_mod.Node, x0: f32, y0: f32, lines: []co
 
 /// 行内排版容器里的可编辑文字（多行文本框）：按容器最终的内容宽再排一遍（和排版量高同一套折行），
 /// 一行一行画选区、文字和光标，记下各边界的位置。空行、空文字也有行（光标要画在那里）
-fn paintEditableFlow(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, e: core_mod.EditMark, text_color: gfx2d.Color, alpha: f32) error{OutOfMemory}!void {
+fn paintEditableFlow(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: node_tree.Node, i: usize, e: node_tree.EditMark, text_color: gfx2d.Color, alpha: f32) error{OutOfMemory}!void {
     const p = node.parent;
     const pl = arranged.layouts[p];
     const pb = arranged.boxes[p];
@@ -161,7 +161,7 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
     defer scrollbar.sweep(core, a);
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
-        const has_parent = node.parent != core_mod.no_parent;
+        const has_parent = node.parent != node_tree.no_parent;
         fg[i] = if (node.props.raw.foreground_rgba) |c| c else if (look.foreground != .unset) shown(core, o, node, .foreground, o.palette.get(look.foreground)) else if (has_parent) fg[node.parent] else o.palette.get(o.default_foreground);
         // 进入效果：第一次画到时从 0 开始，所有效果都带淡入
         const m = node.props.motion;
@@ -210,7 +210,7 @@ fn finishGroup(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2
 
 /// 滚动容器的浮层滚动条（见 scrollbar.zig）：指针在容器看得见的部分里、刚滚动过、正在拖时显示；
 /// 滑块是次要文字色的 50%，指针在滑块上（或正在拖）时 75%
-fn paintScrollbars(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, alpha: f32) void {
+fn paintScrollbars(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: node_tree.Node, i: usize, alpha: f32) void {
     const axes = arrange_mod.Arranged.scrollAxes(node.props);
     if (!axes[0] and !axes[1]) return;
     const mode: t.ScrollbarMode = if (node.props.look.scrollbar == .unset) .hover else node.props.look.scrollbar;
@@ -235,7 +235,7 @@ fn paintScrollbars(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *
 
 /// 行内段落里一个文字孩子的各块：带底色的（行内代码）每块一段底色，高度是字的上伸到下伸（同 CSS 行内元素的内容区），
 /// 圆角和左右内边距只在开头、结尾的那块（box-decoration-break: slice）；文字画在块的行框里
-fn paintRuns(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, look: props.Look, i: usize, runs: []const arrange_mod.Arranged.Run, text_color: gfx2d.Color, alpha: f32) void {
+fn paintRuns(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: node_tree.Node, look: props.Look, i: usize, runs: []const arrange_mod.Arranged.Run, text_color: gfx2d.Color, alpha: f32) void {
     const style = arranged.text_style[i];
     const lm = o.text.metrics(style);
     const pad = arranged.layouts[i].padding;
@@ -305,7 +305,7 @@ fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
     }
 }
 
-fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: core_mod.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) error{OutOfMemory}!void {
+fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, node: node_tree.Node, i: usize, fg: []const values.Rgba, alpha: []const f32, enter: []const f32, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) error{OutOfMemory}!void {
     {
         while (scopes.items.len > 0 and node.depth <= scopes.items[scopes.items.len - 1].depth) popScope(canvas, scopes);
         const look = node.props.lookFor(node.flags);
@@ -342,7 +342,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         }
 
         // 行内排版容器里的可编辑文字（多行文本框）：一行一行画，空文字也要画光标
-        if (node.edit) |e| if (node.parent != core_mod.no_parent and core.nodes.items[node.parent].props.layout.inline_flow == .on)
+        if (node.edit) |e| if (node.parent != node_tree.no_parent and core.nodes.items[node.parent].props.layout.inline_flow == .on)
             return paintEditableFlow(a, core, arranged, canvas, o, node, i, e, color(fg[i], alpha[i]), alpha[i]);
         // 行内段落里的文字孩子：按排出的各块画（见 paintRuns），不按自己的外包围画底色和文字
         const runs = arranged.runsOf(i);
@@ -500,7 +500,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 const caret_width = @max(1, scale);
                 var origin = content.x + @max(0, style.lineOffset(total));
                 if (node.id != 0 and core.input.focused == node.id) {
-                    const view = core.state(@import("text_edit.zig").HorizontalView, node.id, .{});
+                    const view = core.state(@import("../text/text_edit.zig").HorizontalView, node.id, .{});
                     const span = @max(0, content.w - caret_width);
                     var offset = std.math.clamp(view.offset * scale, 0, @max(0, total - span));
                     if (caret < offset) offset = caret else if (caret > offset + span) offset = caret - span;
@@ -637,7 +637,7 @@ const spin_period: f64 = 0.8;
 /// 后 30% 停在外面；光带和元素一样宽，中心从 -0.5 走到 1.5（按宽度归一化）。光带的颜色是底色再叠一层
 const shimmer_period: f64 = 2.0;
 
-fn shimmerFill(core: *Core, o: PaintOptions, node: core_mod.Node, bg: values.Rgba, alpha: f32) gfx2d.Fill {
+fn shimmerFill(core: *Core, o: PaintOptions, node: node_tree.Node, bg: values.Rgba, alpha: f32) gfx2d.Fill {
     core.motion.animating = true;
     const t0 = o.now - @as(f64, node.props.raw.shimmer_delay orelse 0);
     var center: f32 = -1;
@@ -708,9 +708,9 @@ fn color(rgba: values.Rgba, alpha: f32) gfx2d.Color {
     return .srgb(@truncate(rgba >> 24), @truncate(rgba >> 16), @truncate(rgba >> 8), a / 255 * alpha);
 }
 
-const recipe_mod = @import("style/recipe.zig");
-const meta = @import("style/meta.zig");
-const FixedText = @import("headless.zig").FixedText;
+const recipe_mod = @import("../style/recipe.zig");
+const meta = @import("../style/meta.zig");
+const FixedText = @import("../headless.zig").FixedText;
 
 /// 测试用：悬停变底色、带颜色过渡的盒子
 const TestHover = struct {
@@ -771,7 +771,7 @@ test "光标位置沿用自定义后端整段量宽，包括连字调整" {
             return if (std.mem.startsWith(u8, str, "fi")) total - 3 else total;
         }
     }.width;
-    const node: core_mod.Node = .{ .id = 1, .parent = core_mod.no_parent, .depth = 0, .component = "input", .part = "text", .text = "fit", .props = &.{} };
+    const node: node_tree.Node = .{ .id = 1, .parent = node_tree.no_parent, .depth = 0, .component = "input", .part = "text", .text = "fit", .props = &.{} };
     recordTextHit(&core, node, 0, 0, &.{.{ .start = 0, .end = 3, .top = 0, .height = 16, .x = 0 }}, 16, .{ .size = 16 }, backend);
     try std.testing.expectEqualSlices(f32, &.{ 0, 10, 17, 27 }, core.text_hits.get(1).?.xs);
 }

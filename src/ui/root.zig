@@ -8,18 +8,18 @@ const tokens = @import("style/tokens.zig");
 const props = @import("style/props.zig");
 const recipe = @import("style/recipe.zig");
 const meta = @import("style/meta.zig");
-const core = @import("core.zig");
+const node_tree = @import("node_tree.zig");
 const values = @import("style/values.zig");
 const overrides = @import("style/overrides.zig");
-const arrange_mod = @import("arrange.zig");
-const paint_mod = @import("paint.zig");
-const interact = @import("interact.zig");
-const shaped_text = @import("shaped_text.zig");
-const motion = @import("motion.zig");
+const arrange_mod = @import("frame/arrange.zig");
+const paint_mod = @import("frame/paint.zig");
+const interact = @import("frame/interact.zig");
+const shaped_text = @import("text/shaped_text.zig");
+const motion = @import("frame/motion.zig");
 const headless = @import("headless.zig");
-pub const a11y = @import("a11y.zig");
+pub const a11y = @import("frame/a11y.zig");
 /// 滚动容器的浮层滚动条（几何、显隐、拖动）
-pub const scrollbar = @import("scrollbar.zig");
+pub const scrollbar = @import("overlay/scrollbar.zig");
 
 // 取值（档位 / token，0 号成员 unset 是没写）
 pub const Space = tokens.Space;
@@ -46,9 +46,9 @@ pub const Tracks = tokens.Tracks;
 pub const Placement = tokens.Placement;
 pub const Layer = tokens.Layer;
 /// 浮层贴锚点定位的纯函数（自己画贴着东西的浮层、测试看箭头的一侧时用）
-pub const floating = @import("floating.zig");
+pub const floating = @import("overlay/floating.zig");
 /// 单行文字的编辑（光标、选区、编辑键）：输入框组件用
-pub const text_edit = @import("text_edit.zig");
+pub const text_edit = @import("text/text_edit.zig");
 pub const Border = props.Border;
 pub const Opacity = tokens.Opacity;
 /// 矢量图标的数据（描边路径）：节点的 `vector`、`El.vectorLeaf` 用
@@ -87,21 +87,21 @@ pub const Collator = @import("platform").Collator;
 pub const propsDoc = meta.propsDoc;
 
 // 内核
-pub const Core = core.Core;
-pub const El = core.El;
-pub const Scope = core.Scope;
-pub const Node = core.Node;
+pub const Core = node_tree.Core;
+pub const El = node_tree.El;
+pub const Scope = node_tree.Scope;
+pub const Node = node_tree.Node;
 /// 节点没有父节点（是根）时 `parent` 的值
-pub const no_parent = core.no_parent;
-pub const Input = core.Input;
-pub const FileInput = core.FileInput;
-pub const windowChrome = @import("window_chrome.zig").collect;
+pub const no_parent = node_tree.no_parent;
+pub const Input = node_tree.Input;
+pub const FileInput = node_tree.FileInput;
+pub const windowChrome = @import("overlay/window_chrome.zig").collect;
 pub const fileDropTarget = interact.fileDropTarget;
 pub const hasFileReceiver = interact.hasFileReceiver;
-pub const Response = core.Response;
+pub const Response = node_tree.Response;
 /// 快捷键（大写字母或数字 + Ctrl / Shift / Alt）：`core.hotkey(.{ .key = 'K', .ctrl = true })`
-pub const Hotkey = core.Hotkey;
-pub const ProviderScope = core.ProviderScope;
+pub const Hotkey = node_tree.Hotkey;
+pub const ProviderScope = node_tree.ProviderScope;
 
 // token 取值和排版
 pub const Rgba = values.Rgba;
@@ -140,7 +140,7 @@ test {
     _ = gfx2d;
     _ = layout;
     _ = props;
-    _ = core;
+    _ = node_tree;
     _ = values;
     _ = overrides;
     _ = arrange_mod;
@@ -151,7 +151,7 @@ test {
     _ = headless;
     _ = a11y;
     _ = scrollbar;
-    _ = @import("inline_flow.zig");
+    _ = @import("text/inline_flow.zig");
     _ = floating;
     _ = text_edit;
 }

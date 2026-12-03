@@ -5,7 +5,7 @@
 //! 移植自 Manifold v3.5.2 src/quickhull.h / .cpp（Apache-2.0）。
 const std = @import("std");
 const la = @import("linalg.zig");
-const impl_mod = @import("impl.zig");
+const impl_mod = @import("../mesh/impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec3 = la.Vec3;

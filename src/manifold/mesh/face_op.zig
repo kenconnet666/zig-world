@@ -4,9 +4,9 @@
 //! 另外有按水平面切片（slice）和沿 z 投影的轮廓（project）。
 //! 移植自 Manifold v3.5.2 src/face_op.cpp（Apache-2.0）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
-const polygon = @import("polygon.zig");
+const polygon = @import("../geometry/polygon.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Halfedge = impl_mod.Halfedge;

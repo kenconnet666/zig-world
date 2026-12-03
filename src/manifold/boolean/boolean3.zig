@@ -6,8 +6,8 @@
 //! s 是其中「在影子里」的部分。所有判断都是沿 z（或 y）投影的「阴影」测试，相等时按顶点法线方向做符号扰动
 //! （并：P、Q 都往外推；差和交：P 往里收、Q 往外推），所以没有退化情况。
 const std = @import("std");
-const la = @import("linalg.zig");
-const impl_mod = @import("impl.zig");
+const la = @import("../geometry/linalg.zig");
+const impl_mod = @import("../mesh/impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec2 = la.Vec2;
@@ -281,7 +281,7 @@ fn intersect12(gpa: Allocator, comptime expand_p: bool, comptime forward: bool, 
     const perm = try gpa.alloc(u32, n);
     defer gpa.free(perm);
     for (perm, 0..) |*p, i| p.* = @intCast(i);
-    try @import("sort.zig").radixSort(gpa, order, perm);
+    try @import("../mesh/sort.zig").radixSort(gpa, order, perm);
     try permute([2]i32, gpa, &result.p1q2, perm);
     try permute(i32, gpa, &result.x12, perm);
     try permute(Vec3, gpa, &result.v12, perm);

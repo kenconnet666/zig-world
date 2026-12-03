@@ -357,7 +357,7 @@ fn run(g: *Gui, label: []const u8, sel: anytype, items: []const Option(@TypeOf(s
         _ = g.core.key(0x9A4E);
         const panel = el.child(.panel, label);
         defer panel.close();
-        // 不窄于触发框；最高到视口里上下更宽裕的一侧（放不下时浮层翻到上方；离锚点 6、离视口边缘 8，同 ui/arrange.zig 的 place）
+        // 不窄于触发框；最高到视口里上下更宽裕的一侧（放不下时浮层翻到上方；离锚点 6、离视口边缘 8，同 ui/frame/arrange.zig 的 place）
         if (g.core.lastRect(r.id)) |rect| {
             const md = g.core.media;
             const below = md.viewport_px[1] - (rect[1] + rect[3]);

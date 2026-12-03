@@ -95,7 +95,7 @@ pub fn small(g: *Gui, s: []const u8, o: Props) ui.Response {
     return show(g, s, o, .{ .size = .xs });
 }
 
-/// 段落：孩子按行内排（内核的 layout.inline_flow，见 ui/inline_flow.zig）；外观参数同 Text（设在段落上，孩子继承）
+/// 段落：孩子按行内排（内核的 layout.inline_flow，见 ui/text/inline_flow.zig）；外观参数同 Text（设在段落上，孩子继承）
 pub const Paragraph = struct {
     pub const Part = enum {
         root,

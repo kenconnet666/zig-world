@@ -2,9 +2,9 @@
 //! 折角大于 min_sharp_angle 的边两侧用不同的法线（属性顶点拆开），这样渲染时硬边是硬的、圆滑的地方是平滑的。
 //! 移植自 Manifold v3.5.2 src/smoothing.cpp（Apache-2.0）。曲率、凸性、最小间距等检查以后用到时再加。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
-const trig = @import("trig.zig");
+const trig = @import("../geometry/trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec3 = la.Vec3;

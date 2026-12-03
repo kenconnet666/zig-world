@@ -11,7 +11,7 @@ const la = @import("linalg.zig");
 const Allocator = std.mem.Allocator;
 const Vec2 = la.Vec2;
 const IVec3 = la.IVec3;
-const Halfedge = @import("impl.zig").Halfedge;
+const Halfedge = @import("../mesh/impl.zig").Halfedge;
 
 pub const PolyVert = struct {
     pos: Vec2,

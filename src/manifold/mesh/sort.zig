@@ -4,9 +4,9 @@
 //!
 //! 稳定排序都写成「键 << 32 | 序号」的整数排序（键相同按序号，和稳定排序结果一样，快）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
-const collider = @import("collider.zig");
+const collider = @import("../boolean/collider.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Box = la.Box;

@@ -9,17 +9,17 @@
 //! ```
 //! 文字用 `FixedText` 量（定宽，不加载字体），所以位置和尺寸是确定的。
 const std = @import("std");
-const core_mod = @import("core.zig");
-const arrange_mod = @import("arrange.zig");
-const interact = @import("interact.zig");
-const paint_mod = @import("paint.zig");
+const node_tree = @import("node_tree.zig");
+const arrange_mod = @import("frame/arrange.zig");
+const interact = @import("frame/interact.zig");
+const paint_mod = @import("frame/paint.zig");
 const values = @import("style/values.zig");
 const t = @import("style/tokens.zig");
 const lt = @import("layout/root.zig").types;
 const gfx2d = @import("gfx2d/root.zig");
 
-const Core = core_mod.Core;
-const Node = core_mod.Node;
+const Core = node_tree.Core;
+const Node = node_tree.Node;
 const Box = arrange_mod.Box;
 const Interaction = interact.Interaction;
 
@@ -147,7 +147,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
         /// 跑过的帧数
         frames: u64 = 0,
         /// 最近一帧的输入（看这一帧有没有点击、谁有焦点）
-        input: core_mod.Input = .{},
+        input: node_tree.Input = .{},
         /// 模拟的时钟（秒）：不自己走，`advance` 拨动；每帧作为 `Input.time` 交给界面
         time: f64 = 0,
 

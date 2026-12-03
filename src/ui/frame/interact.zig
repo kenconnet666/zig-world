@@ -6,12 +6,12 @@
 //! 往上找不越过浮层的根（浮层里的空白不算悬停在锚点上）。设了 passthrough 的节点不参与命中；
 //! 模态浮层开着时它外面的节点不参与命中。
 const std = @import("std");
-const core_mod = @import("core.zig");
+const node_tree = @import("../node_tree.zig");
 const arrange_mod = @import("arrange.zig");
-const t_tokens = @import("style/tokens.zig");
-const Core = core_mod.Core;
-const scrollbar = @import("scrollbar.zig");
-const text_edit = @import("text_edit.zig");
+const t_tokens = @import("../style/tokens.zig");
+const Core = node_tree.Core;
+const scrollbar = @import("../overlay/scrollbar.zig");
+const text_edit = @import("../text/text_edit.zig");
 
 /// 命中测试：返回指针下的可交互节点的 id（没有返回 0）
 pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32) u64 {
@@ -22,7 +22,7 @@ pub fn hitTest(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y: f32
     while (true) {
         const inp = nodes[j].props.input;
         if (inp.focusable == .on or inp.cursor != .unset) return nodes[j].id;
-        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return 0;
+        if (nodes[j].parent == node_tree.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return 0;
         j = nodes[j].parent;
     }
 }
@@ -41,23 +41,23 @@ fn deepestHit(core: *const Core, arranged: *const arrange_mod.Arranged, x: f32, 
 }
 
 /// 外部文件按释放位置命中最上层可见的接收区，浮层隔断身后的接收区。
-pub fn fileDropTarget(core: *const Core, arranged: *const arrange_mod.Arranged, point: [2]f32) ?core_mod.FileInput.Zone {
+pub fn fileDropTarget(core: *const Core, arranged: *const arrange_mod.Arranged, point: [2]f32) ?node_tree.FileInput.Zone {
     if (arranged.boxes.len != core.nodes.items.len) return null;
     var i = deepestHit(core, arranged, point[0], point[1]) orelse return null;
     while (true) {
         const n = &core.nodes.items[i];
-        if (core.currentState(core_mod.FileInput.Zone, n.id)) |z| {
-            if (!core_mod.isDisabled(n) and !n.flags.inert) return z.*;
+        if (core.currentState(node_tree.FileInput.Zone, n.id)) |z| {
+            if (!node_tree.isDisabled(n) and !n.flags.inert) return z.*;
         }
-        if (n.parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(n.props)) return null;
+        if (n.parent == node_tree.no_parent or arrange_mod.Arranged.isOverlayRoot(n.props)) return null;
         i = n.parent;
     }
 }
 
 /// 对话框和目录枚举可能晚于页面切换。接收标识按挂载分配，只识别当前仍可用的区域。
 pub fn hasFileReceiver(core: *const Core, token: u64) bool {
-    for (core.nodes.items) |*n| if (core.currentState(core_mod.FileInput.Zone, n.id)) |z| {
-        if (z.token == token) return !core_mod.isDisabled(n) and !n.flags.inert;
+    for (core.nodes.items) |*n| if (core.currentState(node_tree.FileInput.Zone, n.id)) |z| {
+        if (z.token == token) return !node_tree.isDisabled(n) and !n.flags.inert;
     };
     return false;
 }
@@ -81,7 +81,7 @@ pub fn scrollTarget(core: *const Core, arranged: arrange_mod.Arranged, x: f32, y
             if (can_x or can_y) return j;
         }
         // 浮层里滚不动就停，不滚下面的页面
-        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return null;
+        if (nodes[j].parent == node_tree.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return null;
         j = nodes[j].parent;
     }
 }
@@ -138,9 +138,9 @@ pub const Interaction = struct {
         /// 点击这个节点（和键盘的 Enter 一样走 clicked）
         activate: u64 = 0,
         /// 给输入框设值（组件自己改它的文字，见 `Input.assign`）
-        assign: core_mod.Input.Assign = .{},
-        range_assign: core_mod.Input.RangeAssign = .{},
-        expansion: core_mod.Input.Expansion = .{},
+        assign: node_tree.Input.Assign = .{},
+        range_assign: node_tree.Input.RangeAssign = .{},
+        expansion: node_tree.Input.Expansion = .{},
         /// Shift+F10 或菜单键：从焦点节点弹右键菜单
         context: bool = false,
         /// Ctrl（⌘）和这一帧的键一起按着（Ctrl+Enter）
@@ -150,7 +150,7 @@ pub const Interaction = struct {
         /// Shift 按着（宿主按 Shift 的按下、松开记着）
         shift: bool = false,
         /// 带 Ctrl / Alt 的字母、数字键
-        hotkeys: []const core_mod.Hotkey = &.{},
+        hotkeys: []const node_tree.Hotkey = &.{},
     };
 
     pub const Pointer = struct {
@@ -164,7 +164,7 @@ pub const Interaction = struct {
         scroll: f32 = 0,
         /// 横向滚轮（行数，向右为正）
         scroll_x: f32 = 0,
-        pinch: ?core_mod.Input.Pinch = null,
+        pinch: ?node_tree.Input.Pinch = null,
         /// 这一帧松开了右键（弹右键菜单，同 Windows 在松开时发 contextmenu）
         context: bool = false,
     };
@@ -176,7 +176,7 @@ pub const Interaction = struct {
     /// Tab / Shift+Tab 按文档顺序（先 first、再普通、最后 last 档，skip 不进）在可聚焦的节点间移动；
     /// 聚焦的不是文字框时 Enter 按下、空格松开等于点击（空格按着时是按下状态；焦点移走就取消）。
     /// time 是这一帧的时间（秒，单调），原样交给组件（延迟显示、计时用）
-    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, keys: Keys, time: f64) core_mod.Input {
+    pub fn next(s: *Interaction, core: *Core, arranged: ?arrange_mod.Arranged, p: Pointer, keys: Keys, time: f64) node_tree.Input {
         // 浮层滚动条盖在内容上面：拖动中按指针位移设偏移；指针在轨道上时不算悬停在下面的内容上
         if (s.drag) |d| {
             if (p.down) {
@@ -336,7 +336,7 @@ pub const Interaction = struct {
         if (keys.activate != 0) clicked = keys.activate;
         if (keys.expansion.target != 0) if (core.nodeById(keys.expansion.target)) |n| {
             const old = n.props.a11y.expanded;
-            if (!core_mod.isDisabled(n) and !n.flags.inert and old != .unset and (old == .yes) != keys.expansion.open) clicked = n.id;
+            if (!node_tree.isDisabled(n) and !n.flags.inert and old != .unset and (old == .yes) != keys.expansion.open) clicked = n.id;
         };
         // 右键菜单：指针松开右键时从指针下最深的节点弹；Shift+F10 / 菜单键从焦点节点的左下角弹（同对面 ContextMenu）
         var context_len: usize = 0;
@@ -369,7 +369,7 @@ fn revealNode(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
     var lo: [2]f32 = .{ a.boxes[i].x, a.boxes[i].y };
     var hi: [2]f32 = .{ a.boxes[i].x + a.boxes[i].w, a.boxes[i].y + a.boxes[i].h };
     var j = nodes[i].parent;
-    while (j != core_mod.no_parent) : (j = nodes[j].parent) {
+    while (j != node_tree.no_parent) : (j = nodes[j].parent) {
         const axes = arrange_mod.Arranged.scrollAxes(nodes[j].props);
         if (axes[0] or axes[1]) {
             const b = a.boxes[j];
@@ -401,7 +401,7 @@ fn revealNode(core: *Core, a: *const arrange_mod.Arranged, id: u64) void {
 }
 
 /// 上一帧里 id 是这个、可聚焦的节点
-fn findFocusable(core: *const Core, id: u64) ?*const core_mod.Node {
+fn findFocusable(core: *const Core, id: u64) ?*const node_tree.Node {
     if (id == 0) return null;
     for (core.nodes.items) |*n| if (n.id == id) return if (focusable(n)) n else null;
     return null;
@@ -437,7 +437,7 @@ fn pathOf(core: *const Core, i: u32, out: []u64) usize {
     while (k < out.len) {
         out[k] = nodes[j].id;
         k += 1;
-        if (nodes[j].parent == core_mod.no_parent) break;
+        if (nodes[j].parent == node_tree.no_parent) break;
         j = nodes[j].parent;
     }
     return k;
@@ -449,7 +449,7 @@ fn focusableAncestor(core: *const Core, i: u32) u64 {
     var j = i;
     while (true) {
         if (focusable(&nodes[j])) return nodes[j].id;
-        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return 0;
+        if (nodes[j].parent == node_tree.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return 0;
         j = nodes[j].parent;
     }
 }
@@ -460,19 +460,19 @@ fn keepsFocus(core: *const Core, i: u32) bool {
     var j = i;
     while (true) {
         if (nodes[j].props.input.focus_on_press == .off) return true;
-        if (nodes[j].parent == core_mod.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return false;
+        if (nodes[j].parent == node_tree.no_parent or arrange_mod.Arranged.isOverlayRoot(nodes[j].props)) return false;
         j = nodes[j].parent;
     }
 }
 
 /// 能聚焦（点击、方向键、程序都能把焦点移过来）
-pub fn focusable(n: *const core_mod.Node) bool {
+pub fn focusable(n: *const node_tree.Node) bool {
     const inp = n.props.input;
-    return inp.focusable == .on and !n.flags.inert and (core_mod.focusableWhenDisabled(n) or !core_mod.isDisabled(n));
+    return inp.focusable == .on and !n.flags.inert and (node_tree.focusableWhenDisabled(n) or !node_tree.isDisabled(n));
 }
 
 /// 自己用方向键的节点（文本框、数字框、下拉框、滑块）：方向键导航不把焦点移进来（工具栏里的输入框用 Tab 进出，同 WAI-ARIA Toolbar）
-pub fn ownsArrows(n: *const core_mod.Node) bool {
+pub fn ownsArrows(n: *const node_tree.Node) bool {
     return switch (n.props.a11y.role) {
         .textbox, .slider, .spinbutton, .combobox => true,
         else => false,
@@ -480,7 +480,7 @@ pub fn ownsArrows(n: *const core_mod.Node) bool {
 }
 
 /// 在 Tab 顺序里：tab_stop = skip 的能聚焦但 Tab 不停（同 tabindex=-1：单选组里没选中的项、工具栏里的漫游焦点）
-fn tabbable(n: *const core_mod.Node) bool {
+fn tabbable(n: *const node_tree.Node) bool {
     return focusable(n) and n.props.input.tab_stop != .skip;
 }
 
@@ -490,13 +490,13 @@ fn tabbable(n: *const core_mod.Node) bool {
 /// 焦点节点的方向键导航范围：最近的设了 arrow_nav 的祖先（none 时没有范围）
 const ArrowScope = struct { current: u32, scope: u32, mode: t_tokens.ArrowNav };
 
-fn arrowScope(nodes: []const core_mod.Node, current: u64) ?ArrowScope {
+fn arrowScope(nodes: []const node_tree.Node, current: u64) ?ArrowScope {
     const c: u32 = for (nodes, 0..) |n, i| {
         if (n.id == current) break @intCast(i);
     } else return null;
     var scope: u32 = c;
     const mode = while (true) {
-        if (nodes[scope].parent == core_mod.no_parent) return null;
+        if (nodes[scope].parent == node_tree.no_parent) return null;
         scope = nodes[scope].parent;
         const m = nodes[scope].props.input.arrow_nav;
         if (m != .unset) break m;
@@ -519,7 +519,7 @@ fn arrowEdge(core: *const Core, current: u64, last: bool) ?u64 {
             while (i + 1 < nodes.len and nodes[i + 1].depth > depth) i += 1;
             continue;
         }
-        if (!focusable(&nodes[i]) or core_mod.isDisabled(&nodes[i]) or (i != sc.current and ownsArrows(&nodes[i]))) continue;
+        if (!focusable(&nodes[i]) or node_tree.isDisabled(&nodes[i]) or (i != sc.current and ownsArrows(&nodes[i]))) continue;
         found = nodes[i].id;
         if (!last) break;
     }
@@ -628,7 +628,7 @@ fn tabNext(core: *const Core, arranged: ?arrange_mod.Arranged, current: u64, dir
     return if (first) |f| f.id else 0;
 }
 
-fn tabKey(n: *const core_mod.Node, index: usize) u64 {
+fn tabKey(n: *const node_tree.Node, index: usize) u64 {
     const tier: u64 = switch (n.props.input.tab_stop) {
         .first => 0,
         .last => 2,
@@ -637,9 +637,9 @@ fn tabKey(n: *const core_mod.Node, index: usize) u64 {
     return (tier << 32) | index;
 }
 
-const recipe_mod = @import("style/recipe.zig");
-const meta = @import("style/meta.zig");
-const values = @import("style/values.zig");
+const recipe_mod = @import("../style/recipe.zig");
+const meta = @import("../style/meta.zig");
+const values = @import("../style/values.zig");
 
 /// 测试用：可聚焦的按钮样子的盒子，里面一个文字部件
 const TestButton = struct {
@@ -657,14 +657,14 @@ const TestButton = struct {
     } };
 };
 
-const FixedText = @import("headless.zig").FixedText;
+const FixedText = @import("../headless.zig").FixedText;
 
 test "键盘：Tab / Shift+Tab 按档位和文档顺序移动、绕回去；键盘焦点显示焦点环；空格等于点击" {
     var c: Core = .init(std.testing.allocator);
     defer c.deinit();
     var it: Interaction = .{};
     const B = struct {
-        fn frame(core: *Core, input: core_mod.Input, ids: *[3]u64) void {
+        fn frame(core: *Core, input: node_tree.Input, ids: *[3]u64) void {
             core.beginFrame(input);
             const props_: TestButton.Props = .{};
             const last_props: TestButton.Props = .{ .input = .{ .tab_stop = .first } };
@@ -757,7 +757,7 @@ test "方向键：工具栏里左右键按文档顺序移动焦点、到头停�
     var it: Interaction = .{};
     var ids: [3]u64 = undefined;
     const build = struct {
-        fn f(core: *Core, input: core_mod.Input, out: *[3]u64) void {
+        fn f(core: *Core, input: node_tree.Input, out: *[3]u64) void {
             core.beginFrame(input);
             const p: TestToolbar.Props = .{};
             const el = core.open(TestToolbar, "工具栏", &p, core.recipeParts(@TypeOf(TestToolbar.recipe), &TestToolbar.recipe, .{}));
@@ -794,7 +794,7 @@ test "方向键范围里 Home / End 到第一个 / 最后一个（跳过不可�
     var ids: [4]u64 = undefined;
     var root: u64 = 0;
     const Build = struct {
-        fn f(core: *Core, input: core_mod.Input, out: *[4]u64, root_id: *u64, focus_first: bool) void {
+        fn f(core: *Core, input: node_tree.Input, out: *[4]u64, root_id: *u64, focus_first: bool) void {
             core.beginFrame(input);
             const p: TestToolbar.Props = .{};
             const el = core.open(TestToolbar, "工具栏", &p, core.recipeParts(@TypeOf(TestToolbar.recipe), &TestToolbar.recipe, .{}));
@@ -802,7 +802,7 @@ test "方向键范围里 Home / End 到第一个 / 最后一个（跳过不可�
             for (0..4) |k| {
                 _ = core.key(k);
                 // 最后一个不可用（仍可聚焦），第三个写了 autofocus
-                const d: core_mod.Div = .{ .input = .{ .disabled = if (k == 3) .on else .unset, .focus_when_disabled = if (k == 3) .on else .unset, .autofocus = if (k == 2) .on else .unset } };
+                const d: node_tree.Div = .{ .input = .{ .disabled = if (k == 3) .on else .unset, .focus_when_disabled = if (k == 3) .on else .unset, .autofocus = if (k == 2) .on else .unset } };
                 out[k] = el.leafId(.item, "x", &d);
             }
             if (focus_first) core.focusFirstIn(el.id());
@@ -867,7 +867,7 @@ test "方向键：网格里按上一帧的位置找这个方向上最近的、�
     const backend = FixedText.backend;
     var ids: [2][2]u64 = undefined;
     const build = struct {
-        fn f(core: *Core, input: core_mod.Input, out: *[2][2]u64) void {
+        fn f(core: *Core, input: node_tree.Input, out: *[2][2]u64) void {
             core.beginFrame(input);
             const gp: TestGrid.Props = .{};
             const g = core.open(TestGrid, "网格", &gp, core.recipeParts(@TypeOf(TestGrid.recipe), &TestGrid.recipe, .{}));
@@ -925,7 +925,7 @@ const TestMenu = struct {
     } };
 };
 
-fn buildMenu(c: *Core, input: core_mod.Input, modal: bool) [3]u64 {
+fn buildMenu(c: *Core, input: node_tree.Input, modal: bool) [3]u64 {
     c.beginFrame(input);
     const props_: TestMenu.Props = .{};
     const el = c.open(TestMenu, "文件", &props_, c.recipeParts(@TypeOf(TestMenu.recipe), &TestMenu.recipe, .{}));
@@ -933,7 +933,7 @@ fn buildMenu(c: *Core, input: core_mod.Input, modal: bool) [3]u64 {
     el.leaf(.item, "按钮里的字");
     const menu = el.child(.menu, "");
     if (modal) menu.node().props = blk: {
-        const d = c.arena().create(core_mod.Div) catch @panic("OOM");
+        const d = c.arena().create(node_tree.Div) catch @panic("OOM");
         d.* = menu.node().props.*;
         d.input.scope = .modal;
         d.layout.placement = .center;
@@ -965,8 +965,8 @@ test "浮层：不占父节点的文档流、放在锚点下方、先参与命�
     // 离锚点 6、离视口边缘至少 8（同 vue-tsx-pro 的浮层定位）：按钮贴着视口左边，菜单挪进 8 像素
     try t.expectEqual(@as(f32, 8), menu.x);
     try t.expectEqual(button.y + button.h + 6, menu.y);
-    try t.expectEqual(core_mod.Div, @TypeOf(c.nodes.items[2].props.*));
-    try t.expectEqual(@import("style/tokens.zig").Layer.overlay, r.layers[3]);
+    try t.expectEqual(node_tree.Div, @TypeOf(c.nodes.items[2].props.*));
+    try t.expectEqual(@import("../style/tokens.zig").Layer.overlay, r.layers[3]);
     // 点在菜单第一项上：命中菜单项（不是下面的按钮）
     try t.expectEqual(ids[1], hitTest(&c, r, menu.x + 2, menu.y + 2));
     // 点在按钮上：按钮

@@ -2,7 +2,7 @@
 //! 折叠短边、共线边，翻转退化三角形的长边。删除不真的删，只做标记（顶点 NaN、半边 -1），之后 sortGeometry 去掉。
 //! 移植自 Manifold v3.5.2 src/edge_op.cpp（Apache-2.0）。串行（上游大网格时并行找候选，结果一样）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const la = @import("../geometry/linalg.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
