@@ -40,6 +40,7 @@ pub const chart_frame = @import("chart/frame.zig");
 pub const xy_chart = @import("chart/xy_chart.zig");
 /// 画布（节点图：平移缩放的视口里的节点和连线）
 pub const diagram = @import("chart/diagram.zig");
+pub const diagram_port_node = @import("chart/diagram_port_node.zig");
 /// 时间条图（甘特图式：计划与实际、今天与里程碑）
 pub const timeline_chart = @import("chart/timeline_chart.zig");
 /// 火焰图（CPU / GPU 分段计时）
@@ -159,7 +160,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, sparkline, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, nav_bar, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, code_editor, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, chart_frame, xy_chart, timeline_chart, flame_chart, diagram, diagram.Card };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, sparkline, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, nav_bar, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, code_editor, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, chart_frame, xy_chart, timeline_chart, flame_chart, diagram, diagram.Card, diagram_port_node };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -770,6 +771,7 @@ pub const Gui = struct {
     pub const scatterChart = xy_chart.scatterChart;
     pub const diagram = @import("chart/diagram.zig").diagram;
     pub const diagramNode = @import("chart/diagram.zig").diagramNode;
+    pub const diagramPortNode = @import("chart/diagram_port_node.zig").diagramPortNode;
     pub const histogramChart = xy_chart.histogramChart;
     pub const timelineChart = timeline_chart.timelineChart;
     pub const flameChart = flame_chart.flameChart;
@@ -926,6 +928,8 @@ test {
     _ = diagram;
     _ = csv;
     _ = @import("chart/curve.zig");
+    _ = @import("chart/diagram_route.zig");
+    _ = diagram_port_node;
     _ = timeline_chart;
     _ = flame_chart;
     _ = timeline;
