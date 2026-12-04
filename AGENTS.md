@@ -11,6 +11,7 @@
 - [docs/environment.md](docs/environment.md)：这台机器、工具链、Zig 在 Windows 上踩过的坑。
 - skill `zig-0.17`（`~/.claude/skills/zig-0.17`）：Zig 0.17.1 的语言、标准库、构建系统和旧版的不同（对照源码核实过）；写 Zig 前看，发现新的差异就补进去。
 - [docs/design/cli.md](docs/design/cli.md)：调试命令行 `zw`（`zig build zw -- <组> <命令>`）：无头看界面节点树 / 属性 / 读屏树、和 vue-tsx-pro 对照、离屏截图、显卡和主题信息。调试时先用它，缺的功能加进去，不自己写临时脚本。
+- [docs/design/ide.md](docs/design/ide.md)、[docs/design/agent.md](docs/design/agent.md)：IDE（核心 + 插件：LSP / DAP / Zig）和 agent（mat 用 Zig 重写、IDE 当 MCP 服务端）的方案和进度。
 - [docs/design/ui.md](docs/design/ui.md)：界面内核和组件的写法（Div 分组属性、配方、档位、主题、上下文、虚拟化）和构建阶段的实测数字。
 
 项目约定（用户另有指示时以新指示为准）：

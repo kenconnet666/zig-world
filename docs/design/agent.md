@@ -1,0 +1,46 @@
+# agent：mat 用 Zig 重写，和 IDE 深度结合
+
+用户 2026-12-04 定：
+- my-agent-tools（mat，`C:\code\my-agent-tools`，约 1.25 万行 Rust）用 Zig 重写，**代码放进 zig-world**；原仓库冻结作参考（同 world_engine）。
+- **IDE 当 MCP 服务端**：IDE 开着时 Claude Code 的工具直接操作 IDE（未保存的文档、IDE 的 ZLS / CodeLLDB 会话、界面树和截图）；
+  IDE 没开时 mat 独立跑。对话面板以后再说。
+- Rust 插件暂时不在目标范围。
+- 做好后用户卸载旧插件、装新的，需要时帮着重启 Claude Code。
+
+## 架构（自己定的）
+
+```
+Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热升级、新协议和后台任务）
+                              │
+                ┌── IDE 开着这个工作区 ──▶ 本机套接字 ──▶ IDE 的 agent 插件（同一套工具，跑在 IDE 进程里）
+                └── 没开 ──▶ 本进程里的工作线程直接做
+```
+
+- **一套工具，两个宿主**：工具在 `src/agent/` 做成库（不依赖窗口和 GPU），mat.exe 和 IDE 的 agent 插件都链接它。
+  工具通过一个接口拿“工作区”：独立时是磁盘，在 IDE 里是 IDE 的文档（开着的文件读写走缓冲区、改完 IDE 立刻看到）。
+- **复用已有的包**：`rpc`（子进程、分帧、TCP）、`lsp`（重构走它）、`dap` + Zig 插件的 `debug_build` / `pdb`（调试走它们）。
+- **和现在的 mat 兼容**：工具名、参数、结果的文字格式不变，my-workbench（Claude Code 的界面插件，TS）、my-lsp、skill 文档照用；
+  替换就是把登记给 Claude Code 的可执行文件换掉。
+- **IDE 独有的工具**（IDE 开着时才有，工具列表变化通知客户端）：打开文件并跳到位置、IDE 里的诊断、界面节点树 / 读屏树、
+  截图、跑 IDE 命令、看和驱动当前的调试会话（和用户看到的是同一个）。
+- 协议：MCP 2026-07-28（`server/discover`、tasks 扩展、工具列表变化的订阅），兼容老的 initialize 握手；
+  stdio 上一行一条 JSON。参数的 JSON Schema 从 Zig 类型在编译期生成（字段注释用 `docs` 表，同组件的写法）。
+- 热升级照旧：启动器常驻，发布新版时会话中途换到新工作进程（做法照 mat 的 launch.rs）。
+- 第三方：Rust 版用的 ignore / globset（.gitignore）、regex、vt100（终端屏幕）、portable-pty（ConPTY）在 Zig 里自己写或移植，
+  按 third-party.md 的规矩（正则引擎先找成熟的 Zig / C 实现对照）。
+
+## 阶段
+
+每一步做完都能单独用（mat.exe 可以先登记成另一个名字试用），和 Rust 版对照同一组调用的输出。
+
+1. **框架**：MCP 服务端（stdio、新老协议、tasks）、工具登记表和参数 Schema 生成、启动器和热升级、工作区接口（磁盘实现）。
+2. **文件**：search（常驻缓存、.gitignore、多查询、正则、跨行）、read_many、edit_many、file_health、duplicates。
+3. **命令**：pwsh（常驻会话、输出折叠、后台任务）、ports / kill_process、term_*（ConPTY + 屏幕解析）、tasks。
+4. **检查**：check、lint（zig / cargo / tsc 的诊断解析和去重）。
+5. **重构和调试**：refactor（走 lsp 包：zls、rust-analyzer、tsc --lsp）、debug_*（走 dap 包：CodeLLDB、js-debug）。
+6. **接 IDE**：IDE 的 agent 插件（工具库跑在 IDE 里、工作区接口接 IDE 的文档）、mat.exe 发现 IDE 并转发、IDE 独有的工具。
+7. **替换**：用户卸载旧的 mat、装新的；skill 文档（my-agent-tools）改成指向新源码。
+
+## 进度
+
+- [ ] 1 框架

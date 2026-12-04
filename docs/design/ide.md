@@ -91,8 +91,11 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
     调试中开关断点马上发给调试器。命令同 VS Code：F5 开始 / 继续、F6 暂停、F10 / F11 / Shift+F11 单步、Shift+F5 停止。
     zig-world 的 IDE 默认调 `build-test-rpc`（编得快），在视图里改。
 
+## agent 插件
+
+用户 2026-12-04 定：mat 用 Zig 重写、放进 zig-world，IDE 当 MCP 服务端；Rust 插件暂时不做。方案和进度见 [agent.md](agent.md)。
+
 ## 待用户定（插件讨论时）
 
-- agent 怎么接：IDE 自己当 MCP 服务端（agent 操作 IDE：打开文件、看界面树、跑命令，可以复用 zw 的无头能力），
-  还是 IDE 里放一个对话面板、后面跑 Claude Code（stream-json）；和 mat 的关系（mat 的工具搬进 IDE，还是 IDE 调 mat）。
+- IDE 里的对话面板（后面跑 Claude Code）要不要做、什么时候做。
 - 图形编辑、影视创作插件的范围。
