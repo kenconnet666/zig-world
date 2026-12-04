@@ -53,6 +53,8 @@ pub const TreeState = tree.TreeState;
 pub const TreeMoveTarget = tree.MoveTarget;
 pub const data_table = @import("data/data_table.zig");
 pub const property_grid = @import("data/property_grid.zig");
+/// 属性面板的数据模型：字段描述、动态值、路径修改；编译期的 describe(T)
+pub const property = @import("data/property.zig");
 pub const text = @import("base/text.zig");
 pub const icon = @import("base/icon.zig");
 pub const spinner = @import("base/spinner.zig");
@@ -866,6 +868,7 @@ test {
     _ = animated_number;
     _ = stat;
     _ = proportion_bar;
+    _ = property;
     _ = sparkline;
     _ = deadline_badge;
     _ = json_viewer;
