@@ -17,7 +17,8 @@
 //! 单行文字随光标横向滚动，失焦回到开头。移动、删除和双击选词保留完整字素，撤销历史随组件保留。
 //! password：文字显示成圆点（每个字素一个）、不能复制剪切、双击全选，末尾“显示密码”按钮（按下状态表示显示与否）；
 //! show_count 末尾显示字数，max_length 超出的输不进去。
-//! 待补输入格式（format）、输入法预编辑和占位文字专用色；读屏的密码属性（UIA IsPassword）。
+//! 密码框对读屏是密码（a11y.password → UIA IsPassword），“显示密码”后不是。
+//! 待补输入格式（format）、输入法预编辑和占位文字专用色。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -326,6 +327,8 @@ pub const Editor = struct {
         if (empty and o.placeholder.len > 0) extra.look.foreground = placeholder_look.look.foreground;
         extra.a11y.label = o.label;
         extra.a11y.value_text = o.value_text orelse shown;
+        // 密码框：读屏按密码处理（UIA IsPassword）；“显示密码”后就是普通文字（同对面把 input 换成 text）
+        if (e.secret) extra.a11y.password = .on;
         if (g.core.next_key == null) _ = g.key(@tagName(part));
         e.input = el.leafId(part, if (empty) o.placeholder else shown, extra);
         if (e.focused) _ = g.state(ui.text_edit.HorizontalView, e.input, .{});
@@ -628,12 +631,16 @@ test "密码框：显示成圆点、读屏也只有圆点、不能复制；显�
     const input = (try h.all(.{ .component = "text_field", .part = "input" }))[0];
     try t.expectEqualStrings("\u{2022}\u{2022}\u{2022}", input.node.text);
     try t.expectEqualStrings("\u{2022}\u{2022}\u{2022}", input.node.props.a11y.value_text.?);
+    // 读屏按密码处理（UIA IsPassword）；普通的文本框不是
+    try t.expectEqual(ui.Switch.on, input.node.props.a11y.password);
+    try t.expect((try h.all(.{ .component = "text_field", .part = "input" }))[1].node.props.a11y.password != .on);
     // 光标在末尾：遮住的文字里是 9 个字节
     try t.expectEqual(@as(u32, 9), input.node.edit.?.caret);
     // 显示密码：原文、按钮是按下的
     try h.click(.{ .component = "button", .part = "root", .text = "显示密码" });
     try h.frame();
     try t.expectEqualStrings("ab密", (try h.all(.{ .component = "text_field", .part = "input" }))[0].node.text);
+    try t.expect((try h.all(.{ .component = "text_field", .part = "input" }))[0].node.props.a11y.password != .on);
     try t.expectEqual(ui.Tri.yes, (try h.get(.{ .component = "button", .part = "root", .text = "显示密码" })).node.props.a11y.checked);
     // 上限 4：打 6 个只进 4 个；计数“4 / 4”
     try h.click(.{ .component = "text_field", .part = "input", .nth = 1 });
