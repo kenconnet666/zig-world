@@ -243,13 +243,12 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .option },
             .raw = .{ .height_px = 22 },
         },
-        // 行号栏的标记：贴起始边、和行一样高（行号栏有标记时左边留 md）
+        // 行号栏的标记：行号左边一列（宽一个行高），尺寸和位置按行高算（见 codeEditor 里画标记的地方）
     .gutter_marker = .{
-        .layout = .{ .position = .absolute, .justify = .center, .align_items = .center },
-        .text = .{ .@"align" = .center, .line_height = .none, .size = .xs },
+        .layout = .{ .position = .absolute },
         .input = .{ .passthrough = .on },
         .a11y = .{ .hidden = .on },
-        .raw = .{ .left_pct = 0, .top_pct = 0, .width_em = 0.9 },
+        .raw = .{ .left_pct = 0, .top_pct = 0 },
     },
     // 悬停浮层：浮起的表面、折行、最宽 40em，不接收指针（指针一动就消失，同 CodeMirror 的 hoverTooltip）
     .hover_card = .{
@@ -804,7 +803,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.gutter = gutter.id();
         // 有标记（调试）时：行号栏左边留出标记的位置，行号能点（开关断点）
         const markers = m.markers;
-        if (markers != null) gutter.patchRoot(&.{ .layout = .{ .padding = .{ .left = .md } } });
+        if (markers != null) gutter.patchRoot(&.{ .raw = .{ .padding_px = .{ 0, 0, 0, lh } } });
         // 行号按最大的位数左补空格（等宽）：滚动时栏宽不跟着可见行变
         const digits = std.fmt.count("{d}", .{starts.len});
         for (first..stop) |k| {
@@ -823,15 +822,21 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             const nid = gutter.leafId(.number, num, &np);
             if (in.clicked == nid) gutter_clicked = @intCast(i);
         }
-        // 标记：断点是红点、程序停在的行是警示色的箭头
+        // 标记（同 IntelliJ IDEA）：断点是实心红圆（行高的 0.6），程序停在的行是警示色的箭头（行高的 0.8，和断点在同一行时叠在它上面），
+        // 都在标记列里居中
         if (markers) |list| for (first..stop) |k| {
             const i: u32 = @intCast(rows.line(k));
-            for (list) |mk| if (mk.line == i) {
+            const top = @as(f32, @floatFromInt(k - first)) * lh;
+            for ([_]Marker.Kind{ .breakpoint, .current }) |kind| for (list) |mk| if (mk.line == i and mk.kind == kind) {
                 _ = g.core.key(0x3A4C_0000_0000 + @as(u64, i) * 2 + @intFromEnum(mk.kind));
-                gutter.leafWith(.gutter_marker, if (mk.kind == .breakpoint) "●" else "▶", &.{
-                    .look = .{ .foreground = if (mk.kind == .breakpoint) .danger else .warning },
-                    .raw = .{ .translate_px = .{ 0, @as(f32, @floatFromInt(k - first)) * lh }, .height_px = lh },
-                });
+                const size = lh * @as(f32, if (kind == .breakpoint) 0.6 else 0.8);
+                const at: [2]f32 = .{ (lh - size) / 2, top + (lh - size) / 2 };
+                if (kind == .breakpoint) {
+                    gutter.leafWith(.gutter_marker, "", &.{ .look = .{ .background = .danger, .radius = .{ .all = .full } }, .raw = .{ .translate_px = at, .width_px = size, .height_px = size } });
+                } else {
+                    gutter.vectorLeaf(.gutter_marker, &kit.lucide.arrow_right, &.{ .look = .{ .foreground = .warning }, .raw = .{ .translate_px = at, .width_px = size, .height_px = size } });
+                }
+                break;
             };
         };
         // 折叠标记：能折叠的行在折叠栏里放 ⌄（展开着）/ ›（折着），点了切换

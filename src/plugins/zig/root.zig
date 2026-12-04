@@ -13,6 +13,7 @@ const text_mod = @import("text.zig");
 const build_task = @import("build_task.zig");
 const dap = @import("dap");
 const debug_mod = @import("debug.zig");
+const run_mod = @import("run.zig");
 const CE = kit.code_editor;
 
 pub const name = "zig";
@@ -64,8 +65,9 @@ pub const State = struct {
     zig: []const u8 = "zig",
     build_step: []const u8 = "",
     build_started: f64 = 0,
-    /// 调试（debug.zig）
+    /// 调试（debug.zig）、运行配置和运行（run.zig）
     debug: debug_mod.Debug,
+    run: run_mod.Run,
     /// 叫醒界面的函数（后台构建有输出时）
     wake: ?*const fn () void = null,
 
@@ -270,11 +272,43 @@ pub const State = struct {
         s.reg.revealView("zig.build");
     }
 
+    /// Ctrl+B：光标处跳到声明
+    fn cmdGotoDeclaration(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        s.ask(.definition, d.path, d.caret, d.text.items);
+    }
+    /// Ctrl+Q：光标处的快速文档（和悬停是同一个弹层，光标一动就关）
+    fn cmdQuickDoc(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        d.quick_doc = d.caret;
+        d.hover_asked = d.caret;
+        d.hover_text.clearRetainingCapacity();
+        s.ask(.hover, d.path, d.caret, d.text.items);
+    }
+    /// Ctrl+F8：开关光标所在行的断点
+    fn cmdToggleBreakpoint(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        s.toggleBreakpoint(d.path, text_mod.positionOf(d.text.items, d.caret).line);
+    }
+    fn cmdRun(s: *State, _: void) void {
+        s.run.run(s);
+    }
+    fn cmdEditConfig(s: *State, _: void) void {
+        if (s.run.current() != null) s.run.edit_open = true;
+    }
     fn cmdDebugStart(s: *State, _: void) void {
         s.debug.start(s);
     }
-    fn cmdDebugStop(s: *State, _: void) void {
+    fn cmdRerun(s: *State, _: void) void {
+        s.debug.rerun(s);
+    }
+    fn cmdResume(s: *State, _: void) void {
+        s.debug.@"resume"();
+    }
+    /// Ctrl+F2：停掉调试和运行
+    fn cmdStop(s: *State, _: void) void {
         s.debug.stop(s);
+        s.run.stop();
     }
     fn cmdDebugPause(s: *State, _: void) void {
         s.debug.pause();
@@ -289,13 +323,33 @@ pub const State = struct {
         s.debug.step(.stepOut);
     }
     fn tickDebug(s: *State, _: void) void {
+        s.run.tick();
         s.debug.tick(s);
     }
     fn drawDebug(s: *State, g: *kit.Gui) void {
-        s.debug.drawPanel(s, g);
+        s.debug.drawWindow(s, g);
     }
-    fn drawConsole(s: *State, g: *kit.Gui) void {
-        s.debug.drawConsole(s, g);
+    fn drawRun(s: *State, g: *kit.Gui) void {
+        s.run.drawView(s, g);
+    }
+    fn drawRunWidget(s: *State, g: *kit.Gui) void {
+        s.run.drawWidget(s, g);
+    }
+    /// 状态栏右边（同 IDEA）：行:列、换行符、编码、语言服务器的状态
+    fn drawStatus(s: *State, g: *kit.Gui) void {
+        const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .md } });
+        defer row.end();
+        if (s.activeDoc()) |d| {
+            const t = d.text.items;
+            const caret = @min(d.caret, t.len);
+            const line_start = if (std.mem.findScalarLast(u8, t[0..caret], '\n')) |i| i + 1 else 0;
+            const line = std.mem.countScalar(u8, t[0..line_start], '\n') + 1;
+            const col = (std.unicode.utf8CountCodepoints(t[line_start..caret]) catch caret - line_start) + 1;
+            _ = g.text(g.core.fmt("{d}:{d}", .{ line, col }), .{ .size = .sm, .tone = .muted });
+            _ = g.text(if (std.mem.find(u8, t, "\r\n") != null) "CRLF" else "LF", .{ .size = .sm, .tone = .muted });
+            _ = g.text("UTF-8", .{ .size = .sm, .tone = .muted });
+        }
+        _ = g.text(if (s.client == null) "Zig（没有 ZLS）" else "Zig · ZLS", .{ .size = .sm, .tone = .muted });
     }
 
     fn cmdRestart(s: *State, _: void) void {
@@ -452,39 +506,51 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .outline_arena = .init(gpa),
         .refs_arena = .init(gpa),
         .debug = .{ .sessions = ctx.get(dap.Sessions), .codelldb = config.codelldb },
+        .run = .{ .arena = .init(gpa), .preferred = config.debug_step },
         .wake = lsp.Plugin.wake,
     };
-    try self.debug.target.appendSlice(gpa, config.debug_step);
+    self.run.start(self);
     self.startServer();
     const reg = self.reg;
     try reg.addEditor(ctx.scope, .{ .id = "zig", .extensions = &.{ "zig", "zon" }, .ctx = self, .open = editor.open, .draw = editor.draw, .close = editor.close, .contents = editor.contents });
-    try reg.addView(ctx.scope, .{ .id = "zig.outline", .title = "大纲", .icon = &kit.lucide.list_tree, .draw = .of(self, State.drawOutline) });
-    try reg.addView(ctx.scope, .{ .id = "zig.problems", .title = "问题", .location = .bottom, .icon = &kit.lucide.circle_alert, .draw = .of(self, State.drawProblems) });
-    try reg.addView(ctx.scope, .{ .id = "zig.references", .title = "引用", .location = .bottom, .icon = &kit.lucide.link, .draw = .of(self, State.drawReferences) });
-    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.rename", .label = "改名", .hotkey = .parse("F2"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdRename) });
-    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.format", .label = "格式化", .hotkey = .parse("Shift+Alt+F"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdFormat) });
-    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.references", .label = "找引用", .hotkey = .parse("Shift+F12"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdReferences) });
-    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.restart", .label = "重启 ZLS", .group = "Zig" }, .run = .of(self, State.cmdRestart) });
+    // 工具窗口：名字、位置和 Alt+数字同 IntelliJ IDEA
+    try reg.addView(ctx.scope, .{ .id = "zig.outline", .title = "结构", .icon = &kit.lucide.list_tree, .hotkey = .parse("Alt+7"), .draw = .of(self, State.drawOutline) });
+    try reg.addView(ctx.scope, .{ .id = "zig.references", .title = "查找", .location = .bottom, .icon = &kit.lucide.search, .hotkey = .parse("Alt+3"), .draw = .of(self, State.drawReferences) });
+    try reg.addView(ctx.scope, .{ .id = "zig.run", .title = "运行", .location = .bottom, .icon = &kit.lucide.play, .hotkey = .parse("Alt+4"), .draw = .of(self, State.drawRun) });
+    try reg.addView(ctx.scope, .{ .id = "zig.debug", .title = "调试", .location = .bottom, .icon = &kit.lucide.bug, .hotkey = .parse("Alt+5"), .draw = .of(self, State.drawDebug) });
+    try reg.addView(ctx.scope, .{ .id = "zig.problems", .title = "问题", .location = .bottom, .icon = &kit.lucide.circle_alert, .hotkey = .parse("Alt+6"), .draw = .of(self, State.drawProblems) });
     try reg.addView(ctx.scope, .{ .id = "zig.build", .title = "构建", .location = .bottom, .icon = &kit.lucide.hammer, .draw = .of(self, State.drawBuild) });
-    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.build", .label = "构建", .icon = &kit.lucide.hammer, .hotkey = .parse("Ctrl+Shift+B"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdBuild) });
-    // 调试
-    try reg.addView(ctx.scope, .{ .id = "zig.debug", .title = "调试", .icon = &kit.lucide.bug, .draw = .of(self, State.drawDebug) });
-    try reg.addView(ctx.scope, .{ .id = "zig.console", .title = "调试控制台", .location = .bottom, .icon = &kit.lucide.square_terminal, .draw = .of(self, State.drawConsole) });
+    try reg.addToolbar(ctx.scope, .{ .id = "zig.run", .draw = .of(self, State.drawRunWidget) });
+    try reg.addStatus(ctx.scope, .{ .id = "zig.status", .side = .right, .draw = .of(self, State.drawStatus) });
     try reg.addTick(ctx.scope, .{ .id = "zig.debug", .run = .of(self, State.tickDebug) });
-    const Cmd = struct { id: []const u8, label: []const u8, key: []const u8, run: fn (*State, void) void };
+    // 命令：菜单和快捷键同 IntelliJ IDEA 的 Windows 默认键位
+    const Cmd = struct { id: []const u8, label: []const u8, group: []const u8, key: ?[]const u8 = null, icon: ?*const @import("ui").Vector = null, run: fn (*State, void) void };
     inline for ([_]Cmd{
-        .{ .id = "zig.debug.start", .label = "开始调试 / 继续", .key = "F5", .run = State.cmdDebugStart },
-        .{ .id = "zig.debug.stop", .label = "停止调试", .key = "Shift+F5", .run = State.cmdDebugStop },
-        .{ .id = "zig.debug.pause", .label = "暂停", .key = "F6", .run = State.cmdDebugPause },
-        .{ .id = "zig.debug.next", .label = "单步跳过", .key = "F10", .run = State.cmdStepOver },
-        .{ .id = "zig.debug.stepIn", .label = "单步进入", .key = "F11", .run = State.cmdStepIn },
-        .{ .id = "zig.debug.stepOut", .label = "单步跳出", .key = "Shift+F11", .run = State.cmdStepOut },
-    }) |c| try reg.addCommand(ctx.scope, .{ .command = .{ .id = c.id, .label = c.label, .hotkey = .parse(c.key), .group = "调试", .in_inputs = true }, .run = .of(self, c.run) });
+        .{ .id = "zig.references", .label = "查找用法", .group = "编辑", .key = "Alt+F7", .icon = &kit.lucide.search, .run = State.cmdReferences },
+        .{ .id = "zig.quick_doc", .label = "快速文档", .group = "视图", .key = "Ctrl+Q", .icon = &kit.lucide.book_open, .run = State.cmdQuickDoc },
+        .{ .id = "zig.goto_declaration", .label = "声明或用法", .group = "导航", .key = "Ctrl+B", .run = State.cmdGotoDeclaration },
+        .{ .id = "zig.format", .label = "重新格式化代码", .group = "代码", .key = "Ctrl+Alt+L", .run = State.cmdFormat },
+        .{ .id = "zig.rename", .label = "重命名…", .group = "重构", .key = "Shift+F6", .run = State.cmdRename },
+        .{ .id = "zig.build", .label = "构建项目", .group = "构建", .key = "Ctrl+F9", .icon = &kit.lucide.hammer, .run = State.cmdBuild },
+        .{ .id = "zig.run", .label = "运行", .group = "运行", .key = "Shift+F10", .icon = &kit.lucide.play, .run = State.cmdRun },
+        .{ .id = "zig.debug.start", .label = "调试", .group = "运行", .key = "Shift+F9", .icon = &kit.lucide.bug, .run = State.cmdDebugStart },
+        .{ .id = "zig.debug.rerun", .label = "重新运行调试", .group = "运行", .key = "Ctrl+F5", .icon = &kit.lucide.rotate_ccw, .run = State.cmdRerun },
+        .{ .id = "zig.stop", .label = "停止", .group = "运行", .key = "Ctrl+F2", .icon = &kit.lucide.square, .run = State.cmdStop },
+        .{ .id = "zig.debug.resume", .label = "继续程序", .group = "运行", .key = "F9", .run = State.cmdResume },
+        .{ .id = "zig.debug.pause", .label = "暂停程序", .group = "运行", .icon = &kit.lucide.pause, .run = State.cmdDebugPause },
+        .{ .id = "zig.debug.next", .label = "单步跳过", .group = "运行", .key = "F8", .run = State.cmdStepOver },
+        .{ .id = "zig.debug.stepIn", .label = "单步进入", .group = "运行", .key = "F7", .run = State.cmdStepIn },
+        .{ .id = "zig.debug.stepOut", .label = "单步跳出", .group = "运行", .key = "Shift+F8", .run = State.cmdStepOut },
+        .{ .id = "zig.breakpoint", .label = "切换行断点", .group = "运行", .key = "Ctrl+F8", .run = State.cmdToggleBreakpoint },
+        .{ .id = "zig.edit_config", .label = "编辑配置…", .group = "运行", .run = State.cmdEditConfig },
+        .{ .id = "zig.restart", .label = "重启 ZLS", .group = "工具", .run = State.cmdRestart },
+    }) |c| try reg.addCommand(ctx.scope, .{ .command = .{ .id = c.id, .label = c.label, .icon = c.icon, .hotkey = if (c.key) |k| .parse(k) else null, .group = c.group, .in_inputs = true }, .run = .of(self, c.run) });
 }
 
 pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     self.stopServer();
     self.debug.deinit(self.gpa);
+    self.run.deinit(self.gpa);
     if (self.task) |t| t.deinit();
     self.docs.deinit(self.gpa);
     self.outline_arena.deinit();
@@ -501,4 +567,5 @@ test {
     _ = @import("pdb.zig");
     _ = @import("debug_build.zig");
     _ = debug_mod;
+    _ = run_mod;
 }

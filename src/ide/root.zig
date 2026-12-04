@@ -10,6 +10,7 @@ pub const Command = registry.Command;
 pub const View = registry.View;
 pub const Editor = registry.Editor;
 pub const StatusItem = registry.StatusItem;
+pub const ToolbarItem = registry.ToolbarItem;
 pub const Tick = registry.Tick;
 pub const Document = registry.Document;
 pub const OpenRequest = registry.OpenRequest;
@@ -39,6 +40,9 @@ const Fake = struct {
     fn outline(_: *Fake, g: *kit.Gui) void {
         _ = g.text("大纲内容", .{});
     }
+    fn output(_: *Fake, g: *kit.Gui) void {
+        _ = g.text("输出内容", .{});
+    }
     fn status(_: *Fake, g: *kit.Gui) void {
         _ = g.text("第 1 行", .{ .size = .sm });
     }
@@ -61,7 +65,7 @@ const Fake = struct {
     }
 };
 
-test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、快捷键触发；打开的文档是标签、有改动时标题前有圆点、Ctrl+W 关掉；状态栏；插件作用域关了登记就撤掉" {
+test "IDE 外壳：工具窗口条开关左侧和底部窗口、Alt+数字；登记的命令按 IDEA 的顺序进菜单栏、快捷键触发；打开的文档是标签、有改动时标题前有圆点、Ctrl+F4 关掉；状态栏；插件作用域关了登记就撤掉" {
     const gpa = testing.allocator;
     var reg: Registry = .init(gpa);
     defer reg.deinit();
@@ -69,7 +73,8 @@ test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、�
     var scope: Scope = .init(gpa, "fake");
     defer scope.deinit();
     try reg.addCommand(&scope, .{ .command = .{ .id = "outline.refresh", .label = "刷新大纲", .group = "大纲", .hotkey = .parse("Ctrl+R") }, .run = .of(&fake, Fake.refresh) });
-    try reg.addView(&scope, .{ .id = "outline", .title = "大纲", .icon = &kit.lucide.list_tree, .draw = .of(&fake, Fake.outline) });
+    try reg.addView(&scope, .{ .id = "outline", .title = "大纲", .icon = &kit.lucide.list_tree, .hotkey = .parse("Alt+7"), .draw = .of(&fake, Fake.outline) });
+    try reg.addView(&scope, .{ .id = "output", .title = "输出", .icon = &kit.lucide.square_terminal, .location = .bottom, .draw = .of(&fake, Fake.output) });
     try reg.addEditor(&scope, .{ .id = "text", .ctx = &fake, .open = Fake.open, .draw = Fake.draw, .close = Fake.close });
     try reg.addStatus(&scope, .{ .id = "cursor", .side = .right, .draw = .of(&fake, Fake.status) });
     try testing.expectError(error.DuplicateContribution, reg.addView(&scope, .{ .id = "outline", .title = "x", .draw = .of(&fake, Fake.outline) }));
@@ -97,9 +102,22 @@ test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、�
     try h.click(.{ .role = .button, .text = "大纲", .nth = 1 });
     try h.frame();
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "text", .text = "大纲内容" }));
-    // 快捷键
+    // 快捷键：登记的命令；工具窗口的 Alt+7 收起、再按打开
     try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+R")} });
     try testing.expectEqual(@as(u32, 1), fake.runs);
+    try h.frameWith(.{ .hotkeys = &.{.parse("Alt+7")} });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "text", .text = "大纲内容" }));
+    try h.frameWith(.{ .hotkeys = &.{.parse("Alt+7")} });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "text", .text = "大纲内容" }));
+    // 工具窗口条下面一组是底部窗口：点了在编辑区下面打开，标题行的“隐藏”收起
+    try h.click(.{ .role = .button, .text = "输出" });
+    try h.frame();
+    _ = try h.get(.{ .component = "text", .text = "输出内容" });
+    try h.click(.{ .role = .button, .text = "隐藏", .nth = 1 });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "text", .text = "输出内容" }));
     // 打开文档：标签是文件名，编辑器画内容；改了之后标题前有圆点
     try d.shell.open(&reg, "notes/a.txt", "你好");
     try h.frame();
@@ -108,8 +126,8 @@ test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、�
     try h.click(.{ .component = "button", .part = "root", .text = "改一下" });
     try h.frame();
     _ = try h.get(.{ .role = .tab, .text = "● a.txt" });
-    // Ctrl+W 关掉：编辑器的 close 被调
-    try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+W")} });
+    // Ctrl+F4 关掉（同 IDEA）：编辑器的 close 被调
+    try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+F4")} });
     try h.frame();
     try testing.expectEqual(@as(u32, 1), fake.closed);
     try testing.expectEqual(@as(usize, 0), d.shell.docs.items.len);
@@ -133,6 +151,6 @@ test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、�
     d.shell.close(&reg, d.shell.active);
     // 插件卸载：登记全部撤掉
     scope.close();
-    try testing.expectEqual(@as(usize, 0), reg.commands.items.len + reg.views.items.len + reg.editors.items.len + reg.status.items.len);
+    try testing.expectEqual(@as(usize, 0), reg.commands.items.len + reg.views.items.len + reg.editors.items.len + reg.status.items.len + reg.toolbar.items.len);
     try h.frame();
 }

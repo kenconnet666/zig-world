@@ -18,7 +18,7 @@ pub const State = struct {
 
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     self.* = .{ .gpa = ctx.gpa(), .reg = ctx.get(ide.Registry) };
-    try self.reg.addView(ctx.scope, .{ .id = "explorer", .title = "资源管理器", .icon = &kit.lucide.files, .draw = .of(self, draw) });
+    try self.reg.addView(ctx.scope, .{ .id = "explorer", .title = "项目", .icon = &kit.lucide.folder, .hotkey = .parse("Alt+1"), .draw = .of(self, draw) });
 }
 
 pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {

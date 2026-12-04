@@ -1,7 +1,8 @@
-//! Zig 插件的调试：F5 按“调试”视图里的构建步骤编出带调试信息的程序（debug_build.zig），用通用的 DAP 插件接 CodeLLDB 跑起来；
-//! 断点来自编辑器行号栏（State.breakpoints），程序停下时打开源码、标出当前行。
-//! 左侧“调试”视图：工具条（开始 / 继续、暂停、单步跳过 / 进入 / 跳出、停止）、构建步骤和程序参数、状态、调用栈、变量树；
-//! 底部“调试控制台”：构建过程、程序输出、求值。快捷键同 VS Code：F5、Shift+F5、F6、F10、F11、Shift+F11。
+//! Zig 插件的调试：按当前运行配置（run.zig）的 build-<名字> 编出带调试信息的程序（debug_build.zig），
+//! 用通用的 DAP 插件接 CodeLLDB 跑起来；断点来自编辑器行号栏（State.breakpoints），程序停下时打开源码、标出当前行。
+//! 底部“调试”工具窗口同 IntelliJ IDEA（用户 2026-12-04 定界面按 IDEA 的习惯）：左边竖排的重新运行 / 继续 / 暂停 / 停止，
+//! 上面一排是“调试器 / 控制台”两页和单步按钮；调试器页左边是帧、右边是变量（顶上可以求值），控制台页是构建过程和程序输出。
+//! 快捷键同 IDEA：调试 Shift+F9、继续 F9、停止 Ctrl+F2、重新运行 Ctrl+F5、单步跳过 F8、单步进入 F7、单步跳出 Shift+F8。
 const std = @import("std");
 const kit = @import("kit");
 const dap = @import("dap");
@@ -18,9 +19,6 @@ pub const Debug = struct {
     sessions: *dap.Sessions,
     /// codelldb.exe 的路径；空的就不能调试
     codelldb: []const u8 = "",
-    /// 视图里可改的：构建步骤（只编译的 build-<名字>）、程序参数（空格分开）
-    target: std.ArrayList(u8) = .empty,
-    args: std.ArrayList(u8) = .empty,
     build: ?*debug_build.Build = null,
     client: ?*dap.Client = null,
     /// IDE 这边的消息（构建到哪了、失败的输出），控制台里放在程序输出前面
@@ -34,11 +32,15 @@ pub const Debug = struct {
     input: std.ArrayList(u8) = .empty,
     /// 求值发出去了，下一帧画文本框前清空输入（这一帧的节点借用着它的字节，当帧清空会读到垃圾）
     clear_input: bool = false,
+    /// 调试工具窗口当前的页
+    tab: Tab = .debugger,
+
+    pub const Tab = enum { debugger, console };
 
     pub fn deinit(d: *Debug, gpa: std.mem.Allocator) void {
         if (d.build) |b| b.deinit();
         if (d.client) |c| d.sessions.stop(c);
-        for ([_]*std.ArrayList(u8){ &d.target, &d.args, &d.log, &d.stopped_path, &d.input }) |l| l.deinit(gpa);
+        for ([_]*std.ArrayList(u8){ &d.log, &d.stopped_path, &d.input }) |l| l.deinit(gpa);
         d.tree.deinit(gpa);
         d.console_lines.deinit(gpa);
     }
@@ -47,29 +49,44 @@ pub const Debug = struct {
         d.log.print(s.gpa, fmt ++ "\n", args) catch {};
     }
 
-    /// F5：停着就继续；没在调试就构建并启动
+    /// 在构建或者有没结束的会话
+    pub fn busy(d: *const Debug) bool {
+        return d.build != null or (d.client != null and d.client.?.state != .terminated);
+    }
+
+    /// Shift+F9：按当前运行配置构建并启动调试（已经在调试就不动）
     pub fn start(d: *Debug, s: *State) void {
-        if (d.client) |c| switch (c.state) {
-            .stopped => return c.@"continue"() catch {},
-            .starting, .running => return,
-            .terminated => {},
-        };
-        if (d.build != null) return;
+        if (d.busy()) return;
+        s.reg.revealView("zig.debug");
         if (d.codelldb.len == 0) return d.note(s, "没有找到 CodeLLDB（%LOCALAPPDATA%\\my-agent-tools\\adapters\\codelldb），不能调试", .{});
+        const config = s.run.current() orelse return d.note(s, "没有运行配置（zig build -l 里没有 build-<名字> 步骤）", .{});
         if (d.client) |c| d.sessions.stop(c);
         d.client = null;
         d.log.clearRetainingCapacity();
         d.console_lines.reset();
-        const target = std.mem.trim(u8, d.target.items, " ");
-        d.note(s, "zig build {s} --verbose，取编译命令……", .{target});
-        d.build = debug_build.Build.start(s.gpa, s.zig, s.root, target, &.{}, s.wake) catch |e| blk: {
+        d.tab = .console;
+        d.note(s, "zig build {s} --verbose，取编译命令……", .{config.build});
+        d.build = debug_build.Build.start(s.gpa, s.zig, s.root, config.build, &.{}, s.wake) catch |e| blk: {
             d.note(s, "起不了 zig：{t}", .{e});
             break :blk null;
         };
-        s.reg.revealView("zig.console");
     }
 
-    /// Shift+F5：结束（连被调试的程序）；在构建就停掉构建
+    /// Ctrl+F5：停掉重来
+    pub fn rerun(d: *Debug, s: *State) void {
+        if (d.build) |b| b.deinit();
+        d.build = null;
+        if (d.client) |c| d.sessions.stop(c);
+        d.client = null;
+        d.start(s);
+    }
+
+    /// F9：停着就继续
+    pub fn @"resume"(d: *Debug) void {
+        if (d.client) |c| c.@"continue"() catch {};
+    }
+
+    /// Ctrl+F2：结束（连被调试的程序）；在构建就停掉构建
     pub fn stop(d: *Debug, s: *State) void {
         if (d.build) |b| {
             b.deinit();
@@ -135,6 +152,7 @@ pub const Debug = struct {
             .configure => {},
             .compile => d.note(s, "用 LLVM 后端重编（有调试信息）→ {s}……", .{b.exe}),
             .failed => {
+                d.tab = .console;
                 d.note(s, "构建失败：\n{s}", .{std.mem.trim(u8, b.log, "\r\n")});
                 b.deinit();
                 d.build = null;
@@ -160,7 +178,7 @@ pub const Debug = struct {
             ch.* = '/';
         };
         var args: std.ArrayList([]const u8) = .empty;
-        var it = std.mem.tokenizeScalar(u8, d.args.items, ' ');
+        var it = std.mem.tokenizeScalar(u8, s.run.args.items, ' ');
         while (it.next()) |arg| args.append(a, arg) catch return;
         d.note(s, "启动 {s}", .{exe});
         const c = d.sessions.start(&.{d.codelldb}, "--port", .{
@@ -176,6 +194,7 @@ pub const Debug = struct {
         }) catch |e| return d.note(s, "起不了 CodeLLDB：{t}", .{e});
         d.client = c;
         d.revealed = 0;
+        d.tab = .debugger;
         // 断点：按文件分组先记在客户端，收到 initialized 时一起发
         for (s.breakpoints.items, 0..) |b, i| {
             const first = for (s.breakpoints.items[0..i]) |x| {
@@ -189,7 +208,7 @@ pub const Debug = struct {
 
     fn statusText(d: *Debug, g: *kit.Gui) struct { []const u8, Tone } {
         if (d.build) |b| return .{ if (b.phase == .configure) "正在取编译命令……" else "正在用 LLVM 编译……", .neutral };
-        const c = d.client orelse return .{ "按 F5 开始调试", .neutral };
+        const c = d.client orelse return .{ "按 Shift+F9 调试当前运行配置", .muted };
         return switch (c.state) {
             .starting => .{ "正在启动……", .neutral },
             .running => .{ "运行中", .success },
@@ -198,76 +217,142 @@ pub const Debug = struct {
         };
     }
 
-    /// 左侧“调试”视图
-    pub fn drawPanel(d: *Debug, s: *State, g: *kit.Gui) void {
+    /// 底部“调试”工具窗口（同 IDEA）
+    pub fn drawWindow(d: *Debug, s: *State, g: *kit.Gui) void {
         const c = d.client;
         const stopped = c != null and c.?.state == .stopped;
         const running = c != null and c.?.state == .running;
-        const busy = d.build != null or (c != null and c.?.state != .terminated);
-        if (busy) g.core.wakeAt(g.input().time + 0.25);
+        if (d.busy()) g.core.wakeAt(g.input().time + 0.25);
+        const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none } });
+        defer row.end();
+        // 左边竖排：重新运行、继续、暂停、停止
         {
-            var bar = g.toolbar("调试", .{});
+            const bar = g.flex(.{ .layout = .{ .direction = .column, .gap = .xxs, .padding = .{ .x = .xxs } }, .a11y = .{ .role = .toolbar, .label = "调试会话" } });
             defer bar.end();
-            const Btn = struct { label: []const u8, icon: *const ui.Vector, on: bool };
+            const Btn = struct { label: []const u8, icon: *const ui.Vector, tone: kit.button.Tone, on: bool };
             const btns = [_]Btn{
-                .{ .label = if (stopped) "继续 (F5)" else "开始调试 (F5)", .icon = &kit.lucide.play, .on = !busy or stopped },
-                .{ .label = "暂停 (F6)", .icon = &kit.lucide.pause, .on = running },
-                .{ .label = "单步跳过 (F10)", .icon = &kit.lucide.redo, .on = stopped },
-                .{ .label = "单步进入 (F11)", .icon = &kit.lucide.arrow_down_to_line, .on = stopped },
-                .{ .label = "单步跳出 (Shift+F11)", .icon = &kit.lucide.arrow_up_from_line, .on = stopped },
-                .{ .label = "停止 (Shift+F5)", .icon = &kit.lucide.square, .on = busy },
+                .{ .label = "重新运行  Ctrl+F5", .icon = &kit.lucide.rotate_ccw, .tone = .success, .on = s.run.current() != null },
+                .{ .label = "继续程序  F9", .icon = &kit.lucide.play, .tone = .success, .on = stopped },
+                .{ .label = "暂停程序", .icon = &kit.lucide.pause, .tone = .neutral, .on = running },
+                .{ .label = "停止  Ctrl+F2", .icon = &kit.lucide.square, .tone = .danger, .on = d.busy() },
             };
             for (btns, 0..) |b, i| {
-                _ = g.core.key(i);
-                if (g.iconButton(b.label, b.icon, .{ .variant = .ghost, .size = .sm, .disabled = !b.on }).clicked) switch (i) {
-                    0 => d.start(s),
-                    1 => d.pause(),
-                    2 => d.step(.next),
-                    3 => d.step(.stepIn),
-                    4 => d.step(.stepOut),
+                _ = g.core.key(0xDB00 + i);
+                const r = g.iconButton(b.label, b.icon, .{ .variant = .ghost, .size = .sm, .tone = if (b.on) b.tone else .neutral, .disabled = !b.on });
+                g.tooltip(r, b.label, .{ .placement = .right });
+                if (r.clicked) switch (i) {
+                    0 => d.rerun(s),
+                    1 => d.@"resume"(),
+                    2 => d.pause(),
                     else => d.stop(s),
                 };
             }
         }
-        _ = g.textField("构建步骤", &d.target, .{ .prefix = "zig build", .size = .sm, .disabled = busy });
-        _ = g.textField("程序参数", &d.args, .{ .placeholder = "程序参数", .size = .sm, .disabled = busy });
-        const status, const tone = d.statusText(g);
-        _ = g.text(status, .{ .size = .sm, .weight = .medium, .tone = tone });
-        const cl = c orelse return;
-        if (cl.frames.len == 0) return;
+        const col = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .min_height = .none }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .left } } });
+        defer col.end();
+        // 上面一排：两页、单步按钮、状态
+        {
+            const head = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .padding = .{ .x = .xs, .y = .xxs }, .shrink = .off }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .bottom } } });
+            defer head.end();
+            for ([_]Tab{ .debugger, .console }, [_][]const u8{ "调试器", "控制台" }) |t, label| {
+                _ = g.core.key(@intFromEnum(t));
+                if (g.button(label, .{ .variant = if (d.tab == t) .soft else .ghost, .tone = if (d.tab == t) .accent else .neutral, .size = .sm }).clicked) d.tab = t;
+            }
+            g.flex(.{ .raw = .{ .width_px = 1, .height_px = 16 }, .look = .{ .background = .border }, .layout = .{ .margin = .{ .x = .xs } } }).end();
+            const Step = struct { label: []const u8, icon: *const ui.Vector, kind: dap.Step };
+            for ([_]Step{
+                .{ .label = "单步跳过  F8", .icon = &kit.lucide.redo, .kind = .next },
+                .{ .label = "单步进入  F7", .icon = &kit.lucide.arrow_down_to_line, .kind = .stepIn },
+                .{ .label = "单步跳出  Shift+F8", .icon = &kit.lucide.arrow_up_from_line, .kind = .stepOut },
+            }, 0..) |b, i| {
+                _ = g.core.key(0xD5E0 + i);
+                const r = g.iconButton(b.label, b.icon, .{ .variant = .ghost, .size = .sm, .tone = if (stopped) .accent else .neutral, .disabled = !stopped });
+                g.tooltip(r, b.label, .{});
+                if (r.clicked) d.step(b.kind);
+            }
+            g.flex(.{ .layout = .{ .grow = .on } }).end();
+            const status, const tone = d.statusText(g);
+            _ = g.text(status, .{ .size = .sm, .tone = tone });
+        }
+        switch (d.tab) {
+            .debugger => d.drawDebugger(g),
+            .console => d.drawConsole(g),
+        }
+    }
+
+    /// 调试器页：左边帧、右边变量（顶上求值）
+    fn drawDebugger(d: *Debug, g: *kit.Gui) void {
+        const cl = d.client orelse {
+            const box = g.flex(.{ .layout = .{ .padding = .{ .all = .md } } });
+            defer box.end();
+            _ = g.text(if (d.build != null) "正在构建，过程在“控制台”页" else "在行号栏点一下设断点（Ctrl+F8），按 Shift+F9 调试", .{ .tone = .muted, .size = .sm });
+            return;
+        };
+        const a = g.core.arena();
+        const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .align_items = .stretch } });
+        defer row.end();
+        // 帧
+        {
+            const frames = g.flex(.{ .layout = .{ .direction = .column, .min_width = .none, .min_height = .none }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .right } }, .raw = .{ .width_px = 340 } });
+            defer frames.end();
+            paneTitle(g, "帧");
+            const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
+            defer area.end();
+            if (cl.frames.len == 0) _ = g.text(if (cl.state == .running) "程序在运行" else "没有帧", .{ .tone = .muted, .size = .sm, .layout = .{ .padding = .{ .x = .sm } } });
+            for (cl.frames, 0..) |f, i| {
+                _ = g.core.key(0xF0000 + i);
+                // 同 IDEA：“函数:行, 文件”；没有源码的（系统库）变淡
+                const label = if (f.path) |p| g.core.fmt("{s}:{d}, {s}", .{ shortName(f.name), f.line, std.Io.Dir.path.basename(p) }) else shortName(f.name);
+                const selected = i == cl.selected;
+                if (g.button(label, .{ .variant = if (selected) .soft else .ghost, .size = .sm, .tone = if (selected) .accent else .neutral, .icon = if (selected) &kit.lucide.chevron_right else null, .layout = .{ .justify = .start, .width = .fill }, .look = if (f.path == null) .{ .foreground = .text_muted } else .{} }).clicked)
+                    cl.selectFrame(i) catch {};
+            }
+        }
+        // 变量
+        const vars = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .min_height = .none } });
+        defer vars.end();
+        paneTitle(g, "变量");
+        {
+            const eval_row = g.flex(.{ .layout = .{ .direction = .column, .gap = .xxs, .padding = .{ .x = .sm, .bottom = .xs }, .shrink = .off } });
+            defer eval_row.end();
+            if (d.clear_input) d.input.clearRetainingCapacity();
+            d.clear_input = false;
+            if (g.textField("求值", &d.input, .{ .placeholder = "计算表达式（Enter）", .size = .sm, .icon = &kit.lucide.calculator, .disabled = cl.state != .stopped }).committed and d.input.items.len > 0) {
+                cl.evaluate(d.input.items, .watch) catch {};
+                d.clear_input = true;
+                g.core.wakeAt(g.input().time);
+            }
+            if (cl.eval_expr.items.len > 0) _ = g.text(g.core.fmt("{s} = {s}", .{ cl.eval_expr.items, if (cl.eval_result.items.len > 0) cl.eval_result.items else "……" }), .{ .size = .sm, .tone = if (cl.eval_failed) .danger else .neutral, .text = .{ .family = .mono, .truncate = .on } });
+        }
+        // 变量树：顶层是作用域，子项按需取（展开着而还没取的补取：换了一次停下时展开状态还在）
         const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
         defer area.end();
-        _ = g.text("调用栈", .{ .size = .xs, .tone = .muted, .weight = .medium });
-        const a = g.core.arena();
-        for (cl.frames, 0..) |f, i| {
-            _ = g.core.key(0xF0000 + i);
-            const where = if (f.path) |p| g.core.fmt("{s}:{d}", .{ std.Io.Dir.path.basename(p), f.line }) else "";
-            const label = g.core.fmt("{s}  {s}", .{ shortName(f.name), where });
-            const selected = i == cl.selected;
-            if (g.button(label, .{ .variant = if (selected) .soft else .ghost, .size = .sm, .tone = if (f.path == null) .neutral else if (selected) .accent else .neutral, .layout = .{ .justify = .start, .width = .fill } }).clicked)
-                cl.selectFrame(i) catch {};
-        }
-        _ = g.text("变量", .{ .size = .xs, .tone = .muted, .weight = .medium });
-        // 变量树：顶层是作用域，子项按需取（展开着而还没取的补取：换了一次停下时展开状态还在）
-        const roots = a.alloc(VarNode, cl.scopes.len) catch return;
-        for (roots, cl.scopes) |*n, sc| n.* = .{ .key = sc.name, .name = sc.name, .value = "", .ref = sc.ref, .children = null };
-        for (roots) |*n| fill(a, cl, &d.tree, n, 0);
-        var t = g.tree(VarNode, VarNode.Acc, "变量", roots, &d.tree, .{});
-        while (t.next()) |row| {
-            defer row.end();
-            const n = row.node;
-            const line = g.flex(.{ .layout = .{ .direction = .row, .gap = .sm, .min_width = .none } });
+        // 同 IDEA：第一个作用域（局部变量）的变量直接列在顶层，其余作用域（静态、全局、寄存器）折起来放在后面
+        const scopes = a.alloc(VarNode, cl.scopes.len) catch return;
+        for (scopes, cl.scopes) |*n, sc| n.* = .{ .key = sc.name, .name = sc.name, .value = "", .ref = sc.ref, .children = null };
+        for (scopes, 0..) |*n, i| fill(a, cl, &d.tree, n, if (i == 0) 0 else 1);
+        var roots: std.ArrayList(VarNode) = .empty;
+        if (scopes.len > 0) roots.appendSlice(a, scopes[0].children orelse &.{}) catch return;
+        if (scopes.len > 1) roots.appendSlice(a, scopes[1..]) catch return;
+        var t = g.tree(VarNode, VarNode.Acc, "变量", roots.items, &d.tree, .{});
+        while (t.next()) |r| {
+            defer r.end();
+            const n = r.node;
+            const line = g.flex(.{ .layout = .{ .direction = .row, .gap = .xs, .min_width = .none } });
             defer line.end();
-            _ = g.text(n.name, .{ .size = .sm, .text = .{ .family = .mono } });
-            if (n.value.len > 0) _ = g.text(n.value, .{ .size = .sm, .tone = .muted, .text = .{ .family = .mono, .truncate = .on } });
+            // 同 IDEA：“名字 = 值”，名字品牌色
+            _ = g.text(n.name, .{ .size = .sm, .tone = if (n.value.len > 0) .accent else .neutral, .text = .{ .family = .mono } });
+            if (n.value.len > 0) {
+                _ = g.text("=", .{ .size = .sm, .tone = .muted, .text = .{ .family = .mono } });
+                _ = g.text(n.value, .{ .size = .sm, .text = .{ .family = .mono, .truncate = .on } });
+            }
         }
         t.end();
         if (t.load) |n| cl.expand(n.ref) catch {};
     }
 
-    /// 底部“调试控制台”：构建过程和程序输出（跟随最新）、求值输入框
-    pub fn drawConsole(d: *Debug, s: *State, g: *kit.Gui) void {
-        _ = s;
+    /// 控制台页：构建过程和程序输出（跟随最新）
+    fn drawConsole(d: *Debug, g: *kit.Gui) void {
         const a = g.core.arena();
         var lines: std.ArrayList(kit.log_view.Line) = .empty;
         addLines(a, &lines, d.log.items, "ide");
@@ -279,17 +364,13 @@ pub const Debug = struct {
             defer body.end();
             g.logView("调试输出", &d.console_lines, lines.items, .{ .toolbar = false, .line_numbers = false });
         }
-        const c = d.client orelse return;
-        if (c.state != .stopped) return;
-        if (d.clear_input) d.input.clearRetainingCapacity();
-        d.clear_input = false;
-        if (g.textField("求值", &d.input, .{ .placeholder = "在当前帧里求值（Enter）", .size = .sm, .prefix = ">" }).committed and d.input.items.len > 0) {
-            c.evaluate(d.input.items, .watch) catch {};
-            d.clear_input = true;
-            g.core.wakeAt(g.input().time);
-        }
     }
 };
+
+/// 帧 / 变量窗格顶上的小标题
+fn paneTitle(g: *kit.Gui, title: []const u8) void {
+    _ = g.text(title, .{ .size = .xs, .tone = .muted, .weight = .medium, .layout = .{ .padding = .{ .x = .sm, .y = .xs } } });
+}
 
 /// 变量树的一个节点（每帧从客户端取到的变量建，在帧 arena 里）
 const VarNode = struct {

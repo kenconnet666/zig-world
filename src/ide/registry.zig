@@ -54,6 +54,8 @@ pub const View = struct {
     title: []const u8,
     icon: *const ui.Vector = &kit.lucide.square,
     location: Location = .left,
+    /// 打开 / 收起它的快捷键（同 IDEA 的 Alt+数字：Alt+1 项目、Alt+5 调试、Alt+6 问题、Alt+7 结构）
+    hotkey: ?ui.Hotkey = null,
     draw: Draw,
 };
 
@@ -116,12 +118,21 @@ pub const StatusItem = struct {
     draw: Draw,
 };
 
+/// 主工具栏（标题栏右边、窗口按钮左边）的一项：同 IDEA 新界面的运行小部件（运行配置、运行、调试、停止）
+pub const ToolbarItem = struct {
+    id: []const u8,
+    /// 大的靠右
+    priority: i32 = 0,
+    draw: Draw,
+};
+
 pub const Registry = struct {
     gpa: std.mem.Allocator,
     commands: std.ArrayList(Command) = .empty,
     views: std.ArrayList(View) = .empty,
     editors: std.ArrayList(Editor) = .empty,
     status: std.ArrayList(StatusItem) = .empty,
+    toolbar: std.ArrayList(ToolbarItem) = .empty,
     ticks: std.ArrayList(Tick) = .empty,
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
@@ -143,10 +154,11 @@ pub const Registry = struct {
         r.views.deinit(r.gpa);
         r.editors.deinit(r.gpa);
         r.status.deinit(r.gpa);
+        r.toolbar.deinit(r.gpa);
         r.ticks.deinit(r.gpa);
     }
 
-    const Kind = enum(u64) { command, view, editor, status, tick };
+    const Kind = enum(u64) { command, view, editor, status, toolbar, tick };
 
     fn hashId(id: []const u8) u64 {
         return std.hash.Wyhash.hash(0x1DE, id);
@@ -157,6 +169,7 @@ pub const Registry = struct {
         .view => *std.ArrayList(View),
         .editor => *std.ArrayList(Editor),
         .status => *std.ArrayList(StatusItem),
+        .toolbar => *std.ArrayList(ToolbarItem),
         .tick => *std.ArrayList(Tick),
     } {
         return switch (k) {
@@ -164,6 +177,7 @@ pub const Registry = struct {
             .view => &r.views,
             .editor => &r.editors,
             .status => &r.status,
+            .toolbar => &r.toolbar,
             .tick => &r.ticks,
         };
     }
@@ -206,6 +220,9 @@ pub const Registry = struct {
     }
     pub fn addStatus(r: *Registry, scope: *Scope, s: StatusItem) !void {
         return r.add(.status, scope, s);
+    }
+    pub fn addToolbar(r: *Registry, scope: *Scope, t: ToolbarItem) !void {
+        return r.add(.toolbar, scope, t);
     }
     pub fn addTick(r: *Registry, scope: *Scope, t: Tick) !void {
         return r.add(.tick, scope, t);

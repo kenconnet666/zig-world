@@ -1,6 +1,8 @@
-//! IDE 的外壳（工作台）：菜单栏（登记的命令按 group 分成菜单）、活动栏（左侧视图的图标，点了开关侧栏）、侧栏、
-//! 编辑区（打开的文档是标签，有改动的标题前有圆点）、底栏（底部视图）、状态栏；命令面板列出全部命令。
-//! 快捷键由登记的命令和外壳自己的命令一起认（一张命令表）。
+//! IDE 的外壳（工作台），布局和习惯同 IntelliJ IDEA 新界面（用户 2026-12-04 定）：
+//! - 标题栏：logo、菜单（登记的命令按 group 分成菜单，顺序同 IDEA）、标题和拖动区、主工具栏（插件登记，如运行小部件）、窗口按钮；
+//! - 左边的工具窗口条：上面一组开关侧栏里的左侧窗口，下面一组开关编辑区下面的底部窗口；工具窗口可以有 Alt+数字的快捷键；
+//! - 编辑区（打开的文档是标签，有改动的标题前有圆点）、状态栏；查找动作（Ctrl+Shift+A）列出全部命令。
+//! 快捷键由登记的命令、工具窗口和外壳自己的命令一起认（一张命令表）。
 //!
 //!   var shell: ide.Shell = .{ .gpa = gpa };
 //!   defer shell.deinit(&registry);
@@ -13,13 +15,19 @@ const reg_mod = @import("registry.zig");
 const Registry = reg_mod.Registry;
 const Document = reg_mod.Document;
 
-/// 外壳自己的命令（和登记的一起进命令表）
+/// 外壳自己的命令（和登记的一起进命令表）。快捷键同 IntelliJ IDEA 的 Windows 默认键位（用户 2026-12-04 定：界面按 IDEA 的习惯）
 const builtin_commands = [_]kit.Command{
-    .{ .id = "workbench.palette", .label = "显示所有命令", .icon = &kit.lucide.search, .hotkey = .parse("Ctrl+Shift+P"), .group = "视图", .in_inputs = true },
-    .{ .id = "workbench.toggle_bottom", .label = "切换底栏", .hotkey = .parse("Ctrl+J"), .group = "视图", .in_inputs = true },
+    .{ .id = "workbench.palette", .label = "查找动作", .icon = &kit.lucide.search, .hotkey = .parse("Ctrl+Shift+A"), .group = "帮助", .in_inputs = true },
+    .{ .id = "workbench.hide_tool_windows", .label = "隐藏所有工具窗口", .icon = &kit.lucide.panel_bottom, .hotkey = .parse("Ctrl+Shift+F12"), .group = "窗口", .in_inputs = true },
     .{ .id = "workbench.save", .label = "保存", .icon = &kit.lucide.save, .hotkey = .parse("Ctrl+S"), .group = "文件", .in_inputs = true },
-    .{ .id = "workbench.close_editor", .label = "关闭编辑器", .hotkey = .parse("Ctrl+W"), .group = "文件", .in_inputs = true },
+    .{ .id = "workbench.close_editor", .label = "关闭标签页", .icon = &kit.lucide.x, .hotkey = .parse("Ctrl+F4"), .group = "窗口", .in_inputs = true },
 };
+
+/// 菜单栏的顺序（同 IDEA）；不在表里的组接在后面，按第一次出现的顺序
+pub const menu_order = [_][]const u8{ "文件", "编辑", "视图", "导航", "代码", "重构", "构建", "运行", "工具", "窗口", "帮助" };
+
+/// 视图的快捷键拼成的命令：id 是这个前缀加视图 id
+const view_command_prefix = "view.toggle:";
 
 pub const Shell = struct {
     gpa: std.mem.Allocator,
@@ -30,8 +38,9 @@ pub const Shell = struct {
     left: ?[]const u8 = null,
     bottom: ?[]const u8 = null,
     palette: bool = false,
-    /// 侧栏宽（逻辑像素）
-    side_width: f32 = 260,
+    /// 侧栏宽、底部工具窗口高（逻辑像素）
+    side_width: f32 = 280,
+    bottom_height: f32 = 300,
     /// 要保存的文档（保存命令给的）：宿主取走、用编辑器的 contents 写盘、成功后清 dirty
     save_request: ?usize = null,
     /// 窗口标题栏（宿主自绘窗口边框时画，用户 2026-12-04 定）：菜单放在标题栏里（同 VS Code）
@@ -39,7 +48,8 @@ pub const Shell = struct {
 
     pub const Window = struct {
         title: []const u8 = "zig-world",
-        icon: *const ui.Vector = &kit.lucide.box,
+        /// 应用的 logo（Lucide 的 square-code，品牌色）
+        icon: *const ui.Vector = &kit.lucide.square_code,
         /// 宿主每帧填：要不要画标题栏（全屏时不画）、最大化了没有、能不能调大小
         draw: bool = false,
         maximized: bool = false,
@@ -83,6 +93,16 @@ pub const Shell = struct {
         s.active = s.docs.items.len - 1;
     }
 
+    /// 开 / 关一个工具窗口（左侧的放侧栏，底部的放编辑区下面；同一个位置只开一个）
+    pub fn toggle(s: *Shell, v: *const reg_mod.View) void {
+        const slot = switch (v.location) {
+            .left => &s.left,
+            .bottom => &s.bottom,
+        };
+        const on = if (slot.*) |id| std.mem.eql(u8, id, v.id) else false;
+        slot.* = if (on) null else v.id;
+    }
+
     /// 关掉一个文档（编辑器已经卸掉时只丢标签）
     pub fn close(s: *Shell, reg: *Registry, index: usize) void {
         const d = s.docs.orderedRemove(index);
@@ -98,11 +118,14 @@ const rail_px: f32 = 40;
 /// 侧栏、活动栏的底和分隔线
 const side_look: ui.Look = .{ .background = .surface_alt, .border = .{ .width = .xxs, .color = .border_muted, .sides = .right } };
 
-/// 侧栏、底栏顶上的标题
-fn panelTitle(g: *kit.Gui, title: []const u8) void {
-    const box = g.flex(.{ .layout = .{ .padding = .{ .x = .md, .y = .sm } } });
+/// 工具窗口顶上的标题行：标题、右边“隐藏”按钮（同 IDEA 的减号）；返回这一帧点了隐藏
+fn panelTitle(g: *kit.Gui, title: []const u8) bool {
+    const box = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .padding = .{ .left = .md, .right = .xs, .y = .xxs }, .shrink = .off } });
     defer box.end();
-    _ = g.text(title, .{ .size = .sm, .weight = .medium, .tone = .muted });
+    _ = g.text(title, .{ .size = .sm, .weight = .medium, .layout = .{ .grow = .on } });
+    const r = g.iconButton("隐藏", &kit.lucide.minus, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
+    g.tooltip(r, "隐藏", .{});
+    return r.clicked;
 }
 
 /// 画整个外壳；这一帧执行到的命令在里面调它们的 run
@@ -117,20 +140,32 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     }
     for (reg.ticks.items) |t| t.run.call({});
     const a = g.core.arena();
-    // 一张命令表：登记的 + 外壳自己的（每帧现拼，身份是固定的 key）
-    var list = std.ArrayList(kit.Command).initCapacity(a, reg.commands.items.len + builtin_commands.len) catch @panic("OOM");
+    // 一张命令表：登记的 + 视图的快捷键（Alt+1 这些）+ 外壳自己的（每帧现拼，身份是固定的 key）
+    var list = std.ArrayList(kit.Command).initCapacity(a, reg.commands.items.len + reg.views.items.len + builtin_commands.len) catch @panic("OOM");
     for (reg.commands.items) |c| list.appendAssumeCapacity(c.command);
+    for (reg.views.items) |v| if (v.hotkey) |h| list.appendAssumeCapacity(.{
+        .id = g.core.fmt(view_command_prefix ++ "{s}", .{v.id}),
+        .label = g.core.fmt("工具窗口：{s}", .{v.title}),
+        .icon = v.icon,
+        .hotkey = h,
+        .group = "视图",
+        .in_inputs = true,
+    });
     list.appendSliceAssumeCapacity(&builtin_commands);
     const cmds = g.commands(list.items, .{ .key = 0x1DE_5E11, .disabled = if (s.docs.items.len == 0) &.{ "workbench.close_editor", "workbench.save" } else &.{} });
     for (reg.commands.items) |c| if (cmds.ran(c.command.id)) c.run.call({});
+    for (reg.views.items) |*v| if (v.hotkey != null and cmds.ran(g.core.fmt(view_command_prefix ++ "{s}", .{v.id}))) s.toggle(v);
     if (cmds.ran("workbench.palette")) s.palette = true;
-    if (cmds.ran("workbench.toggle_bottom")) s.bottom = if (s.bottom != null) null else firstOf(reg, .bottom);
+    if (cmds.ran("workbench.hide_tool_windows")) {
+        s.left = null;
+        s.bottom = null;
+    }
     if (cmds.ran("workbench.close_editor") and s.docs.items.len > 0) s.close(reg, s.active);
     if (cmds.ran("workbench.save") and s.docs.items.len > 0) s.save_request = s.active;
 
     const root = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .height = .fill, .min_height = .none } });
     defer root.end();
-    topBar(g, s, cmds);
+    topBar(g, reg, s, cmds);
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .align_items = .stretch } });
         defer row.end();
@@ -139,35 +174,35 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
             _ = g.core.key(std.hash.Wyhash.hash(0, v.id));
             const side = g.flex(.{ .layout = .{ .direction = .column, .shrink = .off, .min_height = .none, .overflow = .clip }, .look = side_look, .raw = .{ .width_px = s.side_width } });
             defer side.end();
-            panelTitle(g, v.title);
+            if (panelTitle(g, v.title)) s.left = null;
             v.draw.call(g);
         };
+        // 编辑区和底部工具窗口叠在右边一列（同 IDEA：底部窗口不占左侧工具窗口条和侧栏的位置）
+        const main = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .min_height = .none } });
+        defer main.end();
         editorArea(g, reg, s);
+        if (s.bottom) |id| if (reg.view(id)) |v| {
+            _ = g.core.key(std.hash.Wyhash.hash(1, v.id));
+            const panel = g.flex(.{ .layout = .{ .direction = .column, .shrink = .off, .min_height = .none, .overflow = .clip }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } }, .raw = .{ .height_px = s.bottom_height } });
+            defer panel.end();
+            if (panelTitle(g, v.title)) s.bottom = null;
+            v.draw.call(g);
+        };
     }
-    if (s.bottom) |id| if (reg.view(id)) |v| {
-        _ = g.core.key(std.hash.Wyhash.hash(1, v.id));
-        const panel = g.flex(.{ .layout = .{ .direction = .column, .shrink = .off, .min_height = .none, .overflow = .clip }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } }, .raw = .{ .height_px = 200 } });
-        defer panel.end();
-        panelTitle(g, v.title);
-        v.draw.call(g);
-    };
     statusBar(g, reg);
     if (g.commandPalette(&s.palette, cmds.paletteOptions(), .{ .hotkey = .{}, .trigger = false, .label = "命令", .placeholder = "输入命令名" }).picked) |id| cmds.run(id);
 }
 
-fn firstOf(reg: *const Registry, loc: reg_mod.Location) ?[]const u8 {
-    for (reg.views.items) |v| if (v.location == loc) return v.id;
-    return null;
-}
-
 /// 顶上一行：宿主自绘窗口边框时是标题栏（图标、菜单、标题和拖动区、窗口按钮），否则（全屏、无头测试）只是菜单栏
-fn topBar(g: *kit.Gui, s: *Shell, cmds: kit.command.Commands) void {
+fn topBar(g: *kit.Gui, reg: *Registry, s: *Shell, cmds: kit.command.Commands) void {
     s.window.chrome_root = null;
     s.window.action = null;
     if (!s.window.draw) {
         const bar = g.toolbar("菜单栏", .{ .docked = .top, .variant = .surface, .size = .sm, .gap = .none });
         defer bar.end();
         menus(g, cmds);
+        g.flex(.{ .layout = .{ .grow = .on } }).end();
+        mainToolbar(g, reg);
         return;
     }
     var bar = g.key("window").titleBar(s.window.title, .{
@@ -175,18 +210,41 @@ fn topBar(g: *kit.Gui, s: *Shell, cmds: kit.command.Commands) void {
         .maximized = s.window.maximized,
         .resizable = s.window.resizable,
         .leading = true,
-        .parts = &.{ .lead_icon = .{ .layout = .{ .padding = .{ .x = .none } }, .raw = .{ .width_px = rail_px } } },
+        .parts = &.{ .lead_icon = .{ .layout = .{ .padding = .{ .x = .none } }, .look = .{ .foreground = .accent }, .raw = .{ .width_px = rail_px } } },
     });
     s.window.chrome_root = bar.root.index;
     menus(g, cmds);
     bar.leadEnd();
+    mainToolbar(g, reg);
     s.window.action = bar.end();
 }
 
-/// 菜单：命令按 group 分组，组按第一次出现的顺序；没有 group 的只在命令面板里
+/// 主工具栏：插件登记的项（运行小部件……），按优先级从小到大往右排，在窗口按钮左边
+fn mainToolbar(g: *kit.Gui, reg: *Registry) void {
+    const a = g.core.arena();
+    const items = a.dupe(reg_mod.ToolbarItem, reg.toolbar.items) catch @panic("OOM");
+    std.mem.sort(reg_mod.ToolbarItem, items, {}, struct {
+        fn f(_: void, x: reg_mod.ToolbarItem, y: reg_mod.ToolbarItem) bool {
+            return x.priority < y.priority;
+        }
+    }.f);
+    const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .padding = .{ .right = .sm } }, .a11y = .{ .role = .toolbar, .label = "主工具栏" } });
+    defer row.end();
+    for (items) |it| {
+        _ = g.core.key(std.hash.Wyhash.hash(2, it.id));
+        it.draw.call(g);
+    }
+}
+
+/// 菜单：命令按 group 分组，组按 menu_order（同 IDEA），表外的按第一次出现的顺序接在后面；没有 group 的只在命令面板里
 fn menus(g: *kit.Gui, cmds: kit.command.Commands) void {
-    var seen: [16][]const u8 = undefined;
+    var seen: [24][]const u8 = undefined;
     var n: usize = 0;
+    for (menu_order) |group| for (cmds.list) |c| if (c.group) |cg| if (std.mem.eql(u8, cg, group)) {
+        seen[n] = group;
+        n += 1;
+        break;
+    };
     outer: for (cmds.list) |c| {
         const group = c.group orelse continue;
         for (seen[0..n]) |x| if (std.mem.eql(u8, x, group)) continue :outer;
@@ -207,17 +265,22 @@ fn menus(g: *kit.Gui, cmds: kit.command.Commands) void {
     }
 }
 
-/// 活动栏：左侧视图的图标，点了开这个视图，再点收起侧栏
+/// 工具窗口条（同 IDEA 新界面的左侧条）：上面一组是左侧工具窗口，下面一组是底部工具窗口；
+/// 点了开这个窗口，再点收起；提示里带快捷键
 fn activityBar(g: *kit.Gui, reg: *Registry, s: *Shell) void {
-    const bar = g.flex(.{ .layout = .{ .direction = .column, .align_items = .center, .gap = .xs, .padding = .{ .y = .xs }, .shrink = .off }, .look = side_look, .a11y = .{ .role = .toolbar, .label = "活动栏" }, .raw = .{ .width_px = rail_px } });
+    const bar = g.flex(.{ .layout = .{ .direction = .column, .align_items = .center, .gap = .xs, .padding = .{ .y = .xs }, .shrink = .off }, .look = side_look, .a11y = .{ .role = .toolbar, .label = "工具窗口" }, .raw = .{ .width_px = rail_px } });
     defer bar.end();
-    for (reg.views.items) |v| if (v.location == .left) {
-        _ = g.core.key(std.hash.Wyhash.hash(0, v.id));
-        const on = if (s.left) |id| std.mem.eql(u8, id, v.id) else false;
-        const r = g.iconButton(v.title, v.icon, .{ .variant = if (on) .soft else .ghost, .tone = if (on) .accent else .neutral });
-        g.tooltip(r, v.title, .{});
-        if (r.clicked) s.left = if (on) null else v.id;
-    };
+    for ([_]reg_mod.Location{ .left, .bottom }) |loc| {
+        if (loc == .bottom) g.flex(.{ .layout = .{ .grow = .on } }).end();
+        for (reg.views.items) |*v| if (v.location == loc) {
+            _ = g.core.key(std.hash.Wyhash.hash(0, v.id));
+            const open = if (loc == .left) s.left else s.bottom;
+            const on = if (open) |id| std.mem.eql(u8, id, v.id) else false;
+            const r = g.iconButton(v.title, v.icon, .{ .variant = if (on) .soft else .ghost, .tone = if (on) .accent else .neutral });
+            g.tooltip(r, if (v.hotkey) |h| g.core.fmt("{s}  {f}", .{ v.title, h }) else v.title, .{ .placement = .right });
+            if (r.clicked) s.toggle(v);
+        };
+    }
 }
 
 /// 编辑区：打开的文档是标签（可关闭，有改动的标题前有圆点），当前标签的编辑器画在下面；没有文档时是空状态

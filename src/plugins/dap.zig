@@ -69,6 +69,10 @@ pub const Client = struct {
     scopes: []const Scope = &.{},
     vars: std.AutoHashMapUnmanaged(i64, []const Variable) = .empty,
     console: std.ArrayList(u8) = .empty,
+    /// 最近一次求值：表达式和结果（或出错的原因），变量窗格顶上显示
+    eval_expr: std.ArrayList(u8) = .empty,
+    eval_result: std.ArrayList(u8) = .empty,
+    eval_failed: bool = false,
     /// 任何界面要刷新的变化都加一
     revision: u64 = 0,
 
@@ -109,6 +113,8 @@ pub const Client = struct {
         c.gpa.free(c.launch_args);
         c.stop_arena.deinit();
         c.console.deinit(c.gpa);
+        c.eval_expr.deinit(c.gpa);
+        c.eval_result.deinit(c.gpa);
         c.gpa.destroy(c);
     }
 
@@ -211,6 +217,10 @@ pub const Client = struct {
         c.appendConsole("> ");
         c.appendConsole(expression);
         c.appendConsole("\n");
+        c.eval_expr.clearRetainingCapacity();
+        try c.eval_expr.appendSlice(c.gpa, expression);
+        c.eval_result.clearRetainingCapacity();
+        c.eval_failed = false;
         const frame: ?i64 = if (c.selected < c.frames.len) c.frames[c.selected].id else null;
         try c.request("evaluate", .{ .expression = expression, .frameId = frame, .context = @tagName(context) }, .evaluate);
     }
@@ -276,6 +286,11 @@ pub const Client = struct {
         var buf: [512]u8 = undefined;
         c.appendConsole(if (p == .evaluate) std.mem.print(&buf, "{s}\n", .{message}) catch message else std.mem.print(&buf, "[{s} 失败] {s}\n", .{ command, message }) catch message);
         if (p == .initialize or p == .launch) c.state = .terminated;
+        if (p == .evaluate) {
+            c.eval_result.clearRetainingCapacity();
+            rpc.appendValidUtf8(c.gpa, &c.eval_result, message) catch {};
+            c.eval_failed = true;
+        }
     }
 
     fn onResponse(c: *Client, p: Pending, body: Value) void {
@@ -346,8 +361,11 @@ pub const Client = struct {
                 c.revision +%= 1;
             },
             .evaluate => {
-                c.appendConsole(str(body, "result") orelse "");
+                const result = str(body, "result") orelse "";
+                c.appendConsole(result);
                 c.appendConsole("\n");
+                c.eval_result.clearRetainingCapacity();
+                rpc.appendValidUtf8(c.gpa, &c.eval_result, result) catch {};
             },
             .launch, .other => {},
         }

@@ -23,6 +23,8 @@ pub const Doc = struct {
     hover_asked: ?u32 = null,
     hover_at: u32 = 0,
     hover_text: std.ArrayList(u8) = .empty,
+    /// Ctrl+Q 打开的快速文档在哪里（光标的字节）：光标一动就关
+    quick_doc: ?u32 = null,
     /// 补全：问过的词起点和版本、答复的候选（在自己的 arena 里）
     cmp_asked: ?[2]u64 = null,
     cmp_arena: std.heap.ArenaAllocator,
@@ -118,14 +120,21 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.cmp_asked = null;
         if (s.client) |c| c.didChange(d.path, d.text.items) catch {};
     }
-    // 指针停在新的地方：问悬停；移开了就清掉旧的
+    // 快速文档：光标动了（或改了字）就关
+    if (d.quick_doc) |at| if (d.caret != at or r.changed) {
+        d.quick_doc = null;
+        d.hover_asked = null;
+        d.hover_text.clearRetainingCapacity();
+    };
+    // 指针停在新的地方：问悬停；移开了就清掉旧的（快速文档开着时不动它）
     if (r.hover_at) |at| {
         if (d.hover_asked == null or d.hover_asked.? != at) {
+            d.quick_doc = null;
             d.hover_asked = at;
             d.hover_text.clearRetainingCapacity();
             s.ask(.hover, d.path, at, d.text.items);
         }
-    } else d.hover_asked = null;
+    } else if (d.quick_doc == null) d.hover_asked = null;
     if (r.definition_at) |at| s.ask(.definition, d.path, at, d.text.items);
     if (r.gutter_clicked) |line| s.toggleBreakpoint(d.path, line);
     s.renameDialog(g, d);
