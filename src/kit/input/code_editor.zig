@@ -22,7 +22,8 @@
 //! 和对面的不同还有：配对的括号只描框不铺底色（行是一个文字叶子，底色会盖住字）。
 //! 选中一个完整的词时，可见行里同名的词铺高亮底色（同对面 highlightSelectionMatches）；多行选区里的行底色铺到右边；
 //! 输入法正在组的字画在光标处（带下划线）；↑↓ 按等宽的格数保持列（中文两格，上下对得齐）；横向滚动范围按整篇最宽的一行。
-//! 未做（记下）：折叠（折叠栏只占位）、自动补全、搜索面板、JSX 标签和属性的颜色。
+//! Ctrl+F 打开搜索面板（同 CodeMirror：编辑区下面一条，查找 / 替换、区分大小写、整词，命中铺高亮，Esc 关掉）。
+//! 未做（记下）：折叠（折叠栏只占位）、自动补全、JSX 标签和属性的颜色、正则查找。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -45,6 +46,10 @@ pub const Part = enum {
     line,
     /// 光标旁的括号和它配对的那个：描一圈品牌色的框
     bracket,
+    /// 搜索面板（Ctrl+F，在编辑区下面）、它的一行、命中计数
+    search,
+    search_row,
+    search_count,
     pub const component = "code_editor";
 };
 
@@ -112,6 +117,15 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .line = .{ .raw = .{ .padding_px = .{ 0, 2, 0, 6 }, .padding_y_em = 0.05 } },
         // 配对的括号：品牌色细框（同对面 .cm-matchingBracket 的 outline）；不铺底色：行是一个文字叶子，底色会盖住字
         .bracket = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xxs, .color = .accent_border } }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        // 搜索面板：编辑区下面一条（同 CodeMirror 的 search panel），上边一条边框色的线、浅底；正文字体（不用等宽）
+        .search = .{
+            .layout = .{ .direction = .column, .gap = .xs, .padding = .{ .x = .sm, .y = .xs }, .shrink = .off },
+            .look = .{ .background = .surface_alt, .border = .{ .width = .xxs, .color = .border, .sides = .top } },
+            .text = .{ .family = .ui, .size = .sm },
+            .a11y = .{ .role = .group },
+        },
+        .search_row = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } },
+        .search_count = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .tabular = .on }, .raw = .{ .min_width_px = 40 } },
     },
     .variants = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
@@ -128,7 +142,7 @@ const blink = 0.53;
 const overscan = 2;
 
 /// 句柄上的操作：等到下一帧开头再做（这一帧的节点借着文字）
-const Op = union(enum) { goto: [2]usize, undo, redo, insert: []u8 };
+const Op = union(enum) { goto: [2]usize, undo, redo, insert: []u8, find: i2, replace_one, replace_all };
 
 /// 跨帧：光标和选区、撤销历史、上一帧的各个 id、建了哪些行、量到的行高、缓存的高亮
 pub const State = struct {
@@ -160,8 +174,20 @@ pub const State = struct {
     hl_hash: ?u64 = null,
     runs: std.ArrayList(ui.ColorRun) = .empty,
     run_start: std.ArrayList(u32) = .empty,
+    /// 搜索面板：开没开、要找的和替换成的字、区分大小写 / 整词；所有命中的起点（文字和条件变了才重找）
+    search_open: bool = false,
+    search_focus: bool = false,
+    search_query: std.ArrayList(u8) = .empty,
+    search_replace: std.ArrayList(u8) = .empty,
+    search_case: bool = false,
+    search_word: bool = false,
+    matches: std.ArrayList(u32) = .empty,
+    match_key: ?u64 = null,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.search_query.deinit(gpa);
+        s.search_replace.deinit(gpa);
+        s.matches.deinit(gpa);
         s.history.deinit(gpa);
         s.line_ids.deinit(gpa);
         s.line_meta.deinit(gpa);
@@ -296,6 +322,48 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             s.active_at = now;
             if (s.body != 0) g.core.requestFocus(s.body);
         },
+        // 搜索面板：到下一个 / 上一个命中（选中它、滚进视野），替换当前选中的命中再到下一个，全部替换（各算一步撤销）
+        .find => |dir| {
+            refreshMatches(s, gpa, text.items);
+            if (pickMatch(s, dir)) |at| selectMatch(s, at, now);
+        },
+        .replace_one => if (editable) {
+            refreshMatches(s, gpa, text.items);
+            const q = s.search_query.items.len;
+            const lo = s.edit.start();
+            if (q > 0 and s.edit.end() - lo == q and std.mem.findScalar(u32, s.matches.items, lo) != null) {
+                const before = arena.dupe(u8, text.items) catch @panic("OOM");
+                const before_edit = s.edit;
+                text.replaceRange(gpa, lo, q, s.search_replace.items) catch @panic("OOM");
+                s.edit.collapse(@intCast(lo + s.search_replace.items.len));
+                s.history.record(gpa, before, before_edit, s.edit.caret, false, now) catch @panic("OOM");
+                changed = true;
+                starts = lineStarts(arena, text.items);
+                refreshMatches(s, gpa, text.items);
+            }
+            if (pickMatch(s, 1)) |at| selectMatch(s, at, now);
+        },
+        .replace_all => if (editable) {
+            refreshMatches(s, gpa, text.items);
+            if (s.matches.items.len > 0) {
+                const before = arena.dupe(u8, text.items) catch @panic("OOM");
+                const before_edit = s.edit;
+                const q = s.search_query.items.len;
+                var out: std.ArrayList(u8) = .empty;
+                var from: usize = 0;
+                for (s.matches.items) |at| {
+                    out.appendSlice(arena, before[from..at]) catch @panic("OOM");
+                    out.appendSlice(arena, s.search_replace.items) catch @panic("OOM");
+                    from = at + q;
+                }
+                out.appendSlice(arena, before[from..]) catch @panic("OOM");
+                text.replaceRange(gpa, 0, text.items.len, out.items) catch @panic("OOM");
+                s.edit.collapse(@intCast(@min(s.edit.caret, text.items.len)));
+                s.history.record(gpa, before, before_edit, s.edit.caret, false, now) catch @panic("OOM");
+                changed = true;
+                starts = lineStarts(arena, text.items);
+            }
+        },
     };
     s.pending.clearRetainingCapacity();
 
@@ -329,6 +397,17 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.reveal = .nearest;
     };
 
+    // Ctrl+F：打开搜索面板、焦点到查找框（选区在一行里时拿它当要找的字，同 CodeMirror）
+    if (focused and g.core.hotkey(.{ .key = 'F', .ctrl = true })) {
+        const sel = text.items[s.edit.start()..s.edit.end()];
+        if (sel.len > 0 and std.mem.findScalar(u8, sel, '\n') == null) {
+            s.search_query.clearRetainingCapacity();
+            s.search_query.appendSlice(gpa, sel) catch @panic("OOM");
+        }
+        s.search_open = true;
+        s.search_focus = true;
+        g.core.wakeAt(now);
+    }
     if (focused) {
         const keys = arena.alloc(ui.text_edit.Press, in.edits.len) catch @panic("OOM");
         var n: usize = 0;
@@ -418,7 +497,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.edit.collapse(@intCast(text.items.len));
         changed = true;
     }
-    if (!focused and s.reveal != .center) s.edit.anchor = s.edit.caret;
+    // 失焦时收起选区；搜索面板开着时留着（焦点在查找框里，选中的是当前命中，同 CodeMirror）
+    if (!focused and s.reveal != .center and !s.search_open) s.edit.anchor = s.edit.caret;
     s.focused = focused;
     if (changed) starts = lineStarts(arena, text.items);
     const caret_line = lineOf(starts, s.edit.caret);
@@ -460,6 +540,9 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     const first: usize = @min(count, @as(usize, @intFromFloat(@max(0, @floor((off - pad_y) / lh)))) -| overscan);
     const stop: usize = @min(count, @as(usize, @intFromFloat(@max(0, @ceil((off + view - pad_y) / lh)))) + overscan);
 
+    // 搜索面板开着时可见行里的命中铺高亮（同对面 .cm-searchMatch）
+    if (s.search_open) refreshMatches(s, gpa, text.items);
+    {
     _ = g.core.key(0xB0D7);
     const body = el.child(.body, "");
     defer body.close();
@@ -537,7 +620,11 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             }
             // 多行选区盖住了这一行的换行：底色铺到行的右边（同 CodeMirror）
             mark.select_eol = hi > lo and lo <= le and hi > le and le < text.items.len;
-            if (word) |w| mark.marks = wordMatches(arena, text.items[ls..le], w);
+            // 搜索面板有要找的字时只铺搜索命中（同名高亮是同一种底色，叠在一起不对）
+            if (s.search_open and s.search_query.items.len > 0)
+                mark.marks = searchMarks(arena, s, ls, le, &.{})
+            else if (word) |w|
+                mark.marks = wordMatches(arena, text.items[ls..le], w);
             g.core.nodes.items[g.core.nodes.items.len - 1].edit = mark;
         }
         if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
@@ -559,8 +646,142 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             } });
         };
     }
+    }
+    if (s.search_open) searchPanel(g, el, s, editable);
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
+}
+
+/// 搜索面板（同 CodeMirror 的 search panel，在编辑区下面）：查找框（Enter 下一个、Shift+Enter 上一个）、命中计数、上一个 / 下一个、
+/// 区分大小写、整词、关闭；可编辑时第二行是替换框和替换、全部替换。Esc 关掉、焦点回到编辑区。改文字的操作等下一帧做
+///（这一帧的行节点借着文字）
+fn searchPanel(g: *Gui, el: ui.El(@This()), s: *State, editable: bool) void {
+    const in = g.input();
+    const L = kit.lucide;
+    _ = g.core.key(0x5EA2C);
+    const panel = el.child(.search, "");
+    defer panel.close();
+    panel.patchRoot(&.{ .a11y = .{ .label = g.t(.code_find) } });
+    if (g.core.takeEscape(panel.id())) {
+        s.search_open = false;
+        if (s.body != 0) g.core.requestFocus(s.body);
+        g.core.wakeAt(in.time);
+    }
+    {
+        _ = g.core.key(0x5EA2D);
+        const row = panel.child(.search_row, "");
+        defer row.close();
+        const q = g.textField(g.t(.code_find), &s.search_query, .{ .size = .sm, .placeholder = g.t(.code_find), .raw = .{ .width_px = 200 } });
+        if (s.search_focus) {
+            text_field.focusForEditing(g, q, true);
+            s.search_focus = false;
+        }
+        if (q.committed) pushOp(g, s, .{ .find = if (in.shift) -1 else 1 });
+        // 命中计数：当前选中的是第几个 / 一共几个
+        const total = s.matches.items.len;
+        const cur: usize = if (std.mem.findScalar(u32, s.matches.items, s.edit.start())) |k| (if (s.edit.end() - s.edit.start() == s.search_query.items.len) k + 1 else 0) else 0;
+        _ = g.core.key(0x5EA2E);
+        row.leaf(.search_count, if (s.search_query.items.len == 0) "" else g.core.fmt("{d}/{d}", .{ cur, total }));
+        if (g.iconButton(g.t(.code_find_previous), &L.chevron_up, .{ .size = .sm, .variant = .ghost, .disabled = total == 0 }).clicked) pushOp(g, s, .{ .find = -1 });
+        if (g.iconButton(g.t(.code_find_next), &L.chevron_down, .{ .size = .sm, .variant = .ghost, .disabled = total == 0 }).clicked) pushOp(g, s, .{ .find = 1 });
+        // 区分大小写、整词：按下状态的开关按钮（改了条件就重找）
+        inline for (.{ .{ "search_case", &L.case_sensitive, .code_match_case }, .{ "search_word", &L.whole_word, .code_whole_word } }) |t| {
+            const on = @field(s, t[0]);
+            if (g.iconButton(g.t(t[2]), t[1], .{ .size = .sm, .variant = if (on) .soft else .ghost, .a11y = .{ .checked = if (on) .yes else .no } }).clicked) {
+                @field(s, t[0]) = !on;
+                s.match_key = null;
+            }
+        }
+        _ = g.core.key(0x5EA2F);
+        const spacer = row.child(.search_count, "");
+        spacer.patchRoot(&.{ .layout = .{ .grow = .on }, .raw = .{ .min_width_px = 0 } });
+        spacer.close();
+        if (g.iconButton(g.t(.code_find_close), &L.x, .{ .size = .sm, .variant = .ghost }).clicked) {
+            s.search_open = false;
+            if (s.body != 0) g.core.requestFocus(s.body);
+        }
+    }
+    if (!editable) return;
+    _ = g.core.key(0x5EA30);
+    const row = panel.child(.search_row, "");
+    defer row.close();
+    _ = g.textField(g.t(.code_replace), &s.search_replace, .{ .size = .sm, .placeholder = g.t(.code_replace), .raw = .{ .width_px = 200 } });
+    const none = s.matches.items.len == 0;
+    if (g.button(g.t(.code_replace_one), .{ .size = .sm, .variant = .outline, .tone = .neutral, .disabled = none }).clicked) pushOp(g, s, .replace_one);
+    if (g.button(g.t(.code_replace_all), .{ .size = .sm, .variant = .outline, .tone = .neutral, .disabled = none }).clicked) pushOp(g, s, .replace_all);
+}
+
+fn pushOp(g: *Gui, s: *State, op: Op) void {
+    s.pending.append(g.gpa(), op) catch @panic("OOM");
+    g.core.wakeAt(g.input().time);
+}
+
+/// 按当前的查找条件找出所有命中的起点（文字、要找的字、条件都没变就不重找）；区分大小写之外按 ASCII 忽略大小写
+fn refreshMatches(s: *State, gpa: std.mem.Allocator, t: []const u8) void {
+    var h = std.hash.Wyhash.init(@intFromBool(s.search_case) | @as(u64, @intFromBool(s.search_word)) << 1);
+    h.update(s.search_query.items);
+    h.update(&.{0});
+    h.update(t);
+    const key = h.final();
+    if (s.match_key == key) return;
+    s.match_key = key;
+    s.matches.clearRetainingCapacity();
+    const q = s.search_query.items;
+    if (q.len == 0) return;
+    var from: usize = 0;
+    while (from + q.len <= t.len) {
+        const at = (if (s.search_case) std.mem.findPos(u8, t, from, q) else std.ascii.findIgnoreCasePos(t, from, q)) orelse break;
+        const end = at + q.len;
+        const ok = !s.search_word or ((at == 0 or !wordByte(t[at - 1])) and (end == t.len or !wordByte(t[end])));
+        if (ok) {
+            s.matches.append(gpa, @intCast(at)) catch @panic("OOM");
+            from = end;
+        } else from = at + 1;
+    }
+}
+
+/// 下一个（dir 1）/ 上一个（-1）命中的起点：从选区之后 / 之前找，到头了绕到另一头（同 CodeMirror）
+fn pickMatch(s: *const State, dir: i2) ?u32 {
+    const ms = s.matches.items;
+    if (ms.len == 0) return null;
+    if (dir > 0) {
+        for (ms) |at| if (at >= s.edit.end() and !(at == s.edit.start() and s.edit.end() > s.edit.start())) return at;
+        return ms[0];
+    }
+    var k = ms.len;
+    while (k > 0) {
+        k -= 1;
+        if (ms[k] < s.edit.start()) return ms[k];
+    }
+    return ms[ms.len - 1];
+}
+
+fn selectMatch(s: *State, at: u32, now: f64) void {
+    s.edit.anchor = at;
+    s.edit.caret = at + @as(u32, @intCast(s.search_query.items.len));
+    s.goal = null;
+    s.reveal = .nearest;
+    s.active_at = now;
+}
+
+/// 一行里的搜索命中（高亮底色），接在已有的标记后面
+fn searchMarks(a: std.mem.Allocator, s: *const State, ls: u32, le: u32, existing: []const ui.TextMark) []const ui.TextMark {
+    const q: u32 = @intCast(s.search_query.items.len);
+    const ms = s.matches.items;
+    // 第一个起点不小于行首的命中（二分）
+    var lo: usize = 0;
+    var hi: usize = ms.len;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (ms[mid] < ls) lo = mid + 1 else hi = mid;
+    }
+    var out: std.ArrayList(ui.TextMark) = .empty;
+    out.appendSlice(a, existing) catch @panic("OOM");
+    for (ms[lo..]) |at| {
+        if (at >= le) break;
+        out.append(a, .{ .start = at - ls, .end = @min(at + q, le) - ls, .background = .highlight }) catch @panic("OOM");
+    }
+    return out.items;
 }
 
 /// 标识符里的字节（字母数字、下划线、$、非 ASCII）
@@ -844,6 +1065,64 @@ test "代码编辑器：选中一个词时可见行里同名的词铺高亮；�
     try h.frame();
     const code = try h.get(.{ .component = "code_editor", .part = "code" });
     try testing.expect(code.box.w >= 120 * s.cell_px);
+}
+
+test "代码编辑器：Ctrl+F 打开搜索面板（选区当要找的字），命中铺高亮、计数；Enter 到下一个并绕回；替换、全部替换各一步撤销；Esc 关掉" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .height_px = 240, .lang = .plain });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "foo bar\nFoo foo\nfood");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 700, .height = 400 });
+    for (0..2) |_| try h.frame();
+    const s = d.r.?.state;
+    g.core.requestFocus(s.body);
+    try h.frame();
+    s.edit.anchor = 0;
+    s.edit.caret = 3;
+    try h.frameWith(.{ .hotkeys = &.{.{ .key = 'F', .ctrl = true }} });
+    for (0..2) |_| try h.frame();
+    try testing.expect(s.search_open);
+    try testing.expectEqualStrings("foo", s.search_query.items);
+    // 不区分大小写：foo、Foo、foo、food 里的 foo 四个；第二行两个高亮
+    try testing.expectEqual(@as(usize, 4), s.matches.items.len);
+    const lines = try h.all(.{ .component = "code_editor", .part = "line" });
+    try testing.expectEqual(@as(usize, 2), lines[1].node.edit.?.marks.len);
+    _ = try h.get(.{ .component = "code_editor", .part = "search_count", .text = "1/4" });
+    // 整词：food 不算
+    s.search_word = true;
+    s.match_key = null;
+    try h.frame();
+    try testing.expectEqual(@as(usize, 3), s.matches.items.len);
+    // 下一个：第二行的 Foo；再两次绕回第一个
+    for ([_]u32{ 8, 12, 0 }) |want| {
+        pushOp(&g, s, .{ .find = 1 });
+        try h.frame();
+        try testing.expectEqual(want, s.edit.start());
+    }
+    // 替换当前选中的（第一个 foo）再到下一个；全部替换；各一步撤销
+    try s.search_replace.appendSlice(testing.allocator, "qux");
+    pushOp(&g, s, .replace_one);
+    try h.frame();
+    try testing.expectEqualStrings("qux bar\nFoo foo\nfood", d.text.items);
+    pushOp(&g, s, .replace_all);
+    try h.frame();
+    try testing.expectEqualStrings("qux bar\nqux qux\nfood", d.text.items);
+    d.r.?.undo();
+    try h.frame();
+    try testing.expectEqualStrings("qux bar\nFoo foo\nfood", d.text.items);
+    // Esc 关掉面板
+    try h.frameWith(.{ .escape = true });
+    try h.frame();
+    try testing.expect(!s.search_open);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "search" }));
 }
 
 test "代码编辑器：行号、当前行底色、按语言分段上色；只建看得见的行；Enter 沿用缩进，↑↓ 保持列，Home 先到缩进" {
