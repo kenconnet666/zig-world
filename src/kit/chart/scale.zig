@@ -107,6 +107,54 @@ pub fn tickCount(length: f32, horizontal: bool) f64 {
     return @max(2, @min(6, jsRound(length / (if (horizontal) @as(f64, 90) else 45))));
 }
 
+/// 对齐的两条数值轴（组合图）：主轴按数据取好看的刻度，第二数值轴取同样多的格、每格也是好看的步长，
+/// 两边的刻度落在同一组网格线上（同对面 alignedTicks、ECharts 的 alignTicks）。第二轴上的值换算到主轴的坐标里画
+pub const Aligned = struct {
+    primary: [2]f64,
+    primary_ticks: []f64,
+    secondary: [2]f64,
+    secondary_ticks: []f64,
+
+    /// 第二轴的值在主轴坐标里的位置
+    pub fn toPrimary(x: Aligned, v: f64) f64 {
+        const span = x.secondary[1] - x.secondary[0];
+        if (span == 0) return x.primary[0];
+        return x.primary[0] + (v - x.secondary[0]) / span * (x.primary[1] - x.primary[0]);
+    }
+};
+
+/// 两条轴要包含的范围（都含 0）：主轴约 count 格（范围扩到刻度上），第二轴取同样多的格
+pub fn alignedTicks(a: std.mem.Allocator, primary: [2]f64, secondary: [2]f64, count: f64) !Aligned {
+    const p_low = @min(primary[0], 0);
+    const p_high = @max(primary[1], 0);
+    const p = niceDomain(.{ p_low, if (p_high == p_low) p_low + 1 else p_high }, count);
+    const ticks = try linearTicks(a, p[0], p[1], count);
+    for (ticks) |*t| t.* = tidy(t.*);
+    const gaps: f64 = @floatFromInt(@max(ticks.len, 2) - 1);
+    const low = @min(secondary[0], 0);
+    const top = @max(secondary[1], 0);
+    const high = if (top == low) low + 1 else top;
+    var step = niceStep((high - low) / gaps);
+    var start = @floor(low / step) * step;
+    // 起点向下取整后可能盖不住最大值：换下一档步长
+    var guard: usize = 0;
+    while (start + gaps * step < high and guard < 10) : (guard += 1) {
+        step = niceStep(step * 1.01);
+        start = @floor(low / step) * step;
+    }
+    const s_ticks = try a.alloc(f64, @intFromFloat(gaps + 1));
+    for (s_ticks, 0..) |*t, i| t.* = tidy(start + @as(f64, @floatFromInt(i)) * step);
+    return .{ .primary = p, .primary_ticks = ticks, .secondary = .{ s_ticks[0], s_ticks[s_ticks.len - 1] }, .secondary_ticks = s_ticks };
+}
+
+/// 浮点误差：0.1 + 0.2 这类算出来的刻度取到 12 位有效数字（同对面 toPrecision(12)）
+fn tidy(x: f64) f64 {
+    if (x == 0 or !std.math.isFinite(x)) return x;
+    const digits = 11 - @floor(std.math.log10(@abs(x)));
+    const p = std.math.pow(f64, 10, digits);
+    return @round(x * p) / p;
+}
+
 /// 一个系列在一行上叠出的一段
 pub const Segment = struct {
     low: f64,
@@ -353,6 +401,20 @@ test "刻度：好看的步长、小数步长没有浮点尾差、范围扩到�
     try testing.expectEqual(@as(f64, 50), niceStep(41));
     try testing.expectEqual(@as(f64, 4), tickCount(200, false));
     try testing.expectEqual(@as(f64, 6), tickCount(1000, true));
+}
+
+test "双数值轴：第二轴和主轴同样多的格，范围盖住数据，换算两端对齐；起点取整盖不住最大值时换下一档步长（同对面）" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const x = try alignedTicks(arena.allocator(), .{ 0, 236 }, .{ 0.72, 1.12 }, 5);
+    try testing.expectEqual([2]f64{ 0, 250 }, x.primary);
+    try testing.expectEqualSlices(f64, &.{ 0, 50, 100, 150, 200, 250 }, x.primary_ticks);
+    try testing.expectEqualSlices(f64, &.{ 0, 0.25, 0.5, 0.75, 1, 1.25 }, x.secondary_ticks);
+    try testing.expectEqual(@as(f64, 250), x.toPrimary(1.25));
+    try testing.expectEqual(@as(f64, 100), x.toPrimary(0.5));
+    const y = try alignedTicks(arena.allocator(), .{ 0, 100 }, .{ 0, 99 }, 5);
+    try testing.expectEqual(y.primary_ticks.len, y.secondary_ticks.len);
+    try testing.expect(y.secondary[1] >= 99);
 }
 
 test "时间刻度：公历换算、ISO 解析；跨几个月是各月 1 日、一天之内是整点" {

@@ -124,6 +124,14 @@ pub const Paint = union(enum) {
         return .{ .token = palette[index % palette.len] };
     }
 
+    /// 画成路径（线、面积、点）的颜色
+    pub fn shape(p: Paint, opacity: f32) ui.Shape.Paint {
+        return switch (p) {
+            .token => |t| .{ .color = t, .opacity = opacity },
+            .rgba => |c| .{ .rgba = c, .opacity = opacity },
+        };
+    }
+
     /// 画成底色的属性
     pub fn fill(p: Paint) ui.KitDiv {
         return switch (p) {

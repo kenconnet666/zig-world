@@ -78,6 +78,9 @@ const pages = struct {
     const track_timeline = @import("pages/track_timeline/root.zig");
     const workbench = @import("pages/workbench/root.zig");
     const bar_chart = @import("pages/bar_chart/root.zig");
+    const line_chart = @import("pages/line_chart/root.zig");
+    const area_chart = @import("pages/area_chart/root.zig");
+    const combo_chart = @import("pages/combo_chart/root.zig");
     const histogram_chart = @import("pages/histogram_chart/root.zig");
     const timeline_chart = @import("pages/timeline_chart/root.zig");
     const flame_chart = @import("pages/flame_chart/root.zig");
@@ -86,7 +89,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -149,6 +152,9 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .dialog = .{ .title = "Dialog 对话框", .group = .overlay, .desc = "模态面板：居中的 Dialog 与需要确认的 AlertDialog。焦点进出、Esc、遮罩和背景不可操作由界面内核给。", .vue = "/components/dialog" },
     .json_viewer = .{ .title = "JsonViewer JSON 查看器", .group = .display, .desc = "看接口返回、日志、配置、导入的原始数据：展开收起的键值树，值按类型着色，可以搜索，选中一项复制它的值与路径。", .vue = "/components/json-viewer" },
     .bar_chart = .{ .title = "BarChart 柱状图", .group = .charts, .desc = "比较各类目的数值：分组或堆叠，竖向或横向。自己画，颜色、字体、提示框都跟随主题，没有第三方依赖。", .vue = "/components/bar-chart" },
+    .line_chart = .{ .title = "LineChart 折线图", .group = .charts, .desc = "看数值随时间的变化趋势：直线、平滑或阶梯，可带数据点。自己画，跟随主题，没有第三方依赖。", .vue = "/components/line-chart" },
+    .area_chart = .{ .title = "AreaChart 面积图", .group = .charts, .desc = "看总量的趋势与构成：各系列重叠半透明，或依次叠起、按占比叠满。", .vue = "/components/area-chart" },
+    .combo_chart = .{ .title = "ComboChart 组合图", .group = .charts, .desc = "同一组类目上既有柱又有线（金额与比率、数量与单价）；单位不同的系列画在右侧的第二数值轴上，两条轴的刻度对齐。", .vue = "/components/combo-chart" },
     .flame_chart = .{ .title = "FlameChart 火焰图", .group = .charts, .desc = "一帧里 CPU / GPU 各段计时的嵌套时间条：按泳道分块、按深度一行，滚轮缩放、拖动平移，悬停看耗时与自身耗时。" },
     .timeline_chart = .{ .title = "TimelineChart 时间条图", .group = .charts, .desc = "甘特图式的时间条：每行一个任务，横轴是时间；计划画成浅色轨道、实际画在上面，标出今天与里程碑。", .vue = "/components/timeline-chart" },
     .histogram_chart = .{ .title = "HistogramChart 直方图", .group = .charts, .desc = "一组数值分成等宽的几档，每档一根柱子，高度是落在这一档里的个数：看订单金额、交付天数、响应时间怎么分布。", .vue = "/components/histogram-chart" },
@@ -378,6 +384,9 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .track_timeline => pages.track_timeline.render(g),
             .workbench => pages.workbench.render(g),
             .bar_chart => pages.bar_chart.render(g),
+            .line_chart => pages.line_chart.render(g),
+            .area_chart => pages.area_chart.render(g),
+            .combo_chart => pages.combo_chart.render(g),
             .histogram_chart => pages.histogram_chart.render(g),
             .timeline_chart => pages.timeline_chart.render(g),
             .flame_chart => pages.flame_chart.render(g),
@@ -647,6 +656,8 @@ fn signatureType(comptime T: type) []const u8 {
 
 /// 档位以 Look 为准；普通选项直接读 Zig 字段声明的布尔、数字或枚举默认值。
 fn defaultOf(comptime C: type, comptime name: []const u8) ?[]const u8 {
+    // 字段多的组件（直角坐标图表近 30 个）：按名字找字段的内联循环超过默认的 1000 次分支
+    @setEvalBranchQuota(20_000);
     if (@hasDecl(C, "Look") and @hasField(C.Look, name)) return defaultLiteral(@field(C.Look{}, name));
     const Fields = if (@hasDecl(C, "Own")) C.Own else C;
     const attrs = @typeInfo(Fields).@"struct".field_attrs[std.meta.fieldIndex(Fields, name).?];

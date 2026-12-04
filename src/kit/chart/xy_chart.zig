@@ -1,5 +1,9 @@
-//! 直角坐标图表：类目轴 + 数值轴，系列画成柱（分组、堆叠、百分比堆叠，竖向或横向）。对照 vue-tsx-pro charts/XYChart.tsx、
-//! BarChart.tsx、marks.tsx 的柱、HistogramChart.tsx。
+//! 直角坐标图表：类目轴 + 数值轴，系列分种类画成柱（分组、堆叠、百分比堆叠，竖向或横向）、线、面积，可以混在一张图里（组合图）。
+//! 对照 vue-tsx-pro charts/XYChart.tsx、BarChart.tsx、LineChart.tsx、AreaChart.tsx、ComboChart.tsx、marks.tsx、HistogramChart.tsx。
+//!
+//!   _ = g.lineChart("月度销售趋势", &months, &series, .{ .dots = .hollow });
+//!   _ = g.areaChart("各渠道访问量", &months, &channels, .{ .stacked = .stacked, .unit = "万次" });
+//!   _ = g.comboChart("销售与单量", &months, &.{ .{ .label = "销售额", .values = &sales }, .{ .label = "单量", .values = &n, .kind = .line } }, .{});
 //!
 //!   const months = [_][]const u8{ "项目 01", "项目 02", ... };
 //!   const r = g.barChart("各项目销售额", &months, &.{
@@ -16,11 +20,17 @@
 //! - 柱：一组占一格的 70%（堆叠 60%）、最宽 96px（堆叠 48px），分组时柱间留一成柱宽；末端圆角（堆叠时只给最外一段）。
 //! - 悬停一个类目：这一格铺一层浅底，提示框列出这一组的全部系列（百分比堆叠时带占比）。点图例隐藏 / 恢复系列。
 //! - 目标线：数值轴上的虚线（横向图是竖线），标签后面带上数值，数值轴的范围会包含它；颜色默认危险色。
+//! - 线、面积：只有线和面积时首尾的类目贴着两端（留 12px，上方 8px，点能完整显示）；有柱时线连在各格中间。空值处断开（堆叠的面积
+//!   是 0 厚度、连续）。曲线有直线、单调平滑、阶梯（curve.zig）。面积默认重叠半透明（0.25），堆叠时 0.8，上沿描 2px 的线。
+//!   堆叠时只有柱和面积叠起，线按各自的值。数据点：实心（描一圈表面色）或空心（表面色填充、系列色描边）。
+//! - 悬停：有柱时铺整格浅底；只有线和面积时是一条虚线的十字线；线和面积在悬停的类目上画圆点（描一圈表面色）。
+//! - 进场：线从头描到尾（500 ms），面积和点淡入（300 ms），只在系列第一次出现时播；减少动效时不播。
 //! - 加载中是一排高低不一的骨架柱；没有数据时是“暂无数据”。
 //!
-//! 和 vue-tsx-pro 的不同：数据是类目数组加每个系列一组可空的数（对面是对象数组加字段名）；图形是普通节点（对面是 SVG），
-//! 每根柱带读屏名称（对面是隐藏的数据表）；柱的圆角是主题的圆角档（对面是 px）。
-//! 未做（记下）：折线、面积、组合、散点（等 plan.md §8 的画路径节点）、第二数值轴、标注与区间、缩放、柱从基线长出来的进场。
+//! 和 vue-tsx-pro 的不同：数据是类目数组加每个系列一组可空的数（对面是对象数组加字段名）；图形是普通节点和节点上挂的路径（对面是 SVG），
+//! 每根柱、每条线带读屏名称（对面是隐藏的数据表）；柱的圆角是主题的圆角档（对面是 px）；三种画法是一个函数、
+//! 系列带 kind（对面是几个组件）；数据点进场是淡入（对面是从 0 放大）。
+//! 未做（记下）：散点、第二数值轴、标注与区间、缩放、柱从基线长出来的进场。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -28,6 +38,8 @@ const Gui = kit.Gui;
 const frame = @import("frame.zig");
 const scale = @import("scale.zig");
 const number = @import("../input/number_field.zig");
+const curve = @import("curve.zig");
+const tween = @import("../motion/tween.zig");
 
 pub const Part = enum {
     /// 绘图区里的画布（悬停、点击按它算）
@@ -41,11 +53,28 @@ pub const Part = enum {
     bar,
     target_line,
     target_label,
+    /// 面积（一个系列一片，路径铺满画布）
+    area,
+    /// 线（折线、面积的上沿）
+    line,
+    /// 一个系列的数据点
+    dot,
+    /// 只有线和面积时悬停类目上的虚线
+    crosshair,
+    /// 悬停类目上各条线的圆点
+    crosshair_dot,
     pub const component = "xy_chart";
 };
 
 pub const Stacked = enum { none, stacked, percent };
 pub const Orientation = enum { vertical, horizontal };
+/// 系列的画法
+pub const Kind = enum { bar, line, area };
+pub const Curve = curve.Curve;
+/// 线上的数据点
+pub const Dots = enum { none, filled, hollow };
+/// 系列画在哪条数值轴上
+pub const Axis = enum { primary, secondary };
 pub const Look = struct {};
 
 /// 一个系列：和类目一一对应的一组数（null 是空值）
@@ -56,6 +85,10 @@ pub const Series = struct {
     color: ?ui.Color = null,
     /// 任意颜色（0xRRGGBBAA），写了就盖过 color
     color_rgba: ?u32 = null,
+    /// 画法；不写时按图表的 kind（组合图里线写 .line）
+    kind: ?Kind = null,
+    /// 数值轴：primary 左侧的主轴，secondary 右侧的第二数值轴（单位不同的量，不参与堆叠）
+    axis: Axis = .primary,
 };
 
 /// 目标线：数值轴上的一条虚线
@@ -84,6 +117,17 @@ pub const Own = struct {
     clickable: ?bool = null,
     /// 隐藏的系列（第 i 位是第 i 个系列）：调用方存着时可以记住或从外面控制；不写时组件自己记
     hidden: ?*u64 = null,
+    /// 系列默认的画法
+    kind: ?Kind = null,
+    curve: ?Curve = null,
+    dots: ?Dots = null,
+    /// 线宽（逻辑像素）
+    line_width: ?f32 = null,
+    /// 面积的不透明度
+    area_opacity: ?f32 = null,
+    /// 第二数值轴的格式和单位
+    secondary_format: ?number.Format = null,
+    secondary_unit: ?[]const u8 = null,
 };
 
 pub const docs = .{
@@ -103,6 +147,13 @@ pub const docs = .{
     .targets = "目标线：数值轴上的虚线（横向图是竖线），标签后面带上数值；数值轴的范围会包含它",
     .clickable = "点一个类目下钻（指针是手形），结果的 clicked 是它的位置；同样的去处页面上还要有链接或按钮",
     .hidden = "隐藏的系列（第 i 位是第 i 个系列）：调用方存着时可以记住或从外面控制",
+    .kind = "系列默认的画法：bar 柱、line 线、area 面积；系列自己写了 kind 的按系列（组合图）。lineChart / areaChart 替你写好",
+    .curve = "线和面积的形状：linear 折线（折线图、组合图默认）、monotone 平滑不越过数据点（面积图默认）、step 阶梯",
+    .dots = "线上的数据点：none 不画（折线图默认，悬停时十字线标出）、filled 实心（组合图默认）、hollow 空心",
+    .line_width = "线宽（逻辑像素），默认 2",
+    .area_opacity = "面积的不透明度（0～1）；默认重叠时 0.25、堆叠时 0.8",
+    .secondary_format = "第二数值轴（系列的 axis = .secondary）的格式：右侧刻度、提示框里这些系列的值；刻度和主轴对齐（同样多的格、同一组网格线）",
+    .secondary_unit = "第二数值轴的单位：写在右上方，提示框里这些系列的值后面带上",
 };
 
 pub const Props = ui.PropsOf(@This());
@@ -122,6 +173,11 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .bar = .{ .layout = .{ .position = .absolute }, .a11y = .{ .role = .image } },
         .target_line = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xs, .sides = .top, .dashed = .on } }, .a11y = .{ .hidden = .on } },
         .target_label = .{ .layout = .{ .position = .absolute }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on } },
+        .area = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .image } },
+        .line = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .image } },
+        .dot = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        .crosshair = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xxs, .color = .border_strong, .dashed = .on } }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        .crosshair_dot = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
     },
 };
 
@@ -151,7 +207,29 @@ pub fn barChart(g: *Gui, label: []const u8, categories: []const []const u8, seri
     return xyChart(g, label, categories, series, o);
 }
 
-/// 直射坐标图表：现在画柱（折线、面积等画路径的节点定了再加）
+/// 折线图：每个系列一条线（默认折线、不画数据点）
+pub fn lineChart(g: *Gui, label: []const u8, categories: []const []const u8, series: []const Series, o: Props) Result {
+    var p = o;
+    if (p.kind == null) p.kind = .line;
+    return xyChart(g, label, categories, series, p);
+}
+
+/// 面积图：每个系列一片面积（默认平滑曲线、重叠半透明；stacked 时依次叠起）
+pub fn areaChart(g: *Gui, label: []const u8, categories: []const []const u8, series: []const Series, o: Props) Result {
+    var p = o;
+    if (p.kind == null) p.kind = .area;
+    if (p.curve == null) p.curve = .monotone;
+    return xyChart(g, label, categories, series, p);
+}
+
+/// 组合图：同一组类目上既有柱又有线（系列默认是柱，线写 `.kind = .line`）；线上默认画实心的数据点
+pub fn comboChart(g: *Gui, label: []const u8, categories: []const []const u8, series: []const Series, o: Props) Result {
+    var p = o;
+    if (p.dots == null) p.dots = .filled;
+    return xyChart(g, label, categories, series, p);
+}
+
+/// 直角坐标图表：系列按 kind 画成柱、线或面积
 pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, series: []const Series, o: Props) Result {
     const m = g.resolve(@This(), o);
     const a = g.core.arena();
@@ -160,6 +238,14 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     const stacked = m.stacked orelse .none;
     const percent = stacked == .percent;
     const height = m.height_px orelse 240;
+    const default_kind = m.kind orelse .bar;
+    // 有柱时每个类目占一格（线连在格子中间）；只有线和面积时首尾的类目贴着两端
+    var band = false;
+    var dual = false;
+    for (series) |sr| {
+        band = band or (sr.kind orelse default_kind) == .bar;
+        dual = dual or sr.axis == .secondary;
+    }
 
     // 图例与隐藏的系列（状态按标签记：外层的 id 要先知道）
     const s = g.state(State, g.core.scopeId(std.hash.Wyhash.hash(0x8C1A, label)), .{});
@@ -172,6 +258,7 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     }
     const f = frame.open(g, label, .{
         .unit = if (percent) null else m.unit,
+        .unit_end = if (dual) m.secondary_unit else null,
         .legend = if (m.legend orelse (series.len > 1)) legend else &.{},
         .hidden = hidden,
         .height_px = height,
@@ -202,66 +289,114 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     var shown: std.ArrayList(usize) = .empty;
     for (series, 0..) |_, i| if (hidden.* & bit(i) == 0) shown.append(a, i) catch @panic("OOM");
     const n = categories.len;
+    const kinds = a.alloc(Kind, shown.items.len) catch @panic("OOM");
+    // 叠起来的系列：柱和面积（组合图里线按各自的值）
+    const stacking = a.alloc(bool, shown.items.len) catch @panic("OOM");
+    const second = a.alloc(bool, shown.items.len) catch @panic("OOM");
+    for (shown.items, kinds, stacking, second) |i, *k, *st, *sec| {
+        k.* = series[i].kind orelse default_kind;
+        sec.* = series[i].axis == .secondary;
+        st.* = stacked != .none and k.* != .line and !sec.*;
+    }
     const totals = a.alloc(f64, n) catch @panic("OOM");
     for (totals, 0..) |*t, r| {
         t.* = 0;
-        for (shown.items) |i| if (valueAt(series[i], r)) |v| {
+        for (shown.items, 0..) |i, sk| if (stacking[sk] or (stacked == .none and !second[sk])) if (valueAt(series[i], r)) |v| {
             t.* += @max(v, 0);
         };
     }
     const drawn = a.alloc([]const ?f64, shown.items.len) catch @panic("OOM");
-    for (shown.items, drawn) |i, *d| {
+    for (shown.items, drawn, stacking) |i, *d, st| {
         const vs = a.alloc(?f64, n) catch @panic("OOM");
         for (vs, 0..) |*v, r| {
             v.* = valueAt(series[i], r);
-            if (percent) if (v.*) |x| {
+            if (percent and st) if (v.*) |x| {
                 v.* = if (totals[r] == 0) null else x / totals[r];
             };
         }
         d.* = vs;
     }
-    const stacks = if (stacked != .none) scale.stack(a, drawn) catch @panic("OOM") else &[_][]scale.Segment{};
+    // 堆叠：只叠 stacking 的系列，stack_of[sk] 是它在 stacks 里的位置
+    const stack_of = a.alloc(?usize, shown.items.len) catch @panic("OOM");
+    var members: std.ArrayList([]const ?f64) = .empty;
+    for (drawn, stacking, stack_of) |vs, st, *at| {
+        at.* = if (st) members.items.len else null;
+        if (st) members.append(a, vs) catch @panic("OOM");
+    }
+    const stacks = scale.stack(a, members.items) catch @panic("OOM");
 
     // ─── 数值轴的范围与刻度 ───
     const value_len: f32 = if (horizontal) width else height;
     const count = scale.tickCount(value_len, horizontal);
     var domain: [2]f64 = undefined;
+    var ticks: []f64 = &.{};
+    var aligned: ?scale.Aligned = null;
     if (percent) {
         domain = .{ 0, 1 };
     } else {
         var low: f64 = 0;
         var high: f64 = 0;
         var any = false;
+        // 第二数值轴上的系列另外取范围
+        var s_low: f64 = 0;
+        var s_high: f64 = 0;
+        var any_second = false;
+        // 叠起来的按正负各自的总和，其余按各自的值
         for (0..n) |r| {
-            if (stacked != .none) {
-                var pos: f64 = 0;
-                var neg: f64 = 0;
-                for (drawn) |vs| if (vs[r]) |v| {
+            var pos: f64 = 0;
+            var neg: f64 = 0;
+            for (drawn, stacking, second) |vs, st, sec| if (vs[r]) |v| {
+                if (sec) {
+                    s_low = @min(s_low, v);
+                    s_high = @max(s_high, v);
+                    any_second = true;
+                    continue;
+                }
+                if (st) {
                     if (v >= 0) pos += v else neg += v;
-                };
-                low = @min(low, neg);
-                high = @max(high, pos);
-                any = true;
-            } else for (drawn) |vs| if (vs[r]) |v| {
-                low = @min(low, v);
-                high = @max(high, v);
+                } else {
+                    low = @min(low, v);
+                    high = @max(high, v);
+                }
                 any = true;
             };
+            low = @min(low, neg);
+            high = @max(high, pos);
         }
         for (m.targets orelse &.{}) |t| {
             low = @min(low, t.value);
             high = @max(high, t.value);
             any = true;
         }
-        if (!any) high = 1;
-        if (low == high) {
-            low -= 1;
-            high += 1;
+        if (any_second) {
+            // 两条轴对齐（同对面：主轴约 5 格，value_min / max 算作要包含的值）；第二轴的值换算到主轴坐标里画
+            if (m.value_min) |v| low = @min(low, v);
+            if (m.value_max) |v| high = @max(high, v);
+            const x = scale.alignedTicks(a, .{ low, high }, .{ s_low, s_high }, 5) catch @panic("OOM");
+            aligned = x;
+            domain = x.primary;
+            ticks = x.primary_ticks;
+            for (drawn, second) |vs, sec| if (sec) for (@constCast(vs)) |*v| {
+                if (v.*) |raw| v.* = x.toPrimary(raw);
+            };
+        } else {
+            if (!any) high = 1;
+            if (low == high) {
+                low -= 1;
+                high += 1;
+            }
+            const nice = scale.niceDomain(.{ m.value_min orelse low, m.value_max orelse high }, count);
+            domain = .{ m.value_min orelse nice[0], m.value_max orelse nice[1] };
         }
-        const nice = scale.niceDomain(.{ m.value_min orelse low, m.value_max orelse high }, count);
-        domain = .{ m.value_min orelse nice[0], m.value_max orelse nice[1] };
     }
-    const ticks = scale.linearTicks(a, domain[0], domain[1], count) catch @panic("OOM");
+    if (aligned == null) ticks = scale.linearTicks(a, domain[0], domain[1], count) catch @panic("OOM");
+    const s_fmt = withUnit(m.secondary_format orelse .{}, m.secondary_unit);
+    var s_tick_fmt = s_fmt;
+    s_tick_fmt.unit = null;
+    const second_labels = a.alloc([]const u8, if (aligned) |x| x.secondary_ticks.len else 0) catch @panic("OOM");
+    if (aligned) |x| for (x.secondary_ticks, second_labels) |t, *l| {
+        l.* = number.display(a, t, s_tick_fmt);
+    };
     const fmt = m.format orelse number.Format{};
     var tick_fmt = fmt;
     tick_fmt.unit = null;
@@ -275,18 +410,31 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     for (value_labels) |l| widest_value = @max(widest_value, frame.textWidth(l, tp));
     var widest_category: f32 = 0;
     for (categories) |c| widest_category = @max(widest_category, frame.textWidth(c, tp));
-    const margin: [4]f32 = if (horizontal) .{
+    var margin: [4]f32 = if (horizontal) .{
         4, // 上
         @max(8, if (value_labels.len > 0) frame.textWidth(value_labels[value_labels.len - 1], tp) / 2 else 0), // 右
         tp + tick_gap + 2, // 下
         @min(widest_category, width * 0.3) + tick_gap, // 左
     } else .{ 8, 8, tp + tick_gap + 2, widest_value + tick_gap };
+    // 第二数值轴的刻度在右侧
+    if (!horizontal and second_labels.len > 0) {
+        var widest: f32 = 0;
+        for (second_labels) |l| widest = @max(widest, frame.textWidth(l, tp));
+        margin[1] = widest + tick_gap;
+    }
+    // 只有线和面积时两端的点不贴着绘图区边缘（上、右、下、左），横轴两端的文字居中在端点上、别伸出去
+    const pad: [4]f32 = if (band) .{ 0, 0, 0, 0 } else .{ 8, 12, 0, 12 };
+    if (!horizontal and !band and n > 0) {
+        margin[3] = @max(margin[3], frame.textWidth(categories[0], tp) / 2 - pad[3]);
+        margin[1] = @max(margin[1], frame.textWidth(categories[n - 1], tp) / 2 - pad[1]);
+    }
     const plot = .{ .x = margin[3], .y = margin[0], .w = @max(0, width - margin[3] - margin[1]), .h = @max(0, height - margin[0] - margin[2]) };
 
-    // 类目轴：每个类目一格；数值轴：竖向时 0 在下沿
-    const c_start: f32 = if (horizontal) plot.y else plot.x;
-    const c_len: f32 = if (horizontal) plot.h else plot.w;
-    const step = c_len / @as(f32, @floatFromInt(@max(n, 1)));
+    // 类目轴：有柱时每个类目一格，只有线和面积时首尾贴着两端；数值轴：竖向时 0 在下沿
+    const c_start: f32 = if (horizontal) plot.y + pad[0] else plot.x + pad[3];
+    const c_end: f32 = if (horizontal) plot.y + plot.h - pad[2] else plot.x + plot.w - pad[1];
+    const cats: Categories = .{ .start = c_start, .end = c_end, .n = n, .band = band };
+    const step = cats.step();
     const Scale = struct {
         d: [2]f64,
         r: [2]f32,
@@ -296,12 +444,7 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
             return sc.r[0] + @as(f32, @floatCast((v - sc.d[0]) / span)) * (sc.r[1] - sc.r[0]);
         }
     };
-    const vs: Scale = if (horizontal) .{ .d = domain, .r = .{ plot.x, plot.x + plot.w } } else .{ .d = domain, .r = .{ plot.y + plot.h, plot.y } };
-    const center = struct {
-        fn at(start: f32, st: f32, i: usize) f32 {
-            return start + st * (@as(f32, @floatFromInt(i)) + 0.5);
-        }
-    }.at;
+    const vs: Scale = if (horizontal) .{ .d = domain, .r = .{ plot.x + pad[3], plot.x + plot.w - pad[1] } } else .{ .d = domain, .r = .{ plot.y + plot.h - pad[2], plot.y + pad[0] } };
 
     // ─── 悬停与点击：指针所在的类目（按上一帧的画布位置） ───
     const in = g.input();
@@ -312,8 +455,15 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
         const inside = pointer[0] >= plot.x - 4 and pointer[0] <= plot.x + plot.w + 4 and pointer[1] >= plot.y - 4 and pointer[1] <= plot.y + plot.h + 4;
         if (inside) {
             const along = if (horizontal) pointer[1] else pointer[0];
-            const k = @floor((along - c_start) / @max(step, 1));
-            hover = @intFromFloat(std.math.clamp(k, 0, @as(f32, @floatFromInt(n - 1))));
+            const last: f32 = @floatFromInt(n - 1);
+            if (band) {
+                const k = @floor((along - c_start) / @max(step, 1));
+                hover = @intFromFloat(std.math.clamp(k, 0, last));
+            } else {
+                // 最近的类目，离得太远（超过一格）不算
+                const k: usize = if (n > 1) @intFromFloat(std.math.clamp(@round((along - c_start) / @max(step, 1)), 0, last)) else 0;
+                if (@abs(cats.at(k) - along) <= @max(step, 8)) hover = k;
+            }
         }
     }
     result.hovered = hover;
@@ -339,11 +489,20 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
         }
         el.leafWith(.tick, l, &d);
     }
+    // 第二数值轴：刻度文字在绘图区右侧，和主轴落在同一组网格线上
+    if (aligned) |x| if (!horizontal) for (x.primary_ticks, second_labels, 0..) |t, l, k| {
+        var d = place(plot.x + plot.w + tick_gap, @round(vs.at(t)), 0, 0);
+        d.raw.width_px = null;
+        d.raw.height_px = null;
+        d.raw.translate_pct = .{ 0, -50 };
+        _ = g.core.key(0x5EC0_0000 + @as(u64, k));
+        el.leafWith(.tick, l, &d);
+    };
     // 类目刻度：放不下时隔几个写一个（横着排时按文字宽度，竖着排时按行高）
     const every: usize = @max(1, @as(usize, @intFromFloat(@ceil((if (horizontal) tp + 4 else widest_category + 12) / @max(step, 1)))));
     for (categories, 0..) |c, i| {
         if (i % every != 0) continue;
-        const cpos = center(c_start, step, i);
+        const cpos = cats.at(i);
         _ = g.core.key(0xCA7_0000 + @as(u64, i));
         var d: ui.KitDiv = undefined;
         if (horizontal) {
@@ -366,38 +525,43 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
         _ = g.core.key(0xB45E);
         el.leafWith(.baseline, "", &(if (horizontal) place(z, plot.y, 1, plot.h) else place(plot.x, z, plot.w, 1)));
     }
-    // 悬停的类目铺一层浅底
-    if (hover) |hi| {
-        const cpos = center(c_start, step, hi);
+    // 悬停的类目铺一层浅底（有柱时）
+    if (hover) |hi| if (band) {
+        const cpos = cats.at(hi);
         const half = @max(step / 2, 1);
         _ = g.core.key(0x40BA);
         el.leafWith(.hover_band, "", &(if (horizontal) place(plot.x, cpos - half, plot.w, half * 2) else place(cpos - half, plot.y, half * 2, plot.h)));
-    }
+    };
 
     // ─── 柱：一组占一格的 70%（堆叠 60%）、最宽 96（堆叠 48）；分组时柱间留一成柱宽 ───
-    const k_shown: f32 = @floatFromInt(shown.items.len);
+    var bar_count: usize = 0;
+    for (kinds) |k| bar_count += @intFromBool(k == .bar);
+    const k_shown: f32 = @floatFromInt(bar_count);
     const group_w = @min(step * (if (stacked != .none) @as(f32, 0.6) else 0.7), if (stacked != .none) @as(f32, 48) else 96);
     const bar_w = if (stacked != .none) group_w else group_w / (k_shown + (k_shown - 1) * 0.1);
     const radius = m.radius orelse .sm;
     const lo_d: f64 = @min(domain[0], domain[1]);
     const hi_d: f64 = @max(domain[0], domain[1]);
     for (0..n) |r| {
-        const group_start = center(c_start, step, r) - group_w / 2;
+        const group_start = cats.at(r) - group_w / 2;
+        var bk: usize = 0;
         for (shown.items, 0..) |si, sk| {
+            if (kinds[sk] != .bar) continue;
+            defer bk += 1;
             const v = drawn[sk][r] orelse continue;
             if (v == 0) continue;
-            const seg: scale.Segment = if (stacked != .none) stacks[sk][r] else .{ .low = @min(0, v), .high = @max(0, v), .value = v };
+            const seg: scale.Segment = if (stack_of[sk]) |at| stacks[at][r] else .{ .low = @min(0, v), .high = @max(0, v), .value = v };
             const negative = seg.high <= 0 and seg.low < 0;
             // 夹到数值轴的范围内：轴不从 0 起时从 0 起画的柱不冲出绘图区
             const p0 = vs.at(std.math.clamp(seg.low, lo_d, hi_d));
             const p1 = vs.at(std.math.clamp(seg.high, lo_d, hi_d));
-            const start = if (stacked != .none) group_start else group_start + @as(f32, @floatFromInt(sk)) * bar_w * 1.1;
+            const start = if (stacked != .none) group_start else group_start + @as(f32, @floatFromInt(bk)) * bar_w * 1.1;
             var d = if (horizontal) place(@min(p0, p1), start, @abs(p1 - p0), bar_w) else place(start, @min(p0, p1), bar_w, @abs(p1 - p0));
             const fill = paints[si].fill();
             d.look.background = fill.look.background;
             d.raw.background_rgba = fill.raw.background_rgba;
             // 末端圆角：堆叠时只给每一摩最外面的一段（正负各一）
-            if (stacked == .none or outermost(drawn, r, negative) == sk) {
+            if (stacked == .none or outermost(drawn, kinds, r, negative) == sk) {
                 if (horizontal) {
                     if (negative) {
                         d.look.radius.top_left = radius;
@@ -408,10 +572,91 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
                     }
                 } else if (negative) d.look.radius.bottom = radius else d.look.radius.top = radius;
             }
-            const value_text = number.display(a, valueAt(series[si], r).?, withUnit(fmt, m.unit));
+            const value_text = number.display(a, valueAt(series[si], r).?, if (second[sk]) s_fmt else withUnit(fmt, m.unit));
             d.a11y.label = g.core.fmt("{s} {s} {s}", .{ categories[r], series[si].label, value_text });
             _ = g.core.key(0xBA2_0000_0000 + @as(u64, r) * 64 + si);
             el.leafWith(.bar, "", &d);
+        }
+    }
+
+    // ─── 面积、线、数据点：路径节点铺满画布，坐标是画布里的逻辑像素 ───
+    const line_curve = m.curve orelse .linear;
+    const floor_v: f64 = @min(@max(0, domain[0]), domain[1]);
+    const whole = place(0, 0, width, height);
+    const Pt = curve.Point;
+    const pt = struct {
+        fn at(hz: bool, c: f32, v: f32) Pt {
+            return if (hz) .{ v, c } else .{ c, v };
+        }
+    }.at;
+    for (shown.items, 0..) |si, sk| {
+        const kind = kinds[sk];
+        if (kind == .bar) continue;
+        var top_cmds: std.ArrayList(ui.PathCmd) = .empty;
+        var area_cmds: std.ArrayList(ui.PathCmd) = .empty;
+        var tops: std.ArrayList(Pt) = .empty;
+        var bottoms: std.ArrayList(Pt) = .empty;
+        // 堆叠的面积：空值是 0 厚度（一整片连续）；其余在空值处断开成几段，面积的下沿是 0（或数值轴的下端）
+        for (0..n + 1) |r| {
+            const point: ?[2]f64 = if (r == n) null else if (kind == .area and stack_of[sk] != null) blk: {
+                const seg = stacks[stack_of[sk].?][r];
+                break :blk .{ seg.low, seg.high };
+            } else if (drawn[sk][r]) |v| .{ floor_v, v } else null;
+            if (point) |p| {
+                tops.append(a, pt(horizontal, cats.at(r), vs.at(p[1]))) catch @panic("OOM");
+                bottoms.append(a, pt(horizontal, cats.at(r), vs.at(p[0]))) catch @panic("OOM");
+                continue;
+            }
+            if (tops.items.len == 0) continue;
+            curve.line(a, &top_cmds, tops.items, line_curve, false) catch @panic("OOM");
+            if (kind == .area) curve.area(a, &area_cmds, tops.items, bottoms.items, line_curve) catch @panic("OOM");
+            tops = .empty;
+            bottoms = .empty;
+        }
+        if (top_cmds.items.len == 0) continue;
+        // 进场：线从头描到尾（xl 500 ms），面积和点淡入（lg 300 ms）；状态按系列名记，只在第一次出现时播
+        const key = std.hash.Wyhash.hash(0x11E5, series[si].label);
+        const drawn_in: f32 = @floatCast(tween.step(g, g.state(tween.State, g.core.scopeId(key), .{}), 1, .{ .duration = 0.5, .from = 0 }));
+        const faded: f32 = @floatCast(tween.step(g, g.state(tween.State, g.core.scopeId(key +% 1), .{}), 1, .{ .duration = tween.reveal_s, .from = 0 }));
+        const paint = paints[si];
+        // 读屏：系列名加各类目的值（“实际销售：一月 438.4万元，二月 …”）
+        var words: std.ArrayList(u8) = .empty;
+        words.appendSlice(a, series[si].label) catch @panic("OOM");
+        var first = true;
+        for (0..n) |r| if (valueAt(series[si], r)) |v| {
+            words.appendSlice(a, if (first) "：" else "，") catch @panic("OOM");
+            first = false;
+            words.appendSlice(a, g.core.fmt("{s} {s}", .{ categories[r], number.display(a, v, if (second[sk]) s_fmt else withUnit(fmt, m.unit)) })) catch @panic("OOM");
+        };
+        var line_d = whole;
+        if (kind == .area) {
+            const opacity = m.area_opacity orelse (if (stacked != .none) @as(f32, 0.8) else 0.25);
+            const shape = a.create(ui.Shape) catch @panic("OOM");
+            shape.* = .{ .cmds = area_cmds.items, .fill = paint.shape(opacity * faded) };
+            var d = whole;
+            d.a11y.label = words.items;
+            _ = g.core.key(0xA2EA_0000 + @as(u64, si));
+            _ = el.shapeLeaf(.area, shape, &d);
+            line_d.a11y.hidden = .on;
+        } else line_d.a11y.label = words.items;
+        const line_shape = a.create(ui.Shape) catch @panic("OOM");
+        line_shape.* = .{ .cmds = top_cmds.items, .stroke = .{ .width = if (kind == .area) 2 else m.line_width orelse 2, .paint = paint.shape(1), .progress = drawn_in } };
+        _ = g.core.key(0x11E_0000 + @as(u64, si));
+        _ = el.shapeLeaf(.line, line_shape, &line_d);
+        // 数据点（只给线）：实心描一圈表面色，空心是表面色填充、系列色描边
+        const dots = m.dots orelse .none;
+        if (kind == .line and dots != .none) {
+            var dot_cmds: std.ArrayList(ui.PathCmd) = .empty;
+            const dot_r: f32 = if (dots == .hollow) 3.5 else 4;
+            for (0..n) |r| if (drawn[sk][r]) |v| curve.circle(a, &dot_cmds, pt(horizontal, cats.at(r), vs.at(v)), dot_r) catch @panic("OOM");
+            const shape = a.create(ui.Shape) catch @panic("OOM");
+            const surface: ui.Shape.Paint = .{ .color = .surface, .opacity = faded };
+            shape.* = if (dots == .hollow)
+                .{ .cmds = dot_cmds.items, .fill = surface, .stroke = .{ .width = 2, .paint = paint.shape(faded) } }
+            else
+                .{ .cmds = dot_cmds.items, .fill = paint.shape(faded), .stroke = .{ .width = 1.5, .paint = surface } };
+            _ = g.core.key(0xD07_0000 + @as(u64, si));
+            _ = el.shapeLeaf(.dot, shape, &whole);
         }
     }
 
@@ -433,18 +678,40 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
         el.leafWith(.target_label, words, &lab);
     }
 
+    // ─── 十字线：只有线和面积时一条虚线；线和面积在这个类目上画圆点（描一圈表面色） ───
+    if (hover) |hi| {
+        const cpos = @round(cats.at(hi));
+        if (!band) {
+            var d = if (horizontal) place(plot.x, cpos, plot.w, 0) else place(cpos, plot.y, 0, plot.h);
+            d.look.border.sides = if (horizontal) .top else .left;
+            _ = g.core.key(0xC2055);
+            el.leafWith(.crosshair, "", &d);
+        }
+        for (shown.items, 0..) |si, sk| {
+            if (kinds[sk] == .bar) continue;
+            const v = drawn[sk][hi] orelse continue;
+            const at = if (kinds[sk] == .area) if (stack_of[sk]) |k| stacks[k][hi].high else v else v;
+            var dot_cmds: std.ArrayList(ui.PathCmd) = .empty;
+            curve.circle(a, &dot_cmds, pt(horizontal, cats.at(hi), vs.at(at)), 4.5) catch @panic("OOM");
+            const shape = a.create(ui.Shape) catch @panic("OOM");
+            shape.* = .{ .cmds = dot_cmds.items, .fill = paints[si].shape(1), .stroke = .{ .width = 2, .paint = .{ .color = .surface } } };
+            _ = g.core.key(0xC20D_0000 + @as(u64, si));
+            _ = el.shapeLeaf(.crosshair_dot, shape, &whole);
+        }
+    }
+
     // ─── 提示框：类目和这一组的各系列 ───
     if (hover) |hi| if (m.tooltip orelse true) {
         const rows = a.alloc(frame.TipRow, shown.items.len) catch @panic("OOM");
         for (shown.items, rows) |si, *row| {
             const raw = valueAt(series[si], hi);
-            var text: []const u8 = if (raw) |v| number.display(a, v, withUnit(fmt, m.unit)) else "—";
+            var text: []const u8 = if (raw) |v| number.display(a, v, if (series[si].axis == .secondary) s_fmt else withUnit(fmt, m.unit)) else "—";
             if (percent) if (raw) |v| if (totals[hi] > 0) {
                 text = g.core.fmt("{s}（{s}）", .{ text, number.display(a, v / totals[hi], .{ .percent = true, .decimals = 1 }) });
             };
             row.* = .{ .label = series[si].label, .paint = paints[si], .value = text };
         }
-        const cpos = center(c_start, step, hi);
+        const cpos = cats.at(hi);
         break :draw Tip{ .x = if (horizontal) pointer[0] else cpos, .y = if (horizontal) cpos else pointer[1], .width = width, .title = categories[hi], .rows = rows };
     };
     break :draw null;
@@ -470,11 +737,32 @@ fn valueAt(sr: Series, r: usize) ?f64 {
     return if (std.math.isFinite(v)) v else null;
 }
 
-/// 一摩里最外面的一段（正或负那一边）
-fn outermost(drawn: []const []const ?f64, r: usize, negative: bool) ?usize {
+/// 类目轴：有柱（band）时每个类目一格、画在格子中间；只有线和面积时首尾贴着两端（只有一个类目时在中间）
+const Categories = struct {
+    start: f32,
+    end: f32,
+    n: usize,
+    band: bool,
+
+    fn step(c: Categories) f32 {
+        const len = c.end - c.start;
+        if (c.band) return len / @as(f32, @floatFromInt(@max(c.n, 1)));
+        return if (c.n > 1) len / @as(f32, @floatFromInt(c.n - 1)) else len;
+    }
+
+    fn at(c: Categories, i: usize) f32 {
+        const k: f32 = @floatFromInt(i);
+        if (c.band) return c.start + c.step() * (k + 0.5);
+        return if (c.n > 1) c.start + c.step() * k else (c.start + c.end) / 2;
+    }
+};
+
+/// 一摩里最外面的一段（正或负那一边）：只看柱
+fn outermost(drawn: []const []const ?f64, kinds: []const Kind, r: usize, negative: bool) ?usize {
     var k = drawn.len;
     while (k > 0) {
         k -= 1;
+        if (kinds[k] != .bar) continue;
         if (drawn[k][r]) |v| if (v != 0 and (v < 0) == negative) return k;
     }
     return null;
@@ -584,6 +872,124 @@ test "柱状图：堆叠只给最外一段圆角、百分比堆叠的轴是 0～
     _ = try h.get(.{ .component = "xy_chart", .part = "target_label", .text = "年度指标 600" });
     const hb = try h.all(.{ .component = "xy_chart", .part = "bar" });
     try testing.expect(hb[0].box.w > hb[0].box.h);
+}
+
+const months = [_][]const u8{ "一月", "二月", "三月", "四月", "五月" };
+const visits = [_]?f64{ 120, 200, null, 180, 260 };
+const orders = [_]?f64{ 80, 90, 100, 120, 110 };
+
+const ChartData = struct {
+    which: enum { line, area, combo } = .line,
+    o: Props = .{},
+    fn build(g: *Gui, d: *@This()) void {
+        const s = [_]Series{ .{ .label = "访问量", .values = &visits }, .{ .label = "订单", .values = &orders, .kind = if (d.which == .combo) .line else null, .axis = if (d.which == .combo) .secondary else .primary } };
+        _ = switch (d.which) {
+            .line => g.lineChart("趋势", &months, &s, d.o),
+            .area => g.areaChart("趋势", &months, &s, d.o),
+            .combo => g.comboChart("趋势", &months, &s, d.o),
+        };
+    }
+};
+
+/// 路径里 move 的个数（几段）和第一个点
+fn pathInfo(s: *const ui.Shape) struct { moves: usize, first: [2]f32 } {
+    var moves: usize = 0;
+    for (s.cmds) |c| moves += @intFromBool(c == .move);
+    return .{ .moves = moves, .first = s.cmds[0].move };
+}
+
+test "折线图：首尾类目贴着两端（留 12px）、空值处断开；线从头描到尾；悬停出虚线十字线和各线的圆点、没有浅底；读屏念系列的值" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: ChartData = .{ .o = .{ .dots = .hollow } };
+    var h = ui.Harness(Gui, *ChartData).init(&g, &d, ChartData.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    const lines = try h.all(.{ .component = "xy_chart", .part = "line" });
+    try testing.expectEqual(@as(usize, 2), lines.len);
+    // 访问量三月是空值：两段；订单一段
+    try testing.expectEqual(@as(usize, 2), pathInfo(lines[0].node.shape.?).moves);
+    try testing.expectEqual(@as(usize, 1), pathInfo(lines[1].node.shape.?).moves);
+    try testing.expect(lines[0].node.shape.?.stroke.?.progress < 1);
+    try testing.expectEqualStrings("访问量：一月 120，二月 200，四月 180，五月 260", lines[0].node.props.a11y.label.?);
+    // 第一个点在绘图区左沿右边 12px：竖的网格线从绘图区左沿起
+    const grid = (try h.all(.{ .component = "xy_chart", .part = "grid" }))[0];
+    const canvas = try h.get(.{ .component = "xy_chart", .part = "root" });
+    try testing.expectApproxEqAbs(grid.box.x - canvas.box.x + 12, pathInfo(lines[1].node.shape.?).first[0], 0.5);
+    // 空心的数据点：表面色填充、系列色描边
+    const dots = try h.all(.{ .component = "xy_chart", .part = "dot" });
+    try testing.expectEqual(@as(usize, 2), dots.len);
+    try testing.expectEqual(ui.Color.surface, dots[0].node.shape.?.fill.?.color);
+    // 0.5 秒后描完
+    try h.advance(0.6);
+    try h.frame();
+    try testing.expectEqual(@as(f32, 1), (try h.all(.{ .component = "xy_chart", .part = "line" }))[0].node.shape.?.stroke.?.progress);
+    // 悬停二月
+    const x2 = canvas.box.x + pathInfo(lines[1].node.shape.?).first[0] + (grid.box.w - 24) / 4;
+    h.pointer.x, h.pointer.y = .{ x2 + 3, canvas.box.y + 100 };
+    for (0..2) |_| try h.frame();
+    _ = try h.get(.{ .component = "xy_chart", .part = "crosshair" });
+    try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "xy_chart", .part = "crosshair_dot" }));
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "hover_band" }));
+    _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "二月" });
+}
+
+test "面积图：重叠时半透明、下沿是 0；堆叠时第二层的上沿是两者之和、空值不断开；百分比堆叠的轴是 0～100%" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: ChartData = .{ .which = .area };
+    var h = ui.Harness(Gui, *ChartData).init(&g, &d, ChartData.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    try h.advance(0.6);
+    try h.frame();
+    var areas = try h.all(.{ .component = "xy_chart", .part = "area" });
+    try testing.expectEqual(@as(usize, 2), areas.len);
+    try testing.expectEqual(@as(f32, 0.25), areas[0].node.shape.?.fill.?.opacity);
+    try testing.expectEqual(@as(usize, 2), pathInfo(areas[0].node.shape.?).moves);
+    // 上沿的线不单独念（面积念）
+    try testing.expectEqual(ui.Switch.on, (try h.all(.{ .component = "xy_chart", .part = "line" }))[0].node.props.a11y.hidden);
+    d.o = .{ .stacked = .stacked };
+    for (0..2) |_| try h.frame();
+    areas = try h.all(.{ .component = "xy_chart", .part = "area" });
+    try testing.expectEqual(@as(f32, 0.8), areas[0].node.shape.?.fill.?.opacity);
+    try testing.expectEqual(@as(usize, 1), pathInfo(areas[0].node.shape.?).moves);
+    // 一月：120 + 80 = 200，数值轴扩到 500；第二层的第一个点比第一层高 80 的距离
+    const p0 = pathInfo(areas[0].node.shape.?).first;
+    const p1 = pathInfo(areas[1].node.shape.?).first;
+    const zero = (try h.get(.{ .component = "xy_chart", .part = "tick", .text = "0" }));
+    const canvas = try h.get(.{ .component = "xy_chart", .part = "root" });
+    const base = zero.box.y + zero.box.h / 2 - canvas.box.y;
+    try testing.expectApproxEqAbs((base - p0[1]) * 200.0 / 120.0, base - p1[1], 1);
+    d.o = .{ .stacked = .percent };
+    for (0..2) |_| try h.frame();
+    _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "100%" });
+}
+
+test "组合图：柱在格子里、线连在各格中间并带实心点；第二数值轴的刻度在右侧、和主轴对齐；悬停铺浅底、只给线画圆点" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: ChartData = .{ .which = .combo, .o = .{ .unit = "次", .secondary_unit = "单" } };
+    var h = ui.Harness(Gui, *ChartData).init(&g, &d, ChartData.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    const bars = try h.all(.{ .component = "xy_chart", .part = "bar" });
+    try testing.expectEqual(@as(usize, 4), bars.len);
+    const line = try h.get(.{ .component = "xy_chart", .part = "line" });
+    const canvas = try h.get(.{ .component = "xy_chart", .part = "root" });
+    // 线的第一个点在第一根柱的中间（只有一个柱系列：柱居中在格子里）
+    try testing.expectApproxEqAbs(bars[0].box.x + bars[0].box.w / 2 - canvas.box.x, pathInfo(line.node.shape.?).first[0], 0.5);
+    const dot = try h.get(.{ .component = "xy_chart", .part = "dot" });
+    try testing.expectEqual(ui.Color.surface, dot.node.shape.?.stroke.?.paint.color);
+    // 主轴 0～300（每格 50，6 格），第二轴同样 6 格：0～120（每格 20）；第二轴的 120 和主轴的 300 同高、在绘图区右边
+    const grid = (try h.all(.{ .component = "xy_chart", .part = "grid" }))[0];
+    const top_left = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "300" });
+    const top_right = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "120" });
+    try testing.expectApproxEqAbs(top_left.box.y, top_right.box.y, 0.5);
+    try testing.expect(top_right.box.x >= grid.box.x + grid.box.w);
+    _ = try h.get(.{ .component = "chart", .part = "unit_end", .text = "单" });
+    h.pointer.x, h.pointer.y = .{ bars[1].box.x + 2, bars[1].box.y + bars[1].box.h - 5 };
+    for (0..2) |_| try h.frame();
+    _ = try h.get(.{ .component = "xy_chart", .part = "hover_band" });
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "xy_chart", .part = "crosshair_dot" }));
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "crosshair" }));
 }
 
 test "柱状图：没有数据时是空状态；直方图按 Sturges 分档、类目是“下界–上界”、没有图例" {
