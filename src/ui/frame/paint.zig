@@ -353,7 +353,10 @@ const Ring = struct { rect: gfx2d.Rect, radii: gfx2d.Radii, width: f32, color: g
 
 /// 一个节点给它的子树打开的裁剪或变换
 /// round：带圆角的裁剪容器（内边距盒和内圈圆角），见 roundedByClip
-const Scope = struct { depth: u16, kind: enum { clip, transform }, round: ?RoundClip = null };
+const Scope = struct { depth: u16, kind: enum { clip, transform, light }, round: ?RoundClip = null, light: ?LightScope = null };
+/// 盖在子树上面的光（raw.light / light_top）：子树画完、自己的裁剪弹出之后画
+/// colors：压进来时就按当前主题取好的每层 color / head_color
+const LightScope = struct { rect: gfx2d.Rect, radii: gfx2d.Radii, layers: [2]?props.Light, colors: [2][2]values.Rgba, alpha: f32, em: f32, scale: f32 };
 const RoundClip = struct { box: Box, radii: gfx2d.Radii };
 
 /// 裁剪是矩形的（画布的图元只带一个裁剪矩形），圆角容器里贴着角的孩子（卡片里带底色的效果区、菜单的第一行）会用方角盖住容器的圆角边框。
@@ -386,6 +389,7 @@ fn popScope(canvas: *gfx2d.Canvas, scopes: *std.ArrayList(Scope)) void {
     switch (s.kind) {
         .clip => canvas.popClip(),
         .transform => canvas.popTransform(),
+        .light => if (s.light) |l| for (l.layers, l.colors) |layer, c| if (layer) |x| paintLight(canvas, x, c, l),
     }
 }
 
@@ -782,6 +786,24 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             }
         }
 
+        // 盖在子树上面的光：先压进作用域（在自己的裁剪下面），子树画完、裁剪弹出后画
+        if (node.props.raw.light != null or node.props.raw.light_top != null) try scopes.append(a, .{ .depth = node.depth, .kind = .light, .light = .{
+            .rect = r,
+            .radii = radii,
+            .layers = .{ node.props.raw.light, node.props.raw.light_top },
+            .colors = blk: {
+                var c: [2][2]values.Rgba = undefined;
+                for (&c, [_]?props.Light{ node.props.raw.light, node.props.raw.light_top }) |*out, layer| {
+                    const x = layer orelse props.Light{};
+                    out.* = .{ colorOf(o, x.color, fg[i]), colorOf(o, x.head_color, fg[i]) };
+                }
+                break :blk c;
+            },
+            .alpha = alpha[i],
+            .em = arranged.font_px[i],
+            .scale = scale,
+        } });
+
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
             const inner: Box = .{ .x = box.x + l.border.left, .y = box.y + l.border.top, .w = box.w - l.border.left - l.border.right, .h = box.h - l.border.top - l.border.bottom };
@@ -931,6 +953,26 @@ fn gradientFill(g: props.Gradient, alpha: f32) gfx2d.Fill {
         .linear => .{ .linear = .{ .from = color(g.from, alpha), .to = color(g.to, alpha), .angle = angle } },
         .hue => .{ .hue = angle },
     };
+}
+
+/// 一层光 → 画布：径向的光斑按 CSS radial-gradient(size circle at x% y%, color, transparent stop)；流光沿圆角矩形的周长走
+fn paintLight(canvas: *gfx2d.Canvas, l: props.Light, colors: [2]values.Rgba, s: LightScope) void {
+    const a = s.alpha * std.math.clamp(l.opacity, 0, 1);
+    if (a <= 0) return;
+    const r = s.rect;
+    const main = color(colors[0], a * std.math.clamp(l.color_alpha, 0, 1));
+    const ring: ?f32 = if (l.ring_px > 0) l.ring_px * s.scale else null;
+    switch (l.kind) {
+        .radial => {
+            const c: [2]f32 = .{ r.min[0] + r.width() * l.x_pct / 100, r.min[1] + r.height() * l.y_pct / 100 };
+            // farthest-corner：中心到四个角里最远的
+            const dx = @max(c[0] - r.min[0], r.max[0] - c[0]);
+            const dy = @max(c[1] - r.min[1], r.max[1] - c[1]);
+            const size = if (l.size_em > 0) l.size_em * s.em else @sqrt(dx * dx + dy * dy);
+            canvas.rect(r, .{ .fill = .{ .radial = .{ .from = main, .to = color(0, a), .center = c, .radius = @max(size * l.stop, 1e-3) } }, .radii = s.radii, .ring = ring });
+        },
+        .beam => canvas.rect(r, .{ .fill = .{ .beam = .{ .head_color = color(colors[1], a), .color = main, .head = l.head, .length = l.length_px * s.scale } }, .radii = s.radii, .ring = ring }),
+    }
 }
 
 /// 文字的装饰线：下划线、删除线是一条线，点状下划线是一串圆点（同浏览器的 dotted：点径等于线粗、间隔等于线粗）

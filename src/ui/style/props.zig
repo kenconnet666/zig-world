@@ -438,6 +438,10 @@ pub const Raw = struct {
     /// 渐变层（同 CSS 的 background-image）：画在底色上面、内容下面，圆角跟节点；gradient_top 再叠在 gradient 上面（取色器的色板：白 → 色相、再压一层透明 → 黑）
     gradient: ?Gradient = null,
     gradient_top: ?Gradient = null,
+    /// 盖在子树上面的光（同 CSS 叠在内容上的装饰层）：不占排版、不接收指针、读屏看不到，不被自己的裁剪裁掉（祖先的照样裁），
+    /// 圆角跟节点。卡片的聚光、流光、倾斜高光用；light_top 再叠在 light 上面
+    light: ?Light = null,
+    light_top: ?Light = null,
     /// 扫光的延迟（秒）：几块骨架依次扫过、连成一道波
     shimmer_delay: ?f32 = null,
     /// 不透明度（0～1），乘在 look.opacity 上、子树继承：组件自己做的淡出（通知离场）、半透明的细条
@@ -465,6 +469,39 @@ pub const Gradient = extern struct {
         linear,
         /// 色相彩虹（红黄绿青蓝品红回到红，不看 from / to）
         hue,
+    };
+};
+
+/// 一层光（没有填充字节：逐字节进散列）。颜色是主题的 token（跟着换主题），同浏览器在 sRGB 空间插值
+pub const Light = extern struct {
+    kind: Kind = .radial,
+    /// radial：中心的颜色（到 stop 处透明）；beam：中段的颜色（尾部渐到透明）
+    color: t.Color = .accent,
+    /// beam：头部的颜色
+    head_color: t.Color = .accent,
+    _pad: [2]u8 = .{ 0, 0 },
+    /// color 的不透明度（同 CSS 的 color-mix(in oklab, color N%, transparent)）
+    color_alpha: f32 = 1,
+    /// radial：中心在盒子里的位置（百分比，同 CSS 的 circle at x% y%）
+    x_pct: f32 = 50,
+    y_pct: f32 = 50,
+    /// radial：圆的大小（当前字号的倍数）；0 是到最远的角（同 CSS 的 farthest-corner）
+    size_em: f32 = 0,
+    /// radial：在大小的几成处变透明（同 CSS 的 transparent 70%）
+    stop: f32 = 1,
+    /// 只画离外边这么宽的一圈（逻辑像素，按圆角；0 是整个盒子）：同 CSS mask 用内容盒减去边框盒
+    ring_px: f32 = 0,
+    /// beam：光带头部在周长上的位置（0～1，从顶边中点顺时针）和长度（逻辑像素）
+    head: f32 = 0,
+    length_px: f32 = 0,
+    /// 整层的不透明度
+    opacity: f32 = 1,
+
+    pub const Kind = enum(u32) {
+        /// 圆形的光斑：color → 透明
+        radial,
+        /// 沿边框走的光带：头 head_color → color → 透明（配 ring_px）
+        beam,
     };
 };
 

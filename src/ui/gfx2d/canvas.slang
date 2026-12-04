@@ -126,10 +126,52 @@ float4 fromSrgbPremul(float4 c) {
     return float4(l * a, a);
 }
 
-// 矩形的填充色（线性预乘）：实色、扫光、线性渐变、色相彩虹、棋盘格（info.z）
+// 从顶边中点顺时针沿描边中心线（离外边 bw / 2）量弧长，各角可用不同半径；perimeter 是整圈长
+float perimeterAt(float2 q, float2 halfSize, float4 radii, float bw, out float perimeter)
+{
+    float2 halfLine = max(halfSize - bw * 0.5, float2(0.0));
+    float4 radius = max(radii - bw * 0.5, float4(0.0));
+    float4 sides = halfLine.x + halfLine.y - (2.0 - 1.5707963) * radius;
+    perimeter = dot(sides, float4(1.0));
+    float r = q.y <= 0 ? (q.x >= 0 ? radius.y : radius.x) : (q.x >= 0 ? radius.z : radius.w);
+    float2 straight = halfLine - r;
+    float2 corner = abs(q) - straight;
+    float quarter = straight.x + 1.5707963 * r + straight.y;
+    float at;
+    if (all(corner > 0.0))
+        at = straight.x + r * atan2(corner.x, corner.y);
+    else if (corner.y >= corner.x)
+        at = min(abs(q.x), straight.x);
+    else
+        at = quarter - min(abs(q.y), straight.y);
+    if (q.y > 0.0)
+        at = sides.y + sides.z + (q.x >= 0.0 ? -at : at);
+    else if (q.x < 0.0)
+        at = perimeter - at;
+    return at;
+}
+
+// 矩形的填充色（线性预乘）：实色、扫光、线性渐变、色相彩虹、棋盘格、径向渐变、沿边框的光带（info.z）
 float4 rectFill(Prim p, float2 px, float2 q, float2 halfSize)
 {
     uint mode = p.info.z;
+    if (mode == 5u)
+    {
+        // 径向：中心在 rect.xy + params.zw，到半径 params.y 处是 color2（sRGB 预乘插值，同 CSS）
+        float t = saturate(length(px - p.rect.xy - p.params.zw) / max(p.params.y, 1e-4));
+        return fromSrgbPremul(lerp(p.color, p.color2, t));
+    }
+    if (mode == 6u)
+    {
+        // 流光：头部在周长的 params.z，往后 params.y 长；头 color2 → 中段 color → 尾部透明（同 CSS 的三个色标）
+        float perimeter;
+        float at = perimeterAt(q, halfSize, p.radii, p.params.x, perimeter);
+        float behind = frac(p.params.z - at / max(perimeter, 1e-4)) * perimeter;
+        float s = behind / max(p.params.y, 1e-4);
+        if (s >= 1.0)
+            return float4(0.0);
+        return fromSrgbPremul(s < 0.5 ? lerp(p.color2, p.color, s * 2.0) : lerp(p.color, float4(0.0), s * 2.0 - 1.0));
+    }
     if (mode == 2u)
     {
         float x = q.x / max(halfSize.x * 2.0, 1e-4) + 0.5;
@@ -165,25 +207,8 @@ float dashCoverage(float at, float extent, float width)
 // 从顶边中点顺时针沿描边中心线量弧长，各角可用不同半径。
 float perimeterDash(float2 q, float2 halfSize, float4 radii, float bw)
 {
-    float2 halfLine = max(halfSize - bw * 0.5, float2(0.0));
-    float4 radius = max(radii - bw * 0.5, float4(0.0));
-    float4 sides = halfLine.x + halfLine.y - (2.0 - 1.5707963) * radius;
-    float perimeter = dot(sides, float4(1.0));
-    float r = q.y <= 0 ? (q.x >= 0 ? radius.y : radius.x) : (q.x >= 0 ? radius.z : radius.w);
-    float2 straight = halfLine - r;
-    float2 corner = abs(q) - straight;
-    float quarter = straight.x + 1.5707963 * r + straight.y;
-    float at;
-    if (all(corner > 0.0))
-        at = straight.x + r * atan2(corner.x, corner.y);
-    else if (corner.y >= corner.x)
-        at = min(abs(q.x), straight.x);
-    else
-        at = quarter - min(abs(q.y), straight.y);
-    if (q.y > 0.0)
-        at = sides.y + sides.z + (q.x >= 0.0 ? -at : at);
-    else if (q.x < 0.0)
-        at = perimeter - at;
+    float perimeter;
+    float at = perimeterAt(q, halfSize, radii, bw, perimeter);
     return dashCoverage(at, perimeter, bw);
 }
 
@@ -200,7 +225,7 @@ float4 shadeRect(Prim p, float2 px)
     }
     float4 fill = rectFill(p, px, q, halfSize);
     float bw = p.params.x;
-    if (p.info.y >= 2u)
+    if (p.info.y == 2u || p.info.y == 3u)
     {
         bool horizontal = p.info.y == 2u;
         float extent = 2.0 * (horizontal ? halfSize.x : halfSize.y);
@@ -210,6 +235,9 @@ float4 shadeRect(Prim p, float2 px)
     if (bw <= 0.0)
         return fill * outer;
     float inner = saturate(0.5 - sdRoundBox(q, max(halfSize - bw, float2(0.0)), max(p.radii - bw, float4(0.0))));
+    // 只画外边一圈（ring）：填充只在边框带里
+    if (p.info.y == 4u)
+        return fill * (outer - inner);
     if (p.info.y == 1u && outer > inner)
     {
         float border = (outer - inner) * perimeterDash(q, halfSize, p.radii, bw);

@@ -39,6 +39,11 @@ pub const Fill = union(enum) {
     hue: f32,
     /// 棋盘格（垫在半透明颜色下面）：cell 是一格的边长（像素），从矩形左上角起排，左上角那格是 b
     checker: struct { a: Color, b: Color, cell: f32 },
+    /// 径向渐变（圆）：center 是局部坐标，到 radius 处变成 to；同浏览器在 sRGB 空间（预乘）插值
+    radial: struct { from: Color, to: Color, center: Vec2, radius: f32 },
+    /// 沿边框走的光带（流光）：头部在周长的 head（0～1，从顶边中点顺时针），往后 length 长；
+    /// 头是 head_color、中段 color、尾部透明。配 RectStyle.ring 只在边框那一圈露出来
+    beam: struct { head_color: Color, color: Color, head: f32, length: f32 },
 };
 
 pub const RectStyle = struct {
@@ -46,6 +51,8 @@ pub const RectStyle = struct {
     radii: Radii = .{},
     /// 边框：宽度（像素）和颜色，画在盒子里面
     border: ?struct { width: f32, color: Color, dashed: bool = false } = null,
+    /// 只画离外边这么宽的一圈（局部单位，按圆角）：填充只在这一圈里露出来（同 CSS mask 用内容盒减去边框盒）；和 border 不同时用
+    ring: ?f32 = null,
 };
 
 /// 路径的摆放：像素 = 路径坐标 × scale + translate（字形的 y 向上时 scale.y 取负）
@@ -351,6 +358,8 @@ pub const Canvas = struct {
         var color2: [4]f32 = @splat(0);
         var gradient: u32 = 0;
         var param: f32 = 0;
+        var extra: [2]f32 = @splat(0);
+        const m = c.mapRect(r);
         // 半透明的底色、边框按叠在画布底色上、在 sRGB 空间混合换算（Color.premultipliedOver）
         switch (style.fill) {
             .solid => |col| color = c.over(col),
@@ -378,13 +387,28 @@ pub const Canvas = struct {
                 gradient = 4;
                 param = @max(k.cell * c.scale, 1);
             },
+            // 中心换成相对矩形左上角的物理像素
+            .radial => |g| {
+                color = g.from.srgbPremultiplied();
+                color2 = g.to.srgbPremultiplied();
+                gradient = 5;
+                param = g.radius * c.scale;
+                extra = c.point(g.center) - m.min;
+            },
+            .beam => |b| {
+                color = b.color.srgbPremultiplied();
+                color2 = b.head_color.srgbPremultiplied();
+                gradient = 6;
+                param = b.length * c.scale;
+                extra = .{ b.head - @floor(b.head), 0 };
+            },
         }
-        const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, c.over(b.color) } else .{ 0, @splat(0) };
-        const m = c.mapRect(r);
+        const bw: f32, const bc: [4]f32 = if (style.ring) |w| .{ w, @splat(0) } else if (style.border) |b| .{ b.width, c.over(b.color) } else .{ 0, @splat(0) };
+        const edge: u32 = if (style.ring != null) 4 else @intFromBool(if (style.border) |b| b.dashed else false);
         const max_r = @max(@min(m.width(), m.height()) * 0.5, 0);
         var radii = style.radii.array();
         for (&radii) |*x| x.* = std.math.clamp(x.* * c.scale, 0, max_r);
-        c.push(.{ .rect = m.toArray(), .clip = c.clip().toArray(), .color = color, .color2 = color2, .radii = radii, .params = .{ bw * c.scale, param, 0, 0 }, .extra = bc, .info = .{ kind_rect, @intFromBool(if (style.border) |b| b.dashed else false), gradient, 0 } });
+        c.push(.{ .rect = m.toArray(), .clip = c.clip().toArray(), .color = color, .color2 = color2, .radii = radii, .params = .{ bw * c.scale, param, extra[0], extra[1] }, .extra = bc, .info = .{ kind_rect, edge, gradient, 0 } });
     }
 
     /// 一条单边的虚线，一次提交整条；片元着色器按线宽分段。
