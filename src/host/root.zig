@@ -6,7 +6,8 @@
 //! 应用模块 Ui 的约定：`Ui.App`（状态，字段都有默认值）、`Ui.Ctx`（宿主每帧传进去的上下文，要有 ui、borderless、maximized、
 //! resizable、chrome_root、window_action、window_fullscreen、fullscreen_request、theme 这些字段，和 `pluginUnloading`）、
 //! `Ui.update(app, ctx)`、`Ui.deinit(app, ctx)`；可选 `Ui.parseArg(ctx, args, i) !bool`（应用自己的命令行参数），
-//! Ctx 有 `environ` 字段时宿主把进程的环境变量表给它。
+//! Ctx 有 `environ` 字段时宿主把进程的环境变量表给它；有 `loaded_theme: ?*kit.LoadedTheme` 时按应用给的主题画（应用管它的生命期，
+//! 换下来的至少留一帧）。
 //! 宿主认的参数：`--capture x.bmp`（第 20 帧截图并退出）、`--seconds N`、`--theme x.jsonc`（热改：文件保存后下一帧生效，
 //! 写错了打印行列号、继续用原来的）、`--dark` / `--light`（不写时跟随系统）、`--fixed-size`、`--hold x,y`。
 //! 窗口边框一律自绘（用户 2026-12-04 定，将来别的平台也一样）：窗口不要系统标题栏，应用在界面里画标题栏（kit.titleBar），
@@ -213,6 +214,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     if (theme_watch) |tw| if (tw.current) |c| u.setTheme(&c.components);
     // 主题文件改了之后的第一帧：量从发现变化到画出来的时间
     var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
+    var shown_app_theme: ?*kit.LoadedTheme = null;
 
     var ctx: Ui.Ctx = .{ .ui = &u, .resizable = resizable, .theme = &theme_choice };
     // 应用要环境变量时（IDE 找 ZLS）：Ctx 有 environ 字段就给
@@ -556,8 +558,15 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             scheme_palette = scheme.palette();
             settle = 2;
         }
+        // 应用自己给的主题（IDE 的 JetBrains 主题）：换了就换组件定制、重建重画；主题文件（--theme）优先
+        const app_theme: ?*kit.LoadedTheme = if (@hasField(Ui.Ctx, "loaded_theme")) ctx.loaded_theme else null;
+        if (theme_watch == null and app_theme != shown_app_theme) {
+            shown_app_theme = app_theme;
+            u.setTheme(if (app_theme) |t| &t.components else &kit.default_theme);
+            settle = 2;
+        }
         const size = last_size;
-        const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else null;
+        const loaded: ?*kit.LoadedTheme = if (theme_watch) |tw| tw.current else app_theme;
         var metrics: ui.Metrics = if (loaded) |l| l.metrics else scheme.metrics();
         metrics.scale = w.scaleFactor();
         const palette: *const ui.Palette = if (loaded) |l| &l.palette else &scheme_palette;

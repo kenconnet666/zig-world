@@ -28,6 +28,8 @@ pub const Ctx = struct {
     environ: ?*const std.process.Environ.Map = null,
     /// `--open <文件>`：启动时打开的文件（截图、从命令行打开）
     open: ?[]const u8 = null,
+    /// 界面主题（外壳选的 JetBrains 主题）：宿主按它画，null 是默认主题
+    loaded_theme: ?*kit.LoadedTheme = null,
 
     pub fn pluginUnloading(c: *Ctx) void {
         c.ui.core.forgetPluginData();
@@ -49,7 +51,31 @@ pub const App = struct {
     shell: ?ide.Shell = null,
     /// 找到的工具路径：zls、zig、codelldb（Zig 插件的配置借着它们）
     tools: [3]?[]u8 = @splat(null),
+    /// 设置文件：%LOCALAPPDATA%\zig-world\ide\settings.json（没有 LOCALAPPDATA 时不记）
+    settings_path: ?[]u8 = null,
 };
+
+/// 记下来的设置（自己定的：先只有主题；别的设置做设置对话框时加）
+const Settings = struct { theme: []const u8 = "" };
+
+fn loadSettings(app: *App, shell: *ide.Shell) void {
+    const path = app.settings_path orelse return;
+    const gpa = shell.gpa;
+    const text = std.Io.Dir.cwd().readFileAlloc(io(), path, gpa, .limited(1 << 20)) catch return;
+    defer gpa.free(text);
+    const s = std.json.parseFromSlice(Settings, gpa, text, .{ .ignore_unknown_fields = true }) catch return;
+    defer s.deinit();
+    shell.setTheme(s.value.theme) catch |err| std.log.warn("theme {s}: {t}", .{ s.value.theme, err });
+}
+
+fn saveSettings(app: *App, shell: *ide.Shell) void {
+    const path = app.settings_path orelse return;
+    const gpa = shell.gpa;
+    const text = std.json.Stringify.valueAlloc(gpa, Settings{ .theme = shell.theme_name }, .{ .whitespace = .indent_2 }) catch return;
+    defer gpa.free(text);
+    if (std.Io.Dir.path.dirname(path)) |dir| std.Io.Dir.cwd().createDirPath(io(), dir) catch {};
+    std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = text }) catch |err| std.log.warn("settings {s}: {t}", .{ path, err });
+}
 
 /// %LOCALAPPDATA% 下的一个程序；不在就是 null
 fn findTool(gpa: std.mem.Allocator, local: []const u8, parts: []const []const u8) ?[]u8 {
@@ -90,11 +116,13 @@ pub fn update(app: *App, ctx: *Ctx) void {
             cfg.zls = app.tools[0] orelse "";
             cfg.zig = app.tools[1] orelse "";
             cfg.codelldb = app.tools[2] orelse "";
+            app.settings_path = std.Io.Dir.path.join(gpa, &.{ local, "zig-world", "ide", "settings.json" }) catch null;
         };
         k.start();
         app.kernel = k;
         // 一开始就显示资源管理器（同 VS Code）
         app.shell = .{ .gpa = gpa, .left = "explorer" };
+        loadSettings(app, &app.shell.?);
         if (k.kernel.service(ide.Registry)) |r| if (ctx.open) |p| r.requestOpen(p);
         break :blk k;
     };
@@ -129,6 +157,8 @@ pub fn update(app: *App, ctx: *Ctx) void {
     ide.shell(g, reg, shell);
     ctx.chrome_root = shell.window.chrome_root;
     ctx.window_action = shell.window.action;
+    ctx.loaded_theme = shell.theme;
+    if (shell.theme_changed) saveSettings(app, shell);
 }
 
 /// 把文档用它的编辑器给的内容写回磁盘，成功后清 dirty
@@ -148,5 +178,7 @@ pub fn deinit(app: *App, ctx: *Ctx) void {
     k.deinit();
     ctx.ui.gpa().destroy(k);
     for (app.tools) |t| if (t) |p| ctx.ui.gpa().free(p);
+    if (app.settings_path) |p| ctx.ui.gpa().free(p);
+    ctx.loaded_theme = null;
     app.* = .{};
 }

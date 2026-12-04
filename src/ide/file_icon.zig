@@ -1,5 +1,6 @@
 //! 文件类型图标（对照 IntelliJ IDEA：项目树、编辑器标签页、以后的 Git 改动列表里按文件名 / 扩展名给彩色图标）。
-//! 用户 2026-12-04 要求。自己定的：图形用 Lucide 的 file-* / folder-*，颜色取主题令牌（亮暗主题都跟着变）；
+//! 用户 2026-12-04 要求。自己定的：图形用 Lucide 的 file-* / folder-*，颜色取主题令牌（亮暗主题都跟着变；
+//! 品牌色用 accent_text：图标是前景，Rider 这类主题的 accent 是按钮底色、暗底上看不清）；
 //! 文件夹按 IDEA 的习惯标出源码根（src，品牌色）、测试（绿）、第三方 / 构建产物（橙，同 IDEA 的 library root / excluded）。
 //! 按文件名的规则先于按扩展名的；没有对上的是普通文件图标、次要色。插件要加类型时以后做成登记表的贡献点。
 const std = @import("std");
@@ -39,8 +40,8 @@ const by_ext = [_]Rule{
     .{ ".yaml", &L.file_cog, .chart6 },
     .{ ".yml", &L.file_cog, .chart6 },
     .{ ".xml", &L.file_code, .chart6 },
-    .{ ".ts", &L.file_code, .accent },
-    .{ ".tsx", &L.file_code, .accent },
+    .{ ".ts", &L.file_code, .accent_text },
+    .{ ".tsx", &L.file_code, .accent_text },
     .{ ".js", &L.file_code, .warning },
     .{ ".mjs", &L.file_code, .warning },
     .{ ".rs", &L.file_code, .danger },
@@ -94,7 +95,7 @@ pub fn of(name: []const u8) Icon {
 /// 文件夹的图标：源码根、测试、第三方 / 构建产物、文档有自己的颜色，其余展开 / 收起两种
 fn folderColor(name: []const u8) ui.Color {
     const eql = std.ascii.eqlIgnoreCase;
-    if (eql(name, "src") or eql(name, "lib")) return .accent;
+    if (eql(name, "src") or eql(name, "lib")) return .accent_text;
     if (eql(name, "test") or eql(name, "tests")) return .success;
     if (eql(name, "third_party") or eql(name, "vendor") or eql(name, "node_modules") or eql(name, "zig-out") or eql(name, "refs")) return .chart3;
     if (eql(name, "docs")) return .info;
@@ -112,6 +113,6 @@ test "文件图标：文件名规则先于扩展名，忽略大小写，对不�
     try t.expectEqual(ui.Color.info, of("README.MD").color);
     try t.expectEqual(&L.file_badge, of("LICENSE").vector);
     try t.expectEqual(&L.file, of("Makefile").vector);
-    try t.expectEqual(ui.Color.accent, folder("src", false).color);
+    try t.expectEqual(ui.Color.accent_text, folder("src", false).color);
     try t.expectEqual(&L.folder_open, folder("x", true).vector);
 }

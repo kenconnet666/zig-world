@@ -141,7 +141,9 @@ pub fn build(b: *std.Build) void {
     // 桌面宿主：窗口、Vulkan、字体、输入映射、读屏、热重载循环（文档站和 IDE 共用）
     const host = c.lib("host", "src/host/root.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑桌面宿主的测试（输入映射）").module;
     // IDE 核心：贡献点登记表和工作台外壳（只依赖 core、ui、kit，docs/design/ide.md）
-    const ide = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑 IDE 核心的测试").module;
+    // JetBrains 主题包（third_party/rider-theme-pack）的目录：界面主题和配色方案编进程序
+    const rider_themes = c.module("third_party/rider-theme-pack/catalog.zig", &.{});
+    const ide = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core), imp("rider_themes", rider_themes) }, "只跑 IDE 核心的测试").module;
     // 插件（src/plugins，docs/design/ide.md）：rpc 是 LSP、DAP 共用的子进程 + Content-Length 分帧传输
     const rpc = c.lib("rpc", "src/plugins/rpc.zig", &.{}, "只跑消息传输的测试").module;
     // lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）

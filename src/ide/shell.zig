@@ -13,6 +13,7 @@ const ui = @import("ui");
 const kit = @import("kit");
 const reg_mod = @import("registry.zig");
 const file_icon = @import("file_icon.zig");
+const jetbrains_theme = @import("jetbrains_theme.zig");
 const Registry = reg_mod.Registry;
 const Document = reg_mod.Document;
 
@@ -22,6 +23,8 @@ const builtin_commands = [_]kit.Command{
     .{ .id = "workbench.hide_tool_windows", .label = "隐藏所有工具窗口", .icon = &kit.lucide.panel_bottom, .hotkey = .parse("Ctrl+Shift+F12"), .group = "窗口", .in_inputs = true },
     .{ .id = "workbench.save", .label = "保存", .icon = &kit.lucide.save, .hotkey = .parse("Ctrl+S"), .group = "文件", .in_inputs = true },
     .{ .id = "workbench.close_editor", .label = "关闭标签页", .icon = &kit.lucide.x, .hotkey = .parse("Ctrl+F4"), .group = "窗口", .in_inputs = true },
+    // IDEA 在“视图 | 快速切换方案”里换主题
+    .{ .id = "workbench.theme", .label = "切换主题…", .icon = &kit.lucide.palette, .group = "视图", .in_inputs = true },
 };
 
 /// 菜单栏的顺序（同 IDEA）；不在表里的组接在后面，按第一次出现的顺序
@@ -46,6 +49,46 @@ pub const Shell = struct {
     save_request: ?usize = null,
     /// 窗口标题栏（宿主自绘窗口边框时画，用户 2026-12-04 定）：菜单放在标题栏里（同 VS Code）
     window: Window = .{},
+    /// 界面主题（JetBrains 主题包，jetbrains_theme.zig）：null 是默认主题（跟随系统的亮 / 暗）。应用每帧交给宿主（ctx.loaded_theme）
+    theme: ?*kit.LoadedTheme = null,
+    /// 当前主题的名字（"" 是默认）；换了主题的那一帧 theme_changed 为真（应用记进设置）
+    theme_name: []const u8 = "",
+    theme_changed: bool = false,
+    theme_picker: bool = false,
+    /// 换下来的主题晚一帧释放（宿主这一帧画画还用着它的调色板）
+    theme_retired: ?*kit.LoadedTheme = null,
+    /// 主题包的列表（第一次用到时读，名字在自己的 arena 里）
+    theme_list: ?ThemeList = null,
+
+    const ThemeList = struct { arena: std.heap.ArenaAllocator, entries: []const jetbrains_theme.Entry };
+
+    /// 主题包里的主题
+    pub fn themes(s: *Shell) []const jetbrains_theme.Entry {
+        if (s.theme_list == null) {
+            var arena: std.heap.ArenaAllocator = .init(s.gpa);
+            const entries = jetbrains_theme.list(arena.allocator()) catch &.{};
+            s.theme_list = .{ .arena = arena, .entries = entries };
+        }
+        return s.theme_list.?.entries;
+    }
+
+    /// 换主题：名字是主题包里的（"Rider Dark"），"" 是默认主题；没有这个名字是 error.UnknownTheme
+    pub fn setTheme(s: *Shell, name: []const u8) !void {
+        var next: ?*kit.LoadedTheme = null;
+        var next_name: []const u8 = "";
+        if (name.len > 0) {
+            const e = for (s.themes()) |e| {
+                if (std.mem.eql(u8, e.name, name)) break e;
+            } else return error.UnknownTheme;
+            next = try jetbrains_theme.load(s.gpa, e.index);
+            next_name = e.name;
+        }
+        if (s.theme_retired) |r| r.destroy();
+        s.theme_retired = s.theme;
+        s.theme = next;
+        s.theme_name = next_name;
+        s.theme_changed = true;
+    }
 
     pub const Window = struct {
         title: []const u8 = "zig-world",
@@ -70,6 +113,9 @@ pub const Shell = struct {
     pub fn deinit(s: *Shell, reg: *Registry) void {
         while (s.docs.items.len > 0) s.close(reg, s.docs.items.len - 1);
         s.docs.deinit(s.gpa);
+        if (s.theme) |t| t.destroy();
+        if (s.theme_retired) |t| t.destroy();
+        if (s.theme_list) |*l| l.arena.deinit();
     }
 
     /// 已经开着就切过去（返回 true）；at 是要跳到的行列
@@ -132,6 +178,9 @@ fn panelTitle(g: *kit.Gui, title: []const u8) bool {
 /// 画整个外壳；这一帧执行到的命令在里面调它们的 run
 pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     reg.active = if (s.active < s.docs.items.len) &s.docs.items[s.active] else null;
+    if (s.theme_retired) |r| r.destroy();
+    s.theme_retired = null;
+    s.theme_changed = false;
     if (reg.reveal) |id| {
         reg.reveal = null;
         if (reg.view(id)) |v| switch (v.location) {
@@ -157,6 +206,7 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     for (reg.commands.items) |c| if (cmds.ran(c.command.id)) c.run.call({});
     for (reg.views.items) |*v| if (v.hotkey != null and cmds.ran(g.core.fmt(view_command_prefix ++ "{s}", .{v.id}))) s.toggle(v);
     if (cmds.ran("workbench.palette")) s.palette = true;
+    if (cmds.ran("workbench.theme")) s.theme_picker = true;
     if (cmds.ran("workbench.hide_tool_windows")) {
         s.left = null;
         s.bottom = null;
@@ -192,6 +242,27 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     }
     statusBar(g, reg);
     if (g.commandPalette(&s.palette, cmds.paletteOptions(), .{ .hotkey = .{}, .trigger = false, .label = "命令", .placeholder = "输入命令名" }).picked) |id| cmds.run(id);
+    themePicker(g, s);
+}
+
+/// 选主题的面板：默认主题和主题包里的（按亮 / 暗分组，当前的在说明里标出来）
+fn themePicker(g: *kit.Gui, s: *Shell) void {
+    var opts: []const kit.ListOption([]const u8) = &.{};
+    if (s.theme_picker) {
+        const entries = s.themes();
+        const out = g.core.arena().alloc(kit.ListOption([]const u8), entries.len + 1) catch @panic("OOM");
+        out[0] = .{ .value = "", .label = "默认（跟随系统的亮 / 暗）", .description = if (s.theme_name.len == 0) "当前" else null, .group = "内置" };
+        for (entries, out[1..]) |e, *o| o.* = .{
+            .value = e.name,
+            .label = e.name,
+            .description = if (std.mem.eql(u8, e.name, s.theme_name)) "当前" else null,
+            .group = if (e.dark) "暗色" else "亮色",
+        };
+        opts = out;
+    }
+    if (g.commandPalette(&s.theme_picker, opts, .{ .hotkey = .{}, .trigger = false, .label = "主题", .placeholder = "选择界面主题" }).picked) |name| {
+        s.setTheme(name) catch |err| std.log.warn("theme {s}: {t}", .{ name, err });
+    }
 }
 
 /// 顶上一行：宿主自绘窗口边框时是标题栏（图标、菜单、标题和拖动区、窗口按钮），否则（全屏、无头测试）只是菜单栏
@@ -211,7 +282,7 @@ fn topBar(g: *kit.Gui, reg: *Registry, s: *Shell, cmds: kit.command.Commands) vo
         .maximized = s.window.maximized,
         .resizable = s.window.resizable,
         .leading = true,
-        .parts = &.{ .lead_icon = .{ .layout = .{ .padding = .{ .x = .none } }, .look = .{ .foreground = .accent }, .raw = .{ .width_px = rail_px } } },
+        .parts = &.{ .lead_icon = .{ .layout = .{ .padding = .{ .x = .none } }, .look = .{ .foreground = .accent_text }, .raw = .{ .width_px = rail_px } } },
     });
     s.window.chrome_root = bar.root.index;
     menus(g, cmds);

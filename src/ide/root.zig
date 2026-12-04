@@ -21,6 +21,8 @@ pub const Shell = shell_mod.Shell;
 pub const shell = shell_mod.shell;
 /// 文件类型图标（项目树、标签页、改动列表共用）
 pub const file_icon = @import("file_icon.zig");
+/// JetBrains 主题（Rider 主题包）→ 组件库的主题
+pub const jetbrains_theme = @import("jetbrains_theme.zig");
 
 // ───────────── 测试 ─────────────
 
@@ -32,6 +34,7 @@ const testing = std.testing;
 
 test {
     _ = file_icon;
+    _ = jetbrains_theme;
 }
 
 /// 测试用的插件：一个命令、一个左侧视图、一个纯文本编辑器、一个状态栏项
@@ -159,4 +162,36 @@ test "IDE 外壳：工具窗口条开关左侧和底部窗口、Alt+数字；登
     scope.close();
     try testing.expectEqual(@as(usize, 0), reg.commands.items.len + reg.views.items.len + reg.editors.items.len + reg.status.items.len + reg.toolbar.items.len);
     try h.frame();
+}
+
+test "IDE 外壳：切换主题的面板列出默认和主题包里的，选中就换上、这一帧 theme_changed；换回默认；不认得的名字报错" {
+    const gpa = testing.allocator;
+    var reg: Registry = .init(gpa);
+    defer reg.deinit();
+    const D = struct {
+        reg: *Registry,
+        shell: Shell,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            shell(g, d.reg, &d.shell);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .reg = &reg, .shell = .{ .gpa = gpa } };
+    defer d.shell.deinit(&reg);
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 700 });
+    try h.frame();
+    d.shell.theme_picker = true;
+    try h.frame();
+    try h.frame();
+    try testing.expect(h.count(.{ .component = "listbox", .part = "option_label" }) >= 21);
+    try h.click(.{ .component = "listbox", .part = "option_label", .text = "Rider Dark" });
+    try testing.expect(d.shell.theme != null);
+    try testing.expectEqualStrings("Rider Dark", d.shell.theme_name);
+    try testing.expectEqual(@as(ui.Rgba, 0x6C95EBFF), d.shell.theme.?.palette.get(.code_keyword));
+    try d.shell.setTheme("");
+    try testing.expect(d.shell.theme == null and d.shell.theme_changed);
+    try h.frame();
+    try testing.expect(!d.shell.theme_changed);
+    try testing.expectError(error.UnknownTheme, d.shell.setTheme("没有这个"));
 }

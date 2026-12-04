@@ -32,6 +32,7 @@
 | TanStack Virtual | 虚拟列表（行高不等） | TS | 只读参考 | Z10 | `C:\code\refs\tanstack-virtual` |
 | lucide | 图标 | SVG | **数据已生成进仓库**：`tools/gen/icons` 读 SVG（圆弧、圆、矩形换成三次曲线）写出 `src/kit/base/lucide.zig`（文件头带 ISC 许可和上游版本）；版本跟 vue-tsx-pro 用的 @lucide/icons 一致（1.69.0），全部生成（2024 个，加 293 个旧名别名；用户 2026-12-01 定）。描边转填充在 `ui/gfx2d/vector.zig`（做法参考 kurbo 的 stroke） | Z8 | `C:\code\refs\lucide`（主线）、`C:\code\refs\lucide-1.69.0`（同一仓库检出 1.69.0 的 worktree，生成器默认读它）、`C:\code\refs\kurbo` |
 | Radix Colors | 色板 | TS / CSS | 数据进仓库 | Z8 | `C:\code\refs\radix-colors` |
+| rider-theme-pack | JetBrains 的界面主题和编辑器配色方案（Rider / ReSharper / Visual Studio / Visual Assist / Melon） | JSON / XML | **数据已进 `third_party/rider-theme-pack`**（Apache-2.0，`b420921`，见其 UPSTREAM.md）；`src/ide/jetbrains_theme.zig` 转换成组件库的主题（用户 2026-12-04 要求 IDE 支持这些主题） | IDE | `C:\code\refs\rider-theme-pack` |
 | AccessKit | 读屏树的设计 | Rust | 只读参考（UIA 自己写） | Z6 | `C:\code\refs\accesskit` |
 | meshoptimizer | 网格优化 | C++ | 移植成 Zig（用户定；src 1.4 万行） | 三维阶段 | `C:\code\refs\meshoptimizer` |
 | JoltPhysics | 物理 | C++ | **已移植成 Zig**（`src/physics`，用户 2026-11-30 定；上游 `56d45090`）；上游源码留在 `third_party/jolt` 作对照、不再编译，移植时用的 C++ 对照层已删（见其 UPSTREAM.md） | Z1、物理移植 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行；`StrideNative` 可参考） |

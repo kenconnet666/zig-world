@@ -131,7 +131,10 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   - [ ] Markdown 预览（IDEA 的“编辑器 | 分屏 | 预览”三档）：组件库还没有 Markdown 渲染组件，要先做一个（标题、段落、列表、代码块、表格、链接、图片）。
   - [ ] JSON：按 `$schema` 做校验、补全和悬停说明（主题文件就用得上）；折叠、格式化。
   - [ ] 状态栏的语言跟着当前文件（现在总显示 Zig · ZLS）。
-- [ ] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题，特别是代码高亮要做好。
+- [x] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题，特别是代码高亮要做好。
+  做完了（自己定的，用户 2026-12-04 让无人值守时自行决断，按下面的方案 1～3）：颜色令牌扩了 22 个；ZLS 语义高亮；
+  `src/ide/jetbrains_theme.zig` 转换 20 套界面主题和 11 套配色方案；视图菜单“切换主题…”，选择记在 `%LOCALAPPDATA%\zig-world\ide\settings.json`；
+  宿主按应用给的 `ctx.loaded_theme` 画。还没做：字重 / 斜体（FONT_TYPE，分段只带颜色）、界面主题和配色方案分开选。原方案：
   它（Apache 2.0，已克隆到 `C:\code\refs\rider-theme-pack` 看过）有 20 套界面主题 `*.theme.json`（Rider / ReSharper / Visual Studio / Visual Assist /
   Melon × Dark / Light / Day / Night；颜色写成 `$变量` 引用）和 11 套编辑器配色 `colorSchemes/*.xml`（IDEA 格式：`colors` 里是编辑器各处的颜色，
   `attributes` 里是 `DEFAULT_KEYWORD`、`DEFAULT_PARAMETER`、`DEFAULT_INSTANCE_FIELD` 这类语法类别的前景 / 字重 / 波浪线）。
