@@ -133,7 +133,7 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
     JSON 沿用已有的高亮；通用编辑器按扩展名选语言。
   - [ ] Markdown 预览（IDEA 的“编辑器 | 分屏 | 预览”三档）：组件库还没有 Markdown 渲染组件，要先做一个（标题、段落、列表、代码块、表格、链接、图片）。
   - [ ] JSON：按 `$schema` 做校验、补全和悬停说明（主题文件就用得上）；折叠、格式化。
-  - [ ] 状态栏的语言跟着当前文件（现在总显示 Zig · ZLS）。
+  - [x] 状态栏的语言跟着当前文件（Zig 文档 Zig 插件画、其余通用编辑器画：行:列、换行符、编码、语言）。
 - [x] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题，特别是代码高亮要做好。
   做完了（自己定的，用户 2026-12-04 让无人值守时自行决断，按下面的方案 1～3）：颜色令牌扩了 22 个；ZLS 语义高亮；
   `src/ide/jetbrains_theme.zig` 转换 20 套界面主题和 11 套配色方案；视图菜单“切换主题…”，选择记在 `%LOCALAPPDATA%\zig-world\ide\settings.json`；

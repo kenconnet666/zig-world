@@ -345,7 +345,9 @@ pub const State = struct {
     fn drawStatus(s: *State, g: *kit.Gui) void {
         const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .md } });
         defer row.end();
-        if (s.activeDoc()) |d| {
+        // 当前文档不是 Zig 的（通用编辑器自己显示）就不画
+        const d = s.activeDoc() orelse return;
+        {
             const t = d.text.items;
             const caret = @min(d.caret, t.len);
             const line_start = if (std.mem.findScalarLast(u8, t[0..caret], '\n')) |i| i + 1 else 0;
