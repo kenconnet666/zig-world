@@ -69,6 +69,21 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 - 子进程的输出在后台线程读、放进队列，界面每帧取（有消息时叫醒界面），界面不等。
 - 文档同步先用整篇（didChange 带全文），慢了再换增量。
 
+进度（2026-12-04）：
+- [x] `rpc`（子进程 + Content-Length 分帧）、`lsp`（Client + kernel 插件 Servers），接本机 ZLS 的测试通过。
+- [x] CodeEditor 的 diagnostics / hover / definition_at / markers / gutter_clicked / fill。
+- [x] Zig 插件：诊断、补全、悬停、跳转、大纲、引用、改名、格式化、断点标记、构建面板（zig build + 编译错误跳转）。
+- [ ] 调试（自己定的做法，照 mat 的 src/debug 踩过的坑）：
+  - 传输走 TCP：`codelldb.exe --port N`（Windows 上被调试的程序继承 CodeLLDB 的标准输出，走 stdio 会和 DAP 混在一起）；
+    rpc 加一个套接字的传输（同样的 Content-Length 分帧），适配器的标准输出就是程序的输出（进调试控制台视图）。
+    CodeLLDB 在 `%LOCALAPPDATA%\my-agent-tools\adapters\codelldb\extension\adapter\codelldb.exe`。
+  - 调试构建要 LLVM 后端（自带后端在 Windows 上不写调试信息），再修补 PDB（Zig 0.17 把 void 返回写成 T_NOTYPE，LLDB 认不出函数）：
+    从 mat 的 `src/debug/zig_pdb.rs` 移植成 Zig；可执行文件的路径和编译命令照 mat 的做法（`zig build <步骤> --verbose` 拿编译命令，加 `-fllvm` 重编）。
+  - 流程：initialize → launch（type lldb、program、cwd、sourceLanguages [zig]、terminal console）→ 收到 initialized 事件后
+    setBreakpoints（按文件）、configurationDone → stopped 事件后 stackTrace / scopes / variables。
+  - 界面：调用栈和变量两个视图、调试控制台（程序输出），停住的行用 CodeEditor 的 current 标记（State.stopped_at）；
+    命令 F5 开始 / 继续、F10 单步跳过、F11 单步进入、Shift+F11 跳出、Shift+F5 停止。
+
 ## 待用户定（插件讨论时）
 
 - agent 怎么接：IDE 自己当 MCP 服务端（agent 操作 IDE：打开文件、看界面树、跑命令，可以复用 zw 的无头能力），
