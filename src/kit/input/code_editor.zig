@@ -25,7 +25,9 @@
 //! Ctrl+F 打开搜索面板（同 CodeMirror：编辑区下面一条，查找 / 替换、区分大小写、整词，命中铺高亮，Esc 关掉）。
 //! 补全（同对面 autocompletion）：打字时弹出列表（浮在那个词的左下角），↑↓ 选、Enter 接受（不换行）、Esc 关掉、点一项接受，
 //! Ctrl+空格叫出来；来源是 `completion`（IDE 的语言插件接这里），不给时是关键字加文档里的词；前缀优先、再模糊匹配。
-//! 未做（记下）：折叠（折叠栏只占位）、JSX 标签和属性的颜色、正则查找、补全项的类型图标。
+//! 折叠（同对面 foldGutter）：行尾是开括号、配对的收尾在后面行上的行，折叠栏里有 ⌄ / ›，点了藏掉中间的行（收尾行还在）、
+//! 行后面出“…”占位（点了展开）；↑↓ 跳过藏着的行，光标进去就展开。JSX 标签名、属性名各自上色。
+//! 未做（记下）：正则查找、补全项的类型图标、折叠的快捷键（Ctrl+Shift+[ / ]，内核的快捷键表只有字母数字空格）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -52,6 +54,9 @@ pub const Part = enum {
     search,
     search_row,
     search_count,
+    /// 折叠栏里的折叠标记（⌄ 展开着、› 折着）、折着的行后面的占位（…，点了展开）
+    fold_marker,
+    fold_placeholder,
     /// 补全列表（浮在光标下面）、一项、项里的名字和说明
     completion,
     completion_item,
@@ -172,6 +177,24 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         .search_row = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } },
         .search_count = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .tabular = .on }, .raw = .{ .min_width_px = 40 } },
+        // 折叠标记：贴着行号栏的结束边（占折叠栏 0.74em），和行一样高、字居中；按下焦点不动（同 CodeMirror 的 foldGutter：⌄ / ›）
+        .fold_marker = .{
+            .layout = .{ .position = .absolute, .justify = .center, .align_items = .center },
+            .look = .{ .foreground = .code_comment },
+            .text = .{ .@"align" = .center, .line_height = .none },
+            .input = .{ .cursor = .pointer, .focus_on_press = .off },
+            .states = .{ .hover = .{ .foreground = .text } },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .left_pct = 100, .top_pct = 0, .width_em = fold_em },
+        },
+        // 折着的行后面的占位：浅底小块写“…”（同对面 .cm-foldPlaceholder），点了展开
+        .fold_placeholder = .{
+            .layout = .{ .position = .absolute, .padding = .{ .x = .xxs } },
+            .look = .{ .background = .fill, .foreground = .text_muted, .radius = .{ .all = .xs }, .border = .{ .width = .xxs, .color = .border_muted } },
+            .text = .{ .line_height = .tight },
+            .input = .{ .cursor = .pointer, .focus_on_press = .off },
+            .raw = .{ .left_pct = 0, .top_pct = 0 },
+        },
         // 补全列表：浮层（表面色、细边、圆角、阴影），等宽、一项一行；按在项上焦点留在编辑区（同对面 .cm-tooltip-autocomplete）
         .completion = .{
             .layout = .{ .direction = .column, .padding = .{ .y = .xxs }, .min_width = .none },
@@ -223,8 +246,13 @@ pub const State = struct {
     /// 上一帧建了的行：第一行的序号和每行叶子的 id（点击按 x 定位、横向滚到光标处用）
     first: usize = 0,
     line_ids: std.ArrayList(u64) = .empty,
-    /// 和 line_ids 对应：那一行的字节数和格数（量一格的宽用）
+    /// 和 line_ids 对应：那一行的字节数和格数（量一格的宽用）、是第几行（折叠后建了的行不连续）
     line_meta: std.ArrayList([2]u32) = .empty,
+    line_of: std.ArrayList(u32) = .empty,
+    /// 折叠：折着的段的起始行（从小到大）；能折叠的段（文字变了才重算）
+    folds: std.ArrayList(u32) = .empty,
+    fold_ranges: std.ArrayList(FoldRange) = .empty,
+    fold_hash: ?u64 = null,
     /// 一行的高（逻辑像素）：按上一帧量的，第一帧估 13 × 1.6
     line_px: f32 = 20.8,
     /// 连续 ↑↓ 时保持的列（等宽的格数，中文两格）
@@ -267,6 +295,9 @@ pub const State = struct {
         s.history.deinit(gpa);
         s.line_ids.deinit(gpa);
         s.line_meta.deinit(gpa);
+        s.line_of.deinit(gpa);
+        s.folds.deinit(gpa);
+        s.fold_ranges.deinit(gpa);
         for (s.pending.items) |op| if (op == .insert) gpa.free(op.insert);
         s.pending.deinit(gpa);
         s.runs.deinit(gpa);
@@ -365,6 +396,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         break;
     }
     var starts = lineStarts(arena, text.items);
+    refreshFolds(s, gpa, arena, text.items);
+    var rows = visibleRows(arena, s, starts, lineOf(starts, s.edit.caret));
 
     // 句柄上一帧留下的操作
     for (s.pending.items) |op| switch (op) {
@@ -458,11 +491,12 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     // 点在编辑区上：按 y 选行、按那一行上一帧的字符位置选列；按着拖动扩展选区（拖出上下边时滚过去）
     if (s.body != 0 and in.pressed == s.body and !disabled) if (g.core.lastRect(s.body)) |box| {
         const y = (in.pointer[1] - box[1] + g.core.scrollOffset(s.body)[1]) / scale - pad_y;
-        const li: usize = @intFromFloat(std.math.clamp(@floor(y / lh), 0, @as(f32, @floatFromInt(starts.len - 1))));
+        const row: usize = @intFromFloat(std.math.clamp(@floor(y / lh), 0, @as(f32, @floatFromInt(rows.count() - 1))));
+        const li = rows.line(row);
         const ls = starts[li];
         const le = lineEnd(starts, text.items, li);
         var col: u32 = 0;
-        if (li >= s.first and li - s.first < s.line_ids.items.len) if (g.core.textIndexAt(s.line_ids.items[li - s.first], in.pointer[0])) |at| {
+        if (builtIndex(s, li)) |b| if (g.core.textIndexAt(s.line_ids.items[b], in.pointer[0])) |at| {
             col = at;
         };
         const idx: u32 = @intCast(ui.text_edit.Graphemes.floor(text.items, ls + @min(col, le - ls)));
@@ -508,7 +542,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             }
             switch (p.key) {
                 .up, .down => {
-                    moveLines(s, text.items, starts, if (p.key == .up) -1 else 1, p.shift);
+                    moveLines(s, text.items, starts, rows, if (p.key == .up) -1 else 1, p.shift);
                     continue;
                 },
                 // Home：先到缩进后的第一个字符，已经在那里就到行首；End 到行尾；带 Ctrl 是整篇的开头 / 末尾
@@ -539,7 +573,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         if (in.page != 0) {
             const view = if (g.core.lastRect(s.body)) |r| r[3] / scale else m.height_px orelse 320;
             const per: isize = @max(1, @as(isize, @intFromFloat(view / lh)) - 1);
-            moveLines(s, text.items, starts, per * in.page, in.shift);
+            moveLines(s, text.items, starts, rows, per * in.page, in.shift);
         }
         if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
             const did = (if (p.key == .undo) s.history.undo(gpa, text, &s.edit) else s.history.redo(gpa, text, &s.edit)) catch @panic("OOM");
@@ -622,10 +656,13 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     s.focused = focused;
     if (changed) starts = lineStarts(arena, text.items);
     const caret_line = lineOf(starts, s.edit.caret);
+    // 文字变了重算能折叠的段；光标走进藏着的行时放开那一段
+    refreshFolds(s, gpa, arena, text.items);
+    rows = visibleRows(arena, s, starts, caret_line);
 
-    // 滚到光标：纵向按行号算（当帧），横向按那一行上一帧画出来的光标位置（等它画过）
+    // 滚到光标：纵向按它是第几个看得见的行算（当帧），横向按那一行上一帧画出来的光标位置（等它画过）
     if (s.reveal != .none and s.body != 0) if (g.core.lastRect(s.body)) |box| {
-        const top = (pad_y + @as(f32, @floatFromInt(caret_line)) * lh) * scale;
+        const top = (pad_y + @as(f32, @floatFromInt(rows.rowOf(caret_line))) * lh) * scale;
         const h = lh * scale;
         const off = g.core.scrollOffset(s.body)[1];
         const target: ?f32 = switch (s.reveal) {
@@ -638,8 +675,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.reveal_x = true;
     };
     if (s.reveal_x and s.reveal == .none and s.body != 0) {
-        const visible = caret_line >= s.first and caret_line - s.first < s.line_ids.items.len;
-        const cr = if (visible) g.core.caretRect(s.line_ids.items[caret_line - s.first], s.edit.caret - starts[caret_line]) else null;
+        const cr = if (builtIndex(s, caret_line)) |b| g.core.caretRect(s.line_ids.items[b], s.edit.caret - starts[caret_line]) else null;
         if (cr) |c| {
             // 看得见的代码区：滚动区去掉粘在左边的行号栏
             if (g.core.lastRect(s.body)) |box| {
@@ -654,7 +690,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
 
     // ─── 节点 ───
     refreshHighlight(s, gpa, arena, text.items, starts, m.lang orelse .typescript);
-    const count = starts.len;
+    const count = rows.count();
     const view = if (s.body != 0) (if (g.core.lastRect(s.body)) |r| r[3] / scale else m.height_px orelse 320) else m.height_px orelse 320;
     const off = if (s.body != 0) g.core.scrollOffset(s.body)[1] / scale else 0;
     const first: usize = @min(count, @as(usize, @intFromFloat(@max(0, @floor((off - pad_y) / lh)))) -| overscan);
@@ -685,14 +721,24 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         defer gutter.close();
         s.gutter = gutter.id();
         // 行号按最大的位数左补空格（等宽）：滚动时栏宽不跟着可见行变
-        const digits = std.fmt.count("{d}", .{count});
-        for (first..stop) |i| {
+        const digits = std.fmt.count("{d}", .{starts.len});
+        for (first..stop) |k| {
+            const i = rows.line(k);
             _ = g.core.key(i);
             const num = arena.alloc(u8, digits) catch @panic("OOM");
             @memset(num, ' ');
             const d = std.mem.print(num[digits - std.fmt.count("{d}", .{i + 1}) ..], "{d}", .{i + 1}) catch unreachable;
             _ = d;
             gutter.leafWith(.number, num, if (i == caret_line) &active_number else null);
+        }
+        // 折叠标记：能折叠的行在折叠栏里放 ⌄（展开着）/ ›（折着），点了切换
+        for (first..stop) |k| {
+            const i: u32 = @intCast(rows.line(k));
+            const r = rangeAt(s, i) orelse continue;
+            const closed = folded(s, i);
+            _ = g.core.key(0xF01D_0000_0000 + @as(u64, i));
+            const mid = gutter.leafId(.fold_marker, if (closed) "›" else "⌄", &.{ .raw = .{ .translate_px = .{ 0, @as(f32, @floatFromInt(k - first)) * lh }, .height_px = lh } });
+            if (in.clicked == mid) foldToggle(g, s, text.items, starts, r);
         }
     }
     {
@@ -709,17 +755,20 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.first = first;
         s.line_ids.clearRetainingCapacity();
         s.line_meta.clearRetainingCapacity();
+        s.line_of.clearRetainingCapacity();
         const lo = s.edit.start();
         const hi = s.edit.end();
         const phase = @mod(now - s.active_at, 2 * blink);
         // 选中的是一个完整的词：可见行里同名的词铺高亮底色（同对面 highlightSelectionMatches）
         const word = selectedWord(text.items, lo, hi);
-        for (first..stop) |i| {
+        for (first..stop) |k| {
+            const i = rows.line(k);
             const ls = starts[i];
             const le = lineEnd(starts, text.items, i);
             _ = g.core.key(i);
             const id = code.leafId(.line, text.items[ls..le], if (i == caret_line) &active_line else null);
             s.line_ids.append(gpa, id) catch @panic("OOM");
+            s.line_of.append(gpa, @intCast(i)) catch @panic("OOM");
             // 只拿纯 ASCII 的行量格宽（中文在回退字体里未必正好两格）：其余的格数记 0
             const line_text = text.items[ls..le];
             const ascii = for (line_text) |c| {
@@ -747,12 +796,22 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
                 mark.marks = wordMatches(arena, text.items[ls..le], w);
             g.core.nodes.items[g.core.nodes.items.len - 1].edit = mark;
         }
+        // 折着的行后面放“…”占位（按等宽格数算 x），点了展开
+        for (first..stop) |k| {
+            const i: u32 = @intCast(rows.line(k));
+            if (!folded(s, i)) continue;
+            const r = rangeAt(s, i) orelse continue;
+            const x = 6 + @as(f32, @floatFromInt(cells(text.items[starts[i]..lineEnd(starts, text.items, i)]))) * s.cell_px + 4;
+            _ = g.core.key(0xF01E_0000_0000 + @as(u64, i));
+            const pid = code.leafId(.fold_placeholder, "…", &.{ .raw = .{ .translate_px = .{ x, @as(f32, @floatFromInt(k - first)) * lh + 2 } } });
+            if (in.clicked == pid) foldToggle(g, s, text.items, starts, r);
+        }
         if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
         // 配对的括号（聚焦时，同对面）：按上一帧这两个字符的位置在代码列里描框
         if (focused and !s.edit.hasSelection()) if (matchBracket(text.items, s.edit.caret)) |pair| if (g.core.lastRect(code.id())) |box| for (pair) |pos| {
             const li = lineOf(starts, pos);
-            if (li < first or li >= stop) continue;
-            const line_id = s.line_ids.items[li - first];
+            const b = builtIndex(s, li) orelse continue;
+            const line_id = s.line_ids.items[b];
             const col = pos - starts[li];
             const a0 = g.core.caretRect(line_id, col) orelse continue;
             const a1 = g.core.caretRect(line_id, col + 1) orelse continue;
@@ -772,7 +831,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     // Esc 先关补全列表（在搜索面板之后问：后问的拿到这次 Esc）
     if (s.cmp_open and g.core.takeEscape(s.body)) s.cmp_open = false;
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
-    return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
+    return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = starts.len, .line = caret_line + 1, .column = caret_col + 1 };
 }
 
 /// 搜索面板（同 CodeMirror 的 search panel，在编辑区下面）：查找框（Enter 下一个、Shift+Enter 上一个）、命中计数、上一个 / 下一个、
@@ -1010,9 +1069,9 @@ fn completionList(g: *Gui, el: ui.El(@This()), s: *State, items: []const Complet
     if (s.cmp_selected >= s.cmp_top + completion_rows) s.cmp_top = s.cmp_selected + 1 - completion_rows;
     s.cmp_top = @min(s.cmp_top, items.len -| completion_rows);
     const li = lineOf(starts, s.cmp_from);
-    if (li < s.first or li - s.first >= s.line_ids.items.len) return;
+    const b = builtIndex(s, li) orelse return;
     // 按上一帧那个字符的位置；还没画过（刚打的行）时按这一行的盒子加格数 × 格宽估
-    const line_id = s.line_ids.items[li - s.first];
+    const line_id = s.line_ids.items[b];
     const cr = g.core.caretRect(line_id, s.cmp_from - starts[li]) orelse blk: {
         const r = g.core.lastRect(line_id) orelse {
             g.core.wakeAt(g.input().time);
@@ -1160,6 +1219,133 @@ fn matchBracket(t: []const u8, caret: u32) ?[2]u32 {
     return null;
 }
 
+// ───────────── 折叠 ─────────────
+
+/// 能折叠的一段：start 行的最后一个非空白字符是开括号，配对的收尾在 end 行（end > start）；折起来藏掉中间的行，
+/// 收尾那行还在（自己定的：CodeMirror 把收尾接在占位后面；这边不拼行，`} else {` 这类行也不丢内容）
+const FoldRange = struct { start: u32, end: u32 };
+
+/// 文字变了时重算能折叠的段（一遍扫括号，不管字符串和注释里的），折着的段对不上的放开
+fn refreshFolds(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator, t: []const u8) void {
+    const h = std.hash.Wyhash.hash(0xF01D, t);
+    if (s.fold_hash == h) return;
+    s.fold_hash = h;
+    s.fold_ranges.clearRetainingCapacity();
+    const Open = struct { line: u32, eol: bool };
+    var stack: std.ArrayList(Open) = .empty;
+    var line: u32 = 0;
+    for (t, 0..) |c, i| switch (c) {
+        '\n' => line += 1,
+        '{', '[', '(' => {
+            // 后面到行尾都是空白：这是一段的开头
+            var j = i + 1;
+            while (j < t.len and (t[j] == ' ' or t[j] == '\t' or t[j] == '\r')) j += 1;
+            stack.append(arena, .{ .line = line, .eol = j == t.len or t[j] == '\n' }) catch @panic("OOM");
+        },
+        '}', ']', ')' => if (stack.pop()) |o| if (o.eol and line > o.line + 1) {
+            s.fold_ranges.append(gpa, .{ .start = o.line, .end = line }) catch @panic("OOM");
+        },
+        else => {},
+    };
+    std.mem.sort(FoldRange, s.fold_ranges.items, {}, struct {
+        fn lt(_: void, a: FoldRange, b: FoldRange) bool {
+            return a.start < b.start;
+        }
+    }.lt);
+    var keep: usize = 0;
+    for (s.folds.items) |f| if (rangeAt(s, f) != null) {
+        s.folds.items[keep] = f;
+        keep += 1;
+    };
+    s.folds.shrinkRetainingCapacity(keep);
+}
+
+/// 从第 line 行开始的能折叠的段（一行开头的只有一个：取最外层的）
+fn rangeAt(s: *const State, line: u32) ?FoldRange {
+    var best: ?FoldRange = null;
+    for (s.fold_ranges.items) |r| {
+        if (r.start > line) break;
+        if (r.start == line and (best == null or r.end > best.?.end)) best = r;
+    }
+    return best;
+}
+
+fn folded(s: *const State, line: u32) bool {
+    return std.mem.findScalar(u32, s.folds.items, line) != null;
+}
+
+/// 切换一段的折叠（start 是它的起始行）
+fn toggleFold(s: *State, gpa: std.mem.Allocator, start: u32) void {
+    if (std.mem.findScalar(u32, s.folds.items, start)) |k| {
+        _ = s.folds.orderedRemove(k);
+        return;
+    }
+    var at: usize = 0;
+    while (at < s.folds.items.len and s.folds.items[at] < start) at += 1;
+    s.folds.insert(gpa, at, start) catch @panic("OOM");
+}
+
+/// 看得见的行：没有折叠时就是第 k 行；有时是没藏的行的列表（从小到大）
+const Rows = struct {
+    map: ?[]const u32,
+    lines: usize,
+
+    fn count(r: Rows) usize {
+        return if (r.map) |m| m.len else r.lines;
+    }
+    fn line(r: Rows, k: usize) usize {
+        return if (r.map) |m| m[k] else k;
+    }
+    /// 第 li 行是第几个看得见的行（藏着的取它前面那个）
+    fn rowOf(r: Rows, li: usize) usize {
+        const m = r.map orelse return li;
+        var lo: usize = 0;
+        var hi: usize = m.len;
+        while (lo < hi) {
+            const mid = (lo + hi) / 2;
+            if (m[mid] <= li) lo = mid + 1 else hi = mid;
+        }
+        return lo -| 1;
+    }
+};
+
+/// 按折着的段算看得见的行；光标落在藏着的行里时先把那一段放开（同 CodeMirror）
+fn visibleRows(arena: std.mem.Allocator, s: *State, starts: []const u32, caret_line: usize) Rows {
+    var k: usize = 0;
+    while (k < s.folds.items.len) {
+        const r = rangeAt(s, s.folds.items[k]) orelse {
+            k += 1;
+            continue;
+        };
+        if (caret_line > r.start and caret_line < r.end) _ = s.folds.orderedRemove(k) else k += 1;
+    }
+    if (s.folds.items.len == 0) return .{ .map = null, .lines = starts.len };
+    var out: std.ArrayList(u32) = .empty;
+    out.ensureTotalCapacity(arena, starts.len) catch @panic("OOM");
+    var skip_to: usize = 0;
+    for (0..starts.len) |li| {
+        if (li < skip_to) continue;
+        out.appendAssumeCapacity(@intCast(li));
+        if (folded(s, @intCast(li))) if (rangeAt(s, @intCast(li))) |r| {
+            skip_to = r.end;
+        };
+    }
+    return .{ .map = out.items, .lines = starts.len };
+}
+
+/// 点了折叠标记 / 占位：切换这一段；折起来时光标在藏掉的行里就移到起始行的行尾（同 CodeMirror）。下一帧生效
+fn foldToggle(g: *Gui, s: *State, t: []const u8, starts: []const u32, r: FoldRange) void {
+    const li = lineOf(starts, s.edit.caret);
+    if (!folded(s, r.start) and li > r.start and li < r.end) s.edit.collapse(lineEnd(starts, t, r.start));
+    toggleFold(s, g.gpa(), r.start);
+    g.core.wakeAt(g.input().time);
+}
+
+/// 这一帧建了的行里第 li 行是第几个（没建是 null）
+fn builtIndex(s: *const State, li: usize) ?usize {
+    return std.mem.findScalar(u32, s.line_of.items, @intCast(li));
+}
+
 /// 每行开头的字节偏移（至少一行；末尾的换行后面还有一个空行）
 fn lineStarts(a: std.mem.Allocator, t: []const u8) []const u32 {
     var list: std.ArrayList(u32) = .empty;
@@ -1232,14 +1418,15 @@ fn byteOfCell(line: []const u8, col: usize) usize {
 }
 
 /// 光标上下移 delta 行，按最初的列（按等宽的格数：中文占两格，上下对得齐）；已经在第一行 / 最后一行时到开头 / 末尾（同浏览器）
-fn moveLines(s: *State, t: []const u8, starts: []const u32, delta: isize, extend: bool) void {
+fn moveLines(s: *State, t: []const u8, starts: []const u32, rows: Rows, delta: isize, extend: bool) void {
     const li = lineOf(starts, s.edit.caret);
     const ls = starts[li];
     if (s.goal == null) s.goal = cells(t[ls..s.edit.caret]);
-    const last: isize = @intCast(starts.len - 1);
-    const want = @as(isize, @intCast(li)) + delta;
+    // 按看得见的行移：折着的段里藏着的行跳过
+    const last: isize = @intCast(rows.count() - 1);
+    const want = @as(isize, @intCast(rows.rowOf(li))) + delta;
     if (want < 0) s.edit.caret = 0 else if (want > last) s.edit.caret = @intCast(t.len) else {
-        const to: usize = @intCast(want);
+        const to: usize = rows.line(@intCast(want));
         const line_text = t[starts[to]..lineEnd(starts, t, to)];
         s.edit.caret = @intCast(starts[to] + byteOfCell(line_text, s.goal.?));
     }
@@ -1325,6 +1512,46 @@ test "代码编辑器：选中一个词时可见行里同名的词铺高亮；�
     try h.frame();
     const code = try h.get(.{ .component = "code_editor", .part = "code" });
     try testing.expect(code.box.w >= 120 * s.cell_px);
+}
+
+test "代码编辑器：行尾是开括号的行有折叠标记，点了藏掉中间的行（收尾行还在、行号跳过）、后面出…占位；↓ 跳过藏着的行；光标进去就展开" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .height_px = 240 });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "function f() {\n  const a = 1;\n  const b = 2;\n}\nf();");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    // 只有第一行能折叠
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "code_editor", .part = "fold_marker" }));
+    try h.click(.{ .component = "code_editor", .part = "fold_marker" });
+    for (0..2) |_| try h.frame();
+    _ = try h.get(.{ .component = "code_editor", .part = "fold_marker", .text = "›" });
+    // 中间两行藏掉：剩 3 行，行号 1、4、5
+    try testing.expectEqual(@as(usize, 3), h.count(.{ .component = "code_editor", .part = "line" }));
+    _ = try h.get(.{ .component = "code_editor", .part = "number", .text = "4" });
+    try testing.expect(h.find(.{ .component = "code_editor", .part = "number", .text = "2" }) == null);
+    _ = try h.get(.{ .component = "code_editor", .part = "fold_placeholder", .text = "…" });
+    // 光标在第一行按 ↓：到第 4 行（}）
+    const s = d.r.?.state;
+    g.core.requestFocus(s.body);
+    try h.frame();
+    s.edit.collapse(3);
+    try h.press(.down);
+    try h.frame();
+    try testing.expectEqual(@as(usize, 4), d.r.?.line);
+    // 程序把光标放进藏着的第 2 行：那一段展开
+    d.r.?.goTo(2, 3);
+    for (0..2) |_| try h.frame();
+    try testing.expectEqual(@as(usize, 5), h.count(.{ .component = "code_editor", .part = "line" }));
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "fold_placeholder" }));
 }
 
 test "代码编辑器：打字弹出补全（关键字和文档里的词，前缀优先），↑↓ 选、Enter 接受不换行，空格关掉；自定义来源、点一项接受" {
