@@ -20,7 +20,7 @@
 //!
 //! 和 vue-tsx-pro 的不同：
 //! truncate 单行省略、line_clamp 多行截断、wrap 的 pretty / balance、numeric 等宽数字、mono 等宽字体同对面；
-//! Paragraph 换行默认 pretty（同对面）；多行截断只管一段文字（g.text），段落（行内排版）里还不支持。
+//! Paragraph 换行默认 pretty（同对面）；多行截断在段落（行内排版）里也管用：留前几行、最后一行末尾“…”，截掉的行里的行内盒子不显示。
 //! prose 是这边加的写法（文档站的说明文字用）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -367,6 +367,32 @@ test "文字：line_clamp 限制行数（高度只算显示的行）；truncate�
     try t.expectEqual(ui.WrapStyle.balance, st.wrap_style);
     try t.expectEqual(ui.Family.mono, code.node.props.text.family);
     try t.expectEqual(ui.Switch.on, code.node.props.text.truncate);
+}
+
+test "段落：line_clamp 只留前几行（高度只算留下的），截断掉的行里的行内盒子不显示" {
+    const kit = @import("../root.zig");
+    const Demo = struct {
+        fn build(g: *Gui, _: *u8) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column }, .raw = .{ .width_px = 140 } });
+            defer col.end();
+            const p = g.paragraph(.{ .line_clamp = 2 });
+            defer p.end();
+            _ = g.text("一二三四五六七八九十一二三四五六七八九十一二三", .{});
+            _ = g.kbd("Ctrl", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: u8 = 0;
+    var h = ui.Harness(Gui, *u8).init(&g, &d, Demo.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    try h.frame();
+    const t = std.testing;
+    // 定宽假字：一行 10 个字、行高 17.5：三行变两行
+    const p = try h.get(.{ .component = "paragraph" });
+    try t.expectApproxEqAbs(@as(f32, 2 * 17.5), p.box.h, 1);
+    // 第三行的 Kbd 不显示（大小是 0）
+    try t.expectEqual(@as(f32, 0), (try h.get(.{ .component = "kbd" })).box.w);
 }
 
 test "强调：斜体沿树继承到文字样式" {
