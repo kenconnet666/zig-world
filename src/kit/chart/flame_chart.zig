@@ -13,6 +13,10 @@
 //! - 顶上是毫秒刻度和竖的网格线；budget 是预算线（一帧 16.67 ms），危险色虚线。
 //! - 滚轮以指针为中心缩放、拖动平移、双击复原；悬停一段描一圈正文色，提示框写耗时、自身耗时（减去下一层的子段）、起点；
 //!   点一段选中（品牌色描边，结果的 clicked）。每段带读屏名称（名字和耗时）。
+//! - 键盘：图能聚焦，← / → 平移看的范围的一成，+ / − 以中间为中心缩放一档（1.2 倍），0 复原。
+//! - 类别：段写了 category 时按类别取色（按第一次出现的顺序轮着用六种色调，不撞色），图例列出各类，点一项藏起那一类。
+//! - 跨帧对比：compare 给基准帧的段（按泳道、深度、名字对上）：慢了一成以上的段描危险色边、快了一成以上的描成功色边，
+//!   提示框写比基准多了多少（基准里没有的写“基准里没有”）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -49,8 +53,10 @@ pub const Span = struct {
     depth: u8 = 0,
     /// 所在的泳道（lanes 的下标）
     lane: usize = 0,
-    /// 颜色（浅底的色调）；不写时按名字的散列取
+    /// 颜色（浅底的色调）；不写时按类别（没有类别按名字的散列）取
     tone: ?Tone = null,
+    /// 类别（渲染、物理、脚本、IO）：同类同色，图例列出各类
+    category: ?[]const u8 = null,
 };
 
 pub const Tone = enum { accent, info, success, warning, danger, neutral };
@@ -62,6 +68,8 @@ pub const Own = struct {
     row_height: ?f32 = null,
     tooltip: ?bool = null,
     empty_text: ?[]const u8 = null,
+    /// 基准帧的段（跨帧对比）
+    compare: ?[]const Span = null,
 };
 
 pub const docs = .{
@@ -69,6 +77,7 @@ pub const docs = .{
     .row_height = "每行（一层嵌套）的高度（逻辑像素），默认 20",
     .tooltip = "悬停时的提示框，默认 true",
     .empty_text = "没有数据时的说明，默认“暂无数据”",
+    .compare = "基准帧的段（跨帧对比，按泳道、深度、名字对上）：慢了一成以上的段描危险色边、快了一成以上的描成功色边，提示框写比基准多了多少",
 };
 
 pub const Props = ui.PropsOf(@This());
@@ -80,7 +89,13 @@ const label_max: f32 = 140;
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
-        .root = .{ .layout = .{ .width = .fill, .height = .fill, .overflow = .clip }, .input = .{ .cursor = .default, .capture_wheel = .on } },
+        .root = .{
+            .layout = .{ .width = .fill, .height = .fill, .overflow = .clip },
+            .look = .{ .radius = .{ .all = .sm } },
+            .input = .{ .cursor = .default, .capture_wheel = .on, .focusable = .on },
+            .states = .{ .focus = .{ .ring = .accent } },
+            .a11y = .{ .role = .group },
+        },
         .lane_label = .{ .layout = .{ .position = .absolute }, .look = .{ .foreground = .text }, .text = .{ .size = .xs, .weight = .medium, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on } },
         .lane_rule = .{ .layout = .{ .position = .absolute }, .look = .{ .background = .border_muted }, .a11y = .{ .hidden = .on } },
         .grid = .{ .layout = .{ .position = .absolute }, .look = .{ .background = .border_muted }, .a11y = .{ .hidden = .on } },
@@ -124,10 +139,24 @@ fn toneColors(t: Tone) struct { ui.Color, ui.Color } {
     };
 }
 
-fn toneOf(sp: Span) Tone {
+const tones = [_]Tone{ .accent, .info, .success, .warning, .danger, .neutral };
+
+/// 段的色调：写了 tone 用它；有类别时按类别在 categories 里的位置轮着取；否则按名字的散列
+fn toneOf(sp: Span, categories: []const []const u8) Tone {
     if (sp.tone) |t| return t;
-    const tones = [_]Tone{ .accent, .info, .success, .warning, .danger, .neutral };
+    if (sp.category) |c| if (categoryIndex(categories, c)) |k| return tones[k % tones.len];
     return tones[std.hash.Wyhash.hash(0xF1A3, sp.name) % tones.len];
+}
+
+fn categoryIndex(categories: []const []const u8, c: []const u8) ?usize {
+    for (categories, 0..) |x, k| if (std.mem.eql(u8, x, c)) return k;
+    return null;
+}
+
+/// 基准帧里对应的段（同泳道、同深度、同名）的耗时
+pub fn baselineOf(base: []const Span, sp: Span) ?f64 {
+    for (base) |b| if (b.lane == sp.lane and b.depth == sp.depth and std.mem.eql(u8, b.name, sp.name)) return b.duration;
+    return null;
 }
 
 /// 自身耗时：减去同一泳道下一层、落在它里面的子段
@@ -167,12 +196,18 @@ pub fn flameChart(g: *Gui, label: []const u8, lanes: []const []const u8, spans: 
     lane_top[0] = ruler_h;
     for (depths, 0..) |d, k| lane_top[k + 1] = lane_top[k] + @as(f32, @floatFromInt(@max(d, 1))) * row_h + 4;
 
-    const f = frame.open(g, label, .{ .hidden = &s.root, .height_px = lane_top[lanes.len], .empty = spans.len == 0, .empty_text = m.empty_text }, .{});
+    // 类别：按第一次出现的顺序，图例一类一项（色块是这类的描边色），点一项藏起那一类（最多 64 类）
+    var categories: std.ArrayList([]const u8) = .empty;
+    for (spans) |sp| if (sp.category) |c| if (categoryIndex(categories.items, c) == null and categories.items.len < 64) categories.append(a, c) catch @panic("OOM");
+    const legend = a.alloc(frame.LegendItem, categories.items.len) catch @panic("OOM");
+    for (categories.items, legend, 0..) |c, *item, k| item.* = .{ .label = c, .paint = .{ .token = toneColors(tones[k % tones.len])[1] } };
+    const f = frame.open(g, label, .{ .legend = legend, .hidden = &s.root, .height_px = lane_top[lanes.len], .empty = spans.len == 0, .empty_text = m.empty_text }, .{});
     defer f.end();
     if (f.state != .plot) return result;
 
     _ = g.core.key(0xF1A4);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    el.patchRoot(&.{ .a11y = .{ .label = label } });
     const px = g.core.media.scale;
     var tip: ?struct { x: f32, y: f32, width: f32, i: usize } = null;
     draw: {
@@ -212,6 +247,27 @@ pub fn flameChart(g: *Gui, label: []const u8, lanes: []const []const u8, spans: 
             }
         }
         if (in.clicked == el.id() and in.click_count == 2) view = .{ t0, t1 };
+        // 键盘：← / → 平移一成，+ / − 以中间为中心缩放一档，0 复原
+        if (in.focused == el.id()) {
+            const vw = view[1] - view[0];
+            if (in.arrow[0] != 0) {
+                const dt = @as(f64, @floatFromInt(in.arrow[0])) * vw * 0.1;
+                view = .{ view[0] + dt, view[1] + dt };
+            }
+            for (in.typed) |ch| {
+                const k: ?f64 = switch (ch) {
+                    '+', '=' => 1.0 / 1.2,
+                    '-', '_' => 1.2,
+                    else => null,
+                };
+                if (k) |factor| {
+                    const mid = (view[0] + view[1]) / 2;
+                    const half = std.math.clamp((view[1] - view[0]) * factor, (t1 - t0) / 1000, t1 - t0) / 2;
+                    view = .{ mid - half, mid + half };
+                }
+                if (ch == '0') view = .{ t0, t1 };
+            }
+        }
         // 不平移出全部的范围
         const w = view[1] - view[0];
         if (view[0] < t0) view = .{ t0, t0 + w };
@@ -253,14 +309,20 @@ pub fn flameChart(g: *Gui, label: []const u8, lanes: []const []const u8, spans: 
         // ─── 各段：只建看得见的（缩放后大多在外面） ───
         for (spans, 0..) |sp, i| {
             if (sp.lane >= lanes.len) continue;
+            if (sp.category) |c| if (categoryIndex(categories.items, c)) |k| if (s.root & (@as(u64, 1) << @intCast(k)) != 0) continue;
             if (sp.start + sp.duration < view[0] or sp.start > view[1]) continue;
             const xa = @max(x0, xs.at(sp.start));
             const xb = @min(x1, xs.at(sp.start + sp.duration));
             const bw = @max(1, xb - xa);
             var d = place(xa, lane_top[sp.lane] + @as(f32, @floatFromInt(sp.depth)) * row_h, bw, row_h - 2);
-            const bg, const bd = toneColors(toneOf(sp));
+            const bg, const bd = toneColors(toneOf(sp, categories.items));
             d.look.background = bg;
             d.look.border.color = bd;
+            // 跨帧对比：慢了一成以上描危险色、快了一成以上描成功色（差不到 0.05 ms 的不算）
+            if (m.compare) |base| if (baselineOf(base, sp)) |was| {
+                const delta = sp.duration - was;
+                if (@abs(delta) >= 0.05 and @abs(delta) >= was * 0.1) d.look.border = .{ .width = .xs, .color = if (delta > 0) .danger else .success };
+            };
             if (s.selected == i) d.look.border = .{ .width = .xs, .color = .accent };
             d.a11y.label = g.core.fmt("{s} {s} ms", .{ sp.name, number.display(a, sp.duration, .{ .decimals = 2 }) });
             _ = g.core.key(0x5BA_0000 + @as(u64, i));
@@ -313,12 +375,24 @@ pub fn flameChart(g: *Gui, label: []const u8, lanes: []const []const u8, spans: 
     el.close();
     if (tip) |t| if (m.tooltip orelse true) {
         const sp = spans[t.i];
-        const rows = [_]frame.TipRow{
+        var rows = [_]frame.TipRow{
             .{ .label = g.t(.chart_duration), .paint = null, .value = g.core.fmt("{s} ms", .{number.display(a, sp.duration, .{ .decimals = 3 })}) },
             .{ .label = g.t(.chart_self_time), .paint = null, .value = g.core.fmt("{s} ms", .{number.display(a, selfTime(spans, t.i), .{ .decimals = 3 })}) },
             .{ .label = g.t(.chart_start), .paint = null, .value = g.core.fmt("{s} ms", .{number.display(a, sp.start, .{ .decimals = 3 })}) },
+            .{ .label = g.t(.chart_compare), .paint = null, .value = "" },
         };
-        f.tooltip(t.x, t.y, t.width, sp.name, &rows);
+        var shown: usize = 3;
+        // 比基准：多了多少毫秒和百分之几（带正负号）；基准里没有就这么写
+        if (m.compare) |base| {
+            rows[3].value = if (baselineOf(base, sp)) |was| blk: {
+                const delta = sp.duration - was;
+                const sign: []const u8 = if (delta > 0) "+" else if (delta < 0) "−" else "";
+                const ms = number.display(a, @abs(delta), .{ .decimals = 3 });
+                break :blk if (was > 0) g.core.fmt("{s}{s} ms（{s}{s}%）", .{ sign, ms, sign, number.display(a, @abs(delta) / was * 100, .{ .decimals = 0 }) }) else g.core.fmt("{s}{s} ms", .{ sign, ms });
+            } else g.t(.chart_compare_new);
+            shown = 4;
+        }
+        f.tooltip(t.x, t.y, t.width, sp.name, rows[0..shown]);
     };
     return result;
 }
@@ -333,6 +407,56 @@ const test_spans = [_]Span{
     .{ .name = "Render", .start = 5, .duration = 8, .depth = 1 },
     .{ .name = "阴影", .start = 6, .duration = 3, .lane = 1 },
 };
+
+test "火焰图：键盘 + / − / ← → / 0 缩放平移复原；按类别取色、图例点一项藏起那一类；跨帧对比慢了描危险色、提示框写多了多少" {
+    const spans_now = [_]Span{
+        .{ .name = "Frame", .start = 0, .duration = 14, .category = "帧" },
+        .{ .name = "Physics", .start = 0.5, .duration = 4, .depth = 1, .category = "物理" },
+        .{ .name = "Render", .start = 5, .duration = 8, .depth = 1, .category = "渲染" },
+    };
+    const spans_before = [_]Span{
+        .{ .name = "Frame", .start = 0, .duration = 12 },
+        .{ .name = "Physics", .start = 0.5, .duration = 4 },
+        .{ .name = "Render", .start = 5, .duration = 6, .depth = 1 },
+    };
+    const D = struct {
+        fn build(g: *Gui, _: *@This()) void {
+            _ = g.flameChart("第 2048 帧", &.{"CPU"}, &spans_now, .{ .compare = &spans_before });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 900, .height = 400 });
+    for (0..3) |_| try h.frame();
+    // 三类三种色调（按出现顺序 accent / info / success），图例三项
+    var spans = try h.all(.{ .component = "flame_chart", .part = "span" });
+    try testing.expectEqual(ui.Color.accent_soft, spans[0].node.props.look.background);
+    try testing.expectEqual(ui.Color.info_soft, spans[1].node.props.look.background);
+    // Render 8 比基准 6 慢 33%：危险色边；Physics 在基准里深度不同、对不上：照常
+    try testing.expectEqual(ui.Color.danger, spans[2].node.props.look.border.color);
+    try testing.expectEqual(ui.Color.info_border, spans[1].node.props.look.border.color);
+    const w0 = spans[2].box.w;
+    h.pointer.x, h.pointer.y = .{ spans[2].box.x + 10, spans[2].box.y + 5 };
+    for (0..2) |_| try h.frame();
+    _ = try h.get(.{ .component = "chart", .part = "tooltip_value", .text = "+2 ms（+33%）" });
+    // 聚焦后 + 放大一档、→ 平移、0 复原
+    h.pointer.x, h.pointer.y = .{ 1, 1 };
+    g.core.requestFocus((try h.get(.{ .component = "flame_chart", .part = "root" })).id());
+    try h.frame();
+    try h.typeText("+");
+    for (0..2) |_| try h.frame();
+    // 以中间为中心放大 1.2 倍：Render（5～13 ms）右端超出视野被裁掉一点，只看变宽了
+    spans = try h.all(.{ .component = "flame_chart", .part = "span" });
+    try testing.expect(spans[2].box.w > w0 * 1.1 and spans[2].box.w < w0 * 1.25);
+    try h.typeText("0");
+    for (0..2) |_| try h.frame();
+    try testing.expectApproxEqAbs(w0, (try h.all(.{ .component = "flame_chart", .part = "span" }))[2].box.w, 0.6);
+    // 图例点“渲染”：那一类藏起来
+    try h.click(.{ .component = "chart", .part = "legend_item", .text = "渲染" });
+    for (0..2) |_| try h.frame();
+    try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "flame_chart", .part = "span" }));
+}
 
 test "火焰图：按泳道和深度排、宽度是耗时、预算线；自身耗时减去子段；悬停提示框、点击选中；滚轮放大、双击复原" {
     const D = struct {
