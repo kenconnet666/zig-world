@@ -9,7 +9,7 @@
 //! 挡住指针，键盘照常——要禁止编辑就把里面的控件设成不可用（同对面）。遮罩是表面色 70%，
 //! 指示是 xl 的 accent 色 Spinner（读屏念 label，默认“加载中”）。
 //!
-//! 未做（记下）：blur（模糊下面的内容，要画布支持背景模糊）。
+//! blur 时遮罩下的内容模糊 2px（同对面 backdrop-filter: blur(blurs.xs)，内核的 raw.backdrop_blur_px）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -29,9 +29,11 @@ pub const Look = struct {};
 pub const Own = struct {
     /// 读屏念的说明，默认是语言包的“加载中”
     label: ?[]const u8 = null,
+    /// 遮罩下的内容模糊
+    blur: ?bool = null,
 };
 
-pub const docs = .{ .label = "读屏念的说明，默认“加载中”" };
+pub const docs = .{ .label = "读屏念的说明，默认“加载中”", .blur = "遮罩下的内容模糊（2px，还能看出下面是什么），默认 false" };
 
 pub const managed = .{ .root = .{ .a11y = .{.busy} } };
 /// 加载指示是 Spinner
@@ -60,6 +62,7 @@ pub const LoadingOverlay = struct {
     el: ui.El(Self),
     loading: bool,
     label: []const u8,
+    blur: bool,
 
     pub fn end(ov: LoadingOverlay) void {
         const g = ov.g;
@@ -82,6 +85,7 @@ pub const LoadingOverlay = struct {
         if (shown or leaving != null) {
             const o = ov.el.child(.overlay, "");
             defer o.close();
+            if (ov.blur) o.patchRoot(&.{ .raw = .{ .backdrop_blur_px = 2 } });
             if (leaving) |a| o.patchRoot(&.{ .raw = .{ .opacity = a }, .input = .{ .passthrough = .on } });
             const p = ov.el.sub(.spinner, .{ .size = .xl, .label = ov.label, .look = .{ .foreground = .accent } });
             spinner.spinner(g, p);
@@ -99,7 +103,7 @@ pub fn loadingOverlay(g: *Gui, loading: bool, o: Props) LoadingOverlay {
     const m = g.resolve(@This(), o);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     el.patchRoot(&.{ .a11y = .{ .busy = if (loading) .on else .unset } });
-    return .{ .g = g, .el = el, .loading = loading, .label = m.label orelse g.t(.loading) };
+    return .{ .g = g, .el = el, .loading = loading, .label = m.label orelse g.t(.loading), .blur = m.blur orelse false };
 }
 
 test "加载遮罩：很快完成的不出现（先是透明的挡层），过了延迟出现、盖满内容、读屏念 label；结束后至少显示一会儿再淡出" {

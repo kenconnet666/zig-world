@@ -1,4 +1,4 @@
-// 加载遮罩：保存时盖住表单，内容留在下面；要禁止编辑就把里面的控件设成不可用
+// 加载遮罩：保存时盖住表单，内容留在下面；要禁止编辑就把里面的控件设成不可用；blur 模糊下面的内容
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("overlay.zig");
@@ -6,6 +6,7 @@ pub const source = @embedFile("overlay.zig");
 const State = struct {
     /// 保存完成的时刻（没在保存时是 null）
     done_at: ?f64 = null,
+    blur: bool = true,
     name: std.ArrayList(u8) = .empty,
     owner: std.ArrayList(u8) = .empty,
 
@@ -26,7 +27,10 @@ pub fn demo(g: *kit.Gui) void {
         s.done_at = null;
     } else g.core.wakeAt(t);
     const saving = s.done_at != null;
-    const ov = g.loadingOverlay(saving, .{ .label = "正在保存" });
+    const outer = g.flex(.{ .layout = .{ .direction = .column, .gap = .md } });
+    defer outer.end();
+    _ = g.switch_("模糊下面的内容", &s.blur, .{});
+    const ov = g.loadingOverlay(saving, .{ .label = "正在保存", .blur = s.blur });
     defer ov.end();
     var card = g.card(.{});
     defer card.end();

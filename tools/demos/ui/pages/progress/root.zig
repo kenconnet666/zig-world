@@ -1,7 +1,7 @@
 //! Progress 进度与加载页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/progress（`zw ui diff progress`）。
 //!
 //! 和对面故意不同（记下）：没有“加载条接上路由”的代码块（这边没有路由，控制器在换页的地方自己调）。
-//! 暂时不同（等做好再补）：加载遮罩的 blur；加载条的光晕。
+//! 暂时不同（等做好再补）：加载条的光晕。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
@@ -19,7 +19,7 @@ pub fn render(g: *kit.Gui) void {
         {
             const col = site.column(g);
             defer col.end();
-            site.example(g, "加载遮罩", "`loadingOverlay` 盖住一块区域，内容保留在下面，外层带 a11y.busy；很快完成时不出现，出现后至少显示一会儿，淡入淡出。", @import("overlay.zig"));
+            site.example(g, "加载遮罩", "`loadingOverlay` 盖住一块区域，内容保留在下面，外层带 a11y.busy；很快完成时不出现，出现后至少显示一会儿，淡入淡出。`blur` 模糊下面的内容。", @import("overlay.zig"));
             site.example(g, "粗细与不确定进度", "`size` 跟字号档位缩放粗细，`radius` 改圆角；不写 `value` 是不确定进度，循环滑动。", @import("shapes.zig"));
             site.example(g, "换页时的加载条", "`loadingBar` 是窗口顶部的一条细线，控制器加显示（同 Toaster）：`kit.LoadingBar` 是控制器，`start` 开始、`finish` 走满后淡出、`error` 变成危险色走满。不知道真实进度，所以先快后慢地涨，停在 90% 前等完成；`delay`（默认 0.2 秒）之内就完成的不显示。它只是视觉提示：读屏读到的是内容区域的 a11y.busy。示例把加载条放进了框里，平时它贴在窗口顶部。", @import("loading_bar.zig"));
         }
