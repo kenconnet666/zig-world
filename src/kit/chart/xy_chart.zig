@@ -202,7 +202,7 @@ pub const docs = .{
     .dots = "线上的数据点：none 不画（折线图默认，悬停时十字线标出）、filled 实心（组合图默认）、hollow 空心",
     .line_width = "线宽（逻辑像素），默认 2",
     .area_opacity = "面积的不透明度（0～1）；默认重叠时 0.25、堆叠时 0.8",
-    .secondary_format = "第二数值轴（系列的 axis = .secondary）的格式：右侧刻度、提示框里这些系列的值；刻度和主轴对齐（同样多的格、同一组网格线）",
+    .secondary_format = "第二数值轴（系列的 axis = .secondary）的格式：右侧（横向时上方）的刻度、提示框里这些系列的值；刻度和主轴对齐（同样多的格、同一组网格线）",
     .secondary_unit = "第二数值轴的单位：写在右上方，提示框里这些系列的值后面带上",
     .zoom = "缩放：绘图区下面放一条区间滑块（多于两个类目时），拖两端或聚焦后用方向键只看其中一段，“显示全部”恢复；标注、区间跟着平移，结果里的类目位置仍是全部数据里的",
     .exportable = "右上角放导出菜单：“导出图片（PNG）”把绘图区按屏幕的物理像素画成图片，“导出数据（CSV）”是类目和各系列的值（带 BOM）；宿主弹另存为、写文件",
@@ -532,11 +532,16 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
         tp + tick_gap + 2, // 下
         @min(widest_category, width * 0.3) + tick_gap, // 左
     } else .{ 8, 8, tp + tick_gap + 2, widest_value + tick_gap };
-    // 第二数值轴的刻度在右侧
-    if (!horizontal and second_labels.len > 0) {
-        var widest: f32 = 0;
-        for (second_labels) |l| widest = @max(widest, frame.textWidth(l, tp));
-        margin[1] = widest + tick_gap;
+    // 第二数值轴的刻度：竖向时在右侧；横向时数值轴是横的，在上方（主轴在下方，自己定的：对面横向时也放右侧，和横着的数值轴对不上）
+    if (second_labels.len > 0) {
+        if (horizontal) {
+            margin[0] = tp + tick_gap + 2;
+            margin[1] = @max(margin[1], frame.textWidth(second_labels[second_labels.len - 1], tp) / 2);
+        } else {
+            var widest: f32 = 0;
+            for (second_labels) |l| widest = @max(widest, frame.textWidth(l, tp));
+            margin[1] = widest + tick_gap;
+        }
     }
     // 只有线和面积时两端的点不贴着绘图区边缘（上、右、下、左），横轴两端的文字居中在端点上、别伸出去
     const pad: [4]f32 = if (band) .{ 0, 0, 0, 0 } else .{ 8, 12, 0, 12 };
@@ -605,12 +610,13 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
         }
         el.leafWith(.tick, l, &d);
     }
-    // 第二数值轴：刻度文字在绘图区右侧，和主轴落在同一组网格线上
-    if (aligned) |x| if (!horizontal) for (x.primary_ticks, second_labels, 0..) |t, l, k| {
-        var d = place(plot.x + plot.w + tick_gap, @round(vs.at(t)), 0, 0);
+    // 第二数值轴：刻度文字在绘图区右侧（横向时在上方），和主轴落在同一组网格线上
+    if (aligned) |x| for (x.primary_ticks, second_labels, 0..) |t, l, k| {
+        const p = @round(vs.at(t));
+        var d = if (horizontal) place(p, plot.y - tick_gap, 0, 0) else place(plot.x + plot.w + tick_gap, p, 0, 0);
         d.raw.width_px = null;
         d.raw.height_px = null;
-        d.raw.translate_pct = .{ 0, -50 };
+        d.raw.translate_pct = if (horizontal) .{ -50, -100 } else .{ 0, -50 };
         _ = g.core.key(0x5EC0_0000 + @as(u64, k));
         el.leafWith(.tick, l, &d);
     };
@@ -1670,6 +1676,22 @@ test "组合图：柱在格子里、线连在各格中间并带实心点；第�
     _ = try h.get(.{ .component = "xy_chart", .part = "hover_band" });
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "xy_chart", .part = "crosshair_dot" }));
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "crosshair" }));
+}
+
+test "组合图横向：第二数值轴的刻度在绘图区上方、和下方的主轴刻度落在同一条网格线上" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: ChartData = .{ .which = .combo, .o = .{ .unit = "次", .secondary_unit = "单", .orientation = .horizontal } };
+    var h = ui.Harness(Gui, *ChartData).init(&g, &d, ChartData.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    const grids = try h.all(.{ .component = "xy_chart", .part = "grid" });
+    const top_grid = grids[grids.len - 1];
+    const primary = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "300" });
+    const second = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "120" });
+    // 主轴的 300 在下方、第二轴的 120 在上方，都居中在最右一条网格线上
+    try testing.expectApproxEqAbs(primary.box.x + primary.box.w / 2, second.box.x + second.box.w / 2, 0.5);
+    try testing.expect(second.box.y + second.box.h <= top_grid.box.y + 0.5);
+    try testing.expect(primary.box.y >= top_grid.box.y + top_grid.box.h - 0.5);
 }
 
 test "散点图：纵轴按数据取不从 0 起、横轴是数值带名字；气泡按大小缩放；悬停最近的点出提示框和描粗的一层" {
