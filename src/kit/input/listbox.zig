@@ -17,8 +17,9 @@
 //! 分组标题小一号、次要色、中等字重；网格时一格内容竖排居中，已选的描一圈品牌色。
 //!
 //! 和 vue-tsx-pro 的不同：值是任意类型的指针（对面是字符串值加 toOption）；自定义内容是迭代器里的行作用域；
-//! 点选（onPick）是 `end()` 的返回值；点击在下一帧生效。未做（记下）：网格时的虚拟滚动、远程分页接在末尾的骨架（loading = more）、
-//! 读屏的位置（aria-setsize / posinset）。不做：拼音匹配（用户 2026-12-03 定）。
+//! 点选（onPick）是 `end()` 的返回值；点击在下一帧生效。不做：拼音匹配（用户 2026-12-03 定）。
+//! 网格也虚拟滚动（没有分组时：按上一帧量出的行距只建可见的几行）；每项带读屏的位置（同 aria-posinset / setsize，虚拟滚动时也对）。
+//! 分页加载：滚到离底两行以内时结果的 reached_end 为真（调用方去取下一页），取的时候 loading_more 在末尾接两行骨架。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -65,6 +66,8 @@ pub const Own = struct {
     min_item_em: ?f32 = null,
     /// 网格时固定几列
     columns: ?u8 = null,
+    /// 正在取下一页：末尾接两行骨架（已有的选项照常能选）
+    loading_more: ?bool = null,
 };
 
 pub const docs = .{
@@ -75,6 +78,7 @@ pub const docs = .{
     .grid = "排成网格：←→ 前后一项、↑↓ 上下一行的同一列，分组的第一项另起一行",
     .min_item_em = "网格时每格的最小宽（em），默认 6；放得下几列排几列",
     .columns = "网格时固定几列",
+    .loading_more = "正在取下一页：末尾接两行骨架；配合结果的 reached_end（滚到离底两行以内）去取",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .label, .busy } } };
@@ -179,8 +183,10 @@ const Internal = struct {
     pointer: [2]f32 = .{ -1, -1 },
     /// 上一帧点选的项（这一帧报给调用方）
     picked: ?usize = null,
-    /// 网格上一帧排了几列（↑↓ 跨一行用）
+    /// 网格上一帧排了几列（↑↓ 跨一行用）、行距（物理像素，第一行到第二行的顶之差；0 是还没量）、量的时候第一行的顶
     columns: usize = 1,
+    grid_pitch: f32 = 0,
+    grid_top: f32 = 0,
 
     pub fn deinit(s: *@This(), gpa: std.mem.Allocator) void {
         s.typeahead.deinit(gpa);
@@ -194,6 +200,8 @@ pub fn Result(comptime T: type) type {
         changed: bool = false,
         /// 点选了哪一项（点击或 Enter，再选已选的也算；同对面的 onPick）
         picked: ?T = null,
+        /// 滚到了离底两行以内（分页加载：该取下一页了）
+        reached_end: bool = false,
     };
 }
 
@@ -216,6 +224,8 @@ pub fn Listbox(comptime Sel: type) type {
         stop: usize = 0,
         next_k: usize = 0,
         grid: bool,
+        /// 网格虚拟滚动（没有分组、量过行距时）
+        grid_virtual: bool = false,
         /// 网格时当前打开的一组容器
         cell_group: ?ui.El(Component) = null,
         focused: bool,
@@ -277,9 +287,21 @@ pub fn Listbox(comptime Sel: type) type {
             const on = s.sel.isSelected(it.value);
             const active = s.focused and s.in.active != null and s.in.active.? == i;
             const opt = optionRow(parent, T, it.*, on, active, false);
-            // 网格上一帧排了几列：第一组的宽 ÷ 第一格的宽
-            if (s.grid and k == 0) if (g.core.lastRect(opt.id())) |cell| if (g.core.lastRect(parent.id())) |row| {
-                if (cell[2] > 0) s.in.columns = @max(1, @as(usize, @intFromFloat(@round(row[2] / cell[2]))));
+            // 读屏的位置：虚拟滚动时没建的项也算在内（同 aria-posinset / setsize）
+            opt.patchRoot(&.{ .a11y = .{ .position_in_set = @intCast(@min(k + 1, std.math.maxInt(i32))), .size_of_set = @intCast(@min(s.order.len, std.math.maxInt(i32))) } });
+            // 网格上一帧排了几列：第一组的宽 ÷ 第一格的宽；行距：第二行第一格的顶 − 第一行的
+            if (s.grid and k == s.start) if (g.core.lastRect(opt.id())) |cell| {
+                if (g.core.lastRect(parent.id())) |row| if (cell[2] > 0) {
+                    s.in.columns = @max(1, @as(usize, @intFromFloat(@round(row[2] / cell[2]))));
+                };
+                s.in.grid_top = cell[1];
+            };
+            if (s.grid and k == s.start + s.in.columns) if (g.core.lastRect(opt.id())) |cell| {
+                const pitch = cell[1] - s.in.grid_top;
+                if (pitch > 0 and @abs(pitch - s.in.grid_pitch) > 0.5) {
+                    s.in.grid_pitch = pitch;
+                    g.core.wakeAt(g.input().time);
+                }
             };
             // 量行高（第一个可见的选项）
             if (k == s.start and !s.grid) if (g.core.lastRect(opt.id())) |rect| {
@@ -321,19 +343,36 @@ pub fn Listbox(comptime Sel: type) type {
             while (s.next()) |r| r.end();
             const g = s.g;
             const scale = g.core.media.scale;
-            if (!s.grid) {
-                const after = s.heightOf(s.stop, s.order.len);
-                if (after > 0) {
-                    _ = g.core.key(0xAF7E);
-                    s.el.leafWith(.spacer, "", &.{ .raw = .{ .height_px = after / scale } });
-                }
+            const after: f32 = if (s.grid_virtual) s.gridRowsHeight(s.stop, s.order.len) else if (!s.grid) s.heightOf(s.stop, s.order.len) else 0;
+            if (after > 0) {
+                _ = g.core.key(0xAF7E);
+                s.el.leafWith(.spacer, "", &.{ .raw = .{ .height_px = after / scale } });
             }
+            // 分页加载：末尾的骨架；滚到离底两行以内告诉调用方
+            if ((s.m.loading_more orelse false) and s.order.len > 0) {
+                _ = g.core.key(0x10AD);
+                kit.skeleton.listRows(g, 2, 10.5);
+            }
+            if (s.order.len > 0) if (g.core.lastRect(s.el.id())) |view| {
+                const total = if (s.grid_virtual) s.gridRowsHeight(0, s.order.len) else if (!s.grid) s.heightOf(0, s.order.len) else 0;
+                const off = g.core.scrollOffset(s.el.id())[1];
+                const row = if (s.grid_virtual) s.in.grid_pitch else s.row_px;
+                if (total > 0 and off + view[3] >= total - 2 * row) s.result.reached_end = true;
+            };
             if (s.order.len == 0 and !s.showing_skeleton and !(s.m.loading orelse false) and !s.empty_done) {
                 g.empty(.{ .size = .sm, .no_icon = true, .title = s.m.empty orelse g.t(.empty) }).end();
             }
             s.el.close();
             s.result.changed = s.sel.changed;
             return s.result;
+        }
+
+        /// 网格里从第 from 项所在的行到第 to 项所在的行（不含）占多高（物理像素）
+        fn gridRowsHeight(s: *const Self, from: usize, to: usize) f32 {
+            const cols = @max(s.in.columns, 1);
+            const r0 = (from + cols - 1) / cols;
+            const r1 = (to + cols - 1) / cols;
+            return @as(f32, @floatFromInt(r1 -| r0)) * s.in.grid_pitch;
         }
 
         /// order[from..to] 这几项（连同它们前面的分组标题）占多高（物理像素）
@@ -385,15 +424,19 @@ pub fn Listbox(comptime Sel: type) type {
         }
 
         fn scrollIntoView(s: *Self) void {
-            if (!s.in.reveal or s.grid) return;
+            if (!s.in.reveal) return;
+            const virtual_grid = s.grid and s.in.grid_pitch > 0 and !anyHead(s.heads);
+            if (s.grid and !virtual_grid) return;
             const g = s.g;
             const p = options.positionOf(s.order, s.in.active) orelse return;
             const view = g.core.lastRect(s.el.id()) orelse return;
             s.in.reveal = false;
             const pad = 4 * g.core.media.scale;
-            const top = pad + s.heightOf(0, p) + (if (s.heads[p]) s.group_px else 0);
+            // 网格：按行距算那一行的顶；列表：按行高和分组标题高累加
+            const row_h = if (virtual_grid) s.in.grid_pitch else s.row_px;
+            const top = pad + (if (virtual_grid) @as(f32, @floatFromInt(p / @max(s.in.columns, 1))) * s.in.grid_pitch else s.heightOf(0, p) + (if (s.heads[p]) s.group_px else 0));
             const off = g.core.scrollOffset(s.el.id())[1];
-            if (top < off + pad) g.core.scrollTo(s.el.id(), 1, top - pad) else if (top + s.row_px > off + view[3] - pad) g.core.scrollTo(s.el.id(), 1, top + s.row_px + pad - view[3]);
+            if (top < off + pad) g.core.scrollTo(s.el.id(), 1, top - pad) else if (top + row_h > off + view[3] - pad) g.core.scrollTo(s.el.id(), 1, top + row_h + pad - view[3]);
         }
     };
 }
@@ -460,6 +503,16 @@ fn open(g: *Gui, comptime Sel: type, label: []const u8, sel: Sel, items: []const
     if (grid) {
         s.start = 0;
         s.stop = n;
+        // 没有分组、量过行距时：只建可见的几行（前后各多 2 行）
+        if (in.grid_pitch > 0 and !anyHead(heads)) if (g.core.lastRect(el.id())) |view| {
+            const cols = @max(in.columns, 1);
+            const off = g.core.scrollOffset(el.id())[1];
+            const first_row: usize = @as(usize, @intFromFloat(@max(0, @floor(off / in.grid_pitch)))) -| 2;
+            const last_row: usize = @as(usize, @intFromFloat(@max(0, @ceil((off + view[3]) / in.grid_pitch)))) + 2;
+            s.start = @min(n, first_row * cols);
+            s.stop = @min(n, last_row * cols);
+            s.grid_virtual = true;
+        };
     } else if (g.core.lastRect(el.id())) |view| {
         const off = g.core.scrollOffset(el.id())[1];
         var y: f32 = 0;
@@ -480,13 +533,18 @@ fn open(g: *Gui, comptime Sel: type, label: []const u8, sel: Sel, items: []const
     s.next_k = s.start;
     if (s.start > 0) {
         _ = g.core.key(0xBEF0);
-        el.leafWith(.spacer, "", &.{ .raw = .{ .height_px = s.heightOf(0, s.start) / scale } });
+        const before = if (s.grid_virtual) s.gridRowsHeight(0, s.start) else s.heightOf(0, s.start);
+        el.leafWith(.spacer, "", &.{ .raw = .{ .height_px = before / scale } });
     }
     // 加载中：几行骨架（和选项行一样高）
     if (shown) {
         kit.skeleton.listRows(g, 4, 10.5);
     }
     return s;
+}
+
+fn anyHead(heads: []const bool) bool {
+    return std.mem.findScalar(bool, heads, true) != null;
 }
 
 /// 单选列表框：值是 `*T` 或 `*?T`
@@ -508,6 +566,49 @@ const plans = [_]Option([]const u8){
     .{ .value = "team", .label = "团队版", .group = "团队" },
     .{ .value = "ent", .label = "企业版", .group = "团队", .disabled = true },
 };
+
+test "列表框：网格虚拟滚动（三百格只建可见的几行，End 滚到最后）；每项带读屏位置；滚到底报 reached_end、loading_more 接骨架" {
+    var items: [300]Option(u32) = undefined;
+    var names: [300][8]u8 = undefined;
+    for (&items, &names, 0..) |*it, *nm, i| {
+        const s = std.fmt.bufPrint(nm, "第{d}", .{i + 1}) catch unreachable;
+        it.* = .{ .value = @intCast(i), .label = s };
+    }
+    const D = struct {
+        items: []const Option(u32),
+        pick: ?u32 = null,
+        more: bool = false,
+        reached: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            var lb = g.listbox("颜色", &d.pick, d.items, .{ .grid = true, .columns = 4, .loading_more = d.more, .raw = .{ .height_px = 240, .max_height_em = null } });
+            const r = lb.end();
+            d.reached = r.reached_end;
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .items = &items };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 400 });
+    const t = std.testing;
+    for (0..4) |_| try h.frame();
+    const built = h.count(.{ .component = "listbox", .part = "option" });
+    try t.expect(built < 80);
+    const first = try h.get(.{ .component = "listbox", .part = "option", .text = "第1" });
+    try t.expectEqual(@as(?i32, 1), first.node.props.a11y.position_in_set);
+    try t.expectEqual(@as(?i32, 300), first.node.props.a11y.size_of_set);
+    try t.expect(!d.reached);
+    // 聚焦后 End：最后一格建出来、滚进视野；滚到底报 reached_end
+    try h.click(.{ .component = "listbox", .part = "option", .text = "第1" });
+    try h.press(.end);
+    for (0..4) |_| try h.frame();
+    const last = try h.get(.{ .component = "listbox", .part = "option", .text = "第300" });
+    try t.expectEqual(@as(?i32, 300), last.node.props.a11y.position_in_set);
+    try t.expect(h.count(.{ .component = "listbox", .part = "option" }) < 80);
+    try t.expect(d.reached);
+    d.more = true;
+    try h.frame();
+    try t.expect(h.count(.{ .component = "skeleton", .part = "root" }) >= 2);
+}
 
 test "列表框：分组标题、点选、required 时再点不取消、不可用的跳过；键盘 ↓ 和 Enter；点选报给调用方" {
     const D = struct {
