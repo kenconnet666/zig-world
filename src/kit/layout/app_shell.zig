@@ -26,7 +26,7 @@
 //!
 //! 和 vue-tsx-pro 的不同（桌面）：整个窗口就是外壳，页面不滚动，两侧栏和正文各自滚动（都是浮层滚动条）；顶栏不盖在正文上，
 //! 半透明底色照样用（毛玻璃没有意义）；全屏时顶栏和侧栏不建（对面留在 DOM 里隐藏）；状态在外壳里，不是双向绑定。
-//! 未做：页脚的读屏地标（内核还没有 contentinfo）。
+//! 页脚是 contentinfo 地标（同对面的 footer）。
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
@@ -107,7 +107,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 正文那一列自己滚动；正文撑开，页脚在内容少时也贴着底部
         .column = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .overflow = .scroll_y } },
         .main = .{ .layout = .{ .direction = .column, .grow = .on, .shrink = .off, .min_width = .none, .padding = .{ .all = .xl } }, .a11y = .{ .role = .main } },
-        .footer = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .md, .shrink = .off, .padding = .{ .y = .lg, .x = .xl } }, .look = .{ .foreground = .text_muted, .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } }, .text = .{ .size = .sm } },
+        .footer = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .md, .shrink = .off, .padding = .{ .y = .lg, .x = .xl } }, .look = .{ .foreground = .text_muted, .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } }, .text = .{ .size = .sm }, .a11y = .{ .role = .contentinfo } },
         .aside = .{ .layout = .{ .direction = .column, .width = .aside, .shrink = .off, .overflow = .scroll_y, .padding = .{ .y = .xl, .x = .lg } }, .a11y = .{ .role = .complementary } },
         .menu_button = .{ .layout = .{ .shrink = .off } },
         .collapse_button = .{ .layout = .{ .shrink = .off } },
@@ -571,6 +571,7 @@ test "外壳：侧栏收起成 3.5rem 的图标栏、导航变紧凑；窄窗口
     // 页脚在正文下面、贴着窗口底部
     const footer = try h.get(.{ .component = "app_shell", .part = "footer" });
     try testing.expectApproxEqAbs(@as(f32, 1080), footer.box.y + footer.box.h, 1);
+    try testing.expectEqual(ui.Role.contentinfo, footer.node.props.a11y.role);
     // 收起：品牌格和侧栏都是 56（3.5rem），品牌不显示，导航项只剩图标
     try h.click(.{ .component = "button", .part = "root", .text = "收起侧栏" });
     try h.frame();
