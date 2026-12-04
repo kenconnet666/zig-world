@@ -128,21 +128,18 @@ test "read_many：路径字符串的行号后缀（盘符不误认）、片段�
     try testing.expectEqualStrings("C:/x/c.zig", File.fromPath("C:/x/c.zig").path);
     try testing.expectEqualStrings("d.zig:1-x", File.fromPath("d.zig:1-x").path);
 
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const tmp = &f.tmp;
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "一\r\n二\r\n三\r\n四\r\n五\r\n" });
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const root = try tmp.dir.realPathFileAlloc(testing.io, ".", arena.allocator());
-    var services: tool.Services = .{ .gpa = testing.allocator, .io = testing.io };
-    defer services.deinit();
-    var ctx: tool.Ctx = .{ .gpa = testing.allocator, .arena = arena.allocator(), .io = testing.io, .ws = .{ .root = root }, .services = &services };
-    const out = try call(&ctx, .{ .files = &.{ .{ .path = "a.txt", .start = 2, .end = 3 }, .{ .path = "a.txt", .tail = 1 }, .{ .path = "a.txt", .start = 9 }, .{ .path = "nope.txt" } } });
+    const ctx = &f.ctx;
+    const out = try call(ctx, .{ .files = &.{ .{ .path = "a.txt", .start = 2, .end = 3 }, .{ .path = "a.txt", .tail = 1 }, .{ .path = "a.txt", .start = 9 }, .{ .path = "nope.txt" } } });
     try testing.expect(std.mem.find(u8, out, "== a.txt 第 2–3 行（共 5 行，CRLF）\n2│二\n3│三\n") != null);
     try testing.expect(std.mem.find(u8, out, "5│五\n") != null);
     try testing.expect(std.mem.find(u8, out, "第 9 行超出文件末尾") != null);
     try testing.expect(std.mem.find(u8, out, "== nope.txt：找不到这个文件") != null);
     // 整篇读、只读前 2 行时提示后面还有
-    const head = try call(&ctx, .{ .files = &.{.{ .path = "a.txt" }}, .max_lines = 2 });
+    const head = try call(ctx, .{ .files = &.{.{ .path = "a.txt" }}, .max_lines = 2 });
     try testing.expect(std.mem.find(u8, head, "……后面还有 3 行") != null);
 }

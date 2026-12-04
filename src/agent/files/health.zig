@@ -136,25 +136,22 @@ const testing = std.testing;
 
 test "file_health：换行混用、BOM、NUL、控制字符、末尾没换行；修换行和末尾换行" {
     const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const tmp = &f.tmp;
     try tmp.dir.writeFile(io, .{ .sub_path = "ok.zig", .data = "a\nb\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "mixed.zig", .data = "\xEF\xBB\xBFa\r\nb\nc" });
     try tmp.dir.writeFile(io, .{ .sub_path = "ctl.txt", .data = "x\x08y\x00\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "skip.bin", .data = "zz" });
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", arena.allocator());
-    var services: tool.Services = .{ .gpa = testing.allocator, .io = io };
-    defer services.deinit();
-    var ctx: tool.Ctx = .{ .gpa = testing.allocator, .arena = arena.allocator(), .io = io, .ws = .{ .root = root }, .services = &services };
-    var out = try call(&ctx, .{});
+    const ctx = &f.ctx;
+    var out = try call(ctx, .{});
     try testing.expect(std.mem.find(u8, out, "查了 3 个文件") != null);
     try testing.expect(std.mem.find(u8, out, "- mixed.zig：有 UTF-8 BOM，换行混用（CRLF 1、LF 1），末尾没有换行") != null);
     try testing.expect(std.mem.find(u8, out, "1 个 NUL 字节") != null);
     try testing.expect(std.mem.find(u8, out, "1 个控制字符（第一个在第 1 行，U+0008") != null);
-    out = try call(&ctx, .{ .paths = &.{"mixed.zig"}, .fix_eol = .lf, .fix_final_newline = true, .fix_bom = true });
+    out = try call(ctx, .{ .paths = &.{"mixed.zig"}, .fix_eol = .lf, .fix_final_newline = true, .fix_bom = true });
     try testing.expect(std.mem.find(u8, out, "（已修）") != null);
-    const fixed = try tmp.dir.readFileAlloc(io, "mixed.zig", arena.allocator(), .limited(100));
+    const fixed = try f.read("mixed.zig");
     try testing.expectEqualStrings("a\nb\nc\n", fixed);
 }

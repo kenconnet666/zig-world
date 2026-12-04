@@ -346,28 +346,7 @@ fn splitLines(a: Allocator, t: []const u8) ![]const []const u8 {
 
 const testing = std.testing;
 
-const Fixture = struct {
-    tmp: testing.TmpDir,
-    arena: std.heap.ArenaAllocator,
-    services: tool.Services,
-    ctx: tool.Ctx,
-
-    fn init(f: *Fixture) !void {
-        f.tmp = testing.tmpDir(.{});
-        f.arena = .init(testing.allocator);
-        f.services = .{ .gpa = testing.allocator, .io = testing.io };
-        const root = try f.tmp.dir.realPathFileAlloc(testing.io, ".", f.arena.allocator());
-        f.ctx = .{ .gpa = testing.allocator, .arena = f.arena.allocator(), .io = testing.io, .ws = .{ .root = root }, .services = &f.services };
-    }
-    fn deinit(f: *Fixture) void {
-        f.services.deinit();
-        f.arena.deinit();
-        f.tmp.cleanup();
-    }
-    fn read(f: *Fixture, p: []const u8) ![]const u8 {
-        return f.tmp.dir.readFileAlloc(testing.io, p, f.arena.allocator(), .limited(1 << 20));
-    }
-};
+const Fixture = tool.Fixture;
 
 test "edit_many：只差空白时指出哪一行和缩进；中间一行写错时指出" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

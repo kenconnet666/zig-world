@@ -345,8 +345,10 @@ const testing = std.testing;
 
 test "duplicates：改了名字的复制粘贴也找得到（exact 时找不到）；罗列的行、导入、生成的文件不算" {
     const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const tmp = &f.tmp;
     const body =
         \\fn total(items: []const Item) u32 {
         \\    var sum: u32 = 0;
@@ -371,18 +373,13 @@ test "duplicates：改了名字的复制粘贴也找得到（exact 时找不到�
     try tmp.dir.writeFile(io, .{ .sub_path = "a.zig", .data = body });
     try tmp.dir.writeFile(io, .{ .sub_path = "b.zig", .data = renamed });
     try tmp.dir.writeFile(io, .{ .sub_path = "gen.zig", .data = "// 生成的，不要手改\n" ++ body });
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", arena.allocator());
-    var services: tool.Services = .{ .gpa = testing.allocator, .io = io };
-    defer services.deinit();
-    var ctx: tool.Ctx = .{ .gpa = testing.allocator, .arena = arena.allocator(), .io = io, .ws = .{ .root = root }, .services = &services };
-    var out = try call(&ctx, .{ .min_lines = 4 });
+    const ctx = &f.ctx;
+    var out = try call(ctx, .{ .min_lines = 4 });
     try testing.expect(std.mem.find(u8, out, "跳过 1 个生成的文件") != null);
     try testing.expect(std.mem.find(u8, out, "找到 1 组") != null);
     try testing.expect(std.mem.find(u8, out, "a.zig:1–6") != null);
     try testing.expect(std.mem.find(u8, out, "b.zig:2–7") != null);
-    out = try call(&ctx, .{ .min_lines = 4, .exact = true });
+    out = try call(ctx, .{ .min_lines = 4, .exact = true });
     try testing.expect(std.mem.find(u8, out, "找到 0 组") != null);
     try testing.expect(listing("    .surface = rgb(0xffffff),"));
     try testing.expect(listing("name: ?T = null,"));

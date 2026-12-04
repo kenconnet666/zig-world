@@ -335,36 +335,33 @@ const testing = std.testing;
 
 test "search：多个模式分组、字面量 / 正则 / 不分大小写、上下文、files_only、跨行、像正则的提醒、遵守 .gitignore" {
     const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const tmp = &f.tmp;
     try tmp.dir.createDirPath(io, "src");
     try tmp.dir.writeFile(io, .{ .sub_path = "src/a.zig", .data = "const a = 1;\nfn foo(x: u8) void {\n    _ = x;\n}\n// TODO 写完\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "src/b.zig", .data = "fn bar() void {}\r\n// todo\r\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "gen.zig", .data = "fn generated() void {}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = ".gitignore", .data = "gen.zig\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "img.png", .data = "\x89PNG\x00\x00" });
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", arena.allocator());
-    var services: tool.Services = .{ .gpa = testing.allocator, .io = io };
-    defer services.deinit();
-    var ctx: tool.Ctx = .{ .gpa = testing.allocator, .arena = arena.allocator(), .io = io, .ws = .{ .root = root }, .services = &services };
-    var out = try call(&ctx, .{ .queries = &.{ "fn \\w+\\(", "TODO" }, .regex = true });
+    const ctx = &f.ctx;
+    var out = try call(ctx, .{ .queries = &.{ "fn \\w+\\(", "TODO" }, .regex = true });
     try testing.expect(std.mem.find(u8, out, "## fn \\w+\\( — 2 处 / 2 个文件") != null);
     try testing.expect(std.mem.find(u8, out, "     2: fn foo(x: u8) void {") != null);
     try testing.expect(std.mem.find(u8, out, "generated") == null);
     // 不分大小写：TODO 和 todo
-    out = try call(&ctx, .{ .queries = &.{"todo"}, .ignore_case = true, .files_only = true });
+    out = try call(ctx, .{ .queries = &.{"todo"}, .ignore_case = true, .files_only = true });
     try testing.expect(std.mem.find(u8, out, "— 2 处 / 2 个文件") != null);
     // 上下文
-    out = try call(&ctx, .{ .queries = &.{"_ = x"}, .context = 1 });
+    out = try call(ctx, .{ .queries = &.{"_ = x"}, .context = 1 });
     try testing.expect(std.mem.find(u8, out, "     2- fn foo(x: u8) void {\n     3:     _ = x;\n     4- }") != null);
     // 跨行：fn foo 到 } 显示两行以上
-    out = try call(&ctx, .{ .queries = &.{"fn foo[^}]*\\}"}, .multiline = true });
+    out = try call(ctx, .{ .queries = &.{"fn foo[^}]*\\}"}, .multiline = true });
     try testing.expect(std.mem.find(u8, out, "— 1 处 / 1 个文件") != null);
     try testing.expect(std.mem.find(u8, out, "     4: }") != null);
     // 字面搜到 0 处且像正则：提醒
-    out = try call(&ctx, .{ .queries = &.{"foo\\("} });
+    out = try call(ctx, .{ .queries = &.{"foo\\("} });
     try testing.expect(std.mem.find(u8, out, "这像正则") != null);
     // 第二次搜走缓存
     try testing.expect(ctx.service(FileCache).count() >= 2);

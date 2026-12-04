@@ -92,6 +92,39 @@ pub const Services = struct {
     }
 };
 
+/// 测试用：临时目录当工作区，配好服务和调用环境（文件类工具的测试共用）。`var f: tool.Fixture = undefined; try f.init(); defer f.deinit();`
+pub const Fixture = struct {
+    tmp: std.testing.TmpDir,
+    arena: std.heap.ArenaAllocator,
+    services: Services,
+    ctx: Ctx,
+
+    pub fn init(f: *Fixture) !void {
+        const t = std.testing;
+        f.tmp = t.tmpDir(.{});
+        f.arena = .init(t.allocator);
+        f.services = .{ .gpa = t.allocator, .io = t.io };
+        const root = try f.tmp.dir.realPathFileAlloc(t.io, ".", f.arena.allocator());
+        f.ctx = .{ .gpa = t.allocator, .arena = f.arena.allocator(), .io = t.io, .ws = .{ .root = root }, .services = &f.services };
+    }
+
+    pub fn deinit(f: *Fixture) void {
+        f.services.deinit();
+        f.arena.deinit();
+        f.tmp.cleanup();
+    }
+
+    /// 写一个文件（上级目录没有就建）
+    pub fn write(f: *Fixture, path: []const u8, data: []const u8) !void {
+        if (std.Io.Dir.path.dirname(path)) |d| try f.tmp.dir.createDirPath(std.testing.io, d);
+        try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = path, .data = data });
+    }
+
+    pub fn read(f: *Fixture, path: []const u8) ![]const u8 {
+        return f.tmp.dir.readFileAlloc(std.testing.io, path, f.arena.allocator(), .limited(1 << 20));
+    }
+};
+
 /// 一次调用的结果（文字在调用的 arena 里）
 pub const Result = struct { text: []const u8, is_error: bool = false };
 
