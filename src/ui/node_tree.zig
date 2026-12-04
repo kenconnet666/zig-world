@@ -130,6 +130,20 @@ const IdContext = struct {
 /// provider 不挂在元素上，由作用域结束时撤掉
 const no_owner = std.math.maxInt(u32) - 1;
 
+/// 静态文字的选择：node 是 0 时没有；锚点和光标是字节偏移（字素边界）
+pub const TextSelection = struct {
+    node: u64 = 0,
+    anchor: u32 = 0,
+    caret: u32 = 0,
+    dragging: bool = false,
+
+    /// 这个节点上选中的字节范围（空的、不是它的时 null）
+    pub fn rangeIn(s: TextSelection, id: u64) ?[2]u32 {
+        if (s.node == 0 or s.node != id or s.anchor == s.caret) return null;
+        return .{ @min(s.anchor, s.caret), @max(s.anchor, s.caret) };
+    }
+};
+
 /// 组件要宿主存的一个文件（“另存为”，用户 2026-12-03 定）：宿主弹系统的另存为（文件名预填 stem.extension），选好后写进去。
 /// content 是现成的字节（CSV、JSON），或者一个节点的子树画成的 PNG（宿主按屏幕的物理像素离屏画，见 paint 的 subtree）
 pub const SaveRequest = struct {
@@ -305,6 +319,10 @@ pub const Core = struct {
     open_url_request: ?[]const u8 = null,
     file_request: ?FileInput.Request = null,
     last_file_token: u64 = 0,
+    /// 静态文字的选择（text.selectable 的叶子，同浏览器只有一处）：哪个节点、锚点和光标的字节偏移，按着拖动中。输入时按上一帧的文字位置算
+    text_selection: TextSelection = .{},
+    /// Ctrl+C 复制的选中文字（gpa）：输入在 beginFrame 之前算，beginFrame 把它换成这一帧的复制请求
+    selection_copy: ?[]u8 = null,
     /// 这一帧组件要存的文件（内容在帧 arena 里）：宿主画完这一帧后 `saveRequests` 取走，同 copy_request
     save_requests: std.ArrayList(SaveRequest) = .empty,
     /// 写进调用方的持久状态。宿主在本帧结束前给出结果，再开始下一帧。
@@ -372,6 +390,7 @@ pub const Core = struct {
         ui.scrollbars.deinit(ui.gpa);
         ui.last_rects.deinit(ui.gpa);
         ui.save_requests.deinit(ui.gpa);
+        if (ui.selection_copy) |t| ui.gpa.free(t);
         ui.clearMemos();
         ui.memos.deinit(ui.gpa);
         if (ui.text_hit_arena) |*a| a.deinit();
@@ -394,6 +413,11 @@ pub const Core = struct {
         ui.open_url_request = null;
         ui.file_request = null;
         ui.save_requests.clearRetainingCapacity();
+        if (ui.selection_copy) |t| {
+            ui.copy_request = ui.arena().dupe(u8, t) catch null;
+            ui.gpa.free(t);
+            ui.selection_copy = null;
+        }
     }
 
     /// 每次挂载分配一个接收标识；关闭后重开的同名组件不会接到旧对话框的结果。
@@ -681,8 +705,15 @@ pub const Core = struct {
     /// 没有悬停在可交互节点上时是 default
     pub fn cursor(ui: *const Core) Cursor {
         const id = ui.input.hovered;
-        if (id == 0) return .default;
         const nodes = ui.nodes.items;
+        // 指针下是可选的静态文字（不在可交互的节点里）：文字光标（同浏览器的 cursor: auto）
+        if (id == 0) {
+            if (ui.input.hover_deep != 0) for (nodes) |*n| if (n.id == ui.input.hover_deep) {
+                if (n.props.text.selectable == .on and n.text.len > 0) return .text;
+                break;
+            };
+            return .default;
+        }
         for (nodes) |*n| if (n.id == id) {
             const inp = n.props.input;
             if (isDisabled(n)) return .not_allowed;

@@ -108,6 +108,8 @@ pub const Interaction = struct {
     last_click_target: u64 = 0,
     last_press_time: f64 = -1,
     last_press_point: [2]f32 = .{ 0, 0 },
+    /// 没有可交互节点时上一次按在哪个节点（最深的）：可选的静态文字也要算双击、三击（同浏览器，连击不管有没有点击处理）
+    last_deep_target: u64 = 0,
     click_count: u8 = 1,
 
     pub const max_press_depth = 128;
@@ -300,7 +302,9 @@ pub const Interaction = struct {
         }
         if (press_started) {
             const near = @abs(p.x - s.last_press_point[0]) <= 4 and @abs(p.y - s.last_press_point[1]) <= 4;
-            s.click_count = if (hovered != 0 and hovered == s.last_click_target and time - s.last_press_time <= 0.5 and near) @min(s.click_count + 1, 3) else 1;
+            const again = if (hovered != 0) hovered == s.last_click_target else hover_deep != 0 and hover_deep == s.last_deep_target;
+            s.click_count = if (again and time - s.last_press_time <= 0.5 and near) @min(s.click_count + 1, 3) else 1;
+            s.last_deep_target = if (hovered == 0) hover_deep else 0;
             s.last_press_time = time;
             s.last_press_point = .{ p.x, p.y };
             s.pressed = hovered;
@@ -313,6 +317,42 @@ pub const Interaction = struct {
                 s.focus_visible = false;
             }
         }
+        // 静态文字的选择（text.selectable 的叶子，同浏览器）：按在上面开始选、按着拖动扩展，双击选词、三击选整段；按在别处清掉。
+        // 文字位置按上一帧画的（paint 给可选的文字也记了字符边界）
+        if (press_started and !bar_press) {
+            core.text_selection = .{};
+            if (arranged) |*a| if (deepestHit(core, a, p.x, p.y)) |i| {
+                const n = core.nodes.items[i];
+                if (n.props.text.selectable == .on and n.edit == null and n.text.len > 0 and n.id != 0) if (core.textIndexAtPoint(n.id, p.x, p.y)) |at| {
+                    var sel: node_tree.TextSelection = .{ .node = n.id, .anchor = at, .caret = at, .dragging = true };
+                    switch (s.click_count) {
+                        2 => {
+                            const w = text_edit.wordAt(n.text, at);
+                            sel = .{ .node = n.id, .anchor = w[0], .caret = w[1] };
+                        },
+                        3 => sel = .{ .node = n.id, .anchor = 0, .caret = @intCast(n.text.len) },
+                        else => {},
+                    }
+                    core.text_selection = sel;
+                };
+            };
+        } else if (core.text_selection.dragging) {
+            if (p.down) {
+                if (core.textIndexAtPoint(core.text_selection.node, p.x, p.y)) |at| core.text_selection.caret = at;
+            } else core.text_selection.dragging = false;
+        }
+        // Ctrl+C：焦点不在可编辑的文字上时复制选中的静态文字（编辑框自己复制它的选区）
+        if (core.text_selection.node != 0 and core.text_selection.anchor != core.text_selection.caret) for (keys.edits) |e| if (e.key == .copy) {
+            const editing = if (findFocusable(core, s.focused)) |n| n.edit != null or n.props.a11y.role == .textbox else false;
+            if (!editing) for (core.nodes.items) |n| if (n.id == core.text_selection.node) {
+                const r = core.text_selection.rangeIn(n.id).?;
+                if (r[1] <= n.text.len) {
+                    if (core.selection_copy) |old| core.gpa.free(old);
+                    core.selection_copy = core.gpa.dupe(u8, n.text[r[0]..r[1]]) catch null;
+                }
+                break;
+            };
+        };
         if (!p.down and p.was_down) {
             if (s.pressed != 0 and s.pressed == hovered) clicked = hovered;
             s.last_click_target = clicked;

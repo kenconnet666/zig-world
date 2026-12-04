@@ -142,6 +142,28 @@ fn paintEditableFlow(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Ar
     if (o.subtree == null) recordTextHit(core, node, cx, cy, lines.items, style.size * style.line_height, style, o.text);
 }
 
+/// 可选的静态文字（text.selectable）：按内容宽排成行（不折行的一行），一行一行画选区底色和字，记下各字符边界的位置
+///（下一帧按它把指针换成偏移，见 interact 的文字选择）
+fn paintSelectable(a: std.mem.Allocator, core: *Core, canvas: *gfx2d.Canvas, o: PaintOptions, node: node_tree.Node, box: Box, style: arrange_mod.TextStyle, base: arrange_mod.TextStyle, nowrap: bool, text_color: gfx2d.Color, alpha: f32) error{OutOfMemory}!void {
+    var lines: std.ArrayList(inline_flow.Line) = .empty;
+    const items = [_]inline_flow.Item{.{ .text = .{ .text = node.text, .style = style } }};
+    const width = if (nowrap) std.math.floatMax(f32) / 4 else box.w;
+    _ = try inline_flow.flowLines(a, o.text, &items, base, width, if (nowrap) .start else base.alignment, null, &lines);
+    const range = core.text_selection.rangeIn(node.id);
+    const sel = color(o.palette.get(.selection), alpha);
+    for (lines.items) |ln| {
+        const x = box.x + ln.x;
+        const y = box.y + ln.top;
+        if (range) |r| if (r[1] > ln.start and r[0] < ln.end) {
+            const xa = x + o.text.width(node.text[ln.start..@max(r[0], ln.start)], style);
+            const xb = x + o.text.width(node.text[ln.start..@min(r[1], ln.end)], style);
+            canvas.fillRect(.xywh(xa, y, xb - xa, ln.height), sel, 0);
+        };
+        if (ln.end > ln.start) o.text.draw(canvas, node.text[ln.start..ln.end], .{ .x = x, .y = y, .w = std.math.floatMax(f32) / 4, .h = ln.height }, style, text_color);
+    }
+    if (o.subtree == null) recordTextHit(core, node, box.x, box.y, lines.items, style.size * style.line_height, style, o.text);
+}
+
 /// 把 id 这个节点的子树单独画进画布（导出成图片）：画布 begin 成节点盒子的大小（物理像素，向上取整），盒子的左上角对到原点。
 /// 在这一帧的正常绘制之后调；节点不在、大小是 0 时返回 null
 pub fn paintSubtree(core: *Core, arranged: arrange_mod.Arranged, id: u64, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!?[2]u32 {
@@ -641,6 +663,8 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 drawColored(canvas, o, node.text, e.runs, draw_box, style, text_color, alpha[i]);
                 if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
                 if (o.subtree == null) recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
+            } else if (node.props.text.selectable == .on and !truncate and node.id != 0) {
+                try paintSelectable(a, core, canvas, o, node, draw_box, style, arranged.text_style[i], arranged.nowrap[i], text_color, alpha[i]);
             } else {
                 // 文字的表面色描边（图表标注的 halo）：八个方向偏半个描边宽先画，圆角连接的样子（同 stroke-linejoin: round）
                 if (node.props.raw.text_halo_px) |hw| if (hw > 0) {

@@ -119,7 +119,7 @@ pub const Found = struct {
     }
 };
 
-pub const Key = enum { tab, shift_tab, enter, ctrl_enter, f2, f8, space, left, right, alt_left, alt_right, alt_up, alt_down, up, down, escape, backspace, delete, home, end, select_all, page_up, page_down, context_menu, insert };
+pub const Key = enum { tab, shift_tab, enter, ctrl_enter, f2, f8, space, left, right, alt_left, alt_right, alt_up, alt_down, up, down, escape, backspace, delete, home, end, select_all, copy, page_up, page_down, context_menu, insert };
 
 pub const Options = struct {
     /// 视口（物理像素）
@@ -347,6 +347,7 @@ pub fn Harness(comptime U: type, comptime Ctx: type) type {
                 .alt_up => .{ .arrow = .{ 0, -1 }, .alt = true },
                 .alt_down => .{ .arrow = .{ 0, 1 }, .alt = true },
                 .backspace => .{ .edits = &.{.{ .key = .backspace }} },
+                .copy => .{ .edits = &.{.{ .key = .copy }} },
                 .delete => .{ .edits = &.{.{ .key = .delete }} },
                 .insert => .{ .edits = &.{.{ .key = .insert }} },
                 .home => .{ .edits = &.{.{ .key = .home }} },
