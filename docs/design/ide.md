@@ -88,10 +88,10 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   - 传输走 TCP：`codelldb.exe --port N`（Windows 上被调试的程序继承 CodeLLDB 的标准输出，走 stdio 会和 DAP 混在一起）；
     `rpc.Transport.spawnTcp`（同样的 Content-Length 分帧），适配器的标准输出就是程序的输出（进调试控制台）。
     CodeLLDB 在 `%LOCALAPPDATA%\my-agent-tools\adapters\codelldb\extension\adapter\codelldb.exe`。
-  - 调试构建（`src/plugins/zig/debug_build.zig`）：自带后端在 Windows 上不写调试信息，而 zig build 没有“只打印命令不执行”的开关（跑运行步骤会把程序跑一遍），
+  - 调试构建（`src/plugins/zig/toolchain/debug_build.zig`）：自带后端在 Windows 上不写调试信息，而 zig build 没有“只打印命令不执行”的开关（跑运行步骤会把程序跑一遍），
     所以 build.zig 给每个程序和库测试配了只编译的 `build-<名字>`（run-ide → build-ide，test-kit → build-test-kit）。
     流程：`zig build build-<名字> --verbose` 取最后一条 `zig build-exe` / `zig test`（还原引号和八进制转义）→
-    换 `-fllvm -flld`、输出到 `.zig-cache/ide-debug/`、测试加 `--test-no-exec`，在后台重编 → 修补 PDB（`pdb.zig`，从 mat 的 zig_pdb.rs 移植：
+    换 `-fllvm -flld`、输出到 `.zig-cache/ide-debug/`、测试加 `--test-no-exec`，在后台重编 → 修补 PDB（`toolchain/pdb.zig`，从 mat 的 zig_pdb.rs 移植：
     Zig 0.17 把 void 返回写成 T_NOTYPE，LLDB 认不出这些函数、看不到局部变量）。
   - DAP 客户端（`src/plugins/dap.zig`，kernel 插件 Sessions 每帧 poll）：initialize →（答复后）launch → initialized 事件时
     按文件 setBreakpoints、configurationDone → stopped 时自己取 stackTrace、默认选第一个有源码的帧、取 scopes 和各作用域的 variables。

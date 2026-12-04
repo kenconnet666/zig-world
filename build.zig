@@ -147,8 +147,10 @@ pub fn build(b: *std.Build) void {
     // lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）
     const lsp = c.lib("lsp", "src/plugins/lsp.zig", &.{ imp("rpc", rpc), imp("ide", ide), imp("core", core) }, "只跑 LSP 客户端的测试").module;
     const dap = c.lib("dap", "src/plugins/dap.zig", &.{ imp("rpc", rpc), imp("ide", ide), imp("core", core) }, "只跑 DAP 客户端的测试（接 CodeLLDB 真调一次）").module;
+    // Zig 工具链的封装（后台构建、调试构建、PDB 修补）：Zig 插件和 agent 共用，不依赖界面
+    const zig_toolchain = c.lib("zig-toolchain", "src/plugins/zig/toolchain/root.zig", &.{imp("rpc", rpc)}, "只跑 Zig 工具链封装的测试（PDB 修补、调试构建的命令改写、编译错误）").module;
     // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化、构建、接 CodeLLDB 调试）
-    const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("rpc", rpc), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
+    const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
     _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });

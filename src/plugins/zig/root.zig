@@ -10,7 +10,7 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const editor = @import("editor.zig");
 const text_mod = @import("text.zig");
-const build_task = @import("build_task.zig");
+const build_task = @import("zig_toolchain").build_task;
 const dap = @import("dap");
 const debug_mod = @import("debug.zig");
 const run_mod = @import("run.zig");
@@ -564,9 +564,6 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
 
 test {
     _ = text_mod;
-    _ = build_task;
-    _ = @import("pdb.zig");
-    _ = @import("debug_build.zig");
     _ = debug_mod;
     _ = run_mod;
 }

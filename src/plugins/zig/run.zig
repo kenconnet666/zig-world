@@ -5,7 +5,7 @@
 //! - 运行：`zig build <运行步骤> [-- 参数]`，输出在底部“运行”工具窗口（Alt+4）。
 const std = @import("std");
 const kit = @import("kit");
-const build_task = @import("build_task.zig");
+const build_task = @import("zig_toolchain").build_task;
 const State = @import("root.zig").State;
 
 pub const Config = struct {

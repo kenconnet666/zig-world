@@ -6,14 +6,13 @@
 const std = @import("std");
 const kit = @import("kit");
 const dap = @import("dap");
-const debug_build = @import("debug_build.zig");
+const toolchain = @import("zig_toolchain");
+const debug_build = toolchain.debug_build;
 const text_mod = @import("text.zig");
 const ui = @import("ui");
 const State = @import("root.zig").State;
 const Tone = kit.text.Tone;
 
-/// LLDB 的 Zig 显示格式（切片、可空、错误联合、ArrayList）
-const lldb_script = @embedFile("lldb_zig.py");
 
 pub const Debug = struct {
     sessions: *dap.Sessions,
@@ -190,7 +189,7 @@ pub const Debug = struct {
         const a = arena.allocator();
         // 显示格式脚本写到产物旁边，launch 时导进 LLDB
         const script = std.Io.Dir.path.join(a, &.{ std.Io.Dir.path.dirname(exe) orelse s.root, "lldb_zig.py" }) catch return;
-        std.Io.Dir.cwd().writeFile(std.Io.Threaded.global_single_threaded.io(), .{ .sub_path = script, .data = lldb_script }) catch {};
+        std.Io.Dir.cwd().writeFile(std.Io.Threaded.global_single_threaded.io(), .{ .sub_path = script, .data = toolchain.lldb_script }) catch {};
         const import = a.print("command script import \"{s}\"", .{script}) catch return;
         for (import) |*ch| if (ch.* == '\\') {
             ch.* = '/';
