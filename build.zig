@@ -32,10 +32,17 @@ const Build = struct {
         return c.b.addRunArtifact(c.b.addTest(.{ .root_module = m, .filters = c.test_filters, .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted }));
     }
 
-    /// 一个库模块：`zig build test` 跑它的测试，`test-<name>` 只跑它的，`check` 编它
+    /// 只编译、不运行的步骤 `build-<名字>`：IDE 调试时跑它加 --verbose 拿到编译命令，再换 LLVM 后端重编出带调试信息的程序
+    /// （zig build 没有“只打印命令不执行”的开关，跑运行步骤会把程序跑一遍）
+    fn compileStep(c: Build, name: []const u8, artifact: *std.Build.Step.Compile) void {
+        c.b.step(c.b.fmt("build-{s}", .{name}), "只编译不运行（IDE 调试拿编译命令用）").dependOn(&artifact.step);
+    }
+
+    /// 一个库模块：`zig build test` 跑它的测试，`test-<name>` 只跑它的，`build-test-<name>` 只编译它的测试，`check` 编它
     fn lib(c: Build, name: []const u8, path: []const u8, imports: []const Import, desc: []const u8) struct { module: *Module, tests: *std.Build.Step.Run, step: *std.Build.Step } {
         const m = c.module(path, imports);
         const tests = c.testOf(m);
+        c.compileStep(c.b.fmt("test-{s}", .{name}), tests.producer.?);
         c.test_step.dependOn(&tests.step);
         const step = c.b.step(c.b.fmt("test-{s}", .{name}), desc);
         step.dependOn(&tests.step);
@@ -47,8 +54,10 @@ const Build = struct {
         return c.b.addExecutable(.{ .name = name, .root_module = m, .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
     }
 
-    /// 运行程序的步骤（`--` 之后的参数传给程序；cwd_root：在仓库根目录跑，程序按相对路径读仓库里的文件）
+    /// 运行程序的步骤（`--` 之后的参数传给程序；cwd_root：在仓库根目录跑，程序按相对路径读仓库里的文件）。
+    /// 另有只编译的 `build-<步骤名去掉 run->`（run-ide → build-ide）
     fn run(c: Build, step: []const u8, artifact: *std.Build.Step.Compile, desc: []const u8, opts: struct { cwd_root: bool = false }) *std.Build.Step.Run {
+        c.compileStep(if (std.mem.startsWith(u8, step, "run-")) step["run-".len..] else step, artifact);
         const r = c.b.addRunArtifact(artifact);
         r.addPassthruArgs();
         if (opts.cwd_root) r.setCwd(c.b.path("."));

@@ -443,4 +443,5 @@ test {
     _ = text_mod;
     _ = build_task;
     _ = @import("pdb.zig");
+    _ = @import("debug_build.zig");
 }
