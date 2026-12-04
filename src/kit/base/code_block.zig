@@ -20,7 +20,6 @@
 //!
 //! 和 vue-tsx-pro 的不同：高亮器内置（Zig、TypeScript、JSON、纯文本，桌面上没有 Shiki），同步出结果；总是按行建节点；
 //! 自动换行时换出来的行缩在行号右边（对面折到行号下面）。
-//! 未做：横向滚动时短行的底色只到视口宽（对面 code 是 inline-block min-width 100%）、有复制按钮时右边留的是 xxl（对面 md + 一个控件宽）。
 const std = @import("std");
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
@@ -33,6 +32,8 @@ pub const Part = enum {
     title,
     body,
     pre,
+    /// 各行外面那层：至少和 pre 一样宽、长行更宽时跟着最长的行（横向滚动时短行的底色也铺满）
+    lines,
     /// 一行：行号 + 代码段落（里面是各个同色的段）
     line,
     number,
@@ -111,6 +112,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .look = .{ .foreground = .text },
             .text = .{ .family = .mono, .size = .code, .line_height = .normal, .wrap = .off },
         },
+        // 同对面 inline-block + min-width 100%：不拉伸（宽是最长的行），最小宽是 pre 的宽；各行拉伸到它的宽
+        .lines = .{ .layout = .{ .direction = .column, .align_self = .start, .min_width = .fill } },
         .line = .{ .layout = .{ .direction = .row, .align_items = .start, .padding = .{ .x = .lg } } },
         .number = .{ .layout = .{ .shrink = .off, .margin = .{ .right = .lg } }, .look = .{ .foreground = .code_comment }, .text = .{ .@"align" = .end }, .raw = .{ .min_width_em = 1.2 } },
         .code = .{ .layout = .{ .inline_flow = .on, .grow = .on, .min_width = .none } },
@@ -129,15 +132,17 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
     .variants = .{
         .flush = .{ .on = .{ .root = .{ .look = .{ .background = .transparent, .border = .{ .width = .none }, .radius = .{ .all = .none } } } } },
-        .wrap = .{ .true = .{ .pre = .{ .text = .{ .wrap = .on } } } },
+        // 自动换行时各行按 pre 的宽折（不跟着最长的行）
+        .wrap = .{ .true = .{ .pre = .{ .text = .{ .wrap = .on } }, .lines = .{ .layout = .{ .align_self = .stretch } } } },
     },
 };
 
 /// 一段同色的文字
 pub const Seg = struct { text: []const u8, color: ui.Color = .unset };
 
-/// 有复制按钮时代码区右边留出按钮的位置（第一行的末尾不被盖住）
-const with_copy: ui.KitDiv = .{ .layout = .{ .padding = .{ .right = .xxl } } };
+/// 有复制按钮时代码区右边留出按钮的位置（第一行的末尾不被盖住）：同对面 md + max(control, minTarget)，
+/// 在代码字号下是 0.75em + 2.25em（字号大于 10.7px 时 control 大于 24px 的最小点击尺寸）
+const with_copy: ui.KitDiv = .{ .raw = .{ .padding_right_em = 3 } };
 
 /// 标记的行的底色：强调、新增、删除
 const Mark = enum(u2) { none, highlighted, added, removed };
@@ -186,13 +191,15 @@ pub fn codeBlock(g: *Gui, code: []const u8, o: Props) void {
             // 折叠后的高：N 行加上下各 0.75em（同对面的 calc(N * 1lh + 2 * 0.75em)）
             if (collapsed) pre.patchRoot(&.{ .raw = .{ .max_height_em = @as(f32, @floatFromInt(m.max_lines.?)) * 1.5 + 1.5 } });
             const line_numbers = m.line_numbers orelse false;
+            const rows = pre.child(.lines, "");
+            defer rows.close();
             for (lines, 0..) |segs, i| {
                 _ = g.core.key(i);
-                const row = pre.child(.line, "");
+                const row = rows.child(.line, "");
                 defer row.close();
                 if (marks[i] != .none) row.patchRoot(mark_look.getPtrConst(marks[i]));
                 if (line_numbers) row.leafWith(.number, g.fmt("{d}", .{i + 1}), &.{ .a11y = .{ .hidden = .on } });
-                const para = pre.child(.code, "");
+                const para = row.child(.code, "");
                 defer para.close();
                 // 空行也占一行高
                 if (segs.len == 0) para.leaf(.seg, " ");
@@ -637,4 +644,32 @@ test "代码块：每行一排、等宽 0.9 倍字号；复制按钮在右上角
     try testing.expectEqual(ui.Family.mono, arr.text_style[seg.index].family);
     try h.click(.{ .component = "button", .part = "root" });
     try testing.expectEqualStrings("const a = 1;\nconst b = 2;", g.core.copy_request.?);
+}
+
+test "代码块：横向滚动时短行的底色铺到最长的行；短代码的行铺满 pre；复制按钮留 md + control（3em）" {
+    const D = struct {
+        fn build(g: *Gui, _: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .width = .fill } });
+            defer col.end();
+            g.codeBlock("a\nconst long_name = some_function(first_argument, second_argument, third_argument);", .{ .highlight_lines = "1" });
+            g.codeBlock("x", .{ .copyable = false });
+        }
+    };
+    var g: Gui = .init(testing.allocator, &test_theme, &kit.zh_cn);
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 300, .height = 300 });
+    try h.frame();
+    const rows = try h.all(.{ .component = "code_block", .part = "line" });
+    const pres = try h.all(.{ .component = "code_block", .part = "pre" });
+    const lists = try h.all(.{ .component = "code_block", .part = "lines" });
+    // 第一块：两行一样宽，比视口宽（长行撑开），强调的短行底色跟着铺满
+    try testing.expectApproxEqAbs(rows[0].box.w, rows[1].box.w, 0.5);
+    try testing.expect(rows[0].box.w > pres[0].box.w);
+    try testing.expectEqual(ui.Color.fill, rows[0].node.props.look.background);
+    // 第二块：短代码的行宽是 pre 的内容宽
+    try testing.expectApproxEqAbs(pres[1].box.w, lists[1].box.w, 0.5);
+    try testing.expectApproxEqAbs(lists[1].box.w, rows[2].box.w, 0.5);
+    // 复制按钮留的位置：3 × 代码字号
+    try testing.expectEqual(@as(?f32, 3), pres[0].node.props.raw.padding_right_em);
 }
