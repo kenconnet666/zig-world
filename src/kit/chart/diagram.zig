@@ -30,7 +30,9 @@
 //!   拖到别的节点上得到 result.reconnected。有名字的端口（Node.ports）一直画在边上，从输出拖到输入。
 //! - 路由（routing）：straight 直线、orthogonal 绕开节点的正交折线、bezier 曲线（不画箭头）；算法和 layoutLayers 在 diagram_route.zig。
 //!
-//! 未做（记下）：泳道、按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出、连线的 Tab 聚焦、
+//! - 泳道（lanes）画在最底下；State 的 zoomIn / zoomOut / fitView / reveal 从画布外面操作视口。
+//!
+//! 未做（记下）：按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出、连线的 Tab 聚焦、
 //! 有名字的端口悬停提示名字。
 const std = @import("std");
 const ui = @import("ui");
@@ -53,6 +55,10 @@ pub const Part = enum {
     root,
     /// 随视口平移缩放的一层
     world,
+    /// 泳道（画在连线和节点下面的虚线分区）、其中一条、左边的泳道名
+    lanes,
+    lane,
+    lane_header,
     /// 一条连线（路径）
     edge,
     /// 连线终点的箭头
@@ -113,6 +119,32 @@ pub const Own = struct {
     connectable: ?bool = null,
     /// 没给 points 的连线怎么画
     routing: ?Routing = null,
+    /// 泳道（画在最底下、随视口平移缩放；适应画布时把整片泳道放进来）
+    lanes: ?Lanes = null,
+    /// 适应画布时还要放进来的范围（画布坐标 x、y、宽、高）
+    extent: ?[4]f32 = null,
+};
+
+/// 一条泳道：名字（岗位、部门、系统）和高（画布坐标；不写用 Lanes.lane_size）
+pub const Lane = struct { name: []const u8, size: ?f32 = null };
+
+/// 一组横向泳道（同对面 DiagramLanes）：从 (x, y) 往下排，左边一栏是泳道名；节点的纵坐标落在哪条泳道里由使用方排
+pub const Lanes = struct {
+    lanes: []const Lane,
+    /// 泳道的长度（含泳道名那一栏）
+    width: f32,
+    lane_size: f32 = 120,
+    x: f32 = 0,
+    y: f32 = 0,
+    /// 泳道名那一栏的宽
+    header: f32 = 88,
+
+    /// 整片泳道占的范围（x、y、宽、高）
+    pub fn extent(l: Lanes) [4]f32 {
+        var h: f32 = 0;
+        for (l.lanes) |lane| h += lane.size orelse l.lane_size;
+        return .{ l.x, l.y, l.width, h };
+    }
 };
 
 /// 没给 points 的连线的画法：straight 两个节点之间的直线；orthogonal 绕开节点的正交折线（同一条边上的几条线排开）；
@@ -131,6 +163,8 @@ pub const docs = .{
     .drag_mode = "拖动空白处：pan 平移（默认，滚轮缩放；可选择时按住 Shift 拖动是框选）；select 框选（滚轮平移、Shift 横向，Ctrl + 滚轮缩放）",
     .guides = "拖动时与别的节点的左、中、右（上、中、下）对齐就吸过去并画品牌色的虚线对齐线，默认 true",
     .connectable = "连线：悬停或选中的节点四条边上出现端口，从端口拖到另一个节点上松开得到 result.connected；选中的连线两端出现把手，拖到别的节点上得到 result.reconnected；节点的 link_target = false 时连不到它。Esc 取消",
+    .lanes = "泳道：虚线框出的一组横向分区，左边一栏是泳道名，不着底色；画在连线和节点下面、随视口平移缩放，适应画布时整片放进来",
+    .extent = "适应画布时还要放进来的范围（画布坐标 x、y、宽、高），和节点、连线的范围合在一起",
     .routing = "没给 points 的连线怎么画：straight 直线（默认，两端落在节点轮廓上）；orthogonal 绕开节点的正交折线，同一条边上的几条线排开，出、进的边可以用 Edge.from_side / to_side 指定；bezier 从两端沿边（端口）的朝向伸出去的曲线，不画箭头；拖动时相连的线实时重画",
     .guide_tolerance = "对齐线吸附的距离（屏幕逻辑像素，不随缩放变），默认 6",
     .selection_mode = "框选算哪些：full 整个框住才算（默认），partial 碰到就算；按住 Ctrl（select 时也可 Shift）框到的加进原来的选择",
@@ -162,6 +196,24 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .group },
         },
         .world = .{ .layout = .{ .position = .absolute }, .raw = .{ .left_pct = 0, .top_pct = 0, .width_px = 0, .height_px = 0 } },
+        // 泳道：虚线、不着底色（同对面 diagramLanesRecipe）；外框对面用 outline 不占位置，这边整体往外挪 1px，泳道的坐标和 extent 一致
+        .lanes = .{
+            .layout = .{ .position = .absolute, .direction = .column },
+            .look = .{ .radius = .{ .all = .md }, .border = .{ .width = .xs, .color = .border_strong, .dashed = .on } },
+            .input = .{ .passthrough = .on },
+            .raw = .{ .left_pct = 0, .top_pct = 0 },
+        },
+        .lane = .{
+            .layout = .{ .direction = .row, .shrink = .off, .width = .fill },
+            .look = .{ .border = .{ .width = .xs, .color = .border_strong, .dashed = .on, .sides = .bottom } },
+            .input = .{ .passthrough = .on },
+        },
+        .lane_header = .{
+            .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .shrink = .off, .padding = .{ .x = .xs } },
+            .look = .{ .foreground = .text_muted, .border = .{ .width = .xs, .color = .border_strong, .dashed = .on, .sides = .right } },
+            .text = .{ .weight = .medium, .@"align" = .center },
+            .input = .{ .passthrough = .on },
+        },
         .edge = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .edge_arrow = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .edge_text = .{
@@ -335,6 +387,9 @@ pub const State = struct {
     frames: std.AutoHashMapUnmanaged(u64, u64) = .empty,
     /// 正交路由的结果（不动时、拖动中各一份）：节点和连线没变就不重算
     route_cache: [2]RouteCache = .{ .{}, .{} },
+    /// 上一帧视口的大小（逻辑像素）和缩放范围：画布外的按钮缩放、定位时用
+    view_size: [2]f32 = .{ 0, 0 },
+    scale_range: [2]f32 = .{ 0.2, 2 },
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         for (&s.route_cache) |*c| c.deinit(gpa);
@@ -360,6 +415,41 @@ pub const State = struct {
     pub fn clearSelection(s: *State) void {
         s.nodes.clearRetainingCapacity();
         s.edges.clearRetainingCapacity();
+    }
+
+    // ─── 画布外面操作视口（同对面 useDiagram 的控制器）：工具栏的缩放按钮、“定位到” ───
+
+    /// 以视口中心放大一档（1.2 倍，不超过 max_scale）
+    pub fn zoomIn(s: *State) void {
+        zoomBy(s, step, s.view_size, s.scale_range[0], s.scale_range[1]);
+    }
+
+    pub fn zoomOut(s: *State) void {
+        zoomBy(s, 1.0 / step, s.view_size, s.scale_range[0], s.scale_range[1]);
+    }
+
+    pub fn canZoomIn(s: *const State) bool {
+        return s.scale < s.scale_range[1] - 1e-4;
+    }
+
+    pub fn canZoomOut(s: *const State) bool {
+        return s.scale > s.scale_range[0] + 1e-4;
+    }
+
+    /// 下一帧把全部内容放进视口
+    pub fn fitView(s: *State) void {
+        s.want_fit = true;
+    }
+
+    /// 平移到矩形（画布坐标 x、y、宽、高）看得见、四周留 padding（就近：只挪到刚好露出来，缩放不变；同对面 reveal）
+    pub fn reveal(s: *State, r: [4]f32, padding: f32) void {
+        for (0..2) |axis| {
+            const at = r[axis] * s.scale + if (axis == 0) s.x else s.y;
+            const size = r[axis + 2] * s.scale;
+            const room = s.view_size[axis];
+            const shift = if (at < padding) padding - at else if (at + size > room - padding) @max(room - padding - (at + size), padding - at) else 0;
+            if (axis == 0) s.x += shift else s.y += shift;
+        }
     }
 
     /// 以视口里的 (ox, oy) 为中心缩放到 next（那一点下的内容不动；同对面 zoomAround）
@@ -903,6 +993,14 @@ fn extentOf(nodes: []const Node, routes: []const Route) ?[4]f32 {
     return .{ lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1] };
 }
 
+/// 两个范围合在一起（x、y、宽、高）
+fn unionRect(a: ?[4]f32, b: [4]f32) [4]f32 {
+    const r = a orelse return b;
+    const x = @min(r[0], b[0]);
+    const y = @min(r[1], b[1]);
+    return .{ x, y, @max(r[0] + r[2], b[0] + b[2]) - x, @max(r[1] + r[3], b[1] + b[3]) - y };
+}
+
 /// 把内容放进视口并居中（同对面 fitTransform：不超过原大，再限制在 min～max）
 fn fit(s: *State, view: [2]f32, ext: [4]f32, lo: f32, hi: f32) void {
     const fits = struct {
@@ -1163,12 +1261,16 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
         }
     }.f;
     var result: Result = .{};
+    if (view[0] > 0) s.view_size = view;
+    s.scale_range = .{ lo, hi };
     const mode = m.routing orelse .straight;
     // 不动时每条连线的画法（点连线、框选、适应内容用；拖动中画的是下面按这一帧位置重算的）
     const resting = routeAll(g, mode, &s.route_cache[0], nodes, nodes, edges);
 
     // ─── 适应内容：fit_view 第一次有尺寸时、按钮和键盘 0 ───
-    const ext = extentOf(nodes, resting);
+    var ext = extentOf(nodes, resting);
+    if (m.extent) |e| ext = unionRect(ext, e);
+    if (m.lanes) |ln| ext = unionRect(ext, ln.extent());
     if (view[0] > 0) if (ext) |e| {
         if ((m.fit_view orelse false) and !s.fitted) {
             fit(s, view, e, lo, hi);
@@ -1428,6 +1530,21 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
     const world = el.childWith(.world, "", &.{ .raw = .{ .translate_px = .{ s.x, s.y }, .zoom = s.scale } });
     s.world_id = world.id();
     s.frames.clearRetainingCapacity();
+    // 泳道在最底下：一条一行，左边是泳道名；最后一条没有底边线（同对面 :last-child）
+    if (m.lanes) |ln| {
+        const le = ln.extent();
+        _ = g.core.key(0x1A4E5);
+        const box = world.childWith(.lanes, "", &.{ .raw = .{ .translate_px = .{ le[0] - 1, le[1] - 1 }, .width_px = le[2] + 2, .height_px = le[3] + 2 } });
+        for (ln.lanes, 0..) |lane, k| {
+            _ = g.core.key(0x1A4E_0000 + @as(u64, k));
+            var row_div: ui.KitDiv = .{ .raw = .{ .height_px = lane.size orelse ln.lane_size } };
+            if (k + 1 == ln.lanes.len) row_div.look.border.width = .none;
+            const row = box.childWith(.lane, "", &row_div);
+            row.leafWith(.lane_header, lane.name, &.{ .raw = .{ .width_px = ln.header } });
+            row.close();
+        }
+        box.close();
+    }
     // 连线：一条一个路径节点（铺在内容范围上），箭头另一个，文字在线走到一半的地方
     const dragging = if (s.drag) |dg| dg.moved else false;
     const routes = if (dragging) routeAll(g, mode, &s.route_cache[1], shown, nodes, edges) else resting;
@@ -1790,6 +1907,36 @@ test "画布：有名字的端口一直画在边上，bezier 连线接在端口�
         else => return error.TestUnexpectedResult,
     };
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "diagram", .part = "edge_arrow" }));
+}
+
+test "画布：泳道画在最底下，一条一行、左边是泳道名，最后一条没有底边线；适应画布时整片泳道放进来" {
+    const lanes = [_]Lane{ .{ .name = "申请人" }, .{ .name = "部门经理" }, .{ .name = "财务", .size = 140 } };
+    const D = struct {
+        nodes: [1]Node = .{.{ .id = 1, .x = 128, .y = 24, .width = 128, .height = 48 }},
+        view: State = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            var dg = g.diagram("报销", &d.nodes, &.{}, &d.view, .{ .fit_view = true, .height_px = 400, .lanes = .{ .lanes = &lanes, .width = 900, .lane_size = 96, .header = 80 } });
+            defer dg.end();
+            while (dg.next()) |_| {}
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.view.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 500 });
+    for (0..3) |_| try h.frame();
+    // 整片 900 × 332 放进 998 × 398 的视口（四周 48，不超过原大）：受高限制
+    try testing.expectApproxEqAbs(@as(f32, (398.0 - 96.0) / 332.0), d.view.scale, 1e-3);
+    const rows = try h.all(.{ .component = "diagram", .part = "lane" });
+    try testing.expectEqual(@as(usize, 3), rows.len);
+    try testing.expectApproxEqAbs(96 * d.view.scale, rows[0].box.h, 0.5);
+    try testing.expectApproxEqAbs(140 * d.view.scale, rows[2].box.h, 0.5);
+    try testing.expect(rows[2].node.props.look.border.width == .none);
+    const head = try h.get(.{ .component = "diagram", .part = "lane_header", .text = "部门经理" });
+    try testing.expectApproxEqAbs(80 * d.view.scale, head.box.w, 0.5);
+    // 泳道在节点下面（先建），按在泳道上是按在空白处
+    try testing.expect(rows[0].node.props.input.passthrough == .on);
 }
 
 test "画布：圆、菱形的连线端点落在轮廓上" {

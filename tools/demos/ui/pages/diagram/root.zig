@@ -1,5 +1,5 @@
 //! Diagram 画布页：章节顺序和示例内容同 vue-tsx-pro 文档站 /components/diagram（`zw ui diff diagram`）；
-//! 对面的泳道一节还没做；编辑一节没有撤销重做和导出。
+//! 编辑一节还没有撤销重做和导出。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
@@ -14,6 +14,7 @@ pub fn render(g: *kit.Gui) void {
         site.example(g, "选择与框选", "`selectable` 让节点与连线可以点选，按住 Shift / Ctrl 点击加选或取消；`drag_mode = .select` 时拖动空白处框选（滚轮平移、Ctrl + 滚轮缩放），`selection_mode = .partial` 碰到框就算；点空白处、Esc 清空，Ctrl+A 全选。选择存在 `State` 的 `nodes`、`edges` 里，外面也能改（侧栏的“清空”）；变了的那一帧 `result.selection_changed` 为真。节点按类型换图标与色调。", @import("selection.zig"));
         site.example(g, "编辑：拖动、连线", "`draggable` 拖动节点（选中的一起拖），`snap` 吸附网格，与别的节点对齐时画对齐线（`guides`），拖到视口边上自动平移，Esc 取消；松开后 `result.moved` 给出新位置，位置由自己的状态保存。`connectable` 时悬停的节点四边出现端口，从端口拖到另一个节点上松开得到 `result.connected`；选中连线后拖两端的把手改接（`result.reconnected`）。`routing = .orthogonal` 的线绕开节点、同一条边上的几条线排开。`d.minimap(.{})` 是小地图（整张图的缩略和当前视口的框，按或拖它把视口移过去，只是指针用户的便利、读屏不念）。聚焦的节点按方向键挪一格，按住 Shift 一次五格。", @import("editor.zig"));
         site.example(g, "节点图：有名字的端口、贝塞尔曲线", "节点数据的 `ports` 是有名字的端口（输入在左、输出在右，`color` 按数据类型区分），一直画在节点的边上；连线写 `from_port`、`to_port` 接在端口上，`routing = .bezier` 画成从端口沿边的朝向伸出的曲线、没有箭头。`connectable` 时从输出端口拖到别的节点的输入端口上连线，`result.connected` 带两端的端口名；这里一个输入只接一条（新的替换旧的）。节点是 `diagramPortNode`：标题栏下一行一个端口，`diagram_port_node.layout` 按同样的行高算出节点的高和端口的位置（编译期也能算）；`pn.body()` 之后是参数区，在里面拖数值不拖节点。", @import("node_graph.zig"));
+        site.example(g, "泳道与画布外的工具栏", "`lanes` 是虚线框出的一组横向泳道（左边一栏是泳道名、不着底色），画在连线和节点下面、随视口平移缩放，适应画布时整片放进来；节点落在哪条泳道由自己排。连线不给折线，`routing = .orthogonal` 自动走线，`from_side`、`to_side` 指定进出的边。画布外的按钮调 `State` 的 `zoomIn`、`zoomOut`、`fitView`（`canZoomIn`、`canZoomOut` 定按钮可不可用），“定位到”选一个节点就用 `reveal` 平移到看得见并选中它。", @import("lanes.zig"));
     }
     site.keyboard(g, "焦点在视口上时方向键平移、+ / − 缩放；可选择时 Tab 依次进到各个节点（按 nodes 的顺序）。", &.{
         .{ "Tab / Shift+Tab", "在视口、节点之间移动（可选择时）" },
