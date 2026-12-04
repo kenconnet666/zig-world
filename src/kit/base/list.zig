@@ -201,7 +201,8 @@ const testing = std.testing;
 test "列表：缩进 1.5em、文字再往里 xs、项间距 xs；嵌套的列表紧贴上一行；编号从 start 开始；图标列表不缩进、图标下移 0.2em" {
     const D = struct {
         fn build(g: *Gui, _: *@This()) void {
-            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .lg, .align_items = .start } });
+            // 文档站的外壳写了行高 normal（1.5，同网页的 body），对面量的数字是在它里面量的
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .lg, .align_items = .start }, .text = .{ .line_height = .normal } });
             defer col.end();
             {
                 var l = g.list(.{});
@@ -268,7 +269,7 @@ test "列表：缩进 1.5em、文字再往里 xs、项间距 xs；嵌套的列�
     const marks = try h.all(.{ .component = "list", .part = "marker_text" });
     try testing.expectEqualStrings("3.\u{a0}", marks[marks.len - 3].node.text);
     try testing.expectEqualStrings("1.\u{a0}", marks[marks.len - 1].node.text);
-    try testing.expectEqual(ui.Toggle.on, (try h.get(.{ .component = "list", .part = "marker" })).node.props.a11y.hidden);
+    try testing.expectEqual(ui.Switch.on, (try h.get(.{ .component = "list", .part = "marker" })).node.props.a11y.hidden);
     // 图标列表：sm 13px：图标 13、下移 2.6、文字在图标后 13 + 6.5（对面 333.5 - 314）
     const icons = try h.all(.{ .component = "icon" });
     try testing.expectEqual(@as(usize, 2), icons.len);
@@ -277,6 +278,8 @@ test "列表：缩进 1.5em、文字再往里 xs、项间距 xs；嵌套的列�
     try testing.expectApproxEqAbs(@as(f32, 13), icons[0].box.w, 0.6);
     const feature = try h.get(.{ .component = "text", .text = "不限项目" });
     try testing.expectApproxEqAbs(icons[0].box.x + 19.5, feature.box.x, 0.6);
-    const icon_row = try h.get(.{ .component = "list", .part = "item", .nth = 6 });
-    try testing.expectApproxEqAbs(icon_row.box.y + 2.6, icons[0].box.y, 0.6);
+    // 图标列表的第一项：前面有无序 4 项（含嵌套）、有序 2 项、倒序 3 项
+    const icon_row = try h.get(.{ .component = "list", .part = "item", .nth = 9 });
+    // 位置吸附到整像素，2.6 的下移量出来是 2 或 3
+    try testing.expectApproxEqAbs(icon_row.box.y + 2.6, icons[0].box.y, 1);
 }

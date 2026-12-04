@@ -987,6 +987,22 @@ test {
     _ = badge;
     _ = shape;
     _ = markdown;
+    // 这些文件以前没在这里引用：只有别的测试碰巧用到它们的函数时才编译它们的测试（list.zig 的测试因此坏了很久没人知道）
+    _ = text_field;
+    _ = virtual_list;
+    _ = property_grid;
+    _ = icon;
+    _ = spinner;
+    _ = heading;
+    _ = flex;
+    _ = separator;
+    _ = list;
+    _ = blockquote;
+    _ = abbr;
+    _ = choice;
+    _ = number_range_field;
+    _ = status_dot;
+    _ = lucide;
     _ = kbd;
     _ = code;
     _ = table;
