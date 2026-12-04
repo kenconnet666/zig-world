@@ -174,6 +174,8 @@ pub const kind_line = 3;
 pub const kind_band = 4;
 pub const kind_arc = 5;
 pub const kind_bitmap = 6;
+/// 背景模糊：渲染器画到它时先把已经画好的拷下来，它再按高斯模糊采样那张图（同 CSS backdrop-filter: blur）
+pub const kind_blur = 7;
 
 /// 交给渲染器的一份绘制列表（只读）
 pub const DrawList = struct {
@@ -397,6 +399,17 @@ pub const Canvas = struct {
 
     pub fn fillRect(c: *Canvas, r: Rect, color: Color, radius: f32) void {
         c.rect(r, .{ .fill = .{ .solid = color }, .radii = .all(radius) });
+    }
+
+    /// 背景模糊（同 CSS backdrop-filter: blur(radius)）：矩形（圆角）里画的是它下面已经画好的内容模糊后的样子。
+    /// radius 是局部单位（高斯的 σ，同 CSS blur() 的长度）；这个节点自己的底色要在它之后画
+    pub fn backdropBlur(c: *Canvas, r: Rect, radii: Radii, radius: f32) void {
+        if (radius <= 0 or r.isEmpty()) return;
+        const m = c.mapRect(r);
+        const max_r = @max(@min(m.width(), m.height()) * 0.5, 0);
+        var rr = radii.array();
+        for (&rr) |*x| x.* = std.math.clamp(x.* * c.scale, 0, max_r);
+        c.push(.{ .rect = m.toArray(), .clip = c.clip().toArray(), .color = .{ 1, 1, 1, 1 }, .radii = rr, .params = .{ radius * c.scale, 0, 0, 0 }, .info = .{ kind_blur, 0, 0, 0 } });
     }
 
     /// 从 origin（宿主局部坐标）扩大的圆，按宿主的圆角裁切（按下时的水波纹）

@@ -16,7 +16,8 @@ const Push = extern struct {
     words: u64,
     viewport: [2]f32,
     sampler: u32,
-    _pad: u32 = 0,
+    /// 背景模糊采样的那张拷贝在 bindless 表里的下标
+    backdrop: u32 = 0,
 };
 
 /// 只追加的常驻缓冲
@@ -65,6 +66,9 @@ pub const Renderer = struct {
     sampler_index: u32,
     /// 同步到哪一代路径库（代数变了就换新缓冲从头同步）
     outline_generation: u32 = 0,
+    color_format: gpu.vk.Format,
+    /// 背景模糊用的目标拷贝（和目标一样大，第一次用到时建、尺寸变了重建）
+    backdrop: ?struct { image: gpu.Image, index: u32 } = null,
 
     pub const Options = struct {
         /// 颜色附件格式（交换链是 B8G8R8A8_SRGB：着色器输出线性颜色）
@@ -84,7 +88,7 @@ pub const Renderer = struct {
         const sampler = try gpu.createSampler(dev, .{});
         errdefer dev.dvk.destroySampler(dev.device, sampler, null);
         const sampler_index = try dev.bindless.addSampler(sampler);
-        return .{ .pipeline = pipeline, .curves = curves, .words = words, .sampler = sampler, .sampler_index = sampler_index };
+        return .{ .pipeline = pipeline, .curves = curves, .words = words, .sampler = sampler, .sampler_index = sampler_index, .color_format = options.color_format };
     }
 
     /// 销毁（调用方保证 GPU 已空闲）
@@ -92,6 +96,10 @@ pub const Renderer = struct {
         r.pipeline.deinit(dev);
         r.curves.buffer.deinit(dev);
         r.words.buffer.deinit(dev);
+        if (r.backdrop) |*b| {
+            dev.bindless.release(.sampled_image, b.index);
+            b.image.deinit(dev);
+        }
         dev.bindless.release(.sampler, r.sampler_index);
         dev.dvk.destroySampler(dev.device, r.sampler, null);
         r.* = undefined;
@@ -114,11 +122,43 @@ pub const Renderer = struct {
         try r.curves.sync(dev, frames, f32, outlines.curves.items);
         try r.words.sync(dev, frames, u32, outlines.words.items);
         if (list.prims.len == 0) return;
-        const prims = frame.upload(list.prims);
-        if (prims == 0) return error.OutOfDeviceMemory;
         frame.bindPipeline(r.pipeline);
-        frame.pushConstants(Push{ .prims = prims, .curves = r.curves.buffer.address, .words = r.words.buffer.address, .viewport = list.size, .sampler = r.sampler_index });
-        frame.draw(6, @intCast(list.prims.len));
+        // 背景模糊：画到它之前先把已经画好的拷下来，它从拷贝采样；在它前后分段画
+        var start: usize = 0;
+        for (list.prims, 0..) |p, k| if (p.info[0] == canvas.kind_blur) {
+            try r.drawRange(frame, list.prims[start..k], list.size);
+            try r.snapshot(dev, frames, frame);
+            start = k;
+        };
+        try r.drawRange(frame, list.prims[start..], list.size);
+    }
+
+    fn drawRange(r: *Renderer, frame: *gpu.Frame, prims: []const canvas.Prim, size: [2]f32) gpu.Error!void {
+        if (prims.len == 0) return;
+        const address = frame.upload(prims);
+        if (address == 0) return error.OutOfDeviceMemory;
+        frame.pushConstants(Push{ .prims = address, .curves = r.curves.buffer.address, .words = r.words.buffer.address, .viewport = size, .sampler = r.sampler_index, .backdrop = if (r.backdrop) |b| b.index else 0 });
+        frame.draw(6, @intCast(prims.len));
+    }
+
+    /// 把目标到目前为止的内容拷进 backdrop（尺寸变了先换一张，旧的交给延迟销毁），再接着画
+    fn snapshot(r: *Renderer, dev: *gpu.Device, frames: *gpu.FrameLoop, frame: *gpu.Frame) gpu.Error!void {
+        const w = frame.extent.width;
+        const h = frame.extent.height;
+        if (r.backdrop) |b| if (b.image.extent.width != w or b.image.extent.height != h) {
+            frames.retire(dev, .{ .image = b.image });
+            frames.retire(dev, .{ .bindless_slot = .{ .binding = .sampled_image, .index = b.index } });
+            r.backdrop = null;
+        };
+        if (r.backdrop == null) {
+            var img = try gpu.Image.init(dev, .{ .width = w, .height = h, .format = r.color_format, .usage = .{ .transfer_dst = true, .sampled = true }, .name = "canvas backdrop" });
+            errdefer img.deinit(dev);
+            r.backdrop = .{ .image = img, .index = try dev.bindless.addSampledImage(img.view) };
+        }
+        frame.endRendering();
+        frame.copyTarget(r.backdrop.?.image.handle);
+        frame.resumeRendering();
+        frame.bindPipeline(r.pipeline);
     }
 
     /// 画整个画布（它自己的轮廓库 + 这一帧的图元）

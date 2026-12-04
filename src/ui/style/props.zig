@@ -412,6 +412,9 @@ pub const Raw = struct {
     /// 文字外面描一圈表面色（描边宽，逻辑像素；同 SVG 的 paint-order: stroke 加表面色的 stroke）：图表的标注压在线和带上也看得清。
     /// 只给单行的短标签用（画法是把字在八个方向上偏半个宽度先画一遍）
     text_halo_px: ?f32 = null,
+    /// 背景模糊（逻辑像素，同 CSS backdrop-filter: blur）：节点盒子（圆角）里先画它下面已经画好的内容模糊后的样子，再画自己的底色；
+    /// 加载遮罩下的内容用（每个模糊节点要拷一次目标，别大量用）
+    backdrop_blur_px: ?f32 = null,
     /// 棋盘格垫底（一格的边长，当前字号的倍数）：画在底色下面，颜色是主题的 fill 和 surface（同 vue-tsx-pro swatchStyles.checkerboard：
     /// repeating-conic-gradient 铺 0.5em 的图块，一格是 0.25em）。半透明的颜色叠在上面看得出来
     checker_em: ?f32 = null,

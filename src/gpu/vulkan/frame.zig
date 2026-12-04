@@ -454,6 +454,40 @@ pub const Frame = struct {
         f.rendering = false;
     }
 
+    /// 把到目前为止画好的内容拷进 dst（和目标一样大、一样的格式，要有 transfer_dst + sampled），拷完 dst 转成着色器可读；
+    /// 调用前先 endRendering，之后用 resumeRendering 接着画（背景模糊：模糊的是下面已经画好的部分）
+    pub fn copyTarget(f: *Frame, dst: vk.Image) void {
+        const d = f.dev.dvk;
+        imageBarrier(f.dev, f.cmd, f.image, .color_attachment_optimal, .transfer_src_optimal, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .copy = true }, .{ .transfer_read = true });
+        imageBarrier(f.dev, f.cmd, dst, .undefined, .transfer_dst_optimal, .{ .fragment_shader = true }, .{}, .{ .copy = true }, .{ .transfer_write = true });
+        const layers: vk.ImageSubresourceLayers = .{ .aspect_mask = .{ .color = true }, .mip_level = 0, .base_array_layer = 0, .layer_count = 1 };
+        const region: vk.ImageCopy = .{ .src_subresource = layers, .src_offset = .{ .x = 0, .y = 0, .z = 0 }, .dst_subresource = layers, .dst_offset = .{ .x = 0, .y = 0, .z = 0 }, .extent = .{ .width = f.extent.width, .height = f.extent.height, .depth = 1 } };
+        d.cmdCopyImage(f.cmd, f.image, .transfer_src_optimal, dst, .transfer_dst_optimal, 1, @ptrCast(&region));
+        imageBarrier(f.dev, f.cmd, dst, .transfer_dst_optimal, .shader_read_only_optimal, .{ .copy = true }, .{ .transfer_write = true }, .{ .fragment_shader = true }, .{ .shader_sampled_read = true });
+    }
+
+    /// copyTarget 之后接着往目标上画（保留已画的内容）；要重新绑管线
+    pub fn resumeRendering(f: *Frame) void {
+        const d = f.dev.dvk;
+        imageBarrier(f.dev, f.cmd, f.image, .transfer_src_optimal, .color_attachment_optimal, .{ .copy = true }, .{ .transfer_read = true }, .{ .color_attachment_output = true }, .{ .color_attachment_write = true, .color_attachment_read = true });
+        const color: vk.RenderingAttachmentInfo = .{
+            .image_view = f.view,
+            .image_layout = .color_attachment_optimal,
+            .resolve_mode = .{},
+            .resolve_image_layout = .undefined,
+            .load_op = .load,
+            .store_op = .store,
+            .clear_value = .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } },
+        };
+        const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = f.extent };
+        d.cmdBeginRendering(f.cmd, &.{ .render_area = area, .layer_count = 1, .view_mask = 0, .color_attachment_count = 1, .p_color_attachments = @ptrCast(&color) });
+        const viewport: vk.Viewport = .{ .x = 0, .y = 0, .width = @floatFromInt(f.extent.width), .height = @floatFromInt(f.extent.height), .min_depth = 0, .max_depth = 1 };
+        d.cmdSetViewport(f.cmd, 0, 1, @ptrCast(&viewport));
+        d.cmdSetScissor(f.cmd, 0, 1, @ptrCast(&area));
+        d.cmdBindDescriptorSets(f.cmd, .graphics, f.dev.pipeline_layout, 0, 1, @ptrCast(&f.dev.bindless.set), 0, null);
+        f.rendering = true;
+    }
+
     pub fn bindPipeline(f: *Frame, p: Pipeline) void {
         f.dev.dvk.cmdBindPipeline(f.cmd, .graphics, p.handle);
     }

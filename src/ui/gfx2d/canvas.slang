@@ -16,6 +16,7 @@ static const uint KIND_LINE = 3;
 static const uint KIND_BAND = 4;
 static const uint KIND_ARC = 5;
 static const uint KIND_BITMAP = 6;
+static const uint KIND_BLUR = 7;
 
 // 和 src/gfx2d/canvas.zig 的 Prim 一一对应，每个字段 16 字节对齐
 struct Prim
@@ -39,6 +40,7 @@ struct Push
     uint* words;    // 路径记录：条带表和曲线下标
     float2 viewport;
     uint sampler;   // 位图用的采样器（bindless 表里的下标）
+    uint backdrop;  // 背景模糊采样的目标拷贝（bindless 表里的下标）
 };
 
 [[vk::push_constant]] ConstantBuffer<Push> pc;
@@ -432,10 +434,35 @@ float fadeFactor(float4 f, float x)
 }
 
 // 一个图元在这个片元的颜色（线性预乘，还没乘渐隐遮罩）
+// 背景模糊：从渲染器拷下的目标（pc.backdrop）按高斯采样（σ 就是半径，同 CSS 的 blur()；取到 3σ，双线性取样隔一个像素取一次），
+// 按圆角矩形裁成不透明的一块
+float4 shadeBlur(Prim p, float2 px)
+{
+    float sigma = max(p.params.x, 0.5);
+    float2 texel = 1.0 / pc.viewport;
+    int n = min(int(ceil(sigma * 3.0)), 24);
+    float4 sum = float4(0.0);
+    float weights = 0.0;
+    for (int y = -n; y <= n; y += 2)
+        for (int x = -n; x <= n; x += 2)
+        {
+            float2 o = float2(x, y) + 0.5;
+            float w = exp(-dot(o, o) / (2.0 * sigma * sigma));
+            sum += w * textures[NonUniformResourceIndex(pc.backdrop)].SampleLevel(samplers[pc.sampler], (px + o) * texel, 0.0);
+            weights += w;
+        }
+    float4 blurred = sum / max(weights, 1e-6);
+    float2 lo = p.rect.xy;
+    float2 halfSize = (p.rect.zw - p.rect.xy) * 0.5;
+    float distance = sdRoundBox(px - lo - halfSize, halfSize, p.radii);
+    return float4(blurred.rgb, 1.0) * saturate(0.5 - distance);
+}
+
 float4 shade(VOut i, float2 emsPerPixel)
 {
     Prim p = pc.prims[i.id];
     if (p.info.x == KIND_BITMAP) return shadeBitmap(p,i.px);
+    if (p.info.x == KIND_BLUR) return shadeBlur(p, i.px);
     if (p.info.x == KIND_RECT)
         return shadeRect(p, i.px);
     if (p.info.x == KIND_SHADOW)

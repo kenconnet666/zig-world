@@ -462,6 +462,9 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             canvas.shadow(r, radii, color(colorOf(o, look.background, fg[i]), alpha[i]), blur * scale, 0);
         };
 
+        // 背景模糊：盒子里先画下面已画好的内容模糊后的样子（同 CSS backdrop-filter），底色再叠在上面
+        if (node.props.raw.backdrop_blur_px) |blur| if (blur > 0 and canvas.visible(r)) canvas.backdropBlur(r, radii, blur * scale);
+
         // 棋盘格垫在底色下面（半透明的颜色叠在上面看得出来）
         if (node.props.raw.checker_em) |cell| canvas.rect(r, .{ .fill = .{ .checker = .{
             .a = color(o.palette.get(.fill), alpha[i]),
