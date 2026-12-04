@@ -137,7 +137,7 @@ pub const Arranged = struct {
     pub const Arrow = struct { index: u32, side: floating.Side, offset: f32, size: f32 };
 
     /// 行内段落里一个文字孩子在一行里的那一块：x、宽含装饰的内边距（first / last 时）；top 是这块文字行框的顶
-    pub const Run = struct { x: f32, w: f32, top: f32, baseline: f32, start: u32, end: u32, first: bool, last: bool };
+    pub const Run = struct { x: f32, w: f32, top: f32, baseline: f32, start: u32, end: u32, first: bool, last: bool, ellipsis: bool = false };
 
     /// 节点 i 排出的文字块（不在行内段落里的文字没有）
     pub fn runsOf(r: *const Arranged, i: usize) []const Run {
@@ -334,6 +334,13 @@ const Tree = struct {
         const Bounds = struct { x0: f32 = std.math.inf(f32), y0: f32 = std.math.inf(f32), x1: f32 = -std.math.inf(f32), y1: f32 = -std.math.inf(f32) };
         const bounds = try tr.arena.alloc(Bounds, ii.items.len);
         @memset(bounds, .{});
+        // 多行截断掉的行里的盒子孩子不显示
+        const placed = try tr.arena.alloc(bool, ii.items.len);
+        @memset(placed, false);
+        for (pieces.items) |p| placed[p.item] = true;
+        for (ii.items, ii.owner, placed) |it, c, on| if (it == .box and !on) {
+            _ = try layout.computeHiddenLayout(tr, c);
+        };
         for (pieces.items) |p| switch (ii.items[p.item]) {
             .text => |tx| {
                 const b = &bounds[p.item];
@@ -822,7 +829,7 @@ fn inlineRuns(a: std.mem.Allocator, text: TextBackend, nodes: []const node_tree.
         if (items[p.item] != .text) continue;
         const c = kids[p.item];
         if (run_range[c][1] == 0) run_range[c] = .{ @intCast(runs.items.len), @intCast(runs.items.len) };
-        try runs.append(a, .{ .x = cx + p.x, .w = p.w, .top = cy + p.top, .baseline = cy + p.baseline, .start = p.start, .end = p.end, .first = p.first, .last = p.last });
+        try runs.append(a, .{ .x = cx + p.x, .w = p.w, .top = cy + p.top, .baseline = cy + p.baseline, .start = p.start, .end = p.end, .first = p.first, .last = p.last, .ellipsis = p.ellipsis });
         run_range[c][1] = @intCast(runs.items.len);
     }
 }

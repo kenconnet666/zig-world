@@ -57,7 +57,12 @@ pub const Piece = struct {
     /// 这一块是不是条目的开头 / 结尾（装饰的圆角、内边距只在这两端）
     first: bool,
     last: bool,
+    /// 段落多行截断后的最后一块：末尾画“…”（w 已经算上它）
+    ellipsis: bool = false,
 };
+
+/// 多行截断的省略号
+pub const ellipsis_utf8 = "…";
 
 pub const Result = struct { width: f32, height: f32, first_baseline: ?f32 };
 
@@ -282,15 +287,38 @@ pub fn flowLines(
 
     // 折行：按换行风格（段落自己的样式）定折行用的宽度，再贪心求出每一行的单位范围；对齐仍按原来的宽度
     const at_width = if (max_width) |mw| try wrapWidth(a, units.items, can_break, editable, mw, strut) else null;
-    const lines = try breakLines(a, units.items, can_break, editable, at_width);
+    const broken = try breakLines(a, units.items, can_break, editable, at_width);
 
-    // 各行的宽（不算行尾的空格）
-    const widths = try a.alloc(f32, lines.items.len);
+    // 多行截断（段落自己的 line_clamp）：只留前几行，最后一行末尾放“…”（放不下时从行尾往前去掉字素），
+    // 省略号用最后一个文字条目的样式（行尾是盒子时不画）
+    var lines = broken.items;
+    var ell_w: f32 = 0;
+    var ell_item: ?u32 = null;
+    if (!editable and strut.max_lines > 0 and lines.len > strut.max_lines) {
+        lines = lines[0..strut.max_lines];
+        const last = &lines[lines.len - 1];
+        const avail = max_width orelse std.math.inf(f32);
+        var e = last.end;
+        while (true) {
+            while (e > last.start and units.items[e - 1].cp == ' ') e -= 1;
+            const tail = if (e > last.start) units.items[e - 1].item else null;
+            ell_item = if (tail) |it| (if (items[it] == .text) it else null) else null;
+            ell_w = if (ell_item) |it| backend.width(ellipsis_utf8, items[it].text.style) else 0;
+            var w: f32 = 0;
+            for (units.items[last.start..e]) |x| w += x.w;
+            if (w + ell_w <= avail or e == last.start) break;
+            e -= 1;
+        }
+        last.end = e;
+    }
+
+    // 各行的宽（不算行尾的空格；截断的最后一行算上省略号）
+    const widths = try a.alloc(f32, lines.len);
     var widest: f32 = 0;
-    for (lines.items, widths) |ln, *w| {
+    for (lines, widths, 0..) |ln, *w, li| {
         var e = ln.end;
         while (!editable and e > ln.start and units.items[e - 1].cp == ' ') e -= 1;
-        w.* = 0;
+        w.* = if (ell_item != null and li == lines.len - 1) ell_w else 0;
         for (units.items[ln.start..e]) |x| w.* += x.w;
         widest = @max(widest, w.*);
     }
@@ -301,7 +329,7 @@ pub fn flowLines(
     const strut_h = strut.size * strut.line_height;
     var y: f32 = 0;
     var first_baseline: ?f32 = null;
-    for (lines.items, widths) |ln, lw| {
+    for (lines, widths, 0..) |ln, lw, li| {
         var above = strut_above;
         var below = strut_h - strut_above;
         for (units.items[ln.start..ln.end]) |u| switch (items[u.item]) {
@@ -363,6 +391,14 @@ pub fn flowLines(
                 try line_pieces.append(a, .{ .piece = piece, .level = level });
                 p = q;
             }
+            // 截断的最后一行：省略号接在逻辑顺序的最后一块后面
+            if (ell_item != null and li == lines.len - 1 and line_pieces.items.len > 0) {
+                const lp = &line_pieces.items[line_pieces.items.len - 1];
+                if (lp.piece.item == ell_item.?) {
+                    lp.piece.ellipsis = true;
+                    lp.piece.w += ell_w;
+                }
+            }
             if (mixed) bidi.reorderByLevel(LinePiece, line_pieces.items);
             var x = offset;
             for (line_pieces.items) |*lp| {
@@ -402,6 +438,26 @@ test "换行风格：pretty 不让最后一行只剩一个字，balance 各行�
     try std.testing.expectEqual(@as(usize, 2), lines.items.len);
     // 11 个字分成 6 + 5
     try std.testing.expectEqual(@as(u32, 18), lines.items[1].start);
+}
+
+test "段落多行截断：只留 max_lines 行、高度只算留下的；最后一行往前去掉字素放下“…”" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 定宽假字 10px：25 个字、宽 100 → 3 行；截成 2 行
+    const items = [_]Item{.{ .text = .{ .text = "一二三四五六七八九十一二三四五六七八九十一二三四五", .style = style(10) } }};
+    var strut = style(10);
+    const full = try flow(a, FixedText.backend, &items, strut, 100, .start, null);
+    strut.max_lines = 2;
+    var pieces: std.ArrayList(Piece) = .empty;
+    const r = try flow(a, FixedText.backend, &items, strut, 100, .start, &pieces);
+    try std.testing.expectApproxEqAbs(full.height * 2 / 3, r.height, 0.01);
+    try std.testing.expectEqual(@as(usize, 2), pieces.items.len);
+    // 第二行放不下 10 个字 + 省略号：去掉一个字，块宽含省略号不超过 100
+    const last = pieces.items[1];
+    try std.testing.expect(last.ellipsis);
+    try std.testing.expectEqual(@as(u32, 30 + 27), last.end);
+    try std.testing.expect(last.w <= 100);
 }
 
 test "上下标：基线按 shift 挪，不撑高所在的行" {

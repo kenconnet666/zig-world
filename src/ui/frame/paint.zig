@@ -266,6 +266,11 @@ fn paintRuns(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
         const x = run.x + (if (run.first) pad.left else 0);
         const w = run.w - (if (run.first) pad.left else 0) - (if (run.last) pad.right else 0);
         o.text.draw(canvas, node.text[run.start..run.end], .{ .x = x, .y = run.top, .w = std.math.floatMax(f32) / 4, .h = style.size * style.line_height }, style, text_color);
+        // 段落多行截断：最后一块的末尾是“…”（块宽已经算上）
+        if (run.ellipsis) {
+            const ew = o.text.width(inline_flow.ellipsis_utf8, style);
+            o.text.draw(canvas, inline_flow.ellipsis_utf8, .{ .x = x + w - ew, .y = run.top, .w = std.math.floatMax(f32) / 4, .h = style.size * style.line_height }, style, text_color);
+        }
         switch (look.decoration) {
             .underline, .dotted => decorationLine(canvas, look.decoration, .{ x, run.baseline + lm.descent * 0.5 }, w, @max(1, o.metrics.scale), text_color),
             .strikethrough => decorationLine(canvas, .strikethrough, .{ x, run.baseline - lm.ascent * 0.35 }, w, @max(1, o.metrics.scale), text_color),
