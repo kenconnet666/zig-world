@@ -26,9 +26,12 @@
 //! 和 vue-tsx-pro 的不同：节点和连线的标识是 u64（对面是字符串）；节点内容写在 next() 的作用域里（对面是渲染函数）；
 //! 视口状态由调用方存（State，对面是 useDiagram 的控制器）；选择在 State 里。
 //! - 小地图（`d.minimap(.{})`）：整张图的缩略和视口的框，按或拖把视口移过去。
+//! - 连线（connectable）：悬停或选中的节点四条边上出现端口，从端口拖到另一个节点上松开得到 result.connected；选中的连线两端出现把手，
+//!   拖到别的节点上得到 result.reconnected。有名字的端口（Node.ports）一直画在边上，从输出拖到输入。
+//! - 路由（routing）：straight 直线、orthogonal 绕开节点的正交折线、bezier 曲线（不画箭头）；算法和 layoutLayers 在 diagram_route.zig。
 //!
-//! 未做（记下）：连线与改接（connectable）、正交和贝塞尔路由、有名字的端口、泳道、
-//! 按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出。
+//! 未做（记下）：泳道、按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出、连线的 Tab 聚焦、
+//! 有名字的端口悬停提示名字。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
