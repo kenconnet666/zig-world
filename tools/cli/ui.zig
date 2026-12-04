@@ -936,11 +936,19 @@ fn diff(w: *std.Io.Writer, comptime prefix: []const u8, v: anytype, d: @TypeOf(v
         },
         .optional => if (v) |x| {
             const P = @TypeOf(x);
-            if (P == []const u8) try w.print("{s}=「{s}」 ", .{ prefix, x }) else try w.print("{s}={any} ", .{ prefix, x });
+            // 字段都有默认值的结构（渐变、光层）按字段展开：{any} 的空格会被当成属性之间的分隔
+            if (P == []const u8) try w.print("{s}=「{s}」 ", .{ prefix, x }) else if (comptime allDefaults(P)) try diff(w, prefix, x, P{}) else try w.print("{s}={any} ", .{ prefix, x });
         },
         .bool, .int, .float => if (v != d) try w.print("{s}={any} ", .{ prefix, v }),
         else => {},
     }
+}
+
+fn allDefaults(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct") return false;
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_types, info.field_attrs) |FT, attrs| if (attrs.defaultValue(FT) == null) return false;
+    return true;
 }
 
 test "查询：组件.部件:文字#第几个" {
