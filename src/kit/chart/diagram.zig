@@ -2088,6 +2088,11 @@ test "画布：框选（select 方式拖空白处，整个框住才算），点�
     for (0..2) |_| try h.frame();
     // 菱形的 DiagramNode 画轮廓路径（形状取自节点数据）；第二条连线是虚线
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "diagram_node", .part = "outline" }));
+    // 轮廓和节点框重合（连线接在框的四边中点，轮廓偏了就接不上）
+    const outline = try h.get(.{ .component = "diagram_node", .part = "outline" });
+    const diamond = try h.get(.{ .component = "diagram", .part = "node", .nth = 1 });
+    try testing.expectApproxEqAbs(diamond.box.x, outline.box.x, 0.5);
+    try testing.expectApproxEqAbs(diamond.box.w, outline.box.w, 0.5);
     const lines = try h.all(.{ .component = "diagram", .part = "edge" });
     try testing.expect(lines[0].node.shape.?.stroke.?.dash == null);
     try testing.expect(lines[1].node.shape.?.stroke.?.dash != null);
@@ -2224,7 +2229,8 @@ pub fn diagramNode(g: *Gui, o: Card.Props) void {
         const w = if (frame) |f| f.width else 0;
         const h = if (frame) |f| f.height else 0;
         el.patchRoot(&.{ .raw = .{ .padding_px = .{ 0, w / 4, 0, w / 4 } } });
-        const outline_box: ui.KitDiv = .{ .raw = .{ .translate_px = .{ -w / 4, 0 }, .width_px = w, .height_px = h } };
+        // 绝对定位的 left / top 按内边距盒算（同 CSS）：轮廓和节点框重合，不用再扣掉左边留的 1/4
+        const outline_box: ui.KitDiv = .{ .raw = .{ .width_px = w, .height_px = h } };
         // 正在进行：跟着轮廓的光晕（对面是 drop-shadow(0 0 3px 色调 60%)；这边用两层半透明的宽描边叠出向外变淡的一圈，自己定的）
         if (active) for ([_][2]f32{ .{ 8, 0.14 }, .{ 5, 0.26 } }, 0..) |layer, k| {
             const glow = g.core.arena().create(ui.Shape) catch @panic("OOM");
