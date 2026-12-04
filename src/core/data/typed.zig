@@ -547,20 +547,47 @@ fn isNamed(comptime T: type) bool {
 }
 
 /// `$defs` 里的名字：完整类型名，字母数字和 `.` 以外的字符换成 `_`（`$ref` 是 JSON Pointer，要避开 `/` 和 `~`）。
+/// `@typeName` 把长的泛型参数缩写成 `...`，不同的类型会同名（生成的 Schema 里 `$defs` 重复、`$ref` 指错）：
+/// 名字里有 `...` 时后面接上字段名和字段类型名的散列（字段一样的类型 Schema 也一样，同名无害）。
 fn defName(comptime T: type) []const u8 {
     // 每个类型的名称独立求值并复用，组件变多时不会把所有名称的分支都算在生成循环里。
-    return &struct {
-        const name = blk: {
+    return struct {
+        const name: []const u8 = blk: {
             const full = @typeName(T);
-            @setEvalBranchQuota(1000 + full.len * 2);
+            @setEvalBranchQuota(1000 + full.len * 8);
             var out: [full.len]u8 = undefined;
             for (full, 0..) |c, i| out[i] = switch (c) {
                 'a'...'z', 'A'...'Z', '0'...'9', '.', '_' => c,
                 else => '_',
             };
-            break :blk out;
+            const final = out;
+            if (std.mem.find(u8, full, "...") == null) break :blk &final;
+            const joined = final ++ std.fmt.comptimePrint("_{x}", .{shapeHash(T)}).*;
+            break :blk &joined;
         };
     }.name;
+}
+
+/// 类型的形状（字段名、字段类型名、枚举成员名）的散列：defName 区分缩写后同名的类型
+fn shapeHash(comptime T: type) u32 {
+    comptime {
+        // 散列每个字节都算分支：组件的定制类型字段多、类型名长
+        @setEvalBranchQuota(2_000_000);
+        var h = std.hash.Fnv1a_32.init();
+        switch (@typeInfo(T)) {
+            .@"struct" => |info| for (info.field_names, info.field_types) |n, FT| {
+                h.update(n);
+                h.update(@typeName(FT));
+            },
+            .@"union" => |info| for (info.field_names, info.field_types) |n, FT| {
+                h.update(n);
+                h.update(@typeName(FT));
+            },
+            .@"enum" => |info| for (info.field_names) |n| h.update(n),
+            else => {},
+        }
+        return h.final();
+    }
 }
 
 fn requiredFields(comptime info: std.lang.Type.Struct) []const []const u8 {
