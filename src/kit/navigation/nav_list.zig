@@ -402,7 +402,102 @@ fn revealCurrent(g: *Gui, el: ui.El(Item)) void {
     s.done = true;
 }
 
+// ───────────── NavMenu ─────────────
+
+/// 菜单树的一项：同 NavBar 的项（同一份菜单数据可以同时给顶部的 NavBar 和侧栏的 NavMenu），可以多层嵌套
+pub const MenuItem = @import("nav_bar.zig").Item;
+
+/// 顶层有子项的项怎么显示：section 带小标题、一直展开（默认）；group 可收起
+pub const TopLevel = enum { section, group };
+
+/// 数据驱动的侧边导航（同 vue-tsx-pro NavMenu）：菜单是一棵树（后端按角色返回、配置文件里写的），直接交给它，不用自己递归。
+/// 有 children 的项是一组：顶层的显示成小节（top_level = section）或可收起的分组（group），更深的都是分组（含当前页的自动展开）；
+/// 没有 children 的是链接。标了 group 、下面又没有能显示的项的目录不显示（后端返回的目录下没有这个用户能看的页面时自然消失）。
+/// 返回这一帧点了的链接（指向 items 里的那一项）。
+///
+///   if (g.navMenu("主菜单", &menu, .{})) |it| go(it);
+pub fn navMenu(g: *Gui, label: []const u8, items: []const MenuItem, o: struct { top_level: TopLevel = .section, nav: Props = .{} }) ?*const MenuItem {
+    const nav = navList(g, label, o.nav);
+    defer nav.end();
+    var picked: ?*const MenuItem = null;
+    for (items, 0..) |*it, i| {
+        _ = g.core.key(i);
+        if (menuNode(g, it, 0, o.top_level)) |p| picked = p;
+    }
+    return picked;
+}
+
+/// 这一项（或它的子孙）有没有能显示的页面：空目录不画
+fn menuVisible(it: MenuItem) bool {
+    if (!it.isGroup()) return true;
+    for (it.children) |c| if (menuVisible(c)) return true;
+    return false;
+}
+
+fn menuActive(it: MenuItem) bool {
+    if (it.current) return true;
+    for (it.children) |c| if (menuActive(c)) return true;
+    return false;
+}
+
+fn menuNode(g: *Gui, it: *const MenuItem, depth: u32, top: TopLevel) ?*const MenuItem {
+    if (!menuVisible(it.*)) return null;
+    if (!it.isGroup()) {
+        // 没有子项：链接
+        return if (navItem(g, it.label, .{ .icon = it.icon, .current = it.current, .disabled = it.disabled, .badge = if (it.badge > 0) it.badge else null }).clicked and !it.disabled) it else null;
+    }
+    var picked: ?*const MenuItem = null;
+    if (depth == 0 and top == .section) {
+        const s = navSection(g, it.label, .{ .icon = it.icon });
+        defer s.end();
+        for (it.children, 0..) |*c, i| {
+            _ = g.core.key(i);
+            if (menuNode(g, c, depth + 1, top)) |p| picked = p;
+        }
+    } else if (navGroup(g, it.label, .{ .icon = it.icon, .current = menuActive(it.*) })) |grp| {
+        defer grp.end();
+        for (it.children, 0..) |*c, i| {
+            _ = g.core.key(i);
+            if (menuNode(g, c, depth + 1, top)) |p| picked = p;
+        }
+    }
+    return picked;
+}
+
 // ───────────── 测试 ─────────────
+
+test "按菜单数据渲染：顶层有子项的是小节（或分组）、更深的是分组；空目录不显示；点链接返回它" {
+    const menu = [_]MenuItem{
+        .{ .label = "首页", .icon = &kit.lucide.house },
+        .{ .label = "降本管理", .children = &.{ .{ .label = "降本项目", .badge = 3, .current = true }, .{ .label = "台账" } } },
+        .{ .label = "系统", .children = &.{ .{ .label = "数据字典", .children = &.{.{ .label = "字典类型" }} } } },
+        .{ .label = "审批", .group = true },
+    };
+    const D = struct {
+        top: TopLevel = .section,
+        picked: ?[]const u8 = null,
+        fn build(g: *Gui, d: *@This()) void {
+            if (navMenu(g, "主菜单", &menu, .{ .top_level = d.top })) |it| d.picked = it.label;
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 600 });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "nav_section", .part = "root" }));
+    try testing.expect(h.find(.{ .component = "nav_section", .text = "审批" }) == null);
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "nav_group", .part = "root" }));
+    try h.frame();
+    try h.click(.{ .component = "nav_item", .part = "root", .text = "台账" });
+    try testing.expectEqualStrings("台账", d.picked.?);
+    // 顶层改成分组：含当前页的“降本管理”自动展开
+    d.top = .group;
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "nav_section", .part = "root" }));
+    try testing.expect(h.find(.{ .component = "nav_item", .text = "降本项目" }) != null);
+}
 
 const std = @import("std");
 const testing = std.testing;
