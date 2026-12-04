@@ -8,7 +8,10 @@
 //! `Ui.update(app, ctx)`、`Ui.deinit(app, ctx)`；可选 `Ui.parseArg(ctx, args, i) !bool`（应用自己的命令行参数），
 //! Ctx 有 `environ` 字段时宿主把进程的环境变量表给它。
 //! 宿主认的参数：`--capture x.bmp`（第 20 帧截图并退出）、`--seconds N`、`--theme x.jsonc`（热改：文件保存后下一帧生效，
-//! 写错了打印行列号、继续用原来的）、`--dark` / `--light`（不写时跟随系统）、`--borderless`、`--fixed-size`、`--hold x,y`。
+//! 写错了打印行列号、继续用原来的）、`--dark` / `--light`（不写时跟随系统）、`--fixed-size`、`--hold x,y`。
+//! 窗口边框一律自绘（用户 2026-12-04 定，将来别的平台也一样）：窗口不要系统标题栏，应用在界面里画标题栏（kit.titleBar），
+//! 把它的节点放进 ctx.chrome_root；宿主按它的排版把拖动区和最大化按钮交给平台（Window.setChrome），照 ctx.window_action 最小化 /
+//! 最大化 / 关闭。全屏时 ctx.borderless 是 false（不画标题栏）。
 //! 热重载（Options.hot）：界面代码编成 DLL，后台 `zig build <hot_step> --watch -fincremental`，改了源码自动换库、状态保留；
 //! 编译失败时界面上出横幅、继续用上一版。
 const std = @import("std");
@@ -153,7 +156,8 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     var seconds: ?f64 = null;
     var capture_path: ?[]const u8 = null;
     var theme_path: ?[]const u8 = null;
-    var borderless = false;
+    // 窗口边框一律自绘（见文件头）
+    const borderless = true;
     var resizable = true;
     // 主题：默认跟随系统（Windows 的默认应用模式），`--dark` / `--light` 固定；顶栏的主题切换会改它。给了主题文件时按文件
     var theme_choice: kit.ThemeChoice = .system;
@@ -163,7 +167,6 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--theme") and i + 1 < args.len) theme_path = args[i + 1];
         if (std.mem.eql(u8, arg, "--capture") and i + 1 < args.len) capture_path = args[i + 1];
-        if (std.mem.eql(u8, arg, "--borderless")) borderless = true;
         if (std.mem.eql(u8, arg, "--fixed-size")) resizable = false;
         if (std.mem.eql(u8, arg, "--dark")) theme_choice = .dark;
         if (std.mem.eql(u8, arg, "--light")) theme_choice = .light;

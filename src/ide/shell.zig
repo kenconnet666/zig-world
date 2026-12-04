@@ -34,6 +34,20 @@ pub const Shell = struct {
     side_width: f32 = 260,
     /// 要保存的文档（保存命令给的）：宿主取走、用编辑器的 contents 写盘、成功后清 dirty
     save_request: ?usize = null,
+    /// 窗口标题栏（宿主自绘窗口边框时画，用户 2026-12-04 定）：菜单放在标题栏里（同 VS Code）
+    window: Window = .{},
+
+    pub const Window = struct {
+        title: []const u8 = "zig-world",
+        icon: *const ui.Vector = &kit.lucide.box,
+        /// 宿主每帧填：要不要画标题栏（全屏时不画）、最大化了没有、能不能调大小
+        draw: bool = false,
+        maximized: bool = false,
+        resizable: bool = true,
+        /// 这一帧给宿主的：标题栏的节点（平台按它的拖动区、最大化按钮）、点了哪个窗口按钮
+        chrome_root: ?u32 = null,
+        action: ?kit.title_bar.Action = null,
+    };
 
     /// 取走要保存的文档
     pub fn takeSave(s: *Shell) ?*Document {
@@ -106,7 +120,7 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
 
     const root = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .height = .fill, .min_height = .none } });
     defer root.end();
-    menuBar(g, cmds);
+    topBar(g, s, cmds);
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .align_items = .stretch } });
         defer row.end();
@@ -136,10 +150,25 @@ fn firstOf(reg: *const Registry, loc: reg_mod.Location) ?[]const u8 {
     return null;
 }
 
-/// 菜单栏：命令按 group 分组，组按第一次出现的顺序；没有 group 的只在命令面板里
-fn menuBar(g: *kit.Gui, cmds: kit.command.Commands) void {
-    const bar = g.toolbar("菜单栏", .{ .docked = .top, .variant = .surface, .size = .sm, .gap = .none });
-    defer bar.end();
+/// 顶上一行：宿主自绘窗口边框时是标题栏（图标、菜单、标题和拖动区、窗口按钮），否则（全屏、无头测试）只是菜单栏
+fn topBar(g: *kit.Gui, s: *Shell, cmds: kit.command.Commands) void {
+    s.window.chrome_root = null;
+    s.window.action = null;
+    if (!s.window.draw) {
+        const bar = g.toolbar("菜单栏", .{ .docked = .top, .variant = .surface, .size = .sm, .gap = .none });
+        defer bar.end();
+        menus(g, cmds);
+        return;
+    }
+    var bar = g.key("window").titleBar(s.window.title, .{ .icon = s.window.icon, .maximized = s.window.maximized, .resizable = s.window.resizable, .leading = true });
+    s.window.chrome_root = bar.root.index;
+    menus(g, cmds);
+    bar.leadEnd();
+    s.window.action = bar.end();
+}
+
+/// 菜单：命令按 group 分组，组按第一次出现的顺序；没有 group 的只在命令面板里
+fn menus(g: *kit.Gui, cmds: kit.command.Commands) void {
     var seen: [16][]const u8 = undefined;
     var n: usize = 0;
     outer: for (cmds.list) |c| {

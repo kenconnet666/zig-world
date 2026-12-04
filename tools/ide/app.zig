@@ -99,7 +99,14 @@ pub fn update(app: *App, ctx: *Ctx) void {
         shell.docs.items[shell.active].goto = req.at;
     }
     if (shell.takeSave()) |doc| save(reg, doc);
+    // 标题栏自绘：宿主给窗口状态，外壳画好后把标题栏的节点和窗口操作交回去
+    shell.window.title = "zig-world ide";
+    shell.window.draw = ctx.borderless;
+    shell.window.maximized = ctx.maximized;
+    shell.window.resizable = ctx.resizable;
     ide.shell(g, reg, shell);
+    ctx.chrome_root = shell.window.chrome_root;
+    ctx.window_action = shell.window.action;
 }
 
 /// 把文档用它的编辑器给的内容写回磁盘，成功后清 dirty

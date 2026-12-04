@@ -110,7 +110,9 @@ pub const WindowOptions = struct {
     visible: bool = true,
     /// 窗口背景色（sRGB）：图形后端第一次呈现之前和改大小时露出的部分显示它，设成界面底色就不会先闪白
     background: [3]u8 = .{ 0, 0, 0 },
-    /// 系统的标题栏和边框；关掉是无边框窗口（标题栏由界面画，拖动区域经 `setChrome` 告诉系统）
+    /// 系统的标题栏和边框；关掉是无边框窗口（标题栏由界面画，拖动区域经 `setChrome` 告诉系统）。
+    /// 桌面宿主（src/host）一律关掉、自绘标题栏（用户 2026-12-04 定）：每个平台的实现都要支持无边框 + setChrome
+    /// （拖动区、最大化按钮位置、边缘调大小）和 minimize / toggleMaximize / requestClose；系统标题栏只留给工具和测试。
     decorations: bool = true,
     /// 整个窗口左上角的屏幕位置（物理像素）；null 让系统挑
     position: ?[2]i32 = null,

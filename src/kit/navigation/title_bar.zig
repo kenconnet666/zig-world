@@ -1,11 +1,21 @@
-//! 桌面窗口标题栏。调用方在 titleBar 和 end 之间放自己的按钮或输入框，end 返回窗口操作。
-//! 真窗口把 root.index 的排版经 ui.windowChrome 交给 Window.setChrome；键盘和读屏复用 IconButton。
+//! 桌面窗口标题栏（宿主一律自绘窗口边框，用户 2026-12-04 定）。调用方在 titleBar 和 end 之间放自己的按钮或输入框（在窗口按钮左边），
+//! end 返回窗口操作。`leading = true` 时先放在图标后面的一段（IDE 的菜单，同 VS Code），`bar.leadEnd()` 之后是标题和拖动区：
+//!
+//!   var bar = g.titleBar("zig-world ide", .{ .icon = &kit.lucide.box, .leading = true });
+//!   ...菜单按钮...
+//!   bar.leadEnd();
+//!   ...右边的工具...
+//!   ctx.window_action = bar.end();
+//!
+//! 真窗口把 root.index 的排版经 ui.windowChrome 交给 Window.setChrome（拖动区、最大化按钮的位置，平台无关）；键盘和读屏复用 IconButton。
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const button = @import("../base/button.zig");
 
 pub const Part = enum {
     root,
+    /// leading 时图标后面那一段（菜单）
+    lead,
     drag,
     icon,
     title,
@@ -21,9 +31,12 @@ pub const Own = struct {
     icon: ?*const ui.Vector = null,
     maximized: ?bool = null,
     resizable: ?bool = null,
+    /// 图标后面先留一段给调用方（菜单），`bar.leadEnd()` 之后是标题
+    leading: ?bool = null,
 };
 pub const docs = .{
     .icon = "标题前的装饰图标",
+    .leading = "图标后面先留一段给调用方放菜单（同 VS Code），调 bar.leadEnd() 之后是标题和拖动区",
     .maximized = "当前窗口最大化时显示还原图标和名称",
     .resizable = "能否调整窗口大小，默认可以；固定尺寸时禁用最大化",
 };
@@ -48,6 +61,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{
         .raw = .{ .width_px = 0 },
         .input = .{ .window = .drag },
     },
+    .lead = .{ .layout = .{ .direction = .row, .align_items = .center, .height = .fill, .shrink = .off, .padding = .{ .left = .sm } }, .input = .{ .window = .none } },
     .icon = kit.icon.box,
     .title = .{ .text = .{ .weight = .medium }, .look = .{ .foreground = .text } },
     .controls = .{ .layout = .{ .direction = .row, .height = .fill, .align_items = .center, .min_width = .none, .overflow = .clip }, .input = .{ .window = .none } },
@@ -70,11 +84,27 @@ const Self = @This();
 pub const Bar = struct {
     g: *kit.Gui,
     root: ui.El(Self),
-    controls: ui.El(Self),
+    controls: ui.El(Self) = undefined,
     maximized: bool,
     resizable: bool,
+    title: []const u8,
+    /// leading 时开着的图标后面那一段（leadEnd 之前）
+    lead: ?ui.El(Self) = null,
 
-    pub fn end(bar: Bar) ?Action {
+    /// 结束图标后面那一段：接着是标题和拖动区，之后放的在窗口按钮左边
+    pub fn leadEnd(bar: *Bar) void {
+        const lead = bar.lead orelse return;
+        lead.close();
+        bar.lead = null;
+        const drag = bar.root.child(.drag, "");
+        drag.leaf(.title, bar.title);
+        drag.close();
+        bar.controls = bar.root.child(.controls, "");
+    }
+
+    pub fn end(bar_in: Bar) ?Action {
+        var bar = bar_in;
+        bar.leadEnd();
         bar.controls.close();
         defer bar.root.close();
         const g = bar.g;
@@ -94,11 +124,21 @@ pub fn titleBar(g: *kit.Gui, title: []const u8, o: Props) Bar {
     const m = g.resolve(@This(), o);
     const el = g.open(@This(), title, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     el.patchRoot(&.{ .a11y = .{ .label = title } });
+    const bar: Bar = .{ .g = g, .root = el, .maximized = m.maximized orelse false, .resizable = m.resizable orelse true, .title = title };
+    if (m.leading orelse false) {
+        const lead = el.child(.lead, "");
+        if (m.icon) |v| lead.vectorLeaf(.icon, v, &.{ .layout = .{ .margin = .{ .right = .sm } } });
+        var out = bar;
+        out.lead = lead;
+        return out;
+    }
     const drag = el.child(.drag, "");
     if (m.icon) |v| drag.vectorLeaf(.icon, v, null);
     drag.leaf(.title, title);
     drag.close();
-    return .{ .g = g, .root = el, .controls = el.child(.controls, ""), .maximized = m.maximized orelse false, .resizable = m.resizable orelse true };
+    var out = bar;
+    out.controls = el.child(.controls, "");
+    return out;
 }
 
 test "标题栏：拖动区避开工具按钮和窗口按钮，缩放后按物理像素命中，切换名称保持焦点" {
