@@ -124,7 +124,7 @@ const Ctx = struct {
         const path = c.a.alloc(Seg, e.path.len + 1) catch @panic("OOM");
         path[0] = seg;
         @memcpy(path[1..], e.path);
-        return .{ .path = path, .update = e.update };
+        return .{ .path = path, .update = e.update, .phase = e.phase };
     }
 
 };
@@ -204,14 +204,16 @@ fn rows(c: Ctx, parent: ui.El(Self), fields: []const Field, object: Value) ?Edit
     return out;
 }
 
-/// 一个数的编辑器：相对的输入（`+=1`）交成运算（多选时每个对象按自己的值算），integer 时取整
-fn numberEditor(c: Ctx, current: Value, name: []const u8, t: Type.Number, compact: bool) ?Update {
+/// 一个数的编辑器：相对的输入（`+=1`）交成运算（多选时每个对象按自己的值算），integer 时取整。
+/// 按住左右拖微调：拖动中的修改是 live，松手时交一个 commit（路径为空，相对这个值）
+fn numberEditor(c: Ctx, current: Value, name: []const u8, t: Type.Number, compact: bool) ?Edit {
     const g = c.g;
     const original: ?f64 = if (current == .number) current.number else null;
     var v = original;
     var rel: ?number.Relative = null;
-    _ = g.numberField(name, &v, .{
+    const r = g.numberField(name, &v, .{
         .size = .sm,
+        .scrub = true,
         .stepper = !compact,
         .grouping = false,
         .decimals = c.decimals,
@@ -225,8 +227,10 @@ fn numberEditor(c: Ctx, current: Value, name: []const u8, t: Type.Number, compac
         .readonly = c.readonly,
         .layout = .{ .width = .fill, .min_width = .none },
     });
-    if (rel) |r| return .{ .relative = .{ .op = r, .integer = t.integer } };
-    if (v) |x| if (original == null or original.? != x) return .{ .set = .{ .number = if (t.integer) @round(x) else x } };
+    if (rel) |op| return .{ .path = &.{}, .update = .{ .relative = .{ .op = op, .integer = t.integer } } };
+    if (v) |x| if (original == null or original.? != x) return .{ .path = &.{}, .update = .{ .set = .{ .number = if (t.integer) @round(x) else x } }, .phase = if (r.dragging) .live else .commit };
+    // 拖完松手：值在拖动中已经写进去了，再交一次 commit，调用方在这里记一步
+    if (r.committed) if (original) |x| return .{ .path = &.{}, .update = .{ .set = .{ .number = x } } };
     return null;
 }
 
@@ -268,7 +272,7 @@ fn editValue(c: Ctx, parent: ui.El(Self), t: Type, value: Value, label: []const 
         return null;
     }
     switch (t) {
-        .number => |n| return here(numberEditor(c, value, label, n, false)),
+        .number => |n| return numberEditor(c, value, label, n, false),
         .bool => {
             const row_el = parent.child(.value, "");
             defer row_el.close();
@@ -308,7 +312,7 @@ fn editValue(c: Ctx, parent: ui.El(Self), t: Type, value: Value, label: []const 
                 defer cell.close();
                 const u = numberEditor(c, if (mixed) .mixed else value.at(i), name, .{ .step = v.step, .unit = v.unit }, true);
                 if (out == null) if (u) |x| {
-                    out = c.under(.{ .index = i }, .{ .path = &.{}, .update = x });
+                    out = c.under(.{ .index = i }, x);
                 };
             }
             return out;
@@ -327,7 +331,7 @@ fn editValue(c: Ctx, parent: ui.El(Self), t: Type, value: Value, label: []const 
             if (col.alpha) {
                 _ = g.core.key(0xA1FA);
                 if (numberEditor(c, if (mixed) .mixed else value.at(3), g.core.fmt("{s} A", .{label}), .{ .min = 0, .max = 1, .step = 0.01 }, false)) |u| {
-                    if (out == null) out = c.under(.{ .index = 3 }, .{ .path = &.{}, .update = u });
+                    if (out == null) out = c.under(.{ .index = 3 }, u);
                 }
             }
             return out;
@@ -477,6 +481,57 @@ const Inspector = struct {
         }
     }
 };
+
+test "属性面板：按住数左右拖是 live 修改（照常套用），松手交一个 commit；接上撤销只记一步，撤销回到拖之前" {
+    const D = struct {
+        inner: Inspector = .{},
+        history: ?kit.History(Value) = null,
+        lives: u32 = 0,
+        commits: u32 = 0,
+        fn same(a: Value, b: Value) bool {
+            return a.eql(b);
+        }
+        fn build(g: *Gui, d: *@This()) void {
+            if (d.history == null) d.history = kit.History(Value).init(testing.allocator, d.inner.value, .{ .eql = same }) catch unreachable;
+            const e = g.propertyGrid("灯光", &light_fields, d.inner.value, .{ .raw = .{ .width_px = 360 } }) orelse return;
+            d.inner.value = property.apply(d.inner.arena.allocator(), d.inner.value, e.path, e.update) catch unreachable;
+            switch (e.phase) {
+                .live => d.lives += 1,
+                .commit => {
+                    d.commits += 1;
+                    d.history.?.commit(d.inner.value, "改位置", .{ .now = g.input().time }) catch unreachable;
+                },
+            }
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.inner.arena.deinit();
+    defer if (d.history) |*hh| hh.deinit();
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 600 });
+    for (0..2) |_| try h.frame();
+    // 拖“位置 X”：每 4px 一个 step（0.1），右移 20px 是 +0.5
+    const x = try h.get(.{ .component = "number_field", .part = "input", .text = "1" });
+    h.pointer.x, h.pointer.y = x.center();
+    h.pointer.down = true;
+    try h.frame();
+    for (1..5) |i| {
+        h.pointer.x += 5;
+        _ = i;
+        try h.frame();
+    }
+    try testing.expect(d.lives >= 2);
+    try testing.expectEqual(@as(u32, 0), d.commits);
+    try testing.expectApproxEqAbs(@as(f64, 1.5), d.inner.value.get("position").at(0).number, 1e-9);
+    h.pointer.down = false;
+    try h.frame();
+    try testing.expectEqual(@as(u32, 1), d.commits);
+    try testing.expectEqual(@as(usize, 1), d.history.?.current);
+    // 撤销：回到拖之前
+    d.inner.value = d.history.?.undo().?;
+    try testing.expectApproxEqAbs(@as(f64, 1), d.inner.value.get("position").at(0).number, 1e-9);
+}
 
 test "属性面板：名字占 35%、没写的是次要色、必填没设的危险色带 *；复合值名字一行内容缩进；改数、选枚举、加上可选对象、可空设值与清空都交出路径修改" {
     var g = kit.testGui();

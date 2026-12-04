@@ -199,10 +199,15 @@ pub const Update = union(enum) {
     }
 };
 
+/// 修改的阶段（同对面 PropertyGrid 的 Begin / Update / Commit）：live 是拖动中的（数的拖动微调），调用方照常套用、不记撤销；
+/// commit 是一次修改完成，记一步。拖动松手时交一个 commit（值和最后一个 live 一样），第一个 live 就是 Begin
+pub const Phase = enum { live, commit };
+
 /// 一次修改：相对面板的值的路径和更新
 pub const Edit = struct {
     path: []const Seg,
     update: Update,
+    phase: Phase = .commit,
 };
 
 /// 不改原值，把 root 里 path 上的值按 update 更新，返回新的根（同对面 setPropertyPath）：更新成 absent 时去掉这个键；

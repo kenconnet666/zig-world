@@ -17,7 +17,8 @@
 //!
 //! 和 vue-tsx-pro 的不同：值是整数或浮点（对面还有 bigint 和 decimal.js 的精确运算）；格式不是 Intl.NumberFormat，
 //! 是 decimals / min_decimals / grouping / percent / scale / unit 几个选项；相对输入的运算经 `relative` 交出（对面是 onRelative 回调）。
-//! 未做（记下）：精确小数和大整数、表单提交（name）、拖标签改值（属性面板的 scrub）、按语言切换小数点。
+//! 拖动微调（scrub）期间返回值的 dragging 为真、松手那一帧 committed：属性面板拿它分出 live / commit，撤销只记一步。
+//! 未做（记下）：精确小数和大整数、表单提交（name）、按语言切换小数点。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -489,6 +490,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
             if (s.scrubbing) if (s.scrub_from) |v0| {
                 const k = @round(dx / 4) * (if (in.shift) step * 10 else step);
                 put(value, snap(v0 + k, step, m.min, m.max));
+                r.dragging = true;
             };
         } else if (s.scrub_from != null) {
             if (s.scrubbing) r.committed = true else g.core.requestFocus(s.editor.input);

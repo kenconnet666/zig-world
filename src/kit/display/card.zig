@@ -456,3 +456,32 @@ test "卡片效果：spotlight 的光和边框光跟着指针、离开淡出；b
     try t.expectApproxEqAbs(@as(f32, 1.02), tilt.scale.?, 1e-3);
     try t.expect(tilt.light != null);
 }
+
+test "卡片效果：画出来有流光（沿边框的光带，只在外边一圈）" {
+    const D = struct {
+        fn build(g: *Gui, _: *@This()) void {
+            var c = g.card(.{ .title = "企业版", .extra = true, .effect = .beam });
+            defer c.end();
+            {
+                const x = c.extra();
+                defer x.end();
+                _ = g.badge("推荐", .{});
+            }
+            _ = g.text("正文", .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var canvas: ui.gfx2d.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    const palette = ui.light_palette;
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 300, .paint = .{ .canvas = &canvas, .palette = &palette } });
+    try h.frame();
+    try h.frame();
+    var beams: usize = 0;
+    for (canvas.prims.items) |p| if (p.info[2] == 6 and p.info[1] == 4) {
+        beams += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 1), beams);
+}

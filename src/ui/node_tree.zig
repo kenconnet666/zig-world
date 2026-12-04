@@ -397,6 +397,8 @@ pub const Response = struct {
     pressed: bool = false,
     changed: bool = false,
     committed: bool = false,
+    /// 正拖着改值（数字框的拖动微调）：这几帧的 changed 是过程中的，松手那一帧 committed（撤销只记那一步）
+    dragging: bool = false,
 };
 
 pub const Core = struct {

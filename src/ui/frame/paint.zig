@@ -1364,6 +1364,46 @@ test "进入效果：第一次画到时看不见，200 ms 里淡入并从 96% �
     try tst.expect(!c.motion.animating);
 }
 
+test "光层：在子树后面画、不被自己的裁剪裁掉；径向光斑按百分比和大小算中心和半径，流光只画外边一圈" {
+    const gpa = std.testing.allocator;
+    var c: Core = .init(gpa);
+    defer c.deinit();
+    var canvas: gfx2d.Canvas = .init(gpa);
+    defer canvas.deinit();
+    const m: values.Metrics = .{};
+    const backend = FixedText.backend;
+    c.beginFrame(.{});
+    const p: TestHover.Props = .{ .layout = .{ .overflow = .clip }, .raw = .{
+        .width_px = 100,
+        .height_px = 50,
+        .light = .{ .color = .accent, .x_pct = 25, .y_pct = 50, .size_em = 2, .stop = 0.5 },
+        .light_top = .{ .kind = .beam, .color = .accent, .head_color = .chart5, .ring_px = 4, .head = 0.25, .length_px = 80 },
+    } };
+    const el = c.open(TestHover, "lit", &p, c.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+    const kid: TestHover.Props = .{ .look = .{ .background = .danger } };
+    c.open(TestHover, "kid", &kid, c.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{})).close();
+    el.close();
+    c.endFrame();
+    const r = try arrange_mod.arrange(&c, .{ .width = 200, .height = 200 }, &m, backend);
+    canvas.begin(200, 200);
+    try paint(&c, r, &canvas, .{ .metrics = &m, .text = backend, .now = 10 });
+    const prims = canvas.prims.items;
+    const tst = std.testing;
+    // 底色、孩子、径向、流光：光在孩子后面，裁剪是父级的（整张画布）而不是卡片自己的内边距盒
+    try tst.expect(prims.len >= 4);
+    const radial = prims[prims.len - 2];
+    const beam = prims[prims.len - 1];
+    try tst.expectEqual(@as(u32, 5), radial.info[2]);
+    try tst.expectEqual(@as(u32, 6), beam.info[2]);
+    try tst.expectEqual(@as(u32, 4), beam.info[1]);
+    try tst.expectApproxEqAbs(@as(f32, 4), beam.params[0], 0.01);
+    try tst.expectApproxEqAbs(@as(f32, 0.25), beam.params[2], 1e-4);
+    // 径向：中心在左起 25%、竖直居中（相对矩形左上角），半径 = 2em × 0.5
+    try tst.expectApproxEqAbs(@as(f32, 25), radial.params[2], 0.01);
+    try tst.expectApproxEqAbs(@as(f32, 25), radial.params[3], 0.01);
+    try tst.expect(radial.clip[2] >= 200);
+}
+
 test "波纹：按住时从按下处画出一圈（文字色 22%），半径随时间变大；松开后淡出消失" {
     const gpa = std.testing.allocator;
     var c: Core = .init(gpa);

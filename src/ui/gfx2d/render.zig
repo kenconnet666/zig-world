@@ -497,6 +497,39 @@ test "实机：横向渐隐遮罩——两端按距离线性淡出，中间不�
     try t.expectEqual(255, red(&cap, 5, 40));
 }
 
+test "实机：径向渐变从中心到半径变透明；只画外边一圈；流光只在头部后面一段、沿周长走" {
+    var h: Harness = undefined;
+    try h.init("Light verification", 220, 80);
+    defer h.deinit();
+    var c: canvas.Canvas = .init(std.testing.allocator);
+    defer c.deinit();
+    h.begin(&c);
+    // 径向：中心 (30, 30)，半径 20
+    c.rect(.xywh(0, 0, 60, 60), .{ .fill = .{ .radial = .{ .from = Color.white, .to = .transparent, .center = .{ 30, 30 }, .radius = 20 } } });
+    // 只画外边 4 像素的一圈
+    c.rect(.xywh(70, 0, 60, 60), .{ .fill = .{ .solid = Color.white }, .ring = 4 });
+    // 流光：头在顶边中点（head 0），往后（逆时针，顶边左半）60 像素
+    c.rect(.xywh(140, 0, 80, 60), .{ .fill = .{ .beam = .{ .head_color = Color.white, .color = Color.white, .head = 0, .length = 60 } }, .ring = 4 });
+    var cap = try h.render(&c);
+    defer cap.deinit(std.testing.allocator);
+    const t = std.testing;
+    const red = struct {
+        fn f(k: *const gpu.Capture, x: u32, y: u32) u8 {
+            return k.rgba(x, y)[0];
+        }
+    }.f;
+    try t.expect(red(&cap, 30, 30) > 240);
+    try t.expect(red(&cap, 30, 40) > 40 and red(&cap, 30, 40) < red(&cap, 30, 32));
+    try t.expectEqual(0, red(&cap, 30, 55));
+    try t.expect(red(&cap, 72, 30) > 240 and red(&cap, 100, 2) > 240);
+    try t.expectEqual(0, red(&cap, 100, 30));
+    // 流光：顶边中点左边亮、右边和底边没有，里面没有
+    try t.expect(red(&cap, 175, 2) > 200);
+    try t.expectEqual(0, red(&cap, 185, 2));
+    try t.expectEqual(0, red(&cap, 180, 58));
+    try t.expectEqual(0, red(&cap, 180, 30));
+}
+
 test "实机：位图的裁切、留白、原尺寸、圆角、旋转和透明插值" {
     var h: Harness = undefined;
     try h.init("Bitmap verification", 180, 140);

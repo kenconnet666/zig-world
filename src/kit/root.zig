@@ -136,6 +136,9 @@ pub const command_palette = @import("overlay/command_palette.zig");
 /// 命令表：菜单、工具栏、命令面板、快捷键共用
 pub const command = @import("overlay/command.zig");
 pub const Command = command.Command;
+/// 撤销重做（快照、同键合并、拖动合成一步、保存点）
+pub const history = @import("data/history.zig");
+pub const History = history.History;
 pub const tree_select = @import("input/tree_select.zig");
 pub const drag_handle = @import("base/drag_handle.zig");
 pub const theme_switcher = @import("layout/theme_switcher.zig");
@@ -1025,6 +1028,7 @@ test {
     _ = item_list;
     _ = command_palette;
     _ = command;
+    _ = history;
     _ = tree_select;
     _ = drag_handle;
     _ = theme_switcher;
