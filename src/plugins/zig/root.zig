@@ -442,4 +442,5 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
 test {
     _ = text_mod;
     _ = build_task;
+    _ = @import("pdb.zig");
 }
