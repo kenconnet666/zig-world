@@ -13,6 +13,23 @@
 百分比只当粗的信号；各页的缺项以文件头为准。
 vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\packages\ui\src\`（1.0.0，2026-11-30 核对过清单里引用的 114 个文件都在）。
 
+## 0. 收尾清单（用户 2026-12-03 定：按这个分法做，清空后结束组件库、接着做 Z12 编辑器骨架）
+
+各行的细节在 §3 的结论列；做完一项就在这里划掉、在那一行写结论。
+
+1. **组件库里做完**
+   - 内核：半透明填充按浏览器的 sRGB 混合对上；文字描边（图表标注、时间条图的 halo）；背景模糊（LoadingOverlay 的 blur）；静态文字可选中复制；读屏的可多选（AssetGrid）。
+   - Diagram：连线与改接、正交 / 贝塞尔路由、有名字的端口（DiagramPortNode）、泳道（DiagramLanes）、layoutLayers、导出整张图、连线的 Tab 聚焦、菱形 active 的光晕。
+   - DataTable 变高行；XyChart 横向图的第二数值轴；FlameChart 键盘缩放平移、按类别的图例、跨帧对比；TimelineChart 进场淡入。
+   - CodeEditor：折叠、补全、搜索面板、同名高亮、输入法预编辑、跨行选区行尾底色、↑↓ 列按码点、横向滚动范围、JSX 标签颜色。
+   - AssetGrid：拖出去、框选、就地改名、列表视图。
+   - 零碎：Combobox（输入法组字期间不过滤、忽略重音、自定义匹配、结果数播报）、Listbox（网格虚拟滚动、远程分页骨架行、读屏位置）、
+     TagsInput / TreeSelect 自定义内容、InlineEdit（renderValue、输入法组字时的 Enter）、CodeBlock（短行底色、复制按钮的位置）、Card 的 effect。
+2. **挪到 Z12 编辑器骨架**（依赖命令系统或通用撤销）：Menu 关着时按快捷键执行、菜单 / 工具栏共用的命令表、Kbd 的快捷键格式化、
+   PropertyGrid 的 Begin / Update / Commit 三段和数的拖动微调、Viewport（宿主纹理节点、指针锁定）。
+3. **暂缓**（用户 2026-12-03 定：先不动，以后做后端时可能再加，不是“不做”）：表单提交（name）、远程分页、ColorPicker 的吸管、
+   Badge 文字的 text-box 裁切。已经定了不做的照旧（从右到左、拼音匹配）。
+
 ## 1. 前置
 
 组件要在这些做完之后才能动手（plan.md §4）：Z2 平台层（窗口、输入、输入法、剪贴板、OLE 拖放）、Z3 Vulkan、Z4 文字、Z5 画布和渲染、
