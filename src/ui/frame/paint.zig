@@ -638,7 +638,22 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 drawColored(canvas, o, node.text, e.runs, draw_box, style, text_color, alpha[i]);
                 if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
                 if (o.subtree == null) recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
-            } else o.text.draw(canvas, displayed, draw_box, style, text_color);
+            } else {
+                // 文字的表面色描边（图表标注的 halo）：八个方向偏半个描边宽先画，圆角连接的样子（同 stroke-linejoin: round）
+                if (node.props.raw.text_halo_px) |hw| if (hw > 0) {
+                    const halo = color(o.palette.get(.surface), alpha[i]);
+                    const rr = hw / 2 * scale;
+                    const d = rr * std.math.sqrt1_2;
+                    const offsets = [_][2]f32{ .{ rr, 0 }, .{ -rr, 0 }, .{ 0, rr }, .{ 0, -rr }, .{ d, d }, .{ -d, d }, .{ d, -d }, .{ -d, -d } };
+                    for (offsets) |off| {
+                        var hb = draw_box;
+                        hb.x += off[0];
+                        hb.y += off[1];
+                        o.text.draw(canvas, displayed, hb, style, halo);
+                    }
+                };
+                o.text.draw(canvas, displayed, draw_box, style, text_color);
+            }
             if (look.decoration == .underline or look.decoration == .dotted or look.decoration == .strikethrough) {
                 const size = o.text.measure(displayed, arranged.text_style[i], if (truncate) null else content.w);
                 const y = content.y + (if (look.decoration == .strikethrough) size.height * 0.55 else size.height * 0.92);
