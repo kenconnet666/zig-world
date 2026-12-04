@@ -3,7 +3,7 @@
 //!
 //! 服务器只算改动（WorkspaceEdit），写文件在这边做（edit.zig）：先预览也行（dry_run），写的时候保留换行与 BOM，
 //! 写完告诉服务器哪些文件变了，下一次操作看到的是新的。
-//! TS 专用的 move_symbol / safe_delete / unused（Rust 版 declarations.rs，自己解析 TS 的顶层声明）还没移植。
+//! safe_delete / unused 在 declarations.zig；TS 专用的 move_symbol（Rust 版 declarations.rs）还没移植。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
@@ -12,6 +12,7 @@ const walk = @import("../files/walk.zig");
 const lsp = @import("lsp.zig");
 const edit = @import("edit.zig");
 const zig_imports = @import("zig_imports.zig");
+const declarations = @import("declarations.zig");
 const toolchain = @import("zig_toolchain");
 const Lang = lsp.Lang;
 const Server = lsp.Server;
@@ -46,7 +47,7 @@ pub const Args = struct {
     dry_run: bool = false,
 
     pub const docs = .{
-        .action = "rename: rename `symbol` on `line` of `path` to `new_name` everywhere. move: move / rename files or directories (`moves`), updating imports, `mod` declarations and paths (Zig: relative @import / @embedFile; paths in build.zig are only reported). actions: list the code actions at `path`:`line` (quick fixes, extract / inline / rewrite, source actions); `apply` one. source: whole-file source action on `files` (`kind` default source.organizeImports; also source.removeUnusedImports, source.sortImports, source.fixAll). ssr (Rust): structural search and replace over the crate, `query` like \"foo($a, $b) ==>> $a.foo($b)\". move_symbol / safe_delete / unused (TS): not yet in the Zig version.",
+        .action = "rename: rename `symbol` on `line` of `path` to `new_name` everywhere. move: move / rename files or directories (`moves`), updating imports, `mod` declarations and paths (Zig: relative @import / @embedFile; paths in build.zig are only reported). actions: list the code actions at `path`:`line` (quick fixes, extract / inline / rewrite, source actions); `apply` one. source: whole-file source action on `files` (`kind` default source.organizeImports; also source.removeUnusedImports, source.sortImports, source.fixAll). ssr (Rust): structural search and replace over the crate, `query` like \"foo($a, $b) ==>> $a.foo($b)\". safe_delete: delete top-level declarations `symbols` of `path` (with their doc comments) only if nothing else uses them; otherwise list the usages. unused: find top-level declarations in `path` (a file or directory) that nothing uses, or that only re-export lists (index files) use. move_symbol (TS): not yet in the Zig version.",
         .path = "rename / actions: the file (relative to the project root or absolute)",
         .line = "rename / actions: 1-based line",
         .symbol = "rename: the identifier on that line to rename. actions: narrows the range to it (e.g. an expression or function name to extract / inline).",
@@ -81,7 +82,12 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         .actions => actions(ctx, args),
         .source => source(ctx, args),
         .ssr => ssr(ctx, args),
-        .move_symbol, .safe_delete, .unused => ctx.fail("{t} 还没移植到 Zig 版 mat（TS 专用，Rust 版 declarations.rs）；先用 Rust 版的 refactor", .{args.action}),
+        .safe_delete => blk: {
+            const p = try ctx.ws.resolve(ctx.arena, args.path orelse return ctx.fail("要给 path", .{}));
+            break :blk declarations.safeDelete(ctx, try readyServer(ctx, p), p, args.symbols, args.dry_run, finish);
+        },
+        .unused => declarations.unused(ctx, try codeFiles(ctx, &.{args.path orelse return ctx.fail("要给 path（文件或目录）", .{})})),
+        .move_symbol => ctx.fail("move_symbol 还没移植到 Zig 版 mat（TS 专用，Rust 版 declarations.rs）；先用 Rust 版的 refactor", .{}),
     };
 }
 
@@ -539,6 +545,28 @@ test "refactor：zls 改名（真起 zls）" {
     };
     try testing.expect(std.mem.find(u8, out, "已写入") != null);
     try testing.expectEqualStrings("pub fn assist() u32 {\n    return 1;\n}\npub fn main() void {\n    _ = assist();\n}\n", try f.read("src/main.zig"));
+}
+
+test "refactor：unused 和 safe_delete（真起 zls）" {
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const ctx = &f.ctx;
+    try f.write("build.zig", "const std = @import(\"std\");\npub fn build(b: *std.Build) void {\n    const exe = b.addExecutable(.{ .name = \"x\", .root_module = b.createModule(.{ .root_source_file = b.path(\"main.zig\"), .target = b.graph.host }) });\n    b.installArtifact(exe);\n}\n");
+    try f.write("main.zig", "fn used() void {}\n\n/// 没人用\nfn lonely() void {}\n\npub fn main() void {\n    used();\n}\n");
+    const found = call(ctx, .{ .action = .unused, .path = "main.zig" }) catch |e| {
+        if (std.mem.find(u8, ctx.message, "找不到 zls") != null) return error.SkipZigTest;
+        std.debug.print("{s}\n", .{ctx.message});
+        return e;
+    };
+    errdefer std.debug.print("{s}\n", .{found});
+    try testing.expect(std.mem.find(u8, found, "lonely  没人用") != null);
+    try testing.expect(std.mem.find(u8, found, "used  没人用") == null);
+    const refused = try call(ctx, .{ .action = .safe_delete, .path = "main.zig", .symbols = &.{"used"} });
+    try testing.expect(std.mem.find(u8, refused, "没删") != null);
+    const deleted = try call(ctx, .{ .action = .safe_delete, .path = "main.zig", .symbols = &.{"lonely"} });
+    errdefer std.debug.print("{s}\n", .{deleted});
+    try testing.expectEqualStrings("fn used() void {}\n\npub fn main() void {\n    used();\n}\n", try f.read("main.zig"));
 }
 
 test "refactor：挪 Zig 文件（不用语言服务器）" {
