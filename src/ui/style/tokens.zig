@@ -245,6 +245,8 @@ pub const Color = enum(u8) {
     code_function,
     code_type,
     code_comment,
+    /// 标签名（HTML、JSX）：crimson 11（同 vue-tsx-pro codeTag）
+    code_tag,
     code_attribute,
     /// 代码块 diff 的新增行、删除行底色（vue-tsx-pro codeInserted / codeDeleted）
     code_inserted,

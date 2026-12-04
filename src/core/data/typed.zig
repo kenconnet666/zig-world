@@ -312,7 +312,8 @@ pub fn deepEql(a: anytype, b: @TypeOf(a)) bool {
     return switch (@typeInfo(T)) {
         .optional => if (a) |x| (if (b) |y| deepEql(x, y) else false) else b == null,
         .pointer => |info| switch (info.size) {
-            .one => deepEql(a.*, b.*),
+            // 指向函数、不透明类型的（回调、上下文）取不出值：比地址
+            .one => if (comptime @typeInfo(info.child) == .@"fn" or @typeInfo(info.child) == .@"opaque") a == b else deepEql(a.*, b.*),
             .slice => a.len == b.len and for (a, b) |x, y| {
                 if (!deepEql(x, y)) break false;
             } else true,
