@@ -635,6 +635,9 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     const radius = m.radius orelse .sm;
     const lo_d: f64 = @min(domain[0], domain[1]);
     const hi_d: f64 = @max(domain[0], domain[1]);
+    // 进场：柱从自己靠基线的一端长出来（300 ms 标准缓动，同对面 growUp / growDown / growRight / growLeft）；按系列记，隐藏后再显示的系列重新长一次
+    const grown = a.alloc(f32, shown.items.len) catch @panic("OOM");
+    for (shown.items, grown, 0..) |si, *gk, sk| gk.* = if (kinds[sk] != .bar) 1 else @floatCast(tween.step(g, g.state(tween.State, g.core.scopeId(std.hash.Wyhash.hash(0xBA25, series[si].label)), .{}), 1, .{ .duration = tween.reveal_s, .from = 0 }));
     for (0..n) |r| {
         const group_start = cats.at(r) - group_w / 2;
         var bk: usize = 0;
@@ -647,9 +650,16 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
             const negative = seg.high <= 0 and seg.low < 0;
             // 夹到数值轴的范围内：轴不从 0 起时从 0 起画的柱不冲出绘图区
             const p0 = vs.at(std.math.clamp(seg.low, lo_d, hi_d));
-            const p1 = vs.at(std.math.clamp(seg.high, lo_d, hi_d));
+            var p1 = vs.at(std.math.clamp(seg.high, lo_d, hi_d));
+            // 长出来的邨分：正的从 low 一端、负的从 high 一端往外长
+            var base = p0;
+            if (negative) {
+                base = p1;
+                p1 = p0;
+            }
+            p1 = base + (p1 - base) * grown[sk];
             const start = if (stacked != .none) group_start else group_start + @as(f32, @floatFromInt(bk)) * bar_w * 1.1;
-            var d = if (horizontal) place(@min(p0, p1), start, @abs(p1 - p0), bar_w) else place(start, @min(p0, p1), bar_w, @abs(p1 - p0));
+            var d = if (horizontal) place(@min(base, p1), start, @abs(p1 - base), bar_w) else place(start, @min(base, p1), bar_w, @abs(p1 - base));
             const fill = paints[si].fill();
             d.look.background = fill.look.background;
             d.raw.background_rgba = fill.raw.background_rgba;
@@ -1258,6 +1268,7 @@ test "柱状图：区间浅色带盖住两端的类目、数值轴的区间扩�
     } };
     var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 640, .height = 400 });
     for (0..3) |_| try h.frame();
+    try h.advance(0.35); // 柱长完（进场 300 ms）
     // 数值轴包含 600（本来到 500）
     _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "600" });
     const bands = try h.all(.{ .component = "xy_chart", .part = "band" });
@@ -1282,6 +1293,21 @@ test "柱状图：数值轴从 0 起、扩到好看的刻度，分组的柱并�
     var d: TestData = .{};
     var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 640, .height = 400 });
     for (0..3) |_| try h.frame();
+    try h.advance(0.35); // 柱长完（进场 300 ms）
+    // 进场：刚出现时柱从底边长起（重新开一个图表看前几帧）
+    {
+        var g2 = kit.testGui();
+        defer g2.deinit();
+        var d2: TestData = .{};
+        var h2 = ui.Harness(Gui, *TestData).init(&g2, &d2, TestData.build, .{ .width = 640, .height = 400 });
+        try h2.frame();
+        try h2.frame();
+        try h2.advance(0.1);
+        const early = (try h2.all(.{ .component = "xy_chart", .part = "bar" }))[1];
+        const final = (try h.all(.{ .component = "xy_chart", .part = "bar" }))[1];
+        try testing.expect(early.box.h > 0 and early.box.h < final.box.h);
+        try testing.expectApproxEqAbs(final.box.y + final.box.h, early.box.y + early.box.h, 0.6);
+    }
     // 刻度 0、100、…、500（高 240 → 约 5 格）
     _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "500" });
     _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "项目 06" });
@@ -1322,6 +1348,7 @@ test "柱状图：堆叠只给最外一段圆角、百分比堆叠的轴是 0～
     var d: TestData = .{ .o = .{ .unit = "万元", .stacked = .stacked } };
     var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 640, .height = 400 });
     for (0..3) |_| try h.frame();
+    try h.advance(0.35); // 柱长完（进场 300 ms）
     const bars = try h.all(.{ .component = "xy_chart", .part = "bar" });
     // 同一类目叠成一根：第二段在第一段上面、同宽；只有上面一段有圆角
     try testing.expectApproxEqAbs(bars[0].box.y, bars[1].box.y + bars[1].box.h, 0.6);
