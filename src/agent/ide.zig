@@ -1,7 +1,61 @@
 //! 连正在跑的 zig-world 程序（IDE、文档站……）的本机控制端口（src/host/control.zig），转发 ide_* 工具调用：
 //! 读屏树、截图、点击、输入、按键。程序每次启动把端口写进发现文件 `%LOCALAPPDATA%\zig-world\control\<应用>-<进程号>.json`。
+//!
+//! 给 MCP 的是一个 `ide` 工具（自己定的）：程序的工具列表是它自己给的（跟着版本变），而 mat 的工具表是编译期定的，
+//! 所以不把每个 ide_* 登记成单独的工具；不给 tool 时列出开着的程序和它们的工具（含参数），给了就转发。没开 IDE 时工具表也不变。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const tool_mod = @import("tool.zig");
+
+pub const Args = struct {
+    tool: ?[]const u8 = null,
+    arguments: ?std.json.Value = null,
+    app: ?[]const u8 = null,
+    pub const docs = .{
+        .tool = "The program's tool to call, e.g. \"ide_tree\", \"ide_screenshot\", \"ide_click\", \"ide_type\", \"ide_key\". Leave out to list running programs and their tools with parameters.",
+        .arguments = "Arguments for that tool (a JSON object).",
+        .app = "Only programs whose app name contains this (default: the newest running one).",
+    };
+};
+
+pub const definition = tool_mod.define(.{
+    .name = "ide",
+    .title = "操作 IDE",
+    .description = "Drive a running zig-world program (the IDE, demos) through its local control port without screen-scraping: accessibility tree, screenshots to a PNG file, click / focus / set value / expand by node, type text, press keys, pointer and window actions. Call with no `tool` to list programs and their tools.",
+    .destructive = true,
+}, Args, invoke);
+
+fn invoke(ctx: *tool_mod.Ctx, args: Args) ![]const u8 {
+    const a = ctx.arena;
+    const lad = @import("rpc").inherited_environ.getAlloc(a, "LOCALAPPDATA") catch ".";
+    const targets = try list(a, ctx.io, lad, args.app);
+    if (targets.len == 0) return ctx.fail("没有开着控制端口的 zig-world 程序（IDE 默认开；别的程序设 ZW_CONTROL=1 再启动）", .{});
+    const target = targets[0];
+    const name = args.tool orelse {
+        var out: std.ArrayList(u8) = .empty;
+        for (targets) |t| try out.print(a, "{s}  进程 {d}  端口 {d}  {s}\n", .{ t.app, t.pid, t.port, t.cwd });
+        const listed = std.json.parseFromSliceLeaky(std.json.Value, a, tools(a, ctx.io, target.port) catch return ctx.fail("取不到 {s} 的工具列表", .{target.app}), .{}) catch return ctx.fail("{s} 的工具列表不是 JSON", .{target.app});
+        try out.print(a, "\n{s} 的工具（tool + arguments 调）：\n", .{target.app});
+        if (listed == .array) for (listed.array.items) |t| {
+            if (t != .object) continue;
+            const tn = if (t.object.get("name")) |v| (if (v == .string) v.string else "?") else "?";
+            const td = if (t.object.get("description")) |v| (if (v == .string) v.string else "") else "";
+            try out.print(a, "- {s}：{s}\n", .{ tn, td });
+            if (t.object.get("inputSchema")) |s| if (s == .object) if (s.object.get("properties")) |props| if (props == .object) {
+                var it = props.object.iterator();
+                while (it.next()) |p| {
+                    const desc = if (p.value_ptr.* == .object) (if (p.value_ptr.object.get("description")) |d| (if (d == .string) d.string else "") else "") else "";
+                    try out.print(a, "    {s}  {s}\n", .{ p.key_ptr.*, desc });
+                }
+            };
+        };
+        return out.items;
+    };
+    const params = if (args.arguments) |v| try std.json.Stringify.valueAlloc(a, v, .{}) else "{}";
+    const r = call(a, ctx.io, target.port, name, params) catch |e| return ctx.fail("调不了 {s} 的 {s}：{t}", .{ target.app, name, e });
+    if (r.is_error) return ctx.fail("{s}", .{r.text});
+    return r.text;
+}
 
 pub const Target = struct {
     pid: u32,

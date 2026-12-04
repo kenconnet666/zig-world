@@ -76,5 +76,10 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     zig_toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，
     滤掉 CodeLLDB 自己的日志行和 Python traceback（rpc.AdapterLogFilter）。
   - [ ] debug_* 的 Node / TypeScript（js-debug：子会话、runInTerminal）和 tty 模式。
-- [ ] 6 接 IDE：已有宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）
-  和 mat 的客户端 `ide.zig`（发现文件、连最新的程序；`mat ide`、`mat ide_tree '{}'`）。还没并进 mat 的 MCP 工具列表。
+- [ ] 6 接 IDE：
+  - [x] 宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）和 mat 的 `ide` 工具
+    （`ide.zig`：发现文件、连最新的程序；不给 tool 列出程序和工具参数，给 tool + arguments 转发；终端里 `mat ide_tree '{}'` 是简写）。
+    自己定的：只登记一个 `ide` 工具，不把每个 ide_* 各登记一个——程序的工具列表是它自己给的、跟着版本变，
+    mat 的工具表是编译期定的；没开 IDE 时工具表也不变。
+  - [ ] IDE 里的 agent 插件（工具库跑在 IDE 里、工作区接口接 IDE 的文档）：等和用户讨论（tools/ide/app.zig 的插件表注释：
+    agent、图形编辑这些和用户讨论了再加）。

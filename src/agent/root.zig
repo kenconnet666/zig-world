@@ -53,6 +53,7 @@ pub const catalog = [_]tool.Tool{
     debug.eval_definition,
     debug.breakpoints_definition,
     debug.stop_definition,
+    ide.definition,
     tasks.definition,
     worker.info_tool,
 };
