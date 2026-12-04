@@ -295,7 +295,7 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   宽度用 `TextBackend.advances_fn`（可选，没给的退回逐码点量宽）给的整段前进；可编辑文字的光标定位也用整行的前进。
 - 已定（用户 2026-12-03）：选项过滤的拼音匹配不做（对面 createUi 的 `textMatcher: createPinyinMatcher()`，Select / Combobox / Tree / CommandPalette
   的搜索认全拼和首字母）。这边的过滤只按字面（忽略 ASCII 大小写），文档站里对面“试试 bj”这类拼音的提示不照搬。
-- **待定（2026-12-03 提）：PropertyGrid（属性面板）的数据模型**。对面是运行时的字段描述（`PropertyField`：number / bool / string / enum /
+- **已定（用户 2026-12-03 定：按建议的第 3 种，两层）：PropertyGrid（属性面板）的数据模型**。对面是运行时的字段描述（`PropertyField`：number / bool / string / enum /
   vector / color / list / object / union / json + 使用方自己的种类）加 JSON 式的值，修改是“路径 + 值（或按原值算的函数）”，多选时不同的地方是
   `PROPERTY_MIXED`。这边有三种做法：
   1. 只做编译期反射：绑 `*T`（结构体），字段类型决定编辑器，标签、范围、单位写在 `T` 的声明里。写法最短、类型安全、零分配；
@@ -304,8 +304,7 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
      编辑器、脚本、多选都能用，但普通 Zig 结构体要先转换。
   3. **建议：两层**——底层是 2（运行时描述 + 路径修改 + MIXED，Z12 的检查器、撤销按路径记录），另有一个编译期的
      `describe(T)` 从结构体生成描述、把路径修改写回 `*T`，普通结构体一行接上。代价是底层多一个动态值类型。
-  定之前先做不依赖它的组件（JsonViewer、LogView、图表……）。
-- **待定（2026-12-03 提）：图表、曲线、连线要的“画任意路径”的节点**。现在节点只能画盒子（底色、边框、两色渐变、网格线）、文字、
+- **已定（用户 2026-12-03 定：按建议的第 1 种，节点上挂声明式的路径）：图表、曲线、连线要的“画任意路径”的节点**。现在节点只能画盒子（底色、边框、两色渐变、网格线）、文字、
   位图和图标（`Vector`：画在正方形画布上、等比缩放、按指针缓存）。XyChart / Sparkline 的折线和面积、CurveField 的曲线、Diagram 的连线、
   FlameChart 以外的图表都要按节点的宽高不等比地画每帧都可能变的路径。三种做法：
   1. **建议：节点上挂声明式的路径**（`node.shape: ?*const Shape`，帧 arena 里）：命令同 `Vector`，坐标是节点内容盒里的逻辑像素
@@ -313,4 +312,4 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
      无头测试能直接查路径数据，排版、命中、读屏照旧走节点。柱子、色块、点这类矩形仍然用普通节点（能悬停、能聚焦）。
   2. 节点上挂绘制回调（`paint_fn(ctx, *Canvas, box)`）：最灵活，但测试看不到画了什么、热重载时要护住函数指针、主题颜色要组件自己解析。
   3. 不动内核，全用节点拼：柱子可以，折线只能拆成旋转的细条，面积和曲线做不了。
-  定之前先做不依赖它的：AssetGrid、GradientField（多段渐变用相邻的两色渐变拼）、TrackTimeline 的轨道部分、Workbench。
+
