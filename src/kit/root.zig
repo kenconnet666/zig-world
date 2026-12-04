@@ -75,6 +75,8 @@ pub const nav_list = @import("navigation/nav_list.zig");
 pub const nav_bar = @import("navigation/nav_bar.zig");
 pub const copy_button = @import("base/copy_button.zig");
 pub const badge = @import("base/badge.zig");
+/// 路径：在盒子里画几段声明式路径（插件自己画的小图）
+pub const shape = @import("base/shape.zig");
 pub const kbd = @import("base/kbd.zig");
 pub const code = @import("base/code.zig");
 pub const table = @import("data/table.zig");
@@ -168,7 +170,7 @@ pub const table_of_contents = @import("navigation/table_of_contents.zig");
 pub const lucide = @import("base/lucide.zig");
 
 /// 能在主题和 provider 里定制的组件（数据表按行类型生成，不在这里）
-pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, sparkline, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, nav_bar, table_of_contents, code_block, badge, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, code_editor, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, chart_frame, xy_chart, timeline_chart, flame_chart, diagram, diagram.Card, diagram_port_node };
+pub const components = .{ button, button_group, card, text_field, collapsible, accordion, descriptions, animated_number, stat, proportion_bar, sparkline, timeline, text, virtual_list, tree, property_grid, icon, spinner, heading, flex, grid, aspect_ratio, separator, scroll_area, resize_handle, app_shell, app_shell.Brand, nav_list, nav_list.Section, nav_list.Item, nav_bar, table_of_contents, code_block, badge, shape, kbd, code, text.Paragraph, table, table.HeaderCell, table.Cell, tooltip, popover, hover_card, menu, dialog, drawer, popconfirm, tabs, alert, banner, empty, result, progress, loading_overlay, loading_bar, link, avatar, image, avatar.group, indicator, user_button, tag, skeleton, skeleton.Text, toast, choice, choice.Group, field, slider, select, listbox, combobox, textarea, textarea.Count, code_editor, number_field, number_range_field, file_drop, toggle_group, color_picker, color_field, inline_edit, tags_input, splitter, item_list, command_palette, command_palette.Trigger, tree_select, drag_handle, sortable, toolbar, title_bar, zoom_controls, breadcrumbs, pager, steps, status_dot, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, chart_frame, xy_chart, timeline_chart, flame_chart, diagram, diagram.Card, diagram_port_node };
 
 /// 主题里各组件的定制、provider 补丁：类型由登记表生成，和组件参数是同一种东西
 pub const Theme = ui.ThemeOf(components);
@@ -692,6 +694,7 @@ pub const Gui = struct {
     pub const clearButtonNamed = @import("base/close_button.zig").clearButtonNamed;
     pub const clearButton = @import("base/close_button.zig").clearButton;
     pub const badge = @import("base/badge.zig").badge;
+    pub const shape = @import("base/shape.zig").shape;
     pub const kbd = @import("base/kbd.zig").kbd;
     pub const code = @import("base/code.zig").code;
     pub const codeText = @import("base/code.zig").codeText;
@@ -979,6 +982,7 @@ test {
     _ = copy_button;
     _ = code_block;
     _ = badge;
+    _ = shape;
     _ = kbd;
     _ = code;
     _ = table;

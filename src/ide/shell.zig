@@ -28,7 +28,7 @@ const builtin_commands = [_]kit.Command{
 };
 
 /// 菜单栏的顺序（同 IDEA）；不在表里的组接在后面，按第一次出现的顺序
-pub const menu_order = [_][]const u8{ "文件", "编辑", "视图", "导航", "代码", "重构", "构建", "运行", "工具", "窗口", "帮助" };
+pub const menu_order = [_][]const u8{ "文件", "编辑", "视图", "导航", "代码", "重构", "构建", "运行", "工具", "Git", "窗口", "帮助" };
 
 /// 视图的快捷键拼成的命令：id 是这个前缀加视图 id
 const view_command_prefix = "view.toggle:";

@@ -8,10 +8,12 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const dap = @import("dap");
 const zig_plugin = @import("zig_plugin");
+const git_plugin = @import("git_plugin");
 const platform = @import("platform");
 
-/// 编译期插件表：登记表、两个内置插件，和用户 2026-12-04 定的 LSP / DAP 协议插件 + Zig 插件（agent、图形编辑这些和用户讨论了再加）
-const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), lsp.Plugin, dap.Plugin, zig_plugin });
+/// 编译期插件表：登记表、两个内置插件，和用户 2026-12-04 定的 LSP / DAP 协议插件 + Zig 插件、要求的 Git 插件
+///（agent、图形编辑这些和用户讨论了再加）
+const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), lsp.Plugin, dap.Plugin, zig_plugin, git_plugin });
 
 /// 宿主每帧传进来的上下文（窗口的字段同文档站，宿主按名字填）
 pub const Ctx = struct {
@@ -103,6 +105,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
         // 语言服务器、调试适配器的消息到了叫醒睡着的界面
         lsp.Plugin.wake = platform.wake;
         dap.Plugin.wake = platform.wake;
+        git_plugin.wake = platform.wake;
         // ZLS 在 %LOCALAPPDATA%\zls\0.17.0（和 Zig 0.17.1 配套），zig.exe 在 %LOCALAPPDATA%\zig\0.17.1（不在 PATH 里），
         // CodeLLDB 用 my-agent-tools 装的（scripts/adapters.ps1）
         const cfg = k.pluginConfig(zig_plugin);
