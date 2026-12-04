@@ -193,6 +193,8 @@ fn paintOnly(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 /// 按层画节点；inside 不是 null 时只画里面标了 true 的
 fn paintLayers(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, a: std.mem.Allocator, inside: ?[]const bool) error{OutOfMemory}!void {
     const nodes = core.nodes.items;
+    // 半透明的底色、填充当它们叠在主题的表面色上换算（组件多半画在表面色上；见 Color.premultipliedOver）
+    canvas.backdrop = color(o.palette.get(.surface), 1);
     // 每个节点继承下来的文字颜色和不透明度
     const fg = try a.alloc(values.Rgba, nodes.len);
     const alpha = try a.alloc(f32, nodes.len);
@@ -1065,7 +1067,9 @@ test "声明式路径：比例坐标按内容盒不等比铺开，先填充再�
         // 填充铺满 200×50（不等比），描边去掉了底边的半线宽也大致是这个范围
         try std.testing.expectApproxEqAbs(@as(f32, 200), paths[0].rect[2] - paths[0].rect[0], 0.5);
         try std.testing.expectApproxEqAbs(@as(f32, 50), paths[0].rect[3] - paths[0].rect[1], 0.5);
-        try std.testing.expect(paths[0].color[3] < 0.3 and paths[1].color[3] > 0.9);
+        // 半透明的填充：预乘色按表面色换算好、着色器只乘覆盖率（info.z = 1）；描边是不透明的
+        try std.testing.expect(paths[0].color[3] > 0 and paths[0].color[3] < 1 and paths[0].info[2] == 1);
+        try std.testing.expect(paths[1].color[3] > 0.9 and paths[1].info[2] == 0);
         if (frame == 0) outline_bytes = canvas.outlines.bytes() else try std.testing.expectEqual(outline_bytes, canvas.outlines.bytes());
     }
 }

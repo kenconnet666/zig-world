@@ -199,6 +199,8 @@ pub const Canvas = struct {
     outlines: outline.OutlineStore,
     /// 录制中第一次分配失败（之后的图元丢掉）；渲染器看到就记日志
     out_of_memory: bool = false,
+    /// 半透明的底色、边框、填充当它叠在这个底色上换算（见 Color.premultipliedOver；绘制时设成主题的表面色）
+    backdrop: Color = .white,
     /// 描好边的矢量图标在路径库里的 id：键是图标数据的内容散列和线宽（不用地址：热重载的插件卸掉后新版装在同一地址）。
     /// 空路径存 null，不再重描
     vectors: std.AutoHashMapUnmanaged(u64, ?outline.OutlineId) = .empty,
@@ -347,9 +349,9 @@ pub const Canvas = struct {
         var color2: [4]f32 = @splat(0);
         var gradient: u32 = 0;
         var param: f32 = 0;
-        // 半透明的底色、边框按 sRGB 空间混合的等效不透明度（Color.browserBlended）
+        // 半透明的底色、边框按叠在画布底色上、在 sRGB 空间混合换算（Color.premultipliedOver）
         switch (style.fill) {
-            .solid => |col| color = col.browserBlended().premultiplied(),
+            .solid => |col| color = c.over(col),
             // 着色器在 sRGB 空间插值：两端直接给 sRGB 的预乘色
             .linear => |l| {
                 color = l.from.srgbPremultiplied();
@@ -358,8 +360,8 @@ pub const Canvas = struct {
                 param = l.angle;
             },
             .highlight_band => |h| {
-                color = h.base.browserBlended().premultiplied();
-                color2 = h.highlight.browserBlended().premultiplied();
+                color = c.over(h.base);
+                color2 = c.over(h.highlight);
                 gradient = 2;
                 param = h.center;
             },
@@ -375,7 +377,7 @@ pub const Canvas = struct {
                 param = @max(k.cell * c.scale, 1);
             },
         }
-        const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, b.color.browserBlended().premultiplied() } else .{ 0, @splat(0) };
+        const bw: f32, const bc: [4]f32 = if (style.border) |b| .{ b.width, c.over(b.color) } else .{ 0, @splat(0) };
         const m = c.mapRect(r);
         const max_r = @max(@min(m.width(), m.height()) * 0.5, 0);
         var radii = style.radii.array();
@@ -385,7 +387,12 @@ pub const Canvas = struct {
 
     /// 一条单边的虚线，一次提交整条；片元着色器按线宽分段。
     pub fn dashedRule(c: *Canvas, r: Rect, horizontal: bool, col: Color) void {
-        c.push(.{ .rect = c.mapRect(r).toArray(), .clip = c.clip().toArray(), .color = col.browserBlended().premultiplied(), .info = .{ kind_rect, if (horizontal) 2 else 3, 0, 0 } });
+        c.push(.{ .rect = c.mapRect(r).toArray(), .clip = c.clip().toArray(), .color = c.over(col), .info = .{ kind_rect, if (horizontal) 2 else 3, 0, 0 } });
+    }
+
+    /// 半透明色叠在画布的底色（backdrop）上、按浏览器的 sRGB 混合换成的预乘色；不透明的原样
+    fn over(c: *const Canvas, col: Color) [4]f32 {
+        return col.premultipliedOver(c.backdrop);
     }
 
     pub fn fillRect(c: *Canvas, r: Rect, color: Color, radius: f32) void {
@@ -398,7 +405,7 @@ pub const Canvas = struct {
         const max = @min(bounds.width(), bounds.height()) * 0.5;
         var rr = radii.array();
         for (&rr) |*x| x.* = std.math.clamp(x.*, 0, max) * c.scale;
-        c.push(.{ .rect = c.mapRect(bounds).toArray(), .clip = c.clip().toArray(), .color = color.browserBlended().premultiplied(), .radii = rr, .params = .{ origin[0] * c.scale, origin[1] * c.scale, radius * c.scale, 0 }, .info = .{ kind_rect, 0, 0, 1 } });
+        c.push(.{ .rect = c.mapRect(bounds).toArray(), .clip = c.clip().toArray(), .color = c.over(color), .radii = rr, .params = .{ origin[0] * c.scale, origin[1] * c.scale, radius * c.scale, 0 }, .info = .{ kind_rect, 0, 0, 1 } });
     }
 
     /// 圆端线段（图表里不断更新的线，只进本帧图元缓冲）
@@ -507,7 +514,16 @@ pub const Canvas = struct {
         const p = if (progress >= 1) 1 else @round(std.math.clamp(progress, 0, 1) * 32) / 32;
         if (p <= 0 or color.a <= 0) return;
         const id = c.outlineOf(cmds, 0, stroke_width, 0.2, p, dash) orelse return;
+        if (color.a >= 1) return c.path(id, .{ .scale = .{ 1, 1 }, .translate = origin }, color);
+        // 半透明的填充（面积、区间带、框选的底）：预乘色在这里按画布底色换算好，着色器只乘覆盖率（info.z = 1），
+        // 不再按文字的办法把不透明度和覆盖率一起换算
+        const before = c.prims.items.len;
         c.path(id, .{ .scale = .{ 1, 1 }, .translate = origin }, color);
+        if (c.prims.items.len > before) {
+            const last = &c.prims.items[c.prims.items.len - 1];
+            last.color = c.over(color);
+            last.info[2] = 1;
+        }
     }
 
     /// 一组命令描边或填充后在路径库里的 id（按命令、画布大小、线宽、精度、进度的散列缓存；空路径是 null）

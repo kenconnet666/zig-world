@@ -106,6 +106,27 @@ pub const Color = struct {
         return c.withAlpha(browserAlpha(c.a, std.math.clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0, 1)));
     }
 
+    /// 半透明色叠在已知的不透明底色 bg 上：在线性空间混合要给的预乘色，结果和浏览器在 sRGB 空间混合一致（每个通道都对；
+    /// browserBlended 只按亮度猜底色，中等亮度的颜色叠在白底上会偏淡）。做法：每个通道的目标 r = lin(a·enc(c) + (1−a)·enc(bg))，
+    /// 取最小的不透明度 A 使预乘色 P = r − (1−A)·bg 落在 [0, A] 里。实际底色和 bg 不同时是近似（图形多半画在表面色上）
+    pub fn premultipliedOver(c: Color, bg: Color) [4]f32 {
+        if (c.a >= 1) return c.premultiplied();
+        if (c.a <= 0) return @splat(0);
+        const fg = [3]f32{ c.r, c.g, c.b };
+        const back = [3]f32{ bg.r, bg.g, bg.b };
+        var r: [3]f32 = undefined;
+        var alpha: f32 = 0;
+        for (fg, back, &r) |f, b, *t| {
+            t.* = linear(c.a * encode(f) + (1 - c.a) * encode(b));
+            if (b > 1e-6) alpha = @max(alpha, 1 - t.* / b);
+            if (b < 1 - 1e-6) alpha = @max(alpha, (t.* - b) / (1 - b));
+        }
+        alpha = std.math.clamp(alpha, 0, 1);
+        var out: [4]f32 = .{ 0, 0, 0, alpha };
+        for (r, back, 0..) |t, b, k| out[k] = std.math.clamp(t - (1 - alpha) * b, 0, alpha);
+        return out;
+    }
+
     /// 亮度 lum（线性）的颜色、不透明度 a：在 sRGB 空间混合的等效线性不透明度（公式见 canvas.slang 的 browserCoverage）
     pub fn browserAlpha(a: f32, lum: f32) f32 {
         const s = encode(lum);
@@ -121,6 +142,27 @@ pub const Color = struct {
         return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
     }
 };
+
+test "颜色：半透明色叠在已知底色上，线性混合的结果每个通道都和浏览器（sRGB 空间混合）一致" {
+    const t = std.testing;
+    const cases = [_]struct { fg: [3]u8, bg: [3]u8, a: f32 }{
+        .{ .fg = .{ 0, 135, 81 }, .bg = .{ 249, 249, 251 }, .a = 0.12 }, // 成功色 12% 的区间带
+        .{ .fg = .{ 32, 32, 32 }, .bg = .{ 255, 255, 255 }, .a = 0.5 },
+        .{ .fg = .{ 238, 238, 238 }, .bg = .{ 17, 17, 19 }, .a = 0.3 },
+        .{ .fg = .{ 62, 99, 221 }, .bg = .{ 255, 255, 255 }, .a = 0.06 },
+    };
+    for (cases) |cs| {
+        const fg = Color.srgb(cs.fg[0], cs.fg[1], cs.fg[2], cs.a);
+        const bg = Color.srgb(cs.bg[0], cs.bg[1], cs.bg[2], 1);
+        const p = fg.premultipliedOver(bg);
+        const back = [3]f32{ bg.r, bg.g, bg.b };
+        for (0..3) |k| {
+            const got = Color.encode(p[k] + (1 - p[3]) * back[k]) * 255;
+            const want = cs.a * @as(f32, @floatFromInt(cs.fg[k])) + (1 - cs.a) * @as(f32, @floatFromInt(cs.bg[k]));
+            try t.expectApproxEqAbs(want, got, 0.6);
+        }
+    }
+}
 
 test "颜色：半透明的等效不透明度在白底 / 黑底上和浏览器（sRGB 空间混合）一致，包括深灰的正文色" {
     const t = std.testing;

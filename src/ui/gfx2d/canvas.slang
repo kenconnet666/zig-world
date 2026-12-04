@@ -475,6 +475,8 @@ float4 shade(VOut i, float2 emsPerPixel)
     }
     // 半透明的字和图标（不可用时的 opacity 0.5）：浏览器把覆盖率乘上颜色的不透明度后一起在 sRGB 空间混合，
     // 所以两者的乘积一起换算（只换算覆盖率时，50% 的正文色叠在白底上是 189，浏览器 143）
+    // 半透明的图形填充：预乘色已经按底色换算好（Canvas.shapePath、Color.premultipliedOver），只乘覆盖率
+    if (p.info.z == 1u) return p.color * pathCoverage(p.info.y, i.em, emsPerPixel);
     float alpha = p.color.a;
     if (alpha <= 0.0) return float4(0.0);
     float4 straight = float4(p.color.rgb / alpha, 1.0);
