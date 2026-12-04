@@ -1,0 +1,386 @@
+//! Zig 插件（用户 2026-12-04 定；docs/design/ide.md）：用通用的 LSP 插件接 ZLS，给 .zig / .zon 文件登记编辑器
+//!（诊断、补全、悬停、跳到定义、断点标记），问题 / 引用两个底部视图、大纲一个左侧视图，改名（F2）、
+//! 格式化（Shift+Alt+F）、找引用（Shift+F12）、重启 ZLS 几个命令。构建和调试在同一个插件里接着做。
+//!
+//! 请求的答复异步到达：每个请求带一份上下文（哪个文档、什么请求、在哪里），回调里按路径找文档（文档关了就丢掉答复）。
+const std = @import("std");
+const kit = @import("kit");
+const kernel = @import("core").kernel;
+const ide = @import("ide");
+const lsp = @import("lsp");
+const editor = @import("editor.zig");
+const text_mod = @import("text.zig");
+const CE = kit.code_editor;
+
+pub const name = "zig";
+pub const inject = .{ ide.Registry, lsp.Servers };
+
+pub const Config = struct {
+    /// zls.exe 的路径（宿主按 %LOCALAPPDATA%\zls\0.17.0 填）；空的就没有语言功能，只是普通编辑
+    zls: []const u8 = "",
+};
+
+const Symbol = struct { name: []const u8, detail: []const u8, line: u32, col: u32, depth: u32 };
+const Ref = struct { path: []const u8, line: u32, col: u32 };
+
+pub const State = struct {
+    gpa: std.mem.Allocator,
+    reg: *ide.Registry,
+    servers: *lsp.Servers,
+    client: ?*lsp.Client = null,
+    zls: []const u8 = "",
+    /// 工作区的绝对路径（realPathFileAlloc 给的带 0 结尾，释放时也要按它）
+    root: [:0]u8,
+    /// 打开的 Zig 文档（路径 → 文档）：答复按路径找
+    docs: std.StringHashMapUnmanaged(*editor.Doc) = .empty,
+    /// 大纲：哪个文档的哪个版本、符号（在自己的 arena 里）
+    outline_for: ?[2]u64 = null,
+    outline_arena: std.heap.ArenaAllocator,
+    outline: []const Symbol = &.{},
+    /// 引用的结果
+    refs_arena: std.heap.ArenaAllocator,
+    refs: []const Ref = &.{},
+    refs_title: []const u8 = "",
+    /// 改名：对话框开着、新名字、对哪个文档的哪里
+    rename_open: bool = false,
+    rename_text: std.ArrayList(u8) = .empty,
+    rename_at: u32 = 0,
+    /// 断点：路径 → 行（从 0 起）的集合；调试时交给调试器，程序停在哪里由调试插件设
+    breakpoints: std.ArrayList(Breakpoint) = .empty,
+    stopped_at: ?Breakpoint = null,
+
+    pub const Breakpoint = struct { path: []const u8, line: u32 };
+
+    /// 请求的种类和上下文（堆上一份，回调里释放）
+    const Kind = enum { hover, completion, definition, references, rename, format, symbols };
+    const Req = struct { s: *State, kind: Kind, path: []u8, at: u32, version: u64 = 0 };
+
+    /// 对文档 path 的 at 处发一个请求（text 是文档现在的字，换算行列用）
+    pub fn ask(s: *State, kind: Kind, path: []const u8, at: u32, text: []const u8) void {
+        const c = s.client orelse return;
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const uri = c.uriOf(a, path) catch return;
+        const req = s.gpa.create(Req) catch return;
+        req.* = .{ .s = s, .kind = kind, .path = s.gpa.dupe(u8, path) catch {
+            s.gpa.destroy(req);
+            return;
+        }, .at = at };
+        if (s.docs.get(path)) |d| req.version = d.version;
+        const pos = text_mod.positionOf(text, at);
+        const doc = .{ .uri = uri };
+        const cb: lsp.Callback = .of(req, onResponse);
+        const sent = switch (kind) {
+            .hover => c.request("textDocument/hover", .{ .textDocument = doc, .position = pos }, cb),
+            .completion => c.request("textDocument/completion", .{ .textDocument = doc, .position = pos }, cb),
+            .definition => c.request("textDocument/definition", .{ .textDocument = doc, .position = pos }, cb),
+            .references => c.request("textDocument/references", .{ .textDocument = doc, .position = pos, .context = .{ .includeDeclaration = true } }, cb),
+            .rename => c.request("textDocument/rename", .{ .textDocument = doc, .position = pos, .newName = s.rename_text.items }, cb),
+            .format => c.request("textDocument/formatting", .{ .textDocument = doc, .options = .{ .tabSize = 4, .insertSpaces = true } }, cb),
+            .symbols => c.request("textDocument/documentSymbol", .{ .textDocument = doc }, cb),
+        };
+        sent catch {
+            s.gpa.free(req.path);
+            s.gpa.destroy(req);
+        };
+    }
+
+    fn onResponse(req: *Req, r: lsp.Response) void {
+        const s = req.s;
+        defer {
+            s.gpa.free(req.path);
+            s.gpa.destroy(req);
+        }
+        if (r.err != null) return;
+        const d = s.docs.get(req.path);
+        switch (req.kind) {
+            .hover => if (d) |doc| editor.takeHover(doc, s.gpa, req.at, r.result),
+            .completion => if (d) |doc| editor.takeCompletion(doc, r.result),
+            .definition => s.jump(r.result),
+            .references => s.takeRefs(r.result),
+            .symbols => if (d) |doc| s.takeSymbols(doc, r.result),
+            .format => if (d) |doc| if (r.result == .array) s.applyEdits(doc, r.result),
+            .rename => s.applyWorkspaceEdit(r.result),
+        }
+    }
+
+    /// 跳到定义：Location / Location[] / LocationLink[] 的第一个
+    fn jump(s: *State, result: std.json.Value) void {
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const loc = locationOf(arena.allocator(), s.root, switch (result) {
+            .array => |arr| if (arr.items.len > 0) arr.items[0] else return,
+            else => result,
+        }) orelse return;
+        s.reg.requestOpenAt(loc.path, .{ loc.line + 1, loc.col + 1 });
+    }
+
+    fn takeRefs(s: *State, result: std.json.Value) void {
+        if (result != .array) return;
+        _ = s.refs_arena.reset(.retain_capacity);
+        const a = s.refs_arena.allocator();
+        var out: std.ArrayList(Ref) = .empty;
+        for (result.array.items) |v| if (locationOf(a, s.root, v)) |loc| out.append(a, loc) catch break;
+        s.refs = out.items;
+        s.refs_title = a.print("{d} 处引用", .{out.items.len}) catch "";
+    }
+
+    fn takeSymbols(s: *State, d: *editor.Doc, result: std.json.Value) void {
+        if (result != .array) return;
+        _ = s.outline_arena.reset(.retain_capacity);
+        const a = s.outline_arena.allocator();
+        var out: std.ArrayList(Symbol) = .empty;
+        flattenSymbols(a, &out, result.array.items, 0);
+        s.outline = out.items;
+        _ = d;
+    }
+
+    fn applyEdits(s: *State, d: *editor.Doc, edits: std.json.Value) void {
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const list = std.json.parseFromValueLeaky([]text_mod.Edit, arena.allocator(), edits, .{ .ignore_unknown_fields = true }) catch return;
+        if (list.len == 0) return;
+        text_mod.apply(s.gpa, &d.text, list) catch return;
+        d.version += 1;
+        d.cmp_asked = null;
+        if (s.client) |c| c.didChange(d.path, d.text.items) catch {};
+        if (s.reg.active) |doc| if (doc.state == @as(*anyopaque, @ptrCast(d))) {
+            doc.dirty = true;
+        };
+    }
+
+    /// 改名的结果（WorkspaceEdit）：开着的文档直接改（标成有改动），没开的文件先打开再改（下一帧到）
+    fn applyWorkspaceEdit(s: *State, result: std.json.Value) void {
+        if (result != .object) return;
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        if (result.object.get("changes")) |changes| if (changes == .object) {
+            var it = changes.object.iterator();
+            while (it.next()) |e| s.editFile(a, e.key_ptr.*, e.value_ptr.*);
+        };
+        if (result.object.get("documentChanges")) |dc| if (dc == .array) for (dc.array.items) |change| {
+            if (change != .object) continue;
+            const td = change.object.get("textDocument") orelse continue;
+            if (td != .object) continue;
+            const uri = td.object.get("uri") orelse continue;
+            if (uri == .string) s.editFile(a, uri.string, change.object.get("edits") orelse continue);
+        };
+    }
+
+    fn editFile(s: *State, a: std.mem.Allocator, uri: []const u8, edits: std.json.Value) void {
+        const abs = lsp.pathFromUri(a, uri) catch return;
+        const rel = text_mod.relativize(a, s.root, abs) catch return;
+        if (s.docs.get(rel)) |d| return s.applyEdits(d, edits);
+        // 没开着：直接改磁盘上的文件（自己定的：改名要一次改完全部引用，不等文件打开）
+        const io = std.Io.Threaded.global_single_threaded.io();
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, abs, a, .limited(16 << 20)) catch return;
+        var text: std.ArrayList(u8) = .empty;
+        text.appendSlice(a, bytes) catch return;
+        const list = std.json.parseFromValueLeaky([]text_mod.Edit, a, edits, .{ .ignore_unknown_fields = true }) catch return;
+        text_mod.apply(a, &text, list) catch return;
+        std.Io.Dir.cwd().writeFile(io, .{ .sub_path = abs, .data = text.items }) catch {};
+    }
+
+    /// 开关一个断点
+    pub fn toggleBreakpoint(s: *State, path: []const u8, line: u32) void {
+        for (s.breakpoints.items, 0..) |b, i| if (b.line == line and std.mem.eql(u8, b.path, path)) {
+            s.gpa.free(b.path);
+            _ = s.breakpoints.orderedRemove(i);
+            return;
+        };
+        const owned = s.gpa.dupe(u8, path) catch return;
+        s.breakpoints.append(s.gpa, .{ .path = owned, .line = line }) catch s.gpa.free(owned);
+    }
+
+    /// 这个文档的行号栏标记：断点和程序停在的行
+    pub fn markersFor(s: *State, a: std.mem.Allocator, path: []const u8) []const CE.Marker {
+        var out: std.ArrayList(CE.Marker) = .empty;
+        for (s.breakpoints.items) |b| if (std.mem.eql(u8, b.path, path)) out.append(a, .{ .line = b.line, .kind = .breakpoint }) catch break;
+        if (s.stopped_at) |p| if (std.mem.eql(u8, p.path, path)) out.append(a, .{ .line = p.line, .kind = .current }) catch {};
+        return out.items;
+    }
+
+    /// 改名的对话框（当前 Zig 文档的编辑器每帧画）
+    pub fn renameDialog(s: *State, g: *kit.Gui, d: *editor.Doc) void {
+        if (!s.rename_open) return;
+        if (g.dialog("改名", &s.rename_open, .{ .description = "把这个名字和它的所有引用换成：", .confirm = true, .confirm_text = "改名" })) |dlg| {
+            defer dlg.end();
+            _ = g.textField("新名字", &s.rename_text, .{});
+            if (dlg.confirmed and s.rename_text.items.len > 0) s.ask(.rename, d.path, s.rename_at, d.text.items);
+        }
+    }
+
+    fn activeDoc(s: *State) ?*editor.Doc {
+        const doc = s.reg.active orelse return null;
+        var it = s.docs.valueIterator();
+        while (it.next()) |d| if (@as(*anyopaque, @ptrCast(d.*)) == doc.state) return d.*;
+        return null;
+    }
+
+    // ─── 命令 ───
+
+    fn cmdRename(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        const w = @import("ui").text_edit.wordAt(d.text.items, d.caret);
+        s.rename_text.clearRetainingCapacity();
+        s.rename_text.appendSlice(s.gpa, d.text.items[w[0]..w[1]]) catch return;
+        s.rename_at = d.caret;
+        s.rename_open = true;
+    }
+    fn cmdFormat(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        s.ask(.format, d.path, 0, d.text.items);
+    }
+    fn cmdReferences(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        s.ask(.references, d.path, d.caret, d.text.items);
+    }
+    fn cmdRestart(s: *State, _: void) void {
+        s.stopServer();
+        s.startServer();
+    }
+
+    fn startServer(s: *State) void {
+        if (s.zls.len == 0) return;
+        s.client = s.servers.start(&.{s.zls}, s.root) catch |err| blk: {
+            std.log.warn("zls: {t}", .{err});
+            break :blk null;
+        };
+        // 重启后已经开着的文档重新打开
+        if (s.client) |c| {
+            var it = s.docs.valueIterator();
+            while (it.next()) |d| c.didOpen(d.*.path, "zig", d.*.text.items) catch {};
+        }
+    }
+
+    fn stopServer(s: *State) void {
+        if (s.client) |c| s.servers.stop(c);
+        s.client = null;
+    }
+
+    // ─── 视图 ───
+
+    /// 问题：所有文件的诊断，点一条跳过去
+    fn drawProblems(s: *State, g: *kit.Gui) void {
+        const c = s.client orelse {
+            _ = g.text(if (s.zls.len == 0) "没有找到 ZLS，Zig 的语言功能不可用" else "ZLS 没有启动", .{ .tone = .muted, .size = .sm });
+            return;
+        };
+        const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
+        defer area.end();
+        const a = g.core.arena();
+        var n: usize = 0;
+        for (c.diagnostics.keys(), c.diagnostics.values()) |abs, v| for (v.items, 0..) |d, k| {
+            n += 1;
+            const rel = text_mod.relativize(a, s.root, abs) catch continue;
+            _ = g.core.key(std.hash.Wyhash.hash(k, abs));
+            const label = g.core.fmt("{s}:{d}:{d}  {s}", .{ rel, d.range.start.line + 1, d.range.start.character + 1, d.message });
+            const icon = if (d.severity == .err) &kit.lucide.circle_x else &kit.lucide.triangle_alert;
+            if (g.button(label, .{ .variant = .ghost, .size = .sm, .icon = icon, .tone = if (d.severity == .err) .danger else .neutral, .layout = .{ .justify = .start, .width = .fill } }).clicked)
+                s.reg.requestOpenAt(rel, .{ d.range.start.line + 1, d.range.start.character + 1 });
+        };
+        if (n == 0) _ = g.text("没有问题", .{ .tone = .muted, .size = .sm });
+    }
+
+    /// 大纲：当前 Zig 文档的符号（文档或版本变了再问），按层级缩进，点了跳过去
+    fn drawOutline(s: *State, g: *kit.Gui) void {
+        const d = s.activeDoc() orelse {
+            _ = g.text("打开一个 Zig 文件看它的大纲", .{ .tone = .muted, .size = .sm });
+            return;
+        };
+        const key: [2]u64 = .{ std.hash.Wyhash.hash(0, d.path), d.version };
+        if (s.outline_for == null or s.outline_for.?[0] != key[0] or s.outline_for.?[1] != key[1]) {
+            s.outline_for = key;
+            s.ask(.symbols, d.path, 0, d.text.items);
+        }
+        const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
+        defer area.end();
+        for (s.outline, 0..) |sym, i| {
+            _ = g.core.key(i);
+            const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center } });
+            if (sym.depth > 0) g.flex(.{ .raw = .{ .width_px = @as(f32, @floatFromInt(sym.depth)) * 12 } }).end();
+            const clicked = g.button(sym.name, .{ .variant = .ghost, .size = .sm, .tone = .neutral, .layout = .{ .grow = .on, .justify = .start } }).clicked;
+            row.end();
+            if (clicked) s.reg.requestOpenAt(d.path, .{ sym.line + 1, sym.col + 1 });
+        }
+    }
+
+    /// 引用：上一次找引用的结果，点一条跳过去
+    fn drawReferences(s: *State, g: *kit.Gui) void {
+        if (s.refs_title.len == 0) {
+            _ = g.text("在一个名字上按 Shift+F12 找它的引用", .{ .tone = .muted, .size = .sm });
+            return;
+        }
+        _ = g.text(s.refs_title, .{ .size = .sm, .tone = .muted });
+        const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
+        defer area.end();
+        for (s.refs, 0..) |r, i| {
+            _ = g.core.key(i);
+            if (g.button(g.core.fmt("{s}:{d}:{d}", .{ r.path, r.line + 1, r.col + 1 }), .{ .variant = .ghost, .size = .sm, .tone = .neutral, .layout = .{ .justify = .start, .width = .fill } }).clicked)
+                s.reg.requestOpenAt(r.path, .{ r.line + 1, r.col + 1 });
+        }
+    }
+};
+
+fn locationOf(a: std.mem.Allocator, root: []const u8, v: std.json.Value) ?Ref {
+    if (v != .object) return null;
+    const uri = v.object.get("uri") orelse v.object.get("targetUri") orelse return null;
+    const range = v.object.get("range") orelse v.object.get("targetSelectionRange") orelse return null;
+    if (uri != .string) return null;
+    const r = std.json.parseFromValueLeaky(lsp.Range, a, range, .{ .ignore_unknown_fields = true }) catch return null;
+    const abs = lsp.pathFromUri(a, uri.string) catch return null;
+    return .{ .path = text_mod.relativize(a, root, abs) catch return null, .line = r.start.line, .col = r.start.character };
+}
+
+fn flattenSymbols(a: std.mem.Allocator, out: *std.ArrayList(Symbol), items: []const std.json.Value, depth: u32) void {
+    for (items) |v| {
+        if (v != .object) continue;
+        const nm = v.object.get("name") orelse continue;
+        if (nm != .string) continue;
+        const sel = v.object.get("selectionRange") orelse v.object.get("range") orelse continue;
+        const r = std.json.parseFromValueLeaky(lsp.Range, a, sel, .{ .ignore_unknown_fields = true }) catch continue;
+        out.append(a, .{ .name = a.dupe(u8, nm.string) catch return, .detail = "", .line = r.start.line, .col = r.start.character, .depth = depth }) catch return;
+        if (v.object.get("children")) |ch| if (ch == .array) flattenSymbols(a, out, ch.array.items, depth + 1);
+    }
+}
+
+pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
+    const gpa = ctx.gpa();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    self.* = .{
+        .gpa = gpa,
+        .reg = ctx.get(ide.Registry),
+        .servers = ctx.get(lsp.Servers),
+        .zls = config.zls,
+        .root = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", gpa),
+        .outline_arena = .init(gpa),
+        .refs_arena = .init(gpa),
+    };
+    self.startServer();
+    const reg = self.reg;
+    try reg.addEditor(ctx.scope, .{ .id = "zig", .extensions = &.{ "zig", "zon" }, .ctx = self, .open = editor.open, .draw = editor.draw, .close = editor.close, .contents = editor.contents });
+    try reg.addView(ctx.scope, .{ .id = "zig.outline", .title = "大纲", .icon = &kit.lucide.list_tree, .draw = .of(self, State.drawOutline) });
+    try reg.addView(ctx.scope, .{ .id = "zig.problems", .title = "问题", .location = .bottom, .icon = &kit.lucide.circle_alert, .draw = .of(self, State.drawProblems) });
+    try reg.addView(ctx.scope, .{ .id = "zig.references", .title = "引用", .location = .bottom, .icon = &kit.lucide.link, .draw = .of(self, State.drawReferences) });
+    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.rename", .label = "改名", .hotkey = .parse("F2"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdRename) });
+    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.format", .label = "格式化", .hotkey = .parse("Shift+Alt+F"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdFormat) });
+    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.references", .label = "找引用", .hotkey = .parse("Shift+F12"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdReferences) });
+    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.restart", .label = "重启 ZLS", .group = "Zig" }, .run = .of(self, State.cmdRestart) });
+}
+
+pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
+    self.stopServer();
+    self.docs.deinit(self.gpa);
+    self.outline_arena.deinit();
+    self.refs_arena.deinit();
+    self.rename_text.deinit(self.gpa);
+    for (self.breakpoints.items) |b| self.gpa.free(b.path);
+    self.breakpoints.deinit(self.gpa);
+    self.gpa.free(self.root);
+}
+
+test {
+    _ = text_mod;
+}

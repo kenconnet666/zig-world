@@ -130,6 +130,9 @@ pub const Client = struct {
     pub fn deinit(c: *Client) void {
         c.notifyServer("exit", null) catch {};
         c.t.deinit();
+        // 还在等答复的请求：告诉它们服务器停了（调用方在回调里释放请求的上下文）
+        var waiting = c.pending.valueIterator();
+        while (waiting.next()) |cb| if (cb.*) |f| f.f(f.ptr, .{ .err = "server stopped" });
         for (c.backlog.items) |m| c.gpa.free(m);
         c.backlog.deinit(c.gpa);
         c.pending.deinit(c.gpa);
@@ -295,6 +298,55 @@ pub const Client = struct {
         defer arena.deinit();
         if (c.versions.fetchRemove(path)) |kv| c.gpa.free(kv.key);
         try c.notifyServer("textDocument/didClose", .{ .textDocument = .{ .uri = try c.uriOf(arena.allocator(), path) } });
+    }
+};
+
+/// kernel 插件：管着各语言插件起的语言服务器，每帧给它们 poll（ide 的 Tick），插件停下时全部关掉。
+/// 语言插件 inject 它：`const c = try servers.start(&.{zls}, root);`
+pub const Servers = struct {
+    gpa: Allocator,
+    notify: ?*const fn () void = null,
+    clients: std.ArrayList(*Client) = .empty,
+
+    pub fn start(s: *Servers, argv: []const []const u8, root: []const u8) !*Client {
+        const c = try Client.start(s.gpa, argv, root, .{ .notify = s.notify });
+        errdefer c.deinit();
+        try s.clients.append(s.gpa, c);
+        return c;
+    }
+
+    /// 关掉一个（语言插件停下时）
+    pub fn stop(s: *Servers, c: *Client) void {
+        for (s.clients.items, 0..) |x, i| if (x == c) {
+            _ = s.clients.swapRemove(i);
+            c.deinit();
+            return;
+        };
+    }
+
+    pub fn pollAll(s: *Servers, _: void) void {
+        for (s.clients.items) |c| c.poll();
+    }
+};
+
+pub const Plugin = struct {
+    const ide = @import("ide");
+    const kernel = @import("core").kernel;
+    pub const name = "lsp";
+    pub const inject = .{ide.Registry};
+    pub const Service = Servers;
+    pub const Config = struct {};
+    /// 叫醒界面的函数（IDE 启动前设成 platform.wake；这里不依赖平台层）
+    pub var wake: ?*const fn () void = null;
+
+    pub fn init(self: *Servers, ctx: kernel.Ctx(@This()), _: Config) !void {
+        self.* = .{ .gpa = ctx.gpa(), .notify = wake };
+        try ctx.get(ide.Registry).addTick(ctx.scope, .{ .id = "lsp.poll", .run = .of(self, Servers.pollAll) });
+    }
+
+    pub fn deinit(self: *Servers, _: kernel.Ctx(@This())) void {
+        for (self.clients.items) |c| c.deinit();
+        self.clients.deinit(self.gpa);
     }
 };
 

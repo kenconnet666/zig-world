@@ -5,7 +5,8 @@
 //!
 //! 应用模块 Ui 的约定：`Ui.App`（状态，字段都有默认值）、`Ui.Ctx`（宿主每帧传进去的上下文，要有 ui、borderless、maximized、
 //! resizable、chrome_root、window_action、window_fullscreen、fullscreen_request、theme 这些字段，和 `pluginUnloading`）、
-//! `Ui.update(app, ctx)`、`Ui.deinit(app, ctx)`；可选 `Ui.parseArg(ctx, args, i) !bool`（应用自己的命令行参数）。
+//! `Ui.update(app, ctx)`、`Ui.deinit(app, ctx)`；可选 `Ui.parseArg(ctx, args, i) !bool`（应用自己的命令行参数），
+//! Ctx 有 `environ` 字段时宿主把进程的环境变量表给它。
 //! 宿主认的参数：`--capture x.bmp`（第 20 帧截图并退出）、`--seconds N`、`--theme x.jsonc`（热改：文件保存后下一帧生效，
 //! 写错了打印行列号、继续用原来的）、`--dark` / `--light`（不写时跟随系统）、`--borderless`、`--fixed-size`、`--hold x,y`。
 //! 热重载（Options.hot）：界面代码编成 DLL，后台 `zig build <hot_step> --watch -fincremental`，改了源码自动换库、状态保留；
@@ -207,6 +208,8 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     var theme_changed_at: ?@TypeOf(std.Io.Clock.awake.now(io)) = null;
 
     var ctx: Ui.Ctx = .{ .ui = &u, .resizable = resizable, .theme = &theme_choice };
+    // 应用要环境变量时（IDE 找 ZLS）：Ctx 有 environ 字段就给
+    if (@hasField(Ui.Ctx, "environ")) ctx.environ = init.environ_map;
     // 应用自己的参数（文档站的 --page、--tip）
     if (@hasDecl(Ui, "parseArg")) for (0..args.len) |i| {
         _ = try Ui.parseArg(&ctx, args, i);

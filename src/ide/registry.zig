@@ -64,7 +64,17 @@ pub const Document = struct {
     editor: []const u8,
     state: *anyopaque,
     dirty: bool = false,
+    /// 打开时要跳到的位置（行、列，都从 1 起；跳到定义、点问题列表）：编辑器画的时候 takeGoto 取走
+    goto: ?[2]u32 = null,
+
+    pub fn takeGoto(d: *Document) ?[2]u32 {
+        defer d.goto = null;
+        return d.goto;
+    }
 };
+
+/// 要打开的文件和打开后跳到的位置
+pub const OpenRequest = struct { path: []u8, at: ?[2]u32 = null };
 
 pub const DocDraw = Bound(struct { g: *kit.Gui, doc: *Document });
 
@@ -116,14 +126,16 @@ pub const Registry = struct {
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
     /// 插件要打开的文件（资源管理器点了一个文件）：宿主每帧取走、读文件、交给 Shell.open（插件和外壳都不碰文件系统）
-    open_requests: std.ArrayList([]u8) = .empty,
+    open_requests: std.ArrayList(OpenRequest) = .empty,
+    /// 当前的文档（外壳每帧画之前设，这一帧里有效）：大纲、改名这些按它做
+    active: ?*Document = null,
 
     pub fn init(gpa: std.mem.Allocator) Registry {
         return .{ .gpa = gpa };
     }
 
     pub fn deinit(r: *Registry) void {
-        for (r.open_requests.items) |p| r.gpa.free(p);
+        for (r.open_requests.items) |p| r.gpa.free(p.path);
         r.open_requests.deinit(r.gpa);
         r.commands.deinit(r.gpa);
         r.views.deinit(r.gpa);
@@ -199,12 +211,17 @@ pub const Registry = struct {
 
     /// 要打开一个文件（路径拷一份）
     pub fn requestOpen(r: *Registry, path: []const u8) void {
-        const owned = r.gpa.dupe(u8, path) catch return;
-        r.open_requests.append(r.gpa, owned) catch r.gpa.free(owned);
+        r.requestOpenAt(path, null);
     }
 
-    /// 取走要打开的文件（路径归调用方，用 gpa 释放）
-    pub fn takeOpenRequests(r: *Registry) []([]u8) {
+    /// 要打开一个文件并跳到第 line 行第 column 列（都从 1 起）
+    pub fn requestOpenAt(r: *Registry, path: []const u8, at: ?[2]u32) void {
+        const owned = r.gpa.dupe(u8, path) catch return;
+        r.open_requests.append(r.gpa, .{ .path = owned, .at = at }) catch r.gpa.free(owned);
+    }
+
+    /// 取走要打开的文件（列表和里面的路径归调用方，用 gpa 释放）
+    pub fn takeOpenRequests(r: *Registry) []OpenRequest {
         return r.open_requests.toOwnedSlice(r.gpa) catch &.{};
     }
 

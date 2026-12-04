@@ -5,8 +5,12 @@ const kit = @import("kit");
 const core = @import("core");
 const ide = @import("ide");
 
-/// 编译期插件表（自己定的：先放登记表和两个内置插件；Zig、agent、图形编辑这些插件和用户讨论了再加）
-const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig") });
+const lsp = @import("lsp");
+const zig_plugin = @import("zig_plugin");
+const platform = @import("platform");
+
+/// 编译期插件表：登记表、两个内置插件，和用户 2026-12-04 定的 LSP 协议插件 + Zig 插件（agent、图形编辑这些和用户讨论了再加）
+const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), lsp.Plugin, zig_plugin });
 
 /// 宿主每帧传进来的上下文（窗口的字段同文档站，宿主按名字填）
 pub const Ctx = struct {
@@ -19,16 +23,31 @@ pub const Ctx = struct {
     window_fullscreen: ?bool = null,
     fullscreen_request: ?bool = null,
     theme: ?*kit.ThemeChoice = null,
+    /// 进程的环境变量（宿主给）：找 ZLS 用
+    environ: ?*const std.process.Environ.Map = null,
+    /// `--open <文件>`：启动时打开的文件（截图、从命令行打开）
+    open: ?[]const u8 = null,
 
     pub fn pluginUnloading(c: *Ctx) void {
         c.ui.core.forgetPluginData();
     }
 };
 
+/// IDE 自己的命令行参数（宿主逐个问）：`--open <文件>`
+pub fn parseArg(ctx: *Ctx, args: anytype, i: usize) !bool {
+    if (std.mem.eql(u8, args[i], "--open") and i + 1 < args.len) {
+        ctx.open = args[i + 1];
+        return true;
+    }
+    return false;
+}
+
 pub const App = struct {
     /// 插件的状态在里面（init 拿到的是最终地址，所以放在堆上、不搬动）；第一帧启动
     kernel: ?*Kernel = null,
     shell: ?ide.Shell = null,
+    /// 找到的 zls.exe 路径（Zig 插件的配置借着它）
+    zls: ?[]u8 = null,
 };
 
 fn io() std.Io {
@@ -41,10 +60,20 @@ pub fn update(app: *App, ctx: *Ctx) void {
     const k = app.kernel orelse blk: {
         const k = gpa.create(Kernel) catch return;
         k.* = .init(gpa);
+        // 语言服务器的消息到了叫醒睡着的界面；ZLS 在 %LOCALAPPDATA%\zls\0.17.0（和 Zig 0.17.1 配套）
+        lsp.Plugin.wake = platform.wake;
+        if (ctx.environ) |env| if (env.get("LOCALAPPDATA")) |local| {
+            const zls = std.Io.Dir.path.join(gpa, &.{ local, "zls", "0.17.0", "zls.exe" }) catch null;
+            if (zls) |p| if (std.Io.Dir.cwd().access(io(), p, .{})) |_| {
+                app.zls = p;
+                k.pluginConfig(zig_plugin).zls = p;
+            } else |_| gpa.free(p);
+        };
         k.start();
         app.kernel = k;
         // 一开始就显示资源管理器（同 VS Code）
         app.shell = .{ .gpa = gpa, .left = "explorer" };
+        if (k.kernel.service(ide.Registry)) |r| if (ctx.open) |p| r.requestOpen(p);
         break :blk k;
     };
     const reg = k.kernel.service(ide.Registry) orelse return;
@@ -52,16 +81,22 @@ pub fn update(app: *App, ctx: *Ctx) void {
     // 资源管理器要打开的文件：读出来交给外壳（按扩展名选编辑器）
     const requests = reg.takeOpenRequests();
     defer {
-        for (requests) |p| gpa.free(p);
+        for (requests) |p| gpa.free(p.path);
         gpa.free(requests);
     }
-    for (requests) |p| {
+    for (requests) |req| {
+        const p = req.path;
+        if (shell.focus(p, req.at)) continue;
         const bytes = std.Io.Dir.cwd().readFileAlloc(io(), p, gpa, .limited(16 << 20)) catch |err| {
             std.log.warn("open {s}: {t}", .{ p, err });
             continue;
         };
         defer gpa.free(bytes);
-        shell.open(reg, p, bytes) catch |err| std.log.warn("open {s}: {t}", .{ p, err });
+        shell.open(reg, p, bytes) catch |err| {
+            std.log.warn("open {s}: {t}", .{ p, err });
+            continue;
+        };
+        shell.docs.items[shell.active].goto = req.at;
     }
     if (shell.takeSave()) |doc| save(reg, doc);
     ide.shell(g, reg, shell);
@@ -83,5 +118,6 @@ pub fn deinit(app: *App, ctx: *Ctx) void {
     if (app.shell) |*s| if (k.kernel.service(ide.Registry)) |reg| s.deinit(reg);
     k.deinit();
     ctx.ui.gpa().destroy(k);
+    if (app.zls) |p| ctx.ui.gpa().free(p);
     app.* = .{};
 }

@@ -12,6 +12,7 @@ pub const Editor = registry.Editor;
 pub const StatusItem = registry.StatusItem;
 pub const Tick = registry.Tick;
 pub const Document = registry.Document;
+pub const OpenRequest = registry.OpenRequest;
 pub const Draw = registry.Draw;
 pub const Action = registry.Action;
 pub const Bound = registry.Bound;

@@ -47,12 +47,19 @@ pub const Shell = struct {
         s.docs.deinit(s.gpa);
     }
 
+    /// 已经开着就切过去（返回 true）；at 是要跳到的行列
+    pub fn focus(s: *Shell, path: []const u8, at: ?[2]u32) bool {
+        for (s.docs.items, 0..) |*d, i| if (std.mem.eql(u8, d.path, path)) {
+            s.active = i;
+            if (at) |p| d.goto = p;
+            return true;
+        };
+        return false;
+    }
+
     /// 打开一个文件（内容由宿主读好）：已经开着的切过去，否则按扩展名选编辑器、开一个新标签
     pub fn open(s: *Shell, reg: *Registry, path: []const u8, bytes: []const u8) !void {
-        for (s.docs.items, 0..) |d, i| if (std.mem.eql(u8, d.path, path)) {
-            s.active = i;
-            return;
-        };
+        if (s.focus(path, null)) return;
         const e = reg.editorFor(path) orelse return error.NoEditor;
         const state = try e.open(e.ctx, s.gpa, path, bytes);
         errdefer e.close(e.ctx, s.gpa, state);
@@ -83,6 +90,7 @@ fn panelTitle(g: *kit.Gui, title: []const u8) void {
 
 /// 画整个外壳；这一帧执行到的命令在里面调它们的 run
 pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
+    reg.active = if (s.active < s.docs.items.len) &s.docs.items[s.active] else null;
     for (reg.ticks.items) |t| t.run.call({});
     const a = g.core.arena();
     // 一张命令表：登记的 + 外壳自己的（每帧现拼，身份是固定的 key）

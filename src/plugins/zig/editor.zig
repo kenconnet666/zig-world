@@ -1,0 +1,200 @@
+//! Zig 文档的编辑器（Zig 插件登记的 Editor，认 .zig / .zon）：代码编辑器加上 ZLS 的诊断、补全、悬停、跳到定义。
+//! 文字一变就发 didChange（整篇）；补全按“光标前那个词的起点”缓存，起点变了再问 ZLS，答复来之前先给空的
+//!（编辑器列表开着时每帧都问来源，答复到了就出来）。改名的对话框也画在这里（当前文档的编辑器每帧都画）。
+const std = @import("std");
+const kit = @import("kit");
+const ide = @import("ide");
+const lsp = @import("lsp");
+const text_mod = @import("text.zig");
+const plugin = @import("root.zig");
+const CE = kit.code_editor;
+
+pub const Doc = struct {
+    state: *plugin.State,
+    /// 相对工作区、用 / 的路径（和标签一致）
+    path: []u8,
+    text: std.ArrayList(u8) = .empty,
+    lang: CE.Lang,
+    /// 文字改过几次（大纲按它刷新）
+    version: u64 = 0,
+    /// 上一帧的光标（字节）：改名、找引用用
+    caret: u32 = 0,
+    /// 悬停：问过的位置、答复的文字
+    hover_asked: ?u32 = null,
+    hover_at: u32 = 0,
+    hover_text: std.ArrayList(u8) = .empty,
+    /// 补全：问过的词起点和版本、答复的候选（在自己的 arena 里）
+    cmp_asked: ?[2]u64 = null,
+    cmp_arena: std.heap.ArenaAllocator,
+    cmp_items: []const CE.Completion.Item = &.{},
+
+    fn deinit(d: *Doc, gpa: std.mem.Allocator) void {
+        d.text.deinit(gpa);
+        d.hover_text.deinit(gpa);
+        d.cmp_arena.deinit();
+        gpa.free(d.path);
+    }
+};
+
+fn langOf(path: []const u8) CE.Lang {
+    return if (std.mem.endsWith(u8, path, ".zig") or std.mem.endsWith(u8, path, ".zon")) .zig else .plain;
+}
+
+pub fn open(ctx: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []const u8) anyerror!*anyopaque {
+    const s: *plugin.State = @ptrCast(@alignCast(ctx));
+    const d = try gpa.create(Doc);
+    errdefer gpa.destroy(d);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const rel = try text_mod.relativize(arena.allocator(), s.root, path);
+    d.* = .{ .state = s, .path = try gpa.dupe(u8, rel), .lang = langOf(path), .cmp_arena = .init(gpa) };
+    errdefer d.deinit(gpa);
+    try d.text.appendSlice(gpa, bytes);
+    try s.docs.put(gpa, d.path, d);
+    if (s.client) |c| c.didOpen(d.path, "zig", d.text.items) catch {};
+    return d;
+}
+
+pub fn close(ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void {
+    const s: *plugin.State = @ptrCast(@alignCast(ctx));
+    const d: *Doc = @ptrCast(@alignCast(state));
+    if (s.client) |c| c.didClose(d.path) catch {};
+    _ = s.docs.remove(d.path);
+    d.deinit(gpa);
+    gpa.destroy(d);
+}
+
+pub fn contents(_: *anyopaque, state: *anyopaque) []const u8 {
+    const d: *Doc = @ptrCast(@alignCast(state));
+    return d.text.items;
+}
+
+/// 补全的来源：词起点或版本变了就问 ZLS；先给缓存的（编辑器按光标前的词筛）
+fn completionSource(ptr: ?*anyopaque, a: std.mem.Allocator, cx: CE.Completion.Context) []const CE.Completion.Item {
+    const d: *Doc = @ptrCast(@alignCast(ptr.?));
+    const key: [2]u64 = .{ cx.from, if (cx.explicit) 1 else 0 };
+    if (d.cmp_asked == null or d.cmp_asked.?[0] != key[0] or (key[1] == 1 and d.cmp_asked.?[1] == 0)) {
+        d.cmp_asked = key;
+        d.state.ask(.completion, d.path, cx.caret, d.text.items);
+    }
+    return a.dupe(CE.Completion.Item, d.cmp_items) catch &.{};
+}
+
+pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
+    const s: *plugin.State = @ptrCast(@alignCast(ctx));
+    const d: *Doc = @ptrCast(@alignCast(doc.state));
+    const a = g.core.arena();
+    // ZLS 的诊断换成字节范围
+    var diags: []const CE.Diagnostic = &.{};
+    if (s.client) |c| {
+        const list = c.diagnosticsFor(a, d.path);
+        const out = a.alloc(CE.Diagnostic, list.len) catch @panic("OOM");
+        for (list, out) |x, *o| o.* = .{
+            .start = text_mod.offsetOf(d.text.items, x.range.start),
+            .end = text_mod.offsetOf(d.text.items, x.range.end),
+            .severity = switch (x.severity) {
+                .err => .err,
+                .warning => .warning,
+                else => .info,
+            },
+            .message = x.message,
+        };
+        diags = out;
+    }
+    const hover: ?CE.Hover = if (d.hover_text.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items } else null;
+    const r = g.codeEditor(doc.title, &d.text, .{
+        .lang = d.lang,
+        .layout = .{ .grow = .on, .min_height = .none },
+        .diagnostics = diags,
+        .hover = hover,
+        .markers = s.markersFor(a, d.path),
+        .completion = if (s.client != null) .{ .ptr = d, .source = completionSource } else null,
+    });
+    d.caret = r.state.edit.caret;
+    if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);
+    if (r.changed) {
+        doc.dirty = true;
+        d.version += 1;
+        d.cmp_asked = null;
+        if (s.client) |c| c.didChange(d.path, d.text.items) catch {};
+    }
+    // 指针停在新的地方：问悬停；移开了就清掉旧的
+    if (r.hover_at) |at| {
+        if (d.hover_asked == null or d.hover_asked.? != at) {
+            d.hover_asked = at;
+            d.hover_text.clearRetainingCapacity();
+            s.ask(.hover, d.path, at, d.text.items);
+        }
+    } else d.hover_asked = null;
+    if (r.definition_at) |at| s.ask(.definition, d.path, at, d.text.items);
+    if (r.gutter_clicked) |line| s.toggleBreakpoint(d.path, line);
+    s.renameDialog(g, d);
+}
+
+/// 悬停的答复：MarkupContent / 字符串 / MarkedString 的数组，去掉 markdown 的代码围栏行
+pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Value) void {
+    if (d.hover_asked == null or d.hover_asked.? != at) return;
+    d.hover_text.clearRetainingCapacity();
+    d.hover_at = at;
+    const contents_v = if (result == .object) result.object.get("contents") orelse return else return;
+    const raw: []const u8 = switch (contents_v) {
+        .string => |x| x,
+        .object => |o| if (o.get("value")) |v| (if (v == .string) v.string else return) else return,
+        .array => |arr| if (arr.items.len > 0 and arr.items[0] == .string) arr.items[0].string else return,
+        else => return,
+    };
+    var lines = std.mem.splitScalar(u8, raw, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, std.mem.trim(u8, line, " \r"), "```")) continue;
+        if (!first) d.hover_text.append(gpa, '\n') catch return;
+        d.hover_text.appendSlice(gpa, std.mem.trimEnd(u8, line, "\r")) catch return;
+        first = false;
+    }
+    // 开头结尾的空行
+    const trimmed = std.mem.trim(u8, d.hover_text.items, "\n ");
+    @memmove(d.hover_text.items[0..trimmed.len], trimmed);
+    d.hover_text.shrinkRetainingCapacity(trimmed.len);
+}
+
+/// 补全的答复：CompletionList 或数组；种类按 LSP 的 CompletionItemKind
+pub fn takeCompletion(d: *Doc, result: std.json.Value) void {
+    const items_v = switch (result) {
+        .array => result,
+        .object => |o| o.get("items") orelse return,
+        else => return,
+    };
+    if (items_v != .array) return;
+    _ = d.cmp_arena.reset(.retain_capacity);
+    const a = d.cmp_arena.allocator();
+    var out: std.ArrayList(CE.Completion.Item) = .empty;
+    for (items_v.array.items) |it| {
+        if (it != .object) continue;
+        const label = it.object.get("label") orelse continue;
+        if (label != .string) continue;
+        const str = struct {
+            fn of(o: std.json.ObjectMap, k: []const u8) ?[]const u8 {
+                const v = o.get(k) orelse return null;
+                return if (v == .string) v.string else null;
+            }
+        }.of;
+        const kind: CE.Completion.Kind = if (it.object.get("kind")) |k| switch (if (k == .integer) k.integer else 0) {
+            2, 3, 4 => .function,
+            5, 10 => .property,
+            6 => .variable,
+            7, 8, 13, 22, 25 => .type,
+            9 => .module,
+            14 => .keyword,
+            20, 21 => .constant,
+            15 => .snippet,
+            else => .text,
+        } else .text;
+        out.append(a, .{
+            .label = a.dupe(u8, label.string) catch continue,
+            .insert = if (str(it.object, "insertText")) |x| (a.dupe(u8, x) catch null) else null,
+            .detail = if (str(it.object, "detail")) |x| (a.dupe(u8, x) catch null) else null,
+            .kind = kind,
+        }) catch break;
+    }
+    d.cmp_items = out.items;
+}

@@ -434,6 +434,11 @@ pub fn App(comptime plugins: []const type) type {
             self.status[i] = .stopped;
         }
 
+        /// 插件 P 的配置（start 前在代码里改：宿主按环境变量填的路径这类）；运行中改要走 applyConfig
+        pub fn pluginConfig(self: *Self, comptime P: type) *ConfigOf(P) {
+            return &self.configs[comptime indexOf(P)];
+        }
+
         /// 叠一层 jsonc 配置（`engine.jsonc` → `editor.jsonc` → 项目 → 用户……按顺序调）。格式是行的数组：
         /// `[{ "id": "插件名", "config": {...}, "disabled": false }]`，后面的层按 id 替换这一行写了的部分。
         /// 运行中调用时，配置变了的插件走 `reconfigure`，开关变了的启动或停止。
