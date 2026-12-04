@@ -46,6 +46,7 @@ const pages = struct {
     const popconfirm = @import("pages/popconfirm/root.zig");
     const accordion = @import("pages/accordion/root.zig");
     const descriptions = @import("pages/descriptions/root.zig");
+    const property_grid = @import("pages/property_grid/root.zig");
     const stat = @import("pages/stat/root.zig");
     const sparkline = @import("pages/sparkline/root.zig");
     const scroll_area = @import("pages/scroll_area/root.zig");
@@ -90,7 +91,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, property_grid, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -100,6 +101,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .material = .{ .title = "材质面板（演示）", .group = .demo, .desc = "Z6 的验收演示：输入框、按钮组、提示浮层、折叠、属性表、数据表拼成的一块编辑器面板。" },
     .button = .{ .title = "Button 按钮", .group = .base, .desc = "触发一个操作：提交表单、打开对话框、删除一项。只有图标时用 IconButton；几个相关的按钮连成一条用 ButtonGroup。", .vue = "/components/button" },
     .table = .{ .title = "Table 表格", .group = .tables, .desc = "说明、套餐对比和报价明细使用静态表格。ColumnTable 按字段生成列，可合并单元格、设置对齐与格式，并显示合计。", .vue = "/components/table" },
+    .property_grid = .{ .title = "PropertyGrid 属性面板", .group = .input, .desc = "按字段描述画一组“名字加编辑器”的行，改了马上交出“路径加值”：编辑器的检查器、设计器的属性栏、调参面板。没有提交和校验，值由使用方存。", .vue = "/components/property-grid" },
     .data_table = .{ .title = "DataTable 数据表格", .group = .tables, .desc = "只读行支持排序与虚拟滚动，可编辑列按稳定行键提交修改。", .vue = "/components/data-table" },
     .virtual_list = .{ .title = "VirtualList 虚拟列表", .group = .display, .desc = "只构建可见范围内的项。联系人、图纸缩略图和运行日志可以按编号跳转，数据重排时按稳定键保留阅读位置。", .vue = "/components/virtual-list" },
     .image = .{ .title = "Image 图片", .group = .display, .desc = "加载、裁切和重试静态图片。图纸缩略图在加载前占好位置，读屏可通过替代文本识别内容。", .vue = "/components/image" },
@@ -372,6 +374,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .popconfirm => pages.popconfirm.render(g),
             .accordion => pages.accordion.render(g),
             .descriptions => pages.descriptions.render(g),
+            .property_grid => pages.property_grid.render(g),
             .stat => pages.stat.render(g),
             .sparkline => pages.sparkline.render(g),
             .timeline => pages.timeline.render(g),

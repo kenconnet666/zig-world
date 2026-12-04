@@ -18,6 +18,6 @@
 
 ## 接下来
 
-按清单推进。Z10 的 PropertyGrid 仍是原型，数字、布尔和枚举行目前显示说明文字；DataTable 的变高行也尚未接入。Z11 的折线 / 面积 / 组合图、Sparkline、CurveField 已经用内核的 node.shape 画。Workbench、Viewport、TrackTimeline 等编辑器专用项仍在清单中。已明确排除及按需的项目见[范围说明](components.md#4-不做)。
+按清单推进。Z10 的 PropertyGrid 已按两层数据模型做完（property.zig + property_grid.zig）；DataTable 的变高行尚未接入。Z11 的折线 / 面积 / 组合图、Sparkline、CurveField 已经用内核的 node.shape 画；Diagram 等用户定视口缩放的做法（plan.md §8）。Viewport 等编辑器专用项仍在清单中。已明确排除及按需的项目见[范围说明](components.md#4-不做)。
 
 网页组件和文档站位于 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro`。冻结的 Rust 参考在 `C:\code\world_engine`，Zig 0.17.1 完整源码在 `C:\code\refs\zig-0.17.1`。

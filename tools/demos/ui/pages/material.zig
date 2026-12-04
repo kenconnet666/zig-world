@@ -10,7 +10,12 @@ const Material = struct {
     roughness: f32 = 0.5,
     metallic: bool = false,
     blend: Blend = .opaque_,
-    pub const labels = .{ .name = "名称", .roughness = "粗糙度", .metallic = "金属", .blend = "混合" };
+    pub const property = .{
+        .name = .{ .label = "名称" },
+        .roughness = .{ .label = "粗糙度", .min = 0, .max = 1, .step = 0.05 },
+        .metallic = .{ .label = "金属" },
+        .blend = .{ .label = "混合", .labels = .{ .opaque_ = "不透明", .masked = "遮罩", .translucent = "半透明" } },
+    };
 };
 const Kind = enum { mesh, light, camera };
 const Entity = struct { id: u32, name: []const u8, kind: Kind };
@@ -66,7 +71,7 @@ pub fn render(st: *State, g: *kit.Gui, force_tip: bool) void {
     const params = g.button("全部参数", .{ .variant = .ghost, .tone = .neutral, .icon_end = &kit.lucide.chevron_down, .parts = &.{ .icon_end = .{ .look = .{ .rotate = if (st.params_open) .half else .none } } } });
     if (g.collapsible(params, &st.params_open, .{})) |s| {
         defer s.end();
-        _ = g.propertyGrid("参数", &st.material, .{});
+        _ = g.propertyGridOf("参数", &st.material, .{});
     }
     _ = g.dataTable(Entity, "实体", &entities, .{
         .columns = .{ .id = .{ .title = "编号", .sortable = true }, .name = .{ .title = "名称", .sortable = true }, .kind = .{ .title = "类型" } },

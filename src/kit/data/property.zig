@@ -72,6 +72,24 @@ pub const Value = union(enum) {
         };
     }
 
+    /// 深拷贝到 a（字符串、键、列表、对象都复制）
+    pub fn clone(v: Value, a: Allocator) Allocator.Error!Value {
+        return switch (v) {
+            .string => |s| .{ .string = try a.dupe(u8, s) },
+            .list => |l| blk: {
+                const out = try a.alloc(Value, l.len);
+                for (l, out) |x, *y| y.* = try x.clone(a);
+                break :blk .{ .list = out };
+            },
+            .object => |o| blk: {
+                const out = try a.alloc(Entry, o.len);
+                for (o, out) |e, *y| y.* = .{ .key = try a.dupe(u8, e.key), .value = try e.value.clone(a) };
+                break :blk .{ .object = out };
+            },
+            else => v,
+        };
+    }
+
     /// 里面哪里有 mixed（多选时这一处有不一样的）
     pub fn hasMixed(v: Value) bool {
         return switch (v) {
@@ -145,10 +163,10 @@ pub const Update = union(enum) {
     /// 换几种之一的种类：留下（每个对象自己的）共有字段 keep，这一种自己的必填字段从 fresh 开始
     switch_case: struct { tag: []const u8, name: []const u8, keep: []const []const u8, fresh: []const Value.Entry },
 
-    /// 按原来的值算出新值
+    /// 按原来的值算出新值；更新里带来的值拷贝到 a（修改常在帧 arena 里，结果要活得更久）
     pub fn resolve(u: Update, a: Allocator, current: Value) Allocator.Error!Value {
         switch (u) {
-            .set => |v| return v,
+            .set => |v| return v.clone(a),
             .relative => |r| {
                 const next = r.op.apply(if (current == .number) current.number else 0);
                 return .{ .number = if (r.integer) @round(next) else next };
@@ -169,12 +187,12 @@ pub const Update = union(enum) {
             },
             .switch_case => |s| {
                 var out: std.ArrayList(Value.Entry) = .empty;
-                try out.append(a, .{ .key = s.tag, .value = .{ .string = s.name } });
+                try out.append(a, .{ .key = try a.dupe(u8, s.tag), .value = .{ .string = try a.dupe(u8, s.name) } });
                 for (s.keep) |k| {
                     const v = current.get(k);
-                    if (v != .absent) try out.append(a, .{ .key = k, .value = v });
+                    if (v != .absent) try out.append(a, .{ .key = try a.dupe(u8, k), .value = v });
                 }
-                try out.appendSlice(a, s.fresh);
+                for (s.fresh) |e| try out.append(a, .{ .key = try a.dupe(u8, e.key), .value = try e.value.clone(a) });
                 return .{ .object = out.items };
             },
         }
@@ -188,7 +206,7 @@ pub const Edit = struct {
 };
 
 /// 不改原值，把 root 里 path 上的值按 update 更新，返回新的根（同对面 setPropertyPath）：更新成 absent 时去掉这个键；
-/// 路径上缺的对象、列表按下一段补上（列表中间缺的项是 null）。没动的部分和原值共用
+/// 路径上缺的对象、列表按下一段补上（列表中间缺的项是 null）。没动的部分和原值共用，新写进去的（更新里的值、新键）都在 a 里
 pub fn apply(a: Allocator, root: Value, path: []const Seg, update: Update) Allocator.Error!Value {
     if (path.len == 0) return update.resolve(a, root);
     switch (path[0]) {
@@ -205,7 +223,7 @@ pub fn apply(a: Allocator, root: Value, path: []const Seg, update: Update) Alloc
                 found = true;
                 if (next != .absent) out.appendAssumeCapacity(.{ .key = k, .value = next });
             }
-            if (!found and next != .absent) out.appendAssumeCapacity(.{ .key = k, .value = next });
+            if (!found and next != .absent) out.appendAssumeCapacity(.{ .key = try a.dupe(u8, k), .value = next });
             return .{ .object = out.items };
         },
         .index => |i| {
@@ -413,6 +431,74 @@ pub fn writeJson(w: *std.Io.Writer, v: Value) std.Io.Writer.Error!void {
         },
     }
 }
+
+/// 值写成分行缩进的 JSON（同 JSON.stringify(v, null, 2)：空列表 []、空对象 {}）
+pub fn writeJsonPretty(w: *std.Io.Writer, v: Value, depth: usize) std.Io.Writer.Error!void {
+    switch (v) {
+        .list => |l| {
+            if (l.len == 0) return w.writeAll("[]");
+            try w.writeByte('[');
+            for (l, 0..) |x, i| {
+                try w.writeAll(if (i > 0) ",\n" else "\n");
+                try w.splatByteAll(' ', (depth + 1) * 2);
+                try writeJsonPretty(w, x, depth + 1);
+            }
+            try w.writeByte('\n');
+            try w.splatByteAll(' ', depth * 2);
+            try w.writeByte(']');
+        },
+        .object => |o| {
+            if (o.len == 0) return w.writeAll("{}");
+            try w.writeByte('{');
+            for (o, 0..) |e, i| {
+                try w.writeAll(if (i > 0) ",\n" else "\n");
+                try w.splatByteAll(' ', (depth + 1) * 2);
+                try std.json.Stringify.encodeJsonString(e.key, .{}, w);
+                try w.writeAll(": ");
+                try writeJsonPretty(w, e.value, depth + 1);
+            }
+            try w.writeByte('\n');
+            try w.splatByteAll(' ', depth * 2);
+            try w.writeByte('}');
+        },
+        else => try writeJson(w, v),
+    }
+}
+
+/// 自己存一份值（演示、简单的工具）：每次修改后整个复制进另一块 arena、清掉旧的，内存不随修改次数涨。
+/// 引擎里值存在场景 / 资源里，不用它
+pub const Owned = struct {
+    arenas: [2]std.heap.ArenaAllocator,
+    which: u1 = 0,
+    value: Value = .null,
+
+    pub fn init(gpa: Allocator, start: Value) Allocator.Error!Owned {
+        var o: Owned = .{ .arenas = .{ .init(gpa), .init(gpa) } };
+        o.value = try start.clone(o.arenas[0].allocator());
+        return o;
+    }
+
+    pub fn deinit(o: *Owned) void {
+        for (&o.arenas) |*x| x.deinit();
+    }
+
+    /// 套上一次修改（临时的在 scratch 里，常用帧 arena）
+    pub fn change(o: *Owned, scratch: Allocator, e: Edit) Allocator.Error!void {
+        const next = try apply(scratch, o.value, e.path, e.update);
+        const other = &o.arenas[1 - o.which];
+        _ = other.reset(.retain_capacity);
+        o.value = try next.clone(other.allocator());
+        o.which = 1 - o.which;
+    }
+
+    /// 整个换掉（加删组件这类不走面板的修改）
+    pub fn set(o: *Owned, v: Value) Allocator.Error!void {
+        const other = &o.arenas[1 - o.which];
+        _ = other.reset(.retain_capacity);
+        o.value = try v.clone(other.allocator());
+        o.which = 1 - o.which;
+    }
+};
 
 /// 解析 JSON 文字（写到一半、不合法的返回 null）
 pub fn parseJson(a: Allocator, text: []const u8) ?Value {
