@@ -92,6 +92,9 @@ pub const Shell = struct {
     }
 };
 
+/// 活动栏的宽（逻辑像素）：标题栏左边放图标的一格也是这么宽，图标和下面的按钮上下对齐
+const rail_px: f32 = 40;
+
 /// 侧栏、活动栏的底和分隔线
 const side_look: ui.Look = .{ .background = .surface_alt, .border = .{ .width = .xxs, .color = .border_muted, .sides = .right } };
 
@@ -105,6 +108,13 @@ fn panelTitle(g: *kit.Gui, title: []const u8) void {
 /// 画整个外壳；这一帧执行到的命令在里面调它们的 run
 pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     reg.active = if (s.active < s.docs.items.len) &s.docs.items[s.active] else null;
+    if (reg.reveal) |id| {
+        reg.reveal = null;
+        if (reg.view(id)) |v| switch (v.location) {
+            .left => s.left = v.id,
+            .bottom => s.bottom = v.id,
+        };
+    }
     for (reg.ticks.items) |t| t.run.call({});
     const a = g.core.arena();
     // 一张命令表：登记的 + 外壳自己的（每帧现拼，身份是固定的 key）
@@ -160,7 +170,13 @@ fn topBar(g: *kit.Gui, s: *Shell, cmds: kit.command.Commands) void {
         menus(g, cmds);
         return;
     }
-    var bar = g.key("window").titleBar(s.window.title, .{ .icon = s.window.icon, .maximized = s.window.maximized, .resizable = s.window.resizable, .leading = true });
+    var bar = g.key("window").titleBar(s.window.title, .{
+        .icon = s.window.icon,
+        .maximized = s.window.maximized,
+        .resizable = s.window.resizable,
+        .leading = true,
+        .parts = &.{ .lead_icon = .{ .layout = .{ .padding = .{ .x = .none } }, .raw = .{ .width_px = rail_px } } },
+    });
     s.window.chrome_root = bar.root.index;
     menus(g, cmds);
     bar.leadEnd();
@@ -193,7 +209,7 @@ fn menus(g: *kit.Gui, cmds: kit.command.Commands) void {
 
 /// 活动栏：左侧视图的图标，点了开这个视图，再点收起侧栏
 fn activityBar(g: *kit.Gui, reg: *Registry, s: *Shell) void {
-    const bar = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs, .padding = .{ .all = .xs }, .shrink = .off }, .look = side_look, .a11y = .{ .role = .toolbar, .label = "活动栏" } });
+    const bar = g.flex(.{ .layout = .{ .direction = .column, .align_items = .center, .gap = .xs, .padding = .{ .y = .xs }, .shrink = .off }, .look = side_look, .a11y = .{ .role = .toolbar, .label = "活动栏" }, .raw = .{ .width_px = rail_px } });
     defer bar.end();
     for (reg.views.items) |v| if (v.location == .left) {
         _ = g.core.key(std.hash.Wyhash.hash(0, v.id));

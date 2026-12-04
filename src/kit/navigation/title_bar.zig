@@ -14,8 +14,9 @@ const button = @import("../base/button.zig");
 
 pub const Part = enum {
     root,
-    /// leading 时图标后面那一段（菜单）
+    /// leading 时图标后面那一段（菜单）、放图标的一格（图标居中；IDE 把它设成和活动栏一样宽，上下对齐）
     lead,
+    lead_icon,
     drag,
     icon,
     title,
@@ -61,7 +62,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{
         .raw = .{ .width_px = 0 },
         .input = .{ .window = .drag },
     },
-    .lead = .{ .layout = .{ .direction = .row, .align_items = .center, .height = .fill, .shrink = .off, .padding = .{ .left = .sm } }, .input = .{ .window = .none } },
+    .lead = .{ .layout = .{ .direction = .row, .align_items = .center, .height = .fill, .shrink = .off }, .input = .{ .window = .none } },
+    .lead_icon = .{ .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .height = .fill, .shrink = .off, .padding = .{ .x = .sm } } },
     .icon = kit.icon.box,
     .title = .{ .text = .{ .weight = .medium }, .look = .{ .foreground = .text } },
     .controls = .{ .layout = .{ .direction = .row, .height = .fill, .align_items = .center, .min_width = .none, .overflow = .clip }, .input = .{ .window = .none } },
@@ -127,7 +129,11 @@ pub fn titleBar(g: *kit.Gui, title: []const u8, o: Props) Bar {
     const bar: Bar = .{ .g = g, .root = el, .maximized = m.maximized orelse false, .resizable = m.resizable orelse true, .title = title };
     if (m.leading orelse false) {
         const lead = el.child(.lead, "");
-        if (m.icon) |v| lead.vectorLeaf(.icon, v, &.{ .layout = .{ .margin = .{ .right = .sm } } });
+        if (m.icon) |v| {
+            const slot = lead.child(.lead_icon, "");
+            slot.vectorLeaf(.icon, v, null);
+            slot.close();
+        }
         var out = bar;
         out.lead = lead;
         return out;

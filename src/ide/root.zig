@@ -113,6 +113,14 @@ test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、�
     try h.frame();
     try testing.expectEqual(@as(u32, 1), fake.closed);
     try testing.expectEqual(@as(usize, 0), d.shell.docs.items.len);
+    // 宿主自绘窗口边框：菜单在标题栏里，标题栏的图标和活动栏的按钮上下对齐（中心同一个 x）
+    d.shell.window.draw = true;
+    try h.frame();
+    try h.frame();
+    try testing.expect(d.shell.window.chrome_root != null);
+    const slot = try h.get(.{ .component = "title_bar", .part = "lead_icon" });
+    const rail_button = try h.get(.{ .role = .button, .text = "大纲", .nth = 1 });
+    try testing.expectApproxEqAbs(slot.box.x + slot.box.w / 2, rail_button.box.x + rail_button.box.w / 2, 0.5);
     // 插件卸载：登记全部撤掉
     scope.close();
     try testing.expectEqual(@as(usize, 0), reg.commands.items.len + reg.views.items.len + reg.editors.items.len + reg.status.items.len);

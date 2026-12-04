@@ -129,6 +129,8 @@ pub const Registry = struct {
     open_requests: std.ArrayList(OpenRequest) = .empty,
     /// 当前的文档（外壳每帧画之前设，这一帧里有效）：大纲、改名这些按它做
     active: ?*Document = null,
+    /// 插件要显示的视图（开始构建时把构建面板切出来）：外壳下一帧切过去
+    reveal: ?[]const u8 = null,
 
     pub fn init(gpa: std.mem.Allocator) Registry {
         return .{ .gpa = gpa };
@@ -223,6 +225,11 @@ pub const Registry = struct {
     /// 取走要打开的文件（列表和里面的路径归调用方，用 gpa 释放）
     pub fn takeOpenRequests(r: *Registry) []OpenRequest {
         return r.open_requests.toOwnedSlice(r.gpa) catch &.{};
+    }
+
+    /// 把一个视图切出来（id 要活得比这一帧久：登记时的常量）
+    pub fn revealView(r: *Registry, id: []const u8) void {
+        r.reveal = id;
     }
 
     pub fn view(r: *const Registry, id: []const u8) ?*const View {

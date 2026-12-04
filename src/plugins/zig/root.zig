@@ -10,6 +10,7 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const editor = @import("editor.zig");
 const text_mod = @import("text.zig");
+const build_task = @import("build_task.zig");
 const CE = kit.code_editor;
 
 pub const name = "zig";
@@ -18,6 +19,10 @@ pub const inject = .{ ide.Registry, lsp.Servers };
 pub const Config = struct {
     /// zls.exe 的路径（宿主按 %LOCALAPPDATA%\zls\0.17.0 填）；空的就没有语言功能，只是普通编辑
     zls: []const u8 = "",
+    /// zig.exe 的路径（宿主按 %LOCALAPPDATA%\zig\0.17.1 填）；空的就用 PATH 里的 zig
+    zig: []const u8 = "",
+    /// 构建命令跑的步骤（`zig build <步骤>`）；空的是默认步骤
+    build_step: []const u8 = "",
 };
 
 const Symbol = struct { name: []const u8, detail: []const u8, line: u32, col: u32, depth: u32 };
@@ -48,6 +53,11 @@ pub const State = struct {
     /// 断点：路径 → 行（从 0 起）的集合；调试时交给调试器，程序停在哪里由调试插件设
     breakpoints: std.ArrayList(Breakpoint) = .empty,
     stopped_at: ?Breakpoint = null,
+    /// 构建：正在跑 / 上一次的任务、用的 zig 和步骤
+    task: ?*build_task.Task = null,
+    zig: []const u8 = "zig",
+    build_step: []const u8 = "",
+    build_started: f64 = 0,
 
     pub const Breakpoint = struct { path: []const u8, line: u32 };
 
@@ -237,6 +247,18 @@ pub const State = struct {
         const d = s.activeDoc() orelse return;
         s.ask(.references, d.path, d.caret, d.text.items);
     }
+    /// 构建：跑 `zig build [步骤]`（还在跑的先停掉），把构建面板切出来
+    fn cmdBuild(s: *State, _: void) void {
+        if (s.task) |t| t.deinit();
+        s.task = null;
+        const argv: []const []const u8 = if (s.build_step.len > 0) &.{ s.zig, "build", s.build_step } else &.{ s.zig, "build" };
+        s.task = build_task.Task.start(s.gpa, argv, s.root, lsp.Plugin.wake) catch |err| blk: {
+            std.log.warn("zig build: {t}", .{err});
+            break :blk null;
+        };
+        s.reg.revealView("zig.build");
+    }
+
     fn cmdRestart(s: *State, _: void) void {
         s.stopServer();
         s.startServer();
@@ -307,6 +329,37 @@ pub const State = struct {
         }
     }
 
+    /// 构建：状态（在跑 / 成功 / 失败）、编译错误（点一条跳过去）、输出的最后几十行
+    fn drawBuild(s: *State, g: *kit.Gui) void {
+        const t = s.task orelse {
+            _ = g.text("按 Ctrl+Shift+B 跑 zig build", .{ .tone = .muted, .size = .sm });
+            return;
+        };
+        const a = g.core.arena();
+        const finished = t.done();
+        if (!finished) g.core.wakeAt(g.input().time + 0.25);
+        const status = if (!finished) "正在构建……" else if (t.exit == 0) "构建成功" else g.core.fmt("构建失败（退出码 {d}）", .{t.exit orelse 255});
+        _ = g.text(status, .{ .size = .sm, .weight = .medium, .tone = if (!finished) .muted else if (t.exit == 0) .success else .danger });
+        const log = t.output(a);
+        const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
+        defer area.end();
+        for (build_task.errors(a, log), 0..) |e, i| {
+            _ = g.core.key(i);
+            const rel = text_mod.relativize(a, s.root, e.path) catch continue;
+            const label = g.core.fmt("{s}:{d}:{d}  {s}", .{ rel, e.line, e.col, e.message });
+            if (g.button(label, .{ .variant = .ghost, .size = .sm, .icon = if (e.kind == .err) &kit.lucide.circle_x else &kit.lucide.info, .tone = if (e.kind == .err) .danger else .neutral, .layout = .{ .justify = .start, .width = .fill } }).clicked)
+                s.reg.requestOpenAt(rel, .{ e.line, e.col });
+        }
+        // 输出的最后 60 行（等宽）
+        var start: usize = log.len;
+        var lines: usize = 0;
+        while (start > 0 and lines < 60) {
+            start -= 1;
+            if (log[start] == '\n') lines += 1;
+        }
+        if (log.len > 0) _ = g.text(std.mem.trim(u8, log[start..], "\r\n"), .{ .size = .sm, .tone = .muted, .text = .{ .family = .mono } });
+    }
+
     /// 引用：上一次找引用的结果，点一条跳过去
     fn drawReferences(s: *State, g: *kit.Gui) void {
         if (s.refs_title.len == 0) {
@@ -354,6 +407,8 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .reg = ctx.get(ide.Registry),
         .servers = ctx.get(lsp.Servers),
         .zls = config.zls,
+        .zig = if (config.zig.len > 0) config.zig else "zig",
+        .build_step = config.build_step,
         .root = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", gpa),
         .outline_arena = .init(gpa),
         .refs_arena = .init(gpa),
@@ -368,10 +423,13 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.format", .label = "格式化", .hotkey = .parse("Shift+Alt+F"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdFormat) });
     try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.references", .label = "找引用", .hotkey = .parse("Shift+F12"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdReferences) });
     try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.restart", .label = "重启 ZLS", .group = "Zig" }, .run = .of(self, State.cmdRestart) });
+    try reg.addView(ctx.scope, .{ .id = "zig.build", .title = "构建", .location = .bottom, .icon = &kit.lucide.hammer, .draw = .of(self, State.drawBuild) });
+    try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.build", .label = "构建", .icon = &kit.lucide.hammer, .hotkey = .parse("Ctrl+Shift+B"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdBuild) });
 }
 
 pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     self.stopServer();
+    if (self.task) |t| t.deinit();
     self.docs.deinit(self.gpa);
     self.outline_arena.deinit();
     self.refs_arena.deinit();
@@ -383,4 +441,5 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
 
 test {
     _ = text_mod;
+    _ = build_task;
 }

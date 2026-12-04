@@ -48,6 +48,7 @@ pub const App = struct {
     shell: ?ide.Shell = null,
     /// 找到的 zls.exe 路径（Zig 插件的配置借着它）
     zls: ?[]u8 = null,
+    zig: ?[]u8 = null,
 };
 
 fn io() std.Io {
@@ -67,6 +68,12 @@ pub fn update(app: *App, ctx: *Ctx) void {
             if (zls) |p| if (std.Io.Dir.cwd().access(io(), p, .{})) |_| {
                 app.zls = p;
                 k.pluginConfig(zig_plugin).zls = p;
+            } else |_| gpa.free(p);
+            // zig.exe 在 %LOCALAPPDATA%\zig\0.17.1（这台机器上不在 PATH 里）
+            const zig = std.Io.Dir.path.join(gpa, &.{ local, "zig", "0.17.1", "zig.exe" }) catch null;
+            if (zig) |p| if (std.Io.Dir.cwd().access(io(), p, .{})) |_| {
+                app.zig = p;
+                k.pluginConfig(zig_plugin).zig = p;
             } else |_| gpa.free(p);
         };
         k.start();
@@ -126,5 +133,6 @@ pub fn deinit(app: *App, ctx: *Ctx) void {
     k.deinit();
     ctx.ui.gpa().destroy(k);
     if (app.zls) |p| ctx.ui.gpa().free(p);
+    if (app.zig) |p| ctx.ui.gpa().free(p);
     app.* = .{};
 }
