@@ -20,6 +20,10 @@ pub const term = @import("shell/term.zig");
 pub const check = @import("check/check.zig");
 pub const tsc = @import("check/tsc.zig");
 pub const lint = @import("check/lint.zig");
+pub const refactor = @import("refactor/refactor.zig");
+pub const refactor_lsp = @import("refactor/lsp.zig");
+pub const refactor_edit = @import("refactor/edit.zig");
+pub const zig_imports = @import("refactor/zig_imports.zig");
 pub const ide = @import("ide.zig");
 
 /// 全部工具（tools/list 的顺序）：后面各阶段把文件、命令、检查、重构、调试的工具加进来
@@ -38,6 +42,7 @@ pub const catalog = [_]tool.Tool{
     term.stop_definition,
     check.definition,
     lint.definition,
+    refactor.definition,
     tasks.definition,
     worker.info_tool,
 };
@@ -67,4 +72,8 @@ test {
     _ = check;
     _ = tsc;
     _ = lint;
+    _ = refactor;
+    _ = refactor_lsp;
+    _ = refactor_edit;
+    _ = zig_imports;
 }

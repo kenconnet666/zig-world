@@ -65,5 +65,12 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
 - [x] 4 检查（`src/agent/check/`）：`check.zig` check（cargo 的 JSON、zig、结果按文件分组）、`tsc.zig`（TS 7 的 tsc、monorepo 各包并行）、
   `lint.zig` lint（git 里改过的文件；prettier、oxlint / eslint、cargo fmt、zig fmt --ast-check）。
   zig 诊断的解析和找 zig / zls 放在 `zig_toolchain`（`diagnostics.zig`、`locate.zig`），IDE 的构建面板和找工具链也用它们。
+- [ ] 5 重构和调试：
+  - [x] refactor（`src/agent/refactor/`）：`lsp.zig` 同步的语言服务器（按语言、根目录常驻；分帧复用 rpc.Transport，
+    给它加了按 futex 等新消息的 waitMessage；一个服务器的请求排队）、`edit.zig` WorkspaceEdit 的计算和写入（UTF-16 位置、
+    保留 CRLF / BOM、文件操作的顺序、预览）、`zig_imports.zig`（挪 Zig 文件时改相对 @import）、`refactor.zig`
+    （rename / move / actions / source / ssr）。zls 打开文件后要等它加载构建配置（$/progress），不然跨文件的引用查不到。
+  - [ ] TS 专用的 move_symbol / safe_delete / unused（Rust 版 declarations.rs）、read_many 的类型提示（hints）。
+  - [ ] debug_*（走 dap 包：CodeLLDB、js-debug）。
 - [ ] 6 接 IDE：已有宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）
   和 mat 的客户端 `ide.zig`（发现文件、连最新的程序；`mat ide`、`mat ide_tree '{}'`）。还没并进 mat 的 MCP 工具列表。

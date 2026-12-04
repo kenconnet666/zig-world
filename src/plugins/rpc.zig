@@ -93,6 +93,8 @@ pub const Transport = struct {
     inbox: std.ArrayList([]u8) = .empty,
     /// 子进程还在（输出读到头、分帧出错时变 false）
     alive: std.atomic.Value(bool) = .init(true),
+    /// 收到消息、子进程退出就加一（waitMessage 拿它当 futex 等）
+    received: std.atomic.Value(u32) = .init(0),
     /// TCP 模式（spawnTcp）：消息走套接字；子进程的标准输出是被调试程序的输出，收在 output 里（takeOutput 取）
     stream: ?std.Io.net.Stream = null,
     output: std.ArrayList(u8) = .empty,
@@ -226,11 +228,25 @@ pub const Transport = struct {
                 t.lock.lockUncancelable(io);
                 t.inbox.append(t.gpa, body) catch t.gpa.free(body);
                 t.lock.unlock(io);
+                t.wakeWaiters();
                 if (t.notify) |f| f();
             }
         }
         t.alive.store(false, .release);
+        t.wakeWaiters();
         if (t.notify) |f| f();
+    }
+
+    fn wakeWaiters(t: *Transport) void {
+        _ = t.received.fetchAdd(1, .release);
+        t.threaded.io().futexWake(u32, &t.received.raw, std.math.maxInt(u32));
+    }
+
+    /// 同步用法（不按帧 poll 的调用方，如 agent）：等到 received 不再是 seen（来了新消息或子进程退了），最多 timeout_ms。
+    /// 用法：`const seen = t.received.load(.acquire); 取消息……；没有要的就 t.waitMessage(seen, ms)`
+    pub fn waitMessage(t: *Transport, seen: u32, timeout_ms: u64) void {
+        if (t.received.load(.acquire) != seen) return;
+        t.threaded.io().futexWaitTimeout(u32, &t.received.raw, seen, .{ .duration = .{ .raw = .fromMilliseconds(@intCast(timeout_ms)), .clock = .awake } }) catch {};
     }
 
     /// 发一条消息（只在一个线程里发）
