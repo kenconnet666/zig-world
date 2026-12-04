@@ -18,7 +18,7 @@ vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\package
 各行的细节在 §3 的结论列；做完一项就在这里划掉、在那一行写结论。
 
 1. **组件库里做完**
-   - 内核：~~半透明填充按浏览器的 sRGB 混合对上~~（e3f4291）；~~文字描边（图表标注、时间条图的 halo）~~；背景模糊（LoadingOverlay 的 blur）；静态文字可选中复制；读屏的可多选（AssetGrid）。
+   - 内核：~~半透明填充按浏览器的 sRGB 混合对上~~（e3f4291）；~~文字描边（图表标注、时间条图的 halo）~~；~~背景模糊（LoadingOverlay 的 blur）~~；~~静态文字可选中复制~~；读屏的可多选（AssetGrid）。
    - Diagram：连线与改接、正交 / 贝塞尔路由、有名字的端口（DiagramPortNode）、泳道（DiagramLanes）、layoutLayers、导出整张图、连线的 Tab 聚焦、菱形 active 的光晕。
    - DataTable 变高行；XyChart 横向图的第二数值轴；FlameChart 键盘缩放平移、按类别的图例、跨帧对比；TimelineChart 进场淡入。
    - CodeEditor：折叠、补全、搜索面板、同名高亮、输入法预编辑、跨行选区行尾底色、↑↓ 列按码点、横向滚动范围、JSX 标签颜色。
@@ -49,7 +49,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | 漫游焦点（方向键在一组里移动） | Toolbar、ToggleGroup、Tabs、Menu、Radio 组 | `utils/dom/roving-focus.ts` |
 | 绘图节点：已做，内核 `node.shape`（`ui.Shape`、`El.shapeLeaf`；描边虚线 `stroke.dash` 已做，渐变填充未做） | XyChart、Sparkline、TimelineChart、FlameChart、CurveField、Diagram、TrackTimeline | `charts/plot.tsx`、`charts/marks.tsx` |
 | 子树平移缩放（绘制和命中都换算）：已做，内核 `raw.zoom`（同 CSS `transform: scale` 加 `transform-origin: 0 0`，排版不变、屏幕盒子 / 裁剪 / 字号按比例换算；用户 2026-12-03 定）加 `raw.translate_px` | Diagram、FlameChart | `diagram/Diagram.tsx` 的 useDiagram |
-| 静态文字可选中复制（`text.selectable` 还没实现；LogView 先做了按行选中复制） | Text、LogView、JsonViewer、CodeEditor | — |
+| 静态文字可选中复制：已做，`text.selectable`（一个叶子里拖动 / 双击 / 三击选、Ctrl+C、文字光标；不跨节点）；LogView 是按行选中复制 | Text、LogView、JsonViewer、CodeEditor | — |
 | 宿主纹理节点、指针锁定：没做 | Viewport | 没有对应 |
 
 ## 2. 对照流程

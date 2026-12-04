@@ -22,8 +22,11 @@
 //! truncate 单行省略、line_clamp 多行截断、wrap 的 pretty / balance、numeric 等宽数字、mono 等宽字体同对面；
 //! Paragraph 换行默认 pretty（同对面）；多行截断在段落（行内排版）里也管用：留前几行、最后一行末尾“…”，截掉的行里的行内盒子不显示。
 //! prose 是这边加的写法（文档站的说明文字用）。
+//! 网页里文字默认能选；这边要选中复制的文字写 `.text = .{ .selectable = .on }`（内核的静态文字选择：拖动选、双击选词、三击选整段、
+//! Ctrl+C 复制、指针是文字光标；整个窗口只有一处选择，不跨节点）。
 const ui = @import("ui");
-const Gui = @import("../root.zig").Gui;
+const kit = @import("../root.zig");
+const Gui = kit.Gui;
 
 pub const Part = enum {
     root,
@@ -272,6 +275,47 @@ pub const ProseIterator = struct {
     }
 };
 
+test "可选的文字：按住拖动选中、Ctrl+C 复制选中的部分，双击选词、三击选整段，按在别处清掉；指针是文字光标" {
+    const D = struct {
+        fn build(g: *Gui, _: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .md, .align_items = .start } });
+            defer col.end();
+            _ = g.text("hello world zig", .{ .text = .{ .selectable = .on } });
+            _ = g.button("别处", .{});
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var canvas: ui.Canvas = .init(t.allocator);
+    defer canvas.deinit();
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 200, .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    for (0..2) |_| try h.frame();
+    const leaf = try h.get(.{ .component = "text", .text = "hello world zig" });
+    // 从开头拖到第 5 个字符后（位置按上一帧画的字符边界）
+    const x5 = g.core.caretRect(leaf.id(), 5).?[0];
+    const x8 = g.core.caretRect(leaf.id(), 8).?[0];
+    h.pointer.x, h.pointer.y = .{ leaf.box.x + 1, leaf.center()[1] };
+    h.pointer.down = true;
+    try h.frame();
+    try t.expectEqual(ui.Cursor.text, g.core.cursor());
+    h.pointer.x = x5;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try t.expectEqual([2]u32{ 0, 5 }, g.core.text_selection.rangeIn(leaf.id()).?);
+    try h.press(.copy);
+    try t.expectEqualStrings("hello", g.core.takeCopy().?);
+    // 双击中间的「world」：选这个词
+    _ = x8;
+    try h.doubleClick(.{ .component = "text", .text = "hello world zig" });
+    try t.expectEqual([2]u32{ 6, 11 }, g.core.text_selection.rangeIn(leaf.id()).?);
+    // 点别处：清掉
+    try h.click(.{ .component = "button", .part = "root", .text = "别处" });
+    try t.expect(g.core.text_selection.rangeIn(leaf.id()) == null);
+}
+
 test "简单标记：行内代码、加粗、没配对的照原样" {
     var it: ProseIterator = .{ .s = "运行 `zig build`，**别**用 ` 和 **x" };
     const s1 = it.next().?;
@@ -290,7 +334,6 @@ test "简单标记：行内代码、加粗、没配对的照原样" {
 }
 
 test "行内元素：上下标小一号、不撑高行、基线上下挪；删改、划线、高亮的样式" {
-    const kit = @import("../root.zig");
     const Demo = struct {
         fn build(g: *Gui, _: *u8) void {
             const col = g.flex(.{ .layout = .{ .direction = .column, .width = .page_xs } });
@@ -341,7 +384,6 @@ test "行内元素：上下标小一号、不撑高行、基线上下挪；删�
 }
 
 test "文字：line_clamp 限制行数（高度只算显示的行）；truncate、numeric、mono、wrap 写到文字样式" {
-    const kit = @import("../root.zig");
     const long = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十";
     const Demo = struct {
         fn build(g: *Gui, _: *u8) void {
@@ -370,7 +412,6 @@ test "文字：line_clamp 限制行数（高度只算显示的行）；truncate�
 }
 
 test "段落：line_clamp 只留前几行（高度只算留下的），截断掉的行里的行内盒子不显示" {
-    const kit = @import("../root.zig");
     const Demo = struct {
         fn build(g: *Gui, _: *u8) void {
             const col = g.flex(.{ .layout = .{ .direction = .column }, .raw = .{ .width_px = 140 } });
@@ -396,7 +437,6 @@ test "段落：line_clamp 只留前几行（高度只算留下的），截断掉
 }
 
 test "强调：斜体沿树继承到文字样式" {
-    const kit = @import("../root.zig");
     const Demo = struct {
         fn build(g: *Gui, _: *u8) void {
             const p = g.paragraph(.{});
@@ -416,7 +456,6 @@ test "强调：斜体沿树继承到文字样式" {
 }
 
 test "段落：文字和行内代码跨片段折行，行内盒子按基线放，文字孩子的外包围覆盖它的各块" {
-    const kit = @import("../root.zig");
     const Demo = struct {
         fn build(g: *Gui, _: *u8) void {
             const box = g.flex(.{ .layout = .{ .direction = .column, .width = .page_xs } });
