@@ -64,6 +64,10 @@ pub const Transport = struct {
     inbox: std.ArrayList([]u8) = .empty,
     /// 子进程还在（输出读到头、分帧出错时变 false）
     alive: std.atomic.Value(bool) = .init(true),
+    /// TCP 模式（spawnTcp）：消息走套接字；子进程的标准输出是被调试程序的输出，收在 output 里（takeOutput 取）
+    stream: ?std.Io.net.Stream = null,
+    output: std.ArrayList(u8) = .empty,
+    output_reader: ?std.Thread = null,
 
     /// 起子进程和读输出的线程（标准错误不要：ZLS 把日志写在那里）
     pub fn spawn(gpa: Allocator, argv: []const []const u8, o: Options) !*Transport {
@@ -84,11 +88,74 @@ pub const Transport = struct {
         return t;
     }
 
+    /// 起一个经 TCP 说话的适配器（CodeLLDB 的 `--port N`：Windows 上被调试的程序继承它的标准输出，走 stdio 会和消息混在一起）：
+    /// 找一个空闲端口、起进程（argv 后面接 port_flag 和端口号）、连上（最多等 10 秒）
+    pub fn spawnTcp(gpa: Allocator, argv: []const []const u8, port_flag: []const u8, o: Options) !*Transport {
+        const t = try gpa.create(Transport);
+        errdefer gpa.destroy(t);
+        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{}), .child = undefined, .reader = undefined, .notify = o.notify };
+        errdefer t.threaded.deinit();
+        const io = t.threaded.io();
+        // 空闲端口：绑定 0 号、读出系统给的端口、关掉
+        var probe: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        var server = try probe.listen(io, .{});
+        const port = server.socket.address.getPort();
+        server.deinit(io);
+        var port_buf: [8]u8 = undefined;
+        const port_text = try std.mem.print(&port_buf, "{d}", .{port});
+        const full = try gpa.alloc([]const u8, argv.len + 2);
+        defer gpa.free(full);
+        @memcpy(full[0..argv.len], argv);
+        full[argv.len] = port_flag;
+        full[argv.len + 1] = port_text;
+        t.child = try std.process.spawn(io, .{ .argv = full, .cwd = if (o.cwd) |p| .{ .path = p } else .inherit, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+        errdefer t.child.kill(io);
+        t.output_reader = try std.Thread.spawn(.{}, outputLoop, .{t});
+        const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+        var tries: u32 = 0;
+        t.stream = while (true) : (tries += 1) {
+            break addr.connect(io, .{ .mode = .stream }) catch |err| {
+                if (tries >= 100) return err;
+                try io.sleep(.fromMilliseconds(100), .awake);
+                continue;
+            };
+        };
+        t.reader = try std.Thread.spawn(.{}, readLoop, .{t});
+        return t;
+    }
+
+    /// TCP 模式：子进程的标准输出（被调试程序的输出）收进 output
+    fn outputLoop(t: *Transport) void {
+        const io = t.threaded.io();
+        var buf: [8192]u8 = undefined;
+        while (true) {
+            const n = t.child.stdout.?.readStreaming(io, &.{&buf}) catch break;
+            if (n == 0) break;
+            t.lock.lockUncancelable(io);
+            t.output.appendSlice(t.gpa, buf[0..n]) catch {};
+            t.lock.unlock(io);
+            if (t.notify) |f| f();
+        }
+    }
+
+    /// TCP 模式：取走程序的输出（拷进 a）
+    pub fn takeOutput(t: *Transport, a: Allocator) []const u8 {
+        const io = t.threaded.io();
+        t.lock.lockUncancelable(io);
+        defer t.lock.unlock(io);
+        const out = a.dupe(u8, t.output.items) catch return "";
+        t.output.clearRetainingCapacity();
+        return out;
+    }
+
     /// 结束子进程、等读线程退出、释放没取走的消息
     pub fn deinit(t: *Transport) void {
         const io = t.threaded.io();
+        if (t.stream) |s| s.close(io);
         t.child.kill(io);
         t.reader.join();
+        if (t.output_reader) |r| r.join();
+        t.output.deinit(t.gpa);
         for (t.inbox.items) |m| t.gpa.free(m);
         t.inbox.deinit(t.gpa);
         t.threaded.deinit();
@@ -100,11 +167,18 @@ pub const Transport = struct {
         var framer: Framer = .{};
         defer framer.deinit(t.gpa);
         var buf: [16 * 1024]u8 = undefined;
+        var sock_reader = if (t.stream) |s| s.reader(io, &buf) else null;
         read: while (true) {
-            // 读到头（EndOfStream）或出错：子进程没了
-            const n = t.child.stdout.?.readStreaming(io, &.{&buf}) catch break;
-            if (n == 0) break;
-            framer.push(t.gpa, buf[0..n]) catch break;
+            // 读到头（EndOfStream）或出错：子进程没了（TCP 模式从套接字读，否则从子进程的标准输出读）
+            if (sock_reader) |*r| {
+                const data = r.interface.peekGreedy(1) catch break;
+                framer.push(t.gpa, data) catch break;
+                r.interface.toss(data.len);
+            } else {
+                const n = t.child.stdout.?.readStreaming(io, &.{&buf}) catch break;
+                if (n == 0) break;
+                framer.push(t.gpa, buf[0..n]) catch break;
+            }
             while (true) {
                 const body = (framer.next(t.gpa) catch break :read) orelse break;
                 t.lock.lockUncancelable(io);
@@ -122,6 +196,13 @@ pub const Transport = struct {
         if (!t.alive.load(.acquire)) return error.ProcessExited;
         const msg = try framed(t.gpa, body);
         defer t.gpa.free(msg);
+        if (t.stream) |s| {
+            var wbuf: [4096]u8 = undefined;
+            var w = s.writer(t.threaded.io(), &wbuf);
+            try w.interface.writeAll(msg);
+            try w.interface.flush();
+            return;
+        }
         try t.child.stdin.?.writeStreamingAll(t.threaded.io(), msg);
     }
 
