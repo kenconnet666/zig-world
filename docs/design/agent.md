@@ -71,6 +71,10 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     保留 CRLF / BOM、文件操作的顺序、预览）、`zig_imports.zig`（挪 Zig 文件时改相对 @import）、`refactor.zig`
     （rename / move / actions / source / ssr）。zls 打开文件后要等它加载构建配置（$/progress），不然跨文件的引用查不到。
   - [ ] TS 专用的 move_symbol / safe_delete / unused（Rust 版 declarations.rs）、read_many 的类型提示（hints）。
-  - [ ] debug_*（走 dap 包：CodeLLDB、js-debug）。
+  - [x] debug_*（`src/agent/debug/`）：`session.zig` CodeLLDB 的 DAP 会话（TCP 复用 rpc.Transport，一个线程取事件和输出，
+    工具调用的请求同步等答复）、`view.zig`（状态、折叠库帧的调用栈、源码、变量、新输出）、`debug.zig`（七个工具；Zig 先用
+    zig_toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，
+    滤掉 CodeLLDB 自己的日志行和 Python traceback（rpc.AdapterLogFilter）。
+  - [ ] debug_* 的 Node / TypeScript（js-debug：子会话、runInTerminal）和 tty 模式。
 - [ ] 6 接 IDE：已有宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）
   和 mat 的客户端 `ide.zig`（发现文件、连最新的程序；`mat ide`、`mat ide_tree '{}'`）。还没并进 mat 的 MCP 工具列表。

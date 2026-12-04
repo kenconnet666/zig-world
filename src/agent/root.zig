@@ -24,6 +24,9 @@ pub const refactor = @import("refactor/refactor.zig");
 pub const refactor_lsp = @import("refactor/lsp.zig");
 pub const refactor_edit = @import("refactor/edit.zig");
 pub const zig_imports = @import("refactor/zig_imports.zig");
+pub const debug = @import("debug/debug.zig");
+pub const debug_session = @import("debug/session.zig");
+pub const debug_view = @import("debug/view.zig");
 pub const ide = @import("ide.zig");
 
 /// 全部工具（tools/list 的顺序）：后面各阶段把文件、命令、检查、重构、调试的工具加进来
@@ -43,6 +46,13 @@ pub const catalog = [_]tool.Tool{
     check.definition,
     lint.definition,
     refactor.definition,
+    debug.start_definition,
+    debug.step_definition,
+    debug.input_definition,
+    debug.view_definition,
+    debug.eval_definition,
+    debug.breakpoints_definition,
+    debug.stop_definition,
     tasks.definition,
     worker.info_tool,
 };
@@ -76,4 +86,7 @@ test {
     _ = refactor_lsp;
     _ = refactor_edit;
     _ = zig_imports;
+    _ = debug;
+    _ = debug_session;
+    _ = debug_view;
 }

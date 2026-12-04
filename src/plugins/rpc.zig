@@ -76,6 +76,41 @@ test "不合法的 UTF-8 换成 U+FFFD，合法的（含中文）原样保留" {
     try std.testing.expectEqualStrings("a中\u{FFFD}b\u{FFFD}\u{FFFD}", out.items);
 }
 
+/// 调试适配器（CodeLLDB）写在标准错误里的自己的日志：`[3.386 ERROR codelldb::debug_session] …` 这样的行，
+/// 和它的 Python 脚本报的 traceback（`Traceback (most recent call last):`、缩进的行、最后一行异常）。程序自己的输出留着
+pub const AdapterLogFilter = struct {
+    in_traceback: bool = false,
+
+    pub fn keep(f: *AdapterLogFilter, raw: []const u8) bool {
+        const l = std.mem.trimEnd(u8, raw, "\r\n");
+        if (f.in_traceback) {
+            // 缩进的是调用栈，第一行不缩进的是异常本身（也不要）
+            if (!std.mem.startsWith(u8, l, " ")) f.in_traceback = false;
+            return false;
+        }
+        if (std.mem.startsWith(u8, l, "Traceback (most recent call last):")) {
+            f.in_traceback = true;
+            return false;
+        }
+        if (l.len > 2 and l[0] == '[' and std.ascii.isDigit(l[1])) {
+            const close = std.mem.findScalar(u8, l, ']') orelse return true;
+            const head = l[1..close];
+            for ([_][]const u8{ " ERROR ", " WARN ", " INFO ", " DEBUG ", " TRACE " }) |lv| if (std.mem.find(u8, head, lv) != null) return false;
+        }
+        return true;
+    }
+};
+
+test "适配器日志：去掉 CodeLLDB 的日志行和 Python traceback，程序的输出留着" {
+    var f: AdapterLogFilter = .{};
+    try std.testing.expect(!f.keep("[3.386 ERROR codelldb::debug_session] <cancelled>\n"));
+    try std.testing.expect(!f.keep("Traceback (most recent call last):\n"));
+    try std.testing.expect(!f.keep("  File \"interface.py\", line 180\n"));
+    try std.testing.expect(!f.keep("OSError: Signal 2 ignored due to race condition\n"));
+    try std.testing.expect(f.keep("total 10\n"));
+    try std.testing.expect(f.keep("[1] not a log line\n"));
+}
+
 pub const Options = struct {
     /// 子进程的工作目录；null 是继承
     cwd: ?[]const u8 = null,
@@ -99,6 +134,8 @@ pub const Transport = struct {
     stream: ?std.Io.net.Stream = null,
     output: std.ArrayList(u8) = .empty,
     output_reader: ?std.Thread = null,
+    /// TCP 模式：子进程的标准错误也收进 output（被调试的程序继承它；Zig 的 std.debug.print 写在这里）
+    error_reader: ?std.Thread = null,
     /// 子进程的标准输出读到头了（TCP 模式下说明子进程退了）
     output_reader_done: std.atomic.Value(bool) = .init(false),
 
@@ -141,13 +178,15 @@ pub const Transport = struct {
         @memcpy(full[0..argv.len], argv);
         full[argv.len] = port_flag;
         full[argv.len + 1] = port_text;
-        t.child = try std.process.spawn(io, .{ .argv = full, .cwd = if (o.cwd) |p| .{ .path = p } else .inherit, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+        t.child = try std.process.spawn(io, .{ .argv = full, .cwd = if (o.cwd) |p| .{ .path = p } else .inherit, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
         errdefer t.child.kill(io);
-        t.output_reader = try std.Thread.spawn(.{}, outputLoop, .{t});
+        t.output_reader = try std.Thread.spawn(.{}, outputLoop, .{ t, t.child.stdout.?, true });
+        t.error_reader = std.Thread.spawn(.{}, outputLoop, .{ t, t.child.stderr.?, false }) catch null;
         // 连不上：先杀子进程（可以重复杀），它的管道关了读线程才会退
         errdefer {
             t.child.kill(io);
             t.output_reader.?.join();
+            if (t.error_reader) |r| r.join();
             t.output.deinit(gpa);
         }
         const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
@@ -165,19 +204,37 @@ pub const Transport = struct {
         return t;
     }
 
-    /// TCP 模式：子进程的标准输出（被调试程序的输出）收进 output
-    fn outputLoop(t: *Transport) void {
+    /// TCP 模式：子进程的标准输出和标准错误（被调试程序的输出）收进 output；标准输出读到头说明子进程退了。
+    /// 标准错误里还有适配器自己的日志（和程序的共用一条管道，分不开）：按行过一遍 AdapterLogFilter 再收
+    fn outputLoop(t: *Transport, file: std.Io.File, is_stdout: bool) void {
         const io = t.threaded.io();
         var buf: [8192]u8 = undefined;
+        var filter: AdapterLogFilter = .{};
+        var line: std.ArrayList(u8) = .empty;
+        defer line.deinit(t.gpa);
         while (true) {
-            const n = t.child.stdout.?.readStreaming(io, &.{&buf}) catch break;
+            const n = file.readStreaming(io, &.{&buf}) catch break;
             if (n == 0) break;
             t.lock.lockUncancelable(io);
-            t.output.appendSlice(t.gpa, buf[0..n]) catch {};
+            if (is_stdout) {
+                t.output.appendSlice(t.gpa, buf[0..n]) catch {};
+            } else {
+                for (buf[0..n]) |c| {
+                    line.append(t.gpa, c) catch {};
+                    if (c != '\n') continue;
+                    if (filter.keep(line.items)) t.output.appendSlice(t.gpa, line.items) catch {};
+                    line.clearRetainingCapacity();
+                }
+            }
             t.lock.unlock(io);
             if (t.notify) |f| f();
         }
-        t.output_reader_done.store(true, .release);
+        if (line.items.len > 0 and filter.keep(line.items)) {
+            t.lock.lockUncancelable(io);
+            t.output.appendSlice(t.gpa, line.items) catch {};
+            t.lock.unlock(io);
+        }
+        if (is_stdout) t.output_reader_done.store(true, .release);
     }
 
     /// TCP 模式：取走程序的输出（拷进 a）
@@ -199,6 +256,7 @@ pub const Transport = struct {
         t.reader.join();
         if (t.stream) |s| s.close(io);
         if (t.output_reader) |r| r.join();
+        if (t.error_reader) |r| r.join();
         t.output.deinit(t.gpa);
         for (t.inbox.items) |m| t.gpa.free(m);
         t.inbox.deinit(t.gpa);

@@ -180,7 +180,7 @@ pub const Build = struct {
 };
 
 /// `<root>/.zig-cache/ide-debug/<name><suffix>.exe`；旧文件还被占着（上次调试的程序没退出）就换 `-2`、`-3`……（同 my-agent-tools）
-fn outputPath(a: Allocator, root: []const u8, name: []const u8, suffix: []const u8) ![]const u8 {
+pub fn outputPath(a: Allocator, root: []const u8, name: []const u8, suffix: []const u8) ![]const u8 {
     const io = std.Io.Threaded.global_single_threaded.io();
     const dir = try std.Io.Dir.path.join(a, &.{ root, ".zig-cache", "ide-debug" });
     try std.Io.Dir.cwd().createDirPath(io, dir);

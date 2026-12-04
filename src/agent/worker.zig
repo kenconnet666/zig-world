@@ -317,6 +317,7 @@ fn infoCall(ctx: *tool.Ctx, _: NoArgs) ![]const u8 {
     if (ctx.services.peek(@import("shell/pwsh.zig").Shells)) |sh| if (sh.summary(ctx.arena)) |s| try out.print(ctx.arena, "{s}\n", .{s});
     if (ctx.services.peek(@import("shell/term.zig").Terms)) |ts| for (ts.summary(ctx.arena, false)) |l| try out.print(ctx.arena, "{s}\n", .{l});
     if (ctx.services.peek(@import("refactor/lsp.zig").Servers)) |ss| for (ss.summary(ctx.arena)) |l| try out.print(ctx.arena, "{s}\n", .{l});
+    if (ctx.services.peek(@import("debug/debug.zig").Sessions)) |ds| for (ds.summary(ctx.arena, false)) |l| try out.print(ctx.arena, "{s}\n", .{l});
     return out.items;
 }
 
