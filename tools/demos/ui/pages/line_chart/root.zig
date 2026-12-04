@@ -1,5 +1,5 @@
 //! LineChart 折线图页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/line-chart（`zw ui diff line_chart`）。
-//! 对面的“标注与区间”“缩放与导出”两节这边还没做（见 docs/components.md 的 XyChart）。
+//! 对面的“缩放与导出”一节这边还没做（见 docs/components.md 的 XyChart）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
@@ -21,6 +21,7 @@ pub fn render(g: *kit.Gui) void {
             site.example(g, "线宽、图例与状态", "`line_width` 是线宽（像素）；`legend` 默认多于一个系列时显示，点图例隐藏、恢复系列；`grid`、`tooltip` 可以关掉。加载中（`loading`）显示骨架，没有数据时显示 `empty_text`（默认“暂无数据”）。", @import("options.zig"));
         }
     }
+    site.example(g, "标注与区间", "`annotations` 的每一项标在一个类目（`at`，类目的位置）上：只写文字时是一条竖线（换供应商、调价生效这类事件）；写了 `series` 时圈出这个系列在那里的值，文字在圈的上方。`bands` 是浅色的带：默认在类目轴上（`from`、`to` 是类目的位置，含两端），`.axis = .value` 时在数值轴上（目标区间，数值轴的范围会包含它）。颜色可以写语义色或色板。柱状图、面积图、组合图同样支持，横向的柱状图只画竖线与区间。", @import("annotations.zig"));
     site.apiHeading(g);
     site.propsTable(g, kit.xy_chart, "LineChart");
 }

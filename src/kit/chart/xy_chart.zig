@@ -53,6 +53,14 @@ pub const Part = enum {
     bar,
     target_line,
     target_label,
+    /// 区间（bands）的浅色带
+    band,
+    /// 事件竖线（annotations 里没有 series 的）
+    event_line,
+    /// 圈出系列值的空心圈（annotations 里有 series 的）
+    mark,
+    /// 区间、事件、圈出的值的文字
+    annotation_label,
     /// 面积（一个系列一片，路径铺满画布）
     area,
     /// 线（折线、面积的上沿）
@@ -102,6 +110,32 @@ pub const Target = struct {
     color: ui.Color = .danger,
 };
 
+/// 标注：类目上发生的事（竖线），或圈出某个系列在这个类目上的值（同对面 ChartAnnotation）
+pub const Annotation = struct {
+    /// 标在哪个类目上（在 categories 里的位置）
+    at: usize,
+    label: []const u8,
+    /// 圈出这个系列（在 series 里的位置）在这里的值；不写时是一条竖线（换供应商、调价生效这类事件）
+    series: ?usize = null,
+    /// 颜色；竖线默认次要色，圈默认是系列色
+    color: ?ui.Color = null,
+};
+
+/// 区间在哪条轴上
+pub const BandAxis = enum { category, value };
+
+/// 区间：类目轴上的一段（试运行期、促销期），或数值轴上的一段（目标区间），画成很浅的底色（同对面 ChartBand）
+pub const Band = struct {
+    axis: BandAxis = .category,
+    /// 起点、终点：类目轴是类目的位置（含两端的类目），数值轴是数值
+    from: f64,
+    to: f64,
+    /// 文字：类目轴上的写在带的左下角，数值轴上的写在左上角
+    label: ?[]const u8 = null,
+    /// 颜色（画成它的 12%），默认次要色
+    color: ui.Color = .text_muted,
+};
+
 pub const Own = struct {
     stacked: ?Stacked = null,
     orientation: ?Orientation = null,
@@ -118,6 +152,8 @@ pub const Own = struct {
     loading: ?bool = null,
     empty_text: ?[]const u8 = null,
     targets: ?[]const Target = null,
+    annotations: ?[]const Annotation = null,
+    bands: ?[]const Band = null,
     clickable: ?bool = null,
     /// 隐藏的系列（第 i 位是第 i 个系列）：调用方存着时可以记住或从外面控制；不写时组件自己记
     hidden: ?*u64 = null,
@@ -149,6 +185,8 @@ pub const docs = .{
     .loading = "加载中：绘图区显示一排高低不一的骨架柱并扫光",
     .empty_text = "没有数据时的说明，默认“暂无数据”",
     .targets = "目标线：数值轴上的虚线（横向图是竖线），标签后面带上数值；数值轴的范围会包含它",
+    .annotations = "标注：类目上的事件是虚竖线加文字；写了 series 时圈出那个系列在这个类目上的值（空心圈、文字在上方；横向图只画竖线）",
+    .bands = "区间：类目轴或数值轴上的一段，画成颜色 12% 的带（类目轴上盖住两端的类目）；数值轴的范围会包含它",
     .clickable = "点一个类目下钻（指针是手形），结果的 clicked 是它的位置；同样的去处页面上还要有链接或按钮",
     .hidden = "隐藏的系列（第 i 位是第 i 个系列）：调用方存着时可以记住或从外面控制",
     .kind = "系列默认的画法：bar 柱、line 线、area 面积；系列自己写了 kind 的按系列（组合图）。lineChart / areaChart 替你写好",
@@ -177,6 +215,10 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .bar = .{ .layout = .{ .position = .absolute }, .a11y = .{ .role = .image } },
         .target_line = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xs, .sides = .top, .dashed = .on } }, .a11y = .{ .hidden = .on } },
         .target_label = .{ .layout = .{ .position = .absolute }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on } },
+        .band = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        .event_line = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        .mark = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        .annotation_label = .{ .layout = .{ .position = .absolute }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .area = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .image } },
         .line = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .image } },
         .dot = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
@@ -374,6 +416,11 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
             high = @max(high, t.value);
             any = true;
         }
+        for (m.bands orelse &.{}) |b| if (b.axis == .value) {
+            low = @min(low, @min(b.from, b.to));
+            high = @max(high, @max(b.from, b.to));
+            any = true;
+        };
         if (any_second) {
             // 两条轴对齐（同对面：主轴约 5 格，value_min / max 算作要包含的值）；第二轴的值换算到主轴坐标里画
             if (m.value_min) |v| low = @min(low, v);
@@ -539,6 +586,46 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
         el.leafWith(.hover_band, "", &(if (horizontal) place(plot.x, cpos - half, plot.w, half * 2) else place(cpos - half, plot.y, half * 2, plot.h)));
     };
 
+    // ─── 区间：浅色的带（类目轴上的往外各扩半格、盖住两端的类目），文字在左下角（类目轴）或左上角（数值轴） ───
+    for (m.bands orelse &.{}, 0..) |b, k| {
+        const on_cat = b.axis == .category;
+        var from: f32 = undefined;
+        var to: f32 = undefined;
+        if (on_cat) {
+            if (n == 0) continue;
+            const last: f64 = @floatFromInt(n - 1);
+            const ia: usize = @intFromFloat(std.math.clamp(@min(b.from, b.to), 0, last));
+            const ib: usize = @intFromFloat(std.math.clamp(@max(b.from, b.to), 0, last));
+            const half = step / 2;
+            from = cats.at(ia) - half;
+            to = cats.at(ib) + half;
+        } else {
+            from = @min(vs.at(b.from), vs.at(b.to));
+            to = @max(vs.at(b.from), vs.at(b.to));
+        }
+        // 沿着横向的带：竖向图的类目轴、横向图的数值轴
+        const along_x = on_cat != horizontal;
+        const lo_edge = if (along_x) plot.x else plot.y;
+        const hi_edge = if (along_x) plot.x + plot.w else plot.y + plot.h;
+        from = @max(from, lo_edge);
+        to = @min(to, hi_edge);
+        if (to <= from) continue;
+        const box: [4]f32 = if (along_x) .{ from, plot.y, to - from, plot.h } else .{ plot.x, from, plot.w, to - from };
+        const fill = a.create(ui.Shape) catch @panic("OOM");
+        fill.* = .{ .cmds = &unit_rect, .units = .fraction, .fill = .{ .color = b.color, .opacity = 0.12 } };
+        _ = g.core.key(0xBA2D_0000 + @as(u64, k));
+        _ = el.shapeLeaf(.band, fill, &place(box[0], box[1], box[2], box[3]));
+        if (b.label) |text| {
+            const bottom = on_cat and !horizontal;
+            var lab = place(box[0] + 6, if (bottom) box[1] + box[3] - 6 else box[1] + 6, 0, 0);
+            lab.raw.width_px = null;
+            lab.raw.height_px = null;
+            if (bottom) lab.raw.translate_pct = .{ 0, -100 };
+            _ = g.core.key(0xBA2E_0000 + @as(u64, k));
+            el.leafWith(.annotation_label, text, &lab);
+        }
+    }
+
     // ─── 柱：一组占一格的 70%（堆叠 60%）、最宽 96（堆叠 48）；分组时柱间留一成柱宽 ───
     var bar_count: usize = 0;
     for (kinds) |k| bar_count += @intFromBool(k == .bar);
@@ -684,6 +771,62 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
         el.leafWith(.target_label, words, &lab);
     }
 
+    // ─── 事件：类目上一条虚竖线（1px、3 3），文字在线的右上（横向图是横线、文字在右端上方） ───
+    for (m.annotations orelse &.{}, 0..) |an, k| {
+        if (an.series != null or an.at >= n) continue;
+        const p = @round(cats.at(an.at));
+        const color = an.color orelse .text_muted;
+        const line = a.create(ui.Shape) catch @panic("OOM");
+        const len = if (horizontal) plot.w else plot.h;
+        const cmds = a.alloc(ui.PathCmd, 2) catch @panic("OOM");
+        cmds[0] = .{ .move = if (horizontal) .{ 0, 1 } else .{ 1, 0 } };
+        cmds[1] = .{ .line = if (horizontal) .{ len, 1 } else .{ 1, len } };
+        line.* = .{ .cmds = cmds, .stroke = .{ .width = 1, .paint = .{ .color = color }, .dash = .{ 3, 3 } } };
+        _ = g.core.key(0xE7E0_0000 + @as(u64, k));
+        _ = el.shapeLeaf(.event_line, line, &(if (horizontal) place(plot.x, p - 1, plot.w, 2) else place(p - 1, plot.y, 2, plot.h)));
+        var lab = if (horizontal) place(plot.x + plot.w - 4, p - 4, 0, 0) else place(p + 4, plot.y + 4, 0, 0);
+        lab.raw.width_px = null;
+        lab.raw.height_px = null;
+        if (horizontal) lab.raw.translate_pct = .{ -100, -100 };
+        if (an.color) |c| lab.look.foreground = c;
+        _ = g.core.key(0xE7E1_0000 + @as(u64, k));
+        el.leafWith(.annotation_label, an.label, &lab);
+    }
+    // ─── 圈出的值：空心圈（半径 8、线宽 2、默认系列色），文字在上方居中，靠近绘图区两端时对齐圈的外沿（横向图不画） ───
+    if (!horizontal) for (m.annotations orelse &.{}, 0..) |an, k| {
+        const si = an.series orelse continue;
+        if (an.at >= n) continue;
+        const sk = std.mem.findScalar(usize, shown.items, si) orelse continue;
+        const v = drawn[sk][an.at] orelse continue;
+        const top = if (stack_of[sk]) |st| (if (v < 0) stacks[st][an.at].low else stacks[st][an.at].high) else v;
+        const x = cats.at(an.at);
+        const y = vs.at(top);
+        var ring_cmds: std.ArrayList(ui.PathCmd) = .empty;
+        curve.circle(a, &ring_cmds, .{ 10, 10 }, 8) catch @panic("OOM");
+        const ring = a.create(ui.Shape) catch @panic("OOM");
+        ring.* = .{ .cmds = ring_cmds.items, .stroke = .{ .width = 2, .paint = if (an.color) |c| .{ .color = c } else paints[si].shape(1) } };
+        _ = g.core.key(0x3A2C_0000 + @as(u64, k));
+        _ = el.shapeLeaf(.mark, ring, &place(x - 10, y - 10, 20, 20));
+        const half = frame.textWidth(an.label, tp) / 2;
+        const Anchor = enum { start, middle, end };
+        const anchor: Anchor = if (x + half > plot.x + plot.w) .end else if (x - half < plot.x) .start else .middle;
+        var lab = place(switch (anchor) {
+            .end => x + 8,
+            .start => x - 8,
+            .middle => x,
+        }, y - 14, 0, 0);
+        lab.raw.width_px = null;
+        lab.raw.height_px = null;
+        lab.raw.translate_pct = .{ switch (anchor) {
+            .end => -100,
+            .start => 0,
+            .middle => -50,
+        }, -100 };
+        lab.look.foreground = .text;
+        _ = g.core.key(0x3A2D_0000 + @as(u64, k));
+        el.leafWith(.annotation_label, an.label, &lab);
+    };
+
     // ─── 十字线：只有线和面积时一条虚线；线和面积在这个类目上画圆点（描一圈表面色） ───
     if (hover) |hi| {
         const cpos = @round(cats.at(hi));
@@ -742,6 +885,9 @@ fn valueAt(sr: Series, r: usize) ?f64 {
     const v = sr.values[r] orelse return null;
     return if (std.math.isFinite(v)) v else null;
 }
+
+/// 区间的矩形（按比例铺满）
+const unit_rect = [_]ui.PathCmd{ .{ .move = .{ 0, 0 } }, .{ .line = .{ 1, 0 } }, .{ .line = .{ 1, 1 } }, .{ .line = .{ 0, 1 } }, .close };
 
 /// 类目轴：有柱（band）时每个类目一格、画在格子中间；只有线和面积时首尾贴着两端（只有一个类目时在中间）
 const Categories = struct {
@@ -1102,6 +1248,33 @@ const TestData = struct {
         d.last = g.barChart("各项目销售额", &projects, &.{ .{ .label = "预期销售", .values = &planned }, .{ .label = "实际销售", .values = &actual } }, d.o);
     }
 };
+
+test "柱状图：区间浅色带盖住两端的类目、数值轴的区间扩大范围；事件是类目上的虚竖线；圈出的值在柱顶、文字在上方" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: TestData = .{ .o = .{
+        .bands = &.{ .{ .from = 1, .to = 2, .label = "试运行" }, .{ .axis = .value, .from = 500, .to = 600, .label = "目标区间" } },
+        .annotations = &.{ .{ .at = 3, .label = "换供应商" }, .{ .at = 0, .series = 1, .label = "最高" } },
+    } };
+    var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    // 数值轴包含 600（本来到 500）
+    _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "600" });
+    const bands = try h.all(.{ .component = "xy_chart", .part = "band" });
+    try testing.expectEqual(@as(usize, 2), bands.len);
+    // 类目 1～2 的带从项目 02 的格子左边到项目 03 的格子右边：两格宽，盖住这两个类目的柱
+    const bars = try h.all(.{ .component = "xy_chart", .part = "bar" });
+    try testing.expect(bands[0].box.x < bars[2].box.x and bands[0].box.x + bands[0].box.w > bars[5].box.x + bars[5].box.w);
+    _ = try h.get(.{ .component = "xy_chart", .part = "annotation_label", .text = "试运行" });
+    // 事件竖线在项目 04 的中间
+    const ev = try h.get(.{ .component = "xy_chart", .part = "event_line" });
+    try testing.expectApproxEqAbs((bars[6].box.x + bars[7].box.x + bars[7].box.w) / 2, ev.box.x + ev.box.w / 2, 1.5);
+    // 圈出实际销售在项目 01 的值：圈心在这一类目的中间、柱顶的高度，文字在圈上方
+    const mark = try h.get(.{ .component = "xy_chart", .part = "mark" });
+    try testing.expectApproxEqAbs(bars[1].box.y, mark.box.y + mark.box.h / 2, 1);
+    const top = try h.get(.{ .component = "xy_chart", .part = "annotation_label", .text = "最高" });
+    try testing.expect(top.box.y + top.box.h <= mark.box.y + 6);
+}
 
 test "柱状图：数值轴从 0 起、扩到好看的刻度，分组的柱并排、高度按数值；悬停类目出浅底和提示框；点图例隐藏系列" {
     var g = kit.testGui();

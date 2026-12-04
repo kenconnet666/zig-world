@@ -1,5 +1,5 @@
 // 月度销售：计划与实际是柱（万元，左轴），完成率是线（百分比，右侧的第二数值轴），两条轴的刻度落在同一组网格线上；
-// 月均目标线在主轴上
+// 月均目标线在主轴上；8 月换了供应商（事件竖线）
 const kit = @import("kit");
 pub const source = @embedFile("savings.zig");
 
@@ -18,5 +18,6 @@ pub fn demo(g: *kit.Gui) void {
         .secondary_format = .{ .percent = true, .decimals = 0 },
         .height_px = 300,
         .targets = &.{.{ .value = 200, .label = "月均目标", .color = .success }},
+        .annotations = &.{.{ .at = 7, .label = "新供应商切换" }},
     });
 }
