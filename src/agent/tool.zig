@@ -182,7 +182,14 @@ fn prepare(comptime Args: type, a: Allocator, name: []const u8, value: *Value) !
     const info = @typeInfo(Args).@"struct";
     inline for (info.field_names, info.field_types) |fname, FT| {
         if (obj.getPtr(fname)) |v| if (v.* == .string) {
-            if (restore(FT, a, v.string)) |r| v.* = r;
+            if (restore(FT, a, v.string)) |r| {
+                v.* = r;
+            } else if (kindOf(FT) == .array) {
+                // 数组参数给了一个普通字符串（不是字符串化的 JSON）：当成只有它一项（read_many 的 files 只写一个路径）
+                var one: std.json.Array = .init(a);
+                try one.append(v.*);
+                v.* = .{ .array = one };
+            }
         };
     }
     var unknown: std.ArrayList(u8) = .empty;
