@@ -13,6 +13,8 @@
 //! 列宽同对面的 table-layout: auto（内核 `tracks = .table`）：宽度在各列最窄和内容宽之间时按（内容宽 − 最窄）的比例长，
 //! 都放开后还有富余按内容宽的比例分；放不下时横向滚动。
 //! caption 是题注，striped 按实际数据行交替着色。按字段生成、合并和汇总明细可用 columnTable。
+//! sticky_header：表格限了高、竖向滚动时表头一直看得到（给表格 `.layout = .{ .overflow = .scroll }` 和高度）；
+//! 格子的 sticky：横向滚动时这一列（常是行标题）固定在起始边。都是内核的 raw.sticky_top / sticky_left（同 CSS sticky）。
 const ui = @import("ui");
 const Gui = @import("../root.zig").Gui;
 
@@ -33,10 +35,13 @@ pub const Own = struct {
     striped: ?bool = null,
     variant: ?Variant = null,
     density: ?Density = null,
+    /// 表头吸顶：竖向滚动时列标题一直看得到
+    sticky_header: ?bool = null,
 };
 
 pub const docs = .{
     .columns = "每行几格（表头格、单元格按顺序填）",
+    .sticky_header = "表头吸顶：表格限了高（overflow = scroll 加高度）、竖向滚动时列标题一直看得到",
     .caption = "表格上方的说明，也可为没有显式名称的表格命名",
     .striped = "数据行交替使用底色",
     .variant = "样式：surface 表面色、外框和圆角（默认），ghost 没有外框、底色同页面（放在卡片、对话框里）",
@@ -62,7 +67,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 };
 
 /// 表格提供给单元格的密度（单元格按它定上下内边距）
-pub const Context = struct { density: Density, striped: bool, columns: u16 };
+pub const Context = struct { density: Density, striped: bool, columns: u16, sticky_header: bool = false };
 
 /// 所有格子建完后依文档顺序着色；记忆化子树直接复用的格子也参与计数。
 pub fn finishScope(el: ui.El(@This())) void {
@@ -96,7 +101,7 @@ pub fn table(g: *Gui, o: Props) ui.Scope(@This()) {
         el.leaf(.caption, caption);
         if (m.a11y.label == null) el.patchRoot(&.{ .a11y = .{ .label = caption } });
     }
-    g.provide(Context, .{ .density = look.density, .striped = m.striped orelse false, .columns = @max(1, m.raw.grid_columns orelse @as(u16, m.columns orelse 1)) });
+    g.provide(Context, .{ .density = look.density, .striped = m.striped orelse false, .columns = @max(1, m.raw.grid_columns orelse @as(u16, m.columns orelse 1)), .sticky_header = m.sticky_header orelse false });
     return el.scope();
 }
 
@@ -118,8 +123,12 @@ pub const HeaderCell = struct {
     };
     pub const Scope = enum { column, row };
     pub const Look = struct { scope: Scope = .column };
-    pub const Own = struct { scope: ?Scope = null };
-    pub const docs = .{ .scope = "列标题或数据行的标题，默认 column" };
+    pub const Own = struct {
+        scope: ?Scope = null,
+        /// 固定在起始边（第一列，常是行标题）：横向滚动时一直看得到
+        sticky: ?bool = null,
+    };
+    pub const docs = .{ .scope = "列标题或数据行的标题，默认 column", .sticky = "固定在起始边（第一列，常是行标题）：横向滚动时一直看得到" };
     pub const Props = ui.PropsOf(@This());
     pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{ .base = .{ .root = .{
         .layout = .{ .padding = .{ .x = .md } },
@@ -139,6 +148,13 @@ pub fn tableHeaderCellScope(g: *Gui, label: []const u8, o: HeaderCell.Props) ui.
     const m = g.resolve(HeaderCell, o);
     const el = g.open(HeaderCell, label, &m, g.recipeParts(@TypeOf(HeaderCell.recipe), &HeaderCell.recipe, ui.lookOf(HeaderCell.Look, m)));
     el.patchRoot(&.{ .layout = .{ .padding = .{ .y = densityPad(g) } } });
+    // 列标题随表格吸顶；固定列贴起始边（行标题没有底色时补上表面色，滚动的内容从下面过去不透出来）
+    const head = (m.scope orelse .column) == .column and if (g.core.inject(Context)) |c| c.sticky_header else false;
+    const pin = m.sticky orelse false;
+    if (head or pin) el.patchRoot(&.{
+        .raw = .{ .sticky_top = if (head) true else null, .sticky_left = if (pin) true else null },
+        .look = .{ .background = if (el.node().props.look.background == .unset) .surface else .unset },
+    });
     return el.scope();
 }
 
@@ -152,8 +168,10 @@ pub const Cell = struct {
     pub const Own = struct {
         /// 不折行（名字、代码这类的列）
         nowrap: ?bool = null,
+        /// 固定在起始边：横向滚动时一直看得到
+        sticky: ?bool = null,
     };
-    pub const docs = .{ .nowrap = "不折行（名字、代码这类的列）" };
+    pub const docs = .{ .nowrap = "不折行（名字、代码这类的列）", .sticky = "固定在起始边：横向滚动时一直看得到" };
     pub const Props = ui.PropsOf(@This());
     pub const recipe: ui.Recipe(@This().Part, @This().Look) = .{ .base = .{ .root = .{
         .layout = .{ .direction = .column, .justify = .center, .align_items = .start, .padding = .{ .x = .md }, .min_width = .none },
@@ -167,12 +185,55 @@ pub fn tableCell(g: *Gui, o: Cell.Props) ui.Scope(Cell) {
     // 不折行的数字与两侧内边距一起决定最小列宽，窄视口由表格滚动。
     const el = g.open(Cell, "", &m, g.recipeParts(@TypeOf(Cell.recipe), &Cell.recipe, ui.lookOf(Cell.Look, m)));
     el.patchRoot(&.{ .layout = .{ .padding = .{ .y = densityPad(g) } } });
+    if (m.sticky orelse false) el.patchRoot(&.{ .raw = .{ .sticky_left = true }, .look = .{ .background = if (el.node().props.look.background == .unset) .surface else .unset } });
     return el.scope();
 }
 
 // ───────────── 测试 ─────────────
 
 const std = @import("std");
+
+test "表头吸顶、第一列固定：竖向滚动时列标题停在表格顶边、横向滚动时行标题停在起始边，都画在其余格子上面" {
+    const kit = @import("../root.zig");
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var h = ui.Harness(Gui, void).init(&g, {}, struct {
+        fn build(x: *Gui, _: void) void {
+            const tb = x.table(.{ .columns = 4, .sticky_header = true, .layout = .{ .overflow = .scroll }, .raw = .{ .width_px = 200, .height_px = 120 } });
+            defer tb.end();
+            inline for (.{ "仓库", "一月入库数量", "二月入库数量", "三月入库数量" }) |label| x.tableHeaderCell(label, .{ .sticky = std.mem.eql(u8, label, "仓库") });
+            for (0..12) |i| {
+                _ = x.key(i);
+                x.tableHeaderCell(x.fmt("仓{d}", .{i}), .{ .scope = .row, .sticky = true });
+                for (0..3) |_| {
+                    const c = x.tableCell(.{ .nowrap = true });
+                    defer c.end();
+                    _ = x.text("1,280,000", .{});
+                }
+            }
+        }
+    }.build, .{ .width = 400, .height = 400 });
+    try h.frame();
+    const table_node = try h.get(.{ .role = .table });
+    const id = table_node.id();
+    const top0 = table_node.box.y;
+    const left0 = table_node.box.x;
+    g.core.scrollTo(id, 1, 80);
+    g.core.scrollTo(id, 0, 60);
+    try h.frame();
+    // 列标题停在表格的内边距盒顶边（去掉 1px 外框），行标题停在起始边
+    const head = try h.get(.{ .component = "table_header_cell", .text = "一月入库数量" });
+    try t.expectApproxEqAbs(top0 + 1, head.box.y, 0.5);
+    const corner = try h.get(.{ .component = "table_header_cell", .text = "仓库" });
+    try t.expectApproxEqAbs(top0 + 1, corner.box.y, 0.5);
+    try t.expectApproxEqAbs(left0 + 1, corner.box.x, 0.5);
+    const row = try h.get(.{ .component = "table_header_cell", .text = "仓5" });
+    try t.expectApproxEqAbs(left0 + 1, row.box.x, 0.5);
+    // 画在普通格子之后（滚动的内容从下面过去）
+    try t.expect(h.arranged.?.paint_order != null);
+    try t.expectEqual(ui.Color.surface, row.node.props.look.background);
+}
 
 test "紧凑表格：窄视口中的不折行数字保留两边的内边距，表体横向滚动" {
     const kit = @import("../root.zig");
