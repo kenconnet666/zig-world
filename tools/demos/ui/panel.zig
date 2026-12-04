@@ -84,6 +84,7 @@ const pages = struct {
     const area_chart = @import("pages/area_chart/root.zig");
     const combo_chart = @import("pages/combo_chart/root.zig");
     const scatter_chart = @import("pages/scatter_chart/root.zig");
+    const diagram = @import("pages/diagram/root.zig");
     const histogram_chart = @import("pages/histogram_chart/root.zig");
     const timeline_chart = @import("pages/timeline_chart/root.zig");
     const flame_chart = @import("pages/flame_chart/root.zig");
@@ -92,7 +93,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, property_grid, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, scatter_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, property_grid, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, scatter_chart, diagram, histogram_chart, timeline_chart, flame_chart, code_editor, code };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -160,6 +161,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .area_chart = .{ .title = "AreaChart 面积图", .group = .charts, .desc = "折线下面填上颜色：看总量随时间的变化，堆叠时还能看出构成。自己画，跟随主题，没有第三方依赖。", .vue = "/components/area-chart" },
     .combo_chart = .{ .title = "ComboChart 组合图", .group = .charts, .desc = "同一组类目上既有柱又有线（金额与比率、数量与单价）；单位不同的系列画在右侧的第二数值轴上，两条轴的刻度对齐。", .vue = "/components/combo-chart" },
     .scatter_chart = .{ .title = "ScatterChart 散点图", .group = .charts, .desc = "看两个数值之间的关系：每一行一个点，点的大小可以再表示第三个数值（气泡图）。自己画，跟随主题，没有第三方依赖。", .vue = "/components/scatter-chart" },
+    .diagram = .{ .title = "Diagram 画布", .group = .charts, .desc = "能平移、缩放的视口里摆放节点与连线：画布负责定位、选择、拖动、键盘与读屏，节点常用 DiagramNode。流程图、组织架构图、关系图都建在它上面。", .vue = "/components/diagram" },
     .flame_chart = .{ .title = "FlameChart 火焰图", .group = .charts, .desc = "一帧里 CPU / GPU 各段计时的嵌套时间条：按泳道分块、按深度一行，滚轮缩放、拖动平移，悬停看耗时与自身耗时。" },
     .timeline_chart = .{ .title = "TimelineChart 时间条图", .group = .charts, .desc = "甘特图式的时间条：每行一个任务，横轴是时间；计划画成浅色轨道、实际画在上面，标出今天与里程碑。", .vue = "/components/timeline-chart" },
     .histogram_chart = .{ .title = "HistogramChart 直方图", .group = .charts, .desc = "一组数值分成等宽的几档，每档一根柱子，高度是落在这一档里的个数：看订单金额、交付天数、响应时间怎么分布。", .vue = "/components/histogram-chart" },
@@ -396,6 +398,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .area_chart => pages.area_chart.render(g),
             .combo_chart => pages.combo_chart.render(g),
             .scatter_chart => pages.scatter_chart.render(g),
+            .diagram => pages.diagram.render(g),
             .histogram_chart => pages.histogram_chart.render(g),
             .timeline_chart => pages.timeline_chart.render(g),
             .flame_chart => pages.flame_chart.render(g),
