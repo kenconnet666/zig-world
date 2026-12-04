@@ -493,12 +493,12 @@ fn colorOf(tag: std.zig.Token.Tag, text: []const u8, next: ?std.zig.Token.Tag) u
     return switch (tag) {
         .string_literal, .multiline_string_literal_line, .char_literal => .code_string,
         .number_literal => .code_number,
-        .builtin => .code_function,
-        .doc_comment, .container_doc_comment => .code_comment,
+        .builtin => .code_builtin,
+        .doc_comment, .container_doc_comment => .code_doc_comment,
         .identifier => if (next == .l_paren)
             .code_function
         else if (constants.has(text))
-            .code_number
+            .code_constant
         else if (primitive_types.has(text) or (text.len > 0 and std.ascii.isUpper(text[0])))
             .code_type
         else

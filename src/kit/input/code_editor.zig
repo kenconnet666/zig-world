@@ -13,7 +13,9 @@
 //! 括号和分隔符用注释色（同对面）；文字变了才重新分词（按内容散列缓存每行的分段）。只建看得见的行，几万行的文件也只有几十个节点。
 //!
 //! 外观同对面：外壳 320 高（20rem）、左右不留内边距；字号 sm、等宽、行高 1.6；内容上下各留 12px，每行左 6px、右 2px；
-//! 行号在左（注释色、右对齐、至少 20px，左 5px 右 3px），后面是折叠栏占的 0.74em；当前行和它的行号浅底（surface_alt）、行号正文色。
+//! 行号在左（注释色、右对齐、至少 20px，左 5px 右 3px），后面是折叠栏占的 0.74em；当前行和它的行号浅底（editor_caret_row，默认同 surface_alt）、行号正文色。
+//! 底色、行号、当前行用 editor_* 令牌，文字用 code_*：编辑器配色方案（Rider 主题包）可以单独换，默认值和输入框一致。
+//! `tokens` 是语言插件给的语义着色，盖在词法高亮上。
 //! 只读：能选中、复制，不能改；在 Field 里时沿用它的只读、不可用、出错。
 //! 括号配对（聚焦时，同对面 bracketMatching）：光标前一个（没有就后一个）字符是括号时，它和配对的那个各描一圈品牌色细框（按嵌套找、最多扫 1 万字符）。
 //!
@@ -122,6 +124,8 @@ pub const Marker = struct {
 /// text 是签名（等宽、按行显示），doc 是说明（正文字体、折行，和签名之间一条分隔线；同 IntelliJ IDEA 的快速文档）
 /// pinned：不管指针在哪都显示（快速文档 Ctrl+Q，光标处）
 pub const Hover = struct { at: u32, text: []const u8, doc: []const u8 = "", pinned: bool = false };
+/// 语义着色的一段（语言插件给，LSP 的语义标记映射成颜色令牌）：[start, end) 字节偏移，按位置排好、不重叠
+pub const Token = struct { start: u32, end: u32, color: ui.Color };
 
 pub const Own = struct {
     lang: ?Lang = null,
@@ -145,6 +149,8 @@ pub const Own = struct {
     markers: ?[]const Marker = null,
     /// 悬停信息（at 等于这一帧的 hover_at 时显示）
     hover: ?Hover = null,
+    /// 语义着色：盖在词法高亮上（必须是对着这一帧的文字算的；文字变了、新的还没回来时不给，先显示词法的）
+    tokens: ?[]const Token = null,
 };
 
 pub const docs = .{
@@ -160,6 +166,7 @@ pub const docs = .{
     .completion = "补全的来源（上下文 → 候选，编辑器按光标前的词筛选排序）；不写时是语言的关键字、内置类型、常量加文档里出现过的词",
     .diagnostics = "诊断（字节范围、严重程度、说明）：画成下划线（错误危险色、警告警示色、其他品牌色），指针停在上面时显示说明",
     .markers = "行号栏的标记：断点（红点）、程序停在的行（箭头，整行警示色浅底）；给了就能点行号（Result.gutter_clicked，调试器拿来开关断点）",
+    .tokens = "语义着色（字节范围和颜色令牌，排好、不重叠）：盖在词法高亮上，语言插件把 LSP 的语义标记映射成 code_* 令牌传进来；必须对应这一帧的文字",
     .hover = "悬停信息：指针停在代码上 0.5 秒后 Result.hover_at 报告那里的字节偏移，语言插件要来信息后按 { at, text } 传回来，显示在那里",
 };
 
@@ -184,6 +191,9 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             d.text.family = .mono;
             d.text.size = .sm;
             d.text.wrap = .off;
+            // 编辑器自己的底色和文字色（默认同输入框；编辑器配色方案可以单独换）
+            d.look.background = .editor_background;
+            d.look.foreground = .code_text;
             break :blk d;
         },
         .body = .{
@@ -195,7 +205,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 至少滚动区宽、长行超出时按内容宽（同 CodeMirror 的 max-content）：行号栏粘在左边时不会被它带走
         .content = .{ .layout = .{ .direction = .row, .align_items = .start, .shrink = .off, .align_self = .start, .min_width = .fill } },
         // 行号栏横向滚动时粘在起始边（同 CodeMirror），不透明的底：代码从它下面过去
-        .gutter = .{ .layout = .{ .direction = .column, .shrink = .off }, .look = .{ .foreground = .code_comment, .background = .surface }, .raw = .{ .padding_right_em = fold_em, .sticky_left = true } },
+        .gutter = .{ .layout = .{ .direction = .column, .shrink = .off }, .look = .{ .foreground = .editor_line_number, .background = .editor_gutter }, .raw = .{ .padding_right_em = fold_em, .sticky_left = true } },
         // 行高 1.5 加上下各 0.05em 是 1.6（同对面）
         .number = .{ .text = .{ .@"align" = .end }, .raw = .{ .min_width_px = 20, .padding_px = .{ 0, 3, 0, 5 }, .padding_y_em = 0.05 } },
         .code = .{ .layout = .{ .direction = .column, .grow = .on, .shrink = .off } },
@@ -270,8 +280,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
 };
 
-const active_line: ui.KitDiv = .{ .look = .{ .background = .surface_alt } };
-const active_number: ui.KitDiv = .{ .look = .{ .background = .surface_alt, .foreground = .text } };
+const active_line: ui.KitDiv = .{ .look = .{ .background = .editor_caret_row } };
+const active_number: ui.KitDiv = .{ .look = .{ .background = .editor_caret_row, .foreground = .editor_line_number_current } };
 
 /// 光标闪烁：亮 0.53 秒、灭 0.53 秒（同文本框）
 const blink = 0.53;
@@ -772,7 +782,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     }
 
     // ─── 节点 ───
-    refreshHighlight(s, gpa, arena, text.items, starts, m.lang orelse .typescript);
+    refreshHighlight(s, gpa, arena, text.items, starts, m.lang orelse .typescript, m.tokens orelse &.{});
     const count = rows.count();
     const view = if (s.body != 0) (if (g.core.lastRect(s.body)) |r| r[3] / scale else m.height_px orelse 320) else m.height_px orelse 320;
     const off = if (s.body != 0) g.core.scrollOffset(s.body)[1] / scale else 0;
@@ -1633,20 +1643,47 @@ fn moveLines(s: *State, t: []const u8, starts: []const u32, rows: Rows, delta: i
     s.reveal = .nearest;
 }
 
-/// 文字或语言变了才重新分词：把每行的分段换成行内偏移存在状态里（缓冲会搬家，不存指针）
-fn refreshHighlight(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator, t: []const u8, starts: []const u32, lang: Lang) void {
-    const h = std.hash.Wyhash.hash(@intFromEnum(lang), t);
+/// 文字、语言或语义着色变了才重新分词：把每行的分段换成行内偏移存在状态里（缓冲会搬家，不存指针）。
+/// 有语义着色时先把词法的颜色摊到每个字节、盖上语义的，再按行合并成分段（一个字节一个颜色令牌，只在变了时做）
+fn refreshHighlight(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator, t: []const u8, starts: []const u32, lang: Lang, tokens: []const Token) void {
+    var hasher = std.hash.Wyhash.init(@intFromEnum(lang));
+    hasher.update(t);
+    hasher.update(std.mem.sliceAsBytes(tokens));
+    const h = hasher.final();
     if (s.hl_hash == h) return;
     s.hl_hash = h;
     s.runs.clearRetainingCapacity();
     s.run_start.clearRetainingCapacity();
     const lines = code_block.highlight(arena, t, lang) catch &.{};
+    if (tokens.len == 0) {
+        for (starts, 0..) |ls, i| {
+            s.run_start.append(gpa, @intCast(s.runs.items.len)) catch @panic("OOM");
+            if (i >= lines.len) continue;
+            for (lines[i]) |seg| {
+                const end = @intFromPtr(seg.text.ptr) + seg.text.len - @intFromPtr(t.ptr) - ls;
+                s.runs.append(gpa, .{ .end = @intCast(end), .color = seg.color }) catch @panic("OOM");
+            }
+        }
+        s.run_start.append(gpa, @intCast(s.runs.items.len)) catch @panic("OOM");
+        return;
+    }
+    const colors = arena.alloc(ui.Color, t.len) catch @panic("OOM");
+    @memset(colors, .unset);
+    for (lines) |line| for (line) |seg| {
+        const from = @intFromPtr(seg.text.ptr) - @intFromPtr(t.ptr);
+        @memset(colors[from..][0..seg.text.len], seg.color);
+    };
+    for (tokens) |tk| if (tk.start < tk.end and tk.end <= t.len) @memset(colors[tk.start..tk.end], tk.color);
     for (starts, 0..) |ls, i| {
         s.run_start.append(gpa, @intCast(s.runs.items.len)) catch @panic("OOM");
-        if (i >= lines.len) continue;
-        for (lines[i]) |seg| {
-            const end = @intFromPtr(seg.text.ptr) + seg.text.len - @intFromPtr(t.ptr) - ls;
-            s.runs.append(gpa, .{ .end = @intCast(end), .color = seg.color }) catch @panic("OOM");
+        const le = lineEnd(starts, t, i);
+        var at: usize = ls;
+        while (at < le) {
+            const c = colors[at];
+            var end = at + 1;
+            while (end < le and colors[end] == c) end += 1;
+            s.runs.append(gpa, .{ .end = @intCast(end - ls), .color = c }) catch @panic("OOM");
+            at = end;
         }
     }
     s.run_start.append(gpa, @intCast(s.runs.items.len)) catch @panic("OOM");
@@ -1875,6 +1912,42 @@ test "代码编辑器：Ctrl+F 打开搜索面板（选区当要找的字），�
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "search" }));
 }
 
+test "代码编辑器：语义着色盖在词法高亮上，没盖到的字沿用词法的颜色；去掉后恢复" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        tokens: []const Token = &.{},
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.codeEditor("代码", &d.text, .{ .height_px = 200, .lang = .zig, .tokens = d.tokens });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "fn f(count: u8) u8 {\n    return count;\n}");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    const Find = struct {
+        fn color(hh: anytype, line: []const u8, at: u32) !ui.Color {
+            const n = try hh.get(.{ .component = "code_editor", .part = "line", .text = line });
+            for (n.node.edit.?.runs) |r| if (at < r.end) return r.color;
+            return error.NotFound;
+        }
+    };
+    // 词法：count 不上色
+    try testing.expectEqual(ui.Color.unset, try Find.color(&h, "fn f(count: u8) u8 {", 5));
+    // 语义：参数 count（两处）、函数名 f
+    d.tokens = &.{ .{ .start = 3, .end = 4, .color = .code_function }, .{ .start = 5, .end = 10, .color = .code_parameter }, .{ .start = 32, .end = 37, .color = .code_parameter } };
+    try h.frame();
+    try testing.expectEqual(ui.Color.code_parameter, try Find.color(&h, "fn f(count: u8) u8 {", 5));
+    try testing.expectEqual(ui.Color.code_parameter, try Find.color(&h, "    return count;", 11));
+    try testing.expectEqual(ui.Color.code_keyword, try Find.color(&h, "fn f(count: u8) u8 {", 0));
+    try testing.expectEqual(ui.Color.code_type, try Find.color(&h, "fn f(count: u8) u8 {", 12));
+    d.tokens = &.{};
+    try h.frame();
+    try testing.expectEqual(ui.Color.unset, try Find.color(&h, "fn f(count: u8) u8 {", 5));
+}
+
 test "代码编辑器：行号、当前行底色、按语言分段上色；只建看得见的行；Enter 沿用缩进，↑↓ 保持列，Home 先到缩进" {
     const D = struct {
         text: std.ArrayList(u8) = .empty,
@@ -1900,12 +1973,12 @@ test "代码编辑器：行号、当前行底色、按语言分段上色；只�
     try testing.expect(for (runs) |r| {
         if (r.color == .code_function) break true;
     } else false);
-    try testing.expectEqual(ui.Color.surface_alt, line0.node.props.look.background);
+    try testing.expectEqual(ui.Color.editor_caret_row, line0.node.props.look.background);
     // 行高 1.6 倍字号
     const font = h.arranged.?.font_px[line0.index];
     try testing.expectApproxEqAbs(font * 1.6, line0.box.h, 0.5);
     const num = try h.get(.{ .component = "code_editor", .part = "number", .text = "1" });
-    try testing.expectEqual(ui.Color.text, num.node.props.look.foreground);
+    try testing.expectEqual(ui.Color.editor_line_number_current, num.node.props.look.foreground);
     try testing.expectApproxEqAbs(line0.box.y, num.box.y, 0.5);
 
     // 点第二行、End、Enter：新行沿用两个空格的缩进

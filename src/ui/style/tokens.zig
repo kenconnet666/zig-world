@@ -251,6 +251,43 @@ pub const Color = enum(u8) {
     /// 代码块 diff 的新增行、删除行底色（vue-tsx-pro codeInserted / codeDeleted）
     code_inserted,
     code_deleted,
+    // 代码编辑器的语义类别（对照 IDEA 配色方案的 DEFAULT_* 属性；ZLS 的语义标记映射到这里，Rider 主题包转换时也对这张表）。
+    // 自己定的（用户 2026-12-04 让无人值守时自行决断）：默认主题里参数、局部变量、运算符和正文同色（同 IDEA 默认）
+    /// 代码的默认文字色（IDEA 的 TEXT / DEFAULT_IDENTIFIER）
+    code_text,
+    /// 字符串里的转义（DEFAULT_VALID_STRING_ESCAPE）
+    code_escape,
+    /// 常量（DEFAULT_CONSTANT；true、null、全大写的常量）
+    code_constant,
+    /// 文档注释（DEFAULT_DOC_COMMENT；Zig 的 /// 和 //!）
+    code_doc_comment,
+    code_parameter,
+    code_local,
+    /// 字段、结构体成员（DEFAULT_INSTANCE_FIELD）
+    code_field,
+    /// 容器级的变量和常量声明（DEFAULT_GLOBAL_VARIABLE）
+    code_global,
+    /// 命名空间 / 模块（@import 得到的）
+    code_namespace,
+    code_enum_member,
+    /// 内建函数（@import、@intCast）和预定义符号（DEFAULT_PREDEFINED_SYMBOL）
+    code_builtin,
+    code_label,
+    code_operator,
+    /// 括号、逗号、分号、点
+    code_punctuation,
+    // 代码编辑器各处的颜色（IDEA 配色方案的 colors）
+    editor_background,
+    /// 行号栏底色（GUTTER_BACKGROUND）
+    editor_gutter,
+    editor_line_number,
+    editor_line_number_current,
+    /// 光标所在行的底色（CARET_ROW_COLOR）
+    editor_caret_row,
+    /// 行号栏的版本控制标记：新增、修改、删除的行（ADDED / MODIFIED / DELETED_LINES_COLOR）
+    editor_vcs_added,
+    editor_vcs_modified,
+    editor_vcs_deleted,
     // 图表的系列色（vue-tsx-pro 的 chart1～chart8）：系列默认按顺序取，第一个同品牌色
     chart1,
     chart2,
