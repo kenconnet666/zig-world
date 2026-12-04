@@ -281,6 +281,8 @@ pub const A11y = struct {
     password: t.Switch = .unset,
     expanded: t.Tri = .unset,
     selected: t.Tri = .unset,
+    /// 选择容器可以多选（同 aria-multiselectable；列表、树、资源网格）
+    multiselectable: t.Switch = .unset,
     current: @import("platform").a11y.Current = .unset,
     checked: t.Tri = .unset,
     value_text: ?[]const u8 = null,

@@ -196,6 +196,7 @@ const Builder = struct {
             .checked = triOf(d.a11y.checked),
             .expanded = triOf(d.a11y.expanded),
             .selected = triOf(d.a11y.selected),
+            .multiselectable = d.a11y.multiselectable == .on,
             .current = if (d.a11y.current == .none) .unset else d.a11y.current,
             .live = liveOf(d.a11y.live),
             .disabled = disabled,

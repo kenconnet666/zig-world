@@ -167,6 +167,8 @@ pub const Node = struct {
     invalid: bool = false,
     /// 密码框（UIA IsPassword）
     password: bool = false,
+    /// 选择容器（列表、树、标签列）可以多选（UIA Selection.CanSelectMultiple，同 aria-multiselectable）
+    multiselectable: bool = false,
     /// 被裁掉了，用户现在看不到（仍在树里，读屏可以请求滚到可见）
     offscreen: bool = false,
     actions: Actions = .{},

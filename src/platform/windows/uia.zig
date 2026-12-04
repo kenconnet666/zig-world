@@ -54,6 +54,8 @@ const IID_IGridProvider = guid("b17d6187-0907-464b-a168-0ef17a1572b1");
 const IID_IGridItemProvider = guid("d02541f1-fb81-4d64-ae32-f520f8a6dbd1");
 const IID_ITableProvider = guid("9c860395-97b3-490a-b52a-858cc22af166");
 const IID_ITableItemProvider = guid("b9734fa6-771f-4d78-9c90-2517999349cd");
+const IID_ISelectionProvider = guid("fb8b03af-3bdf-48d4-bd36-1a65793be168");
+const IID_ISelectionItemProvider = guid("2acad808-b2d4-452d-a407-91ff1ad167b2");
 
 const E_POINTER: win.HRESULT = @bitCast(@as(u32, 0x80004003));
 const E_OUTOFMEMORY: win.HRESULT = @bitCast(@as(u32, 0x8007000E));
@@ -70,6 +72,7 @@ const ProviderOptions_ServerSideProvider: i32 = 0x2;
 
 const Pattern = struct {
     const invoke: i32 = 10000;
+    const selection: i32 = 10001;
     const value: i32 = 10002;
     const range_value: i32 = 10003;
     const scroll: i32 = 10004;
@@ -77,6 +80,7 @@ const Pattern = struct {
     const grid: i32 = 10006;
     const grid_item: i32 = 10007;
     const table: i32 = 10012;
+    const selection_item: i32 = 10010;
     const table_item: i32 = 10013;
     const toggle: i32 = 10015;
     const scroll_item: i32 = 10017;
@@ -94,6 +98,8 @@ const Pattern = struct {
             .{ IID_IGridItemProvider, grid_item },
             .{ IID_ITableProvider, table },
             .{ IID_ITableItemProvider, table_item },
+            .{ IID_ISelectionProvider, selection },
+            .{ IID_ISelectionItemProvider, selection_item },
         }) |entry| if (std.meta.eql(id, entry[0])) return entry[1];
         return null;
     }
@@ -111,6 +117,9 @@ const Prop = struct {
     const is_control_element: i32 = 30016;
     const is_content_element: i32 = 30017;
     const is_password: i32 = 30019;
+    const selection_can_select_multiple: i32 = 30060;
+    const selection_is_required: i32 = 30061;
+    const selection_item_is_selected: i32 = 30079;
     const is_offscreen: i32 = 30022;
     const framework_id: i32 = 30024;
     const is_required_for_form: i32 = 30025;
@@ -242,6 +251,7 @@ extern "oleaut32" fn SysFreeString(s: ?[*]u16) callconv(.winapi) void;
 extern "oleaut32" fn VariantClear(v: *VARIANT) callconv(.winapi) win.HRESULT;
 extern "oleaut32" fn SafeArrayCreateVector(vt: u16, lower: i32, count: u32) callconv(.winapi) ?*anyopaque;
 extern "oleaut32" fn SafeArrayDestroy(psa: *anyopaque) callconv(.winapi) win.HRESULT;
+extern "oleaut32" fn SafeArrayGetUBound(psa: *anyopaque, dim: u32, upper: *i32) callconv(.winapi) win.HRESULT;
 extern "oleaut32" fn SafeArrayPutElement(psa: *anyopaque, indices: *const i32, value: *const anyopaque) callconv(.winapi) win.HRESULT;
 extern "uiautomationcore" fn UiaDisconnectProvider(provider: *anyopaque) callconv(.winapi) win.HRESULT;
 extern "uiautomationcore" fn UiaClientsAreListening() callconv(.winapi) win.BOOL;
@@ -523,6 +533,7 @@ pub const Hub = struct {
                 if (o.current != n.current) h.propertyChanged(u.id, Prop.aria_properties, ariaProperties(o.current), ariaProperties(n.current));
                 if (o.busy != n.busy) h.propertyChanged(u.id, Prop.item_status, itemStatus(o.busy), itemStatus(n.busy));
                 if (toggleState(o)) |a| if (toggleState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.toggle_state, .int(a), .int(b));
+                if (o.selected != n.selected and o.selected != .unset and n.selected != .unset) h.propertyChanged(u.id, Prop.selection_item_is_selected, .boolean(o.selected == .yes), .boolean(n.selected == .yes));
                 if (expandState(o)) |a| if (expandState(n)) |b| if (a != b) h.propertyChanged(u.id, Prop.expand_state, .int(a), .int(b));
                 if (u.what.children) {
                     if (o.grid) |before| if (n.grid) |after| {
@@ -614,6 +625,23 @@ fn ariaProperties(current: model.Current) VARIANT {
 
 fn itemStatus(busy: bool) VARIANT {
     return if (busy) .string("忙碌") else .empty;
+}
+
+/// 选择容器（提供 Selection 模式）：列表、树、标签列、网格
+fn selectionContainer(n: *const model.Node) bool {
+    return switch (n.role) {
+        .listbox, .tree, .tablist, .grid => true,
+        else => false,
+    };
+}
+
+/// 节点所在的选择容器（最近的那个祖先）在树里的下标；没有是 model.none
+fn containerOf(nodes: []const model.Node, n: *const model.Node) u32 {
+    var j = n.parent;
+    while (j != model.none) : (j = nodes[j].parent) {
+        if (selectionContainer(&nodes[j])) return j;
+    }
+    return model.none;
 }
 
 /// UIA 的 ToggleState：0 关、1 开、2 半选；没有勾选状态的控件是 null
@@ -769,6 +797,10 @@ const ScrollItemVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Rele
 
 const ToggleVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Toggle: VoidFn, get_ToggleState: OutI32Fn };
 
+const SelectionVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, GetSelection: OutPtrFn, get_CanSelectMultiple: OutI32Fn, get_IsSelectionRequired: OutI32Fn };
+
+const SelectionItemVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Select: VoidFn, AddToSelection: VoidFn, RemoveFromSelection: VoidFn, get_IsSelected: OutI32Fn, get_SelectionContainer: OutPtrFn };
+
 const ExpandVtbl = extern struct { QueryInterface: QiFn, AddRef: RefFn, Release: RefFn, Expand: VoidFn, Collapse: VoidFn, get_ExpandCollapseState: OutI32Fn };
 
 const GridVtbl = extern struct {
@@ -824,6 +856,8 @@ const Provider = struct {
     grid_item: *const GridItemVtbl = &grid_item_vtbl,
     table: *const TableVtbl = &table_vtbl,
     table_item: *const TableItemVtbl = &table_item_vtbl,
+    selection: *const SelectionVtbl = &selection_vtbl,
+    selection_item: *const SelectionItemVtbl = &selection_item_vtbl,
     refs: Atomic(u32) = .init(1),
     hub: *Hub,
     id: u64,
@@ -932,6 +966,8 @@ const Provider = struct {
             Pattern.grid_item => n.grid_cell != null,
             Pattern.table => n.grid != null and n.grid.?.has_headers,
             Pattern.table_item => if (n.grid_cell) |c| r.tree.get(c.owner).?.grid.?.has_headers else false,
+            Pattern.selection => selectionContainer(n),
+            Pattern.selection_item => n.selected != .unset,
             else => false,
         };
         if (!supported) return null;
@@ -948,6 +984,8 @@ const Provider = struct {
             Pattern.grid_item => p.iface("grid_item"),
             Pattern.table => p.iface("table"),
             Pattern.table_item => p.iface("table_item"),
+            Pattern.selection => p.iface("selection"),
+            Pattern.selection_item => p.iface("selection_item"),
             else => unreachable,
         };
     }
@@ -994,6 +1032,9 @@ const Provider = struct {
             Prop.range_large => rangeProperty(n.range, "large"),
             Prop.range_small => rangeProperty(n.range, "small"),
             Prop.toggle_state => if (toggleState(n)) |s| .int(s) else .empty,
+            Prop.selection_can_select_multiple => if (selectionContainer(n)) .boolean(n.multiselectable) else .empty,
+            Prop.selection_is_required => if (selectionContainer(n)) .boolean(false) else .empty,
+            Prop.selection_item_is_selected => if (n.selected != .unset) .boolean(n.selected == .yes) else .empty,
             Prop.expand_state => if (expandState(n)) |s| .int(s) else .empty,
             // LiveSetting：1 Polite、2 Assertive
             Prop.live_setting => switch (n.live) {
@@ -1264,6 +1305,88 @@ const Provider = struct {
         return of("scroll_item", this).request(.scroll_into_view);
     }
 
+    /// 容器里选中的各项（SAFEARRAY 里的提供者拥有引用）
+    fn getSelection(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = null;
+        const p = of("selection", this);
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        const nodes = r.tree.nodes.items;
+        const at = r.tree.index.get(p.id) orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        var picked: std.ArrayList(u64) = .empty;
+        defer picked.deinit(p.hub.gpa);
+        for (nodes) |*n| if (n.selected == .yes and containerOf(nodes, n) == at) picked.append(p.hub.gpa, n.id) catch return E_OUTOFMEMORY;
+        const array = SafeArrayCreateVector(VT_UNKNOWN, 0, @intCast(picked.items.len)) orelse return E_OUTOFMEMORY;
+        for (picked.items, 0..) |id, k| {
+            const item = Provider.create(p.hub, id) orelse {
+                _ = SafeArrayDestroy(array);
+                return E_OUTOFMEMORY;
+            };
+            const index: i32 = @intCast(k);
+            const hr = SafeArrayPutElement(array, &index, item.iface("simple"));
+            _ = item.release();
+            if (hr < 0) {
+                _ = SafeArrayDestroy(array);
+                return hr;
+            }
+        }
+        o.* = array;
+        return win.S_OK;
+    }
+    fn canSelectMultiple(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("selection", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        o.* = @intFromBool(r.node.multiselectable);
+        return win.S_OK;
+    }
+    fn isSelectionRequired(_: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = 0;
+        return win.S_OK;
+    }
+
+    /// 选中这一项：交给引擎点一下（组件点击就是单选它）；已经选中的不动
+    fn selectItem(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        const p = of("selection_item", this);
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        const selected = r.node.selected == .yes;
+        r.tree.release();
+        return if (selected) win.S_OK else p.request(.click);
+    }
+    /// 加进选择：没选中的同 Select（引擎没有“加选”的操作，多选的组件用键盘 Ctrl+空格）
+    fn addToSelection(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        return selectItem(@ptrCast(this));
+    }
+    /// 从选择里去掉：没选中的不动；选中的拒绝（引擎没有“取消选中一项”的操作）
+    fn removeFromSelection(this: *anyopaque) callconv(.winapi) win.HRESULT {
+        const r = of("selection_item", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        return if (r.node.selected == .yes) UIA_E_INVALIDOPERATION else win.S_OK;
+    }
+    fn isSelected(this: *anyopaque, out: ?*i32) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        const r = of("selection_item", this).node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        o.* = @intFromBool(r.node.selected == .yes);
+        return win.S_OK;
+    }
+    /// 所在的选择容器（最近的列表、树、标签列、网格祖先）
+    fn selectionContainerOf(this: *anyopaque, out: ?*?*anyopaque) callconv(.winapi) win.HRESULT {
+        const o = out orelse return E_POINTER;
+        o.* = null;
+        const p = of("selection_item", this);
+        const r = p.node() orelse return UIA_E_ELEMENTNOTAVAILABLE;
+        defer r.tree.release();
+        const nodes = r.tree.nodes.items;
+        const at = containerOf(nodes, r.node);
+        if (at == model.none) return win.S_OK;
+        const c = Provider.create(p.hub, nodes[at].id) orelse return E_OUTOFMEMORY;
+        o.* = c.iface("simple");
+        return win.S_OK;
+    }
+
     fn toggleFn(this: *anyopaque) callconv(.winapi) win.HRESULT {
         return of("toggle", this).request(.click);
     }
@@ -1470,6 +1593,8 @@ const Provider = struct {
     };
     const scroll_item_vtbl: ScrollItemVtbl = .{ .QueryInterface = Unknown("scroll_item").qi, .AddRef = Unknown("scroll_item").addRef, .Release = Unknown("scroll_item").release, .ScrollIntoView = scrollIntoView };
     const toggle_vtbl: ToggleVtbl = .{ .QueryInterface = Unknown("toggle").qi, .AddRef = Unknown("toggle").addRef, .Release = Unknown("toggle").release, .Toggle = toggleFn, .get_ToggleState = toggleStateFn };
+    const selection_vtbl: SelectionVtbl = .{ .QueryInterface = Unknown("selection").qi, .AddRef = Unknown("selection").addRef, .Release = Unknown("selection").release, .GetSelection = getSelection, .get_CanSelectMultiple = canSelectMultiple, .get_IsSelectionRequired = isSelectionRequired };
+    const selection_item_vtbl: SelectionItemVtbl = .{ .QueryInterface = Unknown("selection_item").qi, .AddRef = Unknown("selection_item").addRef, .Release = Unknown("selection_item").release, .Select = selectItem, .AddToSelection = addToSelection, .RemoveFromSelection = removeFromSelection, .get_IsSelected = isSelected, .get_SelectionContainer = selectionContainerOf };
     const expand_vtbl: ExpandVtbl = .{ .QueryInterface = Unknown("expand").qi, .AddRef = Unknown("expand").addRef, .Release = Unknown("expand").release, .Expand = expandFn, .Collapse = collapseFn, .get_ExpandCollapseState = expandStateFn };
 };
 
@@ -1523,6 +1648,53 @@ fn bstrToUtf8(b: ?[*]u16, buf: []u8) []const u8 {
     while (p[n] != 0) n += 1;
     const len = std.unicode.utf16LeToUtf8(buf, p[0..n]) catch return "";
     return buf[0..len];
+}
+
+test "选择：列表是选择容器（可多选、列出选中的项），选项报是否选中和所在的容器；选中没选中的项交给引擎点一下" {
+    const t = try model.Tree.create(testing.allocator);
+    try t.addRoot(.{ .w = 400, .h = 300 });
+    const list = try t.add(0, .{ .id = 20, .role = .listbox, .name = "资源", .multiselectable = true, .bounds = .{}, .visible = .{} });
+    _ = try t.add(list, .{ .id = 21, .role = .option, .name = "石头", .selected = .yes, .actions = .{ .click = true }, .bounds = .{}, .visible = .{} });
+    _ = try t.add(list, .{ .id = 22, .role = .option, .name = "木头", .selected = .no, .actions = .{ .click = true }, .bounds = .{}, .visible = .{} });
+    try t.finish(null);
+    var rec: Recorder = .{};
+    defer rec.deinit();
+    const hub = try Hub.create(testing.allocator, rec.sink());
+    defer hub.detach();
+    hub.update(t);
+    var iface: ?*anyopaque = null;
+    // 列表：可多选，选中的只有一项
+    const lp = Provider.create(hub, 20).?;
+    defer _ = lp.release();
+    _ = lp.simple.GetPatternProvider(lp.iface("simple"), Pattern.selection, &iface);
+    const sel: *const *const SelectionVtbl = @ptrCast(@alignCast(iface.?));
+    var multi: i32 = 0;
+    _ = sel.*.get_CanSelectMultiple(iface.?, &multi);
+    try testing.expectEqual(@as(i32, 1), multi);
+    var array: ?*anyopaque = null;
+    try testing.expectEqual(win.S_OK, sel.*.GetSelection(iface.?, &array));
+    var upper: i32 = -1;
+    _ = SafeArrayGetUBound(array.?, 1, &upper);
+    try testing.expectEqual(@as(i32, 0), upper);
+    _ = SafeArrayDestroy(array.?);
+    _ = sel.*.Release(iface.?);
+    // 选项：没选中的报 0，容器是列表；Select 交给引擎点一下
+    const op = Provider.create(hub, 22).?;
+    defer _ = op.release();
+    _ = op.simple.GetPatternProvider(op.iface("simple"), Pattern.selection_item, &iface);
+    const item: *const *const SelectionItemVtbl = @ptrCast(@alignCast(iface.?));
+    var on: i32 = -1;
+    _ = item.*.get_IsSelected(iface.?, &on);
+    try testing.expectEqual(@as(i32, 0), on);
+    var container: ?*anyopaque = null;
+    try testing.expectEqual(win.S_OK, item.*.get_SelectionContainer(iface.?, &container));
+    try testing.expect(container != null);
+    const cp = Provider.of("simple", container.?);
+    try testing.expectEqual(@as(u64, 20), cp.id);
+    _ = cp.release();
+    try testing.expectEqual(win.S_OK, item.*.Select(iface.?));
+    try testing.expectEqual(@as(u64, 22), rec.events.items[rec.events.items.len - 1].accessibility_action.target);
+    _ = item.*.Release(iface.?);
 }
 
 test "离屏取格：排队请求按快照依次完成，筛掉的坐标和关闭的窗口唤醒等待者" {
