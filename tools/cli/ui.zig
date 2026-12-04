@@ -329,12 +329,13 @@ const Compare = struct {
 
 const Shot = struct {
     pub const name = "shot";
-    pub const summary = "离屏截图出 PNG（不开窗口，Vulkan 画到离屏图像再读回）；--crop 只截某个节点";
-    pub const Args = args.Merge(struct { page: Page = .material, out: []const u8 = "zw-shot.png", crop: ?[]const u8 = null, pad: f32 = 8 }, Common);
+    pub const summary = "离屏截图出 PNG（不开窗口，Vulkan 画到离屏图像再读回）；--crop 只截某个节点，--subtree 只画某个节点的子树（同组件导出图片）";
+    pub const Args = args.Merge(struct { page: Page = .material, out: []const u8 = "zw-shot.png", crop: ?[]const u8 = null, subtree: ?[]const u8 = null, pad: f32 = 8 }, Common);
     pub const positional = .{"page"};
     pub const docs = .{
         .out = "输出的 PNG 路径",
         .crop = "只截这个节点（查询）四周加 --pad",
+        .subtree = "只画这个节点（查询）的子树：走 ui.paintSubtree，和组件“导出图片”一样（底色是表面色，祖先的裁剪、别的浮层不算）",
         .pad = "截节点时四周多留的逻辑像素",
     };
     pub const common_docs = ui_common_docs;
@@ -343,6 +344,12 @@ const Shot = struct {
         defer s.destroy();
         const w: u32 = @intFromFloat(@round(a.width * a.scale));
         const h: u32 = @intFromFloat(@round(a.height * a.scale));
+        if (a.subtree) |q| {
+            const shot = try renderSubtree(c, s, w, h, (try s.get(c, q)).id());
+            try writePng(c, a.out, shot.w, shot.h, shot.rgba);
+            try c.out.print("{s}  {d}×{d}（物理像素，子树）\n", .{ a.out, shot.w, shot.h });
+            return;
+        }
         const full = try render(c, s, w, h);
 
         // 裁剪范围（物理像素）
@@ -490,6 +497,17 @@ const Diff = struct {
 
 /// 离屏画这一页（不开窗口，Vulkan 画到离屏图像再读回），返回整帧 RGBA（物理像素，在 arena 里）
 fn render(c: *Ctx, s: *Scene, w: u32, h: u32) ![]u8 {
+    return (try renderWith(c, s, w, h, null)).rgba;
+}
+
+/// 同宿主处理“导出图片”：先正常画一帧，再把 id 的子树画进同一个画布、离屏读回（底色是表面色）
+fn renderSubtree(c: *Ctx, s: *Scene, w: u32, h: u32, id: u64) !Rendered {
+    return renderWith(c, s, w, h, id);
+}
+
+const Rendered = struct { rgba: []u8, w: u32, h: u32 };
+
+fn renderWith(c: *Ctx, s: *Scene, w: u32, h: u32, subtree: ?u64) !Rendered {
     var dev: gpu.Device = undefined;
     try dev.init(c.gpa, c.io, .{ .app_name = "zw" });
     defer dev.deinit();
@@ -501,25 +519,20 @@ fn render(c: *Ctx, s: *Scene, w: u32, h: u32) ![]u8 {
         dev.waitIdle();
         renderer.deinit(&dev);
     }
-    var target = try gpu.Image.init(&dev, .{ .width = w, .height = h, .format = format, .usage = .{ .color_attachment = true, .transfer_src = true }, .name = "zw shot" });
-    defer target.deinit(&dev);
-
     var bitmaps: gfx2d.BitmapCache = .init(c.gpa, &dev);
     defer bitmaps.deinit();
     s.canvas.begin(w, h);
-    try ui.paint(s.uiCore(), s.h.arranged.?, &s.canvas, .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time, .reduced_motion = s.h.options.reduced_motion, .bitmaps = &bitmaps });
-    var frame = try frames.beginOffscreen(&dev, &target);
-    const bg = s.palette.get(.background);
-    frame.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
-    try renderer.drawCanvas(&dev, &frames, &frame, &s.canvas);
-    var cap = try frames.endOffscreen(&dev, &frame);
-    defer cap.deinit(c.gpa);
+    const opts: ui.PaintOptions = .{ .palette = &s.palette, .metrics = &s.h.options.metrics, .text = s.h.options.text, .now = s.h.time, .reduced_motion = s.h.options.reduced_motion, .bitmaps = &bitmaps };
+    try ui.paint(s.uiCore(), s.h.arranged.?, &s.canvas, opts);
+    var size: [2]u32 = .{ w, h };
+    var bg = s.palette.get(.background);
+    if (subtree) |id| {
+        size = (try ui.paintSubtree(s.uiCore(), s.h.arranged.?, id, &s.canvas, opts)) orelse return error.EmptySubtree;
+        bg = s.palette.get(.surface);
+    }
+    const rgba = try renderer.capture(c.arena, &dev, &frames, &s.canvas, format, gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1));
     if (dev.validationErrors() > 0) try c.err.print("验证层报了 {d} 个错误\n", .{dev.validationErrors()});
-    const rgba = try c.arena.alloc(u8, @as(usize, w) * h * 4);
-    for (0..h) |yy| for (0..w) |xx| {
-        rgba[(yy * w + xx) * 4 ..][0..4].* = cap.rgba(@intCast(xx), @intCast(yy));
-    };
-    return rgba;
+    return .{ .rgba = rgba, .w = size[0], .h = size[1] };
 }
 
 /// 从整幅 RGBA（宽 stride 像素）里裁出 x,y,w,h 这一块

@@ -26,6 +26,8 @@ pub const PaintOptions = struct {
     reduced_motion: bool = false,
     /// 宿主的位图缓存：位图节点按 key 取贴图（第一次画到时上传）；null 时不画位图（无头）
     bitmaps: ?*gfx2d.BitmapCache = null,
+    /// 只画这个节点和它的子树（导出成图片，见 `paintSubtree`）：祖先的裁剪、别的浮层都不算；不动这一帧的文字命中数据和动画状态
+    subtree: ?u64 = null,
 };
 
 /// 节点某个颜色通道这一帧显示的颜色（声明了颜色过渡的节点经过动画）
@@ -137,14 +139,60 @@ fn paintEditableFlow(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Ar
             canvas.fillRect(.xywh(@round(xc), y, @max(1, o.metrics.scale), ln.height), text_color, 0);
         }
     }
-    recordTextHit(core, node, cx, cy, lines.items, style.size * style.line_height, style, o.text);
+    if (o.subtree == null) recordTextHit(core, node, cx, cy, lines.items, style.size * style.line_height, style, o.text);
+}
+
+/// 把 id 这个节点的子树单独画进画布（导出成图片）：画布 begin 成节点盒子的大小（物理像素，向上取整），盒子的左上角对到原点。
+/// 在这一帧的正常绘制之后调；节点不在、大小是 0 时返回 null
+pub fn paintSubtree(core: *Core, arranged: arrange_mod.Arranged, id: u64, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!?[2]u32 {
+    const i = for (core.nodes.items, 0..) |n, k| {
+        if (n.id == id) break k;
+    } else return null;
+    const box = arranged.boxes[i];
+    const w: u32 = @intFromFloat(@ceil(@max(box.w, 0)));
+    const h: u32 = @intFromFloat(@ceil(@max(box.h, 0)));
+    if (w == 0 or h == 0) return null;
+    canvas.begin(w, h);
+    canvas.pushOffset(.{ -box.x, -box.y });
+    defer canvas.popTransform();
+    var opts = o;
+    opts.subtree = id;
+    try paint(core, arranged, canvas, opts);
+    return .{ w, h };
 }
 
 /// 画一帧（调用前画布已经 begin）
 pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
-    const nodes = core.nodes.items;
+    if (o.subtree != null) return paintOnly(core, arranged, canvas, o);
     // 字符边界和绘制临时数据都在下一次画之前重置。单独重画动画时保留构建帧的节点和排版。
     const a = core.beginTextHits();
+    // 继承的文字色要用父节点这一帧显示的颜色（颜色过渡），动画状态按帧记
+    core.motion.beginFrame();
+    defer core.motion.endFrame(a);
+    // 窗口这一帧变了大小：布局动画直接到位（拖窗口边框时不追赶）
+    {
+        const size = core.media.viewport_px;
+        core.motion.resized = size[0] != core.motion.viewport[0] or size[1] != core.motion.viewport[1];
+        core.motion.viewport = size;
+    }
+    defer scrollbar.sweep(core, a);
+    try paintLayers(core, arranged, canvas, o, a, null);
+}
+
+/// 只画 o.subtree 这棵子树：不重置文字命中数据、不扫动画和滚动条的状态（这一帧的正常绘制已经做过）
+fn paintOnly(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!void {
+    const nodes = core.nodes.items;
+    const a = core.arena();
+    const root = o.subtree.?;
+    // 先序排列：父节点总在前面
+    const inside = try a.alloc(bool, nodes.len);
+    for (nodes, inside) |n, *in| in.* = n.id == root or (n.parent != node_tree.no_parent and inside[n.parent]);
+    try paintLayers(core, arranged, canvas, o, a, inside);
+}
+
+/// 按层画节点；inside 不是 null 时只画里面标了 true 的
+fn paintLayers(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, a: std.mem.Allocator, inside: ?[]const bool) error{OutOfMemory}!void {
+    const nodes = core.nodes.items;
     // 每个节点继承下来的文字颜色和不透明度
     const fg = try a.alloc(values.Rgba, nodes.len);
     const alpha = try a.alloc(f32, nodes.len);
@@ -156,15 +204,6 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
 
     // 继承的文字色和不透明度按逻辑上的父节点（和层无关）先算好；文字色继承的是父节点这一帧显示的颜色
     //（同 CSS：父节点的 color 在过渡，子节点跟着变）
-    core.motion.beginFrame();
-    defer core.motion.endFrame(a);
-    // 窗口这一帧变了大小：布局动画直接到位（拖窗口边框时不追赶）
-    {
-        const size = core.media.viewport_px;
-        core.motion.resized = size[0] != core.motion.viewport[0] or size[1] != core.motion.viewport[1];
-        core.motion.viewport = size;
-    }
-    defer scrollbar.sweep(core, a);
     for (nodes, 0..) |node, i| {
         const look = node.props.lookFor(node.flags);
         const has_parent = node.parent != node_tree.no_parent;
@@ -187,8 +226,9 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             const i = arranged.paintIndex(ordinal);
             const node = nodes[i];
             if (@max(@backingInt(arranged.layers[i]), 1) != layer) continue;
+            if (inside) |m| if (!m[i]) continue;
             if (arrange_mod.Arranged.isOverlayRoot(node.props)) {
-                finishGroup(core, &arranged, canvas, o, alpha, layer, start, ordinal, &scopes, &rings);
+                finishGroup(core, &arranged, canvas, o, alpha, inside, layer, start, ordinal, &scopes, &rings);
                 start = ordinal;
             }
             // 模态浮层：先盖一层遮罩（同对面的 ::backdrop，跟着浮层的进场淡入）；不受祖先的裁剪
@@ -198,15 +238,16 @@ pub fn paint(core: *Core, arranged: arrange_mod.Arranged, canvas: *gfx2d.Canvas,
             }
             try paintNode(a, core, arranged, canvas, o, node, i, fg, alpha, enter, &scopes, &rings);
         }
-        finishGroup(core, &arranged, canvas, o, alpha, layer, start, nodes.len, &scopes, &rings);
+        finishGroup(core, &arranged, canvas, o, alpha, inside, layer, start, nodes.len, &scopes, &rings);
     }
 }
 
 /// 浮层是独立绘制的子树。先结束前一棵树的裁剪、进场变换、滚动条和焦点环，再画下一棵。
-fn finishGroup(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, alpha: []const f32, layer: usize, start: usize, end: usize, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) void {
+fn finishGroup(core: *Core, arranged: *const arrange_mod.Arranged, canvas: *gfx2d.Canvas, o: PaintOptions, alpha: []const f32, inside: ?[]const bool, layer: usize, start: usize, end: usize, scopes: *std.ArrayList(Scope), rings: *std.ArrayList(Ring)) void {
     while (scopes.items.len > 0) popScope(canvas, scopes);
     for (start..end) |ordinal| {
         const i = arranged.paintIndex(ordinal);
+        if (inside) |m| if (!m[i]) continue;
         if (@max(@backingInt(arranged.layers[i]), 1) == layer) paintScrollbars(core, arranged, canvas, o, core.nodes.items[i], i, alpha[i]);
     }
     for (rings.items) |r| {
@@ -594,7 +635,7 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 }
                 drawColored(canvas, o, node.text, e.runs, draw_box, style, text_color, alpha[i]);
                 if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
-                recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
+                if (o.subtree == null) recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else o.text.draw(canvas, displayed, draw_box, style, text_color);
             if (look.decoration == .underline or look.decoration == .dotted or look.decoration == .strikethrough) {
                 const size = o.text.measure(displayed, arranged.text_style[i], if (truncate) null else content.w);

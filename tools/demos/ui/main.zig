@@ -13,6 +13,7 @@ const gfx2d = @import("ui").gfx2d;
 const ui = @import("ui");
 const kit = @import("kit");
 const hot = @import("core").hot;
+const png = @import("core").png;
 const build_options = @import("build_options");
 const panel = @import("panel");
 
@@ -373,6 +374,10 @@ pub fn main(init: std.process.Init) !void {
 
     var file_queue: platform.files.Queue = .{ .gpa = gpa, .io = io };
     defer file_queue.deinit();
+    // 组件要存的文件（图表导出）：等另存为的结果；new_saves 是这次构建有新请求、画完后处理
+    var saves: platform.files.Saves = .{ .gpa = gpa, .io = io };
+    defer saves.deinit();
+    var new_saves = false;
     var displayed_files: ?*platform.files.Job = null;
     defer if (displayed_files) |job| job.destroy();
     var file_point: ?[2]f32 = null;
@@ -528,6 +533,7 @@ pub fn main(init: std.process.Init) !void {
                             try file_queue.submit(zone.token, drop.data.files, zone.directory);
                     };
                 },
+                .save_path => |picked| _ = saves.finish(picked.tag, picked.result) catch |err| std.log.warn("save file: {t}", .{err}),
                 .open_paths => |picked| switch (picked.result) {
                     .chosen => |paths| if (ui.hasFileReceiver(&u.core, picked.tag)) {
                         try file_queue.submit(picked.tag, paths, picked.directory);
@@ -729,6 +735,7 @@ pub fn main(init: std.process.Init) !void {
                 w.setAccessibilityTree(tree);
             }
 
+            new_saves = u.core.saveRequests().len > 0;
             // 外部链接：用系统浏览器打开（系统打不开时窗口发 open_url_failed）
             if (u.core.takeOpenUrl()) |url| w.openUrl(url) catch |err| std.log.warn("open url: {t}", .{err});
 
@@ -779,6 +786,30 @@ pub fn main(init: std.process.Init) !void {
             if (repaint) graphics.bitmaps.sweep(frames);
             if (capture_path != null and frame_count == 20) frames.requestCapture();
             try frames.end(dev, sc, &f);
+            // 组件要存的文件：字节直接记下；截图在正常画完之后把那棵子树画进主画布、离屏读回、编成 PNG（用主画布：路径缓存是它的）。
+            // 主画布的图元被换掉了，下一轮重建重画。然后弹另存为，结果以 save_path 事件回来
+            if (new_saves) {
+                new_saves = false;
+                for (u.core.saveRequests()) |req| {
+                    const bytes: []const u8 = switch (req.content) {
+                        .bytes => |b| b,
+                        .capture => |id| capture: {
+                            const opts: ui.PaintOptions = .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = true, .bitmaps = &graphics.bitmaps };
+                            const shot_size = (try ui.paintSubtree(&u.core, last.?, id, &canvas, opts)) orelse continue;
+                            settle = 2;
+                            const surface = palette.get(.surface);
+                            const rgba = try graphics.renderer.capture(gpa, dev, frames, &canvas, sc.format, gfx2d.Color.srgb(@intCast(surface >> 24), @intCast((surface >> 16) & 0xFF), @intCast((surface >> 8) & 0xFF), 1));
+                            defer gpa.free(rgba);
+                            break :capture try png.encode(u.core.arena(), shot_size[0], shot_size[1], rgba);
+                        },
+                    };
+                    const tag = try saves.add(bytes);
+                    w.requestSavePath(tag, req.stem, req.extension) catch |err| {
+                        std.log.warn("save dialog: {t}", .{err});
+                        _ = saves.finish(tag, .failed) catch {};
+                    };
+                }
+            }
             if (frames.takeCapture()) |shot| {
                 var cap = shot;
                 defer cap.deinit(gpa);

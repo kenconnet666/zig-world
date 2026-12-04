@@ -130,6 +130,15 @@ const IdContext = struct {
 /// provider 不挂在元素上，由作用域结束时撤掉
 const no_owner = std.math.maxInt(u32) - 1;
 
+/// 组件要宿主存的一个文件（“另存为”，用户 2026-12-03 定）：宿主弹系统的另存为（文件名预填 stem.extension），选好后写进去。
+/// content 是现成的字节（CSV、JSON），或者一个节点的子树画成的 PNG（宿主按屏幕的物理像素离屏画，见 paint 的 subtree）
+pub const SaveRequest = struct {
+    stem: []const u8,
+    extension: []const u8,
+    content: Content,
+    pub const Content = union(enum) { bytes: []const u8, capture: u64 };
+};
+
 pub const FileInput = struct {
     pub const Entry = @import("platform").files.Entry;
     pub const Batch = @import("platform").files.Batch;
@@ -296,6 +305,8 @@ pub const Core = struct {
     open_url_request: ?[]const u8 = null,
     file_request: ?FileInput.Request = null,
     last_file_token: u64 = 0,
+    /// 这一帧组件要存的文件（内容在帧 arena 里）：宿主画完这一帧后 `saveRequests` 取走，同 copy_request
+    save_requests: std.ArrayList(SaveRequest) = .empty,
     /// 写进调用方的持久状态。宿主在本帧结束前给出结果，再开始下一帧。
     copy_receipt: ?*?CopyResult = null,
     /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
@@ -360,6 +371,7 @@ pub const Core = struct {
         ui.motion.deinit(ui.gpa);
         ui.scrollbars.deinit(ui.gpa);
         ui.last_rects.deinit(ui.gpa);
+        ui.save_requests.deinit(ui.gpa);
         ui.clearMemos();
         ui.memos.deinit(ui.gpa);
         if (ui.text_hit_arena) |*a| a.deinit();
@@ -381,6 +393,7 @@ pub const Core = struct {
         ui.copy_request = null;
         ui.open_url_request = null;
         ui.file_request = null;
+        ui.save_requests.clearRetainingCapacity();
     }
 
     /// 每次挂载分配一个接收标识；关闭后重开的同名组件不会接到旧对话框的结果。
@@ -439,6 +452,22 @@ pub const Core = struct {
     pub fn openUrl(ui: *Core, url: []const u8) void {
         ui.unmemoizable();
         ui.open_url_request = ui.arena().dupe(u8, url) catch null;
+    }
+
+    /// 请宿主弹“另存为”并写文件（这一帧画完后执行）；文字和字节当场复制到帧 arena。存没存成不回报（自己定的，同对面的导出）
+    pub fn requestSave(ui: *Core, req: SaveRequest) void {
+        ui.unmemoizable();
+        const a = ui.arena();
+        var r = req;
+        r.stem = a.dupe(u8, req.stem) catch return;
+        r.extension = a.dupe(u8, req.extension) catch return;
+        if (req.content == .bytes) r.content = .{ .bytes = a.dupe(u8, req.content.bytes) catch return };
+        ui.save_requests.append(ui.gpa, r) catch return;
+    }
+
+    /// 宿主用：这一帧要存的文件（下一帧开始前有效）
+    pub fn saveRequests(ui: *const Core) []const SaveRequest {
+        return ui.save_requests.items;
     }
 
     /// 宿主用：取走这一帧要打开的地址（下一帧开始前有效）

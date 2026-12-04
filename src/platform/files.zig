@@ -190,6 +190,68 @@ pub const Queue = struct {
     }
 };
 
+/// 等“另存为”结果的文件：宿主 `add` 一份内容、拿到标号去调 `Window.requestSavePath`，`save_path` 事件回来时 `finish`：
+/// 选了路径就写进去，取消或失败就丢掉。内容用 gpa 复制一份（对话框是异步的，要活过好几帧）
+pub const Saves = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    pending: std.ArrayList(Pending) = .empty,
+    next_tag: u32 = 1,
+
+    const Pending = struct { tag: u32, bytes: []u8 };
+
+    pub fn deinit(s: *Saves) void {
+        for (s.pending.items) |p| s.gpa.free(p.bytes);
+        s.pending.deinit(s.gpa);
+    }
+
+    /// 记下要存的内容（复制一份），返回给 requestSavePath 的标号
+    pub fn add(s: *Saves, bytes: []const u8) error{OutOfMemory}!u32 {
+        const copy = try s.gpa.dupe(u8, bytes);
+        errdefer s.gpa.free(copy);
+        const tag = s.next_tag;
+        s.next_tag +%= 1;
+        if (s.next_tag == 0) s.next_tag = 1;
+        try s.pending.append(s.gpa, .{ .tag = tag, .bytes = copy });
+        return tag;
+    }
+
+    /// 对话框的结果：选了路径就写文件（覆盖），取消、失败就丢掉；不是自己的标号返回 false
+    pub fn finish(s: *Saves, tag: u32, result: platform.SaveDialogResult) error{WriteFailed}!bool {
+        const k = for (s.pending.items, 0..) |p, k| {
+            if (p.tag == tag) break k;
+        } else return false;
+        const p = s.pending.orderedRemove(k);
+        defer s.gpa.free(p.bytes);
+        switch (result) {
+            .chosen => |path| std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = p.bytes }) catch return error.WriteFailed,
+            .cancelled, .failed => {},
+        }
+        return true;
+    }
+};
+
+test "另存为：选了路径就写入内容，取消的丢掉，别人的标号不管" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(t.io, ".", t.allocator);
+    defer t.allocator.free(dir);
+    const path = try std.Io.Dir.path.join(t.allocator, &.{ dir, "out.csv" });
+    defer t.allocator.free(path);
+    var s: Saves = .{ .gpa = t.allocator, .io = t.io };
+    defer s.deinit();
+    const a = try s.add("a,b\n1,2\n");
+    const b = try s.add("不存");
+    try t.expect(!try s.finish(999, .cancelled));
+    try t.expect(try s.finish(b, .cancelled));
+    try t.expect(try s.finish(a, .{ .chosen = path }));
+    const back = try tmp.dir.readFileAlloc(t.io, "out.csv", t.allocator, .limited(64));
+    defer t.allocator.free(back);
+    try t.expectEqualStrings("a,b\n1,2\n", back);
+    try t.expectEqual(@as(usize, 0), s.pending.items.len);
+}
+
 test "文件批次：后台任务按发起顺序交付，未开始的过期目录无需启动线程" {
     const t = std.testing;
     const io = t.io;

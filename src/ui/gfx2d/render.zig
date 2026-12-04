@@ -126,6 +126,25 @@ pub const Renderer = struct {
         if (c.out_of_memory) log.warn("canvas ran out of memory while recording; some primitives were dropped", .{});
         return r.draw(dev, frames, frame, &c.outlines, c.drawList());
     }
+
+    /// 把画布画到一张和它一样大的离屏图像上再读回（导出成图片、无窗口截图）：先铺 clear（sRGB），返回 RGBA（gpa 分配，调用方释放）。
+    /// format 要和建管线时的颜色格式一致。带窗口的宿主用自己的主画布（轮廓库是画布自己的，换一个画布会把同步进度对乱）
+    pub fn capture(r: *Renderer, gpa: std.mem.Allocator, dev: *gpu.Device, frames: *gpu.FrameLoop, c: *const canvas.Canvas, format: gpu.vk.Format, clear: Color) (gpu.Error || error{OutOfMemory})![]u8 {
+        const w: u32 = @intFromFloat(c.size[0]);
+        const h: u32 = @intFromFloat(c.size[1]);
+        var target = try gpu.Image.init(dev, .{ .width = w, .height = h, .format = format, .usage = .{ .color_attachment = true, .transfer_src = true }, .name = "canvas capture" });
+        defer target.deinit(dev);
+        var frame = try frames.beginOffscreen(dev, &target);
+        frame.beginRendering(clear.premultiplied());
+        try r.drawCanvas(dev, frames, &frame, c);
+        var cap = try frames.endOffscreen(dev, &frame);
+        defer cap.deinit(dev.gpa);
+        const out = try gpa.alloc(u8, @as(usize, w) * h * 4);
+        for (0..h) |y| for (0..w) |x| {
+            out[(y * w + x) * 4 ..][0..4].* = cap.rgba(@intCast(x), @intCast(y));
+        };
+        return out;
+    }
 };
 
 /// 构建时编好的 canvas.slang（SPIR-V 要 4 字节对齐）
