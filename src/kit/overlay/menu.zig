@@ -29,9 +29,10 @@
 //! 外观：浮起的表面（同 Popover）、内边距 xs、最小宽 12em、正文行高；菜单项是一行（图标、文字、快捷键），悬停浅底，
 //! 危险项是危险色、悬停浅红底；复选、单选的标记占一列，没勾上时只占位。
 //!
+//! 绑命令的项：`m.command(cmds, "file.save")` 从命令表（overlay/command.zig）取图标、文字、右边的快捷键，不可用时灰掉，
+//! 点了把命令放进队列（调用方在 `cmds.ran` 里执行）；快捷键由命令表认，菜单关着也生效。
+//!
 //! 和 vue-tsx-pro 的不同：触发器先建、菜单按它的返回值开关（立即模式）；菜单项是作用域上的方法，返回这一帧执行了没有。
-//! 未做（记下）：菜单项与命令系统的集成，
-//! 包括关着时的快捷键。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -388,6 +389,14 @@ pub const Menu = struct {
         }
         if (m.s.search.find(m.g.gpa(), rows.items, null, target, in.typed, in.time)) |match| target = match;
         if (target != current.?) m.g.core.requestFocus(rows.items[target].id);
+    }
+
+    /// 绑命令的一项：图标、文字、快捷键取自命令表，不可用时灰掉；点了 `cmds.run(id)`，返回这一帧点了没有
+    pub fn command(m: Menu, cmds: kit.command.Commands, id: []const u8) bool {
+        const cmd = cmds.find(id) orelse @panic("menu.command: unknown command");
+        const clicked = m.item(cmd.label, .{ .icon = cmd.icon, .shortcut = cmds.hotkeyText(cmd), .description = null, .disabled = !cmds.enabled(id) });
+        if (clicked) cmds.run(id);
+        return clicked;
     }
 
     /// 关掉整个菜单，焦点回到触发器（右键菜单回到弹出前的地方）

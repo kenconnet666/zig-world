@@ -25,7 +25,7 @@ vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\package
    - ~~AssetGrid：拖出去、框选、就地改名、列表视图~~（拖出去是组件自己报 dragging / dropped，内核还没有通用的拖放）。
    - 零碎：~~Combobox（输入法组字期间不过滤、忽略重音、自定义匹配、结果数播报）~~（重音折叠在共用的选项匹配里，Select / Listbox 搜索也跟着）、~~Listbox（网格虚拟滚动、远程分页骨架行、读屏位置）~~（网格虚拟滚动限没有分组的）、
      ~~TagsInput / TreeSelect 自定义内容~~（TagsInput 的 match / render_option，TreeSelect 命名空间里的 content）、~~InlineEdit（renderValue、输入法组字时的 Enter）~~（render_value；组字时的 Enter 由宿主留给输入法）、~~CodeBlock（短行底色、复制按钮的位置）~~、~~Card 的 effect~~（tilt 的三维旋转随 Z12 Viewport）。
-2. **挪到 Z12 编辑器骨架**（依赖命令系统或通用撤销）：Menu 关着时按快捷键执行、菜单 / 工具栏共用的命令表、Kbd 的快捷键格式化、
+2. **挪到 Z12 编辑器骨架**（依赖命令系统或通用撤销）：~~Menu 关着时按快捷键执行、菜单 / 工具栏共用的命令表、Kbd 的快捷键格式化~~（`kit.Command` + `g.commands`，`m.command`、`g.commandButton`、`cmds.paletteOptions`；内核 `ui.Hotkey` 加了 F1～F24 / Delete / Insert、`parse` 和 `{f}` 显示）、
    PropertyGrid 的 Begin / Update / Commit 三段和数的拖动微调、Viewport（宿主纹理节点、指针锁定）。
 3. **暂缓**（用户 2026-12-03 定：先不动，以后做后端时可能再加，不是“不做”）：表单提交（name）、远程分页、ColorPicker 的吸管、
    Badge 文字的 text-box 裁切。已经定了不做的照旧（从右到左、拼音匹配）。

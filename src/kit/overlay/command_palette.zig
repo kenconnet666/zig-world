@@ -17,7 +17,7 @@
 //! `emptySlot()` 为真时写没有结果时的内容（同对面 empty）；写法同 Select、Listbox 的行作用域。
 //!
 //! 和 vue-tsx-pro 的不同：选项是 `kit.ListOption(T)`（toOption 在调用方做）；快捷键是 `ui.Hotkey`（Ctrl 对应对面的 Mod，桌面只做 Windows）。
-//! 未做（记下）：一份命令表给菜单、工具栏、命令面板共用（编辑器的命令系统，Z12 一起设计）。
+//! 和命令表一起用：`g.commandPalette(&open, cmds.paletteOptions(), .{})` 列出可用的命令，picked 之后 `cmds.run(picked)`（overlay/command.zig）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -145,10 +145,6 @@ pub fn Result(comptime T: type) type {
     };
 }
 
-/// 快捷键的显示文字（同对面 Windows 上的写法：Ctrl+Shift+K）
-pub fn hotkeyText(g: *Gui, h: ui.Hotkey) []const u8 {
-    return g.core.fmt("{s}{s}{s}{c}", .{ if (h.ctrl) "Ctrl+" else "", if (h.alt) "Alt+" else "", if (h.shift) "Shift+" else "", h.key });
-}
 
 /// items 里选项的值类型
 fn ValueOf(comptime Items: type) type {
@@ -243,7 +239,7 @@ pub fn Palette(comptime T: type) type {
                 if (hotkey.key != 0 and !narrow) {
                     const k = t.childWith(.hotkey, "", &.{ .a11y = .{ .hidden = .on } });
                     defer k.close();
-                    g.kbd(hotkeyText(g, hotkey), .{});
+                    g.kbd(g.core.fmt("{f}", .{hotkey}), .{});
                 }
             }
 

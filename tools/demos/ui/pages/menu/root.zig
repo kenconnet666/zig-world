@@ -22,6 +22,7 @@ pub fn render(g: *kit.Gui) void {
             defer col.end();
             site.example(g, "账户菜单：链接项", "触发器可以是任何返回 `ui.Response` 的组件（这里是 UserButton）。`m.linkItem(名称, 地址, …)` 把地址交给系统打开：浏览器地址右端是外链图标，读屏在名称后补“在浏览器中打开”；应用里的页面用普通项。`disabled` 的项方向键跳过。", @import("account.zig"));
             site.example(g, "尺寸与连续操作", "`size` 是菜单的字号档位，菜单项、图标、内边距随之缩放；不写时跟随上下文。`close_on_select = false` 让执行后不关菜单，适合放大、缩小这类要连按几次的操作。", @import("zoom.zig"));
+            site.example(g, "命令表", "一份 `kit.Command`（名字、文字、图标、快捷键）给工具栏的 `g.commandButton`、菜单的 `m.command` 和快捷键共用：执行的代码只写在 `c.ran(id)` 里；菜单关着时快捷键也生效，焦点在输入框里时默认不触发（`in_inputs` 改）。`disabled` 的命令灰掉、快捷键不触发。", @import("commands.zig"));
             site.example(g, "右键菜单", "`g.contextMenu(范围, …)` 的菜单项与 Menu 完全相同。在范围里点右键从指针处弹出；键盘用户聚焦里面的元素后按 Shift + F10 或菜单键，从元素左下角弹出；关闭后焦点回到原处。这里的文件是单选组的卡片：方向键换选中的文件，右键先选中再弹菜单。", @import("files.zig"));
         }
     }

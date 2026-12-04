@@ -133,6 +133,9 @@ pub const tags_input = @import("input/tags_input.zig");
 pub const splitter = @import("layout/splitter.zig");
 pub const item_list = @import("display/item_list.zig");
 pub const command_palette = @import("overlay/command_palette.zig");
+/// 命令表：菜单、工具栏、命令面板、快捷键共用
+pub const command = @import("overlay/command.zig");
+pub const Command = command.Command;
 pub const tree_select = @import("input/tree_select.zig");
 pub const drag_handle = @import("base/drag_handle.zig");
 pub const theme_switcher = @import("layout/theme_switcher.zig");
@@ -764,6 +767,8 @@ pub const Gui = struct {
     pub const splitter = @import("layout/splitter.zig").splitter;
     pub const itemList = @import("display/item_list.zig").itemList;
     pub const commandPalette = @import("overlay/command_palette.zig").commandPalette;
+    pub const commands = @import("overlay/command.zig").commands;
+    pub const commandButton = @import("overlay/command.zig").commandButton;
     pub const commandPaletteScope = @import("overlay/command_palette.zig").commandPaletteScope;
     pub const treeSelect = @import("input/tree_select.zig").treeSelect;
     pub const dragHandle = @import("base/drag_handle.zig").dragHandle;
@@ -1019,6 +1024,7 @@ test {
     _ = splitter;
     _ = item_list;
     _ = command_palette;
+    _ = command;
     _ = tree_select;
     _ = drag_handle;
     _ = theme_switcher;
