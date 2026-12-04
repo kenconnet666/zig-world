@@ -30,6 +30,7 @@ const hotkeyChar = input_mod.hotkeyChar;
 const namedHotkey = input_mod.namedHotkey;
 const cursorOf = input_mod.cursorOf;
 const takeInputBatch = input_mod.takeInputBatch;
+const control_mod = @import("control.zig");
 
 pub const Options = struct {
     /// 窗口标题、一开始的逻辑尺寸、Vulkan 的应用名
@@ -40,6 +41,8 @@ pub const Options = struct {
     hot: bool = false,
     hot_step: []const u8 = "",
     zig_exe: []const u8 = "zig",
+    /// 开本机控制端口（control.zig：agent 看读屏树、截图、点击、输入）；环境变量 ZW_CONTROL 也能开
+    control: bool = false,
 };
 
 /// 热重载的横幅（编译失败、要重启、第一次在编）：画在最上层、视口中间，宿主自己画（不在插件里）
@@ -146,6 +149,7 @@ test "静止窗口：取组件定时和退出的较早期限，没有期限时�
 
 test {
     _ = input_mod;
+    _ = control_mod;
     _ = @import("graphics.zig");
 }
 
@@ -271,6 +275,18 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     var ime_input: ImeInput = .{};
     defer ime_input.deinit(gpa);
     var pending_events: []const platform.Event = &.{};
+    // agent 的控制端口：请求在每帧开头做，操作合成成平台事件插进事件流
+    const control: ?*control_mod.Control = if (options.control or init.environ_map.get("ZW_CONTROL") != null)
+        control_mod.Control.start(gpa, io, options.app_name, init.environ_map.get("LOCALAPPDATA") orelse ".", platform.wake) catch |err| blk: {
+            std.log.warn("control port: {t}", .{err});
+            break :blk null;
+        }
+    else
+        null;
+    defer if (control) |c| c.stop();
+    var remote: control_mod.Remote = .init(gpa, io);
+    defer remote.deinit();
+    const temp_dir = init.environ_map.get("TEMP") orelse ".";
     while (running) {
         pointer.was_down = pointer.down;
         pointer.scroll = 0;
@@ -284,7 +300,23 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
         pasted.clearRetainingCapacity();
         var keys: ui.Interaction.Keys = .{};
         hotkeys.clearRetainingCapacity();
-        if (pending_events.len == 0) pending_events = w.poll();
+        if (control) |ctl| {
+            const reqs = ctl.take();
+            defer gpa.free(reqs);
+            for (reqs) |req| remote.handle(ctl, req, .{
+                .core = &u.core,
+                .arranged = if (last) |*arranged| arranged else null,
+                .size = .{ @floatFromInt(last_size.width), @floatFromInt(last_size.height) },
+                .scale = w.scaleFactor(),
+                .focused = interaction.focused,
+                .builds = builds,
+                .window = w,
+                .minimized = w.status().minimized,
+                .temp_dir = temp_dir,
+            });
+            if (remote.busy()) settle = 2;
+        }
+        if (pending_events.len == 0) pending_events = remote.takeEvents() orelse w.poll();
         const events = takeInputBatch(&pending_events);
         for (events) |e| {
             if (try ime_input.consume(e, &typed, gpa)) continue;
@@ -570,6 +602,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             u.endFrame();
             const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
             last = arranged;
+            if (control) |ctl| remote.tick(ctl, builds);
             if (borderless) {
                 const chrome: platform.Chrome = if (ctx.chrome_root) |root| try ui.windowChrome(&u.core, &arranged, root) else .{};
                 w.setChrome(chrome);
@@ -657,6 +690,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             }
             if (repaint) graphics.bitmaps.sweep(frames);
             if (capture_path != null and frame_count == 20) frames.requestCapture();
+            if (remote.wantsCapture()) frames.requestCapture();
             try frames.end(dev, sc, &f);
             // 组件要存的文件：字节直接记下；截图在正常画完之后把那棵子树画进主画布、离屏读回、编成 PNG（用主画布：路径缓存是它的）。
             // 主画布的图元被换掉了，下一轮重建重画。然后弹另存为，结果以 save_path 事件回来
@@ -685,9 +719,14 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             if (frames.takeCapture()) |shot| {
                 var cap = shot;
                 defer cap.deinit(gpa);
-                try cap.writeBmp(io, gpa, capture_path.?);
-                std.debug.print("captured {d}x{d} to {s}: {d} nodes, {d} prims, validation errors {d}\n", .{ cap.width, cap.height, capture_path.?, u.core.nodes.items.len, canvas.prims.items.len, graphics.previous_errors + dev.validationErrors() });
-                running = false;
+                if (remote.shot != null) {
+                    // agent 要的截图
+                    if (control) |ctl| remote.finishShot(ctl, cap.width, cap.height, cap.bgra);
+                } else if (capture_path) |p| {
+                    try cap.writeBmp(io, gpa, p);
+                    std.debug.print("captured {d}x{d} to {s}: {d} nodes, {d} prims, validation errors {d}\n", .{ cap.width, cap.height, p, u.core.nodes.items.len, canvas.prims.items.len, graphics.previous_errors + dev.validationErrors() });
+                    running = false;
+                }
             }
             frame_count += 1;
             if (theme_changed_at) |t0| {
@@ -700,7 +739,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             settle = 2;
         }
         if (theme_watch) |*tw| tw.endFrame();
-        if (!graphics.repeat_present and running and pending_events.len == 0 and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !(hold != null and frame_count <= 5)) {
+        if (!graphics.repeat_present and running and pending_events.len == 0 and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !remote.busy() and !(hold != null and frame_count <= 5)) {
             const after = @as(f64, @floatFromInt(start.untilNow(io, .awake).nanoseconds)) / 1e9;
             platform.waitEvents(waitDuration(after, u.core.wake_at, seconds));
             settle = 2;

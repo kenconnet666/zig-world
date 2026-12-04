@@ -51,4 +51,6 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
   - 实测：老协议 `serve`、启动器的 `server/discover` / 版本错误 / `tools/list` / `tools/call` / 订阅、热升级换版（工具列表没变不通知）。
   - 自己定的：安装目录默认 `%LOCALAPPDATA%\zig-world\mat`，和 Rust 版分开（写 Rust 版的 current.txt 会让正在用的 Rust 启动器中途换过来）；
     判断慢命令按词做（规则同 Rust 版的正则，另加 zig build / test）。
-- [ ] 2 文件
+- [ ] 2 文件（正则 `files/regex.zig` 已完成）
+- [ ] 6 接 IDE：已有宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）
+  和 mat 的客户端 `ide.zig`（发现文件、连最新的程序；`mat ide`、`mat ide_tree '{}'`）。还没并进 mat 的 MCP 工具列表。

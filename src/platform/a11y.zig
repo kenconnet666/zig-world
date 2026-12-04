@@ -267,6 +267,94 @@ pub const Tree = struct {
         }
         return null;
     }
+
+    pub const WriteOptions = struct {
+        /// 边框除以它换成逻辑像素（窗口的缩放比例）
+        scale: f32 = 1,
+        /// 每个节点写上 `#id`（agent 操作时指定目标用）
+        ids: bool = false,
+        /// 只写角色、名字、值里包含这段文字的节点和它们的祖先（不分 ASCII 大小写）
+        filter: ?[]const u8 = null,
+        /// 只写到这一层
+        max_depth: ?usize = null,
+    };
+
+    /// 整棵树写成文字：一行一个节点，角色「名字」、说明、值、状态、焦点、位置（逻辑像素），孩子缩进两格
+    pub fn write(tr: *const Tree, w: *std.Io.Writer, opts: WriteOptions) !void {
+        if (tr.nodes.items.len == 0) return;
+        var keep: ?[]bool = null;
+        var buf: [4096]bool = undefined;
+        if (opts.filter) |f| if (tr.nodes.items.len <= buf.len) {
+            const k = buf[0..tr.nodes.items.len];
+            @memset(k, false);
+            for (tr.nodes.items, 0..) |*n, i| if (matches(n, f)) {
+                var at: u32 = @intCast(i);
+                while (at != none and !k[at]) : (at = tr.nodes.items[at].parent) k[at] = true;
+            };
+            keep = k;
+        };
+        try tr.writeNode(w, 0, 0, opts, keep);
+    }
+
+    fn matches(n: *const Node, f: []const u8) bool {
+        return std.ascii.findIgnoreCase(n.name, f) != null or std.ascii.findIgnoreCase(@tagName(n.role), f) != null or
+            (if (n.value) |v| std.ascii.findIgnoreCase(v, f) != null else false);
+    }
+
+    fn writeNode(tr: *const Tree, w: *std.Io.Writer, i: u32, depth: usize, opts: WriteOptions, keep: ?[]const bool) !void {
+        if (keep) |k| if (!k[i]) return;
+        const n = &tr.nodes.items[i];
+        const px = struct {
+            fn f(v: f32, scale: f32) f32 {
+                return @round(v / scale * 10) / 10;
+            }
+        }.f;
+        try w.splatByteAll(' ', 2 * depth);
+        try w.print("{t}「{s}」", .{ n.role, n.name });
+        if (opts.ids and n.id != root_id) try w.print(" #{x}", .{n.id});
+        if (n.description.len != 0) try w.print(" 说明「{s}」", .{n.description});
+        inline for (.{ "position_in_set", "size_of_set", "hierarchy_level" }) |field| {
+            if (@field(n, field)) |value| try w.print(" {s}={d}", .{ field, value });
+        }
+        if (n.current != .unset) try w.print(" current={t}", .{n.current});
+        if (n.isLive()) try w.print(" live={t}", .{n.live});
+        if (n.value) |v| {
+            try w.print(" 值「{s}」", .{v});
+            if (n.actions.set_value) try w.writeAll(" writable");
+        }
+        inline for (.{ "disabled", "busy", "focusable", "required", "invalid", "offscreen" }) |flag| {
+            if (@field(n, flag)) try w.print(" {s}", .{flag});
+        }
+        inline for (.{ "checked", "expanded", "selected" }) |tri| {
+            if (@field(n, tri) != .unset) try w.print(" {s}={t}", .{ tri, @field(n, tri) });
+        }
+        if (tr.focus == n.id and n.id != 0) try w.writeAll(" 焦点");
+        try w.print("  {d},{d} {d}×{d}\n", .{ px(n.bounds.x, opts.scale), px(n.bounds.y, opts.scale), px(n.bounds.w, opts.scale), px(n.bounds.h, opts.scale) });
+        if (opts.max_depth) |m| if (depth >= m) return;
+        var ch = n.first_child;
+        while (ch != none) : (ch = tr.nodes.items[ch].next_sibling) try tr.writeNode(w, ch, depth + 1, opts, keep);
+    }
+
+    /// 按引用找节点：`#十六进制 id`，或者名字（先找名字一样的，再找包含它的，不分 ASCII 大小写）；role 给了就只算这个角色；
+    /// nth 是第几个（从 0 起，按先序）。看不见的（offscreen）排在看得见的后面
+    pub fn find(tr: *const Tree, ref: []const u8, role: ?[]const u8, nth: usize) ?u64 {
+        if (ref.len > 1 and ref[0] == '#') {
+            const id = std.fmt.parseInt(u64, ref[1..], 16) catch return null;
+            return if (tr.index.contains(id)) id else null;
+        }
+        for ([_]bool{ true, false }) |exact| for ([_]bool{ false, true }) |hidden| {
+            var k: usize = 0;
+            for (tr.nodes.items) |*n| {
+                if (n.id == root_id or n.offscreen != hidden) continue;
+                if (role) |r| if (!std.mem.eql(u8, @tagName(n.role), r)) continue;
+                const hit = if (exact) std.ascii.eqlIgnoreCase(n.name, ref) else std.ascii.findIgnoreCase(n.name, ref) != null;
+                if (!hit) continue;
+                if (k == nth) return n.id;
+                k += 1;
+            }
+        };
+        return null;
+    }
 };
 
 /// 读屏请求的操作（当普通输入交给界面）

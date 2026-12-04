@@ -14,6 +14,8 @@ pub fn Option(comptime T: type) type {
         /// 分组名：同组的排在一起，组前有标题
         group: ?[]const u8 = null,
         disabled: bool = false,
+        /// 不显示、只参与搜索的字（别名、英文名：命令面板放命令 id，输入 build 也能搜到“构建”）
+        keywords: ?[]const u8 = null,
     };
 }
 
@@ -45,6 +47,7 @@ pub fn indexOfValue(comptime T: type, items: []const Option(T), v: T) ?usize {
 ///（按编号搜：编号放在说明里）
 pub fn matches(comptime T: type, it: Option(T), query: []const u8, with_description: bool) bool {
     if (query.len == 0 or foldContains(it.label, query)) return true;
+    if (it.keywords) |k| if (foldContains(k, query)) return true;
     if (with_description) if (it.description) |d| return foldContains(d, query);
     return false;
 }
@@ -95,6 +98,9 @@ test "选项匹配：忽略大小写和重音，中文原样比" {
     try std.testing.expect(foldContains("杭州市", "州"));
     try std.testing.expect(!foldContains("Café", "cafes"));
     try std.testing.expect(foldContains("anything", ""));
+    const it: Option(u8) = .{ .value = 1, .label = "构建", .keywords = "zig.build" };
+    try std.testing.expect(matches(u8, it, "Build", false));
+    try std.testing.expect(!matches(u8, it, "debug", false));
 }
 
 /// 显示顺序：搜索词过滤后，没有分组的在前、各组按第一次出现的顺序、组内保持原顺序（同对面 list-state 的 grouped）

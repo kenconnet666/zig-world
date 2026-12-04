@@ -97,14 +97,38 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
     按文件 setBreakpoints、configurationDone → stopped 时自己取 stackTrace、默认选第一个有源码的帧、取 scopes 和各作用域的 variables。
     停下时取来的东西在一个 arena 里，继续运行就扔掉（代号加一，晚到的旧答复不要）。适配器反过来的请求一律答不支持。
     launch 的 preRunCommands 导入 `lldb_zig.py`（切片、可空、错误联合、ArrayList 的显示格式，来自 mat 的 mat_zig.py）。
-  - 界面（`src/plugins/zig/debug.zig`）：左侧“调试”视图（工具条、构建步骤和程序参数、状态、调用栈、变量树），
-    底部“调试控制台”（构建过程、程序输出、停下时求值）；停住时打开源码、用 CodeEditor 的 current 标记标出当前行；
-    调试中开关断点马上发给调试器。命令同 VS Code：F5 开始 / 继续、F6 暂停、F10 / F11 / Shift+F11 单步、Shift+F5 停止。
-    zig-world 的 IDE 默认调 `build-test-rpc`（编得快），在视图里改。
+  - 界面（`src/plugins/zig/debug.zig`）：底部“调试”工具窗口（布局和键位见上面“进度”里的 IDEA 一条）；停住时打开源码、
+    用 CodeEditor 的 current 标记标出当前行；调试中开关断点马上发给调试器。调哪个步骤、程序参数跟着标题栏的运行配置（`zig build -l` 里的步骤）。
 
 ## agent 插件
 
 用户 2026-12-04 定：mat 用 Zig 重写、放进 zig-world，IDE 当 MCP 服务端；Rust 插件暂时不做。方案和进度见 [agent.md](agent.md)。
+
+## 控制端口（agent 不用 computer-use 也能看和操作）
+
+用户 2026-12-04 要求：编辑器接读屏树和截图，方便 agent 不用 computer-use 也能操作。自己定的做法：
+- `src/host/control.zig`：宿主在 127.0.0.1 的空闲端口上听（`host.Options.control`，IDE 默认开；别的程序设环境变量 `ZW_CONTROL=1`），
+  端口写进发现文件 `%LOCALAPPDATA%\zig-world\control\<应用>-<进程号>.json`。协议同 mat 工作进程（一行一条 JSON-RPC：
+  initialize、tools/list、tools/call）。
+- 工具：`ide_tree`（读屏树，和 Windows UIA 看到的是同一棵，带 #id，可按字过滤）、`ide_screenshot`（下一帧的画面存 PNG）、
+  `ide_click` / `ide_focus` / `ide_set_value` / `ide_expand`（读屏动作，目标写 #id 或名字）、`ide_type`、`ide_key`（"Ctrl+B"、"Shift+F9"）、`ide_pointer`。
+- 操作合成成平台事件插进宿主的事件流，和真实输入走同一条路；等处理它们的界面建完两次再回复（回复时界面已经是操作后的样子）。
+- mat 里 `mat ide` 列出开着的程序和工具，`mat ide_tree '{}'` 转给最新的那个（`MAT_IDE_APP` 按应用名挑）；
+  之后 agent 插件阶段把它们并进 mat 的工具列表。
+
+## 后续计划
+
+用户 2026-12-04 要求纳入（对照 IDEA）：
+- [ ] 项目树和标签页的**文件类型图标**：按扩展名 / 文件名给彩色图标（.zig、.md、.json、.ts、.slang、build.zig、文件夹……），
+  还有 IDEA 那样的文件夹标记（被忽略的 / 库目录着色）。
+- [ ] **Git 可视化**：标题栏分支小部件（当前分支、切换 / 新建）；底部 Git 工具窗口：左边本地 / 远程分支树，中间提交日志
+  （提交图、说明、分支标签、作者、时间；按文字 / 分支 / 用户 / 日期 / 路径过滤），右边选中提交的改动文件和详情；
+  提交工具窗口（改动列表、勾选、写说明、提交 / 推送）；编辑器行号栏的改动标记和差异视图。按 IDEA 的键位（Alt+9 Git、Ctrl+K 提交、
+  Ctrl+Shift+K 推送、Ctrl+T 更新）。做成独立的 git 插件（`src/plugins/git`），调 git 命令行。
+- [ ] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题（Rider Dark / Light / Melon 等），
+  特别是代码高亮要做好：克隆进 `third_party/`，读它的界面主题（.theme.json）映射到组件库的主题变量，读配色方案（.icls 的 attributes）
+  映射到代码编辑器的语法类别；语法类别从现在的词法着色扩展到 ZLS 的语义标记（类型、函数、参数、字段、枚举成员、命名空间、
+  内建函数、注释里的文档……），和 Rider 的属性名对照；设置里可切换，和 IDEA 一样分界面主题和编辑器配色方案。
 
 ## 待用户定（插件讨论时）
 

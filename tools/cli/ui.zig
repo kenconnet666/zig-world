@@ -236,33 +236,7 @@ const A11y = struct {
         const tr = try ui.a11y.Tree.create(c.gpa);
         defer tr.release();
         try ui.a11y.build(tr, s.uiCore(), &s.h.arranged.?, .{ a.width * a.scale, a.height * a.scale }, s.h.interaction.focused);
-        if (tr.nodes.items.len > 0) try writeA11y(c.out, tr, 0, 0, a.scale);
-    }
-
-    fn writeA11y(w: *std.Io.Writer, tr: *const ui.a11y.Tree, i: u32, depth: usize, scale: f32) !void {
-        const n = &tr.nodes.items[i];
-        try w.splatByteAll(' ', 2 * depth);
-        try w.print("{t}「{s}」", .{ n.role, n.name });
-        if (n.description.len != 0) try w.print(" 说明「{s}」", .{n.description});
-        inline for (.{ "position_in_set", "size_of_set", "hierarchy_level" }) |field| {
-            if (@field(n, field)) |value| try w.print(" {s}={d}", .{ field, value });
-        }
-        if (n.current != .unset) try w.print(" current={t}", .{n.current});
-        if (n.isLive()) try w.print(" live={t}", .{n.live});
-        if (n.value) |v| {
-            try w.print(" 值「{s}」", .{v});
-            if (n.actions.set_value) try w.writeAll(" writable");
-        }
-        inline for (.{ "disabled", "busy", "focusable", "required", "invalid", "offscreen" }) |flag| {
-            if (@field(n, flag)) try w.print(" {s}", .{flag});
-        }
-        inline for (.{ "checked", "expanded", "selected" }) |tri| {
-            if (@field(n, tri) != .unset) try w.print(" {s}={t}", .{ tri, @field(n, tri) });
-        }
-        if (tr.focus == n.id and n.id != 0) try w.writeAll(" 焦点");
-        try w.print("  {d},{d} {d}×{d}\n", .{ px(n.bounds.x, scale), px(n.bounds.y, scale), px(n.bounds.w, scale), px(n.bounds.h, scale) });
-        var ch = n.first_child;
-        while (ch != ui.a11y.none) : (ch = tr.nodes.items[ch].next_sibling) try writeA11y(w, tr, ch, depth + 1, scale);
+        try tr.write(c.out, .{ .scale = a.scale });
     }
 };
 

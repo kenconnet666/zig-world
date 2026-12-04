@@ -288,7 +288,7 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     const area = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .min_height = .none } });
     defer area.end();
     if (s.docs.items.len == 0) {
-        g.empty(.{ .title = "没有打开的文件", .description = "从侧栏打开一个文件，或按 Ctrl+Shift+P 找命令" }).end();
+        g.empty(.{ .title = "没有打开的文件", .description = "从侧栏打开一个文件，或按 Ctrl+Shift+A 查找动作" }).end();
         return;
     }
     var closed: ?usize = null;

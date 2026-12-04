@@ -127,6 +127,7 @@ pub const Commands = struct {
             .icon = x.icon,
             .description = x.description,
             .group = x.group,
+            .keywords = x.id,
         });
         return out.items;
     }
