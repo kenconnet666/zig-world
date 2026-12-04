@@ -26,6 +26,7 @@ pub const refactor_edit = @import("refactor/edit.zig");
 pub const zig_imports = @import("refactor/zig_imports.zig");
 pub const hints = @import("refactor/hints.zig");
 pub const declarations = @import("refactor/declarations.zig");
+pub const move_symbol = @import("refactor/move_symbol.zig");
 pub const debug = @import("debug/debug.zig");
 pub const debug_session = @import("debug/session.zig");
 pub const debug_view = @import("debug/view.zig");
@@ -91,6 +92,7 @@ test {
     _ = zig_imports;
     _ = hints;
     _ = declarations;
+    _ = move_symbol;
     _ = debug;
     _ = debug_session;
     _ = debug_view;

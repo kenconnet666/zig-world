@@ -65,14 +65,15 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
 - [x] 4 检查（`src/agent/check/`）：`check.zig` check（cargo 的 JSON、zig、结果按文件分组）、`tsc.zig`（TS 7 的 tsc、monorepo 各包并行）、
   `lint.zig` lint（git 里改过的文件；prettier、oxlint / eslint、cargo fmt、zig fmt --ast-check）。
   zig 诊断的解析和找 zig / zls 放在 `zig_toolchain`（`diagnostics.zig`、`locate.zig`），IDE 的构建面板和找工具链也用它们。
-- [ ] 5 重构和调试：
+- [x] 5 重构和调试：
   - [x] refactor（`src/agent/refactor/`）：`lsp.zig` 同步的语言服务器（按语言、根目录常驻；分帧复用 rpc.Transport，
     给它加了按 futex 等新消息的 waitMessage；一个服务器的请求排队）、`edit.zig` WorkspaceEdit 的计算和写入（UTF-16 位置、
     保留 CRLF / BOM、文件操作的顺序、预览）、`zig_imports.zig`（挪 Zig 文件时改相对 @import）、`refactor.zig`
     （rename / move / actions / source / ssr）。zls 打开文件后要等它加载构建配置（$/progress），不然跨文件的引用查不到。
   - [x] read_many 的类型提示（`refactor/hints.zig`；服务器没开着就后台起，这次先不给）。
   - [x] safe_delete / unused（`refactor/declarations.zig`；Zig 的 unused 按文本数）。
-  - [ ] TS 专用的 move_symbol（Rust 版 declarations.rs 的挪声明、改导入）。
+  - [x] TS 专用的 move_symbol（`refactor/move_symbol.zig`：剪下声明接到目标文件、改引用它的导入 / 再导出、带上要的导入、
+    源文件里被用到的声明加 export）。
   - [x] debug_*（`src/agent/debug/`）：`session.zig` CodeLLDB 的 DAP 会话（TCP 复用 rpc.Transport，一个线程取事件和输出，
     工具调用的请求同步等答复）、`view.zig`（状态、折叠库帧的调用栈、源码、变量、新输出）、`debug.zig`（七个工具；Zig 先用
     zig_toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，

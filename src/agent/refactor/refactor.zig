@@ -3,7 +3,7 @@
 //!
 //! 服务器只算改动（WorkspaceEdit），写文件在这边做（edit.zig）：先预览也行（dry_run），写的时候保留换行与 BOM，
 //! 写完告诉服务器哪些文件变了，下一次操作看到的是新的。
-//! safe_delete / unused 在 declarations.zig；TS 专用的 move_symbol（Rust 版 declarations.rs）还没移植。
+//! safe_delete / unused 在 declarations.zig，TS 专用的 move_symbol 在 move_symbol.zig。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
@@ -13,6 +13,7 @@ const lsp = @import("lsp.zig");
 const edit = @import("edit.zig");
 const zig_imports = @import("zig_imports.zig");
 const declarations = @import("declarations.zig");
+const move_symbol = @import("move_symbol.zig");
 const toolchain = @import("zig_toolchain");
 const Lang = lsp.Lang;
 const Server = lsp.Server;
@@ -47,7 +48,7 @@ pub const Args = struct {
     dry_run: bool = false,
 
     pub const docs = .{
-        .action = "rename: rename `symbol` on `line` of `path` to `new_name` everywhere. move: move / rename files or directories (`moves`), updating imports, `mod` declarations and paths (Zig: relative @import / @embedFile; paths in build.zig are only reported). actions: list the code actions at `path`:`line` (quick fixes, extract / inline / rewrite, source actions); `apply` one. source: whole-file source action on `files` (`kind` default source.organizeImports; also source.removeUnusedImports, source.sortImports, source.fixAll). ssr (Rust): structural search and replace over the crate, `query` like \"foo($a, $b) ==>> $a.foo($b)\". safe_delete: delete top-level declarations `symbols` of `path` (with their doc comments) only if nothing else uses them; otherwise list the usages. unused: find top-level declarations in `path` (a file or directory) that nothing uses, or that only re-export lists (index files) use. move_symbol (TS): not yet in the Zig version.",
+        .action = "rename: rename `symbol` on `line` of `path` to `new_name` everywhere. move: move / rename files or directories (`moves`), updating imports, `mod` declarations and paths (Zig: relative @import / @embedFile; paths in build.zig are only reported). actions: list the code actions at `path`:`line` (quick fixes, extract / inline / rewrite, source actions); `apply` one. source: whole-file source action on `files` (`kind` default source.organizeImports; also source.removeUnusedImports, source.sortImports, source.fixAll). ssr (Rust): structural search and replace over the crate, `query` like \"foo($a, $b) ==>> $a.foo($b)\". safe_delete: delete top-level declarations `symbols` of `path` (with their doc comments) only if nothing else uses them; otherwise list the usages. unused: find top-level declarations in `path` (a file or directory) that nothing uses, or that only re-export lists (index files) use. move_symbol (TS/JS): move top-level declarations `symbols` from `path` into the file `to` (created if missing), rewriting imports / re-exports everywhere; moving every declaration of a file merges it into `to`.",
         .path = "rename / actions: the file (relative to the project root or absolute)",
         .line = "rename / actions: 1-based line",
         .symbol = "rename: the identifier on that line to rename. actions: narrows the range to it (e.g. an expression or function name to extract / inline).",
@@ -87,7 +88,11 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
             break :blk declarations.safeDelete(ctx, try readyServer(ctx, p), p, args.symbols, args.dry_run, finish);
         },
         .unused => declarations.unused(ctx, try codeFiles(ctx, &.{args.path orelse return ctx.fail("要给 path（文件或目录）", .{})})),
-        .move_symbol => ctx.fail("move_symbol 还没移植到 Zig 版 mat（TS 专用，Rust 版 declarations.rs）；先用 Rust 版的 refactor", .{}),
+        .move_symbol => blk: {
+            const src = try ctx.ws.resolve(ctx.arena, args.path orelse return ctx.fail("要给 path（源文件）", .{}));
+            const dst = try ctx.ws.resolve(ctx.arena, args.to orelse return ctx.fail("要给 to（目标文件）", .{}));
+            break :blk move_symbol.moveSymbol(ctx, try readyServer(ctx, src), src, dst, args.symbols, args.dry_run, finish);
+        },
     };
 }
 
@@ -112,6 +117,9 @@ fn request(ctx: *tool.Ctx, server: *Server, method: []const u8, params: anytype)
 fn addEdit(ctx: *tool.Ctx, plan: *edit.Plan, e: Value) !void {
     plan.add(e) catch |err| return if (err == error.PlanFailed) ctx.fail("{s}", .{plan.why}) else err;
 }
+
+/// 给别的文件里的测试用（直接调 moveSymbol 这类时要传的 finish）
+pub const finishForTests = finish;
 
 /// 预览，不是 dry_run 时写下去并告诉服务器
 fn finish(ctx: *tool.Ctx, head: []const u8, plan: *edit.Plan, servers: []const *Server, dry_run: bool) ![]const u8 {

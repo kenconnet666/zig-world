@@ -2,7 +2,7 @@
 //! 安全删除（safe_delete）、找没人用的（unused）。都拿语言服务器的 documentSymbol（声明在哪）和 references / 试改名（谁在用），
 //! 声明按整行算、带上面紧挨着的注释、装饰器、属性。
 //! Zig 的 unused 按文本数（ZigWords）：ZLS 的 references 跟不到编译期反射（`@field(x, "name")`）和构建脚本里按模块名的 import，又慢。
-//! 挪声明（move_symbol，TS 专用）还没移植。
+//! 挪声明（move_symbol，TS 专用）在 move_symbol.zig。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
@@ -133,7 +133,7 @@ fn referenceLine(ctx: *tool.Ctx, uri: []const u8, range: Value) ?struct { file: 
     return .{ .file = file, .line = line + 1, .text = "" };
 }
 
-fn collapseBlankLines(a: Allocator, t: []const u8) ![]const u8 {
+pub fn collapseBlankLines(a: Allocator, t: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var newlines: usize = 0;
     for (t) |c| {
@@ -149,7 +149,7 @@ fn collapseBlankLines(a: Allocator, t: []const u8) ![]const u8 {
 }
 
 /// 改完让语言服务器看一遍：有错误的列出来
-fn checkFiles(ctx: *tool.Ctx, server: *Server, files: []const []const u8) ![]const u8 {
+pub fn checkFiles(ctx: *tool.Ctx, server: *Server, files: []const []const u8) ![]const u8 {
     const a = ctx.arena;
     server.syncDisk();
     var out: std.ArrayList(u8) = .empty;
