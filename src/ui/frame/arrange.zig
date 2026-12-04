@@ -132,6 +132,13 @@ pub const Arranged = struct {
     run_range: []const [2]u32 = &.{},
     /// 带箭头的浮层（layout.arrow）：箭头在哪一边、沿边离浮层起点多远、边长（物理像素）
     arrows: []const Arrow = &.{},
+    /// 每个节点累计的子树缩放（raw.zoom，没有是 1）：盒子、布局、字号已经乘过，画的时候按逻辑像素换算的也要乘
+    zoom: []const f32 = &.{},
+
+    /// 节点 i 的缩放（没排版过时是 1）
+    pub fn zoomOf(r: *const Arranged, i: usize) f32 {
+        return if (i < r.zoom.len) r.zoom[i] else 1;
+    }
 
     /// side 是浮层在锚点的哪一侧（箭头画在对着锚点的那条边上）；offset 是箭头方块的起点（上下弹出时是横向、左右时是纵向）
     pub const Arrow = struct { index: u32, side: floating.Side, offset: f32, size: f32 };
@@ -630,7 +637,12 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         core.last_tree_hash = tree_key;
     }
 
-    // 相对父节点的位置累加成屏幕坐标（先序）；滚动容器的子树按偏移平移，偏移先按滚动范围夹紧
+    // 相对父节点的位置累加成屏幕坐标（先序）；滚动容器的子树按偏移平移，偏移先按滚动范围夹紧。
+    // 子树缩放（raw.zoom）：raw 是排版坐标（孩子按它定位），xf 是每个节点从排版坐标到屏幕的变换，
+    // boxes / clips 是屏幕坐标（绘制、命中、读屏、lastRect 都用它）
+    const raw = try a.alloc(Box, n);
+    const xf = try a.alloc(Zoom, n);
+    var zoomed = false;
     const boxes = try a.alloc(Box, n);
     const clips = try a.alloc(Box, n);
     const offsets = try a.alloc([2]f32, n);
@@ -650,47 +662,56 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         if (Arranged.isOverlayRoot(node.props)) {
             // 浮层的根：靠锚点（没指定是逻辑上的父节点，没有父节点是视口）放，可见范围是整个视口（不被下层祖先裁掉）
             const pinned: ?u32 = if (node.anchor != 0) if (anchors.get(node.anchor)) |k| (if (k < i) k else null) else null else null;
+            // 浮层靠锚点在屏幕上的位置放（锚点在缩放的子树里也对）；浮层自己不跟着缩
             const anchor: Box = if (node.anchor_point) |pt| .{ .x = pt[0], .y = pt[1], .w = 0, .h = 0 } else if (pinned) |k| boxes[k] else if (p == root) view else boxes[p];
             const arrow_px: ?f32 = if (node.props.layout.arrow == .on) arrow_em * font_px[i] else null;
             const r = place(node.props.layout.placement, anchor, l.size.width, l.size.height, view, metrics.scale, arrow_px);
-            boxes[i] = .{ .x = r.x, .y = r.y, .w = l.size.width, .h = l.size.height };
+            raw[i] = .{ .x = r.x, .y = r.y, .w = l.size.width, .h = l.size.height };
             // 贴着视口放的：外边距把它从那条边挪开（同 CSS 里 position: fixed 加 margin：命令面板停在视口 12% 处）
             switch (node.props.layout.placement) {
-                .screen_top_start, .screen_top, .screen_top_end => boxes[i].y += l.margin.top,
-                .screen_bottom_start, .screen_bottom, .screen_bottom_end => boxes[i].y -= l.margin.bottom,
+                .screen_top_start, .screen_top, .screen_top_end => raw[i].y += l.margin.top,
+                .screen_bottom_start, .screen_bottom, .screen_bottom_end => raw[i].y -= l.margin.bottom,
                 else => {},
             }
             switch (node.props.layout.placement) {
-                .screen_top_start, .screen_bottom_start => boxes[i].x += l.margin.left,
-                .screen_top_end, .screen_bottom_end => boxes[i].x -= l.margin.right,
+                .screen_top_start, .screen_bottom_start => raw[i].x += l.margin.left,
+                .screen_top_end, .screen_bottom_end => raw[i].x -= l.margin.right,
                 else => {},
             }
             // 放好之后再平移（同 CSS translate 对 fixed 元素也生效：拖动的对话框）
             if (node.props.raw.translate_pct) |tp| {
-                boxes[i].x += tp[0] / 100 * l.size.width;
-                boxes[i].y += tp[1] / 100 * l.size.height;
+                raw[i].x += tp[0] / 100 * l.size.width;
+                raw[i].y += tp[1] / 100 * l.size.height;
             }
             if (node.props.raw.translate_px) |tp| {
-                boxes[i].x += tp[0] * metrics.scale;
-                boxes[i].y += tp[1] * metrics.scale;
+                raw[i].x += tp[0] * metrics.scale;
+                raw[i].y += tp[1] * metrics.scale;
             }
             if (r.arrow) |off| try arrows.append(a, .{ .index = @intCast(i), .side = r.side, .offset = off, .size = arrow_px.? });
             clips[i] = view;
+            xf[i] = .{};
         } else {
-            const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ boxes[p].x - offsets[p][0], boxes[p].y - offsets[p][1] };
-            boxes[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
+            const px: f32, const py: f32 = if (p == root) .{ 0, 0 } else .{ raw[p].x - offsets[p][0], raw[p].y - offsets[p][1] };
+            raw[i] = .{ .x = px + l.location.x, .y = py + l.location.y, .w = l.size.width, .h = l.size.height };
             if (node.props.raw.translate_pct) |tp| {
-                boxes[i].x += tp[0] / 100 * l.size.width;
-                boxes[i].y += tp[1] / 100 * l.size.height;
+                raw[i].x += tp[0] / 100 * l.size.width;
+                raw[i].y += tp[1] / 100 * l.size.height;
             }
             if (node.props.raw.translate_px) |tp| {
-                boxes[i].x += tp[0] * metrics.scale;
-                boxes[i].y += tp[1] * metrics.scale;
+                raw[i].x += tp[0] * metrics.scale;
+                raw[i].y += tp[1] * metrics.scale;
             }
-            if ((node.props.raw.sticky_top orelse false) or (node.props.raw.sticky_left orelse false)) stick(nodes, boxes, final, root, @intCast(i));
-            // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
-            clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
+            if ((node.props.raw.sticky_top orelse false) or (node.props.raw.sticky_left orelse false)) stick(nodes, raw, final, root, @intCast(i));
+            // 能看见的范围：父节点裁剪子树时是它的内边距盒（换算到屏幕）和它自己的可见范围的交集
+            clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], xf[p].box(paddingBox(raw[p], final[p]))) else clips[p];
+            xf[i] = if (p == root) .{} else xf[p];
         }
+        // 这个节点和它的子树绕它自己的左上角缩放（同 CSS transform: scale(s)，transform-origin: 0 0）
+        if (node.props.raw.zoom) |s| if (s > 0 and s != 1) {
+            xf[i] = xf[i].about(raw[i].x, raw[i].y, s);
+            zoomed = true;
+        };
+        boxes[i] = xf[i].box(raw[i]);
         offsets[i] = .{ 0, 0 };
         const axes = Arranged.scrollAxes(node.props);
         if (axes[0] or axes[1]) {
@@ -703,6 +724,15 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             offsets[i] = gop.value_ptr.offset;
         }
     }
+    // 缩放的子树：尺寸、边框、内外边距、滚动范围、字号都乘上缩放（画的时候文字按放大后的字号重新整形，不拉伸）；
+    // 排版缓存（core.last_final）上面已经存好了，这里只改这一帧的副本
+    const zoom = try a.alloc(f32, n);
+    for (xf, zoom) |x, *z| z.* = x.k;
+    if (zoomed) for (xf, 0..) |x, i| if (x.k != 1) {
+        final[i] = scaleLayout(final[i], x.k);
+        font_px[i] *= x.k;
+        text_style[i].size *= x.k;
+    };
     // 按 id 记下这一帧的矩形（下一帧的组件拿来算位置：本页目录的当前节、滚到某个标题）
     // 均衡的网格：这一帧是按上一帧的宽度定的列数，宽度变了（或第一次出现）就再排一帧
     for (nodes, boxes) |node, b| if (node.props.layout.balanced == .on) {
@@ -727,7 +757,40 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
     var runs: std.ArrayList(Arranged.Run) = .empty;
     for (nodes, 0..) |node, i| if (node.props.layout.inline_flow == .on) try inlineRuns(a, text, nodes, children, child_start, final, boxes, text_style, @intCast(i), &runs, run_range);
     const order = if (has_raised) try raisedOrder(a, nodes, children, child_start) else null;
-    return .{ .paint_order = order, .arrows = arrows.items, .boxes = boxes, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
+    return .{ .paint_order = order, .arrows = arrows.items, .boxes = boxes, .zoom = zoom, .font_px = font_px[0..n], .text_style = text_style[0..n], .layouts = final[0..n], .clips = clips, .layers = layers, .modal = modal, .text_leaf = text_leaf, .attach = attach, .nowrap = nowrap[0..n], .scrollbar = .of(metrics), .runs = runs.items, .run_range = run_range };
+}
+
+/// 从排版坐标到屏幕的变换：x' = k·x + bx（y 同理），只有等比缩放和平移
+const Zoom = struct {
+    k: f32 = 1,
+    bx: f32 = 0,
+    by: f32 = 0,
+
+    fn box(z: Zoom, b: Box) Box {
+        if (z.k == 1 and z.bx == 0 and z.by == 0) return b;
+        return .{ .x = z.k * b.x + z.bx, .y = z.k * b.y + z.by, .w = z.k * b.w, .h = z.k * b.h };
+    }
+
+    /// 先绕排版坐标里的 (ox, oy) 缩放 s，再套上自己
+    fn about(z: Zoom, ox: f32, oy: f32, s: f32) Zoom {
+        return .{ .k = z.k * s, .bx = z.k * (1 - s) * ox + z.bx, .by = z.k * (1 - s) * oy + z.by };
+    }
+};
+
+/// 一个节点的最终布局乘上缩放（尺寸、边框、内外边距、滚动条、溢出范围、基线）
+fn scaleLayout(l: lt.Layout, k: f32) lt.Layout {
+    var o = l;
+    o.location = .{ .x = l.location.x * k, .y = l.location.y * k };
+    o.size = .{ .width = l.size.width * k, .height = l.size.height * k };
+    o.scrollbar_size = .{ .width = l.scrollbar_size.width * k, .height = l.scrollbar_size.height * k };
+    inline for (.{ "border", "padding", "margin" }) |f| {
+        const r = @field(l, f);
+        @field(o, f) = .{ .left = r.left * k, .right = r.right * k, .top = r.top * k, .bottom = r.bottom * k };
+    }
+    const so = l.scrollable_overflow.rect;
+    o.scrollable_overflow.rect = .{ .left = so.left * k, .right = so.right * k, .top = so.top * k, .bottom = so.bottom * k };
+    if (l.first_baseline) |b| o.first_baseline = b * k;
+    return o;
 }
 
 /// 按排版树先序输出，每个父节点里把抬高的子树整块放到普通兄弟之后。浮层根仍归各自所在的层。
@@ -1313,6 +1376,46 @@ test "跨帧复用排版：子树的属性没变、子孙换了 id 时重新排�
     const r = try arrange(&c, vp, &m, FixedText.backend);
     try std.testing.expectEqual(inner_h, r.boxes[1].h);
     try std.testing.expect(r.boxes[2].w > 0);
+}
+
+test "子树缩放：盒子、内边距、字号绕节点左上角放大，排版不变；裁剪和 lastRect 跟着换算" {
+    var c: Core = .init(std.testing.allocator);
+    defer c.deinit();
+    const m: values.Metrics = .{};
+    const vp: lt.Size(f32) = .{ .width = 400, .height = 300 };
+    buildCard(&c, "Title");
+    const plain = try arrange(&c, vp, &m, FixedText.backend);
+    const b0 = plain.boxes[0];
+    const b2 = plain.boxes[2];
+    const font = plain.font_px[1];
+    const pad = plain.layouts[0].padding.left;
+    const size = plain.text_style[1].size;
+    c.beginFrame(.{});
+    const props_: TestCard.Props = .{};
+    const el = c.open(TestCard, "card", &props_, c.recipeParts(@TypeOf(TestCard.recipe), &TestCard.recipe, .{}));
+    el.patchRoot(&.{ .raw = .{ .zoom = 2 } });
+    el.leaf(.title, "Title");
+    const action = el.leafId(.action, "OK", null);
+    el.close();
+    c.endFrame();
+    const z = try arrange(&c, vp, &m, FixedText.backend);
+    const tt = std.testing;
+    // 自己的左上角不动、宽高翻倍；孩子离左上角的距离翻倍
+    try tt.expectEqual(b0.x, z.boxes[0].x);
+    try tt.expectEqual(b0.y, z.boxes[0].y);
+    try tt.expectApproxEqAbs(b0.w * 2, z.boxes[0].w, 0.01);
+    try tt.expectApproxEqAbs(b0.x + (b2.x - b0.x) * 2, z.boxes[2].x, 0.01);
+    try tt.expectApproxEqAbs(b0.y + (b2.y - b0.y) * 2, z.boxes[2].y, 0.01);
+    try tt.expectApproxEqAbs(b2.h * 2, z.boxes[2].h, 0.01);
+    // 字号、内边距、缩放系数
+    try tt.expectApproxEqAbs(font * 2, z.font_px[1], 0.01);
+    try tt.expectApproxEqAbs(size * 2, z.text_style[1].size, 0.01);
+    try tt.expectApproxEqAbs(pad * 2, z.layouts[0].padding.left, 0.01);
+    try tt.expectEqual(@as(f32, 2), z.zoomOf(2));
+    // lastRect 是屏幕上的（组件拿它算指针在哪里）
+    const r = c.last_rects.get(action).?;
+    try tt.expectApproxEqAbs(z.boxes[2].x, r[0], 0.01);
+    try tt.expectApproxEqAbs(z.boxes[2].w, r[2], 0.01);
 }
 
 test "空帧只排视口根，前后切换有内容的帧不残留节点" {

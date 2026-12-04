@@ -396,7 +396,8 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
 
         const r: gfx2d.Rect = .xywh(box.x, box.y, box.w, box.h);
         const radii = roundedByClip(scopes.items, box, attachedRadii(cornerRadii(look.radius, box, arranged.font_px[i], o.metrics), arranged.attach[i]));
-        const scale = o.metrics.scale;
+        // 逻辑像素 → 物理像素；缩放的子树里再乘上它的缩放（盒子、布局、字号在排版里已经乘过）
+        const scale = o.metrics.scale * arranged.zoomOf(i);
 
         // 外面一圈 1px（同 box-shadow: 0 0 0 1px）：圆角外扩同样的宽
         if (node.props.raw.halo_rgba != null or look.halo != .unset) {

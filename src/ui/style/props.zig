@@ -435,6 +435,10 @@ pub const Raw = struct {
     leave: ?f32 = null,
     /// 画的时候绕中心等比缩放这个节点和它的子树（不影响排版和命中，同 CSS 的 scale）：标签移除时缩到 0.8 倍
     scale: ?f32 = null,
+    /// 子树缩放（用户 2026-12-03 定：内核加子树变换）：这个节点和它的子树绕它自己的左上角等比缩放
+    /// （同 CSS transform: scale(s) 加 transform-origin: 0 0）。排版不变（孩子按没缩放的坐标排），绘制、命中、读屏、lastRect
+    /// 都按缩放后的；文字按放大后的字号重新整形（清楚，不拉伸）。和 translate_px 一起是节点图的平移缩放
+    zoom: ?f32 = null,
 };
 
 /// 一层渐变（没有填充字节：逐字节进散列）。颜色是 sRGB 的 0xRRGGBBAA，同浏览器在 sRGB 空间插值

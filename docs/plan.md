@@ -308,7 +308,10 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   已做（2026-12-03）：`kit/data/property.zig`（Field / Type / Value / Edit、apply、merge、describe / toValue / store、Owned）和
   `kit/data/property_grid.zig`（propertyGrid / propertyGridWith / propertyEditor / propertyGridOf）。更新是几种写明的运算
   （set、相对输入、只换 RGB、删一项、换种类），不是任意函数（自己定的：能序列化进撤销记录、多选时逐个套用）。
-- **待用户定：Diagram（节点图）的视口平移缩放怎么做**。对面的节点是 HTML，整层用 CSS transform 平移缩放（文字由浏览器按缩放后的大小重画）。
+- **已定（用户 2026-12-03 定：第 2 种，内核加子树变换）：Diagram（节点图）的视口平移缩放**。已做：`raw.zoom`（同 CSS transform: scale 加
+  transform-origin: 0 0）——排版不变，排完后每个节点有一个从排版坐标到屏幕的等比变换，盒子、裁剪、布局（边框、内外边距、滚动范围）、
+  字号都换算到屏幕，绘制、命中、读屏、lastRect 自然一致，文字按放大后的字号重新整形；浮层靠锚点的屏幕位置放、自己不缩。
+  自己定的：滚动偏移仍在排版坐标里（缩放子树里的滚动区滚轮速度跟着缩放变，节点图里用不到）。当时的三种做法：对面的节点是 HTML，整层用 CSS transform 平移缩放（文字由浏览器按缩放后的大小重画）。
   这边节点是普通节点，连线用 node.shape。三种做法：
   1. **建议：缩放就是改这棵子树的字号**（不动内核）。组件库的尺寸几乎都是 em（内边距、圆角、控件高、图标），Diagram 把视口里的字号设成
      基准 × 缩放、节点位置按缩放算成屏幕坐标，排版、命中、读屏、文字照常（文字按新字号整形，清楚）。边框、阴影这类按像素的不跟着缩
