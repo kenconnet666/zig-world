@@ -8,12 +8,11 @@
 //! 同对面：上面是渐变条（透明的地方露出棋盘格），下面是色标；选中的色标在最下面改颜色（ColorField，带透明度）和位置（NumberField，百分数），
 //! 还有删除按钮（至少留一个）。拖色标改位置（按 step 对齐，越过别的色标时重新排序、选中跟着它），双击渐变条在那里加一个色标
 //!（颜色取渐变在那一点的颜色）。色标按顺序各占一个 Tab 位置（role slider，读屏念“色标 N”和“位置%，颜色”）；
-//! ←→↑↓ 按 step 挪（Shift 十倍）、Home / End 到两端、Delete / Backspace 删除。外观：渐变条高 1.25em、圆角 sm、细描边、“复制”光标；
+//! ←→↑↓ 按 step 挪（Shift 十倍）、Home / End 到两端、Delete / Backspace 删除、Insert 在这个和下一个中间加一个。外观：渐变条高 1.25em、圆角 sm、细描边、“复制”光标；
 //! 色标 1em 见方、圆角 sm、粗描边，选中是品牌色描边加一圈；轨道两头各留半个色标。
 //!
 //! 和 vue-tsx-pro 的不同：值是定长的 `Gradient`（最多 16 个色标，颜色是 0xRRGGBBAA 整数；不用分配器、能整个复制给撤销），
 //! 对面是 GradientStop 数组和 #hex 字符串；结果是这一帧的 changed / committed（对面是 onValueCommit）。
-//! 未做（记下）：Insert 在两个色标中间加一个（内核的编辑键里还没有 Insert）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -252,14 +251,28 @@ pub fn gradientField(g: *Gui, label: []const u8, value: *Gradient, o: Props) Res
         var shift = in.shift;
         var target: ?f32 = null;
         var remove = false;
+        var add = false;
         for (in.edits) |e| {
             if (e.shift) shift = true;
             switch (e.key) {
                 .home => target = 0,
                 .end => target = 1,
                 .delete, .backspace => remove = true,
+                .insert => add = true,
                 else => {},
             }
+        }
+        // Insert：在这个和下一个色标中间加一个（最后一个往后 0.1），颜色取那一点的渐变色
+        if (add) {
+            const here = value.buf[i].offset;
+            const at = snap(if (i + 1 < value.len) (here + value.buf[i + 1].offset) / 2 else @min(1, here + 0.1), 0);
+            if (value.insert(.{ .offset = at, .color = value.sample(at) })) |k| {
+                s.selected = k;
+                s.refocus = true;
+                r.changed = true;
+                r.committed = true;
+            }
+            break;
         }
         const d = @as(f32, @floatFromInt(in.arrow[0])) - @as(f32, @floatFromInt(in.arrow[1]));
         if (d != 0) target = value.buf[i].offset + d * step * @as(f32, if (shift) 10 else 1);
@@ -380,7 +393,7 @@ test "渐变：按位置插入、改位置重排、取某一点的颜色（含�
     try testing.expectEqual(@as(u32, 0x00ff00ff), gr.items()[0].color);
 }
 
-test "渐变编辑：每段是相邻色标的两色渐变；拖色标越过别的重排、松开 committed；双击加色标取那一点的颜色；键盘挪动、删除" {
+test "渐变编辑：每段是相邻色标的两色渐变；拖色标越过别的重排、松开 committed；双击加色标取那一点的颜色；键盘挪动、删除、Insert 加一个" {
     const D = struct {
         v: Gradient = .init(&.{ .{ .offset = 0, .color = 0xff0000ff }, .{ .offset = 0.5, .color = 0x00ff00ff }, .{ .offset = 1, .color = 0x0000ffff } }),
         commits: u32 = 0,
@@ -436,4 +449,9 @@ test "渐变编辑：每段是相邻色标的两色渐变；拖色标越过别�
     try h.doubleClick(.{ .component = "gradient_field", .part = "bar" });
     try testing.expectEqual(@as(u8, 3), d.v.len);
     try testing.expectEqual(@as(u32, 0x800080ff), d.v.items()[1].color);
+    // Insert：焦点在新加的（0.5）上，在它和蓝（1）中间加一个
+    try h.frame();
+    try h.press(.insert);
+    try testing.expectEqual(@as(u8, 4), d.v.len);
+    try testing.expectApproxEqAbs(@as(f32, 0.75), d.v.items()[2].offset, 1e-4);
 }
