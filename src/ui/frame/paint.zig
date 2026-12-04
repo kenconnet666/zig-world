@@ -164,21 +164,25 @@ fn paintSelectable(a: std.mem.Allocator, core: *Core, canvas: *gfx2d.Canvas, o: 
     if (o.subtree == null) recordTextHit(core, node, box.x, box.y, lines.items, style.size * style.line_height, style, o.text);
 }
 
-/// 把 id 这个节点的子树单独画进画布（导出成图片）：画布 begin 成节点盒子的大小（物理像素，向上取整），盒子的左上角对到原点。
-/// 在这一帧的正常绘制之后调；节点不在、大小是 0 时返回 null
-pub fn paintSubtree(core: *Core, arranged: arrange_mod.Arranged, id: u64, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!?[2]u32 {
+/// 把一个节点的子树单独画进画布（导出成图片）：画布 begin 成要画的那一块乘 scale 的大小（向上取整），那一块的左上角对到原点
+/// （见 Capture）。在这一帧的正常绘制之后调；节点不在、大小是 0 时返回 null
+pub fn paintSubtree(core: *Core, arranged: arrange_mod.Arranged, cap: node_tree.Capture, canvas: *gfx2d.Canvas, o: PaintOptions) error{OutOfMemory}!?[2]u32 {
     const i = for (core.nodes.items, 0..) |n, k| {
-        if (n.id == id) break k;
+        if (n.id == cap.node) break k;
     } else return null;
     const box = arranged.boxes[i];
-    const w: u32 = @intFromFloat(@ceil(@max(box.w, 0)));
-    const h: u32 = @intFromFloat(@ceil(@max(box.h, 0)));
+    const r = cap.region orelse .{ 0, 0, box.w, box.h };
+    const k = if (std.math.isFinite(cap.scale) and cap.scale > 0) cap.scale else 1;
+    const w: u32 = @intFromFloat(@ceil(@max(r[2] * k, 0)));
+    const h: u32 = @intFromFloat(@ceil(@max(r[3] * k, 0)));
     if (w == 0 or h == 0) return null;
     canvas.begin(w, h);
-    canvas.pushOffset(.{ -box.x, -box.y });
+    canvas.pushScaleAbout(.{ 0, 0 }, k);
+    defer canvas.popTransform();
+    canvas.pushOffset(.{ -(box.x + r[0]), -(box.y + r[1]) });
     defer canvas.popTransform();
     var opts = o;
-    opts.subtree = id;
+    opts.subtree = cap.node;
     try paint(core, arranged, canvas, opts);
     return .{ w, h };
 }

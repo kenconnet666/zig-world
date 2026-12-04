@@ -793,9 +793,9 @@ pub fn main(init: std.process.Init) !void {
                 for (u.core.saveRequests()) |req| {
                     const bytes: []const u8 = switch (req.content) {
                         .bytes => |b| b,
-                        .capture => |id| capture: {
+                        .capture => |cap| capture: {
                             const opts: ui.PaintOptions = .{ .palette = palette, .metrics = &metrics, .text = simple.backend(), .now = elapsed, .reduced_motion = true, .bitmaps = &graphics.bitmaps };
-                            const shot_size = (try ui.paintSubtree(&u.core, last.?, id, &canvas, opts)) orelse continue;
+                            const shot_size = (try ui.paintSubtree(&u.core, last.?, cap, &canvas, opts)) orelse continue;
                             settle = 2;
                             const surface = palette.get(.surface);
                             const rgba = try graphics.renderer.capture(gpa, dev, frames, &canvas, sc.format, gfx2d.Color.srgb(@intCast(surface >> 24), @intCast((surface >> 16) & 0xFF), @intCast((surface >> 8) & 0xFF), 1));

@@ -386,7 +386,7 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
     _ = g.core.key(0xC4A7);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     if (m.clickable orelse false) el.patchRoot(&.{ .input = .{ .cursor = .pointer } });
-    if (f.export_action == .image) g.core.requestSave(.{ .stem = file_name, .extension = "png", .content = .{ .capture = el.id() } });
+    if (f.export_action == .image) g.core.requestSave(.{ .stem = file_name, .extension = "png", .content = .{ .capture = .{ .node = el.id() } } });
     const tip: ?Tip = draw: {
     const px = g.core.media.scale;
     // 宽度按上一帧的画布（第一帧还不知道宽：不画，排完版再画一帧）
@@ -1388,7 +1388,7 @@ test "柱状图：导出菜单请宿主存 CSV（类目、带单位的系列名�
     const shot = g.core.saveRequests();
     try testing.expectEqual(@as(usize, 1), shot.len);
     try testing.expectEqualStrings("png", shot[0].extension);
-    try testing.expectEqual((try h.get(.{ .component = "xy_chart", .part = "root" })).id(), shot[0].content.capture);
+    try testing.expectEqual((try h.get(.{ .component = "xy_chart", .part = "root" })).id(), shot[0].content.capture.node);
 }
 
 test "折线图：缩放只画选中的一段类目（标注跟着平移、悬停的位置是全部数据里的），滑块念类目名，“显示全部”恢复" {

@@ -99,6 +99,7 @@ pub const no_parent = node_tree.no_parent;
 pub const Input = node_tree.Input;
 pub const FileInput = node_tree.FileInput;
 pub const SaveRequest = node_tree.SaveRequest;
+pub const Capture = node_tree.Capture;
 pub const windowChrome = @import("window_chrome.zig").collect;
 pub const fileDropTarget = interact.fileDropTarget;
 pub const hasFileReceiver = interact.hasFileReceiver;

@@ -150,8 +150,13 @@ pub const SaveRequest = struct {
     stem: []const u8,
     extension: []const u8,
     content: Content,
-    pub const Content = union(enum) { bytes: []const u8, capture: u64 };
+    pub const Content = union(enum) { bytes: []const u8, capture: Capture };
 };
+
+/// 要画成 PNG 的一棵子树：region 是画哪一块（以节点盒子左上角为原点的屏幕物理像素 x、y、宽、高，可以超出盒子：画布的世界层
+/// 是 0 × 0 的盒子、孩子都在外面），不写是节点的盒子；scale 是输出的像素比屏幕的物理像素（导出和视口缩放无关的两倍图时用；
+/// 文字和路径都是矢量，放大不糊）。画的是这棵子树自己：祖先的裁剪（视口）不算
+pub const Capture = struct { node: u64, region: ?[4]f32 = null, scale: f32 = 1 };
 
 pub const FileInput = struct {
     pub const Entry = @import("platform").files.Entry;

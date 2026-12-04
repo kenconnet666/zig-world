@@ -527,7 +527,7 @@ fn renderWith(c: *Ctx, s: *Scene, w: u32, h: u32, subtree: ?u64) !Rendered {
     var size: [2]u32 = .{ w, h };
     var bg = s.palette.get(.background);
     if (subtree) |id| {
-        size = (try ui.paintSubtree(s.uiCore(), s.h.arranged.?, id, &s.canvas, opts)) orelse return error.EmptySubtree;
+        size = (try ui.paintSubtree(s.uiCore(), s.h.arranged.?, .{ .node = id }, &s.canvas, opts)) orelse return error.EmptySubtree;
         bg = s.palette.get(.surface);
     }
     const rgba = try renderer.capture(c.arena, &dev, &frames, &s.canvas, format, gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1));
