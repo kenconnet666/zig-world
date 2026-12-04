@@ -11,10 +11,12 @@ pub const text = @import("files/text.zig");
 pub const read = @import("files/read.zig");
 pub const walk = @import("files/walk.zig");
 pub const edit = @import("files/edit.zig");
+pub const search = @import("files/search.zig");
 pub const ide = @import("ide.zig");
 
 /// 全部工具（tools/list 的顺序）：后面各阶段把文件、命令、检查、重构、调试的工具加进来
 pub const catalog = [_]tool.Tool{
+    search.definition,
     read.definition,
     edit.definition,
     tasks.definition,
@@ -37,4 +39,5 @@ test {
     _ = read;
     _ = walk;
     _ = edit;
+    _ = search;
 }
