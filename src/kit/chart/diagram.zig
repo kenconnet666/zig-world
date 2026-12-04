@@ -11,17 +11,21 @@
 //! - 视口：拖动空白处平移（光标是小手），滚轮以指针为中心缩放（一格 e^0.2 倍），0.2～2 倍；视口有焦点时方向键平移 40px、
 //!   + / − 缩放一档（1.2 倍）、0 回到适应内容。fit_view 在第一次有尺寸时把内容放进视口（四周留 48px、不超过原大）。
 //!   平移缩放用内核的子树变换（raw.zoom + translate_px）：节点里的内容、命中、读屏都跟着缩，文字按放大后的字号整形。
-//! - 连线：points 是排好的折线（拐角圆角 6），没给时是两个节点之间的直线、两端落在节点的轮廓上；终点画箭头（9），
-//!   线画到箭头的底边；线 1.5 强调边框色，选中时品牌色 2.5；tone 改线和文字的颜色；label 写在线走到一半的地方（xs、次要色、表面色底）。
+//! - 连线：points 是排好的折线（拐角圆角 6），没给时是两个节点之间的直线、两端落在节点的轮廓上（圆是框里的椭圆、菱形是四边中点连成的）；
+//!   终点画箭头（9），线画到箭头的底边；线 1.5 强调边框色，选中时品牌色 2.5；tone 改线和文字的颜色，dashed 画虚线（6 4）；
+//!   label 写在线走到一半的地方（xs、次要色、表面色底）。
+//! - 节点的 shape（rect / pill / circle / diamond）：节点里的 DiagramNode 跟着画（经上下文 Frame），选中的描边跟着胶囊、圆的形状。
 //! - 选择（selectable）：点节点或连线选中它，按住 Shift / Ctrl 再点加选或取消；点空白处、Esc 清空，Ctrl+A 全选。
-//!   选中的节点外面一圈品牌色的描边。
+//!   选中的节点外面一圈品牌色的描边。框选：drag_mode = select 时拖空白处（平移方式下按住 Shift 拖），
+//!   selection_mode 定整个框住还是碰到就算，按住 Ctrl（select 时 Shift 也算）加进原来的选择；select 时滚轮平移、Ctrl + 滚轮缩放。
+//!   触摸屏捏合缩放。
 //! - 拖动（draggable）：拖节点（选中的一起拖），snap 吸附网格，松开后 result.moved 给出新位置；聚焦的节点按方向键挪一步（Shift 五步）。
 //! - 键盘：节点按数组顺序用 Tab 聚焦，Enter / 空格选中。
 //!
 //! 和 vue-tsx-pro 的不同：节点和连线的标识是 u64（对面是字符串）；节点内容写在 next() 的作用域里（对面是渲染函数）；
 //! 视口状态由调用方存（State，对面是 useDiagram 的控制器）；选择在 State 里。
-//! 未做（记下）：框选、连线与改接（connectable）、正交和贝塞尔路由、有名字的端口、对齐线、拖到边上自动平移、小地图、泳道、
-//! 形状（圆、菱形）、虚线的连线（内核路径还没有虚线）、导出。
+//! 未做（记下）：连线与改接（connectable）、正交和贝塞尔路由、有名字的端口、对齐线、拖到边上自动平移、小地图、泳道、
+//! 按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -42,6 +46,8 @@ pub const Part = enum {
     edge_text,
     /// 节点框
     node,
+    /// 框选时拖出的矩形
+    marquee,
     /// 浮在最上面、不随视口动的一层（缩放按钮、图例）
     overlay,
     /// 缩放按钮的浮动面板
@@ -50,6 +56,11 @@ pub const Part = enum {
 };
 
 pub const Look = struct {};
+
+/// 拖动空白处做什么：pan 平移（滚轮缩放）；select 框选（滚轮平移、Shift 横向，按住 Ctrl 滚轮缩放）
+pub const DragMode = enum { pan, select };
+/// 框选算哪些：full 整个框住才算，partial 碰到就算
+pub const SelectionMode = enum { full, partial };
 
 pub const Own = struct {
     /// 视口的高（逻辑像素）
@@ -63,6 +74,8 @@ pub const Own = struct {
     max_scale: ?f32 = null,
     /// 拐角的圆角半径（画布坐标）
     edge_radius: ?f32 = null,
+    drag_mode: ?DragMode = null,
+    selection_mode: ?SelectionMode = null,
 };
 
 pub const docs = .{
@@ -74,6 +87,8 @@ pub const docs = .{
     .min_scale = "最小缩放，默认 0.2",
     .max_scale = "最大缩放，默认 2",
     .edge_radius = "折线拐角的圆角半径（画布坐标），默认 6",
+    .drag_mode = "拖动空白处：pan 平移（默认，滚轮缩放；可选择时按住 Shift 拖动是框选）；select 框选（滚轮平移、Shift 横向，Ctrl + 滚轮缩放）",
+    .selection_mode = "框选算哪些：full 整个框住才算（默认），partial 碰到就算；按住 Ctrl（select 时也可 Shift）框到的加进原来的选择",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{.role} } };
@@ -84,6 +99,9 @@ const step = 1.2;
 const fit_padding = 48;
 const key_pan = 40;
 const arrow = 9;
+/// 框选时滚轮一格平移多远、虚线连线的实线段和间隔（同对面 edgeDashed '6 4'）
+const wheel_pan = 48;
+const edge_dash: [2]f32 = .{ 6, 4 };
 
 pub const recipe: ui.Recipe(Part, Look) = .{
     .base = .{
@@ -112,6 +130,12 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .input = .{ .cursor = .unset },
             .states = .{ .focus = .{ .ring = .accent } },
         },
+        .marquee = .{
+            .layout = .{ .position = .absolute },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .left_pct = 0, .top_pct = 0 },
+        },
         .overlay = .{ .layout = .{ .position = .absolute, .inset = .{ .all = .none } }, .input = .{ .passthrough = .on } },
         .controls = .{
             .layout = .{ .position = .absolute, .inset = .{ .left = .sm, .bottom = .sm }, .padding = .{ .all = .xxs } },
@@ -135,7 +159,16 @@ pub const Node = struct {
     height: f32,
     /// 读屏念的名字
     label: []const u8 = "",
+    /// 形状：节点里的 DiagramNode 跟着画，没给折线的连线接在它的轮廓上
+    shape: NodeShape = .rect,
 };
+
+/// 节点的形状（同对面 DiagramNodeShape）：rect 圆角矩形（任务、步骤）、pill 胶囊（开始、结束）、
+/// circle 圆（节点框是正方形时是正圆：事件）、diamond 菱形（分支、网关）
+pub const NodeShape = enum { rect, pill, circle, diamond };
+
+/// 节点框里的上下文（next() 提供给节点内容）：DiagramNode 没写 shape 时用它的、菱形按宽留出两边
+pub const Frame = struct { shape: NodeShape, width: f32, height: f32 };
 
 /// 画布上的一条连线
 pub const Edge = struct {
@@ -148,6 +181,8 @@ pub const Edge = struct {
     label: ?[]const u8 = null,
     /// 线和文字的颜色；不写是强调边框色
     tone: ?dot.Tone = null,
+    /// 虚线（退回、可选的路径）
+    dashed: bool = false,
 };
 
 /// 拖动松开后一个节点的新位置
@@ -164,6 +199,10 @@ pub const State = struct {
     edges: std.ArrayList(u64) = .empty,
     pan: ?struct { px: f32, py: f32, x: f32, y: f32, moved: bool = false } = null,
     drag: ?struct { id: u64, start: Point, dx: f32 = 0, dy: f32 = 0, moved: bool = false } = null,
+    /// 正在框选：按下点和当前点（视口里的逻辑像素）；加选时原来的选择记在 base_*
+    marquee: ?struct { start: Point, cur: Point, moved: bool = false } = null,
+    base_nodes: std.ArrayList(u64) = .empty,
+    base_edges: std.ArrayList(u64) = .empty,
     /// 这一帧要适应内容（按钮、键盘 0）
     want_fit: bool = false,
     /// 上一帧世界层和各节点框的 id（按下、焦点按它对）
@@ -173,6 +212,8 @@ pub const State = struct {
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.nodes.deinit(gpa);
         s.edges.deinit(gpa);
+        s.base_nodes.deinit(gpa);
+        s.base_edges.deinit(gpa);
         s.frames.deinit(gpa);
     }
 
@@ -226,6 +267,8 @@ pub const Diagram = struct {
     min_scale: f32,
     max_scale: f32,
     view: [2]f32,
+    /// 正在框选时矩形在视口里的位置（逻辑像素 x、y、宽、高）
+    marquee: ?[4]f32 = null,
     result: Result = .{},
 
     /// 下一个节点：打开它的节点框（内容写在里面），没有了是 null
@@ -246,8 +289,13 @@ pub const Diagram = struct {
         }
         if (d.draggable) div.input.cursor = if (d.state.drag != null) .grabbing else .grab else if (d.selectable) div.input.cursor = .pointer;
         if (d.state.nodeSelected(n.id)) div.look.ring = .accent;
+        // 选中、焦点的描边跟着形状（胶囊、圆）；菱形的描边是节点框
+        if (n.shape == .pill or n.shape == .circle) div.look.radius = .{ .all = .full };
+        // 拖着的节点稍淡（同对面 dragging 0.9）
+        if (n.x != d.nodes[i].x or n.y != d.nodes[i].y) div.raw.opacity = 0.9;
         _ = g.core.key(n.id);
         d.frame = d.world.childWith(.node, "", &div);
+        g.provide(Frame, .{ .shape = n.shape, .width = n.width, .height = n.height });
         const fid = d.frame.?.id();
         d.state.frames.put(g.core.gpa, n.id, fid) catch @panic("OOM");
         return .{ .index = i, .node = n, .id = fid };
@@ -259,7 +307,7 @@ pub const Diagram = struct {
         if (d.frame) |f| f.close();
         d.frame = null;
         d.index = d.shown.len;
-        d.world.close();
+        d.closeWorld();
         _ = d.g.core.key(0x0E2A);
         d.overlay_el = d.el.child(.overlay, "");
     }
@@ -290,8 +338,19 @@ pub const Diagram = struct {
     pub fn end(d: *Diagram) void {
         if (d.frame) |f| f.close();
         d.frame = null;
-        if (d.overlay_el) |o| o.close() else d.world.close();
+        if (d.overlay_el) |o| o.close() else d.closeWorld();
         d.el.close();
+    }
+
+    /// 关上世界层；正在框选时把矩形画在它上面（视口坐标，不随缩放）
+    fn closeWorld(d: *Diagram) void {
+        d.world.close();
+        const r = d.marquee orelse return;
+        _ = d.g.core.key(0x3A2C);
+        // 品牌色 1px 边、品牌色 10% 的底（同对面 color-mix 10%），底下的节点看得见
+        const box = d.g.core.arena().create(ui.Shape) catch @panic("OOM");
+        box.* = .{ .cmds = &unit_rect, .units = .fraction, .fill = .{ .color = .accent, .opacity = 0.1 }, .stroke = .{ .width = 1, .paint = .{ .color = .accent } } };
+        _ = d.el.shapeLeaf(.marquee, box, &.{ .raw = .{ .translate_px = .{ r[0], r[1] }, .width_px = @max(r[2], 1), .height_px = @max(r[3], 1) } });
     }
 };
 
@@ -336,14 +395,65 @@ fn nodeById(nodes: []const Node, id: u64) ?Node {
     return null;
 }
 
-/// 从节点中心朝 toward 的射线和节点轮廓（矩形）的交点（同对面 borderPoint）
+/// 从节点中心朝 toward 的射线和节点轮廓的交点（同对面 borderPoint）：矩形和胶囊按节点框，圆是框里的椭圆，
+/// 菱形是四边中点连成的菱形
 fn borderPoint(n: Node, toward: Point) Point {
     const c: Point = .{ n.x + n.width / 2, n.y + n.height / 2 };
     const dx = toward[0] - c[0];
     const dy = toward[1] - c[1];
     if (dx == 0 and dy == 0) return c;
-    const k = 1 / @max(@abs(dx) / (n.width / 2), @abs(dy) / (n.height / 2));
+    // 方向上走 1 时在两个半轴上各占的比例
+    const rx = @abs(dx) / (n.width / 2);
+    const ry = @abs(dy) / (n.height / 2);
+    const k = switch (n.shape) {
+        .circle => 1 / std.math.hypot(rx, ry),
+        .diamond => 1 / (rx + ry),
+        .rect, .pill => 1 / @max(rx, ry),
+    };
     return .{ c[0] + dx * k, c[1] + dy * k };
+}
+
+/// 框选：area 盖住 r（partial 时碰到就算，否则整个包住）；矩形都是 x、y、宽、高
+fn covers(area: [4]f32, r: [4]f32, partial: bool) bool {
+    if (partial) return area[0] < r[0] + r[2] and r[0] < area[0] + area[2] and area[1] < r[1] + r[3] and r[1] < area[1] + area[3];
+    return r[0] >= area[0] and r[1] >= area[1] and r[0] + r[2] <= area[0] + area[2] and r[1] + r[3] <= area[1] + area[3];
+}
+
+/// 一组点的包围盒（x、y、宽、高）
+fn boundsOf(points: []const Point) [4]f32 {
+    var lo = points[0];
+    var hi = points[0];
+    for (points[1..]) |p| {
+        lo = .{ @min(lo[0], p[0]), @min(lo[1], p[1]) };
+        hi = .{ @max(hi[0], p[0]), @max(hi[1], p[1]) };
+    }
+    return .{ lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1] };
+}
+
+/// 点在空白处（没拖动）：点在连线上（7px 内）选中它，否则清空选择；additive 时加选或取消、不清空
+fn clickBackground(g: *Gui, s: *State, nodes: []const Node, edges: []const Edge, w: Point, additive: bool, r: *Result) void {
+    const a = g.core.arena();
+    var hit: ?u64 = null;
+    var best: f32 = 7 / s.scale;
+    for (edges) |e| {
+        const f = nodeById(nodes, e.from) orelse continue;
+        const t = nodeById(nodes, e.to) orelse continue;
+        const d = distanceToPolyline(w, route(a, e, f, t, f, t));
+        if (d < best) {
+            best = d;
+            hit = e.id;
+        }
+    }
+    if (hit) |eid| {
+        if (!additive) s.clearSelection();
+        if (std.mem.findScalar(u64, s.edges.items, eid)) |k| {
+            if (additive) _ = s.edges.orderedRemove(k);
+        } else s.edges.append(g.core.gpa, eid) catch @panic("OOM");
+        r.selection_changed = true;
+    } else if (!additive and (s.nodes.items.len > 0 or s.edges.items.len > 0)) {
+        s.clearSelection();
+        r.selection_changed = true;
+    }
 }
 
 fn dist(a: Point, b: Point) f32 {
@@ -502,41 +612,74 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
     };
     if (rect == null) g.core.wakeAt(in.time);
 
-    // ─── 滚轮：以指针为中心缩放 ───
+    const drag_mode = m.drag_mode orelse .pan;
+    // ─── 滚轮：平移方式时以指针为中心缩放；框选方式时平移（Shift 横向），按住 Ctrl 才缩放 ───
     if (in.wheel_target == id and in.scroll != 0) if (local) |p| {
-        s.zoomAround(std.math.clamp(s.scale * @exp(-0.2 * in.scroll), lo, hi), p[0], p[1]);
+        if (drag_mode == .select and !in.ctrl) {
+            if (in.shift) s.x -= in.scroll * wheel_pan else s.y -= in.scroll * wheel_pan;
+        } else s.zoomAround(std.math.clamp(s.scale * @exp(-0.2 * in.scroll), lo, hi), p[0], p[1]);
+    };
+    // 触摸屏捏合：以两指中点为中心缩放
+    if (in.pinch) |pinch| if (pinch.target == id) if (origin) |org| {
+        s.zoomAround(std.math.clamp(s.scale * pinch.factor, lo, hi), (pinch.point[0] - org[0]) / px + s.x, (pinch.point[1] - org[1]) / px + s.y);
     };
 
-    // ─── 按下：在节点上是拖节点，在空白处是平移 ───
-    if (in.press_started and in.pressed == id) s.pan = .{ .px = in.pointer[0], .py = in.pointer[1], .x = s.x, .y = s.y };
-    if (s.pan) |*p| {
+    // ─── 按在空白处：框选（select 方式或按着 Shift）或平移；按在节点上是拖节点（见下） ───
+    if (in.press_started and in.pressed == id) {
+        if (selectable and (drag_mode == .select or in.shift)) {
+            if (local) |lp| {
+                s.marquee = .{ .start = lp, .cur = lp };
+                s.base_nodes.clearRetainingCapacity();
+                s.base_edges.clearRetainingCapacity();
+                // 加选：框到的加进原来的选择（同对面 Ctrl，select 方式时 Shift 也算）
+                if (in.ctrl or (drag_mode == .select and in.shift)) {
+                    s.base_nodes.appendSlice(g.core.gpa, s.nodes.items) catch @panic("OOM");
+                    s.base_edges.appendSlice(g.core.gpa, s.edges.items) catch @panic("OOM");
+                }
+            }
+        } else s.pan = .{ .px = in.pointer[0], .py = in.pointer[1], .x = s.x, .y = s.y };
+    }
+    var marquee_rect: ?[4]f32 = null;
+    if (s.marquee) |*mq| {
         if (in.pressed == 0) {
-            // 没拖动的是点击：点在连线上选中它，点在空白处清空选择
-            if (!p.moved and selectable) if (local) |lp| {
-                const w = toWorld(s, lp);
-                var hit: ?u64 = null;
-                var best: f32 = 7 / s.scale;
+            if (!mq.moved) if (local) |lp| clickBackground(g, s, nodes, edges, toWorld(s, lp), in.shift or in.ctrl, &result);
+            s.marquee = null;
+        } else if (local) |lp| {
+            mq.cur = lp;
+            if (@abs(lp[0] - mq.start[0]) + @abs(lp[1] - mq.start[1]) > 3) mq.moved = true;
+            if (mq.moved) {
+                marquee_rect = .{ @min(mq.start[0], lp[0]), @min(mq.start[1], lp[1]), @abs(lp[0] - mq.start[0]), @abs(lp[1] - mq.start[1]) };
+                const w0 = toWorld(s, mq.start);
+                const w1 = toWorld(s, lp);
+                const area: [4]f32 = .{ @min(w0[0], w1[0]), @min(w0[1], w1[1]), @abs(w1[0] - w0[0]), @abs(w1[1] - w0[1]) };
+                const partial = (m.selection_mode orelse .full) == .partial;
+                var next_nodes: std.ArrayList(u64) = .empty;
+                var next_edges: std.ArrayList(u64) = .empty;
+                next_nodes.appendSlice(a, s.base_nodes.items) catch @panic("OOM");
+                next_edges.appendSlice(a, s.base_edges.items) catch @panic("OOM");
+                for (nodes) |n| if (covers(area, .{ n.x, n.y, n.width, n.height }, partial) and std.mem.findScalar(u64, next_nodes.items, n.id) == null)
+                    next_nodes.append(a, n.id) catch @panic("OOM");
                 for (edges) |e| {
                     const f = nodeById(nodes, e.from) orelse continue;
                     const t = nodeById(nodes, e.to) orelse continue;
-                    const d = distanceToPolyline(w, route(a, e, f, t, f, t));
-                    if (d < best) {
-                        best = d;
-                        hit = e.id;
-                    }
+                    const pts = route(a, e, f, t, f, t);
+                    if (pts.len >= 2 and covers(area, boundsOf(pts), partial) and std.mem.findScalar(u64, next_edges.items, e.id) == null)
+                        next_edges.append(a, e.id) catch @panic("OOM");
                 }
-                const additive = in.shift or in.ctrl;
-                if (hit) |eid| {
-                    if (!additive) s.clearSelection();
-                    if (std.mem.findScalar(u64, s.edges.items, eid)) |k| {
-                        if (additive) _ = s.edges.orderedRemove(k);
-                    } else s.edges.append(g.core.gpa, eid) catch @panic("OOM");
-                    result.selection_changed = true;
-                } else if (!additive and (s.nodes.items.len > 0 or s.edges.items.len > 0)) {
+                // 框到的没变时不动
+                if (!std.mem.eql(u64, next_nodes.items, s.nodes.items) or !std.mem.eql(u64, next_edges.items, s.edges.items)) {
                     s.clearSelection();
+                    s.nodes.appendSlice(g.core.gpa, next_nodes.items) catch @panic("OOM");
+                    s.edges.appendSlice(g.core.gpa, next_edges.items) catch @panic("OOM");
                     result.selection_changed = true;
                 }
-            };
+            }
+        }
+    }
+    if (s.pan) |*p| {
+        if (in.pressed == 0) {
+            // 没拖动的是点击：点在连线上选中它，点在空白处清空选择
+            if (!p.moved and selectable) if (local) |lp| clickBackground(g, s, nodes, edges, toWorld(s, lp), in.shift or in.ctrl, &result);
             s.pan = null;
         } else {
             const dx = (in.pointer[0] - p.px) / px;
@@ -640,7 +783,7 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
             v.y = snapTo(n.y + dg.dy, snap);
         };
     }
-    if (s.pan != null) el.patchRoot(&.{ .input = .{ .cursor = .grabbing } });
+    if (s.pan != null) el.patchRoot(&.{ .input = .{ .cursor = .grabbing } }) else if (drag_mode == .select) el.patchRoot(&.{ .input = .{ .cursor = .default } });
 
     // ─── 世界层：平移是 translate_px、缩放是内核的子树缩放 ───
     _ = g.core.key(0x3071D);
@@ -662,7 +805,7 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
         const selected = s.edgeSelected(e.id);
         const color = edgeColor(e, selected);
         const line = a.create(ui.Shape) catch @panic("OOM");
-        line.* = .{ .cmds = polylineCmds(a, trimEnd(a, pts, arrow * 0.7), radius, org), .stroke = .{ .width = if (selected) 2.5 else 1.5, .paint = .{ .color = color } } };
+        line.* = .{ .cmds = polylineCmds(a, trimEnd(a, pts, arrow * 0.7), radius, org), .stroke = .{ .width = if (selected) 2.5 else 1.5, .paint = .{ .color = color }, .dash = if (e.dashed) edge_dash else null } };
         _ = g.core.key(0xED6E_0000_0000 + (e.id & 0xFFFF_FFFF));
         _ = world.shapeLeaf(.edge, line, &cover);
         if (arrowCmds(a, pts, arrow, org)) |cmds| {
@@ -679,7 +822,7 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
             world.leafWith(.edge_text, text, &d);
         }
     }
-    return .{ .g = g, .el = el, .world = world, .state = s, .nodes = nodes, .shown = shown, .selectable = selectable, .draggable = draggable, .min_scale = lo, .max_scale = hi, .view = view, .result = result };
+    return .{ .g = g, .el = el, .world = world, .state = s, .nodes = nodes, .shown = shown, .selectable = selectable, .draggable = draggable, .min_scale = lo, .max_scale = hi, .view = view, .marquee = marquee_rect, .result = result };
 }
 
 fn selectNode(g: *Gui, s: *State, id: u64, additive: bool, r: *Result) void {
@@ -770,6 +913,68 @@ test "画布：适应内容、节点和连线；滚轮以指针为中心缩放�
     try testing.expectEqual(@as(f32, 1), d.view.scale);
 }
 
+test "画布：圆、菱形的连线端点落在轮廓上" {
+    const sq: Node = .{ .id = 1, .x = 0, .y = 0, .width = 40, .height = 40 };
+    var c = sq;
+    c.shape = .circle;
+    var dm = sq;
+    dm.shape = .diamond;
+    // 朝右下 45°：矩形到角、圆在半径 20 处、菱形在边的中点
+    try testing.expectEqual(Point{ 40, 40 }, borderPoint(sq, .{ 100, 100 }));
+    try testing.expectApproxEqAbs(@as(f32, 20.0 + 20.0 / std.math.sqrt2), borderPoint(c, .{ 100, 100 })[0], 1e-4);
+    try testing.expectEqual(Point{ 30, 30 }, borderPoint(dm, .{ 100, 100 }));
+}
+
+test "画布：框选（select 方式拖空白处，整个框住才算），点空白处清空；菱形节点画轮廓路径；虚线连线" {
+    const D = struct {
+        nodes: [3]Node = .{
+            .{ .id = 1, .x = 40, .y = 40, .width = 40, .height = 40, .shape = .circle, .label = "开始" },
+            .{ .id = 2, .x = 160, .y = 40, .width = 60, .height = 40, .shape = .diamond, .label = "分支" },
+            .{ .id = 3, .x = 300, .y = 40, .width = 100, .height = 40, .label = "处理" },
+        },
+        edges: [2]Edge = .{ .{ .id = 10, .from = 1, .to = 2 }, .{ .id = 11, .from = 2, .to = 3, .dashed = true } },
+        view: State = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            var dg = g.diagram("流程", &d.nodes, &d.edges, &d.view, .{ .selectable = true, .drag_mode = .select, .height_px = 300 });
+            defer dg.end();
+            while (dg.next()) |n| g.diagramNode(.{ .title = d.nodes[n.index].label });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.view.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    // 菱形的 DiagramNode 画轮廓路径（形状取自节点数据）；第二条连线是虚线
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "diagram_node", .part = "outline" }));
+    const lines = try h.all(.{ .component = "diagram", .part = "edge" });
+    try testing.expect(lines[0].node.shape.?.stroke.?.dash == null);
+    try testing.expect(lines[1].node.shape.?.stroke.?.dash != null);
+    // 从左下的空白处拖到右上：框住前两个节点和它们之间的线；到第三个节点的线只框到一部分不算
+    const root = try h.get(.{ .component = "diagram", .part = "root" });
+    h.pointer.x, h.pointer.y = .{ root.box.x + 10, root.box.y + 120 };
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x, h.pointer.y = .{ root.box.x + 260, root.box.y + 10 };
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "diagram", .part = "marquee" }));
+    try testing.expectEqualSlices(u64, &.{ 1, 2 }, d.view.nodes.items);
+    try testing.expectEqualSlices(u64, &.{10}, d.view.edges.items);
+    h.pointer.down = false;
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "diagram", .part = "marquee" }));
+    try testing.expectEqual(@as(usize, 2), d.view.nodes.items.len);
+    // 点空白处：清空
+    h.pointer.x, h.pointer.y = .{ root.box.x + 300, root.box.y + 250 };
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), d.view.nodes.items.len);
+}
+
 // ───────────── 标准节点 ─────────────
 
 /// 画布的标准节点：填满节点框的卡片（同对面 DiagramNode）。标题中等字重、说明 xs 次要色；色调改底色和边框；
@@ -777,6 +982,8 @@ test "画布：适应内容、节点和连线；滚轮以指针为中心缩放�
 pub const Card = struct {
     pub const Part = enum {
         root,
+        /// 菱形的轮廓（底色和边框，节点框本身透明）
+        outline,
         start,
         body,
         title,
@@ -784,9 +991,11 @@ pub const Card = struct {
         pub const component = "diagram_node";
     };
     pub const Align = enum { center, start };
-    pub const Look = struct { @"align": Align = .center };
+    pub const Look = struct { @"align": Align = .center, shape: NodeShape = .rect };
     pub const Own = struct {
         title: ?[]const u8 = null,
+        /// 形状；不写时取画布里这个节点的 shape（都没有是 rect）
+        shape: ?NodeShape = null,
         description: ?[]const u8 = null,
         tone: ?dot.Tone = null,
         @"align": ?Align = null,
@@ -800,6 +1009,7 @@ pub const Card = struct {
     };
     pub const docs = .{
         .title = "标题：节点的名字",
+        .shape = "形状：rect 圆角矩形、pill 胶囊、circle 圆、diamond 菱形；不写时取画布里节点数据的 shape",
         .description = "标题下的说明（次要文字）：岗位、类型、处理人",
         .tone = "色调：底色、边框与起始边图标的颜色，默认 neutral",
         .@"align" = "内容的对齐：center 居中（流程步骤，默认），start 靠起始边（名片式）",
@@ -817,17 +1027,33 @@ pub const Card = struct {
                 .text = .{ .line_height = .tight },
                 .input = .{ .passthrough = .on },
             },
+            .outline = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on }, .raw = .{ .left_pct = 0, .top_pct = 0 } },
             .start = .{ .layout = .{ .shrink = .off } },
             .body = .{ .layout = .{ .direction = .column, .gap = .xxs, .min_width = .none }, .text = .{ .@"align" = .center } },
             .title = .{ .text = .{ .weight = .medium } },
             .description = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs } },
         },
-        .variants = .{ .@"align" = .{
-            .center = .{},
-            .start = .{ .root = .{ .layout = .{ .justify = .start } }, .body = .{ .text = .{ .@"align" = .start } } },
-        } },
+        .variants = .{
+            .@"align" = .{
+                .center = .{},
+                .start = .{ .root = .{ .layout = .{ .justify = .start } }, .body = .{ .text = .{ .@"align" = .start } } },
+            },
+            // 胶囊、圆是全圆角（同对面 _full / 50%）；菱形的节点框透明、没有边框和阴影，内容只占中间一半宽（两边在 diagramNode 里按宽留）
+            .shape = .{
+                .rect = .{},
+                .pill = .{ .root = .{ .layout = .{ .padding = .{ .x = .md } }, .look = .{ .radius = .{ .all = .full } } } },
+                .circle = .{ .root = .{ .layout = .{ .padding = .{ .x = .xs } }, .look = .{ .radius = .{ .all = .full } } } },
+                .diamond = .{ .root = .{ .layout = .{ .overflow = .visible }, .look = .{ .shadow = .none, .border = .{ .width = .none } } } },
+            },
+        },
     };
 };
+
+/// 框选的矩形（按比例铺满）
+const unit_rect = [_]ui.PathCmd{ .{ .move = .{ 0, 0 } }, .{ .line = .{ 1, 0 } }, .{ .line = .{ 1, 1 } }, .{ .line = .{ 0, 1 } }, .close };
+
+/// 菱形：四边中点连成（按节点框的比例）
+const diamond_cmds = [_]ui.PathCmd{ .{ .move = .{ 0.5, 0 } }, .{ .line = .{ 1, 0.5 } }, .{ .line = .{ 0.5, 1 } }, .{ .line = .{ 0, 0.5 } }, .close };
 
 /// 色调的底色和边框（同对面 diagramNodeToneStyles）、起始边图标的颜色
 fn toneColors(t: dot.Tone) struct { bg: ui.Color, border: ui.Color, icon: ui.Color } {
@@ -843,13 +1069,36 @@ fn toneColors(t: dot.Tone) struct { bg: ui.Color, border: ui.Color, icon: ui.Col
 
 pub fn diagramNode(g: *Gui, o: Card.Props) void {
     const m = g.resolve(Card, o);
-    const el = g.open(Card, m.title orelse "", &m, g.recipeParts(@TypeOf(Card.recipe), &Card.recipe, ui.lookOf(Card.Look, m)));
+    const frame = g.core.inject(Frame);
+    var look = ui.lookOf(Card.Look, m);
+    look.shape = m.shape orelse if (frame) |f| f.shape else .rect;
+    const el = g.open(Card, m.title orelse "", &m, g.recipeParts(@TypeOf(Card.recipe), &Card.recipe, look));
     defer el.close();
     const tone = m.tone orelse .neutral;
     const c = toneColors(tone);
-    var d: ui.KitDiv = .{ .look = .{ .background = c.bg, .border = .{ .color = if (m.active orelse false) tone.fill() else c.border, .dashed = if (m.dashed orelse false) .on else .unset } } };
-    if (m.active orelse false) d.look.halo = tone.fill();
-    el.patchRoot(&d);
+    const active = m.active orelse false;
+    const dashed = m.dashed orelse false;
+    const edge_color: ui.Color = if (active) tone.fill() else c.border;
+    if (look.shape == .diamond) {
+        // 菱形：节点框透明，轮廓画在底下的路径上（同对面的 SVG polygon，线宽 1、正在进行 2、虚线 5 4）；内容左右各留 1/4 宽
+        const w = if (frame) |f| f.width else 0;
+        const h = if (frame) |f| f.height else 0;
+        el.patchRoot(&.{ .raw = .{ .padding_px = .{ 0, w / 4, 0, w / 4 } } });
+        const outline = g.core.arena().create(ui.Shape) catch @panic("OOM");
+        outline.* = .{
+            .cmds = &diamond_cmds,
+            .units = .fraction,
+            .fill = .{ .color = c.bg },
+            .stroke = .{ .width = if (active) 2 else 1, .paint = .{ .color = edge_color }, .dash = if (dashed) .{ 5, 4 } else null },
+        };
+        _ = el.shapeLeaf(.outline, outline, &.{ .raw = .{ .translate_px = .{ -w / 4, 0 }, .width_px = w, .height_px = h } });
+    } else {
+        var d: ui.KitDiv = .{ .look = .{ .background = c.bg, .border = .{ .color = edge_color, .dashed = if (dashed) .on else .unset } } };
+        if (active) d.look.halo = tone.fill();
+        // 虚线边框不要阴影（同对面）
+        if (dashed) d.look.shadow = .none;
+        el.patchRoot(&d);
+    }
     if (m.avatar) |name| {
         const st = el.child(.start, "");
         defer st.close();

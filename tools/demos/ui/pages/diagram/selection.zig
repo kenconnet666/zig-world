@@ -1,4 +1,5 @@
-// 选择：selectable 让节点与连线可以点选，按住 Shift / Ctrl 点选加选；选择存在 State 里（nodes、edges），侧栏列出选中的。
+// 选择与框选：drag_mode = select 时拖动空白处框选（滚轮平移、Ctrl + 滚轮缩放），按住 Shift / Ctrl 点选加选；
+// 选择存在 State 里（nodes、edges），侧栏列出选中的。
 // 连线没给折线时画成两个节点之间的直线，label 写月供货量。节点按类型换图标与色调（DiagramNode 的 icon、tone），
 // 类型只写进读屏名称（Node.label）
 const kit = @import("kit");
@@ -56,7 +57,7 @@ pub fn demo(g: *kit.Gui) void {
     {
         const main = g.flex(.{ .grow = true, .layout = .{ .direction = .column, .min_width = .none } });
         defer main.end();
-        var d = g.diagram("供货网络", &nodes, &edges, view, .{ .fit_view = true, .selectable = true, .height_px = 352 });
+        var d = g.diagram("供货网络", &nodes, &edges, view, .{ .fit_view = true, .selectable = true, .drag_mode = .select, .selection_mode = .partial, .height_px = 352 });
         defer d.end();
         while (d.next()) |n| {
             const lk = look(sites[n.index].kind);
@@ -67,7 +68,7 @@ pub fn demo(g: *kit.Gui) void {
     var c = g.card(.{ .title = "选中的", .raw = .{ .width_px = 256 } });
     defer c.end();
     if (view.nodes.items.len + view.edges.items.len == 0) {
-        _ = g.text("点节点或连线；Shift / Ctrl 点击加选，Ctrl + A 全选，Esc 清空", .{ .tone = .muted, .size = .sm });
+        _ = g.text("点节点或连线；拖动空白处框选，Ctrl + A 全选，Esc 清空", .{ .tone = .muted, .size = .sm });
         return;
     }
     {
