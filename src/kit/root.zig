@@ -747,6 +747,7 @@ pub const Gui = struct {
     pub const lineChart = xy_chart.lineChart;
     pub const areaChart = xy_chart.areaChart;
     pub const comboChart = xy_chart.comboChart;
+    pub const scatterChart = xy_chart.scatterChart;
     pub const histogramChart = xy_chart.histogramChart;
     pub const timelineChart = timeline_chart.timelineChart;
     pub const flameChart = flame_chart.flameChart;

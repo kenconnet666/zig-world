@@ -63,6 +63,10 @@ pub const Part = enum {
     crosshair,
     /// 悬停类目上各条线的圆点
     crosshair_dot,
+    /// 散点图一个系列的点（悬停的那一行另画一层）
+    point,
+    /// 连续横轴的名字（散点图的 x_label）
+    axis_title,
     pub const component = "xy_chart";
 };
 
@@ -178,6 +182,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .dot = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .crosshair = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xxs, .color = .border_strong, .dashed = .on } }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .crosshair_dot = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        .point = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .image } },
+        .axis_title = .{ .layout = .{ .position = .absolute }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on } },
     },
 };
 
@@ -804,6 +810,283 @@ pub fn histogramChart(g: *Gui, label: []const u8, values: []const f64, h: Histog
     return xyChart(g, label, cats, &.{.{ .label = h.label orelse g.t(.chart_count), .values = counts, .color = h.color }}, p);
 }
 
+/// 散点图的数据：每一行一个名字、一个横坐标；系列的 values 是各行的纵坐标（null 时这一行在这个系列上不画点）
+pub const Scatter = struct {
+    /// 各行的名字（提示框标题、读屏）
+    names: []const []const u8,
+    /// 各行的横坐标
+    xs: []const ?f64,
+    /// 横轴的名字：显示在横轴下方，提示框里也用
+    x_label: ?[]const u8 = null,
+    x_format: number.Format = .{},
+    /// 气泡图：各行的大小（直径在 6～32px 之间，面积按它缩放）
+    sizes: ?[]const f64 = null,
+    /// 点的直径（逻辑像素）
+    point_size: f32 = 9,
+};
+
+/// 气泡的直径范围（同对面 BUBBLE_RANGE）
+const bubble_range = [2]f32{ 6, 32 };
+/// 离指针多远以内算悬停在点上（同对面 POINT_REACH）
+const point_reach: f32 = 24;
+
+/// 散点图：横轴、纵轴都是数值，每一行在每个系列上画一个点；sizes 给了时点的大小随它变（气泡图）。对照 vue-tsx-pro charts/ScatterChart.tsx。
+/// 同对面：纵轴不强制从 0 起（按数据取）；绘图区四周留半个最大气泡的边（18px，下方 8px）；点描一圈表面色、填充 85%，
+/// 悬停离指针最近的点（24px 以内），那一行的点描粗、实色，提示框列出这一行的名称、横轴的值与各系列的值。
+/// 图例、单位、加载与空状态、目标线、value_min / max 同其他图表。
+pub fn scatterChart(g: *Gui, label: []const u8, series: []const Series, data: Scatter, o: Props) Result {
+    const m = g.resolve(@This(), o);
+    const a = g.core.arena();
+    var result: Result = .{};
+    const height = m.height_px orelse 240;
+    const s = g.state(State, g.core.scopeId(std.hash.Wyhash.hash(0x5CA7, label)), .{});
+    const hidden = m.hidden orelse &s.hidden;
+    const paints = a.alloc(frame.Paint, series.len) catch @panic("OOM");
+    const legend = a.alloc(frame.LegendItem, series.len) catch @panic("OOM");
+    for (series, paints, legend, 0..) |sr, *p, *l, i| {
+        p.* = frame.Paint.resolve(sr.color, sr.color_rgba, i);
+        l.* = .{ .label = sr.label, .paint = p.* };
+    }
+    const n = data.names.len;
+    const f = frame.open(g, label, .{
+        .unit = m.unit,
+        .legend = if (m.legend orelse (series.len > 1)) legend else &.{},
+        .hidden = hidden,
+        .height_px = height,
+        .loading = m.loading orelse false,
+        .empty = n == 0,
+        .empty_text = m.empty_text,
+    }, .{});
+    defer f.end();
+    if (f.state == .loading) {
+        skeleton(g);
+        return result;
+    }
+    if (f.state != .plot) return result;
+
+    _ = g.core.key(0x5CA7);
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    const tip: ?Tip = draw: {
+    const px = g.core.media.scale;
+    const rect = g.core.lastRect(el.id()) orelse {
+        g.core.wakeAt(g.input().time);
+        break :draw null;
+    };
+    const width = rect[2] / px;
+    var shown: std.ArrayList(usize) = .empty;
+    for (series, 0..) |_, i| if (hidden.* & bit(i) == 0) shown.append(a, i) catch @panic("OOM");
+    const xOf = struct {
+        fn get(d: Scatter, r: usize) ?f64 {
+            if (r >= d.xs.len) return null;
+            const v = d.xs[r] orelse return null;
+            return if (std.math.isFinite(v)) v else null;
+        }
+    }.get;
+
+    // ─── 两条数值轴：纵轴按数据取（不从 0 起），横轴按横坐标取，都扩到好看的刻度 ───
+    var low: f64 = std.math.inf(f64);
+    var high: f64 = -std.math.inf(f64);
+    for (shown.items) |i| for (0..n) |r| if (valueAt(series[i], r)) |v| {
+        low = @min(low, v);
+        high = @max(high, v);
+    };
+    for (m.targets orelse &.{}) |t| {
+        low = @min(low, t.value);
+        high = @max(high, t.value);
+    }
+    if (low > high) {
+        low = 0;
+        high = 1;
+    }
+    if (low == high) {
+        low -= 1;
+        high += 1;
+    }
+    const count = scale.tickCount(height, false);
+    const nice = scale.niceDomain(.{ m.value_min orelse low, m.value_max orelse high }, count);
+    const domain: [2]f64 = .{ m.value_min orelse nice[0], m.value_max orelse nice[1] };
+    const ticks = scale.linearTicks(a, domain[0], domain[1], count) catch @panic("OOM");
+    var x_low: f64 = std.math.inf(f64);
+    var x_high: f64 = -std.math.inf(f64);
+    for (0..n) |r| if (xOf(data, r)) |x| {
+        x_low = @min(x_low, x);
+        x_high = @max(x_high, x);
+    };
+    if (x_low > x_high) {
+        x_low = 0;
+        x_high = 1;
+    }
+    const x_count = scale.tickCount(width, true);
+    const x_domain = scale.niceDomain(.{ x_low, x_high }, x_count);
+    const x_ticks = scale.linearTicks(a, x_domain[0], x_domain[1], x_count) catch @panic("OOM");
+    const fmt = m.format orelse number.Format{};
+    var tick_fmt = fmt;
+    tick_fmt.unit = null;
+    var x_fmt = data.x_format;
+    x_fmt.unit = null;
+    const value_labels = a.alloc([]const u8, ticks.len) catch @panic("OOM");
+    for (ticks, value_labels) |t, *l| l.* = number.display(a, t, tick_fmt);
+    const x_labels = a.alloc([]const u8, x_ticks.len) catch @panic("OOM");
+    for (x_ticks, x_labels) |t, *l| l.* = number.display(a, t, x_fmt);
+
+    // ─── 边距与绘图区：四周留半个最大气泡的边，横轴两端的文字不伸出去 ───
+    const tp = frame.text_px;
+    var widest_value: f32 = 0;
+    for (value_labels) |l| widest_value = @max(widest_value, frame.textWidth(l, tp));
+    const pad = [4]f32{ 18, 18, 8, 18 };
+    var margin = [4]f32{ 8, 8, tp + tick_gap + 2 + (if (data.x_label != null) tp + 8 else 0), widest_value + tick_gap };
+    if (x_labels.len > 0) {
+        margin[3] = @max(margin[3], frame.textWidth(x_labels[0], tp) / 2 - pad[3]);
+        margin[1] = @max(margin[1], frame.textWidth(x_labels[x_labels.len - 1], tp) / 2 - pad[1]);
+    }
+    const plot = .{ .x = margin[3], .y = margin[0], .w = @max(0, width - margin[3] - margin[1]), .h = @max(0, height - margin[0] - margin[2]) };
+    const Lin = struct {
+        d: [2]f64,
+        r: [2]f32,
+        fn at(sc: @This(), v: f64) f32 {
+            const span = sc.d[1] - sc.d[0];
+            if (span == 0) return (sc.r[0] + sc.r[1]) / 2;
+            return sc.r[0] + @as(f32, @floatCast((v - sc.d[0]) / span)) * (sc.r[1] - sc.r[0]);
+        }
+    };
+    const xs: Lin = .{ .d = x_domain, .r = .{ plot.x + pad[3], plot.x + plot.w - pad[1] } };
+    const vs: Lin = .{ .d = domain, .r = .{ plot.y + plot.h - pad[2], plot.y + pad[0] } };
+
+    // 点的半径：固定直径，或按 sizes 让面积成比例
+    var size_lo: f64 = std.math.inf(f64);
+    var size_hi: f64 = -std.math.inf(f64);
+    if (data.sizes) |sz| for (sz) |v| {
+        size_lo = @min(size_lo, v);
+        size_hi = @max(size_hi, v);
+    };
+    const radius = struct {
+        fn get(d: Scatter, r: usize, lo: f64, hi: f64) f32 {
+            const sz = d.sizes orelse return d.point_size / 2;
+            const v = if (r < sz.len) sz[r] else 0;
+            const ratio: f32 = if (hi == lo) 1 else @floatCast(@sqrt(@max(0, (v - lo) / (hi - lo))));
+            return (bubble_range[0] + ratio * (bubble_range[1] - bubble_range[0])) / 2;
+        }
+    }.get;
+
+    // ─── 悬停：离指针最近的点（24px 以内） ───
+    const in = g.input();
+    var hover: ?usize = null;
+    var hover_at: [2]f32 = .{ 0, 0 };
+    if (in.hovered == el.id()) {
+        const p: [2]f32 = .{ (in.pointer[0] - rect[0]) / px, (in.pointer[1] - rect[1]) / px };
+        if (p[0] >= plot.x - 4 and p[0] <= plot.x + plot.w + 4 and p[1] >= plot.y - 4 and p[1] <= plot.y + plot.h + 4) {
+            var best = point_reach;
+            for (0..n) |r| {
+                const x = xOf(data, r) orelse continue;
+                for (shown.items) |i| {
+                    const v = valueAt(series[i], r) orelse continue;
+                    const q: [2]f32 = .{ xs.at(x), vs.at(v) };
+                    const d = std.math.hypot(q[0] - p[0], q[1] - p[1]);
+                    if (d < best) {
+                        best = d;
+                        hover = r;
+                        hover_at = q;
+                    }
+                }
+            }
+        }
+    }
+    result.hovered = hover;
+    if (in.clicked != 0 and in.clicked == el.id()) result.clicked = hover;
+
+    // ─── 刻度：纵轴的网格线和文字、横轴的文字、横轴的名字 ───
+    for (ticks, value_labels, 0..) |t, l, k| {
+        const p = @round(vs.at(t));
+        _ = g.core.key(0x9D1D_0000 + @as(u64, k));
+        if (m.grid orelse true) el.leafWith(.grid, "", &place(plot.x, p, plot.w, 1));
+        _ = g.core.key(0x71C0_0000 + @as(u64, k));
+        var d = place(0, p, plot.x - tick_gap, 0);
+        d.raw.height_px = null;
+        d.raw.translate_pct = .{ 0, -50 };
+        d.text.@"align" = .end;
+        el.leafWith(.tick, l, &d);
+    }
+    for (x_ticks, x_labels, 0..) |t, l, k| {
+        // 连续的横轴也有竖的网格线（同对面）
+        _ = g.core.key(0x9D1E_0000 + @as(u64, k));
+        if (m.grid orelse true) el.leafWith(.grid, "", &place(@round(xs.at(t)), plot.y, 1, plot.h));
+        _ = g.core.key(0x7C1C_0000 + @as(u64, k));
+        var d = place(xs.at(t), plot.y + plot.h + tick_gap, 0, 0);
+        d.raw.width_px = null;
+        d.raw.height_px = null;
+        d.raw.translate_pct = .{ -50, 0 };
+        el.leafWith(.tick, l, &d);
+    }
+    if (data.x_label) |xl| {
+        var d = place(plot.x + plot.w / 2, height - 2, 0, 0);
+        d.raw.width_px = null;
+        d.raw.height_px = null;
+        d.raw.translate_pct = .{ -50, -100 };
+        _ = g.core.key(0xA715_717E);
+        el.leafWith(.axis_title, xl, &d);
+    }
+    for (m.targets orelse &.{}, 0..) |t, k| {
+        const at = @round(vs.at(t.value));
+        _ = g.core.key(0x7A2_0000 + @as(u64, k));
+        var line = place(plot.x, at, plot.w, 0);
+        line.look.border = .{ .color = t.color, .sides = .top };
+        el.leafWith(.target_line, "", &line);
+    }
+
+    // ─── 点：一个系列一个路径节点（描一圈表面色、填充 85%）；悬停的那一行另画一层（实色、描边 2.5） ───
+    const whole = place(0, 0, width, height);
+    for (shown.items) |i| {
+        var cmds: std.ArrayList(ui.PathCmd) = .empty;
+        var active: std.ArrayList(ui.PathCmd) = .empty;
+        var words: std.ArrayList(u8) = .empty;
+        words.appendSlice(a, series[i].label) catch @panic("OOM");
+        var first = true;
+        for (0..n) |r| {
+            const x = xOf(data, r) orelse continue;
+            const v = valueAt(series[i], r) orelse continue;
+            const c: curve.Point = .{ xs.at(x), vs.at(v) };
+            const rad = radius(data, r, size_lo, size_hi);
+            curve.circle(a, &cmds, c, rad) catch @panic("OOM");
+            if (hover == r) curve.circle(a, &active, c, rad) catch @panic("OOM");
+            words.appendSlice(a, if (first) "：" else "，") catch @panic("OOM");
+            first = false;
+            words.appendSlice(a, g.core.fmt("{s} {s}, {s}", .{ if (r < data.names.len) data.names[r] else "", number.display(a, x, data.x_format), number.display(a, v, withUnit(fmt, m.unit)) })) catch @panic("OOM");
+        }
+        if (cmds.items.len == 0) continue;
+        const surface: ui.Shape.Paint = .{ .color = .surface };
+        const shape = a.create(ui.Shape) catch @panic("OOM");
+        shape.* = .{ .cmds = cmds.items, .fill = paints[i].shape(0.85), .stroke = .{ .width = 1, .paint = surface } };
+        var d = whole;
+        d.a11y.label = words.items;
+        _ = g.core.key(0x5C0_0000 + @as(u64, i));
+        _ = el.shapeLeaf(.point, shape, &d);
+        if (active.items.len > 0) {
+            const hot = a.create(ui.Shape) catch @panic("OOM");
+            hot.* = .{ .cmds = active.items, .fill = paints[i].shape(1), .stroke = .{ .width = 2.5, .paint = surface } };
+            var hd = whole;
+            hd.a11y.hidden = .on;
+            _ = g.core.key(0x5C1_0000 + @as(u64, i));
+            _ = el.shapeLeaf(.point, hot, &hd);
+        }
+    }
+
+    // ─── 提示框：这一行的名称、横轴的值、各系列的值 ───
+    if (hover) |hi| if (m.tooltip orelse true) {
+        const rows = a.alloc(frame.TipRow, shown.items.len + 1) catch @panic("OOM");
+        rows[0] = .{ .label = data.x_label orelse "x", .paint = null, .value = number.display(a, xOf(data, hi).?, data.x_format) };
+        for (shown.items, rows[1..]) |i, *row| {
+            const v = valueAt(series[i], hi);
+            row.* = .{ .label = series[i].label, .paint = paints[i], .value = if (v) |x| number.display(a, x, withUnit(fmt, m.unit)) else "—" };
+        }
+        break :draw Tip{ .x = hover_at[0], .y = hover_at[1], .width = width, .title = if (hi < data.names.len) data.names[hi] else "", .rows = rows };
+    };
+    break :draw null;
+    };
+    el.close();
+    if (tip) |t| f.tooltip(t.x, t.y, t.width, t.title, t.rows);
+    return result;
+}
+
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
@@ -990,6 +1273,44 @@ test "组合图：柱在格子里、线连在各格中间并带实心点；第�
     _ = try h.get(.{ .component = "xy_chart", .part = "hover_band" });
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "xy_chart", .part = "crosshair_dot" }));
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "crosshair" }));
+}
+
+test "散点图：纵轴按数据取不从 0 起、横轴是数值带名字；气泡按大小缩放；悬停最近的点出提示框和描粗的一层" {
+    const D = struct {
+        last: Result = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            const names = [_][]const u8{ "北京", "成都", "苏州" };
+            d.last = g.scatterChart("人均 GDP 与通勤", &.{.{ .label = "通勤", .values = &.{ 47, 38, 30 } }}, .{ .names = &names, .xs = &.{ 20, 10.4, 18.6 }, .x_label = "人均 GDP", .sizes = &.{ 1, 2, 9 } }, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    // 纵轴 30～47 扩到 30～50（不含 0），横轴 10～20
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "tick", .text = "0" }));
+    _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "50" });
+    _ = try h.get(.{ .component = "xy_chart", .part = "axis_title", .text = "人均 GDP" });
+    const pts = try h.get(.{ .component = "xy_chart", .part = "point" });
+    // 三个圆；大小 9 的是最大的气泡（直径 32）
+    const cmds = pts.node.shape.?.cmds;
+    try testing.expectEqual(@as(usize, 18), cmds.len);
+    try testing.expectApproxEqAbs(@as(f32, 32), cmds[12].move[0] - cmds[14].cubic[2][0], 0.01);
+    try testing.expectEqualStrings("通勤：北京 20, 47，成都 10.4, 38，苏州 18.6, 30", pts.node.props.a11y.label.?);
+    // 悬停成都的点
+    const canvas = try h.get(.{ .component = "xy_chart", .part = "root" });
+    const cx = cmds[6].move[0] - radiusOfTest(cmds, 6);
+    h.pointer.x, h.pointer.y = .{ canvas.box.x + cx + 2, canvas.box.y + cmds[6].move[1] + 1 };
+    for (0..2) |_| try h.frame();
+    try testing.expectEqual(@as(?usize, 1), d.last.hovered);
+    _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "成都" });
+    try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "xy_chart", .part = "point" }));
+}
+
+/// 测试用：cmds[i] 是圆的 move（最右点），半径是它和第二段终点（最左点）的距离的一半
+fn radiusOfTest(cmds: []const ui.PathCmd, i: usize) f32 {
+    return (cmds[i].move[0] - cmds[i + 2].cubic[2][0]) / 2;
 }
 
 test "柱状图：没有数据时是空状态；直方图按 Sturges 分档、类目是“下界–上界”、没有图例" {
