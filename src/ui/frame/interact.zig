@@ -104,6 +104,8 @@ pub const Interaction = struct {
     press_path: [max_press_depth]u64 = undefined,
     /// 这一帧要弹右键菜单的节点连同祖先的 id（`Input.context_path` 指向这里）
     context_path: [max_press_depth]u64 = undefined,
+    /// 按了快捷键的帧：焦点节点连同祖先的 id（`Input.focus_path` 指向这里）
+    focus_path: [max_press_depth]u64 = undefined,
     /// 连击：上一次按下的时刻、位置和算到的次数（间隔 0.5 秒、距离 4 像素以内算连着，同 Windows 的双击规则）
     last_click_target: u64 = 0,
     last_press_time: f64 = -1,
@@ -411,7 +413,14 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .preedit = keys.preedit, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .alt = keys.alt, .function_key = keys.function_key, .window_active = keys.window_active, .today = keys.today, .middle_clicked = if (p.middle) hovered else 0, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .press_layer = press_layer, .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        const focus_in_text = if (findFocusable(core, s.focused)) |n| n.edit != null or n.props.a11y.role == .textbox else false;
+        // 快捷键按局部范围生效要知道焦点在哪棵子树里：只在有快捷键的帧算
+        var focus_len: usize = 0;
+        if (keys.hotkeys.len > 0 and s.focused != 0) for (core.nodes.items, 0..) |n, i| if (n.id == s.focused) {
+            focus_len = pathOf(core, @intCast(i), &s.focus_path);
+            break;
+        };
+        return .{ .focus_in_text = focus_in_text, .focus_path = s.focus_path[0..focus_len], .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .preedit = keys.preedit, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .alt = keys.alt, .function_key = keys.function_key, .window_active = keys.window_active, .today = keys.today, .middle_clicked = if (p.middle) hovered else 0, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .press_layer = press_layer, .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

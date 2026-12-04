@@ -113,6 +113,17 @@ fn hotkeyChar(k: platform.Key) ?u8 {
     return null;
 }
 
+/// 不带修饰也算快捷键的键：F1～F24、Delete、Insert（编辑器命令的 F5、删除）
+fn namedHotkey(k: platform.Key) ?u8 {
+    const i = @backingInt(k);
+    if (i >= @backingInt(platform.Key.f1) and i <= @backingInt(platform.Key.f24)) return 0x80 + @as(u8, i - @backingInt(platform.Key.f1));
+    return switch (k) {
+        .delete => ui.Hotkey.delete,
+        .insert => ui.Hotkey.insert,
+        else => null,
+    };
+}
+
 fn cursorOf(c: ui.Cursor) platform.Cursor {
     return switch (c) {
         .pointer => .pointer,
@@ -453,9 +464,12 @@ pub fn main(init: std.process.Init) !void {
         const events = takeInputBatch(&pending_events);
         for (events) |e| {
             if (try ime_input.consume(e, &typed, gpa)) continue;
-            // 快捷键（命令面板的 Ctrl+K）：带 Ctrl / Alt 的字母、数字键另记一份，编辑键照常交给输入框
-            if (e == .key and e.key.pressed and (e.key.modifiers.ctrl or e.key.modifiers.alt)) if (hotkeyChar(e.key.key)) |c|
-                try hotkeys.append(gpa, .{ .key = c, .ctrl = e.key.modifiers.ctrl, .shift = e.key.modifiers.shift, .alt = e.key.modifiers.alt });
+            // 快捷键（命令面板的 Ctrl+K、F5）：带 Ctrl / Alt 的字母、数字、空格，和功能键、Delete、Insert 另记一份，编辑键照常交给输入框
+            if (e == .key and e.key.pressed) {
+                const mods = e.key.modifiers;
+                const c = namedHotkey(e.key.key) orelse if (mods.ctrl or mods.alt) hotkeyChar(e.key.key) else null;
+                if (c) |key| try hotkeys.append(gpa, .{ .key = key, .ctrl = mods.ctrl, .shift = mods.shift, .alt = mods.alt });
+            }
             // 功能键（F1～F24）：全局键用（F8 跳到通知区域）；F2、Shift+F10 下面另有处理
             if (e == .key and e.key.pressed) {
                 const n = @intFromEnum(e.key.key);

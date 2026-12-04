@@ -213,8 +213,12 @@ pub const Input = struct {
     function_key: u8 = 0,
     /// 窗口是活动窗口（有键盘焦点、没有最小化）：通知在窗口切到后台时暂停计时（同网页 document.hidden）
     window_active: bool = true,
-    /// 这一帧按的带 Ctrl / Alt 的字母、数字键（快捷键：命令面板的 Ctrl+K），用 `Core.hotkey` 问
+    /// 这一帧按的快捷键（带 Ctrl / Alt 的字母、数字、空格，F1～F24、Delete、Insert；见 Hotkey），用 `Core.hotkey` 问
     hotkeys: []const Hotkey = &.{},
+    /// 焦点在可编辑的文字上（输入框、文本框、代码编辑器）：命令的快捷键默认不在这里触发（同对面 useHotkeys 的 inInputs = false）
+    focus_in_text: bool = false,
+    /// 按了快捷键的帧：焦点节点连同祖先的 id（上一帧的树），用 `Core.focusWithin` 问；没有快捷键的帧是空的
+    focus_path: []const u64 = &.{},
     /// 同一目标上的指针连击次数（1 单击、2 双击、3 三击；键盘和读屏激活是 0）：输入框双击选词、三击全选
     click_count: u8 = 1,
     scroll: f32 = 0,
@@ -277,17 +281,109 @@ pub const Input = struct {
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
 
-/// 快捷键：key 是大写字母、数字或空格（ASCII），0 是没有
+/// 快捷键：key 是大写字母、数字、空格（ASCII），或 0x80 起的功能键（`Hotkey.f(n)`、`delete`、`insert`）；0 是没有。
+/// 宿主交来的（Input.hotkeys）：带 Ctrl / Alt 的字母、数字、空格，以及任何修饰下的 F1～F24、Delete、Insert（不带修饰的字母是打字，不进来）。
+/// 字母、数字按物理键位（和键盘布局无关）。写法和显示同 vue-tsx-pro 的 hotkeys（Windows 上 Mod 就是 Ctrl）：
+///
+///   const save = ui.Hotkey.parse("Ctrl+S");            // 写错编译期报错；配置文件里的用 tryParse
+///   g.core.fmt("{f}", .{save})                         // "Ctrl+S"（菜单、Kbd 显示用）
 pub const Hotkey = struct {
     key: u8 = 0,
     ctrl: bool = false,
     shift: bool = false,
     alt: bool = false,
 
+    /// F1～F24 是 0x80～0x97
+    pub fn f(comptime n: u8) u8 {
+        if (n < 1 or n > 24) @compileError("F1..F24");
+        return 0x7F + n;
+    }
+    pub const delete: u8 = 0x98;
+    pub const insert: u8 = 0x99;
+
     pub fn eql(a: Hotkey, b: Hotkey) bool {
         return a.key == b.key and a.ctrl == b.ctrl and a.shift == b.shift and a.alt == b.alt;
     }
+
+    /// "Ctrl+Shift+K"、"F5"、"Alt+1"、"Ctrl+Delete"、"Ctrl+Space"：修饰键 Ctrl（Mod 同它）、Shift、Alt 用 + 连，不分大小写；
+    /// 不认识的键或重复的修饰键是 null
+    pub fn tryParse(s: []const u8) ?Hotkey {
+        var h: Hotkey = .{};
+        var it = std.mem.splitScalar(u8, s, '+');
+        while (it.next()) |raw| {
+            const part = std.mem.trim(u8, raw, " ");
+            if (it.peek() != null) {
+                const m = if (std.ascii.eqlIgnoreCase(part, "ctrl") or std.ascii.eqlIgnoreCase(part, "mod")) &h.ctrl else if (std.ascii.eqlIgnoreCase(part, "shift")) &h.shift else if (std.ascii.eqlIgnoreCase(part, "alt")) &h.alt else return null;
+                if (m.*) return null;
+                m.* = true;
+                continue;
+            }
+            h.key = keyOf(part) orelse return null;
+        }
+        return if (h.key == 0) null else h;
+    }
+
+    /// 同 tryParse，写错时编译期报错
+    pub fn parse(comptime s: []const u8) Hotkey {
+        return comptime tryParse(s) orelse @compileError("bad hotkey: " ++ s);
+    }
+
+    fn keyOf(name: []const u8) ?u8 {
+        if (name.len == 0) return null;
+        if (name.len == 1) {
+            const c = std.ascii.toUpper(name[0]);
+            return if (std.ascii.isAlphanumeric(c)) c else null;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "space")) return ' ';
+        if (std.ascii.eqlIgnoreCase(name, "delete") or std.ascii.eqlIgnoreCase(name, "del")) return delete;
+        if (std.ascii.eqlIgnoreCase(name, "insert") or std.ascii.eqlIgnoreCase(name, "ins")) return insert;
+        if ((name[0] == 'F' or name[0] == 'f') and name.len <= 3) {
+            const n = std.fmt.parseInt(u8, name[1..], 10) catch return null;
+            return if (n >= 1 and n <= 24) 0x7F + n else null;
+        }
+        return null;
+    }
+
+    /// 显示的键名：字母数字原样、Space、Delete、Insert、F5
+    fn keyName(key: u8, buf: *[4]u8) []const u8 {
+        return switch (key) {
+            ' ' => "Space",
+            delete => "Delete",
+            insert => "Insert",
+            0x80...0x97 => std.mem.print(buf, "F{d}", .{key - 0x7F}) catch unreachable,
+            else => blk: {
+                buf[0] = key;
+                break :blk buf[0..1];
+            },
+        };
+    }
+
+    /// 显示文字（同对面 Windows 上的写法）：Ctrl+Alt+Shift+K、F5、Ctrl+Delete；用 `{f}` 写
+    pub fn format(h: Hotkey, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (h.key == 0) return;
+        if (h.ctrl) try w.writeAll("Ctrl+");
+        if (h.alt) try w.writeAll("Alt+");
+        if (h.shift) try w.writeAll("Shift+");
+        var buf: [4]u8 = undefined;
+        try w.writeAll(keyName(h.key, &buf));
+    }
 };
+
+test "快捷键：解析修饰键和功能键、不认识的是 null、显示文字同对面 Windows 的写法" {
+    const t = std.testing;
+    try t.expectEqual(Hotkey{ .key = 'K', .ctrl = true, .shift = true }, Hotkey.parse("Mod+Shift+k"));
+    try t.expectEqual(Hotkey{ .key = Hotkey.f(5) }, Hotkey.parse("F5"));
+    try t.expectEqual(Hotkey{ .key = Hotkey.delete, .ctrl = true }, Hotkey.parse("ctrl + delete"));
+    try t.expectEqual(Hotkey{ .key = ' ', .ctrl = true }, Hotkey.parse("Ctrl+Space"));
+    try t.expect(Hotkey.tryParse("Ctrl+Ctrl+K") == null);
+    try t.expect(Hotkey.tryParse("Hyper+K") == null);
+    try t.expect(Hotkey.tryParse("F25") == null);
+    try t.expect(Hotkey.tryParse("Ctrl+") == null);
+    var buf: [32]u8 = undefined;
+    try t.expectEqualStrings("Ctrl+Alt+Shift+K", try std.mem.print(&buf, "{f}", .{Hotkey.parse("Shift+Alt+Ctrl+K")}));
+    try t.expectEqualStrings("Shift+F10", try std.mem.print(&buf, "{f}", .{Hotkey.parse("Shift+F10")}));
+    try t.expectEqualStrings("Ctrl+Space", try std.mem.print(&buf, "{f}", .{Hotkey.parse("Ctrl+Space")}));
+}
 
 pub const Response = struct {
     id: u64,
@@ -783,6 +879,12 @@ pub const Core = struct {
             if (k > top and n.depth <= nodes[top].depth) break;
             if (n.props.input.follow_parent == .on and n.parent != no_parent and nodes[n.parent].flags.hovered) n.flags.hovered = true;
         }
+    }
+
+    /// 按了快捷键的这一帧，焦点在这个节点或它的子树里（按上一帧的树，节点这一帧还没建也能问）：命令表的局部快捷键
+    pub fn focusWithin(ui: *const Core, id: u64) bool {
+        for (ui.input.focus_path) |p| if (p == id) return true;
+        return false;
     }
 
     /// 指针在这个节点（这一帧已经建了的，按 id 找）或它的子树上：见 `El.hoverWithin`。刚关上的组件拿返回值的 id 问
