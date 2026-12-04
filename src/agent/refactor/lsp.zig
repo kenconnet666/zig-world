@@ -709,6 +709,34 @@ pub const Servers = struct {
         return server;
     }
 
+    /// 已经开着的（不起新的、不等锁）：类型提示这种顺带的请求不该为等启动卡住
+    pub fn running(s: *Servers, a: Allocator, lang: Lang, p: []const u8) ?*Server {
+        var why: []const u8 = "";
+        const launch = locate(a, s.io, lang, p, &why) orelse return null;
+        if (!s.lock.tryLock()) return null;
+        defer s.lock.unlock(s.io);
+        for (s.list.items) |x| if (x.lang == lang and std.ascii.eqlIgnoreCase(x.root, launch.root) and x.alive()) return x;
+        return null;
+    }
+
+    /// 在后台把语言服务器起起来，下次要用时就有
+    pub fn warmUp(s: *Servers, lang: Lang, p: []const u8) void {
+        const copy = s.gpa.dupe(u8, p) catch return;
+        const th = std.Thread.spawn(.{}, warmThread, .{ s, lang, copy }) catch {
+            s.gpa.free(copy);
+            return;
+        };
+        th.detach();
+    }
+
+    fn warmThread(s: *Servers, lang: Lang, p: []const u8) void {
+        defer s.gpa.free(p);
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        var why: []const u8 = "";
+        if (s.get(arena.allocator(), lang, p, &why)) |server| server.syncDisk();
+    }
+
     /// mat_info 用
     pub fn summary(s: *Servers, a: Allocator) []const []const u8 {
         s.lock.lockUncancelable(s.io);

@@ -1,10 +1,11 @@
 //! read_many：一次调用读多个文件的多个片段（行号从 1 起、两端包含），或文件末尾几行；一个文件出错不影响其余的。
-//! 输出格式同 Rust 版 mat 的 files/read.rs（`== 路径 第 a–b 行（共 N 行，LF）`，每行 `行号│内容`）。类型提示（hints）
-//! 要语言服务器，留到阶段 5（refactor 走 lsp 包）再接。
+//! 输出格式同 Rust 版 mat 的 files/read.rs（`== 路径 第 a–b 行（共 N 行，LF）`，每行 `行号│内容`）。
+//! hints：向语言服务器要类型提示插进源码（refactor/hints.zig），拿不到就说原因、照常给源码。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tool = @import("../tool.zig");
 const text_mod = @import("text.zig");
+const hints_mod = @import("../refactor/hints.zig");
 
 pub const File = struct {
     path: []const u8,
@@ -53,8 +54,10 @@ pub const File = struct {
 pub const Args = struct {
     files: []const File,
     max_lines: ?u32 = null,
+    hints: bool = false,
 
     pub const docs = .{
+        .hints = "Show the language server's inlay hints inline as ⟨…⟩: inferred types and parameter names (TS/JS, Rust, Zig). The server starts in the background on first use, so the first read may come without hints.",
         .files = "Files to read (1–50). Each can give a line range or tail; without them the whole file (up to max_lines). An item can also be just a path string, with an optional :line or :start-end suffix.",
         .max_lines = "Max lines per file when no range is given (default 400).",
     };
@@ -98,10 +101,22 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
             start = @max(f.start orelse 1, 1);
             end = @min(f.end orelse (start + max_lines - 1), total);
         }
-        const notes = try a.print("共 {d} 行，{s}{s}", .{ total, file.eol.name(), if (file.bom) "，UTF-8 BOM" else "" });
+        var notes = try a.print("共 {d} 行，{s}{s}", .{ total, file.eol.name(), if (file.bom) "，UTF-8 BOM" else "" });
         if (start > total) {
             try out.print(a, "== {s}（{s}）：第 {d} 行超出文件末尾\n", .{ shown, notes, start });
             continue;
+        }
+        // 类型提示：要了才问语言服务器，拿不到就说原因、照常给源码
+        var hint_map: hints_mod.Map = .empty;
+        if (args.hints) {
+            var hwhy: []const u8 = "";
+            if (hints_mod.inlayHints(ctx, path, start, end, &hwhy)) |m| {
+                hint_map = m;
+                var n: usize = 0;
+                var vit = m.valueIterator();
+                while (vit.next()) |v| n += v.items.len;
+                notes = try a.print("{s}，类型提示 {d} 个（⟨…⟩）", .{ notes, n });
+            } else notes = try a.print("{s}，没有类型提示：{s}", .{ notes, hwhy });
         }
         try out.print(a, "== {s} 第 {d}–{d} 行（{s}）\n", .{ shown, start, end, notes });
         var buf: [16]u8 = undefined;
@@ -111,7 +126,8 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         while (i <= end) : (i += 1) {
             const num = std.mem.print(&buf, "{d}", .{i}) catch unreachable;
             for (0..width - num.len) |_| try out.append(a, ' ');
-            try out.print(a, "{s}│{s}\n", .{ num, lines.items[i - 1] });
+            const line = if (hint_map.get(i)) |h| try hints_mod.insertHints(a, lines.items[i - 1], h.items) else lines.items[i - 1];
+            try out.print(a, "{s}│{s}\n", .{ num, line });
         }
         if (end < total and f.end == null and f.tail == null) try out.print(a, "……后面还有 {d} 行（给 start/end 接着读）\n", .{total - end});
     }

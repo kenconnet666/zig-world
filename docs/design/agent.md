@@ -70,7 +70,8 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     给它加了按 futex 等新消息的 waitMessage；一个服务器的请求排队）、`edit.zig` WorkspaceEdit 的计算和写入（UTF-16 位置、
     保留 CRLF / BOM、文件操作的顺序、预览）、`zig_imports.zig`（挪 Zig 文件时改相对 @import）、`refactor.zig`
     （rename / move / actions / source / ssr）。zls 打开文件后要等它加载构建配置（$/progress），不然跨文件的引用查不到。
-  - [ ] TS 专用的 move_symbol / safe_delete / unused（Rust 版 declarations.rs）、read_many 的类型提示（hints）。
+  - [x] read_many 的类型提示（`refactor/hints.zig`；服务器没开着就后台起，这次先不给）。
+  - [ ] TS 专用的 move_symbol / safe_delete / unused（Rust 版 declarations.rs）。
   - [x] debug_*（`src/agent/debug/`）：`session.zig` CodeLLDB 的 DAP 会话（TCP 复用 rpc.Transport，一个线程取事件和输出，
     工具调用的请求同步等答复）、`view.zig`（状态、折叠库帧的调用栈、源码、变量、新输出）、`debug.zig`（七个工具；Zig 先用
     zig_toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，
