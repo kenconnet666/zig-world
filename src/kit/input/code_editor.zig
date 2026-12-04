@@ -19,7 +19,7 @@
 //! 和 vue-tsx-pro 的不同：没有 CodeMirror，编辑和高亮自己做、同步出结果；Tab 移焦点、不缩进（内核的 Tab 走焦点，
 //! 同 CodeMirror 按 Esc 之后的 tab-focus 模式）；句柄的 goTo / undo / redo 在下一帧生效（这一帧的节点借着文字）。
 //! 未做（记下）：折叠（折叠栏只占位）、括号匹配和自动闭合、自动补全、搜索面板、选中词的同名高亮、跨行选区在行尾不画换行符的底色、
-//! ↑↓ 的列按码点数算（中文占两列时会偏）、横向滚动条在可见行的底下（只建可见行，列宽按可见行算）、输入法预编辑、JSX 标签和属性的颜色。
+//! ↑↓ 的列按码点数算（中文占两列时会偏）、横向的滚动范围按可见行的最宽行算（只建可见行）、输入法预编辑、JSX 标签和属性的颜色。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -92,16 +92,18 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             break :blk d;
         },
         .body = .{
-            .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .overflow = .scroll_y },
+            .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .overflow = .scroll },
             .input = .{ .focusable = .on, .cursor = .text },
             .a11y = .{ .role = .textbox },
             .look = .{ .scrollbar = .hover },
         },
-        .content = .{ .layout = .{ .direction = .row, .align_items = .start, .shrink = .off } },
-        .gutter = .{ .layout = .{ .direction = .column, .shrink = .off }, .look = .{ .foreground = .code_comment }, .raw = .{ .padding_right_em = fold_em } },
+        // 至少滚动区宽、长行超出时按内容宽（同 CodeMirror 的 max-content）：行号栏粘在左边时不会被它带走
+        .content = .{ .layout = .{ .direction = .row, .align_items = .start, .shrink = .off, .align_self = .start, .min_width = .fill } },
+        // 行号栏横向滚动时粘在起始边（同 CodeMirror），不透明的底：代码从它下面过去
+        .gutter = .{ .layout = .{ .direction = .column, .shrink = .off }, .look = .{ .foreground = .code_comment, .background = .surface }, .raw = .{ .padding_right_em = fold_em, .sticky_left = true } },
         // 行高 1.5 加上下各 0.05em 是 1.6（同对面）
         .number = .{ .text = .{ .@"align" = .end }, .raw = .{ .min_width_px = 20, .padding_px = .{ 0, 3, 0, 5 }, .padding_y_em = 0.05 } },
-        .code = .{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .overflow = .scroll_x }, .look = .{ .scrollbar = .hover } },
+        .code = .{ .layout = .{ .direction = .column, .grow = .on, .shrink = .off } },
         .line = .{ .raw = .{ .padding_px = .{ 0, 2, 0, 6 }, .padding_y_em = 0.05 } },
     },
     .variants = .{
@@ -128,7 +130,7 @@ pub const State = struct {
     active_at: f64 = 0,
     focused: bool = false,
     body: u64 = 0,
-    code: u64 = 0,
+    gutter: u64 = 0,
     /// 上一帧建了的行：第一行的序号和每行叶子的 id（点击按 x 定位、横向滚到光标处用）
     first: usize = 0,
     line_ids: std.ArrayList(u64) = .empty,
@@ -397,13 +399,16 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.reveal = .none;
         s.reveal_x = true;
     };
-    if (s.reveal_x and s.reveal == .none and s.code != 0) {
+    if (s.reveal_x and s.reveal == .none and s.body != 0) {
         const visible = caret_line >= s.first and caret_line - s.first < s.line_ids.items.len;
         const cr = if (visible) g.core.caretRect(s.line_ids.items[caret_line - s.first], s.edit.caret - starts[caret_line]) else null;
         if (cr) |c| {
-            if (g.core.lastRect(s.code)) |box| {
+            // 看得见的代码区：滚动区去掉粘在左边的行号栏
+            if (g.core.lastRect(s.body)) |box| {
+                const gutter_w = if (s.gutter != 0) (if (g.core.lastRect(s.gutter)) |r| r[2] else 0) else 0;
+                const left = box[0] + gutter_w;
                 const pad = 8 * scale;
-                if (c[0] < box[0] + pad) g.core.scrollBy(s.code, c[0] - box[0] - pad, 0) else if (c[0] > box[0] + box[2] - pad) g.core.scrollBy(s.code, c[0] - (box[0] + box[2] - pad), 0);
+                if (c[0] < left + pad) g.core.scrollBy(s.body, c[0] - left - pad, 0) else if (c[0] > box[0] + box[2] - pad) g.core.scrollBy(s.body, c[0] - (box[0] + box[2] - pad), 0);
             }
             s.reveal_x = false;
         } else g.core.wakeAt(now);
@@ -432,10 +437,12 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     const fl: f32 = @floatFromInt(first);
     const rest: f32 = @floatFromInt(count - stop);
     content.patchRoot(&.{ .raw = .{ .padding_px = .{ pad_y + fl * lh, 0, pad_y + rest * lh, 0 } } });
+    s.gutter = 0;
     if (m.line_numbers orelse true) {
         _ = g.core.key(0x6077);
         const gutter = el.child(.gutter, "");
         defer gutter.close();
+        s.gutter = gutter.id();
         // 行号按最大的位数左补空格（等宽）：滚动时栏宽不跟着可见行变
         const digits = std.fmt.count("{d}", .{count});
         for (first..stop) |i| {
@@ -451,7 +458,6 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         _ = g.core.key(0xC0DE);
         const code = el.child(.code, "");
         defer code.close();
-        s.code = code.id();
         s.first = first;
         s.line_ids.clearRetainingCapacity();
         const lo = s.edit.start();
@@ -624,6 +630,44 @@ test "代码编辑器：行号、当前行底色、按语言分段上色；只�
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try testing.expectEqualStrings("function total(items: Item[]) {\n  return 0;\n}", d.text.items);
+}
+
+test "代码编辑器：长行横向滚动时行号栏粘在左边、代码从它下面过去；光标到行尾时横向滚过去" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.codeEditor("代码", &d.text, .{ .lang = .plain, .height_px = 120, .raw = .{ .width_px = 300 } });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    // 横向滚到光标处按上一帧画出来的字符位置：每帧都画
+    var canvas: ui.Canvas = .init(testing.allocator);
+    defer canvas.deinit();
+    try d.text.appendSlice(testing.allocator, "short\n0123456789abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400, .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    try h.frame();
+    try h.frame();
+    const body = try h.get(.{ .component = "code_editor", .part = "body" });
+    const gutter0 = try h.get(.{ .component = "code_editor", .part = "gutter" });
+    // 点第二行、End：光标到行尾，滚动区横向滚过去
+    // 点在行的开头附近（长行的中心在视口外面）
+    const l0 = try h.get(.{ .component = "code_editor", .part = "line", .nth = 1 });
+    h.pointer.x = l0.box.x + 20;
+    h.pointer.y = l0.box.y + l0.box.h / 2;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try h.press(.end);
+    for (0..3) |_| try h.frame();
+    try testing.expect(g.core.scrollOffset(body.id())[0] > 0);
+    const gutter = try h.get(.{ .component = "code_editor", .part = "gutter" });
+    try testing.expectApproxEqAbs(gutter0.box.x, gutter.box.x, 0.5);
+    const line = try h.get(.{ .component = "code_editor", .part = "line", .nth = 1 });
+    try testing.expect(line.box.x < gutter.box.x);
 }
 
 test "代码编辑器：一万行只建可见的几十行；goTo 把光标移过去、滚到中间、聚焦；只读打字不改" {
