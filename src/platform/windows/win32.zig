@@ -305,6 +305,22 @@ pub fn hwndNoTopmost() HWND {
     return @ptrFromInt(@as(usize, @bitCast(@as(isize, -2))));
 }
 
+// ─── 指针锁定：原始输入（相对移动）和把光标关在一点 ───
+pub const WM_INPUT: UINT = 0x00FF;
+pub const RID_INPUT: UINT = 0x10000003;
+pub const RIM_TYPEMOUSE: u32 = 0;
+pub const RIDEV_REMOVE: u32 = 0x00000001;
+pub const MOUSE_MOVE_ABSOLUTE: u16 = 0x01;
+pub const RAWINPUTDEVICE = extern struct { usUsagePage: u16, usUsage: u16, dwFlags: u32, hwndTarget: ?HWND };
+pub const RAWINPUTHEADER = extern struct { dwType: u32, dwSize: u32, hDevice: ?HANDLE, wParam: WPARAM };
+/// usFlags 后面的联合有 ULONG，按 4 字节对齐（先补 2 字节）；共 24 字节
+pub const RAWMOUSE = extern struct { usFlags: u16, _pad: u16 = 0, usButtonFlags: u16, usButtonData: u16, ulRawButtons: u32, lLastX: i32, lLastY: i32, ulExtraInformation: u32 };
+pub const RAWINPUT = extern struct { header: RAWINPUTHEADER, mouse: RAWMOUSE };
+pub extern "user32" fn RegisterRawInputDevices(devices: [*]const RAWINPUTDEVICE, count: UINT, size: UINT) callconv(.winapi) BOOL;
+pub extern "user32" fn GetRawInputData(input: ?HANDLE, command: UINT, data: ?*anyopaque, size: *UINT, header_size: UINT) callconv(.winapi) UINT;
+pub extern "user32" fn ClipCursor(rect: ?*const RECT) callconv(.winapi) BOOL;
+pub extern "user32" fn GetCursorPos(point: *POINT) callconv(.winapi) BOOL;
+
 pub const WM_NULL: UINT = 0x0000;
 pub const WM_CREATE: UINT = 0x0001;
 pub const WM_DESTROY: UINT = 0x0002;

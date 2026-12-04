@@ -207,6 +207,10 @@ pub const Event = union(enum) {
     moved: [2]i32,
     focused: bool,
     pointer_moved: [2]f32,
+    /// 指针锁定中的相对移动（设备的原始计数，和光标加速无关）：见 Window.setPointerLock
+    pointer_delta: [2]f32,
+    /// 窗口失去焦点、系统收回了指针锁定
+    pointer_lock_lost,
     pointer_left,
     pointer_button: struct { button: PointerButton, pressed: bool, x: f32, y: f32 },
     scroll: ScrollDelta,

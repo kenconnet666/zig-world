@@ -79,6 +79,7 @@ const Command = union(enum) {
     /// 链接在命令文字缓冲里的起点和长度（已经查过）
     open_url: [2]u32,
     set_cursor: root.Cursor,
+    set_pointer_lock: bool,
     set_ime_area: root.PhysicalRect,
     set_ime_enabled: bool,
     set_visible: bool,
@@ -184,6 +185,8 @@ pub const Window = struct {
         /// 保存对话框开着（一次只开一个，关了再开队里的下一个）
         in_file_dialog: bool = false,
         pinch: @import("gesture.zig").Pinch = .{},
+        /// 指针锁定中（原始输入已登记、光标关在一点、藏起来）
+        pointer_locked: bool = false,
         /// 宽字符转 UTF-8 的临时缓冲
         utf16: std.ArrayList(u16) = .empty,
     };
@@ -344,6 +347,11 @@ pub const Window = struct {
     pub fn setCursor(self: *Window, c: root.Cursor) void {
         self.send(.{ .set_cursor = c });
     }
+    /// 指针锁定（视口里拖动转视角）：光标藏起来、关在锁定时的位置，移动以 pointer_delta（原始输入的相对量）送来；
+    /// 窗口失去焦点时自动解除并发 pointer_lock_lost
+    pub fn setPointerLock(self: *Window, on: bool) void {
+        self.send(.{ .set_pointer_lock = on });
+    }
     /// 输入法的组字框和候选框跟着这个区域（光标所在那一行）
     pub fn setImeArea(self: *Window, area: root.PhysicalRect) void {
         self.send(.{ .set_ime_area = area });
@@ -403,6 +411,22 @@ pub const Window = struct {
         self.chrome_drag.appendSlice(self.gpa, chrome.drag) catch {};
         self.chrome_maximize = chrome.maximize_button;
     }
+    /// 窗口线程：登记 / 注销鼠标的原始输入，把光标关在现在的位置（1×1 的裁剪框）并藏起来；解除时放开、显示
+    fn pointerLock(self: *Window, hwnd: win.HWND, on: bool) void {
+        if (on == self.t.pointer_locked) return;
+        const device: win.RAWINPUTDEVICE = .{ .usUsagePage = 0x01, .usUsage = 0x02, .dwFlags = if (on) 0 else win.RIDEV_REMOVE, .hwndTarget = if (on) hwnd else null };
+        if (win.RegisterRawInputDevices(@ptrCast(&device), 1, @sizeOf(win.RAWINPUTDEVICE)) == 0 and on) return;
+        self.t.pointer_locked = on;
+        if (on) {
+            var p: win.POINT = undefined;
+            if (win.GetCursorPos(&p) != 0) _ = win.ClipCursor(&.{ .left = p.x, .top = p.y, .right = p.x + 1, .bottom = p.y + 1 });
+            _ = win.SetCursor(null);
+        } else {
+            _ = win.ClipCursor(null);
+            _ = win.SetCursor(loadCursor(self.t.cursor, self.dpi.load(.acquire)));
+        }
+    }
+
     /// 读剪贴板里的文字（UTF-8，换行是 `\n`），调用方用 gpa 释放。哪个线程调都行
     pub fn clipboardGet(self: *Window, gpa: Allocator) root.ClipboardError![]u8 {
         return clipboard.get(gpa, self.hwndPtr());
@@ -731,10 +755,27 @@ pub const Window = struct {
                 return 0;
             },
             win.WM_KILLFOCUS => {
+                if (self.t.pointer_locked) {
+                    self.pointerLock(hwnd, false);
+                    self.emit(.pointer_lock_lost);
+                }
                 self.emit(.{ .focused = false });
                 return 0;
             },
+            win.WM_INPUT => {
+                // 锁定时的相对移动（绝对坐标的设备，远程桌面、触控板的绝对模式不算）
+                var data: win.RAWINPUT = undefined;
+                var len: win.UINT = @sizeOf(win.RAWINPUT);
+                if (self.t.pointer_locked and win.GetRawInputData(@ptrFromInt(@as(usize, @bitCast(lparam))), win.RID_INPUT, &data, &len, @sizeOf(win.RAWINPUTHEADER)) != std.math.maxInt(win.UINT) and
+                    data.header.dwType == win.RIM_TYPEMOUSE and data.mouse.usFlags & win.MOUSE_MOVE_ABSOLUTE == 0 and (data.mouse.lLastX != 0 or data.mouse.lLastY != 0))
+                    self.emit(.{ .pointer_delta = .{ @floatFromInt(data.mouse.lLastX), @floatFromInt(data.mouse.lLastY) } });
+                return win.DefWindowProcW(hwnd, msg, wparam, lparam);
+            },
             win.WM_SETCURSOR => {
+                if (win.loword(lparam) == win.HTCLIENT and self.t.pointer_locked) {
+                    _ = win.SetCursor(null);
+                    return 1;
+                }
                 if (win.loword(lparam) == win.HTCLIENT) {
                     _ = win.SetCursor(loadCursor(self.t.cursor, self.dpi.load(.acquire)));
                     return 1;
@@ -834,8 +875,9 @@ pub const Window = struct {
             .open_url => |r| if (!shell.openUrl(self.gpa, hwnd, self.t.run_text.items[r[0]..][0..r[1]])) self.emit(.open_url_failed),
             .set_cursor => |cur| {
                 self.t.cursor = cur;
-                _ = win.SetCursor(loadCursor(cur, self.dpi.load(.acquire)));
+                if (!self.t.pointer_locked) _ = win.SetCursor(loadCursor(cur, self.dpi.load(.acquire)));
             },
+            .set_pointer_lock => |on| self.pointerLock(hwnd, on),
             .set_ime_area => |a| {
                 self.t.ime_area = a;
                 placeImeWindows(hwnd, a);
