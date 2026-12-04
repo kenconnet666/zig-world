@@ -8,6 +8,7 @@ pub fn render(g: *kit.Gui) void {
         .{ "← / →", "挪位置（step，按住 Shift 十倍）" },
         .{ "Home / End", "挪到两端" },
         .{ "Delete / Backspace", "删掉这个色标（至少留一个）" },
+        .{ "Insert", "在这个和下一个色标中间加一个" },
     });
     site.apiHeading(g);
     site.propsTable(g, kit.gradient_field, "GradientField");

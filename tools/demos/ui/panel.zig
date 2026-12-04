@@ -75,6 +75,7 @@ const pages = struct {
     const log_view = @import("pages/log_view/root.zig");
     const asset_grid = @import("pages/asset_grid/root.zig");
     const gradient_field = @import("pages/gradient_field/root.zig");
+    const curve_field = @import("pages/curve_field/root.zig");
     const track_timeline = @import("pages/track_timeline/root.zig");
     const workbench = @import("pages/workbench/root.zig");
     const bar_chart = @import("pages/bar_chart/root.zig");
@@ -89,7 +90,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, histogram_chart, timeline_chart, flame_chart, code_editor, code };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -153,7 +154,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .json_viewer = .{ .title = "JsonViewer JSON 查看器", .group = .display, .desc = "看接口返回、日志、配置、导入的原始数据：展开收起的键值树，值按类型着色，可以搜索，选中一项复制它的值与路径。", .vue = "/components/json-viewer" },
     .bar_chart = .{ .title = "BarChart 柱状图", .group = .charts, .desc = "比较各类目的数值：分组或堆叠，竖向或横向。自己画，颜色、字体、提示框都跟随主题，没有第三方依赖。", .vue = "/components/bar-chart" },
     .line_chart = .{ .title = "LineChart 折线图", .group = .charts, .desc = "看数值随时间的变化趋势：直线、平滑或阶梯，可带数据点。自己画，跟随主题，没有第三方依赖。", .vue = "/components/line-chart" },
-    .area_chart = .{ .title = "AreaChart 面积图", .group = .charts, .desc = "看总量的趋势与构成：各系列重叠半透明，或依次叠起、按占比叠满。", .vue = "/components/area-chart" },
+    .area_chart = .{ .title = "AreaChart 面积图", .group = .charts, .desc = "折线下面填上颜色：看总量随时间的变化，堆叠时还能看出构成。自己画，跟随主题，没有第三方依赖。", .vue = "/components/area-chart" },
     .combo_chart = .{ .title = "ComboChart 组合图", .group = .charts, .desc = "同一组类目上既有柱又有线（金额与比率、数量与单价）；单位不同的系列画在右侧的第二数值轴上，两条轴的刻度对齐。", .vue = "/components/combo-chart" },
     .flame_chart = .{ .title = "FlameChart 火焰图", .group = .charts, .desc = "一帧里 CPU / GPU 各段计时的嵌套时间条：按泳道分块、按深度一行，滚轮缩放、拖动平移，悬停看耗时与自身耗时。" },
     .timeline_chart = .{ .title = "TimelineChart 时间条图", .group = .charts, .desc = "甘特图式的时间条：每行一个任务，横轴是时间；计划画成浅色轨道、实际画在上面，标出今天与里程碑。", .vue = "/components/timeline-chart" },
@@ -161,6 +162,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .workbench = .{ .title = "Workbench 工作台", .group = .patterns, .desc = "IDE 式的整页骨架：中间是主内容，四周停着工具窗口，两侧竖条上的图标显示、收起它们，拖到别的边挪窗口，也能浮动。主内容在开关工具窗口时不重建。", .vue = "/components/workbench" },
     .track_timeline = .{ .title = "TrackTimeline 轨道时间轴", .group = .input, .desc = "剪辑、动画、过场编辑的时间轴：左边轨道名，右边时间尺和每条轨道上的关键帧、片段、标记，一根播放头；拖着定位、改关键帧的时刻，按帧吸附。", .vue = "/components/track-timeline" },
     .code_editor = .{ .title = "CodeEditor 代码编辑器", .group = .input, .desc = "写代码、改配置：行号、语法高亮、当前行底色、撤销重做，外壳同输入框，颜色和字体跟着主题；只建看得见的行。", .vue = "/components/code-editor" },
+    .curve_field = .{ .title = "CurveField 曲线", .group = .input, .desc = "拖动关键帧编辑一条曲线：粒子随寿命的变化、缓动、包络。折线、平滑（单调三次）、阶梯三种插值，Curve.evaluate 按同样的规则取值。", .vue = "/components/curve-field" },
     .gradient_field = .{ .title = "GradientField 渐变", .group = .input, .desc = "编辑一条颜色渐变：拖动色标、双击加色标、选中的改颜色（带透明度）和位置。Gradient.sample 取某一点的颜色。", .vue = "/components/gradient-field" },
     .asset_grid = .{ .title = "AssetGrid 资源网格", .group = .display, .desc = "缩略图加名字的方格：材质、贴图、模型这类资源的浏览。上万项只建看得见的行，缩略图没来时是扫光占位；多选、键盘二维移动、双击打开。" },
     .log_view = .{ .title = "LogView 日志查看器", .group = .display, .desc = "运行日志、构建输出、服务端的日志流：十万行也只建看得见的行，按级别过滤、搜索高亮、按行选中复制，停在底部时跟随最新。" },
@@ -381,6 +383,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .log_view => pages.log_view.render(g),
             .asset_grid => pages.asset_grid.render(g),
             .gradient_field => pages.gradient_field.render(g),
+            .curve_field => pages.curve_field.render(g),
             .track_timeline => pages.track_timeline.render(g),
             .workbench => pages.workbench.render(g),
             .bar_chart => pages.bar_chart.render(g),

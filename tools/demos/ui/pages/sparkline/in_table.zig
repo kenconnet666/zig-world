@@ -20,7 +20,7 @@ pub fn demo(g: *kit.Gui) void {
         _ = g.core.key(@as(u64, i));
         cell(g, p.code, .start);
         cell(g, p.name, .start);
-        cell(g, g.fmt("{d:.1}", .{p.prices[p.prices.len - 1].?}), .end);
+        cell(g, kit.number_field.display(g.core.arena(), p.prices[p.prices.len - 1].?, .{ .decimals = 1, .min_decimals = 1 }), .end);
         const c = g.tableCell(.{ .layout = .{ .align_items = .stretch }, .raw = .{ .width_px = 160 } });
         defer c.end();
         var first: f64 = 0;
