@@ -1,5 +1,5 @@
 // 编辑：draggable 拖动节点（选中的一起拖），snap 吸附 20px 的网格，和别的节点对齐时画对齐线，拖到视口边上自动平移，Esc 取消；
-// 松开后 result.moved 给出新位置，位置由自己的状态保存。
+// 松开后 result.moved 给出新位置，位置由自己的状态保存。右下角是小地图：按或拖它把视口移过去。
 // 聚焦的节点按方向键挪一格（Shift 五格）。没给折线的连线跟着节点重画
 const std = @import("std");
 const kit = @import("kit");
@@ -36,6 +36,7 @@ pub fn demo(g: *kit.Gui) void {
         defer d.end();
         while (d.next()) |n| g.diagramNode(.{ .title = s.nodes[n.index].label, .tone = if (n.index == 0) .accent else .neutral });
         d.controls(.{});
+        d.minimap(.{});
         for (d.result.moved) |mv| for (&s.nodes) |*n| if (n.id == mv.id) {
             n.x = mv.x;
             n.y = mv.y;

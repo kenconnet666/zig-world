@@ -25,7 +25,9 @@
 //!
 //! 和 vue-tsx-pro 的不同：节点和连线的标识是 u64（对面是字符串）；节点内容写在 next() 的作用域里（对面是渲染函数）；
 //! 视口状态由调用方存（State，对面是 useDiagram 的控制器）；选择在 State 里。
-//! 未做（记下）：连线与改接（connectable）、正交和贝塞尔路由、有名字的端口、小地图、泳道、
+//! - 小地图（`d.minimap(.{})`）：整张图的缩略和视口的框，按或拖把视口移过去。
+//!
+//! 未做（记下）：连线与改接（connectable）、正交和贝塞尔路由、有名字的端口、泳道、
 //! 按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出。
 const std = @import("std");
 const ui = @import("ui");
@@ -51,6 +53,12 @@ pub const Part = enum {
     marquee,
     /// 拖动时和别的节点对齐的线
     guide,
+    /// 小地图的浮动面板（点或拖把视口移过去）
+    minimap,
+    /// 小地图里的节点方块（一条路径）
+    minimap_nodes,
+    /// 小地图里当前视口的框
+    minimap_viewport,
     /// 浮在最上面、不随视口动的一层（缩放按钮、图例）
     overlay,
     /// 缩放按钮的浮动面板
@@ -149,6 +157,15 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .raw = .{ .left_pct = 0, .top_pct = 0 },
         },
         .overlay = .{ .layout = .{ .position = .absolute, .inset = .{ .all = .none } }, .input = .{ .passthrough = .on } },
+        // 同对面 surfaceStyles.floating：表面色底、细边、圆角 md、阴影 sm；位置在 minimap() 里按 placement 补
+        .minimap = .{
+            .layout = .{ .position = .absolute, .overflow = .clip },
+            .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .md }, .shadow = .sm },
+            .input = .{ .cursor = .pointer },
+            .a11y = .{ .hidden = .on },
+        },
+        .minimap_nodes = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .raw = .{ .left_pct = 0, .top_pct = 0 } },
+        .minimap_viewport = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .raw = .{ .left_pct = 0, .top_pct = 0 } },
         .controls = .{
             .layout = .{ .position = .absolute, .inset = .{ .left = .sm, .bottom = .sm }, .padding = .{ .all = .xxs } },
             .look = .{ .background = .surface_raised, .border = .{ .width = .xxs, .color = .border_muted }, .radius = .{ .all = .md }, .shadow = .md },
@@ -219,6 +236,11 @@ pub const State = struct {
     want_fit: bool = false,
     /// 上一帧世界层和各节点框的 id（按下、焦点按它对）
     world_id: u64 = 0,
+    /// 上一帧小地图的 id 和它的画布→小地图换算（缩放、偏移，逻辑像素）：按在小地图上时把指针换回画布坐标
+    minimap_id: u64 = 0,
+    minimap_map: [3]f32 = .{ 1, 0, 0 },
+    /// 小地图上上一次换算的指针位置（指针不动就不再移：视口动了小地图的范围会跟着变）
+    minimap_pointer: [2]f32 = .{ 0, 0 },
     frames: std.AutoHashMapUnmanaged(u64, u64) = .empty,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
@@ -349,6 +371,74 @@ pub const Diagram = struct {
         if (s.want_fit) g.core.wakeAt(g.input().time);
     }
 
+    /// 小地图（同对面 DiagramMinimap）：整张图的缩略（节点画成强调边框色的小方块，胶囊、圆是全圆角）和当前视口的框（品牌色 1.5、底 6%），
+    /// 按或拖小地图把视口的中心移到那里。只是指针用户的便利：键盘用视口的方向键，读屏不念它。范围把视口也算进去（拖到很远时框也看得见），
+    /// 四周留 4%，等比放进小地图、居中
+    pub fn minimap(d: *Diagram, o: MinimapOptions) void {
+        d.overlay();
+        const g = d.g;
+        const s = d.state;
+        const a = g.core.arena();
+        const in = g.input();
+        const px = g.core.media.scale;
+        // 按下、拖动时（同对面的 pointerdown 和 move）：视口中心移到指针对应的画布点（按上一帧的换算）
+        const moved = in.press_started or in.pointer[0] != s.minimap_pointer[0] or in.pointer[1] != s.minimap_pointer[1];
+        if (s.minimap_id != 0 and in.pressed == s.minimap_id and moved) if (g.core.lastRect(s.minimap_id)) |r| {
+            s.minimap_pointer = in.pointer;
+            const k = s.minimap_map;
+            const mx = (in.pointer[0] - r[0]) / px - 1;
+            const my = (in.pointer[1] - r[1]) / px - 1;
+            const wx = (mx - k[1]) / k[0];
+            const wy = (my - k[2]) / k[0];
+            s.x = d.view[0] / 2 - wx * s.scale;
+            s.y = d.view[1] / 2 - wy * s.scale;
+            g.core.wakeAt(in.time);
+        };
+        const w = o.width orelse 168;
+        const h = o.height orelse 112;
+        // 视口在画布坐标里的范围；范围 = 节点 + 视口，四周留长边的 4%
+        const vis: [4]f32 = .{ -s.x / s.scale, -s.y / s.scale, d.view[0] / s.scale, d.view[1] / s.scale };
+        var lo: Point = .{ vis[0], vis[1] };
+        var hi: Point = .{ vis[0] + vis[2], vis[1] + vis[3] };
+        for (d.shown) |n| {
+            lo = .{ @min(lo[0], n.x), @min(lo[1], n.y) };
+            hi = .{ @max(hi[0], n.x + n.width), @max(hi[1], n.y + n.height) };
+        }
+        const pad = @max(hi[0] - lo[0], hi[1] - lo[1]) * 0.04;
+        const box: [4]f32 = .{ lo[0] - pad, lo[1] - pad, @max(hi[0] - lo[0] + pad * 2, 1), @max(hi[1] - lo[1] + pad * 2, 1) };
+        // 等比放进 w × h、居中（同 preserveAspectRatio xMidYMid meet）
+        const k = @min(w / box[2], h / box[3]);
+        const ox = (w - box[2] * k) / 2 - box[0] * k;
+        const oy = (h - box[3] * k) / 2 - box[1] * k;
+        s.minimap_map = .{ k, ox, oy };
+        var div: ui.KitDiv = .{ .raw = .{ .width_px = w + 2, .height_px = h + 2 } };
+        div.layout.inset = switch (o.placement orelse .bottom_end) {
+            .bottom_end => .{ .right = .sm, .bottom = .sm },
+            .bottom_start => .{ .left = .sm, .bottom = .sm },
+            .top_end => .{ .right = .sm, .top = .sm },
+            .top_start => .{ .left = .sm, .top = .sm },
+        };
+        _ = g.core.key(0x313A);
+        const panel = d.overlay_el.?.childWith(.minimap, "", &div);
+        defer panel.close();
+        s.minimap_id = panel.id();
+        var cmds: std.ArrayList(ui.PathCmd) = .empty;
+        for (d.shown) |n| {
+            const round = n.shape == .pill or n.shape == .circle;
+            const rx = @min(n.width, n.height) * (if (round) @as(f32, 0.5) else 0.12) * k;
+            roundedRect(a, &cmds, .{ n.x * k + ox, n.y * k + oy, n.width * k, n.height * k }, rx);
+        }
+        const area: ui.KitDiv = .{ .raw = .{ .width_px = w, .height_px = h } };
+        const nodes_shape = a.create(ui.Shape) catch @panic("OOM");
+        nodes_shape.* = .{ .cmds = cmds.items, .fill = .{ .color = .border_strong } };
+        _ = panel.shapeLeaf(.minimap_nodes, nodes_shape, &area);
+        var frame_cmds: std.ArrayList(ui.PathCmd) = .empty;
+        roundedRect(a, &frame_cmds, .{ vis[0] * k + ox, vis[1] * k + oy, vis[2] * k, vis[3] * k }, 0);
+        const frame_shape = a.create(ui.Shape) catch @panic("OOM");
+        frame_shape.* = .{ .cmds = frame_cmds.items, .fill = .{ .color = .accent, .opacity = 0.06 }, .stroke = .{ .width = 1.5, .paint = .{ .color = .accent } } };
+        _ = panel.shapeLeaf(.minimap_viewport, frame_shape, &area);
+    }
+
     pub fn end(d: *Diagram) void {
         if (d.frame) |f| f.close();
         d.frame = null;
@@ -380,6 +470,39 @@ pub const Diagram = struct {
         _ = d.el.shapeLeaf(.marquee, box, &.{ .raw = .{ .translate_px = .{ r[0], r[1] }, .width_px = @max(r[2], 1), .height_px = @max(r[3], 1) } });
     }
 };
+
+/// 小地图放在画布的哪个角（默认右下）
+pub const MinimapPlacement = enum { bottom_end, bottom_start, top_end, top_start };
+
+pub const MinimapOptions = struct {
+    placement: ?MinimapPlacement = null,
+    /// 宽、高（逻辑像素），默认 168 × 112
+    width: ?f32 = null,
+    height: ?f32 = null,
+};
+
+/// 圆角矩形的路径（x、y、宽、高，圆角半径 r；四分之一圆用三次曲线逼近）
+fn roundedRect(a: std.mem.Allocator, out: *std.ArrayList(ui.PathCmd), b: [4]f32, radius: f32) void {
+    const r = @min(radius, @min(b[2], b[3]) / 2);
+    const c = r * 0.5523;
+    const x0 = b[0];
+    const y0 = b[1];
+    const x1 = b[0] + b[2];
+    const y1 = b[1] + b[3];
+    const cmds = [_]ui.PathCmd{
+        .{ .move = .{ x0 + r, y0 } },
+        .{ .line = .{ x1 - r, y0 } },
+        .{ .cubic = .{ .{ x1 - r + c, y0 }, .{ x1, y0 + r - c }, .{ x1, y0 + r } } },
+        .{ .line = .{ x1, y1 - r } },
+        .{ .cubic = .{ .{ x1, y1 - r + c }, .{ x1 - r + c, y1 }, .{ x1 - r, y1 } } },
+        .{ .line = .{ x0 + r, y1 } },
+        .{ .cubic = .{ .{ x0 + r - c, y1 }, .{ x0, y1 - r + c }, .{ x0, y1 - r } } },
+        .{ .line = .{ x0, y0 + r } },
+        .{ .cubic = .{ .{ x0, y0 + r - c }, .{ x0 + r - c, y0 }, .{ x0 + r, y0 } } },
+        .close,
+    };
+    out.appendSlice(a, &cmds) catch @panic("OOM");
+}
 
 /// next() 给的一个节点：在 nodes 里的位置、这一帧画在哪、节点框的 id
 pub const NodeScope = struct { index: usize, node: Node, id: u64 };
@@ -1064,6 +1187,48 @@ test "画布：拖动时和别的节点对齐就吸过去并画对齐线，Esc �
     try h.frame();
     try testing.expectEqual(@as(u32, 1), d.moved);
     try testing.expect(d.nodes[1].x > 200);
+}
+
+test "画布：小地图在右下角、读屏不念，节点和视口框都在里面；按小地图把视口的中心移到那里" {
+    const D = struct {
+        nodes: [2]Node = .{ .{ .id = 1, .x = 0, .y = 0, .width = 100, .height = 40, .label = "甲" }, .{ .id = 2, .x = 1600, .y = 900, .width = 100, .height = 40, .shape = .pill, .label = "乙" } },
+        view: State = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            var dg = g.diagram("小地图", &d.nodes, &.{}, &d.view, .{ .height_px = 300 });
+            defer dg.end();
+            while (dg.next()) |n| g.diagramNode(.{ .title = d.nodes[n.index].label });
+            dg.minimap(.{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.view.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..3) |_| try h.frame();
+    const root = try h.get(.{ .component = "diagram", .part = "root" });
+    const mini = try h.get(.{ .component = "diagram", .part = "minimap" });
+    try testing.expectApproxEqAbs(@as(f32, 170), mini.box.w, 0.5);
+    try testing.expectApproxEqAbs(@as(f32, 114), mini.box.h, 0.5);
+    try testing.expectApproxEqAbs(root.box.x + root.box.w - 1 - 7, mini.box.x + mini.box.w, 1);
+    try testing.expect(mini.node.props.a11y.hidden == .on);
+    // 节点和视口框都画在小地图里（两个节点一条路径）
+    _ = try h.get(.{ .component = "diagram", .part = "minimap_nodes" });
+    _ = try h.get(.{ .component = "diagram", .part = "minimap_viewport" });
+    // 按小地图的中心：视口的中心移到对应的画布点
+    const k = d.view.minimap_map;
+    // 小地图内容区（去掉 1px 边框）的中心是 (84, 56)
+    const target: Point = .{ (84 - k[1]) / k[0], (56 - k[2]) / k[0] };
+    h.pointer.x, h.pointer.y = mini.center();
+    h.pointer.down = true;
+    try h.frame();
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    const view_w = root.box.w - 2;
+    const view_h = root.box.h - 2;
+    try testing.expectApproxEqAbs(target[0], (view_w / 2 - d.view.x) / d.view.scale, 2);
+    try testing.expectApproxEqAbs(target[1], (view_h / 2 - d.view.y) / d.view.scale, 2);
 }
 
 test "画布：圆、菱形的连线端点落在轮廓上" {
