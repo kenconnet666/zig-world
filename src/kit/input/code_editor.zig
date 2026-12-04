@@ -130,6 +130,8 @@ pub const Own = struct {
     line_numbers: ?bool = null,
     /// 高度（逻辑像素），默认 320
     height_px: ?f32 = null,
+    /// 撑满父级剩下的高（IDE 的编辑区），不用固定高度
+    fill: ?bool = null,
     radius: ?ui.Radius = null,
     /// 打字时弹出补全（可编辑时默认开）；Ctrl+空格总能叫出来
     autocomplete: ?bool = null,
@@ -150,6 +152,7 @@ pub const docs = .{
     .invalid = "校验未通过：危险色描边和焦点环",
     .line_numbers = "左边的行号，默认显示",
     .height_px = "高度（逻辑像素），默认 320（同对面的 20rem）",
+    .fill = "撑满父级剩下的高（IDE 的编辑区），不用固定高度；给了 height_px 时以它为准",
     .radius = "圆角，默认 md",
     .autocomplete = "打字时弹出补全列表（可编辑时默认开）；↑↓ 选、Enter 接受、Esc 关掉，Ctrl+空格总能叫出来",
     .completion = "补全的来源（上下文 → 候选，编辑器按光标前的词筛选排序）；不写时是语言的关键字、内置类型、常量加文档里出现过的词",
@@ -424,7 +427,10 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, ui.lookOf(Look, m)));
     defer el.close();
     el.setDisabled(disabled);
-    el.patchRoot(&.{ .raw = .{ .height_px = m.height_px orelse 320 } });
+    if ((m.fill orelse false) and m.height_px == null)
+        el.patchRoot(&.{ .layout = .{ .grow = .on, .min_height = .none } })
+    else
+        el.patchRoot(&.{ .raw = .{ .height_px = m.height_px orelse 320 } });
     const s = g.state(State, el.id() ^ 0xC0DE_ED00, .{});
     const in = g.input();
     const now = in.time;

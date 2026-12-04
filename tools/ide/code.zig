@@ -35,7 +35,7 @@ fn open(_: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []const 
 
 fn draw(_: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     const d: *Doc = @ptrCast(@alignCast(doc.state));
-    const r = g.codeEditor(doc.title, &d.text, .{ .lang = d.lang, .layout = .{ .grow = .on, .min_height = .none } });
+    const r = g.codeEditor(doc.title, &d.text, .{ .lang = d.lang, .fill = true });
     if (r.changed) doc.dirty = true;
 }
 

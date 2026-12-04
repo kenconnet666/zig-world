@@ -214,7 +214,7 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     }
     var closed: ?usize = null;
     {
-        var t = g.tabs(usize, &s.active, .{ .label = "编辑器" });
+        var t = g.tabs(usize, &s.active, .{ .label = "编辑器", .layout = .{ .grow = .on, .min_height = .none, .gap = .none } });
         defer t.end();
         for (s.docs.items, 0..) |d, i| {
             _ = g.core.key(std.hash.Wyhash.hash(0, d.path));

@@ -104,7 +104,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     const hover: ?CE.Hover = if (d.hover_text.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items } else null;
     const r = g.codeEditor(doc.title, &d.text, .{
         .lang = d.lang,
-        .layout = .{ .grow = .on, .min_height = .none },
+        .fill = true,
         .diagnostics = diags,
         .hover = hover,
         .markers = s.markersFor(a, d.path),
