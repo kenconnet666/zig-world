@@ -100,6 +100,8 @@ pub const Input = node_tree.Input;
 pub const FileInput = node_tree.FileInput;
 pub const SaveRequest = node_tree.SaveRequest;
 pub const Capture = node_tree.Capture;
+/// 宿主登记进 bindless 的贴图（视口）：raw.texture
+pub const HostTexture = @import("style/props.zig").HostTexture;
 pub const windowChrome = @import("window_chrome.zig").collect;
 pub const fileDropTarget = interact.fileDropTarget;
 pub const hasFileReceiver = interact.hasFileReceiver;

@@ -426,6 +426,8 @@ pub fn main(init: std.process.Init) !void {
     var hotkeys: std.ArrayList(ui.Hotkey) = .empty;
     defer hotkeys.deinit(gpa);
     var current_cursor: platform.Cursor = .arrow;
+    // 窗口现在是否锁定了指针（组件这一帧要不要在 core.pointer_lock）
+    var pointer_locked = false;
     // 系统设置里的“减少动画”：颜色过渡直接到位
     var reduced_motion = platform.systemSettings().reduce_motion;
 
@@ -455,6 +457,7 @@ pub fn main(init: std.process.Init) !void {
         pointer.pinch = null;
         pointer.context = false;
         pointer.middle = false;
+        pointer.delta = .{ 0, 0 };
         typed.clearRetainingCapacity();
         edits.clearRetainingCapacity();
         pasted.clearRetainingCapacity();
@@ -598,6 +601,12 @@ pub fn main(init: std.process.Init) !void {
                     pointer.x = p[0];
                     pointer.y = p[1];
                 },
+                // 指针锁定中的相对移动：一帧里的累加
+                .pointer_delta => |d| {
+                    pointer.delta[0] += d[0];
+                    pointer.delta[1] += d[1];
+                },
+                .pointer_lock_lost => pointer_locked = false,
                 .pointer_left => {
                     pointer.x = -1;
                     pointer.y = -1;
@@ -790,6 +799,11 @@ pub fn main(init: std.process.Init) !void {
             if (want != current_cursor) {
                 w.setCursor(want);
                 current_cursor = want;
+            }
+            // 指针锁定跟着组件这一帧的要求（视口按住拖动时要，松手就不要）
+            if (u.core.pointer_lock != pointer_locked) {
+                w.setPointerLock(u.core.pointer_lock);
+                pointer_locked = u.core.pointer_lock;
             }
         }
         if (minimized) {

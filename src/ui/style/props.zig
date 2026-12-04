@@ -442,6 +442,8 @@ pub const Raw = struct {
     /// 圆角跟节点。卡片的聚光、流光、倾斜高光用；light_top 再叠在 light 上面
     light: ?Light = null,
     light_top: ?Light = null,
+    /// 宿主登记进 bindless 表的贴图（三维视口渲染的结果）：拉伸铺满内容盒、圆角跟节点。格式同位图（sRGB、预乘）
+    texture: ?HostTexture = null,
     /// 扫光的延迟（秒）：几块骨架依次扫过、连成一道波
     shimmer_delay: ?f32 = null,
     /// 不透明度（0～1），乘在 look.opacity 上、子树继承：组件自己做的淡出（通知离场）、半透明的细条
@@ -471,6 +473,9 @@ pub const Gradient = extern struct {
         hue,
     };
 };
+
+/// 宿主的贴图：bindless 表里的下标和尺寸（物理像素）
+pub const HostTexture = extern struct { index: u32 = 0, width: u32 = 0, height: u32 = 0 };
 
 /// 一层光（没有填充字节：逐字节进散列）。颜色是主题的 token（跟着换主题），同浏览器在 sRGB 空间插值
 pub const Light = extern struct {

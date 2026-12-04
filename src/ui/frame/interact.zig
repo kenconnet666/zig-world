@@ -183,6 +183,8 @@ pub const Interaction = struct {
         context: bool = false,
         /// 这一帧松开了中键（标签页中键关闭，同浏览器的 auxclick）
         middle: bool = false,
+        /// 指针锁定中这一帧的相对移动（平台的 pointer_delta 累加）
+        delta: [2]f32 = .{ 0, 0 },
     };
 
     /// 滚轮一行滚多少：容器字号的行高 × 3（Windows 默认一格滚 3 行）
@@ -420,7 +422,7 @@ pub const Interaction = struct {
             focus_len = pathOf(core, @intCast(i), &s.focus_path);
             break;
         };
-        return .{ .focus_in_text = focus_in_text, .focus_path = s.focus_path[0..focus_len], .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .preedit = keys.preedit, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .alt = keys.alt, .function_key = keys.function_key, .window_active = keys.window_active, .today = keys.today, .middle_clicked = if (p.middle) hovered else 0, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .press_layer = press_layer, .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .pointer_delta = p.delta, .focus_in_text = focus_in_text, .focus_path = s.focus_path[0..focus_len], .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .preedit = keys.preedit, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .alt = keys.alt, .function_key = keys.function_key, .window_active = keys.window_active, .today = keys.today, .middle_clicked = if (p.middle) hovered else 0, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .press_layer = press_layer, .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

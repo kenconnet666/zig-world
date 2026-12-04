@@ -217,6 +217,8 @@ pub const Input = struct {
     hotkeys: []const Hotkey = &.{},
     /// 焦点在可编辑的文字上（输入框、文本框、代码编辑器）：命令的快捷键默认不在这里触发（同对面 useHotkeys 的 inInputs = false）
     focus_in_text: bool = false,
+    /// 指针锁定中这一帧的相对移动（鼠标的原始计数，和光标加速无关）；没锁定时是 0
+    pointer_delta: [2]f32 = .{ 0, 0 },
     /// 按了快捷键的帧：焦点节点连同祖先的 id（上一帧的树），用 `Core.focusWithin` 问；没有快捷键的帧是空的
     focus_path: []const u64 = &.{},
     /// 同一目标上的指针连击次数（1 单击、2 双击、3 三击；键盘和读屏激活是 0）：输入框双击选词、三击全选
@@ -449,6 +451,9 @@ pub const Core = struct {
     /// Esc 的接收者：上一帧先序里最后一个登记的（最里面、最上面的浮层）、这一帧正在登记的（见 `takeEscape`）
     escape_owner: u64 = 0,
     escape_next: u64 = 0,
+    /// 指针锁定：这一帧有组件要（endFrame 之后宿主读，变了就调平台的 setPointerLock）；见 `requestPointerLock`
+    pointer_lock: bool = false,
+    pointer_lock_next: bool = false,
     /// 上一帧画出来的可编辑文字的字符边界（按节点 id）：绘制时记下，内存在 text_hit_arena 里，每次绘制重来
     text_hits: std.AutoHashMapUnmanaged(u64, TextHit) = .empty,
     text_hit_arena: ?std.heap.ArenaAllocator = null,
@@ -883,6 +888,12 @@ pub const Core = struct {
         }
     }
 
+    /// 这一帧要指针锁定（视口拖动转视角）：每帧要的时候都调，不调的那一帧宿主就解除。锁定时光标藏起来、不动，
+    /// 移动在 Input.pointer_delta
+    pub fn requestPointerLock(ui: *Core) void {
+        ui.pointer_lock_next = true;
+    }
+
     /// 按了快捷键的这一帧，焦点在这个节点或它的子树里（按上一帧的树，节点这一帧还没建也能问）：命令表的局部快捷键
     pub fn focusWithin(ui: *const Core, id: u64) bool {
         for (ui.input.focus_path) |p| if (p == id) return true;
@@ -949,6 +960,8 @@ pub const Core = struct {
         if (ui.recording != null) std.debug.panic("memo 没有结束（少了 defer m.end()？）", .{});
         ui.escape_owner = ui.escape_next;
         ui.escape_next = 0;
+        ui.pointer_lock = ui.pointer_lock_next;
+        ui.pointer_lock_next = false;
         ui.bubbleHover();
         ui.sweepStates();
         ui.sweepMemos();

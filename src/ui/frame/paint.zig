@@ -582,6 +582,12 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             }
         };
 
+        // 宿主的贴图（三维视口渲染的结果）：拉伸铺满内容盒，圆角跟节点；宿主按节点的物理像素尺寸渲染，正好一对一
+        if (node.props.raw.texture) |tex| if (tex.width > 0 and tex.height > 0) {
+            const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
+            if (!content.isEmpty() and canvas.visible(content)) canvas.image(content, .{ .index = tex.index, .width = tex.width, .height = tex.height }, .{ .fit = .fill }, 1, radii, alpha[i]);
+        };
+
         for (arranged.arrows) |ar| if (ar.index == i) paintArrow(canvas, box, l, ar, color(bg, alpha[i]), if (bw > 0) color(bc, alpha[i]) else null);
 
         // 波纹：从按下处（键盘从中心）扩到最远的角，按宿主的圆角裁，颜色是文字色的 22%（同 vue-tsx-pro utils/dom/ripple）。
