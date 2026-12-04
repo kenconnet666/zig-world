@@ -153,6 +153,8 @@ pub fn build(b: *std.Build) void {
     const zig_toolchain = c.lib("zig-toolchain", "src/plugins/zig/toolchain/root.zig", &.{imp("rpc", rpc)}, "只跑 Zig 工具链封装的测试（PDB 修补、调试构建的命令改写、编译错误）").module;
     // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化、构建、接 CodeLLDB 调试）
     const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
+    // json：JSON / JSONC 的语言服务（按 $schema 校验、悬停、补全），IDE 的通用编辑器用
+    const json_service = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试").module;
     // git：Git 插件（提交日志和提交图、分支、提交 / 推送 / 更新，调 git 命令行）
     const git_plugin = c.lib("git-plugin", "src/plugins/git/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("rpc", rpc), imp("core", core) }, "只跑 Git 插件的测试").module;
     // agent：mat 用 Zig 重写的工具库（docs/design/agent.md），mat.exe 和 IDE 的 agent 插件共用
@@ -164,7 +166,7 @@ pub fn build(b: *std.Build) void {
     const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat/main.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
     b.step("mat-release", "编发布用的 mat.exe（ReleaseFast，装到 zig-out/bin）").dependOn(&b.addInstallArtifact(mat_release, .{}).step);
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
-    _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("git_plugin", git_plugin) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
+    _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("git_plugin", git_plugin), imp("json", json_service) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
     _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});

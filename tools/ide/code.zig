@@ -1,14 +1,16 @@
 //! 内置插件：代码编辑器——什么文件都认（extensions 为空，是默认的编辑器），Zig / TypeScript / JSON / Markdown 按扩展名高亮；
-//! 改了标 dirty，保存（Ctrl+S）由宿主用 contents 写盘。
+//! 改了标 dirty，保存（Ctrl+S）由宿主用 contents 写盘。JSON 按文档里的 `$schema` 校验、悬停说明、补全键名和枚举值（src/plugins/json.zig）。
 const std = @import("std");
 const kit = @import("kit");
 const kernel = @import("core").kernel;
 const ide = @import("ide");
+const json = @import("json");
+const CE = kit.code_editor;
 
 pub const name = "ide.code";
 pub const inject = .{ide.Registry};
 
-pub const State = struct { reg: *ide.Registry };
+pub const State = struct { reg: *ide.Registry, json: json.Service };
 
 const Doc = struct {
     text: std.ArrayList(u8),
@@ -16,12 +18,20 @@ const Doc = struct {
     caret: u32 = 0,
     /// Markdown 的视图（同 IDEA）：只看编辑器、左右分屏（默认）、只看预览
     view: enum { editor, split, preview } = .split,
+    /// JSON：上一帧指针停的位置（这一帧拿它问悬停说明）；补全来源要的插件和文档路径（每帧画的时候设）
+    hover_at: ?u32 = null,
+    owner: ?*State = null,
+    path: []const u8 = "",
 };
 
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
-    self.* = .{ .reg = ctx.get(ide.Registry) };
+    self.* = .{ .reg = ctx.get(ide.Registry), .json = .{ .gpa = ctx.gpa() } };
     try self.reg.addEditor(ctx.scope, .{ .id = "code", .ctx = self, .open = open, .draw = draw, .close = close, .contents = contents });
     try self.reg.addStatus(ctx.scope, .{ .id = "code.status", .side = .right, .draw = .of(self, drawStatus) });
+}
+
+pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
+    self.json.deinit();
 }
 
 /// 状态栏右边（同 IDEA）：当前文档是这个编辑器的时候画行:列、换行符、编码、语言
@@ -107,9 +117,28 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
 }
 
 fn editor(self: *State, g: *kit.Gui, doc: *ide.Document, d: *Doc) void {
-    const r = g.codeEditor(doc.title, &d.text, .{ .lang = d.lang, .fill = true, .line_changes = self.reg.lineChanges(doc.path, d.text.items) });
+    const is_json = d.lang == .json;
+    d.owner = self;
+    d.path = doc.path;
+    const hover: ?CE.Hover = if (is_json) if (d.hover_at) |at| self.json.hover(g.core.arena(), doc.path, d.text.items, at) else null else null;
+    const r = g.codeEditor(doc.title, &d.text, .{
+        .lang = d.lang,
+        .fill = true,
+        .line_changes = self.reg.lineChanges(doc.path, d.text.items),
+        .diagnostics = if (is_json) self.json.diagnostics(doc.path, d.text.items) else null,
+        .hover = hover,
+        .completion = if (is_json) .{ .ptr = d, .source = jsonCompletion } else null,
+    });
     d.caret = r.state.edit.caret;
+    d.hover_at = r.hover_at;
     if (r.changed) doc.dirty = true;
+}
+
+/// JSON 的补全来源：键名和枚举值（同步算，不走语言服务器）
+fn jsonCompletion(ptr: ?*anyopaque, a: std.mem.Allocator, cx: CE.Completion.Context) []const CE.Completion.Item {
+    const d: *Doc = @ptrCast(@alignCast(ptr.?));
+    const s = d.owner orelse return &.{};
+    return s.json.complete(a, d.path, cx.text, cx.caret, cx.from);
 }
 
 fn close(_: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void {
