@@ -265,7 +265,7 @@ pub fn highlight(a: std.mem.Allocator, code: []const u8, lang: Lang) ![]const []
             }
             try gap(a, &segs, code, pos, code.len);
         },
-        .typescript, .json => try clike(a, &segs, code, lang == .json),
+        .typescript, .json => try clike(a, &segs, code, 0, code.len, lang == .json),
     }
     // 按换行切成行，行内相邻同色的段合并（空白跟着前一段的颜色，少建节点）
     var lines: std.ArrayList([]const Seg) = .empty;
@@ -309,42 +309,36 @@ fn gap(a: std.mem.Allocator, segs: anytype, code: []const u8, from: usize, to: u
 
 /// TypeScript / JavaScript 和 JSON 的分词：字符串（单双引号、模板字符串可以跨行）、数字、注释（`//`、`/* */`）、
 /// 标识符（关键字、常量、后面跟括号的是函数名、大写开头和 number / string 这类是类型）；括号和分隔符用注释色，
-/// 运算符是正文色（同 CodeMirror 的 punctuation）。JSON 的键也是字符串色（同对面），只认 true / false / null
-fn clike(a: std.mem.Allocator, segs: anytype, code: []const u8, json: bool) !void {
-    var i: usize = 0;
-    while (i < code.len) {
+/// 运算符是正文色（同 CodeMirror 的 punctuation）。JSON 的键也是字符串色（同对面），只认 true / false / null。
+/// JSX 的标签（`<Button size="sm">`）：尖括号是标点色、标签名 code_tag、属性名 code_attribute，属性里的 `{…}` 按表达式再分词（同对面
+/// tagName / attributeName）。只分 [from, to) 这一段（属性里的表达式递归用）
+fn clike(a: std.mem.Allocator, segs: anytype, code: []const u8, from: usize, to: usize, json: bool) error{OutOfMemory}!void {
+    var i: usize = from;
+    // 上一个不是空白的字节：`<` 前面是标识符、数字、`)`、`]` 时是比较或泛型，不是 JSX
+    var prev: u8 = 0;
+    while (i < to) {
         const start = i;
         const c = code[i];
-        const next: u8 = if (i + 1 < code.len) code[i + 1] else 0;
+        const next: u8 = if (i + 1 < to) code[i + 1] else 0;
         var color: ui.Color = .unset;
         if (c == '/' and next == '/') {
-            i = std.mem.findScalarPos(u8, code, i, '\n') orelse code.len;
+            i = std.mem.findScalarPos(u8, code[0..to], i, '\n') orelse to;
             color = .code_comment;
         } else if (c == '/' and next == '*') {
-            i = if (std.mem.findPos(u8, code, i + 2, "*/")) |e| e + 2 else code.len;
+            i = if (std.mem.findPos(u8, code[0..to], i + 2, "*/")) |e| e + 2 else to;
             color = .code_comment;
         } else if (c == '"' or c == '\'' or c == '`') {
-            // 到配对的引号为止（跳过转义）；单双引号没关上时到行尾
-            i += 1;
-            while (i < code.len) : (i += 1) {
-                const d = code[i];
-                if (d == '\\') {
-                    i += 1;
-                    continue;
-                }
-                if (d == c) {
-                    i += 1;
-                    break;
-                }
-                if (d == '\n' and c != '`') break;
-            }
-            i = @min(i, code.len);
+            i = stringEnd(code[0..to], i);
             color = .code_string;
+        } else if (!json and c == '<' and (std.ascii.isAlphabetic(next) or (next == '/' and i + 2 < to and std.ascii.isAlphabetic(code[i + 2]))) and !(std.ascii.isAlphanumeric(prev) or prev == '_' or prev == '$' or prev == ')' or prev == ']')) {
+            i = try jsxTag(a, segs, code, i, to);
+            prev = '>';
+            continue;
         } else if (std.ascii.isDigit(c) or (c == '.' and std.ascii.isDigit(next))) {
-            while (i < code.len and (std.ascii.isAlphanumeric(code[i]) or code[i] == '_' or code[i] == '.')) i += 1;
+            while (i < to and (std.ascii.isAlphanumeric(code[i]) or code[i] == '_' or code[i] == '.')) i += 1;
             color = .code_number;
         } else if (std.ascii.isAlphabetic(c) or c == '_' or c == '$') {
-            while (i < code.len and (std.ascii.isAlphanumeric(code[i]) or code[i] == '_' or code[i] == '$')) i += 1;
+            while (i < to and (std.ascii.isAlphanumeric(code[i]) or code[i] == '_' or code[i] == '$')) i += 1;
             const word = code[start..i];
             color = if (js_constants.has(word))
                 .code_number
@@ -363,7 +357,81 @@ fn clike(a: std.mem.Allocator, segs: anytype, code: []const u8, json: bool) !voi
             if (std.mem.findScalar(u8, "{}[](),;:", c) != null) color = .code_comment;
         }
         try segs.append(a, .{ .start = start, .end = i, .color = color });
+        // 「上一个字节」取这一段里最后一个不是空白的（关键字 return 后面可以是 JSX）
+        const word = code[start..i];
+        if (std.mem.trim(u8, word, " \t\r\n").len > 0) prev = if (color == .code_keyword) '(' else word[word.len - 1];
     }
+}
+
+/// 引号串的结尾（跳过转义）：单双引号没关上时到行尾，模板字符串可以跨行
+fn stringEnd(code: []const u8, at: usize) usize {
+    const q = code[at];
+    var i = at + 1;
+    while (i < code.len) : (i += 1) {
+        const d = code[i];
+        if (d == '\\') {
+            i += 1;
+            continue;
+        }
+        if (d == q) return i + 1;
+        if (d == '\n' and q != '`') return i;
+    }
+    return code.len;
+}
+
+/// 一个 JSX 标签（从 `<` 到 `>`）：`<`、`</`、`>`、`/>` 是标点色，标签名 code_tag，属性名 code_attribute，引号串是字符串，
+/// `{…}` 里按表达式分词；返回标签之后的位置
+fn jsxTag(a: std.mem.Allocator, segs: anytype, code: []const u8, at: usize, to: usize) error{OutOfMemory}!usize {
+    var i = at + 1;
+    if (i < to and code[i] == '/') i += 1;
+    try segs.append(a, .{ .start = at, .end = i, .color = .code_comment });
+    const name_start = i;
+    while (i < to and (std.ascii.isAlphanumeric(code[i]) or std.mem.findScalar(u8, "_.:-$", code[i]) != null)) i += 1;
+    try segs.append(a, .{ .start = name_start, .end = i, .color = .code_tag });
+    while (i < to) {
+        const s = i;
+        const c = code[i];
+        if (c == '>' or (c == '/' and i + 1 < to and code[i + 1] == '>')) {
+            i += if (c == '>') 1 else 2;
+            try segs.append(a, .{ .start = s, .end = i, .color = .code_comment });
+            return i;
+        }
+        if (std.ascii.isWhitespace(c)) {
+            while (i < to and std.ascii.isWhitespace(code[i])) i += 1;
+            try segs.append(a, .{ .start = s, .end = i, .color = .unset });
+        } else if (std.ascii.isAlphabetic(c) or c == '_' or c == '$') {
+            while (i < to and (std.ascii.isAlphanumeric(code[i]) or std.mem.findScalar(u8, "_:-$", code[i]) != null)) i += 1;
+            try segs.append(a, .{ .start = s, .end = i, .color = .code_attribute });
+        } else if (c == '"' or c == '\'') {
+            i = stringEnd(code[0..to], i);
+            try segs.append(a, .{ .start = s, .end = i, .color = .code_string });
+        } else if (c == '{') {
+            // 属性里的表达式：到配对的 }（按嵌套、跳过字符串），里面按普通代码分
+            var depth: usize = 0;
+            var j = i;
+            while (j < to) {
+                const d = code[j];
+                if (d == '"' or d == '\'' or d == '`') {
+                    j = stringEnd(code[0..to], j);
+                    continue;
+                }
+                if (d == '{') depth += 1;
+                if (d == '}') {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+                j += 1;
+            }
+            try segs.append(a, .{ .start = i, .end = i + 1, .color = .code_comment });
+            try clike(a, segs, code, i + 1, j, false);
+            if (j < to) try segs.append(a, .{ .start = j, .end = j + 1, .color = .code_comment });
+            i = @min(to, j + 1);
+        } else {
+            i += 1;
+            try segs.append(a, .{ .start = s, .end = i, .color = .unset });
+        }
+    }
+    return i;
 }
 
 /// i 之后第一个不是空白的字节（没有是 0）
@@ -481,6 +549,26 @@ test "高亮 TypeScript / JSON：关键字、函数名、类型、括号用注�
     try testing.expectEqual(ui.Color.code_number, Find.color(js, 2, "3"));
     try testing.expectEqual(ui.Color.code_number, Find.color(js, 2, "true"));
     try testing.expectEqual(ui.Color.code_comment, Find.color(js, 0, "{"));
+}
+
+test "高亮 JSX：标签名 code_tag、属性名 code_attribute、尖括号标点色、属性里的表达式照常分词；比较和泛型不是标签" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const lines = try highlight(arena.allocator(), "return <Button size=\"sm\" onClick={() => save(1)}>保存</Button>;\nconst ok = a < b;\nlet xs: Array<Item> = [];", .typescript);
+    const Find = struct {
+        fn color(l: []const Seg, text: []const u8) ui.Color {
+            for (l) |s| if (std.mem.eql(u8, std.mem.trim(u8, s.text, " "), text)) return s.color;
+            return .unset;
+        }
+    };
+    try testing.expectEqual(ui.Color.code_tag, Find.color(lines[0], "Button"));
+    try testing.expectEqual(ui.Color.code_attribute, Find.color(lines[0], "size"));
+    try testing.expectEqual(ui.Color.code_attribute, Find.color(lines[0], "onClick"));
+    try testing.expectEqual(ui.Color.code_string, Find.color(lines[0], "\"sm\""));
+    try testing.expectEqual(ui.Color.code_function, Find.color(lines[0], "save"));
+    try testing.expectEqual(ui.Color.code_comment, Find.color(lines[0], "</"));
+    // a < b 和 Array<Item> 里没有标签色
+    for (lines[1..]) |l| for (l) |s| try testing.expect(s.color != .code_tag);
 }
 
 const Demo = struct {
