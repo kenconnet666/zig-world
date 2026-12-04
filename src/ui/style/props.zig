@@ -411,6 +411,9 @@ pub const Raw = struct {
     border_rgba: ?u32 = null,
     /// 外面一圈 1px 的颜色（同 look.halo）：写了就画，盖过 look.halo
     halo_rgba: ?u32 = null,
+    /// 外面一圈的宽（逻辑像素，没写是 1）和不透明度（没写是 1）：同 CSS box-shadow: 0 0 0 4px color-mix(… 24%)，流程节点“正在进行”的光晕
+    halo_px: ?f32 = null,
+    halo_opacity: ?f32 = null,
     /// 文字外面描一圈表面色（描边宽，逻辑像素；同 SVG 的 paint-order: stroke 加表面色的 stroke）：图表的标注压在线和带上也看得清。
     /// 只给单行的短标签用（画法是把字在八个方向上偏半个宽度先画一遍）
     text_halo_px: ?f32 = null,

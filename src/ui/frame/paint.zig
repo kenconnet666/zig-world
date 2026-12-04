@@ -171,7 +171,7 @@ pub fn paintSubtree(core: *Core, arranged: arrange_mod.Arranged, cap: node_tree.
         if (n.id == cap.node) break k;
     } else return null;
     const box = arranged.boxes[i];
-    const r = cap.region orelse .{ 0, 0, box.w, box.h };
+    const r: [4]f32 = cap.region orelse .{ 0, 0, box.w, box.h };
     const k = if (std.math.isFinite(cap.scale) and cap.scale > 0) cap.scale else 1;
     const w: u32 = @intFromFloat(@ceil(@max(r[2] * k, 0)));
     const h: u32 = @intFromFloat(@ceil(@max(r[3] * k, 0)));
@@ -468,13 +468,15 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
         // 逻辑像素 → 物理像素；缩放的子树里再乘上它的缩放（盒子、布局、字号在排版里已经乘过）
         const scale = o.metrics.scale * arranged.zoomOf(i);
 
-        // 外面一圈 1px（同 box-shadow: 0 0 0 1px）：圆角外扩同样的宽
+        // 外面一圈（同 box-shadow: 0 0 0 Npx，默认 1px）：圆角外扩同样的宽
         if (node.props.raw.halo_rgba != null or look.halo != .unset) {
+            const spread = (node.props.raw.halo_px orelse 1) * scale;
             var hr = radii;
             inline for (.{ "top_left", "top_right", "bottom_right", "bottom_left" }) |f| {
-                if (@field(hr, f) > 0) @field(hr, f) += scale;
+                if (@field(hr, f) > 0) @field(hr, f) += spread;
             }
-            canvas.rect(r.inflate(scale), .{ .fill = .{ .solid = color(node.props.raw.halo_rgba orelse o.palette.get(look.halo), alpha[i]) }, .radii = hr });
+            const k = std.math.clamp(node.props.raw.halo_opacity orelse 1, 0, 1);
+            canvas.rect(r.inflate(spread), .{ .fill = .{ .solid = color(node.props.raw.halo_rgba orelse o.palette.get(look.halo), alpha[i] * k) }, .radii = hr });
         }
 
         // 阴影（从最底下一层开始画）
