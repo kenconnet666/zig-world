@@ -6,6 +6,7 @@ pub const tasks = @import("tasks.zig");
 pub const worker = @import("worker.zig");
 pub const protocol = @import("protocol.zig");
 pub const launch = @import("launch.zig");
+pub const regex = @import("files/regex.zig");
 
 /// 全部工具（tools/list 的顺序）：后面各阶段把文件、命令、检查、重构、调试的工具加进来
 pub const catalog = [_]tool.Tool{
@@ -24,4 +25,5 @@ test {
     _ = worker;
     _ = protocol;
     _ = launch;
+    _ = regex;
 }
