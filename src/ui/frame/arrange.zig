@@ -454,7 +454,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
         const own = node.props.layout.layer;
         layers[i] = if (own != .unset) own else if (node.parent == node_tree.no_parent) .base else layers[node.parent];
         // 同层嵌套的浮层也按排版树顺序绘制与命中：子菜单排到父菜单的全部行之后。
-        has_raised = has_raised or (node.props.raw.raised orelse false) or
+        has_raised = has_raised or raisedProps(node.props) or
             (node.parent != node_tree.no_parent and Arranged.isOverlayRoot(node.props) and own == layers[node.parent]);
         // 离场中的模态（raw.leave）已经关了：不再挡住背后（遮罩照样画，跟着淡出）
         if (Arranged.isOverlayRoot(node.props) and node.props.input.scope == .modal and node.props.raw.leave == null) {
@@ -680,6 +680,7 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
                 boxes[i].x += tp[0] * metrics.scale;
                 boxes[i].y += tp[1] * metrics.scale;
             }
+            if ((node.props.raw.sticky_top orelse false) or (node.props.raw.sticky_left orelse false)) stick(nodes, boxes, final, root, @intCast(i));
             // 能看见的范围：父节点裁剪子树时是它的内边距盒和它自己的可见范围的交集
             clips[i] = if (p == root) view else if (Arranged.clipsChildren(nodes[p].props)) intersect(clips[p], paddingBox(boxes[p], final[p])) else clips[p];
         }
@@ -741,11 +742,50 @@ fn raisedOrder(a: std.mem.Allocator, nodes: []const node_tree.Node, children: []
             while (i != 0) {
                 i -= 1;
                 const child = kids[i];
-                if ((nodes[child].props.raw.raised orelse false) == raised) try pending.append(a, child);
+                if (raisedProps(nodes[child].props) == raised) try pending.append(a, child);
             }
         }
     }
     return order;
+}
+
+/// 整棵子树画在同层普通兄弟之后：写了 raised，或者是粘住的（滚动的内容从它下面过去）
+fn raisedProps(d: *const Div) bool {
+    return (d.raw.raised orelse false) or (d.raw.sticky_top orelse false) or (d.raw.sticky_left orelse false);
+}
+
+/// 粘住的节点：最近的滚动祖先滚过它时，把它推回滚动区的上边 / 左边（内边距盒的边，同 CSS sticky 的 top / left: 0），
+/// 但不出父节点的内容盒（父节点就是滚动容器时不限：它的盒子不跟着滚）
+fn stick(nodes: []const node_tree.Node, boxes: []Box, final: []const lt.Layout, root: u32, i: u32) void {
+    const d = nodes[i].props;
+    const p = nodes[i].parent;
+    if (p == node_tree.no_parent or p == root) return;
+    // 最近的滚动祖先
+    var j = p;
+    const scroller: u32 = while (true) {
+        const axes = Arranged.scrollAxes(nodes[j].props);
+        if (axes[0] or axes[1]) break j;
+        if (nodes[j].parent == node_tree.no_parent or nodes[j].parent == root) return;
+        j = nodes[j].parent;
+    };
+    const sb = boxes[scroller];
+    const sl = final[scroller];
+    const pb = boxes[p];
+    const pl = final[p];
+    const b = &boxes[i];
+    inline for (.{ .{ "sticky_top", "y", "h", 1 }, .{ "sticky_left", "x", "w", 0 } }) |axis| {
+        if (@field(d.raw, axis[0]) orelse false) {
+            const edge = @field(sb, axis[1]) + (if (axis[3] == 1) sl.border.top else sl.border.left);
+            var delta = edge - @field(b.*, axis[1]);
+            if (delta > 0) {
+                if (p != scroller) {
+                    const end = @field(pb, axis[1]) + @field(pb, axis[2]) - (if (axis[3] == 1) pl.border.bottom + pl.padding.bottom else pl.border.right + pl.padding.right);
+                    delta = @min(delta, @max(0, end - (@field(b.*, axis[1]) + @field(b.*, axis[2]))));
+                }
+                @field(b.*, axis[1]) += delta;
+            }
+        }
+    }
 }
 
 /// 行内段落里的孩子按文字排（能跨行、底色每行一段）还是当一个行内块：没有孩子的文字叶子按文字，

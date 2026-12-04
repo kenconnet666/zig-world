@@ -388,6 +388,11 @@ pub const Raw = struct {
     translate_px: ?[2]f32 = null,
     /// 整棵子树在同层的普通兄弟之后绘制、先参与命中；保留父节点的裁剪、变换和文档顺序。
     raised: ?bool = null,
+    /// 粘住（同 CSS position: sticky; top: 0 / left: 0）：最近的滚动祖先滚过它时停在滚动区的上边 / 左边，
+    /// 不出父节点的内容盒（父节点就是滚动容器时不限）；子树跟着动，画在同层的普通兄弟之后（同 raised）。
+    /// 表格的表头、行标题，代码的行号栏
+    sticky_top: ?bool = null,
+    sticky_left: ?bool = null,
     /// 四边的外边距是包含块宽的百分之几（同 CSS margin: 14.6%：圆形头像上的角标收到圆的边上）：写了就盖过 layout.margin
     margin_pct: ?f32 = null,
     /// 四边的外边距（上、右、下、左，逻辑像素，可以是负的：标签的下划线压在列表的分隔线上用 -1）：写了就盖过 layout.margin
