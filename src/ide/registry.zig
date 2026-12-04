@@ -79,6 +79,8 @@ pub const Editor = struct {
     draw: *const fn (ctx: *anyopaque, g: *kit.Gui, doc: *Document) void,
     /// 关掉、释放文档状态
     close: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void,
+    /// 保存时要写回的内容（不写就是不能保存）
+    contents: ?*const fn (ctx: *anyopaque, state: *anyopaque) []const u8 = null,
 
     fn accepts(e: Editor, path: []const u8) bool {
         const ext = std.Io.Dir.path.extension(path);
@@ -106,12 +108,16 @@ pub const Registry = struct {
     status: std.ArrayList(StatusItem) = .empty,
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
+    /// 插件要打开的文件（资源管理器点了一个文件）：宿主每帧取走、读文件、交给 Shell.open（插件和外壳都不碰文件系统）
+    open_requests: std.ArrayList([]u8) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) Registry {
         return .{ .gpa = gpa };
     }
 
     pub fn deinit(r: *Registry) void {
+        for (r.open_requests.items) |p| r.gpa.free(p);
+        r.open_requests.deinit(r.gpa);
         r.commands.deinit(r.gpa);
         r.views.deinit(r.gpa);
         r.editors.deinit(r.gpa);
@@ -176,6 +182,17 @@ pub const Registry = struct {
     }
     pub fn addStatus(r: *Registry, scope: *Scope, s: StatusItem) !void {
         return r.add(.status, scope, s);
+    }
+
+    /// 要打开一个文件（路径拷一份）
+    pub fn requestOpen(r: *Registry, path: []const u8) void {
+        const owned = r.gpa.dupe(u8, path) catch return;
+        r.open_requests.append(r.gpa, owned) catch r.gpa.free(owned);
+    }
+
+    /// 取走要打开的文件（路径归调用方，用 gpa 释放）
+    pub fn takeOpenRequests(r: *Registry) []([]u8) {
+        return r.open_requests.toOwnedSlice(r.gpa) catch &.{};
     }
 
     pub fn view(r: *const Registry, id: []const u8) ?*const View {

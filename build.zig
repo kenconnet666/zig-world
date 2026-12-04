@@ -132,7 +132,9 @@ pub fn build(b: *std.Build) void {
     // 桌面宿主：窗口、Vulkan、字体、输入映射、读屏、热重载循环（文档站和 IDE 共用）
     const host = c.lib("host", "src/host/root.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑桌面宿主的测试（输入映射）").module;
     // IDE 核心：贡献点登记表和工作台外壳（只依赖 core、ui、kit，docs/design/ide.md）
-    _ = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑 IDE 核心的测试");
+    const ide = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑 IDE 核心的测试").module;
+    // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
+    _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
     _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});

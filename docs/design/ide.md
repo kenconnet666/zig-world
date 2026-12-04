@@ -50,7 +50,10 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   底栏、状态栏、命令面板；内置 Ctrl+Shift+P / Ctrl+J / Ctrl+W）。`zig build test-ide`。
 - [x] `src/host`：从 tools/demos/ui/main.zig 抽出桌面宿主（root.zig 的 `host.run(Ui, init, options)`、input.zig 输入映射、graphics.zig 显卡对象），
   应用模块的约定写在 root.zig 文件头；文档站的 main.zig 只剩一句 `host.run(panel, ...)`。`zig build test-host`。
-- [ ] `tools/ide`：IDE 程序（编译期插件表 + 文件树、纯文本 / 代码编辑器两个内置插件）和运行期 DLL 插件。
+- [x] `tools/ide`：IDE 程序（`zig build run-ide`）——编译期插件表（登记表 + 资源管理器 + 代码编辑器）按 kernel 生命周期启动；
+  插件和外壳不碰文件系统（资源管理器 `Registry.requestOpen`、保存命令 `Shell.takeSave`，由 app.zig 读写）。截图看过、验证层 0 报错。
+- [ ] 运行期 DLL 插件：第三方插件的 DLL 接口（ABI 怎么定、同时加载几个、和编译期插件怎么切换）留到插件讨论；
+  开发时整个 IDE 界面应用可以像文档站一样整体热重载（host.Options.hot）。
 
 ## 待用户定（插件讨论时）
 

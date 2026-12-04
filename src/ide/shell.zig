@@ -17,6 +17,7 @@ const Document = reg_mod.Document;
 const builtin_commands = [_]kit.Command{
     .{ .id = "workbench.palette", .label = "显示所有命令", .icon = &kit.lucide.search, .hotkey = .parse("Ctrl+Shift+P"), .group = "视图", .in_inputs = true },
     .{ .id = "workbench.toggle_bottom", .label = "切换底栏", .hotkey = .parse("Ctrl+J"), .group = "视图", .in_inputs = true },
+    .{ .id = "workbench.save", .label = "保存", .icon = &kit.lucide.save, .hotkey = .parse("Ctrl+S"), .group = "文件", .in_inputs = true },
     .{ .id = "workbench.close_editor", .label = "关闭编辑器", .hotkey = .parse("Ctrl+W"), .group = "文件", .in_inputs = true },
 };
 
@@ -31,6 +32,15 @@ pub const Shell = struct {
     palette: bool = false,
     /// 侧栏宽（逻辑像素）
     side_width: f32 = 260,
+    /// 要保存的文档（保存命令给的）：宿主取走、用编辑器的 contents 写盘、成功后清 dirty
+    save_request: ?usize = null,
+
+    /// 取走要保存的文档
+    pub fn takeSave(s: *Shell) ?*Document {
+        const i = s.save_request orelse return null;
+        s.save_request = null;
+        return if (i < s.docs.items.len) &s.docs.items[i] else null;
+    }
 
     pub fn deinit(s: *Shell, reg: *Registry) void {
         while (s.docs.items.len > 0) s.close(reg, s.docs.items.len - 1);
@@ -78,11 +88,12 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     var list = std.ArrayList(kit.Command).initCapacity(a, reg.commands.items.len + builtin_commands.len) catch @panic("OOM");
     for (reg.commands.items) |c| list.appendAssumeCapacity(c.command);
     list.appendSliceAssumeCapacity(&builtin_commands);
-    const cmds = g.commands(list.items, .{ .key = 0x1DE_5E11, .disabled = if (s.docs.items.len == 0) &.{"workbench.close_editor"} else &.{} });
+    const cmds = g.commands(list.items, .{ .key = 0x1DE_5E11, .disabled = if (s.docs.items.len == 0) &.{ "workbench.close_editor", "workbench.save" } else &.{} });
     for (reg.commands.items) |c| if (cmds.ran(c.command.id)) c.run.call({});
     if (cmds.ran("workbench.palette")) s.palette = true;
     if (cmds.ran("workbench.toggle_bottom")) s.bottom = if (s.bottom != null) null else firstOf(reg, .bottom);
     if (cmds.ran("workbench.close_editor") and s.docs.items.len > 0) s.close(reg, s.active);
+    if (cmds.ran("workbench.save") and s.docs.items.len > 0) s.save_request = s.active;
 
     const root = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .height = .fill, .min_height = .none } });
     defer root.end();
@@ -108,7 +119,7 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         v.draw.call(g);
     };
     statusBar(g, reg);
-    if (g.commandPalette(&s.palette, cmds.paletteOptions(), .{ .hotkey = .{}, .placeholder = "输入命令名" }).picked) |id| cmds.run(id);
+    if (g.commandPalette(&s.palette, cmds.paletteOptions(), .{ .hotkey = .{}, .trigger = false, .label = "命令", .placeholder = "输入命令名" }).picked) |id| cmds.run(id);
 }
 
 fn firstOf(reg: *const Registry, loc: reg_mod.Location) ?[]const u8 {
@@ -131,7 +142,7 @@ fn menuBar(g: *kit.Gui, cmds: kit.command.Commands) void {
     }
     for (seen[0..n], 0..) |group, i| {
         _ = g.core.key(i);
-        const r = g.button(group, .{ .variant = .ghost, .size = .sm });
+        const r = g.button(group, .{ .variant = .ghost, .tone = .neutral, .size = .sm });
         if (g.menu(r, .{})) |m| {
             defer m.end();
             for (cmds.list) |c| if (c.group) |cg| if (std.mem.eql(u8, cg, group)) {
