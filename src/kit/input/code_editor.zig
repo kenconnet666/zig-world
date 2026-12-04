@@ -23,7 +23,9 @@
 //! 选中一个完整的词时，可见行里同名的词铺高亮底色（同对面 highlightSelectionMatches）；多行选区里的行底色铺到右边；
 //! 输入法正在组的字画在光标处（带下划线）；↑↓ 按等宽的格数保持列（中文两格，上下对得齐）；横向滚动范围按整篇最宽的一行。
 //! Ctrl+F 打开搜索面板（同 CodeMirror：编辑区下面一条，查找 / 替换、区分大小写、整词，命中铺高亮，Esc 关掉）。
-//! 未做（记下）：折叠（折叠栏只占位）、自动补全、JSX 标签和属性的颜色、正则查找。
+//! 补全（同对面 autocompletion）：打字时弹出列表（浮在那个词的左下角），↑↓ 选、Enter 接受（不换行）、Esc 关掉、点一项接受，
+//! Ctrl+空格叫出来；来源是 `completion`（IDE 的语言插件接这里），不给时是关键字加文档里的词；前缀优先、再模糊匹配。
+//! 未做（记下）：折叠（折叠栏只占位）、JSX 标签和属性的颜色、正则查找、补全项的类型图标。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -50,11 +52,49 @@ pub const Part = enum {
     search,
     search_row,
     search_count,
+    /// 补全列表（浮在光标下面）、一项、项里的名字和说明
+    completion,
+    completion_item,
+    completion_label,
+    completion_detail,
     pub const component = "code_editor";
 };
 
 pub const Lang = code_block.Lang;
 pub const Look = struct { radius: ui.Radius = .md, invalid: bool = false };
+
+/// 补全的来源（同 CodeMirror 的 CompletionSource）：给上下文（文字、光标、光标前那个词的起点、语言、是不是 Ctrl+空格叫出来的），
+/// 返回候选（放在给的分配器里，帧 arena）；编辑器按光标前的词筛、排序、去重。IDE 的语言插件接它（Zig 的语义补全）；
+/// 不给时是语言的关键字、内置类型、常量加文档里出现过的词（同对面 javascript 的默认补全加 completeAnyWord）
+pub const Completion = struct {
+    ptr: ?*anyopaque = null,
+    source: *const fn (ptr: ?*anyopaque, a: std.mem.Allocator, ctx: Context) []const Item,
+
+    pub const Context = struct { text: []const u8, caret: u32, from: u32, lang: Lang, explicit: bool };
+    pub const Item = struct {
+        label: []const u8,
+        /// 接受时插入的字；不写用 label
+        insert: ?[]const u8 = null,
+        /// 右边的说明（类型、签名）
+        detail: ?[]const u8 = null,
+        kind: Kind = .text,
+    };
+    pub const Kind = enum { text, keyword, variable, function, type, property, constant, module, snippet };
+
+    // 是函数，只能在代码里给：主题文件里写了报错，写出去是 null，Schema 里只允许 null
+    const typed = @import("core").typed;
+    pub const description = "补全的来源（函数）：只能在代码里给";
+    pub fn jsoncDecode(d: *typed.Decoder, v: @import("core").jsonc.Value) typed.DecodeError!Completion {
+        return d.fail(v, "completion is a function and can only be given in code", .{});
+    }
+    pub fn jsoncEncode(_: Completion, e: *typed.Encoder) typed.Encoder.Error!void {
+        try e.s.write(null);
+    }
+    pub fn jsoncSchema(sw: *typed.SchemaWriter) typed.SchemaWriter.Error!void {
+        try sw.s.objectField("type");
+        try sw.s.write("null");
+    }
+};
 
 pub const Own = struct {
     lang: ?Lang = null,
@@ -66,6 +106,10 @@ pub const Own = struct {
     /// 高度（逻辑像素），默认 320
     height_px: ?f32 = null,
     radius: ?ui.Radius = null,
+    /// 打字时弹出补全（可编辑时默认开）；Ctrl+空格总能叫出来
+    autocomplete: ?bool = null,
+    /// 补全的来源；不写时是关键字加文档里的词
+    completion: ?Completion = null,
 };
 
 pub const docs = .{
@@ -76,6 +120,8 @@ pub const docs = .{
     .line_numbers = "左边的行号，默认显示",
     .height_px = "高度（逻辑像素），默认 320（同对面的 20rem）",
     .radius = "圆角，默认 md",
+    .autocomplete = "打字时弹出补全列表（可编辑时默认开）；↑↓ 选、Enter 接受、Esc 关掉，Ctrl+空格总能叫出来",
+    .completion = "补全的来源（上下文 → 候选，编辑器按光标前的词筛选排序）；不写时是语言的关键字、内置类型、常量加文档里出现过的词",
 };
 
 pub const managed = .{ .body = .{ .a11y = .{ .role, .label, .value_text } } };
@@ -126,6 +172,24 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         .search_row = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } },
         .search_count = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .tabular = .on }, .raw = .{ .min_width_px = 40 } },
+        // 补全列表：浮层（表面色、细边、圆角、阴影），等宽、一项一行；按在项上焦点留在编辑区（同对面 .cm-tooltip-autocomplete）
+        .completion = .{
+            .layout = .{ .direction = .column, .padding = .{ .y = .xxs }, .min_width = .none },
+            .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .sm }, .shadow = .md },
+            .text = .{ .family = .mono, .size = .sm, .wrap = .off },
+            .input = .{ .focus_on_press = .off },
+            .a11y = .{ .role = .listbox },
+            .raw = .{ .min_width_px = 160, .max_width_px = 480 },
+        },
+        .completion_item = .{
+            .layout = .{ .direction = .row, .align_items = .center, .gap = .md, .padding = .{ .x = .sm } },
+            .states = .{ .hover = .{ .background = .fill_hover } },
+            .input = .{ .cursor = .pointer, .focus_on_press = .off },
+            .a11y = .{ .role = .option },
+            .raw = .{ .height_px = 22 },
+        },
+        .completion_label = .{ .layout = .{ .grow = .on }, .text = .{ .truncate = .on }, .input = .{ .follow_parent = .on } },
+        .completion_detail = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .truncate = .on }, .input = .{ .follow_parent = .on } },
     },
     .variants = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
@@ -142,7 +206,11 @@ const blink = 0.53;
 const overscan = 2;
 
 /// 句柄上的操作：等到下一帧开头再做（这一帧的节点借着文字）
-const Op = union(enum) { goto: [2]usize, undo, redo, insert: []u8, find: i2, replace_one, replace_all };
+const Op = union(enum) { goto: [2]usize, undo, redo, insert: []u8, find: i2, replace_one, replace_all, accept: usize };
+
+/// 补全列表一次显示几项（更多的随选中项往下滚）、最多留几个候选
+const completion_rows = 8;
+const completion_max = 50;
 
 /// 跨帧：光标和选区、撤销历史、上一帧的各个 id、建了哪些行、量到的行高、缓存的高亮
 pub const State = struct {
@@ -183,6 +251,14 @@ pub const State = struct {
     search_word: bool = false,
     matches: std.ArrayList(u32) = .empty,
     match_key: ?u64 = null,
+    /// 补全列表：开没开、光标前那个词的起点、选中第几项、是不是 Ctrl+空格叫出来的（那时词是空的也开着）
+    cmp_open: bool = false,
+    cmp_from: u32 = 0,
+    cmp_selected: usize = 0,
+    cmp_explicit: bool = false,
+    /// 这一帧 ↑↓ 要挪的项数（画列表时按候选个数绕着算）、列表显示从第几项开始
+    cmp_move: isize = 0,
+    cmp_top: usize = 0,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.search_query.deinit(gpa);
@@ -267,6 +343,9 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     const scale = g.core.media.scale;
     const editable = !disabled and !readonly;
     const focused = in.focused == s.body and s.body != 0 and !disabled;
+    const lang = m.lang orelse .typescript;
+    const source: Completion = m.completion orelse .{ .source = defaultSource };
+    const autocomplete = editable and (m.autocomplete orelse true);
     var changed = false;
     s.edit.alignToText(text.items);
     if (!focused or in.press_started) s.history.last_typing = -1;
@@ -343,6 +422,15 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             }
             if (pickMatch(s, 1)) |at| selectMatch(s, at, now);
         },
+        // 点了补全列表里的一项
+        .accept => |k| if (editable and s.cmp_open) {
+            const items = candidates(arena, s, source, text.items, s.edit.caret, lang);
+            if (k < items.len) {
+                acceptCompletion(gpa, arena, s, text, items[k], now);
+                changed = true;
+                starts = lineStarts(arena, text.items);
+            }
+        },
         .replace_all => if (editable) {
             refreshMatches(s, gpa, text.items);
             if (s.matches.items.len > 0) {
@@ -413,6 +501,11 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         var n: usize = 0;
         for (in.edits) |p| {
             if (!(editable or readonlyKey(p))) continue;
+            // 补全列表开着时 ↑↓ 换选中项，不动光标
+            if (s.cmp_open and (p.key == .up or p.key == .down) and !p.shift) {
+                s.cmp_move += if (p.key == .up) -1 else 1;
+                continue;
+            }
             switch (p.key) {
                 .up, .down => {
                     moveLines(s, text.items, starts, if (p.key == .up) -1 else 1, p.shift);
@@ -456,15 +549,26 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
                 s.reveal = .nearest;
             }
         };
+        // 补全列表开着时 Enter 接受选中的一项（不换行，同对面 completionKeymap）
+        var enter = in.enter;
+        if (editable and enter and !in.ctrl and s.cmp_open) {
+            const items = candidates(arena, s, source, text.items, s.edit.caret, lang);
+            if (items.len > 0) {
+                acceptCompletion(gpa, arena, s, text, items[@min(s.cmp_selected, items.len - 1)], now);
+                changed = true;
+                starts = lineStarts(arena, text.items);
+                enter = false;
+            }
+        }
         // Enter：换行并沿用本行（光标之前）的缩进
         var typed: []const u8 = if (editable) in.typed else "";
-        if (editable and in.enter and !in.ctrl) {
+        if (editable and enter and !in.ctrl) {
             const ls = starts[lineOf(starts, s.edit.start())];
             const indent = leadingSpace(text.items[ls..s.edit.start()]);
             typed = std.mem.concat(arena, u8, &.{ "\n", indent, typed }) catch @panic("OOM");
         }
         // 括号、引号自动闭合；空的一对里退格两个一起删（同 CodeMirror closeBrackets）
-        if (editable and in.paste.len == 0 and !in.enter and ((n == 0 and typed.len == 1) or (n == 1 and typed.len == 0 and keys[0].key == .backspace and !keys[0].word))) {
+        if (editable and in.paste.len == 0 and !enter and ((n == 0 and typed.len == 1) or (n == 1 and typed.len == 0 and keys[0].key == .backspace and !keys[0].word))) {
             const b0 = arena.dupe(u8, text.items) catch @panic("OOM");
             const e0 = s.edit;
             const did = if (n == 0) autoClose(gpa, text, &s.edit, typed[0]) catch @panic("OOM") else deletePair(text, &s.edit);
@@ -480,7 +584,21 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         const before: ?[]const u8 = if (editable and ui.text_edit.mayChange(keys[0..n], typed)) arena.dupe(u8, text.items) catch @panic("OOM") else null;
         const before_edit = s.edit;
         const res = ui.text_edit.applyWith(&s.edit, gpa, arena, text, keys[0..n], typed, if (editable) in.paste else "", .{ .multiline = true }) catch @panic("OOM");
-        if (res.changed) if (before) |b| s.history.record(gpa, b, before_edit, s.edit.caret, n == 0 and !in.enter, now) catch @panic("OOM");
+        if (res.changed) if (before) |b| s.history.record(gpa, b, before_edit, s.edit.caret, n == 0 and !enter, now) catch @panic("OOM");
+        // 打字时弹出补全：这一帧打进的全是标识符字符；Ctrl+空格总能叫出来（词是空的也开着）
+        if (autocomplete) {
+            const typed_word = res.changed and typed.len > 0 and allWord(typed);
+            const explicit = g.core.hotkey(.{ .key = ' ', .ctrl = true });
+            if (typed_word or explicit) {
+                const from = wordStart(text.items, s.edit.caret);
+                if (!s.cmp_open or from != s.cmp_from) s.cmp_explicit = false;
+                s.cmp_open = true;
+                s.cmp_from = from;
+                s.cmp_selected = 0;
+                s.cmp_top = 0;
+                if (explicit) s.cmp_explicit = true;
+            }
+        }
         if (res.moved and !res.changed) s.history.last_typing = -1;
         if (res.copied) |c| g.core.copyText(c);
         if (res.changed) changed = true;
@@ -497,6 +615,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.edit.collapse(@intCast(text.items.len));
         changed = true;
     }
+    // 补全列表关掉：失焦、有了选区、光标走出了那个词（打了空格、点到别处）、词删空了（Ctrl+空格叫出来的不算）
+    if (s.cmp_open and (!focused or s.edit.hasSelection() or wordStart(text.items, s.edit.caret) != s.cmp_from or (s.edit.caret == s.cmp_from and !s.cmp_explicit))) s.cmp_open = false;
     // 失焦时收起选区；搜索面板开着时留着（焦点在查找框里，选中的是当前命中，同 CodeMirror）
     if (!focused and s.reveal != .center and !s.search_open) s.edit.anchor = s.edit.caret;
     s.focused = focused;
@@ -647,7 +767,10 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         };
     }
     }
+    if (s.cmp_open) completionList(g, el, s, candidates(arena, s, source, text.items, s.edit.caret, lang), text.items, starts);
     if (s.search_open) searchPanel(g, el, s, editable);
+    // Esc 先关补全列表（在搜索面板之后问：后问的拿到这次 Esc）
+    if (s.cmp_open and g.core.takeEscape(s.body)) s.cmp_open = false;
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
 }
@@ -782,6 +905,143 @@ fn searchMarks(a: std.mem.Allocator, s: *const State, ls: u32, le: u32, existing
         out.append(a, .{ .start = at - ls, .end = @min(at + q, le) - ls, .background = .highlight }) catch @panic("OOM");
     }
     return out.items;
+}
+
+// ───────────── 补全 ─────────────
+
+fn allWord(s: []const u8) bool {
+    for (s) |c| if (!wordByte(c)) return false;
+    return true;
+}
+
+/// 光标前那个词的起点（光标前不是标识符字符时就是光标）
+fn wordStart(t: []const u8, caret: u32) u32 {
+    var i = @min(caret, t.len);
+    while (i > 0 and wordByte(t[i - 1])) i -= 1;
+    return @intCast(i);
+}
+
+/// 默认的补全来源：语言的关键字、内置类型、常量，加文档里出现过的词（至少两个字符，不含正在打的这个）
+fn defaultSource(_: ?*anyopaque, a: std.mem.Allocator, ctx: Completion.Context) []const Completion.Item {
+    var out: std.ArrayList(Completion.Item) = .empty;
+    for (code_block.wordSets(ctx.lang)) |set| for (set) |w| out.append(a, .{ .label = w, .kind = .keyword }) catch @panic("OOM");
+    var i: usize = 0;
+    const t = ctx.text;
+    while (i < t.len) {
+        if (!wordByte(t[i]) or std.ascii.isDigit(t[i])) {
+            i += 1;
+            continue;
+        }
+        const start = i;
+        while (i < t.len and wordByte(t[i])) i += 1;
+        if (start == ctx.from or i - start < 2) continue;
+        out.append(a, .{ .label = t[start..i], .kind = .variable }) catch @panic("OOM");
+    }
+    return out.items;
+}
+
+/// 候选的得分：按大小写一致的前缀 0、忽略大小写的前缀 1、按顺序含有这些字符 2（同 CodeMirror 的模糊匹配）；对不上是 null
+fn matchScore(label: []const u8, prefix: []const u8) ?u8 {
+    if (prefix.len == 0) return 0;
+    if (std.mem.startsWith(u8, label, prefix)) return 0;
+    if (label.len >= prefix.len and std.ascii.eqlIgnoreCase(label[0..prefix.len], prefix)) return 1;
+    var k: usize = 0;
+    for (label) |c| {
+        if (k < prefix.len and std.ascii.toLower(c) == std.ascii.toLower(prefix[k])) k += 1;
+    }
+    return if (k == prefix.len) 2 else null;
+}
+
+/// 这一帧的候选：问来源，按光标前的词筛、去重（和词一样的不要）、按得分 / 长度 / 字母排，最多 completion_max 个
+fn candidates(a: std.mem.Allocator, s: *const State, src: Completion, t: []const u8, caret: u32, lang: Lang) []const Completion.Item {
+    const from = @min(s.cmp_from, caret);
+    const prefix = t[from..caret];
+    const raw = src.source(src.ptr, a, .{ .text = t, .caret = caret, .from = from, .lang = lang, .explicit = s.cmp_explicit });
+    const Scored = struct { item: Completion.Item, score: u8 };
+    var list: std.ArrayList(Scored) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (raw) |it| {
+        if (std.mem.eql(u8, it.label, prefix)) continue;
+        const score = matchScore(it.label, prefix) orelse continue;
+        const gop = seen.getOrPut(a, it.label) catch @panic("OOM");
+        if (gop.found_existing) continue;
+        list.append(a, .{ .item = it, .score = score }) catch @panic("OOM");
+    }
+    std.mem.sort(Scored, list.items, {}, struct {
+        fn lt(_: void, x: Scored, y: Scored) bool {
+            if (x.score != y.score) return x.score < y.score;
+            if (x.item.label.len != y.item.label.len) return x.item.label.len < y.item.label.len;
+            return std.mem.lessThan(u8, x.item.label, y.item.label);
+        }
+    }.lt);
+    const n = @min(list.items.len, completion_max);
+    const out = a.alloc(Completion.Item, n) catch @panic("OOM");
+    for (list.items[0..n], out) |sc, *o| o.* = sc.item;
+    return out;
+}
+
+/// 接受一项：把光标前那个词换成它（算一步撤销），关掉列表
+fn acceptCompletion(gpa: std.mem.Allocator, arena: std.mem.Allocator, s: *State, text: *std.ArrayList(u8), item: Completion.Item, now: f64) void {
+    const before = arena.dupe(u8, text.items) catch @panic("OOM");
+    const before_edit = s.edit;
+    // 先拷一份：默认来源的候选指着文字里的词，改文字时缓冲会搬家
+    const ins = arena.dupe(u8, item.insert orelse item.label) catch @panic("OOM");
+    const to = @max(s.edit.caret, s.cmp_from);
+    text.replaceRange(gpa, s.cmp_from, to - s.cmp_from, ins) catch @panic("OOM");
+    s.edit.collapse(@intCast(s.cmp_from + ins.len));
+    s.history.record(gpa, before, before_edit, s.edit.caret, false, now) catch @panic("OOM");
+    s.cmp_open = false;
+    s.goal = null;
+    s.reveal = .nearest;
+    s.active_at = now;
+}
+
+/// 补全列表：浮在那个词的左下角（按上一帧的字符位置），一次显示 completion_rows 项、选中项品牌色浅底；
+/// 点一项就接受它（下一帧做，焦点留在编辑区）。没有候选时关掉
+fn completionList(g: *Gui, el: ui.El(@This()), s: *State, items: []const Completion.Item, text: []const u8, starts: []const u32) void {
+    if (items.len == 0) {
+        s.cmp_open = false;
+        return;
+    }
+    const n: isize = @intCast(items.len);
+    s.cmp_selected = @intCast(@mod(@as(isize, @intCast(@min(s.cmp_selected, items.len - 1))) + s.cmp_move, n));
+    s.cmp_move = 0;
+    if (s.cmp_selected < s.cmp_top) s.cmp_top = s.cmp_selected;
+    if (s.cmp_selected >= s.cmp_top + completion_rows) s.cmp_top = s.cmp_selected + 1 - completion_rows;
+    s.cmp_top = @min(s.cmp_top, items.len -| completion_rows);
+    const li = lineOf(starts, s.cmp_from);
+    if (li < s.first or li - s.first >= s.line_ids.items.len) return;
+    // 按上一帧那个字符的位置；还没画过（刚打的行）时按这一行的盒子加格数 × 格宽估
+    const line_id = s.line_ids.items[li - s.first];
+    const cr = g.core.caretRect(line_id, s.cmp_from - starts[li]) orelse blk: {
+        const r = g.core.lastRect(line_id) orelse {
+            g.core.wakeAt(g.input().time);
+            return;
+        };
+        const px = g.core.media.scale;
+        const x = r[0] + (6 + @as(f32, @floatFromInt(cells(text[starts[li]..s.cmp_from]))) * s.cell_px) * px;
+        break :blk [3]f32{ x, r[1], r[3] };
+    };
+    _ = g.core.key(0xC0_3B1E);
+    const panel = el.childWith(.completion, "", &.{ .layout = .{ .placement = .bottom_start } });
+    defer panel.close();
+    panel.anchorAt(.{ cr[0], cr[1] + cr[2] });
+    const in = g.input();
+    const stop = @min(items.len, s.cmp_top + completion_rows);
+    for (items[s.cmp_top..stop], s.cmp_top..) |it, k| {
+        _ = g.core.key(0xC0_3B1F_0000 + @as(u64, k));
+        const on = k == s.cmp_selected;
+        var d: ui.KitDiv = .{ .a11y = .{ .selected = if (on) .yes else .no } };
+        if (on) {
+            d.look.background = .accent_soft;
+            d.states.hover.background = .accent_soft_hover;
+        }
+        const row = panel.childWith(.completion_item, it.label, &d);
+        row.leaf(.completion_label, it.label);
+        if (it.detail) |dt| row.leaf(.completion_detail, dt);
+        if (in.clicked == row.id()) pushOp(g, s, .{ .accept = k });
+        row.close();
+    }
 }
 
 /// 标识符里的字节（字母数字、下划线、$、非 ASCII）
@@ -1065,6 +1325,70 @@ test "代码编辑器：选中一个词时可见行里同名的词铺高亮；�
     try h.frame();
     const code = try h.get(.{ .component = "code_editor", .part = "code" });
     try testing.expect(code.box.w >= 120 * s.cell_px);
+}
+
+test "代码编辑器：打字弹出补全（关键字和文档里的词，前缀优先），↑↓ 选、Enter 接受不换行，空格关掉；自定义来源、点一项接受" {
+    const Src = struct {
+        fn complete(_: ?*anyopaque, a: std.mem.Allocator, ctx: Completion.Context) []const Completion.Item {
+            _ = ctx;
+            const items = a.alloc(Completion.Item, 2) catch @panic("OOM");
+            items[0] = .{ .label = "println", .detail = "fn(fmt) void", .kind = .function };
+            items[1] = .{ .label = "print", .insert = "print()", .kind = .function };
+            return items;
+        }
+    };
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        custom: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .height_px = 240, .completion = if (d.custom) .{ .source = Src.complete } else null });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "let total = 1;\nlet tower = 2;\n");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 700, .height = 400 });
+    for (0..2) |_| try h.frame();
+    const s = d.r.?.state;
+    g.core.requestFocus(s.body);
+    try h.frame();
+    s.edit.collapse(@intCast(d.text.items.len));
+    try h.typeText("t");
+    try h.typeText("o");
+    try h.frame();
+    try testing.expect(s.cmp_open);
+    const items = try h.all(.{ .component = "code_editor", .part = "completion_item" });
+    // 前缀对上的 total、tower 在前（一样长按字母），第一项选中
+    try testing.expectEqualStrings("total", items[0].node.text);
+    try testing.expectEqualStrings("tower", items[1].node.text);
+    try testing.expect(items[0].node.props.a11y.selected == .yes);
+    try h.press(.down);
+    try h.press(.enter);
+    try h.frame();
+    try testing.expectEqualStrings("let total = 1;\nlet tower = 2;\ntower", d.text.items);
+    try testing.expect(!s.cmp_open);
+    // 再打一个字弹出来，打空格就关掉
+    try h.typeText(" ");
+    try h.typeText("l");
+    try h.frame();
+    try testing.expect(s.cmp_open);
+    try h.typeText(" ");
+    try h.frame();
+    try testing.expect(!s.cmp_open);
+    // 自定义来源：筛出两项，短的在前；点 println 接受，右边是说明
+    d.custom = true;
+    try h.typeText("pr");
+    try h.frame();
+    _ = try h.get(.{ .component = "code_editor", .part = "completion_detail", .text = "fn(fmt) void" });
+    const listed = try h.all(.{ .component = "code_editor", .part = "completion_item" });
+    try testing.expectEqualStrings("print", listed[0].node.text);
+    try h.click(.{ .component = "code_editor", .part = "completion_item", .text = "println" });
+    for (0..2) |_| try h.frame();
+    try testing.expect(std.mem.endsWith(u8, d.text.items, " println"));
+    try testing.expectEqual(s.body, g.core.input.focused);
 }
 
 test "代码编辑器：Ctrl+F 打开搜索面板（选区当要找的字），命中铺高亮、计数；Enter 到下一个并绕回；替换、全部替换各一步撤销；Esc 关掉" {

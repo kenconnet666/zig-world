@@ -399,6 +399,21 @@ const primitive_types = std.StaticStringMap(void).initComptime(.{
 
 const constants = std.StaticStringMap(void).initComptime(.{ .{"true"}, .{"false"}, .{"null"}, .{"undefined"} });
 
+/// 一种语言的关键字、内置类型和常量（代码编辑器的默认补全用）：每组一个切片
+pub fn wordSets(lang: Lang) []const []const []const u8 {
+    return switch (lang) {
+        .typescript => &ts_words,
+        .zig => &zig_words,
+        .json => &json_words,
+        .plain => &.{},
+    };
+}
+
+// 容器级的常量在编译期求值（写在函数里的 &.{ keys() } 是栈上的临时数组，返回后就悬空）
+const ts_words = [_][]const []const u8{ js_keywords.keys(), js_types.keys(), js_constants.keys() };
+const zig_words = [_][]const []const u8{ std.zig.Token.keywords.keys(), primitive_types.keys(), constants.keys() };
+const json_words = [_][]const []const u8{constants.keys()};
+
 fn colorOf(tag: std.zig.Token.Tag, text: []const u8, next: ?std.zig.Token.Tag) ui.Color {
     return switch (tag) {
         .string_literal, .multiline_string_literal_line, .char_literal => .code_string,

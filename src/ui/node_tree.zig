@@ -277,7 +277,7 @@ pub const Input = struct {
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
 
-/// 快捷键：key 是大写字母或数字（ASCII），0 是没有
+/// 快捷键：key 是大写字母、数字或空格（ASCII），0 是没有
 pub const Hotkey = struct {
     key: u8 = 0,
     ctrl: bool = false,

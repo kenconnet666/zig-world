@@ -104,8 +104,9 @@ const ThemeWatch = struct {
     }
 };
 
-/// 快捷键的键：字母、数字换成大写 ASCII（按物理位置，和键盘布局无关）
+/// 快捷键的键：字母、数字换成大写 ASCII（按物理位置，和键盘布局无关），空格是 ' '（Ctrl+空格：代码编辑器的补全）
 fn hotkeyChar(k: platform.Key) ?u8 {
+    if (k == .space) return ' ';
     const i = @backingInt(k);
     if (i >= @backingInt(platform.Key.a) and i <= @backingInt(platform.Key.z)) return 'A' + @as(u8, i - @backingInt(platform.Key.a));
     if (i >= @backingInt(platform.Key.digit0) and i <= @backingInt(platform.Key.digit9)) return '0' + @as(u8, i - @backingInt(platform.Key.digit0));
