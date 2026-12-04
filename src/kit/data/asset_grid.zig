@@ -16,9 +16,9 @@
 //! - 选择：点击只选这一个，Ctrl+点击加入 / 去掉，Shift+点击从上次点的那个选到这个；双击或 Enter 是打开（`opened`）。
 //!   键盘：←→ 前后一个、↑↓ 上下一行、PageUp / PageDown 一屏、Home / End（Shift 扩展）、Ctrl+A 全选、Esc 取消。
 //!   选中的是键（`State.selected`），换了顺序、筛掉一些再筛回来都还在。
-//! - 读屏：列表是 listbox，每格是 option，名字是它的名称、带位置和选中状态。
+//! - 读屏：列表是可多选的 listbox（UIA Selection.CanSelectMultiple），每格是 option，名字是它的名称、带位置和选中状态（SelectionItem）。
 //!
-//! 未做（记下）：告诉读屏“可多选”（内核的 A11y 还没有 multiselectable）、拖出去（拖到场景、拖到文件夹）、框选、就地改名、列表视图切换。
+//! 未做（记下）：拖出去（拖到场景、拖到文件夹）、框选、就地改名、列表视图切换。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -285,7 +285,7 @@ pub fn assetGrid(g: *Gui, label: []const u8, s: *State, keys: []const u64, o: Pr
         .input = .{ .focusable = .on },
         .look = .{ .ring_place = .inset },
         .states = .{ .focus = .{ .ring = .accent } },
-        .a11y = .{ .role = .listbox },
+        .a11y = .{ .role = .listbox, .multiselectable = .on },
     });
     s.list_id = list.el.id();
     grid.focused = g.input().focused == s.list_id;
