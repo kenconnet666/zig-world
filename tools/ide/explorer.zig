@@ -69,8 +69,8 @@ fn list(self: *State, g: *kit.Gui, dir_path: []const u8, depth: u32) void {
         // 一行：按层级缩进 + 图标和名字；展开的文件夹在这一行后面接着列它的内容
         const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center } });
         if (depth > 0) g.flex(.{ .raw = .{ .width_px = @as(f32, @floatFromInt(depth)) * 12 } }).end();
-        const icon = if (!e.dir) &kit.lucide.file else if (open) &kit.lucide.folder_open else &kit.lucide.folder;
-        const r = g.button(e.name, .{ .variant = .ghost, .size = .sm, .icon = icon, .tone = .neutral, .layout = .{ .grow = .on, .justify = .start } });
+        const icon = if (e.dir) ide.file_icon.folder(e.name, open) else ide.file_icon.of(e.name);
+        const r = g.button(e.name, .{ .variant = .ghost, .size = .sm, .icon = icon.vector, .tone = .neutral, .layout = .{ .grow = .on, .justify = .start }, .parts = &.{ .icon = .{ .look = .{ .foreground = icon.color } } } });
         row.end();
         if (!r.clicked) {
             if (open) list(self, g, full, depth + 1);

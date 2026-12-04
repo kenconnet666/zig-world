@@ -19,6 +19,8 @@ pub const Action = registry.Action;
 pub const Bound = registry.Bound;
 pub const Shell = shell_mod.Shell;
 pub const shell = shell_mod.shell;
+/// 文件类型图标（项目树、标签页、改动列表共用）
+pub const file_icon = @import("file_icon.zig");
 
 // ───────────── 测试 ─────────────
 
@@ -27,6 +29,10 @@ const ui = @import("ui");
 const kit = @import("kit");
 const Scope = @import("core").kernel.Scope;
 const testing = std.testing;
+
+test {
+    _ = file_icon;
+}
 
 /// 测试用的插件：一个命令、一个左侧视图、一个纯文本编辑器、一个状态栏项
 const Fake = struct {

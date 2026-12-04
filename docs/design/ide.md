@@ -125,10 +125,20 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   （提交图、说明、分支标签、作者、时间；按文字 / 分支 / 用户 / 日期 / 路径过滤），右边选中提交的改动文件和详情；
   提交工具窗口（改动列表、勾选、写说明、提交 / 推送）；编辑器行号栏的改动标记和差异视图。按 IDEA 的键位（Alt+9 Git、Ctrl+K 提交、
   Ctrl+Shift+K 推送、Ctrl+T 更新）。做成独立的 git 插件（`src/plugins/git`），调 git 命令行。
-- [ ] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题（Rider Dark / Light / Melon 等），
-  特别是代码高亮要做好：克隆进 `third_party/`，读它的界面主题（.theme.json）映射到组件库的主题变量，读配色方案（.icls 的 attributes）
-  映射到代码编辑器的语法类别；语法类别从现在的词法着色扩展到 ZLS 的语义标记（类型、函数、参数、字段、枚举成员、命名空间、
-  内建函数、注释里的文档……），和 Rider 的属性名对照；设置里可切换，和 IDEA 一样分界面主题和编辑器配色方案。
+- [ ] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题，特别是代码高亮要做好。
+  它（Apache 2.0，已克隆到 `C:\code\refs\rider-theme-pack` 看过）有 20 套界面主题 `*.theme.json`（Rider / ReSharper / Visual Studio / Visual Assist /
+  Melon × Dark / Light / Day / Night；颜色写成 `$变量` 引用）和 11 套编辑器配色 `colorSchemes/*.xml`（IDEA 格式：`colors` 里是编辑器各处的颜色，
+  `attributes` 里是 `DEFAULT_KEYWORD`、`DEFAULT_PARAMETER`、`DEFAULT_INSTANCE_FIELD` 这类语法类别的前景 / 字重 / 波浪线）。
+  方案（待用户定，要扩 ui 的颜色令牌）：
+  1. 代码高亮令牌从 6 个（`code_keyword` 等）扩到约 22 个，分类照 IDEA 的 DEFAULT_* 属性：关键字、字符串、转义、数字、常量、行注释、文档注释、
+     函数声明、函数调用、类型、枚举成员、命名空间、参数、局部变量、字段、全局变量、内建（@import 等）、标签、运算符、括号标点、标签名、属性名；
+     另加编辑器颜色令牌：编辑区底色、行号栏底色、行号 / 当前行号、当前行底色、选区、缩进线、增 / 改 / 删行标记。亮暗两套默认值沿用现在的色阶。
+     （另一个做法是不动 ui 令牌、给 CodeEditor 单独一张配色表，分段带原始颜色；但主题文件要另开一节、代码块组件用不上，不推荐。）
+  2. 主题包进 `third_party/rider-theme-pack/`（只要 theme.json、colorSchemes、LICENSE）；自己写转换：theme.json（解 `$变量`）→ 界面颜色令牌，
+     配色 xml（自己写的小 XML 读取，处理 `baseAttributes` 继承和 `parent_scheme`）→ 代码 / 编辑器令牌，得到 `kit.LoadedTheme`，和现在的 jsonc 主题走同一条路。
+  3. 语义高亮：LSP 客户端加 `textDocument/semanticTokens/full`（文字变了再请求），Zig 插件把 ZLS 的标记类型和修饰（declaration、static……）
+     映射到上面的令牌，盖在词法高亮上（没回来时先显示词法的）。
+  4. IDE 设置里像 IDEA 一样分“界面主题”和“编辑器配色方案”，切换即生效；对照 Rider 的截图和同一份代码看颜色对不对。
 
 ## 待用户定（插件讨论时）
 

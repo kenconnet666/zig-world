@@ -202,6 +202,8 @@ const slide_s: f64 = 0.2;
 pub const Tab = struct {
     disabled: bool = false,
     icon: ?*const ui.Vector = null,
+    /// 图标的颜色（文件类型图标）；不写跟着文字色
+    icon_color: ?ui.Color = null,
     /// 可以关闭：末尾有关闭按钮、按 Delete 关闭；这一帧关掉的在 `t.closed`
     closable: bool = false,
 };
@@ -237,7 +239,7 @@ pub fn Tabs(comptime T: type) type {
             const s = t.tabScope(label, v, o) orelse return .{ .id = 0 };
             // 有图标或关闭按钮时文字是孩子（没有时标签自己就是文字）
             if (o.icon != null or o.closable) {
-                if (o.icon) |ic| s.el.vectorLeaf(.icon, ic, null);
+                if (o.icon) |ic| s.el.vectorLeaf(.icon, ic, if (o.icon_color) |c| &.{ .look = .{ .foreground = c } } else null);
                 s.el.leaf(.label, label);
             }
             if (o.closable) t.closeButton(s.el, label, v, o.disabled);

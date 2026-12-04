@@ -12,6 +12,7 @@ const std = @import("std");
 const ui = @import("ui");
 const kit = @import("kit");
 const reg_mod = @import("registry.zig");
+const file_icon = @import("file_icon.zig");
 const Registry = reg_mod.Registry;
 const Document = reg_mod.Document;
 
@@ -298,7 +299,8 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         defer t.end();
         for (s.docs.items, 0..) |d, i| {
             _ = g.core.key(std.hash.Wyhash.hash(0, d.path));
-            _ = t.tab(if (d.dirty) g.core.fmt("● {s}", .{d.title}) else d.title, i, .{ .closable = true });
+            const icon = file_icon.of(std.Io.Dir.path.basename(d.path));
+            _ = t.tab(if (d.dirty) g.core.fmt("● {s}", .{d.title}) else d.title, i, .{ .closable = true, .icon = icon.vector, .icon_color = icon.color });
         }
         if (t.panel(s.active)) |p| {
             defer p.end();
