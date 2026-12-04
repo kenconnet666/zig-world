@@ -14,8 +14,11 @@
 //! - 文字是一个按钮（读屏念“名称，当前值”，空着时念占位文字），右边一支笔（悬停、聚焦时出现）。
 //! 外观同对面：显示时和输入框一样的内边距与高度（切换时文字不跳）、悬停浅底、圆角 md；占位文字次要色；错误是危险色、小一号。
 //!
-//! 和 vue-tsx-pro 的不同：值是 `*std.ArrayList(u8)`；异步保存是 deferred + pending / err（对面 onSave 返回 Promise）。
-//! 未做（记下）：renderValue（自定义显示）、输入法组合期间的 Enter。
+//! - render_value：自定义显示（在文字按钮里画：标签、链接样式、带单位的数），读屏名称仍是“名称，当前值”；空着时照旧是占位文字。
+//! - 输入法选词期间的 Enter 是选词，不保存：宿主（ImeInput）组字时把按键留给输入法，组件收不到这次 Enter。
+//!
+//! 和 vue-tsx-pro 的不同：值是 `*std.ArrayList(u8)`；异步保存是 deferred + pending / err（对面 onSave 返回 Promise）；
+//! renderValue 是函数指针 render_value（同 TagsInput 的 render_option）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -62,6 +65,8 @@ pub const Own = struct {
     pending: ?bool = null,
     /// 保存失败的原因：pending 结束时有它就留在编辑状态并写出来
     err: ?[]const u8 = null,
+    /// 自定义显示（不在编辑时、值不空时在文字按钮里画）；不写时是值的文字
+    render_value: ?*const fn (g: *Gui, value: []const u8) void = null,
 };
 
 pub const docs = .{
@@ -73,6 +78,7 @@ pub const docs = .{
     .deferred = "保存交给调用方：不写回，返回值的 submit 是草稿；调用方成功时自己写回值",
     .pending = "调用方正在保存：输入框不能改、旁边转圈",
     .err = "保存失败的原因：pending 结束时有它就留在编辑状态并写出来，值不改",
+    .render_value = "自定义显示（不在编辑时、值不空时在文字按钮里画，读屏名称仍是“名称，当前值”）；不写时是值的文字",
 };
 
 pub const managed = .{ .view = .{ .a11y = .{ .role, .label } } };
@@ -91,7 +97,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .button },
             .states = .{ .hover = .{ .background = .fill_hover }, .focus = .{ .ring = .accent } },
         },
-        .value = .{ .layout = .{ .min_width = .none } },
+        // 自定义显示（render_value）时是一行的容器
+        .value = .{ .layout = .{ .min_width = .none, .direction = .row, .align_items = .center, .gap = .xs } },
         .placeholder = .{ .look = .{ .foreground = .text_muted } },
         // 笔：靠右，悬停、键盘聚焦时才出现
         .icon = .{
@@ -192,7 +199,13 @@ pub fn inlineEdit(g: *Gui, label: []const u8, value: *std.ArrayList(u8), o: Prop
             s.focus_view = false;
         }
         const start = !disabled and (view.response().clicked or (in.rename and in.focused == view.id()));
-        if (value.items.len > 0) view.leaf(.value, value.items) else view.leaf(.placeholder, placeholder);
+        if (value.items.len == 0) {
+            view.leaf(.placeholder, placeholder);
+        } else if (m.render_value) |draw| {
+            const custom = view.child(.value, "");
+            defer custom.close();
+            draw(g, value.items);
+        } else view.leaf(.value, value.items);
         if (!disabled) view.vectorLeaf(.icon, &kit.lucide.pencil_line, null);
         if (start) {
             s.draft.clearRetainingCapacity();
@@ -390,4 +403,39 @@ test "原地编辑：deferred 交出草稿、pending 转圈不能改、err 留�
     try h.frame();
     try h.frame();
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "inline_edit", .part = "view" }));
+}
+
+test "原地编辑：render_value 在文字按钮里画自定义内容，读屏名称不变；空着时仍是占位文字；点了照样编辑" {
+    const Custom = struct {
+        fn draw(g: *Gui, value: []const u8) void {
+            _ = g.badge("优先", .{ .tone = .danger });
+            _ = g.text(value, .{ .weight = .medium });
+        }
+    };
+    const D = struct {
+        title: std.ArrayList(u8) = .empty,
+        empty: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column } });
+            defer col.end();
+            _ = g.inlineEdit("标题", &d.title, .{ .render_value = Custom.draw });
+            _ = g.inlineEdit("备注", &d.empty, .{ .render_value = Custom.draw, .placeholder = "添加备注" });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.title.deinit(testing.allocator);
+    try d.title.appendSlice(testing.allocator, "核对报价");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 300 });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "badge", .part = "root" }));
+    const view = try h.get(.{ .component = "inline_edit", .part = "view" });
+    try testing.expectEqualStrings("标题，核对报价", view.node.props.a11y.label.?);
+    try testing.expectEqualStrings("添加备注", (try h.get(.{ .component = "inline_edit", .part = "placeholder" })).node.text);
+    try h.click(.{ .component = "inline_edit", .part = "view" });
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "text_field", .part = "input" }));
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "badge", .part = "root" }));
 }
