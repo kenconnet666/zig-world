@@ -21,9 +21,9 @@ vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\package
    - 内核：~~半透明填充按浏览器的 sRGB 混合对上~~（e3f4291）；~~文字描边（图表标注、时间条图的 halo）~~；~~背景模糊（LoadingOverlay 的 blur）~~；~~静态文字可选中复制~~；~~读屏的可多选（AssetGrid）~~。
    - Diagram：~~连线与改接~~、~~正交 / 贝塞尔路由~~、~~有名字的端口（DiagramPortNode）~~、~~泳道（DiagramLanes）~~、~~layoutLayers~~、~~导出整张图~~、~~连线的 Tab 聚焦~~、~~菱形 active 的光晕~~。
    - ~~DataTable 变高行~~；~~XyChart 横向图的第二数值轴~~（刻度在绘图区上方，自己定的：对面横向时也放右侧，和横着的数值轴对不上）；~~FlameChart 键盘缩放平移、按类别的图例、跨帧对比~~（都是自己定的，对面没有火焰图）；~~TimelineChart 进场淡入~~。
-   - CodeEditor：~~折叠~~、~~JSX 标签颜色~~、~~补全~~、~~搜索面板~~、~~同名高亮~~、~~输入法预编辑~~、~~跨行选区行尾底色~~、~~↑↓ 列按码点~~（按等宽格数）、~~横向滚动范围~~、JSX 标签颜色。
+   - CodeEditor：~~折叠~~、~~JSX 标签颜色~~、~~补全~~、~~搜索面板~~、~~同名高亮~~、~~输入法预编辑~~、~~跨行选区行尾底色~~、~~↑↓ 列按码点~~（按等宽格数）、~~横向滚动范围~~。
    - ~~AssetGrid：拖出去、框选、就地改名、列表视图~~（拖出去是组件自己报 dragging / dropped，内核还没有通用的拖放）。
-   - 零碎：Combobox（输入法组字期间不过滤、忽略重音、自定义匹配、结果数播报）、Listbox（网格虚拟滚动、远程分页骨架行、读屏位置）、
+   - 零碎：~~Combobox（输入法组字期间不过滤、忽略重音、自定义匹配、结果数播报）~~（重音折叠在共用的选项匹配里，Select / Listbox 搜索也跟着）、Listbox（网格虚拟滚动、远程分页骨架行、读屏位置）、
      TagsInput / TreeSelect 自定义内容、InlineEdit（renderValue、输入法组字时的 Enter）、CodeBlock（短行底色、复制按钮的位置）、Card 的 effect。
 2. **挪到 Z12 编辑器骨架**（依赖命令系统或通用撤销）：Menu 关着时按快捷键执行、菜单 / 工具栏共用的命令表、Kbd 的快捷键格式化、
    PropertyGrid 的 Begin / Update / Commit 三段和数的拖动微调、Viewport（宿主纹理节点、指针锁定）。

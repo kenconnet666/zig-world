@@ -15,8 +15,9 @@
 //! 弹层同 Select（不窄于外壳、最高到视口剩余的空间），里面是嵌入的 Listbox。在 Field 里时沿用它的出错、不可用、只读。
 //!
 //! 和 vue-tsx-pro 的不同：远程搜索不内置 load（防抖和中止由调用方做，返回值的 text_changed 告诉他输入变了）；
-//! 自定义匹配是“文字或说明包含”（把编号、别名放在说明里），不接函数；没有原生表单提交（name）。
-//! 未做（记下）：输入法组合期间不过滤、忽略重音、hideEmpty、结果数的读屏播报。不做：拼音匹配（用户 2026-12-03 定）。
+//! 没有原生表单提交（name）。
+//! 匹配忽略大小写和拉丁字母的重音（“cafe”匹配“Café”），`match` 可以换成自己的；输入法正在组的字不进输入框的文字（画在光标处），
+//! 组字期间不过滤；过滤后读屏念“N 个结果”（同对面的 aria-live）。不做：拼音匹配（用户 2026-12-03 定）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -38,6 +39,8 @@ pub const Part = enum {
     /// 展开箭头（点了开关列表）
     toggle,
     panel,
+    /// 过滤后的结果数（只给读屏：不占位置、不画字）
+    status,
     pub const component = "combobox";
 };
 
@@ -70,6 +73,8 @@ pub const Own = struct {
     hide_empty: ?bool = null,
     /// 输入框里的文字放在这里（调用方要读、要清空时给）；不给时组件自己存
     input_text: ?*std.ArrayList(u8) = null,
+    /// 自定义匹配：选项的文字、说明和输入的字 → 留不留；不写时是“文字或说明包含”（忽略大小写和重音）
+    match: ?options.MatchFn = null,
 };
 
 pub const docs = .{
@@ -89,6 +94,7 @@ pub const docs = .{
     .loading = "加载中：列表里是几行骨架",
     .hide_empty = "没有可选的项（也不在加载）时不弹出列表，不显示“没有匹配的选项”（Autocomplete 用）",
     .input_text = "输入框里的文字放在这里（调用方要读、要清空时给）；不给时组件自己存",
+    .match = "自定义匹配（选项的文字、说明、输入的字 → 留不留）：按别名、前缀匹配时给；不写时文字或说明包含输入的字就留（忽略大小写和拉丁字母的重音）",
 };
 
 pub const managed = .{ .input = .{ .a11y = .{ .role, .label, .value_text, .expanded } } };
@@ -117,6 +123,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         // 弹层同 Select：浮起的表面、竖排、裁掉溢出；按在上面焦点不动
         .panel = kit.select.recipe.base.panel,
+        // 只给读屏的状态：绝对定位、没有大小、不接指针（名称在 a11y 上，节点文字留空）
+        .status = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .role = .status, .live = .polite }, .raw = .{ .width_px = 0, .height_px = 0 } },
     },
     .variants = .{
         .variant = .{ .surface = .{}, .soft = .{ .root = tf.variants.variant.soft.root } },
@@ -189,14 +197,14 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
 
     const f = s.editor.update(g, text, .{ .disabled = disabled, .readonly = readonly, .up_down = false });
     const filter = m.filter orelse true;
-    var order = options.displayOrderWith(T, a, items, if (s.typing and filter) text.items else "", true);
+    var order = options.displayOrderMatch(T, a, items, if (s.typing and filter) text.items else "", true, m.match);
     const first_enabled: ?usize = if (options.nearestEnabled(T, items, order, 0, 1)) |p| order[p] else null;
     // 打字：打开、按输入过滤、高亮第一项
     if (f.changed) {
         res.text_changed = true;
         s.typing = true;
         if (!readonly and f.focused) s.open = true;
-        order = options.displayOrderWith(T, a, items, if (filter) text.items else "", true);
+        order = options.displayOrderMatch(T, a, items, if (filter) text.items else "", true, m.match);
         s.active = if (options.nearestEnabled(T, items, order, 0, 1)) |p| order[p] else null;
     }
     const Ops = struct {
@@ -278,6 +286,11 @@ pub fn combobox(g: *Gui, label: []const u8, value: anytype, items: []const Optio
         if (g.core.nodeById(s.toggle)) |n| n.vector = if (s.open) &kit.lucide.chevron_up else &kit.lucide.chevron_down;
     }
 
+    // 打字过滤时读屏念结果数（同对面的 aria-live 区域）
+    if (shown and s.typing and filter and text.items.len > 0 and !(m.loading orelse false)) {
+        _ = g.core.key(0x57A7);
+        el.leafWith(.status, "", &.{ .a11y = .{ .label = g.tf(.combobox_results, &.{g.core.fmt("{d}", .{order.len})}) } });
+    }
     // ─── 弹层 ───
     if (shown) {
         const panel = placement.openDropdown(g, el, label, root.id);
@@ -363,6 +376,50 @@ const cities = [_]Option([]const u8){
     .{ .value = "sz", .label = "Shenzhen" },
     .{ .value = "hz", .label = "Hangzhou" },
 };
+
+test "输入选择：匹配忽略重音、读屏念结果数；自定义匹配按开头算" {
+    const places = [_]Option([]const u8){
+        .{ .value = "c", .label = "Café du Monde" },
+        .{ .value = "m", .label = "Montréal" },
+        .{ .value = "z", .label = "Zürich" },
+    };
+    const Prefix = struct {
+        fn match(label: []const u8, _: ?[]const u8, q: []const u8) bool {
+            return label.len >= q.len and std.ascii.eqlIgnoreCase(label[0..q.len], q);
+        }
+    };
+    const D = struct {
+        place: ?[]const u8 = null,
+        prefix: bool = false,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.combobox("地点", &d.place, &places, .{ .match = if (d.prefix) Prefix.match else null });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 500 });
+    const t = std.testing;
+    try h.frame();
+    try h.click(.{ .component = "combobox", .part = "input" });
+    // “cafe”匹配“Café”，“montre”匹配“Montréal”
+    try h.typeText("cafe");
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "listbox", .part = "option" }));
+    const status = try h.get(.{ .component = "combobox", .part = "status" });
+    try t.expectEqualStrings("1 个结果", status.node.props.a11y.label.?);
+    try t.expect(status.node.props.a11y.live == .polite);
+    // 默认是包含：“r”有 Montréal、Zürich 两个；换成开头匹配后“z”只有 Zürich
+    try h.press(.select_all);
+    try h.typeText("r");
+    try h.frame();
+    try t.expectEqual(@as(usize, 2), h.count(.{ .component = "listbox", .part = "option" }));
+    d.prefix = true;
+    try h.press(.select_all);
+    try h.typeText("z");
+    try h.frame();
+    try t.expectEqual(@as(usize, 1), h.count(.{ .component = "listbox", .part = "option" }));
+}
 
 test "输入选择：打字打开并过滤、↓ 移动、Enter 选中并填字；失焦时不是选项的文字恢复；关着时 Esc 清空" {
     const D = struct {

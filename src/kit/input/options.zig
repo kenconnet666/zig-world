@@ -41,11 +41,60 @@ pub fn indexOfValue(comptime T: type, items: []const Option(T), v: T) ?usize {
     return null;
 }
 
-/// 选项匹配搜索词吗：文字包含它（忽略 ASCII 大小写）；with_description 时说明包含也算（按编号搜：编号放在说明里）
+/// 选项匹配搜索词吗：文字包含它（忽略大小写和拉丁字母的重音：“cafe”匹配“Café”）；with_description 时说明包含也算
+///（按编号搜：编号放在说明里）
 pub fn matches(comptime T: type, it: Option(T), query: []const u8, with_description: bool) bool {
-    if (query.len == 0 or std.ascii.findIgnoreCase(it.label, query) != null) return true;
-    if (with_description) if (it.description) |d| return std.ascii.findIgnoreCase(d, query) != null;
+    if (query.len == 0 or foldContains(it.label, query)) return true;
+    if (with_description) if (it.description) |d| return foldContains(d, query);
     return false;
+}
+
+/// 自定义匹配：选项的文字、说明和搜索词 → 留不留（按拼音、按别名、前缀匹配由调用方写）
+pub const MatchFn = *const fn (label: []const u8, description: ?[]const u8, query: []const u8) bool;
+
+/// 拉丁字母去掉重音后的基本字母：U+00C0～U+017F 一个码点一个字符（`_` 是没有对应的，如 Æ、ß、Œ）
+const latin_base = "AAAAAA_CEEEEIIIIDNOOOOO_OUUUUY__aaaaaa_ceeeeiiiidnooooo_ouuuuy_y" ++
+    "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi__JjKk_LlLlLlLlLlNnNnNnnNnOoOoOo__RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+
+comptime {
+    std.debug.assert(latin_base.len == 0x180 - 0xC0);
+}
+
+/// 比较用的码点：ASCII 转小写，带重音的拉丁字母换成小写的基本字母，其余原样
+pub fn foldCodepoint(cp: u21) u21 {
+    if (cp < 0x80) return std.ascii.toLower(@intCast(cp));
+    if (cp >= 0xC0 and cp < 0x180) {
+        const b = latin_base[cp - 0xC0];
+        if (b != '_') return std.ascii.toLower(b);
+    }
+    return cp;
+}
+
+/// hay 里有没有 needle（按 foldCodepoint 比，忽略大小写和重音；不分配内存）
+pub fn foldContains(hay: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (!std.unicode.utf8ValidateSlice(hay) or !std.unicode.utf8ValidateSlice(needle)) return std.ascii.findIgnoreCase(hay, needle) != null;
+    var start = std.unicode.Utf8Iterator{ .bytes = hay, .i = 0 };
+    while (start.i < hay.len) {
+        var a = start;
+        var b = std.unicode.Utf8Iterator{ .bytes = needle, .i = 0 };
+        while (true) {
+            const nb = b.nextCodepoint() orelse return true;
+            const na = a.nextCodepoint() orelse return false;
+            if (foldCodepoint(na) != foldCodepoint(nb)) break;
+        }
+        _ = start.nextCodepoint();
+    }
+    return false;
+}
+
+test "选项匹配：忽略大小写和重音，中文原样比" {
+    try std.testing.expect(foldContains("Café crème", "cafe"));
+    try std.testing.expect(foldContains("Café crème", "CRÈME"));
+    try std.testing.expect(foldContains("Łódź", "lodz"));
+    try std.testing.expect(foldContains("杭州市", "州"));
+    try std.testing.expect(!foldContains("Café", "cafes"));
+    try std.testing.expect(foldContains("anything", ""));
 }
 
 /// 显示顺序：搜索词过滤后，没有分组的在前、各组按第一次出现的顺序、组内保持原顺序（同对面 list-state 的 grouped）
@@ -55,9 +104,15 @@ pub fn displayOrder(comptime T: type, a: std.mem.Allocator, items: []const Optio
 
 /// 同 displayOrder，with_description 时说明匹配也留下
 pub fn displayOrderWith(comptime T: type, a: std.mem.Allocator, items: []const Option(T), query: []const u8, with_description: bool) []usize {
+    return displayOrderMatch(T, a, items, query, with_description, null);
+}
+
+/// 同 displayOrderWith，custom 不是 null 时用它判断留不留（搜索词空时全留）
+pub fn displayOrderMatch(comptime T: type, a: std.mem.Allocator, items: []const Option(T), query: []const u8, with_description: bool, custom: ?MatchFn) []usize {
     var shown: std.ArrayList(usize) = .empty;
     for (items, 0..) |it, i| {
-        if (matches(T, it, query, with_description)) shown.append(a, i) catch @panic("OOM");
+        const keep = if (custom) |f| (query.len == 0 or f(it.label, it.description, query)) else matches(T, it, query, with_description);
+        if (keep) shown.append(a, i) catch @panic("OOM");
     }
     var out = std.ArrayList(usize).initCapacity(a, shown.items.len) catch @panic("OOM");
     for (shown.items) |i| if (items[i].group == null) out.appendAssumeCapacity(i);

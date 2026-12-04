@@ -98,7 +98,9 @@ pub const Decoder = struct {
             },
             .optional => |info| return if (v.data == .null) null else try d.decode(info.child, v),
             .pointer => |info| switch (info.size) {
-                .one => {
+                .one => if (comptime codeOnly(info.child)) {
+                    return d.fail(v, "a function or handle can only be given in code", .{});
+                } else {
                     const p = try d.arena.create(info.child);
                     p.* = try d.decode(info.child, v);
                     return p;
@@ -261,7 +263,7 @@ pub const Encoder = struct {
             },
             .optional => if (value) |v| try e.write(v) else try e.s.write(null),
             .pointer => |info| switch (info.size) {
-                .one => try e.write(value.*),
+                .one => if (comptime codeOnly(info.child)) try e.s.write(null) else try e.write(value.*),
                 .slice => if (info.child == u8) try e.s.write(value) else try e.items(value),
                 else => @compileError("jsonc: unsupported pointer type " ++ @typeName(T)),
             },
@@ -306,6 +308,11 @@ pub const Encoder = struct {
     }
 };
 
+/// 指向函数、不透明类型的指针（组件的回调、上下文）：只能在代码里给——读入报错、写出是 null、Schema 里只允许 null
+fn codeOnly(comptime Child: type) bool {
+    return @typeInfo(Child) == .@"fn" or @typeInfo(Child) == .@"opaque";
+}
+
 /// 按值比较（切片比内容、指针比指向的值），判断字段是不是等于默认值。
 pub fn deepEql(a: anytype, b: @TypeOf(a)) bool {
     const T = @TypeOf(a);
@@ -313,7 +320,7 @@ pub fn deepEql(a: anytype, b: @TypeOf(a)) bool {
         .optional => if (a) |x| (if (b) |y| deepEql(x, y) else false) else b == null,
         .pointer => |info| switch (info.size) {
             // 指向函数、不透明类型的（回调、上下文）取不出值：比地址
-            .one => if (comptime @typeInfo(info.child) == .@"fn" or @typeInfo(info.child) == .@"opaque") a == b else deepEql(a.*, b.*),
+            .one => if (comptime codeOnly(info.child)) a == b else deepEql(a.*, b.*),
             .slice => a.len == b.len and for (a, b) |x, y| {
                 if (!deepEql(x, y)) break false;
             } else true,
@@ -435,7 +442,7 @@ pub const SchemaWriter = struct {
                 try s.endArray();
             },
             .pointer => |info| switch (info.size) {
-                .one => try sw.typeBody(info.child, false),
+                .one => if (comptime codeOnly(info.child)) try sw.typeName("null") else try sw.typeBody(info.child, false),
                 .slice => if (info.child == u8) try sw.typeName("string") else {
                     try sw.typeName("array");
                     try s.objectField("items");
@@ -581,7 +588,7 @@ fn namedTypes(comptime T: type) []const type {
 fn collect(comptime T: type, comptime list: *[]const type) void {
     switch (@typeInfo(T)) {
         .optional => |info| collect(info.child, list),
-        .pointer => |info| collect(info.child, list),
+        .pointer => |info| if (!codeOnly(info.child)) collect(info.child, list),
         .array => |info| collect(info.child, list),
         .vector => |info| collect(info.child, list),
         .@"struct", .@"enum", .@"union" => {
