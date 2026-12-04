@@ -366,6 +366,20 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             const indent = leadingSpace(text.items[ls..s.edit.start()]);
             typed = std.mem.concat(arena, u8, &.{ "\n", indent, typed }) catch @panic("OOM");
         }
+        // 括号、引号自动闭合；空的一对里退格两个一起删（同 CodeMirror closeBrackets）
+        if (editable and in.paste.len == 0 and !in.enter and ((n == 0 and typed.len == 1) or (n == 1 and typed.len == 0 and keys[0].key == .backspace and !keys[0].word))) {
+            const b0 = arena.dupe(u8, text.items) catch @panic("OOM");
+            const e0 = s.edit;
+            const did = if (n == 0) autoClose(gpa, text, &s.edit, typed[0]) catch @panic("OOM") else deletePair(text, &s.edit);
+            if (did) {
+                s.history.record(gpa, b0, e0, s.edit.caret, n == 0, now) catch @panic("OOM");
+                changed = true;
+                s.active_at = now;
+                s.reveal = .nearest;
+                typed = "";
+                n = 0;
+            }
+        }
         const before: ?[]const u8 = if (editable and ui.text_edit.mayChange(keys[0..n], typed)) arena.dupe(u8, text.items) catch @panic("OOM") else null;
         const before_edit = s.edit;
         const res = ui.text_edit.applyWith(&s.edit, gpa, arena, text, keys[0..n], typed, if (editable) in.paste else "", .{ .multiline = true }) catch @panic("OOM");
@@ -508,6 +522,60 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     }
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
+}
+
+/// 打开的符号对应的收尾符号（括号、引号）
+fn closerOf(ch: u8) ?u8 {
+    return switch (ch) {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '"', '\'', '`' => ch,
+        else => null,
+    };
+}
+
+/// 打一个字符时的自动闭合（同 CodeMirror closeBrackets），做了返回真：
+/// - 有选区时打括号、引号：用这一对包起来，选区留在里面；
+/// - 后面正好是同一个收尾的括号、引号：跳过去不插；
+/// - 打开的括号、引号，后面是空白、行尾或 `)]}:;>` 时补上收尾的那个，光标在中间（引号前面是字母数字时不补：don't）
+fn autoClose(gpa: std.mem.Allocator, text: *std.ArrayList(u8), e: *ui.text_edit.Edit, ch: u8) !bool {
+    const t = text.items;
+    const quote = ch == '"' or ch == '\'' or ch == '`';
+    if (e.hasSelection()) {
+        const c = closerOf(ch) orelse return false;
+        const s0 = e.start();
+        const s1 = e.end();
+        try text.insert(gpa, s1, c);
+        try text.insert(gpa, s0, ch);
+        e.anchor = s0 + 1;
+        e.caret = s1 + 1;
+        return true;
+    }
+    const at = e.caret;
+    const next: ?u8 = if (at < t.len) t[at] else null;
+    if ((quote or ch == ')' or ch == ']' or ch == '}') and next == ch) {
+        e.collapse(at + 1);
+        return true;
+    }
+    const c = closerOf(ch) orelse return false;
+    if (next) |nx| if (!std.ascii.isWhitespace(nx) and std.mem.findScalar(u8, ")]}:;>", nx) == null) return false;
+    if (quote and at > 0 and (std.ascii.isAlphanumeric(t[at - 1]) or t[at - 1] == '_')) return false;
+    try text.insertSlice(gpa, at, &.{ ch, c });
+    e.collapse(at + 1);
+    return true;
+}
+
+/// 光标在空的一对括号、引号中间时退格：两个一起删，做了返回真
+fn deletePair(text: *std.ArrayList(u8), e: *ui.text_edit.Edit) bool {
+    if (e.hasSelection()) return false;
+    const at = e.caret;
+    if (at == 0 or at >= text.items.len) return false;
+    if (closerOf(text.items[at - 1]) != text.items[at]) return false;
+    _ = text.orderedRemove(at);
+    _ = text.orderedRemove(at - 1);
+    e.collapse(at - 1);
+    return true;
 }
 
 /// 光标旁的括号和它配对的那个（字节偏移，前小后大）：先看光标前一个字符、再看光标后的（同 CodeMirror），
@@ -686,6 +754,44 @@ test "代码编辑器：行号、当前行底色、按语言分段上色；只�
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try testing.expectEqualStrings("function total(items: Item[]) {\n  return 0;\n}", d.text.items);
+}
+
+test "代码编辑器：括号引号自动闭合、跳过收尾的、包住选区，空的一对里退格两个一起删" {
+    const gpa = testing.allocator;
+    var t: std.ArrayList(u8) = .empty;
+    defer t.deinit(gpa);
+    try t.appendSlice(gpa, "f");
+    var e: ui.text_edit.Edit = .{ .caret = 1, .anchor = 1 };
+    try testing.expect(try autoClose(gpa, &t, &e, '('));
+    try testing.expectEqualStrings("f()", t.items);
+    try testing.expectEqual(@as(u32, 2), e.caret);
+    try testing.expect(try autoClose(gpa, &t, &e, '"'));
+    try testing.expectEqualStrings("f(\"\")", t.items);
+    try testing.expect(try autoClose(gpa, &t, &e, '"')); // 跳过收尾的引号
+    try testing.expectEqualStrings("f(\"\")", t.items);
+    try testing.expectEqual(@as(u32, 4), e.caret);
+    try testing.expect(try autoClose(gpa, &t, &e, ')')); // 跳过收尾的括号
+    try testing.expectEqual(@as(u32, 5), e.caret);
+    // 后面紧跟着字母时不补；字母后面的引号不补
+    t.clearRetainingCapacity();
+    try t.appendSlice(gpa, "ab");
+    e = .{ .caret = 0, .anchor = 0 };
+    try testing.expect(!try autoClose(gpa, &t, &e, '['));
+    e = .{ .caret = 2, .anchor = 2 };
+    try testing.expect(!try autoClose(gpa, &t, &e, '\''));
+    // 有选区：包起来，选区留在里面
+    e = .{ .caret = 2, .anchor = 0 };
+    try testing.expect(try autoClose(gpa, &t, &e, '{'));
+    try testing.expectEqualStrings("{ab}", t.items);
+    try testing.expectEqual([2]u32{ 1, 3 }, [2]u32{ e.start(), e.end() });
+    // 空的一对里退格
+    t.clearRetainingCapacity();
+    try t.appendSlice(gpa, "x[]");
+    e = .{ .caret = 2, .anchor = 2 };
+    try testing.expect(deletePair(&t, &e));
+    try testing.expectEqualStrings("x", t.items);
+    e = .{ .caret = 1, .anchor = 1 };
+    try testing.expect(!deletePair(&t, &e));
 }
 
 test "代码编辑器：光标旁的括号和配对的那个描框（跨行、按嵌套），配不上的不标" {
