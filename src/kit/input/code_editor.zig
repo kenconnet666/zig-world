@@ -69,6 +69,8 @@ pub const Part = enum {
     completion_detail,
     /// 行号栏里的标记（断点的圆点、程序停在的行的箭头）
     gutter_marker,
+    /// 行号栏里的版本控制标记（新增 / 修改的色条、删除的横条）
+    change_marker,
     /// 指针停在代码上时的浮层：诊断的说明、语言插件给的悬停信息
     hover_card,
     pub const component = "code_editor";
@@ -124,6 +126,14 @@ pub const Marker = struct {
 /// text 是签名（等宽、按行显示），doc 是说明（正文字体、折行，和签名之间一条分隔线；同 IntelliJ IDEA 的快速文档）
 /// pinned：不管指针在哪都显示（快速文档 Ctrl+Q，光标处）
 pub const Hover = struct { at: u32, text: []const u8, doc: []const u8 = "", pinned: bool = false };
+/// 行号栏的版本控制标记（Git 插件给，同 IDEA）：从第 line 行（从 0 起）开始 count 行新增 / 修改；
+/// deleted 时 count 是 0，标在 line 这一行的上边（那里删了行）
+pub const LineChange = struct {
+    line: u32,
+    count: u32 = 1,
+    kind: Kind,
+    pub const Kind = enum { added, modified, deleted };
+};
 /// 语义着色的一段（语言插件给，LSP 的语义标记映射成颜色令牌）：[start, end) 字节偏移，按位置排好、不重叠
 pub const Token = struct { start: u32, end: u32, color: ui.Color };
 
@@ -151,6 +161,8 @@ pub const Own = struct {
     hover: ?Hover = null,
     /// 语义着色：盖在词法高亮上（必须是对着这一帧的文字算的；文字变了、新的还没回来时不给，先显示词法的）
     tokens: ?[]const Token = null,
+    /// 行号栏的版本控制标记：新增、修改的行是行号右边一条细色条，删除的位置是一小段横条
+    line_changes: ?[]const LineChange = null,
 };
 
 pub const docs = .{
@@ -166,6 +178,7 @@ pub const docs = .{
     .completion = "补全的来源（上下文 → 候选，编辑器按光标前的词筛选排序）；不写时是语言的关键字、内置类型、常量加文档里出现过的词",
     .diagnostics = "诊断（字节范围、严重程度、说明）：画成下划线（错误危险色、警告警示色、其他品牌色），指针停在上面时显示说明",
     .markers = "行号栏的标记：断点（红点）、程序停在的行（箭头，整行警示色浅底）；给了就能点行号（Result.gutter_clicked，调试器拿来开关断点）",
+    .line_changes = "行号栏的版本控制标记（同 IDEA）：新增（editor_vcs_added）、修改（editor_vcs_modified）的行在行号右边一条 3px 的色条，删除的位置是一小段横条（editor_vcs_deleted）；要有行号",
     .tokens = "语义着色（字节范围和颜色令牌，排好、不重叠）：盖在词法高亮上，语言插件把 LSP 的语义标记映射成 code_* 令牌传进来；必须对应这一帧的文字",
     .hover = "悬停信息：指针停在代码上 0.5 秒后 Result.hover_at 报告那里的字节偏移，语言插件要来信息后按 { at, text } 传回来，显示在那里",
 };
@@ -255,6 +268,13 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .a11y = .{ .role = .option },
             .raw = .{ .height_px = 22 },
         },
+        // 版本控制标记：贴着行号的结束边（折叠栏的起点），位置和大小按行高算
+    .change_marker = .{
+        .layout = .{ .position = .absolute },
+        .input = .{ .passthrough = .on },
+        .a11y = .{ .hidden = .on },
+        .raw = .{ .left_pct = 100, .top_pct = 0 },
+    },
         // 行号栏的标记：行号左边一列（宽一个行高），尺寸和位置按行高算（见 codeEditor 里画标记的地方）
     .gutter_marker = .{
         .layout = .{ .position = .absolute },
@@ -850,6 +870,23 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
                 }
                 break;
             };
+        };
+        // 版本控制标记（同 IDEA）：新增 / 修改的行一条 3px 的色条，删除的位置在下一行顶上一小段横条
+        if (m.line_changes) |changes| for (first..stop) |k| {
+            const i: u32 = @intCast(rows.line(k));
+            const top = @as(f32, @floatFromInt(k - first)) * lh;
+            for (changes) |ch| {
+                const hit = if (ch.kind == .deleted) ch.line == i else i >= ch.line and i < ch.line + ch.count;
+                if (!hit) continue;
+                _ = g.core.key(0xC4A6_0000_0000 + @as(u64, i));
+                const d: ui.KitDiv = switch (ch.kind) {
+                    .added => .{ .look = .{ .background = .editor_vcs_added }, .raw = .{ .translate_px = .{ 1, top }, .width_px = 3, .height_px = lh } },
+                    .modified => .{ .look = .{ .background = .editor_vcs_modified }, .raw = .{ .translate_px = .{ 1, top }, .width_px = 3, .height_px = lh } },
+                    .deleted => .{ .look = .{ .background = .editor_vcs_deleted }, .raw = .{ .translate_px = .{ 0, top - 1.5 }, .width_px = 8, .height_px = 3 } },
+                };
+                gutter.leafWith(.change_marker, "", &d);
+                break;
+            }
         };
         // 折叠标记：能折叠的行在折叠栏里放 ⌄（展开着）/ ›（折着），点了切换
         for (first..stop) |k| {
@@ -1910,6 +1947,31 @@ test "代码编辑器：Ctrl+F 打开搜索面板（选区当要找的字），�
     try h.frame();
     try testing.expect(!s.search_open);
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "search" }));
+}
+
+test "代码编辑器：版本控制标记——新增 / 修改的行是行号右边的色条（一行一段），删除的位置是横条" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.codeEditor("代码", &d.text, .{ .height_px = 200, .line_changes = &.{ .{ .line = 0, .count = 2, .kind = .added }, .{ .line = 3, .kind = .modified }, .{ .line = 4, .count = 0, .kind = .deleted } } });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "a\nb\nc\nd\ne\nf");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    const marks = try h.all(.{ .component = "code_editor", .part = "change_marker" });
+    try testing.expectEqual(@as(usize, 4), marks.len);
+    try testing.expectEqual(ui.Color.editor_vcs_added, marks[0].node.props.look.background);
+    try testing.expectEqual(ui.Color.editor_vcs_modified, marks[2].node.props.look.background);
+    try testing.expectEqual(ui.Color.editor_vcs_deleted, marks[3].node.props.look.background);
+    // 色条和行一样高、贴着行号的结束边；横条扁
+    const num = try h.get(.{ .component = "code_editor", .part = "number", .text = "1" });
+    try testing.expectApproxEqAbs(num.box.h, marks[0].box.h, 0.5);
+    try testing.expect(marks[3].box.h < 4);
 }
 
 test "代码编辑器：语义着色盖在词法高亮上，没盖到的字沿用词法的颜色；去掉后恢复" {

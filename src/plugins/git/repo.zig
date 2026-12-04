@@ -1,4 +1,5 @@
-//! Git 仓库：在后台线程跑 git 命令行（界面不等），把输出解析成状态、引用、日志、提交详情、文件的改动行。
+//! Git 仓库：在后台线程跑 git 命令行（界面不等），把输出解析成状态、引用、日志、提交详情
+//!（行号栏的改动行不走 git diff，在 diff.zig 里拿 HEAD 的内容和缓冲区比）。
 //! 自己定的：调 git 命令行，不自己读 .git（git 的格式和功能太多，命令行是最稳的接口；IDEA 也是这么做的）。
 //! 命令都带 `-c core.quotepath=false`（中文路径不转义）、机器可读的格式（-z、%x00 分隔），解析函数是纯函数、单独测。
 const std = @import("std");
@@ -262,44 +263,6 @@ pub fn parseShow(a: Allocator, out: []const u8) !Detail {
     return d;
 }
 
-// ───────────── 文件的改动行：git diff -U0 HEAD -- <文件> ─────────────
-
-/// 行号栏的版本控制标记：新文件里从 line（从 0 起）开始 count 行；deleted 时 count 是 0，标在 line 这一行的上边
-pub const LineChange = struct {
-    line: u32,
-    count: u32,
-    kind: Kind,
-    pub const Kind = enum { added, modified, deleted };
-};
-
-pub fn parseDiffLines(a: Allocator, out: []const u8) ![]const LineChange {
-    var changes: std.ArrayList(LineChange) = .empty;
-    var lines = std.mem.splitScalar(u8, out, '\n');
-    while (lines.next()) |line| {
-        if (!std.mem.startsWith(u8, line, "@@ -")) continue;
-        // @@ -a[,b] +c[,d] @@
-        const end = std.mem.findPos(u8, line, 4, " @@") orelse continue;
-        var parts = std.mem.splitScalar(u8, line[4..end], ' ');
-        const old = parts.next() orelse continue;
-        const new = parts.next() orelse continue;
-        if (new.len < 2 or new[0] != '+') continue;
-        const o = range(old);
-        const n = range(new[1..]);
-        const kind: LineChange.Kind = if (o.count == 0) .added else if (n.count == 0) .deleted else .modified;
-        // 新文件的行号从 1 起；纯删除时 c 是删除位置的前一行
-        const at: u32 = if (kind == .deleted) n.start else n.start -| 1;
-        try changes.append(a, .{ .line = at, .count = n.count, .kind = kind });
-    }
-    return changes.items;
-}
-
-fn range(s: []const u8) struct { start: u32, count: u32 } {
-    var it = std.mem.splitScalar(u8, s, ',');
-    const start = std.fmt.parseInt(u32, it.next() orelse "0", 10) catch 0;
-    const count = if (it.next()) |c| std.fmt.parseInt(u32, c, 10) catch 1 else 1;
-    return .{ .start = start, .count = count };
-}
-
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
@@ -358,17 +321,6 @@ test "Git：提交详情的说明和改动的文件（改名有原路径）" {
     try testing.expectEqual(@as(u8, 'R'), d.files[2].status);
     try testing.expectEqualStrings("new.zig", d.files[2].path);
     try testing.expectEqualStrings("old.zig", d.files[2].from.?);
-}
-
-test "Git：改动行——新增、修改、删除的区段" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const out = "diff --git a/x b/x\n@@ -3,0 +4,2 @@ fn x\n+a\n+b\n@@ -10 +12 @@\n-c\n+d\n@@ -20,3 +21,0 @@\n-e\n";
-    const ch = try parseDiffLines(arena.allocator(), out);
-    try testing.expectEqual(@as(usize, 3), ch.len);
-    try testing.expectEqual(LineChange{ .line = 3, .count = 2, .kind = .added }, ch[0]);
-    try testing.expectEqual(LineChange{ .line = 11, .count = 1, .kind = .modified }, ch[1]);
-    try testing.expectEqual(LineChange{ .line = 21, .count = 0, .kind = .deleted }, ch[2]);
 }
 
 test "Git：在本仓库后台跑 git log，结果回来能解析（没有 git 时跳过）" {

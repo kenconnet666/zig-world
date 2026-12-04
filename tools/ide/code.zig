@@ -34,9 +34,10 @@ fn open(_: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []const 
     return d;
 }
 
-fn draw(_: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
+fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
+    const self: *State = @ptrCast(@alignCast(ctx));
     const d: *Doc = @ptrCast(@alignCast(doc.state));
-    const r = g.codeEditor(doc.title, &d.text, .{ .lang = d.lang, .fill = true });
+    const r = g.codeEditor(doc.title, &d.text, .{ .lang = d.lang, .fill = true, .line_changes = self.reg.lineChanges(doc.path, d.text.items) });
     if (r.changed) doc.dirty = true;
 }
 

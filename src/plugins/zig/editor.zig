@@ -123,6 +123,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         .completion = if (s.client != null) .{ .ptr = d, .source = completionSource } else null,
         // 文字变了、新的还没回来时先显示词法的
         .tokens = if (d.sem_version == d.version) d.sem_tokens.items else null,
+        .line_changes = s.reg.lineChanges(d.path, d.text.items),
     });
     d.caret = r.state.edit.caret;
     if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);

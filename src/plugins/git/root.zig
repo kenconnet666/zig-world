@@ -13,6 +13,8 @@ const kernel = @import("core").kernel;
 const ide = @import("ide");
 pub const repo = @import("repo.zig");
 pub const graph = @import("graph.zig");
+pub const diff = @import("diff.zig");
+const LineChange = kit.code_editor.LineChange;
 
 pub const name = "git";
 pub const inject = .{ide.Registry};
@@ -26,7 +28,7 @@ pub const Config = struct {
 pub var wake: ?*const fn () void = null;
 
 /// 请求的种类（放在 tag 的高 8 位）
-const Job = enum(u8) { status, refs, log, show, action };
+const Job = enum(u8) { status, refs, log, show, action, head, base };
 
 /// 日志最多取多少个提交（自己定的：IDEA 也是分批取；够看最近的历史，再多以后做翻页）
 const log_limit = "2000";
@@ -68,6 +70,26 @@ pub const State = struct {
     pending: std.EnumSet(Job) = .empty,
     last_status: ?std.Io.Timestamp = null,
     branch_picker: bool = false,
+    /// HEAD 的哈希（变了就扔掉取过的 HEAD 内容）
+    head_buf: [64]u8 = undefined,
+    head: []const u8 = "",
+    /// 行号栏标记用的 HEAD 内容：路径（用 /）→ 取来的内容和算好的改动行
+    bases: std.StringHashMapUnmanaged(*Base) = .empty,
+    /// 在路上的 git show：请求号 → 路径（bases 的键）
+    base_requests: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
+    next_request: u32 = 0,
+
+    const Base = struct {
+        arena: std.heap.ArenaAllocator,
+        /// HEAD 里的内容；missing 是 HEAD 里没有这个文件（新文件或被忽略的）
+        text: []const u8 = "",
+        loaded: bool = false,
+        missing: bool = false,
+        /// 上次算改动行时缓冲区的散列和结果（在 changes_arena 里）
+        hash: ?u64 = null,
+        changes_arena: std.heap.ArenaAllocator,
+        changes: []const LineChange = &.{},
+    };
 
     fn io() std.Io {
         return std.Io.Threaded.global_single_threaded.io();
@@ -82,6 +104,7 @@ pub const State = struct {
     /// 全部刷新：状态、引用、日志
     pub fn refresh(s: *State) void {
         s.ask(.status, &repo.status_args);
+        s.ask(.head, &.{ "rev-parse", "HEAD" });
         s.ask(.refs, &repo.refs_args);
         s.ask(.log, &.{ "log", "--all", "--date-order", "-n", log_limit, repo.log_format, repo.date_format });
         s.last_status = std.Io.Clock.awake.now(io());
@@ -123,14 +146,100 @@ pub const State = struct {
         for (results) |r| s.take(r);
         if (s.last_status) |t| if (t.untilNow(io(), .awake).nanoseconds > 5 * std.time.ns_per_s and !s.pending.contains(.status)) {
             s.ask(.status, &repo.status_args);
+            s.ask(.head, &.{ "rev-parse", "HEAD" });
             s.last_status = std.Io.Clock.awake.now(io());
         };
+    }
+
+    // ───────────── 行号栏的改动标记（ide.Registry.Vcs） ─────────────
+
+    /// 文档现在的文字比 HEAD 改了哪些行：HEAD 的内容第一次问到时后台取（取回来之前是 null），文字变了才重算
+    fn lineChanges(ctx: *anyopaque, path: []const u8, text: []const u8) ?[]const LineChange {
+        const s: *State = @ptrCast(@alignCast(ctx));
+        // 只管工作区里的相对路径
+        if (path.len == 0 or path[0] == '/' or std.mem.findScalar(u8, path, ':') != null) return null;
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (path.len > buf.len) return null;
+        const key = buf[0..path.len];
+        for (path, key) |c, *o| o.* = if (c == '\\') '/' else c;
+        const b = s.bases.get(key) orelse {
+            s.fetchBase(key);
+            return null;
+        };
+        if (!b.loaded) return null;
+        if (b.missing) {
+            // HEAD 里没有：没跟踪的新文件整篇算新增，被忽略的不标
+            const untracked = for (s.status.files) |f| {
+                if (std.mem.eql(u8, f.path, key)) break f.index == '?' or f.index == 'A';
+            } else false;
+            if (!untracked) return null;
+        }
+        const h = std.hash.Wyhash.hash(0, text);
+        if (b.hash != h) {
+            _ = b.changes_arena.reset(.retain_capacity);
+            const a = b.changes_arena.allocator();
+            const changes = diff.lineChanges(a, b.text, text) catch return null;
+            const out = a.alloc(LineChange, changes.len) catch return null;
+            for (changes, out) |c, *o| o.* = .{ .line = c.line, .count = c.count, .kind = switch (c.kind) {
+                .added => .added,
+                .modified => .modified,
+                .deleted => .deleted,
+            } };
+            b.changes = out;
+            b.hash = h;
+        }
+        return b.changes;
+    }
+
+    fn fetchBase(s: *State, key: []const u8) void {
+        const b = s.gpa.create(Base) catch return;
+        b.* = .{ .arena = .init(s.gpa), .changes_arena = .init(s.gpa) };
+        const owned = b.arena.allocator().dupe(u8, key) catch return s.destroyBase(b);
+        s.bases.put(s.gpa, owned, b) catch return s.destroyBase(b);
+        const id = s.next_request;
+        s.next_request +%= 1;
+        s.base_requests.put(s.gpa, id, owned) catch {};
+        var spec_buf: [std.Io.Dir.max_path_bytes + 8]u8 = undefined;
+        const spec = std.mem.print(&spec_buf, "HEAD:{s}", .{owned}) catch return;
+        s.runner.run(@as(u64, @intFromEnum(Job.base)) << 56 | id, &.{ "show", spec });
+    }
+
+    fn destroyBase(s: *State, b: *Base) void {
+        b.arena.deinit();
+        b.changes_arena.deinit();
+        s.gpa.destroy(b);
+    }
+
+    /// HEAD 变了（提交、签出、更新）：取过的内容都作废，下次问到重取
+    fn dropBases(s: *State) void {
+        var it = s.bases.valueIterator();
+        while (it.next()) |b| s.destroyBase(b.*);
+        s.bases.clearRetainingCapacity();
+        s.base_requests.clearRetainingCapacity();
     }
 
     fn take(s: *State, r: repo.Result) void {
         const job: Job = @enumFromInt(@as(u8, @truncate(r.tag >> 56)));
         s.pending.remove(job);
         switch (job) {
+            .head => if (r.ok) {
+                const h = std.mem.trim(u8, r.out, " \r\n");
+                if (!std.mem.eql(u8, h, s.head)) {
+                    if (s.head.len > 0) s.dropBases();
+                    const n = @min(h.len, s.head_buf.len);
+                    @memcpy(s.head_buf[0..n], h[0..n]);
+                    s.head = s.head_buf[0..n];
+                }
+            },
+            .base => {
+                const id: u32 = @truncate(r.tag);
+                const kv = s.base_requests.fetchRemove(id) orelse return;
+                const b = s.bases.get(kv.value) orelse return;
+                b.loaded = true;
+                b.missing = !r.ok;
+                b.text = if (r.ok) b.arena.allocator().dupe(u8, r.out) catch "" else "";
+                b.hash = null;
+            },
             .status => {
                 s.is_repo = r.ok;
                 if (!r.ok) return;
@@ -511,6 +620,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     };
     self.refresh();
     const reg = self.reg;
+    reg.vcs = .{ .ctx = self, .line_changes = State.lineChanges };
     // 工具窗口：名字、位置和 Alt+数字同 IntelliJ IDEA（Alt+9 Git、Alt+0 提交）
     try reg.addView(ctx.scope, .{ .id = "git.log", .title = "Git", .location = .bottom, .icon = &kit.lucide.git_branch, .hotkey = .parse("Alt+9"), .draw = .of(self, State.drawLog) });
     try reg.addView(ctx.scope, .{ .id = "git.commit", .title = "提交", .icon = &kit.lucide.git_commit_horizontal, .hotkey = .parse("Alt+0"), .draw = .of(self, State.drawCommit) });
@@ -529,7 +639,13 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
 }
 
 pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
+    if (self.reg.vcs) |v| if (v.ctx == @as(*anyopaque, self)) {
+        self.reg.vcs = null;
+    };
     self.runner.destroy();
+    self.dropBases();
+    self.bases.deinit(self.gpa);
+    self.base_requests.deinit(self.gpa);
     self.status_arena.deinit();
     self.refs_arena.deinit();
     self.log_arena.deinit();
@@ -546,4 +662,5 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
 test {
     _ = repo;
     _ = graph;
+    _ = diff;
 }

@@ -142,6 +142,21 @@ pub const Registry = struct {
     active: ?*Document = null,
     /// 插件要显示的视图（开始构建时把构建面板切出来）：外壳下一帧切过去
     reveal: ?[]const u8 = null,
+    /// 版本控制（Git 插件 init 时设、deinit 时清）：编辑器向它要行号栏的改动标记
+    vcs: ?Vcs = null,
+
+    pub const Vcs = struct {
+        ctx: *anyopaque,
+        /// 文档 path（和标签一致的路径）现在的文字 text 比版本库里的改了哪些行；结果归插件，下一次调用前有效；
+        /// 还不知道（版本库的内容还在取）、不在版本库里时是 null
+        line_changes: *const fn (ctx: *anyopaque, path: []const u8, text: []const u8) ?[]const kit.code_editor.LineChange,
+    };
+
+    /// 编辑器用：文档的改动行（没有版本控制插件时是 null）
+    pub fn lineChanges(r: *const Registry, path: []const u8, text: []const u8) ?[]const kit.code_editor.LineChange {
+        const v = r.vcs orelse return null;
+        return v.line_changes(v.ctx, path, text);
+    }
 
     pub fn init(gpa: std.mem.Allocator) Registry {
         return .{ .gpa = gpa };
