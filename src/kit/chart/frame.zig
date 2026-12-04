@@ -9,8 +9,10 @@
 //! 悬停变成正文色，隐藏的系列划线、色块变空心；提示框是浮起表面（细淡边、圆角 md、阴影 md、内边距 sm / md），
 //! 放在指针右侧（过了绘图区的一半放左侧）、纵向以指针为中线，每行色块、名字（次要色）、数值（等宽数字、中等字重）。
 //!
+//! 提示框消失时保留上一次的内容淡出（120 ms，标准缓动，同对面 fading）；减少动效时直接消失。
+//!
 //! 和 vue-tsx-pro 的不同：绘图区里是普通节点（对面是 SVG），读屏直接念各图形上的名称（对面是隐藏的数据表）；
-//! 提示框消失时不淡出。未做（记下）：导出菜单（PNG / CSV）。
+//! 提示框换位置时直接跳过去（对面的 transform 有 120 ms 过渡）。未做（记下）：导出菜单（PNG / CSV）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -149,6 +151,39 @@ pub const LegendItem = struct { label: []const u8, paint: Paint, opacity: f32 = 
 /// 提示框的一行：名字、色块（null 时透明占位，各行的名字对齐）、格式化好的数值
 pub const TipRow = struct { label: []const u8, paint: ?Paint, value: []const u8 };
 
+/// 提示框淡出的时长（秒，同对面 durations.sm）
+const tip_fade: f32 = 0.12;
+
+/// 跨帧：上一次显示的提示框（位置、标题和各行复制在 buf 里），这一帧显示了没有，消失的时刻
+const TipState = struct {
+    buf: std.ArrayList(u8) = .empty,
+    rows: std.ArrayList(Saved) = .empty,
+    title: [2]usize = .{ 0, 0 },
+    x: f32 = 0,
+    y: f32 = 0,
+    width: f32 = 0,
+    has: bool = false,
+    shown: bool = false,
+    gone_at: ?f64 = null,
+
+    const Saved = struct { label: [2]usize, value: [2]usize, paint: ?Paint };
+
+    pub fn deinit(s: *TipState, gpa: std.mem.Allocator) void {
+        s.buf.deinit(gpa);
+        s.rows.deinit(gpa);
+    }
+
+    fn put(s: *TipState, gpa: std.mem.Allocator, words: []const u8) [2]usize {
+        const at = s.buf.items.len;
+        s.buf.appendSlice(gpa, words) catch @panic("OOM");
+        return .{ at, s.buf.items.len };
+    }
+
+    fn get(s: *const TipState, r: [2]usize) []const u8 {
+        return s.buf.items[r[0]..r[1]];
+    }
+};
+
 pub const Options = struct {
     /// 单位：显示在左上方
     unit: ?[]const u8 = null,
@@ -172,28 +207,66 @@ pub const Frame = struct {
     el: ui.El(Self),
     plot: ui.El(Self),
     state: enum { plot, loading, empty },
+    tip: *TipState,
 
-    /// 跟着指针的提示框：x、y 是指针在绘图区里的位置（逻辑像素），width 是绘图区的宽；放在指针右侧，过了一半放左侧
+    /// 跟着指针的提示框：x、y 是指针在绘图区里的位置（逻辑像素），width 是绘图区的宽；放在指针右侧，过了一半放左侧。
+    /// 哪一帧不再调它，提示框就保留这次的内容淡出
     pub fn tooltip(f: Frame, x: f32, y: f32, width: f32, title: []const u8, rows: []const TipRow) void {
+        const gpa = f.g.core.gpa;
+        const s = f.tip;
+        s.buf.clearRetainingCapacity();
+        s.rows.clearRetainingCapacity();
+        s.title = s.put(gpa, title);
+        for (rows) |r| s.rows.append(gpa, .{ .label = s.put(gpa, r.label), .value = s.put(gpa, r.value), .paint = r.paint }) catch @panic("OOM");
+        s.x = x;
+        s.y = y;
+        s.width = width;
+        s.has = true;
+        s.shown = true;
+        s.gone_at = null;
+        f.drawTip(null);
+    }
+
+    /// 按 TipState 里存的内容画提示框；opacity 是淡出中的不透明度
+    fn drawTip(f: Frame, opacity: ?f32) void {
         const g = f.g;
-        const flip = x > width / 2;
+        const s = f.tip;
+        const flip = s.x > s.width / 2;
         _ = g.core.key(0x7001);
-        const box = f.el.childWith(.tooltip, "", &.{ .raw = .{ .translate_px = .{ @round(if (flip) x - 14 else x + 14), @round(y) }, .translate_pct = .{ if (flip) -100 else 0, -50 } } });
+        const box = f.el.childWith(.tooltip, "", &.{ .raw = .{ .translate_px = .{ @round(if (flip) s.x - 14 else s.x + 14), @round(s.y) }, .translate_pct = .{ if (flip) -100 else 0, -50 }, .opacity = opacity } });
         defer box.close();
+        const title = s.get(s.title);
         if (title.len > 0) box.leaf(.tooltip_title, title);
-        for (rows, 0..) |r, k| {
+        for (s.rows.items, 0..) |r, k| {
             _ = g.core.key(0x7002_0000 + @as(u64, k));
             const row = f.el.child(.tooltip_row, "");
             defer row.close();
             var sw: ui.KitDiv = if (r.paint) |p| p.fill() else .{ .look = .{ .background = .transparent } };
             sw.a11y.hidden = .on;
             row.leafWith(.swatch, "", &sw);
-            row.leaf(.tooltip_label, r.label);
-            row.leaf(.tooltip_value, r.value);
+            row.leaf(.tooltip_label, s.get(r.label));
+            row.leaf(.tooltip_value, s.get(r.value));
         }
     }
 
     pub fn end(f: Frame) void {
+        const s = f.tip;
+        // 这一帧没显示：上一次的内容淡出，淡完丢掉（画在绘图区里，和显示时同一层）
+        if (!s.shown and s.has) {
+            const g = f.g;
+            const now = g.input().time;
+            const since = s.gone_at orelse now;
+            s.gone_at = since;
+            const k: f32 = if (g.core.reduced_motion) 1 else @floatCast((now - since) / tip_fade);
+            if (k < 1) {
+                f.drawTip(1 - ui.ease(.standard, k));
+                g.core.wakeAt(since + tip_fade);
+            } else {
+                s.has = false;
+                s.gone_at = null;
+            }
+        }
+        s.shown = false;
         f.plot.close();
         f.el.close();
     }
@@ -242,7 +315,8 @@ pub fn open(g: *Gui, label: []const u8, opts: Options, o: Props) Frame {
         g.empty(.{ .size = .sm, .title = opts.empty_text orelse g.t(.chart_empty) }).end();
         st.close();
     }
-    return .{ .g = g, .el = el, .plot = plot, .state = state };
+    const tip = g.state(TipState, el.id() ^ 0x7177_0000, .{});
+    return .{ .g = g, .el = el, .plot = plot, .state = state, .tip = tip };
 }
 
 test "图表：文字宽度估算（中文一个字号、其余 0.6）与截短；系列没写颜色时按位置取色板" {

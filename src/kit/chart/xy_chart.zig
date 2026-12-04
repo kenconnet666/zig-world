@@ -1300,6 +1300,16 @@ test "柱状图：数值轴从 0 起、扩到好看的刻度，分组的柱并�
     _ = try h.get(.{ .component = "xy_chart", .part = "hover_band" });
     _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "项目 03" });
     _ = try h.get(.{ .component = "chart", .part = "tooltip_value", .text = "257.4万元" });
+    // 移出绘图区：提示框保留上一次的内容淡出，120 ms 后没有
+    h.pointer.x, h.pointer.y = .{ 630, 395 };
+    try h.frame();
+    try h.advance(0.06);
+    const fading = try h.get(.{ .component = "chart", .part = "tooltip" });
+    try testing.expect(fading.node.props.raw.opacity.? > 0 and fading.node.props.raw.opacity.? < 1);
+    _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "项目 03" });
+    try h.advance(0.1);
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "chart", .part = "tooltip" }));
     // 点图例“预期销售”：只剩 6 根
     try h.click(.{ .component = "chart", .part = "legend_item", .text = "预期销售" });
     for (0..2) |_| try h.frame();
