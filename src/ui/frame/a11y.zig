@@ -203,6 +203,7 @@ const Builder = struct {
             .focusable = focusable,
             .required = d.a11y.required == .on,
             .invalid = d.a11y.invalid == .on,
+            .password = d.a11y.password == .on,
             .offscreen = visible.w <= 0 or visible.h <= 0,
         };
         if (scroll) |s| {

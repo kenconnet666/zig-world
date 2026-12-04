@@ -977,7 +977,7 @@ const Provider = struct {
             Prop.is_keyboard_focusable => .boolean(n.focusable),
             Prop.has_keyboard_focus => .boolean(r.tree.focus == n.id),
             Prop.is_control_element, Prop.is_content_element => .boolean(true),
-            Prop.is_password => .boolean(false),
+            Prop.is_password => .boolean(n.password),
             Prop.is_offscreen => .boolean(n.offscreen),
             Prop.is_required_for_form => if (n.role == .textbox or n.required) .boolean(n.required) else .empty,
             Prop.is_data_valid_for_form => if (n.role == .textbox or n.invalid) .boolean(!n.invalid) else .empty,

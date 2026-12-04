@@ -277,6 +277,8 @@ pub const A11y = struct {
     required: t.Switch = .unset,
     invalid: t.Switch = .unset,
     busy: t.Switch = .unset,
+    /// 密码框：读屏按密码处理（UIA IsPassword，不念输入的字符）
+    password: t.Switch = .unset,
     expanded: t.Tri = .unset,
     selected: t.Tri = .unset,
     current: @import("platform").a11y.Current = .unset,

@@ -165,6 +165,8 @@ pub const Node = struct {
     focusable: bool = false,
     required: bool = false,
     invalid: bool = false,
+    /// 密码框（UIA IsPassword）
+    password: bool = false,
     /// 被裁掉了，用户现在看不到（仍在树里，读屏可以请求滚到可见）
     offscreen: bool = false,
     actions: Actions = .{},
@@ -335,7 +337,7 @@ fn changed(old_tree: *const Tree, o: *const Node, new_tree: *const Tree, n: *con
         .value = !optEql(o.value, n.value),
         .bounds = !std.meta.eql(o.bounds, n.bounds) or !std.meta.eql(o.visible, n.visible),
         .state = (if (o.scroll) |old| (if (n.scroll) |new| !std.meta.eql(old.*, new.*) else true) else n.scroll != null) or (if (o.range) |old| (if (n.range) |new| !std.meta.eql(old.*, new.*) else true) else n.range != null) or o.disabled != n.disabled or o.focusable != n.focusable or o.checked != n.checked or o.expanded != n.expanded or
-            o.selected != n.selected or o.current != n.current or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or
+            o.selected != n.selected or o.current != n.current or o.offscreen != n.offscreen or o.required != n.required or o.invalid != n.invalid or o.password != n.password or
             o.busy != n.busy or o.live != n.live or o.actions != n.actions or o.level != n.level or
             o.position_in_set != n.position_in_set or o.size_of_set != n.size_of_set or o.hierarchy_level != n.hierarchy_level,
         .children = !sameChildren(old_tree, o, new_tree, n) or !sameGrid(o.grid, n.grid),
