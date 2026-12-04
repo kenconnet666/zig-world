@@ -6,6 +6,7 @@
 //!       defer b.end();
 //!       _ = g.appShellBrand("zig-world", &kit.lucide.box, .{});
 //!   }
+//!   if (shell.nav()) |n| { defer n.end(); _ = g.navBar("主导航", &items, .{}); }   // 顶栏的导航（可省）：顶部导航 / 混合布局
 //!   if (shell.header()) |h| { defer h.end(); ... }                     // 顶栏的其余内容：搜索、主题切换……
 //!   if (shell.sidebar()) |s| { defer s.end(); ... }                    // 窄于 64rem 时在抽屉里（关着时返回 null）
 //!   { const m = shell.main(); defer m.end(); ... }                     // 正文：和页脚一起滚动
@@ -25,7 +26,7 @@
 //!
 //! 和 vue-tsx-pro 的不同（桌面）：整个窗口就是外壳，页面不滚动，两侧栏和正文各自滚动（都是浮层滚动条）；顶栏不盖在正文上，
 //! 半透明底色照样用（毛玻璃没有意义）；全屏时顶栏和侧栏不建（对面留在 DOM 里隐藏）；状态在外壳里，不是双向绑定。
-//! 未做：顶栏里的导航（NavBar）、页脚的读屏地标（内核还没有 contentinfo）。
+//! 未做：页脚的读屏地标（内核还没有 contentinfo）。
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
@@ -39,6 +40,8 @@ pub const Part = enum {
     brand,
     /// 品牌格里收起 / 展开侧栏的按钮
     collapse_button,
+    /// 顶栏里品牌后面的导航（NavBar）
+    nav,
     header_content,
     fullscreen_button,
     /// 全屏时右上角的退出按钮
@@ -93,6 +96,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         .brand = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .shrink = .off, .min_width = .none } },
         .header_content = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .md, .grow = .on, .min_width = .none } },
+        // 顶栏的导航：占品牌和右边工具之间的位置；有导航时右边的工具按内容宽、靠结束边（同对面）
+        .nav = .{ .layout = .{ .direction = .row, .align_items = .center, .align_self = .stretch, .grow = .on, .min_width = .none } },
         .body = .{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none } },
         .sidebar = .{
             .layout = .{ .direction = .column, .width = .sidebar, .shrink = .off, .overflow = .scroll_y, .padding = .{ .y = .xl, .x = .md } },
@@ -149,7 +154,7 @@ const State = struct {
 /// 外壳里的一区（品牌格、顶栏内容、侧栏、正文、页脚、右栏）：`defer sec.end()`
 pub const Section = struct {
     shell: *Shell,
-    kind: enum { brand, header, sidebar, main, footer, aside },
+    kind: enum { brand, nav, header, sidebar, main, footer, aside },
     el: ?ui.El(Self) = null,
     /// 窄屏时侧栏在抽屉里
     drawer: ?kit.drawer.Drawer = null,
@@ -184,7 +189,7 @@ pub const Section = struct {
                 };
                 d.end();
             } else sec.el.?.close(),
-            .main, .footer, .aside => sec.el.?.close(),
+            .nav, .main, .footer, .aside => sec.el.?.close(),
         }
     }
 };
@@ -205,6 +210,7 @@ pub const Shell = struct {
     collapsible: bool,
     fullscreenable: bool,
     brand_done: bool = false,
+    nav_done: bool = false,
     main_id: u64 = 0,
     /// 侧栏收起成了图标栏（宽屏、可收起时）
     collapsed: bool,
@@ -226,17 +232,31 @@ pub const Shell = struct {
         return .{ .shell = s, .kind = .brand, .el = el };
     }
 
-    /// 顶栏的其余内容（占满剩下的宽度，全屏按钮在最后）；全屏时返回 null
+    /// 顶栏里品牌后面的导航（放 NavBar）：只有它时是顶部导航布局，和侧栏一起时是混合布局（顶栏一级、侧栏二级）；
+    /// 要写在 brand() 之后、header() 之前；全屏时返回 null
+    pub fn nav(s: *Shell) ?Section {
+        if (s.fullscreen) return null;
+        s.ensureBrandCell();
+        s.nav_done = true;
+        return .{ .shell = s, .kind = .nav, .el = s.section(.header, .nav) };
+    }
+
+    /// 顶栏的其余内容（占满剩下的宽度，全屏按钮在最后；有导航时按内容宽、靠结束边）；全屏时返回 null
     pub fn header(s: *Shell) ?Section {
         if (s.fullscreen) return null;
-        // 没写品牌、侧栏又能收起：给出品牌格放收起按钮（同对面）
-        if (!s.brand_done and s.collapsible and s.wide) {
-            s.brand_done = true;
-            const el = s.section(.header, .brand);
-            s.collapseButton();
-            el.close();
-        }
-        return .{ .shell = s, .kind = .header, .el = s.section(.header, .header_content) };
+        s.ensureBrandCell();
+        const el = s.section(.header, .header_content);
+        if (s.nav_done) el.patchRoot(&.{ .layout = .{ .grow = .off, .justify = .end } });
+        return .{ .shell = s, .kind = .header, .el = el };
+    }
+
+    /// 没写品牌、侧栏又能收起：给出品牌格放收起按钮（同对面）
+    fn ensureBrandCell(s: *Shell) void {
+        if (s.brand_done or !(s.collapsible and s.wide)) return;
+        s.brand_done = true;
+        const el = s.section(.header, .brand);
+        s.collapseButton();
+        el.close();
     }
 
     /// 左侧栏：窄于 64rem 时在从起始边滑出的抽屉里（关着、全屏时返回 null，里面的代码不执行）；
@@ -458,6 +478,7 @@ const Demo = struct {
     fullscreenable: bool = true,
     fullscreen: bool = false,
     visited: u32 = 0,
+    with_nav: bool = false,
 
     fn build(g: *Gui, d: *Demo) void {
         var shell = g.appShell(.{ .text = .{ .rem = d.rem }, .sidebar_collapsible = d.collapsible, .fullscreenable = d.fullscreenable });
@@ -467,6 +488,10 @@ const Demo = struct {
             defer b.end();
             _ = g.appShellBrand("zig-world", &kit.lucide.box, .{});
         }
+        if (d.with_nav) if (shell.nav()) |n| {
+            defer n.end();
+            _ = g.navBar("主导航", &.{ .{ .label = "工作台", .current = true }, .{ .label = "报表" } }, .{});
+        };
         if (shell.header()) |h| {
             defer h.end();
             _ = g.text("搜索", .{});
@@ -570,6 +595,16 @@ test "外壳：侧栏收起成 3.5rem 的图标栏、导航变紧凑；窄窗口
     try h.frame();
     try testing.expect(!d.fullscreen);
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "app_shell", .part = "header" }));
+
+    // 顶栏的导航：在品牌格后面、占中间；右边的工具按内容宽靠结束边
+    d.with_nav = true;
+    try h.frame();
+    try h.frame();
+    const nav = try h.get(.{ .component = "app_shell", .part = "nav" });
+    const content = try h.get(.{ .component = "app_shell", .part = "header_content" });
+    try testing.expect(nav.box.x >= 256 and nav.box.w > content.box.w);
+    try testing.expectApproxEqAbs(nav.box.x + nav.box.w, content.box.x - 21, 2);
+    d.with_nav = false;
 
     // 窄窗口：菜单按钮打开抽屉，里面是侧栏的导航；点了链接就关上
     var h2 = ui.Harness(Gui, *Demo).init(&g, &d, Demo.build, .{ .width = 900, .height = 700 });

@@ -18,6 +18,7 @@ pub fn render(g: *kit.Gui) void {
             defer col.end();
             site.example(g, "文档站导航", "小节标题命名下面的链接组。当前页有独立的读屏状态，禁用项跳过键盘焦点。可以在导航项末尾放置状态标记。", @import("sections.zig"));
             site.example(g, "定位当前章节", "从正文换页时，导航会把当前链接滚入最近的滚动区。长标题按完整字素簇省略，读屏能读取全名。", @import("reveal.zig"));
+            site.example(g, "本页目录", "TableOfContents 列出各节标题，滚动时高亮正在读的一节，当前节读屏念“当前位置”。目录项用 `kit.table_of_contents.mark` / `collect` 从正文里的标题收集（也可以手写）。正文在自己的滚动区里时给 `scroll_root`。", @import("contents.zig"));
             site.example(g, "顶栏一行：NavBar", "后台的顶栏、门户的主导航：`g.navBar` 一行链接，有 `children` 的是下拉菜单（↑↓ 移动、Esc 关闭），`badge` 是待办角标。当前页品牌色文字加底线（子项是当前页时它的菜单按钮也高亮）。放不下时后面的项收进“更多”菜单（有子项的按分组列出）。返回点了的那一项。", @import("top_bar.zig"));
         }
     }
