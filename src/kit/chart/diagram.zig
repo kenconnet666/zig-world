@@ -53,6 +53,12 @@ pub const Part = enum {
     marquee,
     /// 拖动时和别的节点对齐的线
     guide,
+    /// 节点边上拖出连线的端口（connectable，悬停或选中的节点四条边的中点）
+    port,
+    /// 选中的连线两端的改接把手
+    edge_end,
+    /// 拖动中的连线预览
+    link_preview,
     /// 小地图的浮动面板（点或拖把视口移过去）
     minimap,
     /// 小地图里的节点方块（一条路径）
@@ -91,6 +97,8 @@ pub const Own = struct {
     guides: ?bool = null,
     /// 对齐线吸附的距离（屏幕逻辑像素，不随缩放变），默认 6
     guide_tolerance: ?f32 = null,
+    /// 能从节点的端口拖出连线（result.connected）；选中的连线两端可以拖去改接（result.reconnected）
+    connectable: ?bool = null,
 };
 
 pub const docs = .{
@@ -104,6 +112,7 @@ pub const docs = .{
     .edge_radius = "折线拐角的圆角半径（画布坐标），默认 6",
     .drag_mode = "拖动空白处：pan 平移（默认，滚轮缩放；可选择时按住 Shift 拖动是框选）；select 框选（滚轮平移、Shift 横向，Ctrl + 滚轮缩放）",
     .guides = "拖动时与别的节点的左、中、右（上、中、下）对齐就吸过去并画品牌色的虚线对齐线，默认 true",
+    .connectable = "连线：悬停或选中的节点四条边上出现端口，从端口拖到另一个节点上松开得到 result.connected；选中的连线两端出现把手，拖到别的节点上得到 result.reconnected；节点的 link_target = false 时连不到它。Esc 取消",
     .guide_tolerance = "对齐线吸附的距离（屏幕逻辑像素，不随缩放变），默认 6",
     .selection_mode = "框选算哪些：full 整个框住才算（默认），partial 碰到就算；按住 Ctrl（select 时也可 Shift）框到的加进原来的选择",
 };
@@ -158,6 +167,22 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         .overlay = .{ .layout = .{ .position = .absolute, .inset = .{ .all = .none } }, .input = .{ .passthrough = .on } },
         // 同对面 surfaceStyles.floating：表面色底、细边、圆角 md、阴影 sm；位置在 minimap() 里按 placement 补
+        // 端口、改接把手：10px 的小圆，品牌色边、表面色底、十字光标，中心对在点上（同对面 port / edgeEnd）
+        .port = .{
+            .layout = .{ .position = .absolute },
+            .look = .{ .background = .surface, .border = .{ .width = .xs, .color = .accent }, .radius = .{ .all = .full } },
+            .input = .{ .cursor = .crosshair },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .width_px = 10, .height_px = 10, .translate_pct = .{ -50, -50 } },
+        },
+        .edge_end = .{
+            .layout = .{ .position = .absolute },
+            .look = .{ .background = .surface, .border = .{ .width = .xs, .color = .accent }, .radius = .{ .all = .full } },
+            .input = .{ .cursor = .crosshair },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .left_pct = 0, .top_pct = 0, .width_px = 10, .height_px = 10, .translate_pct = .{ -50, -50 } },
+        },
+        .link_preview = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .minimap = .{
             .layout = .{ .position = .absolute, .overflow = .clip },
             .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .md }, .shadow = .sm },
@@ -190,7 +215,18 @@ pub const Node = struct {
     label: []const u8 = "",
     /// 形状：节点里的 DiagramNode 跟着画，没给折线的连线接在它的轮廓上
     shape: NodeShape = .rect,
+    /// 拖连线时能连到它（对面是 canConnect 回调；这边写在节点数据上）
+    link_target: bool = true,
 };
+
+/// 节点的一条边
+pub const Side = enum { top, right, bottom, left };
+/// 连线的哪一端
+pub const End = enum { from, to };
+/// 从端口拖出、在另一个节点上松开的一条新连线（两端各在哪条边）
+pub const Connection = struct { from: u64, to: u64, from_side: Side, to_side: Side };
+/// 把选中连线的一端拖到了另一个节点上
+pub const Reconnection = struct { edge: u64, end: End, node: u64, side: Side };
 
 /// 节点的形状（同对面 DiagramNodeShape）：rect 圆角矩形（任务、步骤）、pill 胶囊（开始、结束）、
 /// circle 圆（节点框是正方形时是正圆：事件）、diamond 菱形（分支、网关）
@@ -228,6 +264,8 @@ pub const State = struct {
     edges: std.ArrayList(u64) = .empty,
     pan: ?struct { px: f32, py: f32, x: f32, y: f32, moved: bool = false } = null,
     drag: ?struct { id: u64, start: Point, dx: f32 = 0, dy: f32 = 0, moved: bool = false, guides: [2]?Guide = .{ null, null } } = null,
+    /// 正在拖的连线：不动的一端的节点和点、它是不是起点、是新连线还是改接，指针这一端现在在哪、落在哪个节点的哪条边上
+    link: ?Link = null,
     /// 正在框选：按下点和当前点（视口里的逻辑像素）；加选时原来的选择记在 base_*
     marquee: ?struct { start: Point, cur: Point, moved: bool = false } = null,
     base_nodes: std.ArrayList(u64) = .empty,
@@ -241,6 +279,8 @@ pub const State = struct {
     minimap_map: [3]f32 = .{ 1, 0, 0 },
     /// 小地图上上一次换算的指针位置（指针不动就不再移：视口动了小地图的范围会跟着变）
     minimap_pointer: [2]f32 = .{ 0, 0 },
+    /// 上一帧因悬停显示的四个端口的 id：指针停在端口伸出节点框的那半边时也算悬停在这个节点上
+    ports: [4]u64 = @splat(0),
     frames: std.AutoHashMapUnmanaged(u64, u64) = .empty,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
@@ -277,7 +317,22 @@ pub const State = struct {
     }
 };
 
+pub const Link = struct {
+    fixed: u64,
+    anchor: Point,
+    /// 不动的一端是起点（箭头在指针一端）
+    source: bool,
+    kind: union(enum) { connect: Side, reconnect: struct { edge: u64, end: End } },
+    end: Point,
+    target: u64 = 0,
+    target_side: Side = .left,
+};
+
 pub const Result = struct {
+    /// 这一帧松开的新连线（connectable）
+    connected: ?Connection = null,
+    /// 这一帧松开的改接
+    reconnected: ?Reconnection = null,
     /// 拖动松开（或方向键挪动）后节点的新位置（帧 arena 里）
     moved: []const Move = &.{},
     /// 选择变了
@@ -305,12 +360,18 @@ pub const Diagram = struct {
     marquee: ?[4]f32 = null,
     /// 拖动中要画的对齐线（画布坐标）
     guides: [2]?Guide = .{ null, null },
+    connectable: bool = false,
+    /// 选中的连线两端的改接把手（画在节点上面）
+    ends: []const EndHandle = &.{},
+    /// 开着的节点框是 shown 里的哪一个
+    frame_index: usize = 0,
+    /// 这一帧因悬停显示的端口 id（end 时存进 State.ports）
+    hover_ports: [4]u64 = @splat(0),
     result: Result = .{},
 
     /// 下一个节点：打开它的节点框（内容写在里面），没有了是 null
     pub fn next(d: *Diagram) ?NodeScope {
-        if (d.frame) |f| f.close();
-        d.frame = null;
+        d.closeFrame();
         if (d.index >= d.shown.len) return null;
         const i = d.index;
         d.index += 1;
@@ -325,12 +386,17 @@ pub const Diagram = struct {
         }
         if (d.draggable) div.input.cursor = if (d.state.drag != null) .grabbing else .grab else if (d.selectable) div.input.cursor = .pointer;
         if (d.state.nodeSelected(n.id)) div.look.ring = .accent;
+        // 拖着的连线落在这个节点上：品牌色描边
+        if (d.state.link) |lk| if (lk.target == n.id) {
+            div.look.ring = .accent;
+        };
         // 选中、焦点的描边跟着形状（胶囊、圆）；菱形的描边是节点框
         if (n.shape == .pill or n.shape == .circle) div.look.radius = .{ .all = .full };
         // 拖着的节点稍淡（同对面 dragging 0.9）
         if (n.x != d.nodes[i].x or n.y != d.nodes[i].y) div.raw.opacity = 0.9;
         _ = g.core.key(n.id);
         d.frame = d.world.childWith(.node, "", &div);
+        d.frame_index = i;
         g.provide(Frame, .{ .shape = n.shape, .width = n.width, .height = n.height });
         const fid = d.frame.?.id();
         d.state.frames.put(g.core.gpa, n.id, fid) catch @panic("OOM");
@@ -340,8 +406,7 @@ pub const Diagram = struct {
     /// 浮在最上面的一层（不随视口动）：之后写的内容放在里面，直到 end
     pub fn overlay(d: *Diagram) void {
         if (d.overlay_el != null) return;
-        if (d.frame) |f| f.close();
-        d.frame = null;
+        d.closeFrame();
         d.index = d.shown.len;
         d.closeWorld();
         _ = d.g.core.key(0x0E2A);
@@ -439,15 +504,81 @@ pub const Diagram = struct {
         _ = panel.shapeLeaf(.minimap_viewport, frame_shape, &area);
     }
 
+    /// 关上开着的节点框；可以连线时先在它的四条边上放端口（悬停、选中、拖的连线落在它上面时；画在内容上面），
+    /// 按在端口上就开始拖一条新连线
+    fn closeFrame(d: *Diagram) void {
+        const f = d.frame orelse return;
+        defer {
+            f.close();
+            d.frame = null;
+        }
+        const s = d.state;
+        if (!d.connectable or s.drag != null) return;
+        const n = d.shown[d.frame_index];
+        const g = d.g;
+        const in = g.input();
+        // 拖的连线落在它上面、从它的端口拖出去的连线还没松开时也显示（按着的端口要留着）
+        const linked = if (s.link) |lk| lk.target == n.id or (lk.fixed == n.id and lk.kind == .connect) else false;
+        // 端口有一半伸出节点框：上一帧指针停在它的端口上也算悬停（端口这时还没建，hoverWithin 看不到）
+        const on_port = in.hover_deep != 0 and std.mem.findScalar(u64, &s.ports, in.hover_deep) != null;
+        const hovered = f.hoverWithin() or on_port;
+        if (!(hovered or s.nodeSelected(n.id) or linked)) return;
+        var pids: [4]u64 = undefined;
+        for (std.enums.values(Side)) |side| {
+            const pct: [2]f32 = switch (side) {
+                .top => .{ 50, 0 },
+                .right => .{ 100, 50 },
+                .bottom => .{ 50, 100 },
+                .left => .{ 0, 50 },
+            };
+            _ = g.core.key(0x9027_0000 + @as(u64, @intFromEnum(side)));
+            const pid = f.leafId(.port, "", &.{ .raw = .{ .left_pct = pct[0], .top_pct = pct[1] } });
+            pids[@intFromEnum(side)] = pid;
+            if (in.press_started and in.pressed == pid and s.link == null) {
+                const a = sidePoint(n, side);
+                s.link = .{ .fixed = n.id, .anchor = a, .source = true, .kind = .{ .connect = side }, .end = a };
+            }
+        }
+        if (hovered) d.hover_ports = pids;
+    }
+
     pub fn end(d: *Diagram) void {
-        if (d.frame) |f| f.close();
-        d.frame = null;
+        d.closeFrame();
+        d.state.ports = d.hover_ports;
         if (d.overlay_el) |o| o.close() else d.closeWorld();
         d.el.close();
     }
 
     /// 关上世界层；正在框选时把矩形画在它上面（视口坐标，不随缩放）
     fn closeWorld(d: *Diagram) void {
+        const s = d.state;
+        const in = d.g.input();
+        // 选中的连线两端的改接把手（画在节点上面）：按下开始拖这一端，另一端不动
+        for (d.ends, 0..) |h, k| {
+            _ = d.g.core.key(0xEE0_0000 + @as(u64, k));
+            const hid = d.world.leafId(.edge_end, "", &.{ .raw = .{ .translate_px = h.point } });
+            if (in.press_started and in.pressed == hid and s.link == null)
+                s.link = .{ .fixed = h.fixed, .anchor = h.anchor, .source = h.end == .to, .kind = .{ .reconnect = .{ .edge = h.edge, .end = h.end } }, .end = h.point };
+        }
+        // 拖着的连线：品牌色 2 的虚线（6 4），箭头在终点（同对面 preview）
+        if (s.link) |lk| {
+            const a = d.g.core.arena();
+            const pts = a.alloc(Point, 2) catch @panic("OOM");
+            pts[0] = if (lk.source) lk.anchor else lk.end;
+            pts[1] = if (lk.source) lk.end else lk.anchor;
+            const org: Point = .{ @min(pts[0][0], pts[1][0]) - arrow, @min(pts[0][1], pts[1][1]) - arrow };
+            const box: ui.KitDiv = .{ .raw = .{ .left_pct = 0, .top_pct = 0, .translate_px = org, .width_px = @abs(pts[1][0] - pts[0][0]) + arrow * 2, .height_px = @abs(pts[1][1] - pts[0][1]) + arrow * 2 } };
+            const line = a.create(ui.Shape) catch @panic("OOM");
+            line.* = .{ .cmds = polylineCmds(a, trimEnd(a, pts, arrow * 0.7), 0, org), .stroke = .{ .width = 2, .paint = .{ .color = .accent }, .dash = .{ 6, 4 } } };
+            _ = d.g.core.key(0x11C0);
+            _ = d.world.shapeLeaf(.link_preview, line, &box);
+            if (arrowCmds(a, pts, arrow, org)) |cmds| {
+                const head = a.create(ui.Shape) catch @panic("OOM");
+                head.* = .{ .cmds = cmds, .fill = .{ .color = .accent } };
+                _ = d.g.core.key(0x11C1);
+                _ = d.world.shapeLeaf(.link_preview, head, &box);
+            }
+        }
         // 对齐线画在节点上面（品牌色 1px、4 3 的虚线，同对面 guide）
         for (d.guides, 0..) |gl, k| if (gl) |l| {
             const a = d.g.core.arena();
@@ -470,6 +601,44 @@ pub const Diagram = struct {
         _ = d.el.shapeLeaf(.marquee, box, &.{ .raw = .{ .translate_px = .{ r[0], r[1] }, .width_px = @max(r[2], 1), .height_px = @max(r[3], 1) } });
     }
 };
+
+/// 选中连线一端的改接把手：哪条线、哪一端、画在哪；拖它时不动的是另一端（它的节点和点）
+pub const EndHandle = struct { edge: u64, end: End, point: Point, anchor: Point, fixed: u64 };
+
+/// 节点一条边的中点
+fn sidePoint(n: Node, side: Side) Point {
+    return switch (side) {
+        .top => .{ n.x + n.width / 2, n.y },
+        .right => .{ n.x + n.width, n.y + n.height / 2 },
+        .bottom => .{ n.x + n.width / 2, n.y + n.height },
+        .left => .{ n.x, n.y + n.height / 2 },
+    };
+}
+
+/// 离点最近的一条边
+fn nearestSide(n: Node, p: Point) Side {
+    const d = [4]f32{ @abs(p[1] - n.y), @abs(p[0] - (n.x + n.width)), @abs(p[1] - (n.y + n.height)), @abs(p[0] - n.x) };
+    var best: usize = 0;
+    for (d, 0..) |v, k| if (v < d[best]) {
+        best = k;
+    };
+    return @enumFromInt(best);
+}
+
+/// 拖到视口边上：自动平移（离边 32px 内，越近越快，指针不动也继续）；拖节点、拖连线共用
+fn edgePan(g: *Gui, s: *State, view: [2]f32, lp: Point) void {
+    const near = struct {
+        fn f(dist_px: f32) f32 {
+            return if (dist_px < edge_pan) @ceil((edge_pan - dist_px) / 3) else 0;
+        }
+    }.f;
+    const sx = near(lp[0]) - near(view[0] - lp[0]);
+    const sy = near(lp[1]) - near(view[1] - lp[1]);
+    if (sx == 0 and sy == 0) return;
+    s.x += sx;
+    s.y += sy;
+    g.core.wakeAt(g.input().time + 1.0 / 60.0);
+}
 
 /// 小地图放在画布的哪个角（默认右下）
 pub const MinimapPlacement = enum { bottom_end, bottom_start, top_end, top_start };
@@ -898,7 +1067,7 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
                 result.selection_changed = true;
             };
             // 拖动中的 Esc 是取消拖动（见下），不清空选择
-            const dragging = if (s.drag) |dg| dg.moved else false;
+            const dragging = (if (s.drag) |dg| dg.moved else false) or s.link != null;
             if (!dragging and (s.nodes.items.len > 0 or s.edges.items.len > 0)) if (g.core.takeEscape(id)) {
                 s.clearSelection();
                 result.selection_changed = true;
@@ -973,20 +1142,37 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
                 }
                 dg.dx = x - n0.x;
                 dg.dy = y - n0.y;
-                // 拖到视口边上：自动平移（离边 32px 内，越近越快，指针不动也继续；下一帧节点按新的画布坐标跟上指针）
-                const near = struct {
-                    fn f(d: f32) f32 {
-                        return if (d < edge_pan) @ceil((edge_pan - d) / 3) else 0;
-                    }
-                }.f;
-                const sx = near(lp[0]) - near(view[0] - lp[0]);
-                const sy = near(lp[1]) - near(view[1] - lp[1]);
-                if (sx != 0 or sy != 0) {
-                    s.x += sx;
-                    s.y += sy;
-                    g.core.wakeAt(in.time + 1.0 / 60.0);
-                }
+                // 拖到视口边上自动平移（下一帧节点按新的画布坐标跟上指针）
+                edgePan(g, s, view, lp);
             };
+        }
+    }
+    // ─── 拖着的连线：指针下能连的节点取离指针最近的边；松开在它上面报 connected / reconnected，Esc 取消 ───
+    if (s.link != null and g.core.takeEscape(id)) s.link = null;
+    if (s.link) |*lk| {
+        if (in.pressed == 0) {
+            if (lk.target != 0) switch (lk.kind) {
+                .connect => |side| result.connected = .{ .from = lk.fixed, .to = lk.target, .from_side = side, .to_side = lk.target_side },
+                .reconnect => |rc| result.reconnected = .{ .edge = rc.edge, .end = rc.end, .node = lk.target, .side = lk.target_side },
+            };
+            s.link = null;
+        } else if (local) |lp| {
+            const w = toWorld(s, lp);
+            lk.target = 0;
+            lk.end = w;
+            var k = nodes.len;
+            while (k > 0) {
+                k -= 1;
+                const n = nodes[k];
+                if (w[0] < n.x or w[0] > n.x + n.width or w[1] < n.y or w[1] > n.y + n.height) continue;
+                if (n.id != lk.fixed and n.link_target) {
+                    lk.target = n.id;
+                    lk.target_side = nearestSide(n, w);
+                    lk.end = sidePoint(n, lk.target_side);
+                }
+                break;
+            }
+            edgePan(g, s, view, lp);
         }
     }
     result.moved = moved.items;
@@ -1012,6 +1198,8 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
     const org: Point = .{ e_ext[0], e_ext[1] };
     const cover: ui.KitDiv = .{ .raw = .{ .left_pct = 0, .top_pct = 0, .translate_px = .{ e_ext[0], e_ext[1] }, .width_px = @max(1, e_ext[2]), .height_px = @max(1, e_ext[3]) } };
     const radius = m.edge_radius orelse 6;
+    const connectable = m.connectable orelse false;
+    var ends: std.ArrayList(EndHandle) = .empty;
     for (edges) |e| {
         const f0 = nodeById(nodes, e.from) orelse continue;
         const t0 = nodeById(nodes, e.to) orelse continue;
@@ -1020,6 +1208,10 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
         const pts = route(a, e, f, t, f0, t0);
         if (pts.len < 2) continue;
         const selected = s.edgeSelected(e.id);
+        if (connectable and selected and s.drag == null and s.link == null) {
+            ends.append(a, .{ .edge = e.id, .end = .to, .point = pts[pts.len - 1], .anchor = pts[0], .fixed = e.from }) catch @panic("OOM");
+            ends.append(a, .{ .edge = e.id, .end = .from, .point = pts[0], .anchor = pts[pts.len - 1], .fixed = e.to }) catch @panic("OOM");
+        }
         const color = edgeColor(e, selected);
         const line = a.create(ui.Shape) catch @panic("OOM");
         line.* = .{ .cmds = polylineCmds(a, trimEnd(a, pts, arrow * 0.7), radius, org), .stroke = .{ .width = if (selected) 2.5 else 1.5, .paint = .{ .color = color }, .dash = if (e.dashed) edge_dash else null } };
@@ -1039,7 +1231,7 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
             world.leafWith(.edge_text, text, &d);
         }
     }
-    return .{ .g = g, .el = el, .world = world, .state = s, .nodes = nodes, .shown = shown, .selectable = selectable, .draggable = draggable, .min_scale = lo, .max_scale = hi, .view = view, .marquee = marquee_rect, .guides = if (s.drag) |dg| dg.guides else .{ null, null }, .result = result };
+    return .{ .g = g, .el = el, .world = world, .state = s, .nodes = nodes, .shown = shown, .selectable = selectable, .draggable = draggable, .min_scale = lo, .max_scale = hi, .view = view, .marquee = marquee_rect, .guides = if (s.drag) |dg| dg.guides else .{ null, null }, .connectable = connectable, .ends = ends.items, .result = result };
 }
 
 fn selectNode(g: *Gui, s: *State, id: u64, additive: bool, r: *Result) void {
@@ -1229,6 +1421,76 @@ test "画布：小地图在右下角、读屏不念，节点和视口框都在�
     const view_h = root.box.h - 2;
     try testing.expectApproxEqAbs(target[0], (view_w / 2 - d.view.x) / d.view.scale, 2);
     try testing.expectApproxEqAbs(target[1], (view_h / 2 - d.view.y) / d.view.scale, 2);
+}
+
+test "画布：可以连线时悬停的节点出现四个端口，从端口拖到另一个节点上松开得到新连线；选中的连线拖一端得到改接" {
+    const D = struct {
+        nodes: [3]Node = .{
+            .{ .id = 1, .x = 0, .y = 0, .width = 100, .height = 40, .label = "甲" },
+            .{ .id = 2, .x = 300, .y = 0, .width = 100, .height = 40, .label = "乙" },
+            .{ .id = 3, .x = 300, .y = 160, .width = 100, .height = 40, .label = "丙" },
+        },
+        edges: [1]Edge = .{.{ .id = 10, .from = 1, .to = 2 }},
+        view: State = .{},
+        connected: ?Connection = null,
+        reconnected: ?Reconnection = null,
+        fn build(g: *Gui, d: *@This()) void {
+            var dg = g.diagram("连线", &d.nodes, &d.edges, &d.view, .{ .connectable = true, .selectable = true, .height_px = 300 });
+            defer dg.end();
+            while (dg.next()) |n| g.diagramNode(.{ .title = d.nodes[n.index].label });
+            if (dg.result.connected) |c| d.connected = c;
+            if (dg.result.reconnected) |r| d.reconnected = r;
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.view.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    // 没悬停：没有端口；悬停甲：四个
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "diagram", .part = "port" }));
+    const a = try h.get(.{ .component = "diagram", .part = "node", .nth = 0 });
+    h.pointer.x, h.pointer.y = a.center();
+    for (0..2) |_| try h.frame();
+    const ports = try h.all(.{ .component = "diagram", .part = "port" });
+    try testing.expectEqual(@as(usize, 4), ports.len);
+    // 从右边的端口拖到丙的上边附近松开：新连线 甲(右) → 丙(上)
+    const right = ports[1].center();
+    const c = (try h.get(.{ .component = "diagram", .part = "node", .nth = 2 })).box;
+    h.pointer.x, h.pointer.y = right;
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x, h.pointer.y = .{ c.x + c.w / 2, c.y + 4 };
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "diagram", .part = "link_preview" }));
+    h.pointer.down = false;
+    try h.frame();
+    try testing.expectEqual(Connection{ .from = 1, .to = 3, .from_side = .right, .to_side = .top }, d.connected.?);
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "diagram", .part = "link_preview" }));
+    // 点选甲 → 乙 的连线：两端出现改接把手；把终点拖到丙上：改接到丙
+    const root = try h.get(.{ .component = "diagram", .part = "root" });
+    const ox = root.box.x + 1 + d.view.x;
+    const oy = root.box.y + 1 + d.view.y;
+    h.pointer.x, h.pointer.y = .{ ox + 200, oy + 20 };
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try h.frame();
+    try testing.expect(d.view.edgeSelected(10));
+    const handles = try h.all(.{ .component = "diagram", .part = "edge_end" });
+    try testing.expectEqual(@as(usize, 2), handles.len);
+    h.pointer.x, h.pointer.y = handles[0].center();
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x, h.pointer.y = .{ c.x + 4, c.y + c.h / 2 };
+    try h.frame();
+    try h.frame();
+    h.pointer.down = false;
+    try h.frame();
+    try testing.expectEqual(Reconnection{ .edge = 10, .end = .to, .node = 3, .side = .left }, d.reconnected.?);
 }
 
 test "画布：圆、菱形的连线端点落在轮廓上" {
