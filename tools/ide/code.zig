@@ -1,4 +1,4 @@
-//! 内置插件：代码编辑器——什么文件都认（extensions 为空，是默认的编辑器），Zig / TypeScript / JSON 按扩展名高亮；
+//! 内置插件：代码编辑器——什么文件都认（extensions 为空，是默认的编辑器），Zig / TypeScript / JSON / Markdown 按扩展名高亮；
 //! 改了标 dirty，保存（Ctrl+S）由宿主用 contents 写盘。
 const std = @import("std");
 const kit = @import("kit");
@@ -22,6 +22,7 @@ fn langOf(path: []const u8) kit.code_editor.Lang {
     if (std.mem.eql(u8, ext, ".zig") or std.mem.eql(u8, ext, ".zon")) return .zig;
     if (std.mem.eql(u8, ext, ".ts") or std.mem.eql(u8, ext, ".tsx") or std.mem.eql(u8, ext, ".js")) return .typescript;
     if (std.mem.eql(u8, ext, ".json") or std.mem.eql(u8, ext, ".jsonc")) return .json;
+    if (std.ascii.eqlIgnoreCase(ext, ".md") or std.ascii.eqlIgnoreCase(ext, ".markdown")) return .markdown;
     return .plain;
 }
 

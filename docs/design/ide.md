@@ -125,6 +125,12 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   （提交图、说明、分支标签、作者、时间；按文字 / 分支 / 用户 / 日期 / 路径过滤），右边选中提交的改动文件和详情；
   提交工具窗口（改动列表、勾选、写说明、提交 / 推送）；编辑器行号栏的改动标记和差异视图。按 IDEA 的键位（Alt+9 Git、Ctrl+K 提交、
   Ctrl+Shift+K 推送、Ctrl+T 更新）。做成独立的 git 插件（`src/plugins/git`），调 git 命令行。
+- [ ] **Markdown / JSON 等编辑器支持**（用户 2026-12-04 要求）：
+  - [x] Markdown 高亮（`code_block.zig` 的 markdown：标题、列表、引用、表格、行内代码、链接、强调记号；代码围栏里的 zig / ts / json 按那个语言高亮），
+    JSON 沿用已有的高亮；通用编辑器按扩展名选语言。
+  - [ ] Markdown 预览（IDEA 的“编辑器 | 分屏 | 预览”三档）：组件库还没有 Markdown 渲染组件，要先做一个（标题、段落、列表、代码块、表格、链接、图片）。
+  - [ ] JSON：按 `$schema` 做校验、补全和悬停说明（主题文件就用得上）；折叠、格式化。
+  - [ ] 状态栏的语言跟着当前文件（现在总显示 Zig · ZLS）。
 - [ ] **主题和代码高亮配色**：支持 [JetBrains/rider-theme-pack](https://github.com/JetBrains/rider-theme-pack) 里的主题，特别是代码高亮要做好。
   它（Apache 2.0，已克隆到 `C:\code\refs\rider-theme-pack` 看过）有 20 套界面主题 `*.theme.json`（Rider / ReSharper / Visual Studio / Visual Assist /
   Melon × Dark / Light / Day / Night；颜色写成 `$变量` 引用）和 11 套编辑器配色 `colorSchemes/*.xml`（IDEA 格式：`colors` 里是编辑器各处的颜色，

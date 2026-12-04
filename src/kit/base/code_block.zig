@@ -47,7 +47,7 @@ pub const Part = enum {
 };
 
 /// 代码的语言：决定怎么高亮
-pub const Lang = enum { plain, zig, typescript, json };
+pub const Lang = enum { plain, zig, typescript, json, markdown };
 pub const Flush = enum { off, on };
 
 pub const Look = struct { flush: Flush = .off, wrap: bool = false };
@@ -74,7 +74,7 @@ pub const Own = struct {
 };
 
 pub const docs = .{
-    .lang = "语言：zig 按 Zig 的词法高亮，typescript（也用于 JavaScript）、json，plain（默认）是纯文本",
+    .lang = "语言：zig 按 Zig 的词法高亮，typescript（也用于 JavaScript）、json、markdown（代码围栏里认得的语言按那个语言高亮），plain（默认）是纯文本",
     .copyable = "复制按钮，默认有；有标题时在标题栏里",
     .flush = "嵌在已经有外框的容器里：去掉自己的边框、圆角和底色",
     .title = "标题栏（通常是文件名），放不下时省略",
@@ -254,25 +254,9 @@ pub fn highlight(a: std.mem.Allocator, code: []const u8, lang: Lang) ![]const []
     var segs: std.ArrayList(struct { start: usize, end: usize, color: ui.Color }) = .empty;
     switch (lang) {
         .plain => try segs.append(a, .{ .start = 0, .end = code.len, .color = .unset }),
-        .zig => {
-            const src = try a.dupeSentinel(u8, code, 0);
-            var tokens: std.ArrayList(std.zig.Token) = .empty;
-            var tz: std.zig.Tokenizer = .init(src);
-            while (true) {
-                const t = tz.next();
-                if (t.tag == .eof) break;
-                try tokens.append(a, t);
-            }
-            var pos: usize = 0;
-            for (tokens.items, 0..) |t, i| {
-                try gap(a, &segs, code, pos, t.loc.start);
-                const next: ?std.zig.Token.Tag = if (i + 1 < tokens.items.len) tokens.items[i + 1].tag else null;
-                try segs.append(a, .{ .start = t.loc.start, .end = t.loc.end, .color = colorOf(t.tag, code[t.loc.start..t.loc.end], next) });
-                pos = t.loc.end;
-            }
-            try gap(a, &segs, code, pos, code.len);
-        },
+        .zig => try zigRange(a, &segs, code, 0, code.len),
         .typescript, .json => try clike(a, &segs, code, 0, code.len, lang == .json),
+        .markdown => try markdown(a, &segs, code),
     }
     // 按换行切成行，行内相邻同色的段合并（空白跟着前一段的颜色，少建节点）
     var lines: std.ArrayList([]const Seg) = .empty;
@@ -297,6 +281,189 @@ pub fn highlight(a: std.mem.Allocator, code: []const u8, lang: Lang) ![]const []
     }
     if (line.items.len > 0 or (code.len > 0 and code[code.len - 1] != '\n')) try lines.append(a, try line.toOwnedSlice(a));
     return lines.items;
+}
+
+/// Zig 的分词（标准库的分词器）：只分 [from, to) 这一段（Markdown 里的 zig 代码块用）
+fn zigRange(a: std.mem.Allocator, segs: anytype, code: []const u8, from: usize, to: usize) !void {
+    const src = try a.dupeSentinel(u8, code[from..to], 0);
+    var tokens: std.ArrayList(std.zig.Token) = .empty;
+    var tz: std.zig.Tokenizer = .init(src);
+    while (true) {
+        const t = tz.next();
+        if (t.tag == .eof) break;
+        try tokens.append(a, t);
+    }
+    var pos: usize = from;
+    for (tokens.items, 0..) |t, i| {
+        const s = from + t.loc.start;
+        const e = from + t.loc.end;
+        try gap(a, segs, code, pos, s);
+        const next: ?std.zig.Token.Tag = if (i + 1 < tokens.items.len) tokens.items[i + 1].tag else null;
+        try segs.append(a, .{ .start = s, .end = e, .color = colorOf(t.tag, code[s..e], next) });
+        pos = e;
+    }
+    try gap(a, segs, code, pos, to);
+}
+
+/// Markdown 的分词（按行；配色对照 IDEA 的 Markdown 高亮）：标题整行关键字色；引用整行注释色；分隔线、表格的 `|---|` 行和竖线是标点色；
+/// 列表符号（- * + 1.）和任务框是关键字色；代码围栏的 ``` 是标点色、语言名是类型色，里面认得的语言（zig、ts / js、json）按那个语言高亮、
+/// 不认得的是字符串色；行内代码字符串色；链接 [文字](地址) 的文字是函数色、地址字符串色；**粗体**、*斜体* 的记号是标点色；HTML 注释注释色
+fn markdown(a: std.mem.Allocator, segs: anytype, code: []const u8) !void {
+    var fence: ?struct { mark: u8, lang: ?Lang } = null;
+    var comment = false;
+    var ls: usize = 0;
+    while (ls < code.len) {
+        const le = std.mem.findScalarPos(u8, code, ls, '\n') orelse code.len;
+        const line = code[ls..le];
+        const body = std.mem.trimStart(u8, line, " \t");
+        const indent = ls + (line.len - body.len);
+        const next = @min(le + 1, code.len);
+        defer ls = next;
+        if (fence) |f| {
+            if (body.len >= 3 and body[0] == f.mark and std.mem.allEqual(u8, std.mem.trimEnd(u8, body, " \t\r"), f.mark)) {
+                fence = null;
+                try segs.append(a, .{ .start = ls, .end = le, .color = .code_punctuation });
+            } else if (f.lang) |l| switch (l) {
+                .zig => try zigRange(a, segs, code, ls, le),
+                .typescript, .json => try clike(a, segs, code, ls, le, l == .json),
+                else => try segs.append(a, .{ .start = ls, .end = le, .color = .code_string }),
+            } else try segs.append(a, .{ .start = ls, .end = le, .color = .code_string });
+            if (le < code.len) try segs.append(a, .{ .start = le, .end = next, .color = .unset });
+            continue;
+        }
+        if (comment or std.mem.startsWith(u8, body, "<!--")) {
+            comment = std.mem.find(u8, line, "-->") == null;
+            try segs.append(a, .{ .start = ls, .end = next, .color = .code_comment });
+            continue;
+        }
+        if (ls < indent) try segs.append(a, .{ .start = ls, .end = indent, .color = .unset });
+        if (body.len >= 3 and (std.mem.startsWith(u8, body, "```") or std.mem.startsWith(u8, body, "~~~"))) {
+            const name = std.mem.trim(u8, std.mem.trimStart(u8, body, body[0..1]), " \t\r");
+            fence = .{ .mark = body[0], .lang = fenceLang(name) };
+            const mark_end = indent + (body.len - std.mem.trimStart(u8, body, body[0..1]).len);
+            try segs.append(a, .{ .start = indent, .end = mark_end, .color = .code_punctuation });
+            try segs.append(a, .{ .start = mark_end, .end = next, .color = .code_type });
+            continue;
+        }
+        const whole: ?ui.Color = if (body.len > 0 and body[0] == '#' and heading(body))
+            .code_keyword
+        else if (body.len > 0 and body[0] == '>')
+            .code_comment
+        else if (rule(body))
+            .code_punctuation
+        else
+            null;
+        if (whole) |c| {
+            try segs.append(a, .{ .start = indent, .end = next, .color = c });
+            continue;
+        }
+        // 列表符号和任务框
+        var i = indent;
+        const marker = listMarker(body);
+        if (marker > 0) {
+            var e = indent + marker;
+            if (std.mem.startsWith(u8, code[e..le], "[ ] ") or std.mem.startsWith(u8, code[e..le], "[x] ") or std.mem.startsWith(u8, code[e..le], "[X] ")) e += 3;
+            try segs.append(a, .{ .start = indent, .end = e, .color = .code_keyword });
+            i = e;
+        }
+        try inlineMarkdown(a, segs, code, i, le);
+        if (le < code.len) try segs.append(a, .{ .start = le, .end = next, .color = .unset });
+    }
+}
+
+/// 代码围栏后面的语言名 → 认得的语言
+fn fenceLang(name: []const u8) ?Lang {
+    const word = name[0 .. std.mem.findAny(u8, name, " \t{") orelse name.len];
+    const eql = std.ascii.eqlIgnoreCase;
+    if (eql(word, "zig") or eql(word, "zon")) return .zig;
+    if (eql(word, "ts") or eql(word, "typescript") or eql(word, "js") or eql(word, "javascript") or eql(word, "tsx") or eql(word, "jsx")) return .typescript;
+    if (eql(word, "json") or eql(word, "jsonc")) return .json;
+    return null;
+}
+
+/// `# 标题`：1～6 个 # 后面是空格或行尾
+fn heading(body: []const u8) bool {
+    var n: usize = 0;
+    while (n < body.len and body[n] == '#') n += 1;
+    return n <= 6 and (n == body.len or body[n] == ' ' or body[n] == '\t' or body[n] == '\r');
+}
+
+/// 分隔线（--- *** ___）和表格的对齐行（|---|:--:|）
+fn rule(body: []const u8) bool {
+    const t = std.mem.trimEnd(u8, body, " \t\r");
+    if (t.len < 3) return false;
+    if (std.mem.findNone(u8, t, "-* _") == null and (std.mem.countScalar(u8, t, '-') >= 3 or std.mem.countScalar(u8, t, '*') >= 3 or std.mem.countScalar(u8, t, '_') >= 3)) return true;
+    return t[0] == '|' and std.mem.findNone(u8, t, "|-: ") == null;
+}
+
+/// 列表符号的长度（含后面的空格）；不是列表项是 0
+fn listMarker(body: []const u8) usize {
+    if (body.len >= 2 and (body[0] == '-' or body[0] == '*' or body[0] == '+') and body[1] == ' ') return 2;
+    var n: usize = 0;
+    while (n < body.len and std.ascii.isDigit(body[n])) n += 1;
+    if (n > 0 and n + 1 < body.len and (body[n] == '.' or body[n] == ')') and body[n + 1] == ' ') return n + 2;
+    return 0;
+}
+
+/// 一行里的行内记号：`代码`、[文字](地址) / ![图](地址)、**粗体** / *斜体* / ~~删除~~ 的记号、表格的竖线
+fn inlineMarkdown(a: std.mem.Allocator, segs: anytype, code: []const u8, from: usize, to: usize) !void {
+    var i = from;
+    var plain = from;
+    while (i < to) {
+        const c = code[i];
+        const start = i;
+        var pieces: [3]struct { usize, usize, ui.Color } = undefined;
+        var n: usize = 0;
+        if (c == '`') {
+            var ticks: usize = 0;
+            while (i + ticks < to and code[i + ticks] == '`') ticks += 1;
+            const close = std.mem.findPos(u8, code[0..to], i + ticks, code[i .. i + ticks]) orelse {
+                i += ticks;
+                continue;
+            };
+            pieces[0] = .{ start, close + ticks, .code_string };
+            n = 1;
+        } else if ((c == '[' or (c == '!' and i + 1 < to and code[i + 1] == '[')) and linkEnd(code, i, to) != null) {
+            const l = linkEnd(code, i, to).?;
+            const open = if (c == '!') i + 2 else i + 1;
+            pieces[0] = .{ start, open, .code_punctuation };
+            pieces[1] = .{ open, l.text_end, .code_function };
+            pieces[2] = .{ l.text_end, l.end, .code_string };
+            n = 3;
+        } else if (c == '*' or c == '_' or c == '~') {
+            var k: usize = 0;
+            while (i + k < to and code[i + k] == c) k += 1;
+            // _ 在词中间（snake_case）不算；~ 要两个
+            const in_word = c == '_' and i > from and std.ascii.isAlphanumeric(code[i - 1]);
+            if (!in_word and !(c == '~' and k < 2)) {
+                pieces[0] = .{ start, i + k, .code_punctuation };
+                n = 1;
+            } else {
+                i += k;
+                continue;
+            }
+        } else if (c == '|') {
+            pieces[0] = .{ start, i + 1, .code_punctuation };
+            n = 1;
+        } else {
+            i += 1;
+            continue;
+        }
+        if (plain < start) try segs.append(a, .{ .start = plain, .end = start, .color = .unset });
+        for (pieces[0..n]) |p| try segs.append(a, .{ .start = p[0], .end = p[1], .color = p[2] });
+        i = pieces[n - 1][1];
+        plain = i;
+    }
+    if (plain < to) try segs.append(a, .{ .start = plain, .end = to, .color = .unset });
+}
+
+/// [文字](地址)：文字的结尾（] 的位置）和整个链接的结尾；不是链接是 null
+fn linkEnd(code: []const u8, at: usize, to: usize) ?struct { text_end: usize, end: usize } {
+    const open = if (code[at] == '!') at + 1 else at;
+    const close = std.mem.findScalarPos(u8, code[0..to], open + 1, ']') orelse return null;
+    if (close + 1 >= to or code[close + 1] != '(') return null;
+    const paren = std.mem.findScalarPos(u8, code[0..to], close + 2, ')') orelse return null;
+    return .{ .text_end = close, .end = paren + 1 };
 }
 
 /// 两个词之间的空白和 `//` 注释（Zig 的分词器跳过普通注释）
@@ -480,7 +647,7 @@ pub fn wordSets(lang: Lang) []const []const []const u8 {
         .typescript => &ts_words,
         .zig => &zig_words,
         .json => &json_words,
-        .plain => &.{},
+        .plain, .markdown => &.{},
     };
 }
 
@@ -511,6 +678,45 @@ fn colorOf(tag: std.zig.Token.Tag, text: []const u8, next: ?std.zig.Token.Tag) u
 
 const kit = @import("../root.zig");
 const testing = std.testing;
+
+test "高亮：Markdown 的标题、列表符号、行内代码、链接、表格竖线；代码围栏里的 zig 按 Zig 高亮，不认得的语言是字符串色" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const src =
+        \\# 标题
+        \\- 看 `zig build` 和 [文档](docs/a.md)
+        \\| a | b |
+        \\|---|---|
+        \\```zig
+        \\const x = 1;
+        \\```
+        \\```text
+        \\const y
+        \\```
+        \\snake_case 和 **粗**
+    ;
+    const lines = try highlight(arena.allocator(), src, .markdown);
+    try testing.expectEqual(@as(usize, 11), lines.len);
+    const Find = struct {
+        fn color(line: []const Seg, text: []const u8) ?ui.Color {
+            for (line) |s| if (std.mem.find(u8, s.text, text) != null) return s.color;
+            return null;
+        }
+    };
+    try testing.expectEqual(ui.Color.code_keyword, Find.color(lines[0], "标题").?);
+    try testing.expectEqual(ui.Color.code_keyword, Find.color(lines[1], "-").?);
+    try testing.expectEqual(ui.Color.code_string, Find.color(lines[1], "zig build").?);
+    try testing.expectEqual(ui.Color.code_function, Find.color(lines[1], "文档").?);
+    try testing.expectEqual(ui.Color.code_string, Find.color(lines[1], "docs/a.md").?);
+    try testing.expectEqual(ui.Color.code_punctuation, Find.color(lines[2], "|").?);
+    try testing.expectEqual(ui.Color.code_punctuation, Find.color(lines[3], "|---|").?);
+    try testing.expectEqual(ui.Color.code_type, Find.color(lines[4], "zig").?);
+    try testing.expectEqual(ui.Color.code_keyword, Find.color(lines[5], "const").?);
+    try testing.expectEqual(ui.Color.code_number, Find.color(lines[5], "1").?);
+    try testing.expectEqual(ui.Color.code_string, Find.color(lines[8], "const y").?);
+    try testing.expectEqual(ui.Color.unset, Find.color(lines[10], "snake_case").?);
+    try testing.expectEqual(ui.Color.code_punctuation, Find.color(lines[10], "**").?);
+}
 
 test "高亮：关键字、字符串、数字、函数、类型、注释各自的颜色；空白并进前一段；按行切、结尾换行不多一行" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
