@@ -512,7 +512,7 @@ test "属性面板：按住数左右拖是 live 修改（照常套用），松�
     var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 600 });
     for (0..2) |_| try h.frame();
     // 拖“位置 X”：每 4px 一个 step（0.1），右移 20px 是 +0.5
-    const x = try h.get(.{ .component = "number_field", .part = "input", .text = "1" });
+    const x = try h.get(.{ .component = "number_field", .text = "位置 X" });
     h.pointer.x, h.pointer.y = x.center();
     h.pointer.down = true;
     try h.frame();
