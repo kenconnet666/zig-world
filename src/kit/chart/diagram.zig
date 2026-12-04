@@ -32,8 +32,9 @@
 //!
 //! - 泳道（lanes）画在最底下；State 的 zoomIn / zoomOut / fitView / reveal 从画布外面操作视口。
 //!
-//! 未做（记下）：按住空格拖动平移（内核没有按住的键）、菱形正在进行时跟着轮廓的光晕、导出、连线的 Tab 聚焦、
-//! 有名字的端口悬停提示名字。
+//! - 导出：State.exportPng 把整张图存成 PNG；可选择时连线也能 Tab 聚焦。
+//!
+//! 未做（记下）：按住空格拖动平移（内核没有按住的键）、SVG 导出、有名字的端口悬停提示名字、键盘聚焦到视口外的节点时自动平移。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -390,6 +391,8 @@ pub const State = struct {
     /// 上一帧视口的大小（逻辑像素）和缩放范围：画布外的按钮缩放、定位时用
     view_size: [2]f32 = .{ 0, 0 },
     scale_range: [2]f32 = .{ 0.2, 2 },
+    /// 这一帧要导出整张图（exportPng 给的文件名）
+    export_stem: ?[]const u8 = null,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         for (&s.route_cache) |*c| c.deinit(gpa);
@@ -439,6 +442,13 @@ pub const State = struct {
     /// 下一帧把全部内容放进视口
     pub fn fitView(s: *State) void {
         s.want_fit = true;
+    }
+
+    /// 把整张图（不只是视口里看得见的部分）导出成 PNG：下一次画画布时向宿主要“另存为”（文件名预填 stem.png）。
+    /// 范围是内容（节点、连线、泳道、extent）四周留 24，每个画布单位两个像素（和视口的缩放无关），底色是画布的表面色（同对面 diagramToPng）。
+    /// stem 要活到下一次画画布（常量或自己存着的）
+    pub fn exportPng(s: *State, stem: []const u8) void {
+        s.export_stem = stem;
     }
 
     /// 平移到矩形（画布坐标 x、y、宽、高）看得见、四周留 padding（就近：只挪到刚好露出来，缩放不变；同对面 reveal）
@@ -1562,13 +1572,23 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
             ends.append(a, .{ .edge = e.id, .end = .to, .point = pts[pts.len - 1], .anchor = pts[0], .fixed = e.from }) catch @panic("OOM");
             ends.append(a, .{ .edge = e.id, .end = .from, .point = pts[0], .anchor = pts[pts.len - 1], .fixed = e.to }) catch @panic("OOM");
         }
-        const color = edgeColor(e, selected);
         const line = a.create(ui.Shape) catch @panic("OOM");
         // 曲线不画箭头（节点图的方向由端口看出来，同对面）
         const cmds = if (rt.curve) cubicCmds(a, pts, org) else polylineCmds(a, trimEnd(a, pts, arrow * 0.7), radius, org);
-        line.* = .{ .cmds = cmds, .stroke = .{ .width = if (selected) 2.5 else 1.5, .paint = .{ .color = color }, .dash = if (e.dashed) edge_dash else null } };
+        // 可选择时连线也能用 Tab 聚焦（同对面 role=button）：读屏念“甲 到 乙：文字”和选中状态；点击仍按几何算（路径不接指针）
+        var edge_div = cover;
+        if (selectable) {
+            edge_div.input.focusable = .on;
+            edge_div.a11y = .{ .hidden = .off, .role = .button, .label = edgeLabel(g, e, nodes), .selected = if (selected) .yes else .no };
+        }
         _ = g.core.key(0xED6E_0000_0000 + (e.id & 0xFFFF_FFFF));
-        _ = world.shapeLeaf(.edge, line, &cover);
+        const eid = world.shapeLeaf(.edge, line, &edge_div);
+        // 键盘聚焦的连线画成选中的样子（品牌色 2.5，同对面 _focusVisible）；Enter / 空格选中，按住 Shift / Ctrl 加选或取消
+        const focused = selectable and in.focused == eid and in.focus_visible;
+        if (selectable and in.clicked == eid and in.click_count == 0) selectEdge(g, s, e.id, in.shift or in.ctrl, &result);
+        const lit = selected or focused;
+        const color = edgeColor(e, lit);
+        line.* = .{ .cmds = cmds, .stroke = .{ .width = if (lit) 2.5 else 1.5, .paint = .{ .color = color }, .dash = if (e.dashed) edge_dash else null } };
         if (!rt.curve) if (arrowCmds(a, pts, arrow, org)) |head_cmds| {
             const head = a.create(ui.Shape) catch @panic("OOM");
             head.* = .{ .cmds = head_cmds, .fill = .{ .color = color } };
@@ -1578,12 +1598,39 @@ pub fn diagram(g: *Gui, label: []const u8, nodes: []const Node, edges: []const E
         if (e.label) |text| {
             const mid = rt.middle();
             var d: ui.KitDiv = .{ .raw = .{ .left_pct = 0, .top_pct = 0, .translate_px = mid } };
-            if (e.tone) |tn| d.look.foreground = if (selected) .accent else tn.fill();
+            if (e.tone) |tn| d.look.foreground = if (lit) .accent else tn.fill();
             _ = g.core.key(0x7E47_0000_0000 + (e.id & 0xFFFF_FFFF));
             world.leafWith(.edge_text, text, &d);
         }
     }
+    // 导出整张图：画世界层这棵子树（不受视口裁剪），范围换成相对世界层盒子的物理像素
+    if (s.export_stem) |stem| if (ext) |e| {
+        s.export_stem = null;
+        const pad = 24;
+        const k = s.scale * px;
+        g.core.requestSave(.{ .stem = stem, .extension = "png", .content = .{ .capture = .{
+            .node = world.id(),
+            .region = .{ (e[0] - pad) * k, (e[1] - pad) * k, (e[2] + pad * 2) * k, (e[3] + pad * 2) * k },
+            .scale = 2 / k,
+        } } });
+    };
     return .{ .g = g, .el = el, .world = world, .state = s, .nodes = nodes, .shown = shown, .selectable = selectable, .draggable = draggable, .min_scale = lo, .max_scale = hi, .view = view, .marquee = marquee_rect, .guides = if (s.drag) |dg| dg.guides else .{ null, null }, .connectable = connectable, .ends = ends.items, .result = result };
+}
+
+/// 连线的读屏名称：“甲 到 乙”，有文字时加上“：文字”（同对面文档站的 getEdgeLabel）
+fn edgeLabel(g: *Gui, e: Edge, nodes: []const Node) []const u8 {
+    const from = if (nodeById(nodes, e.from)) |n| n.label else "";
+    const to = if (nodeById(nodes, e.to)) |n| n.label else "";
+    return if (e.label) |t| g.core.fmt("{s} 到 {s}：{s}", .{ from, to, t }) else g.core.fmt("{s} 到 {s}", .{ from, to });
+}
+
+/// 选中一条连线（键盘）：additive 时加选或取消
+fn selectEdge(g: *Gui, s: *State, id: u64, additive: bool, r: *Result) void {
+    if (!additive) s.clearSelection();
+    if (std.mem.findScalar(u64, s.edges.items, id)) |k| {
+        if (additive) _ = s.edges.orderedRemove(k);
+    } else s.edges.append(g.core.gpa, id) catch @panic("OOM");
+    r.selection_changed = true;
 }
 
 fn selectNode(g: *Gui, s: *State, id: u64, additive: bool, r: *Result) void {
@@ -1939,6 +1986,73 @@ test "画布：泳道画在最底下，一条一行、左边是泳道名，最�
     try testing.expect(rows[0].node.props.input.passthrough == .on);
 }
 
+test "画布：exportPng 要存整张图（内容四周留 24、每个画布单位两个像素，和视口的缩放无关）；画布外的缩放、定位" {
+    const D = struct {
+        nodes: [2]Node = .{ .{ .id = 1, .x = 0, .y = 0, .width = 100, .height = 40 }, .{ .id = 2, .x = 900, .y = 400, .width = 100, .height = 40 } },
+        view: State = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            var dg = g.diagram("导出", &d.nodes, &.{}, &d.view, .{ .height_px = 300 });
+            defer dg.end();
+            while (dg.next()) |_| {}
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.view.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    d.view.zoomOut();
+    try testing.expectApproxEqAbs(@as(f32, 1.0 / 1.2), d.view.scale, 1e-4);
+    d.view.exportPng("流程");
+    try h.frame();
+    const reqs = g.core.saveRequests();
+    try testing.expectEqual(@as(usize, 1), reqs.len);
+    try testing.expectEqualStrings("流程", reqs[0].stem);
+    const cap = reqs[0].content.capture;
+    const k = d.view.scale * g.core.media.scale;
+    // 内容 1000 × 440，四周 24：输出 2096 × 976 像素
+    try testing.expectApproxEqAbs(@as(f32, 1048), cap.region.?[2] / k, 1e-2);
+    try testing.expectApproxEqAbs(@as(f32, 2096), cap.region.?[2] * cap.scale, 1e-2);
+    try testing.expectApproxEqAbs(@as(f32, -24), cap.region.?[0] / k, 1e-3);
+    try testing.expect(d.view.export_stem == null);
+    // 定位到右下的节点：平移到刚好露出来（右下留 48）
+    d.view.reveal(.{ 900, 400, 100, 40 }, 48);
+    try testing.expectApproxEqAbs(d.view.view_size[0] - 48, (900 + 100) * d.view.scale + d.view.x, 1e-3);
+    try testing.expectApproxEqAbs(d.view.view_size[1] - 48, (400 + 40) * d.view.scale + d.view.y, 1e-3);
+}
+
+test "画布：可选择时连线能用 Tab 聚焦（读屏名称“甲 到 乙：文字”），聚焦时画成品牌色 2.5，Enter 选中" {
+    const D = struct {
+        nodes: [2]Node = .{ .{ .id = 1, .x = 0, .y = 0, .width = 100, .height = 40, .label = "甲" }, .{ .id = 2, .x = 300, .y = 0, .width = 100, .height = 40, .label = "乙" } },
+        edges: [1]Edge = .{.{ .id = 10, .from = 1, .to = 2, .label = "同意" }},
+        view: State = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            var dg = g.diagram("连线焦点", &d.nodes, &d.edges, &d.view, .{ .selectable = true, .height_px = 300 });
+            defer dg.end();
+            while (dg.next()) |_| {}
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.view.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    const edge = try h.get(.{ .component = "diagram", .part = "edge" });
+    try testing.expectEqualStrings("甲 到 乙：同意", edge.node.props.a11y.label.?);
+    // 视口 → 连线（连线建在节点前面，同对面 svg 在节点前面）
+    try h.press(.tab);
+    try h.press(.tab);
+    try h.frame();
+    const focused = try h.get(.{ .component = "diagram", .part = "edge" });
+    try testing.expectEqual(focused.id(), g.core.input.focused);
+    try testing.expectEqual(@as(f32, 2.5), focused.node.shape.?.stroke.?.width);
+    try h.press(.enter);
+    try h.frame();
+    try testing.expect(d.view.edgeSelected(10));
+}
+
 test "画布：圆、菱形的连线端点落在轮廓上" {
     const sq: Node = .{ .id = 1, .x = 0, .y = 0, .width = 40, .height = 40 };
     var c = sq;
@@ -2110,6 +2224,14 @@ pub fn diagramNode(g: *Gui, o: Card.Props) void {
         const w = if (frame) |f| f.width else 0;
         const h = if (frame) |f| f.height else 0;
         el.patchRoot(&.{ .raw = .{ .padding_px = .{ 0, w / 4, 0, w / 4 } } });
+        const outline_box: ui.KitDiv = .{ .raw = .{ .translate_px = .{ -w / 4, 0 }, .width_px = w, .height_px = h } };
+        // 正在进行：跟着轮廓的光晕（对面是 drop-shadow(0 0 3px 色调 60%)；这边用两层半透明的宽描边叠出向外变淡的一圈，自己定的）
+        if (active) for ([_][2]f32{ .{ 8, 0.14 }, .{ 5, 0.26 } }, 0..) |layer, k| {
+            const glow = g.core.arena().create(ui.Shape) catch @panic("OOM");
+            glow.* = .{ .cmds = &diamond_cmds, .units = .fraction, .stroke = .{ .width = layer[0], .paint = .{ .color = tone.fill(), .opacity = layer[1] } } };
+            _ = g.core.key(0x6E0_0000 + @as(u64, k));
+            _ = el.shapeLeaf(.outline, glow, &outline_box);
+        };
         const outline = g.core.arena().create(ui.Shape) catch @panic("OOM");
         outline.* = .{
             .cmds = &diamond_cmds,
@@ -2117,10 +2239,17 @@ pub fn diagramNode(g: *Gui, o: Card.Props) void {
             .fill = .{ .color = c.bg },
             .stroke = .{ .width = if (active) 2 else 1, .paint = .{ .color = edge_color }, .dash = if (dashed) .{ 5, 4 } else null },
         };
-        _ = el.shapeLeaf(.outline, outline, &.{ .raw = .{ .translate_px = .{ -w / 4, 0 }, .width_px = w, .height_px = h } });
+        _ = g.core.key(0x6E0_00FF);
+        _ = el.shapeLeaf(.outline, outline, &outline_box);
     } else {
         var d: ui.KitDiv = .{ .look = .{ .background = c.bg, .border = .{ .color = edge_color, .dashed = if (dashed) .on else .unset } } };
-        if (active) d.look.halo = tone.fill();
+        // 正在进行：边框加粗一档、外面一圈 4px 色调 24% 的光晕（同对面 box-shadow: 0 0 0 4px color-mix 24%）
+        if (active) {
+            d.look.border.width = .sm;
+            d.look.halo = tone.fill();
+            d.raw.halo_px = 4;
+            d.raw.halo_opacity = 0.24;
+        }
         // 虚线边框不要阴影（同对面）
         if (dashed) d.look.shadow = .none;
         el.patchRoot(&d);

@@ -1,6 +1,6 @@
 // 编辑：draggable 拖动节点（选中的一起拖），snap 吸附 20px 的网格，和别的节点对齐时画对齐线，拖到视口边上自动平移，Esc 取消；
 // 松开后 result.moved 给出新位置，位置由自己的状态保存。routing = orthogonal 的线绕开节点、同一条边上的几条线排开，拖动时跟着重画。右下角是小地图：按或拖它把视口移过去。
-// 聚焦的节点按方向键挪一格（Shift 五格）。没给折线的连线跟着节点重画。
+// 聚焦的节点按方向键挪一格（Shift 五格）。上面的按钮把整张图导出成 PNG（State.exportPng）。没给折线的连线跟着节点重画。
 // connectable：悬停的节点四边出现端口，从端口拖到另一个节点上松开，result.connected 给出新连线；
 // 选中一条连线后两端出现改接把手，拖到别的节点上松开，result.reconnected 给出改接。连线也由自己的状态保存
 const std = @import("std");
@@ -34,6 +34,8 @@ pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), .{});
     const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });
     defer col.end();
+    // 把整张图（不只是视口里的）导出成 PNG：宿主弹另存为
+    if (g.button("导出 PNG", .{ .size = .sm, .variant = .soft, .icon = &kit.lucide.download }).clicked) s.view.exportPng("流程");
     {
         var d = g.diagram("数据处理流程", &s.nodes, s.edges[0..s.edge_count], &s.view, .{ .fit_view = true, .selectable = true, .draggable = true, .connectable = true, .routing = .orthogonal, .snap = 20, .height_px = 300 });
         defer d.end();
