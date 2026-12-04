@@ -75,6 +75,7 @@ const pages = struct {
     const json_viewer = @import("pages/json_viewer/root.zig");
     const log_view = @import("pages/log_view/root.zig");
     const asset_grid = @import("pages/asset_grid/root.zig");
+    const viewport = @import("pages/viewport.zig");
     const gradient_field = @import("pages/gradient_field/root.zig");
     const curve_field = @import("pages/curve_field/root.zig");
     const track_timeline = @import("pages/track_timeline/root.zig");
@@ -93,7 +94,7 @@ const pages = struct {
 };
 
 /// 文档站的页
-pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, property_grid, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, scatter_chart, diagram, histogram_chart, timeline_chart, flame_chart, code_editor, code };
+pub const Page = enum { material, button, text, badge, avatar, image, virtual_list, table, data_table, property_grid, icon, layout, splitter, text_field, inline_edit, number_field, select, tree_select, combobox, autocomplete, tags_input, listbox, color_field, color_picker, checkbox, toggle_group, popover, popconfirm, menu, command_palette, dialog, drawer, tabs, toolbar, zoom_controls, breadcrumbs, alert, progress, skeleton, toast, empty, card, accordion, descriptions, stat, timeline, tree, sortable, item_list, slider, sparkline, scroll_area, file_drop, title_bar, nav_list, deadline_badge, json_viewer, log_view, asset_grid, viewport, gradient_field, curve_field, track_timeline, workbench, bar_chart, line_chart, area_chart, combo_chart, scatter_chart, diagram, histogram_chart, timeline_chart, flame_chart, code_editor, code };
 
 /// vue: vue-tsx-pro 文档站里对应的页（`zw ui diff` 逐像素对照用）
 const Info = struct { title: []const u8, group: Group, desc: []const u8, vue: ?[]const u8 = null, max_width: ui.Size = .page_xxl };
@@ -171,6 +172,7 @@ const info = std.enums.EnumArray(Page, Info).init(.{
     .curve_field = .{ .title = "CurveField 曲线", .group = .input, .desc = "拖动关键帧编辑一条曲线：粒子随寿命的变化、缓动、包络。折线、平滑（单调三次）、阶梯三种插值，Curve.evaluate 按同样的规则取值。", .vue = "/components/curve-field" },
     .gradient_field = .{ .title = "GradientField 渐变", .group = .input, .desc = "编辑一条颜色渐变：拖动色标、双击加色标、选中的改颜色（带透明度）和位置。Gradient.sample 取某一点的颜色。", .vue = "/components/gradient-field" },
     .asset_grid = .{ .title = "AssetGrid 资源网格", .group = .display, .desc = "缩略图加名字的方格：材质、贴图、模型这类资源的浏览。上万项只建看得见的行，缩略图没来时是扫光占位；多选、键盘二维移动、双击打开。" },
+    .viewport = .{ .title = "Viewport 视口", .group = .display, .desc = "宿主渲染的三维画面放进界面：报告物理像素尺寸、画宿主交回的贴图；按住拖动（可锁定指针）、滚轮和键盘焦点交给相机。" },
     .log_view = .{ .title = "LogView 日志查看器", .group = .display, .desc = "运行日志、构建输出、服务端的日志流：十万行也只建看得见的行，按级别过滤、搜索高亮、按行选中复制，停在底部时跟随最新。" },
     .deadline_badge = .{ .title = "DeadlineBadge 时限标记", .group = .patterns, .desc = "按工作日算还剩几天、今天到期、超时几天，颜色随状态：收件箱、待办、各种有时限的列表。", .vue = "/components/deadline-badge" },
     .popover = .{ .title = "Popover 弹出框", .group = .overlay, .desc = "贴着触发器弹出的非模态浮层：点击打开的 Popover、悬停打开的 HoverCard 与 Tooltip。位置由界面内核算（翻转、贴边、箭头）。", .vue = "/components/popover" },
@@ -389,6 +391,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
             .json_viewer => pages.json_viewer.render(g),
             .log_view => pages.log_view.render(g),
             .asset_grid => pages.asset_grid.render(g),
+            .viewport => pages.viewport.render(g),
             .gradient_field => pages.gradient_field.render(g),
             .curve_field => pages.curve_field.render(g),
             .track_timeline => pages.track_timeline.render(g),

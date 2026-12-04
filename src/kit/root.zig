@@ -139,6 +139,8 @@ pub const Command = command.Command;
 /// 撤销重做（快照、同键合并、拖动合成一步、保存点）
 pub const history = @import("data/history.zig");
 pub const History = history.History;
+/// 视口：宿主渲染的三维画面放进界面（贴图、拖动、指针锁定、滚轮）
+pub const viewport = @import("display/viewport.zig");
 pub const tree_select = @import("input/tree_select.zig");
 pub const drag_handle = @import("base/drag_handle.zig");
 pub const theme_switcher = @import("layout/theme_switcher.zig");
@@ -771,6 +773,7 @@ pub const Gui = struct {
     pub const itemList = @import("display/item_list.zig").itemList;
     pub const commandPalette = @import("overlay/command_palette.zig").commandPalette;
     pub const commands = @import("overlay/command.zig").commands;
+    pub const viewport = @import("display/viewport.zig").viewport;
     pub const commandButton = @import("overlay/command.zig").commandButton;
     pub const commandPaletteScope = @import("overlay/command_palette.zig").commandPaletteScope;
     pub const treeSelect = @import("input/tree_select.zig").treeSelect;
@@ -1029,6 +1032,7 @@ test {
     _ = command_palette;
     _ = command;
     _ = history;
+    _ = viewport;
     _ = tree_select;
     _ = drag_handle;
     _ = theme_switcher;

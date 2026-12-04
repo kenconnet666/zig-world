@@ -26,7 +26,7 @@ vue-tsx-pro 的路径相对 `C:\Users\lionheart\IdeaProjects\vue-tsx-pro\package
    - 零碎：~~Combobox（输入法组字期间不过滤、忽略重音、自定义匹配、结果数播报）~~（重音折叠在共用的选项匹配里，Select / Listbox 搜索也跟着）、~~Listbox（网格虚拟滚动、远程分页骨架行、读屏位置）~~（网格虚拟滚动限没有分组的）、
      ~~TagsInput / TreeSelect 自定义内容~~（TagsInput 的 match / render_option，TreeSelect 命名空间里的 content）、~~InlineEdit（renderValue、输入法组字时的 Enter）~~（render_value；组字时的 Enter 由宿主留给输入法）、~~CodeBlock（短行底色、复制按钮的位置）~~、~~Card 的 effect~~（tilt 的三维旋转随 Z12 Viewport）。
 2. **挪到 Z12 编辑器骨架**（依赖命令系统或通用撤销）：~~Menu 关着时按快捷键执行、菜单 / 工具栏共用的命令表、Kbd 的快捷键格式化~~（`kit.Command` + `g.commands`，`m.command`、`g.commandButton`、`cmds.paletteOptions`；内核 `ui.Hotkey` 加了 F1～F24 / Delete / Insert、`parse` 和 `{f}` 显示）、
-   PropertyGrid 的 Begin / Update / Commit 三段和数的拖动微调、Viewport（宿主纹理节点、指针锁定）。
+   ~~PropertyGrid 的 Begin / Update / Commit 三段和数的拖动微调~~（Edit.phase live / commit，配 `kit.History` 只记一步）、~~Viewport（宿主纹理节点、指针锁定）~~（`raw.texture`、`Core.requestPointerLock` + `Input.pointer_delta`、平台 `setPointerLock`）。
 3. **暂缓**（用户 2026-12-03 定：先不动，以后做后端时可能再加，不是“不做”）：表单提交（name）、远程分页、ColorPicker 的吸管、
    Badge 文字的 text-box 裁切。已经定了不做的照旧（从右到左、拼音匹配）。
 
@@ -50,7 +50,7 @@ Z6 界面内核（节点树、flex 排版、命中测试、焦点、浮层层、
 | 绘图节点：已做，内核 `node.shape`（`ui.Shape`、`El.shapeLeaf`；描边虚线 `stroke.dash` 已做，渐变填充未做） | XyChart、Sparkline、TimelineChart、FlameChart、CurveField、Diagram、TrackTimeline | `charts/plot.tsx`、`charts/marks.tsx` |
 | 子树平移缩放（绘制和命中都换算）：已做，内核 `raw.zoom`（同 CSS `transform: scale` 加 `transform-origin: 0 0`，排版不变、屏幕盒子 / 裁剪 / 字号按比例换算；用户 2026-12-03 定）加 `raw.translate_px` | Diagram、FlameChart | `diagram/Diagram.tsx` 的 useDiagram |
 | 静态文字可选中复制：已做，`text.selectable`（一个叶子里拖动 / 双击 / 三击选、Ctrl+C、文字光标；不跨节点）；LogView 是按行选中复制 | Text、LogView、JsonViewer、CodeEditor | — |
-| 宿主纹理节点、指针锁定：没做 | Viewport | 没有对应 |
+| 宿主纹理节点、指针锁定：已做，内核 `raw.texture`（bindless 贴图拉伸铺满内容盒）、`Core.requestPointerLock` / `Input.pointer_delta`，平台 `Window.setPointerLock`（原始输入 + 把光标关在一点） | Viewport | 没有对应 |
 
 ## 2. 对照流程
 
