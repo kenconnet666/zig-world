@@ -168,6 +168,10 @@ pub const Own = struct {
     /// 第二数值轴的格式和单位
     secondary_format: ?number.Format = null,
     secondary_unit: ?[]const u8 = null,
+    /// 缩放：绘图区下面一条区间滑块，选一段类目放大看
+    zoom: ?bool = null,
+    /// 缩放的区间 [起, 止]（类目的位置，含两端，null 是全部）：调用方存着时可以记住或从外面改；不写时组件自己记
+    zoom_range: ?*?[2]u32 = null,
 };
 
 pub const docs = .{
@@ -196,6 +200,8 @@ pub const docs = .{
     .area_opacity = "面积的不透明度（0～1）；默认重叠时 0.25、堆叠时 0.8",
     .secondary_format = "第二数值轴（系列的 axis = .secondary）的格式：右侧刻度、提示框里这些系列的值；刻度和主轴对齐（同样多的格、同一组网格线）",
     .secondary_unit = "第二数值轴的单位：写在右上方，提示框里这些系列的值后面带上",
+    .zoom = "缩放：绘图区下面放一条区间滑块（多于两个类目时），拖两端或聚焦后用方向键只看其中一段，“显示全部”恢复；标注、区间跟着平移，结果里的类目位置仍是全部数据里的",
+    .zoom_range = "缩放的区间 [起, 止]：类目的位置，含两端，null 是全部；调用方存着时可以记住或从外面改",
 };
 
 pub const Props = ui.PropsOf(@This());
@@ -231,8 +237,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
 
 const Self = @This();
 
-/// 跨帧：组件自己记的隐藏系列
-const State = struct { hidden: u64 = 0 };
+/// 跨帧：组件自己记的隐藏系列、缩放区间，缩放滑块的值
+const State = struct { hidden: u64 = 0, zoom: ?[2]u32 = null, zoom_slider: [2]f32 = .{ 0, 0 } };
 
 pub const Result = struct {
     /// clickable 时这一帧点了的类目
@@ -278,8 +284,8 @@ pub fn comboChart(g: *Gui, label: []const u8, categories: []const []const u8, se
 }
 
 /// 直角坐标图表：系列按 kind 画成柱、线或面积
-pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, series: []const Series, o: Props) Result {
-    const m = g.resolve(@This(), o);
+pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, all_series: []const Series, o: Props) Result {
+    var m = g.resolve(@This(), o);
     const a = g.core.arena();
     var result: Result = .{};
     const horizontal = (m.orientation orelse .vertical) == .horizontal;
@@ -290,7 +296,7 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     // 有柱时每个类目占一格（线连在格子中间）；只有线和面积时首尾的类目贴着两端
     var band = false;
     var dual = false;
-    for (series) |sr| {
+    for (all_series) |sr| {
         band = band or (sr.kind orelse default_kind) == .bar;
         dual = dual or sr.axis == .secondary;
     }
@@ -298,13 +304,58 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     // 图例与隐藏的系列（状态按标签记：外层的 id 要先知道）
     const s = g.state(State, g.core.scopeId(std.hash.Wyhash.hash(0x8C1A, label)), .{});
     const hidden = m.hidden orelse &s.hidden;
+
+    // 缩放：只画选中的一段类目（含两端），标注和类目轴上的区间跟着平移；区间整段在数据外面时当作没缩放（同对面 range）
+    const zoomable = (m.zoom orelse false) and all_categories.len > 2;
+    const zoom_range = m.zoom_range orelse &s.zoom;
+    var offset: usize = 0;
+    var categories = all_categories;
+    var series = all_series;
+    if (zoomable) if (zoom_range.*) |r| if (r[0] < all_categories.len) {
+        const lo: usize = r[0];
+        const hi: usize = @max(lo, @min(r[1], all_categories.len - 1));
+        offset = lo;
+        categories = all_categories[lo .. hi + 1];
+        const sliced = a.alloc(Series, all_series.len) catch @panic("OOM");
+        for (all_series, sliced) |sr, *out| {
+            out.* = sr;
+            out.values = if (sr.values.len > lo) sr.values[lo..@min(hi + 1, sr.values.len)] else &.{};
+        }
+        series = sliced;
+        if (m.annotations) |list| {
+            var kept: std.ArrayList(Annotation) = .empty;
+            for (list) |an| if (an.at >= lo and an.at <= hi) {
+                var moved = an;
+                moved.at -= lo;
+                kept.append(a, moved) catch @panic("OOM");
+            };
+            m.annotations = kept.items;
+        }
+        if (m.bands) |list| {
+            var kept: std.ArrayList(Band) = .empty;
+            const flo: f64 = @floatFromInt(lo);
+            const fhi: f64 = @floatFromInt(hi);
+            for (list) |b| {
+                var moved = b;
+                if (b.axis == .category) {
+                    const b0 = @min(b.from, b.to);
+                    const b1 = @max(b.from, b.to);
+                    if (b1 < flo or b0 > fhi) continue;
+                    moved.from = @max(b0, flo) - flo;
+                    moved.to = @min(b1, fhi) - flo;
+                }
+                kept.append(a, moved) catch @panic("OOM");
+            }
+            m.bands = kept.items;
+        }
+    };
     const paints = a.alloc(frame.Paint, series.len) catch @panic("OOM");
     const legend = a.alloc(frame.LegendItem, series.len) catch @panic("OOM");
     for (series, paints, legend, 0..) |sr, *p, *l, i| {
         p.* = frame.Paint.resolve(sr.color, sr.color_rgba, i);
         l.* = .{ .label = sr.label, .paint = p.* };
     }
-    const f = frame.open(g, label, .{
+    var f = frame.open(g, label, .{
         .unit = if (percent) null else m.unit,
         .unit_end = if (dual) m.secondary_unit else null,
         .legend = if (m.legend orelse (series.len > 1)) legend else &.{},
@@ -878,10 +929,33 @@ pub fn xyChart(g: *Gui, label: []const u8, categories: []const []const u8, serie
     el.close();
     // 提示框放在绘图区里、画布的后面（盖在图形上）
     if (tip) |t| f.tooltip(t.x, t.y, t.width, t.title, t.rows);
+    if (zoomable) zoomBar(g, &f, all_categories, zoom_range, s);
+    // 类目的位置换回全部数据里的
+    if (result.hovered) |*i| i.* += offset;
+    if (result.clicked) |*i| i.* += offset;
     return result;
 }
 
 const Tip = struct { x: f32, y: f32, width: f32, title: []const u8, rows: []const frame.TipRow };
+
+/// 缩放的滑块（绘图区下面，同对面 zoomBar）：两端是类目、读屏念类目名；缩小过时旁边有“显示全部”；拖到整段时当作没缩放
+fn zoomBar(g: *Gui, f: *frame.Frame, categories: []const []const u8, range: *?[2]u32, s: *State) void {
+    f.footer();
+    const last: u32 = @intCast(categories.len - 1);
+    const cur: [2]u32 = if (range.*) |r| .{ @min(r[0], last), @min(@max(r[0], r[1]), last) } else .{ 0, last };
+    s.zoom_slider = .{ @floatFromInt(cur[0]), @floatFromInt(cur[1]) };
+    _ = g.core.key(0x2008);
+    const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .md, .padding = .{ .x = .sm } } });
+    defer row.end();
+    const r = g.slider(g.t(.chart_zoom), &s.zoom_slider, .{ .min = 0, .max = @floatFromInt(last), .step = 1, .size = .sm, .value_texts = .{ categories[cur[0]], categories[cur[1]] }, .layout = .{ .grow = .on, .min_width = .none } });
+    if (r.changed) {
+        const lo: u32 = @intFromFloat(@round(s.zoom_slider[0]));
+        const hi: u32 = @intFromFloat(@round(s.zoom_slider[1]));
+        range.* = if (lo == 0 and hi == last) null else .{ lo, hi };
+        g.core.wakeAt(g.input().time);
+    }
+    if (range.* != null and g.button(g.t(.chart_zoom_reset), .{ .variant = .link, .size = .sm }).clicked) range.* = null;
+}
 
 /// 单位直接接在数后面（同对面的 suffix：“438.4万元”）
 fn withUnit(fmt: number.Format, unit: ?[]const u8) number.Format {
@@ -1258,6 +1332,50 @@ const TestData = struct {
         d.last = g.barChart("各项目销售额", &projects, &.{ .{ .label = "预期销售", .values = &planned }, .{ .label = "实际销售", .values = &actual } }, d.o);
     }
 };
+
+test "折线图：缩放只画选中的一段类目（标注跟着平移、悬停的位置是全部数据里的），滑块念类目名，“显示全部”恢复" {
+    const Z = struct {
+        range: ?[2]u32 = .{ 3, 5 },
+        last: Result = .{},
+        const cats = [_][]const u8{ "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月" };
+        const counts = [_]?f64{ 10, 12, 14, 16, 18, 20, 22, 24 };
+        fn build(g: *Gui, d: *@This()) void {
+            d.last = g.lineChart("订单", &cats, &.{.{ .label = "订单", .values = &counts }}, .{ .zoom = true, .zoom_range = &d.range, .annotations = &.{ .{ .at = 4, .label = "调价" }, .{ .at = 0, .label = "开业" } } });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: Z = .{};
+    var h = ui.Harness(Gui, *Z).init(&g, &d, Z.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    // 只有 4～6 月三个类目；5 月的标注还在，1 月的不在范围里
+    _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "4月" });
+    _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "6月" });
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "tick", .text = "7月" }));
+    _ = try h.get(.{ .component = "xy_chart", .part = "annotation_label", .text = "调价" });
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "xy_chart", .part = "annotation_label", .text = "开业" }));
+    // 滑块两端念类目名
+    const thumbs = try h.all(.{ .component = "slider", .part = "thumb" });
+    try testing.expectEqualStrings("4月", thumbs[0].node.props.a11y.value_text.?);
+    try testing.expectEqualStrings("6月", thumbs[1].node.props.a11y.value_text.?);
+    // 悬停最右边的类目：结果是全部数据里的第 5 个
+    const tick6 = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "6月" });
+    const root = try h.get(.{ .component = "xy_chart", .part = "root" });
+    h.pointer.x, h.pointer.y = .{ tick6.center()[0], root.box.y + 60 };
+    for (0..2) |_| try h.frame();
+    try testing.expectEqual(@as(?usize, 5), d.last.hovered);
+    // “显示全部”：区间清空，八个月都在，按钮不再显示
+    try h.click(.{ .component = "button", .part = "root", .text = "显示全部" });
+    for (0..2) |_| try h.frame();
+    try testing.expect(d.range == null);
+    _ = try h.get(.{ .component = "xy_chart", .part = "tick", .text = "8月" });
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "button", .part = "root", .text = "显示全部" }));
+    // 键盘：聚焦低端的滑块按 →，区间变成 [1, 7]
+    try h.click(.{ .component = "slider", .part = "thumb", .nth = 0 });
+    try h.press(.right);
+    try h.frame();
+    try testing.expectEqual([2]u32{ 1, 7 }, d.range.?);
+}
 
 test "柱状图：区间浅色带盖住两端的类目、数值轴的区间扩大范围；事件是类目上的虚竖线；圈出的值在柱顶、文字在上方" {
     var g = kit.testGui();

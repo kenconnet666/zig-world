@@ -215,6 +215,8 @@ pub const Frame = struct {
     plot: ui.El(Self),
     state: enum { plot, loading, empty },
     tip: *TipState,
+    /// 绘图区已经关上（开了下方的 footer）
+    plot_closed: bool = false,
 
     /// 跟着指针的提示框：x、y 是指针在绘图区里的位置（逻辑像素），width 是绘图区的宽；放在指针右侧，过了一半放左侧。
     /// 哪一帧不再调它，提示框就保留这次的内容淡出
@@ -268,7 +270,19 @@ pub const Frame = struct {
         }
     }
 
+    /// 关上绘图区，之后写的内容在它下面（缩放的滑块，同对面 frame 的 footer）
+    pub fn footer(f: *Frame) void {
+        if (f.plot_closed) return;
+        f.closePlot();
+        f.plot_closed = true;
+    }
+
     pub fn end(f: Frame) void {
+        if (!f.plot_closed) f.closePlot();
+        f.el.close();
+    }
+
+    fn closePlot(f: Frame) void {
         const s = f.tip;
         // 这一帧没显示：上一次的内容淡出，淡完丢掉（画在绘图区里，和显示时同一层）
         if (!s.shown and s.has) {
@@ -287,7 +301,6 @@ pub const Frame = struct {
         }
         s.shown = false;
         f.plot.close();
-        f.el.close();
     }
 };
 
