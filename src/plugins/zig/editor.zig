@@ -23,6 +23,8 @@ pub const Doc = struct {
     hover_asked: ?u32 = null,
     hover_at: u32 = 0,
     hover_text: std.ArrayList(u8) = .empty,
+    /// 悬停的说明（Markdown 里代码围栏外的文字）；hover_text 是围栏里的签名
+    hover_doc: std.ArrayList(u8) = .empty,
     /// Ctrl+Q 打开的快速文档在哪里（光标的字节）：光标一动就关
     quick_doc: ?u32 = null,
     /// 补全：问过的词起点和版本、答复的候选（在自己的 arena 里）
@@ -33,6 +35,7 @@ pub const Doc = struct {
     fn deinit(d: *Doc, gpa: std.mem.Allocator) void {
         d.text.deinit(gpa);
         d.hover_text.deinit(gpa);
+        d.hover_doc.deinit(gpa);
         d.cmp_arena.deinit();
         gpa.free(d.path);
     }
@@ -103,7 +106,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         };
         diags = out;
     }
-    const hover: ?CE.Hover = if (d.hover_text.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items } else null;
+    const hover: ?CE.Hover = if (d.hover_text.items.len > 0 or d.hover_doc.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items, .doc = d.hover_doc.items, .pinned = d.quick_doc != null } else null;
     const r = g.codeEditor(doc.title, &d.text, .{
         .lang = d.lang,
         .fill = true,
@@ -125,6 +128,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.quick_doc = null;
         d.hover_asked = null;
         d.hover_text.clearRetainingCapacity();
+        d.hover_doc.clearRetainingCapacity();
     };
     // 指针停在新的地方：问悬停；移开了就清掉旧的（快速文档开着时不动它）
     if (r.hover_at) |at| {
@@ -132,6 +136,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             d.quick_doc = null;
             d.hover_asked = at;
             d.hover_text.clearRetainingCapacity();
+            d.hover_doc.clearRetainingCapacity();
             s.ask(.hover, d.path, at, d.text.items);
         }
     } else if (d.quick_doc == null) d.hover_asked = null;
@@ -140,10 +145,12 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     s.renameDialog(g, d);
 }
 
-/// 悬停的答复：MarkupContent / 字符串 / MarkedString 的数组，去掉 markdown 的代码围栏行
+/// 悬停的答复：MarkupContent / 字符串 / MarkedString 的数组。Markdown 里代码围栏中的是签名（hover_text），
+/// 围栏外的是说明（hover_doc）；没有围栏时整段算签名
 pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Value) void {
     if (d.hover_asked == null or d.hover_asked.? != at) return;
     d.hover_text.clearRetainingCapacity();
+    d.hover_doc.clearRetainingCapacity();
     d.hover_at = at;
     const contents_v = if (result == .object) result.object.get("contents") orelse return else return;
     const raw: []const u8 = switch (contents_v) {
@@ -152,18 +159,25 @@ pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Valu
         .array => |arr| if (arr.items.len > 0 and arr.items[0] == .string) arr.items[0].string else return,
         else => return,
     };
+    const fenced = std.mem.find(u8, raw, "```") != null;
+    var in_code = !fenced;
     var lines = std.mem.splitScalar(u8, raw, '\n');
-    var first = true;
-    while (lines.next()) |line| {
-        if (std.mem.startsWith(u8, std.mem.trim(u8, line, " \r"), "```")) continue;
-        if (!first) d.hover_text.append(gpa, '\n') catch return;
-        d.hover_text.appendSlice(gpa, std.mem.trimEnd(u8, line, "\r")) catch return;
-        first = false;
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trimEnd(u8, raw_line, "\r");
+        if (std.mem.startsWith(u8, std.mem.trim(u8, line, " "), "```")) {
+            in_code = !in_code;
+            continue;
+        }
+        const out = if (in_code) &d.hover_text else &d.hover_doc;
+        if (out.items.len > 0) out.append(gpa, '\n') catch return;
+        out.appendSlice(gpa, line) catch return;
     }
     // 开头结尾的空行
-    const trimmed = std.mem.trim(u8, d.hover_text.items, "\n ");
-    @memmove(d.hover_text.items[0..trimmed.len], trimmed);
-    d.hover_text.shrinkRetainingCapacity(trimmed.len);
+    for ([_]*std.ArrayList(u8){ &d.hover_text, &d.hover_doc }) |l| {
+        const trimmed = std.mem.trim(u8, l.items, "\n ");
+        @memmove(l.items[0..trimmed.len], trimmed);
+        l.shrinkRetainingCapacity(trimmed.len);
+    }
 }
 
 /// 补全的答复：CompletionList 或数组；种类按 LSP 的 CompletionItemKind

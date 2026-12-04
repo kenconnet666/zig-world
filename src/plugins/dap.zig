@@ -21,7 +21,8 @@ pub const Frame = struct { id: i64, name: []const u8, path: ?[]const u8 = null, 
 pub const Scope = struct { name: []const u8, ref: i64, expensive: bool = false };
 /// ref 不是 0 时有子项（`expand(ref)` 取）
 pub const Variable = struct { name: []const u8, value: []const u8, type: ?[]const u8 = null, ref: i64 = 0 };
-pub const Breakpoint = struct { line: u32, verified: bool = false };
+/// line 是调用方给的行，actual 是适配器实际放的行（设在空行、注释上时会挪到下一句）
+pub const Breakpoint = struct { line: u32, verified: bool = false, actual: ?u32 = null };
 pub const Step = enum { next, stepIn, stepOut };
 /// 求值的场合：watch / hover 按表达式求值；repl 交给适配器的控制台（CodeLLDB 默认当 LLDB 命令，表达式要加 ?）
 pub const EvalContext = enum { watch, repl, hover };
@@ -309,7 +310,12 @@ pub const Client = struct {
                 const list = c.breakpoints.get(path) orelse return;
                 const got = arr(body, "breakpoints");
                 if (got.len != list.len) return;
-                for (list, got) |*b, g| b.verified = if (g == .object) (if (g.object.get("verified")) |v| v == .bool and v.bool else false) else false;
+                for (list, got) |*b, g| {
+                    b.verified = if (g == .object) (if (g.object.get("verified")) |v| v == .bool and v.bool else false) else false;
+                    if (int(g, "line")) |l| if (l > 0) {
+                        b.actual = @intCast(l);
+                    };
+                }
                 c.revision +%= 1;
             },
             .stack_trace => |gen| {

@@ -45,9 +45,20 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 
 ## 进度
 
-- [x] `src/ide`：登记表 `ide.Registry`（命令、视图、编辑器、状态栏项；同名报错；挂在 `kernel.Scope` 上，关作用域就撤掉；
-  `ide.RegistryPlugin` 是提供它的 kernel 插件）和外壳 `ide.shell`（菜单栏按 group 分菜单、活动栏、侧栏、文档标签和 dirty 圆点、
-  底栏、状态栏、命令面板；内置 Ctrl+Shift+P / Ctrl+J / Ctrl+W）。`zig build test-ide`。
+- [x] `src/ide`：登记表 `ide.Registry`（命令、视图、编辑器、状态栏项、主工具栏项、每帧的 tick；同名报错；挂在 `kernel.Scope` 上，
+  关作用域就撤掉；`ide.RegistryPlugin` 是提供它的 kernel 插件）和外壳 `ide.shell`。`zig build test-ide`。
+- [x] 界面和快捷键按 IntelliJ IDEA 新界面的习惯（用户 2026-12-04 定；键位取自 JetBrains 官方的 Windows 默认键位表）：
+  - 标题栏：Lucide square-code logo、菜单（顺序同 IDEA：文件、编辑、视图、导航、代码、重构、构建、运行、工具、窗口、帮助）、标题、
+    主工具栏（插件登记：Zig 插件的运行小部件——运行配置下拉、运行、调试、停止）、窗口按钮。
+  - 左边工具窗口条：上面一组开关侧栏里的窗口（项目 Alt+1、结构 Alt+7），下面一组开关编辑区下面的窗口
+    （查找 Alt+3、运行 Alt+4、调试 Alt+5、问题 Alt+6、构建）；窗口标题行有“隐藏”。状态栏右边：行:列、换行符、编码、语言服务器。
+  - 外壳的键：查找动作 Ctrl+Shift+A、保存 Ctrl+S、关闭标签页 Ctrl+F4、隐藏所有工具窗口 Ctrl+Shift+F12。
+  - Zig 插件的键：声明 Ctrl+B（及 Ctrl+点击）、快速文档 Ctrl+Q、查找用法 Alt+F7、重命名 Shift+F6、格式化 Ctrl+Alt+L、构建 Ctrl+F9、
+    运行 Shift+F10、调试 Shift+F9、重新运行 Ctrl+F5、停止 Ctrl+F2、继续 F9、单步 F8 / F7 / Shift+F8、断点 Ctrl+F8。
+  - 悬停 / 快速文档：签名等宽逐行、文档注释用正文字体（ZLS 的 Markdown 按代码围栏分开）。
+  - 行号栏：断点是实心红圆、当前执行行是警示色箭头（行号左边一列，按行高居中）；调试器把断点挪到别的行时标记跟着挪。
+  - 调试工具窗口（底部）：左边竖排重新运行 / 继续 / 暂停 / 停止，上面“调试器 / 控制台”和单步按钮，帧（“函数:行, 文件”）
+    和变量（局部变量直接列在顶层、“名字 = 值”、顶上计算表达式）左右并排。
 - [x] `src/host`：从 tools/demos/ui/main.zig 抽出桌面宿主（root.zig 的 `host.run(Ui, init, options)`、input.zig 输入映射、graphics.zig 显卡对象），
   应用模块的约定写在 root.zig 文件头；文档站的 main.zig 只剩一句 `host.run(panel, ...)`。`zig build test-host`。
 - [x] `tools/ide`：IDE 程序（`zig build run-ide`）——编译期插件表（登记表 + 资源管理器 + 代码编辑器）按 kernel 生命周期启动；

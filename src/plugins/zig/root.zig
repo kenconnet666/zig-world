@@ -283,6 +283,7 @@ pub const State = struct {
         d.quick_doc = d.caret;
         d.hover_asked = d.caret;
         d.hover_text.clearRetainingCapacity();
+        d.hover_doc.clearRetainingCapacity();
         s.ask(.hover, d.path, d.caret, d.text.items);
     }
     /// Ctrl+F8：开关光标所在行的断点

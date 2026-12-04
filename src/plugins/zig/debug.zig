@@ -122,6 +122,7 @@ pub const Debug = struct {
     pub fn tick(d: *Debug, s: *State) void {
         if (d.build) |b| d.pollBuild(s, b);
         const c = d.client orelse return;
+        d.followBreakpoints(s, c);
         if (c.state != .stopped) {
             s.stopped_at = null;
             return;
@@ -142,6 +143,23 @@ pub const Debug = struct {
             d.revealed = key;
             s.reg.requestOpenAt(d.stopped_path.items, .{ f.line, @max(f.column, 1) });
         }
+    }
+
+    /// 适配器把断点挪到了别的行（设在空行、注释上）：编辑器里的标记跟着挪（同 IDEA）
+    fn followBreakpoints(d: *Debug, s: *State, c: *dap.Client) void {
+        _ = d;
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        for (c.breakpoints.keys(), c.breakpoints.values()) |abs, list| for (list) |*b| {
+            const actual = b.actual orelse continue;
+            if (actual == b.line) continue;
+            const rel = text_mod.relativize(arena.allocator(), s.root, abs) catch continue;
+            for (s.breakpoints.items) |*mine| if (mine.line + 1 == b.line and std.mem.eql(u8, mine.path, rel)) {
+                mine.line = actual - 1;
+                break;
+            };
+            b.line = actual;
+        };
     }
 
     fn pollBuild(d: *Debug, s: *State, b: *debug_build.Build) void {

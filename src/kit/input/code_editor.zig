@@ -118,8 +118,10 @@ pub const Marker = struct {
     kind: Kind,
     pub const Kind = enum { breakpoint, current };
 };
-/// 悬停信息（语言插件按 Result.hover_at 要来的）：at 和编辑器这一帧的 hover_at 一样时显示
-pub const Hover = struct { at: u32, text: []const u8 };
+/// 悬停信息（语言插件按 Result.hover_at 要来的）：at 和编辑器这一帧的 hover_at 一样时显示。
+/// text 是签名（等宽、按行显示），doc 是说明（正文字体、折行，和签名之间一条分隔线；同 IntelliJ IDEA 的快速文档）
+/// pinned：不管指针在哪都显示（快速文档 Ctrl+Q，光标处）
+pub const Hover = struct { at: u32, text: []const u8, doc: []const u8 = "", pinned: bool = false };
 
 pub const Own = struct {
     lang: ?Lang = null,
@@ -942,7 +944,7 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     if (s.search_open) searchPanel(g, el, s, editable);
     // Esc 先关补全列表（在搜索面板之后问：后问的拿到这次 Esc）
     if (s.cmp_open and g.core.takeEscape(s.body)) s.cmp_open = false;
-    if (s.hover_at) |at| hoverCard(g, el, s, m, at, text.items, starts);
+    if (s.hover_at) |at| hoverCard(g, el, s, m, at, text.items, starts) else if (m.hover) |h| if (h.pinned and h.at <= text.items.len) hoverCard(g, el, s, m, h.at, text.items, starts);
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = starts.len, .line = caret_line + 1, .column = caret_col + 1, .hover_at = s.hover_at, .definition_at = definition_at, .gutter_clicked = gutter_clicked };
 }
@@ -1191,7 +1193,7 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
         diag = d;
         break;
     };
-    const info: ?[]const u8 = if (m.hover) |h| (if (h.at == at and h.text.len > 0) h.text else null) else null;
+    const info: ?Hover = if (m.hover) |h| (if (h.at == at and (h.text.len > 0 or h.doc.len > 0)) h else null) else null;
     if (diag == null and info == null) return;
     const li = lineOf(starts, at);
     const b = builtIndex(s, li) orelse return;
@@ -1210,7 +1212,24 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
         .warning => .warning_text,
         .info => .text,
     } }, .text = .{ .family = .ui, .wrap = .on } });
-    if (info) |text| card.leafWith(.completion_label, text, &.{ .text = .{ .wrap = .on } });
+    const h = info orelse return;
+    // 签名逐行（等宽、不截断，太长折行），说明用正文字体，中间一条分隔线
+    var lines = std.mem.splitScalar(u8, std.mem.trim(u8, h.text, "\n"), '\n');
+    var k: u64 = 0;
+    while (lines.next()) |line| : (k += 1) {
+        _ = g.core.key(0x40_7E00 + k);
+        card.leafWith(.completion_label, if (line.len == 0) " " else line, &.{ .text = .{ .family = .mono, .wrap = .on, .truncate = .off } });
+    }
+    const doc = std.mem.trim(u8, h.doc, "\n ");
+    if (doc.len == 0) return;
+    _ = g.core.key(0x40_7EFF);
+    card.leafWith(.completion_label, "", &.{ .look = .{ .background = .border_muted }, .raw = .{ .height_px = 1 }, .layout = .{ .width = .fill } });
+    var paras = std.mem.splitScalar(u8, doc, '\n');
+    while (paras.next()) |p| : (k += 1) {
+        if (std.mem.trim(u8, p, " \r").len == 0) continue;
+        _ = g.core.key(0x40_7E00 + k);
+        card.leafWith(.completion_label, p, &.{ .look = .{ .foreground = .text_muted }, .text = .{ .family = .ui, .wrap = .on, .truncate = .off } });
+    }
 }
 
 /// 一行里的诊断下划线，接在已有的标记后面；空的范围画成一个字符（在行尾时画最后一个）
