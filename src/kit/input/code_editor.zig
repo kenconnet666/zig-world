@@ -20,8 +20,9 @@
 //! 和 vue-tsx-pro 的不同：没有 CodeMirror，编辑和高亮自己做、同步出结果；Tab 移焦点、不缩进（内核的 Tab 走焦点，
 //! 同 CodeMirror 按 Esc 之后的 tab-focus 模式）；句柄的 goTo / undo / redo 在下一帧生效（这一帧的节点借着文字）。
 //! 和对面的不同还有：配对的括号只描框不铺底色（行是一个文字叶子，底色会盖住字）。
-//! 未做（记下）：折叠（折叠栏只占位）、括号自动闭合、自动补全、搜索面板、选中词的同名高亮、跨行选区在行尾不画换行符的底色、
-//! ↑↓ 的列按码点数算（中文占两列时会偏）、横向的滚动范围按可见行的最宽行算（只建可见行）、输入法预编辑、JSX 标签和属性的颜色。
+//! 选中一个完整的词时，可见行里同名的词铺高亮底色（同对面 highlightSelectionMatches）；多行选区里的行底色铺到右边；
+//! 输入法正在组的字画在光标处（带下划线）；↑↓ 按等宽的格数保持列（中文两格，上下对得齐）；横向滚动范围按整篇最宽的一行。
+//! 未做（记下）：折叠（折叠栏只占位）、自动补全、搜索面板、JSX 标签和属性的颜色。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -140,10 +141,17 @@ pub const State = struct {
     /// 上一帧建了的行：第一行的序号和每行叶子的 id（点击按 x 定位、横向滚到光标处用）
     first: usize = 0,
     line_ids: std.ArrayList(u64) = .empty,
+    /// 和 line_ids 对应：那一行的字节数和格数（量一格的宽用）
+    line_meta: std.ArrayList([2]u32) = .empty,
     /// 一行的高（逻辑像素）：按上一帧量的，第一帧估 13 × 1.6
     line_px: f32 = 20.8,
-    /// 连续 ↑↓ 时保持的列（码点数）
+    /// 连续 ↑↓ 时保持的列（等宽的格数，中文两格）
     goal: ?usize = null,
+    /// 一格的宽（逻辑像素）：按上一帧画出来的一行量，第一帧估 13 × 0.6
+    cell_px: f32 = 7.8,
+    /// 最宽的一行有几格（文字变了才重算）：横向滚动范围按它，不按只建了的可见行
+    widest: usize = 0,
+    widest_hash: ?u64 = null,
     /// 把光标所在的行滚进视野（center：goTo 滚到中间）；纵向当帧做，横向等那一行画过再做
     reveal: enum { none, nearest, center } = .none,
     reveal_x: bool = false,
@@ -156,6 +164,7 @@ pub const State = struct {
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.history.deinit(gpa);
         s.line_ids.deinit(gpa);
+        s.line_meta.deinit(gpa);
         for (s.pending.items) |op| if (op == .insert) gpa.free(op.insert);
         s.pending.deinit(gpa);
         s.runs.deinit(gpa);
@@ -241,6 +250,15 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.line_px = r[3] / scale;
     };
     const lh = s.line_px;
+    // 一格的宽：按上一帧画出来的一行量（两端光标位置之差 ÷ 格数）
+    for (s.line_ids.items, s.line_meta.items) |lid, meta| {
+        if (meta[1] == 0) continue;
+        const c0 = g.core.caretRect(lid, 0) orelse continue;
+        const c1 = g.core.caretRect(lid, meta[0]) orelse continue;
+        if (c1[0] <= c0[0]) continue;
+        s.cell_px = (c1[0] - c0[0]) / scale / @as(f32, @floatFromInt(meta[1]));
+        break;
+    }
     var starts = lineStarts(arena, text.items);
 
     // 句柄上一帧留下的操作
@@ -476,29 +494,50 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     }
     {
         _ = g.core.key(0xC0DE);
-        const code = el.child(.code, "");
+        // 横向滚动范围按整篇最宽的一行（只建了可见行，按它们算会跟着滚动跳）；文字变了才重算
+        const th = std.hash.Wyhash.hash(0x31DE, text.items);
+        if (s.widest_hash != th) {
+            s.widest = 0;
+            for (0..count) |i| s.widest = @max(s.widest, cells(text.items[starts[i]..lineEnd(starts, text.items, i)]));
+            s.widest_hash = th;
+        }
+        const code = el.childWith(.code, "", &.{ .raw = .{ .min_width_px = @as(f32, @floatFromInt(s.widest)) * s.cell_px + 8 } });
         defer code.close();
         s.first = first;
         s.line_ids.clearRetainingCapacity();
+        s.line_meta.clearRetainingCapacity();
         const lo = s.edit.start();
         const hi = s.edit.end();
         const phase = @mod(now - s.active_at, 2 * blink);
+        // 选中的是一个完整的词：可见行里同名的词铺高亮底色（同对面 highlightSelectionMatches）
+        const word = selectedWord(text.items, lo, hi);
         for (first..stop) |i| {
             const ls = starts[i];
             const le = lineEnd(starts, text.items, i);
             _ = g.core.key(i);
             const id = code.leafId(.line, text.items[ls..le], if (i == caret_line) &active_line else null);
             s.line_ids.append(gpa, id) catch @panic("OOM");
+            // 只拿纯 ASCII 的行量格宽（中文在回退字体里未必正好两格）：其余的格数记 0
+            const line_text = text.items[ls..le];
+            const ascii = for (line_text) |c| {
+                if (c >= 0x80) break false;
+            } else true;
+            s.line_meta.append(gpa, .{ le - ls, if (ascii) @intCast(line_text.len) else 0 }) catch @panic("OOM");
             // 光标只在它那一行；选区按行切成各行里的一段
             var mark: ui.EditMark = .{ .caret = 0, .anchor = 0, .runs = s.runsOf(i) };
             if (i == caret_line) {
                 mark.caret = s.edit.caret - ls;
                 mark.anchor = std.math.clamp(s.edit.anchor, ls, le) - ls;
                 mark.caret_visible = focused and phase < blink;
+                // 输入法正在组的字画在光标处（焦点在编辑区上，不在行叶子上）
+                if (focused) mark.preedit = in.preedit;
             } else if (hi > lo and hi > ls and lo <= le) {
                 mark.anchor = @max(lo, ls) - ls;
                 mark.caret = @min(hi, le) - ls;
             }
+            // 多行选区盖住了这一行的换行：底色铺到行的右边（同 CodeMirror）
+            mark.select_eol = hi > lo and lo <= le and hi > le and le < text.items.len;
+            if (word) |w| mark.marks = wordMatches(arena, text.items[ls..le], w);
             g.core.nodes.items[g.core.nodes.items.len - 1].edit = mark;
         }
         if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
@@ -522,6 +561,35 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     }
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
+}
+
+/// 标识符里的字节（字母数字、下划线、$、非 ASCII）
+fn wordByte(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_' or c == '$' or c >= 0x80;
+}
+
+/// 选区正好是一行里的一个完整的词（两边不是标识符字符）时返回它
+fn selectedWord(t: []const u8, lo: u32, hi: u32) ?[]const u8 {
+    if (hi <= lo or hi > t.len) return null;
+    const w = t[lo..hi];
+    for (w) |c| if (!wordByte(c)) return null;
+    if (lo > 0 and wordByte(t[lo - 1])) return null;
+    if (hi < t.len and wordByte(t[hi])) return null;
+    return w;
+}
+
+/// 一行里和 word 同名的完整的词：高亮底色的标记
+fn wordMatches(a: std.mem.Allocator, line: []const u8, word: []const u8) []const ui.TextMark {
+    var out: std.ArrayList(ui.TextMark) = .empty;
+    var from: usize = 0;
+    while (std.mem.findPos(u8, line, from, word)) |at| {
+        const end = at + word.len;
+        const left_ok = at == 0 or !wordByte(line[at - 1]);
+        const right_ok = end == line.len or !wordByte(line[end]);
+        if (left_ok and right_ok) out.append(a, .{ .start = @intCast(at), .end = @intCast(end), .background = .highlight }) catch @panic("OOM");
+        from = end;
+    }
+    return out.items;
 }
 
 /// 打开的符号对应的收尾符号（括号、引号）
@@ -654,17 +722,45 @@ fn byteOfColumn(line: []const u8, col: usize) usize {
     return it.i;
 }
 
-/// 光标上下移 delta 行，按最初的列；已经在第一行 / 最后一行时到开头 / 末尾（同浏览器）
+/// 等宽字体里一个码点占几格：东亚宽字符（中日韩、全角）两格，其余一格（同终端的 wcwidth 粗分）
+fn cellWidth(cp: u21) u8 {
+    const wide = (cp >= 0x1100 and cp <= 0x115F) or (cp >= 0x2E80 and cp <= 0xA4CF and cp != 0x303F) or (cp >= 0xAC00 and cp <= 0xD7A3) or
+        (cp >= 0xF900 and cp <= 0xFAFF) or (cp >= 0xFE30 and cp <= 0xFE4F) or (cp >= 0xFF00 and cp <= 0xFF60) or (cp >= 0xFFE0 and cp <= 0xFFE6) or
+        (cp >= 0x1F300 and cp <= 0x1FAFF) or (cp >= 0x20000 and cp <= 0x3FFFD);
+    return if (wide) 2 else 1;
+}
+
+/// 一段文字占几格
+pub fn cells(s: []const u8) usize {
+    var it = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
+    var n: usize = 0;
+    while (it.nextCodepoint()) |cp| n += cellWidth(cp);
+    return n;
+}
+
+/// 一行里第 col 格处的字节偏移；落在宽字符中间时取它前面，超出行尾取行尾
+fn byteOfCell(line: []const u8, col: usize) usize {
+    var it = std.unicode.Utf8Iterator{ .bytes = line, .i = 0 };
+    var n: usize = 0;
+    while (true) {
+        const before = it.i;
+        const cp = it.nextCodepoint() orelse return line.len;
+        n += cellWidth(cp);
+        if (n > col) return before;
+    }
+}
+
+/// 光标上下移 delta 行，按最初的列（按等宽的格数：中文占两格，上下对得齐）；已经在第一行 / 最后一行时到开头 / 末尾（同浏览器）
 fn moveLines(s: *State, t: []const u8, starts: []const u32, delta: isize, extend: bool) void {
     const li = lineOf(starts, s.edit.caret);
     const ls = starts[li];
-    if (s.goal == null) s.goal = std.unicode.utf8CountCodepoints(t[ls..s.edit.caret]) catch 0;
+    if (s.goal == null) s.goal = cells(t[ls..s.edit.caret]);
     const last: isize = @intCast(starts.len - 1);
     const want = @as(isize, @intCast(li)) + delta;
     if (want < 0) s.edit.caret = 0 else if (want > last) s.edit.caret = @intCast(t.len) else {
         const to: usize = @intCast(want);
         const line_text = t[starts[to]..lineEnd(starts, t, to)];
-        s.edit.caret = @intCast(starts[to] + byteOfColumn(line_text, s.goal.?));
+        s.edit.caret = @intCast(starts[to] + byteOfCell(line_text, s.goal.?));
     }
     if (!extend) s.edit.anchor = s.edit.caret;
     s.reveal = .nearest;
@@ -692,6 +788,63 @@ fn refreshHighlight(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator,
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
+
+test "代码编辑器：选中一个词时可见行里同名的词铺高亮；多行选区的行尾底色铺到右边；输入法预编辑画在光标行；↑↓ 按等宽格数对齐中文；横向范围按最宽的行" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .height_px = 200, .lang = .plain });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    const long_line: [120]u8 = @splat('x');
+    try d.text.appendSlice(testing.allocator, "let total = 1;\nconst subtotal = total + total;\n中文中文ab\nabcdefgh\n" ++ long_line);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    // 选中第一行的 total：第二行两个完整的 total 铺高亮，subtotal 里的不算
+    const s = d.r.?.state;
+    // 没聚焦时选区收起来：先聚焦
+    g.core.requestFocus(s.body);
+    try h.frame();
+    s.edit.anchor = 4;
+    s.edit.caret = 9;
+    try h.frame();
+    var lines = try h.all(.{ .component = "code_editor", .part = "line" });
+    const marks = lines[1].node.edit.?.marks;
+    try testing.expectEqual(@as(usize, 2), marks.len);
+    try testing.expectEqual(ui.Color.highlight, marks[0].background);
+    try testing.expectEqualStrings("total", lines[1].node.text[marks[0].start..marks[0].end]);
+    try testing.expectEqual(@as(u32, 17), marks[0].start);
+    // 从第一行选到第二行中间：第一行的换行也选了，第二行没有
+    s.edit.anchor = 2;
+    s.edit.caret = 20;
+    try h.frame();
+    lines = try h.all(.{ .component = "code_editor", .part = "line" });
+    try testing.expect(lines[0].node.edit.?.select_eol);
+    try testing.expect(!lines[1].node.edit.?.select_eol);
+    // 聚焦后输入法组字：光标行带上预编辑的字
+    s.edit.collapse(8);
+    try h.frameWith(.{ .preedit = "zhong" });
+    lines = try h.all(.{ .component = "code_editor", .part = "line" });
+    try testing.expectEqualStrings("zhong", lines[0].node.edit.?.preedit);
+    try testing.expectEqualStrings("", lines[1].node.edit.?.preedit);
+    // 第 4 行第 6 格（abcdef|）按 ↑：到第 3 行的第 6 格，即“中文中”之后（字节 9）
+    const l4: u32 = @intCast(std.mem.find(u8, d.text.items, "abcdefgh").?);
+    const l3: u32 = @intCast(std.mem.find(u8, d.text.items, "中文").?);
+    s.edit.collapse(l4 + 6);
+    s.goal = null;
+    try h.press(.up);
+    try testing.expectEqual(l3 + 9, s.edit.caret);
+    // 横向：代码列至少有最宽的一行（120 格）宽，不管它建没建
+    try testing.expectEqual(@as(usize, 120), s.widest);
+    try h.frame();
+    const code = try h.get(.{ .component = "code_editor", .part = "code" });
+    try testing.expect(code.box.w >= 120 * s.cell_px);
+}
 
 test "代码编辑器：行号、当前行底色、按语言分段上色；只建看得见的行；Enter 沿用缩进，↑↓ 保持列，Home 先到缩进" {
     const D = struct {
