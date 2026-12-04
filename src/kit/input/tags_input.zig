@@ -109,6 +109,10 @@ pub const Own = struct {
     loading: ?bool = null,
     /// 输入框里的文字放在这里（异步取建议时调用方要读）；不给时组件自己存
     input_text: ?*std.ArrayList(u8) = null,
+    /// 自定义匹配（建议的文字、说明、输入的字 → 留不留）；不写时文字或说明包含输入的字（忽略大小写和重音）
+    match: ?options.MatchFn = null,
+    /// 自定义建议行的内容（在行里画：头像加名字、颜色点）；不写时是图标、文字、说明、勾
+    render_option: ?*const fn (g: *Gui, option: kit.ListOption([]const u8), selected: bool) void = null,
 };
 
 pub const docs = .{
@@ -128,6 +132,8 @@ pub const docs = .{
     .filter = "按输入本地过滤建议（默认开）；false 时调用方按文字换建议（异步）",
     .loading = "正在取建议：列表里是几行骨架",
     .input_text = "输入框里的文字放在这里（异步取建议时调用方要读）；不给时组件自己存",
+    .match = "自定义匹配（建议的文字、说明、输入的字 → 留不留）；不写时文字或说明包含输入的字（忽略大小写和重音）",
+    .render_option = "自定义建议行的内容（在行里画，读屏名称仍是建议的文字）；不写时是图标、文字、说明、勾",
 };
 
 pub const managed = .{ .input = .{ .a11y = .{ .role, .label, .value_text, .expanded } } };
@@ -311,7 +317,7 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
             s.editor.set(g, text, keep);
         }
     }
-    const order = options.displayOrderWith([]const u8, a, opts, if (filter) std.mem.trim(u8, text.items, " ") else "", true);
+    const order = options.displayOrderMatch([]const u8, a, opts, if (filter) std.mem.trim(u8, text.items, " ") else "", true, m.match);
     if (f.changed and suggestions and text.items.len > 0 and !readonly and f.focused) {
         s.open = true;
         // 只能从建议里选时高亮第一条（回车就选它）；允许自己输入时不高亮（回车加的是打的字）
@@ -392,8 +398,10 @@ pub fn tagsInput(g: *Gui, label: []const u8, tags: *TagList, items: anytype, o: 
             for (order) |i| {
                 const it = opts[i];
                 _ = g.core.key(@as(u64, i) + 1);
-                const opt = listbox.optionRow(list, []const u8, it, tags.indexOf(it.value) != null, s.active != null and s.active.? == i, true);
+                const picked = tags.indexOf(it.value) != null;
+                const opt = listbox.optionRow(list, []const u8, it, picked, s.active != null and s.active.? == i, m.render_option == null);
                 defer opt.close();
+                if (m.render_option) |draw| draw(g, it, picked);
                 if (!it.disabled and moved and in.hovered == opt.id()) s.active = i;
                 if (!it.disabled and opt.response().clicked) {
                     c.toggle(it.value);
@@ -460,6 +468,36 @@ test "标签输入：回车、逗号加标签，重复的不加，空着时退�
     try h.frame();
     try testing.expectEqual(@as(usize, 4), d.tags.len());
     try testing.expectEqualStrings("zig", d.tags.slice()[3]);
+}
+
+test "标签输入：自定义匹配（按开头）和自定义建议行的内容" {
+    const Custom = struct {
+        fn prefix(label: []const u8, _: ?[]const u8, q: []const u8) bool {
+            return std.mem.startsWith(u8, label, q);
+        }
+        fn row(g: *Gui, op: kit.ListOption([]const u8), selected: bool) void {
+            _ = g.text(g.core.fmt("#{s}{s}", .{ op.label, if (selected) " ✓" else "" }), .{});
+        }
+    };
+    const D = struct {
+        tags: TagList = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.tagsInput("话题", &d.tags, &[_][]const u8{ "zig", "vue", "vulkan", "zlib" }, .{ .match = Custom.prefix, .render_option = Custom.row });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.tags.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 400 });
+    try h.frame();
+    try h.click(.{ .component = "tags_input", .part = "input" });
+    // “l”在默认的包含里会留 vulkan、zlib；按开头一个都没有；“v”留 vue、vulkan，行里是自己画的
+    try h.typeText("v");
+    try h.frame();
+    try testing.expectEqual(@as(usize, 2), h.count(.{ .component = "listbox", .part = "option" }));
+    _ = try h.get(.{ .component = "text", .text = "#vue" });
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "listbox", .part = "option_label" }));
 }
 
 test "标签输入：删掉一个标签后后面的从原位置平移补位（带绘制跑）" {

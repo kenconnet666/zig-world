@@ -1,6 +1,6 @@
 //! 树形下拉选择：触发框同 Select，弹出的是一棵树（组织机构、产品结构、物料分类）。对照 vue-tsx-pro input/select/TreeSelect。
 //!
-//!   const Orgs = struct {                                    // 取数据的函数同 Tree（可选 icon / hasChildren / disabled）
+//!   const Orgs = struct {                                    // 取数据的函数同 Tree（可选 icon / hasChildren / disabled / content）
 //!       pub fn key(o: *const Org) []const u8 { return o.id; }
 //!       pub fn label(o: *const Org) []const u8 { return o.name; }
 //!       pub fn children(o: *const Org) ?[]const Org { return o.children; }
@@ -19,11 +19,13 @@
 //!   远程搜索写 filter = false，按返回值的 opened / text_changed 去请求（搜索词在 input_text 里），items 就是结果，
 //!   有搜索词时结果全部展开、查询期间写 loading。见过的节点文字记着：结果换掉了已选的节点，触发框里照样显示它的文字。
 //! - 按需加载子节点同 Tree：返回值的 load 是刚展开、子节点还没取回来的节点。
+//! - 自定义节点内容：命名空间里写 `pub fn content(g: *kit.Gui, n: *const T) void`，在每行的文字部分里画（名字加徽标、人数）；
+//!   不写就是 label（同 Tree 的行作用域）。
 //! 外观同对面：触发框、标签、弹层同 Select（取 select 的配方），弹层不窄于触发框、至少 16em（放得下几层缩进）；树同 Tree。
 //! 在 Field 里时沿用它的出错、不可用、只读；只读时能聚焦、能看，不能打开、不能清空。
 //!
 //! 和 vue-tsx-pro 的不同：取数据的函数在编译期的命名空间里（同 Tree）；远程搜索按返回值去请求（不是 load 返回 Promise）。
-//! 未做（记下）：自定义节点内容、表单提交（name）。
+//! 未做（记下）：表单提交（name）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -503,6 +505,11 @@ pub fn treeSelect(g: *Gui, comptime T: type, comptime A: type, label: []const u8
             g.core.requestFocus(s.tree);
             s.focus_tree = false;
         }
+        // 自定义节点内容：在每行的文字部分里画
+        if (comptime @hasDecl(A, "content")) while (t.next()) |row| {
+            defer row.end();
+            A.content(g, row.node);
+        };
         t.end();
         res.load = t.load;
         if (multiple) {
@@ -603,6 +610,41 @@ test "树形选择：显示已选节点的文字；打开时已选的上级展�
     // 清空
     try h.click(.{ .component = "button", .text = "清空" });
     try testing.expect(d.one == null);
+}
+
+test "树形选择：命名空间里的 content 画自定义节点内容" {
+    const Rich = struct {
+        pub fn key(o: *const Org) []const u8 {
+            return o.id;
+        }
+        pub fn label(o: *const Org) []const u8 {
+            return o.name;
+        }
+        pub fn children(o: *const Org) ?[]const Org {
+            return o.children;
+        }
+        pub fn content(g: *Gui, o: *const Org) void {
+            _ = g.text(o.name, .{});
+            _ = g.badge(if (o.children) |c| g.core.fmt("{d} 个", .{c.len}) else "叶", .{ .size = .sm });
+        }
+    };
+    const D = struct {
+        value: ?[]const u8 = null,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.treeSelect(Org, Rich, "单位", &orgs, &d.value, .{});
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 500, .height = 600 });
+    try h.frame();
+    try h.click(.{ .component = "tree_select", .part = "root" });
+    for (0..2) |_| try h.frame();
+    // 三个顶层节点：HQ（1 个）、Mfg（2 个）、Purchase（叶）
+    _ = try h.get(.{ .component = "badge", .text = "2 个" });
+    _ = try h.get(.{ .component = "badge", .text = "叶" });
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "tree", .part = "label_text" }));
 }
 
 test "树形选择：搜索框的 Tab 从触发器继续到清空，Shift+Tab 回到前一控件" {
