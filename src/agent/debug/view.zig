@@ -99,8 +99,9 @@ pub fn isUserFrame(a: Allocator, f: Value) bool {
     const absolute = std.mem.startsWith(u8, p, "/") or (p.len > 2 and p[1] == ':');
     // Zig 的标准库、编译器运行库、包缓存（%LOCALAPPDATA%\zig\<版本>\lib\std\…、%LOCALAPPDATA%\zig\p\…）
     const zig_lib = std.mem.find(u8, p, "/zig/") != null and (std.mem.find(u8, p, "/lib/std/") != null or std.mem.find(u8, p, "/lib/compiler_rt") != null or std.mem.find(u8, p, "/lib/libc/") != null or std.mem.find(u8, p, "/zig/p/") != null);
-    const libs = [_][]const u8{ "/.rustup/", "/rustc/", "/.cargo/registry/", "/.cargo/git/", "/lib/rustlib/", "/vctools/", "/windows kits/", "/minkernel/", "/onecore/" };
+    const libs = [_][]const u8{ "/.rustup/", "/rustc/", "/.cargo/registry/", "/.cargo/git/", "/lib/rustlib/", "/vctools/", "/windows kits/", "/minkernel/", "/onecore/", "node_modules/" };
     for (libs) |l| if (std.mem.find(u8, p, l) != null) return false;
+    if (std.mem.startsWith(u8, p, "<node_internals>")) return false;
     return absolute and !zig_lib;
 }
 
@@ -160,7 +161,7 @@ pub fn vars(a: Allocator, s: *Session, reference: i64, depth: u32, indent: usize
     var list: std.ArrayList(Value) = .empty;
     var unavailable: usize = 0;
     for (all) |v| {
-        if (indent == 0 and std.mem.find(u8, str(get(v, "value")) orelse "", "<variable not available>") != null) {
+        if (s.lang.native() and indent == 0 and std.mem.find(u8, str(get(v, "value")) orelse "", "<variable not available>") != null) {
             unavailable += 1;
             continue;
         }
@@ -181,12 +182,21 @@ pub fn vars(a: Allocator, s: *Session, reference: i64, depth: u32, indent: usize
         const name = str(get(v, "name")) orelse "";
         const value = str(get(v, "value")) orelse "";
         if (std.mem.eql(u8, name, "[raw]") and depth == 0) continue;
-        const ty = str(get(v, "type")) orelse "";
+        // CommonJS 包装函数的参数（每个模块顶层都有）、原型、全局的 this：都是噪音
+        if (s.lang == .node) {
+            const noise = [_][]const u8{ "[[Prototype]]", "__proto__", "__dirname", "__filename", "exports", "module", "require" };
+            const skip = for (noise) |n| {
+                if (std.mem.eql(u8, n, name)) break true;
+            } else std.mem.eql(u8, name, "this") and (std.mem.eql(u8, value, "global") or std.mem.eql(u8, value, "undefined") or std.mem.eql(u8, value, "Object"));
+            if (skip) continue;
+        }
+        // Node 不写类型（值里已经看得出）
+        const ty = if (s.lang == .node) "" else str(get(v, "type")) orelse "";
         if (ty.len > 0) out.print(a, "{s}{s}: {s} = {s}\n", .{ pad, name, oneLine(a, ty, 80), oneLine(a, value, 200) }) catch {} else out.print(a, "{s}{s} = {s}\n", .{ pad, name, oneLine(a, value, 200) }) catch {};
         budget.* -= 1;
         const child: i64 = if (get(v, "variablesReference") == .integer) get(v, "variablesReference").integer else 0;
         // 字符串（展开是一个个字符）、[raw] 不往下展开
-        const leaf = std.mem.startsWith(u8, value, "\"") or std.mem.startsWith(u8, value, "'") or std.mem.eql(u8, name, "[raw]") or std.mem.find(u8, value, "not available>") != null;
+        const leaf = std.mem.startsWith(u8, value, "ƒ") or std.mem.startsWith(u8, value, "class ") or std.mem.startsWith(u8, value, "\"") or std.mem.startsWith(u8, value, "'") or std.mem.eql(u8, name, "[raw]") or std.mem.find(u8, value, "not available>") != null;
         if (depth > 0 and child > 0 and !leaf) vars(a, s, child, depth - 1, indent + 1, out, budget);
     }
 }
@@ -201,7 +211,7 @@ fn scopesText(a: Allocator, s: *Session, frame: Value, depth: u32, all: bool) ![
     for (scopes) |scope| {
         const name = str(get(scope, "name")) orelse "";
         const lower = try std.ascii.allocLowerString(a, name);
-        const skip = std.mem.startsWith(u8, lower, "global") or std.mem.startsWith(u8, lower, "static") or std.mem.startsWith(u8, lower, "register") or (get(scope, "expensive") == .bool and get(scope, "expensive").bool);
+        const skip = std.mem.startsWith(u8, lower, "global") or std.mem.startsWith(u8, lower, "static") or std.mem.startsWith(u8, lower, "register") or std.mem.eql(u8, lower, "script") or (get(scope, "expensive") == .bool and get(scope, "expensive").bool);
         if (skip and !all) continue;
         const ref: i64 = if (get(scope, "variablesReference") == .integer) get(scope, "variablesReference").integer else 0;
         if (ref == 0) continue;

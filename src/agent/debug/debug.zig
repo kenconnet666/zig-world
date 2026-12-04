@@ -121,6 +121,7 @@ pub const StartArgs = struct {
     stop_on_entry: bool = false,
     break_on: ?[]const u8 = null,
     attach_pid: ?u32 = null,
+    attach_port: ?u16 = null,
     config: ?Value = null,
     wait_ms: u64 = 20_000,
     depth: u32 = 0,
@@ -128,18 +129,19 @@ pub const StartArgs = struct {
     stdin_eof: bool = false,
 
     pub const docs = .{
-        .program = "What to debug: a native .exe (Zig or Rust). Leave out and give `zig` or `cargo` to build first.",
+        .program = "What to debug: a native .exe (Zig or Rust), or a .ts/.js/.mjs file (Node; TypeScript runs on Node's type stripping, source maps also work). For native code you can leave it out and give `zig` or `cargo` to build first.",
         .cargo = "Rust: build with cargo first and debug the built executable, e.g. \"build\", \"build --bin mat\", \"test --lib\". (--message-format and, for test, --no-run are added.) Default when no program is given and the directory has Cargo.toml: \"build\".",
         .zig = "Zig: build first and debug the result, e.g. \"build-exe src/main.zig\", \"test src/foo.zig\" (test binary), or \"build build-test-physics\" / \"build test-physics\" (a build step: its compile command from `--verbose` is re-run on LLVM into .zig-cache/ide-debug, so test steps are debuggable with debug info). build-exe/test are forced onto LLVM (the self-hosted backend writes no debug info on Windows). Default when no program is given and the directory has build.zig: \"build\".",
-        .lang = "\"rust\" or \"zig\". Usually inferred from program/cargo/zig.",
+        .lang = "\"rust\", \"zig\" or \"node\". Usually inferred from program/cargo/zig.",
         .args = "Program arguments.",
         .cwd = "Working directory of the program. Default: project root.",
         .env = "Extra environment variables for the program.",
         .breakpoints = "Breakpoints to set before the program starts.",
         .stop_on_entry = "Stop at the program entry.",
-        .break_on = "When to stop on errors: \"panic\" (default) or \"none\". Zig panics stop by themselves in debug builds.",
+        .break_on = "When to stop on errors: native \"panic\" (default) or \"none\" (Zig panics stop by themselves in debug builds); Node \"uncaught\" (default), \"all\" (also caught exceptions) or \"none\".",
         .attach_pid = "Attach to a running native process by pid instead of launching.",
-        .config = "Extra CodeLLDB launch configuration merged in as-is.",
+        .attach_port = "Attach to a running Node process started with --inspect (port, usually 9229) instead of launching.",
+        .config = "Extra launch configuration merged in as-is (CodeLLDB or js-debug keys), e.g. {\"runtimeExecutable\":\"pnpm\",\"runtimeArgs\":[\"vitest\",\"run\",\"x.test.ts\"]}.",
         .wait_ms = "How long to wait for the first stop or exit, ms. Default 20000 (an interactive program waiting for input just shows as running).",
         .depth = "Expand variables this many levels. Default 0 (values are already summarized).",
         .stdin = "Text written to the program's standard input right after it starts (use \\n between lines). More later with debug_input.",
@@ -197,12 +199,12 @@ pub const EvalArgs = struct {
     expressions: []const []const u8,
     frame: ?usize = null,
     depth: u32 = 1,
-    context: []const u8 = "watch",
+    context: ?[]const u8 = null,
     pub const docs = .{
         .expressions = "Expressions to evaluate in the stopped frame: field access, indexing, deref and arithmetic like `a.x`, `v[0]`, `*p`, `p.x * 2` (falls back to a native LLDB expression automatically). Prefix `/nat ` or `/py ` to force native LLDB or Python. Context \"repl\" runs an LLDB command (e.g. \"frame variable -T\").",
         .frame = "Frame index (#n). Default: the first frame in your code.",
         .depth = "Expand results this many levels. Default 1.",
-        .context = "\"watch\" (default), \"repl\" or \"hover\".",
+        .context = "\"watch\" (default for native), \"repl\" (default for Node), or \"hover\".",
     };
 };
 
@@ -243,10 +245,19 @@ fn exists(io: std.Io, p: []const u8) bool {
     return true;
 }
 
-/// CodeLLDB：my-agent-tools 的 scripts/adapters.ps1 装的（%LOCALAPPDATA%\my-agent-tools\adapters\codelldb）
-fn codelldbExe(a: Allocator) ?[]const u8 {
+/// 调试适配器装在哪：my-agent-tools 的 scripts/adapters.ps1 装的（%LOCALAPPDATA%\my-agent-tools\adapters，MAT_ADAPTERS 覆盖）
+fn adaptersDir(a: Allocator) ?[]const u8 {
+    if (env(a, "MAT_ADAPTERS")) |d| return d;
     const lad = env(a, "LOCALAPPDATA") orelse return null;
-    return path.join(a, &.{ lad, "my-agent-tools", "adapters", "codelldb", "extension", "adapter", "codelldb.exe" }) catch null;
+    return path.join(a, &.{ lad, "my-agent-tools", "adapters" }) catch null;
+}
+
+fn codelldbExe(a: Allocator) ?[]const u8 {
+    return path.join(a, &.{ adaptersDir(a) orelse return null, "codelldb", "extension", "adapter", "codelldb.exe" }) catch null;
+}
+
+fn jsDebugServer(a: Allocator) ?[]const u8 {
+    return path.join(a, &.{ adaptersDir(a) orelse return null, "js-debug", "js-debug", "src", "dapDebugServer.js" }) catch null;
 }
 
 fn toBp(ctx: *tool.Ctx, base: []const u8, spec: BpSpec) !struct { path: []const u8, bp: Bp } {
@@ -262,6 +273,7 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
     const cwd = if (args.cwd) |c| try ctx.ws.resolve(a, c) else ctx.ws.root;
     if (!exists(ctx.io, cwd)) return ctx.fail("工作目录不存在：{s}", .{cwd});
     const lang = try inferLang(ctx, args, cwd);
+    if (lang == .node) return startNode(ctx, args, cwd);
     var notes: std.ArrayList([]const u8) = .empty;
     const codelldb = codelldbExe(a) orelse "";
     if (!exists(ctx.io, codelldb)) return ctx.fail("没装 CodeLLDB（{s}）：用 my-agent-tools 的 scripts/adapters.ps1 装", .{codelldb});
@@ -317,11 +329,66 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
         try config.put(a, "terminal", .{ .string = "console" });
         try config.put(a, "stopOnEntry", .{ .bool = args.stop_on_entry });
     }
+    return launchSession(ctx, args, cwd, lang, target, &.{codelldb}, Value{ .object = config }, &.{}, notes.items);
+}
+
+/// Node / TypeScript：js-debug（Node 直接跑 TS，source map 也用）；进程由我们起（runInTerminal），交互程序也能调
+fn startNode(ctx: *tool.Ctx, args: StartArgs, cwd: []const u8) ![]const u8 {
+    const a = ctx.arena;
+    const js = jsDebugServer(a) orelse "";
+    if (!exists(ctx.io, js)) return ctx.fail("没装 js-debug（{s}）：用 my-agent-tools 的 scripts/adapters.ps1 装", .{js});
+    const fwd = try a.dupe(u8, cwd);
+    std.mem.replaceScalar(u8, fwd, '\\', '/');
+    var config: std.json.ObjectMap = .empty;
+    try config.put(a, "type", .{ .string = "pwa-node" });
+    try config.put(a, "name", .{ .string = "mat" });
+    try config.put(a, "cwd", .{ .string = cwd });
+    try config.put(a, "skipFiles", try strArray(a, &.{"<node_internals>/**"}));
+    try config.put(a, "sourceMaps", .{ .bool = true });
+    try config.put(a, "outFiles", try strArray(a, &.{ try a.print("{s}/**/*.(m|c|)js", .{fwd}), "!**/node_modules/**" }));
+    try config.put(a, "resolveSourceMapLocations", try strArray(a, &.{ try a.print("{s}/**", .{fwd}), "!**/node_modules/**" }));
+    var target: []const u8 = "（config 指定）";
+    if (args.attach_port) |port| {
+        target = try a.print("端口 {d}", .{port});
+        try config.put(a, "request", .{ .string = "attach" });
+        try config.put(a, "port", .{ .integer = port });
+        try config.put(a, "address", .{ .string = "127.0.0.1" });
+    } else {
+        try config.put(a, "request", .{ .string = "launch" });
+        try config.put(a, "args", try strArray(a, args.args));
+        var env_obj: std.json.ObjectMap = .empty;
+        if (args.env) |e| {
+            var it = e.map.iterator();
+            while (it.next()) |kv| try env_obj.put(a, kv.key_ptr.*, .{ .string = kv.value_ptr.* });
+        }
+        try config.put(a, "env", .{ .object = env_obj });
+        // 进程由我们起（runInTerminal），标准输入输出都是管道
+        try config.put(a, "console", .{ .string = "integratedTerminal" });
+        try config.put(a, "stopOnEntry", .{ .bool = args.stop_on_entry });
+        if (args.program) |p| {
+            const program = try path.resolveAlloc(a, &.{ cwd, p });
+            if (!exists(ctx.io, program)) return ctx.fail("找不到程序 {s}", .{p});
+            try config.put(a, "program", .{ .string = program });
+            target = ctx.ws.show(a, program);
+        } else {
+            const has_runtime = if (args.config) |c| c == .object and (c.object.get("runtimeArgs") != null or c.object.get("runtimeExecutable") != null) else false;
+            if (!has_runtime) return ctx.fail("Node 要给 program（.ts/.js 文件），或者在 config 里给 runtimeExecutable/runtimeArgs", .{});
+        }
+    }
+    const break_on = args.break_on orelse "uncaught";
+    const filters: []const []const u8 = if (std.mem.eql(u8, break_on, "none")) &.{} else if (std.mem.eql(u8, break_on, "all")) &.{ "all", "uncaught" } else &.{"uncaught"};
+    return launchSession(ctx, args, cwd, .node, target, &.{ "node", js }, Value{ .object = config }, filters, &.{});
+}
+
+/// 合并用户的 config、下开始的断点、起会话、等第一次停下
+fn launchSession(ctx: *tool.Ctx, args: StartArgs, cwd: []const u8, lang: Lang, target: []const u8, adapter: []const []const u8, config_in: Value, exception_filters: []const []const u8, notes: []const []const u8) ![]const u8 {
+    const a = ctx.arena;
+    const sessions = ctx.service(Sessions);
+    var config = config_in.object;
     if (args.config) |extra| if (extra == .object) {
         var it = extra.object.iterator();
         while (it.next()) |kv| try config.put(a, kv.key_ptr.*, kv.value_ptr.*);
     };
-
     var files: std.ArrayList(session_mod.FileBps) = .empty;
     for (args.breakpoints) |spec| {
         const b = try toBp(ctx, cwd, spec);
@@ -340,7 +407,7 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
     const id = try a.print("d{d}", .{@atomicRmw(u32, &sessions.next, .Add, 1, .monotonic)});
     var why: []const u8 = "";
     const config_json = try std.json.Stringify.valueAlloc(a, Value{ .object = config }, .{});
-    const s = Session.start(ctx.gpa, id, codelldb, .{ .lang = lang, .target = target, .config = config_json, .breakpoints = files.items }, &why, a) catch |e| return if (e == error.OutOfMemory) e else ctx.fail("{s}", .{if (why.len > 0) why else @errorName(e)});
+    const s = Session.start(ctx.gpa, id, .{ .lang = lang, .target = target, .adapter = adapter, .config = config_json, .exception_filters = exception_filters, .breakpoints = files.items }, &why, a) catch |e| return if (e == error.OutOfMemory) e else ctx.fail("{s}", .{if (why.len > 0) why else @errorName(e)});
     {
         sessions.lock.lockUncancelable(sessions.io);
         defer sessions.lock.unlock(sessions.io);
@@ -349,11 +416,11 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
     }
     defer s.release();
     refreshHold(ctx);
-    if (args.stdin != null or args.stdin_eof) s.writeStdin(args.stdin orelse "", args.stdin_eof) catch {};
+    if (args.stdin != null or args.stdin_eof) _ = s.writeStdin(args.stdin orelse "", args.stdin_eof) catch false;
     s.waitChange(0, args.wait_ms);
     refreshHold(ctx);
     var out: std.ArrayList(u8) = .empty;
-    for (notes.items) |n| try out.print(a, "{s}\n", .{n});
+    for (notes) |n| try out.print(a, "{s}\n", .{n});
     try out.appendSlice(a, try view_mod.view(a, ctx.io, ctx.ws, s, null, args.depth, false));
     return out.items;
 }
@@ -368,15 +435,17 @@ fn inferLang(ctx: *tool.Ctx, args: StartArgs, cwd: []const u8) !Lang {
     if (args.lang) |l| {
         if (std.ascii.eqlIgnoreCase(l, "zig")) return .zig;
         if (std.ascii.eqlIgnoreCase(l, "rust") or std.ascii.eqlIgnoreCase(l, "rs") or std.ascii.eqlIgnoreCase(l, "lldb") or std.ascii.eqlIgnoreCase(l, "native")) return .rust;
-        if (std.ascii.eqlIgnoreCase(l, "node") or std.ascii.eqlIgnoreCase(l, "ts") or std.ascii.eqlIgnoreCase(l, "js")) return ctx.fail("Node / TypeScript 的调试（js-debug）还没移植到 Zig 版 mat；先用 Rust 版", .{});
-        return ctx.fail("不认识的 lang：{s}（rust 或 zig）", .{l});
+        for ([_][]const u8{ "node", "ts", "typescript", "js", "javascript" }) |n| if (std.ascii.eqlIgnoreCase(l, n)) return .node;
+        return ctx.fail("不认识的 lang：{s}（rust、zig 或 node）", .{l});
     }
+    if (args.attach_port != null) return .node;
     if (args.zig != null) return .zig;
     if (args.cargo != null or args.attach_pid != null) return .rust;
     if (args.program) |p| {
         const ext = path.extension(p);
-        for ([_][]const u8{ ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts" }) |e| if (std.ascii.eqlIgnoreCase(ext, e)) return ctx.fail("Node / TypeScript 的调试（js-debug）还没移植到 Zig 版 mat；先用 Rust 版", .{});
+        for ([_][]const u8{ ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts", ".tsx", ".jsx" }) |e| if (std.ascii.eqlIgnoreCase(ext, e)) return .node;
     }
+    if (args.config) |c| if (c == .object and (c.object.get("runtimeArgs") != null or c.object.get("runtimeExecutable") != null)) return .node;
     // 本机程序看不出是哪种语言写的：工作目录是 Zig 项目（有 build.zig、没有 Cargo.toml）就当 Zig
     const has_cargo = exists(ctx.io, try path.join(ctx.arena, &.{ cwd, "Cargo.toml" }));
     if (!has_cargo and toolchain.locate.projectRoot(ctx.arena, ctx.io, cwd) != null) return .zig;
@@ -520,10 +589,11 @@ fn input(ctx: *tool.Ctx, args: InputArgs) ![]const u8 {
     if (args.text.len == 0 and !args.eof) return ctx.fail("text、eof 都没给", .{});
     const text = if (args.newline and args.text.len > 0 and !std.mem.endsWith(u8, args.text, "\n")) try std.mem.concat(a, u8, &.{ args.text, "\n" }) else args.text;
     const since = s.changeCount();
-    s.writeStdin(text, args.eof) catch return ctx.fail("程序的标准输入已经关了", .{});
+    const connected = s.writeStdin(text, args.eof) catch return ctx.fail("程序的标准输入已经关了", .{});
     s.waitChange(since, args.wait_ms);
     refreshHold(ctx);
-    return view_mod.view(a, ctx.io, ctx.ws, s, null, args.depth, false);
+    const shown = try view_mod.view(a, ctx.io, ctx.ws, s, null, args.depth, false);
+    return if (connected) shown else std.mem.concat(a, u8, &.{ "（程序还没起来，输入先攒着，起来后补写）\n", shown });
 }
 
 fn viewTool(ctx: *tool.Ctx, args: ViewArgs) ![]const u8 {
@@ -557,7 +627,8 @@ fn eval(ctx: *tool.Ctx, args: EvalArgs) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "在 #{d} {s} 求值\n", .{ index, view_mod.frameName(frame) });
     // CodeLLDB 在 Windows 上求值不存在的名字会直接崩掉：先对一遍当前帧的变量名。repl 是 LLDB 命令，不查
-    const check_names = !std.mem.eql(u8, args.context, "repl");
+    const context = args.context orelse if (s.lang.native()) "watch" else "repl";
+    const check_names = s.lang.native() and !std.mem.eql(u8, context, "repl");
     const known = if (check_names) try frameNames(a, s, frame) else &.{};
     for (args.expressions) |expr| {
         if (check_names) if (unknownName(expr, known)) |missing| {
@@ -567,19 +638,19 @@ fn eval(ctx: *tool.Ctx, args: EvalArgs) ![]const u8 {
             continue;
         };
         var why: []const u8 = "";
-        var result = s.request(a, "evaluate", .{ .expression = expr, .frameId = get(frame, "id"), .context = args.context }, session_mod.request_ms, &why, a);
+        var result = s.request(a, "evaluate", .{ .expression = expr, .frameId = get(frame, "id"), .context = context }, session_mod.request_ms, &why, a);
         // CodeLLDB 的简单表达式不能透过引用取字段，原生 LLDB 表达式不能下标：简单的不行就换原生的再试
         const failed = if (result) |_| false else |e| e == error.RequestFailed;
-        if (failed and std.mem.eql(u8, args.context, "watch") and !std.mem.startsWith(u8, std.mem.trimStart(u8, expr, " "), "/")) {
+        if (failed and s.lang.native() and std.mem.eql(u8, context, "watch") and !std.mem.startsWith(u8, std.mem.trimStart(u8, expr, " "), "/")) {
             var why2: []const u8 = "";
-            const second = s.request(a, "evaluate", .{ .expression = try a.print("/nat {s}", .{expr}), .frameId = get(frame, "id"), .context = args.context }, session_mod.request_ms, &why2, a);
+            const second = s.request(a, "evaluate", .{ .expression = try a.print("/nat {s}", .{expr}), .frameId = get(frame, "id"), .context = context }, session_mod.request_ms, &why2, a);
             if (second) |v| {
                 result = v;
             } else |_| {}
         }
         if (result) |body| {
             const value = str(get(body, "result")) orelse "";
-            const ty = str(get(body, "type")) orelse "";
+            const ty = if (s.lang.native()) str(get(body, "type")) orelse "" else "";
             if (ty.len > 0) try out.print(a, "{s}: {s} = {s}\n", .{ expr, ty, view_mod.oneLine(a, value, 400) }) else try out.print(a, "{s} = {s}\n", .{ expr, view_mod.oneLine(a, value, 400) });
             const ref: i64 = if (get(body, "variablesReference") == .integer) get(body, "variablesReference").integer else 0;
             if (ref > 0 and args.depth > 0 and !std.mem.startsWith(u8, value, "\"") and !std.mem.startsWith(u8, value, "'")) {
@@ -589,8 +660,10 @@ fn eval(ctx: *tool.Ctx, args: EvalArgs) ![]const u8 {
         } else |_| {
             const msg = if (std.mem.startsWith(u8, why, "evaluate 失败：")) why["evaluate 失败：".len..] else why;
             var lines: std.ArrayList([]const u8) = .empty;
+            // JS 的报错带调用栈、LLDB 的带一段代码框：本机的留几行，JS 只留第一行
+            const keep: usize = if (s.lang.native()) 6 else 1;
             var it = std.mem.splitScalar(u8, msg, '\n');
-            while (it.next()) |l| if (lines.items.len < 6 and std.mem.trim(u8, l, " \r").len > 0) try lines.append(a, l);
+            while (it.next()) |l| if (lines.items.len < keep and std.mem.trim(u8, l, " \r").len > 0) try lines.append(a, l);
             try out.print(a, "{s} → 出错：{s}\n", .{ expr, try std.mem.join(a, "\n    ", lines.items) });
         }
     }
@@ -775,6 +848,32 @@ test "求值前查名字：成员、路径、调用、关键字、数字不算" 
     try testing.expectEqualStrings("missing", unknownName("n * missing", &known).?);
     try testing.expectEqual(@as(?[]const u8, null), unknownName("/nat whatever", &known));
     try testing.expectEqual(@as(?[]const u8, null), unknownName("std::mem(n)", &known));
+}
+
+test "debug_*：Node 程序停在断点、看变量、求值、输入、结束（真起 js-debug）" {
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const ctx = &f.ctx;
+    if (!exists(testing.io, jsDebugServer(ctx.arena) orelse "")) return error.SkipZigTest;
+    try f.write("app.js", "const x = 6 * 7;\nconsole.log('value', x);\nprocess.stdin.once('data', (d) => { console.log('got', String(d).trim()); process.exit(0); });\n");
+    const out = start(ctx, .{ .program = "app.js", .breakpoints = &.{.{ .path = "app.js", .line = 2 }} }) catch |e| {
+        std.debug.print("{s}\n", .{ctx.message});
+        return e;
+    };
+    defer _ = stop(ctx, .{ .all = true }) catch {};
+    errdefer std.debug.print("{s}\n", .{out});
+    try testing.expect(std.mem.find(u8, out, "停住了（断点）") != null);
+    try testing.expect(std.mem.find(u8, out, "x = 42") != null);
+    const ev = try eval(ctx, .{ .expressions = &.{"x + 1"} });
+    errdefer std.debug.print("EVAL {s}\n", .{ev});
+    try testing.expect(std.mem.find(u8, ev, "x + 1 = 43") != null);
+    const running = try step(ctx, .{ .action = "continue", .wait_ms = 1500 });
+    errdefer std.debug.print("RUN {s}\n", .{running});
+    try testing.expect(std.mem.find(u8, running, "value 42") != null);
+    const done = try input(ctx, .{ .text = "hi", .wait_ms = 5000 });
+    errdefer std.debug.print("DONE {s}\n", .{done});
+    try testing.expect(std.mem.find(u8, done, "got hi") != null);
 }
 
 test "debug_*：Zig 程序停在断点、看变量、求值、单步、结束（真起 CodeLLDB）" {

@@ -1,10 +1,13 @@
-//! 一个调试会话：调试适配器（CodeLLDB）进程 + 一条 DAP 连接（同 Rust 版 mat 的 debug/session.rs 的本机程序部分）。
+//! 一个调试会话：调试适配器进程 + 一条或几条 DAP 连接（同 Rust 版 mat 的 debug/session.rs）。
+//! - CodeLLDB（Zig、Rust）：一条连接；被调试的程序继承适配器的标准输入输出，程序输出就是适配器的输出
+//!  （标准错误里 CodeLLDB 自己的日志由 rpc.AdapterLogFilter 滤掉）。
+//! - js-debug（Node / TypeScript）：根连接 + 每个被调试的 Node 进程一条子连接（适配器发 startDebugging，我们再连一次同一个端口）；
+//!   Node 进程由我们起（runInTerminal，标准输入输出走管道），适配器自己的输出都是日志、不要。
 //!
-//! 消息经 TCP（rpc.Transport.spawnTcp：Windows 上被调试的程序继承适配器的标准输出，走 stdio 会和消息混在一起）。
-//! 一个线程一直取消息：`initialized` 时另起线程下断点并 `configurationDone`（CodeLLDB 按顺序处理请求，在取消息的线程里等
-//! 就互相等死），`stopped` / `terminated` 改状态并叫醒等着的工具调用；适配器的标准输出（= 程序的输出）收进来，看的时候只给新的。
-//! 工具调用的请求在自己的线程里发、等答复。被调试程序的标准输入是适配器的标准输入（程序继承它）。
-//! 还没做的（Rust 版有）：js-debug（Node：子会话、runInTerminal）、tty 模式（程序跑在伪终端里）。
+//! 消息经 TCP（rpc.Transport）。一个线程一直取各连接的消息：`initialized` 时另起线程下断点并 `configurationDone`
+//!（适配器按顺序处理请求，在取消息的线程里等就互相等死），`stopped` / `terminated` 改状态并叫醒等着的工具调用。
+//! 工具调用的请求在自己的线程里发、等答复（默认发给停着的那条连接）。
+//! 还没做的：tty 模式（程序跑在伪终端里）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
@@ -14,9 +17,15 @@ pub const Lang = enum {
     rust,
     /// Zig：和 Rust 一样走 CodeLLDB（LLVM 后端编出的 PDB）
     zig,
+    node,
 
     pub fn name(l: Lang) []const u8 {
         return @tagName(l);
+    }
+
+    /// 本机程序：CodeLLDB 调
+    pub fn native(l: Lang) bool {
+        return l != .node;
     }
 };
 
@@ -31,13 +40,15 @@ pub const Bp = struct {
 
 pub const BpStatus = struct { verified: bool = false, actual_line: ?u32 = null, message: ?[]const u8 = null };
 
-pub const Stop = struct { thread: i64 = 0, reason: []const u8 = "", description: ?[]const u8 = null, text: ?[]const u8 = null };
+pub const Stop = struct { conn: usize = 0, thread: i64 = 0, reason: []const u8 = "", description: ?[]const u8 = null, text: ?[]const u8 = null };
 
 pub const State = enum { starting, running, stopped, ended, failed };
 
 pub const LaunchSpec = struct {
     lang: Lang,
     target: []const u8,
+    /// 适配器的命令（CodeLLDB：[codelldb]，端口用 --port；js-debug：[node, dapDebugServer.js]，端口是位置参数）
+    adapter: []const []const u8,
     /// launch 或 attach 的配置（JSON 文字，已经合并好用户给的 config）
     config: []const u8,
     exception_filters: []const []const u8 = &.{},
@@ -49,6 +60,16 @@ pub const FileBps = struct { path: []const u8, list: []const Bp };
 const output_keep = 2000;
 pub const request_ms: u64 = 30_000;
 
+const Conn = struct {
+    t: *rpc.Transport,
+    launch_seq: i64 = 0,
+    /// 答复：请求编号 → 整条消息的 JSON 文字（gpa）
+    responses: std.AutoHashMapUnmanaged(i64, []u8) = .empty,
+};
+
+/// 我们替 js-debug 起的进程（runInTerminal）
+const Launched = struct { child: std.process.Child, pid: u32, readers: [2]?std.Thread = .{ null, null } };
+
 pub const Session = struct {
     gpa: Allocator,
     threaded: std.Io.Threaded,
@@ -56,7 +77,6 @@ pub const Session = struct {
     lang: Lang,
     target: []const u8,
     started: std.Io.Timestamp,
-    t: *rpc.Transport,
     pump: std.Thread,
     quit: std.atomic.Value(bool) = .init(false),
     /// 会话表一份，正在用它的调用各一份；减到 0 时释放
@@ -66,10 +86,8 @@ pub const Session = struct {
     changed: std.Io.Condition = .init,
     /// 长期的东西（断点、停下的原因……）
     arena: std.heap.ArenaAllocator,
+    conns: std.ArrayList(*Conn) = .empty,
     seq: i64 = 1,
-    /// 答复：请求编号 → 整条消息的 JSON 文字（gpa）
-    responses: std.AutoHashMapUnmanaged(i64, []u8) = .empty,
-    launch_seq: i64 = 0,
     state: State = .starting,
     stop: Stop = .{},
     failure: []const u8 = "",
@@ -85,6 +103,10 @@ pub const Session = struct {
     breakpoints: std.ArrayList(FileBps) = .empty,
     bp_status: std.ArrayList(struct { path: []const u8, line: u32, status: BpStatus }) = .empty,
     exception_filters: []const []const u8 = &.{},
+    launched: std.ArrayList(*Launched) = .empty,
+    /// 标准输入还没接上（Node 的进程要等 js-debug 来要）时先攒着
+    stdin_pending: std.ArrayList(u8) = .empty,
+    stdin_eof: bool = false,
     stdin_closed: bool = false,
 
     fn io(s: *Session) std.Io {
@@ -92,20 +114,10 @@ pub const Session = struct {
     }
 
     /// 起适配器、连上、initialize、发 launch / attach（不等它的答复：CodeLLDB 要等 configurationDone 才回）
-    pub fn start(gpa: Allocator, id: []const u8, codelldb: []const u8, spec: LaunchSpec, why: *[]const u8, why_a: Allocator) !*Session {
+    pub fn start(gpa: Allocator, id: []const u8, spec: LaunchSpec, why: *[]const u8, why_a: Allocator) !*Session {
         const s = try gpa.create(Session);
         errdefer gpa.destroy(s);
-        s.* = .{
-            .gpa = gpa,
-            .threaded = .init(gpa, .{ .environ = rpc.inherited_environ }),
-            .id = undefined,
-            .lang = spec.lang,
-            .target = undefined,
-            .started = undefined,
-            .t = undefined,
-            .pump = undefined,
-            .arena = .init(gpa),
-        };
+        s.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = rpc.inherited_environ }), .id = undefined, .lang = spec.lang, .target = undefined, .started = undefined, .pump = undefined, .arena = .init(gpa) };
         errdefer s.threaded.deinit();
         errdefer s.arena.deinit();
         const sa = s.arena.allocator();
@@ -114,41 +126,67 @@ pub const Session = struct {
         s.target = try sa.dupe(u8, spec.target);
         s.exception_filters = try dupeStrings(sa, spec.exception_filters);
         for (spec.breakpoints) |fb| try s.breakpoints.append(sa, .{ .path = try sa.dupe(u8, fb.path), .list = try dupeBps(sa, fb.list) });
-        s.t = rpc.Transport.spawnTcp(gpa, &.{codelldb}, "--port", .{}) catch |e| {
-            why.* = try why_a.print("起不来 CodeLLDB（{s}）：{t}", .{ codelldb, e });
+        const t = (if (spec.lang.native())
+            rpc.Transport.spawnTcp(gpa, spec.adapter, "--port", .{})
+        else
+            rpc.Transport.spawnTcp(gpa, spec.adapter, "", .{ .after_port = &.{"127.0.0.1"} })) catch |e| {
+            why.* = try why_a.print("起不来调试适配器（{s}）：{t}", .{ spec.adapter[spec.adapter.len - 1], e });
             return error.AdapterFailed;
         };
-        errdefer s.t.deinit();
+        const root = try gpa.create(Conn);
+        root.* = .{ .t = t };
+        try s.conns.append(gpa, root);
+        errdefer s.closeConns();
         s.pump = try std.Thread.spawn(.{}, pumpLoop, .{s});
         errdefer {
             s.quit.store(true, .release);
             s.pump.join();
         }
-        var arena: std.heap.ArenaAllocator = .init(gpa);
+        try s.openConn(0, spec.config, why, why_a);
+        return s;
+    }
+
+    /// 连接 index 上 initialize，再发 launch / attach（不等答复）
+    fn openConn(s: *Session, index: usize, config_json: []const u8, why: *[]const u8, why_a: Allocator) !void {
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        _ = s.request(a, "initialize", .{
+        _ = try s.requestOn(a, index, "initialize", .{
             .clientID = "mat",
             .clientName = "my-agent-tools",
-            .adapterID = "lldb",
+            .adapterID = if (s.lang.native()) "lldb" else "pwa-node",
             .locale = "zh-cn",
             .linesStartAt1 = true,
             .columnsStartAt1 = true,
             .pathFormat = "path",
             .supportsVariableType = true,
             .supportsVariablePaging = false,
-            .supportsRunInTerminalRequest = false,
-            .supportsStartDebuggingRequest = false,
+            .supportsRunInTerminalRequest = s.lang == .node,
+            .supportsStartDebuggingRequest = true,
             .supportsProgressReporting = false,
             .supportsMemoryReferences = false,
-        }, 20_000, why, why_a) catch |e| return e;
-        const config = try std.json.parseFromSliceLeaky(Value, a, spec.config, .{});
-        const request_kind = if (get(config, "request") == .string) get(config, "request").string else "launch";
+        }, 20_000, why, why_a);
+        const config = try std.json.parseFromSliceLeaky(Value, a, config_json, .{});
+        const kind = if (get(config, "request") == .string) get(config, "request").string else "launch";
         s.lock.lockUncancelable(s.io());
-        s.launch_seq = s.seq;
+        const c = s.conns.items[index];
+        c.launch_seq = s.seq;
+        s.seq += 1;
+        const seq = c.launch_seq;
         s.lock.unlock(s.io());
-        try s.send(a, request_kind, config);
-        return s;
+        const body = try std.json.Stringify.valueAlloc(a, .{ .seq = seq, .type = "request", .command = kind, .arguments = config }, .{});
+        c.t.send(body) catch return error.AdapterExited;
+    }
+
+    fn closeConns(s: *Session) void {
+        for (s.conns.items) |c| {
+            c.t.deinit();
+            var it = c.responses.valueIterator();
+            while (it.next()) |v| s.gpa.free(v.*);
+            c.responses.deinit(s.gpa);
+            s.gpa.destroy(c);
+        }
+        s.conns.deinit(s.gpa);
     }
 
     /// 放掉一份引用；最后一份时结束适配器（连同被调试的程序）、释放
@@ -157,13 +195,18 @@ pub const Session = struct {
         s.end();
         s.quit.store(true, .release);
         s.pump.join();
-        s.t.deinit();
-        var it = s.responses.valueIterator();
-        while (it.next()) |v| s.gpa.free(v.*);
-        s.responses.deinit(s.gpa);
+        // 子连接先关（根连接的进程已经结束）
+        std.mem.reverse(*Conn, s.conns.items);
+        s.closeConns();
+        for (s.launched.items) |l| {
+            for (l.readers) |r| if (r) |th| th.join();
+            s.gpa.destroy(l);
+        }
+        s.launched.deinit(s.gpa);
         for (s.output.items) |l| s.gpa.free(l);
         s.output.deinit(s.gpa);
         s.partial.deinit(s.gpa);
+        s.stdin_pending.deinit(s.gpa);
         for (s.notes.items) |n| s.gpa.free(n);
         s.notes.deinit(s.gpa);
         s.arena.deinit();
@@ -171,53 +214,78 @@ pub const Session = struct {
         s.gpa.destroy(s);
     }
 
-    /// 结束调试：disconnect（terminateDebuggee），再结束适配器的进程树
+    /// 结束调试：各连接 disconnect（terminateDebuggee），再结束我们起的进程和适配器的进程树
     pub fn end(s: *Session) void {
-        if (s.alive()) {
-            var arena: std.heap.ArenaAllocator = .init(s.gpa);
-            defer arena.deinit();
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        s.lock.lockUncancelable(s.io());
+        const n = s.conns.items.len;
+        s.lock.unlock(s.io());
+        var i = n;
+        while (i > 0) {
+            i -= 1;
+            if (!s.connAlive(i)) continue;
             var why: []const u8 = "";
-            _ = s.request(arena.allocator(), "disconnect", .{ .terminateDebuggee = true }, 3000, &why, arena.allocator()) catch {};
+            _ = s.requestOn(arena.allocator(), i, "disconnect", .{ .terminateDebuggee = true }, 3000, &why, arena.allocator()) catch {};
         }
-        if (s.t.child.id) |h| {
+        s.lock.lockUncancelable(s.io());
+        for (s.launched.items) |l| killTree(s.gpa, s.io(), l.pid);
+        const root = s.conns.items[0].t;
+        s.lock.unlock(s.io());
+        if (root.child.id) |h| {
             const pid = GetProcessId(h);
             if (pid != 0) killTree(s.gpa, s.io(), pid);
         }
     }
 
+    fn connAlive(s: *Session, index: usize) bool {
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        return index < s.conns.items.len and s.conns.items[index].t.alive.load(.acquire);
+    }
+
     pub fn alive(s: *Session) bool {
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
-        return s.state != .ended and s.state != .failed and s.t.alive.load(.acquire);
+        return s.state != .ended and s.state != .failed and s.conns.items[0].t.alive.load(.acquire);
     }
 
     // ───────────── 收发 ─────────────
 
-    fn send(s: *Session, a: Allocator, command: []const u8, args: anytype) !void {
+    /// 请求默认发给哪条连接：停着的那条，否则最后开的还活着的（js-debug 真正跑程序的是子连接）
+    fn currentConn(s: *Session) usize {
         s.lock.lockUncancelable(s.io());
-        const seq = s.seq;
-        s.seq += 1;
-        s.lock.unlock(s.io());
-        const body = try std.json.Stringify.valueAlloc(a, .{ .seq = seq, .type = "request", .command = command, .arguments = args }, .{});
-        s.t.send(body) catch return error.AdapterExited;
+        defer s.lock.unlock(s.io());
+        if (s.state == .stopped) return s.stop.conn;
+        var i = s.conns.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (s.conns.items[i].t.alive.load(.acquire)) return i;
+        }
+        return 0;
     }
 
-    /// 发请求等答复，返回 body（在 a 里）；失败时 why 里是适配器给的说明
     pub fn request(s: *Session, a: Allocator, command: []const u8, args: anytype, timeout_ms: u64, why: *[]const u8, why_a: Allocator) !Value {
+        return s.requestOn(a, s.currentConn(), command, args, timeout_ms, why, why_a);
+    }
+
+    /// 在连接 index 上发请求等答复，返回 body（在 a 里）；失败时 why 里是适配器给的说明
+    pub fn requestOn(s: *Session, a: Allocator, index: usize, command: []const u8, args: anytype, timeout_ms: u64, why: *[]const u8, why_a: Allocator) !Value {
         s.lock.lockUncancelable(s.io());
         const seq = s.seq;
         s.seq += 1;
+        const c = s.conns.items[index];
         s.lock.unlock(s.io());
         const body = try std.json.Stringify.valueAlloc(a, .{ .seq = seq, .type = "request", .command = command, .arguments = args }, .{});
-        s.t.send(body) catch {
-            why.* = "调试适配器已经断开了";
+        c.t.send(body) catch {
+            why.* = "调试连接已经断开了";
             return error.AdapterExited;
         };
         const t0 = std.Io.Clock.awake.now(s.io());
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
         while (true) {
-            if (s.responses.fetchRemove(seq)) |kv| {
+            if (c.responses.fetchRemove(seq)) |kv| {
                 defer s.gpa.free(kv.value);
                 const msg = try std.json.parseFromSliceLeaky(Value, a, kv.value, .{ .allocate = .alloc_always });
                 if (get(msg, "success") != .bool or !get(msg, "success").bool) {
@@ -227,8 +295,8 @@ pub const Session = struct {
                 }
                 return get(msg, "body");
             }
-            if (!s.t.alive.load(.acquire)) {
-                why.* = try why_a.print("调试适配器断开了（{s}）", .{command});
+            if (!c.t.alive.load(.acquire)) {
+                why.* = try why_a.print("调试连接断开了（{s}）", .{command});
                 return error.AdapterExited;
             }
             const elapsed = msSince(s.io(), t0);
@@ -246,11 +314,16 @@ pub const Session = struct {
         while (!s.quit.load(.acquire)) {
             _ = arena.reset(.retain_capacity);
             const a = arena.allocator();
-            const seen = s.t.received.load(.acquire);
-            for (s.t.take(a)) |raw| s.handle(a, raw);
-            const out = s.t.takeOutput(a);
-            if (out.len > 0) s.addOutput(out);
-            if (!s.t.alive.load(.acquire)) {
+            s.lock.lockUncancelable(s.io());
+            const conns = a.dupe(*Conn, s.conns.items) catch &.{};
+            s.lock.unlock(s.io());
+            const root = conns[0].t;
+            const seen = root.received.load(.acquire);
+            for (conns, 0..) |c, i| for (c.t.take(a)) |raw| s.handle(a, i, raw);
+            // 本机程序的输出就是适配器的输出；js-debug 的输出都是它自己的日志
+            const out = root.takeOutput(a);
+            if (out.len > 0 and s.lang.native()) s.addOutput(out, "");
+            if (!root.alive.load(.acquire)) {
                 s.lock.lockUncancelable(s.io());
                 if (s.state != .ended and s.state != .failed) {
                     s.state = .ended;
@@ -258,48 +331,156 @@ pub const Session = struct {
                 }
                 s.changed.broadcast(s.io());
                 s.lock.unlock(s.io());
-                // 适配器没了：把最后的输出收完再走
-                const rest = s.t.takeOutput(a);
-                if (rest.len > 0) s.addOutput(rest);
+                const rest = root.takeOutput(a);
+                if (rest.len > 0 and s.lang.native()) s.addOutput(rest, "");
                 return;
             }
-            s.t.waitMessage(seen, 100);
+            // 只等根连接的新消息；子连接的消息最多晚 50 毫秒
+            root.waitMessage(seen, if (conns.len > 1) 50 else 100);
         }
     }
 
-    fn handle(s: *Session, a: Allocator, raw: []const u8) void {
+    fn handle(s: *Session, a: Allocator, index: usize, raw: []const u8) void {
         const msg = std.json.parseFromSliceLeaky(Value, a, raw, .{}) catch return;
         const kind = str(get(msg, "type")) orelse "";
-        if (std.mem.eql(u8, kind, "response")) {
-            const seq: i64 = if (get(msg, "request_seq") == .integer) get(msg, "request_seq").integer else return;
-            s.lock.lockUncancelable(s.io());
-            defer s.lock.unlock(s.io());
-            if (seq == s.launch_seq) {
-                // launch / attach 的答复：失败就是启动失败
-                const ok = get(msg, "success") == .bool and get(msg, "success").bool;
-                if (!ok) {
-                    s.state = .failed;
-                    s.failure = s.arena.allocator().dupe(u8, str(get(get(get(msg, "body"), "error"), "format")) orelse str(get(msg, "message")) orelse "启动失败") catch "启动失败";
-                    s.changes += 1;
-                } else if (s.state == .starting) s.state = .running;
-                s.changed.broadcast(s.io());
-                return;
-            }
-            const copy = s.gpa.dupe(u8, raw) catch return;
-            s.responses.put(s.gpa, seq, copy) catch s.gpa.free(copy);
+        if (std.mem.eql(u8, kind, "response")) return s.onResponse(index, msg, raw);
+        if (std.mem.eql(u8, kind, "request")) return s.onReverseRequest(a, index, msg);
+        s.onEvent(index, str(get(msg, "event")) orelse "", get(msg, "body"));
+    }
+
+    fn onResponse(s: *Session, index: usize, msg: Value, raw: []const u8) void {
+        const seq: i64 = if (get(msg, "request_seq") == .integer) get(msg, "request_seq").integer else return;
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        const c = s.conns.items[index];
+        if (seq == c.launch_seq) {
+            // launch / attach 的答复：根连接失败就是启动失败
+            const ok = get(msg, "success") == .bool and get(msg, "success").bool;
+            const m = str(get(get(get(msg, "body"), "error"), "format")) orelse str(get(msg, "message")) orelse "启动失败";
+            if (!ok and index == 0) {
+                s.state = .failed;
+                s.failure = s.arena.allocator().dupe(u8, m) catch "启动失败";
+                s.changes += 1;
+            } else if (!ok) {
+                s.addNote(m);
+            } else if (index == 0 and s.state == .starting) s.state = .running;
             s.changed.broadcast(s.io());
             return;
         }
-        if (std.mem.eql(u8, kind, "request")) {
-            // 适配器反过来的请求（runInTerminal、startDebugging）：还不支持
-            const reply = std.json.Stringify.valueAlloc(a, .{ .seq = 0, .type = "response", .request_seq = get(msg, "seq"), .command = get(msg, "command"), .success = false, .message = "my-agent-tools（Zig 版）不支持这个请求" }, .{}) catch return;
-            s.t.send(reply) catch {};
+        const copy = s.gpa.dupe(u8, raw) catch return;
+        c.responses.put(s.gpa, seq, copy) catch s.gpa.free(copy);
+        s.changed.broadcast(s.io());
+    }
+
+    fn reply(s: *Session, a: Allocator, index: usize, msg: Value, ok: bool, body: anytype) void {
+        const text = std.json.Stringify.valueAlloc(a, .{ .seq = 0, .type = "response", .request_seq = get(msg, "seq"), .command = get(msg, "command"), .success = ok, .body = body }, .{}) catch return;
+        s.lock.lockUncancelable(s.io());
+        const t = s.conns.items[index].t;
+        s.lock.unlock(s.io());
+        t.send(text) catch {};
+    }
+
+    fn note(s: *Session, comptime fmt: []const u8, args: anytype) void {
+        const text = std.fmt.allocPrint(s.gpa, fmt, args) catch return;
+        defer s.gpa.free(text);
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        s.addNote(text);
+    }
+
+    /// 适配器反过来的请求：startDebugging（js-debug 的子进程，再开一条连接）、runInTerminal（我们起 Node 进程）
+    fn onReverseRequest(s: *Session, a: Allocator, index: usize, msg: Value) void {
+        const command = str(get(msg, "command")) orelse "";
+        const args = get(msg, "arguments");
+        if (std.mem.eql(u8, command, "startDebugging")) {
+            s.reply(a, index, msg, true, Empty{});
+            const config = std.json.Stringify.valueAlloc(s.gpa, get(args, "configuration"), .{}) catch return;
+            const th = std.Thread.spawn(.{}, childThread, .{ s, config }) catch {
+                s.gpa.free(config);
+                return;
+            };
+            th.detach();
+        } else if (std.mem.eql(u8, command, "runInTerminal")) {
+            if (s.runInTerminal(a, args)) |pid| {
+                s.reply(a, index, msg, true, .{ .processId = pid });
+            } else |e| {
+                s.note("起不来被调试的进程：{t}", .{e});
+                s.reply(a, index, msg, false, .{ .@"error" = .{ .id = 2, .format = @errorName(e) } });
+            }
+        } else s.reply(a, index, msg, false, .{ .@"error" = .{ .id = 1, .format = "my-agent-tools 不支持这个请求" } });
+    }
+
+    /// js-debug 的子会话：连同一个端口，initialize + launch（配置是它给的）
+    fn childThread(s: *Session, config: []u8) void {
+        defer s.gpa.free(config);
+        s.lock.lockUncancelable(s.io());
+        const port = s.conns.items[0].t.port;
+        s.lock.unlock(s.io());
+        const t = rpc.Transport.connectTcp(s.gpa, port, .{}) catch |e| return s.note("子会话连不上：{t}", .{e});
+        const c = s.gpa.create(Conn) catch return t.deinit();
+        c.* = .{ .t = t };
+        s.lock.lockUncancelable(s.io());
+        s.conns.append(s.gpa, c) catch {
+            s.lock.unlock(s.io());
+            t.deinit();
+            s.gpa.destroy(c);
             return;
+        };
+        const index = s.conns.items.len - 1;
+        s.lock.unlock(s.io());
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        var why: []const u8 = "";
+        s.openConn(index, config, &why, arena.allocator()) catch s.note("子会话启动失败：{s}", .{why});
+    }
+
+    /// 起 runInTerminal 要的进程（参数、工作目录、环境变量照给，值为 null 的删掉），标准输入输出走管道；
+    /// pnpm、npx 这类是 .cmd，直接起不来时经 cmd.exe 再试
+    fn runInTerminal(s: *Session, a: Allocator, args: Value) !u32 {
+        var argv: std.ArrayList([]const u8) = .empty;
+        if (get(args, "args") == .array) for (get(args, "args").array.items) |x| if (x == .string) try argv.append(a, x.string);
+        if (argv.items.len == 0) return error.NoCommand;
+        var env = try rpc.inherited_environ.createMap(a);
+        if (get(args, "env") == .object) {
+            var it = get(args, "env").object.iterator();
+            while (it.next()) |kv| {
+                if (kv.value_ptr.* == .string) try env.put(kv.key_ptr.*, kv.value_ptr.string) else _ = env.swapRemove(kv.key_ptr.*);
+            }
         }
-        const body = get(msg, "body");
-        const event = str(get(msg, "event")) orelse "";
+        const cwd = str(get(args, "cwd"));
+        const opts = struct {
+            fn f(av: []const []const u8, cw: ?[]const u8, em: *const std.process.Environ.Map) std.process.SpawnOptions {
+                return .{ .argv = av, .cwd = if (cw) |d| (if (d.len > 0) .{ .path = d } else .inherit) else .inherit, .environ_map = em, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe, .create_no_window = true };
+            }
+        }.f;
+        const child = std.process.spawn(s.io(), opts(argv.items, cwd, &env)) catch blk: {
+            const via = try std.mem.concat(a, []const u8, &.{ &.{ "cmd.exe", "/d", "/s", "/c" }, argv.items });
+            break :blk try std.process.spawn(s.io(), opts(via, cwd, &env));
+        };
+        const l = try s.gpa.create(Launched);
+        l.* = .{ .child = child, .pid = if (child.id) |h| GetProcessId(h) else 0 };
+        l.readers[0] = std.Thread.spawn(.{}, readLaunched, .{ s, l.child.stdout.?, "" }) catch null;
+        l.readers[1] = std.Thread.spawn(.{}, readLaunched, .{ s, l.child.stderr.?, "! " }) catch null;
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        try s.launched.append(s.gpa, l);
+        s.flushStdin() catch {};
+        return l.pid;
+    }
+
+    /// 按块读而不是按行：交互程序的提示符（"请输入："）没有换行也要看得到
+    fn readLaunched(s: *Session, file: std.Io.File, prefix: []const u8) void {
+        var buf: [8192]u8 = undefined;
+        while (true) {
+            const n = file.readStreaming(s.io(), &.{&buf}) catch break;
+            if (n == 0) break;
+            s.addOutput(buf[0..n], prefix);
+        }
+    }
+
+    fn onEvent(s: *Session, index: usize, event: []const u8, body: Value) void {
         if (std.mem.eql(u8, event, "initialized")) {
-            const th = std.Thread.spawn(.{}, configureThread, .{s}) catch return;
+            const th = std.Thread.spawn(.{}, configureThread, .{ s, index }) catch return;
             th.detach();
         } else if (std.mem.eql(u8, event, "stopped")) {
             s.lock.lockUncancelable(s.io());
@@ -307,6 +488,7 @@ pub const Session = struct {
             const sa = s.arena.allocator();
             s.state = .stopped;
             s.stop = .{
+                .conn = index,
                 .thread = if (get(body, "threadId") == .integer) get(body, "threadId").integer else 0,
                 .reason = sa.dupe(u8, str(get(body, "reason")) orelse "") catch "",
                 .description = if (str(get(body, "description"))) |d| sa.dupe(u8, d) catch null else null,
@@ -317,7 +499,7 @@ pub const Session = struct {
         } else if (std.mem.eql(u8, event, "continued")) {
             s.lock.lockUncancelable(s.io());
             defer s.lock.unlock(s.io());
-            if (s.state == .stopped) s.state = .running;
+            if (s.state == .stopped and s.stop.conn == index) s.state = .running;
         } else if (std.mem.eql(u8, event, "exited")) {
             s.lock.lockUncancelable(s.io());
             defer s.lock.unlock(s.io());
@@ -325,40 +507,78 @@ pub const Session = struct {
         } else if (std.mem.eql(u8, event, "terminated")) {
             s.lock.lockUncancelable(s.io());
             defer s.lock.unlock(s.io());
-            if (s.state != .failed) s.state = .ended;
-            s.changes += 1;
+            if (index == 0) {
+                if (s.state != .failed and s.state != .ended) {
+                    s.state = .ended;
+                    s.changes += 1;
+                }
+            } else if (s.state == .stopped and s.stop.conn == index) s.state = .running;
             s.changed.broadcast(s.io());
         } else if (std.mem.eql(u8, event, "output")) {
-            const cat = str(get(body, "category")) orelse "console";
-            const text = str(get(body, "output")) orelse return;
-            if (std.mem.eql(u8, cat, "stdout") or std.mem.eql(u8, cat, "stderr")) s.addOutput(text) else if (std.mem.eql(u8, cat, "important")) s.addNote(std.mem.trim(u8, text, " \r\n"));
+            s.onOutput(body);
         } else if (std.mem.eql(u8, event, "breakpoint")) {
-            const bp = get(body, "breakpoint");
             s.lock.lockUncancelable(s.io());
             defer s.lock.unlock(s.io());
-            s.updateStatus(bp);
+            s.updateStatus(get(body, "breakpoint"));
         }
     }
 
-    fn addOutput(s: *Session, text: []const u8) void {
+    fn onOutput(s: *Session, body: Value) void {
+        const cat = str(get(body, "category")) orelse "console";
+        const text = str(get(body, "output")) orelse return;
+        if (std.mem.eql(u8, cat, "telemetry")) return;
+        if (std.mem.eql(u8, cat, "important")) return s.note("{s}", .{std.mem.trim(u8, text, " \r\n")});
+        const program = std.mem.eql(u8, cat, "stdout") or std.mem.eql(u8, cat, "stderr");
+        const prefix: []const u8 = if (std.mem.eql(u8, cat, "stderr")) "! " else "";
+        if (s.lang.native()) {
+            // CodeLLDB：程序的输出从适配器的标准输出来；console 是它自己的提示
+            if (program) s.addOutput(text, prefix);
+            return;
+        }
+        // js-debug：进程是我们起的时，程序的输出从管道读，它转发的那份不要（免得重复）；console 里是它自己的提示
+        s.lock.lockUncancelable(s.io());
+        const ours = s.launched.items.len > 0;
+        s.lock.unlock(s.io());
+        if (program and ours) return;
+        if (!program) {
+            const noise = [_][]const u8{ "Debugger attached.", "Waiting for the debugger to disconnect", "js-debug/launch" };
+            for (noise) |p| if (std.mem.startsWith(u8, text, p)) return;
+            // 启动时回显的命令行（node.exe 程序 参数）
+            if (std.mem.find(u8, text, "node") != null and (std.mem.find(u8, text, ".exe ") != null or std.mem.startsWith(u8, text, "node "))) return;
+        }
+        s.addOutput(text, prefix);
+    }
+
+    fn addOutput(s: *Session, text: []const u8, prefix: []const u8) void {
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
         for (text) |c| {
-            if (c == '\n') {
-                const line = s.gpa.dupe(u8, std.mem.trimEnd(u8, s.partial.items, "\r")) catch return;
-                var valid: std.ArrayList(u8) = .empty;
-                rpc.appendValidUtf8(s.gpa, &valid, line) catch {};
-                s.gpa.free(line);
-                s.output.append(s.gpa, valid.toOwnedSlice(s.gpa) catch return) catch return;
-                s.partial.clearRetainingCapacity();
-                if (s.output.items.len > output_keep) {
-                    s.gpa.free(s.output.orderedRemove(0));
-                    s.dropped += 1;
-                }
-            } else s.partial.append(s.gpa, c) catch return;
+            if (c != '\n') {
+                s.partial.append(s.gpa, c) catch return;
+                continue;
+            }
+            const line = std.mem.trimEnd(u8, s.partial.items, "\r");
+            defer s.partial.clearRetainingCapacity();
+            // Node 被调试时自己往错误输出打的提示
+            if (s.lang == .node) {
+                const noise = [_][]const u8{ "Debugger attached.", "Waiting for the debugger to disconnect...", "Debugger listening on ws://", "For help, see: https://nodejs.org/" };
+                const skip = for (noise) |p| {
+                    if (std.mem.startsWith(u8, line, p)) break true;
+                } else false;
+                if (skip) continue;
+            }
+            var valid: std.ArrayList(u8) = .empty;
+            valid.appendSlice(s.gpa, prefix) catch return;
+            rpc.appendValidUtf8(s.gpa, &valid, line) catch {};
+            s.output.append(s.gpa, valid.toOwnedSlice(s.gpa) catch return) catch return;
+            if (s.output.items.len > output_keep) {
+                s.gpa.free(s.output.orderedRemove(0));
+                s.dropped += 1;
+            }
         }
     }
 
+    /// 记一条注意（在锁里调）
     pub fn addNote(s: *Session, text: []const u8) void {
         if (text.len == 0) return;
         const copy = s.gpa.dupe(u8, text) catch return;
@@ -367,7 +587,7 @@ pub const Session = struct {
 
     // ───────────── 断点 ─────────────
 
-    fn configureThread(s: *Session) void {
+    fn configureThread(s: *Session, index: usize) void {
         var arena: std.heap.ArenaAllocator = .init(s.gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -375,44 +595,39 @@ pub const Session = struct {
         s.lock.lockUncancelable(s.io());
         const files = a.dupe(FileBps, s.breakpoints.items) catch &.{};
         s.lock.unlock(s.io());
-        for (files) |fb| s.sendBreakpoints(a, fb.path, fb.list) catch |e| {
-            s.lock.lockUncancelable(s.io());
-            s.addNote(a.print("下断点失败（{s}）：{t}", .{ fb.path, e }) catch "下断点失败");
-            s.lock.unlock(s.io());
-        };
-        _ = s.request(a, "setExceptionBreakpoints", .{ .filters = s.exception_filters }, request_ms, &why, a) catch {};
-        _ = s.request(a, "configurationDone", Empty{}, request_ms, &why, a) catch {};
+        for (files) |fb| s.sendBreakpoints(a, index, fb.path, fb.list) catch |e| s.note("下断点失败（{s}）：{t}", .{ fb.path, e });
+        _ = s.requestOn(a, index, "setExceptionBreakpoints", .{ .filters = s.exception_filters }, request_ms, &why, a) catch {};
+        _ = s.requestOn(a, index, "configurationDone", Empty{}, request_ms, &why, a) catch {};
     }
 
-    fn sendBreakpoints(s: *Session, a: Allocator, path: []const u8, list: []const Bp) !void {
+    fn sendBreakpoints(s: *Session, a: Allocator, index: usize, path: []const u8, list: []const Bp) !void {
         const Src = struct { line: u32, condition: ?[]const u8 = null, hitCondition: ?[]const u8 = null, logMessage: ?[]const u8 = null };
         var bps: std.ArrayList(Src) = .empty;
         for (list) |b| try bps.append(a, .{ .line = b.line, .condition = b.condition, .hitCondition = b.hit, .logMessage = b.log });
         var why: []const u8 = "";
-        const body_json = try std.json.Stringify.valueAlloc(a, .{ .source = .{ .path = path }, .breakpoints = bps.items }, .{ .emit_null_optional_fields = false });
+        const body_json = try std.json.Stringify.valueAlloc(a, .{ .source = .{ .path = path, .name = std.Io.Dir.path.basename(path) }, .breakpoints = bps.items }, .{ .emit_null_optional_fields = false });
         const args = try std.json.parseFromSliceLeaky(Value, a, body_json, .{});
-        const body = try s.request(a, "setBreakpoints", args, request_ms, &why, a);
+        const body = try s.requestOn(a, index, "setBreakpoints", args, request_ms, &why, a);
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
         const results = if (get(body, "breakpoints") == .array) get(body, "breakpoints").array.items else &.{};
-        for (list, 0..) |b, i| {
-            const r: Value = if (i < results.len) results[i] else .null;
-            s.setStatus(path, b.line, r);
-        }
+        for (list, 0..) |b, i| s.setStatus(path, b.line, if (i < results.len) results[i] else .null);
     }
 
     fn setStatus(s: *Session, path: []const u8, line: u32, r: Value) void {
         const sa = s.arena.allocator();
-        const status: BpStatus = .{
-            .verified = get(r, "verified") == .bool and get(r, "verified").bool,
-            .actual_line = if (get(r, "line") == .integer) @intCast(@max(0, get(r, "line").integer)) else null,
-            .message = if (str(get(r, "message"))) |m| sa.dupe(u8, m) catch null else null,
-        };
+        const verified = get(r, "verified") == .bool and get(r, "verified").bool;
+        const actual: ?u32 = if (get(r, "line") == .integer) @intCast(@max(0, get(r, "line").integer)) else null;
         for (s.bp_status.items) |*x| if (std.ascii.eqlIgnoreCase(x.path, path) and x.line == line) {
-            x.status = status;
+            // 几条连接各报一次：有一条生效就算生效
+            if (verified) x.status = .{ .verified = true, .actual_line = actual orelse x.status.actual_line };
             return;
         };
-        s.bp_status.append(sa, .{ .path = sa.dupe(u8, path) catch return, .line = line, .status = status }) catch {};
+        s.bp_status.append(sa, .{ .path = sa.dupe(u8, path) catch return, .line = line, .status = .{
+            .verified = verified,
+            .actual_line = actual,
+            .message = if (str(get(r, "message"))) |m| sa.dupe(u8, m) catch null else null,
+        } }) catch {};
     }
 
     /// breakpoint 事件：按适配器给的行号对上（只更新已经认得的）
@@ -420,7 +635,7 @@ pub const Session = struct {
         const line: u32 = if (get(bp, "line") == .integer) @intCast(@max(0, get(bp, "line").integer)) else return;
         const path = str(get(get(bp, "source"), "path")) orelse return;
         for (s.bp_status.items) |*x| if (std.ascii.eqlIgnoreCase(x.path, path) and (x.line == line or x.status.actual_line == line)) {
-            x.status.verified = get(bp, "verified") == .bool and get(bp, "verified").bool;
+            if (get(bp, "verified") == .bool and get(bp, "verified").bool) x.status.verified = true;
             x.status.actual_line = line;
         };
     }
@@ -441,8 +656,9 @@ pub const Session = struct {
         return out;
     }
 
-    /// 换掉一个文件的断点（会话在跑时马上发给适配器）
+    /// 换掉一个文件的断点，发给所有还开着的连接（js-debug 的根连接和子连接都要；一个不剩也要发空列表才撤得掉）
     pub fn updateBreakpoints(s: *Session, a: Allocator, path: []const u8, list: []const Bp) !void {
+        var n: usize = 0;
         {
             s.lock.lockUncancelable(s.io());
             defer s.lock.unlock(s.io());
@@ -452,8 +668,13 @@ pub const Session = struct {
                 fb.* = copy;
                 break;
             } else try s.breakpoints.append(sa, copy);
+            var i: usize = 0;
+            while (i < s.bp_status.items.len) {
+                if (std.ascii.eqlIgnoreCase(s.bp_status.items[i].path, path)) _ = s.bp_status.orderedRemove(i) else i += 1;
+            }
+            n = s.conns.items.len;
         }
-        try s.sendBreakpoints(a, path, list);
+        for (0..n) |i| if (s.connAlive(i)) try s.sendBreakpoints(a, i, path, list);
     }
 
     // ───────────── 运行控制 ─────────────
@@ -482,30 +703,64 @@ pub const Session = struct {
         return .{ .state = s.state, .stop = s.stop, .exit_code = s.exit_code, .failure = s.failure };
     }
 
-    /// continue / next / stepIn / stepOut
+    /// continue / next / stepIn / stepOut（在停着的连接上）；没执行成功就恢复停着的状态
     pub fn resumeWith(s: *Session, a: Allocator, command: []const u8, thread: ?i64, why: *[]const u8) !void {
         const snap = s.snapshot();
+        if (snap.state != .stopped) {
+            why.* = "程序没停着：先 pause，或者等它停在断点";
+            return error.NotStopped;
+        }
+        s.lock.lockUncancelable(s.io());
+        s.state = .running;
+        s.lock.unlock(s.io());
         const tid = thread orelse snap.stop.thread;
-        _ = try s.request(a, command, .{ .threadId = tid }, request_ms, why, a);
-        s.lock.lockUncancelable(s.io());
-        defer s.lock.unlock(s.io());
-        if (s.state == .stopped) s.state = .running;
+        const result = if (std.mem.eql(u8, command, "continue"))
+            s.requestOn(a, snap.stop.conn, command, .{ .threadId = tid }, request_ms, why, a)
+        else
+            s.requestOn(a, snap.stop.conn, command, .{ .threadId = tid, .granularity = "line" }, request_ms, why, a);
+        _ = result catch |e| {
+            s.lock.lockUncancelable(s.io());
+            if (s.state == .running) s.state = .stopped;
+            s.lock.unlock(s.io());
+            return e;
+        };
     }
 
+    /// 暂停正在跑的程序（js-debug：最后开的子连接；CodeLLDB 先问线程）
     pub fn pause(s: *Session, a: Allocator, why: *[]const u8) !void {
-        _ = try s.request(a, "pause", .{ .threadId = s.snapshot().stop.thread }, request_ms, why, a);
+        const index = s.currentConn();
+        var thread: i64 = 0;
+        if (s.lang.native()) {
+            const threads = try s.requestOn(a, index, "threads", Empty{}, request_ms, why, a);
+            const list = if (get(threads, "threads") == .array) get(threads, "threads").array.items else &.{};
+            if (list.len > 0 and get(list[0], "id") == .integer) thread = get(list[0], "id").integer;
+        }
+        _ = try s.requestOn(a, index, "pause", .{ .threadId = thread }, request_ms, why, a);
     }
 
-    /// 写进程序的标准输入（eof：写完关掉，程序读到 EOF）
-    pub fn writeStdin(s: *Session, text: []const u8, eof: bool) !void {
+    /// 写进程序的标准输入（eof：写完关掉，程序读到 EOF）；Node 的进程还没起来时先攒着，起来后补写。返回接上了没有
+    pub fn writeStdin(s: *Session, text: []const u8, eof: bool) !bool {
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
-        if (s.stdin_closed) return error.StdinClosed;
-        const f = s.t.child.stdin orelse return error.StdinClosed;
-        if (text.len > 0) f.writeStreamingAll(s.io(), text) catch return error.StdinClosed;
-        if (eof) {
-            f.close(s.io());
-            s.t.child.stdin = null;
+        if (s.stdin_closed or s.stdin_eof) return error.StdinClosed;
+        try s.stdin_pending.appendSlice(s.gpa, text);
+        s.stdin_eof = eof;
+        const connected = s.lang.native() or s.launched.items.len > 0;
+        try s.flushStdin();
+        return connected;
+    }
+
+    /// 把攒着的输入写给程序（在锁里）
+    fn flushStdin(s: *Session) !void {
+        const f: *?std.Io.File = if (s.lang.native()) &s.conns.items[0].t.child.stdin else if (s.launched.items.len > 0) &s.launched.items[s.launched.items.len - 1].child.stdin else return;
+        const file = f.* orelse return error.StdinClosed;
+        if (s.stdin_pending.items.len > 0) {
+            file.writeStreamingAll(s.io(), s.stdin_pending.items) catch return error.StdinClosed;
+            s.stdin_pending.clearRetainingCapacity();
+        }
+        if (s.stdin_eof) {
+            file.close(s.io());
+            f.* = null;
             s.stdin_closed = true;
         }
     }
@@ -515,8 +770,7 @@ pub const Session = struct {
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
         const total = s.dropped + s.output.items.len;
-        const fresh_from = @max(s.seen, s.dropped);
-        const fresh = total - fresh_from;
+        const fresh = total - @max(s.seen, s.dropped);
         const take = @min(fresh, limit);
         const from = total - take - s.dropped;
         const out = try a.alloc([]const u8, take);
@@ -529,10 +783,11 @@ pub const Session = struct {
     /// 程序结束时：最后的输出可能比 terminated 事件晚到，等一下再把传输层里的收进来
     pub fn drainOutput(s: *Session, wait_ms: u64) void {
         s.io().sleep(.fromMilliseconds(@intCast(wait_ms)), .awake) catch {};
+        if (!s.lang.native()) return;
         var arena: std.heap.ArenaAllocator = .init(s.gpa);
         defer arena.deinit();
-        const out = s.t.takeOutput(arena.allocator());
-        if (out.len > 0) s.addOutput(out);
+        const out = s.conns.items[0].t.takeOutput(arena.allocator());
+        if (out.len > 0) s.addOutput(out, "");
     }
 
     /// 还没换行的最后一段输出（多半是等输入的提示符）
@@ -574,6 +829,7 @@ const Empty = struct {};
 extern "kernel32" fn GetProcessId(process: std.os.windows.HANDLE) callconv(.winapi) u32;
 
 fn killTree(gpa: Allocator, io: std.Io, pid: u32) void {
+    if (pid == 0) return;
     var buf: [16]u8 = undefined;
     const p = std.mem.print(&buf, "{d}", .{pid}) catch return;
     const r = std.process.run(gpa, io, .{ .argv = &.{ "taskkill", "/PID", p, "/T", "/F" } }) catch return;

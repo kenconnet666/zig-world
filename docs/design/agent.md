@@ -76,7 +76,9 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     工具调用的请求同步等答复）、`view.zig`（状态、折叠库帧的调用栈、源码、变量、新输出）、`debug.zig`（七个工具；Zig 先用
     zig_toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，
     滤掉 CodeLLDB 自己的日志行和 Python traceback（rpc.AdapterLogFilter）。
-  - [ ] debug_* 的 Node / TypeScript（js-debug：子会话、runInTerminal）和 tty 模式。
+  - [x] debug_* 的 Node / TypeScript（js-debug：根连接 + 每个 Node 进程一条子连接，rpc.Transport.connectTcp；
+    runInTerminal 的进程我们起、标准输入输出走管道，输入在进程起来前先攒着）。
+  - [ ] debug_* 的 tty 模式（程序跑在伪终端里；term 包已经有了）。
 - [ ] 6 接 IDE：
   - [x] 宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）和 mat 的 `ide` 工具
     （`ide.zig`：发现文件、连最新的程序；不给 tool 列出程序和工具参数，给 tool + arguments 转发；终端里 `mat ide_tree '{}'` 是简写）。

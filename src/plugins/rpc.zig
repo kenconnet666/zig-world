@@ -116,6 +116,8 @@ pub const Options = struct {
     cwd: ?[]const u8 = null,
     /// 后台线程收到消息、子进程退出时调（任何线程都能调的，如 platform.wake）
     notify: ?*const fn () void = null,
+    /// spawnTcp：端口号后面再加的参数
+    after_port: []const []const u8 = &.{},
 };
 
 pub const Transport = struct {
@@ -138,6 +140,30 @@ pub const Transport = struct {
     error_reader: ?std.Thread = null,
     /// 子进程的标准输出读到头了（TCP 模式下说明子进程退了）
     output_reader_done: std.atomic.Value(bool) = .init(false),
+    /// 有自己的子进程（connectTcp 只连上别人起的适配器，没有）
+    owns_child: bool = true,
+    /// TCP 模式的端口（子连接连它）
+    port: u16 = 0,
+
+    /// 只连上本机一个已经在听的端口（不起进程）：js-debug 给每个被调试的 Node 进程开一条子连接（startDebugging）
+    pub fn connectTcp(gpa: Allocator, port: u16, o: Options) !*Transport {
+        const t = try gpa.create(Transport);
+        errdefer gpa.destroy(t);
+        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = inherited_environ }), .child = undefined, .reader = undefined, .notify = o.notify, .owns_child = false };
+        errdefer t.threaded.deinit();
+        const io = t.threaded.io();
+        const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+        const t0 = std.Io.Clock.awake.now(io);
+        t.stream = while (true) {
+            break addr.connect(io, .{ .mode = .stream }) catch |err| {
+                if (t0.untilNow(io, .awake).nanoseconds > 10 * std.time.ns_per_s) return err;
+                try io.sleep(.fromMilliseconds(100), .awake);
+                continue;
+            };
+        };
+        t.reader = try std.Thread.spawn(.{}, readLoop, .{t});
+        return t;
+    }
 
     /// 起子进程和读输出的线程（标准错误不要：ZLS 把日志写在那里）
     pub fn spawn(gpa: Allocator, argv: []const []const u8, o: Options) !*Transport {
@@ -173,12 +199,15 @@ pub const Transport = struct {
         server.deinit(io);
         var port_buf: [8]u8 = undefined;
         const port_text = try std.mem.print(&port_buf, "{d}", .{port});
-        const full = try gpa.alloc([]const u8, argv.len + 2);
-        defer gpa.free(full);
-        @memcpy(full[0..argv.len], argv);
-        full[argv.len] = port_flag;
-        full[argv.len + 1] = port_text;
-        t.child = try std.process.spawn(io, .{ .argv = full, .cwd = if (o.cwd) |p| .{ .path = p } else .inherit, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+        t.port = port;
+        // argv + [port_flag] + 端口 + after_port（port_flag 是空的就是位置参数，如 js-debug 的 `dapDebugServer.js <端口> 127.0.0.1`）
+        var full: std.ArrayList([]const u8) = .empty;
+        defer full.deinit(gpa);
+        try full.appendSlice(gpa, argv);
+        if (port_flag.len > 0) try full.append(gpa, port_flag);
+        try full.append(gpa, port_text);
+        try full.appendSlice(gpa, o.after_port);
+        t.child = try std.process.spawn(io, .{ .argv = full.items, .cwd = if (o.cwd) |p| .{ .path = p } else .inherit, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
         errdefer t.child.kill(io);
         t.output_reader = try std.Thread.spawn(.{}, outputLoop, .{ t, t.child.stdout.?, true });
         t.error_reader = std.Thread.spawn(.{}, outputLoop, .{ t, t.child.stderr.?, false }) catch null;
@@ -252,7 +281,12 @@ pub const Transport = struct {
         const io = t.threaded.io();
         // 先杀子进程：对面关了连接，读线程读到头退出，再关自己这头
         //（反过来在读着的时候关套接字，Windows 报 CONNECTION_ABORTED，调试构建里标准库会打一大段“unexpected”）
-        t.child.kill(io);
+        if (t.owns_child) {
+            t.child.kill(io);
+        } else if (t.stream) |s| {
+            // 没有子进程可杀：关掉连接的读写，读线程读到头退出
+            s.shutdown(io, .both) catch {};
+        }
         t.reader.join();
         if (t.stream) |s| s.close(io);
         if (t.output_reader) |r| r.join();
