@@ -106,6 +106,7 @@ pub const hasFileReceiver = interact.hasFileReceiver;
 pub const Response = node_tree.Response;
 /// 文字节点上的光标、选区和分段颜色（`Node.edit`）：输入组件、代码编辑器用
 pub const EditMark = node_tree.EditMark;
+pub const TextMark = node_tree.TextMark;
 /// 节点上的声明式路径（图表的折线和面积、曲线、连线）：`El.shapeLeaf`
 pub const Shape = node_tree.Shape;
 pub const PathCmd = gfx2d.vector.Cmd;

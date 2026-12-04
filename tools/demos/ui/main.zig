@@ -132,23 +132,40 @@ fn cursorOf(c: ui.Cursor) platform.Cursor {
     };
 }
 
-/// 输入法确定的文字与普通键入共用编辑通道；选词期间的按键留给输入法。
+/// 输入法确定的文字与普通键入共用编辑通道；选词期间的按键留给输入法。正在组的字记着，每帧交给 Keys.preedit（焦点所在的文字画在光标处）。
 const ImeInput = struct {
     active: bool = false,
+    preedit: std.ArrayList(u8) = .empty,
+
+    fn deinit(s: *ImeInput, gpa: std.mem.Allocator) void {
+        s.preedit.deinit(gpa);
+    }
 
     fn consume(s: *ImeInput, e: platform.Event, typed_bytes: *std.ArrayList(u8), gpa: std.mem.Allocator) !bool {
         switch (e) {
             .ime => |ime| {
                 switch (ime) {
-                    .start, .preedit => s.active = true,
-                    .commit => |committed| try typed_bytes.appendSlice(gpa, committed),
-                    .end => s.active = false,
+                    .start => s.active = true,
+                    .preedit => |p| {
+                        s.active = true;
+                        s.preedit.clearRetainingCapacity();
+                        try s.preedit.appendSlice(gpa, p.text);
+                    },
+                    .commit => |committed| {
+                        s.preedit.clearRetainingCapacity();
+                        try typed_bytes.appendSlice(gpa, committed);
+                    },
+                    .end => {
+                        s.active = false;
+                        s.preedit.clearRetainingCapacity();
+                    },
                 }
                 return true;
             },
             .key => |k| return !k.key.isModifier() and (s.active or k.vk == 0xE5), // VK_PROCESSKEY
             .focused => |focused| if (!focused) {
                 s.active = false;
+                s.preedit.clearRetainingCapacity();
             },
             else => {},
         }
@@ -161,12 +178,15 @@ test "文档宿主：组字的回车不提交控件，确定文字只交一次�
     var typed_bytes: std.ArrayList(u8) = .empty;
     defer typed_bytes.deinit(gpa);
     var ime: ImeInput = .{};
+    defer ime.deinit(gpa);
     const enter: platform.Event = .{ .key = .{ .key = .enter, .pressed = true, .repeat = false, .modifiers = .{} } };
     _ = try ime.consume(.{ .ime = .start }, &typed_bytes, gpa);
     _ = try ime.consume(.{ .ime = .{ .preedit = .{ .text = "zhong", .cursor = 5 } } }, &typed_bytes, gpa);
+    try std.testing.expectEqualStrings("zhong", ime.preedit.items);
     try std.testing.expect(try ime.consume(enter, &typed_bytes, gpa));
     try std.testing.expectEqual(0, typed_bytes.items.len);
     _ = try ime.consume(.{ .ime = .{ .commit = "中" } }, &typed_bytes, gpa);
+    try std.testing.expectEqual(0, ime.preedit.items.len);
     _ = try ime.consume(.{ .ime = .end }, &typed_bytes, gpa);
     try std.testing.expect(!(try ime.consume(enter, &typed_bytes, gpa)));
     _ = try ime.consume(.{ .ime = .start }, &typed_bytes, gpa);
@@ -414,6 +434,7 @@ pub fn main(init: std.process.Init) !void {
     var window_focused = true;
     var window_minimized = false;
     var ime_input: ImeInput = .{};
+    defer ime_input.deinit(gpa);
     var pending_events: []const platform.Event = &.{};
     while (running) {
         pointer.was_down = pointer.down;
@@ -672,6 +693,7 @@ pub fn main(init: std.process.Init) !void {
             settle -|= 1;
             // 输入按上一帧的节点和排版算（这一帧开始时节点会清空，所以先算）
             keys.typed = typed.items;
+            keys.preedit = ime_input.preedit.items;
             keys.edits = edits.items;
             keys.paste = pasted.items;
             var input = interaction.next(&u.core, last, pointer, keys, elapsed);

@@ -117,6 +117,8 @@ pub const Interaction = struct {
     /// 这一帧的键盘输入
     pub const Keys = struct {
         typed: []const u8 = "",
+        /// 输入法正在组的字（预编辑，还没确定）：焦点所在的可编辑文字把它画在光标处、带下划线；确定后从 typed 来
+        preedit: []const u8 = "",
         /// Enter 按下（含按住不放的重复：同原生按钮，按住 Enter 会连续触发）
         enter: bool = false,
         /// 空格按下（不含重复）、松开：同原生按钮，空格按下时只显示按下状态、松开才触发，按住不重复
@@ -409,7 +411,7 @@ pub const Interaction = struct {
             };
         }
         const pressed = if (p.down) s.pressed else s.key_pressed;
-        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .alt = keys.alt, .function_key = keys.function_key, .window_active = keys.window_active, .today = keys.today, .middle_clicked = if (p.middle) hovered else 0, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .press_layer = press_layer, .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
+        return .{ .hovered = hovered, .hover_deep = hover_deep, .pressed = pressed, .clicked = clicked, .focused = s.focused, .tab_closed = tab_closed, .tab_delta = keys.tab, .focus_visible = s.focus_visible, .typed = keys.typed, .preedit = keys.preedit, .enter = enter, .ctrl = keys.ctrl, .rename = keys.rename, .shift = keys.shift, .alt = keys.alt, .function_key = keys.function_key, .window_active = keys.window_active, .today = keys.today, .middle_clicked = if (p.middle) hovered else 0, .hotkeys = keys.hotkeys, .click_count = if (keys.activate != 0 or flash != 0 or space_click) 0 else s.click_count, .scroll = p.scroll, .wheel_target = wheel_target, .pinch = pinch, .assign = keys.assign, .range_assign = keys.range_assign, .expansion = keys.expansion, .time = time, .press_point = s.press_point, .press_keyboard = (s.press_keyboard and s.key_pressed != 0) or space_click, .flash = flash, .pointer = .{ p.x, p.y }, .scroll_drag = if (s.drag) |d| d.id else 0, .escape = keys.escape, .press_started = press_started, .press_path = s.press_path[0..path_len], .press_layer = press_layer, .focus_by_arrow = by_arrow, .arrow = keys.arrow, .edits = keys.edits, .paste = keys.paste, .page = keys.page, .context_path = s.context_path[0..context_len], .context_point = context_point };
     }
 };
 

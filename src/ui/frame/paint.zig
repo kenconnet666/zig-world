@@ -645,8 +645,12 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 const clip = gfx2d.Rect.xywh(content.x, content.y, content.w, content.h);
                 canvas.pushClip(clip);
                 defer canvas.popClip();
-                const total = o.text.width(node.text, style);
-                const caret = o.text.width(node.text[0..@min(e.caret, node.text.len)], style);
+                // 输入法正在组的字：组件给的，或者焦点就在这个叶子上时用输入里的；画在光标处，后面的字往右让
+                const preedit = if (e.preedit.len > 0) e.preedit else if (node.id != 0 and core.input.focused == node.id) core.input.preedit else "";
+                const pw = if (preedit.len > 0) o.text.width(preedit, style) else 0;
+                const at = @min(e.caret, node.text.len);
+                const total = o.text.width(node.text, style) + pw;
+                const caret = o.text.width(node.text[0..at], style) + pw;
                 const caret_width = @max(1, scale);
                 var origin = content.x + @max(0, style.lineOffset(total));
                 if (node.id != 0 and core.input.focused == node.id) {
@@ -662,11 +666,37 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 draw_box.y = top;
                 draw_box.w = std.math.floatMax(f32) / 4;
                 const xc = origin + caret;
+                // 字节偏移 → x（光标之后的加上预编辑的宽）
+                const xOf = struct {
+                    fn f(op: PaintOptions, txt: []const u8, st: anytype, org: f32, off: u32, cut: u32, extra: f32) f32 {
+                        const k = @min(off, txt.len);
+                        return org + op.text.width(txt[0..k], st) + (if (k > cut) extra else 0);
+                    }
+                }.f;
+                // 下划线（预编辑、诊断）画在字脚下面
+                const under_y = top + line / 2 + style.size * 0.55;
+                for (e.marks) |mk| if (mk.background != .unset and mk.end > mk.start) {
+                    const x0 = xOf(o, node.text, style, origin, mk.start, at, pw);
+                    const x1 = xOf(o, node.text, style, origin, mk.end, at, pw);
+                    canvas.fillRect(.xywh(x0, top, x1 - x0, line), color(o.palette.get(mk.background), alpha[i]), 0);
+                };
+                const sel = color(o.palette.get(.selection), alpha[i]);
                 if (e.anchor != e.caret) {
-                    const xa = origin + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style);
-                    canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), color(o.palette.get(.selection), alpha[i]), 0);
+                    const xa = origin + o.text.width(node.text[0..@min(e.anchor, node.text.len)], style) + (if (e.anchor > at) pw else 0);
+                    canvas.fillRect(.xywh(@min(xa, xc), top, @abs(xc - xa), line), sel, 0);
                 }
-                drawColored(canvas, o, node.text, e.runs, draw_box, style, text_color, alpha[i]);
+                // 多行选区里这一行的换行也选了：底色铺到右边
+                if (e.select_eol) {
+                    const from = xOf(o, node.text, style, origin, @max(e.anchor, e.caret), at, pw);
+                    canvas.fillRect(.xywh(from, top, @max(0, content.x + content.w - from), line), sel, 0);
+                }
+                drawSpliced(canvas, o, node.text, e.runs, draw_box, style, text_color, alpha[i], at, preedit);
+                if (pw > 0) canvas.line(.{ origin + caret - pw, under_y }, .{ origin + caret, under_y }, @max(1, scale), text_color);
+                for (e.marks) |mk| if (mk.underline != .unset and mk.end > mk.start) {
+                    const x0 = xOf(o, node.text, style, origin, mk.start, at, pw);
+                    const x1 = xOf(o, node.text, style, origin, mk.end, at, pw);
+                    canvas.line(.{ x0, under_y }, .{ x1, under_y }, @max(1, scale), color(o.palette.get(mk.underline), alpha[i]));
+                };
                 if (e.caret_visible) canvas.fillRect(.xywh(std.math.clamp(@round(xc), content.x, @max(content.x, content.x + content.w - caret_width)), top, caret_width, line), text_color, 0);
                 if (o.subtree == null) recordTextHit(core, node, origin, top, &.{.{ .start = 0, .end = @intCast(node.text.len), .top = 0, .height = line, .x = 0 }}, line, style, o.text);
             } else if (node.props.text.selectable == .on and !truncate and node.id != 0) {
@@ -927,6 +957,33 @@ fn drawColored(canvas: *gfx2d.Canvas, o: PaintOptions, text: []const u8, runs: [
         start = end;
     }
     if (start < text.len) o.text.draw(canvas, text[start..], b, style, text_color);
+}
+
+/// 同 drawColored，另在字节偏移 at 处插进 insert（输入法正在组的字，用文字色），后面的字往右让
+fn drawSpliced(canvas: *gfx2d.Canvas, o: PaintOptions, text: []const u8, runs: []const node_tree.ColorRun, box: anytype, style: anytype, text_color: gfx2d.Color, alpha: f32, at: usize, insert: []const u8) void {
+    if (insert.len == 0) return drawColored(canvas, o, text, runs, box, style, text_color, alpha);
+    const cut = @min(at, text.len);
+    // 光标前的按原来的分段画；插入的字；光标后的分段偏移成从 cut 起算
+    drawColored(canvas, o, text[0..cut], runs, box, style, text_color, alpha);
+    var b = box;
+    b.x += o.text.width(text[0..cut], style);
+    o.text.draw(canvas, insert, b, style, text_color);
+    b.x += o.text.width(insert, style);
+    var start: usize = 0;
+    for (runs) |run| {
+        const end = @min(text.len, @max(start, run.end));
+        if (end > cut) {
+            const s0 = @max(start, cut);
+            if (end > s0) {
+                const c = if (run.color == .unset) text_color else color(o.palette.get(run.color), alpha);
+                o.text.draw(canvas, text[s0..end], b, style, c);
+                b.x += o.text.width(text[s0..end], style);
+            }
+        }
+        start = end;
+    }
+    const rest = @max(start, cut);
+    if (rest < text.len) o.text.draw(canvas, text[rest..], b, style, text_color);
 }
 
 /// 颜色 token 的取值：current 是这个节点的文字色（同 CSS 的 currentColor）

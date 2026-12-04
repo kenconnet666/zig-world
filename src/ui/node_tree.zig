@@ -86,7 +86,21 @@ test "字符串键：字面量与不同缓冲里的同一内容共享状态，�
 
 /// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）。
 /// runs 给单行的可编辑文字分段上色（代码编辑器的语法高亮），按 end 递增排；行内排版容器里的多行文字不看它
-pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false, runs: []const ColorRun = &.{} };
+pub const EditMark = struct {
+    caret: u32,
+    anchor: u32,
+    caret_visible: bool = false,
+    runs: []const ColorRun = &.{},
+    /// 底色和下划线的范围（字节偏移）：搜索命中、选中词的同名高亮、诊断；底色在选区下面，下划线在字下面
+    marks: []const TextMark = &.{},
+    /// 选区越过了行尾（多行选区里的一行）：选区底色从字的末尾铺到内容盒的右边（同 CodeMirror）
+    select_eol: bool = false,
+    /// 输入法正在组的字：画在光标处、带下划线，后面的字往右让；空时焦点在这个节点上就用 Input.preedit
+    preedit: []const u8 = "",
+};
+
+/// 可编辑文字上的一段标记：[start, end) 字节偏移；background 铺底色（unset 不铺），underline 在字下面画一条线（unset 不画）
+pub const TextMark = struct { start: u32, end: u32, background: Color = .unset, underline: Color = .unset };
 
 /// 节点上的声明式路径（用户 2026-12-03 定：画任意路径用节点上挂的路径，不用绘制回调）。
 /// 命令同矢量图标（move / line / cubic / close），坐标是内容盒里的逻辑像素（units = .px）或 0～1 的比例（.fraction，按内容盒的宽高不等比）；
@@ -182,6 +196,8 @@ pub const Input = struct {
     /// 焦点是键盘移过来的（显示焦点环；鼠标点出来的焦点只有文字输入显示，同 CSS 的 :focus-visible）
     focus_visible: bool = false,
     typed: []const u8 = "",
+    /// 输入法正在组的字（预编辑）：焦点所在的可编辑文字自动画在光标处（带下划线）；焦点不在文字叶子上的组件（代码编辑器）放进 EditMark.preedit
+    preedit: []const u8 = "",
     enter: bool = false,
     /// Ctrl（Mac 上是 ⌘）和这一帧的键一起按着：Ctrl+Enter 保存多行文字（Textarea 的 committed、InlineEdit）
     ctrl: bool = false,
