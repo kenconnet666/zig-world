@@ -3,6 +3,14 @@
 pub const tool = @import("tool.zig");
 pub const workspace = @import("workspace.zig");
 pub const tasks = @import("tasks.zig");
+pub const worker = @import("worker.zig");
+pub const protocol = @import("protocol.zig");
+
+/// 全部工具（tools/list 的顺序）：后面各阶段把文件、命令、检查、重构、调试的工具加进来
+pub const catalog = [_]tool.Tool{
+    tasks.definition,
+    worker.info_tool,
+};
 
 pub const Workspace = workspace.Workspace;
 pub const Tool = tool.Tool;
@@ -12,4 +20,6 @@ test {
     _ = tool;
     _ = workspace;
     _ = tasks;
+    _ = worker;
+    _ = protocol;
 }
