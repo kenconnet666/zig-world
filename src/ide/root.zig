@@ -10,6 +10,7 @@ pub const Command = registry.Command;
 pub const View = registry.View;
 pub const Editor = registry.Editor;
 pub const StatusItem = registry.StatusItem;
+pub const Tick = registry.Tick;
 pub const Document = registry.Document;
 pub const Draw = registry.Draw;
 pub const Action = registry.Action;

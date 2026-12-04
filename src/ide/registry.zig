@@ -90,6 +90,12 @@ pub const Editor = struct {
     }
 };
 
+/// 每帧在外壳画之前跑一次（协议插件在这里取子进程的消息、语言插件同步文档）
+pub const Tick = struct {
+    id: []const u8,
+    run: Action,
+};
+
 pub const Side = enum { left, right };
 
 pub const StatusItem = struct {
@@ -106,6 +112,7 @@ pub const Registry = struct {
     views: std.ArrayList(View) = .empty,
     editors: std.ArrayList(Editor) = .empty,
     status: std.ArrayList(StatusItem) = .empty,
+    ticks: std.ArrayList(Tick) = .empty,
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
     /// 插件要打开的文件（资源管理器点了一个文件）：宿主每帧取走、读文件、交给 Shell.open（插件和外壳都不碰文件系统）
@@ -122,9 +129,10 @@ pub const Registry = struct {
         r.views.deinit(r.gpa);
         r.editors.deinit(r.gpa);
         r.status.deinit(r.gpa);
+        r.ticks.deinit(r.gpa);
     }
 
-    const Kind = enum(u64) { command, view, editor, status };
+    const Kind = enum(u64) { command, view, editor, status, tick };
 
     fn hashId(id: []const u8) u64 {
         return std.hash.Wyhash.hash(0x1DE, id);
@@ -135,12 +143,14 @@ pub const Registry = struct {
         .view => *std.ArrayList(View),
         .editor => *std.ArrayList(Editor),
         .status => *std.ArrayList(StatusItem),
+        .tick => *std.ArrayList(Tick),
     } {
         return switch (k) {
             .command => &r.commands,
             .view => &r.views,
             .editor => &r.editors,
             .status => &r.status,
+            .tick => &r.ticks,
         };
     }
 
@@ -182,6 +192,9 @@ pub const Registry = struct {
     }
     pub fn addStatus(r: *Registry, scope: *Scope, s: StatusItem) !void {
         return r.add(.status, scope, s);
+    }
+    pub fn addTick(r: *Registry, scope: *Scope, t: Tick) !void {
+        return r.add(.tick, scope, t);
     }
 
     /// 要打开一个文件（路径拷一份）

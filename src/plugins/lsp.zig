@@ -1,0 +1,368 @@
+//! LSP 客户端（通用协议插件，用户 2026-12-04 定；docs/design/ide.md）：一个 Client 对一个语言服务器子进程（ZLS）。
+//! 语言插件按自己的配置起 Client，每帧 `poll` 一次（取消息、给请求回调、记下服务器推来的诊断）。
+//!
+//!   const c = try lsp.Client.start(gpa, &.{zls}, "C:/code/zig-world", .{ .notify = platform.wake });
+//!   try c.didOpen("src/main.zig", "zig", text);
+//!   try c.request("textDocument/hover", lsp.TextPosition.at(c, path, pos), .of(self, onHover));
+//!   c.poll();                                            // 每帧
+//!   for (c.diagnosticsFor(path)) |d| ...
+//!
+//! 自己定的：位置和服务器商定成 UTF-8 字节（positionEncodings，ZLS 支持），和编辑器的字节偏移一致；文档同步用整篇；
+//! initialize 答复前要发的消息先排队；服务器发来的请求（workspace/configuration、进度……）一律答 null。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const rpc = @import("rpc");
+const Value = std.json.Value;
+
+/// 空对象 `{}`（`.{}` 是空元组，会序列化成 `[]`，ZLS 解析不了）
+const Empty = struct {};
+
+pub const Position = struct { line: u32, character: u32 };
+pub const Range = struct { start: Position, end: Position };
+pub const Severity = enum(u8) { err = 1, warning = 2, information = 3, hint = 4 };
+pub const Diagnostic = struct { range: Range, severity: Severity = .err, message: []const u8 };
+
+/// 一个请求的答复：result 和消息正文的解析结果只在回调里有效
+pub const Response = struct { result: Value = .null, err: ?[]const u8 = null };
+
+pub const Callback = struct {
+    ptr: *anyopaque,
+    f: *const fn (*anyopaque, Response) void,
+
+    pub fn of(ptr: anytype, comptime f: fn (@TypeOf(ptr), Response) void) Callback {
+        const P = @TypeOf(ptr);
+        return .{ .ptr = @ptrCast(ptr), .f = struct {
+            fn call(p: *anyopaque, r: Response) void {
+                f(@as(P, @ptrCast(@alignCast(p))), r);
+            }
+        }.call };
+    }
+};
+
+/// 文件路径 → file 的 URI（Windows 的盘符、反斜杠换成 /，空格和非 ASCII 按 %XX）
+pub fn uriFromPath(a: Allocator, path: []const u8) Allocator.Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "file:///");
+    const start: usize = if (path.len > 0 and path[0] == '/') 1 else 0;
+    for (path[start..]) |c| switch (c) {
+        '\\' => try out.append(a, '/'),
+        'A'...'Z', 'a'...'z', '0'...'9', '-', '.', '_', '~', '/' => try out.append(a, c),
+        ':' => try out.appendSlice(a, "%3A"),
+        else => try out.print(a, "%{X:0>2}", .{c}),
+    };
+    return out.items;
+}
+
+/// file 的 URI → 文件路径（反向；%XX 解码，Windows 的 /C:/ 去掉开头的 /）
+pub fn pathFromUri(a: Allocator, uri: []const u8) Allocator.Error![]u8 {
+    const rest = if (std.mem.startsWith(u8, uri, "file://")) uri[7..] else uri;
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < rest.len) : (i += 1) {
+        if (rest[i] == '%' and i + 2 < rest.len) {
+            if (std.fmt.parseInt(u8, rest[i + 1 .. i + 3], 16)) |b| {
+                try out.append(a, b);
+                i += 2;
+                continue;
+            } else |_| {}
+        }
+        try out.append(a, rest[i]);
+    }
+    const s = out.items;
+    // /C:/x → C:/x
+    if (s.len >= 3 and s[0] == '/' and s[2] == ':') return s[1..];
+    return s;
+}
+
+pub const Options = struct {
+    notify: ?*const fn () void = null,
+};
+
+pub const Client = struct {
+    gpa: Allocator,
+    t: *rpc.Transport,
+    root: []u8,
+    next_id: i64 = 1,
+    pending: std.AutoHashMapUnmanaged(i64, ?Callback) = .empty,
+    /// initialize 答复了（之前要发的排在 backlog）
+    ready: bool = false,
+    backlog: std.ArrayList([]u8) = .empty,
+    /// 服务器推来的诊断：路径 → 这个文件的一组（各自一个 arena）
+    diagnostics: std.StringArrayHashMapUnmanaged(Diags) = .empty,
+    /// 诊断变了就加一（问题列表按它刷新）
+    diagnostics_revision: u64 = 0,
+    /// 打开的文档的版本号（路径 → 版本）
+    versions: std.StringHashMapUnmanaged(i32) = .empty,
+
+    const Diags = struct { arena: std.heap.ArenaAllocator, items: []Diagnostic };
+
+    /// 起语言服务器、发 initialize（root 是工作区的绝对路径）
+    pub fn start(gpa: Allocator, argv: []const []const u8, root: []const u8, o: Options) !*Client {
+        const c = try gpa.create(Client);
+        errdefer gpa.destroy(c);
+        const t = try rpc.Transport.spawn(gpa, argv, .{ .cwd = root, .notify = o.notify });
+        errdefer t.deinit();
+        c.* = .{ .gpa = gpa, .t = t, .root = try gpa.dupe(u8, root) };
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const uri = try uriFromPath(arena.allocator(), root);
+        try c.send("initialize", .{
+            .processId = null,
+            .rootUri = uri,
+            .workspaceFolders = .{.{ .uri = uri, .name = std.Io.Dir.path.basename(root) }},
+            .capabilities = .{
+                .general = .{ .positionEncodings = .{"utf-8"} },
+                .textDocument = .{
+                    .publishDiagnostics = Empty{},
+                    .hover = .{ .contentFormat = .{ "plaintext", "markdown" } },
+                    .completion = .{ .completionItem = .{ .snippetSupport = false } },
+                    .definition = Empty{},
+                    .references = Empty{},
+                    .rename = Empty{},
+                    .documentSymbol = .{ .hierarchicalDocumentSymbolSupport = true },
+                    .formatting = Empty{},
+                },
+            },
+        }, .{ .ptr = c, .f = onInitialized }, true);
+        return c;
+    }
+
+    pub fn deinit(c: *Client) void {
+        c.notifyServer("exit", null) catch {};
+        c.t.deinit();
+        for (c.backlog.items) |m| c.gpa.free(m);
+        c.backlog.deinit(c.gpa);
+        c.pending.deinit(c.gpa);
+        for (c.diagnostics.keys(), c.diagnostics.values()) |k, *v| {
+            c.gpa.free(k);
+            v.arena.deinit();
+        }
+        c.diagnostics.deinit(c.gpa);
+        var it = c.versions.keyIterator();
+        while (it.next()) |k| c.gpa.free(k.*);
+        c.versions.deinit(c.gpa);
+        c.gpa.free(c.root);
+        c.gpa.destroy(c);
+    }
+
+    /// 服务器还在
+    pub fn alive(c: *const Client) bool {
+        return c.t.alive.load(.acquire);
+    }
+
+    fn onInitialized(p: *anyopaque, _: Response) void {
+        const c: *Client = @ptrCast(@alignCast(p));
+        c.ready = true;
+        c.notifyServer("initialized", Empty{}) catch {};
+        for (c.backlog.items) |m| {
+            c.t.send(m) catch {};
+            c.gpa.free(m);
+        }
+        c.backlog.clearRetainingCapacity();
+    }
+
+    /// 发一条；immediate 是 initialize 自己（不排队）
+    fn send(c: *Client, method: []const u8, params: anytype, cb: ?Callback, immediate: bool) !void {
+        const id = c.next_id;
+        c.next_id += 1;
+        const body = try std.json.Stringify.valueAlloc(c.gpa, .{ .jsonrpc = "2.0", .id = id, .method = method, .params = params }, .{});
+        try c.pending.put(c.gpa, id, cb);
+        try c.post(body, immediate);
+    }
+
+    fn post(c: *Client, body: []u8, immediate: bool) !void {
+        if (immediate or c.ready) {
+            defer c.gpa.free(body);
+            return c.t.send(body);
+        }
+        try c.backlog.append(c.gpa, body);
+    }
+
+    /// 请求；答复在以后某帧的 poll 里回调（cb 是 null 就不要答复）
+    pub fn request(c: *Client, method: []const u8, params: anytype, cb: ?Callback) !void {
+        return c.send(method, params, cb, false);
+    }
+
+    /// 通知（不要答复）
+    pub fn notifyServer(c: *Client, method: []const u8, params: anytype) !void {
+        const body = try std.json.Stringify.valueAlloc(c.gpa, .{ .jsonrpc = "2.0", .method = method, .params = params }, .{ .emit_null_optional_fields = false });
+        try c.post(body, std.mem.eql(u8, method, "initialized") or std.mem.eql(u8, method, "exit"));
+    }
+
+    /// 取消息、给答复回调、记诊断、答服务器的请求（每帧调）
+    pub fn poll(c: *Client) void {
+        var arena: std.heap.ArenaAllocator = .init(c.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for (c.t.take(a)) |body| c.handle(a, body);
+    }
+
+    fn handle(c: *Client, a: Allocator, body: []const u8) void {
+        const msg = std.json.parseFromSliceLeaky(Value, a, body, .{}) catch return;
+        if (msg != .object) return;
+        const obj = msg.object;
+        const method = if (obj.get("method")) |m| (if (m == .string) m.string else null) else null;
+        const id = obj.get("id");
+        if (method) |m| {
+            // 服务器发来的请求：一律答 null（我们不要配置、不显示进度）
+            if (id) |raw| {
+                const reply = std.json.Stringify.valueAlloc(c.gpa, .{ .jsonrpc = "2.0", .id = raw, .result = null }, .{}) catch return;
+                c.post(reply, true) catch {};
+                return;
+            }
+            if (std.mem.eql(u8, m, "textDocument/publishDiagnostics")) c.storeDiagnostics(a, obj.get("params") orelse return);
+            return;
+        }
+        const key: i64 = switch (id orelse return) {
+            .integer => |n| n,
+            else => return,
+        };
+        const entry = c.pending.fetchRemove(key) orelse return;
+        const cb = entry.value orelse return;
+        var r: Response = .{ .result = obj.get("result") orelse .null };
+        if (obj.get("error")) |e| if (e == .object) {
+            r.err = if (e.object.get("message")) |s| (if (s == .string) s.string else "error") else "error";
+        };
+        cb.f(cb.ptr, r);
+    }
+
+    fn storeDiagnostics(c: *Client, a: Allocator, params: Value) void {
+        if (params != .object) return;
+        const uri = params.object.get("uri") orelse return;
+        if (uri != .string) return;
+        const path = pathFromUri(a, uri.string) catch return;
+        const list = params.object.get("diagnostics") orelse return;
+        if (list != .array) return;
+        var arena: std.heap.ArenaAllocator = .init(c.gpa);
+        const da = arena.allocator();
+        const items = da.alloc(Diagnostic, list.array.items.len) catch {
+            arena.deinit();
+            return;
+        };
+        var n: usize = 0;
+        for (list.array.items) |d| {
+            const parsed = std.json.parseFromValueLeaky(struct { range: Range, severity: ?u8 = null, message: []const u8 }, da, d, .{ .ignore_unknown_fields = true }) catch continue;
+            items[n] = .{ .range = parsed.range, .severity = std.enums.fromInt(Severity, parsed.severity orelse 1) orelse .err, .message = parsed.message };
+            n += 1;
+        }
+        const gop = c.diagnostics.getOrPut(c.gpa, path) catch {
+            arena.deinit();
+            return;
+        };
+        if (gop.found_existing) gop.value_ptr.arena.deinit() else gop.key_ptr.* = c.gpa.dupe(u8, path) catch unreachable;
+        gop.value_ptr.* = .{ .arena = arena, .items = items[0..n] };
+        c.diagnostics_revision +%= 1;
+    }
+
+    /// 这个文件现在的诊断（绝对路径或相对工作区的都行）；下一次 poll 前有效
+    pub fn diagnosticsFor(c: *const Client, a: Allocator, path: []const u8) []const Diagnostic {
+        const abs = c.absolute(a, path) catch return &.{};
+        for (c.diagnostics.keys(), c.diagnostics.values()) |k, v| if (samePath(k, abs)) return v.items;
+        return &.{};
+    }
+
+    /// 路径换成绝对的（相对工作区）
+    pub fn absolute(c: *const Client, a: Allocator, path: []const u8) Allocator.Error![]const u8 {
+        if (std.Io.Dir.path.isAbsolute(path)) return path;
+        return std.Io.Dir.path.join(a, &.{ c.root, path });
+    }
+
+    pub fn uriOf(c: *const Client, a: Allocator, path: []const u8) Allocator.Error![]u8 {
+        return uriFromPath(a, try c.absolute(a, path));
+    }
+
+    /// 打开文档（语言 id 如 "zig"）
+    pub fn didOpen(c: *Client, path: []const u8, language: []const u8, text: []const u8) !void {
+        var arena: std.heap.ArenaAllocator = .init(c.gpa);
+        defer arena.deinit();
+        const gop = try c.versions.getOrPut(c.gpa, path);
+        if (!gop.found_existing) gop.key_ptr.* = try c.gpa.dupe(u8, path);
+        gop.value_ptr.* = 1;
+        try c.notifyServer("textDocument/didOpen", .{ .textDocument = .{ .uri = try c.uriOf(arena.allocator(), path), .languageId = language, .version = 1, .text = text } });
+    }
+
+    /// 文档改了：发整篇
+    pub fn didChange(c: *Client, path: []const u8, text: []const u8) !void {
+        var arena: std.heap.ArenaAllocator = .init(c.gpa);
+        defer arena.deinit();
+        const v = c.versions.getPtr(path) orelse return;
+        v.* += 1;
+        try c.notifyServer("textDocument/didChange", .{ .textDocument = .{ .uri = try c.uriOf(arena.allocator(), path), .version = v.* }, .contentChanges = .{.{ .text = text }} });
+    }
+
+    pub fn didClose(c: *Client, path: []const u8) !void {
+        var arena: std.heap.ArenaAllocator = .init(c.gpa);
+        defer arena.deinit();
+        if (c.versions.fetchRemove(path)) |kv| c.gpa.free(kv.key);
+        try c.notifyServer("textDocument/didClose", .{ .textDocument = .{ .uri = try c.uriOf(arena.allocator(), path) } });
+    }
+};
+
+/// Windows 的路径不分大小写、/ 和 \ 一样
+fn samePath(a: []const u8, b: []const u8) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| {
+        const nx = if (x == '\\') '/' else std.ascii.toLower(x);
+        const ny = if (y == '\\') '/' else std.ascii.toLower(y);
+        if (nx != ny) return false;
+    }
+    return true;
+}
+
+// ───────────── 测试 ─────────────
+
+const testing = std.testing;
+
+test "URI：Windows 路径来回、空格和中文按 %XX" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const uri = try uriFromPath(a, "C:\\code\\my dir\\中.zig");
+    try testing.expectEqualStrings("file:///C%3A/code/my%20dir/%E4%B8%AD.zig", uri);
+    try testing.expectEqualStrings("C:/code/my dir/中.zig", try pathFromUri(a, uri));
+    try testing.expect(samePath("C:/Code/A.zig", "c:\\code\\a.zig"));
+}
+
+test "接 ZLS：initialize 之前的消息排队；打开有错的文件收到诊断；悬停有答复（没装 ZLS 时跳过）" {
+    const gpa = testing.allocator;
+    const local = testing.environ.getAlloc(gpa, "LOCALAPPDATA") catch return error.SkipZigTest;
+    defer gpa.free(local);
+    const zls = try std.Io.Dir.path.join(gpa, &.{ local, "zls", "0.17.0", "zls.exe" });
+    defer gpa.free(zls);
+    std.Io.Dir.cwd().access(testing.io, zls, .{}) catch return error.SkipZigTest;
+    const root = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, ".", gpa);
+    defer gpa.free(root);
+    const c = try Client.start(gpa, &.{zls}, root, .{});
+    defer c.deinit();
+    const path = "lsp_test_scratch.zig";
+    // 文件不必存在：内容随 didOpen 发过去
+    // 第 0 行是语法错（没开保存时构建时 ZLS 只报语法错，类型错要构建才报）
+    try c.didOpen(path, "zig", "const x: u8 = ;\nfn add(a: i32, b: i32) i32 { return a + b; }\ntest { _ = x; _ = add(1, 2); }\n");
+    const Hover = struct {
+        got: bool = false,
+        text: [256]u8 = undefined,
+        len: usize = 0,
+        fn on(h: *@This(), r: Response) void {
+            h.got = true;
+            if (r.result == .object) if (r.result.object.get("contents")) |v| if (v == .object) if (v.object.get("value")) |s| if (s == .string) {
+                h.len = @min(s.string.len, h.text.len);
+                @memcpy(h.text[0..h.len], s.string[0..h.len]);
+            };
+        }
+    };
+    var hover: Hover = .{};
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    try c.request("textDocument/hover", .{ .textDocument = .{ .uri = try c.uriOf(arena.allocator(), path) }, .position = Position{ .line = 1, .character = 3 } }, .of(&hover, Hover.on));
+    var waited: u32 = 0;
+    while (waited < 200 and (!hover.got or c.diagnosticsFor(arena.allocator(), path).len == 0)) : (waited += 1) {
+        c.poll();
+        try testing.io.sleep(.fromMilliseconds(50), .awake);
+    }
+    try testing.expect(c.ready);
+    try testing.expect(hover.got);
+    try testing.expect(std.mem.find(u8, hover.text[0..hover.len], "fn add") != null);
+    const diags = c.diagnosticsFor(arena.allocator(), path);
+    try testing.expect(diags.len >= 1);
+    try testing.expectEqual(@as(u32, 0), diags[0].range.start.line);
+}

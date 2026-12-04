@@ -83,6 +83,7 @@ fn panelTitle(g: *kit.Gui, title: []const u8) void {
 
 /// 画整个外壳；这一帧执行到的命令在里面调它们的 run
 pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
+    for (reg.ticks.items) |t| t.run.call({});
     const a = g.core.arena();
     // 一张命令表：登记的 + 外壳自己的（每帧现拼，身份是固定的 key）
     var list = std.ArrayList(kit.Command).initCapacity(a, reg.commands.items.len + builtin_commands.len) catch @panic("OOM");

@@ -133,6 +133,11 @@ pub fn build(b: *std.Build) void {
     const host = c.lib("host", "src/host/root.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑桌面宿主的测试（输入映射）").module;
     // IDE 核心：贡献点登记表和工作台外壳（只依赖 core、ui、kit，docs/design/ide.md）
     const ide = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑 IDE 核心的测试").module;
+    // 插件（src/plugins，docs/design/ide.md）：rpc 是 LSP、DAP 共用的子进程 + Content-Length 分帧传输
+    const rpc = c.lib("rpc", "src/plugins/rpc.zig", &.{}, "只跑消息传输的测试").module;
+    // lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）
+    const lsp = c.lib("lsp", "src/plugins/lsp.zig", &.{imp("rpc", rpc)}, "只跑 LSP 客户端的测试").module;
+    _ = lsp;
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
     _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
