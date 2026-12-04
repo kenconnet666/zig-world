@@ -106,6 +106,8 @@ pub const Shape = struct {
         paint: Paint = .{},
         /// 只描前面这么多（0～1，折线一笔画出的入场动画）
         progress: f32 = 1,
+        /// 虚线：实线段长、间隔长（逻辑像素，同 SVG 的 stroke-dasharray 两个数；每段两端半圆头）；没写是实线
+        dash: ?[2]f32 = null,
     };
 };
 

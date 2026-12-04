@@ -44,6 +44,15 @@ pub fn stroke(b: *path.Builder, cmds: []const Cmd, width: f32, tolerance: f32) e
 /// 同 stroke，但每条子路径只描从起点起按弧长的前 progress（0～1）：描线动画（一笔画出，同 SVG 的
 /// pathLength = 1 + stroke-dashoffset）。闭合的子路径截断时当作开放折线（闭合段算在长度里）
 pub fn strokeTrimmed(b: *path.Builder, cmds: []const Cmd, width: f32, tolerance: f32, progress: f32) error{OutOfMemory}!void {
+    return strokeStyled(b, cmds, width, tolerance, progress, null);
+}
+
+/// 虚线：实线段长、间隔长（和 cmds 同单位，同 SVG 的 stroke-dasharray 两个数）
+pub const Dash = [2]f32;
+
+/// 同 strokeTrimmed，另可画成虚线：每条子路径从起点按弧长切成一段段实线（每段两端半圆头，同 SVG 的
+/// stroke-linecap: round 加 stroke-dasharray）；先截 progress 再切
+pub fn strokeStyled(b: *path.Builder, cmds: []const Cmd, width: f32, tolerance: f32, progress: f32, dash: ?Dash) error{OutOfMemory}!void {
     var points: std.ArrayList(Vec2) = .empty;
     defer points.deinit(b.gpa);
     var s: Stroker = .{ .b = b, .h = width / 2, .tol = tolerance };
@@ -51,7 +60,7 @@ pub fn strokeTrimmed(b: *path.Builder, cmds: []const Cmd, width: f32, tolerance:
     var closed = false;
     for (cmds) |c| switch (c) {
         .move => |p| {
-            try strokePart(&s, &points, closed, progress);
+            try strokePart(&s, &points, closed, progress, dash);
             points.clearRetainingCapacity();
             closed = false;
             try points.append(b.gpa, p);
@@ -65,15 +74,29 @@ pub fn strokeTrimmed(b: *path.Builder, cmds: []const Cmd, width: f32, tolerance:
             closed = true;
         },
     };
-    try strokePart(&s, &points, closed, progress);
+    try strokePart(&s, &points, closed, progress, dash);
     if (b.failed) return error.OutOfMemory;
 }
 
-/// 描一条子路径的前 progress：整条时原样；否则按弧长截到那一点（最后一段线性插值）再当开放折线描
-fn strokePart(s: *Stroker, points: *std.ArrayList(Vec2), closed: bool, progress: f32) !void {
+/// 描一条子路径的前 progress：整条时原样；否则按弧长截到那一点（最后一段线性插值）再当开放折线描；有 dash 时再切成虚线
+fn strokePart(s: *Stroker, points: *std.ArrayList(Vec2), closed: bool, progress: f32, dash: ?Dash) !void {
+    if (dash) |d| if (d[0] > 0 and d[1] > 0 and points.items.len >= 2) {
+        if (progress <= 0) return;
+        if (progress < 1) {
+            try trimTo(s.b.gpa, points, closed, progress);
+            return dashPart(s, points.items, false, d);
+        }
+        return dashPart(s, points.items, closed, d);
+    };
     if (progress >= 1 or points.items.len < 2) return if (progress > 0) s.subpath(points.items, closed);
     if (progress <= 0) return;
-    if (closed) try points.append(s.b.gpa, points.items[0]);
+    try trimTo(s.b.gpa, points, closed, progress);
+    try s.subpath(points.items, false);
+}
+
+/// 按弧长截到前 progress（闭合的先把闭合段接上），结果是开放折线
+fn trimTo(gpa: std.mem.Allocator, points: *std.ArrayList(Vec2), closed: bool, progress: f32) !void {
+    if (closed) try points.append(gpa, points.items[0]);
     var total: f32 = 0;
     for (points.items[1..], points.items[0 .. points.items.len - 1]) |p, q| total += math.length(p - q);
     var left = total * progress;
@@ -87,7 +110,38 @@ fn strokePart(s: *Stroker, points: *std.ArrayList(Vec2), closed: bool, progress:
         }
         left -= seg;
     }
-    try s.subpath(points.items, false);
+}
+
+/// 把一条折线从起点按弧长切成实线段 d[0]、间隔 d[1]，每段实线当开放折线描（拐角留在段里）
+fn dashPart(s: *Stroker, pts: []const Vec2, closed: bool, d: Dash) !void {
+    const gpa = s.b.gpa;
+    var piece: std.ArrayList(Vec2) = .empty;
+    defer piece.deinit(gpa);
+    var on = true;
+    var left = d[0];
+    try piece.append(gpa, pts[0]);
+    const n = pts.len + @intFromBool(closed);
+    for (1..n) |k| {
+        const a = pts[k - 1];
+        const b = pts[k % pts.len];
+        const seg = math.length(b - a);
+        var t: f32 = 0;
+        while (seg - t > left) {
+            t += left;
+            const p = a + (b - a) * @as(Vec2, @splat(t / seg));
+            if (on) {
+                try appendPoint(gpa, &piece, p);
+                if (piece.items.len >= 2) try s.subpath(piece.items, false);
+            }
+            piece.clearRetainingCapacity();
+            on = !on;
+            if (on) try piece.append(gpa, p);
+            left = if (on) d[0] else d[1];
+        }
+        left -= seg - t;
+        if (on) try appendPoint(gpa, &piece, b);
+    }
+    if (on and piece.items.len >= 2) try s.subpath(piece.items, false);
 }
 
 /// 加一个点（和上一个点重合就不加：零长度的段没有方向）
@@ -304,6 +358,31 @@ test "描边：直线是带圆头的胶囊" {
     try t.expect(!inside(c, .{ 0.9, 5 }));
     try t.expect(!inside(c, .{ 10 + 0.8, 5 + 0.8 }));
     try t.expect(inside(c, .{ 10 + 0.6, 5 + 0.6 }));
+}
+
+test "虚线：按弧长切成实线段和间隔，过拐角接着数；闭合的闭合段也切" {
+    const t = std.testing;
+    // 往右 10、再往下 10，实 4 空 2：实 [0,4] [6,10]（到拐角）[12,16] [18,20]；线宽 0.4（半圆头 0.2）
+    const cmds = [_]Cmd{ .{ .move = .{ 0, 0 } }, .{ .line = .{ 10, 0 } }, .{ .line = .{ 10, 10 } } };
+    var b: path.Builder = .init(t.allocator, 0.01);
+    defer b.deinit();
+    try strokeStyled(&b, &cmds, 0.4, 0.01, 1, .{ 4, 2 });
+    const c = try b.finish();
+    try t.expect(inside(c, .{ 2, 0 }));
+    try t.expect(!inside(c, .{ 5, 0 }));
+    try t.expect(inside(c, .{ 8, 0 }));
+    try t.expect(inside(c, .{ 10, 0.1 })); // 拐角在第二段里
+    try t.expect(!inside(c, .{ 10, 1 }));
+    try t.expect(inside(c, .{ 10, 4 }));
+    try t.expect(!inside(c, .{ 10, 7 }));
+    try t.expect(inside(c, .{ 10, 9 }));
+    // 闭合的方框（周长 40，实 6 空 4）：回到起点的闭合段上也有实线 [30,36]、间隔 [36,40]
+    var b2: path.Builder = .init(t.allocator, 0.01);
+    defer b2.deinit();
+    try strokeStyled(&b2, &.{ .{ .move = .{ 0, 0 } }, .{ .line = .{ 10, 0 } }, .{ .line = .{ 10, 10 } }, .{ .line = .{ 0, 10 } }, .close }, 0.4, 0.01, 1, .{ 6, 4 });
+    const c2 = try b2.finish();
+    try t.expect(inside(c2, .{ 0, 7 }));
+    try t.expect(!inside(c2, .{ 0, 2 }));
 }
 
 test "描线进度：按弧长只描前一段，折线过了拐角接着画；0 什么都不画" {

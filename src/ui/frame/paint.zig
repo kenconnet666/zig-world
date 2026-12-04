@@ -654,8 +654,11 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
                 .cubic => |c3| .{ .cubic = .{ c3[0] * k, c3[1] * k, c3[2] * k } },
                 .close => .close,
             };
-            if (s.fill) |f| canvas.shapePath(cmds, content.min, null, shapeColor(o, f, fg[i], alpha[i]), 1);
-            if (s.stroke) |st| canvas.shapePath(cmds, content.min, @max(st.width * scale, 0.5), shapeColor(o, st.paint, fg[i], alpha[i]), st.progress);
+            if (s.fill) |f| canvas.shapePath(cmds, content.min, null, shapeColor(o, f, fg[i], alpha[i]), 1, null);
+            if (s.stroke) |st| {
+                const dash: ?gfx2d.vector.Dash = if (st.dash) |d| .{ d[0] * scale, d[1] * scale } else null;
+                canvas.shapePath(cmds, content.min, @max(st.width * scale, 0.5), shapeColor(o, st.paint, fg[i], alpha[i]), st.progress, dash);
+            }
         }
 
         // 裁剪 / 滚动容器：子树裁到内边距盒
