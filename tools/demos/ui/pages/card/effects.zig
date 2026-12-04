@@ -1,4 +1,5 @@
-// 对面是装饰效果（tilt / spotlight / beam）的一组卡片：这边还没有光和倾斜，卡片照样排
+// 装饰效果：三张特性卡片是 spotlight（指针划过，一团光跟着、靠近边框处点亮边框），团队版 tilt（悬停放大、高光跟着指针），
+// 企业版 beam（一段光沿边框转圈）
 const kit = @import("kit");
 const ui = @import("ui");
 pub const source = @embedFile("effects.zig");
@@ -18,7 +19,7 @@ pub fn demo(g: *kit.Gui) void {
         defer grid.end();
         for (features, 0..) |f, i| {
             _ = g.core.key(@as(u64, i));
-            var c = g.card(.{ .padding = .md });
+            var c = g.card(.{ .padding = .md, .effect = .spotlight });
             defer c.end();
             const inner = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs } });
             defer inner.end();
@@ -30,15 +31,15 @@ pub fn demo(g: *kit.Gui) void {
     const grid = g.grid(.{ .layout = .{ .gap = .md }, .raw = .{ .min_item_em = 12 * 16.0 / 14.0 } });
     defer grid.end();
     {
-        var c = g.card(.{ .variant = .elevated, .title = "团队版" });
+        var c = g.card(.{ .variant = .elevated, .title = "团队版", .effect = .tilt });
         defer c.end();
         _ = g.text("¥99", .{ .weight = .semibold, .raw = .{ .font_px = 28 } });
-        g.prose("每人每月；指针放上来，卡片朝它倾斜", .{ .size = .sm, .tone = .muted });
+        g.prose("每人每月；指针放上来，卡片稍稍浮起、高光跟着指针", .{ .size = .sm, .tone = .muted });
         const f = c.footer(.{});
         defer f.end();
         _ = g.button("试用", .{ .variant = .soft });
     }
-    var c = g.card(.{ .title = "企业版", .extra = true });
+    var c = g.card(.{ .title = "企业版", .extra = true, .effect = .beam });
     defer c.end();
     {
         const x = c.extra();

@@ -1,6 +1,6 @@
 //! Card 卡片页：章节、顺序、两列的分法和示例内容同 vue-tsx-pro 文档站 /components/card（`zw ui diff card`）。
 //!
-//! 暂时不同（等做好再补）：装饰效果（tilt / spotlight / beam）——这一节的卡片照样排，只是没有光和倾斜。
+//! 暂时不同：tilt 只放大、不做三维倾斜（等 Viewport 的离屏贴图）。
 const kit = @import("kit");
 const site = @import("../../panel.zig");
 
@@ -19,7 +19,7 @@ pub fn render(g: *kit.Gui) void {
             const col = site.column(g);
             defer col.end();
             site.example(g, "内边距与加载中", "`padding` 取间距档位；`loading` 时正文换成扫光的骨架（SkeletonText），`skeleton_lines` 改行数。", @import("loading.zig"));
-            site.example(g, "装饰效果", "对面的 `effect`（tilt 跟着指针倾斜、spotlight 一团光跟着指针、beam 一段光沿边框流动）要径向渐变、遮罩和三维变换，这边还没做；卡片先照样排。", @import("effects.zig"));
+            site.example(g, "装饰效果", "`effect`：spotlight 一团光跟着指针、靠近边框处把边框点亮；tilt 悬停时稍稍浮起、带跟随指针的高光（三维倾斜还没做）；beam 一段品牌色到紫色的光沿边框循环流动。光是盖在内容上的装饰层：不占排版、不接收指针、读屏看不到；减少动态效果时不放大、流光不动。", @import("effects.zig"));
         }
     }
     site.apiHeading(g);
