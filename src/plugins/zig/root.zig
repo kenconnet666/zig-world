@@ -74,7 +74,7 @@ pub const State = struct {
     pub const Breakpoint = struct { path: []const u8, line: u32 };
 
     /// 请求的种类和上下文（堆上一份，回调里释放）
-    const Kind = enum { hover, completion, definition, references, rename, format, symbols };
+    const Kind = enum { hover, completion, definition, references, rename, format, symbols, semantic };
     const Req = struct { s: *State, kind: Kind, path: []u8, at: u32, version: u64 = 0 };
 
     /// 对文档 path 的 at 处发一个请求（text 是文档现在的字，换算行列用）
@@ -101,6 +101,7 @@ pub const State = struct {
             .rename => c.request("textDocument/rename", .{ .textDocument = doc, .position = pos, .newName = s.rename_text.items }, cb),
             .format => c.request("textDocument/formatting", .{ .textDocument = doc, .options = .{ .tabSize = 4, .insertSpaces = true } }, cb),
             .symbols => c.request("textDocument/documentSymbol", .{ .textDocument = doc }, cb),
+            .semantic => c.request("textDocument/semanticTokens/full", .{ .textDocument = doc }, cb),
         };
         sent catch {
             s.gpa.free(req.path);
@@ -114,9 +115,13 @@ pub const State = struct {
             s.gpa.free(req.path);
             s.gpa.destroy(req);
         }
-        if (r.err != null) return;
         const d = s.docs.get(req.path);
+        if (req.kind == .semantic) if (d) |doc| {
+            doc.sem_pending = false;
+        };
+        if (r.err != null) return;
         switch (req.kind) {
+            .semantic => if (d) |doc| if (s.client) |c| editor.takeSemantic(doc, c, req.version, r.result),
             .hover => if (d) |doc| editor.takeHover(doc, s.gpa, req.at, r.result),
             .completion => if (d) |doc| editor.takeCompletion(doc, r.result),
             .definition => s.jump(r.result),

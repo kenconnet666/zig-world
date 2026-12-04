@@ -78,6 +78,14 @@ pub const Options = struct {
     notify: ?*const fn () void = null,
 };
 
+/// 一个语义标记（解好的绝对位置）：kind 是服务器图例里的类型名（namespace、parameter、property……），
+/// modifiers 是修饰位（用 Client.modifierMask 查）
+pub const SemanticToken = struct { line: u32, character: u32, length: u32, kind: []const u8, modifiers: u32 };
+
+/// 告诉服务器我们认得的语义标记类型和修饰（LSP 3.17 的标准名加 ZLS 的扩展）
+const semantic_types = [_][]const u8{ "namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "escapeSequence", "errorTag", "builtin", "label", "keywordLiteral" };
+const semantic_modifiers = [_][]const u8{ "declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary", "generic", "mutable" };
+
 pub const Client = struct {
     gpa: Allocator,
     t: *rpc.Transport,
@@ -93,6 +101,10 @@ pub const Client = struct {
     diagnostics_revision: u64 = 0,
     /// 打开的文档的版本号（路径 → 版本）
     versions: std.StringHashMapUnmanaged(i32) = .empty,
+    /// 语义标记的图例（initialize 的答复里：类型、修饰的名字，标记里用下标 / 位）；在 legend_arena 里
+    legend_arena: std.heap.ArenaAllocator,
+    token_types: []const []const u8 = &.{},
+    token_modifiers: []const []const u8 = &.{},
 
     const Diags = struct { arena: std.heap.ArenaAllocator, items: []Diagnostic };
 
@@ -102,7 +114,7 @@ pub const Client = struct {
         errdefer gpa.destroy(c);
         const t = try rpc.Transport.spawn(gpa, argv, .{ .cwd = root, .notify = o.notify });
         errdefer t.deinit();
-        c.* = .{ .gpa = gpa, .t = t, .root = try gpa.dupe(u8, root) };
+        c.* = .{ .gpa = gpa, .t = t, .root = try gpa.dupe(u8, root), .legend_arena = .init(gpa) };
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         const uri = try uriFromPath(arena.allocator(), root);
@@ -121,6 +133,12 @@ pub const Client = struct {
                     .rename = Empty{},
                     .documentSymbol = .{ .hierarchicalDocumentSymbolSupport = true },
                     .formatting = Empty{},
+                    .semanticTokens = .{
+                        .requests = .{ .full = true },
+                        .tokenTypes = semantic_types,
+                        .tokenModifiers = semantic_modifiers,
+                        .formats = .{"relative"},
+                    },
                 },
             },
         }, .{ .ptr = c, .f = onInitialized }, true);
@@ -144,6 +162,7 @@ pub const Client = struct {
         var it = c.versions.keyIterator();
         while (it.next()) |k| c.gpa.free(k.*);
         c.versions.deinit(c.gpa);
+        c.legend_arena.deinit();
         c.gpa.free(c.root);
         c.gpa.destroy(c);
     }
@@ -153,15 +172,57 @@ pub const Client = struct {
         return c.t.alive.load(.acquire);
     }
 
-    fn onInitialized(p: *anyopaque, _: Response) void {
+    fn onInitialized(p: *anyopaque, r: Response) void {
         const c: *Client = @ptrCast(@alignCast(p));
         c.ready = true;
+        c.takeLegend(r.result);
         c.notifyServer("initialized", Empty{}) catch {};
         for (c.backlog.items) |m| {
             c.t.send(m) catch {};
             c.gpa.free(m);
         }
         c.backlog.clearRetainingCapacity();
+    }
+
+    /// initialize 答复里的 capabilities.semanticTokensProvider.legend
+    fn takeLegend(c: *Client, result: Value) void {
+        const Legend = struct { tokenTypes: []const []const u8 = &.{}, tokenModifiers: []const []const u8 = &.{} };
+        const caps = (if (result == .object) result.object.get("capabilities") else null) orelse return;
+        const provider = (if (caps == .object) caps.object.get("semanticTokensProvider") else null) orelse return;
+        const legend = (if (provider == .object) provider.object.get("legend") else null) orelse return;
+        const l = std.json.parseFromValueLeaky(Legend, c.legend_arena.allocator(), legend, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return;
+        c.token_types = l.tokenTypes;
+        c.token_modifiers = l.tokenModifiers;
+    }
+
+    /// 修饰名在标记修饰位里的掩码（服务器不认这个修饰是 0）
+    pub fn modifierMask(c: *const Client, name: []const u8) u32 {
+        for (c.token_modifiers, 0..) |m, i| if (i < 32 and std.mem.eql(u8, m, name)) return @as(u32, 1) << @intCast(i);
+        return 0;
+    }
+
+    /// 解 semanticTokens/full 的答复（data 是每 5 个数一组的相对编码：行差、列差、长度、类型下标、修饰位）。
+    /// 列和长度是 UTF-8 字节（和服务器商定的）；类型名指向图例
+    pub fn semanticTokens(c: *const Client, a: Allocator, result: Value) []SemanticToken {
+        const data = (if (result == .object) result.object.get("data") else null) orelse return &.{};
+        if (data != .array) return &.{};
+        const nums = data.array.items;
+        const out = a.alloc(SemanticToken, nums.len / 5) catch return &.{};
+        var line: u32 = 0;
+        var col: u32 = 0;
+        var n: usize = 0;
+        var i: usize = 0;
+        while (i + 5 <= nums.len) : (i += 5) {
+            var v: [5]u32 = undefined;
+            for (&v, nums[i..][0..5]) |*x, y| x.* = if (y == .integer and y.integer >= 0) @intCast(@min(y.integer, std.math.maxInt(u32))) else 0;
+            if (v[0] > 0) col = 0;
+            line += v[0];
+            col += v[1];
+            if (v[3] >= c.token_types.len) continue;
+            out[n] = .{ .line = line, .character = col, .length = v[2], .kind = c.token_types[v[3]], .modifiers = v[4] };
+            n += 1;
+        }
+        return out[0..n];
     }
 
     /// 发一条；immediate 是 initialize 自己（不排队）
@@ -375,7 +436,7 @@ test "URI：Windows 路径来回、空格和中文按 %XX" {
     try testing.expect(samePath("C:/Code/A.zig", "c:\\code\\a.zig"));
 }
 
-test "接 ZLS：initialize 之前的消息排队；打开有错的文件收到诊断；悬停有答复（没装 ZLS 时跳过）" {
+test "接 ZLS：initialize 之前的消息排队；打开有错的文件收到诊断；悬停有答复；语义标记按图例解出参数（没装 ZLS 时跳过）" {
     const gpa = testing.allocator;
     const local = testing.environ.getAlloc(gpa, "LOCALAPPDATA") catch return error.SkipZigTest;
     defer gpa.free(local);
@@ -417,4 +478,32 @@ test "接 ZLS：initialize 之前的消息排队；打开有错的文件收到�
     const diags = c.diagnosticsFor(arena.allocator(), path);
     try testing.expect(diags.len >= 1);
     try testing.expectEqual(@as(u32, 0), diags[0].range.start.line);
+
+    // 语义标记：图例从 initialize 的答复里来；第 1 行的参数 a（第 7 字节）是 parameter、带 declaration 修饰
+    try testing.expect(c.token_types.len > 0);
+    const Sem = struct {
+        got: bool = false,
+        arena: std.heap.ArenaAllocator,
+        tokens: []const SemanticToken = &.{},
+        client: *Client,
+        fn on(h: *@This(), r: Response) void {
+            h.got = true;
+            h.tokens = h.client.semanticTokens(h.arena.allocator(), r.result);
+        }
+    };
+    var sem: Sem = .{ .arena = .init(gpa), .client = c };
+    defer sem.arena.deinit();
+    try c.request("textDocument/semanticTokens/full", .{ .textDocument = .{ .uri = try c.uriOf(arena.allocator(), path) } }, .of(&sem, Sem.on));
+    waited = 0;
+    while (waited < 200 and !sem.got) : (waited += 1) {
+        c.poll();
+        try testing.io.sleep(.fromMilliseconds(50), .awake);
+    }
+    try testing.expect(sem.got);
+    const param = for (sem.tokens) |t| {
+        if (t.line == 1 and t.character == 7) break t;
+    } else return error.TestExpectedEqual;
+    try testing.expectEqualStrings("parameter", param.kind);
+    try testing.expect(param.modifiers & c.modifierMask("declaration") != 0);
+    try testing.expectEqual(@as(u32, 1), param.length);
 }

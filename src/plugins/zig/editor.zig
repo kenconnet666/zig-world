@@ -1,8 +1,10 @@
-//! Zig 文档的编辑器（Zig 插件登记的 Editor，认 .zig / .zon）：代码编辑器加上 ZLS 的诊断、补全、悬停、跳到定义。
+//! Zig 文档的编辑器（Zig 插件登记的 Editor，认 .zig / .zon）：代码编辑器加上 ZLS 的诊断、补全、悬停、跳到定义、语义高亮。
+//! 语义高亮：版本变了且没有请求在路上时问 semanticTokens/full，答复的版本对得上才用（词法高亮先顶着）。
 //! 文字一变就发 didChange（整篇）；补全按“光标前那个词的起点”缓存，起点变了再问 ZLS，答复来之前先给空的
 //!（编辑器列表开着时每帧都问来源，答复到了就出来）。改名的对话框也画在这里（当前文档的编辑器每帧都画）。
 const std = @import("std");
 const kit = @import("kit");
+const ui = @import("ui");
 const ide = @import("ide");
 const lsp = @import("lsp");
 const text_mod = @import("text.zig");
@@ -31,9 +33,14 @@ pub const Doc = struct {
     cmp_asked: ?[2]u64 = null,
     cmp_arena: std.heap.ArenaAllocator,
     cmp_items: []const CE.Completion.Item = &.{},
+    /// 语义着色：ZLS 的语义标记换成的字节范围和颜色、对应的版本；有请求在路上时不再发（打字快时不堆积）
+    sem_tokens: std.ArrayList(CE.Token) = .empty,
+    sem_version: ?u64 = null,
+    sem_pending: bool = false,
 
     fn deinit(d: *Doc, gpa: std.mem.Allocator) void {
         d.text.deinit(gpa);
+        d.sem_tokens.deinit(gpa);
         d.hover_text.deinit(gpa);
         d.hover_doc.deinit(gpa);
         d.cmp_arena.deinit();
@@ -114,6 +121,8 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         .hover = hover,
         .markers = s.markersFor(a, d.path),
         .completion = if (s.client != null) .{ .ptr = d, .source = completionSource } else null,
+        // 文字变了、新的还没回来时先显示词法的
+        .tokens = if (d.sem_version == d.version) d.sem_tokens.items else null,
     });
     d.caret = r.state.edit.caret;
     if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);
@@ -141,6 +150,10 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         }
     } else if (d.quick_doc == null) d.hover_asked = null;
     if (r.definition_at) |at| s.ask(.definition, d.path, at, d.text.items);
+    if (s.client != null and !d.sem_pending and d.sem_version != d.version) {
+        d.sem_pending = true;
+        s.ask(.semantic, d.path, 0, d.text.items);
+    }
     if (r.gutter_clicked) |line| s.toggleBreakpoint(d.path, line);
     s.renameDialog(g, d);
 }
@@ -178,6 +191,50 @@ pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Valu
         @memmove(l.items[0..trimmed.len], trimmed);
         l.shrinkRetainingCapacity(trimmed.len);
     }
+}
+
+/// 语义标记的答复（请求时的版本还是现在的才收）：按 ZLS 的类型和修饰换成颜色令牌、行列换成字节偏移
+pub fn takeSemantic(d: *Doc, c: *const lsp.Client, version: u64, result: std.json.Value) void {
+    if (version != d.version) return;
+    const gpa = d.state.gpa;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const tokens = c.semanticTokens(arena.allocator(), result);
+    const doc_mask = c.modifierMask("documentation");
+    d.sem_tokens.clearRetainingCapacity();
+    // 行首偏移按顺序往下找（标记是按位置排好的）
+    const t = d.text.items;
+    var line: u32 = 0;
+    var line_start: usize = 0;
+    for (tokens) |tk| {
+        while (line < tk.line) : (line += 1) {
+            line_start = (std.mem.findScalarPos(u8, t, line_start, '\n') orelse break) + 1;
+        }
+        if (line != tk.line) break;
+        const color = colorOf(tk.kind, tk.modifiers & doc_mask != 0) orelse continue;
+        const start = @min(line_start + tk.character, t.len);
+        const end = @min(start + tk.length, t.len);
+        if (end > start) d.sem_tokens.append(gpa, .{ .start = @intCast(start), .end = @intCast(end), .color = color }) catch return;
+    }
+    d.sem_version = version;
+}
+
+/// ZLS 的语义标记类型 → 颜色令牌（对照 IDEA 配色方案的 DEFAULT_* 类别）；不着色的是 null（沿用词法的）
+fn colorOf(kind: []const u8, documentation: bool) ?ui.Color {
+    const Pair = struct { []const u8, ui.Color };
+    const table = [_]Pair{
+        .{ "namespace", .code_namespace },  .{ "type", .code_type },           .{ "class", .code_type },
+        .{ "enum", .code_type },            .{ "interface", .code_type },      .{ "struct", .code_type },
+        .{ "typeParameter", .code_type },   .{ "parameter", .code_parameter }, .{ "variable", .code_local },
+        .{ "property", .code_field },       .{ "enumMember", .code_enum_member }, .{ "errorTag", .code_enum_member },
+        .{ "function", .code_function },    .{ "method", .code_function },     .{ "builtin", .code_builtin },
+        .{ "macro", .code_builtin },        .{ "decorator", .code_builtin },   .{ "keyword", .code_keyword },
+        .{ "keywordLiteral", .code_constant }, .{ "string", .code_string },    .{ "escapeSequence", .code_escape },
+        .{ "number", .code_number },        .{ "operator", .code_operator },   .{ "label", .code_label },
+    };
+    if (std.mem.eql(u8, kind, "comment")) return if (documentation) .code_doc_comment else .code_comment;
+    for (table) |p| if (std.mem.eql(u8, kind, p[0])) return p[1];
+    return null;
 }
 
 /// 补全的答复：CompletionList 或数组；种类按 LSP 的 CompletionItemKind
