@@ -226,7 +226,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .hover_band = .{ .layout = .{ .position = .absolute }, .look = .{ .background = .fill }, .a11y = .{ .hidden = .on } },
         .bar = .{ .layout = .{ .position = .absolute }, .a11y = .{ .role = .image } },
         .target_line = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xs, .sides = .top, .dashed = .on } }, .a11y = .{ .hidden = .on } },
-        .target_label = .{ .layout = .{ .position = .absolute }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on } },
+        // 目标线、事件、圈出的值的文字描一圈表面色（同对面 chartSvgStyles.halo：stroke 3、圆角），压在线上也看得清
+        .target_label = .{ .layout = .{ .position = .absolute }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on }, .raw = .{ .text_halo_px = 3 } },
         .band = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .event_line = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
         .mark = .{ .layout = .{ .position = .absolute }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
@@ -861,6 +862,7 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
         lab.raw.height_px = null;
         if (horizontal) lab.raw.translate_pct = .{ -100, -100 };
         if (an.color) |c| lab.look.foreground = c;
+        lab.raw.text_halo_px = 3;
         _ = g.core.key(0xE7E1_0000 + @as(u64, k));
         el.leafWith(.annotation_label, an.label, &lab);
     }
@@ -895,6 +897,7 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
             .middle => -50,
         }, -100 };
         lab.look.foreground = .text;
+        lab.raw.text_halo_px = 3;
         _ = g.core.key(0x3A2D_0000 + @as(u64, k));
         el.leafWith(.annotation_label, an.label, &lab);
     };

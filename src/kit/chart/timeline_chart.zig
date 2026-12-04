@@ -106,7 +106,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .tick = .{ .layout = .{ .position = .absolute }, .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .a11y = .{ .hidden = .on } },
         .segment = .{ .layout = .{ .position = .absolute }, .look = .{ .radius = .{ .all = .full } }, .input = .{ .cursor = .default }, .a11y = .{ .role = .image } },
         .marker_line = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xxs, .sides = .left, .dashed = .on } }, .a11y = .{ .hidden = .on } },
-        .marker_label = .{ .layout = .{ .position = .absolute }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
+        // 竖线的文字描一圈表面色（同对面的 halo），压在条上也看得清
+        .marker_label = .{ .layout = .{ .position = .absolute }, .text = .{ .size = .xs, .wrap = .off, .line_height = .tight }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on }, .raw = .{ .text_halo_px = 3 } },
     },
 };
 
