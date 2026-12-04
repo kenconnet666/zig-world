@@ -82,6 +82,8 @@ pub fn Driver(comptime Row: type, comptime key_field: std.meta.FieldEnum(Row)) t
         columns: table.Columns(Row) = .{},
         row_height: f32 = 0,
         viewport: f32 = 0,
+        /// 变高行（有折行的列）时表体的行高索引：键盘移到看不见的行时按它滚（否则按 row_height 算）
+        measured: ?*@import("virtual_list.zig").MeasuredState = null,
         seen_editor: bool = false,
 
         pub fn keyOf(r: *const Row) Key {
@@ -132,6 +134,11 @@ pub fn Driver(comptime Row: type, comptime key_field: std.meta.FieldEnum(Row)) t
             const at: usize = @intCast(i);
             const raw = if (d.order) |order| order[at] else at;
             d.state.pending_focus = .{ .key = hashKey(keyOf(&d.rows[raw])), .column = @intCast(j), .frame = g.core.frame_index };
+            if (d.measured) |ms| {
+                _ = ms.scrollToKey(ms.sizes.keyAt(at), .nearest);
+                g.core.wakeAt(g.input().time);
+                return true;
+            }
             const scale = g.core.media.scale;
             const offset = g.core.scrollOffset(d.body)[1] / scale;
             const top = @as(f32, @floatFromInt(at)) * d.row_height;

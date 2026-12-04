@@ -125,7 +125,24 @@ pub const MeasuredState = struct {
         return .{ .key = s.sizes.keyAt(i), .index = i, .within = offset - s.sizes.offset(i) };
     }
 
-    fn reconcile(s: *MeasuredState, core: *ui.Core, id: u64, viewport: f64, scale: f32, axis: u1) f64 {
+    /// 记下这一帧建的一行（原数据键、行节点）：下一帧开头按它上一帧排出来的高量一次；还没量过时醒一帧补上
+    pub fn watch(s: *MeasuredState, core: *ui.Core, index: usize, id: u64) void {
+        s.watched.append(core.gpa, .{ .key = s.sizes.keyAt(index), .id = id }) catch @panic("OOM");
+        if (!s.sizes.isMeasured(index)) core.wakeAt(core.input.time);
+    }
+
+    /// 从 offset 开始、viewport 长的可见区要建的行（前后各多 overscan 行），stop 不包含在内
+    pub fn window(s: *const MeasuredState, offset: f64, viewport: f64, overscan: usize) struct { start: usize, stop: usize } {
+        const count_ = s.sizes.count();
+        const start = s.sizes.indexAt(offset) -| overscan;
+        const bottom = offset + viewport;
+        const last = s.sizes.indexAt(bottom);
+        return .{ .start = start, .stop = @min(count_, (last + @intFromBool(last < count_ and s.sizes.offset(last) < bottom)) +| overscan) };
+    }
+
+    /// 每帧建行之前调：按上一帧的排版补上可见行的高，重排、改高度、缩放变了时保持首行不动，处理 scrollToKey；
+    /// 返回这一帧的滚动位置（逻辑像素）。id 是滚动容器
+    pub fn reconcile(s: *MeasuredState, core: *ui.Core, id: u64, viewport: f64, scale: f32, axis: u1) f64 {
         const rect = core.lastRect(id);
         const current = @as(f64, core.scrollOffset(id)[axis]) / scale;
         const scale_changed = s.scale > 0 and s.scale != scale;
@@ -211,10 +228,7 @@ pub const VirtualList = struct {
         var div: ui.KitDiv = if (list.measured == null) sized(list.axis, list.row_height) else .{};
         div.a11y = .{ .position_in_set = @intCast(@min(i + 1, std.math.maxInt(i32))), .size_of_set = @intCast(@min(list.count, std.math.maxInt(i32))) };
         const el = list.el.childWith(.row, "", &div);
-        if (list.measured) |s| {
-            s.watched.append(el.core.gpa, .{ .key = key, .id = el.id() }) catch @panic("OOM");
-            if (!s.sizes.isMeasured(i)) el.core.wakeAt(el.core.input.time);
-        }
+        if (list.measured) |s| s.watch(el.core, i, el.id());
         return .{ .index = i, .key = key, .el = el };
     }
 
@@ -276,12 +290,9 @@ fn open(g: *Gui, label: []const u8, count: usize, measured: ?*MeasuredState, o: 
     const overscan = m.overscan orelse 4;
     if (measured) |s| {
         const offset = s.reconcile(&g.core, el.id(), viewport, scale, axis);
-        const start = s.sizes.indexAt(offset) -| overscan;
-        const bottom = offset + viewport;
-        const last = s.sizes.indexAt(bottom);
-        const stop = @min(count, (last + @intFromBool(last < count and s.sizes.offset(last) < bottom)) +| overscan);
-        if (start > 0) el.leafWith(.spacer_before, "", &sized(axis, @floatCast(s.sizes.offset(start))));
-        return .{ .el = el, .next_index = start, .end_index = stop, .count = count, .row_height = s.sizes.estimate, .measured = s, .viewport = viewport, .axis = axis };
+        const w = s.window(offset, viewport, overscan);
+        if (w.start > 0) el.leafWith(.spacer_before, "", &sized(axis, @floatCast(s.sizes.offset(w.start))));
+        return .{ .el = el, .next_index = w.start, .end_index = w.stop, .count = count, .row_height = s.sizes.estimate, .measured = s, .viewport = viewport, .axis = axis };
     }
     const range = fixedRange(count, row_height, viewport, g.core.scrollOffset(el.id())[axis] / scale, overscan);
     if (range.start > 0) el.leafWith(.spacer_before, "", &sized(axis, @as(f32, @floatFromInt(range.start)) * row_height));

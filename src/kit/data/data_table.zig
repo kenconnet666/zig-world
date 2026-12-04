@@ -146,7 +146,10 @@ pub fn columnAlign(comptime T: type, col: Column) ui.TextAlign {
 fn columnSize(comptime T: type, col: Column) ui.KitDiv {
     var d: ui.KitDiv = .{ .layout = .{ .min_width = .none, .overflow = .clip } };
     d.text.@"align" = columnAlign(T, col);
-    if (!col.nowrap) d.text.wrap = .on;
+    if (!col.nowrap) {
+        d.text.wrap = .on;
+        d.text.truncate = .off;
+    }
     d.raw.min_width_px = col.min_width_px;
     if (col.max_width_px) |max| d.raw.max_width_px = @max(max, col.min_width_px orelse 0);
     if (col.width_px) |width| {
@@ -200,7 +203,7 @@ pub fn Table(comptime Row: type) type {
             .resizable = "列标题的结束边可以拖动或用左右键调宽，双击恢复列定义",
             .column_widths = "按字段保存用户调整后的逻辑像素宽度；不传时由组件保存",
             .density = "密度：compact 紧凑（字号小一档）、standard 标准（默认）、comfortable 宽松；定表头的上下内边距和默认行高",
-            .row_height = "定高虚拟行的逻辑像素高度；默认按密度：紧凑 27、标准 36、宽松 43（一行文字加上下内边距和底线）",
+            .row_height = "定高虚拟行的逻辑像素高度；默认按密度：紧凑 27、标准 36、宽松 43（一行文字加上下内边距和底线）。有列写了 nowrap = false 时行高按内容（至少这么高），表体按量出来的行高虚拟化",
             .viewport = "表体最大可见高度，逻辑像素，默认 560",
             .data_version = "当行数据变化时递增的版本；给出后相同版本跳过排序字段扫描，省略时自动识别原地修改",
             .active = "主从视图里正在看的一行（rows 里的下标）：整行品牌色浅底、起始边一条竖线、读屏念当前项；点一行就把它设成这一行（打开详情抽屉），只是鼠标的捷径：行里要有键盘能到的入口",
@@ -368,14 +371,51 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
     if (!editable) @import("../layout/scroll_area.zig").keyboardScroll(g, body, 1);
     const scale = g.core.media.scale;
     const visible = if (g.core.lastRect(body.id())) |r| r[3] / scale else viewport;
+    // 有折行的列（nowrap = false）时行高按内容：行至少默认行高，表体按量出来的行高虚拟化（同 VirtualList 的变高行，键是 rows 里的下标，
+    // 排序、筛选后量过的高照旧用）；都不折行时定高，按下标直接算可见区
+    var variable = false;
+    inline for (@typeInfo(F).@"enum".field_names) |name| if (@field(columns, name)) |col| {
+        if (!col.nowrap) variable = true;
+    };
+    const VL = @import("virtual_list.zig");
+    const measured: ?*VL.MeasuredState = if (variable) blk: {
+        const ms = g.state(VL.MeasuredState, body.id() ^ 0x7A21_0000, .{});
+        const sig = g.state(u64, body.id() ^ 0x7A22_0000, 0);
+        var h = std.hash.Wyhash.init(rows.len);
+        if (order) |indices| h.update(std.mem.sliceAsBytes(indices));
+        const now = h.final() | 1;
+        if (now != sig.* or ms.count() != row_count) {
+            const keys = g.core.arena().alloc(u64, row_count) catch @panic("OOM");
+            for (keys, 0..) |*k, i| k.* = if (order) |indices| indices[i] else i;
+            ms.replace(g.core.gpa, keys, row_height) catch @panic("OOM");
+            sig.* = now;
+        }
+        break :blk ms;
+    } else null;
     if (editable) {
         edit.body = body.id();
         edit.order = order;
         edit.row_height = row_height;
         edit.viewport = visible;
+        edit.measured = measured;
     }
-    const range = @import("virtual_list.zig").fixedRange(row_count, row_height, visible, g.core.scrollOffset(body.id())[1] / scale, 2);
-    if (range.start > 0) body.leafWith(.spacer_before, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(range.start)) } });
+    const Range = struct { start: usize, stop: usize };
+    const range: Range = if (measured) |ms| win: {
+        const w = ms.window(ms.reconcile(&g.core, body.id(), visible, scale, 1), visible, 2);
+        break :win .{ .start = w.start, .stop = w.stop };
+    } else fixed: {
+        const w = VL.fixedRange(row_count, row_height, visible, g.core.scrollOffset(body.id())[1] / scale, 2);
+        break :fixed .{ .start = w.start, .stop = w.stop };
+    };
+    const before: f32 = if (measured) |ms| @floatCast(ms.sizes.offset(range.start)) else row_height * @as(f32, @floatFromInt(range.start));
+    if (range.start > 0) body.leafWith(.spacer_before, "", &.{ .raw = .{ .height_px = before } });
+    // 变高行的格子上下留内边距（一行字时刚好是默认行高），折成几行时不贴边
+    // 同对面 densityStyles（紧凑 xs、标准 sm、宽松 md）
+    const cell_pad: ui.Space = switch (density) {
+        .compact => .xs,
+        .standard => .sm,
+        .comfortable => .md,
+    };
     for (range.start..range.stop) |i| {
         const index = if (order) |indices| indices[i] else @as(u32, @intCast(i));
         const r = &rows[index];
@@ -387,7 +427,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         const is_active = if (m.active) |act| act.* != null and act.*.? == index else false;
         var row_div: ui.KitDiv = .{
             .layout = .{ .shrink = .off },
-            .raw = .{ .height_px = row_height },
+            .raw = if (measured != null) .{ .min_height_px = row_height } else .{ .height_px = row_height },
             .a11y = .{ .position_in_set = @intCast(@min(i +| 2, std.math.maxInt(i32))), .size_of_set = logical_rows },
         };
         // 行的色调：整行浅色底、悬停深一档（同对面 dataTableRowToneStyles）
@@ -408,6 +448,7 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
         }
         const row = body.childWith(.row, "", &row_div);
         defer row.close();
+        if (measured) |ms| ms.watch(&g.core, i, row.id());
         if (m.active) |act| if (g.input().clicked == row.id()) {
             act.* = index;
             g.core.wakeAt(g.input().time);
@@ -421,10 +462,13 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
                 _ = g.key(@backingInt(@field(F, name)));
                 const shown = displayText(g, @field(r, name), col);
                 if (editable) {
-                    edit.cell(g, row, r, i, @field(F, name), col, shown, columnSize(@FieldType(Row, name), col));
+                    var box = columnSize(@FieldType(Row, name), col);
+                    if (measured != null) box.layout.padding.y = cell_pad;
+                    edit.cell(g, row, r, i, @field(F, name), col, shown, box);
                 } else if (m.render_cell) |draw| {
                     // 格子变成容器（读屏名称仍是显示文字），里面放调用方的内容；没画就放文字
                     var box = columnSize(@FieldType(Row, name), col);
+                    if (measured != null) box.layout.padding.y = cell_pad;
                     box.layout.direction = .row;
                     box.layout.align_items = .center;
                     box.layout.gap = .xs;
@@ -437,12 +481,17 @@ fn render(g: *Gui, comptime Row: type, label: []const u8, rows: []const Row, o: 
                     const cell = row.childWith(.cell, shown, &box);
                     defer cell.close();
                     if (!draw(g, r, @field(F, name))) cell.leaf(.cell_text, shown);
-                } else row.leafWith(.cell, shown, &columnSize(@FieldType(Row, name), col));
+                } else {
+                    var box = columnSize(@FieldType(Row, name), col);
+                    if (measured != null) box.layout.padding.y = cell_pad;
+                    row.leafWith(.cell, shown, &box);
+                }
             }
         }
     }
     if (editable) edit.finish(g, body.index);
-    if (range.stop < row_count) body.leafWith(.spacer_after, "", &.{ .raw = .{ .height_px = row_height * @as(f32, @floatFromInt(row_count - range.stop)) } });
+    const after: f32 = if (measured) |ms| @floatCast(ms.sizes.offset(row_count) - ms.sizes.offset(range.stop)) else row_height * @as(f32, @floatFromInt(row_count - range.stop));
+    if (range.stop < row_count) body.leafWith(.spacer_after, "", &.{ .raw = .{ .height_px = after } });
     return el.response();
 }
 
@@ -511,6 +560,40 @@ test "数据表自定义单元格：render_cell 给状态列画徽标，其余�
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "badge", .part = "root", .text = "已完成" }));
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "data_table", .part = "cell_text", .text = "7" }));
     try t.expectEqual(@as(usize, 1), h.count(.{ .component = "data_table", .part = "cell", .text = "已完成" }));
+}
+
+test "数据表变高行：有折行的列时行高按内容（至少默认行高），表体按量出来的高虚拟化；排序后量过的高跟着行" {
+    const kit = @import("../root.zig");
+    const R = struct { id: u32, note: []const u8 };
+    const long = "这是一段很长的备注，会折成好几行：供应商要求先付三成定金，剩下的到货验收后一周内结清，发票随货。";
+    var data: [200]R = undefined;
+    for (&data, 0..) |*r, i| r.* = .{ .id = @intCast(i), .note = if (i % 10 == 3) long else "短" };
+    const D = struct {
+        rows: []const R,
+        sort: kit.data_table.Sort(R) = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.dataTable(R, "备注", d.rows, .{ .columns = .{ .id = .{ .title = "编号", .width_px = 80, .sortable = true }, .note = .{ .title = "备注", .nowrap = false } }, .sort = &d.sort, .viewport = 300 });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .rows = &data };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 360, .height = 400 });
+    for (0..4) |_| try h.frame();
+    const rows = try h.all(.{ .component = "data_table", .part = "row" });
+    // 第 4 行（id 3）折成几行、比默认行高高；短的仍是 36
+    const testing = std.testing;
+    try testing.expectApproxEqAbs(@as(f32, 36), rows[0].box.h, 0.5);
+    const tall = rows[3].box.h;
+    try testing.expect(tall > 60);
+    // 不是全部建出来：可见区 300 加前后各 2 行
+    try testing.expect(rows.len < 20);
+    // 按编号降序：id 193 在第 7 行，量过的高跟着它走（新量之前按估计，量完跟内容一致）
+    d.sort = .{ .by = .id, .descending = true };
+    for (0..4) |_| try h.frame();
+    const sorted = try h.all(.{ .component = "data_table", .part = "row" });
+    try testing.expectApproxEqAbs(tall, sorted[6].box.h, 0.5);
+    try testing.expectApproxEqAbs(@as(f32, 36), sorted[5].box.h, 0.5);
 }
 
 test "数据表行色调：row_tone 给整行着浅色底、悬停深一档" {
