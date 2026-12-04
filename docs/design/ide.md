@@ -73,16 +73,23 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 - [x] `rpc`（子进程 + Content-Length 分帧）、`lsp`（Client + kernel 插件 Servers），接本机 ZLS 的测试通过。
 - [x] CodeEditor 的 diagnostics / hover / definition_at / markers / gutter_clicked / fill。
 - [x] Zig 插件：诊断、补全、悬停、跳转、大纲、引用、改名、格式化、断点标记、构建面板（zig build + 编译错误跳转）。
-- [ ] 调试（自己定的做法，照 mat 的 src/debug 踩过的坑）：
+- [x] 调试（自己定的做法，照 mat 的 src/debug 踩过的坑）：
   - 传输走 TCP：`codelldb.exe --port N`（Windows 上被调试的程序继承 CodeLLDB 的标准输出，走 stdio 会和 DAP 混在一起）；
-    rpc 加一个套接字的传输（同样的 Content-Length 分帧），适配器的标准输出就是程序的输出（进调试控制台视图）。
+    `rpc.Transport.spawnTcp`（同样的 Content-Length 分帧），适配器的标准输出就是程序的输出（进调试控制台）。
     CodeLLDB 在 `%LOCALAPPDATA%\my-agent-tools\adapters\codelldb\extension\adapter\codelldb.exe`。
-  - 调试构建要 LLVM 后端（自带后端在 Windows 上不写调试信息），再修补 PDB（Zig 0.17 把 void 返回写成 T_NOTYPE，LLDB 认不出函数）：
-    从 mat 的 `src/debug/zig_pdb.rs` 移植成 Zig；可执行文件的路径和编译命令照 mat 的做法（`zig build <步骤> --verbose` 拿编译命令，加 `-fllvm` 重编）。
-  - 流程：initialize → launch（type lldb、program、cwd、sourceLanguages [zig]、terminal console）→ 收到 initialized 事件后
-    setBreakpoints（按文件）、configurationDone → stopped 事件后 stackTrace / scopes / variables。
-  - 界面：调用栈和变量两个视图、调试控制台（程序输出），停住的行用 CodeEditor 的 current 标记（State.stopped_at）；
-    命令 F5 开始 / 继续、F10 单步跳过、F11 单步进入、Shift+F11 跳出、Shift+F5 停止。
+  - 调试构建（`src/plugins/zig/debug_build.zig`）：自带后端在 Windows 上不写调试信息，而 zig build 没有“只打印命令不执行”的开关（跑运行步骤会把程序跑一遍），
+    所以 build.zig 给每个程序和库测试配了只编译的 `build-<名字>`（run-ide → build-ide，test-kit → build-test-kit）。
+    流程：`zig build build-<名字> --verbose` 取最后一条 `zig build-exe` / `zig test`（还原引号和八进制转义）→
+    换 `-fllvm -flld`、输出到 `.zig-cache/ide-debug/`、测试加 `--test-no-exec`，在后台重编 → 修补 PDB（`pdb.zig`，从 mat 的 zig_pdb.rs 移植：
+    Zig 0.17 把 void 返回写成 T_NOTYPE，LLDB 认不出这些函数、看不到局部变量）。
+  - DAP 客户端（`src/plugins/dap.zig`，kernel 插件 Sessions 每帧 poll）：initialize →（答复后）launch → initialized 事件时
+    按文件 setBreakpoints、configurationDone → stopped 时自己取 stackTrace、默认选第一个有源码的帧、取 scopes 和各作用域的 variables。
+    停下时取来的东西在一个 arena 里，继续运行就扔掉（代号加一，晚到的旧答复不要）。适配器反过来的请求一律答不支持。
+    launch 的 preRunCommands 导入 `lldb_zig.py`（切片、可空、错误联合、ArrayList 的显示格式，来自 mat 的 mat_zig.py）。
+  - 界面（`src/plugins/zig/debug.zig`）：左侧“调试”视图（工具条、构建步骤和程序参数、状态、调用栈、变量树），
+    底部“调试控制台”（构建过程、程序输出、停下时求值）；停住时打开源码、用 CodeEditor 的 current 标记标出当前行；
+    调试中开关断点马上发给调试器。命令同 VS Code：F5 开始 / 继续、F6 暂停、F10 / F11 / Shift+F11 单步、Shift+F5 停止。
+    zig-world 的 IDE 默认调 `build-test-rpc`（编得快），在视图里改。
 
 ## 待用户定（插件讨论时）
 

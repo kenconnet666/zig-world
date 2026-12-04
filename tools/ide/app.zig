@@ -6,11 +6,12 @@ const core = @import("core");
 const ide = @import("ide");
 
 const lsp = @import("lsp");
+const dap = @import("dap");
 const zig_plugin = @import("zig_plugin");
 const platform = @import("platform");
 
-/// 编译期插件表：登记表、两个内置插件，和用户 2026-12-04 定的 LSP 协议插件 + Zig 插件（agent、图形编辑这些和用户讨论了再加）
-const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), lsp.Plugin, zig_plugin });
+/// 编译期插件表：登记表、两个内置插件，和用户 2026-12-04 定的 LSP / DAP 协议插件 + Zig 插件（agent、图形编辑这些和用户讨论了再加）
+const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), lsp.Plugin, dap.Plugin, zig_plugin });
 
 /// 宿主每帧传进来的上下文（窗口的字段同文档站，宿主按名字填）
 pub const Ctx = struct {
@@ -46,10 +47,22 @@ pub const App = struct {
     /// 插件的状态在里面（init 拿到的是最终地址，所以放在堆上、不搬动）；第一帧启动
     kernel: ?*Kernel = null,
     shell: ?ide.Shell = null,
-    /// 找到的 zls.exe 路径（Zig 插件的配置借着它）
-    zls: ?[]u8 = null,
-    zig: ?[]u8 = null,
+    /// 找到的工具路径：zls、zig、codelldb（Zig 插件的配置借着它们）
+    tools: [3]?[]u8 = @splat(null),
 };
+
+/// %LOCALAPPDATA% 下的一个程序；不在就是 null
+fn findTool(gpa: std.mem.Allocator, local: []const u8, parts: []const []const u8) ?[]u8 {
+    var all: [8][]const u8 = undefined;
+    all[0] = local;
+    @memcpy(all[1..][0..parts.len], parts);
+    const p = std.Io.Dir.path.join(gpa, all[0 .. parts.len + 1]) catch return null;
+    std.Io.Dir.cwd().access(io(), p, .{}) catch {
+        gpa.free(p);
+        return null;
+    };
+    return p;
+}
 
 fn io() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
@@ -61,20 +74,22 @@ pub fn update(app: *App, ctx: *Ctx) void {
     const k = app.kernel orelse blk: {
         const k = gpa.create(Kernel) catch return;
         k.* = .init(gpa);
-        // 语言服务器的消息到了叫醒睡着的界面；ZLS 在 %LOCALAPPDATA%\zls\0.17.0（和 Zig 0.17.1 配套）
+        // 语言服务器、调试适配器的消息到了叫醒睡着的界面
         lsp.Plugin.wake = platform.wake;
+        dap.Plugin.wake = platform.wake;
+        // ZLS 在 %LOCALAPPDATA%\zls\0.17.0（和 Zig 0.17.1 配套），zig.exe 在 %LOCALAPPDATA%\zig\0.17.1（不在 PATH 里），
+        // CodeLLDB 用 my-agent-tools 装的（scripts/adapters.ps1）
+        const cfg = k.pluginConfig(zig_plugin);
+        cfg.debug_step = "build-test-rpc";
         if (ctx.environ) |env| if (env.get("LOCALAPPDATA")) |local| {
-            const zls = std.Io.Dir.path.join(gpa, &.{ local, "zls", "0.17.0", "zls.exe" }) catch null;
-            if (zls) |p| if (std.Io.Dir.cwd().access(io(), p, .{})) |_| {
-                app.zls = p;
-                k.pluginConfig(zig_plugin).zls = p;
-            } else |_| gpa.free(p);
-            // zig.exe 在 %LOCALAPPDATA%\zig\0.17.1（这台机器上不在 PATH 里）
-            const zig = std.Io.Dir.path.join(gpa, &.{ local, "zig", "0.17.1", "zig.exe" }) catch null;
-            if (zig) |p| if (std.Io.Dir.cwd().access(io(), p, .{})) |_| {
-                app.zig = p;
-                k.pluginConfig(zig_plugin).zig = p;
-            } else |_| gpa.free(p);
+            app.tools = .{
+                findTool(gpa, local, &.{ "zls", "0.17.0", "zls.exe" }),
+                findTool(gpa, local, &.{ "zig", "0.17.1", "zig.exe" }),
+                findTool(gpa, local, &.{ "my-agent-tools", "adapters", "codelldb", "extension", "adapter", "codelldb.exe" }),
+            };
+            cfg.zls = app.tools[0] orelse "";
+            cfg.zig = app.tools[1] orelse "";
+            cfg.codelldb = app.tools[2] orelse "";
         };
         k.start();
         app.kernel = k;
@@ -132,7 +147,6 @@ pub fn deinit(app: *App, ctx: *Ctx) void {
     if (app.shell) |*s| if (k.kernel.service(ide.Registry)) |reg| s.deinit(reg);
     k.deinit();
     ctx.ui.gpa().destroy(k);
-    if (app.zls) |p| ctx.ui.gpa().free(p);
-    if (app.zig) |p| ctx.ui.gpa().free(p);
+    for (app.tools) |t| if (t) |p| ctx.ui.gpa().free(p);
     app.* = .{};
 }

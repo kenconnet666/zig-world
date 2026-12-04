@@ -11,10 +11,12 @@ const lsp = @import("lsp");
 const editor = @import("editor.zig");
 const text_mod = @import("text.zig");
 const build_task = @import("build_task.zig");
+const dap = @import("dap");
+const debug_mod = @import("debug.zig");
 const CE = kit.code_editor;
 
 pub const name = "zig";
-pub const inject = .{ ide.Registry, lsp.Servers };
+pub const inject = .{ ide.Registry, lsp.Servers, dap.Sessions };
 
 pub const Config = struct {
     /// zls.exe 的路径（宿主按 %LOCALAPPDATA%\zls\0.17.0 填）；空的就没有语言功能，只是普通编辑
@@ -23,6 +25,10 @@ pub const Config = struct {
     zig: []const u8 = "",
     /// 构建命令跑的步骤（`zig build <步骤>`）；空的是默认步骤
     build_step: []const u8 = "",
+    /// codelldb.exe 的路径（宿主按 %LOCALAPPDATA%\my-agent-tools\adapters\codelldb 填）；空的就不能调试
+    codelldb: []const u8 = "",
+    /// 调试时编译的步骤（只编译不运行的 build-<名字>），“调试”视图里还能改
+    debug_step: []const u8 = "",
 };
 
 const Symbol = struct { name: []const u8, detail: []const u8, line: u32, col: u32, depth: u32 };
@@ -58,6 +64,10 @@ pub const State = struct {
     zig: []const u8 = "zig",
     build_step: []const u8 = "",
     build_started: f64 = 0,
+    /// 调试（debug.zig）
+    debug: debug_mod.Debug,
+    /// 叫醒界面的函数（后台构建有输出时）
+    wake: ?*const fn () void = null,
 
     pub const Breakpoint = struct { path: []const u8, line: u32 };
 
@@ -193,8 +203,9 @@ pub const State = struct {
         std.Io.Dir.cwd().writeFile(io, .{ .sub_path = abs, .data = text.items }) catch {};
     }
 
-    /// 开关一个断点
+    /// 开关一个断点（在调试就告诉调试器）
     pub fn toggleBreakpoint(s: *State, path: []const u8, line: u32) void {
+        defer s.debug.syncBreakpoints(s, path);
         for (s.breakpoints.items, 0..) |b, i| if (b.line == line and std.mem.eql(u8, b.path, path)) {
             s.gpa.free(b.path);
             _ = s.breakpoints.orderedRemove(i);
@@ -257,6 +268,34 @@ pub const State = struct {
             break :blk null;
         };
         s.reg.revealView("zig.build");
+    }
+
+    fn cmdDebugStart(s: *State, _: void) void {
+        s.debug.start(s);
+    }
+    fn cmdDebugStop(s: *State, _: void) void {
+        s.debug.stop(s);
+    }
+    fn cmdDebugPause(s: *State, _: void) void {
+        s.debug.pause();
+    }
+    fn cmdStepOver(s: *State, _: void) void {
+        s.debug.step(.next);
+    }
+    fn cmdStepIn(s: *State, _: void) void {
+        s.debug.step(.stepIn);
+    }
+    fn cmdStepOut(s: *State, _: void) void {
+        s.debug.step(.stepOut);
+    }
+    fn tickDebug(s: *State, _: void) void {
+        s.debug.tick(s);
+    }
+    fn drawDebug(s: *State, g: *kit.Gui) void {
+        s.debug.drawPanel(s, g);
+    }
+    fn drawConsole(s: *State, g: *kit.Gui) void {
+        s.debug.drawConsole(s, g);
     }
 
     fn cmdRestart(s: *State, _: void) void {
@@ -412,7 +451,10 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .root = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", gpa),
         .outline_arena = .init(gpa),
         .refs_arena = .init(gpa),
+        .debug = .{ .sessions = ctx.get(dap.Sessions), .codelldb = config.codelldb },
+        .wake = lsp.Plugin.wake,
     };
+    try self.debug.target.appendSlice(gpa, config.debug_step);
     self.startServer();
     const reg = self.reg;
     try reg.addEditor(ctx.scope, .{ .id = "zig", .extensions = &.{ "zig", "zon" }, .ctx = self, .open = editor.open, .draw = editor.draw, .close = editor.close, .contents = editor.contents });
@@ -425,10 +467,24 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.restart", .label = "重启 ZLS", .group = "Zig" }, .run = .of(self, State.cmdRestart) });
     try reg.addView(ctx.scope, .{ .id = "zig.build", .title = "构建", .location = .bottom, .icon = &kit.lucide.hammer, .draw = .of(self, State.drawBuild) });
     try reg.addCommand(ctx.scope, .{ .command = .{ .id = "zig.build", .label = "构建", .icon = &kit.lucide.hammer, .hotkey = .parse("Ctrl+Shift+B"), .group = "Zig", .in_inputs = true }, .run = .of(self, State.cmdBuild) });
+    // 调试
+    try reg.addView(ctx.scope, .{ .id = "zig.debug", .title = "调试", .icon = &kit.lucide.bug, .draw = .of(self, State.drawDebug) });
+    try reg.addView(ctx.scope, .{ .id = "zig.console", .title = "调试控制台", .location = .bottom, .icon = &kit.lucide.square_terminal, .draw = .of(self, State.drawConsole) });
+    try reg.addTick(ctx.scope, .{ .id = "zig.debug", .run = .of(self, State.tickDebug) });
+    const Cmd = struct { id: []const u8, label: []const u8, key: []const u8, run: fn (*State, void) void };
+    inline for ([_]Cmd{
+        .{ .id = "zig.debug.start", .label = "开始调试 / 继续", .key = "F5", .run = State.cmdDebugStart },
+        .{ .id = "zig.debug.stop", .label = "停止调试", .key = "Shift+F5", .run = State.cmdDebugStop },
+        .{ .id = "zig.debug.pause", .label = "暂停", .key = "F6", .run = State.cmdDebugPause },
+        .{ .id = "zig.debug.next", .label = "单步跳过", .key = "F10", .run = State.cmdStepOver },
+        .{ .id = "zig.debug.stepIn", .label = "单步进入", .key = "F11", .run = State.cmdStepIn },
+        .{ .id = "zig.debug.stepOut", .label = "单步跳出", .key = "Shift+F11", .run = State.cmdStepOut },
+    }) |c| try reg.addCommand(ctx.scope, .{ .command = .{ .id = c.id, .label = c.label, .hotkey = .parse(c.key), .group = "调试", .in_inputs = true }, .run = .of(self, c.run) });
 }
 
 pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     self.stopServer();
+    self.debug.deinit(self.gpa);
     if (self.task) |t| t.deinit();
     self.docs.deinit(self.gpa);
     self.outline_arena.deinit();
@@ -444,4 +500,5 @@ test {
     _ = build_task;
     _ = @import("pdb.zig");
     _ = @import("debug_build.zig");
+    _ = debug_mod;
 }

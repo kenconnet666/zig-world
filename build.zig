@@ -146,10 +146,11 @@ pub fn build(b: *std.Build) void {
     const rpc = c.lib("rpc", "src/plugins/rpc.zig", &.{}, "只跑消息传输的测试").module;
     // lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）
     const lsp = c.lib("lsp", "src/plugins/lsp.zig", &.{ imp("rpc", rpc), imp("ide", ide), imp("core", core) }, "只跑 LSP 客户端的测试").module;
-    // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化）
-    const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("lsp", lsp), imp("core", core) }, "只跑 Zig 插件的测试").module;
+    const dap = c.lib("dap", "src/plugins/dap.zig", &.{ imp("rpc", rpc), imp("ide", ide), imp("core", core) }, "只跑 DAP 客户端的测试（接 CodeLLDB 真调一次）").module;
+    // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化、构建、接 CodeLLDB 调试）
+    const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("rpc", rpc), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
-    _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("zig_plugin", zig_plugin) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
+    _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
     _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});

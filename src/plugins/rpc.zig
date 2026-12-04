@@ -47,6 +47,11 @@ fn framed(gpa: Allocator, body: []const u8) Allocator.Error![]u8 {
     return gpa.print("Content-Length: {d}\r\n\r\n{s}", .{ body.len, body });
 }
 
+/// 子进程继承本进程的环境变量：给 `std.Io.Threaded.init(gpa, .{ .environ = rpc.inherited_environ })`。
+/// Threaded 默认的 environ 是空的，起的子进程没有任何环境变量（实测 CodeLLDB 因此起不来套接字：Windows 的套接字要 SystemRoot）。
+/// Windows 上直接用进程的环境块；别的平台要从 main 的 `init.minimal.environ` 传进来（还没做，只实现这台机器）。
+pub const inherited_environ: std.process.Environ = if (@import("builtin").os.tag == .windows) .{ .block = .global } else .empty;
+
 pub const Options = struct {
     /// 子进程的工作目录；null 是继承
     cwd: ?[]const u8 = null,
@@ -68,12 +73,14 @@ pub const Transport = struct {
     stream: ?std.Io.net.Stream = null,
     output: std.ArrayList(u8) = .empty,
     output_reader: ?std.Thread = null,
+    /// 子进程的标准输出读到头了（TCP 模式下说明子进程退了）
+    output_reader_done: std.atomic.Value(bool) = .init(false),
 
     /// 起子进程和读输出的线程（标准错误不要：ZLS 把日志写在那里）
     pub fn spawn(gpa: Allocator, argv: []const []const u8, o: Options) !*Transport {
         const t = try gpa.create(Transport);
         errdefer gpa.destroy(t);
-        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{}), .child = undefined, .reader = undefined, .notify = o.notify };
+        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = inherited_environ }), .child = undefined, .reader = undefined, .notify = o.notify };
         errdefer t.threaded.deinit();
         const io = t.threaded.io();
         t.child = try std.process.spawn(io, .{
@@ -89,11 +96,11 @@ pub const Transport = struct {
     }
 
     /// 起一个经 TCP 说话的适配器（CodeLLDB 的 `--port N`：Windows 上被调试的程序继承它的标准输出，走 stdio 会和消息混在一起）：
-    /// 找一个空闲端口、起进程（argv 后面接 port_flag 和端口号）、连上（最多等 10 秒）
+    /// 找一个空闲端口、起进程（argv 后面接 port_flag 和端口号）、连上（最多等 10 秒；子进程退了就不等）
     pub fn spawnTcp(gpa: Allocator, argv: []const []const u8, port_flag: []const u8, o: Options) !*Transport {
         const t = try gpa.create(Transport);
         errdefer gpa.destroy(t);
-        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{}), .child = undefined, .reader = undefined, .notify = o.notify };
+        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = inherited_environ }), .child = undefined, .reader = undefined, .notify = o.notify };
         errdefer t.threaded.deinit();
         const io = t.threaded.io();
         // 空闲端口：绑定 0 号、读出系统给的端口、关掉
@@ -111,11 +118,19 @@ pub const Transport = struct {
         t.child = try std.process.spawn(io, .{ .argv = full, .cwd = if (o.cwd) |p| .{ .path = p } else .inherit, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
         errdefer t.child.kill(io);
         t.output_reader = try std.Thread.spawn(.{}, outputLoop, .{t});
+        // 连不上：先杀子进程（可以重复杀），它的管道关了读线程才会退
+        errdefer {
+            t.child.kill(io);
+            t.output_reader.?.join();
+            t.output.deinit(gpa);
+        }
         const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-        var tries: u32 = 0;
-        t.stream = while (true) : (tries += 1) {
+        // 按时间等：Windows 上连一个没人听的本机端口要重试大约 2 秒才报拒绝
+        const t0 = std.Io.Clock.awake.now(io);
+        t.stream = while (true) {
             break addr.connect(io, .{ .mode = .stream }) catch |err| {
-                if (tries >= 100) return err;
+                if (t.output_reader_done.load(.acquire)) return error.ProcessExited;
+                if (t0.untilNow(io, .awake).nanoseconds > 10 * std.time.ns_per_s) return err;
                 try io.sleep(.fromMilliseconds(100), .awake);
                 continue;
             };
@@ -136,6 +151,7 @@ pub const Transport = struct {
             t.lock.unlock(io);
             if (t.notify) |f| f();
         }
+        t.output_reader_done.store(true, .release);
     }
 
     /// TCP 模式：取走程序的输出（拷进 a）
@@ -151,9 +167,11 @@ pub const Transport = struct {
     /// 结束子进程、等读线程退出、释放没取走的消息
     pub fn deinit(t: *Transport) void {
         const io = t.threaded.io();
-        if (t.stream) |s| s.close(io);
+        // 先杀子进程：对面关了连接，读线程读到头退出，再关自己这头
+        //（反过来在读着的时候关套接字，Windows 报 CONNECTION_ABORTED，调试构建里标准库会打一大段“unexpected”）
         t.child.kill(io);
         t.reader.join();
+        if (t.stream) |s| s.close(io);
         if (t.output_reader) |r| r.join();
         t.output.deinit(t.gpa);
         for (t.inbox.items) |m| t.gpa.free(m);

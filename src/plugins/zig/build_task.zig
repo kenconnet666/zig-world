@@ -22,7 +22,7 @@ pub const Task = struct {
     pub fn start(gpa: Allocator, argv: []const []const u8, cwd: []const u8, notify: ?*const fn () void) !*Task {
         const t = try gpa.create(Task);
         errdefer gpa.destroy(t);
-        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{}), .child = undefined, .readers = undefined, .notify = notify };
+        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("rpc").inherited_environ }), .child = undefined, .readers = undefined, .notify = notify };
         errdefer t.threaded.deinit();
         const io = t.threaded.io();
         t.child = try std.process.spawn(io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe });
