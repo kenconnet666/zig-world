@@ -3,6 +3,7 @@
 //! 这样的行（同 zig 编译器的格式，note 也算），构建面板点一条跳过去。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const diagnostics = @import("diagnostics.zig");
 
 pub const Task = struct {
     gpa: Allocator,
@@ -94,21 +95,14 @@ pub const Error = struct {
     pub const Kind = enum { err, note };
 };
 
-/// 从编译输出里挑出错误和 note 行（路径里有盘符的冒号，从后往前找 ": error: " / ": note: "）
+/// 从编译输出里挑出错误和 note 行（一行一条，不合并；check 那样带源码和 note 的合并见 diagnostics.parse）
 pub fn errors(a: Allocator, log: []const u8) []const Error {
     var out: std.ArrayList(Error) = .empty;
     var lines = std.mem.splitScalar(u8, log, '\n');
     while (lines.next()) |raw| {
-        const line = std.mem.trimEnd(u8, raw, "\r");
-        const kind: Error.Kind, const mark = if (std.mem.find(u8, line, ": error: ")) |i| .{ .err, i } else if (std.mem.find(u8, line, ": note: ")) |i| .{ .note, i } else continue;
-        const head = line[0..mark];
-        // 路径:行:列
-        const c2 = std.mem.findScalarLast(u8, head, ':') orelse continue;
-        const c1 = std.mem.findScalarLast(u8, head[0..c2], ':') orelse continue;
-        const ln = std.fmt.parseInt(u32, head[c1 + 1 .. c2], 10) catch continue;
-        const col = std.fmt.parseInt(u32, head[c2 + 1 ..], 10) catch continue;
-        const msg_start = mark + (if (kind == .err) ": error: ".len else ": note: ".len);
-        out.append(a, .{ .path = std.mem.trim(u8, head[0..c1], " "), .line = ln, .col = col, .kind = kind, .message = line[msg_start..] }) catch break;
+        const p = diagnostics.parseLine(raw) orelse continue;
+        if (p.level == .warning) continue;
+        out.append(a, .{ .path = p.path, .line = p.line, .col = p.col, .kind = if (p.level == .note) .note else .err, .message = p.message }) catch break;
     }
     return out.items;
 }

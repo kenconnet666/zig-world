@@ -1,0 +1,325 @@
+//! check：类型检查与编译诊断（同 Rust 版 mat 的 check.rs）。Rust 跑 `cargo check` / `cargo clippy`（JSON 输出），
+//! TypeScript 跑 TS 7 的 `tsc --noEmit`（tsc.zig），Zig 跑 `zig build`（诊断解析在 zig_toolchain.diagnostics）。
+//! 结果按文件分组，每条一行（位置、级别、代码、消息）加出错的那行源码和 help，比原样的编译器输出省很多 token。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Value = std.json.Value;
+const tool = @import("../tool.zig");
+const procs = @import("../shell/procs.zig");
+const toolchain = @import("zig_toolchain");
+const tsc = @import("tsc.zig");
+
+pub const Args = struct {
+    lang: ?[]const u8 = null,
+    path: ?[]const u8 = null,
+    command: ?[]const u8 = null,
+    warnings: bool = true,
+    limit: u32 = 60,
+    all: bool = false,
+
+    pub const docs = .{
+        .lang = "\"rust\", \"ts\" or \"zig\". Default: inferred from the directory (Cargo.toml → rust, build.zig → zig, tsconfig.json → ts).",
+        .path = "Directory to check (relative to the project root). Default: project root.",
+        .command = "Rust: cargo subcommand and arguments, e.g. \"check\", \"clippy\", \"check --all-targets\", \"clippy -p foo\". Default \"check --all-targets\".\n" ++
+            "TS: tsconfig path (relative to `path`). Default: tsconfig.json.\n" ++
+            "Zig: zig arguments, e.g. \"build test\", \"build run-sketch\", \"build-exe src/main.zig -fno-emit-bin\", \"ast-check src/a.zig\". " ++
+            "Default \"build check\" when build.zig has a check step (the ZLS build-on-save convention: compile without emitting binaries), else \"build test\" when it has a test step, else \"build\". Uses the zig version build.zig.zon asks for.",
+        .warnings = "Include warnings. Default true.",
+        .limit = "Max diagnostics to list. Default 60.",
+        .all = "TS monorepo: check every package's tsconfig under `path` (pnpm-workspace.yaml / package.json workspaces and each package's typecheck script; skipping node_modules), in parallel, and merge the results.",
+    };
+};
+
+pub const definition = tool.define(.{
+    .name = "check",
+    .title = "类型检查",
+    .description = "Type-check / compile and list diagnostics compactly, grouped by file with the offending source line: Rust (cargo check/clippy), TypeScript 7 (tsc --noEmit, or a whole monorepo with all: true), Zig (zig build check/test).",
+    .read_only = true,
+}, Args, call);
+
+/// 一条诊断（各语言的解析结果统一成这个）
+pub const Diag = struct {
+    file: []const u8,
+    line: u32,
+    col: u32,
+    /// "error"、"warning"（tsc 还有 "message"）
+    level: []const u8,
+    code: []const u8 = "",
+    message: []const u8,
+    source: ?[]const u8 = null,
+    notes: []const []const u8 = &.{},
+
+    fn isError(d: Diag) bool {
+        return std.mem.eql(u8, d.level, "error");
+    }
+};
+
+/// 一种语言跑完的结果：标题（命令和版本）和诊断
+pub const Checked = struct { title: []const u8, diags: []Diag };
+
+const Lang = enum { rust, ts, zig };
+
+fn exists(io: std.Io, dir: []const u8, name: []const u8, a: Allocator) bool {
+    const p = std.Io.Dir.path.join(a, &.{ dir, name }) catch return false;
+    _ = std.Io.Dir.cwd().statFile(io, p, .{}) catch return false;
+    return true;
+}
+
+fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
+    const a = ctx.arena;
+    const dir = if (args.path) |p| try ctx.ws.resolve(a, p) else ctx.ws.root;
+    const st = std.Io.Dir.cwd().statFile(ctx.io, dir, .{}) catch return ctx.fail("不是目录：{s}", .{dir});
+    if (st.kind != .directory) return ctx.fail("不是目录：{s}", .{dir});
+    const lang: Lang = if (args.lang) |l| blk: {
+        if (eqlAny(l, &.{ "rust", "rs", "cargo" })) break :blk .rust;
+        if (eqlAny(l, &.{ "ts", "typescript", "tsc" })) break :blk .ts;
+        if (eqlAny(l, &.{"zig"})) break :blk .zig;
+        return ctx.fail("不认识的 lang：{s}（rust、ts 或 zig）", .{l});
+    } else if (exists(ctx.io, dir, "Cargo.toml", a)) .rust else if (exists(ctx.io, dir, "build.zig", a)) .zig else if (exists(ctx.io, dir, "tsconfig.json", a) or args.all) .ts else return ctx.fail("{s} 里没有 Cargo.toml、build.zig 或 tsconfig.json：给 lang 或 path", .{ctx.ws.show(a, dir)});
+
+    const t0 = std.Io.Clock.awake.now(ctx.io);
+    const checked = switch (lang) {
+        .rust => try cargo(ctx, dir, args.command),
+        .zig => try zig(ctx, dir, args.command),
+        .ts => if (args.all) try tsc.all(ctx, dir) else try tsc.one(ctx, dir, args.command orelse "tsconfig.json"),
+    };
+    const secs = @as(f64, @floatFromInt(t0.untilNow(ctx.io, .awake).nanoseconds)) / std.time.ns_per_s;
+    return report(ctx, dir, checked, args, secs);
+}
+
+fn eqlAny(s: []const u8, names: []const []const u8) bool {
+    for (names) |n| if (std.mem.eql(u8, s, n)) return true;
+    return false;
+}
+
+const Shown = struct { d: Diag, file: []const u8 };
+
+fn shownLess(_: void, x: Shown, y: Shown) bool {
+    if (x.d.isError() != y.d.isError()) return x.d.isError();
+    switch (std.mem.order(u8, x.file, y.file)) {
+        .lt => return true,
+        .gt => return false,
+        .eq => return if (x.d.line != y.d.line) x.d.line < y.d.line else x.d.col < y.d.col,
+    }
+}
+
+/// 结果文字：总数和用时，错误排前面、同一文件放一起
+fn report(ctx: *tool.Ctx, dir: []const u8, checked: Checked, args: Args, secs: f64) ![]const u8 {
+    const a = ctx.arena;
+    var errors: usize = 0;
+    var warns: usize = 0;
+    var list: std.ArrayList(Shown) = .empty;
+    for (checked.diags) |d| {
+        if (d.isError()) errors += 1 else if (std.mem.eql(u8, d.level, "warning")) warns += 1;
+        if (!args.warnings and !d.isError()) continue;
+        try list.append(a, .{ .d = d, .file = showFile(ctx, dir, d.file) });
+    }
+    std.mem.sort(Shown, list.items, {}, shownLess);
+    var out: std.ArrayList(u8) = .empty;
+    const summary = if (errors + warns == 0) "没有问题" else try a.print("{d} 个错误、{d} 个警告", .{ errors, warns });
+    try out.print(a, "{s}：{s}（{d:.1} 秒）\n", .{ checked.title, summary, secs });
+    const shown = list.items[0..@min(list.items.len, args.limit)];
+    for (shown, 0..) |s, i| {
+        const prev = if (i > 0) shown[i - 1] else null;
+        if (prev == null or prev.?.d.isError() != s.d.isError() or !std.mem.eql(u8, prev.?.file, s.file)) try out.print(a, "{s}\n", .{s.file});
+        const code = if (s.d.code.len == 0) "" else try a.print("[{s}]", .{s.d.code});
+        try out.print(a, "  {d}:{d} {s}{s} {s}\n", .{ s.d.line, s.d.col, s.d.level, code, s.d.message });
+        if (s.d.source) |src| try out.print(a, "      │ {s}\n", .{std.mem.trimEnd(u8, src, " \t\r")});
+        for (s.d.notes) |n| try out.print(a, "      {s}\n", .{n});
+    }
+    if (list.items.len > args.limit) try out.print(a, "… 还有 {d} 条没列（limit 调大，或 warnings: false 只看错误）\n", .{list.items.len - args.limit});
+    return out.items;
+}
+
+/// 诊断里的路径：在项目根目录下的写相对它；查的是别处时写相对被查的目录，不写长长的绝对路径
+pub fn showFile(ctx: *tool.Ctx, dir: []const u8, file: []const u8) []const u8 {
+    const a = ctx.arena;
+    const abs = std.Io.Dir.path.resolveAlloc(a, &.{ dir, file }) catch return file;
+    if (relUnder(ctx.ws.root, abs) == null) {
+        if (relUnder(dir, abs)) |rel| if (rel.len > 0) {
+            const out = a.dupe(u8, rel) catch return rel;
+            std.mem.replaceScalar(u8, out, '\\', '/');
+            return out;
+        };
+    }
+    return ctx.ws.show(a, abs);
+}
+
+/// p 在 dir 下时返回相对的部分（不分大小写、/ 和 \ 一样）
+fn relUnder(dir: []const u8, p: []const u8) ?[]const u8 {
+    const d = std.mem.trimEnd(u8, dir, "\\/");
+    if (p.len < d.len) return null;
+    for (d, p[0..d.len]) |x, y| {
+        const nx = if (x == '/') '\\' else std.ascii.toLower(x);
+        const ny = if (y == '/') '\\' else std.ascii.toLower(y);
+        if (nx != ny) return null;
+    }
+    if (p.len == d.len) return "";
+    if (p[d.len] != '\\' and p[d.len] != '/') return null;
+    return p[d.len + 1 ..];
+}
+
+/// 起不来、或失败却没有诊断时的报错：最后 40 行
+fn tail(a: Allocator, lines: []const []const u8) []const u8 {
+    const from = lines.len -| 40;
+    return std.mem.join(a, "\n", lines[from..]) catch "";
+}
+
+// ───────────── Rust ─────────────
+
+/// 把 cargo 自己的参数加进命令：有 `--` 时插在它前面（`--` 后面的交给 rustc / clippy-driver / 测试程序）
+fn insertCargoFlag(a: Allocator, args: []const []const u8, flag: []const u8) Allocator.Error![]const []const u8 {
+    var at = args.len;
+    for (args, 0..) |x, i| if (std.mem.eql(u8, x, "--")) {
+        at = i;
+        break;
+    };
+    return std.mem.concat(a, []const u8, &.{ args[0..at], &.{flag}, args[at..] });
+}
+
+fn field(v: Value, key: []const u8) Value {
+    return switch (v) {
+        .object => |o| o.get(key) orelse .null,
+        else => .null,
+    };
+}
+
+fn str(v: Value) ?[]const u8 {
+    return switch (v) {
+        .string => |s| s,
+        else => null,
+    };
+}
+
+fn int(v: Value) u32 {
+    return switch (v) {
+        .integer => |i| std.math.cast(u32, i) orelse 0,
+        else => 0,
+    };
+}
+
+fn items(v: Value) []const Value {
+    return switch (v) {
+        .array => |l| l.items,
+        else => &.{},
+    };
+}
+
+fn cargo(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
+    const a = ctx.arena;
+    var args = try procs.splitArgs(a, command orelse "check --all-targets");
+    if (args.len > 0 and std.mem.eql(u8, args[0], "cargo")) args = args[1..];
+    if (args.len == 0) args = &.{"check"};
+    const title = try a.print("cargo {s}", .{try std.mem.join(a, " ", args)});
+    const argv = try std.mem.concat(a, []const u8, &.{ &.{"cargo"}, try insertCargoFlag(a, args, "--message-format=json") });
+    const r = procs.capture(a, ctx.io, argv, dir) catch |e| return ctx.fail("运行不了 cargo：{t}", .{e});
+    var diags: std.ArrayList(Diag) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var lines = std.mem.splitScalar(u8, r.stdout, '\n');
+    while (lines.next()) |line| {
+        const msg = std.json.parseFromSliceLeaky(Value, a, line, .{}) catch continue;
+        if (!std.mem.eql(u8, str(field(msg, "reason")) orelse "", "compiler-message")) continue;
+        const m = field(msg, "message");
+        const level = str(field(m, "level")) orelse "";
+        if (!std.mem.eql(u8, level, "error") and !std.mem.eql(u8, level, "warning")) continue;
+        const message = str(field(m, "message")) orelse "";
+        // "N warnings emitted" 之类的汇总没有位置，跳过
+        const span = for (items(field(m, "spans"))) |s| {
+            if (field(s, "is_primary") == .bool and field(s, "is_primary").bool) break s;
+        } else continue;
+        const file = str(field(span, "file_name")) orelse "";
+        const line_no = int(field(span, "line_start"));
+        const col = int(field(span, "column_start"));
+        // 同一个文件在多个目标（lib、test）里都报一次：去重
+        const key = try a.print("{s}:{d}:{d}:{s}", .{ file, line_no, col, message });
+        if ((try seen.getOrPut(a, key)).found_existing) continue;
+        const text = items(field(span, "text"));
+        const source = if (text.len > 0) str(field(text[0], "text")) else null;
+        var notes: std.ArrayList([]const u8) = .empty;
+        if (str(field(span, "label"))) |label| if (label.len > 0) try notes.append(a, try a.print("↑ {s}", .{label}));
+        for (items(field(m, "children"))) |child| {
+            const kind = str(field(child, "level")) orelse "";
+            const t = str(field(child, "message")) orelse "";
+            if (t.len == 0 or std.mem.startsWith(u8, t, "`#[") or std.mem.find(u8, t, "on by default") != null or std.mem.startsWith(u8, t, "for further information visit")) continue;
+            const spans = items(field(child, "spans"));
+            const suggestion: ?[]const u8 = if (spans.len > 0) str(field(spans[0], "suggested_replacement")) else null;
+            if (suggestion) |s| if (s.len > 0 and s.len < 120) {
+                try notes.append(a, try a.print("{s}: {s}：`{s}`", .{ kind, t, s }));
+                if (notes.items.len >= 4) break;
+                continue;
+            };
+            try notes.append(a, try a.print("{s}: {s}", .{ kind, t }));
+            if (notes.items.len >= 4) break;
+        }
+        try diags.append(a, .{ .file = file, .line = line_no, .col = col, .level = level, .code = str(field(field(m, "code"), "code")) orelse "", .message = message, .source = source, .notes = notes.items });
+    }
+    if (diags.items.len == 0 and !r.ok) {
+        // 没有诊断却失败了（Cargo.toml 写错、依赖下载失败……）：给 cargo 自己的错误
+        var kept: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.splitScalar(u8, r.stderr, '\n');
+        while (it.next()) |l| {
+            const t = std.mem.trimStart(u8, l, " ");
+            if (std.mem.startsWith(u8, t, "Compiling") or std.mem.startsWith(u8, t, "Checking")) continue;
+            try kept.append(a, std.mem.trimEnd(u8, l, "\r"));
+        }
+        return ctx.fail("{s} 失败：\n{s}", .{ title, tail(a, kept.items) });
+    }
+    return .{ .title = title, .diags = diags.items };
+}
+
+// ───────────── Zig ─────────────
+
+/// 跑 `zig <命令>`，解析输出里的诊断。用项目 build.zig.zon 要求的那个 zig
+fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
+    const a = ctx.arena;
+    const exe = toolchain.locate.zigExe(a, ctx.io, dir) catch return ctx.fail("找不到 zig：没有 MAT_ZIG，PATH 里没有，%LOCALAPPDATA%\\zig 下也没有", .{});
+    const root = toolchain.locate.projectRoot(a, ctx.io, dir) orelse dir;
+    const default = if (toolchain.locate.hasStep(a, ctx.io, root, "check")) "build check" else if (toolchain.locate.hasStep(a, ctx.io, root, "test")) "build test" else "build";
+    var args = try procs.splitArgs(a, command orelse default);
+    if (args.len > 0 and std.mem.eql(u8, args[0], "zig")) args = args[1..];
+    if (args.len == 0) args = &.{"build"};
+    const title = try a.print("zig {s}（{s}）", .{ try std.mem.join(a, " ", args), toolchain.locate.zigVersion(a, ctx.io, exe) });
+    // 构建摘要只要一行（失败时仍会列出失败的步骤）
+    const has_summary = for (args) |x| {
+        if (std.mem.eql(u8, x, "--summary")) break true;
+    } else false;
+    const extra: []const []const u8 = if (std.mem.eql(u8, args[0], "build") and !has_summary) &.{ "--summary", "none" } else &.{};
+    const argv = try std.mem.concat(a, []const u8, &.{ &.{exe}, args, extra });
+    const r = procs.capture(a, ctx.io, argv, dir) catch |e| return ctx.fail("运行不了 {s}：{t}", .{ exe, e });
+    const text = try std.mem.concat(a, u8, &.{ r.stderr, "\n", r.stdout });
+    const parsed = try toolchain.diagnostics.parse(a, text);
+    const diags = try a.alloc(Diag, parsed.len);
+    for (parsed, diags) |p, *d| d.* = .{ .file = p.file, .line = p.line, .col = p.col, .level = @tagName(p.level), .message = p.message, .source = p.source, .notes = p.notes };
+    if (diags.len == 0 and !r.ok) return ctx.fail("{s} 失败：\n{s}", .{ title, tail(a, try toolchain.diagnostics.generalErrors(a, text)) });
+    return .{ .title = title, .diags = diags };
+}
+
+// ───────────── 测试 ─────────────
+
+const testing = std.testing;
+
+test "cargo 自己的参数插在 -- 前面" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try insertCargoFlag(a, &.{ "clippy", "--workspace", "--", "-D", "warnings" }, "--message-format=json");
+    try testing.expectEqualStrings("clippy --workspace --message-format=json -- -D warnings", try std.mem.join(a, " ", got));
+    const got2 = try insertCargoFlag(a, &.{"check"}, "--message-format=json");
+    try testing.expectEqualStrings("check --message-format=json", try std.mem.join(a, " ", got2));
+}
+
+test "check：真跑 zig ast-check，按文件分组、带源码行" {
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.write("build.zig", "");
+    try f.write("bad.zig", "pub fn main() void {\n    const x = 1;\n}\n");
+    const out = call(&f.ctx, .{ .lang = "zig", .command = "ast-check bad.zig" }) catch |e| {
+        if (std.mem.find(u8, f.ctx.message, "找不到 zig") != null) return error.SkipZigTest;
+        std.debug.print("{s}\n", .{f.ctx.message});
+        return e;
+    };
+    try testing.expect(std.mem.find(u8, out, "1 个错误、0 个警告") != null);
+    try testing.expect(std.mem.find(u8, out, "bad.zig\n  2:11 error unused local constant") != null);
+    try testing.expect(std.mem.find(u8, out, "│     const x = 1;") != null);
+}

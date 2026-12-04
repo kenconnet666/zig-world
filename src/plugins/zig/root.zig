@@ -20,9 +20,9 @@ pub const name = "zig";
 pub const inject = .{ ide.Registry, lsp.Servers, dap.Sessions };
 
 pub const Config = struct {
-    /// zls.exe 的路径（宿主按 %LOCALAPPDATA%\zls\0.17.0 填）；空的就没有语言功能，只是普通编辑
+    /// zls.exe 的路径（宿主用 zig_toolchain.locate 找和 zig 配套的）；空的就没有语言功能，只是普通编辑
     zls: []const u8 = "",
-    /// zig.exe 的路径（宿主按 %LOCALAPPDATA%\zig\0.17.1 填）；空的就用 PATH 里的 zig
+    /// zig.exe 的路径（宿主用 zig_toolchain.locate 按项目要求的版本找）；空的就用 PATH 里的 zig
     zig: []const u8 = "",
     /// 构建命令跑的步骤（`zig build <步骤>`）；空的是默认步骤
     build_step: []const u8 = "",

@@ -8,6 +8,7 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const dap = @import("dap");
 const zig_plugin = @import("zig_plugin");
+const locate = @import("zig_toolchain").locate;
 const git_plugin = @import("git_plugin");
 const platform = @import("platform");
 
@@ -106,14 +107,20 @@ pub fn update(app: *App, ctx: *Ctx) void {
         lsp.Plugin.wake = platform.wake;
         dap.Plugin.wake = platform.wake;
         git_plugin.wake = platform.wake;
-        // ZLS 在 %LOCALAPPDATA%\zls\0.17.0（和 Zig 0.17.1 配套），zig.exe 在 %LOCALAPPDATA%\zig\0.17.1（不在 PATH 里），
+        // zig 按工作目录的 build.zig.zon 要求的版本找、zls 找和它配套的（zig_toolchain.locate，和 mat 的 check 一样），
         // CodeLLDB 用 my-agent-tools 装的（scripts/adapters.ps1）
         const cfg = k.pluginConfig(zig_plugin);
         cfg.debug_step = "build-test-rpc";
         if (ctx.environ) |env| if (env.get("LOCALAPPDATA")) |local| {
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const cwd = std.Io.Dir.cwd().realPathFileAlloc(io(), ".", a) catch ".";
+            const zig = locate.zigExe(a, io(), cwd) catch null;
+            const zls = if (zig) |z| (locate.zlsExe(a, io(), z) catch null) else null;
             app.tools = .{
-                findTool(gpa, local, &.{ "zls", "0.17.0", "zls.exe" }),
-                findTool(gpa, local, &.{ "zig", "0.17.1", "zig.exe" }),
+                if (zls) |z| gpa.dupe(u8, z.path) catch null else null,
+                if (zig) |z| gpa.dupe(u8, z) catch null else null,
                 findTool(gpa, local, &.{ "my-agent-tools", "adapters", "codelldb", "extension", "adapter", "codelldb.exe" }),
             };
             cfg.zls = app.tools[0] orelse "";

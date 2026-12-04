@@ -16,6 +16,9 @@ pub const health = @import("files/health.zig");
 pub const duplicates = @import("files/duplicates.zig");
 pub const pwsh = @import("shell/pwsh.zig");
 pub const procs = @import("shell/procs.zig");
+pub const check = @import("check/check.zig");
+pub const tsc = @import("check/tsc.zig");
+pub const lint = @import("check/lint.zig");
 pub const ide = @import("ide.zig");
 
 /// 全部工具（tools/list 的顺序）：后面各阶段把文件、命令、检查、重构、调试的工具加进来
@@ -28,6 +31,8 @@ pub const catalog = [_]tool.Tool{
     pwsh.definition,
     procs.ports_definition,
     procs.kill_definition,
+    check.definition,
+    lint.definition,
     tasks.definition,
     worker.info_tool,
 };
@@ -53,4 +58,7 @@ test {
     _ = duplicates;
     _ = pwsh;
     _ = procs;
+    _ = check;
+    _ = tsc;
+    _ = lint;
 }

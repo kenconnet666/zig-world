@@ -56,5 +56,11 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
   - [x] `read.zig` read_many、`edit.zig` edit_many、`search.zig` search（输出格式同 Rust 版）。
     自己定的：search 先单线程、正则逐行跑；大仓库慢了再加 Rust 版的多线程和整篇预筛。read_many 的类型提示（hints）等阶段 5。
   - [x] `health.zig` file_health、`duplicates.zig` duplicates。
+- [ ] 3 命令（`src/agent/shell/`）：
+  - [x] `pwsh.zig` pwsh（常驻会话、输出折叠、后台一次性会话）、`procs.zig` ports / kill_process（还有共用的 splitArgs、capture）。
+  - [ ] term_*：VT 屏幕解析 + ConPTY。
+- [x] 4 检查（`src/agent/check/`）：`check.zig` check（cargo 的 JSON、zig、结果按文件分组）、`tsc.zig`（TS 7 的 tsc、monorepo 各包并行）、
+  `lint.zig` lint（git 里改过的文件；prettier、oxlint / eslint、cargo fmt、zig fmt --ast-check）。
+  zig 诊断的解析和找 zig / zls 放在 `zig_toolchain`（`diagnostics.zig`、`locate.zig`），IDE 的构建面板和找工具链也用它们。
 - [ ] 6 接 IDE：已有宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）
   和 mat 的客户端 `ide.zig`（发现文件、连最新的程序；`mat ide`、`mat ide_tree '{}'`）。还没并进 mat 的 MCP 工具列表。

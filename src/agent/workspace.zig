@@ -42,7 +42,7 @@ fn sameChar(x: u8, y: u8) bool {
     return nx == ny;
 }
 
-/// p 在 root 下时返回相对的邨分（Windows 的路径不分大小写、/ 和 \ 一样）
+/// p 在 root 下时返回相对的部分（Windows 的路径不分大小写、/ 和 \ 一样）
 fn under(root: []const u8, p: []const u8) ?[]const u8 {
     const r = std.mem.trimEnd(u8, root, "\\/");
     if (p.len < r.len) return null;

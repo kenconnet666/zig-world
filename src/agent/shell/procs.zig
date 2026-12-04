@@ -24,6 +24,43 @@ pub fn killTree(gpa: Allocator, io: std.Io, pid: u32) void {
     gpa.free(r.stderr);
 }
 
+/// 把一行命令参数拆成各个参数：按空白分开，双引号或单引号里的空白不分、引号本身去掉
+///（`build test "-Dtest-filter=代码 块"` → `build`、`test`、`-Dtest-filter=代码 块`）。不处理转义：给 check / debug 的命令用
+pub fn splitArgs(a: Allocator, s: []const u8) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var cur: std.ArrayList(u8) = .empty;
+    var in_arg = false;
+    var quote: ?u8 = null;
+    for (s) |c| {
+        if (quote) |q| {
+            if (c == q) quote = null else try cur.append(a, c);
+        } else if (c == '"' or c == '\'') {
+            quote = c;
+            in_arg = true;
+        } else if (std.ascii.isWhitespace(c)) {
+            if (in_arg) try out.append(a, try cur.toOwnedSlice(a));
+            in_arg = false;
+        } else {
+            try cur.append(a, c);
+            in_arg = true;
+        }
+    }
+    if (in_arg) try out.append(a, try cur.toOwnedSlice(a));
+    return out.items;
+}
+
+/// 跑完一个外部程序、收下标准输出和标准错误（在 a 里；不开控制台窗口）。起不来时返回错误
+pub const Captured = struct { ok: bool, code: ?u8, stdout: []const u8, stderr: []const u8 };
+
+pub fn capture(a: Allocator, io: std.Io, argv: []const []const u8, cwd: ?[]const u8) !Captured {
+    const r = try std.process.run(a, io, .{ .argv = argv, .cwd = if (cwd) |d| .{ .path = d } else .inherit });
+    const code: ?u8 = switch (r.term) {
+        .exited => |c| c,
+        else => null,
+    };
+    return .{ .ok = code == 0, .code = code, .stdout = r.stdout, .stderr = r.stderr };
+}
+
 fn processExists(gpa: Allocator, io: std.Io, pid: u32) bool {
     var buf: [32]u8 = undefined;
     const filter = std.mem.print(&buf, "PID eq {d}", .{pid}) catch return false;
@@ -119,4 +156,13 @@ fn kill(ctx: *tool.Ctx, args: KillArgs) ![]const u8 {
     while (processExists(ctx.gpa, ctx.io, args.pid) and t0.untilNow(ctx.io, .awake).nanoseconds < 2 * std.time.ns_per_s)
         ctx.io.sleep(.fromMilliseconds(150), .awake) catch {};
     return if (processExists(ctx.gpa, ctx.io, args.pid)) ctx.print("进程 {d} 还在（可能没有权限）", .{args.pid}) else ctx.print("已结束进程 {d} 和它的子进程", .{args.pid});
+}
+
+test "拆参数：引号里的空白不分、引号去掉，空引号是一个空参数" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "build", "test-kit", "-Dtest-filter=代码 块", "--summary", "all" }), try splitArgs(a, "build test-kit \"-Dtest-filter=代码 块\" --summary all"));
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "check", "--all-targets" }), try splitArgs(a, "  check   --all-targets "));
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "run", "--", "a b", "" }), try splitArgs(a, "run -- 'a b' \"\""));
 }

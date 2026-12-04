@@ -205,7 +205,7 @@ pub const Options = struct {
 };
 
 pub const Entry = struct {
-    /// 绝对路径（在 a 里）
+    /// 绝对路径（在 a 里，反斜杠）
     path: []const u8,
     /// 相对起点的路径，用 /
     rel: []const u8,
@@ -263,7 +263,10 @@ fn walkDir(a: Allocator, io: std.Io, root: []const u8, rel_dir: []const u8, rule
             } else false;
             if (!hit) continue;
         }
-        try out.append(a, .{ .path = try std.Io.Dir.path.join(a, &.{ root, rel }), .rel = rel });
+        // 绝对路径统一用 Windows 的反斜杠（rel 里是 /）
+        const abs = try std.Io.Dir.path.join(a, &.{ root, rel });
+        std.mem.replaceScalar(u8, abs, '/', '\\');
+        try out.append(a, .{ .path = abs, .rel = rel });
     }
 }
 
