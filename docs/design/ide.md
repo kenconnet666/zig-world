@@ -48,7 +48,8 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 - [x] `src/ide`：登记表 `ide.Registry`（命令、视图、编辑器、状态栏项；同名报错；挂在 `kernel.Scope` 上，关作用域就撤掉；
   `ide.RegistryPlugin` 是提供它的 kernel 插件）和外壳 `ide.shell`（菜单栏按 group 分菜单、活动栏、侧栏、文档标签和 dirty 圆点、
   底栏、状态栏、命令面板；内置 Ctrl+Shift+P / Ctrl+J / Ctrl+W）。`zig build test-ide`。
-- [ ] `src/host`：从 tools/demos/ui/main.zig 抽出桌面宿主，文档站改用它。
+- [x] `src/host`：从 tools/demos/ui/main.zig 抽出桌面宿主（root.zig 的 `host.run(Ui, init, options)`、input.zig 输入映射、graphics.zig 显卡对象），
+  应用模块的约定写在 root.zig 文件头；文档站的 main.zig 只剩一句 `host.run(panel, ...)`。`zig build test-host`。
 - [ ] `tools/ide`：IDE 程序（编译期插件表 + 文件树、纯文本 / 代码编辑器两个内置插件）和运行期 DLL 插件。
 
 ## 待用户定（插件讨论时）

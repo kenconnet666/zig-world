@@ -254,6 +254,19 @@ pub const Ctx = struct {
     }
 };
 
+/// 文档站自己的命令行参数（宿主逐个问）：`--page <名字>` 一开始显示哪一页，`--tip` 一直显示提示
+pub fn parseArg(ctx: *Ctx, args: anytype, i: usize) !bool {
+    if (std.mem.eql(u8, args[i], "--tip")) {
+        ctx.force_tip = true;
+        return true;
+    }
+    if (std.mem.eql(u8, args[i], "--page") and i + 1 < args.len) {
+        ctx.page = std.meta.stringToEnum(Page, args[i + 1]) orelse return error.UnknownPage;
+        return true;
+    }
+    return false;
+}
+
 /// 文档站的状态（每个字段都要有默认值：换库时新字段用默认值）
 pub const App = struct {
     /// 在导航里选过的页（没选过用 Ctx.page）
