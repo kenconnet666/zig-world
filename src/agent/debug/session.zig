@@ -7,11 +7,13 @@
 //! 消息经 TCP（rpc.Transport）。一个线程一直取各连接的消息：`initialized` 时另起线程下断点并 `configurationDone`
 //!（适配器按顺序处理请求，在取消息的线程里等就互相等死），`stopped` / `terminated` 改状态并叫醒等着的工具调用。
 //! 工具调用的请求在自己的线程里发、等答复（默认发给停着的那条连接）。
-//! 还没做的：tty 模式（程序跑在伪终端里）。
+//! tty 模式：适配器叫我们在终端里起进程（CodeLLDB 的 terminal: integrated 起 codelldb-launch，程序跑在它的控制台里；
+//! js-debug 的 Node 进程），我们放进伪终端（term 包），看屏幕、按键。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const rpc = @import("rpc");
+const term = @import("term");
 
 pub const Lang = enum {
     rust,
@@ -53,6 +55,8 @@ pub const LaunchSpec = struct {
     config: []const u8,
     exception_filters: []const []const u8 = &.{},
     breakpoints: []const FileBps = &.{},
+    /// 被调试的程序跑在伪终端里（isatty 为真），看屏幕、按键
+    tty: bool = false,
 };
 
 pub const FileBps = struct { path: []const u8, list: []const Bp };
@@ -108,6 +112,9 @@ pub const Session = struct {
     stdin_pending: std.ArrayList(u8) = .empty,
     stdin_eof: bool = false,
     stdin_closed: bool = false,
+    tty: bool = false,
+    /// tty 模式下被调试程序所在的伪终端
+    pty: ?*term.Pty = null,
 
     fn io(s: *Session) std.Io {
         return s.threaded.io();
@@ -125,6 +132,7 @@ pub const Session = struct {
         s.id = try sa.dupe(u8, id);
         s.target = try sa.dupe(u8, spec.target);
         s.exception_filters = try dupeStrings(sa, spec.exception_filters);
+        s.tty = spec.tty;
         for (spec.breakpoints) |fb| try s.breakpoints.append(sa, .{ .path = try sa.dupe(u8, fb.path), .list = try dupeBps(sa, fb.list) });
         const t = (if (spec.lang.native())
             rpc.Transport.spawnTcp(gpa, spec.adapter, "--port", .{})
@@ -161,7 +169,7 @@ pub const Session = struct {
             .pathFormat = "path",
             .supportsVariableType = true,
             .supportsVariablePaging = false,
-            .supportsRunInTerminalRequest = s.lang == .node,
+            .supportsRunInTerminalRequest = s.lang == .node or s.tty,
             .supportsStartDebuggingRequest = true,
             .supportsProgressReporting = false,
             .supportsMemoryReferences = false,
@@ -203,6 +211,7 @@ pub const Session = struct {
             s.gpa.destroy(l);
         }
         s.launched.deinit(s.gpa);
+        if (s.pty) |p| p.deinit();
         for (s.output.items) |l| s.gpa.free(l);
         s.output.deinit(s.gpa);
         s.partial.deinit(s.gpa);
@@ -230,6 +239,7 @@ pub const Session = struct {
         }
         s.lock.lockUncancelable(s.io());
         for (s.launched.items) |l| killTree(s.gpa, s.io(), l.pid);
+        if (s.pty) |p| killTree(s.gpa, s.io(), p.pid);
         const root = s.conns.items[0].t;
         s.lock.unlock(s.io());
         if (root.child.id) |h| {
@@ -448,6 +458,7 @@ pub const Session = struct {
             }
         }
         const cwd = str(get(args, "cwd"));
+        if (s.tty) return s.runInPty(a, argv.items, cwd, args);
         const opts = struct {
             fn f(av: []const []const u8, cw: ?[]const u8, em: *const std.process.Environ.Map) std.process.SpawnOptions {
                 return .{ .argv = av, .cwd = if (cw) |d| (if (d.len > 0) .{ .path = d } else .inherit) else .inherit, .environ_map = em, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe, .create_no_window = true };
@@ -466,6 +477,48 @@ pub const Session = struct {
         try s.launched.append(s.gpa, l);
         s.flushStdin() catch {};
         return l.pid;
+    }
+
+    /// tty 模式：在伪终端里起（起不来经 cmd.exe 再试）
+    fn runInPty(s: *Session, a: Allocator, argv: []const []const u8, cwd: ?[]const u8, args: Value) !u32 {
+        var env: std.ArrayList(term.pty.EnvVar) = .empty;
+        if (get(args, "env") == .object) {
+            var it = get(args, "env").object.iterator();
+            while (it.next()) |kv| try env.append(a, .{ .name = kv.key_ptr.*, .value = if (kv.value_ptr.* == .string) kv.value_ptr.string else null });
+        }
+        const cmd: term.pty.Command = .{ .argv = argv, .cwd = if (cwd) |d| (if (d.len > 0) d else null) else null, .env = env.items };
+        const p = term.Pty.spawn(s.gpa, cmd) catch blk: {
+            var via = cmd;
+            via.argv = try std.mem.concat(a, []const u8, &.{ &.{ "cmd.exe", "/d", "/s", "/c" }, argv });
+            break :blk try term.Pty.spawn(s.gpa, via);
+        };
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        s.pty = p;
+        s.flushStdin() catch {};
+        return p.pid;
+    }
+
+    /// tty 模式的屏幕快照和终端里进程的状态（在 a 里）
+    pub fn screen(s: *Session, a: Allocator) ?struct { snap: term.pty.Snapshot, status: []const u8 } {
+        s.lock.lockUncancelable(s.io());
+        const p = s.pty orelse {
+            s.lock.unlock(s.io());
+            return null;
+        };
+        s.lock.unlock(s.io());
+        const snap = p.snapshot(a, 200) catch return null;
+        const status = if (p.exitCode()) |code| a.print("进程 {d} 已退出，退出码 {d}", .{ p.pid, code }) catch "" else a.print("进程 {d}", .{p.pid}) catch "";
+        return .{ .snap = snap, .status = status };
+    }
+
+    /// 按键（tty 模式按应用光标模式发方向键）；程序还没起来时先攒着
+    pub fn press(s: *Session, a: Allocator, keys: []const []const u8) !void {
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        const app_cursor = if (s.pty) |p| p.appCursor() else false;
+        for (keys) |k| try s.stdin_pending.appendSlice(s.gpa, try term.keys.bytes(a, k, app_cursor));
+        try s.flushStdin();
     }
 
     /// 按块读而不是按行：交互程序的提示符（"请输入："）没有换行也要看得到
@@ -743,15 +796,31 @@ pub const Session = struct {
         s.lock.lockUncancelable(s.io());
         defer s.lock.unlock(s.io());
         if (s.stdin_closed or s.stdin_eof) return error.StdinClosed;
-        try s.stdin_pending.appendSlice(s.gpa, text);
-        s.stdin_eof = eof;
-        const connected = s.lang.native() or s.launched.items.len > 0;
+        if (s.tty) {
+            // 终端里按 Enter 发的是回车；eof 是 Windows 控制台的 Ctrl+Z 回车
+            var arena: std.heap.ArenaAllocator = .init(s.gpa);
+            defer arena.deinit();
+            try s.stdin_pending.appendSlice(s.gpa, try term.keys.text(arena.allocator(), text));
+            if (eof) try s.stdin_pending.appendSlice(s.gpa, "\x1a\r");
+        } else {
+            try s.stdin_pending.appendSlice(s.gpa, text);
+            s.stdin_eof = eof;
+        }
+        const connected = if (s.tty) s.pty != null else s.lang.native() or s.launched.items.len > 0;
         try s.flushStdin();
         return connected;
     }
 
     /// 把攒着的输入写给程序（在锁里）
     fn flushStdin(s: *Session) !void {
+        if (s.tty) {
+            const p = s.pty orelse return;
+            if (s.stdin_pending.items.len > 0) {
+                p.write(s.stdin_pending.items) catch return error.StdinClosed;
+                s.stdin_pending.clearRetainingCapacity();
+            }
+            return;
+        }
         const f: *?std.Io.File = if (s.lang.native()) &s.conns.items[0].t.child.stdin else if (s.launched.items.len > 0) &s.launched.items[s.launched.items.len - 1].child.stdin else return;
         const file = f.* orelse return error.StdinClosed;
         if (s.stdin_pending.items.len > 0) {

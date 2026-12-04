@@ -127,8 +127,10 @@ pub const StartArgs = struct {
     depth: u32 = 0,
     stdin: ?[]const u8 = null,
     stdin_eof: bool = false,
+    tty: bool = false,
 
     pub const docs = .{
+        .tty = "Run the program in a real pseudo terminal (isatty true): for programs that need a terminal (raw-mode key menus, password prompts, TUIs, color/progress that only shows on a TTY). Views then show the terminal screen; debug_input can press keys.",
         .program = "What to debug: a native .exe (Zig or Rust), or a .ts/.js/.mjs file (Node; TypeScript runs on Node's type stripping, source maps also work). For native code you can leave it out and give `zig` or `cargo` to build first.",
         .cargo = "Rust: build with cargo first and debug the built executable, e.g. \"build\", \"build --bin mat\", \"test --lib\". (--message-format and, for test, --no-run are added.) Default when no program is given and the directory has Cargo.toml: \"build\".",
         .zig = "Zig: build first and debug the result, e.g. \"build-exe src/main.zig\", \"test src/foo.zig\" (test binary), or \"build build-test-physics\" / \"build test-physics\" (a build step: its compile command from `--verbose` is re-run on LLVM into .zig-cache/ide-debug, so test steps are debuggable with debug info). build-exe/test are forced onto LLVM (the self-hosted backend writes no debug info on Windows). Default when no program is given and the directory has build.zig: \"build\".",
@@ -170,12 +172,14 @@ pub const InputArgs = struct {
     text: []const u8 = "",
     newline: bool = true,
     eof: bool = false,
+    keys: []const []const u8 = &.{},
     wait_ms: u64 = 3000,
     depth: u32 = 0,
     pub const docs = .{
         .text = "Text to write to the program's standard input. A newline is added unless it already ends with one or newline=false.",
         .newline = "Add a trailing newline. Default true.",
-        .eof = "Close standard input after writing (the program reads EOF).",
+        .eof = "Close standard input after writing (the program reads EOF; in tty mode this sends Ctrl+Z Enter).",
+        .keys = "Keys to press after the text (mainly for tty mode): Enter, Tab, Esc, Backspace, Space, Up/Down/Left/Right, Home/End, PageUp/PageDown, Delete, F1–F12, Ctrl+X, Alt+X.",
         .wait_ms = "How long to wait afterwards for the program to stop or exit, ms. Default 3000; the new output is shown either way.",
     };
 };
@@ -326,7 +330,8 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
             while (it.next()) |kv| try env_obj.put(a, kv.key_ptr.*, .{ .string = kv.value_ptr.* });
         }
         try config.put(a, "env", .{ .object = env_obj });
-        try config.put(a, "terminal", .{ .string = "console" });
+        // tty：CodeLLDB 叫我们在终端里起 codelldb-launch，程序跑在它的控制台（我们的伪终端）里
+        try config.put(a, "terminal", .{ .string = if (args.tty) "integrated" else "console" });
         try config.put(a, "stopOnEntry", .{ .bool = args.stop_on_entry });
     }
     return launchSession(ctx, args, cwd, lang, target, &.{codelldb}, Value{ .object = config }, &.{}, notes.items);
@@ -407,7 +412,7 @@ fn launchSession(ctx: *tool.Ctx, args: StartArgs, cwd: []const u8, lang: Lang, t
     const id = try a.print("d{d}", .{@atomicRmw(u32, &sessions.next, .Add, 1, .monotonic)});
     var why: []const u8 = "";
     const config_json = try std.json.Stringify.valueAlloc(a, Value{ .object = config }, .{});
-    const s = Session.start(ctx.gpa, id, .{ .lang = lang, .target = target, .adapter = adapter, .config = config_json, .exception_filters = exception_filters, .breakpoints = files.items }, &why, a) catch |e| return if (e == error.OutOfMemory) e else ctx.fail("{s}", .{if (why.len > 0) why else @errorName(e)});
+    const s = Session.start(ctx.gpa, id, .{ .lang = lang, .target = target, .adapter = adapter, .config = config_json, .exception_filters = exception_filters, .breakpoints = files.items, .tty = args.tty }, &why, a) catch |e| return if (e == error.OutOfMemory) e else ctx.fail("{s}", .{if (why.len > 0) why else @errorName(e)});
     {
         sessions.lock.lockUncancelable(sessions.io);
         defer sessions.lock.unlock(sessions.io);
@@ -586,10 +591,12 @@ fn input(ctx: *tool.Ctx, args: InputArgs) ![]const u8 {
     const s = ctx.service(Sessions).find(args.session) orelse return noSession(ctx, args.session);
     defer s.release();
     if (!s.alive()) return ctx.fail("会话 {s} 已经结束", .{s.id});
-    if (args.text.len == 0 and !args.eof) return ctx.fail("text、eof 都没给", .{});
+    if (args.text.len == 0 and !args.eof and args.keys.len == 0) return ctx.fail("text、keys、eof 都没给", .{});
     const text = if (args.newline and args.text.len > 0 and !std.mem.endsWith(u8, args.text, "\n")) try std.mem.concat(a, u8, &.{ args.text, "\n" }) else args.text;
     const since = s.changeCount();
-    const connected = s.writeStdin(text, args.eof) catch return ctx.fail("程序的标准输入已经关了", .{});
+    const connected = s.writeStdin(text, false) catch return ctx.fail("程序的标准输入已经关了", .{});
+    if (args.keys.len > 0) s.press(a, args.keys) catch |e| return if (e == error.UnknownKey) ctx.fail("不认识的按键（Enter、Tab、Esc、Backspace、Space、Up/Down/Left/Right、Home/End、PageUp/PageDown、Delete、F1–F12、Ctrl+X、Alt+X）", .{}) else ctx.fail("写不进程序的标准输入（程序可能已经结束）", .{});
+    if (args.eof) _ = s.writeStdin("", true) catch {};
     s.waitChange(since, args.wait_ms);
     refreshHold(ctx);
     const shown = try view_mod.view(a, ctx.io, ctx.ws, s, null, args.depth, false);
@@ -874,6 +881,42 @@ test "debug_*：Node 程序停在断点、看变量、求值、输入、结束�
     const done = try input(ctx, .{ .text = "hi", .wait_ms = 5000 });
     errdefer std.debug.print("DONE {s}\n", .{done});
     try testing.expect(std.mem.find(u8, done, "got hi") != null);
+}
+
+test "debug_*：tty 模式，Node 程序跑在伪终端里（isTTY、看屏幕、输入）" {
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const ctx = &f.ctx;
+    if (!exists(testing.io, jsDebugServer(ctx.arena) orelse "")) return error.SkipZigTest;
+    try f.write("tty.js", "console.log('tty', process.stdout.isTTY === true);\nprocess.stdin.once('data', (d) => { console.log('got', String(d).trim()); process.exit(0); });\n");
+    const out = start(ctx, .{ .program = "tty.js", .tty = true, .wait_ms = 4000 }) catch |e| {
+        std.debug.print("{s}\n", .{ctx.message});
+        return e;
+    };
+    defer _ = stop(ctx, .{ .all = true }) catch {};
+    errdefer std.debug.print("{s}\n", .{out});
+    try testing.expect(std.mem.find(u8, out, "程序的终端") != null);
+    try testing.expect(std.mem.find(u8, out, "tty true") != null);
+    const done = try input(ctx, .{ .text = "hi", .wait_ms = 5000 });
+    errdefer std.debug.print("DONE {s}\n", .{done});
+    try testing.expect(std.mem.find(u8, done, "got hi") != null);
+}
+
+test "debug_*：tty 模式，Zig 程序经 CodeLLDB 的 codelldb-launch 跑在伪终端里" {
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const ctx = &f.ctx;
+    if (!exists(testing.io, codelldbExe(ctx.arena) orelse "")) return error.SkipZigTest;
+    try f.write("hello.zig", "const std = @import(\"std\");\npub fn main(init: std.process.Init) !void {\n    try std.Io.File.stdout().writeStreamingAll(init.io, if (try std.Io.File.stdout().isTty(init.io)) \"term-yes\\n\" else \"term-no\\n\");\n}\n");
+    const out = start(ctx, .{ .zig = "build-exe hello.zig", .lang = "zig", .tty = true }) catch |e| {
+        std.debug.print("{s}\n", .{ctx.message});
+        return e;
+    };
+    defer _ = stop(ctx, .{ .all = true }) catch {};
+    errdefer std.debug.print("{s}\n", .{out});
+    try testing.expect(std.mem.find(u8, out, "term-yes") != null);
 }
 
 test "debug_*：Zig 程序停在断点、看变量、求值、单步、结束（真起 CodeLLDB）" {

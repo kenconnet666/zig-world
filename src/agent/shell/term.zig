@@ -377,7 +377,12 @@ fn render(ctx: *tool.Ctx, t: *Term, waited: ?term.pty.WaitResult) ![]const u8 {
     try out.print(a, "终端 {s} · {s} · {s} · {d}×{d}", .{ t.id, t.command, t.status(a), size.cols, size.rows });
     if (waited) |w| try out.print(a, " · {s}", .{waitedText(w)});
     try out.append(a, '\n');
-    const snap = try t.pty.snapshot(a, 200);
+    try renderScreen(a, &out, try t.pty.snapshot(a, 200));
+    return out.items;
+}
+
+/// 屏幕快照写成文字：先是滚出屏幕的新行，再是当前屏幕（带行号，▶ 标出光标那一行）。debug_* 的 tty 模式也用
+pub fn renderScreen(a: Allocator, out: *std.ArrayList(u8), snap: term.pty.Snapshot) !void {
     if (snap.scrolled.len > 0) {
         try out.print(a, "── 滚出屏幕的 {d} 行", .{snap.scrolled.len});
         if (snap.scrolled_skipped > 0) try out.print(a, "（更早的 {d} 行没给）", .{snap.scrolled_skipped});
@@ -391,7 +396,6 @@ fn render(ctx: *tool.Ctx, t: *Term, waited: ?term.pty.WaitResult) ![]const u8 {
         const line = if (i < snap.lines.len) snap.lines[i] else "";
         try out.print(a, "{s}{d:>3}│{s}\n", .{ if (i == snap.cursor.row) "▶" else " ", i + 1, line });
     }
-    return out.items;
 }
 
 /// 按 Windows 的习惯拆命令行：空白分隔，双引号括起来的算一个（里面的空白保留），反斜杠是普通字符（路径里到处都是）；

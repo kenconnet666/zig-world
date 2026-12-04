@@ -310,6 +310,12 @@ fn finishView(a: Allocator, s: *Session, out: *std.ArrayList(u8)) ![]const u8 {
     for (s.takeNotes(a)) |n| try out.print(a, "注意：{s}\n", .{n});
     const o = try s.takeOutput(a, 40);
     try pushOutput(a, out, o.lines, o.skipped);
+    if (s.screen(a)) |sc| {
+        // tty 模式：程序的输出在终端屏幕上
+        try out.print(a, "── 程序的终端（{s}）\n", .{sc.status});
+        try @import("../shell/term.zig").renderScreen(a, out, sc.snap);
+        return out.items;
+    }
     // 最后一行还没换行（多半是等输入的提示符）
     const partial = s.partialOutput(a);
     if (std.mem.trim(u8, partial, " \t\r").len > 0 and s.alive()) try out.print(a, "── 末尾没换行的输出：{s}\n", .{oneLine(a, partial, 300)});

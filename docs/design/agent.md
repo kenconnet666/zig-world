@@ -78,7 +78,8 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     滤掉 CodeLLDB 自己的日志行和 Python traceback（rpc.AdapterLogFilter）。
   - [x] debug_* 的 Node / TypeScript（js-debug：根连接 + 每个 Node 进程一条子连接，rpc.Transport.connectTcp；
     runInTerminal 的进程我们起、标准输入输出走管道，输入在进程起来前先攒着）。
-  - [ ] debug_* 的 tty 模式（程序跑在伪终端里；term 包已经有了）。
+  - [x] debug_* 的 tty 模式：适配器的 runInTerminal 放进伪终端（term 包；CodeLLDB 的 terminal: integrated 起 codelldb-launch，
+    js-debug 的 Node 进程），view 给程序的终端屏幕，debug_input 能按键。
 - [ ] 6 接 IDE：
   - [x] 宿主的控制端口（`src/host/control.zig`，读屏树 / 截图 / 点击 / 按键 / 输入 / 窗口，见 ide.md“控制端口”）和 mat 的 `ide` 工具
     （`ide.zig`：发现文件、连最新的程序；不给 tool 列出程序和工具参数，给 tool + arguments 转发；终端里 `mat ide_tree '{}'` 是简写）。
