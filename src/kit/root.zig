@@ -55,6 +55,8 @@ pub const TreeState = tree.TreeState;
 pub const TreeMoveTarget = tree.MoveTarget;
 pub const data_table = @import("data/data_table.zig");
 pub const property_grid = @import("data/property_grid.zig");
+/// 把一张表导出成 CSV（BOM、CRLF、防公式）
+pub const csv = @import("data/csv.zig");
 /// 属性面板的数据模型：字段描述、动态值、路径修改；编译期的 describe(T)
 pub const property = @import("data/property.zig");
 pub const text = @import("base/text.zig");
@@ -183,7 +185,7 @@ pub const theme_file = @import("theme_file.zig");
 pub const LoadedTheme = theme_file.LoadedTheme;
 
 /// 组件库自己的界面文字
-pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, select_create, select_create_end, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, tree_moved, tree_moved_root, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary, range_min, range_max, chart_label_separator, chart_item_separator, file_drop_hint, window_minimize, window_maximize, window_restore, theme_label, theme_system, theme_light, theme_dark, link_new_window, link_open, link_copy, tab_add, tab_list, tab_moved, tab_scroll_previous, tab_scroll_next, password_show, deadline_remaining, deadline_remaining_one, deadline_due, deadline_overdue, deadline_overdue_one, deadline_overdue_today, deadline_done, deadline_done_late, deadline_done_late_one, deadline_on, json_items, json_items_one, json_search, json_expand_all, json_collapse_all, json_copy_value, json_copy_path, json_path_hint, log_levels, log_trace, log_debug, log_info, log_warn, log_error, log_search, log_shown, log_wrap, log_copy, log_latest, log_empty, log_no_match, gradient_add_hint, gradient_stop, gradient_stop_value, gradient_stop_color, gradient_stop_offset, gradient_stop_remove, curve_key, property_mixed, property_add, property_set_value, property_default_item, property_clear, property_set_null, property_required, property_remove_item, diagram_fit, workbench_stripe_start, workbench_stripe_end, workbench_hide, workbench_options, workbench_move_to, workbench_left, workbench_left_bottom, workbench_right, workbench_right_bottom, workbench_bottom, workbench_float, workbench_dock, chart_empty, chart_zoom, chart_zoom_reset, chart_count, chart_today, chart_start, chart_end, chart_days, sparkline_summary, chart_month, chart_date, chart_duration, chart_self_time, code_expand, code_collapse, shell_navigation, shell_navigation_open, shell_sidebar_collapse, shell_sidebar_expand, shell_fullscreen_enter, shell_fullscreen_exit, form_required, nav_bar_more };
+pub const Msg = enum { close, clear, loading, expand, collapse, empty, sort_ascending, sort_descending, table_of_contents, copy, copied, show_code, hide_code, search, cancel, confirm, select_placeholder, select_no_match, select_create, select_create_end, remove, list_separator, toaster_label, number_decrement, number_increment, progress_target, drawer_resize, timeline_show_more, timeline_more_unit, timeline_show_less, timeline_details, breadcrumbs_expand, step_complete, step_current, step_upcoming, step_error, result_403_title, result_403_description, result_404_title, result_404_description, result_500_title, result_500_description, avatar_more_prefix, avatar_more_suffix, indicator_count_suffix, indicator_dot, tree_empty, tree_no_match, tree_moved, tree_moved_root, color_area, color_saturation_prefix, color_brightness_prefix, color_hue, color_alpha, color_format, color_presets, color_recent, color_pick, splitter_resize, splitter_collapse, splitter_expand, character_count, character_count_max, search_placeholder, search_empty, sortable_handle, sortable_instructions, sortable_grabbed, sortable_moved, sortable_dropped, sortable_cancelled, sortable_group_instructions, sortable_group_over, sortable_group_requested, sortable_empty_group, zoom_controls, zoom_out, zoom_in, zoom_level, zoom_fit, retry, copy_failed, pager, pager_previous, pager_next, table_invalid_value, table_filter_column, table_filter_active, table_filter_clear, table_resize_column, table_summary, range_min, range_max, chart_label_separator, chart_item_separator, file_drop_hint, window_minimize, window_maximize, window_restore, theme_label, theme_system, theme_light, theme_dark, link_new_window, link_open, link_copy, tab_add, tab_list, tab_moved, tab_scroll_previous, tab_scroll_next, password_show, deadline_remaining, deadline_remaining_one, deadline_due, deadline_overdue, deadline_overdue_one, deadline_overdue_today, deadline_done, deadline_done_late, deadline_done_late_one, deadline_on, json_items, json_items_one, json_search, json_expand_all, json_collapse_all, json_copy_value, json_copy_path, json_path_hint, log_levels, log_trace, log_debug, log_info, log_warn, log_error, log_search, log_shown, log_wrap, log_copy, log_latest, log_empty, log_no_match, gradient_add_hint, gradient_stop, gradient_stop_value, gradient_stop_color, gradient_stop_offset, gradient_stop_remove, curve_key, property_mixed, property_add, property_set_value, property_default_item, property_clear, property_set_null, property_required, property_remove_item, diagram_fit, workbench_stripe_start, workbench_stripe_end, workbench_hide, workbench_options, workbench_move_to, workbench_left, workbench_left_bottom, workbench_right, workbench_right_bottom, workbench_bottom, workbench_float, workbench_dock, chart_empty, chart_zoom, chart_zoom_reset, chart_category, chart_export, chart_export_image, chart_export_data, chart_export_name, chart_count, chart_today, chart_start, chart_end, chart_days, sparkline_summary, chart_month, chart_date, chart_duration, chart_self_time, code_expand, code_collapse, shell_navigation, shell_navigation_open, shell_sidebar_collapse, shell_sidebar_expand, shell_fullscreen_enter, shell_fullscreen_exit, form_required, nav_bar_more };
 pub const Lang = ui.Lang(Msg);
 
 pub const zh_cn: Lang = .init(.{
@@ -318,6 +320,11 @@ pub const zh_cn: Lang = .init(.{
     .chart_empty = "暂无数据",
     .chart_zoom = "显示范围",
     .chart_zoom_reset = "显示全部",
+    .chart_category = "类目",
+    .chart_export = "导出",
+    .chart_export_image = "导出图片（PNG）",
+    .chart_export_data = "导出数据（CSV）",
+    .chart_export_name = "图表",
     .chart_count = "个数",
     .chart_today = "今天",
     .chart_start = "开始",
@@ -516,6 +523,11 @@ pub const en_us: Lang = .init(.{
     .chart_empty = "No data",
     .chart_zoom = "Visible range",
     .chart_zoom_reset = "Show all",
+    .chart_category = "Category",
+    .chart_export = "Export",
+    .chart_export_image = "Export image (PNG)",
+    .chart_export_data = "Export data (CSV)",
+    .chart_export_name = "Chart",
     .chart_count = "Count",
     .chart_today = "Today",
     .chart_start = "Start",
@@ -912,6 +924,7 @@ test {
     _ = chart_frame;
     _ = xy_chart;
     _ = diagram;
+    _ = csv;
     _ = @import("chart/curve.zig");
     _ = timeline_chart;
     _ = flame_chart;

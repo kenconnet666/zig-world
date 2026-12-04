@@ -206,7 +206,14 @@ pub const Options = struct {
     /// 没有数据：绘图区显示空状态
     empty: bool = false,
     empty_text: ?[]const u8 = null,
+    /// 上方一行的结束边放导出菜单（图片 / 数据）；点了哪一项在 Frame.export_action 里，图表自己生成内容、请宿主存
+    exportable: bool = false,
+    /// 导出菜单里有没有“导出图片”（用普通节点画的都能截；留着给以后导不出图片的图表）
+    export_image: bool = true,
 };
+
+/// 导出菜单里点了哪一项
+pub const ExportAction = enum { image, data };
 
 /// 打开着的图表外层：`defer f.end()`；state 是 plot 时绘图区开着，里面用绝对定位的节点画；loading 时画骨架
 pub const Frame = struct {
@@ -217,6 +224,8 @@ pub const Frame = struct {
     tip: *TipState,
     /// 绘图区已经关上（开了下方的 footer）
     plot_closed: bool = false,
+    /// 这一帧在导出菜单里点了哪一项
+    export_action: ?ExportAction = null,
 
     /// 跟着指针的提示框：x、y 是指针在绘图区里的位置（逻辑像素），width 是绘图区的宽；放在指针右侧，过了一半放左侧。
     /// 哪一帧不再调它，提示框就保留这次的内容淡出
@@ -308,7 +317,8 @@ pub fn open(g: *Gui, label: []const u8, opts: Options, o: Props) Frame {
     const m = g.resolve(@This(), o);
     const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     el.patchRoot(&.{ .a11y = .{ .label = label, .busy = if (opts.loading) .on else .unset } });
-    if (opts.unit != null or opts.unit_end != null or opts.legend.len > 0) {
+    var export_action: ?ExportAction = null;
+    if (opts.unit != null or opts.unit_end != null or opts.legend.len > 0 or opts.exportable) {
         _ = g.core.key(0x4EAD);
         const header = el.child(.header, "");
         defer header.close();
@@ -337,6 +347,16 @@ pub fn open(g: *Gui, label: []const u8, opts: Options, o: Props) Frame {
             }
         }
         if (opts.unit_end) |u| header.leaf(.unit_end, u);
+        // 导出：结束边一个下载图标按钮（ghost、neutral、sm），菜单里是图片和数据（同对面 exportMenu）
+        if (opts.exportable) {
+            _ = g.core.key(0xE5B0);
+            const r = g.iconButton(g.t(.chart_export), &kit.lucide.download, .{ .size = .sm, .variant = .ghost, .tone = .neutral });
+            if (g.menu(r, .{})) |menu| {
+                defer menu.end();
+                if (opts.export_image and menu.item(g.t(.chart_export_image), .{ .icon = &kit.lucide.image_down })) export_action = .image;
+                if (menu.item(g.t(.chart_export_data), .{ .icon = &kit.lucide.file_spreadsheet })) export_action = .data;
+            }
+        }
     }
     _ = g.core.key(0x9107);
     const plot = el.childWith(.plot, "", &.{ .raw = .{ .height_px = opts.height_px } });
@@ -348,7 +368,7 @@ pub fn open(g: *Gui, label: []const u8, opts: Options, o: Props) Frame {
         st.close();
     }
     const tip = g.state(TipState, el.id() ^ 0x7177_0000, .{});
-    return .{ .g = g, .el = el, .plot = plot, .state = state, .tip = tip };
+    return .{ .g = g, .el = el, .plot = plot, .state = state, .tip = tip, .export_action = export_action };
 }
 
 test "图表：文字宽度估算（中文一个字号、其余 0.6）与截短；系列没写颜色时按位置取色板" {

@@ -1,5 +1,5 @@
 // 三年的月度数据：zoom 在下面放一条区间滑块，拖两端（或聚焦后用方向键）只看其中一段，“显示全部”恢复；
-// 区间由调用方存着（zoom_range），下面写出正在看哪一段
+// 区间由调用方存着（zoom_range），下面写出正在看哪一段；exportable 在右上角放导出菜单：绘图区存成 PNG，数据存成 CSV（文件名用图表的名称）
 const std = @import("std");
 const kit = @import("kit");
 pub const source = @embedFile("zoom.zig");
@@ -35,7 +35,7 @@ pub fn demo(g: *kit.Gui) void {
     _ = g.lineChart("月度订单与退货", &data.months, &.{
         .{ .label = "订单", .values = &data.orders },
         .{ .label = "退货", .values = &data.returns, .color = .danger },
-    }, .{ .unit = "单", .zoom = true, .zoom_range = &s.range });
+    }, .{ .unit = "单", .zoom = true, .zoom_range = &s.range, .exportable = true });
     const shown = if (s.range) |r| g.core.fmt("显示：{s} 到 {s}", .{ data.months[r[0]], data.months[r[1]] }) else "显示：全部 36 个月";
     _ = g.text(shown, .{ .tone = .muted, .size = .sm });
 }

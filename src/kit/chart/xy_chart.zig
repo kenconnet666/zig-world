@@ -172,6 +172,10 @@ pub const Own = struct {
     zoom: ?bool = null,
     /// 缩放的区间 [起, 止]（类目的位置，含两端，null 是全部）：调用方存着时可以记住或从外面改；不写时组件自己记
     zoom_range: ?*?[2]u32 = null,
+    /// 右上角的导出菜单：绘图区存 PNG、数据存 CSV（宿主弹另存为）
+    exportable: ?bool = null,
+    /// 导出的文件名（不含扩展名）；不写时用图表的名称
+    export_name: ?[]const u8 = null,
 };
 
 pub const docs = .{
@@ -201,6 +205,8 @@ pub const docs = .{
     .secondary_format = "第二数值轴（系列的 axis = .secondary）的格式：右侧刻度、提示框里这些系列的值；刻度和主轴对齐（同样多的格、同一组网格线）",
     .secondary_unit = "第二数值轴的单位：写在右上方，提示框里这些系列的值后面带上",
     .zoom = "缩放：绘图区下面放一条区间滑块（多于两个类目时），拖两端或聚焦后用方向键只看其中一段，“显示全部”恢复；标注、区间跟着平移，结果里的类目位置仍是全部数据里的",
+    .exportable = "右上角放导出菜单：“导出图片（PNG）”把绘图区按屏幕的物理像素画成图片，“导出数据（CSV）”是类目和各系列的值（带 BOM）；宿主弹另存为、写文件",
+    .export_name = "导出的文件名（不含扩展名），不写时用图表的名称",
     .zoom_range = "缩放的区间 [起, 止]：类目的位置，含两端，null 是全部；调用方存着时可以记住或从外面改",
 };
 
@@ -364,7 +370,11 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
         .loading = m.loading orelse false,
         .empty = categories.len == 0,
         .empty_text = m.empty_text,
+        .exportable = m.exportable orelse false,
     }, .{});
+    // 导出：数据是全部类目（不管缩放），图片在画布打开后请宿主截
+    const file_name = m.export_name orelse if (label.len > 0) label else g.t(.chart_export_name);
+    if (f.export_action == .data) g.core.requestSave(.{ .stem = file_name, .extension = "csv", .content = .{ .bytes = dataCsv(g, all_categories, all_series, m) } });
     defer f.end();
     if (f.state == .loading) {
         skeleton(g);
@@ -375,6 +385,7 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
     _ = g.core.key(0xC4A7);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     if (m.clickable orelse false) el.patchRoot(&.{ .input = .{ .cursor = .pointer } });
+    if (f.export_action == .image) g.core.requestSave(.{ .stem = file_name, .extension = "png", .content = .{ .capture = el.id() } });
     const tip: ?Tip = draw: {
     const px = g.core.media.scale;
     // 宽度按上一帧的画布（第一帧还不知道宽：不画，排完版再画一帧）
@@ -938,6 +949,29 @@ pub fn xyChart(g: *Gui, label: []const u8, all_categories: []const []const u8, a
 
 const Tip = struct { x: f32, y: f32, width: f32, title: []const u8, rows: []const frame.TipRow };
 
+/// 导出的数据（同对面图表的数据表）：表头是“类目”和各系列（有单位时“名字（单位）”），每行一个类目，值按系列的格式、不带单位，空值是“—”
+fn dataCsv(g: *Gui, categories: []const []const u8, series: []const Series, m: Props) []const u8 {
+    const a = g.core.arena();
+    const header = a.alloc([]const u8, series.len + 1) catch @panic("OOM");
+    header[0] = g.t(.chart_category);
+    for (series, header[1..]) |sr, *h| {
+        const unit = if (sr.axis == .secondary) m.secondary_unit else m.unit;
+        h.* = if (unit) |u| g.core.fmt("{s}（{s}）", .{ sr.label, u }) else sr.label;
+    }
+    const rows = a.alloc([]const []const u8, categories.len) catch @panic("OOM");
+    for (categories, rows, 0..) |c, *row, r| {
+        const cells = a.alloc([]const u8, series.len + 1) catch @panic("OOM");
+        cells[0] = c;
+        for (series, cells[1..]) |sr, *cell| {
+            var f = (if (sr.axis == .secondary) m.secondary_format else m.format) orelse number.Format{};
+            f.unit = null;
+            cell.* = if (valueAt(sr, r)) |v| number.display(a, v, f) else "—";
+        }
+        row.* = cells;
+    }
+    return kit.csv.write(a, header, rows) catch @panic("OOM");
+}
+
 /// 缩放的滑块（绘图区下面，同对面 zoomBar）：两端是类目、读屏念类目名；缩小过时旁边有“显示全部”；拖到整段时当作没缩放
 fn zoomBar(g: *Gui, f: *frame.Frame, categories: []const []const u8, range: *?[2]u32, s: *State) void {
     f.footer();
@@ -1332,6 +1366,27 @@ const TestData = struct {
         d.last = g.barChart("各项目销售额", &projects, &.{ .{ .label = "预期销售", .values = &planned }, .{ .label = "实际销售", .values = &actual } }, d.o);
     }
 };
+
+test "柱状图：导出菜单请宿主存 CSV（类目、带单位的系列名、不带单位的值）和绘图区的截图" {
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: TestData = .{ .o = .{ .unit = "万元", .exportable = true } };
+    var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 640, .height = 400 });
+    for (0..3) |_| try h.frame();
+    try h.click(.{ .component = "button", .part = "root", .text = "导出" });
+    try h.click(.{ .component = "menu", .part = "item", .text = "导出数据（CSV）" });
+    const reqs = g.core.saveRequests();
+    try testing.expectEqual(@as(usize, 1), reqs.len);
+    try testing.expectEqualStrings("各项目销售额", reqs[0].stem);
+    try testing.expectEqualStrings("csv", reqs[0].extension);
+    try testing.expect(std.mem.startsWith(u8, reqs[0].content.bytes, "\u{FEFF}类目,预期销售（万元）,实际销售（万元）\r\n项目 01,272,438.4\r\n"));
+    try h.click(.{ .component = "button", .part = "root", .text = "导出" });
+    try h.click(.{ .component = "menu", .part = "item", .text = "导出图片（PNG）" });
+    const shot = g.core.saveRequests();
+    try testing.expectEqual(@as(usize, 1), shot.len);
+    try testing.expectEqualStrings("png", shot[0].extension);
+    try testing.expectEqual((try h.get(.{ .component = "xy_chart", .part = "root" })).id(), shot[0].content.capture);
+}
 
 test "折线图：缩放只画选中的一段类目（标注跟着平移、悬停的位置是全部数据里的），滑块念类目名，“显示全部”恢复" {
     const Z = struct {
