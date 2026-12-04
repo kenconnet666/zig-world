@@ -1,0 +1,209 @@
+//! 贡献点的登记表（IDE 核心，docs/design/ide.md）：插件在 `init` 里登记命令、视图、编辑器、状态栏项，
+//! 登记挂在插件的作用域上（`core.kernel.Scope`），插件卸载、热重载换库时自动撤掉。
+//!
+//!   pub const inject = .{ide.Registry};
+//!   pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
+//!       const reg = ctx.get(ide.Registry);
+//!       try reg.addCommand(ctx.scope, .{ .command = .{ .id = "outline.refresh", .label = "刷新大纲", .group = "视图" }, .run = .of(self, refresh) });
+//!       try reg.addView(ctx.scope, .{ .id = "outline", .title = "大纲", .icon = &kit.lucide.list_tree, .draw = .of(self, drawOutline) });
+//!   }
+//!
+//! 画界面就是组件库的立即模式函数（`fn (self: *State, g: *kit.Gui) void`），状态在插件自己的 State 里。
+//! 登记的字符串、图标要活得比登记久（一般是常量或插件状态里的）。
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("kit");
+const Scope = @import("core").kernel.Scope;
+
+/// 一个带上下文的函数：插件状态的指针 + 按它的类型写的函数（`.of(self, f)` 绑上）
+pub fn Bound(comptime Args: type) type {
+    return struct {
+        ptr: *anyopaque,
+        f: *const fn (*anyopaque, Args) void,
+
+        const Self = @This();
+        pub fn of(ptr: anytype, comptime f: fn (@TypeOf(ptr), Args) void) Self {
+            const P = @TypeOf(ptr);
+            return .{ .ptr = @ptrCast(ptr), .f = struct {
+                fn call(p: *anyopaque, a: Args) void {
+                    f(@as(P, @ptrCast(@alignCast(p))), a);
+                }
+            }.call };
+        }
+        pub fn call(b: Self, a: Args) void {
+            b.f(b.ptr, a);
+        }
+    };
+}
+
+/// 画一块界面
+pub const Draw = Bound(*kit.Gui);
+/// 执行一个命令
+pub const Action = Bound(void);
+
+pub const Command = struct {
+    /// 名字、文字、图标、快捷键；`group` 是菜单栏里的菜单（“文件”“编辑”），不写的只在命令面板和快捷键里
+    command: kit.Command,
+    run: Action,
+};
+
+pub const Location = enum { left, bottom };
+
+pub const View = struct {
+    id: []const u8,
+    title: []const u8,
+    icon: *const ui.Vector = &kit.lucide.square,
+    location: Location = .left,
+    draw: Draw,
+};
+
+/// 打开的文档：编辑器的 open 交出来的状态；外壳管标签、dirty 的圆点和关闭
+pub const Document = struct {
+    path: []const u8,
+    title: []const u8,
+    editor: []const u8,
+    state: *anyopaque,
+    dirty: bool = false,
+};
+
+pub const DocDraw = Bound(struct { g: *kit.Gui, doc: *Document });
+
+pub const Editor = struct {
+    id: []const u8,
+    /// 认的扩展名（不带点）；空是什么都认（内置的纯文本编辑器），先认扩展名对得上的
+    extensions: []const []const u8 = &.{},
+    ctx: *anyopaque,
+    /// 打开：拿到路径和文件内容（宿主读的），交出文档状态
+    open: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []const u8) anyerror!*anyopaque,
+    /// 画（改了内容就设 doc.dirty）
+    draw: *const fn (ctx: *anyopaque, g: *kit.Gui, doc: *Document) void,
+    /// 关掉、释放文档状态
+    close: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void,
+
+    fn accepts(e: Editor, path: []const u8) bool {
+        const ext = std.Io.Dir.path.extension(path);
+        const bare = if (ext.len > 0) ext[1..] else ext;
+        for (e.extensions) |x| if (std.ascii.eqlIgnoreCase(x, bare)) return true;
+        return false;
+    }
+};
+
+pub const Side = enum { left, right };
+
+pub const StatusItem = struct {
+    id: []const u8,
+    side: Side = .left,
+    /// 同一边里大的靠外
+    priority: i32 = 0,
+    draw: Draw,
+};
+
+pub const Registry = struct {
+    gpa: std.mem.Allocator,
+    commands: std.ArrayList(Command) = .empty,
+    views: std.ArrayList(View) = .empty,
+    editors: std.ArrayList(Editor) = .empty,
+    status: std.ArrayList(StatusItem) = .empty,
+    /// 登记变了就加一（外壳缓存的东西按它失效）
+    revision: u64 = 0,
+
+    pub fn init(gpa: std.mem.Allocator) Registry {
+        return .{ .gpa = gpa };
+    }
+
+    pub fn deinit(r: *Registry) void {
+        r.commands.deinit(r.gpa);
+        r.views.deinit(r.gpa);
+        r.editors.deinit(r.gpa);
+        r.status.deinit(r.gpa);
+    }
+
+    const Kind = enum(u64) { command, view, editor, status };
+
+    fn hashId(id: []const u8) u64 {
+        return std.hash.Wyhash.hash(0x1DE, id);
+    }
+
+    fn listOf(r: *Registry, comptime k: Kind) switch (k) {
+        .command => *std.ArrayList(Command),
+        .view => *std.ArrayList(View),
+        .editor => *std.ArrayList(Editor),
+        .status => *std.ArrayList(StatusItem),
+    } {
+        return switch (k) {
+            .command => &r.commands,
+            .view => &r.views,
+            .editor => &r.editors,
+            .status => &r.status,
+        };
+    }
+
+    fn idOf(item: anytype) []const u8 {
+        return if (@TypeOf(item) == Command) item.command.id else item.id;
+    }
+
+    /// 登记一项；同名的报错。作用域关闭时撤掉
+    fn add(r: *Registry, comptime k: Kind, scope: *Scope, item: anytype) !void {
+        const list = r.listOf(k);
+        for (list.items) |x| if (std.mem.eql(u8, idOf(x), idOf(item))) return error.DuplicateContribution;
+        try list.append(r.gpa, item);
+        errdefer _ = list.pop();
+        try scope.effectArg("ide contribution", r, .{ @intFromEnum(k), hashId(idOf(item)) }, removeArg);
+        r.revision +%= 1;
+    }
+
+    fn removeArg(r: *Registry, arg: [2]u64) void {
+        switch (@as(Kind, @enumFromInt(arg[0]))) {
+            inline else => |k| {
+                const list = r.listOf(k);
+                for (list.items, 0..) |x, i| if (hashId(idOf(x)) == arg[1]) {
+                    _ = list.orderedRemove(i);
+                    break;
+                };
+            },
+        }
+        r.revision +%= 1;
+    }
+
+    pub fn addCommand(r: *Registry, scope: *Scope, c: Command) !void {
+        return r.add(.command, scope, c);
+    }
+    pub fn addView(r: *Registry, scope: *Scope, v: View) !void {
+        return r.add(.view, scope, v);
+    }
+    pub fn addEditor(r: *Registry, scope: *Scope, e: Editor) !void {
+        return r.add(.editor, scope, e);
+    }
+    pub fn addStatus(r: *Registry, scope: *Scope, s: StatusItem) !void {
+        return r.add(.status, scope, s);
+    }
+
+    pub fn view(r: *const Registry, id: []const u8) ?*const View {
+        for (r.views.items) |*v| if (std.mem.eql(u8, v.id, id)) return v;
+        return null;
+    }
+
+    pub fn editor(r: *const Registry, id: []const u8) ?*const Editor {
+        for (r.editors.items) |*e| if (std.mem.eql(u8, e.id, id)) return e;
+        return null;
+    }
+
+    /// 打开这个路径用哪个编辑器：扩展名对得上的先，否则是什么都认的（extensions 为空）
+    pub fn editorFor(r: *const Registry, path: []const u8) ?*const Editor {
+        for (r.editors.items) |*e| if (e.accepts(path)) return e;
+        for (r.editors.items) |*e| if (e.extensions.len == 0) return e;
+        return null;
+    }
+};
+
+/// kernel 插件：提供 Registry 服务（别的插件 `inject` 它、在 init 里登记）
+pub const Plugin = struct {
+    pub const name = "ide.registry";
+    pub const Service = Registry;
+    pub fn init(self: *Registry, ctx: @import("core").kernel.Ctx(@This()), _: struct {}) !void {
+        self.* = .init(ctx.gpa());
+    }
+    pub fn deinit(self: *Registry, _: @import("core").kernel.Ctx(@This())) void {
+        self.deinit();
+    }
+};

@@ -44,6 +44,8 @@ pub const Options = struct {
     disabled: []const []const u8 = &.{},
     /// 快捷键只在焦点在这个节点（或它的子树）里时生效（编辑器、表格的局部命令，同对面 target）；0 是整个窗口
     scope: u64 = 0,
+    /// 命令表的身份（放队列的状态按它存）：表是每帧现拼的（IDE 从插件的登记里拼）时给一个固定的数；0 是按表的地址
+    key: u64 = 0,
 };
 
 /// 跨帧：菜单项 / 按钮 / 面板放进来、还没被 ran 认走的命令（名字的散列和放进来的时刻）
@@ -131,7 +133,7 @@ pub const Commands = struct {
 };
 
 pub fn commands(g: *Gui, list: []const Command, o: Options) Commands {
-    return .{ .g = g, .list = list, .o = o, .s = g.state(State, g.core.scopeId(0xC0_77A4D) ^ @intFromPtr(list.ptr), .{}) };
+    return .{ .g = g, .list = list, .o = o, .s = g.state(State, g.core.scopeId(0xC0_77A4D) ^ (if (o.key != 0) o.key else @intFromPtr(list.ptr)), .{}) };
 }
 
 /// 工具栏里绑着命令的图标按钮：读屏名称是命令的文字，提示是“文字 快捷键”，不可用时灰掉；点了 run。

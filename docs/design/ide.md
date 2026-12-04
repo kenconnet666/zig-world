@@ -43,6 +43,14 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 用 `core.hot`（Z7）：插件是一个 DLL，导出和编译期插件同样的模块约定；开发时后台 `zig build --watch`，换库时状态按字段名搬、
 登记的贡献点重新登记。自带链接器的 DLL 只能装在固定地址（hot.md），所以同一时刻一个插件一个槽位。
 
+## 进度
+
+- [x] `src/ide`：登记表 `ide.Registry`（命令、视图、编辑器、状态栏项；同名报错；挂在 `kernel.Scope` 上，关作用域就撤掉；
+  `ide.RegistryPlugin` 是提供它的 kernel 插件）和外壳 `ide.shell`（菜单栏按 group 分菜单、活动栏、侧栏、文档标签和 dirty 圆点、
+  底栏、状态栏、命令面板；内置 Ctrl+Shift+P / Ctrl+J / Ctrl+W）。`zig build test-ide`。
+- [ ] `src/host`：从 tools/demos/ui/main.zig 抽出桌面宿主，文档站改用它。
+- [ ] `tools/ide`：IDE 程序（编译期插件表 + 文件树、纯文本 / 代码编辑器两个内置插件）和运行期 DLL 插件。
+
 ## 待用户定（插件讨论时）
 
 - agent 怎么接：IDE 自己当 MCP 服务端（agent 操作 IDE：打开文件、看界面树、跑命令，可以复用 zw 的无头能力），

@@ -1,0 +1,118 @@
+//! IDE 核心（docs/design/ide.md）：贡献点的登记表（命令、视图、编辑器、状态栏项，挂在插件作用域上）和工作台外壳。
+//! 只依赖 core（kernel）、ui、kit；不碰窗口和 GPU，可以无头测试。
+const registry = @import("registry.zig");
+const shell_mod = @import("shell.zig");
+
+pub const Registry = registry.Registry;
+/// kernel 插件：提供 Registry 服务
+pub const RegistryPlugin = registry.Plugin;
+pub const Command = registry.Command;
+pub const View = registry.View;
+pub const Editor = registry.Editor;
+pub const StatusItem = registry.StatusItem;
+pub const Document = registry.Document;
+pub const Draw = registry.Draw;
+pub const Action = registry.Action;
+pub const Bound = registry.Bound;
+pub const Shell = shell_mod.Shell;
+pub const shell = shell_mod.shell;
+
+// ───────────── 测试 ─────────────
+
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("kit");
+const Scope = @import("core").kernel.Scope;
+const testing = std.testing;
+
+/// 测试用的插件：一个命令、一个左侧视图、一个纯文本编辑器、一个状态栏项
+const Fake = struct {
+    runs: u32 = 0,
+    closed: u32 = 0,
+    const Text = struct { bytes: []u8 };
+
+    fn refresh(self: *Fake, _: void) void {
+        self.runs += 1;
+    }
+    fn outline(_: *Fake, g: *kit.Gui) void {
+        _ = g.text("大纲内容", .{});
+    }
+    fn status(_: *Fake, g: *kit.Gui) void {
+        _ = g.text("第 1 行", .{ .size = .sm });
+    }
+    fn open(_: *anyopaque, gpa: std.mem.Allocator, _: []const u8, bytes: []const u8) anyerror!*anyopaque {
+        const t = try gpa.create(Text);
+        t.* = .{ .bytes = try gpa.dupe(u8, bytes) };
+        return t;
+    }
+    fn draw(_: *anyopaque, g: *kit.Gui, doc: *Document) void {
+        const t: *Text = @ptrCast(@alignCast(doc.state));
+        _ = g.text(t.bytes, .{});
+        if (g.button("改一下", .{}).clicked) doc.dirty = true;
+    }
+    fn close(ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void {
+        const self: *Fake = @ptrCast(@alignCast(ctx));
+        self.closed += 1;
+        const t: *Text = @ptrCast(@alignCast(state));
+        gpa.free(t.bytes);
+        gpa.destroy(t);
+    }
+};
+
+test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、快捷键触发；打开的文档是标签、有改动时标题前有圆点、Ctrl+W 关掉；状态栏；插件作用域关了登记就撤掉" {
+    const gpa = testing.allocator;
+    var reg: Registry = .init(gpa);
+    defer reg.deinit();
+    var fake: Fake = .{};
+    var scope: Scope = .init(gpa, "fake");
+    defer scope.deinit();
+    try reg.addCommand(&scope, .{ .command = .{ .id = "outline.refresh", .label = "刷新大纲", .group = "大纲", .hotkey = .parse("Ctrl+R") }, .run = .of(&fake, Fake.refresh) });
+    try reg.addView(&scope, .{ .id = "outline", .title = "大纲", .icon = &kit.lucide.list_tree, .draw = .of(&fake, Fake.outline) });
+    try reg.addEditor(&scope, .{ .id = "text", .ctx = &fake, .open = Fake.open, .draw = Fake.draw, .close = Fake.close });
+    try reg.addStatus(&scope, .{ .id = "cursor", .side = .right, .draw = .of(&fake, Fake.status) });
+    try testing.expectError(error.DuplicateContribution, reg.addView(&scope, .{ .id = "outline", .title = "x", .draw = .of(&fake, Fake.outline) }));
+
+    const D = struct {
+        reg: *Registry,
+        shell: Shell,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            shell(g, d.reg, &d.shell);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .reg = &reg, .shell = .{ .gpa = gpa } };
+    defer d.shell.deinit(&reg);
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 700 });
+    try h.frame();
+    // 没有文档：空状态；状态栏有登记的项；菜单栏有“大纲”“视图”“文件”
+    _ = try h.get(.{ .component = "empty" });
+    _ = try h.get(.{ .component = "text", .text = "第 1 行" });
+    _ = try h.get(.{ .component = "button", .part = "root", .text = "大纲" });
+    _ = try h.get(.{ .component = "button", .part = "root", .text = "视图" });
+    // 活动栏：点“大纲”开侧栏，再点收起
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "text", .text = "大纲内容" }));
+    try h.click(.{ .role = .button, .text = "大纲", .nth = 1 });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "text", .text = "大纲内容" }));
+    // 快捷键
+    try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+R")} });
+    try testing.expectEqual(@as(u32, 1), fake.runs);
+    // 打开文档：标签是文件名，编辑器画内容；改了之后标题前有圆点
+    try d.shell.open(&reg, "notes/a.txt", "你好");
+    try h.frame();
+    _ = try h.get(.{ .component = "text", .text = "你好" });
+    _ = try h.get(.{ .role = .tab, .text = "a.txt" });
+    try h.click(.{ .component = "button", .part = "root", .text = "改一下" });
+    try h.frame();
+    _ = try h.get(.{ .role = .tab, .text = "● a.txt" });
+    // Ctrl+W 关掉：编辑器的 close 被调
+    try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+W")} });
+    try h.frame();
+    try testing.expectEqual(@as(u32, 1), fake.closed);
+    try testing.expectEqual(@as(usize, 0), d.shell.docs.items.len);
+    // 插件卸载：登记全部撤掉
+    scope.close();
+    try testing.expectEqual(@as(usize, 0), reg.commands.items.len + reg.views.items.len + reg.editors.items.len + reg.status.items.len);
+    try h.frame();
+}
