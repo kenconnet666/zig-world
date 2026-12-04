@@ -12,11 +12,13 @@
 //! 提示框消失时保留上一次的内容淡出（120 ms，标准缓动，同对面 fading）；减少动效时直接消失。
 //!
 //! 和 vue-tsx-pro 的不同：绘图区里是普通节点（对面是 SVG），读屏直接念各图形上的名称（对面是隐藏的数据表）；
-//! 提示框换位置时直接跳过去（对面的 transform 有 120 ms 过渡）。未做（记下）：导出菜单（PNG / CSV）。
+//! 提示框换位置时滑过去（120 ms，同对面 transform 的过渡），只是换到指针另一侧时不滑（对面连百分比的偏移一起过渡）。
+//! 未做（记下）：导出菜单（PNG / CSV）。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
 const Gui = kit.Gui;
+const tween = @import("../motion/tween.zig");
 
 pub const Part = enum {
     root,
@@ -165,6 +167,11 @@ const TipState = struct {
     has: bool = false,
     shown: bool = false,
     gone_at: ?f64 = null,
+    /// 显示中换位置时滑过去（同对面 transform 的 120 ms 过渡）
+    left: tween.State = .{},
+    top: tween.State = .{},
+    /// 上一帧放在指针左侧
+    flipped: bool = false,
 
     const Saved = struct { label: [2]usize, value: [2]usize, paint: ?Paint };
 
@@ -214,6 +221,11 @@ pub const Frame = struct {
     pub fn tooltip(f: Frame, x: f32, y: f32, width: f32, title: []const u8, rows: []const TipRow) void {
         const gpa = f.g.core.gpa;
         const s = f.tip;
+        // 新出现（不是从另一个位置换过来）：直接在指针旁边，不滑
+        if (!s.has) {
+            s.left = .{};
+            s.top = .{};
+        }
         s.buf.clearRetainingCapacity();
         s.rows.clearRetainingCapacity();
         s.title = s.put(gpa, title);
@@ -232,8 +244,15 @@ pub const Frame = struct {
         const g = f.g;
         const s = f.tip;
         const flip = s.x > s.width / 2;
+        if (flip != s.flipped) {
+            s.left = .{};
+            s.top = .{};
+            s.flipped = flip;
+        }
+        const left: f32 = @floatCast(tween.step(g, &s.left, @round(if (flip) s.x - 14 else s.x + 14), .{ .duration = tip_fade }));
+        const top: f32 = @floatCast(tween.step(g, &s.top, @round(s.y), .{ .duration = tip_fade }));
         _ = g.core.key(0x7001);
-        const box = f.el.childWith(.tooltip, "", &.{ .raw = .{ .translate_px = .{ @round(if (flip) s.x - 14 else s.x + 14), @round(s.y) }, .translate_pct = .{ if (flip) -100 else 0, -50 }, .opacity = opacity } });
+        const box = f.el.childWith(.tooltip, "", &.{ .raw = .{ .translate_px = .{ @round(left), @round(top) }, .translate_pct = .{ if (flip) -100 else 0, -50 }, .opacity = opacity } });
         defer box.close();
         const title = s.get(s.title);
         if (title.len > 0) box.leaf(.tooltip_title, title);

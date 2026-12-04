@@ -1321,18 +1321,29 @@ test "柱状图：数值轴从 0 起、扩到好看的刻度，分组的柱并�
     try testing.expectEqual(ui.Color.chart2, bars[1].node.props.look.background);
     // 悬停项目 03
     h.pointer.x, h.pointer.y = .{ bars[4].box.x + 2, bars[4].box.y + bars[4].box.h - 5 };
+    const bar2_x = bars[2].box.x; // h.all 的结果在帧 arena 里，过了几帧就不能再读
     for (0..2) |_| try h.frame();
     try testing.expectEqual(@as(?usize, 2), d.last.hovered);
     _ = try h.get(.{ .component = "xy_chart", .part = "hover_band" });
     _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "项目 03" });
     _ = try h.get(.{ .component = "chart", .part = "tooltip_value", .text = "257.4万元" });
+    // 换到项目 02：提示框从原来的位置滑过去（120 ms）
+    const tip0 = (try h.get(.{ .component = "chart", .part = "tooltip" })).box.x;
+    h.pointer.x = bar2_x + 2;
+    try h.frame();
+    try h.advance(0.04);
+    const tip1 = (try h.get(.{ .component = "chart", .part = "tooltip" })).box.x;
+    try h.advance(0.2);
+    const tip2 = (try h.get(.{ .component = "chart", .part = "tooltip" })).box.x;
+    try testing.expect(tip2 < tip1 and tip1 < tip0);
+    _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "项目 02" });
     // 移出绘图区：提示框保留上一次的内容淡出，120 ms 后没有
     h.pointer.x, h.pointer.y = .{ 630, 395 };
     try h.frame();
     try h.advance(0.06);
     const fading = try h.get(.{ .component = "chart", .part = "tooltip" });
     try testing.expect(fading.node.props.raw.opacity.? > 0 and fading.node.props.raw.opacity.? < 1);
-    _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "项目 03" });
+    _ = try h.get(.{ .component = "chart", .part = "tooltip_title", .text = "项目 02" });
     try h.advance(0.1);
     try h.frame();
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "chart", .part = "tooltip" }));
