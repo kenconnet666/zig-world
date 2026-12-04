@@ -11,8 +11,8 @@ const std = @import("std");
 pub const Graphemes = @import("text").Graphemes;
 
 /// up / down 这里不处理（多行文本框按上一帧的字符位置自己移，见 `Core.textIndexVertical`）；newline 插入换行（多行时的 Enter）
-/// undo / redo 这里不处理（组件拿自己的 History 做）
-pub const Key = enum { left, right, up, down, home, end, backspace, delete, select_all, copy, cut, paste, newline, undo, redo };
+/// undo / redo 这里不处理（组件拿自己的 History 做）；insert 是 Insert 键（文字里不做事；曲线、渐变编辑在两个点中间加一个）
+pub const Key = enum { left, right, up, down, home, end, backspace, delete, select_all, copy, cut, paste, newline, undo, redo, insert };
 
 /// 多行：输入、粘贴的换行保留（\r\n 换成 \n），newline 键插入换行；单行时去掉
 pub const Options = struct { multiline: bool = false };
@@ -203,7 +203,7 @@ pub fn applyWith(e: *Edit, gpa: std.mem.Allocator, scratch: std.mem.Allocator, b
             .newline => if (o.multiline and try insert(e, gpa, scratch, buf, "\n", true)) {
                 r.changed = true;
             },
-            .up, .down, .undo, .redo => {},
+            .up, .down, .undo, .redo, .insert => {},
         }
         if (before.caret != e.caret or before.anchor != e.anchor) r.moved = true;
     }

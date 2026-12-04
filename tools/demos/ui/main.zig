@@ -491,6 +491,16 @@ pub fn main(init: std.process.Init) !void {
                     .end => try edits.append(gpa, .{ .key = .end, .shift = k.modifiers.shift, .word = k.modifiers.ctrl }),
                     .backspace => try edits.append(gpa, .{ .key = .backspace, .word = k.modifiers.ctrl }),
                     .delete => try edits.append(gpa, .{ .key = .delete, .word = k.modifiers.ctrl }),
+                    // Ctrl+Insert 复制、Shift+Insert 粘贴（同 Windows 的输入框），单按交给组件（曲线、渐变加一个点）
+                    .insert => if (k.modifiers.ctrl) {
+                        try edits.append(gpa, .{ .key = .copy });
+                    } else if (k.modifiers.shift) {
+                        try edits.append(gpa, .{ .key = .paste });
+                        if (w.clipboardGet(gpa)) |s| {
+                            defer gpa.free(s);
+                            try pasted.appendSlice(gpa, s);
+                        } else |_| {}
+                    } else try edits.append(gpa, .{ .key = .insert }),
                     .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),
                     // 撤销 Ctrl+Z，重做 Ctrl+Y / Ctrl+Shift+Z（同 Windows 的输入框）
                     .z => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = if (k.modifiers.shift) .redo else .undo }),
