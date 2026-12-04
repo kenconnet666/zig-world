@@ -10,7 +10,13 @@ pub const inject = .{ide.Registry};
 
 pub const State = struct { reg: *ide.Registry };
 
-const Doc = struct { text: std.ArrayList(u8), lang: kit.code_editor.Lang, caret: u32 = 0 };
+const Doc = struct {
+    text: std.ArrayList(u8),
+    lang: kit.code_editor.Lang,
+    caret: u32 = 0,
+    /// Markdown 的视图（同 IDEA）：只看编辑器、左右分屏（默认）、只看预览
+    view: enum { editor, split, preview } = .split,
+};
 
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     self.* = .{ .reg = ctx.get(ide.Registry) };
@@ -62,6 +68,45 @@ fn open(_: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []const 
 fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     const self: *State = @ptrCast(@alignCast(ctx));
     const d: *Doc = @ptrCast(@alignCast(doc.state));
+    if (d.lang != .markdown) return editor(self, g, doc, d);
+    // Markdown：右上角三个按钮切换编辑器 / 分屏 / 预览（同 IDEA）
+    const col = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none } });
+    defer col.end();
+    {
+        const bar = g.flex(.{ .layout = .{ .direction = .row, .justify = .end, .gap = .xxs, .padding = .{ .x = .xs, .y = .xxs }, .shrink = .off } });
+        defer bar.end();
+        const Btn = struct { @TypeOf(d.view), []const u8, @TypeOf(&kit.lucide.code) };
+        for ([_]Btn{ .{ .editor, "只显示编辑器", &kit.lucide.code }, .{ .split, "编辑器和预览", &kit.lucide.columns_2 }, .{ .preview, "只显示预览", &kit.lucide.eye } }) |b| {
+            const on = d.view == b[0];
+            const r = g.iconButton(b[1], b[2], .{ .variant = if (on) .soft else .ghost, .tone = if (on) .accent else .neutral, .size = .sm });
+            g.tooltip(r, b[1], .{});
+            if (r.clicked) d.view = b[0];
+        }
+    }
+    const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .align_items = .stretch } });
+    defer row.end();
+    if (d.view != .preview) {
+        // 分屏时各占一半（不按内容宽分：编辑器的内容宽是最长的一行）
+        const left = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .min_height = .none }, .raw = .{ .width_pct = if (d.view == .split) 50 else null } });
+        defer left.end();
+        editor(self, g, doc, d);
+    }
+    if (d.view != .editor) {
+        const right = g.scrollArea(.{ .layout = .{ .grow = .on, .min_width = .none, .min_height = .none }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .left } }, .raw = .{ .width_pct = if (d.view == .split) 50 else null } });
+        defer right.end();
+        const pad = g.flex(.{ .layout = .{ .direction = .column, .padding = .{ .x = .lg, .y = .md } } });
+        defer pad.end();
+        // 站内链接：按文档所在的目录打开那个文件（#锚点先不管）
+        if (g.markdown(d.text.items, .{})) |target| if (target.len > 0 and target[0] != '#') {
+            const path = target[0 .. std.mem.findScalar(u8, target, '#') orelse target.len];
+            const dir = std.Io.Dir.path.dirname(doc.path) orelse "";
+            const full = if (dir.len > 0) std.Io.Dir.path.join(g.core.arena(), &.{ dir, path }) catch path else path;
+            self.reg.requestOpen(full);
+        };
+    }
+}
+
+fn editor(self: *State, g: *kit.Gui, doc: *ide.Document, d: *Doc) void {
     const r = g.codeEditor(doc.title, &d.text, .{ .lang = d.lang, .fill = true, .line_changes = self.reg.lineChanges(doc.path, d.text.items) });
     d.caret = r.state.edit.caret;
     if (r.changed) doc.dirty = true;
