@@ -15,10 +15,12 @@
 //! 外观同对面：外壳 320 高（20rem）、左右不留内边距；字号 sm、等宽、行高 1.6；内容上下各留 12px，每行左 6px、右 2px；
 //! 行号在左（注释色、右对齐、至少 20px，左 5px 右 3px），后面是折叠栏占的 0.74em；当前行和它的行号浅底（surface_alt）、行号正文色。
 //! 只读：能选中、复制，不能改；在 Field 里时沿用它的只读、不可用、出错。
+//! 括号配对（聚焦时，同对面 bracketMatching）：光标前一个（没有就后一个）字符是括号时，它和配对的那个各描一圈品牌色细框（按嵌套找、最多扫 1 万字符）。
 //!
 //! 和 vue-tsx-pro 的不同：没有 CodeMirror，编辑和高亮自己做、同步出结果；Tab 移焦点、不缩进（内核的 Tab 走焦点，
 //! 同 CodeMirror 按 Esc 之后的 tab-focus 模式）；句柄的 goTo / undo / redo 在下一帧生效（这一帧的节点借着文字）。
-//! 未做（记下）：折叠（折叠栏只占位）、括号匹配和自动闭合、自动补全、搜索面板、选中词的同名高亮、跨行选区在行尾不画换行符的底色、
+//! 和对面的不同还有：配对的括号只描框不铺底色（行是一个文字叶子，底色会盖住字）。
+//! 未做（记下）：折叠（折叠栏只占位）、括号自动闭合、自动补全、搜索面板、选中词的同名高亮、跨行选区在行尾不画换行符的底色、
 //! ↑↓ 的列按码点数算（中文占两列时会偏）、横向的滚动范围按可见行的最宽行算（只建可见行）、输入法预编辑、JSX 标签和属性的颜色。
 const std = @import("std");
 const ui = @import("ui");
@@ -40,6 +42,8 @@ pub const Part = enum {
     code,
     /// 一行代码：可编辑的文字叶子，分段上色
     line,
+    /// 光标旁的括号和它配对的那个：描一圈品牌色的框
+    bracket,
     pub const component = "code_editor";
 };
 
@@ -105,6 +109,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .number = .{ .text = .{ .@"align" = .end }, .raw = .{ .min_width_px = 20, .padding_px = .{ 0, 3, 0, 5 }, .padding_y_em = 0.05 } },
         .code = .{ .layout = .{ .direction = .column, .grow = .on, .shrink = .off } },
         .line = .{ .raw = .{ .padding_px = .{ 0, 2, 0, 6 }, .padding_y_em = 0.05 } },
+        // 配对的括号：品牌色细框（同对面 .cm-matchingBracket 的 outline）；不铺底色：行是一个文字叶子，底色会盖住字
+        .bracket = .{ .layout = .{ .position = .absolute }, .look = .{ .border = .{ .width = .xxs, .color = .accent_border } }, .input = .{ .passthrough = .on }, .a11y = .{ .hidden = .on } },
     },
     .variants = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
@@ -482,9 +488,59 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             g.core.nodes.items[g.core.nodes.items.len - 1].edit = mark;
         }
         if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
+        // 配对的括号（聚焦时，同对面）：按上一帧这两个字符的位置在代码列里描框
+        if (focused and !s.edit.hasSelection()) if (matchBracket(text.items, s.edit.caret)) |pair| if (g.core.lastRect(code.id())) |box| for (pair) |pos| {
+            const li = lineOf(starts, pos);
+            if (li < first or li >= stop) continue;
+            const line_id = s.line_ids.items[li - first];
+            const col = pos - starts[li];
+            const a0 = g.core.caretRect(line_id, col) orelse continue;
+            const a1 = g.core.caretRect(line_id, col + 1) orelse continue;
+            _ = g.core.key(0xB2AC_0000_0000 + @as(u64, pos));
+            code.leafWith(.bracket, "", &.{ .raw = .{
+                .left_pct = 0,
+                .top_pct = 0,
+                .translate_px = .{ (a0[0] - box[0]) / scale, (a0[1] - box[1]) / scale },
+                .width_px = (a1[0] - a0[0]) / scale,
+                .height_px = a0[2] / scale,
+            } });
+        };
     }
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = count, .line = caret_line + 1, .column = caret_col + 1 };
+}
+
+/// 光标旁的括号和它配对的那个（字节偏移，前小后大）：先看光标前一个字符、再看光标后的（同 CodeMirror），
+/// 按嵌套层数找配对的，最多扫 10000 个字符（同它的 maxScanDistance）；配不上的不标
+fn matchBracket(t: []const u8, caret: u32) ?[2]u32 {
+    const pairs = "()[]{}";
+    const before: ?u32 = if (caret > 0) caret - 1 else null;
+    const after: ?u32 = if (caret < t.len) caret else null;
+    for ([_]?u32{ before, after }) |at| {
+        const pos = at orelse continue;
+        const k = std.mem.findScalar(u8, pairs, t[pos]) orelse continue;
+        const open = k % 2 == 0;
+        const self = pairs[k];
+        const mate = pairs[if (open) k + 1 else k - 1];
+        var depth: usize = 0;
+        var i: usize = pos;
+        var scanned: usize = 0;
+        while (scanned < 10000) : (scanned += 1) {
+            if (open) {
+                i += 1;
+                if (i >= t.len) break;
+            } else {
+                if (i == 0) break;
+                i -= 1;
+            }
+            if (t[i] == self) depth += 1 else if (t[i] == mate) {
+                if (depth == 0) return if (open) .{ pos, @intCast(i) } else .{ @intCast(i), pos };
+                depth -= 1;
+            }
+        }
+        return null;
+    }
+    return null;
 }
 
 /// 每行开头的字节偏移（至少一行；末尾的换行后面还有一个空行）
@@ -630,6 +686,46 @@ test "代码编辑器：行号、当前行底色、按语言分段上色；只�
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try testing.expectEqualStrings("function total(items: Item[]) {\n  return 0;\n}", d.text.items);
+}
+
+test "代码编辑器：光标旁的括号和配对的那个描框（跨行、按嵌套），配不上的不标" {
+    try testing.expectEqual([2]u32{ 4, 9 }, matchBracket("f(a)(b[1])", 5).?);
+    try testing.expectEqual([2]u32{ 4, 9 }, matchBracket("f(a)(b[1])", 10).?);
+    try testing.expectEqual([2]u32{ 6, 8 }, matchBracket("f(a)(b[1])", 7).?);
+    try testing.expect(matchBracket("f(a", 2) == null);
+    try testing.expect(matchBracket("abc", 1) == null);
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            _ = g.codeEditor("代码", &d.text, .{ .height_px = 200 });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "if (x) {\n  y();\n}");
+    // 框按上一帧画出的字符位置放：要画
+    var canvas: ui.Canvas = .init(testing.allocator);
+    defer canvas.deinit();
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400, .paint = .{ .canvas = &canvas, .palette = &ui.light_palette } });
+    try h.frame();
+    // 点第一行、End：光标在 { 后面，配对的是第三行的 }
+    try h.click(.{ .component = "code_editor", .part = "line", .text = "if (x) {" });
+    try h.press(.end);
+    for (0..2) |_| try h.frame();
+    const marks = try h.all(.{ .component = "code_editor", .part = "bracket" });
+    try testing.expectEqual(@as(usize, 2), marks.len);
+    const l1 = try h.get(.{ .component = "code_editor", .part = "line", .text = "if (x) {" });
+    const l3 = try h.get(.{ .component = "code_editor", .part = "line", .text = "}" });
+    try testing.expectApproxEqAbs(l1.box.y + l1.box.h / 2, marks[0].box.y + marks[0].box.h / 2, 1);
+    try testing.expectApproxEqAbs(l3.box.y + l3.box.h / 2, marks[1].box.y + marks[1].box.h / 2, 1);
+    // 一个字符宽
+    try testing.expect(marks[0].box.w > 4 and marks[0].box.w < 12);
+    // 光标挪到没有括号的地方：不标
+    try h.press(.home);
+    for (0..2) |_| try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "bracket" }));
 }
 
 test "代码编辑器：长行横向滚动时行号栏粘在左边、代码从它下面过去；光标到行尾时横向滚过去" {
