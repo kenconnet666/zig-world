@@ -50,6 +50,8 @@ pub const Node = struct {
     text: []const u8 = "",
     /// 矢量图标（叶子节点画在内容盒里，尺寸由 layout 定）
     vector: ?*const gfx2d.Vector = null,
+    /// 任意路径（图表的折线和面积、曲线、连线）：画在内容盒里、按节点的宽高不等比（见 `Shape`）；在帧 arena 里
+    shape: ?*const Shape = null,
     /// 位图（叶子节点铺满内容盒、等比裁掉多的，同 CSS object-fit: cover；圆角跟节点）；宿主的 BitmapCache 画时上传
     bitmap: ?*const gfx2d.Bitmap = null,
     bitmap_fit: gfx2d.ImageFit = .cover,
@@ -85,6 +87,27 @@ test "字符串键：字面量与不同缓冲里的同一内容共享状态，�
 /// 文字节点上的光标和选区（字节偏移）；caret_visible 是闪烁里亮的那半（组件按时间算）。
 /// runs 给单行的可编辑文字分段上色（代码编辑器的语法高亮），按 end 递增排；行内排版容器里的多行文字不看它
 pub const EditMark = struct { caret: u32, anchor: u32, caret_visible: bool = false, runs: []const ColorRun = &.{} };
+
+/// 节点上的声明式路径（用户 2026-12-03 定：画任意路径用节点上挂的路径，不用绘制回调）。
+/// 命令同矢量图标（move / line / cubic / close），坐标是内容盒里的逻辑像素（units = .px）或 0～1 的比例（.fraction，按内容盒的宽高不等比）；
+/// 先填充再描边（都可以没有）；颜色是 token（unset 是节点的文字色）或 rgba，再乘 opacity。
+/// 内核按换算后的命令缓存轮廓，数据和尺寸没变不重算。排版、命中、读屏照旧走节点（路径不参与命中）。
+pub const Shape = struct {
+    cmds: []const gfx2d.vector.Cmd,
+    units: Units = .px,
+    fill: ?Paint = null,
+    stroke: ?Stroke = null,
+
+    pub const Units = enum { px, fraction };
+    pub const Paint = struct { color: Color = .unset, rgba: ?u32 = null, opacity: f32 = 1 };
+    pub const Stroke = struct {
+        /// 线宽（逻辑像素）
+        width: f32 = 2,
+        paint: Paint = .{},
+        /// 只描前面这么多（0～1，折线一笔画出的入场动画）
+        progress: f32 = 1,
+    };
+};
 
 /// 一段文字的颜色：从上一段的 end（第一段从 0）到这一段的 end（字节偏移，不含）；unset 是节点的文字色，最后一段之后的也是
 pub const ColorRun = struct { end: u32, color: Color };
@@ -1264,6 +1287,13 @@ pub fn El(comptime C: type) type {
         /// 同 vectorLeaf，返回叶子的 id（组件下一帧要知道按在了它上面：拖柄）
         pub fn vectorLeafId(el: Self, comptime p: P, v: *const gfx2d.Vector, extra: ?*const props.KitDiv) u64 {
             return el.addLeaf(p, "", v, extra);
+        }
+
+        /// 路径的叶子（部件的 layout 给尺寸，路径画在内容盒里）：shape 要活到这一帧画完（放在帧 arena 里）
+        pub fn shapeLeaf(el: Self, comptime p: P, shape: *const Shape, extra: ?*const props.KitDiv) u64 {
+            const id_ = el.addLeaf(p, "", null, extra);
+            el.core.nodes.items[el.core.nodes.items.len - 1].shape = shape;
+            return id_;
         }
 
         /// 位图的叶子（部件的 layout 给尺寸，位图等比铺满、裁掉多的）

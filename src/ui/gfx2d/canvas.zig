@@ -500,29 +500,45 @@ pub const Canvas = struct {
         c.drawVector(v, box, null, color, angle, 1);
     }
 
-    /// stroke_width 是 null 时填充；progress < 1 时只描前一段（描线动画）
-    fn drawVector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: ?f32, color: Color, angle: f32, progress: f32) void {
-        if (progress <= 0) return;
+    /// 任意路径（节点的 shape：图表的折线和面积、曲线、连线）：cmds 的坐标是画布单位、相对 origin；
+    /// stroke_width 是 null 时填充（非零环绕），否则描边（圆角拐角、圆头）；progress < 1 时只描前一段（折线的入场动画，按 1/32 取整）。
+    /// 轮廓按内容散列缓存：数据和尺寸不变时不重算，位置变了（滚动）只换平移
+    pub fn shapePath(c: *Canvas, cmds: []const vector_mod.Cmd, origin: Vec2, stroke_width: ?f32, color: Color, progress: f32) void {
+        const p = if (progress >= 1) 1 else @round(std.math.clamp(progress, 0, 1) * 32) / 32;
+        if (p <= 0 or color.a <= 0) return;
+        const id = c.outlineOf(cmds, 0, stroke_width, 0.2, p) orelse return;
+        c.path(id, .{ .scale = .{ 1, 1 }, .translate = origin }, color);
+    }
+
+    /// 一组命令描边或填充后在路径库里的 id（按命令、画布大小、线宽、精度、进度的散列缓存；空路径是 null）
+    fn outlineOf(c: *Canvas, cmds: []const vector_mod.Cmd, size: f32, stroke_width: ?f32, tolerance: f32, progress: f32) ?outline.OutlineId {
         var h: std.hash.Wyhash = .init(0);
-        h.update(std.mem.sliceAsBytes(v.cmds));
-        h.update(std.mem.asBytes(&v.size));
+        h.update(std.mem.sliceAsBytes(cmds));
+        h.update(std.mem.asBytes(&size));
         const w_key: f32 = stroke_width orelse -1;
         h.update(std.mem.asBytes(&w_key));
+        h.update(std.mem.asBytes(&tolerance));
         if (progress < 1) h.update(std.mem.asBytes(&progress));
         const gop = c.vectors.getOrPut(c.gpa, h.final()) catch {
             c.out_of_memory = true;
-            return;
+            return null;
         };
         if (!gop.found_existing) {
             gop.value_ptr.* = null;
-            var b: path_mod.Builder = .init(c.gpa, 0.01);
+            var b: path_mod.Builder = .init(c.gpa, tolerance);
             defer b.deinit();
-            if (stroke_width) |w| vector_mod.strokeTrimmed(&b, v.cmds, w, 0.01, progress) catch {} else vector_mod.fill(&b, v.cmds);
+            if (stroke_width) |w| vector_mod.strokeTrimmed(&b, cmds, w, tolerance, progress) catch {} else vector_mod.fill(&b, cmds);
             if (b.finish()) |curves| {
                 gop.value_ptr.* = c.outlines.add(curves) catch null;
             } else |_| {}
         }
-        const id = gop.value_ptr.* orelse return;
+        return gop.value_ptr.*;
+    }
+
+    /// stroke_width 是 null 时填充；progress < 1 时只描前一段（描线动画）
+    fn drawVector(c: *Canvas, v: *const vector_mod.Vector, box: Rect, stroke_width: ?f32, color: Color, angle: f32, progress: f32) void {
+        if (progress <= 0) return;
+        const id = c.outlineOf(v.cmds, v.size, stroke_width, 0.01, progress) orelse return;
         const k = box.width() / v.size;
         const xf: PathTransform = .{ .scale = .{ k, k }, .translate = box.min };
         if (angle == 0) c.path(id, xf, color) else c.rotatedPath(id, xf, color, (box.min + box.max) * @as(Vec2, @splat(0.5)), angle);

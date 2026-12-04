@@ -6,6 +6,7 @@ pub const Color = geometry.Color;
 const canvas = @import("canvas.zig");
 pub const Canvas = canvas.Canvas;
 pub const Prim = canvas.Prim;
+pub const kind_path = canvas.kind_path;
 pub const Radii = canvas.Radii;
 pub const Fill = canvas.Fill;
 pub const RectStyle = canvas.RectStyle;

@@ -633,6 +633,25 @@ fn paintNode(a: std.mem.Allocator, core: *Core, arranged: arrange_mod.Arranged, 
             }
         }
 
+        // 声明式路径：命令换算成内容盒里的物理像素（比例按宽高不等比），先填充再描边；轮廓按换算后的命令缓存
+        if (node.shape) |s| draw_shape: {
+            const content: gfx2d.Rect = .xywh(box.x + l.padding.left + l.border.left, box.y + l.padding.top + l.border.top, box.w - l.padding.left - l.padding.right - l.border.left - l.border.right, box.h - l.padding.top - l.padding.bottom - l.border.top - l.border.bottom);
+            if (s.cmds.len == 0 or content.width() <= 0 or content.height() <= 0) break :draw_shape;
+            const k: @Vector(2, f32) = switch (s.units) {
+                .px => @splat(scale),
+                .fraction => .{ content.width(), content.height() },
+            };
+            const cmds = try a.alloc(gfx2d.vector.Cmd, s.cmds.len);
+            for (s.cmds, cmds) |src, *dst| dst.* = switch (src) {
+                .move => |p| .{ .move = p * k },
+                .line => |p| .{ .line = p * k },
+                .cubic => |c3| .{ .cubic = .{ c3[0] * k, c3[1] * k, c3[2] * k } },
+                .close => .close,
+            };
+            if (s.fill) |f| canvas.shapePath(cmds, content.min, null, shapeColor(o, f, fg[i], alpha[i]), 1);
+            if (s.stroke) |st| canvas.shapePath(cmds, content.min, @max(st.width * scale, 0.5), shapeColor(o, st.paint, fg[i], alpha[i]), st.progress);
+        }
+
         // 裁剪 / 滚动容器：子树裁到内边距盒
         if (node.props.layout.overflow != .unset and node.props.layout.overflow != .visible) {
             const inner: Box = .{ .x = box.x + l.border.left, .y = box.y + l.border.top, .w = box.w - l.border.left - l.border.right, .h = box.h - l.border.top - l.border.bottom };
@@ -815,6 +834,12 @@ fn colorOf(o: PaintOptions, c: t.Color, fg: values.Rgba) values.Rgba {
     return if (c == .current) fg else o.palette.get(c);
 }
 
+/// 路径的颜色：rgba 优先，其次 token（unset / current 是节点的文字色），再乘 opacity 和继承的不透明度
+fn shapeColor(o: PaintOptions, p: node_tree.Shape.Paint, fg: values.Rgba, alpha: f32) gfx2d.Color {
+    const rgba = p.rgba orelse if (p.color == .unset) fg else colorOf(o, p.color, fg);
+    return color(rgba, alpha * std.math.clamp(p.opacity, 0, 1));
+}
+
 /// sRGB RGBA → 画布的线性颜色，乘上继承的不透明度
 fn color(rgba: values.Rgba, alpha: f32) gfx2d.Color {
     const a: f32 = @floatFromInt(rgba & 0xFF);
@@ -953,6 +978,46 @@ test "转圈：屏外停止请求动画，回到视口重新绘制，越出图�
     }
     const outside: gfx2d.Vector = .{ .cmds = &.{ .{ .move = .{ -90, 10 } }, .{ .cubic = .{ .{ -60, 10 }, .{ 0, 10 }, .{ 2, 4 } } } } };
     try std.testing.expect(spinnerVisible(&canvas, &outside, .xywh(220, 20, 24, 24), 2));
+}
+
+test "声明式路径：比例坐标按内容盒不等比铺开，先填充再描边；数据不变不重算轮廓，描边进度 0 不画" {
+    var core: Core = .init(std.testing.allocator);
+    defer core.deinit();
+    var canvas: gfx2d.Canvas = .init(std.testing.allocator);
+    defer canvas.deinit();
+    const metrics: values.Metrics = .{};
+    // 折线下面的面积：从左下到右上，再封回底边
+    const area = [_]gfx2d.vector.Cmd{ .{ .move = .{ 0, 1 } }, .{ .line = .{ 0.5, 0.25 } }, .{ .line = .{ 1, 0 } }, .{ .line = .{ 1, 1 } }, .close };
+    var shape: node_tree.Shape = .{ .cmds = &area, .units = .fraction, .fill = .{ .color = .accent, .opacity = 0.2 }, .stroke = .{ .width = 2 } };
+    const props_: TestHover.Props = .{ .raw = .{ .width_px = 200, .height_px = 50 } };
+    var outline_bytes: usize = 0;
+    for (0..3) |frame| {
+        if (frame == 2) shape.stroke.?.progress = 0;
+        core.beginFrame(.{});
+        const el = core.open(TestHover, "", &props_, core.recipeParts(@TypeOf(TestHover.recipe), &TestHover.recipe, .{}));
+        el.node().shape = &shape;
+        el.close();
+        core.endFrame();
+        const scene = try arrange_mod.arrange(&core, .{ .width = 300, .height = 100 }, &metrics, FixedText.backend);
+        canvas.begin(300, 100);
+        try paint(&core, scene, &canvas, .{ .metrics = &metrics, .text = FixedText.backend });
+        var paths: [2]gfx2d.Prim = undefined;
+        var n: usize = 0;
+        for (canvas.prims.items) |p| if (p.info[0] == gfx2d.kind_path) {
+            paths[n] = p;
+            n += 1;
+        };
+        if (frame == 2) {
+            try std.testing.expectEqual(@as(usize, 1), n);
+            continue;
+        }
+        try std.testing.expectEqual(@as(usize, 2), n);
+        // 填充铺满 200×50（不等比），描边去掉了底边的半线宽也大致是这个范围
+        try std.testing.expectApproxEqAbs(@as(f32, 200), paths[0].rect[2] - paths[0].rect[0], 0.5);
+        try std.testing.expectApproxEqAbs(@as(f32, 50), paths[0].rect[3] - paths[0].rect[1], 0.5);
+        try std.testing.expect(paths[0].color[3] < 0.3 and paths[1].color[3] > 0.9);
+        if (frame == 0) outline_bytes = canvas.outlines.bytes() else try std.testing.expectEqual(outline_bytes, canvas.outlines.bytes());
+    }
 }
 
 test "反复重画同一份排版：构建帧保留原容量，每次仍能按字符命中" {
