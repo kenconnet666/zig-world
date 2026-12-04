@@ -330,5 +330,13 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 
   已做（84c8dba）：`ui.Shape`（命令、px / fraction 单位、填充、描边的线宽和进度，颜色是 token / rgba 加不透明度）、`El.shapeLeaf`，
   轮廓按换算成物理像素后的命令散列存在画布的路径库里（描边进度按 1/32 取整）。虚线和两色渐变填充还没做（自己定的：用到再加，
-  图表的虚线暂时是节点的虚线边框）。XyChart 的线 / 面积 / 点、Sparkline 已经用上。
+  图表的虚线暂时是节点的虚线边框）。XyChart 的线 / 面积 / 点、Sparkline 已经用上。描边虚线后来做了（6fc1513，`stroke.dash`）。
+- **待定（2026-12-03 提）：图表的导出（对面 `exportable`：右上角菜单，绘图区存 PNG、数据存 CSV）和以后 Diagram 的导出**。
+  现在组件没有办法让宿主弹“另存为”、写文件（平台层已有异步的 `requestSavePath(tag, stem, extension)`，结果以 `save_path` 事件回来），
+  也没有把一个节点的子树画到离屏图像的接口（`zw ui shot` 是整帧离屏画、读回、存 PNG）。三种做法：
+  1. **建议：内核加“存文件”的请求队列**——组件在帧里写 `core.requestSave(.{ .stem, .extension, .content = .{ .bytes = csv } / .{ .capture = .{ .node = id, .scale = 2 } } })`，
+     帧的输出带上这些请求；宿主（文档站 / 编辑器）弹另存为、拿到路径后写字节，capture 时让渲染器把那棵子树按 2 倍画到离屏图像（用主题的颜色和字体）再存 PNG。
+     无头测试能直接查请求；以后 Diagram、LogView、DataTable 的导出都走它。代价：内核、宿主、渲染器三处各加一点。
+  2. 只做 CSV（字节请求），PNG 不做：不动渲染器，桌面上截图用系统工具。
+  3. 都不做：编辑器里的图表是看数据的，导出交给数据来源。
 
