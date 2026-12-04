@@ -330,7 +330,11 @@ fn writeType(comptime T: type, w: *std.json.Stringify, nullable: bool) std.json.
             try w.objectField("items");
             try writeSchema(arr.child, w, null);
         },
-        .@"struct" => |s| {
+        .@"struct" => |s| if (comptime isStringMap(T)) {
+            // std.json.ArrayHashMap(V)：任意键的对象
+            try w.objectField("additionalProperties");
+            try writeSchema(@FieldType(@FieldType(T, "map").KV, "value"), w, null);
+        } else {
             try w.objectField("properties");
             try w.beginObject();
             inline for (s.field_names, s.field_types) |n, FT| {
@@ -346,6 +350,11 @@ fn writeType(comptime T: type, w: *std.json.Stringify, nullable: bool) std.json.
         },
         else => {},
     }
+}
+
+/// std.json.ArrayHashMap(V) 这样的“任意键”对象（有 map 字段、自己解析 JSON）
+fn isStringMap(comptime T: type) bool {
+    return @hasField(T, "map") and @hasDecl(T, "jsonParse") and @hasDecl(@FieldType(T, "map"), "KV");
 }
 
 /// 给测试和 tools 子命令用：工具的 Schema 文字

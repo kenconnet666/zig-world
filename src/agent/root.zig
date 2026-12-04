@@ -16,6 +16,7 @@ pub const health = @import("files/health.zig");
 pub const duplicates = @import("files/duplicates.zig");
 pub const pwsh = @import("shell/pwsh.zig");
 pub const procs = @import("shell/procs.zig");
+pub const term = @import("shell/term.zig");
 pub const check = @import("check/check.zig");
 pub const tsc = @import("check/tsc.zig");
 pub const lint = @import("check/lint.zig");
@@ -31,6 +32,10 @@ pub const catalog = [_]tool.Tool{
     pwsh.definition,
     procs.ports_definition,
     procs.kill_definition,
+    term.start_definition,
+    term.send_definition,
+    term.view_definition,
+    term.stop_definition,
     check.definition,
     lint.definition,
     tasks.definition,
@@ -58,6 +63,7 @@ test {
     _ = duplicates;
     _ = pwsh;
     _ = procs;
+    _ = term;
     _ = check;
     _ = tsc;
     _ = lint;

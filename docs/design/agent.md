@@ -56,9 +56,12 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
   - [x] `read.zig` read_many、`edit.zig` edit_many、`search.zig` search（输出格式同 Rust 版）。
     自己定的：search 先单线程、正则逐行跑；大仓库慢了再加 Rust 版的多线程和整篇预筛。read_many 的类型提示（hints）等阶段 5。
   - [x] `health.zig` file_health、`duplicates.zig` duplicates。
-- [ ] 3 命令（`src/agent/shell/`）：
+- [x] 3 命令（`src/agent/shell/`）：
   - [x] `pwsh.zig` pwsh（常驻会话、输出折叠、后台一次性会话）、`procs.zig` ports / kill_process（还有共用的 splitArgs、capture）。
-  - [ ] term_*：VT 屏幕解析 + ConPTY。
+  - [x] `term.zig` term_start / term_send / term_view / term_stop（会话表带引用计数，开着时报 hold 不换版）。
+    伪终端和屏幕模拟是单独的 term 包（`src/plugins/term/`：`vt.zig` VT100 / xterm 常用子集、`pty.zig` ConPTY、`keys.zig` 按键），
+    以后 IDE 的终端工具窗口也用。自己定的：屏幕模拟自己写（只管文字不记颜色，对照 libvaxis 的解析器状态机），
+    不移植 vt100 crate：要的只是文字屏幕，小而好测；IDE 的终端要颜色时再给 Cell 加属性。
 - [x] 4 检查（`src/agent/check/`）：`check.zig` check（cargo 的 JSON、zig、结果按文件分组）、`tsc.zig`（TS 7 的 tsc、monorepo 各包并行）、
   `lint.zig` lint（git 里改过的文件；prettier、oxlint / eslint、cargo fmt、zig fmt --ast-check）。
   zig 诊断的解析和找 zig / zls 放在 `zig_toolchain`（`diagnostics.zig`、`locate.zig`），IDE 的构建面板和找工具链也用它们。

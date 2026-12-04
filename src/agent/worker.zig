@@ -314,6 +314,8 @@ fn infoCall(ctx: *tool.Ctx, _: NoArgs) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.print(ctx.arena, "my-agent-tools {s}（Zig） · {s}\n项目根目录：{s}\n", .{ version, info.exe, ctx.ws.root });
     if (ctx.services.peek(tasks.Tasks)) |ts| if (ts.summary(ctx.arena)) |s| try out.print(ctx.arena, "{s}\n", .{s});
+    if (ctx.services.peek(@import("shell/pwsh.zig").Shells)) |sh| if (sh.summary(ctx.arena)) |s| try out.print(ctx.arena, "{s}\n", .{s});
+    if (ctx.services.peek(@import("shell/term.zig").Terms)) |ts| for (ts.summary(ctx.arena, false)) |l| try out.print(ctx.arena, "{s}\n", .{l});
     return out.items;
 }
 

@@ -375,7 +375,7 @@ pub const Shells = struct {
     }
 
     /// 找 PowerShell：优先 pwsh（7），没有用 Windows PowerShell 5.1
-    fn shellExe(s: *Shells) []const u8 {
+    pub fn shellExe(s: *Shells) []const u8 {
         if (s.exe) |e| return e;
         const r = std.process.run(s.gpa, s.io, .{ .argv = &.{ "pwsh", "-NoLogo", "-NoProfile", "-Command", "1" } }) catch null;
         if (r) |ran| {
