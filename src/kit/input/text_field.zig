@@ -18,7 +18,8 @@
 //! password：文字显示成圆点（每个字素一个）、不能复制剪切、双击全选，末尾“显示密码”按钮（按下状态表示显示与否）；
 //! show_count 末尾显示字数，max_length 超出的输不进去。
 //! 密码框对读屏是密码（a11y.password → UIA IsPassword），“显示密码”后不是。
-//! 待补输入格式（format）、输入法预编辑和占位文字专用色。
+//! format：输入时自动分组显示（手机号 138 0000 1111、身份证号、银行卡号），调用方的缓冲里是去掉分隔的原文；光标按原文字符放回去。
+//! 待补输入法预编辑和占位文字专用色。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -69,6 +70,8 @@ pub const Own = struct {
     show_count: ?bool = null,
     /// 字数上限（码点数）：超出的输不进去（同浏览器的 maxlength）
     max_length: ?u32 = null,
+    /// 显示格式：输入时自动分组（phone_format、id_card_format、bank_card_format 或自己写），值是去掉分隔的原文
+    format: ?Format = null,
 };
 
 pub const docs = .{
@@ -87,6 +90,7 @@ pub const docs = .{
     .password = "密码框：文字显示成圆点、不能复制剪切，末尾“显示密码”按钮（按下时显示原文）",
     .show_count = "显示字数计数；有 max_length 时是“12 / 20”，超出用危险色",
     .max_length = "字数上限（码点数）：超出的输不进去",
+    .format = "显示格式：输入时自动分组（phone_format 138 0000 1111、id_card_format、bank_card_format 或自己写 groups），值是去掉分隔的原文；只分组和过滤字符，不校验内容",
 };
 
 /// 输入区的角色、名称、值由组件管
@@ -379,7 +383,99 @@ const State = struct {
     clear: u64 = 0,
     /// 密码框：显示着原文
     revealed: bool = false,
+    /// 有 format 时输入框里显示的文字（分好组的）；编辑在它上面做，改完取出原文写回调用方的缓冲
+    shown: std.ArrayList(u8) = .empty,
+
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.shown.deinit(gpa);
+    }
 };
+
+/// 输入时自动分组显示的格式（同 vue-tsx-pro text-format.ts）：值是去掉分隔的原文（13800001111），
+/// 输入框里显示分好组的文字（138 0000 1111）。只按位置分组、过滤字符，不校验内容（号段、校验位）。
+/// 手机号、身份证号、银行卡号有现成的（phone_format、id_card_format、bank_card_format）。
+pub const Format = struct {
+    /// 各组的长度：{ 3, 4, 4 } 是 3-4-4；最后一组之后的字符再按最后一组的长度接着分
+    groups: []const u8,
+    /// 接受哪些字符，默认数字
+    accept: Accept = .digits,
+    /// 原文最长几位；不写是各组加起来
+    max_length: ?u32 = null,
+    /// 组之间的分隔，默认一个空格
+    separator: []const u8 = " ",
+    /// 字母转成大写（身份证的 X）
+    uppercase: bool = false,
+
+    pub const Accept = enum { digits, digits_x, alphanumeric };
+
+    fn accepts(f: Format, c: u8) bool {
+        return switch (f.accept) {
+            .digits => std.ascii.isDigit(c),
+            .digits_x => std.ascii.isDigit(c) or c == 'X' or c == 'x',
+            .alphanumeric => std.ascii.isAlphanumeric(c),
+        };
+    }
+
+    fn maxLen(f: Format) usize {
+        if (f.max_length) |m| return m;
+        var sum: usize = 0;
+        for (f.groups) |n| sum += n;
+        return sum;
+    }
+
+    /// 输入框里的文字 → 原文：去掉分隔、过滤掉不接受的字符、截到最长
+    pub fn parse(f: Format, a: std.mem.Allocator, text: []const u8) []u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (text) |c| {
+            if (out.items.len >= f.maxLen()) break;
+            if (!f.accepts(c)) continue;
+            out.append(a, if (f.uppercase) std.ascii.toUpper(c) else c) catch @panic("OOM");
+        }
+        return out.items;
+    }
+
+    /// 原文 → 显示的文字
+    pub fn display(f: Format, a: std.mem.Allocator, raw: []const u8) []u8 {
+        var out: std.ArrayList(u8) = .empty;
+        var rest = raw;
+        var k: usize = 0;
+        while (rest.len > 0) : (k += 1) {
+            const size = @max(1, f.groups[@min(k, f.groups.len - 1)]);
+            if (k > 0) out.appendSlice(a, f.separator) catch @panic("OOM");
+            const n = @min(size, rest.len);
+            out.appendSlice(a, rest[0..n]) catch @panic("OOM");
+            rest = rest[n..];
+        }
+        return out.items;
+    }
+
+    /// 原文里第 count 个字符之后，对应显示文字里的位置：重新格式化之后把光标放回原来那个字符的后面
+    fn displayPosition(f: Format, shown: []const u8, count: usize) u32 {
+        if (count == 0) return 0;
+        var seen: usize = 0;
+        for (shown, 0..) |c, i| {
+            if (f.accepts(c)) seen += 1;
+            if (seen == count) return @intCast(i + 1);
+        }
+        return @intCast(shown.len);
+    }
+
+    /// 显示文字里光标前面有几个原文字符
+    fn countBefore(f: Format, text: []const u8, at: usize) usize {
+        var n: usize = 0;
+        for (text[0..@min(at, text.len)]) |c| if (f.accepts(c)) {
+            n += 1;
+        };
+        return @min(n, f.maxLen());
+    }
+};
+
+/// 中国大陆手机号：3-4-4，11 位数字
+pub const phone_format: Format = .{ .groups = &.{ 3, 4, 4 } };
+/// 居民身份证号：6-8-4（地区、出生日期、顺序码与校验位），最后一位可以是 X
+pub const id_card_format: Format = .{ .groups = &.{ 6, 8, 4 }, .accept = .digits_x, .uppercase = true };
+/// 银行卡号：每 4 位一组，最长 19 位
+pub const bank_card_format: Format = .{ .groups = &.{4}, .max_length = 19 };
 
 /// 超出上限的码点截掉（断在字素边界上），光标和选区夹回来
 fn clampLength(text: *std.ArrayList(u8), edit: *ui.text_edit.Edit, max: u32) bool {
@@ -404,18 +500,38 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
     var r = el.response();
     const s = g.state(State, r.id, .{});
     const in = g.input();
+    const gpa = g.gpa();
+    const arena = g.core.arena();
     const editable = !disabled and !readonly;
     const password = m.password orelse false;
     s.editor.secret = password and !s.revealed;
-    const f = s.editor.update(g, text, .{ .disabled = disabled, .readonly = readonly });
+    // 有 format：编辑显示的文字（分好组的）；原文被别处改了就重新格式化
+    const buf: *std.ArrayList(u8) = if (m.format) |ft| blk: {
+        if (!std.mem.eql(u8, ft.parse(arena, s.shown.items), text.items)) {
+            s.shown.clearRetainingCapacity();
+            s.shown.appendSlice(gpa, ft.display(arena, text.items)) catch @panic("OOM");
+            s.editor.edit.clamp(s.shown.items.len);
+        }
+        break :blk &s.shown;
+    } else text;
+    const f = s.editor.update(g, buf, .{ .disabled = disabled, .readonly = readonly });
     if (f.changed) r.changed = true;
-    if (f.changed) if (m.max_length) |max| {
+    if (f.changed) if (m.format) |ft| {
+        // 取出原文写回，再按格式显示，光标放回刚才那个字符的后面（同对面 onFormattedInput）
+        const before = ft.countBefore(s.shown.items, s.editor.edit.caret);
+        const raw = ft.parse(arena, s.shown.items);
+        text.replaceRange(gpa, 0, text.items.len, raw) catch @panic("OOM");
+        s.shown.clearRetainingCapacity();
+        s.shown.appendSlice(gpa, ft.display(arena, raw)) catch @panic("OOM");
+        s.editor.edit.collapse(ft.displayPosition(s.shown.items, before));
+    } else if (m.max_length) |max| {
         _ = clampLength(text, &s.editor.edit, max);
     };
     // 点在外壳的空白处（内边距、图标、前后缀）：焦点交给输入区
     if (r.clicked and !f.focused and s.editor.input != 0) g.core.requestFocus(s.editor.input);
     if (editable and in.clicked == s.clear and s.clear != 0 and text.items.len > 0) {
-        s.editor.set(g, text, "");
+        s.editor.set(g, buf, "");
+        text.clearRetainingCapacity();
         g.core.requestFocus(s.editor.input);
         r.changed = true;
     }
@@ -423,7 +539,7 @@ pub fn textField(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props)
 
     if (m.icon) |v| el.vectorLeaf(.icon, v, null);
     if (m.prefix) |p| el.leaf(.prefix, p);
-    s.editor.leaf(g, el, .input, text.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid });
+    s.editor.leaf(g, el, .input, buf.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
     if ((m.clearable orelse false) and text.items.len > 0 and editable) {
@@ -604,6 +720,51 @@ test "搜索框：停手 0.3 秒才 committed、同一个词不重复；回车�
     try h.typeText("座");
     try h.press(.enter);
     try std.testing.expectEqual(@as(u32, 2), s.searches);
+}
+
+test "显示格式：手机号输入时自动分组、值是原文；不接受的字符进不去、截到最长；中间插字光标跟在新字后面；外面改值重新格式化" {
+    const D = struct {
+        phone: std.ArrayList(u8) = .empty,
+        id: std.ArrayList(u8) = .empty,
+        fn build(g: *Gui, d: *@This()) void {
+            const col = g.flex(.{ .layout = .{ .direction = .column } });
+            defer col.end();
+            _ = g.textField("手机号", &d.phone, .{ .format = phone_format });
+            _ = g.textField("身份证号", &d.id, .{ .format = id_card_format });
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.phone.deinit(t.allocator);
+    defer d.id.deinit(t.allocator);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 400, .height = 300 });
+    try h.frame();
+    try h.click(.{ .component = "text_field", .part = "input", .nth = 0 });
+    try h.typeText("138a0000-11119");
+    try t.expectEqualStrings("13800001111", d.phone.items);
+    try h.frame();
+    try t.expectEqualStrings("138 0000 1111", (try h.get(.{ .component = "text_field", .part = "input", .nth = 0 })).node.text);
+    // 光标移到“138 0|000”，删掉一位再插一位：光标跟在新字后面
+    try h.press(.home);
+    for (0..5) |_| try h.press(.right);
+    try h.press(.backspace);
+    try t.expectEqualStrings("1380001111", d.phone.items);
+    try h.typeText("9");
+    try t.expectEqualStrings("13890001111", d.phone.items);
+    try h.typeText("7");
+    try t.expectEqualStrings("13897000111", d.phone.items[0..11]);
+    // 身份证：小写 x 转大写；外面改值时重新格式化
+    d.id.clearRetainingCapacity();
+    try d.id.appendSlice(t.allocator, "11010519491231002x");
+    try h.frame();
+    try t.expectEqualStrings("110105 19491231 002x", (try h.get(.{ .component = "text_field", .part = "input", .nth = 1 })).node.text);
+    try h.click(.{ .component = "text_field", .part = "input", .nth = 1 });
+    try h.press(.end);
+    try h.press(.backspace);
+    try h.typeText("x");
+    try t.expectEqualStrings("11010519491231002X", d.id.items);
 }
 
 test "密码框：显示成圆点、读屏也只有圆点、不能复制；显示密码按钮切换原文（按下状态）。max_length 超出的输不进去，字数计数" {
