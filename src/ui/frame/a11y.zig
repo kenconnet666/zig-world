@@ -217,7 +217,7 @@ const Builder = struct {
         const activatable = switch (role) {
             .cell => d.input.cursor == .text or d.input.cursor == .pointer,
             .table, .grid => d.input.cursor == .pointer,
-            .generic, .region, .group, .main, .complementary, .navigation => (focusable and scroll == null) or d.input.cursor == .pointer,
+            .generic, .region, .group, .main, .complementary, .contentinfo, .navigation => (focusable and scroll == null) or d.input.cursor == .pointer,
             else => focusable or d.input.cursor == .pointer,
         };
         node.actions = .{

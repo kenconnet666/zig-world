@@ -14,7 +14,7 @@ pub const none: u32 = std.math.maxInt(u32);
 pub const root_id: u64 = 0;
 
 /// 角色（读屏念"按钮""输入框"的依据）。成员名和界面的 `ui.Role` 一致（界面按名字换过来）；generic 是没写角色
-pub const Role = enum(u8) { generic, group, button, link, checkbox, radio, switch_, textbox, slider, spinbutton, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, toolbar, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, meter, tooltip, separator, text, window, banner, navigation, main, complementary, region, list, listitem, tablist, table, rowheader };
+pub const Role = enum(u8) { generic, group, button, link, checkbox, radio, switch_, textbox, slider, spinbutton, combobox, listbox, option, menu, menuitem, menuitemcheckbox, menuitemradio, toolbar, dialog, alertdialog, tab, tabpanel, tree, treeitem, grid, row, cell, columnheader, heading, image, status, alert, progressbar, meter, tooltip, separator, text, window, banner, navigation, main, complementary, contentinfo, region, list, listitem, tablist, table, rowheader };
 /// 三态（勾选、展开、选中）：unset 是这个控件没有这种状态
 pub const Tri = enum(u4) { unset, no, yes, mixed };
 /// 一组相关项中的当前位置，对应 ARIA current。none 可显式清除配方中的当前标记。

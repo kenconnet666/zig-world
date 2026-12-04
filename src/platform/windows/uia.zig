@@ -672,17 +672,18 @@ fn controlType(role: model.Role) i32 {
         .progressbar, .meter => ControlType.progress_bar,
         .tooltip => ControlType.tooltip,
         .separator => ControlType.separator,
-        .banner, .navigation, .main, .complementary, .region => ControlType.group,
+        .banner, .navigation, .main, .complementary, .contentinfo, .region => ControlType.group,
     };
 }
 
-/// 地标角色 → UIA 的 LandmarkType；banner、complementary 没有对应的，用 Custom 加本地化的类型名（同 Chromium 的做法）
+/// 地标角色 → UIA 的 LandmarkType；banner、complementary、contentinfo 没有对应的，用 Custom 加本地化的类型名（同 Chromium 的做法）
 fn landmark(role: model.Role) ?struct { type: i32, name: ?[]const u8 = null } {
     return switch (role) {
         .main => .{ .type = Landmark.main },
         .navigation => .{ .type = Landmark.navigation },
         .banner => .{ .type = Landmark.custom, .name = "banner" },
         .complementary => .{ .type = Landmark.custom, .name = "complementary" },
+        .contentinfo => .{ .type = Landmark.custom, .name = "content information" },
         else => null,
     };
 }
