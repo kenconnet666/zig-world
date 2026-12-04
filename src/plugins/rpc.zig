@@ -52,6 +52,30 @@ fn framed(gpa: Allocator, body: []const u8) Allocator.Error![]u8 {
 /// Windows 上直接用进程的环境块；别的平台要从 main 的 `init.minimal.environ` 传进来（还没做，只实现这台机器）。
 pub const inherited_environ: std.process.Environ = if (@import("builtin").os.tag == .windows) .{ .block = .global } else .empty;
 
+/// 子进程原样输出的字节进界面前要过一遍：不合法的 UTF-8 换成 U+FFFD（界面的文字层假定文字是合法的 UTF-8，
+/// 实测被调试程序的输出里有半个字符时 IDE 直接 panic）。切在半个字符上的末尾也换掉（调用方按块喂时可能切开一个字，少见，不值得缓存半个字）
+pub fn appendValidUtf8(gpa: Allocator, out: *std.ArrayList(u8), bytes: []const u8) Allocator.Error!void {
+    var i: usize = 0;
+    while (i < bytes.len) {
+        const n = std.unicode.utf8ByteSequenceLength(bytes[i]) catch 0;
+        if (n > 0 and i + n <= bytes.len and std.unicode.utf8ValidateSlice(bytes[i .. i + n])) {
+            try out.appendSlice(gpa, bytes[i .. i + n]);
+            i += n;
+        } else {
+            try out.appendSlice(gpa, "\u{FFFD}");
+            i += 1;
+        }
+    }
+}
+
+test "不合法的 UTF-8 换成 U+FFFD，合法的（含中文）原样保留" {
+    const gpa = std.testing.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    try appendValidUtf8(gpa, &out, "a中\xffb\xe4\xb8");
+    try std.testing.expectEqualStrings("a中\u{FFFD}b\u{FFFD}\u{FFFD}", out.items);
+}
+
 pub const Options = struct {
     /// 子进程的工作目录；null 是继承
     cwd: ?[]const u8 = null,

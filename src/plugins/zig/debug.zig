@@ -32,6 +32,8 @@ pub const Debug = struct {
     tree: kit.TreeState = .{},
     console_lines: kit.log_view.State = .{},
     input: std.ArrayList(u8) = .empty,
+    /// 求值发出去了，下一帧画文本框前清空输入（这一帧的节点借用着它的字节，当帧清空会读到垃圾）
+    clear_input: bool = false,
 
     pub fn deinit(d: *Debug, gpa: std.mem.Allocator) void {
         if (d.build) |b| b.deinit();
@@ -279,9 +281,12 @@ pub const Debug = struct {
         }
         const c = d.client orelse return;
         if (c.state != .stopped) return;
+        if (d.clear_input) d.input.clearRetainingCapacity();
+        d.clear_input = false;
         if (g.textField("求值", &d.input, .{ .placeholder = "在当前帧里求值（Enter）", .size = .sm, .prefix = ">" }).committed and d.input.items.len > 0) {
             c.evaluate(d.input.items, .watch) catch {};
-            d.input.clearRetainingCapacity();
+            d.clear_input = true;
+            g.core.wakeAt(g.input().time);
         }
     }
 };

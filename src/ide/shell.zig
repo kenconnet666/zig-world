@@ -230,7 +230,8 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     }
     var closed: ?usize = null;
     {
-        var t = g.tabs(usize, &s.active, .{ .label = "编辑器", .layout = .{ .grow = .on, .min_height = .none, .gap = .none } });
+        // 面板的最小高度默认是内容高（同 CSS 的 min-height: auto）：不改的话编辑器被撑成全文高、再被外层裁掉，滚不动
+        var t = g.tabs(usize, &s.active, .{ .label = "编辑器", .layout = .{ .grow = .on, .min_height = .none, .gap = .none }, .parts = &.{ .panel = .{ .layout = .{ .min_height = .none } } } });
         defer t.end();
         for (s.docs.items, 0..) |d, i| {
             _ = g.core.key(std.hash.Wyhash.hash(0, d.path));

@@ -39,7 +39,8 @@ pub const Task = struct {
             const n = file.readStreaming(io, &.{&buf}) catch break;
             if (n == 0) break;
             t.lock.lockUncancelable(io);
-            t.log.appendSlice(t.gpa, buf[0..n]) catch {};
+            // 界面要合法的 UTF-8（Windows 工具可能按本地代码页输出）
+            @import("rpc").appendValidUtf8(t.gpa, &t.log, buf[0..n]) catch {};
             t.lock.unlock(io);
             if (t.notify) |f| f();
         }

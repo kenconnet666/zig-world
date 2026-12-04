@@ -121,6 +121,16 @@ test "IDE 外壳：活动栏开关侧栏视图；登记的命令进菜单栏、�
     const slot = try h.get(.{ .component = "title_bar", .part = "lead_icon" });
     const rail_button = try h.get(.{ .role = .button, .text = "大纲", .nth = 1 });
     try testing.expectApproxEqAbs(slot.box.x + slot.box.w / 2, rail_button.box.x + rail_button.box.w / 2, 0.5);
+    // 长文档：编辑区的面板不被内容撑高（编辑器自己滚动），底边在窗口里
+    const long = try gpa.alloc(u8, 400 * 2);
+    defer gpa.free(long);
+    for (0..400) |i| @memcpy(long[i * 2 ..][0..2], "x\n");
+    try d.shell.open(&reg, "long.txt", long);
+    try h.frame();
+    try h.frame();
+    const panel = try h.get(.{ .role = .tabpanel });
+    try testing.expect(panel.box.y + panel.box.h <= 700);
+    d.shell.close(&reg, d.shell.active);
     // 插件卸载：登记全部撤掉
     scope.close();
     try testing.expectEqual(@as(usize, 0), reg.commands.items.len + reg.views.items.len + reg.editors.items.len + reg.status.items.len);

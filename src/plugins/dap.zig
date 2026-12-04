@@ -227,7 +227,7 @@ pub const Client = struct {
             @memmove(c.console.items[0..keep], c.console.items[c.console.items.len - keep ..]);
             c.console.shrinkRetainingCapacity(keep);
         }
-        c.console.appendSlice(c.gpa, text) catch {};
+        rpc.appendValidUtf8(c.gpa, &c.console, text) catch {};
         c.revision +%= 1;
     }
 
