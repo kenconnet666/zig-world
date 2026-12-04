@@ -20,6 +20,7 @@ const kit = @import("../root.zig");
 const Gui = kit.Gui;
 const frame = @import("frame.zig");
 const scale = @import("scale.zig");
+const tween = @import("../motion/tween.zig");
 
 pub const Part = enum {
     root,
@@ -183,6 +184,9 @@ pub fn timelineChart(g: *Gui, label: []const u8, items: []const Item, series: []
 
     _ = g.core.key(0x7E1C);
     const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    // 进场：整块内容淡入（同对面 chartSvgStyles.fadeIn：第一次出现时 0 → 1，lg 300 ms）
+    const fade: f32 = @floatCast(tween.step(g, g.state(tween.State, el.id() ^ 0xFADE_1000, .{}), 1, .{ .duration = tween.reveal_s, .from = 0, .easing = .enter }));
+    if (fade < 1) el.patchRoot(&.{ .raw = .{ .opacity = fade } });
     const px = g.core.media.scale;
     var tip: ?struct { x: f32, y: f32, width: f32, seg: Seg } = null;
     draw: {
@@ -365,6 +369,12 @@ test "时间条图：行名、隔行底色、轨道在下且更粗更浅、今�
     defer g.deinit();
     var h = ui.Harness(Gui, void).init(&g, {}, D.build, .{ .width = 900, .height = 400 });
     for (0..3) |_| try h.frame();
+    // 进场淡入：刚出现时半透明，0.3 秒后不再带不透明度
+    const entering = (try h.get(.{ .component = "timeline_chart", .part = "root" })).node.props.raw.opacity.?;
+    try testing.expect(entering < 1);
+    try h.advance(0.35);
+    try h.frame();
+    try testing.expect((try h.get(.{ .component = "timeline_chart", .part = "root" })).node.props.raw.opacity == null);
     _ = try h.get(.{ .component = "timeline_chart", .part = "label", .text = "门店照明改造" });
     try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "timeline_chart", .part = "stripe" }));
     _ = try h.get(.{ .component = "timeline_chart", .part = "marker_label", .text = "今天" });
