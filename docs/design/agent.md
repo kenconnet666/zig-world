@@ -43,4 +43,12 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
 
 ## 进度
 
-- [ ] 1 框架
+- [x] 1 框架（`src/agent`，`zig build test-agent`；可执行文件 `tools/mat`，`zig build run-mat -- tools`，发布用 `zig build mat-release`）：
+  - `tool.zig`：工具登记，参数 Schema 从 Zig 类型编译期得出（字段说明在 `docs` 表、旧名字在 `aliases`）；字符串化参数还原、不认识的参数提一句；
+    `ctx.fail` 给人看的错误；按类型懒建的共享服务 `ctx.service(T)`。
+  - `workspace.zig`（根目录、路径）、`tasks.zig`（mat 自己的后台任务和 `tasks` 工具）、`worker.zig`（老协议 MCP 工作进程、`mat_info`）、
+    `protocol.zig`（新协议和 tasks 扩展）、`launch.zig`（启动器、`install`、hold、关闭即结束的作业对象）。
+  - 实测：老协议 `serve`、启动器的 `server/discover` / 版本错误 / `tools/list` / `tools/call` / 订阅、热升级换版（工具列表没变不通知）。
+  - 自己定的：安装目录默认 `%LOCALAPPDATA%\zig-world\mat`，和 Rust 版分开（写 Rust 版的 current.txt 会让正在用的 Rust 启动器中途换过来）；
+    判断慢命令按词做（规则同 Rust 版的正则，另加 zig build / test）。
+- [ ] 2 文件

@@ -152,7 +152,13 @@ pub fn build(b: *std.Build) void {
     // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化、构建、接 CodeLLDB 调试）
     const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // agent：mat 用 Zig 重写的工具库（docs/design/agent.md），mat.exe 和 IDE 的 agent 插件共用
-    _ = c.lib("agent", "src/agent/root.zig", &.{ imp("rpc", rpc), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap) }, "只跑 agent 工具库的测试").module;
+    const agent = c.lib("agent", "src/agent/root.zig", &.{ imp("rpc", rpc), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap) }, "只跑 agent 工具库的测试").module;
+    // mat.exe：给 Claude Code 的 stdio MCP 服务（launch / install / serve / tools / 直接调一次）
+    const mat_exe = c.exe("mat", c.module("tools/mat/main.zig", &.{imp("agent", agent)}));
+    _ = c.run("run-mat", mat_exe, "mat（Zig 版 my-agent-tools）：-- tools 列工具，-- <工具> '<JSON>' 调一次，-- install 发布", .{ .cwd_root = true });
+    // 发布用的 mat.exe 要快、不带调试检查：ReleaseFast + LLVM，装到 zig-out/bin（`zig build mat-release`）
+    const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat/main.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
+    b.step("mat-release", "编发布用的 mat.exe（ReleaseFast，装到 zig-out/bin）").dependOn(&b.addInstallArtifact(mat_release, .{}).step);
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
     _ = c.run("run-ide", c.exe("zig-world-ide", c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin) })), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });

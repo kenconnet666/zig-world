@@ -48,6 +48,12 @@ pub const App = struct {
         const exe = std.process.executablePathAlloc(io, gpa) catch null;
         defer if (exe) |e| gpa.free(e);
         app.services.get(Info).* = .{ .exe = try gpa.dupe(u8, exe orelse ""), .gpa = gpa };
+        // 启动器给了 hold 文件：后台任务（以后还有调试、终端会话）在时不换版
+        if (env.get("MAT_HOLD_FILE")) |file| {
+            const holds = app.services.get(@import("launch.zig").Holds);
+            holds.file = try gpa.dupe(u8, file);
+            app.services.get(tasks.Tasks).hold = .{ .ptr = holds, .f = @import("launch.zig").Holds.set };
+        }
         return app;
     }
 
