@@ -1,4 +1,5 @@
-// 编辑：draggable 拖动节点（选中的一起拖），snap 吸附 20px 的网格；松开后 result.moved 给出新位置，位置由自己的状态保存。
+// 编辑：draggable 拖动节点（选中的一起拖），snap 吸附 20px 的网格，和别的节点对齐时画对齐线，拖到视口边上自动平移，Esc 取消；
+// 松开后 result.moved 给出新位置，位置由自己的状态保存。
 // 聚焦的节点按方向键挪一格（Shift 五格）。没给折线的连线跟着节点重画
 const std = @import("std");
 const kit = @import("kit");

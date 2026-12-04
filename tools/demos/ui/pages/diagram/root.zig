@@ -12,7 +12,7 @@ pub fn render(g: *kit.Gui) void {
         site.example(g, "组织架构", "`nodes` 给出每个节点的位置与大小（画布坐标），`d.next()` 的作用域里写节点的内容，常用 `diagramNode`：`avatar` 放头像，`title`、`description` 写姓名与岗位，`tone` 标出总经理。`edges` 的 `points` 是排好的折线，拐角自动画成圆角、终点画箭头。`fit_view` 第一次有尺寸时把整张图放进视口（不超过原大）；`d.controls()` 是缩小、比例、放大、适应画布四个按钮。拖动空白处平移（光标是小手），滚轮以指针为中心缩放。", @import("org.zig"));
         site.example(g, "流程图：形状、状态、退回的线", "节点数据的 `shape` 定形状：`circle` 画开始、结束，`diamond` 画分支与汇合，里面的 `diagramNode` 跟着画，没给折线的连线接到形状的轮廓上。状态用色调：走过的 `success`，正在处理的 `accent` 加 `active`（实色边框与光晕），出错的 `danger`，还没走到的 `dashed`；读屏从节点的 `label` 听到名称与状态。连线没给 `points` 时是两个节点之间的直线，两端落在节点的轮廓上；连线的 `tone` 改线与文字的颜色，`dashed` 画虚线，`label` 写在线走到一半的地方；退回的线给了 `points`，从上面绕回去。不开 `selectable`、`draggable` 就是只看的图。", @import("process.zig"));
         site.example(g, "选择与框选", "`selectable` 让节点与连线可以点选，按住 Shift / Ctrl 点击加选或取消；`drag_mode = .select` 时拖动空白处框选（滚轮平移、Ctrl + 滚轮缩放），`selection_mode = .partial` 碰到框就算；点空白处、Esc 清空，Ctrl+A 全选。选择存在 `State` 的 `nodes`、`edges` 里，外面也能改（侧栏的“清空”）；变了的那一帧 `result.selection_changed` 为真。节点按类型换图标与色调。", @import("selection.zig"));
-        site.example(g, "编辑：拖动与吸附", "`draggable` 拖动节点（选中的一起拖），`snap` 吸附网格；松开后 `result.moved` 给出新位置，位置由自己的状态保存。聚焦的节点按方向键挪一格，按住 Shift 一次五格。", @import("editor.zig"));
+        site.example(g, "编辑：拖动与吸附", "`draggable` 拖动节点（选中的一起拖），`snap` 吸附网格，与别的节点对齐时画对齐线（`guides`），拖到视口边上自动平移，Esc 取消；松开后 `result.moved` 给出新位置，位置由自己的状态保存。聚焦的节点按方向键挪一格，按住 Shift 一次五格。", @import("editor.zig"));
     }
     site.keyboard(g, "焦点在视口上时方向键平移、+ / − 缩放；可选择时 Tab 依次进到各个节点（按 nodes 的顺序）。", &.{
         .{ "Tab / Shift+Tab", "在视口、节点之间移动（可选择时）" },
@@ -23,6 +23,7 @@ pub fn render(g: *kit.Gui) void {
         .{ "+ / -", "视口有焦点时放大、缩小" },
         .{ "0", "回到适应内容" },
         .{ "← / → / ↑ / ↓（节点上）", "挪动聚焦的节点，选中的一起挪；按住 Shift 一次五步（可拖动时）" },
+        .{ "Esc（拖动中）", "取消这次拖动" },
     });
     site.apiHeading(g);
     site.propsTable(g, kit.diagram, "Diagram");
