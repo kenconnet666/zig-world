@@ -23,69 +23,21 @@ const path = std.Io.Dir.path;
 
 // ───────────── 会话表 ─────────────
 
-pub const Sessions = struct {
-    gpa: Allocator,
-    io: std.Io,
-    lock: std.Io.Mutex = .init,
-    list: std.ArrayList(*Session) = .empty,
-    next: u32 = 1,
+/// 调试会话们（共享服务）
+pub const Sessions = @import("../registry.zig").Registry(Session);
 
-    pub fn init(gpa: Allocator, io: std.Io) Sessions {
-        return .{ .gpa = gpa, .io = io };
-    }
+fn sessionLine(x: *Session, a: Allocator) []const u8 {
+    return a.print("调试会话 {s}：{s} {s}，{s}，已开 {d} 秒", .{ x.id, x.lang.name(), x.target, view_mod.stateText(a, x), x.ageSeconds() }) catch "";
+}
 
-    pub fn deinit(s: *Sessions) void {
-        for (s.list.items) |x| x.release();
-        s.list.deinit(s.gpa);
-    }
-
-    /// 按名字找（null 是最新的）；拿到的要 release
-    fn find(s: *Sessions, id: ?[]const u8) ?*Session {
-        s.lock.lockUncancelable(s.io);
-        defer s.lock.unlock(s.io);
-        const found = if (id) |name| for (s.list.items) |x| {
-            if (std.mem.eql(u8, x.id, name)) break x;
-        } else null else s.list.last();
-        if (found) |x| _ = x.refs.fetchAdd(1, .acq_rel);
-        return found;
-    }
-
-    fn remove(s: *Sessions, x: *Session) void {
-        s.lock.lockUncancelable(s.io);
-        const idx = std.mem.findScalar(*Session, s.list.items, x);
-        if (idx) |i| _ = s.list.orderedRemove(i);
-        s.lock.unlock(s.io);
-        if (idx != null) x.release();
-    }
-
-    /// 结束了的旧会话清掉
-    fn sweep(s: *Sessions) void {
-        s.lock.lockUncancelable(s.io);
-        var dead: std.ArrayList(*Session) = .empty;
-        defer dead.deinit(s.gpa);
-        var i: usize = 0;
-        while (i < s.list.items.len) {
-            if (!s.list.items[i].alive()) dead.append(s.gpa, s.list.orderedRemove(i)) catch {} else i += 1;
-        }
-        s.lock.unlock(s.io);
-        for (dead.items) |x| x.release();
-    }
-
-    pub fn summary(s: *Sessions, a: Allocator, only_alive: bool) []const []const u8 {
-        s.lock.lockUncancelable(s.io);
-        defer s.lock.unlock(s.io);
-        var out: std.ArrayList([]const u8) = .empty;
-        for (s.list.items) |x| {
-            if (only_alive and !x.alive()) continue;
-            out.append(a, a.print("调试会话 {s}：{s} {s}，{s}，已开 {d} 秒", .{ x.id, x.lang.name(), x.target, view_mod.stateText(a, x), x.ageSeconds() }) catch continue) catch {};
-        }
-        return out.items;
-    }
-};
+/// 一个一行：给 mat_info 和启动器的 hold
+pub fn summary(sessions: *Sessions, a: Allocator, only_alive: bool) []const []const u8 {
+    return sessions.lines(a, only_alive, sessionLine);
+}
 
 fn refreshHold(ctx: *tool.Ctx) void {
     const h = ctx.services.peek(Holds) orelse return;
-    Holds.set(h, "debug", ctx.service(Sessions).summary(ctx.arena, true));
+    Holds.set(h, "debug", summary(ctx.service(Sessions), ctx.arena, true));
 }
 
 fn noSession(ctx: *tool.Ctx, id: ?[]const u8) error{ToolFailed} {
@@ -409,16 +361,11 @@ fn launchSession(ctx: *tool.Ctx, args: StartArgs, cwd: []const u8, lang: Lang, t
         fb.list = list.items;
     }
 
-    const id = try a.print("d{d}", .{@atomicRmw(u32, &sessions.next, .Add, 1, .monotonic)});
+    const id = try a.print("d{d}", .{sessions.nextNumber()});
     var why: []const u8 = "";
     const config_json = try std.json.Stringify.valueAlloc(a, Value{ .object = config }, .{});
     const s = Session.start(ctx.gpa, id, .{ .lang = lang, .target = target, .adapter = adapter, .config = config_json, .exception_filters = exception_filters, .breakpoints = files.items, .tty = args.tty }, &why, a) catch |e| return if (e == error.OutOfMemory) e else ctx.fail("{s}", .{if (why.len > 0) why else @errorName(e)});
-    {
-        sessions.lock.lockUncancelable(sessions.io);
-        defer sessions.lock.unlock(sessions.io);
-        try sessions.list.append(ctx.gpa, s);
-        _ = s.refs.fetchAdd(1, .acq_rel);
-    }
+    try sessions.add(s);
     defer s.release();
     refreshHold(ctx);
     if (args.stdin != null or args.stdin_eof) _ = s.writeStdin(args.stdin orelse "", args.stdin_eof) catch false;
@@ -612,7 +559,7 @@ fn viewTool(ctx: *tool.Ctx, args: ViewArgs) ![]const u8 {
     refreshHold(ctx);
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, try view_mod.view(a, ctx.io, ctx.ws, s, args.frame, args.depth, args.all_scopes));
-    const all = sessions.summary(a, false);
+    const all = summary(sessions, a, false);
     if (all.len > 1) {
         try out.appendSlice(a, "\n── 所有会话\n");
         for (all) |l| try out.print(a, "{s}\n", .{l});
@@ -816,18 +763,10 @@ fn bpLine(ctx: *tool.Ctx, s: *Session, out: *std.ArrayList(u8), any: *bool, file
 fn stop(ctx: *tool.Ctx, args: StopArgs) ![]const u8 {
     const a = ctx.arena;
     const sessions = ctx.service(Sessions);
-    var targets: std.ArrayList(*Session) = .empty;
-    if (args.all) {
-        sessions.lock.lockUncancelable(sessions.io);
-        for (sessions.list.items) |x| {
-            _ = x.refs.fetchAdd(1, .acq_rel);
-            targets.append(a, x) catch {};
-        }
-        sessions.lock.unlock(sessions.io);
-        if (targets.items.len == 0) return "没有调试会话。";
-    } else try targets.append(a, sessions.find(args.session) orelse return noSession(ctx, args.session));
+    const targets: []const *Session = if (args.all) try sessions.takeAll(a) else try a.dupe(*Session, &.{sessions.find(args.session) orelse return noSession(ctx, args.session)});
+    if (targets.len == 0) return "没有调试会话。";
     var out: std.ArrayList(u8) = .empty;
-    for (targets.items) |s| {
+    for (targets) |s| {
         s.end();
         // 让最后的输出和退出码进来
         s.waitChange(s.changeCount(), 1000);

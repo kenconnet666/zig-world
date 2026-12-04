@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const rpc = @import("rpc");
 const term = @import("term");
+const procs = @import("../shell/procs.zig");
 
 pub const Lang = enum {
     rust,
@@ -238,14 +239,11 @@ pub const Session = struct {
             _ = s.requestOn(arena.allocator(), i, "disconnect", .{ .terminateDebuggee = true }, 3000, &why, arena.allocator()) catch {};
         }
         s.lock.lockUncancelable(s.io());
-        for (s.launched.items) |l| killTree(s.gpa, s.io(), l.pid);
-        if (s.pty) |p| killTree(s.gpa, s.io(), p.pid);
+        for (s.launched.items) |l| if (l.pid != 0) procs.killTree(s.gpa, s.io(), l.pid);
+        if (s.pty) |p| procs.killTree(s.gpa, s.io(), p.pid);
         const root = s.conns.items[0].t;
         s.lock.unlock(s.io());
-        if (root.child.id) |h| {
-            const pid = GetProcessId(h);
-            if (pid != 0) killTree(s.gpa, s.io(), pid);
-        }
+        if (procs.pidOf(&root.child)) |pid| procs.killTree(s.gpa, s.io(), pid);
     }
 
     fn connAlive(s: *Session, index: usize) bool {
@@ -469,7 +467,7 @@ pub const Session = struct {
             break :blk try std.process.spawn(s.io(), opts(via, cwd, &env));
         };
         const l = try s.gpa.create(Launched);
-        l.* = .{ .child = child, .pid = if (child.id) |h| GetProcessId(h) else 0 };
+        l.* = .{ .child = child, .pid = procs.pidOf(&child) orelse 0 };
         l.readers[0] = std.Thread.spawn(.{}, readLaunched, .{ s, l.child.stdout.?, "" }) catch null;
         l.readers[1] = std.Thread.spawn(.{}, readLaunched, .{ s, l.child.stderr.?, "! " }) catch null;
         s.lock.lockUncancelable(s.io());
@@ -894,17 +892,6 @@ pub const Session = struct {
 
 /// 空对象 `{}`（匿名的 `.{}` 写出来是 `[]`）
 const Empty = struct {};
-
-extern "kernel32" fn GetProcessId(process: std.os.windows.HANDLE) callconv(.winapi) u32;
-
-fn killTree(gpa: Allocator, io: std.Io, pid: u32) void {
-    if (pid == 0) return;
-    var buf: [16]u8 = undefined;
-    const p = std.mem.print(&buf, "{d}", .{pid}) catch return;
-    const r = std.process.run(gpa, io, .{ .argv = &.{ "taskkill", "/PID", p, "/T", "/F" } }) catch return;
-    gpa.free(r.stdout);
-    gpa.free(r.stderr);
-}
 
 fn msSince(io: std.Io, t0: std.Io.Timestamp) u64 {
     return @intCast(@max(0, @divTrunc(t0.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms)));

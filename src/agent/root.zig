@@ -2,6 +2,7 @@
 //! 给 Claude Code 的 mat.exe（tools/mat）和 IDE 的 agent 插件。不依赖窗口和 GPU。
 pub const tool = @import("tool.zig");
 pub const workspace = @import("workspace.zig");
+pub const registry = @import("registry.zig");
 pub const tasks = @import("tasks.zig");
 pub const worker = @import("worker.zig");
 pub const protocol = @import("protocol.zig");
@@ -68,6 +69,7 @@ pub const Ctx = tool.Ctx;
 test {
     _ = tool;
     _ = workspace;
+    _ = registry;
     _ = tasks;
     _ = worker;
     _ = protocol;

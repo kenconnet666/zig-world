@@ -58,7 +58,7 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
   - [x] `health.zig` file_health、`duplicates.zig` duplicates。
 - [x] 3 命令（`src/agent/shell/`）：
   - [x] `pwsh.zig` pwsh（常驻会话、输出折叠、后台一次性会话）、`procs.zig` ports / kill_process（还有共用的 splitArgs、capture）。
-  - [x] `term.zig` term_start / term_send / term_view / term_stop（会话表带引用计数，开着时报 hold 不换版）。
+  - [x] `term.zig` term_start / term_send / term_view / term_stop（会话表带引用计数，和调试会话共用 `registry.zig`；开着时报 hold 不换版）。
     伪终端和屏幕模拟是单独的 term 包（`src/plugins/term/`：`vt.zig` VT100 / xterm 常用子集、`pty.zig` ConPTY、`keys.zig` 按键），
     以后 IDE 的终端工具窗口也用。自己定的：屏幕模拟自己写（只管文字不记颜色，对照 libvaxis 的解析器状态机），
     不移植 vt100 crate：要的只是文字屏幕，小而好测；IDE 的终端要颜色时再给 Cell 加属性。

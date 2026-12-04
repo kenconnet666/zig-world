@@ -13,19 +13,30 @@ const term = @import("term");
 // ───────────── 会话表 ─────────────
 
 const Term = struct {
+    gpa: Allocator,
+    io: std.Io,
     id: []const u8,
     command: []const u8,
     started: std.Io.Timestamp,
     pty: *term.Pty,
-    /// 会话表一份，正在用它的调用各一份；减到 0 时释放
+    /// 会话表一份，正在用它的调用各一份；减到 0 时释放（registry.zig）
     refs: std.atomic.Value(u32) = .init(1),
 
-    fn release(t: *Term, gpa: Allocator) void {
+    pub fn release(t: *Term) void {
         if (t.refs.fetchSub(1, .acq_rel) != 1) return;
         t.pty.deinit();
-        gpa.free(t.id);
-        gpa.free(t.command);
-        gpa.destroy(t);
+        t.gpa.free(t.id);
+        t.gpa.free(t.command);
+        t.gpa.destroy(t);
+    }
+
+    pub fn alive(t: *Term) bool {
+        return t.pty.exitCode() == null;
+    }
+
+    fn line(t: *Term, a: Allocator) []const u8 {
+        const secs = @divTrunc(t.started.untilNow(t.io, .awake).nanoseconds, std.time.ns_per_s);
+        return a.print("终端 {s}：{s}，{s}，已开 {d} 秒", .{ t.id, t.command, t.status(a), secs }) catch "";
     }
 
     fn status(t: *Term, a: Allocator) []const u8 {
@@ -34,75 +45,17 @@ const Term = struct {
 };
 
 /// 终端会话们（共享服务）
-pub const Terms = struct {
-    gpa: Allocator,
-    io: std.Io,
-    lock: std.Io.Mutex = .init,
-    list: std.ArrayList(*Term) = .empty,
-    next: u32 = 1,
+pub const Terms = @import("../registry.zig").Registry(Term);
 
-    pub fn init(gpa: Allocator, io: std.Io) Terms {
-        return .{ .gpa = gpa, .io = io };
-    }
-
-    pub fn deinit(s: *Terms) void {
-        for (s.list.items) |t| t.release(s.gpa);
-        s.list.deinit(s.gpa);
-    }
-
-    /// 按名字找（null 是最新的一个）；拿到的要 release
-    fn find(s: *Terms, id: ?[]const u8) ?*Term {
-        s.lock.lockUncancelable(s.io);
-        defer s.lock.unlock(s.io);
-        const t = if (id) |name| for (s.list.items) |t| {
-            if (std.mem.eql(u8, t.id, name)) break t;
-        } else null else s.list.last();
-        if (t) |found| _ = found.refs.fetchAdd(1, .acq_rel);
-        return t;
-    }
-
-    fn remove(s: *Terms, t: *Term) void {
-        s.lock.lockUncancelable(s.io);
-        const idx = std.mem.findScalar(*Term, s.list.items, t);
-        if (idx) |i| _ = s.list.orderedRemove(i);
-        s.lock.unlock(s.io);
-        if (idx != null) t.release(s.gpa);
-    }
-
-    /// 结束了的旧终端清掉
-    fn sweep(s: *Terms) void {
-        s.lock.lockUncancelable(s.io);
-        var dead: std.ArrayList(*Term) = .empty;
-        defer dead.deinit(s.gpa);
-        var i: usize = 0;
-        while (i < s.list.items.len) {
-            const t = s.list.items[i];
-            if (t.pty.exitCode() != null) {
-                dead.append(s.gpa, s.list.orderedRemove(i)) catch {};
-            } else i += 1;
-        }
-        s.lock.unlock(s.io);
-        for (dead.items) |t| t.release(s.gpa);
-    }
-
-    /// 一行一个：给 mat_info 和启动器的 hold
-    pub fn summary(s: *Terms, a: Allocator, only_running: bool) []const []const u8 {
-        s.lock.lockUncancelable(s.io);
-        defer s.lock.unlock(s.io);
-        var out: std.ArrayList([]const u8) = .empty;
-        for (s.list.items) |t| {
-            if (only_running and t.pty.exitCode() != null) continue;
-            const secs = @divTrunc(t.started.untilNow(s.io, .awake).nanoseconds, std.time.ns_per_s);
-            out.append(a, a.print("终端 {s}：{s}，{s}，已开 {d} 秒", .{ t.id, t.command, t.status(a), secs }) catch continue) catch {};
-        }
-        return out.items;
-    }
-};
+/// 一行一个：给 mat_info 和启动器的 hold
+pub fn summary(terms: *Terms, a: Allocator, only_running: bool) []const []const u8 {
+    return terms.lines(a, only_running, Term.line);
+}
 
 /// 有终端开着就别换版
 fn refreshHold(ctx: *tool.Ctx) void {
     const h = ctx.services.peek(Holds) orelse return;
-    Holds.set(h, "term", ctx.service(Terms).summary(ctx.arena, true));
+    Holds.set(h, "term", summary(ctx.service(Terms), ctx.arena, true));
 }
 
 // ───────────── 参数 ─────────────
@@ -250,9 +203,9 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
     const a = ctx.arena;
     const terms = ctx.service(Terms);
     terms.sweep();
-    const id = if (args.name) |n| n else try a.print("t{d}", .{@atomicRmw(u32, &terms.next, .Add, 1, .monotonic)});
+    const id = if (args.name) |n| n else try a.print("t{d}", .{terms.nextNumber()});
     if (terms.find(id)) |old| {
-        old.release(ctx.gpa);
+        old.release();
         return ctx.fail("已经有终端 {s}：换个 name，或者先 term_stop", .{id});
     }
     const shell = args.shell orelse "pwsh";
@@ -275,14 +228,9 @@ fn start(ctx: *tool.Ctx, args: StartArgs) ![]const u8 {
     }
     const p = term.Pty.spawn(ctx.gpa, cmd) catch |e| return ctx.fail("起不来 {s}：{t}", .{ args.command, e });
     const t = try ctx.gpa.create(Term);
-    t.* = .{ .id = try ctx.gpa.dupe(u8, id), .command = try ctx.gpa.dupe(u8, args.command), .started = std.Io.Clock.awake.now(ctx.io), .pty = p };
-    {
-        terms.lock.lockUncancelable(terms.io);
-        defer terms.lock.unlock(terms.io);
-        try terms.list.append(ctx.gpa, t);
-        _ = t.refs.fetchAdd(1, .acq_rel);
-    }
-    defer t.release(ctx.gpa);
+    t.* = .{ .gpa = ctx.gpa, .io = ctx.io, .id = try ctx.gpa.dupe(u8, id), .command = try ctx.gpa.dupe(u8, args.command), .started = std.Io.Clock.awake.now(ctx.io), .pty = p };
+    try terms.add(t);
+    defer t.release();
     refreshHold(ctx);
     const waited = try doWait(ctx, t, .{ .until = args.until, .quiet_ms = args.quiet_ms, .wait_ms = args.wait_ms }, true, 10_000);
     refreshHold(ctx);
@@ -293,7 +241,7 @@ fn send(ctx: *tool.Ctx, args: SendArgs) ![]const u8 {
     const a = ctx.arena;
     const terms = ctx.service(Terms);
     const t = terms.find(args.session) orelse return noTerm(ctx, args.session);
-    defer t.release(ctx.gpa);
+    defer t.release();
     if (t.pty.exitCode() != null) return ctx.fail("终端 {s} 里的程序已经退出：{s}", .{ t.id, t.status(a) });
     if (args.cols != null or args.rows != null) {
         const size = t.pty.size();
@@ -317,13 +265,13 @@ fn view(ctx: *tool.Ctx, args: ViewArgs) ![]const u8 {
     const a = ctx.arena;
     const terms = ctx.service(Terms);
     const t = terms.find(args.session) orelse return if (args.session == null) "没有终端会话。" else noTerm(ctx, args.session);
-    defer t.release(ctx.gpa);
+    defer t.release();
     // 只看时默认不等；给了 until 或 wait_ms 才等
     const waited: ?term.pty.WaitResult = if (args.until != null or args.wait_ms != null) try doWait(ctx, t, .{ .until = args.until, .quiet_ms = args.quiet_ms, .wait_ms = args.wait_ms }, false, 5_000) else null;
     refreshHold(ctx);
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, try render(ctx, t, waited));
-    const all = terms.summary(a, false);
+    const all = summary(terms, a, false);
     if (all.len > 1) {
         try out.appendSlice(a, "── 所有终端\n");
         for (all) |l| try out.print(a, "{s}\n", .{l});
@@ -334,23 +282,15 @@ fn view(ctx: *tool.Ctx, args: ViewArgs) ![]const u8 {
 fn stop(ctx: *tool.Ctx, args: StopArgs) ![]const u8 {
     const a = ctx.arena;
     const terms = ctx.service(Terms);
-    var targets: std.ArrayList(*Term) = .empty;
-    if (args.all) {
-        terms.lock.lockUncancelable(terms.io);
-        for (terms.list.items) |t| {
-            _ = t.refs.fetchAdd(1, .acq_rel);
-            targets.append(a, t) catch {};
-        }
-        terms.lock.unlock(terms.io);
-        if (targets.items.len == 0) return "没有终端会话。";
-    } else try targets.append(a, terms.find(args.session) orelse return noTerm(ctx, args.session));
+    const targets: []const *Term = if (args.all) try terms.takeAll(a) else try a.dupe(*Term, &.{terms.find(args.session) orelse return noTerm(ctx, args.session)});
+    if (targets.len == 0) return "没有终端会话。";
     var out: std.ArrayList(u8) = .empty;
-    for (targets.items) |t| {
+    for (targets) |t| {
         const was_running = t.pty.exitCode() == null;
         try out.print(a, "结束了终端 {s}（{s}）{s}\n", .{ t.id, t.command, if (was_running) "" else "，程序之前已经退出" });
         terms.remove(t);
         // 最后一份引用在这里放掉：结束程序和子进程、关伪终端
-        t.release(ctx.gpa);
+        t.release();
     }
     refreshHold(ctx);
     return out.items;
