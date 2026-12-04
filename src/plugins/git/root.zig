@@ -28,7 +28,7 @@ pub const Config = struct {
 pub var wake: ?*const fn () void = null;
 
 /// 请求的种类（放在 tag 的高 8 位）
-const Job = enum(u8) { status, refs, log, show, action, head, base };
+const Job = enum(u8) { status, refs, log, show, action, head, base, diff };
 
 /// 日志最多取多少个提交（自己定的：IDEA 也是分批取；够看最近的历史，再多以后做翻页）
 const log_limit = "2000";
@@ -70,6 +70,12 @@ pub const State = struct {
     pending: std.EnumSet(Job) = .empty,
     last_status: ?std.Io.Timestamp = null,
     branch_picker: bool = false,
+    /// 差异预览（Git 工具窗口右边，点了文件时）：哪个文件、说明（哪个提交 / 工作区）、解析好的差异（在 diff_arena 里）
+    diff_arena: std.heap.ArenaAllocator,
+    diff_path: []const u8 = "",
+    diff_from: []const u8 = "",
+    diff: ?repo.DiffView = null,
+    diff_open: bool = false,
     /// HEAD 的哈希（变了就扔掉取过的 HEAD 内容）
     head_buf: [64]u8 = undefined,
     head: []const u8 = "",
@@ -110,7 +116,24 @@ pub const State = struct {
         s.last_status = std.Io.Clock.awake.now(io());
     }
 
+    /// 看一个文件的差异：hash 是提交（和它的第一个父提交比），null 是工作区和 HEAD 比（没跟踪的新文件整篇算新增）
+    fn openDiff(s: *State, hash: ?[]const u8, path: []const u8, untracked: bool) void {
+        _ = s.diff_arena.reset(.retain_capacity);
+        const a = s.diff_arena.allocator();
+        s.diff_path = a.dupe(u8, path) catch return;
+        s.diff_from = if (hash) |h| a.dupe(u8, h[0..@min(h.len, 8)]) catch "" else "工作区";
+        s.diff = null;
+        s.diff_open = true;
+        s.reg.reveal = "git.log";
+        if (hash) |h| {
+            s.ask(.diff, &.{ "show", "--format=", h, "--", s.diff_path });
+        } else if (untracked) {
+            s.ask(.diff, &.{ "diff", "--no-index", "--", "/dev/null", s.diff_path });
+        } else s.ask(.diff, &.{ "diff", "HEAD", "--", s.diff_path });
+    }
+
     fn select(s: *State, hash: []const u8) void {
+        s.diff_open = false;
         const n = @min(hash.len, s.selected_buf.len);
         @memcpy(s.selected_buf[0..n], hash[0..n]);
         s.selected = s.selected_buf[0..n];
@@ -260,6 +283,11 @@ pub const State = struct {
                 s.lanes = 1;
                 for (s.rows) |row| s.lanes = @max(s.lanes, row.width);
                 if (s.selected.len == 0 and s.log.len > 0) s.select(s.log[0].hash);
+            },
+            // git diff --no-index 有差别时退出码是 1：有输出就用
+            .diff => if (r.ok or r.out.len > 0) {
+                const a = s.diff_arena.allocator();
+                s.diff = repo.parseUnified(a, a.dupe(u8, r.out) catch return) catch null;
             },
             .show => if (r.ok) {
                 _ = s.detail_arena.reset(.retain_capacity);
@@ -498,6 +526,7 @@ pub const State = struct {
         defer side.end();
         const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm, .padding = .{ .x = .md, .y = .sm } } });
         defer col.end();
+        if (s.diff_open) return s.drawDiff(g);
         const d = s.detail orelse {
             _ = g.text("选择要查看改动的提交", .{ .tone = .muted, .size = .sm });
             return;
@@ -512,8 +541,38 @@ pub const State = struct {
             _ = g.core.key(0xF11E_0000 + i);
             const icon = ide.file_icon.of(std.Io.Dir.path.basename(f.path));
             const b = g.button(f.path, .{ .variant = .ghost, .size = .sm, .tone = changeTone(f.status), .icon = icon.vector, .layout = .{ .justify = .start, .width = .fill }, .parts = &.{ .icon = .{ .look = .{ .foreground = icon.color } } } });
-            if (b.clicked and f.status != 'D') s.reg.requestOpen(f.path);
+            if (b.clicked) s.openDiff(d.hash, f.path, false);
         }
+    }
+
+    /// 差异预览：返回、文件名、打开文件；下面是去掉前缀的差异（新增的行绿底、删除的红底，按扩展名高亮）
+    fn drawDiff(s: *State, g: *kit.Gui) void {
+        {
+            const head = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } });
+            defer head.end();
+            const back = g.iconButton("返回", &kit.lucide.arrow_left, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
+            g.tooltip(back, "返回提交详情", .{});
+            if (back.clicked) s.diff_open = false;
+            _ = g.text(g.core.fmt("{s}（{s}）", .{ std.Io.Dir.path.basename(s.diff_path), s.diff_from }), .{ .size = .sm, .weight = .medium, .truncate = true, .layout = .{ .grow = .on, .min_width = .none } });
+            const open = g.iconButton("打开文件", &kit.lucide.file_input, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
+            g.tooltip(open, "打开文件", .{});
+            if (open.clicked) s.reg.requestOpen(s.diff_path);
+        }
+        const v = s.diff orelse {
+            _ = g.text(if (s.pending.contains(.diff)) "正在取差异…" else "没有差异（二进制文件或只改了权限）", .{ .tone = .muted, .size = .sm });
+            return;
+        };
+        g.codeBlock(v.text, .{ .lang = langOf(s.diff_path), .copyable = false, .line_numbers = false, .added_lines = v.added, .removed_lines = v.removed });
+    }
+
+    fn langOf(path: []const u8) kit.code_editor.Lang {
+        const ext = std.Io.Dir.path.extension(path);
+        const eql = std.ascii.eqlIgnoreCase;
+        if (eql(ext, ".zig") or eql(ext, ".zon")) return .zig;
+        if (eql(ext, ".ts") or eql(ext, ".tsx") or eql(ext, ".js")) return .typescript;
+        if (eql(ext, ".json") or eql(ext, ".jsonc")) return .json;
+        if (eql(ext, ".md")) return .markdown;
+        return .plain;
     }
 
     fn changeTone(status: u8) kit.button.Tone {
@@ -557,8 +616,11 @@ pub const State = struct {
                 }
                 const code: u8 = if (f.index == '?') '?' else if (f.work != ' ') f.work else f.index;
                 const icon = ide.file_icon.of(std.Io.Dir.path.basename(f.path));
-                const b = g.button(f.path, .{ .variant = .ghost, .size = .sm, .tone = changeTone(code), .icon = icon.vector, .layout = .{ .grow = .on, .justify = .start }, .parts = &.{ .icon = .{ .look = .{ .foreground = icon.color } } } });
+                const b = g.button(f.path, .{ .variant = .ghost, .size = .sm, .tone = changeTone(code), .icon = icon.vector, .layout = .{ .grow = .on, .justify = .start, .min_width = .none }, .parts = &.{ .icon = .{ .look = .{ .foreground = icon.color } } } });
                 if (b.clicked and code != 'D') s.reg.requestOpen(f.path);
+                const df = g.iconButton("显示差异", &kit.lucide.file_diff, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
+                g.tooltip(df, "显示差异", .{});
+                if (df.clicked) s.openDiff(null, f.path, f.index == '?');
             }
         }
         _ = g.textarea("提交说明", &s.message, .{ .placeholder = "提交说明", .rows = 4, .max_rows = 10 });
@@ -617,6 +679,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .log_arena = .init(gpa),
         .detail_arena = .init(gpa),
         .action_arena = .init(gpa),
+        .diff_arena = .init(gpa),
     };
     self.refresh();
     const reg = self.reg;
@@ -651,6 +714,7 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     self.log_arena.deinit();
     self.detail_arena.deinit();
     self.action_arena.deinit();
+    self.diff_arena.deinit();
     self.action_queue.deinit(self.gpa);
     self.filter.deinit(self.gpa);
     self.message.deinit(self.gpa);

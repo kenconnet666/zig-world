@@ -263,6 +263,53 @@ pub fn parseShow(a: Allocator, out: []const u8) !Detail {
     return d;
 }
 
+// ───────────── 差异：git show <哈希> -- <文件>、git diff HEAD -- <文件> ─────────────
+
+/// 显示用的差异：去掉 +/- 前缀的文字（区段的 @@ 行留着），和新增 / 删除的行号（从 1 起，写成 code_block 的 "1,3-5"）
+pub const DiffView = struct { text: []const u8 = "", added: []const u8 = "", removed: []const u8 = "" };
+
+pub fn parseUnified(a: Allocator, out: []const u8) !DiffView {
+    var text: std.ArrayList(u8) = .empty;
+    var added: std.ArrayList(u32) = .empty;
+    var removed: std.ArrayList(u32) = .empty;
+    var started = false;
+    var n: u32 = 0;
+    var lines = std.mem.splitScalar(u8, out, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (std.mem.startsWith(u8, line, "@@")) started = true;
+        if (!started or line.len == 0 and lines.peek() == null) continue;
+        // 新的文件头（多个文件时）
+        if (std.mem.startsWith(u8, line, "diff --git")) {
+            started = false;
+            continue;
+        }
+        if (line.len > 0 and line[0] == '\\') continue; // \ No newline at end of file
+        n += 1;
+        if (text.items.len > 0) try text.append(a, '\n');
+        if (line.len > 0 and (line[0] == '+' or line[0] == '-' or line[0] == ' ')) {
+            if (line[0] == '+') try added.append(a, n);
+            if (line[0] == '-') try removed.append(a, n);
+            try text.appendSlice(a, line[1..]);
+        } else try text.appendSlice(a, line);
+    }
+    return .{ .text = text.items, .added = try lineSpec(a, added.items), .removed = try lineSpec(a, removed.items) };
+}
+
+/// 排好的行号 → "1,3-5,9"
+fn lineSpec(a: Allocator, nums: []const u32) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < nums.len) {
+        var j = i;
+        while (j + 1 < nums.len and nums[j + 1] == nums[j] + 1) j += 1;
+        if (out.items.len > 0) try out.append(a, ',');
+        if (j == i) try out.print(a, "{d}", .{nums[i]}) else try out.print(a, "{d}-{d}", .{ nums[i], nums[j] });
+        i = j + 1;
+    }
+    return out.items;
+}
+
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
@@ -321,6 +368,16 @@ test "Git：提交详情的说明和改动的文件（改名有原路径）" {
     try testing.expectEqual(@as(u8, 'R'), d.files[2].status);
     try testing.expectEqualStrings("new.zig", d.files[2].path);
     try testing.expectEqualStrings("old.zig", d.files[2].from.?);
+}
+
+test "Git：统一格式的差异——去掉前缀、保留 @@ 行、新增和删除的行号合成区间" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const out = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n+B2\n c\n\\ No newline at end of file\n";
+    const d = try parseUnified(arena.allocator(), out);
+    try testing.expectEqualStrings("@@ -1,3 +1,4 @@\na\nb\nB\nB2\nc", d.text);
+    try testing.expectEqualStrings("4-5", d.added);
+    try testing.expectEqualStrings("3", d.removed);
 }
 
 test "Git：在本仓库后台跑 git log，结果回来能解析（没有 git 时跳过）" {
