@@ -8,14 +8,15 @@
 //! 值是 `*T` 或 `*?T`（整数或浮点）：内部按 f64 算，写回时整数四舍五入；可空时清空写回 null。
 //! 输入时是普通文字；失焦或回车时解析、夹到 min–max、对齐到 min + n × step（按步长的小数位取整，没有 0.1 + 0.2 的浮点误差）后写回，
 //! 解析不了时恢复原值；没在编辑时按格式显示（千分位、小数位、百分比、单位文字），编辑时是不带千分位和单位的数。
-//! 认全角数字和全角句点（中文输入法）；认相对的输入 `+=2`、`-=2`、`*=1.5`、`/=2`（同 Unity、Blender：按当前值算，再夹紧、对齐）。
+//! 认全角数字和全角句点（中文输入法）；认相对的输入 `+=2`、`-=2`、`*=1.5`、`/=2`（同 Unity、Blender：按当前值算，再夹紧、对齐），
+//! 写了 `relative` 时把这次的运算交出去（多选时调用方按各自的值算，同对面 onRelative）。
 //! percent / scale 时显示和编辑都按换算后的单位（值 0.85 显示、输入 85；值是元、输入万元），min / max / step 按值本身的单位。
 //! 键盘同对面：↑ / ↓ 加减 step，Page Up / Down 加减 big_step（默认 step × 10），Home / End 到 min / max（写了时），Enter 提交。
 //! 按钮不在 Tab 顺序里、按下不抢焦点，按住连续加减（先停 0.4 秒，之后每 0.06 秒一步，同 React Aria），到头不可用。
 //! stepper_placement = .sides 时减号在左、加号在右、数字居中（购物车的件数）。只读时不显示按钮。
 //!
 //! 和 vue-tsx-pro 的不同：值是整数或浮点（对面还有 bigint 和 decimal.js 的精确运算）；格式不是 Intl.NumberFormat，
-//! 是 decimals / min_decimals / grouping / percent / scale / unit 几个选项；相对输入按自己的值算（没有 onRelative）。
+//! 是 decimals / min_decimals / grouping / percent / scale / unit 几个选项；相对输入的运算经 `relative` 交出（对面是 onRelative 回调）。
 //! 未做（记下）：精确小数和大整数、表单提交（name）、拖标签改值（属性面板的 scrub）、按语言切换小数点。
 const std = @import("std");
 const ui = @import("ui");
@@ -74,6 +75,8 @@ pub const Own = struct {
     clearable: ?bool = null,
     /// 拖动微调（编辑器里的数值，同 Blender / Unity）：没在编辑时按住左右拖改值，只点不拖进入编辑
     scrub: ?bool = null,
+    /// 这一帧提交的是相对的输入（`+=2`、`*=1.5`）时把它写在这里：多选时调用方按各自的值套用（同对面 onRelative）
+    relative: ?*?Relative = null,
     disabled: ?bool = null,
     readonly: ?bool = null,
     invalid: ?bool = null,
@@ -101,6 +104,8 @@ pub const docs = .{
     .stepper_placement = "按钮的位置：end 都在结束边（默认），sides 减号在起始边、加号在结束边、数字居中",
     .clearable = "有值时显示清空按钮（值是可空类型时）",
     .scrub = "拖动微调：没在编辑时按住左右拖改值（每 4px 一个 step，Shift 十倍），松手提交；只点不拖进入编辑",
+    .relative = "提交的是相对的输入（`+=2`、`-=2`、`*=1.5`、`/=2`）时写在这里（加减的数已换回值的单位）：多选时用 `Relative.apply` 按每个对象自己的值算；没有时不动",
+
     .disabled = "不可用",
     .readonly = "只读：能聚焦、选中复制，不能改；不显示加减按钮",
     .invalid = "校验未通过",
@@ -148,6 +153,21 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         // 按钮在两边：数字居中
         .stepper_placement = .{ .end = .{}, .sides = .{ .input = .{ .text = .{ .@"align" = .center } } } },
     },
+};
+
+/// 相对的输入：运算（+ - * /）和值的单位下的数；按某个当前值算（多选时每个对象各算各的）
+pub const Relative = struct {
+    op: u8,
+    operand: f64,
+
+    pub fn apply(r: Relative, start: f64) f64 {
+        return switch (r.op) {
+            '+' => start + r.operand,
+            '-' => start - r.operand,
+            '*' => start * r.operand,
+            else => if (r.operand != 0) start / r.operand else start,
+        };
+    }
 };
 
 // ───────────── 数的格式与解析（纯函数） ─────────────
@@ -370,13 +390,10 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
                 .number => |n| n / f.factor(),
                 .relative => |rel| blk: {
                     // 加减的数是输入的单位（百分数、万元），换回值的单位；乘除是倍数
-                    const start = cur orelse mm.min orelse 0;
-                    break :blk switch (rel.op) {
-                        '+' => start + rel.operand / f.factor(),
-                        '-' => start - rel.operand / f.factor(),
-                        '*' => start * rel.operand,
-                        else => if (rel.operand != 0) start / rel.operand else return false,
-                    };
+                    if (rel.op == '/' and rel.operand == 0) return false;
+                    const op: Relative = .{ .op = rel.op, .operand = if (rel.op == '+' or rel.op == '-') rel.operand / f.factor() else rel.operand };
+                    if (mm.relative) |out| out.* = op;
+                    break :blk op.apply(cur orelse mm.min orelse 0);
                 },
             };
             if (!std.math.isFinite(next)) return false;
@@ -598,8 +615,9 @@ test "读屏设值：数字按绑定单位，文字按显示单位，相对输�
     const Demo = struct {
         value: ?f64 = null,
         committed: bool = false,
+        relative: ?Relative = null,
         fn build(g: *Gui, d: *@This()) void {
-            d.committed = g.numberField("折扣", &d.value, .{ .min = 0, .max = 1, .percent = true, .step = 0.05 }).committed;
+            d.committed = g.numberField("折扣", &d.value, .{ .min = 0, .max = 1, .percent = true, .step = 0.05, .relative = &d.relative }).committed;
             _ = g.button("下一项", .{});
         }
     };
@@ -617,6 +635,10 @@ test "读屏设值：数字按绑定单位，文字按显示单位，相对输�
     try h.frameWith(.{ .focus = next, .assign = .{ .target = id, .text = "-=10%" } });
     try std.testing.expectEqual(@as(?f64, 0.65), d.value);
     try std.testing.expect(d.committed);
+    // 相对输入交出运算：百分数换回值的单位（0.1）
+    try std.testing.expectEqual(@as(u8, '-'), d.relative.?.op);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.1), d.relative.?.operand, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.4), d.relative.?.apply(0.5), 1e-9);
     try h.frameWith(.{ .assign = .{ .target = id, .text = "无效" } });
     try std.testing.expect(!d.committed);
     try h.frameWith(.{ .range_assign = .{ .target = id, .value = 1.5 } });
