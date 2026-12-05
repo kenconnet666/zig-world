@@ -158,6 +158,13 @@ pub fn build(b: *std.Build) void {
     const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // json：JSON / JSONC 的语言服务（按 $schema 校验、悬停、补全），IDE 的通用编辑器用
     const json_service = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试").module;
+    // cad：B-rep 内核（truck 移植，用户 2026-12-05 定）：精确几何、拓扑、建模、布尔、网格化；设计见 docs/design/cad.md
+    const cad = c.lib("cad", "src/cad/root.zig", &.{imp("core", core)}, "只跑 B-rep 内核的测试").module;
+    // mech：机械设计插件（.mech 文档的编辑器：建模、三维视图、选面；docs/design/mech.md）
+    const mech_lib = c.lib("mech-plugin", "src/plugins/mech/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("core", core), imp("cad", cad), imp("render", render) }, "只跑机械设计插件的测试");
+    // 示例文档按仓库根目录的相对路径读（docs/examples/mech）
+    mech_lib.tests.setCwd(b.path("."));
+    const mech_plugin = mech_lib.module;
     // git：Git 插件（提交日志和提交图、分支、提交 / 推送 / 更新，调 git 命令行）
     const git_plugin = c.lib("git-plugin", "src/plugins/git/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("core", core) }, "只跑 Git 插件的测试").module;
     // agent：mat 用 Zig 重写的工具库（docs/design/agent.md），mat.exe 和 IDE 的 agent 插件共用
@@ -181,7 +188,7 @@ pub fn build(b: *std.Build) void {
 
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录。
     // 界面应用（app.zig 和它的插件表）是单独的模块：程序和热重载的 DLL 都导入它（两边的类型名一样，形状散列里有类型名）
-    const ide_ui = c.module("tools/ide/app.zig", &.{ imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("devtools", devtools), imp("git_plugin", git_plugin), imp("json", json_service) });
+    const ide_ui = c.module("tools/ide/app.zig", &.{ imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("devtools", devtools), imp("git_plugin", git_plugin), imp("json", json_service), imp("mech", mech_plugin), imp("render", render) });
     const ide_main = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide_app", ide_ui), imp("build_options", hot_options_module) });
     _ = c.run("run-ide", c.exe("zig-world-ide", ide_main), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出；-Dhot=true 开热重载）", .{ .cwd_root = true });
     const ide_plugin = b.addLibrary(.{ .name = "zig-world-ide-app", .linkage = .dynamic, .root_module = c.module("tools/ide/plugin.zig", &.{ imp("core", core), imp("ide_app", ide_ui) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
@@ -230,9 +237,6 @@ pub fn build(b: *std.Build) void {
     const manifold_bench = c.module("tools/bench/manifold.zig", &.{ imp("physics", physics), imp("core", core) });
     manifold_bench.link_libc = true;
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "网格布尔（Manifold）的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
-
-    // ─── cad：B-rep 内核（truck 移植，用户 2026-12-05 定）：精确几何、拓扑、建模、布尔、网格化；设计见 docs/design/cad.md ───
-    _ = c.lib("cad", "src/cad/root.zig", &.{imp("core", core)}, "只跑 B-rep 内核的测试");
 
     // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───
     const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel), imp("physics", physics) }, "只跑调试命令行的测试").module;

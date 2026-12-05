@@ -164,6 +164,12 @@ pub fn IntersectionCurve(comptime C: type, comptime S0: type, comptime S1: type)
         surface0: S0,
         surface1: S1,
         leader: C,
+        /// 初值表：交线上的一些点和它们在两个曲面上的 uv（建交线时记下，可以是空的）。求值时从离引导曲线上那点
+        /// 最近的一条起步做牛顿：不用每次在曲面上粗搜（快），也不会在曲面片的接缝附近从远处起步而不收敛。
+        /// 按点查而不按参数查，切开、反向、引导曲线重新参数化都不受影响
+        hints: std.ArrayList(Hint) = .empty,
+
+        pub const Hint = struct { p: Vec3, uv0: Vec2, uv1: Vec2 };
 
         pub fn init(surface0: S0, surface1: S1, leader: C) Self {
             return .{ .surface0 = surface0, .surface1 = surface1, .leader = leader };
@@ -172,18 +178,52 @@ pub fn IntersectionCurve(comptime C: type, comptime S0: type, comptime S1: type)
             deinitEntity(&c.surface0, gpa);
             deinitEntity(&c.surface1, gpa);
             deinitEntity(&c.leader, gpa);
+            c.hints.deinit(gpa);
         }
         pub fn clone(c: *const Self, gpa: Allocator) Allocator.Error!Self {
             var s0 = try cloneEntity(&c.surface0, gpa);
             errdefer deinitEntity(&s0, gpa);
             var s1 = try cloneEntity(&c.surface1, gpa);
             errdefer deinitEntity(&s1, gpa);
-            return .{ .surface0 = s0, .surface1 = s1, .leader = try cloneEntity(&c.leader, gpa) };
+            var hints = try c.hints.clone(gpa);
+            errdefer hints.deinit(gpa);
+            return .{ .surface0 = s0, .surface1 = s1, .leader = try cloneEntity(&c.leader, gpa), .hints = hints };
+        }
+
+        /// 离 p 最近的初值
+        fn nearestHint(c: *const Self, p: Vec3) ?Hint {
+            var best: ?Hint = null;
+            var best_d = std.math.inf(f64);
+            for (c.hints.items) |h| {
+                const d = base.dist2(h.p, p);
+                if (d < best_d) {
+                    best_d = d;
+                    best = h;
+                }
+            }
+            return best;
+        }
+
+        /// 仿射变换之后：初值表里的点跟着变（uv 不变）
+        pub fn transformHints(c: *Self, m: math.Mat3x4d) void {
+            for (c.hints.items) |*h| h.p = m.mulPoint(h.p);
         }
 
         /// t 处的「三元组」：空间点、在曲面0 上的 uv、在曲面1 上的 uv
         pub fn searchTriple(c: *const Self, t: f64, trials: usize) ?struct { Vec3, Vec2, Vec2 } {
-            return doubleProjection(&c.surface0, null, &c.surface1, null, c.leader.subs(t), c.leader.der(t), trials);
+            const p = c.leader.subs(t);
+            // 法向归一化：引导曲线的导数随参数化和尺寸变（缩小 100 倍时只有千分之一），不归一化时
+            // 「点在法平面上」这个方程的量级跟着变，牛顿的雅可比病态
+            const d = c.leader.der(t);
+            const len = @sqrt(dot(d, d));
+            const n = if (len > 0) mulS(d, 1 / len) else d;
+            const near = c.nearestHint(p);
+            if (near) |h| {
+                if (doubleProjection(&c.surface0, h.uv0, &c.surface1, h.uv1, p, n, trials)) |r| return r;
+            }
+            if (doubleProjection(&c.surface0, null, &c.surface1, null, p, n, trials)) |r| return r;
+            // 法平面和交线不相交（引导曲线在这里切向不对）：退回取交线上离引导点最近的点
+            return c.searchNearestPoint(p, if (near) |h| h.uv0 else null, if (near) |h| h.uv1 else null, trials);
         }
 
         /// 离 point 最近的交线上的点（四元牛顿法：两曲面上的点重合、且和 point 的连线垂直于交线切向）
@@ -218,8 +258,9 @@ pub fn IntersectionCurve(comptime C: type, comptime S0: type, comptime S1: type)
                     } };
                 }
             };
-            const a = hint0 orelse (algo.surfaceSearchNearestParameter(&c.surface0, point, .none, trials) orelse return null);
-            const b = hint1 orelse (algo.surfaceSearchNearestParameter(&c.surface1, point, .none, trials) orelse return null);
+            const near = c.nearestHint(point);
+            const a = hint0 orelse if (near) |h| h.uv0 else (algo.surfaceSearchNearestParameter(&c.surface0, point, .none, trials) orelse return null);
+            const b = hint1 orelse if (near) |h| h.uv1 else (algo.surfaceSearchNearestParameter(&c.surface1, point, .none, trials) orelse return null);
             const x = base.newton(Vec4, Ctx{ .s0 = &c.surface0, .s1 = &c.surface1, .p = point }, .{ a[0], a[1], b[0], b[1] }, trials) catch return null;
             const pt = mulS(c.surface0.subs(x[0], x[1]) + c.surface1.subs(x[2], x[3]), 0.5);
             return .{ pt, .{ x[0], x[1] }, .{ x[2], x[3] } };
@@ -323,7 +364,9 @@ pub fn IntersectionCurve(comptime C: type, comptime S0: type, comptime S1: type)
             errdefer deinitEntity(&later, gpa);
             var s0 = try cloneEntity(&c.surface0, gpa);
             errdefer deinitEntity(&s0, gpa);
-            return .{ .surface0 = s0, .surface1 = try cloneEntity(&c.surface1, gpa), .leader = later };
+            var hints = try c.hints.clone(gpa);
+            errdefer hints.deinit(gpa);
+            return .{ .surface0 = s0, .surface1 = try cloneEntity(&c.surface1, gpa), .leader = later, .hints = hints };
         }
 
         pub fn searchParameter(c: *const Self, point: Vec3, hint: algo.Hint1, trials: usize) ?f64 {

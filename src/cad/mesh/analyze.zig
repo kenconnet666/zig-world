@@ -229,6 +229,23 @@ pub fn signedCrossings(m: Tris, point: Vec3, dir: Vec3) i32 {
     return counter;
 }
 
+/// 不是恰好被两个三角形反向共用的边（不封闭、T 形接缝、绕向乱）：顶点下标对，调用方 deinit
+pub fn openEdges(gpa: Allocator, m: Tris) Allocator.Error!std.ArrayList([2]u32) {
+    var edges: std.AutoHashMapUnmanaged([2]u32, i32) = .empty;
+    defer edges.deinit(gpa);
+    for (m.triangles) |t| for (0..3) |k| {
+        const e = [2]u32{ t[k], t[(k + 1) % 3] };
+        const r = try edges.getOrPut(gpa, if (e[0] < e[1]) e else .{ e[1], e[0] });
+        if (!r.found_existing) r.value_ptr.* = 0;
+        r.value_ptr.* += if (e[0] < e[1]) 1 else -1;
+    };
+    var out: std.ArrayList([2]u32) = .empty;
+    errdefer out.deinit(gpa);
+    var it = edges.iterator();
+    while (it.next()) |e| if (e.value_ptr.* != 0) try out.append(gpa, e.key_ptr.*);
+    return out;
+}
+
 /// 封闭网格的体积（散度定理）；有边不是恰好被两个三角形反向共用（不封闭或绕向乱）时 null
 pub fn closedVolume(gpa: Allocator, m: Tris) Allocator.Error!?f64 {
     var edges: std.AutoHashMapUnmanaged([2]u32, i32) = .empty;

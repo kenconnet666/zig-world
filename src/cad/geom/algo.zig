@@ -231,6 +231,9 @@ pub const Division2 = struct {
     }
 };
 
+/// 曲面细分每个方向最多的分点数
+const max_division = 4096;
+
 /// 把参数域细分到每个格子里曲面离双线性插值不超过 tol；只在弯得厉害的方向加细（tol ≥ tolerance）
 pub fn parameterDivision2(gpa: Allocator, surface: anytype, r: [2][2]f64, tol: f64) Allocator.Error!Division2 {
     std.debug.assert(tol >= base.tolerance);
@@ -265,7 +268,8 @@ pub fn parameterDivision2(gpa: Allocator, surface: anytype, r: [2][2]f64, tol: f
             const p10 = surface.subs(u[1], v[0]);
             const p11 = surface.subs(u[1], v[1]);
             const pt = base.mulS(p00, (1 - p) * (1 - q)) + base.mulS(p01, (1 - p) * q) + base.mulS(p10, p * (1 - q)) + base.mulS(p11, p * q);
-            if (base.dist2(p0, pt) <= tol * tol) continue;
+            // NaN（求值失败）也当作够了，不然每轮都加倍
+            if (!(base.dist2(p0, pt) > tol * tol)) continue;
             const delu = @sqrt(base.dist2(base.mulS(p00 + p01, 0.5), p0)) + @sqrt(base.dist2(base.mulS(p10 + p11, 0.5), p0));
             const delv = @sqrt(base.dist2(base.mulS(p00 + p10, 0.5), p0)) + @sqrt(base.dist2(base.mulS(p01 + p11, 0.5), p0));
             if (delu > delv * 2) {
@@ -280,6 +284,8 @@ pub fn parameterDivision2(gpa: Allocator, surface: anytype, r: [2][2]f64, tol: f
         const changed_u = try refine(gpa, &d.u, fu.items, &next);
         const changed_v = try refine(gpa, &d.v, fv.items, &next);
         if (!changed_u and !changed_v) break;
+        // 分点太多（弦高对曲面尺寸太小）：停，免得网格爆掉
+        if (d.u.items.len > max_division or d.v.items.len > max_division) break;
     }
     return d;
 }
@@ -369,7 +375,9 @@ fn subDivision(gpa: Allocator, curve: anytype, r: [2]f64, ends: [2]@TypeOf(curve
     const p = 0.5 + (0.2 * base.hash1(mid_gen) - 0.1);
     const t = r[0] * (1 - p) + r[1] * p;
     const mid = ends[0] + base.mulS(ends[1] - ends[0], p);
-    if (base.dist2(curve.subs(t), mid) < tol * tol or trials == 0) {
+    // 求值失败（NaN，如交线投不上）也停：否则比较永远不成立、一直对半分到深度上限（2^100 次）。
+    // 区间小到参数分不开时也停
+    if (!(base.dist2(curve.subs(t), mid) >= tol * tol) or trials == 0 or !(r[1] - r[0] > 1e-12 * @max(1, @abs(r[0])))) {
         try d.params.append(gpa, r[1]);
         try d.points.append(gpa, ends[1]);
         return;

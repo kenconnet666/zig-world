@@ -152,6 +152,7 @@ pub const Curve = union(enum) {
                 i.surface0.transformBy(m);
                 i.surface1.transformBy(m);
                 i.leader.transformBy(m);
+                i.transformHints(m);
             },
         }
     }

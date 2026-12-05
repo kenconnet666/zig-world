@@ -180,6 +180,18 @@ pub const EdgeCache = struct {
             const pts = d.points.items;
             pts[0] = c.m.point(c.m.front(.{ .id = e.id })).*;
             pts[pts.len - 1] = c.m.point(c.m.back(.{ .id = e.id })).*;
+            // 去掉贴在一起的点（容差内；两端保留）：三角剖分会把它们并成一个，相邻的面要是没并就出 T 形接缝、网格不封闭
+            var n: usize = 1;
+            for (pts[1..], 1..) |p, i| {
+                const last = i == pts.len - 1;
+                if (base.near(p, pts[n - 1])) {
+                    if (last and n > 1) pts[n - 1] = p;
+                    continue;
+                }
+                pts[n] = p;
+                n += 1;
+            }
+            d.points.shrinkRetainingCapacity(@max(n, 2));
             r.value_ptr.* = d.points;
         }
         return r.value_ptr.items;

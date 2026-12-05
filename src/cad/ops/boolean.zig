@@ -7,7 +7,8 @@
 //! 3. 交线的端点落在面的边界上：切开那条边（落在端点上就换成交线的点），交线作为新边插进面的环，环被一分为二；
 //! 4. 每个面按环在参数域里的绕向分成新面（外环逆时针、洞顺时针），带上侧别；
 //! 5. 没有侧别的面：和有侧别的面连着就跟它，否则从面上一点打射线数穿过另一个壳的次数；
-//! 6. 交线的引导曲线从折线拟合成二次 B 样条。
+//! 6. 交线的引导曲线保留拉好的折线（自己定的：truck 拟合成二次 B 样条，但拟合会把两头的小折弯放大成弯，
+//!    交线在那里求值来回跳、网格不封闭；折线的顶点都精确在两个曲面上，中间用双投影，导出 STEP 要样条时再在导出时拟合）。
 //!
 //! 结果的面、边都在同一个 Model 里；中间产物（切开前的边、被分开的旧面）留着，调用方用 `retain` 回收。
 //!
@@ -382,12 +383,15 @@ fn refine(gpa: Allocator, s0: *const Surface, s1: *const Surface, chain: []const
     var pl = try Polyline.fromSlice(gpa, chain);
     errdefer pl.deinit(gpa);
     ic.* = Intersection.init(c0, c1, .{ .polyline = pl });
+    errdefer ic.hints.deinit(gpa);
     var pts: std.ArrayList(Vec3) = .empty;
     defer pts.deinit(gpa);
     const n = chain.len;
     for (0..n - 1) |i| {
         const tr = ic.searchTriple(@floatFromInt(i), 100) orelse return error.IntersectionFailed;
         try pts.append(gpa, tr[0]);
+        // 初值表：以后对这条交线求值（细分、网格化）都从这里起步
+        try ic.hints.append(gpa, .{ .p = tr[0], .uv0 = tr[1], .uv1 = tr[2] });
     }
     if (base.near(chain[0], chain[n - 1])) {
         try pts.append(gpa, pts.items[0]);
@@ -451,11 +455,28 @@ fn addIntersection(m: *Model, st: *[2]LoopsStore, idx: [2]usize, faces: [2]Face,
         if (try LoopsStore.addVertex(st, k, idx[k], v0, other)) lp[0] = m.point(v0).*;
         if (try LoopsStore.addVertex(st, k, idx[k], v1, other)) lp[lp.len - 1] = m.point(v1).*;
     }
+    straightenEnds(&ic.leader.polyline.points);
     const e = try m.addEdgeUnchecked(v0, v1, curve);
     handed = true;
     try st[0].cache.put(e.id, chain);
     try st[0].addEdge(idx[0], e, sides[0]);
     try st[1].addEdge(idx[1], e, sides[1]);
+}
+
+/// 端点换成投到边上的顶点之后，新端点可能越过了相邻的点、折线在两头往回折（法平面跟着翻，
+/// 交线求值失败）：去掉开头 / 结尾往回折或贴得太近的点
+fn straightenEnds(pts: *std.ArrayList(Vec3)) void {
+    const bad = struct {
+        fn of(a: Vec3, b: Vec3, c: Vec3) bool {
+            return dot(b - a, c - b) <= 0 or base.near(a, b);
+        }
+    }.of;
+    while (pts.items.len > 2 and bad(pts.items[0], pts.items[1], pts.items[2])) _ = pts.orderedRemove(1);
+    while (pts.items.len > 2) {
+        const n = pts.items.len;
+        if (!bad(pts.items[n - 1], pts.items[n - 2], pts.items[n - 3])) break;
+        _ = pts.orderedRemove(n - 2);
+    }
 }
 
 // ─── 分面、分侧 ───
@@ -635,20 +656,6 @@ fn resolveUnknown(m: *Model, c: *Classified, other: *const mesh.ShellMesh) void 
     };
 }
 
-/// 交线的引导曲线从折线换成二次 B 样条（已经换过的跳过）
-fn fitLeaders(m: *Model, shell: []const Face, tol: f64) !void {
-    const gpa = m.gpa;
-    for (shell) |f| for (m.absoluteBoundaries(f)) |w| for (w.items) |e| {
-        const c = m.curve(e);
-        if (c.* != .intersection) continue;
-        const ic = c.intersection;
-        if (ic.leader != .polyline) continue;
-        const bsp = (try geom.geometry.BSpline.quadraticApproximation(gpa, ic, ic.range(), tol, 100)) orelse return error.IntersectionFailed;
-        ic.leader.deinit(gpa);
-        ic.leader = .{ .bspline = bsp };
-    };
-}
-
 fn faceBox(f: *const mesh.FaceMesh) [2]Vec3 {
     var lo: Vec3 = @splat(std.math.inf(f64));
     var hi: Vec3 = @splat(-std.math.inf(f64));
@@ -709,7 +716,6 @@ fn processShells(m: *Model, sh0: []const Face, sh1: []const Face, tol: f64) ![2]
     for (cls) |c| for (c.faces.items, c.sides.items) |f, s| {
         try res[if (s == .inside) 0 else 1].append(gpa, f);
     };
-    for (res) |r| try fitLeaders(m, r.items, tol);
     return res;
 }
 
@@ -749,6 +755,24 @@ test "布尔：两个错开的立方体，交 / 并 / 差封闭、体积对" {
     try expectVolume(&m, &d, 0.875, 1e-6);
     try expectFaces(&d, 9);
     for ([_]*const Solid{ &i, &u, &d }) |s| try topo.shell.checkSolid(&m, &.{s.shells.items[0].items});
+}
+
+test "布尔：毫米尺度的底板打孔（交线在圆柱接缝上相接）——体积、拓扑封闭" {
+    const gpa = testing.allocator;
+    for ([_][3]f64{ .{ 15, 15, 5 }, .{ 60, 40, 12 } }) |hole| {
+        var m = Model.init(gpa);
+        defer m.deinit();
+        var a = try primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 120, 80, 15 });
+        defer a.deinit(gpa);
+        var c = try primitive.cylinder(&m, .{ hole[0], hole[1], -1 }, .{ 0, 0, 1 }, hole[2], 17);
+        defer c.deinit(gpa);
+        var d = try subtract(&m, &a, &c, 0.2);
+        defer d.deinit(gpa);
+        try topo.shell.checkSolid(&m, &.{d.shells.items[0].items});
+        // 网格封闭（每条边恰好两个反向三角形），体积和解析值一致
+        const v = (try mesh.tessellate.solidVolume(&m, &d, 0.2)) orelse return error.TestUnexpectedResult;
+        try testing.expectApproxEqRel(120.0 * 80 * 15 - std.math.pi * hole[2] * hole[2] * 15, v, 1e-3);
+    }
 }
 
 test "布尔：立方体打通一个圆孔" {
