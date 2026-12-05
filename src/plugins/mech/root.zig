@@ -154,6 +154,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     try self.reg.addStatus(ctx.scope, .{ .id = "mech.selection", .side = .left, .draw = .of(self, drawStatus) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.new", .label = "新建机械零件", .icon = &kit.lucide.box, .group = "文件" }, .run = .of(self, newPart) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_gltf", .label = "导出模型和动画（glTF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportGltf) });
+    try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_step", .label = "导出 STEP", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportStep) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_mjcf", .label = "导出仿真模型（MuJoCo MJCF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportMjcf) });
 }
 
@@ -183,6 +184,19 @@ fn exportGltf(self: *State, _: void) void {
         return;
     };
     self.reg.requestExport(a.print("{s}.glb", .{e.stem}) catch return, glb);
+}
+
+/// 当前的机械文档导出成同名的 .step（每个体一个实体，见 cad.step）；应用写盘
+fn exportStep(self: *State, _: void) void {
+    var arena: std.heap.ArenaAllocator = .init(self.reg.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const e = exporting(self, a) orelse return;
+    const text = document.writeStep(a, e.built, std.Io.Dir.path.basename(e.stem)) catch |err| {
+        std.log.warn("mech: export STEP: {t}", .{err});
+        return;
+    };
+    self.reg.requestExport(a.print("{s}.step", .{e.stem}) catch return, text);
 }
 
 /// 当前的机械文档导出成同名的 MuJoCo 模型 .xml（零件、关节、闭环、关系，见 mjcf.zig）；没导出的东西记进日志
@@ -467,6 +481,7 @@ test {
     _ = mjcf;
     _ = &exportGltf;
     _ = &exportMjcf;
+    _ = &exportStep;
     // 取地址让编辑器的界面代码也参与分析（不然只有编 IDE 时才报错）
     _ = &init;
     _ = &draw;

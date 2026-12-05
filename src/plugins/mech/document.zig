@@ -506,6 +506,14 @@ fn tessellate(m: *Model, b: *BuiltBody, tol: f64) !void {
     }
 }
 
+/// 建好的文档写成 STEP（一个零件、每个体一个实体，在建模坐标里；装配的放置不写）；结果用 gpa 分配
+pub fn writeStep(gpa: Allocator, built: *const Built, name: []const u8) ![]u8 {
+    const bodies = try gpa.alloc(cad.step.Body, built.bodies.items.len);
+    defer gpa.free(bodies);
+    for (built.bodies.items, bodies) |*b, *o| o.* = .{ .name = b.name, .solid = &b.solid };
+    return cad.step.write(gpa, &built.model, bodies, .{ .name = name });
+}
+
 /// 面的曲面种类（状态栏、agent 看选中了什么）
 pub fn surfaceKind(built: *const Built, body: usize, face: usize) []const u8 {
     const f = built.bodies.items[body].faces.items[face];
@@ -784,6 +792,37 @@ test "机械文档：倒圆角——长方体打孔后四条竖棱都倒 r = 5�
         if (std.mem.eql(u8, surfaceKind(&built, 0, fi), "倒圆角面")) fillets += 1;
     }
     try testing.expectEqual(@as(usize, 4), fillets);
+}
+
+test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BREP）" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDirPath(io, ".zig-cache/step") catch {};
+    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "mecha_anvil", "mecha_falcon" }) |name| {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text = try cwd.readFileAlloc(io, try a.print("docs/examples/mech/{s}.mech", .{name}), a, .limited(1 << 20));
+        var diag: core.jsonc.Diagnostic = .{};
+        var doc = try parse(a, text, &diag);
+        doc.assembly = null; // 只要体
+        const t0 = std.Io.Clock.awake.now(io);
+        var built = try build(gpa, &doc);
+        defer built.deinit();
+        const t1 = std.Io.Clock.awake.now(io);
+        const step = writeStep(gpa, &built, name) catch |err| {
+            std.log.warn("{s}: {t}", .{ name, err });
+            return err;
+        };
+        std.log.info("{s}: build {d} ms, step {d} ms, {d} KB", .{ name, @divTrunc(t0.durationTo(t1).nanoseconds, 1000000), @divTrunc(t1.untilNow(io, .awake).nanoseconds, 1000000), step.len / 1024 });
+        defer gpa.free(step);
+        // 落一份给 OpenCascade 读回核对（不进仓库）
+        cwd.writeFile(io, .{ .sub_path = try a.print(".zig-cache/step/{s}.step", .{name}), .data = step }) catch {};
+        var solids: usize = 0;
+        for (built.bodies.items) |b| solids += b.solid.shells.items.len;
+        try testing.expectEqual(solids, std.mem.count(u8, step, "MANIFOLD_SOLID_BREP("));
+    }
 }
 
 test "机械文档：解析、建模（长方体打孔）、网格化，面的子编号和面数对得上" {
