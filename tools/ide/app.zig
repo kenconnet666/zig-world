@@ -23,7 +23,7 @@ pub const control_tools = agent.control_tools;
 /// 宿主转过来的控制端口调用（界面线程）；不认的返回 null，交给宿主
 pub fn controlCall(app: *App, _: *Ctx, a: std.mem.Allocator, tool: []const u8, args: []const u8) ?agent.Result {
     const k = app.kernel orelse return null;
-    const shell = if (app.shell) |*s| s else return null;
+    const shell = app.shell orelse return null;
     const log = k.kernel.service(agent.Log) orelse return null;
     return agent.controlCall(log, shell, a, tool, args);
 }
@@ -45,6 +45,9 @@ pub const Ctx = struct {
     open: ?[]const u8 = null,
     /// 界面主题（外壳选的 JetBrains 主题）：宿主按它画，null 是默认主题
     loaded_theme: ?*kit.LoadedTheme = null,
+    /// 叫醒界面的函数（宿主给自己的 platform.wake）：热重载时这里的代码在 DLL 里、有自己一份 platform，
+    /// 直接调它的 wake 叫不醒宿主
+    wake: ?*const fn () void = null,
 
     pub fn pluginUnloading(c: *Ctx) void {
         c.ui.core.forgetPluginData();
@@ -63,12 +66,22 @@ pub fn parseArg(ctx: *Ctx, args: anytype, i: usize) !bool {
 pub const App = struct {
     /// 插件的状态在里面（init 拿到的是最终地址，所以放在堆上、不搬动）；第一帧启动
     kernel: ?*Kernel = null,
-    shell: ?ide.Shell = null,
+    /// 外壳（也在堆上：热重载换库时状态只带可空的指针和路径字串过去，换库前它们已经是 null）
+    shell: ?*ide.Shell = null,
     /// 找到的工具路径：zls、zig、codelldb（Zig 插件的配置借着它们）
     tools: [3]?[]u8 = @splat(null),
     /// 设置文件：%LOCALAPPDATA%\zig-world\ide\settings.json（没有 LOCALAPPDATA 时不记）
     settings_path: ?[]u8 = null,
+    /// 这个项目的会话文件（session.zig）：退出和热重载换库前存，启动时读回
+    session_path: ?[]u8 = null,
 };
+
+const session = @import("session.zig");
+
+test {
+    _ = agent;
+    _ = session;
+}
 
 /// 记下来的设置（自己定的：先只有主题；别的设置做设置对话框时加）
 const Settings = struct { theme: []const u8 = "" };
@@ -116,13 +129,14 @@ pub fn update(app: *App, ctx: *Ctx) void {
         const k = gpa.create(Kernel) catch return;
         k.* = .init(gpa);
         // 语言服务器、调试适配器的消息到了叫醒睡着的界面
-        lsp.Plugin.wake = platform.wake;
-        dap.Plugin.wake = platform.wake;
-        git_plugin.wake = platform.wake;
+        const wake = ctx.wake orelse platform.wake;
+        lsp.Plugin.wake = wake;
+        dap.Plugin.wake = wake;
+        git_plugin.wake = wake;
         // zig 按工作目录的 build.zig.zon 要求的版本找、zls 找和它配套的（zig_toolchain.locate，和 mat 的 check 一样），
         // CodeLLDB 用 my-agent-tools 装的（scripts/adapters.ps1）
         const cfg = k.pluginConfig(zig_plugin);
-        cfg.debug_step = "build-test-rpc";
+        cfg.debug_step = "build-test-devtools";
         if (ctx.environ) |env| if (env.get("LOCALAPPDATA")) |local| {
             var arena: std.heap.ArenaAllocator = .init(gpa);
             defer arena.deinit();
@@ -130,6 +144,8 @@ pub fn update(app: *App, ctx: *Ctx) void {
             const cwd = std.Io.Dir.cwd().realPathFileAlloc(io(), ".", a) catch ".";
             const zig = locate.zigExe(a, io(), cwd) catch null;
             const zls = if (zig) |z| (locate.zlsExe(a, io(), z) catch null) else null;
+            // 热重载换库后会再走一遍：上一版找到的先放掉
+            freePaths(app, gpa);
             app.tools = .{
                 if (zls) |z| gpa.dupe(u8, z.path) catch null else null,
                 if (zig) |z| gpa.dupe(u8, z) catch null else null,
@@ -139,17 +155,26 @@ pub fn update(app: *App, ctx: *Ctx) void {
             cfg.zig = app.tools[1] orelse "";
             cfg.codelldb = app.tools[2] orelse "";
             app.settings_path = std.Io.Dir.path.join(gpa, &.{ local, "zig-world", "ide", "settings.json" }) catch null;
+            app.session_path = session.pathFor(gpa, local, cwd) catch null;
         };
         k.start();
         app.kernel = k;
         // 一开始就显示资源管理器（同 VS Code）
-        app.shell = .{ .gpa = gpa, .left = "explorer" };
-        loadSettings(app, &app.shell.?);
+        const sh = gpa.create(ide.Shell) catch return;
+        sh.* = .{ .gpa = gpa, .left = "explorer" };
+        app.shell = sh;
+        loadSettings(app, sh);
+        // 上次的会话（重开 IDE、热重载换库后）：打开的文档、光标、工具窗口
+        if (app.session_path) |sp| if (k.kernel.service(ide.Registry)) |r| {
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            if (session.load(arena.allocator(), io(), sp)) |s| session.restore(gpa, io(), s, sh, r);
+        };
         if (k.kernel.service(ide.Registry)) |r| if (ctx.open) |p| r.requestOpen(p);
         break :blk k;
     };
     const reg = k.kernel.service(ide.Registry) orelse return;
-    const shell = &app.shell.?;
+    const shell = app.shell.?;
     // 资源管理器要打开的文件：读出来交给外壳（按扩展名选编辑器）
     const requests = reg.takeOpenRequests();
     defer {
@@ -197,13 +222,46 @@ fn save(reg: *ide.Registry, doc: *ide.Document, gpa: std.mem.Allocator) void {
     doc.dirty = false;
 }
 
-pub fn deinit(app: *App, ctx: *Ctx) void {
+/// 存会话，停掉外壳和插件内核（插件在 deinit 里停后台线程、关子进程、撤登记）；之后的第一帧会重新启动、读回会话
+fn stop(app: *App, ctx: *Ctx) void {
+    const gpa = ctx.ui.gpa();
     const k = app.kernel orelse return;
-    if (app.shell) |*s| if (k.kernel.service(ide.Registry)) |reg| s.deinit(reg);
+    const reg = k.kernel.service(ide.Registry);
+    if (app.shell) |s| {
+        if (app.session_path) |sp| if (reg) |r| {
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            if (session.capture(arena.allocator(), s, r)) |snap| session.save(gpa, io(), sp, snap) else |_| {}
+        };
+        if (reg) |r| s.deinit(r);
+        gpa.destroy(s);
+    }
+    app.shell = null;
     k.deinit();
-    ctx.ui.gpa().destroy(k);
-    for (app.tools) |t| if (t) |p| ctx.ui.gpa().free(p);
-    if (app.settings_path) |p| ctx.ui.gpa().free(p);
+    gpa.destroy(k);
+    app.kernel = null;
+    // 主题归外壳，已经释放了：宿主不能再按它画
     ctx.loaded_theme = null;
+}
+
+fn freePaths(app: *App, gpa: std.mem.Allocator) void {
+    for (&app.tools) |*t| if (t.*) |p| {
+        gpa.free(p);
+        t.* = null;
+    };
+    if (app.settings_path) |p| gpa.free(p);
+    if (app.session_path) |p| gpa.free(p);
+    app.settings_path = null;
+    app.session_path = null;
+}
+
+/// 热重载换库之前（旧库还在）：存会话、停掉跑着这份代码的一切，状态里只剩堆上的路径字串（搬给新库）
+pub fn unloading(app: *App, ctx: *Ctx) void {
+    stop(app, ctx);
+}
+
+pub fn deinit(app: *App, ctx: *Ctx) void {
+    stop(app, ctx);
+    freePaths(app, ctx.ui.gpa());
     app.* = .{};
 }

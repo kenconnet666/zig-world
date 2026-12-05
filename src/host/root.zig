@@ -221,6 +221,9 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     var ctx: Ui.Ctx = .{ .ui = &u, .resizable = resizable, .theme = &theme_choice };
     // 应用要环境变量时（IDE 找 ZLS）：Ctx 有 environ 字段就给
     if (@hasField(Ui.Ctx, "environ")) ctx.environ = init.environ_map;
+    // 叫醒界面的函数：给宿主自己的 platform.wake。热重载时应用在 DLL 里有自己一份 platform（全局的唤醒事件也是另一个），
+    // 直接调它的 wake 叫不醒宿主
+    if (@hasField(Ui.Ctx, "wake")) ctx.wake = platform.wake;
     // 应用自己的参数（文档站的 --page、--tip）
     if (@hasDecl(Ui, "parseArg")) for (0..args.len) |i| {
         _ = try Ui.parseArg(&ctx, args, i);
@@ -308,16 +311,25 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             const reqs = ctl.take();
             defer gpa.free(reqs);
             for (reqs) |req| {
-                // 应用自己的工具先问应用（开了热重载时状态在热重载会话里，不支持）
-                if (comptime @hasDecl(Ui, "controlCall")) if (!options.hot) {
-                    var arena: std.heap.ArenaAllocator = .init(gpa);
-                    defer arena.deinit();
-                    if (Ui.controlCall(&app, &ctx, arena.allocator(), req.tool, req.args)) |res| {
-                        ctl.reply(req, res.text, res.is_error);
-                        settle = 2;
-                        continue;
+                // 应用自己的工具先问应用（开了热重载时状态在热重载会话里，经插件导出的 control 问）
+                if (comptime @hasDecl(Ui, "controlCall")) {
+                    if (reloader) |*r| {
+                        if (r.host.control(&ctx, gpa, req.tool, req.args)) |res| {
+                            defer gpa.free(res.text);
+                            ctl.reply(req, res.text, res.is_error);
+                            settle = 2;
+                            continue;
+                        }
+                    } else {
+                        var arena: std.heap.ArenaAllocator = .init(gpa);
+                        defer arena.deinit();
+                        if (Ui.controlCall(&app, &ctx, arena.allocator(), req.tool, req.args)) |res| {
+                            ctl.reply(req, res.text, res.is_error);
+                            settle = 2;
+                            continue;
+                        }
                     }
-                };
+                }
                 remote.handle(ctl, req, .{
                     .core = &u.core,
                     .arranged = if (last) |*arranged| arranged else null,

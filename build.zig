@@ -164,11 +164,26 @@ pub fn build(b: *std.Build) void {
     // 发布用的 mat.exe 要快、不带调试检查：ReleaseFast + LLVM，装到 zig-out/bin（`zig build mat-release`）
     const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
     b.step("mat-release", "编发布用的 mat.exe（ReleaseFast，装到 zig-out/bin）").dependOn(&b.addInstallArtifact(mat_release, .{}).step);
-    // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
-    const ide_app = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("devtools", devtools), imp("git_plugin", git_plugin), imp("json", json_service) });
-    _ = c.run("run-ide", c.exe("zig-world-ide", ide_app), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
-    // IDE 程序自己的测试（tools/ide 里的，如 agent.zig 的路径处理）
-    const ide_app_tests = c.testOf(ide_app);
+    // 热重载（-Dhot=true）：文档站和 IDE 共用。界面代码编成 DLL，宿主在后台跑 `zig build hot-<程序> --watch -fincremental`，
+    // 改了源码自动换库（docs/design/hot.md）。插件每次编成功后用系统的 cmd 打印一行 `zw-hot-ready <DLL 路径>`，
+    // 宿主的后台构建认出来换库（自己编的小程序每次起进程 200～370 ms，cmd 40 ms）
+    const hot = b.option(bool, "hot", "开热重载（文档站、IDE）：界面代码编成 DLL，改了源码自动换库") orelse false;
+    const hot_options = b.addOptions();
+    hot_options.addOption(bool, "hot", hot);
+    hot_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+    const hot_options_module = hot_options.createModule();
+
+    // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录。
+    // 界面应用（app.zig 和它的插件表）是单独的模块：程序和热重载的 DLL 都导入它（两边的类型名一样，形状散列里有类型名）
+    const ide_ui = c.module("tools/ide/app.zig", &.{ imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("devtools", devtools), imp("git_plugin", git_plugin), imp("json", json_service) });
+    const ide_main = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide_app", ide_ui), imp("build_options", hot_options_module) });
+    _ = c.run("run-ide", c.exe("zig-world-ide", ide_main), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出；-Dhot=true 开热重载）", .{ .cwd_root = true });
+    const ide_plugin = b.addLibrary(.{ .name = "zig-world-ide-app", .linkage = .dynamic, .root_module = c.module("tools/ide/plugin.zig", &.{ imp("core", core), imp("ide_app", ide_ui) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
+    const notify_ide_plugin = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
+    notify_ide_plugin.addArtifactArg(ide_plugin);
+    b.step("hot-ide", "编 IDE 的界面插件并通知宿主（由 run-ide -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_ide_plugin.step);
+    // IDE 程序自己的测试（tools/ide 里的：agent.zig 的路径处理、会话）
+    const ide_app_tests = c.testOf(ide_ui);
     c.test_step.dependOn(&ide_app_tests.step);
     b.step("test-ide-app", "只跑 IDE 程序（tools/ide）的测试").dependOn(&ide_app_tests.step);
     _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
@@ -176,15 +191,10 @@ pub fn build(b: *std.Build) void {
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});
 
     // ─── 界面演示：界面代码是单独的模块，程序和热重载插件都导入它（两边的类型名一样，形状散列里有类型名） ───
-    const hot_demo = b.option(bool, "hot", "界面演示开热重载：界面代码编成 DLL，改了源码自动换库") orelse false;
-    const demo_options = b.addOptions();
-    demo_options.addOption(bool, "hot", hot_demo);
-    demo_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
     const demo_panel = c.module("tools/demos/ui/panel.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core) });
-    const demo_host = c.module("tools/demos/ui/main.zig", &.{ imp("host", host), imp("panel", demo_panel), imp("build_options", demo_options.createModule()) });
+    const demo_host = c.module("tools/demos/ui/main.zig", &.{ imp("host", host), imp("panel", demo_panel), imp("build_options", hot_options_module) });
     _ = c.run("run-ui-demo", c.exe("ui-demo", demo_host), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
-    // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`）。插件每次编成功后打印一行
-    // `zw-hot-ready <DLL 路径>`，宿主的后台构建认出来换库。用系统的 cmd 而不是自己编的小程序：实测自己编的 exe 每次起进程 200～370 ms
+    // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`，通知方式同 IDE 的）
     const demo_plugin = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = c.module("tools/demos/ui/plugin.zig", &.{ imp("kit", kit), imp("core", core), imp("panel", demo_panel) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
     const notify_demo_plugin = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
     notify_demo_plugin.addArtifactArg(demo_plugin);

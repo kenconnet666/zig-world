@@ -17,7 +17,8 @@ const std = @import("std");
 const core = @import("../root.zig");
 const platform = @import("platform");
 
-pub const abi_version: u32 = 1;
+/// 2：描述表加了可选的 unloading / control（IDE 热重载要，2026-12-05）
+pub const abi_version: u32 = 2;
 pub const entry_name = "zw_plugin";
 
 pub const Descriptor = extern struct {
@@ -34,14 +35,34 @@ pub const Descriptor = extern struct {
     update: *const fn (state: *anyopaque, ctx: *anyopaque) callconv(.c) void,
     /// 释放 state 持有的资源（退出时调；换库时不调，资源搬给新状态）
     deinit: *const fn (state: *anyopaque, ctx: *anyopaque) callconv(.c) void,
+    /// 可选：换库之前、旧库还在时调。插件在这里停掉跑着它的代码的东西（后台线程、子进程）、放掉长期保存的
+    /// 指向自己代码的东西（回调、虚表），状态里只留能搬走的数据（IDE 在这里存会话、停插件内核）
+    unloading: ?*const fn (state: *anyopaque, ctx: *anyopaque) callconv(.c) void = null,
+    /// 可选：宿主控制端口里应用自己的工具（同不开热重载时的 `Ui.controlCall`）：认得这个工具就用 reply 写回结果、
+    /// 返回 true；不认得返回 false（交给宿主）
+    control: ?*const fn (state: *anyopaque, ctx: *anyopaque, tool: [*]const u8, tool_len: usize, args: [*]const u8, args_len: usize, reply: *const Reply) callconv(.c) bool = null,
 
     fn typeDesc(d: *const Descriptor) *const core.TypeDesc {
         return @ptrCast(@alignCast(d.state_desc)); // 安全：插件导出描述时存的就是 *const TypeDesc（跨 DLL 边界用 *const anyopaque 传）
     }
 };
 
+/// 插件写控制工具的结果：宿主给的回调，文字当场复制走（插件里的内存调完就释放）
+pub const Reply = extern struct {
+    ctx: *anyopaque,
+    write: *const fn (ctx: *anyopaque, text: [*]const u8, len: usize, is_error: bool) callconv(.c) void,
+};
+
 /// 插件这边：导出入口。State 的每个字段都要有默认值
 pub fn exportPlugin(comptime State: type, comptime Ctx: type, comptime update: fn (*State, *Ctx) void, comptime deinit: fn (*State, *Ctx) void) void {
+    exportPluginWith(State, Ctx, .{ .update = update, .deinit = deinit });
+}
+
+/// 导出入口，带可选的钩子：`unloading: fn (*State, *Ctx) void`（换库前）、
+/// `control: fn (*State, *Ctx, Allocator, tool: []const u8, args: []const u8) ?R`（R 有 `text` 和 `is_error`；内存在给的 arena 里）
+pub fn exportPluginWith(comptime State: type, comptime Ctx: type, comptime hooks: anytype) void {
+    const has_unloading = @hasField(@TypeOf(hooks), "unloading");
+    const has_control = @hasField(@TypeOf(hooks), "control");
     const S = struct {
         const descriptor: Descriptor = .{
             .abi = abi_version,
@@ -53,6 +74,8 @@ pub fn exportPlugin(comptime State: type, comptime Ctx: type, comptime update: f
             .init = initFn,
             .update = updateFn,
             .deinit = deinitFn,
+            .unloading = if (has_unloading) unloadingFn else null,
+            .control = if (has_control) controlFn else null,
         };
         fn get() callconv(.c) *const Descriptor {
             return &descriptor;
@@ -62,10 +85,21 @@ pub fn exportPlugin(comptime State: type, comptime Ctx: type, comptime update: f
             @as(*State, @ptrCast(@alignCast(s))).* = .{};
         }
         fn updateFn(s: *anyopaque, c: *anyopaque) callconv(.c) void {
-            update(@ptrCast(@alignCast(s)), @ptrCast(@alignCast(c)));
+            hooks.update(@ptrCast(@alignCast(s)), @ptrCast(@alignCast(c)));
         }
         fn deinitFn(s: *anyopaque, c: *anyopaque) callconv(.c) void {
-            deinit(@ptrCast(@alignCast(s)), @ptrCast(@alignCast(c)));
+            hooks.deinit(@ptrCast(@alignCast(s)), @ptrCast(@alignCast(c)));
+        }
+        fn unloadingFn(s: *anyopaque, c: *anyopaque) callconv(.c) void {
+            if (has_unloading) hooks.unloading(@ptrCast(@alignCast(s)), @ptrCast(@alignCast(c)));
+        }
+        fn controlFn(s: *anyopaque, c: *anyopaque, tool: [*]const u8, tool_len: usize, args: [*]const u8, args_len: usize, reply: *const Reply) callconv(.c) bool {
+            if (!has_control) return false;
+            var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+            defer arena.deinit();
+            const r = hooks.control(@as(*State, @ptrCast(@alignCast(s))), @as(*Ctx, @ptrCast(@alignCast(c))), arena.allocator(), tool[0..tool_len], args[0..args_len]) orelse return false;
+            reply.write(reply.ctx, r.text.ptr, r.text.len, r.is_error);
+            return true;
         }
     };
     @export(&S.get, .{ .name = entry_name });
@@ -142,6 +176,8 @@ pub fn Host(comptime Ctx: type) type {
                 try h.adopt(try h.open(copy, hash), null);
                 return true;
             };
+            // 0. 插件自己收尾（停跑着它代码的线程、放掉指向它代码的东西）
+            if (old.desc.unloading) |f| f(h.state.?, ctx);
             // 1. 旧状态抄成副本（旧库还在：读可空、联合要调它的函数；指到它里面的字符串复制出来）
             const img = old.lib.image();
             var snap = core.Snapshot.take(h.gpa, old.desc.typeDesc(), h.state.?, .{ .lo = img.lo, .hi = img.hi }, h.strings.allocator()) catch return error.OutOfMemory;
@@ -201,6 +237,27 @@ pub fn Host(comptime Ctx: type) type {
         /// 每帧调插件（还没装上就什么也不做）
         pub fn update(h: *Self, ctx: *Ctx) void {
             if (h.current) |c| c.desc.update(h.state.?, ctx);
+        }
+
+        pub const ControlResult = struct { text: []u8, is_error: bool };
+
+        /// 应用自己的控制工具：插件认得就返回结果（文字在 gpa 里，调用方释放），不认得或还没装上是 null
+        pub fn control(h: *Self, ctx: *Ctx, gpa: std.mem.Allocator, tool: []const u8, args: []const u8) ?ControlResult {
+            const c = h.current orelse return null;
+            const f = c.desc.control orelse return null;
+            const Out = struct {
+                gpa: std.mem.Allocator,
+                result: ?ControlResult = null,
+                fn write(p: *anyopaque, text: [*]const u8, len: usize, is_error: bool) callconv(.c) void {
+                    const o: *@This() = @ptrCast(@alignCast(p)); // 安全：ctx 就是下面传进去的 &out
+                    const copy = o.gpa.dupe(u8, text[0..len]) catch return;
+                    o.result = .{ .text = copy, .is_error = is_error };
+                }
+            };
+            var out: Out = .{ .gpa = gpa };
+            const reply: Reply = .{ .ctx = &out, .write = Out.write };
+            if (!f(h.state.?, ctx, tool.ptr, tool.len, args.ptr, args.len, &reply)) return null;
+            return out.result;
         }
     };
 }

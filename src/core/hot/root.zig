@@ -8,6 +8,7 @@ const plugin = @import("plugin.zig");
 const watch = @import("watch.zig");
 
 pub const exportPlugin = plugin.exportPlugin;
+pub const exportPluginWith = plugin.exportPluginWith;
 pub const Descriptor = plugin.Descriptor;
 pub const Host = plugin.Host;
 pub const LoadError = plugin.LoadError;
