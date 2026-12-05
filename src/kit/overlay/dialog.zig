@@ -98,7 +98,8 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .root = .{
             .layout = .{ .layer = .overlay, .placement = .center, .direction = .column, .width = .fill },
             .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .xl }, .shadow = .lg, .border = .{ .width = .xxs, .color = .border } },
-            .text = .{ .line_height = .normal, .weight = .regular, .family = .ui, .@"align" = .start },
+            // 文字属性全设一遍：对话框可能开在不折行的地方（标题栏的小部件里），不能继承那里的 wrap = off
+            .text = .{ .line_height = .normal, .weight = .regular, .family = .ui, .@"align" = .start, .wrap = .on },
             .input = .{ .scope = .modal },
             .a11y = .{ .role = .dialog },
             .motion = .{ .enter = .scale, .duration = .normal, .easing = .enter },
@@ -345,6 +346,29 @@ pub fn alertDialog(g: *Gui, title: []const u8, open: *bool, o: Props) ?Dialog {
 }
 
 // ───────────── 测试 ─────────────
+
+test "确认对话框：长说明在对话框里折行，不超出右边" {
+    const D = struct {
+        open: bool = true,
+        fn build(g: *Gui, d: *@This()) void {
+            // 开在不折行的地方（同 IDE 标题栏里的小部件）
+            const bar = g.flex(.{ .text = .{ .wrap = .off } });
+            defer bar.end();
+            if (g.alertDialog("与父提交合并", &d.open, .{ .description = "把 2194915f 压缩进它的父提交 8771b986，合起来的提交用下面的消息。工作区的改动先收起、做完放回。这个提交已经推送，改了以后要强推。" })) |dlg| dlg.end();
+        }
+    };
+    const t = std.testing;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 1280, .height = 800 });
+    try h.frame();
+    try h.advance(0.3);
+    const root = try h.get(.{ .component = "dialog", .part = "root" });
+    const desc = try h.get(.{ .component = "dialog", .part = "description" });
+    try t.expect(desc.box.x + desc.box.w <= root.box.x + root.box.w + 0.5);
+    try t.expect(desc.box.h > 30); // 折成了两行以上
+}
 
 test "对话框拖动：按住标题栏挪开、不超出窗口；标题栏是移动指针；重新打开回到正中" {
     const D = struct {
