@@ -273,6 +273,8 @@ pub const Type = union(enum) {
         /// 单位，写在输入框后面
         unit: ?[]const u8 = null,
         integer: bool = false,
+        /// 显示和输入按值 ÷ scale（值存 kg/mm³、按 g/cm³ 看写 1e-6）；step、min、max 仍是值的单位
+        scale: ?f64 = null,
     };
     pub const Choice = struct {
         values: []const []const u8,
@@ -581,6 +583,7 @@ fn typeOf(comptime F: type, comptime meta: anytype) Type {
             .max = metaOr(meta, "max", ?f64, null),
             .step = metaOr(meta, "step", ?f64, null),
             .unit = metaOr(meta, "unit", ?[]const u8, null),
+            .scale = metaOr(meta, "scale", ?f64, null),
         };
         switch (@typeInfo(F)) {
             .bool => return .bool,

@@ -219,7 +219,9 @@ fn numberEditor(c: Ctx, current: Value, name: []const u8, t: Type.Number, compac
         .decimals = c.decimals,
         .min = t.min,
         .max = t.max,
-        .step = t.step orelse (if (t.integer) @as(f64, 1) else 0.1),
+        // 默认步长是显示单位下的 0.1
+        .step = t.step orelse (if (t.integer) @as(f64, 1) else 0.1 * (t.scale orelse 1)),
+        .scale = t.scale,
         .suffix = t.unit,
         .placeholder = if (current == .mixed) (if (compact) "—" else g.t(.property_mixed)) else null,
         .relative = &rel,
