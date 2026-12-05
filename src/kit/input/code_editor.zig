@@ -319,6 +319,11 @@ const blink = 0.53;
 /// 指针停多久算悬停（秒，同 CodeMirror hoverTooltip 的 300～600 ms）
 const hover_delay = 0.5;
 const current_line: ui.KitDiv = .{ .look = .{ .background = .warning_soft } };
+/// 外面换掉整篇文字（agent 的修改）后，改到的行闪一下：品牌色浅底淡入、停 flash_hold 秒、再淡出（颜色过渡 slow，300 ms）
+const flash_line: ui.KitDiv = .{ .look = .{ .background = .accent_soft }, .motion = .{ .transition = .colors, .duration = .slow } };
+const flash_fade: ui.KitDiv = .{ .look = .{ .background = .transparent }, .motion = .{ .transition = .colors, .duration = .slow } };
+const flash_hold = 0.8;
+const flash_fade_s = 0.35;
 /// 可见行上下多建几行，滚动时不闪
 const overscan = 2;
 
@@ -391,6 +396,9 @@ pub const State = struct {
     hover_point: [2]f32 = .{ -1, -1 },
     hover_since: f64 = 0,
     hover_at: ?u32 = null,
+    /// 外面换掉文字时改到的行（从 0 起，含两头）和换的时刻：这些行闪一下
+    flash: [2]u32 = .{ 0, 0 },
+    flash_at: f64 = -1e9,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.search_query.deinit(gpa);
@@ -534,6 +542,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         starts = lineStarts(arena, text.items);
         refreshFolds(s, gpa, arena, text.items);
         rows = visibleRows(arena, s, starts, lineOf(starts, s.edit.caret));
+        s.flash = changedLines(before, text.items, starts);
+        s.flash_at = now;
     };
     // 句柄上一帧留下的操作
     for (s.pending.items) |op| switch (op) {
@@ -1027,7 +1037,10 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             const stopped = if (m.markers) |list| for (list) |mk| {
                 if (mk.kind == .current and mk.line == i) break true;
             } else false else false;
-            const id = code.leafId(.line, text.items[ls..le], if (stopped) &current_line else if (i == caret_line) &active_line else null);
+            const flashing = i >= s.flash[0] and i <= s.flash[1];
+            const since = now - s.flash_at;
+            const look: ?*const ui.KitDiv = if (stopped) &current_line else if (flashing and since < flash_hold) &flash_line else if (flashing and since < flash_hold + flash_fade_s) &flash_fade else if (i == caret_line) &active_line else null;
+            const id = code.leafId(.line, text.items[ls..le], look);
             s.line_ids.append(gpa, id) catch @panic("OOM");
             s.line_of.append(gpa, @intCast(i)) catch @panic("OOM");
             // 只拿纯 ASCII 的行量格宽（中文在回退字体里未必正好两格）：其余的格数记 0
@@ -1069,6 +1082,11 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             if (in.clicked == pid) foldToggle(g, s, text.items, starts, r);
         }
         if (focused) g.core.wakeAt(now + (if (phase < blink) blink - phase else 2 * blink - phase));
+        // 闪一下的行：停够了换成淡出，淡出完了恢复（过渡途中的帧由动画自己要）
+        {
+            const since = now - s.flash_at;
+            if (since < flash_hold) g.core.wakeAt(s.flash_at + flash_hold) else if (since < flash_hold + flash_fade_s) g.core.wakeAt(s.flash_at + flash_hold + flash_fade_s);
+        }
         // 配对的括号（聚焦时，同对面）：按上一帧这两个字符的位置在代码列里描框
         if (focused and !s.edit.hasSelection()) if (matchBracket(text.items, s.edit.caret)) |pair| if (g.core.lastRect(code.id())) |box| for (pair) |pos| {
             const li = lineOf(starts, pos);
@@ -1817,6 +1835,19 @@ fn lineStarts(a: std.mem.Allocator, t: []const u8) []const u32 {
     return list.items;
 }
 
+/// 整篇从 before 换成 after 时改到的行（after 里的，从 0 起、含两头）：去掉相同的开头和结尾，中间那段跨的行；
+/// 只删不加时是删的位置那一行。starts 是 after 的行首
+fn changedLines(before: []const u8, after: []const u8, starts: []const u32) [2]u32 {
+    const n = @min(before.len, after.len);
+    const prefix = std.mem.findDiff(u8, before, after) orelse n;
+    var suffix: usize = 0;
+    while (suffix < n - prefix and before[before.len - 1 - suffix] == after[after.len - 1 - suffix]) suffix += 1;
+    const end = after.len - suffix; // after 里改动段是 [prefix, end)
+    const first = lineOf(starts, @intCast(prefix));
+    const last = if (end > prefix) lineOf(starts, @intCast(end - 1)) else first;
+    return .{ @intCast(first), @intCast(last) };
+}
+
 /// 偏移在第几行
 fn lineOf(starts: []const u32, offset: u32) usize {
     var lo: usize = 0;
@@ -1946,6 +1977,20 @@ fn refreshHighlight(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator,
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
+
+test "代码编辑器：外面换掉文字时算出改到的行（闪一下用）" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { before: []const u8, after: []const u8, want: [2]u32 }{
+        .{ .before = "a\nb\nc\n", .after = "a\nB\nc\n", .want = .{ 1, 1 } },
+        .{ .before = "a\nb\nc\n", .after = "a\nb\nx\ny\nc\n", .want = .{ 2, 3 } },
+        .{ .before = "a\nb\nc\n", .after = "a\nc\n", .want = .{ 1, 1 } },
+        .{ .before = "", .after = "x\ny", .want = .{ 0, 1 } },
+        .{ .before = "a\nb\n", .after = "Z\nb\nQ\n", .want = .{ 0, 2 } },
+    };
+    for (cases) |c| try testing.expectEqual(c.want, changedLines(c.before, c.after, lineStarts(a, c.after)));
+}
 
 test "代码编辑器：选中一个词时可见行里同名的词铺高亮；多行选区的行尾底色铺到右边；输入法预编辑画在光标行；↑↓ 按等宽格数对齐中文；横向范围按最宽的行" {
     const D = struct {
