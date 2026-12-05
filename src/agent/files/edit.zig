@@ -14,7 +14,8 @@ const regex = @import("regex.zig");
 const Workspace = @import("../workspace.zig").Workspace;
 
 pub const Edit = struct {
-    path: []const u8,
+    /// 不写时用顶层的 path（同一个文件的好几处）
+    path: []const u8 = "",
     old: []const u8 = "",
     new: []const u8,
     regex: bool = false,
@@ -24,7 +25,7 @@ pub const Edit = struct {
     overwrite: bool = false,
 
     pub const docs = .{
-        .path = "File path relative to the project root, or absolute. A glob (`src/**/*.ts`) edits every matching file (obeys .gitignore) like `all`, skipping files without a match.",
+        .path = "File path relative to the project root, or absolute (left out: the top-level path). A glob (`src/**/*.ts`) edits every matching file (obeys .gitignore) like `all`, skipping files without a match.",
         .old = "Exact text to find (write line breaks as \\n; the file's CRLF is handled). Omit with create=true.",
         .new = "Replacement text (or the whole content with create=true). With regex=true, `$1` / `${name}` insert capture groups (`$$` is a literal $).",
         .regex = "Treat `old` as a regular expression (Rust regex syntax, multi-line: ^ and $ match at line ends).",
@@ -50,7 +51,7 @@ pub const Args = struct {
     dry_run: bool = false,
     pub const docs = .{
         .edits = "Replacements, applied in order per file (1–100). All are checked before anything is written. For a single edit or a new file prefer the top-level path/old/new parameters: they take raw text, no JSON escaping.",
-        .path = "Single edit (instead of edits): the file. Top-level parameters take raw text — best for long code and new files.",
+        .path = "Single edit (instead of edits): the file. Top-level parameters take raw text — best for long code and new files. With edits: the file for the edits that leave out their own path.",
         .old = "Single edit: exact text to find.",
         .new = "Single edit: replacement text (or the whole content with create=true).",
         .regex = "Single edit: treat old as a regular expression.",
@@ -93,15 +94,15 @@ const State = struct {
 
 fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const a = ctx.arena;
-    // 顶层的单处修改接在 edits 后面
-    const edits = if (args.path) |p| blk: {
-        const nw = args.new orelse return ctx.fail("顶层写了 path 就要写 new", .{});
-        const one: Edit = .{ .path = p, .old = args.old orelse "", .new = nw, .regex = args.regex, .count = args.count, .all = args.all, .create = args.create, .overwrite = args.overwrite };
-        const list = try a.alloc(Edit, args.edits.len + 1);
-        @memcpy(list[0..args.edits.len], args.edits);
-        list[args.edits.len] = one;
-        break :blk list;
-    } else args.edits;
+    // edits 里没写 path 的用顶层的；顶层还写了 new 时，顶层的单处修改接在 edits 后面
+    const one: ?Edit = if (args.path) |p| (if (args.new) |nw| Edit{ .path = p, .old = args.old orelse "", .new = nw, .regex = args.regex, .count = args.count, .all = args.all, .create = args.create, .overwrite = args.overwrite } else if (args.edits.len == 0) return ctx.fail("顶层写了 path 就要写 new（或者在 edits 里写好几处、都用这个 path）", .{}) else null) else null;
+    const list = try a.alloc(Edit, args.edits.len + @intFromBool(one != null));
+    for (args.edits, list[0..args.edits.len], 1..) |e, *x, n| {
+        x.* = e;
+        if (e.path.len == 0) x.path = args.path orelse return ctx.fail("#{d} 没写 path（顶层也没有）", .{n});
+    }
+    if (one) |e| list[args.edits.len] = e;
+    const edits: []const Edit = list;
     if (edits.len == 0 or edits.len > 100) return ctx.fail("要 1–100 处修改（edits，或者顶层的 path / old / new）", .{});
     var s: State = .{ .a = a, .io = ctx.io, .ws = ctx.ws };
     for (edits, 1..) |e, n| {
@@ -420,6 +421,13 @@ test "edit_many：顶层的单处修改写原文（新建、替换）；edits �
     try testing.expect(r.is_error);
     try testing.expect(std.mem.find(u8, r.text, "第 2 行") != null);
     try testing.expect(std.mem.find(u8, r.text, "edits") != null);
+    // 同一个文件的好几处：edits 里不写 path，用顶层的
+    const out = try call(&f.ctx, .{ .path = "n.zig", .edits = &.{ .{ .old = "英文", .new = "中文" }, .{ .old = "const c", .new = "const ch" } } });
+    try testing.expect(std.mem.find(u8, out, "改了 1 个文件") != null);
+    try testing.expect(std.mem.find(u8, try f.read("n.zig"), "const ch = ") != null);
+    // 顶层也没有 path：说清是第几处
+    try testing.expectError(error.ToolFailed, call(&f.ctx, .{ .edits = &.{.{ .old = "x", .new = "y" }} }));
+    try testing.expect(std.mem.find(u8, f.ctx.message, "#1 没写 path") != null);
     _ = Value;
 }
 
