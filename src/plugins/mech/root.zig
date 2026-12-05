@@ -66,8 +66,9 @@ const Job = struct {
             j.problem = if (err == error.OutOfMemory) "内存不够" else a.dupe(u8, diag.message()) catch "文档写错了";
             return;
         };
-        j.built = document.build(j.gpa, &doc) catch |err| {
-            j.problem = a.print("建模失败：{t}", .{err}) catch "建模失败";
+        var fail: document.Failure = .{};
+        j.built = document.buildReporting(j.gpa, &doc, &fail) catch |err| {
+            j.problem = fail.describe(a, err);
             return;
         };
     }

@@ -100,9 +100,11 @@ pub const DriverDoc = struct {
     amplitude: f64 = 0,
     frequency: f64 = 0,
     phase: f64 = 0,
+    /// 开头多少秒里渐入（速度、加速度从 0 开始）
+    ease_in: f64 = 0,
 
-    pub const docs = .{ .joint = "驱动哪个关节", .coordinate = "转角还是位移", .value = "起点（相对装配好的位置）", .rate = "速度（度/秒 或 mm/秒）", .amplitude = "正弦摆动的幅度", .frequency = "摆动的频率（Hz）", .phase = "摆动的相位（弧度）" };
-    pub const property = .{ .joint = .{ .label = "关节" }, .coordinate = .{ .label = "坐标", .labels = .{ .angle = "转角", .displacement = "位移" } }, .value = .{ .label = "起点" }, .rate = .{ .label = "速度" }, .amplitude = .{ .label = "幅度" }, .frequency = .{ .label = "频率", .unit = " Hz" }, .phase = .{ .label = "相位" } };
+    pub const docs = .{ .joint = "驱动哪个关节", .coordinate = "转角还是位移", .value = "起点（相对装配好的位置）", .rate = "速度（度/秒 或 mm/秒）", .amplitude = "正弦摆动的幅度", .frequency = "摆动的频率（Hz）", .phase = "摆动的相位（弧度）", .ease_in = "开头多少秒里渐入：起点不变，速度、加速度从 0 开始（不渐入时一开始就带着速度动）" };
+    pub const property = .{ .joint = .{ .label = "关节" }, .coordinate = .{ .label = "坐标", .labels = .{ .angle = "转角", .displacement = "位移" } }, .value = .{ .label = "起点" }, .rate = .{ .label = "速度" }, .amplitude = .{ .label = "幅度" }, .frequency = .{ .label = "频率", .unit = " Hz" }, .phase = .{ .label = "相位" }, .ease_in = .{ .label = "渐入", .unit = " s", .min = 0 } };
 };
 
 /// 作用器（只在动力学算例里起作用）：弹簧阻尼、恒力、PD 跟踪目标、限位。转角类按度、N·m、N·m/rad，位移类按 mm、N、N/mm
@@ -478,6 +480,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             .amplitude = dr.amplitude * k,
             .frequency = dr.frequency,
             .phase = dr.phase,
+            .ease = dr.ease_in,
         } });
     }
     // 作用器：位置类的量（自由位置、目标、限位）相对装配好的位置；力和刚度换成 mm、kg、s（N = 1e3 kg·mm/s²，N·m = 1e6）
@@ -508,6 +511,15 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     }
     try s.begin();
     out.dof = try s.degreesOfFreedom(0, true);
+    // 先按 t = 0 的驱动和目标解一次（驱动带相位时 t = 0 不在装配好的位置上：原来第 0 帧是装配姿势、第 1 帧一下跳过去，
+    // 差分出的加速度把 ZMP、关节力矩算飞了，M7 机甲的肘部碰到）
+    if (s.drivers.items.len > 0 or s.targets.items.len > 0) {
+        const r0 = try s.assemble(0);
+        if (!r0.converged) {
+            out.problem = try a.print("t = 0 解不出位置：驱动或目标的起点够不着（残差 {e:.2}）", .{r0.residual});
+            return error.BadAssembly;
+        }
+    }
     // 跑：每隔 step 记一帧
     var frames: std.ArrayList(Frame) = .empty;
     const nsteps: usize = @intFromFloat(@ceil(d.study.duration / d.study.step));
@@ -546,7 +558,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     const lock = try a.alloc(bool, s.joints.items.len);
     @memset(lock, s.targets.items.len > 0);
     for (s.actuators.items) |ac| lock[ac.joint] = true;
-    try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, out);
+    try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, d.study.mode == .kinematic, out);
 }
 
 /// 这一帧的平衡：着地的接触点（离地不到 1 mm）的凸包、ZMP、裕度
@@ -567,7 +579,7 @@ fn balanceOf(a: Allocator, s: *const mb.System, accel: []const mb.inverse.Accel,
 
 /// 关节力矩报告（逆动力学）：按记录的帧做差分得到各刚体的速度、加速度，接触球离地不到 1 mm 的刚体当支撑（焊在地面上），
 /// 每帧解一次各关节的力和力矩，记进帧里，再取整段的峰值。动力学算例也一样（记录间隔里的冲击被抹平）
-fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartInfo, frames: []Frame, joint_base: usize, lock: []const bool, out: *Result) !void {
+fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartInfo, frames: []Frame, joint_base: usize, lock: []const bool, kinematic: bool, out: *Result) !void {
     const n = frames.len;
     const nj = s.joints.items.len - joint_base;
     const peaks = try a.alloc(Peak, nj);
@@ -626,12 +638,21 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
         // mm、kg、s 换成 N、N·m
         const doc_loads = try a.alloc(Load, nj);
         for (doc_loads, loads[joint_base..], peaks) |*o, l, *pk| {
-            o.* = .{ .force = @as(Vec3, l.force) / pose.splat(1e3), .moment = @as(Vec3, l.moment) / pose.splat(1e6) };
+            o.* = .{ .force = @as(Vec3, l.force) / pose.splat(1e3), .moment = @as(Vec3, l.moment) / pose.splat(1e6), .axial_force = l.axial_force / 1e3 };
             pk.force = @max(pk.force, o.forceMagnitude());
             pk.axial = @max(pk.axial, @abs(o.axial()));
             pk.moment = @max(pk.moment, o.momentMagnitude());
         }
         fr.loads = doc_loads;
+        // 运动学算例没有积分出的驱动力：用逆动力学的沿轴力矩 / 力填上（原来时间轴上全是 0，M7 看机甲时发现）
+        if (kinematic) {
+            const eff = try a.alloc(f64, s.drivers.items.len);
+            for (eff, s.drivers.items) |*e, d| {
+                const l = if (d.joint >= joint_base) doc_loads[d.joint - joint_base] else Load{};
+                e.* = if (d.coordinate == .angle) l.axial() else l.axial_force;
+            }
+            fr.efforts = eff;
+        }
     }
 }
 

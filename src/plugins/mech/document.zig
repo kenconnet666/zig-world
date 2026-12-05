@@ -286,14 +286,14 @@ fn normalized(v: [3]f64) Vec3 {
 pub const Body = struct {
     name: []const u8 = "",
     shape: Shape,
-    /// 依次减去的形状
+    /// 依次减去的形状（在并上之后：孔能切穿加上去的部分）
     subtract: []const Shape = &.{},
-    /// 依次并上的形状
+    /// 依次并上的形状（先做）
     unite: []const Shape = &.{},
     /// 显示颜色（sRGB 0～1），不写用默认的钢灰
     color: ?[3]f32 = null,
 
-    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状", .unite = "依次并上的形状", .color = "显示颜色（sRGB 0～1）" };
+    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .color = "显示颜色（sRGB 0～1）" };
 };
 
 pub const Document = struct {
@@ -372,8 +372,35 @@ pub const Built = struct {
 /// 默认的钢灰（sRGB）
 const default_color: [3]f32 = .{ 0.62, 0.66, 0.72 };
 
+/// 建模失败时停在哪：哪个体、哪一步（只报错误名时不知道是九个体里的哪个、哪次布尔：M7 做机甲时碰到）
+pub const Failure = struct {
+    body: []const u8 = "",
+    /// 基本形状 / 减去 / 并上 / 网格化
+    step: enum { shape, subtract, unite, mesh, assembly } = .shape,
+    /// 减去 / 并上的第几个（从 1 数）和它的种类
+    index: usize = 0,
+    kind: []const u8 = "",
+
+    /// 给人看的说明
+    pub fn describe(f: Failure, a: Allocator, err: anyerror) []const u8 {
+        return switch (f.step) {
+            .shape => a.print("体「{s}」的基本形状（{s}）建不出来：{t}", .{ f.body, f.kind, err }),
+            .subtract => a.print("体「{s}」减去第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
+            .unite => a.print("体「{s}」并上第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
+            .mesh => a.print("体「{s}」网格化失败：{t}", .{ f.body, err }),
+            .assembly => a.print("装配的算例出错：{t}", .{err}),
+        } catch "建模失败";
+    }
+};
+
 /// 建模、布尔、网格化
 pub fn build(gpa: Allocator, doc: *const Document) !Built {
+    var f: Failure = .{};
+    return buildReporting(gpa, doc, &f);
+}
+
+/// 同 build，失败时把停在哪写进 fail
+pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Built {
     var out: Built = .{ .model = Model.init(gpa) };
     errdefer out.deinit();
     const m = &out.model;
@@ -383,26 +410,32 @@ pub fn build(gpa: Allocator, doc: *const Document) !Built {
         try out.sketches.append(gpa, s);
     }
     for (doc.bodies) |body| {
+        fail.* = .{ .body = body.name, .kind = body.shape.kindName() };
         var solid = try body.shape.make(m, out.sketches.items);
         errdefer solid.deinit(gpa);
-        for (body.subtract) |tool_shape| {
-            var tool = try tool_shape.make(m, out.sketches.items);
-            defer tool.deinit(gpa);
-            const next = try cad.ops.subtract(m, &solid, &tool, doc.tessellation);
-            solid.deinit(gpa);
-            solid = next;
-        }
-        for (body.unite) |tool_shape| {
+        // 先并后减（自己定的：孔、槽要能切穿加上去的凸台和贴板，原来先减时机甲头上的观察缝切不到头）
+        for (body.unite, 1..) |tool_shape, i| {
+            fail.* = .{ .body = body.name, .step = .unite, .index = i, .kind = tool_shape.kindName() };
             var tool = try tool_shape.make(m, out.sketches.items);
             defer tool.deinit(gpa);
             const next = try cad.ops.unite(m, &solid, &tool, doc.tessellation);
             solid.deinit(gpa);
             solid = next;
         }
+        for (body.subtract, 1..) |tool_shape, i| {
+            fail.* = .{ .body = body.name, .step = .subtract, .index = i, .kind = tool_shape.kindName() };
+            var tool = try tool_shape.make(m, out.sketches.items);
+            defer tool.deinit(gpa);
+            const next = try cad.ops.subtract(m, &solid, &tool, doc.tessellation);
+            solid.deinit(gpa);
+            solid = next;
+        }
         try out.bodies.append(gpa, .{ .name = body.name, .color = body.color orelse default_color, .solid = solid });
+        fail.step = .mesh;
         try tessellate(m, &out.bodies.items[out.bodies.items.len - 1], doc.tessellation);
     }
     if (doc.assembly) |*asm_doc| {
+        fail.* = .{ .step = .assembly };
         const n = out.bodies.items.len;
         const names = try gpa.alloc([]const u8, n);
         defer gpa.free(names);
@@ -530,6 +563,30 @@ test "机械文档：示例 biped（两足按步态走两个周期）每帧解�
     // 平衡：每帧都有支撑多边形；骨盆按 ZMP 规划后整段 ZMP 都在支撑多边形里（手写横摆时最小裕度 -99 mm）
     for (s.frames) |f| try testing.expect(f.balance.?.support.len >= 3);
     try testing.expect(s.min_margin.?.margin > 0);
+}
+
+test "机械文档：示例 mecha_anvil（M7 机甲一号）建得出来、按步态边走边出拳，自由度 0、整段不翻倒" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/mecha_anvil.mech", arena.allocator(), .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    const s = built.study.?;
+    if (s.problem) |p| {
+        std.log.warn("study: {s}", .{p});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    const mm = s.min_margin.?;
+    if (mm.margin <= 0) std.log.warn("最小裕度 {d:.1} mm（t = {d:.2} s）", .{ mm.margin, mm.t });
+    try testing.expect(mm.margin > 0);
 }
 
 test "机械文档：示例 gear_pair（两个渐开线齿轮啮合）建得出来，大齿轮按 -20/31 反向转" {

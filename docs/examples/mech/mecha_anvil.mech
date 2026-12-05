@@ -1,0 +1,89 @@
+{
+  // M7 机甲一号「铁砧」：重型近战两足，约 3 m 高（外形原创；定位参考重装近战型：低重心、宽脚、右臂打桩机、左臂挡板）。
+  // 腿：髋球关节、膝转动、踝万向节，每条腿 6 个自由度由步态的脚姿态目标定住；骨盆按 ZMP 规划。
+  // 上身：腰绕 z 转（驱动）、两肩和两肘绕 y 转（驱动），右前臂是打桩机（桩在套筒里沿前臂轴滑动，位移驱动打出去）。
+  // 零件一开始放在膝弯的姿势：髋 z = 1900、踝 z = 150（大腿、小腿各 950，膝屈 22.93°、往前 370.11）。
+  "units": "mm",
+  "tessellation": 1,
+  "bodies": [
+    { "name": "骨盆", "shape": { "box": { "min": [-150, -300, -100], "max": [150, 300, 150] } },
+      "unite": [ { "cylinder": { "center": [0, -330, 0], "axis": [0, 1, 0], "radius": 120, "height": 660 } } ],
+      "color": [0.32, 0.33, 0.36] },
+    { "name": "躯干", "shape": { "box": { "min": [-250, -380, 0], "max": [250, 380, 700] } },
+      "unite": [
+        { "box": { "min": [250, -200, 200], "max": [340, 200, 620] } },
+        { "box": { "min": [-120, -130, 700], "max": [170, 130, 900] } },
+        { "box": { "min": [-330, -300, 250], "max": [-250, 300, 650] } }
+      ],
+      "subtract": [ { "box": { "min": [150, -95, 770], "max": [180, 95, 820] } } ],
+      "color": [0.62, 0.16, 0.12] },
+    { "name": "大腿", "shape": { "box": { "min": [-80, -80, -950], "max": [80, 80, 0] } },
+      "unite": [ { "cylinder": { "center": [0, -95, -950], "axis": [0, 1, 0], "radius": 100, "height": 190 } }, { "box": { "min": [80, -70, -700], "max": [130, 70, -150] } } ],
+      "color": [0.35, 0.36, 0.40] },
+    { "name": "小腿", "shape": { "box": { "min": [-70, -70, -950], "max": [70, 70, 0] } },
+      "unite": [ { "box": { "min": [-150, -90, -650], "max": [-60, 90, -120] } }, { "box": { "min": [60, -100, -400], "max": [140, 100, -40] } } ],
+      "color": [0.62, 0.16, 0.12] },
+    { "name": "脚", "shape": { "box": { "min": [-150, -120, -150], "max": [350, 120, 0] } },
+      "unite": [ { "box": { "min": [350, -100, -140], "max": [430, 100, -60] } } ],
+      "color": [0.25, 0.26, 0.28] },
+    { "name": "上臂", "shape": { "box": { "min": [-90, -90, -600], "max": [90, 90, 0] } },
+      "unite": [ { "cylinder": { "center": [0, -110, 0], "axis": [0, 1, 0], "radius": 120, "height": 220 } }, { "box": { "min": [-150, -150, -220], "max": [150, 150, 60] } } ],
+      "color": [0.62, 0.16, 0.12] },
+    { "name": "打桩机", "shape": { "box": { "min": [-120, -120, -720], "max": [120, 120, 0] } },
+      "subtract": [ { "cylinder": { "center": [0, 0, -730], "axis": [0, 0, 1], "radius": 55, "height": 620 } } ],
+      "unite": [ { "cylinder": { "center": [0, -100, 0], "axis": [0, 1, 0], "radius": 95, "height": 200 } } ],
+      "color": [0.30, 0.31, 0.34] },
+    { "name": "桩", "shape": { "cylinder": { "center": [0, 0, -1000], "axis": [0, 0, 1], "radius": 45, "height": 880 } },
+      "color": [0.80, 0.80, 0.82] },
+    { "name": "盾臂", "shape": { "box": { "min": [-90, -90, -650], "max": [90, 90, 0] } },
+      "unite": [ { "cylinder": { "center": [0, -100, 0], "axis": [0, 1, 0], "radius": 95, "height": 200 } }, { "box": { "min": [-220, 60, -820], "max": [260, 140, -200] } } ],
+      "color": [0.35, 0.36, 0.40] }
+  ],
+  "assembly": {
+    "parts": [
+      { "name": "骨盆", "body": "骨盆", "position": [0, 0, 1900], "density": 4e-6 },
+      { "name": "躯干", "body": "躯干", "position": [0, 0, 2050], "density": 2.5e-6 },
+      { "name": "左大腿", "body": "大腿", "position": [0, 220, 1900], "axis": [0, 1, 0], "angle": -22.928, "density": 2e-6 },
+      { "name": "左小腿", "body": "小腿", "position": [370.11, 220, 1025], "axis": [0, 1, 0], "angle": 22.928, "density": 2e-6 },
+      { "name": "左脚", "body": "脚", "position": [0, 220, 150], "density": 3e-6,
+        "contacts": [[-150, -120, -150, 0], [350, -120, -150, 0], [350, 120, -150, 0], [-150, 120, -150, 0]] },
+      { "name": "右大腿", "body": "大腿", "position": [0, -220, 1900], "axis": [0, 1, 0], "angle": -22.928, "density": 2e-6 },
+      { "name": "右小腿", "body": "小腿", "position": [370.11, -220, 1025], "axis": [0, 1, 0], "angle": 22.928, "density": 2e-6 },
+      { "name": "右脚", "body": "脚", "position": [0, -220, 150], "density": 3e-6,
+        "contacts": [[-150, -120, -150, 0], [350, -120, -150, 0], [350, 120, -150, 0], [-150, 120, -150, 0]] },
+      { "name": "右上臂", "body": "上臂", "position": [0, -470, 2600], "density": 2e-6 },
+      { "name": "打桩机", "body": "打桩机", "position": [0, -470, 2000], "density": 2.5e-6 },
+      { "name": "桩", "body": "桩", "position": [0, -470, 2000] },
+      { "name": "左上臂", "body": "上臂", "position": [0, 470, 2600], "density": 2e-6 },
+      { "name": "盾臂", "body": "盾臂", "position": [0, 470, 2000], "density": 2e-6 }
+    ],
+    "joints": [
+      { "name": "腰", "kind": "revolute", "a": "骨盆", "b": "躯干", "origin_a": [0, 0, 150] },
+      { "name": "左髋", "kind": "ball", "a": "骨盆", "b": "左大腿", "origin_a": [0, 220, 0] },
+      { "name": "左膝", "kind": "revolute", "a": "左大腿", "b": "左小腿", "origin_a": [0, 0, -950], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "左踝", "kind": "universal", "a": "左小腿", "b": "左脚", "origin_a": [0, 0, -950], "axis_a": [1, 0, 0], "axis_b": [0, 1, 0] },
+      { "name": "右髋", "kind": "ball", "a": "骨盆", "b": "右大腿", "origin_a": [0, -220, 0] },
+      { "name": "右膝", "kind": "revolute", "a": "右大腿", "b": "右小腿", "origin_a": [0, 0, -950], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "右踝", "kind": "universal", "a": "右小腿", "b": "右脚", "origin_a": [0, 0, -950], "axis_a": [1, 0, 0], "axis_b": [0, 1, 0] },
+      { "name": "右肩", "kind": "revolute", "a": "躯干", "b": "右上臂", "origin_a": [0, -470, 550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "右肘", "kind": "revolute", "a": "右上臂", "b": "打桩机", "origin_a": [0, 0, -600], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "桩滑轨", "kind": "slider", "a": "打桩机", "b": "桩" },
+      { "name": "左肩", "kind": "revolute", "a": "躯干", "b": "左上臂", "origin_a": [0, 470, 550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "左肘", "kind": "revolute", "a": "左上臂", "b": "盾臂", "origin_a": [0, 0, -600], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] }
+    ],
+    "drivers": [
+      { "joint": "腰", "amplitude": 12, "frequency": 0.5, "ease_in": 1.0 },
+      { "joint": "右肩", "amplitude": 40, "frequency": 0.5, "phase": 3.1416, "ease_in": 1.0 },
+      { "joint": "右肘", "amplitude": 35, "frequency": 0.5, "phase": 1.5708, "ease_in": 1.0 },
+      { "joint": "桩滑轨", "coordinate": "displacement", "amplitude": 200, "frequency": 1, "ease_in": 1.0 },
+      { "joint": "左肩", "amplitude": 20, "frequency": 0.5, "ease_in": 1.0 },
+      { "joint": "左肘", "amplitude": 25, "frequency": 0.5, "phase": 1.5708, "ease_in": 1.0 }
+    ],
+    "gait": {
+      "pelvis": "骨盆",
+      "feet": [ { "part": "左脚", "sole": [100, 0, -150], "phase": 0 }, { "part": "右脚", "sole": [100, 0, -150], "phase": 0.5 } ],
+      "step_length": 250, "step_height": 80, "period": 2.0, "duty": 0.6, "cycles": 2, "lead_in": 1.0
+    },
+    "study": { "mode": "kinematic", "duration": 6.0, "step": 0.02, "ground": 0 }
+  }
+}
