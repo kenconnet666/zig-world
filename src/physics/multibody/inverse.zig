@@ -15,6 +15,8 @@ const Vec3 = pose.Vec3;
 pub const Load = struct {
     force: [3]f64 = .{ 0, 0, 0 },
     moment: [3]f64 = .{ 0, 0, 0 },
+    /// 沿关节轴（a 侧 z）的力：滑动关节、液压缸的推力
+    axial_force: f64 = 0,
 
     /// 沿关节轴（a 侧 z）的力矩：转动关节的电机力矩
     pub fn axial(l: Load) f64 {
@@ -142,8 +144,9 @@ pub fn jointLoads(gpa: Allocator, s: *const System, t: f64, accel: []const Accel
         const r = pose.rotate(b.q, j.frame_b.origin);
         const mo = Vec3{ g[3], g[4], g[5] } - pose.cross(r, f);
         const qa = if (j.a) |ai| s.bodies.items[ai].q else pose.identity;
-        const ml = pose.rotate(pose.conj(pose.mul(qa, j.frame_a.rotation)), mo);
-        l.* = .{ .force = f, .moment = ml };
+        const to_local = pose.conj(pose.mul(qa, j.frame_a.rotation));
+        const ml = pose.rotate(to_local, mo);
+        l.* = .{ .force = f, .moment = ml, .axial_force = pose.rotate(to_local, f)[2] };
     }
     return .{ .loads = out, .imbalance = if (want > 0) @sqrt(miss / want) else 0 };
 }

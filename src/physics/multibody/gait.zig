@@ -6,8 +6,9 @@
 //! 骨盆按 ZMP 规划（倒立摆，同 Kajita 的思路，自己定的离散做法）：
 //! - 期望 ZMP p(t) = 各脚承重权重的加权平均：摆动的脚权重 0；双脚着地时要抬起的脚权重线性降到 0、刚落地的脚从 0 升上来
 //!   （窗口 = 双脚着地的时长），单脚支撑时 p 就在支撑脚上。
-//! - 质心的水平轨迹 c 满足 c - (h/g) c̈ = p（h 是质心高度）：在时间网格上是三对角方程，两头的位置固定（开始时的质心、
-//!   收势后的 p）解一次。骨盆跟着质心挪（假定两者的水平偏差不变：腿比躯干轻得多时成立）。
+//! - 质心的水平轨迹 c 满足 c - (h/g) c̈ = p（h 是质心高度）：在时间网格上是三对角方程，两头速度为 0（开始和收势后都静止）
+//!   解一次；期望 ZMP 先站的时间里从开始时的质心渐变过去，起点就在装配姿势附近。骨盆跟着质心挪（假定两者的水平偏差
+//!   不变：腿比躯干轻得多时成立）。
 //! 起步前先站 lead_in、走完收势半个周期，横摆和起步停步都由这个规划自然得出（原来手写正弦横摆 + 匀速前进：ZMP 在单脚支撑的
 //! 开头 / 结尾跑出支撑脚、起步时被推到脚后面，平衡分析看出来的）。脚和骨盆的朝向保持开始时的样子，骨盆高度不变。
 //! 两足的常用设置：两只脚的相位差 0.5、duty 0.6（有双脚着地的时段）；四足小跑（对角两腿同相）0 / 0.5 / 0.5 / 0。
@@ -114,26 +115,31 @@ fn zmpRef(g: Gait, swings: []const []const Swing, t: f64) [2]f64 {
     return .{ sum[0] / wsum, sum[1] / wsum };
 }
 
-/// 解 c[i] - k (c[i+1] - 2c[i] + c[i-1]) = p[i] 的三对角方程（c[0]、c[n-1] 给定），Thomas 算法，结果写回 c
+/// 解 c[i] - k (c[i+1] - 2c[i] + c[i-1]) = p[i] 的三对角方程，两头速度为 0（镜像点 c[-1] = c[1]、c[n] = c[n-2]）：
+/// 开始和收势结束时都是静止的（只固定两头位置时起点带着速度，从静止到有速度那一下是无穷大的加速度，
+/// 第 0 帧的 ZMP 在脚后跟外面 3 厘米：M7 机甲碰到）。Thomas 算法，结果写进 c
 fn solveLipm(a: Allocator, p: []const f64, k: f64, c: []f64) !void {
     const n = p.len;
-    if (n < 3) return;
-    const m = n - 2;
-    const cp = try a.alloc(f64, m);
-    const dp = try a.alloc(f64, m);
-    const diag = 1 + 2 * k;
-    for (0..m) |i| {
-        var rhs = p[i + 1];
-        if (i == 0) rhs += k * c[0];
-        if (i == m - 1) rhs += k * c[n - 1];
-        const denom = if (i > 0) diag + k * cp[i - 1] else diag;
-        cp[i] = -k / denom;
-        dp[i] = (rhs + (if (i > 0) k * dp[i - 1] else 0)) / denom;
+    if (n == 0) return;
+    if (n == 1) {
+        c[0] = p[0];
+        return;
     }
-    var i = m;
+    const cp = try a.alloc(f64, n);
+    const dp = try a.alloc(f64, n);
+    const diag = 1 + 2 * k;
+    for (0..n) |i| {
+        // 第 i 行：lower · c[i-1] + diag · c[i] + upper · c[i+1] = p[i]
+        const lower: f64 = if (i == 0) 0 else if (i == n - 1) -2 * k else -k;
+        const upper: f64 = if (i == n - 1) 0 else if (i == 0) -2 * k else -k;
+        const denom = diag - (if (i > 0) lower * cp[i - 1] else 0);
+        cp[i] = upper / denom;
+        dp[i] = (p[i] - (if (i > 0) lower * dp[i - 1] else 0)) / denom;
+    }
+    var i = n;
     while (i > 0) {
         i -= 1;
-        c[i + 1] = dp[i] - cp[i] * (if (i + 1 < m) c[i + 2] else 0);
+        c[i] = dp[i] - cp[i] * (if (i + 1 < n) c[i + 1] else 0);
     }
 }
 
@@ -162,8 +168,6 @@ pub fn generate(a: Allocator, g: Gait) ![]target.Target {
                 x.* = com0[axis] + (zmpRef(g, swings, t)[axis] - com0[axis]) * w;
             }
             const c = try a.alloc(f64, n);
-            c[0] = com0[axis];
-            c[n - 1] = p[n - 1];
             try solveLipm(a, p, k, c);
             cs[axis] = c;
         }
@@ -212,7 +216,7 @@ pub fn generate(a: Allocator, g: Gait) ![]target.Target {
 const testing = std.testing;
 const System = @import("system.zig").System;
 
-test "步态：倒立摆的三对角解满足 c - k c'' = p，两头位置对" {
+test "步态：倒立摆的三对角解满足 c - k c'' = p，两头速度为 0；一直不动的 p 解就是 p" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -220,13 +224,23 @@ test "步态：倒立摆的三对角解满足 c - k c'' = p，两头位置对" {
     const p = try a.alloc(f64, n);
     for (p, 0..) |*x, i| x.* = if (i < 25) -1 else 1;
     const c = try a.alloc(f64, n);
-    c[0] = 0;
-    c[n - 1] = 1;
     const k = 3.0;
     try solveLipm(a, p, k, c);
-    try testing.expectEqual(@as(f64, 0), c[0]);
-    try testing.expectEqual(@as(f64, 1), c[n - 1]);
-    for (1..n - 1) |i| try testing.expectApproxEqAbs(p[i], c[i] - k * (c[i + 1] - 2 * c[i] + c[i - 1]), 1e-12);
+    // 镜像点：c[-1] = c[1]、c[n] = c[n-2]
+    const at = struct {
+        fn f(cc: []const f64, i: isize) f64 {
+            const nn: isize = @intCast(cc.len);
+            const j = if (i < 0) -i else if (i >= nn) 2 * (nn - 1) - i else i;
+            return cc[@intCast(j)];
+        }
+    }.f;
+    for (0..n) |i| {
+        const ii: isize = @intCast(i);
+        try testing.expectApproxEqAbs(p[i], c[i] - k * (at(c, ii + 1) - 2 * c[i] + at(c, ii - 1)), 1e-12);
+    }
+    for (p) |*x| x.* = 2.5;
+    try solveLipm(a, p, k, c);
+    for (c) |x| try testing.expectApproxEqAbs(@as(f64, 2.5), x, 1e-12);
 }
 
 test "步态：两足（骨盆 + 每条腿大腿、小腿、脚，髋和踝是球关节、膝是转动）按生成的目标走两个周期：脚跟着轨迹、每帧解得出，收势后骨盆停在两脚中间" {
@@ -271,6 +285,7 @@ test "步态：两足（骨盆 + 每条腿大腿、小腿、脚，髋和踝是�
     }
     // 第一步和最后一步是半步：两只脚各走了 0.45、并拢在 x = 0.5；骨盆（开始时在脚中点后面 0.05）收势后停在两脚正中
     for (targets[1..]) |tg| try testing.expectApproxEqAbs(@as(f64, 0.5), tg.path.position(total)[0], 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 0.5), s.bodies.items[pelvis].p[0], 1e-6);
-    try testing.expectApproxEqAbs(@as(f64, 0), s.bodies.items[pelvis].p[1], 1e-6);
+    // （两头只要求速度为 0，收势半个周期后离两脚中点还差几毫米）
+    try testing.expectApproxEqAbs(@as(f64, 0.5), s.bodies.items[pelvis].p[0], 1e-2);
+    try testing.expectApproxEqAbs(@as(f64, 0), s.bodies.items[pelvis].p[1], 1e-2);
 }

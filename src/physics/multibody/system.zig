@@ -257,7 +257,43 @@ pub const System = struct {
         };
     }
 
-    /// 解到时刻 t 满足所有约束的位置（牛顿 + 最小范数步：欠约束时只动必须动的）
+    /// 系统的特征长度：各刚体质心离它们平均位置的均方根（至少 1）
+    fn lengthScale(s: *const System) f64 {
+        const n = s.bodies.items.len;
+        if (n < 2) return 1;
+        var c: Vec3 = .{ 0, 0, 0 };
+        for (s.bodies.items) |b| c += b.p;
+        c /= pose.splat(@floatFromInt(n));
+        var sum: f64 = 0;
+        for (s.bodies.items) |b| sum += pose.dot(b.p - c, b.p - c);
+        return @max(1, @sqrt(sum / @as(f64, @floatFromInt(n))));
+    }
+
+    /// 每行残差的权：角度类的行（关节的方向行、姿态目标的转动行、转角驱动、齿轮关系）乘特征长度 l，都换成长度
+    fn rowWeights(s: *const System, l: f64, out: []f64) void {
+        var row: usize = 0;
+        for (s.joints.items) |j| for (0..j.kind.rows()) |k| {
+            out[row] = if (joint.angularRow(j.kind, k)) l else 1;
+            row += 1;
+        };
+        for (s.targets.items) |tg| for (0..tg.rows()) |k| {
+            out[row] = if (k >= 3) l else 1;
+            row += 1;
+        };
+        for (s.relations.items) |r| {
+            out[row] = if (r.kind == .gear) l else 1;
+            row += 1;
+        }
+        for (s.drivers.items) |d| {
+            out[row] = if (d.coordinate == .angle) l else 1;
+            row += 1;
+        }
+    }
+
+    /// 解到时刻 t 满足所有约束的位置（牛顿 + 最小范数步：欠约束时只动必须动的）。
+    /// 残差按行加权换成同一单位（rowWeights）再比较：角度（弧度）和位置（毫米）混在一起取最大时，转一大步的牛顿步带来的
+    /// 几十毫米线性化误差「比 0.6 弧度大」，回溯把它打回去、再也走不动（M7 机甲的肘在 t = 0 要转 35°：实际碰到）。
+    /// 行缩放不改牛顿步和最小范数步，只让回溯和收敛判据的单位一致；返回的 residual 是没加权的
     pub fn assemble(s: *System, t: f64) !Status {
         const gpa = s.gpa;
         const m = s.rowCount();
@@ -276,29 +312,87 @@ pub const System = struct {
         defer gpa.free(saved_angles);
         var it: usize = 0;
         var res: f64 = 0;
-        while (it < 50) : (it += 1) {
-            s.eval(t, phi, &jac, null);
-            res = nl.normInf(phi);
+        const w = try gpa.alloc(f64, m);
+        defer gpa.free(w);
+        s.rowWeights(s.lengthScale(), w);
+        const weighted = struct {
+            fn eval(sys: *const System, tt: f64, ww: []const f64, ph: []f64, jm: ?*nl.Matrix) f64 {
+                sys.eval(tt, ph, jm, null);
+                for (ph, ww, 0..) |*x, k, r| {
+                    x.* *= k;
+                    if (jm) |mm| for (mm.row(r)) |*y| {
+                        y.* *= k;
+                    };
+                }
+                return nl.normInf(ph);
+            }
+        }.eval;
+        // 阻尼（Levenberg–Marquardt）：0 是纯牛顿最小范数步；回溯得走很短、或者怎么走都不降时加阻尼（步子偏向梯度方向、总能降），
+        // 顺利时再减回去（原来走不降时也硬接受最短的那一步，在原地乱走）
+        var mu: f64 = 0;
+        while (it < 100) : (it += 1) {
+            res = weighted(s, t, w, phi, &jac);
             if (res < 1e-10) break;
-            var mn = try nl.MinNorm.init(gpa, jac, 1e-10);
-            defer mn.deinit(gpa);
             for (phi) |*x| x.* = -x.*;
-            mn.solve(phi, dx);
+            if (mu == 0) {
+                var mn = try nl.MinNorm.init(gpa, jac, 1e-10);
+                defer mn.deinit(gpa);
+                mn.solve(phi, dx);
+            } else try dampedStep(gpa, &jac, phi, mu, dx);
             // 回溯：走完残差反而变大（接近奇异的位置，膝几乎伸直时一步跳飞：实际碰到）就退回去、步长减半
             @memcpy(saved, s.bodies.items);
             @memcpy(saved_angles, s.angles.items);
             var k: f64 = 1;
-            while (true) {
+            var better = false;
+            while (k >= 1.0 / 64.0) : (k /= 2) {
                 s.apply(dx, k);
                 s.updateAngles();
-                s.eval(t, phi, null, null);
-                if (nl.normInf(phi) < res or k < 1.0 / 64.0) break;
+                if (weighted(s, t, w, phi, null) < res) {
+                    better = true;
+                    break;
+                }
                 @memcpy(s.bodies.items, saved);
                 @memcpy(s.angles.items, saved_angles);
-                k /= 2;
+            }
+            if (better and k == 1) {
+                mu = if (mu < 1e-12) 0 else mu / 10;
+            } else if (!better or k < 1.0 / 8.0) {
+                if (mu == 0) {
+                    // 初值按 J Jᵀ 对角的平均
+                    var sum: f64 = 0;
+                    for (jac.data) |x| sum += x * x;
+                    mu = 1e-4 * sum / @as(f64, @floatFromInt(m));
+                } else mu *= 10;
             }
         }
-        return .{ .converged = res < 1e-8, .iterations = it, .residual = res };
+        const converged = res < 1e-8;
+        // 报告没加权的残差（弧度、长度各是各的）
+        s.eval(t, phi, null, null);
+        return .{ .converged = converged, .iterations = it, .residual = nl.normInf(phi) };
+    }
+
+    /// 阻尼最小二乘的一步：dx = Jᵀ (J Jᵀ + μ I)⁻¹ rhs
+    fn dampedStep(gpa: Allocator, jac: *const nl.Matrix, rhs: []const f64, mu: f64, dx: []f64) !void {
+        const m = jac.rows;
+        const n = jac.cols;
+        var a = try nl.Matrix.init(gpa, m, m);
+        defer a.deinit(gpa);
+        for (0..m) |r| for (r..m) |c| {
+            var sum: f64 = if (r == c) mu else 0;
+            for (0..n) |k| sum += jac.at(r, k) * jac.at(c, k);
+            a.ptr(r, c).* = sum;
+            a.ptr(c, r).* = sum;
+        };
+        var mn = try nl.MinNorm.init(gpa, a, 1e-14);
+        defer mn.deinit(gpa);
+        const y = try gpa.alloc(f64, m);
+        defer gpa.free(y);
+        mn.solve(rhs, y);
+        for (dx, 0..) |*d, k| {
+            var sum: f64 = 0;
+            for (0..m) |r| sum += jac.at(r, k) * y[r];
+            d.* = sum;
+        }
     }
 
     /// 时刻 t 的速度（满足约束的最小范数解：J v = -∂Φ/∂t），写进各刚体的 v、w
@@ -376,6 +470,26 @@ fn fourBar(s: *System) !void {
     _ = try s.addJoint(.{ .kind = .revolute, .a = crank, .b = coupler, .frame_a = .at(.{ 0.5, 0, 0 }, y_axis), .frame_b = .at(.{ -1.75, 0, 0 }, y_axis) });
     _ = try s.addJoint(.{ .kind = .revolute, .a = coupler, .b = rocker, .frame_a = .at(.{ 1.75, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, 1.5 }, y_axis) });
     _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = rocker, .frame_a = .at(.{ 4, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, -1.5 }, y_axis) });
+}
+
+test "运动学：两节手臂（肩、肘绕 y 转，毫米尺度）t = 0 时肘要一下转 35°，解得出" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    const torso = try s.addBody(.{ .p = .{ 0, 0, 2400 } });
+    const upper = try s.addBody(.{ .p = .{ 0, -470, 2300 } });
+    const fore = try s.addBody(.{ .p = .{ 0, -470, 1680 } });
+    _ = try s.addJoint(.{ .kind = .fixed, .a = null, .b = torso, .frame_a = .{ .origin = .{ 0, 0, 2400 } } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = torso, .b = upper, .frame_a = .at(.{ 0, -470, 200 }, .{ 0, 1, 0 }), .frame_b = .at(.{ 0, 0, 300 }, .{ 0, 1, 0 }) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = upper, .b = fore, .frame_a = .at(.{ 0, 0, -300 }, .{ 0, 1, 0 }), .frame_b = .at(.{ 0, 0, 320 }, .{ 0, 1, 0 }) });
+    try s.begin();
+    try testing.expect((try s.assemble(0)).converged);
+    try s.addDriver(.{ .joint = 1, .motion = .{ .value = s.jointCoordinates(1).angle, .amplitude = std.math.degreesToRadians(40.0), .frequency = 0.5, .phase = std.math.pi } });
+    try s.addDriver(.{ .joint = 2, .motion = .{ .value = s.jointCoordinates(2).angle, .amplitude = std.math.degreesToRadians(35.0), .frequency = 0.5, .phase = std.math.pi / 2.0 } });
+    try s.begin();
+    // 原来按无穷范数比弧度和毫米，转 35° 的牛顿步被几十毫米的线性化误差打回去，卡在 2°
+    const st = try s.assemble(0);
+    try testing.expect(st.converged);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(35.0), s.jointCoordinates(2).angle - s.angle0.items[2], 1e-9);
 }
 
 test "运动学：四连杆（三维里全是转动关节，约束冗余）自由度 1，驱动曲柄转一整圈，各点始终闭合、摇杆长度不变" {

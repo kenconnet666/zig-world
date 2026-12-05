@@ -147,6 +147,16 @@ pub fn residual(kind: Kind, distance: f64, a: World, b: World, out: []D) void {
     }
 }
 
+/// 残差的第 row 行是不是无量纲的（轴的点积，相当于角度）；其余的是长度（位置、距离）
+pub fn angularRow(kind: Kind, row: usize) bool {
+    return switch (kind) {
+        .fixed, .revolute, .universal => row >= 3,
+        .cylindrical, .slider => row >= 2,
+        .planar => row >= 1,
+        .ball, .distance => false,
+    };
+}
+
 /// 转角（没展开，在 (-π, π]）
 pub fn angle(a: World, b: World) D {
     return D.atan2(b.x.dot(a.y), b.x.dot(a.x));
@@ -182,20 +192,39 @@ pub const Relation = struct {
     ratio: f64,
 };
 
-/// 驱动：关节坐标随时间的规律 value + rate·t + amplitude·sin(2π·frequency·t + phase)
+/// 驱动：关节坐标随时间的规律 value + rate·t + amplitude·sin(2π·frequency·t + phase)。
+/// ease > 0 时开头 ease 秒里渐入：起点位置不变（value + amplitude·sin(phase)），变化量乘 C² 的包络 6u⁵ - 15u⁴ + 10u³，
+/// 速度、加速度从 0 开始（没有时 t = 0 就带着速度动，等于无穷大的加速度：M7 机甲一开始挥臂就把 ZMP 推出脚外）
 pub const Motion = struct {
     value: f64 = 0,
     rate: f64 = 0,
     amplitude: f64 = 0,
     frequency: f64 = 0,
     phase: f64 = 0,
+    ease: f64 = 0,
+
+    /// 不算渐入时相对起点的变化量和它的导数
+    fn change(m: Motion, t: f64) [2]f64 {
+        const w = std.math.tau * m.frequency;
+        return .{ m.rate * t + m.amplitude * (@sin(w * t + m.phase) - @sin(m.phase)), m.rate + m.amplitude * w * @cos(w * t + m.phase) };
+    }
+    /// 渐入的包络和它的导数
+    fn envelope(m: Motion, t: f64) [2]f64 {
+        if (m.ease <= 0 or t >= m.ease) return .{ 1, 0 };
+        if (t <= 0) return .{ 0, 0 };
+        const u = t / m.ease;
+        return .{ u * u * u * (10 - 15 * u + 6 * u * u), 30 * u * u * (1 - u) * (1 - u) / m.ease };
+    }
 
     pub fn at(m: Motion, t: f64) f64 {
-        return m.value + m.rate * t + m.amplitude * @sin(std.math.tau * m.frequency * t + m.phase);
+        const c = m.change(t);
+        return m.value + m.amplitude * @sin(m.phase) + m.envelope(t)[0] * c[0];
     }
     /// 对时间的导数
     pub fn rateAt(m: Motion, t: f64) f64 {
-        return m.rate + m.amplitude * std.math.tau * m.frequency * @cos(std.math.tau * m.frequency * t + m.phase);
+        const c = m.change(t);
+        const e = m.envelope(t);
+        return e[1] * c[0] + e[0] * c[1];
     }
 };
 
