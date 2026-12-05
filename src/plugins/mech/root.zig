@@ -227,11 +227,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         _ = g.text(g.core.fmt("正在建模 · {d} 秒{s}", .{ @as(u64, @intFromFloat(now - t0)), if (d.queued) "（文档又改了，做完再建一次）" else "" }), .{ .size = .sm, .tone = .muted });
         g.core.wakeAt(@floor(now) + 1);
     }
-    if (if (d.current) |c| c.problem else null) |msg| {
-        var a = g.alert(.{ .tone = .danger, .variant = .surface, .title = "文档有问题" });
-        defer a.end();
-        _ = g.text(msg, .{ .mono = true, .size = .sm });
-    }
+    const problem: ?[]const u8 = if (d.current) |c| c.problem else null;
     // 草图：欠约束蓝、全约束白、矛盾红（同常见 CAD 的习惯）；编辑着的那个由草图编辑器画
     var overlays: std.ArrayList(render.Lines) = .empty;
     const built: ?*const document.Built = if (d.current) |c| (if (c.built) |*b| b else null) else null;
@@ -249,6 +245,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     }
     const parsed = if (d.parsed) |*p| p else {
         // 文本解析不了（上面的提示说了哪里错）：只显示视图，改好文本再用面板
+        if (problem) |msg| problemAlert(g, msg);
         _ = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
         return;
     };
@@ -281,6 +278,8 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         {
             const r = g.scrollArea(.{ .layout = side.layout, .look = side.look, .raw = .{ .width_px = 300 } });
             defer r.end();
+            // 建模的问题放在右栏顶上：放在视口上方会把视口挤下去，画草图时点歪（实际碰到）
+            if (problem) |msg| problemAlert(g, msg);
             if (d.sketch) |*e| sketch_mode.panel(g, e) else if (panels.right(g, &d.panels, in)) |x| {
                 op = x;
             }
@@ -327,6 +326,13 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.panels.applied(parsed, x);
         g.core.wakeAt(0);
     }
+}
+
+/// 建模的问题（右栏顶上的红框）
+fn problemAlert(g: *kit.Gui, msg: []const u8) void {
+    var a = g.alert(.{ .tone = .danger, .variant = .surface, .title = "文档有问题" });
+    defer a.end();
+    _ = g.text(msg, .{ .mono = true, .size = .sm });
 }
 
 /// 状态栏左边：选中的面

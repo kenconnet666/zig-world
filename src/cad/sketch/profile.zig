@@ -1,5 +1,5 @@
 //! 草图 → 平面上的轮廓面（拉伸、旋转的截面）。
-//! 线和圆弧按公共点连成闭合环（每个用到的点恰好接两条，否则报错），圆单独成一个环；
+//! 线和圆弧按公共点连成闭合环（没闭合的悬线先剪掉、不算；剩下的点接三条以上算分叉，报错），圆单独成一个环；
 //! 按包含关系分外环和洞（被偶数个环包着的是外环，洞归到直接包着它的外环），每个外环一个面。
 //! 面的法向朝 dir：外环绕 dir 逆时针、洞顺时针（平移扫掠出的实体朝向就对，同 primitive.cylinder 的底圆）。
 const std = @import("std");
@@ -35,8 +35,6 @@ pub const Plane = struct {
 };
 
 pub const Error = error{
-    /// 有点只接了一条边（轮廓没闭合）
-    OpenProfile,
     /// 有点接了三条以上的边（分叉，分不清环）
     BranchingProfile,
     /// 没有闭合的环
@@ -160,14 +158,29 @@ fn findLoops(gpa: Allocator, s: *const Sketch, loops: *std.ArrayList(LoopInfo)) 
     }
     @memset(adj, .empty);
     for (ends.items, 0..) |e, i| for (e) |p| try adj[p].append(gpa, @intCast(i));
-    for (adj) |a| switch (a.items.len) {
-        0, 2 => {},
-        1 => return error.OpenProfile,
-        else => return error.BranchingProfile,
-    };
+    // 没闭合的悬线不算轮廓（同常见 CAD：只拉伸闭合的区域，画到一半的线不影响别的轮廓）：
+    // 反复去掉只接一条边的点和那条边
     const used = try gpa.alloc(bool, segs.items.len);
     defer gpa.free(used);
     @memset(used, false);
+    const degree = try gpa.alloc(u32, adj.len);
+    defer gpa.free(degree);
+    for (adj, degree) |a, *d| d.* = @intCast(a.items.len);
+    var stack: std.ArrayList(u32) = .empty;
+    defer stack.deinit(gpa);
+    for (degree, 0..) |d, p| if (d == 1) try stack.append(gpa, @intCast(p));
+    while (stack.pop()) |p| {
+        if (degree[p] != 1) continue;
+        const e = for (adj[p].items) |x| {
+            if (!used[x]) break x;
+        } else continue;
+        used[e] = true;
+        for (ends.items[e]) |q| {
+            degree[q] -= 1;
+            if (degree[q] == 1) try stack.append(gpa, q);
+        }
+    }
+    for (degree) |d| if (d > 2) return error.BranchingProfile;
     for (0..segs.items.len) |start| {
         if (used[start]) continue;
         var l: LoopInfo = .{};
@@ -180,8 +193,10 @@ fn findLoops(gpa: Allocator, s: *const Sketch, loops: *std.ArrayList(LoopInfo)) 
             try l.segs.append(gpa, .{ .seg = segs.items[cur], .forward = forward });
             try sample(gpa, s, segs.items[cur], forward, &l.poly);
             at = if (forward) ends.items[cur][1] else ends.items[cur][0];
-            const next = adj[at].items;
-            cur = if (next[0] == cur) next[1] else next[0];
+            // 接着走这个点上另一条没用过的边（剪掉的悬线已经标成用过）；都用过了就是回到起点
+            cur = for (adj[at].items) |x| {
+                if (x != cur and !used[x]) break x;
+            } else break;
         }
         try loops.append(gpa, l);
     }
@@ -300,9 +315,20 @@ test "草图轮廓：开口和分叉报错" {
     const c = try s.addPoint(1, 1);
     _ = try s.addLine(a, b);
     _ = try s.addLine(b, c);
-    try testing.expectError(error.OpenProfile, faces(&m, &s, .{}, false));
+    // 没闭合的只有悬线：没有闭合的轮廓
+    try testing.expectError(error.EmptyProfile, faces(&m, &s, .{}, false));
     _ = try s.addLine(c, a);
-    // 三角形闭合了，再从 b 伸出一条：b 接三条边
+    // 三角形闭合了，另有一条和它不相连的悬线（画到一半）：不影响，一个面
+    _ = try s.addLine(try s.addPoint(5, 5), try s.addPoint(6, 7));
+    {
+        var fs = try faces(&m, &s, .{}, false);
+        defer fs.deinit(m.gpa);
+        try testing.expectEqual(@as(usize, 1), fs.items.len);
+    }
+    // 从 b 伸出一条悬线：剪掉，照样一个面（上面已验）；再加一个和三角形共用 c-a 边的三角形：c、a 各接三条边，分不清环
     _ = try s.addLine(b, try s.addPoint(2, 0));
+    const d = try s.addPoint(0, 1);
+    _ = try s.addLine(c, d);
+    _ = try s.addLine(d, a);
     try testing.expectError(error.BranchingProfile, faces(&m, &s, .{}, false));
 }

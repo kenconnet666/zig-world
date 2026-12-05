@@ -73,6 +73,8 @@ pub const Editor = struct {
     /// 线工具：上一个点（接着画）和这一串的第一个点（点回它就闭合）
     chain: ?u32 = null,
     chain_first: ?u32 = null,
+    /// 这一串画了线还没写回：一串结束（闭合、Esc、换工具）时才写回，画到一半不触发重建
+    chain_dirty: bool = false,
     /// 矩形的第一个角、圆心：草图坐标和捕捉到的已有点
     anchor: ?[2]f64 = null,
     anchor_point: ?u32 = null,
@@ -326,6 +328,8 @@ pub const Editor = struct {
     }
 
     fn endChain(e: *Editor) void {
+        if (e.chain_dirty) e.commit = true;
+        e.chain_dirty = false;
         e.chain = null;
         e.chain_first = null;
         e.anchor = null;
@@ -394,7 +398,7 @@ pub const Editor = struct {
                 if (e.chain) |from| {
                     if (from != p) try e.addLine(from, p);
                     e.rebuild();
-                    e.commit = true;
+                    e.chain_dirty = true;
                     // 点回这一串的起点：闭合，结束
                     if (e.chain_first == p) e.endChain() else e.chain = p;
                 } else {
