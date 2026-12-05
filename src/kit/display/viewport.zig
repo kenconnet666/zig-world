@@ -66,6 +66,11 @@ pub const Viewport = struct {
     hovered: bool = false,
     clicked: bool = false,
     focused: bool = false,
+    /// 指针在视口里的位置（物理像素，左上角是原点，上一帧的排版）：悬停或按着时有（编辑器的工具预览、捕捉、拾取）
+    pointer: ?[2]f32 = null,
+    /// 这一帧在上面刚按下左键、正按着（拖动中指针出了视口也算）
+    press_started: bool = false,
+    held: bool = false,
     id: u64 = 0,
 };
 
@@ -81,8 +86,12 @@ pub fn viewport(g: *Gui, label: []const u8, o: Props) Viewport {
     el.patchRoot(&.{ .a11y = .{ .label = label } });
     const r = el.response();
     const in = g.input();
-    var out: Viewport = .{ .id = r.id, .hovered = r.hovered, .clicked = r.clicked, .focused = in.focused == r.id };
-    if (g.core.lastRect(r.id)) |rect| out.size = .{ @intFromFloat(@max(rect[2], 0)), @intFromFloat(@max(rect[3], 0)) };
+    var out: Viewport = .{ .id = r.id, .hovered = r.hovered, .clicked = r.clicked, .focused = in.focused == r.id, .held = in.pressed == r.id };
+    out.press_started = out.held and in.press_started;
+    if (g.core.lastRect(r.id)) |rect| {
+        out.size = .{ @intFromFloat(@max(rect[2], 0)), @intFromFloat(@max(rect[3], 0)) };
+        if (r.hovered or out.held) out.pointer = .{ in.pointer[0] - rect[0], in.pointer[1] - rect[1] };
+    }
     if (in.wheel_target == r.id) out.wheel = in.scroll;
     const s = g.state(State, r.id ^ 0x71E3_9047, .{});
     if (in.pressed == r.id) {
@@ -127,9 +136,14 @@ test "视口：报告物理像素尺寸；按住拖动报告移动（锁定时�
     h.pointer.x, h.pointer.y = .{ box.x + 100, box.y + 50 };
     h.pointer.down = true;
     try h.frame();
+    // 按下的那一帧；指针位置以视口左上角为原点
+    try t.expect(d.last.press_started and d.last.held);
+    try t.expectEqual([2]f32{ 100, 50 }, d.last.pointer.?);
     h.pointer.x += 7;
     try h.frame();
     try t.expectEqual([2]f32{ 7, 0 }, d.last.drag.?);
+    try t.expect(!d.last.press_started and d.last.held);
+    try t.expectEqual([2]f32{ 107, 50 }, d.last.pointer.?);
     try t.expect(!g.core.pointer_lock);
     h.pointer.down = false;
     try h.frame();

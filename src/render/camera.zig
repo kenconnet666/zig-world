@@ -79,6 +79,54 @@ pub const Camera = struct {
         c.distance = r / @sin(half) * 1.05;
     }
 
+    /// 正视于一个平面：视线沿 -normal（从 normal 那一侧看），俯仰夹在 ±89.9°（绝对水平的面从正上 / 正下方看）
+    pub fn face(c: *Camera, normal: Vec3d) void {
+        const n = normal / @as(Vec3d, @splat(@sqrt(@reduce(.Add, normal * normal))));
+        c.pitch = std.math.clamp(std.math.asin(std.math.clamp(n[2], -1, 1)), -max_pitch, max_pitch);
+        // 水平的面：偏航取 -90°（和「顶」视图一样，屏幕右方是 +x）
+        if (@abs(n[0]) + @abs(n[1]) > 1e-9) c.yaw = std.math.atan2(n[1], n[0]) else c.yaw = std.math.degreesToRadians(-90.0);
+    }
+
+    /// 视口里的一点（像素，左上角是原点）发出的视线：起点和单位方向（透视从眼睛出发，正交从相机平面上对应的点出发）
+    pub fn ray(c: Camera, px: [2]f64, size: [2]f64) struct { origin: Vec3d, dir: Vec3d } {
+        const ax = c.axes();
+        const b = c.back();
+        const aspect = size[0] / @max(size[1], 1);
+        const nx = 2 * px[0] / @max(size[0], 1) - 1;
+        const ny = 1 - 2 * px[1] / @max(size[1], 1);
+        const t = @tan(@as(f64, c.fov_y) / 2);
+        if (c.ortho) {
+            const h = c.distance * t;
+            const o = c.target + ax[0] * @as(Vec3d, @splat(nx * h * aspect)) + ax[1] * @as(Vec3d, @splat(ny * h)) + b * @as(Vec3d, @splat(c.distance));
+            return .{ .origin = o, .dir = -b };
+        }
+        const d = -b + ax[0] * @as(Vec3d, @splat(nx * t * aspect)) + ax[1] * @as(Vec3d, @splat(ny * t));
+        return .{ .origin = c.eye(), .dir = d / @as(Vec3d, @splat(@sqrt(@reduce(.Add, d * d)))) };
+    }
+
+    /// 世界里的一点在视口里的像素位置（左上角是原点）；在眼睛后面（透视）是 null
+    pub fn project(c: Camera, w: Vec3d, size: [2]f64) ?[2]f64 {
+        const ax = c.axes();
+        const b = c.back();
+        const aspect = size[0] / @max(size[1], 1);
+        const t = @tan(@as(f64, c.fov_y) / 2);
+        var nx: f64 = undefined;
+        var ny: f64 = undefined;
+        if (c.ortho) {
+            const h = c.distance * t;
+            const r = w - c.target;
+            nx = @reduce(.Add, r * ax[0]) / (h * aspect);
+            ny = @reduce(.Add, r * ax[1]) / h;
+        } else {
+            const r = w - c.eye();
+            const depth = -@reduce(.Add, r * b);
+            if (depth <= 1e-12) return null;
+            nx = @reduce(.Add, r * ax[0]) / (depth * t * aspect);
+            ny = @reduce(.Add, r * ax[1]) / (depth * t);
+        }
+        return .{ (nx + 1) / 2 * size[0], (1 - ny) / 2 * size[1] };
+    }
+
     /// 观察和投影矩阵（反向深度，透视是无穷远远平面）
     pub fn matrices(c: Camera, aspect: f32) scene.CameraMatrices {
         const e = c.eye();
@@ -120,4 +168,40 @@ test "相机：目标点投到视口中心；标准视图的朝向；平移保�
     try testing.expect(c.distance > @sqrt(3.0));
     c.dolly(1);
     try testing.expect(c.distance > @sqrt(3.0) * 1.1);
+}
+
+test "相机：屏幕点的射线穿过投影到那里的世界点（透视、正交）；视口中心是目标点；正视于平面时视线沿法向" {
+    const size: [2]f64 = .{ 1200, 800 };
+    for ([_]bool{ false, true }) |ortho| {
+        var c: Camera = .{ .target = .{ 3, -1, 2 }, .distance = 40, .ortho = ortho };
+        const mid = c.project(c.target, size).?;
+        try testing.expectApproxEqAbs(@as(f64, 600), mid[0], 1e-9);
+        try testing.expectApproxEqAbs(@as(f64, 400), mid[1], 1e-9);
+        const w: Vec3d = .{ 10, 4, -3 };
+        const px = c.project(w, size).?;
+        const r = c.ray(px, size);
+        // w 到射线的距离是 0
+        const v = w - r.origin;
+        const along = @reduce(.Add, v * r.dir);
+        const off = v - r.dir * @as(Vec3d, @splat(along));
+        try testing.expectApproxEqAbs(@as(f64, 0), @sqrt(@reduce(.Add, off * off)), 1e-9);
+        try testing.expect(along > 0);
+        // 屏幕上往右是相机的右方
+        const right = c.project(c.target + c.axes()[0], size).?;
+        try testing.expect(right[0] > 600);
+        // 和显卡用的矩阵一致（Vulkan 的 NDC y 向下）
+        const m = c.matrices(@floatCast(size[0] / size[1]));
+        const view: Mat4 = .{ .cols = @bitCast(m.view) };
+        const proj: Mat4 = .{ .cols = @bitCast(m.proj) };
+        const clip = proj.mul(view).mulVec(.{ @floatCast(w[0]), @floatCast(w[1]), @floatCast(w[2]), 1 });
+        try testing.expectApproxEqAbs(px[0], (clip[0] / clip[3] + 1) / 2 * size[0], 1e-2);
+        try testing.expectApproxEqAbs(px[1], (clip[1] / clip[3] + 1) / 2 * size[1], 1e-2);
+    }
+    var c: Camera = .{};
+    c.face(.{ 0, -1, 0 });
+    try testing.expectApproxEqAbs(@as(f64, -1), c.back()[1], 1e-12);
+    c.face(.{ 0, 0, 1 });
+    try testing.expect(c.back()[2] > 0.999);
+    // 俯视时屏幕右方是 +x
+    try testing.expectApproxEqAbs(@as(f64, 1), c.axes()[0][0], 1e-9);
 }
