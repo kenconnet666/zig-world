@@ -9,12 +9,13 @@
 //!   _ = try s.assemble(t);             // 解到时刻 t 的位置
 //!   try s.velocities(t);
 //!
-//! 行的顺序：关节（各自的行数）→ 关系（一行）→ 驱动（一行）。列：刚体 i 的 (δp, δθ) 在 6i .. 6i+6。
+//! 行的顺序：关节（各自的行数）→ 目标（点 3 行、姿态 6 行）→ 关系（一行）→ 驱动（一行）。列：刚体 i 的 (δp, δθ) 在 6i .. 6i+6。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const nl = @import("core").math.solve;
 const pose = @import("pose.zig");
 const joint = @import("joint.zig");
+const target = @import("target.zig");
 const Vec3 = pose.Vec3;
 const Quat = pose.Quat;
 const D = pose.D;
@@ -45,6 +46,8 @@ pub const System = struct {
     drivers: std.ArrayList(joint.Driver) = .empty,
     /// 作用器（弹簧阻尼、恒力、PD 跟踪、限位）：只在动力学里起作用
     actuators: std.ArrayList(joint.Actuator) = .empty,
+    /// 目标（逆运动学：刚体上的点 / 姿态跟着轨迹走）
+    targets: std.ArrayList(target.Target) = .empty,
     /// 和地面接触的点（刚体上的小球）；ground 是地面的高度（z），null 是没有地面
     contacts: std.ArrayList(ContactPoint) = .empty,
     ground: ?f64 = null,
@@ -68,6 +71,7 @@ pub const System = struct {
         s.drivers.deinit(gpa);
         s.actuators.deinit(gpa);
         s.contacts.deinit(gpa);
+        s.targets.deinit(gpa);
         s.angles.deinit(gpa);
         s.angle0.deinit(gpa);
         s.disp0.deinit(gpa);
@@ -129,7 +133,17 @@ pub const System = struct {
     pub fn rowCount(s: *const System) usize {
         var n: usize = 0;
         for (s.joints.items) |j| n += j.kind.rows();
+        for (s.targets.items) |tg| n += tg.rows();
         return n + s.relations.items.len + s.drivers.items.len;
+    }
+
+    /// 目标在时刻 t 的残差（对刚体运动量的梯度在 6..12）
+    fn targetResidual(s: *const System, tg: target.Target, t: f64, out: []D) void {
+        const ground = pose.perturbed(.{ 0, 0, 0 }, pose.identity, null);
+        const pb = pose.perturbed(s.bodies.items[tg.body].p, s.bodies.items[tg.body].q, 6);
+        const wa = joint.World.of(ground.p, ground.q, tg.worldFrame(t));
+        const wb = joint.World.of(pb.p, pb.q, tg.frame);
+        joint.residual(if (tg.kind == .point) .ball else .fixed, 0, wa, wb, out);
     }
 
     /// 驱动行从第几行开始
@@ -172,6 +186,25 @@ pub const System = struct {
             for (buf[0..n], 0..) |r, k| {
                 phi[row + k] = r.v;
                 if (jac) |m| scatter(m, row + k, r.g, j, 1);
+            }
+            row += n;
+        }
+        for (s.targets.items) |tg| {
+            const n = tg.rows();
+            s.targetResidual(tg, t, buf[0..n]);
+            const as_joint: joint.Joint = .{ .kind = .ball, .a = null, .b = tg.body };
+            for (buf[0..n], 0..) |r, k| {
+                phi[row + k] = r.v;
+                if (jac) |m| scatter(m, row + k, r.g, as_joint, 1);
+            }
+            // 对时间的偏导：轨迹在动，中心差分（同一个刚体姿态）
+            if (phi_t) |pt| {
+                const dt = 1e-5;
+                var hi: [6]D = undefined;
+                var lo: [6]D = undefined;
+                s.targetResidual(tg, t + dt, hi[0..n]);
+                s.targetResidual(tg, t - dt, lo[0..n]);
+                for (0..n) |k| pt[row + k] = (hi[k].v - lo[k].v) / (2 * dt);
             }
             row += n;
         }
@@ -236,6 +269,11 @@ pub const System = struct {
         defer gpa.free(phi);
         const dx = try gpa.alloc(f64, n);
         defer gpa.free(dx);
+        // 回溯线搜索要退回去的姿态和展开角
+        const saved = try gpa.alloc(Body, s.bodies.items.len);
+        defer gpa.free(saved);
+        const saved_angles = try gpa.alloc(f64, s.angles.items.len);
+        defer gpa.free(saved_angles);
         var it: usize = 0;
         var res: f64 = 0;
         while (it < 50) : (it += 1) {
@@ -246,8 +284,19 @@ pub const System = struct {
             defer mn.deinit(gpa);
             for (phi) |*x| x.* = -x.*;
             mn.solve(phi, dx);
-            s.apply(dx, 1);
-            s.updateAngles();
+            // 回溯：走完残差反而变大（接近奇异的位置，膝几乎伸直时一步跳飞：实际碰到）就退回去、步长减半
+            @memcpy(saved, s.bodies.items);
+            @memcpy(saved_angles, s.angles.items);
+            var k: f64 = 1;
+            while (true) {
+                s.apply(dx, k);
+                s.updateAngles();
+                s.eval(t, phi, null, null);
+                if (nl.normInf(phi) < res or k < 1.0 / 64.0) break;
+                @memcpy(s.bodies.items, saved);
+                @memcpy(s.angles.items, saved_angles);
+                k /= 2;
+            }
         }
         return .{ .converged = res < 1e-8, .iterations = it, .residual = res };
     }

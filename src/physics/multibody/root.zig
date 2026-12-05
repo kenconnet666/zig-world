@@ -8,6 +8,8 @@ pub const pose = @import("pose.zig");
 pub const joint = @import("joint.zig");
 pub const system = @import("system.zig");
 pub const dynamics = @import("dynamics.zig");
+pub const target = @import("target.zig");
+pub const gait = @import("gait.zig");
 
 pub const System = system.System;
 pub const Body = system.Body;
@@ -22,4 +24,6 @@ test {
     _ = joint;
     _ = system;
     _ = dynamics;
+    _ = target;
+    _ = gait;
 }
