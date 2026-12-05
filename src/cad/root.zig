@@ -6,7 +6,7 @@ pub const model = @import("model/root.zig");
 pub const mesh = @import("mesh/root.zig");
 pub const ops = @import("ops/root.zig");
 pub const sketch = @import("sketch/root.zig");
-pub const step = @import("step.zig");
+pub const step = @import("step/root.zig");
 
 test {
     _ = geom;

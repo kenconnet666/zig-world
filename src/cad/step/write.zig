@@ -11,9 +11,9 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const math = @import("core").math;
-const geom = @import("geom/root.zig");
-const topo = @import("topo/root.zig");
-const model = @import("model/root.zig");
+const geom = @import("../geom/root.zig");
+const topo = @import("../topo/root.zig");
+const model = @import("../model/root.zig");
 const base = geom.base;
 const Curve = geom.Curve;
 const Surface = geom.Surface;
@@ -643,9 +643,9 @@ test "STEP 写出：长方体打孔再倒一条棱——实体、面、边、点
     defer box.deinit(gpa);
     var cyl = try model.primitive.cylinder(&m, .{ 20, 10, -1 }, .{ 0, 0, 1 }, 4, 12);
     defer cyl.deinit(gpa);
-    var holed = try @import("ops/boolean.zig").subtract(&m, &box, &cyl, 0.1);
+    var holed = try @import("../ops/boolean.zig").subtract(&m, &box, &cyl, 0.1);
     defer holed.deinit(gpa);
-    var f = try @import("ops/fillet.zig").filletEdge(&m, &holed, @import("ops/fillet.zig").nearestEdge(&m, &holed, .{ 20, 20, 10 }).?, 3, 1e-3);
+    var f = try @import("../ops/fillet.zig").filletEdge(&m, &holed, @import("../ops/fillet.zig").nearestEdge(&m, &holed, .{ 20, 20, 10 }).?, 3, 1e-3);
     defer f.deinit(gpa);
     // 旋转面（SURFACE_OF_REVOLUTION 的 same_sense 按法向算）
     var ball = try model.primitive.sphere(&m, .{ 80, 0, 0 }, 5);
