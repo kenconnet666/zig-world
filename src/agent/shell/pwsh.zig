@@ -220,7 +220,7 @@ const Session = struct {
     fn spawn(gpa: Allocator, exe: []const u8, root: []const u8) !*Session {
         const s = try gpa.create(Session);
         errdefer gpa.destroy(s);
-        s.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("rpc").inherited_environ }), .child = undefined, .readers = undefined, .started = undefined, .root = try gpa.dupe(u8, root) };
+        s.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("devtools").rpc.inherited_environ }), .child = undefined, .readers = undefined, .started = undefined, .root = try gpa.dupe(u8, root) };
         errdefer s.threaded.deinit();
         const sio = s.io();
         s.started = std.Io.Clock.awake.now(sio);
@@ -264,7 +264,7 @@ const Session = struct {
 
     fn pushLine(s: *Session, raw: []const u8, is_err: bool) void {
         var valid: std.ArrayList(u8) = .empty;
-        @import("rpc").appendValidUtf8(s.gpa, &valid, terminalLine(raw)) catch return;
+        @import("devtools").rpc.appendValidUtf8(s.gpa, &valid, terminalLine(raw)) catch return;
         const line = if (is_err) std.mem.concat(s.gpa, u8, &.{ "[stderr] ", valid.items }) catch return else valid.toOwnedSlice(s.gpa) catch return;
         if (is_err) valid.deinit(s.gpa);
         const sio = s.io();

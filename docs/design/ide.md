@@ -88,7 +88,7 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 自己定的：
 - 语言功能走 ZLS 0.17.0（和 Zig 0.17.1 配套，本机已装），不自己做分析。
 - 代码位置：`src/plugins/` 下每个插件一个包——`lsp`、`dap`（协议）、`zig`（语言）；两个协议共用的
-  Content-Length 分帧和子进程传输放在 `src/plugins/rpc`。资源管理器、代码编辑器这两个内置插件从 tools/ide 搬过去。
+  Content-Length 分帧和子进程传输放在 `devtools.rpc`（`src/devtools/`，和伪终端、Zig 工具链封装一个包，2026-12-05 整理）。资源管理器、代码编辑器这两个内置插件从 tools/ide 搬过去。
 - 子进程的输出在后台线程读、放进队列，界面每帧取（有消息时叫醒界面），界面不等。
 - 文档同步先用整篇（didChange 带全文），慢了再换增量。
 
@@ -98,7 +98,7 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 - [x] Zig 插件：诊断、补全、悬停、跳转、大纲、引用、改名、格式化、断点标记、构建面板（zig build + 编译错误跳转）。
 - [x] 对照 ZigBrains（`C:\code\refs\ZigBrains`，用户 2026-12-04 给的参考）补的：
   - 行号栏的运行标记：顶层的 `test` 和 `pub fn main` 旁边绿色 ▶，点了选运行 / 调试（run.zig）。步骤按构建图找
-    （`zig_toolchain.build_graph`：经 Zig 0.17 的构建系统协议 `zig build --listen=-` 拿配置文件，用 std.Build.Configuration 读，同 ZLS 的 bsp.zig）：
+    （`devtools.toolchain.build_graph`：经 Zig 0.17 的构建系统协议 `zig build --listen=-` 拿配置文件，用 std.Build.Configuration 读，同 ZLS 的 bsp.zig）：
     测试归到根源文件目录包含它、目录最深的测试步骤，项目有 `-Dtest-filter` 时只跑那一个；main 归到 exe 的根源文件就是它的运行步骤。
     自己定的：找到就把选中的运行配置换成它（同 IDEA 从标记建临时配置），重新运行、调试都跟着；找不到时同 ZigBrains 直接 `zig test / zig run <文件>`。
     ZigBrains 自己的构建步骤映射还是 TODO（它只会 `zig test <文件>`，文件用到 build.zig 的模块时编不过）。构建图启动时读一次，
@@ -109,18 +109,18 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   - 没跟的：ZLS / 工具链下载和设置页（只做这台机器）、direnv、新建项目向导、字符串里的语言注入。
     字符串引号 / 多行互换的意图动作由 ZLS 的 codeAction 给（Alt+Enter）。
   - 项目树的“外部库”（同 IDEA 的 External Libraries）：Registry 加了 `addLibraryRoot`，Zig 插件登记 zig.exe 旁边的
-    `lib/std`（“Zig 标准库”）和 build.zig.zon 里取到了的依赖（全局缓存 `p/<hash>`，`zig_toolchain.locate.libraries`）；
+    `lib/std`（“Zig 标准库”）和 build.zig.zon 里取到了的依赖（全局缓存 `p/<hash>`，`devtools.toolchain.locate.libraries`）；
     项目树最后一项“外部库”，展开看各个库，里面的文件双击打开。
   - build.zig / build.zig.zon 改了自动重读运行配置和构建图（每 2 秒看一眼修改时间），不用重启 IDE。
   - 运行 / 调试输出里双击（或 Enter）带 `路径:行:列` 的行跳过去（同 ZigBrains 的 ZigSourceFileFilter；
-    `zig_toolchain.diagnostics.findLocation` 认编译错误、栈回溯、测试失败的位置，kit.log_view 的返回值加了 activated）。
+    `devtools.toolchain.diagnostics.findLocation` 认编译错误、栈回溯、测试失败的位置，kit.log_view 的返回值加了 activated）。
 - [x] 项目树（tools/ide/explorer.zig）换成组件库的树：展开箭头、缩进参考线（kit.tree 的 guides，用户 2026-12-04 要求）、
   带颜色的文件类型图标、键盘导航；点一下选中，双击或 Enter 打开（同 IDEA）。
 - [x] 调试（自己定的做法，照 mat 的 src/debug 踩过的坑）：
   - 传输走 TCP：`codelldb.exe --port N`（Windows 上被调试的程序继承 CodeLLDB 的标准输出，走 stdio 会和 DAP 混在一起）；
     `rpc.Transport.spawnTcp`（同样的 Content-Length 分帧），适配器的标准输出就是程序的输出（进调试控制台）。
     CodeLLDB 在 `%LOCALAPPDATA%\my-agent-tools\adapters\codelldb\extension\adapter\codelldb.exe`。
-  - 调试构建（`src/plugins/zig/toolchain/debug_build.zig`）：自带后端在 Windows 上不写调试信息，而 zig build 没有“只打印命令不执行”的开关（跑运行步骤会把程序跑一遍），
+  - 调试构建（`src/devtools/toolchain/debug_build.zig`）：自带后端在 Windows 上不写调试信息，而 zig build 没有“只打印命令不执行”的开关（跑运行步骤会把程序跑一遍），
     所以 build.zig 给每个程序和库测试配了只编译的 `build-<名字>`（run-ide → build-ide，test-kit → build-test-kit）。
     流程：`zig build build-<名字> --verbose` 取最后一条 `zig build-exe` / `zig test`（还原引号和八进制转义）→
     换 `-fllvm -flld`、输出到 `.zig-cache/ide-debug/`、测试加 `--test-no-exec`，在后台重编 → 修补 PDB（`toolchain/pdb.zig`，从 mat 的 zig_pdb.rs 移植：

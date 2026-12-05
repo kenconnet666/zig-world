@@ -1,14 +1,14 @@
 //! term_*：交互终端（同 Rust 版 mat 的 shell/term）。在伪终端里跑要交互的命令（npm init、确认提示、向导、登录、REPL、TUI），
 //! 看屏幕、打字、按键；自带的 Bash / PowerShell 工具碰到要交互的命令只会卡住，这里程序以为自己在真终端里。
 //! 每次启动、输入之后都等到：程序退出、屏幕上出现 `until`、或者输出停下来一会儿，然后给出屏幕快照（和滚出屏幕的新行）。
-//! 终端会话开着时工具不热升级（报给启动器的 hold）。伪终端和屏幕模拟在 term 包（src/plugins/term）。
+//! 终端会话开着时工具不热升级（报给启动器的 hold）。伪终端和屏幕模拟在 devtools.term（src/devtools/term）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tool = @import("../tool.zig");
 const regex = @import("../files/regex.zig");
 const pwsh = @import("pwsh.zig");
 const Holds = @import("../launch.zig").Holds;
-const term = @import("term");
+const term = @import("devtools").term;
 
 // ───────────── 会话表 ─────────────
 

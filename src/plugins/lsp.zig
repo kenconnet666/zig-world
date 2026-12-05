@@ -11,7 +11,7 @@
 //! initialize 答复前要发的消息先排队；服务器发来的请求（workspace/configuration、进度……）一律答 null。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const rpc = @import("rpc");
+const rpc = @import("devtools").rpc;
 const Value = std.json.Value;
 
 /// 空对象 `{}`（`.{}` 是空元组，会序列化成 `[]`，ZLS 解析不了）

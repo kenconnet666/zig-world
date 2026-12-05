@@ -18,7 +18,7 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
 
 - **一套工具，两个宿主**：工具在 `src/agent/` 做成库（不依赖窗口和 GPU），mat.exe 和 IDE 的 agent 插件都链接它。
   工具通过一个接口拿“工作区”：独立时是磁盘，在 IDE 里是 IDE 的文档（开着的文件读写走缓冲区、改完 IDE 立刻看到）。
-- **复用已有的包**：`rpc`（子进程、分帧、TCP）、`lsp`（重构走它）、`dap` + Zig 插件的 `debug_build` / `pdb`（调试走它们）。
+- **复用已有的包**：`devtools.rpc`（子进程、分帧、TCP）、`lsp`（重构走它）、`dap` + `devtools.toolchain` 的 `debug_build` / `pdb`（调试走它们）。
 - **和现在的 mat 兼容**：工具名、参数、结果的文字格式不变，my-workbench（Claude Code 的界面插件，TS）、my-lsp、skill 文档照用；
   替换就是把登记给 Claude Code 的可执行文件换掉。
 - **IDE 独有的工具**（IDE 开着时才有，工具列表变化通知客户端）：打开文件并跳到位置、IDE 里的诊断、界面节点树 / 读屏树、
@@ -59,12 +59,12 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
 - [x] 3 命令（`src/agent/shell/`）：
   - [x] `pwsh.zig` pwsh（常驻会话、输出折叠、后台一次性会话）、`procs.zig` ports / kill_process（还有共用的 splitArgs、capture）。
   - [x] `term.zig` term_start / term_send / term_view / term_stop（会话表带引用计数，和调试会话共用 `registry.zig`；开着时报 hold 不换版）。
-    伪终端和屏幕模拟是单独的 term 包（`src/plugins/term/`：`vt.zig` VT100 / xterm 常用子集、`pty.zig` ConPTY、`keys.zig` 按键），
+    伪终端和屏幕模拟是 `devtools.term`（`src/devtools/term/`：`vt.zig` VT100 / xterm 常用子集、`pty.zig` ConPTY、`keys.zig` 按键），
     以后 IDE 的终端工具窗口也用。自己定的：屏幕模拟自己写（只管文字不记颜色，对照 libvaxis 的解析器状态机），
     不移植 vt100 crate：要的只是文字屏幕，小而好测；IDE 的终端要颜色时再给 Cell 加属性。
 - [x] 4 检查（`src/agent/check/`）：`check.zig` check（cargo 的 JSON、zig、结果按文件分组）、`tsc.zig`（TS 7 的 tsc、monorepo 各包并行）、
   `lint.zig` lint（git 里改过的文件；prettier、oxlint / eslint、cargo fmt、zig fmt --ast-check）。
-  zig 诊断的解析和找 zig / zls 放在 `zig_toolchain`（`diagnostics.zig`、`locate.zig`），IDE 的构建面板和找工具链也用它们。
+  zig 诊断的解析和找 zig / zls 放在 `devtools.toolchain`（`diagnostics.zig`、`locate.zig`），IDE 的构建面板和找工具链也用它们。
 - [x] 5 重构和调试：
   - [x] refactor（`src/agent/refactor/`）：`lsp.zig` 同步的语言服务器（按语言、根目录常驻；分帧复用 rpc.Transport，
     给它加了按 futex 等新消息的 waitMessage；一个服务器的请求排队）、`edit.zig` WorkspaceEdit 的计算和写入（UTF-16 位置、
@@ -76,7 +76,7 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     源文件里被用到的声明加 export）。
   - [x] debug_*（`src/agent/debug/`）：`session.zig` CodeLLDB 的 DAP 会话（TCP 复用 rpc.Transport，一个线程取事件和输出，
     工具调用的请求同步等答复）、`view.zig`（状态、折叠库帧的调用栈、源码、变量、新输出）、`debug.zig`（七个工具；Zig 先用
-    zig_toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，
+    devtools.toolchain.debug_build / LLVM 编、修补 PDB；cargo 取 JSON 里的可执行文件）。适配器的标准错误（程序继承它）也收，
     滤掉 CodeLLDB 自己的日志行和 Python traceback（rpc.AdapterLogFilter）。
   - [x] debug_* 的 Node / TypeScript（js-debug：根连接 + 每个 Node 进程一条子连接，rpc.Transport.connectTcp；
     runInTerminal 的进程我们起、标准输入输出走管道，输入在进程起来前先攒着）。

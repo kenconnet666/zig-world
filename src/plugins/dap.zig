@@ -13,7 +13,7 @@
 //! 传输走 TCP（rpc.Transport.spawnTcp）：Windows 上被调试的程序继承适配器的标准输出，走 stdio 会和消息混在一起。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const rpc = @import("rpc");
+const rpc = @import("devtools").rpc;
 const Value = std.json.Value;
 
 pub const State = enum { starting, running, stopped, terminated };

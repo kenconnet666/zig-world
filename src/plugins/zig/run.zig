@@ -9,7 +9,7 @@
 //!   找不到时同 ZigBrains 直接 `zig test <文件>` / `zig run <文件>`（文件用到 build.zig 的模块时编不过，这是没办法的办法）。
 const std = @import("std");
 const kit = @import("kit");
-const toolchain = @import("zig_toolchain");
+const toolchain = @import("devtools").toolchain;
 const build_task = toolchain.build_task;
 const build_graph = toolchain.build_graph;
 const State = @import("root.zig").State;

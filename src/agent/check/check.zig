@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const tool = @import("../tool.zig");
 const procs = @import("../shell/procs.zig");
-const toolchain = @import("zig_toolchain");
+const toolchain = @import("devtools").toolchain;
 const tsc = @import("tsc.zig");
 const ide = @import("../ide.zig");
 

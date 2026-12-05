@@ -8,7 +8,7 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const dap = @import("dap");
 const zig_plugin = @import("zig_plugin");
-const locate = @import("zig_toolchain").locate;
+const locate = @import("devtools").toolchain.locate;
 const git_plugin = @import("git_plugin");
 const platform = @import("platform");
 

@@ -29,7 +29,7 @@ pub const definition = tool_mod.define(.{
 
 fn invoke(ctx: *tool_mod.Ctx, args: Args) ![]const u8 {
     const a = ctx.arena;
-    const lad = @import("rpc").inherited_environ.getAlloc(a, "LOCALAPPDATA") catch ".";
+    const lad = @import("devtools").rpc.inherited_environ.getAlloc(a, "LOCALAPPDATA") catch ".";
     const targets = try list(a, ctx.io, lad, args.app);
     if (targets.len == 0) return ctx.fail("没有开着控制端口的 zig-world 程序（IDE 默认开；别的程序设 ZW_CONTROL=1 再启动）", .{});
     const target = targets[0];
@@ -212,7 +212,7 @@ pub const Session = struct {
     /// 有工作区对得上的 IDE 开着就连上它；没有（或它没响应）返回 null，工具照旧只和磁盘打交道
     pub fn begin(a: Allocator, io: std.Io, root: []const u8, tool: []const u8) ?*Session {
         if (quiet(tool)) return null;
-        const lad = @import("rpc").inherited_environ.getAlloc(a, "LOCALAPPDATA") catch return null;
+        const lad = @import("devtools").rpc.inherited_environ.getAlloc(a, "LOCALAPPDATA") catch return null;
         const targets = list(a, io, lad, null) catch return null;
         for (targets) |t| {
             if (t.cwd.len == 0 or workspace.under(t.cwd, root) == null) continue;

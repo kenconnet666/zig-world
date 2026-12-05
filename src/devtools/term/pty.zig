@@ -108,7 +108,7 @@ pub const Pty = struct {
         errdefer gpa.destroy(p);
         p.* = .{
             .gpa = gpa,
-            .threaded = .init(gpa, .{ .environ = @import("rpc").inherited_environ }),
+            .threaded = .init(gpa, .{ .environ = @import("../rpc.zig").inherited_environ }),
             .pid = 0,
             .process = undefined,
             .console = undefined,
@@ -369,7 +369,7 @@ pub fn commandLine(a: Allocator, argv: []const []const u8) Allocator.Error![]con
 
 /// 环境块：本进程的环境变量加上改动（UTF-16，`名=值\0…\0`）
 fn envBlock(a: Allocator, changes: []const EnvVar) ![]u16 {
-    var map = try @import("rpc").inherited_environ.createMap(a);
+    var map = try @import("../rpc.zig").inherited_environ.createMap(a);
     for (changes) |c| {
         if (c.value) |v| try map.put(c.name, v) else _ = map.swapRemove(c.name);
     }

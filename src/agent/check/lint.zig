@@ -14,7 +14,7 @@ const tool = @import("../tool.zig");
 const procs = @import("../shell/procs.zig");
 const text_mod = @import("../files/text.zig");
 const workspace = @import("../workspace.zig");
-const toolchain = @import("zig_toolchain");
+const toolchain = @import("devtools").toolchain;
 const path = std.Io.Dir.path;
 
 pub const Args = struct {

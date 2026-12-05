@@ -12,8 +12,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
-const rpc = @import("rpc");
-const term = @import("term");
+const rpc = @import("devtools").rpc;
+const term = @import("devtools").term;
 const procs = @import("../shell/procs.zig");
 
 pub const Lang = enum {

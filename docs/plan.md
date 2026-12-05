@@ -319,7 +319,7 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   验收：一个串起全程的测试——布尔运算挖出关卡 → 放进物理世界当静态体 → 建导航网格 → 找路。
   做完：`src/physics/integration_test.zig`（关卡放在 x ≈ 1000、z ≈ 2000，路径穿过墙上挖的门）；导航快照没变；
   csg 的 trig 也搬进了 core.math（`math.trig`），csg/geometry/ 只剩 common.zig 时上提成 csg/common.zig。
-- [ ] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
+- [x] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
   test-rpc / test-term / test-zig-toolchain）。
 - [ ] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。
 - [ ] 6. **IDE 热重载**：会话保存和恢复 → 进程内的“热重启”（存会话、`kernel.stop()`、换 DLL、`kernel.start()`、恢复），做法和数字见

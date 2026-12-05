@@ -5,7 +5,7 @@
 //! zls 同理：`MAT_ZLS` → `%LOCALAPPDATA%\zls\<版本>\zls.exe` 里和 zig 主次版本一致的 → PATH → 最新的（不配套时给一句提醒）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const environ = @import("rpc").inherited_environ;
+const environ = @import("../rpc.zig").inherited_environ;
 
 fn env(a: Allocator, key: []const u8) ?[]const u8 {
     const v = environ.getAlloc(a, key) catch return null;

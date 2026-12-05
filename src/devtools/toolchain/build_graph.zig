@@ -107,7 +107,7 @@ pub const Loader = struct {
     pub fn start(gpa: Allocator, zig: []const u8, root: []const u8, notify: ?*const fn () void) !*Loader {
         const l = try gpa.create(Loader);
         errdefer gpa.destroy(l);
-        l.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("rpc").inherited_environ }), .zig = try gpa.dupe(u8, zig), .root = try gpa.dupe(u8, root), .notify = notify };
+        l.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("../rpc.zig").inherited_environ }), .zig = try gpa.dupe(u8, zig), .root = try gpa.dupe(u8, root), .notify = notify };
         errdefer l.free();
         l.thread = try std.Thread.spawn(.{}, run, .{l});
         return l;
@@ -269,6 +269,6 @@ test "构建图：经构建系统协议读本仓库的图（没有 zig 时跳过
     };
     defer g.deinit();
     try testing.expect(g.test_filter);
-    const file = try std.Io.Dir.path.join(a, &.{ root, "src", "plugins", "zig", "toolchain", "build_graph.zig" });
-    try testing.expectEqualStrings("test-zig-toolchain", g.testStepFor(file, &.{ "test-zig-toolchain", "test-zig-plugin", "test" }).?);
+    const file = try std.Io.Dir.path.join(a, &.{ root, "src", "devtools", "toolchain", "build_graph.zig" });
+    try testing.expectEqualStrings("test-devtools", g.testStepFor(file, &.{ "test-devtools", "test-zig-plugin", "test" }).?);
 }

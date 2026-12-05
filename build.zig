@@ -144,23 +144,20 @@ pub fn build(b: *std.Build) void {
     // JetBrains 主题包（third_party/rider-theme-pack）的目录：界面主题和配色方案编进程序
     const rider_themes = c.module("third_party/rider-theme-pack/catalog.zig", &.{});
     const ide = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core), imp("rider_themes", rider_themes) }, "只跑 IDE 核心的测试").module;
-    // 插件（src/plugins，docs/design/ide.md）：rpc 是 LSP、DAP 共用的子进程 + Content-Length 分帧传输
-    const rpc = c.lib("rpc", "src/plugins/rpc.zig", &.{}, "只跑消息传输的测试").module;
-    // lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）
-    const lsp = c.lib("lsp", "src/plugins/lsp.zig", &.{ imp("rpc", rpc), imp("ide", ide), imp("core", core) }, "只跑 LSP 客户端的测试").module;
-    const dap = c.lib("dap", "src/plugins/dap.zig", &.{ imp("rpc", rpc), imp("ide", ide), imp("core", core) }, "只跑 DAP 客户端的测试（接 CodeLLDB 真调一次）").module;
-    // Zig 工具链的封装（后台构建、调试构建、PDB 修补）：Zig 插件和 agent 共用，不依赖界面
-    const zig_toolchain = c.lib("zig-toolchain", "src/plugins/zig/toolchain/root.zig", &.{imp("rpc", rpc)}, "只跑 Zig 工具链封装的测试（PDB 修补、调试构建的命令改写、编译错误）").module;
+    // devtools：开发工具的底层库（子进程 + Content-Length 分帧的 rpc、伪终端 term、Zig 工具链封装 toolchain），
+    // IDE 插件和 agent 共用、不依赖界面（用户 2026-12-05 定整理：插件目录只留插件）
+    const devtools = c.lib("devtools", "src/devtools/root.zig", &.{}, "只跑开发工具底层库的测试（消息传输、终端真起 cmd、PDB 修补、调试构建的命令改写、编译错误）").module;
+    // 插件（src/plugins，docs/design/ide.md）。lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）
+    const lsp = c.lib("lsp", "src/plugins/lsp.zig", &.{ imp("devtools", devtools), imp("ide", ide), imp("core", core) }, "只跑 LSP 客户端的测试").module;
+    const dap = c.lib("dap", "src/plugins/dap.zig", &.{ imp("devtools", devtools), imp("ide", ide), imp("core", core) }, "只跑 DAP 客户端的测试（接 CodeLLDB 真调一次）").module;
     // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化、构建、接 CodeLLDB 调试）
-    const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
+    const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // json：JSON / JSONC 的语言服务（按 $schema 校验、悬停、补全），IDE 的通用编辑器用
     const json_service = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试").module;
     // git：Git 插件（提交日志和提交图、分支、提交 / 推送 / 更新，调 git 命令行）
-    const git_plugin = c.lib("git-plugin", "src/plugins/git/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("rpc", rpc), imp("core", core) }, "只跑 Git 插件的测试").module;
-    // term：伪终端（ConPTY）+ 屏幕模拟 + 按键，agent 的 term_* 和以后 IDE 的终端共用
-    const term = c.lib("term", "src/plugins/term/root.zig", &.{imp("rpc", rpc)}, "只跑终端库的测试（屏幕模拟、按键、真起 cmd）").module;
+    const git_plugin = c.lib("git-plugin", "src/plugins/git/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("core", core) }, "只跑 Git 插件的测试").module;
     // agent：mat 用 Zig 重写的工具库（docs/design/agent.md），mat.exe 和 IDE 的 agent 插件共用
-    const agent = c.lib("agent", "src/agent/root.zig", &.{ imp("rpc", rpc), imp("zig_toolchain", zig_toolchain), imp("lsp", lsp), imp("dap", dap), imp("term", term) }, "只跑 agent 工具库的测试").module;
+    const agent = c.lib("agent", "src/agent/root.zig", &.{ imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap) }, "只跑 agent 工具库的测试").module;
     // mat.exe：给 Claude Code 的 stdio MCP 服务（launch / install / serve / tools / 直接调一次）
     const mat_exe = c.exe("mat", c.module("tools/mat/main.zig", &.{imp("agent", agent)}));
     _ = c.run("run-mat", mat_exe, "mat（Zig 版 my-agent-tools）：-- tools 列工具，-- <工具> '<JSON>' 调一次，-- install 发布", .{ .cwd_root = true });
@@ -168,7 +165,7 @@ pub fn build(b: *std.Build) void {
     const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat/main.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
     b.step("mat-release", "编发布用的 mat.exe（ReleaseFast，装到 zig-out/bin）").dependOn(&b.addInstallArtifact(mat_release, .{}).step);
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
-    const ide_app = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("zig_toolchain", zig_toolchain), imp("git_plugin", git_plugin), imp("json", json_service) });
+    const ide_app = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("devtools", devtools), imp("git_plugin", git_plugin), imp("json", json_service) });
     _ = c.run("run-ide", c.exe("zig-world-ide", ide_app), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出）", .{ .cwd_root = true });
     // IDE 程序自己的测试（tools/ide 里的，如 agent.zig 的路径处理）
     const ide_app_tests = c.testOf(ide_app);

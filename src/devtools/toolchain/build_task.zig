@@ -23,7 +23,7 @@ pub const Task = struct {
     pub fn start(gpa: Allocator, argv: []const []const u8, cwd: []const u8, notify: ?*const fn () void) !*Task {
         const t = try gpa.create(Task);
         errdefer gpa.destroy(t);
-        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("rpc").inherited_environ }), .child = undefined, .readers = undefined, .notify = notify };
+        t.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("../rpc.zig").inherited_environ }), .child = undefined, .readers = undefined, .notify = notify };
         errdefer t.threaded.deinit();
         const io = t.threaded.io();
         t.child = try std.process.spawn(io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe });
@@ -41,7 +41,7 @@ pub const Task = struct {
             if (n == 0) break;
             t.lock.lockUncancelable(io);
             // 界面要合法的 UTF-8（Windows 工具可能按本地代码页输出）
-            @import("rpc").appendValidUtf8(t.gpa, &t.log, buf[0..n]) catch {};
+            @import("../rpc.zig").appendValidUtf8(t.gpa, &t.log, buf[0..n]) catch {};
             t.lock.unlock(io);
             if (t.notify) |f| f();
         }

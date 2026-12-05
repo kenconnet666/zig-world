@@ -27,7 +27,7 @@ pub const Runner = struct {
     pub fn create(gpa: Allocator, git: []const u8, root: []const u8, notify: ?*const fn () void) !*Runner {
         const r = try gpa.create(Runner);
         errdefer gpa.destroy(r);
-        r.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("rpc").inherited_environ }), .git = git, .root = try gpa.dupe(u8, root), .notify = notify };
+        r.* = .{ .gpa = gpa, .threaded = .init(gpa, .{ .environ = @import("devtools").rpc.inherited_environ }), .git = git, .root = try gpa.dupe(u8, root), .notify = notify };
         return r;
     }
 

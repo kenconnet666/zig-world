@@ -11,7 +11,7 @@ const Value = std.json.Value;
 const tool = @import("../tool.zig");
 const procs = @import("../shell/procs.zig");
 const Holds = @import("../launch.zig").Holds;
-const toolchain = @import("zig_toolchain");
+const toolchain = @import("devtools").toolchain;
 const session_mod = @import("session.zig");
 const view_mod = @import("view.zig");
 const Session = session_mod.Session;
@@ -193,7 +193,7 @@ pub const stop_definition = tool.define(.{ .name = "debug_stop", .title = "停�
 // ───────────── 工具 ─────────────
 
 fn env(a: Allocator, key: []const u8) ?[]const u8 {
-    return @import("rpc").inherited_environ.getAlloc(a, key) catch null;
+    return @import("devtools").rpc.inherited_environ.getAlloc(a, key) catch null;
 }
 
 fn exists(io: std.Io, p: []const u8) bool {
