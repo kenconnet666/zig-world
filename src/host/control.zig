@@ -5,6 +5,8 @@
 //! 工具：ide_tree（读屏树）、ide_screenshot（整窗 PNG）、ide_click / ide_focus / ide_set_value / ide_expand（读屏操作）、
 //! ide_type（输入文字）、ide_key（按键）、ide_pointer（鼠标）、ide_window（还原 / 最小化 / 最大化 / 大小）。
 //!
+//! 应用可以加自己的工具（IDE 的 ide_documents / ide_apply / ide_reveal / ide_activity / ide_diagnostics）：`Ui.control_tools` 给列表，
+//! `Ui.controlCall` 在界面线程里做（不认的返回 null，交给宿主）。
 //! 网络在后台线程里收；tools/call 排进队列、叫醒界面线程，由宿主在每帧里取出来做（操作合成成平台事件，和真实输入走同一条路），
 //! 做完了在界面线程里回复。
 const std = @import("std");
@@ -72,11 +74,13 @@ pub const Control = struct {
     queue: std.ArrayList(Request) = .empty,
     /// 发现文件的路径
     file: []u8,
+    /// tools/list 的 tools：宿主的加上应用自己的（Ui.control_tools）
+    tools: []u8,
     stopping: std.atomic.Value(bool) = .init(false),
     thread: std.Thread = undefined,
 
-    /// 开始听；写发现文件（local_app_data 是 %LOCALAPPDATA%）
-    pub fn start(gpa: Allocator, io: std.Io, app: []const u8, local_app_data: []const u8, notify: ?*const fn () void) !*Control {
+    /// 开始听；写发现文件（local_app_data 是 %LOCALAPPDATA%）。app_tools 是应用自己的工具（逗号分开的 JSON 对象，可以是空的）
+    pub fn start(gpa: Allocator, io: std.Io, app: []const u8, local_app_data: []const u8, app_tools: []const u8, notify: ?*const fn () void) !*Control {
         const c = try gpa.create(Control);
         errdefer gpa.destroy(c);
         var addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -96,7 +100,8 @@ pub const Control = struct {
         const info = try std.json.Stringify.valueAlloc(gpa, .{ .pid = pid, .port = port, .app = app, .cwd = cwd }, .{});
         defer gpa.free(info);
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = info });
-        c.* = .{ .gpa = gpa, .io = io, .server = server, .port = port, .notify = notify, .file = file };
+        const tools = if (app_tools.len == 0) try gpa.dupe(u8, tools_json) else try std.mem.concat(gpa, u8, &.{ tools_json[0 .. tools_json.len - 1], ",", app_tools, "]" });
+        c.* = .{ .gpa = gpa, .io = io, .server = server, .port = port, .notify = notify, .file = file, .tools = tools };
         c.thread = try std.Thread.spawn(.{}, acceptLoop, .{c});
         std.log.info("control port {d} ({s})", .{ port, file });
         return c;
@@ -113,6 +118,7 @@ pub const Control = struct {
         for (c.queue.items) |r| c.freeRequest(r);
         c.queue.deinit(c.gpa);
         c.gpa.free(c.file);
+        c.gpa.free(c.tools);
         c.gpa.destroy(c);
     }
 
@@ -162,7 +168,7 @@ pub const Control = struct {
         if (std.mem.eql(u8, method, "initialize")) {
             write(c, conn, a.print("{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"zig-world-host\",\"version\":\"0.1\"}}}}}}", .{id_text}) catch return);
         } else if (std.mem.eql(u8, method, "tools/list")) {
-            write(c, conn, a.print("{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{{\"tools\":{s}}}}}", .{ id_text, tools_json }) catch return);
+            write(c, conn, a.print("{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{{\"tools\":{s}}}}}", .{ id_text, c.tools }) catch return);
         } else if (std.mem.eql(u8, method, "tools/call")) {
             const params = msg.object.get("params") orelse return;
             if (params != .object) return;

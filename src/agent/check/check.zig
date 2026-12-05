@@ -8,6 +8,7 @@ const tool = @import("../tool.zig");
 const procs = @import("../shell/procs.zig");
 const toolchain = @import("zig_toolchain");
 const tsc = @import("tsc.zig");
+const ide = @import("../ide.zig");
 
 pub const Args = struct {
     lang: ?[]const u8 = null,
@@ -84,7 +85,10 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         .ts => if (args.all) try tsc.all(ctx, dir) else try tsc.one(ctx, dir, args.command orelse "tsconfig.json"),
     };
     const secs = @as(f64, @floatFromInt(t0.untilNow(ctx.io, .awake).nanoseconds)) / std.time.ns_per_s;
-    return report(ctx, dir, checked, args, secs);
+    const text = try report(ctx, dir, checked, args, secs);
+    // IDE 开着、有没保存的文件时，补上 IDE 对它们报的问题
+    if (ide.unsavedProblems(a, ctx.ws)) |extra| return std.mem.concat(a, u8, &.{ text, extra });
+    return text;
 }
 
 fn eqlAny(s: []const u8, names: []const []const u8) bool {

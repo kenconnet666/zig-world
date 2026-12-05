@@ -37,8 +37,11 @@ pub const Doc = struct {
     sem_tokens: std.ArrayList(CE.Token) = .empty,
     sem_version: ?u64 = null,
     sem_pending: bool = false,
+    /// 外面换的整篇内容（replace）：下一次画时交给编辑器
+    pending: ?[]u8 = null,
 
     fn deinit(d: *Doc, gpa: std.mem.Allocator) void {
+        if (d.pending) |p| gpa.free(p);
         d.text.deinit(gpa);
         d.sem_tokens.deinit(gpa);
         d.hover_text.deinit(gpa);
@@ -76,9 +79,17 @@ pub fn close(ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void {
     gpa.destroy(d);
 }
 
+/// 外面把整篇换成 bytes（agent 的修改）：下一次画时当作一步用户修改
+pub fn replace(_: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque, bytes: []const u8) void {
+    const d: *Doc = @ptrCast(@alignCast(state));
+    if (d.pending) |p| gpa.free(p);
+    d.pending = gpa.dupe(u8, bytes) catch null;
+}
+
 pub fn contents(_: *anyopaque, state: *anyopaque) []const u8 {
     const d: *Doc = @ptrCast(@alignCast(state));
-    return d.text.items;
+    // 外面换了、还没画到编辑器里的算数
+    return d.pending orelse d.text.items;
 }
 
 /// 补全的来源：词起点或版本变了就问 ZLS；先给缓存的（编辑器按光标前的词筛）
@@ -124,7 +135,12 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         // 文字变了、新的还没回来时先显示词法的
         .tokens = if (d.sem_version == d.version) d.sem_tokens.items else null,
         .line_changes = s.reg.lineChanges(d.path, d.text.items),
+        .replace_with = d.pending,
     });
+    if (d.pending) |p| {
+        g.gpa().free(p);
+        d.pending = null;
+    }
     d.caret = r.state.edit.caret;
     if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);
     if (r.changed) {

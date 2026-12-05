@@ -30,6 +30,10 @@ pub const Ctx = struct {
     tool: []const u8 = "",
     /// fail 给的说明
     message: []const u8 = "",
+    /// 这次调用主要看、改的地方（读文件、改文件的工具填）：IDE 开着时报给它的 Agent 窗口，跟随时跳过去
+    location: ?Location = null,
+
+    pub const Location = struct { path: []const u8, line: u32 = 0 };
 
     /// 给人看的错误：`return ctx.fail("找不到 {s}", .{path});`
     pub fn fail(c: *Ctx, comptime fmt: []const u8, args: anytype) error{ToolFailed} {

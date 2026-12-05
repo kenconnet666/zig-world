@@ -113,8 +113,9 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 - 工具：`ide_tree`（读屏树，和 Windows UIA 看到的是同一棵，带 #id，可按字过滤）、`ide_screenshot`（下一帧的画面存 PNG）、
   `ide_click` / `ide_focus` / `ide_set_value` / `ide_expand`（读屏动作，目标写 #id 或名字）、`ide_type`、`ide_key`（"Ctrl+B"、"Shift+F9"）、`ide_pointer`。
 - 操作合成成平台事件插进宿主的事件流，和真实输入走同一条路；等处理它们的界面建完两次再回复（回复时界面已经是操作后的样子）。
-- mat 里 `mat ide` 列出开着的程序和工具，`mat ide_tree '{}'` 转给最新的那个（`MAT_IDE_APP` 按应用名挑）；
-  之后 agent 插件阶段把它们并进 mat 的工具列表。
+- mat 里 `mat ide` 列出开着的程序和工具，`mat ide_tree '{}'` 转给最新的那个（`MAT_IDE_APP` 按应用名挑）。
+- 应用自己的工具：程序的 Ui 声明 `control_tools`（tools/list 里加的几项 JSON）和 `controlCall`（界面线程里先问它，不认的再走宿主的）。
+  IDE 用它提供和 agent 配合的 `ide_documents` / `ide_apply` / `ide_reveal` / `ide_diagnostics` / `ide_activity`（`tools/ide/agent.zig`，见 agent.md 阶段 6）。
 
 ## 后续计划
 

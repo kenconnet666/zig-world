@@ -1,7 +1,22 @@
 //! 文本文件的读写（文件类工具共用，同 Rust 版 mat 的 files/text.rs）：识别 BOM、换行风格、二进制；
 //! 写入经同目录的临时文件再替换，不会写出半个文件。
+//!
+//! IDE 开着时（docs/design/agent.md 阶段 6），worker 在每次工具调用前装上 `overlay`（本线程的）：
+//! 读时开着、没保存的文件取编辑器里的文字，写时开着的文件交给 IDE（写进缓冲并保存，能撤销），没开着的照常写盘。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+
+/// 文件开在编辑器里时的读写钩子（实现在 ../ide.zig 的 Session）
+pub const Overlay = struct {
+    ctx: *anyopaque,
+    /// 编辑器里没保存的文件内容（含 BOM，和磁盘上的一样是原始字节）；null：按磁盘读
+    read: *const fn (ctx: *anyopaque, path: []const u8) ?[]const u8,
+    /// 写进编辑器并保存；false：没开着（或 IDE 没接住），照常写盘
+    write: *const fn (ctx: *anyopaque, a: Allocator, path: []const u8, bytes: []const u8) bool,
+};
+
+/// 这个线程上正在跑的工具调用的钩子（工具调用各在各的线程里，所以按线程放）
+pub threadlocal var overlay: ?Overlay = null;
 
 /// 单个文件的上限：再大的多半不是源码
 pub const max_file: usize = 16 * 1024 * 1024;
@@ -29,6 +44,8 @@ pub const TextFile = struct {
     text: []const u8,
     bom: bool,
     eol: Eol,
+    /// 取的是 IDE 编辑器里没保存的内容
+    from_editor: bool = false,
 };
 
 /// CRLF 和单独的 LF 各几个
@@ -59,6 +76,11 @@ pub const ReadError = error{ NotFound, IsDir, TooLarge, Binary, NotUtf8, Unreada
 
 /// 读 UTF-8 文本文件（可带 BOM）；why 里是给人看的原因（报错时）
 pub fn read(a: Allocator, io: std.Io, path: []const u8, why: *[]const u8) ReadError!TextFile {
+    if (overlay) |o| if (o.read(o.ctx, path)) |bytes| {
+        var t = try decode(bytes, why);
+        t.from_editor = true;
+        return t;
+    };
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(max_file + 1)) catch |e| {
         why.* = switch (e) {
             error.FileNotFound => "找不到这个文件",
@@ -91,8 +113,9 @@ pub fn decode(bytes: []const u8, why: *[]const u8) ReadError!TextFile {
     return .{ .text = body, .bom = bom, .eol = detectEol(body) };
 }
 
-/// 原子写：同目录临时文件写完再替换；需要时建上级目录
+/// 原子写：同目录临时文件写完再替换；需要时建上级目录。文件开在 IDE 里时交给 IDE（见 overlay）
 pub fn writeAtomic(a: Allocator, io: std.Io, path: []const u8, parts: []const []const u8) !void {
+    if (overlay) |o| if (o.write(o.ctx, a, path, try std.mem.concat(a, u8, parts))) return;
     const dir = std.Io.Dir.path.dirname(path) orelse ".";
     try std.Io.Dir.cwd().createDirPath(io, dir);
     const tmp = try a.print("{s}{c}.{s}.mat-{d}.tmp", .{ dir, std.Io.Dir.path.sep, std.Io.Dir.path.basename(path), std.os.windows.GetCurrentProcessId() });

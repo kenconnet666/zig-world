@@ -13,6 +13,8 @@ const Value = std.json.Value;
 const tool = @import("tool.zig");
 const tasks = @import("tasks.zig");
 const workspace = @import("workspace.zig");
+const ide = @import("ide.zig");
+const text_mod = @import("files/text.zig");
 
 pub const version = "0.2.0-zig";
 /// 启动器在 _meta 里标的“这次马上转后台”
@@ -95,7 +97,7 @@ pub const App = struct {
         if (std.mem.eql(u8, name, "tasks")) if (str(args, "root")) |dir| app.followRoot(a, dir);
         if (!app.options.detach or std.mem.eql(u8, name, "tasks")) {
             var ctx: tool.Ctx = .{ .gpa = app.gpa, .arena = a, .io = app.io, .ws = .{ .root = app.currentRoot(a) }, .services = &app.services };
-            return t.call(&ctx, args);
+            return run(t, &ctx, args);
         }
         const own_label = if (t.background) |f| f(a, args) else null;
         const budget: tasks.Budget = if (now) .now else if (own_label != null and app.options.foreground_ms != null and !app.options.client_tasks) .{ .after_ms = app.options.foreground_ms.? } else .on_request;
@@ -253,13 +255,29 @@ const Job = struct {
         const j: *Job = @ptrCast(@alignCast(p));
         const app = j.app;
         var ctx: tool.Ctx = .{ .gpa = app.gpa, .arena = j.arena.allocator(), .io = app.io, .ws = .{ .root = j.root }, .services = &app.services };
-        const r = j.t.call(&ctx, j.args);
+        const r = run(j.t, &ctx, j.args);
         const out: tasks.Outcome = .{ .ok = !r.is_error, .text = app.gpa.dupe(u8, r.text) catch &.{} };
         j.arena.deinit();
         app.gpa.destroy(j);
         return out;
     }
 };
+
+/// 跑一次工具（在它自己的线程上）。工作区的 IDE 开着时和它配合：读写开着的文件走编辑器，做完报给它的 Agent 窗口
+fn run(t: *const tool.Tool, ctx: *tool.Ctx, args: Value) tool.Result {
+    const session = ide.Session.begin(ctx.arena, ctx.io, ctx.ws.root, t.spec.name) orelse return t.call(ctx, args);
+    text_mod.overlay = session.overlay();
+    ide.current = session;
+    defer {
+        text_mod.overlay = null;
+        ide.current = null;
+    }
+    const t0 = std.Io.Clock.awake.now(ctx.io);
+    const r = t.call(ctx, args);
+    const ms: u64 = @intCast(@max(@divTrunc(t0.untilNow(ctx.io, .awake).nanoseconds, std.time.ns_per_ms), 0));
+    session.end(t.spec.name, r.text, !r.is_error, ms, ctx.location);
+    return r;
+}
 
 /// 后台任务的名字：工具名加一句参数（pwsh 是命令的开头）
 fn taskLabel(a: Allocator, name: []const u8, args: Value) []const u8 {

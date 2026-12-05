@@ -407,6 +407,25 @@ pub const State = struct {
         if (n == 0) _ = g.text("没有问题", .{ .tone = .muted, .size = .sm });
     }
 
+    /// 给 agent 的（ide_diagnostics）：ZLS 推来的诊断
+    fn collectProblems(s: *State, q: ide.ProblemQuery) void {
+        const c = s.client orelse return;
+        for (c.diagnostics.keys(), c.diagnostics.values()) |abs, v| for (v.items) |d| {
+            q.out.append(q.a, .{
+                .path = abs,
+                .line = d.range.start.line + 1,
+                .column = d.range.start.character + 1,
+                .severity = switch (d.severity) {
+                    .err => .err,
+                    .warning => .warning,
+                    else => .info,
+                },
+                .message = d.message,
+                .source = "zls",
+            }) catch return;
+        };
+    }
+
     /// 大纲：当前 Zig 文档的符号（文档或版本变了再问），按层级缩进，点了跳过去
     fn drawOutline(s: *State, g: *kit.Gui) void {
         const d = s.activeDoc() orelse {
@@ -520,7 +539,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     self.run.start(self);
     self.startServer();
     const reg = self.reg;
-    try reg.addEditor(ctx.scope, .{ .id = "zig", .extensions = &.{ "zig", "zon" }, .ctx = self, .open = editor.open, .draw = editor.draw, .close = editor.close, .contents = editor.contents });
+    try reg.addEditor(ctx.scope, .{ .id = "zig", .extensions = &.{ "zig", "zon" }, .ctx = self, .open = editor.open, .draw = editor.draw, .close = editor.close, .contents = editor.contents, .replace = editor.replace });
     // 工具窗口：名字、位置和 Alt+数字同 IntelliJ IDEA
     try reg.addView(ctx.scope, .{ .id = "zig.outline", .title = "结构", .icon = &kit.lucide.list_tree, .hotkey = .parse("Alt+7"), .draw = .of(self, State.drawOutline) });
     try reg.addView(ctx.scope, .{ .id = "zig.references", .title = "查找", .location = .bottom, .icon = &kit.lucide.search, .hotkey = .parse("Alt+3"), .draw = .of(self, State.drawReferences) });
@@ -530,6 +549,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     try reg.addView(ctx.scope, .{ .id = "zig.build", .title = "构建", .location = .bottom, .icon = &kit.lucide.hammer, .draw = .of(self, State.drawBuild) });
     try reg.addToolbar(ctx.scope, .{ .id = "zig.run", .draw = .of(self, State.drawRunWidget) });
     try reg.addStatus(ctx.scope, .{ .id = "zig.status", .side = .right, .draw = .of(self, State.drawStatus) });
+    try reg.addProblems(ctx.scope, .{ .id = "zig.zls", .collect = .of(self, State.collectProblems) });
     try reg.addTick(ctx.scope, .{ .id = "zig.debug", .run = .of(self, State.tickDebug) });
     // 命令：菜单和快捷键同 IntelliJ IDEA 的 Windows 默认键位
     const Cmd = struct { id: []const u8, label: []const u8, group: []const u8, key: ?[]const u8 = null, icon: ?*const @import("ui").Vector = null, run: fn (*State, void) void };

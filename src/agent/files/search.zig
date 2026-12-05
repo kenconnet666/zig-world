@@ -78,6 +78,12 @@ pub const FileCache = struct {
 
     /// 文件的文字（拷到 a 里；缓存里的可能被别的调用换掉）
     pub fn get(c: *FileCache, a: Allocator, path: []const u8) ?[]const u8 {
+        // IDE 里开着、没保存的文件：搜编辑器里的内容（不进缓存）
+        if (text_mod.overlay) |o| if (o.read(o.ctx, path)) |bytes| {
+            const stripped = if (std.mem.startsWith(u8, bytes, "\xEF\xBB\xBF")) bytes[3..] else bytes;
+            if (text_mod.looksBinary(stripped) or !std.unicode.utf8ValidateSlice(stripped)) return null;
+            return a.dupe(u8, stripped) catch null;
+        };
         const st = std.Io.Dir.cwd().statFile(c.io, path, .{}) catch return null;
         {
             c.lock.lockUncancelable(c.io);

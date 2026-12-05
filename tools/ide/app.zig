@@ -12,9 +12,21 @@ const locate = @import("zig_toolchain").locate;
 const git_plugin = @import("git_plugin");
 const platform = @import("platform");
 
-/// 编译期插件表：登记表、两个内置插件，和用户 2026-12-04 定的 LSP / DAP 协议插件 + Zig 插件、要求的 Git 插件
-///（agent、图形编辑这些和用户讨论了再加）
-const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), lsp.Plugin, dap.Plugin, zig_plugin, git_plugin });
+/// 编译期插件表：登记表、内置插件（资源管理器、通用编辑器、agent 的配合），和用户 2026-12-04 定的 LSP / DAP 协议插件 + Zig 插件、
+/// 要求的 Git 插件（图形编辑这些和用户讨论了再加）
+const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), agent, lsp.Plugin, dap.Plugin, zig_plugin, git_plugin });
+const agent = @import("agent.zig");
+
+/// 控制端口里 IDE 自己的工具（agent 和 IDE 的配合，见 agent.zig）
+pub const control_tools = agent.control_tools;
+
+/// 宿主转过来的控制端口调用（界面线程）；不认的返回 null，交给宿主
+pub fn controlCall(app: *App, _: *Ctx, a: std.mem.Allocator, tool: []const u8, args: []const u8) ?agent.Result {
+    const k = app.kernel orelse return null;
+    const shell = if (app.shell) |*s| s else return null;
+    const log = k.kernel.service(agent.Log) orelse return null;
+    return agent.controlCall(log, shell, a, tool, args);
+}
 
 /// 宿主每帧传进来的上下文（窗口的字段同文档站，宿主按名字填）
 pub const Ctx = struct {

@@ -377,6 +377,10 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
             defer p.end();
             const d = &s.docs.items[s.active];
             if (reg.editor(d.editor)) |e| e.draw(e.ctx, g, d) else _ = g.text("这个文档的编辑器已经卸载", .{ .tone = .muted });
+            if (d.saved_externally) {
+                d.saved_externally = false;
+                d.dirty = false;
+            }
         }
         closed = t.closed;
     }

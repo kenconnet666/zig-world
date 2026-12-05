@@ -57,6 +57,8 @@ const Pending = struct {
     bom: bool,
     created: bool,
     changes: std.ArrayList([]const u8) = .empty,
+    /// 第一处改动在第几行（给 IDE 跳过去看）
+    first_line: usize = 0,
 };
 
 const State = struct {
@@ -141,6 +143,7 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         const p = s.files.values()[i];
         if (!args.dry_run) text_mod.writeAtomic(a, ctx.io, p.path, &.{ if (p.bom) "\xEF\xBB\xBF" else "", p.text }) catch |err|
             return ctx.fail("写不进 {s}：{t}（文件被别的程序占着？）前面的文件可能已经写了", .{ s.ws.show(a, p.path), err });
+        if (!args.dry_run and ctx.location == null) ctx.location = .{ .path = p.path, .line = @intCast(@max(p.first_line, 1)) };
         try out.print(a, "{s}{s}\n", .{ s.ws.show(a, p.path), if (p.created) "（新建）" else "" });
         for (p.changes.items) |c| try out.print(a, "  - {s}\n", .{c});
     }
@@ -205,6 +208,7 @@ fn apply(s: *State, label: []const u8, path: []const u8, e: Edit, re: ?*const re
         return 0;
     }
     const line = std.mem.countScalar(u8, p.text[0..spans.items[0].start], '\n') + 1;
+    if (p.first_line == 0 or line < p.first_line) p.first_line = line;
     // 报告里写实际的原文和替换结果：正则只写模式时看不出会改成什么
     var shown_old = e.old;
     var shown_new = e.new;

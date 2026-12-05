@@ -6,6 +6,8 @@
 //! 应用模块 Ui 的约定：`Ui.App`（状态，字段都有默认值）、`Ui.Ctx`（宿主每帧传进去的上下文，要有 ui、borderless、maximized、
 //! resizable、chrome_root、window_action、window_fullscreen、fullscreen_request、theme 这些字段，和 `pluginUnloading`）、
 //! `Ui.update(app, ctx)`、`Ui.deinit(app, ctx)`；可选 `Ui.parseArg(ctx, args, i) !bool`（应用自己的命令行参数），
+//! 可选 `Ui.control_tools`（控制端口里应用自己的工具，逗号分开的 JSON）和
+//! `Ui.controlCall(app, ctx, arena, tool, args_json) ?struct { text, is_error }`（界面线程里做，不认的返回 null），
 //! Ctx 有 `environ` 字段时宿主把进程的环境变量表给它；有 `loaded_theme: ?*kit.LoadedTheme` 时按应用给的主题画（应用管它的生命期，
 //! 换下来的至少留一帧）。
 //! 宿主认的参数：`--capture x.bmp`（第 20 帧截图并退出）、`--seconds N`、`--theme x.jsonc`（热改：文件保存后下一帧生效，
@@ -279,7 +281,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     var pending_events: []const platform.Event = &.{};
     // agent 的控制端口：请求在每帧开头做，操作合成成平台事件插进事件流
     const control: ?*control_mod.Control = if (options.control or init.environ_map.get("ZW_CONTROL") != null)
-        control_mod.Control.start(gpa, io, options.app_name, init.environ_map.get("LOCALAPPDATA") orelse ".", platform.wake) catch |err| blk: {
+        control_mod.Control.start(gpa, io, options.app_name, init.environ_map.get("LOCALAPPDATA") orelse ".", if (@hasDecl(Ui, "control_tools")) Ui.control_tools else "", platform.wake) catch |err| blk: {
             std.log.warn("control port: {t}", .{err});
             break :blk null;
         }
@@ -305,17 +307,29 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
         if (control) |ctl| {
             const reqs = ctl.take();
             defer gpa.free(reqs);
-            for (reqs) |req| remote.handle(ctl, req, .{
-                .core = &u.core,
-                .arranged = if (last) |*arranged| arranged else null,
-                .size = .{ @floatFromInt(last_size.width), @floatFromInt(last_size.height) },
-                .scale = w.scaleFactor(),
-                .focused = interaction.focused,
-                .builds = builds,
-                .window = w,
-                .minimized = w.status().minimized,
-                .temp_dir = temp_dir,
-            });
+            for (reqs) |req| {
+                // 应用自己的工具先问应用（开了热重载时状态在热重载会话里，不支持）
+                if (comptime @hasDecl(Ui, "controlCall")) if (!options.hot) {
+                    var arena: std.heap.ArenaAllocator = .init(gpa);
+                    defer arena.deinit();
+                    if (Ui.controlCall(&app, &ctx, arena.allocator(), req.tool, req.args)) |res| {
+                        ctl.reply(req, res.text, res.is_error);
+                        settle = 2;
+                        continue;
+                    }
+                };
+                remote.handle(ctl, req, .{
+                    .core = &u.core,
+                    .arranged = if (last) |*arranged| arranged else null,
+                    .size = .{ @floatFromInt(last_size.width), @floatFromInt(last_size.height) },
+                    .scale = w.scaleFactor(),
+                    .focused = interaction.focused,
+                    .builds = builds,
+                    .window = w,
+                    .minimized = w.status().minimized,
+                    .temp_dir = temp_dir,
+                });
+            }
             if (remote.busy()) settle = 2;
         }
         if (pending_events.len == 0) pending_events = remote.takeEvents() orelse w.poll();

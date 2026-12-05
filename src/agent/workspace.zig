@@ -42,8 +42,13 @@ fn sameChar(x: u8, y: u8) bool {
     return nx == ny;
 }
 
+/// 同一个路径（Windows 的路径不分大小写、/ 和 \ 一样）
+pub fn samePath(x: []const u8, y: []const u8) bool {
+    return x.len == y.len and under(x, y) != null;
+}
+
 /// p 在 root 下时返回相对的部分（Windows 的路径不分大小写、/ 和 \ 一样）
-fn under(root: []const u8, p: []const u8) ?[]const u8 {
+pub fn under(root: []const u8, p: []const u8) ?[]const u8 {
     const r = std.mem.trimEnd(u8, root, "\\/");
     if (p.len < r.len) return null;
     for (r, p[0..r.len]) |x, y| if (!sameChar(x, y)) return null;

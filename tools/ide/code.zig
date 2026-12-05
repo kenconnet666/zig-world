@@ -22,11 +22,13 @@ const Doc = struct {
     hover_at: ?u32 = null,
     owner: ?*State = null,
     path: []const u8 = "",
+    /// 外面换的整篇内容（replace）：下一次画时交给编辑器
+    pending: ?[]u8 = null,
 };
 
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     self.* = .{ .reg = ctx.get(ide.Registry), .json = .{ .gpa = ctx.gpa() } };
-    try self.reg.addEditor(ctx.scope, .{ .id = "code", .ctx = self, .open = open, .draw = draw, .close = close, .contents = contents });
+    try self.reg.addEditor(ctx.scope, .{ .id = "code", .ctx = self, .open = open, .draw = draw, .close = close, .contents = contents, .replace = replace });
     try self.reg.addStatus(ctx.scope, .{ .id = "code.status", .side = .right, .draw = .of(self, drawStatus) });
 }
 
@@ -128,7 +130,13 @@ fn editor(self: *State, g: *kit.Gui, doc: *ide.Document, d: *Doc) void {
         .diagnostics = if (is_json) self.json.diagnostics(doc.path, d.text.items) else null,
         .hover = hover,
         .completion = if (is_json) .{ .ptr = d, .source = jsonCompletion } else null,
+        .replace_with = d.pending,
     });
+    if (d.pending) |p| {
+        g.gpa().free(p);
+        d.pending = null;
+    }
+    if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);
     d.caret = r.state.edit.caret;
     d.hover_at = r.hover_at;
     if (r.changed) doc.dirty = true;
@@ -141,13 +149,21 @@ fn jsonCompletion(ptr: ?*anyopaque, a: std.mem.Allocator, cx: CE.Completion.Cont
     return s.json.complete(a, d.path, cx.text, cx.caret, cx.from);
 }
 
+fn replace(_: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque, bytes: []const u8) void {
+    const d: *Doc = @ptrCast(@alignCast(state));
+    if (d.pending) |p| gpa.free(p);
+    d.pending = gpa.dupe(u8, bytes) catch null;
+}
+
 fn close(_: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void {
     const d: *Doc = @ptrCast(@alignCast(state));
+    if (d.pending) |p| gpa.free(p);
     d.text.deinit(gpa);
     gpa.destroy(d);
 }
 
 fn contents(_: *anyopaque, state: *anyopaque) []const u8 {
     const d: *Doc = @ptrCast(@alignCast(state));
-    return d.text.items;
+    // 外面换了、还没画到编辑器里的算数
+    return d.pending orelse d.text.items;
 }

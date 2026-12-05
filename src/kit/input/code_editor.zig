@@ -163,6 +163,8 @@ pub const Own = struct {
     tokens: ?[]const Token = null,
     /// 行号栏的版本控制标记：新增、修改的行是行号右边一条细色条，删除的位置是一小段横条
     line_changes: ?[]const LineChange = null,
+    /// 这一帧把整篇文字换成它（外面改的：agent 的修改），当作一步用户修改：进撤销历史、这一帧 changed
+    replace_with: ?[]const u8 = null,
 };
 
 pub const docs = .{
@@ -180,6 +182,7 @@ pub const docs = .{
     .markers = "行号栏的标记：断点（红点）、程序停在的行（箭头，整行警示色浅底）；给了就能点行号（Result.gutter_clicked，调试器拿来开关断点）",
     .line_changes = "行号栏的版本控制标记（同 IDEA）：新增（editor_vcs_added）、修改（editor_vcs_modified）的行在行号右边一条 3px 的色条，删除的位置是一小段横条（editor_vcs_deleted）；要有行号",
     .tokens = "语义着色（字节范围和颜色令牌，排好、不重叠）：盖在词法高亮上，语言插件把 LSP 的语义标记映射成 code_* 令牌传进来；必须对应这一帧的文字",
+    .replace_with = "这一帧把整篇文字换成它（外面改的，如 agent 的修改）：当作一步用户修改，进撤销历史（Ctrl+Z 能撤回）、Result.changed；光标尽量留在原处；只给一帧",
     .hover = "悬停信息：指针停在代码上 0.5 秒后 Result.hover_at 报告那里的字节偏移，语言插件要来信息后按 { at, text } 传回来，显示在那里",
 };
 
@@ -495,6 +498,20 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     refreshFolds(s, gpa, arena, text.items);
     var rows = visibleRows(arena, s, starts, lineOf(starts, s.edit.caret));
 
+    // 外面换掉的整篇文字：一步可撤销的修改，光标留在原来的字节位置（超出就到末尾）
+    if (m.replace_with) |new| if (!std.mem.eql(u8, new, text.items)) {
+        const before = arena.dupe(u8, text.items) catch @panic("OOM");
+        const before_edit = s.edit;
+        text.clearRetainingCapacity();
+        text.appendSlice(gpa, new) catch @panic("OOM");
+        s.edit.collapse(@intCast(@min(s.edit.caret, text.items.len)));
+        s.edit.alignToText(text.items);
+        s.history.record(gpa, before, before_edit, s.edit.caret, false, now) catch @panic("OOM");
+        changed = true;
+        starts = lineStarts(arena, text.items);
+        refreshFolds(s, gpa, arena, text.items);
+        rows = visibleRows(arena, s, starts, lineOf(starts, s.edit.caret));
+    };
     // 句柄上一帧留下的操作
     for (s.pending.items) |op| switch (op) {
         .goto => |p| {
@@ -2071,6 +2088,33 @@ test "代码编辑器：行号、当前行底色、按语言分段上色；只�
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
     try testing.expectEqualStrings("function total(items: Item[]) {\n  return 0;\n}", d.text.items);
+}
+
+test "代码编辑器：外面换掉整篇文字（replace_with）是一步可撤销的修改" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        replace: ?[]const u8 = null,
+        r: ?Result = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .height_px = 200, .replace_with = d.replace });
+            d.replace = null;
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "const a = 1;\n");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    d.replace = "const b = 2;\nconst c = 3;\n";
+    try h.frame();
+    try testing.expect(d.r.?.changed);
+    try testing.expectEqualStrings("const b = 2;\nconst c = 3;\n", d.text.items);
+    try testing.expect(d.r.?.canUndo());
+    d.r.?.undo();
+    try h.frame();
+    try testing.expectEqualStrings("const a = 1;\n", d.text.items);
 }
 
 test "代码编辑器：括号引号自动闭合、跳过收尾的、包住选区，空的一对里退格两个一起删" {

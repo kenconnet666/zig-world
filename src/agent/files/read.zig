@@ -101,7 +101,8 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
             start = @max(f.start orelse 1, 1);
             end = @min(f.end orelse (start + max_lines - 1), total);
         }
-        var notes = try a.print("共 {d} 行，{s}{s}", .{ total, file.eol.name(), if (file.bom) "，UTF-8 BOM" else "" });
+        var notes = try a.print("共 {d} 行，{s}{s}{s}", .{ total, file.eol.name(), if (file.bom) "，UTF-8 BOM" else "", if (file.from_editor) "，IDE 里没保存的内容" else "" });
+        if (ctx.location == null) ctx.location = .{ .path = path, .line = start };
         if (start > total) {
             try out.print(a, "== {s}（{s}）：第 {d} 行超出文件末尾\n", .{ shown, notes, start });
             continue;

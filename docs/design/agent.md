@@ -87,16 +87,25 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
     （`ide.zig`：发现文件、连最新的程序；不给 tool 列出程序和工具参数，给 tool + arguments 转发；终端里 `mat ide_tree '{}'` 是简写）。
     自己定的：只登记一个 `ide` 工具，不把每个 ide_* 各登记一个——程序的工具列表是它自己给的、跟着版本变，
     mat 的工具表是编译期定的；没开 IDE 时工具表也不变。
-  - [ ] IDE 开着时的配合（用户 2026-12-04 定）：
+  - [x] IDE 开着时的配合（用户 2026-12-04 定）：
     - **IDE 要看得到 agent 的操作**（IDE 开着的话）。
     - agent 改到的文件正好在 IDE 里开着时：**写进编辑器缓冲并保存**（Ctrl+Z 能撤回，磁盘和界面一致）。
     - 首批能力按推荐：读写开着的缓冲、打开文件并跳到位置、IDE 的诊断；接管 IDE 的调试会话放后面。
     自己定的方案（取代上面“工具库跑在 IDE 里、mat 全部转发”的原规划）：**工具仍在 mat 里执行，IDE 经控制端口配合**。
-    理由：IDE 卡住或崩溃不影响工具；mat 的热升级照旧（IDE 的插件是编译期的，换工具要重启 IDE）；没开 IDE 时行为不变。做法：
-    1. 控制端口加方法：开着的文档和未保存内容（`ide_documents`）、往缓冲写改动并保存（`ide_apply_edits`，进撤销历史）、
-       打开并定位 / 高亮一段（`ide_reveal`）、取诊断（`ide_diagnostics`）、记一条操作（`ide_activity`）。
-    2. mat 里的工作区接口加一层：每次工具调用先看有没有开着这个工作区的 IDE；有就读文件时优先用缓冲（read_many / search /
-       edit_many 看得到未保存的）、写开着的文件时交给 IDE（缓冲 + 保存）、没开的照写磁盘。
-    3. IDE 显示 agent 的操作：读到哪、改了哪就打开那个文件并闪一下那几行（可以关），底部加“Agent”工具窗口列出每次工具调用
-       （工具、参数摘要、结果、用时，点一条跳到对应位置）；check / lint 优先拿 IDE 里 ZLS 的诊断。
+    理由：IDE 卡住或崩溃不影响工具；mat 的热升级照旧（IDE 的插件是编译期的，换工具要重启 IDE）；没开 IDE 时行为不变。做成的样子：
+    1. IDE 的控制端口多了应用自己的工具（`tools/ide/agent.zig`，经宿主的 `Ui.control_tools` / `Ui.controlCall` 钩子，在界面线程做）：
+       `ide_documents`（开着的文档、改没改、没保存的内容）、`ide_apply`（整篇换掉一个开着的文件并存盘；编辑器的
+       `Editor.replace` 在下一帧把它当一步修改，Ctrl+Z 能撤；切到那个标签、光标跳到第一处改动）、`ide_reveal`（打开并跳到行列）、
+       `ide_diagnostics`（语言插件用 `Registry.addProblems` 登记的问题来源，现在是 Zig 插件的 ZLS 诊断）、`ide_activity`（记一条操作）。
+       自己定的：整篇替换而不是传一组编辑，因为 mat 的写入点（`text.writeAtomic`）来的就是整个文件，编辑器的撤销历史本来就存整篇快照。
+    2. mat：`worker.run` 在每次工具调用前找工作目录包含工作区根目录的 IDE（`ide.Session.begin`，取一次 `ide_documents`），
+       在本线程装上 `files/text.zig` 的 `overlay`：`text.read` 和 search 的文件缓存对开着、没保存的文件取编辑器里的内容
+       （read_many 标出“IDE 里没保存的内容”），`text.writeAtomic` 对开着的文件调 `ide_apply`，没开的照写磁盘。
+       调用完把工具名、结果第一行、成败、用时和 `ctx.location`（read_many / edit_many 填的文件和行）报给 `ide_activity`。
+       `ide`、`tasks`、`mat_info` 不配合。check 在 IDE 有没保存的文件时，在结果后面补上 IDE 对这些文件报的问题
+       （检查读的是磁盘，看不到未保存的改动）；lint 没接。
+       每次请求最多等 1.5 秒，IDE 卡住时这次调用就不配合。Zig 0.17.1 在 Windows 上带超时的 connect 还是 TODO（panic）、
+       net_receive 对 TCP 报 INVALID_PARAMETER，所以超时是请求和一个睡眠用 `Io.Select` 并发跑、睡醒先到就取消请求。
+    3. IDE 底部的“Agent”工具窗口（Alt+8）：新的在上，每条是工具、位置、结果第一行、用时，点一条跳过去；
+       “跟着 agent 打开它读、改的地方”开着时（默认）每条带位置的操作都打开那个文件并跳到那行。还没做：闪一下改动的行。
     4. 之后：debug_* 接管 IDE 里开着的调试会话。

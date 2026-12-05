@@ -66,6 +66,8 @@ pub const Document = struct {
     editor: []const u8,
     state: *anyopaque,
     dirty: bool = false,
+    /// 外面换了内容并已经存盘（agent 的修改）：编辑器画完这一帧（它会因为文字变了设 dirty）外壳再把 dirty 清掉
+    saved_externally: bool = false,
     /// 打开时要跳到的位置（行、列，都从 1 起；跳到定义、点问题列表）：编辑器画的时候 takeGoto 取走
     goto: ?[2]u32 = null,
 
@@ -93,6 +95,8 @@ pub const Editor = struct {
     close: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque) void,
     /// 保存时要写回的内容（不写就是不能保存）
     contents: ?*const fn (ctx: *anyopaque, state: *anyopaque) []const u8 = null,
+    /// 外面把整篇换成 bytes（agent 的修改）：下一次画的时候当作一步用户修改换掉（能撤销）；不写就是不认（只能写磁盘）
+    replace: ?*const fn (ctx: *anyopaque, gpa: std.mem.Allocator, state: *anyopaque, bytes: []const u8) void = null,
 
     fn accepts(e: Editor, path: []const u8) bool {
         const ext = std.Io.Dir.path.extension(path);
@@ -107,6 +111,26 @@ pub const Tick = struct {
     id: []const u8,
     run: Action,
 };
+
+/// 一条问题（诊断）：path 是绝对路径，行列从 1 起
+pub const Problem = struct {
+    path: []const u8,
+    line: u32,
+    column: u32,
+    severity: enum { err, warning, info },
+    message: []const u8,
+    /// 哪个来源（“zls”）
+    source: []const u8,
+};
+
+/// 问题的来源（语言插件登记）：把现在知道的问题追加到 out（用 a 分配；字符串可以借插件的，这一帧里有效）。
+/// agent 的 ide_diagnostics 按它收集
+pub const ProblemSource = struct {
+    id: []const u8,
+    collect: Bound(ProblemQuery),
+};
+
+pub const ProblemQuery = struct { a: std.mem.Allocator, out: *std.ArrayList(Problem) };
 
 pub const Side = enum { left, right };
 
@@ -134,6 +158,7 @@ pub const Registry = struct {
     status: std.ArrayList(StatusItem) = .empty,
     toolbar: std.ArrayList(ToolbarItem) = .empty,
     ticks: std.ArrayList(Tick) = .empty,
+    problem_sources: std.ArrayList(ProblemSource) = .empty,
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
     /// 插件要打开的文件（资源管理器点了一个文件）：宿主每帧取走、读文件、交给 Shell.open（插件和外壳都不碰文件系统）
@@ -171,9 +196,17 @@ pub const Registry = struct {
         r.status.deinit(r.gpa);
         r.toolbar.deinit(r.gpa);
         r.ticks.deinit(r.gpa);
+        r.problem_sources.deinit(r.gpa);
     }
 
-    const Kind = enum(u64) { command, view, editor, status, toolbar, tick };
+    /// 各来源现在知道的问题（用 a 分配，这一帧里有效）
+    pub fn problems(r: *const Registry, a: std.mem.Allocator) []Problem {
+        var out: std.ArrayList(Problem) = .empty;
+        for (r.problem_sources.items) |s| s.collect.call(.{ .a = a, .out = &out });
+        return out.items;
+    }
+
+    const Kind = enum(u64) { command, view, editor, status, toolbar, tick, problems };
 
     fn hashId(id: []const u8) u64 {
         return std.hash.Wyhash.hash(0x1DE, id);
@@ -186,6 +219,7 @@ pub const Registry = struct {
         .status => *std.ArrayList(StatusItem),
         .toolbar => *std.ArrayList(ToolbarItem),
         .tick => *std.ArrayList(Tick),
+        .problems => *std.ArrayList(ProblemSource),
     } {
         return switch (k) {
             .command => &r.commands,
@@ -194,6 +228,7 @@ pub const Registry = struct {
             .status => &r.status,
             .toolbar => &r.toolbar,
             .tick => &r.ticks,
+            .problems => &r.problem_sources,
         };
     }
 
@@ -241,6 +276,9 @@ pub const Registry = struct {
     }
     pub fn addTick(r: *Registry, scope: *Scope, t: Tick) !void {
         return r.add(.tick, scope, t);
+    }
+    pub fn addProblems(r: *Registry, scope: *Scope, s: ProblemSource) !void {
+        return r.add(.problems, scope, s);
     }
 
     /// 要打开一个文件（路径拷一份）
