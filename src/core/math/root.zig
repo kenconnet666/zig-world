@@ -58,6 +58,8 @@ pub const TriMesh = @import("tri_mesh.zig").TriMesh;
 /// 双精度的确定性三角函数（不随后端和 C 运行库变；sind / cosd 让 90° 的倍数精确）
 pub const trig = @import("trig.zig");
 pub const Plane = bounds.Plane;
+/// 非线性方程组 / 最小二乘（草图、装配共用）
+pub const solve = @import("solve/root.zig");
 
 test {
     _ = vec;
@@ -68,4 +70,5 @@ test {
     _ = trig;
     _ = transform;
     _ = bounds;
+    _ = solve;
 }
