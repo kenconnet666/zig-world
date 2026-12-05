@@ -4,7 +4,8 @@
 //! 和上游不同（自己定的，见 docs/design/physics/csg.md）：不是惰性的 CSG 树，每个操作立刻算出结果
 //! （连续的变换上游会先合并矩阵再变换一次，这里每次都变换；多个物体的并用 batchBoolean 显式合并）。
 const std = @import("std");
-const la = @import("geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("geometry/common.zig");
 const impl_mod = @import("mesh/impl.zig");
 const mesh_gl = @import("mesh/mesh_gl.zig");
 const constructors = @import("mesh/constructors.zig");
@@ -17,8 +18,8 @@ const properties = @import("mesh/properties.zig");
 const trig = @import("geometry/trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec3 = la.Vec3;
-const Mat3x4 = la.Mat3x4;
+const Vec3 = math.Vec3d;
+const Mat3x4 = math.Mat3x4d;
 
 pub const Error = impl_mod.Error;
 /// 布尔运算：并、差、交
@@ -93,7 +94,7 @@ pub const Manifold = struct {
     pub fn surfaceArea(m: *const Manifold) f64 {
         return m.impl.getProperty(.surface_area);
     }
-    pub fn boundingBox(m: *const Manifold) la.Box {
+    pub fn boundingBox(m: *const Manifold) math.Aabbd {
         return m.impl.bbox;
     }
     pub fn epsilon(m: *const Manifold) f64 {
@@ -255,7 +256,7 @@ pub const Manifold = struct {
     pub fn refineToLength(m: *const Manifold, length: f64) Allocator.Error!Manifold {
         return m.refineBy(@abs(length), struct {
             fn f(len: f64, edge: Vec3) i32 {
-                return @intFromFloat(la.length(edge) / len);
+                return @intFromFloat(math.length(edge) / len);
             }
         }.f, true);
     }
@@ -414,10 +415,10 @@ pub const Manifold = struct {
     /// 关于过原点、法线为 normal 的平面镜像；normal 长度为 0 时返回空网格
     pub fn mirror(m: *const Manifold, normal: Vec3) Allocator.Error!Manifold {
         if (m.impl.status != .no_error) return m.propagateStatus();
-        if (la.length(normal) == 0) return empty(m.impl.gpa);
-        const n = la.normalize(normal);
+        if (math.length(normal) == 0) return empty(m.impl.gpa);
+        const n = math.normalizeRaw(normal);
         var t: Mat3x4 = .identity;
-        inline for (0..3) |j| t.cols[j] = t.cols[j] - la.splat(2.0) * (n * la.splat(n[j]));
+        inline for (0..3) |j| t.cols[j] = t.cols[j] - math.splat(math.Vec3d, 2.0) * (n * math.splat(math.Vec3d, n[j]));
         return m.transform(t);
     }
 
@@ -440,16 +441,16 @@ pub const Manifold = struct {
 
 /// 半空间（一个足够大的立方体）：法线指向的一侧（上游 Halfspace）。上游的变换是惰性合并的，
 /// 这里也先把平移、缩放、平移、旋转乘成一个矩阵再变换一次，结果和上游一致
-fn halfspace(gpa: Allocator, bbox: la.Box, normal_in: Vec3, origin_offset: f64) Allocator.Error!Manifold {
-    const normal = la.normalize(normal_in);
-    const size = la.length(bbox.center() - normal * la.splat(origin_offset)) + 0.5 * la.length(bbox.size());
+fn halfspace(gpa: Allocator, bbox: math.Aabbd, normal_in: Vec3, origin_offset: f64) Allocator.Error!Manifold {
+    const normal = math.normalizeRaw(normal_in);
+    const size = math.length(bbox.center() - normal * math.splat(math.Vec3d, origin_offset)) + 0.5 * math.length(bbox.size());
     var t1: Mat3x4 = .identity;
     t1.cols[3] = .{ 1, 0, 0 };
     const s: Mat3x4 = .{ .cols = .{ .{ size, 0, 0 }, .{ 0, size, 0 }, .{ 0, 0, size }, .{ 0, 0, 0 } } };
     var t2: Mat3x4 = .identity;
     t2.cols[3] = .{ origin_offset, 0, 0 };
-    const y_deg = -trig.asin(normal[2]) * 180.0 / la.pi;
-    const z_deg = trig.atan2(normal[1], normal[0]) * 180.0 / la.pi;
+    const y_deg = -trig.asin(normal[2]) * 180.0 / std.math.pi;
+    const z_deg = trig.atan2(normal[1], normal[0]) * 180.0 / std.math.pi;
     const t = rotation(0, y_deg, z_deg).mul(t2.mul(s.mul(t1)));
     var cube = try Manifold.cube(gpa, .{ 2, 2, 2 }, true);
     defer cube.deinit();
@@ -464,11 +465,11 @@ pub fn rotation(x_degrees: f64, y_degrees: f64, z_degrees: f64) Mat3x4 {
     const sy = trig.sind(y_degrees);
     const cz = trig.cosd(z_degrees);
     const sz = trig.sind(z_degrees);
-    const rx: la.Mat3 = .{ .cols = .{ .{ 1, 0, 0 }, .{ 0, cx, sx }, .{ 0, -sx, cx } } };
-    const ry: la.Mat3 = .{ .cols = .{ .{ cy, 0, -sy }, .{ 0, 1, 0 }, .{ sy, 0, cy } } };
-    const rz: la.Mat3 = .{ .cols = .{ .{ cz, sz, 0 }, .{ -sz, cz, 0 }, .{ 0, 0, 1 } } };
+    const rx: math.Mat3d = .{ .cols = .{ .{ 1, 0, 0 }, .{ 0, cx, sx }, .{ 0, -sx, cx } } };
+    const ry: math.Mat3d = .{ .cols = .{ .{ cy, 0, -sy }, .{ 0, 1, 0 }, .{ sy, 0, cy } } };
+    const rz: math.Mat3d = .{ .cols = .{ .{ cz, sz, 0 }, .{ -sz, cz, 0 }, .{ 0, 0, 1 } } };
     const r = rz.mul(ry).mul(rx);
-    return .{ .cols = .{ r.cols[0], r.cols[1], r.cols[2], la.splat(0) } };
+    return .{ .cols = .{ r.cols[0], r.cols[1], r.cols[2], math.splat(math.Vec3d, 0) } };
 }
 
 const testing = std.testing;

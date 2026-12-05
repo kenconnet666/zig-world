@@ -7,6 +7,9 @@ pub const Vec3 = @Vector(3, f32);
 pub const Vec4 = @Vector(4, f32);
 /// 世界坐标（双精度，和 Jolt 的 `-Djolt-double` 一致）
 pub const Vec3d = @Vector(3, f64);
+/// 双精度的二维、四维向量（网格布尔的投影、重心坐标等）
+pub const Vec2d = @Vector(2, f64);
+pub const Vec4d = @Vector(4, f64);
 
 /// 向量的分量类型。
 pub fn Scalar(comptime V: type) type {
@@ -17,6 +20,13 @@ fn len(comptime V: type) comptime_int {
     return @typeInfo(V).vector.len;
 }
 
+/// 每个分量都是 s（表达式里推不出结果类型时用，如 `v * splat(Vec3d, 0.5)`）
+pub fn splat(comptime V: type, s: Scalar(V)) V {
+    return @splat(s);
+}
+
+/// 点积。浮点的 `@reduce(.Add)` 不开快速数学时是按分量从左到右累加（x·x + y·y + z·z），各种构建模式结果一样，
+/// 和 Manifold、Detour 上游的写法逐位一致
 pub fn dot(a: anytype, b: @TypeOf(a)) Scalar(@TypeOf(a)) {
     return @reduce(.Add, a * b);
 }
@@ -40,10 +50,26 @@ pub fn distance(a: anytype, b: @TypeOf(a)) Scalar(@TypeOf(a)) {
     return length(a - b);
 }
 
+pub fn distanceSq(a: anytype, b: @TypeOf(a)) Scalar(@TypeOf(a)) {
+    return lengthSq(a - b);
+}
+
+/// 每个分量都是有限数（不是 NaN、不是 ±∞）
+pub fn isFinite(v: anytype) bool {
+    inline for (0..len(@TypeOf(v))) |i| if (!std.math.isFinite(v[i])) return false;
+    return true;
+}
+
 /// 单位化；长度为 0 时返回零向量（不产生 NaN）。
 pub fn normalize(v: anytype) @TypeOf(v) {
     const l = length(v);
     return if (l > 0) v / @as(@TypeOf(v), @splat(l)) else @splat(0);
+}
+
+/// 不保护零向量的单位化 v / |v|（零向量得 NaN）：网格布尔、导航沿用上游的语义，退化的情况由调用方判断；
+/// 要零向量得零向量用 `normalize`
+pub fn normalizeRaw(v: anytype) @TypeOf(v) {
+    return v / @as(@TypeOf(v), @splat(length(v)));
 }
 
 pub fn scale(v: anytype, s: Scalar(@TypeOf(v))) @TypeOf(v) {
@@ -323,6 +349,13 @@ test "向量：点积、叉积、长度、单位化" {
     try testing.expectEqual(Vec3{ 0, 0, 0 }, normalize(Vec3{ 0, 0, 0 }));
     try testing.expectEqual(Vec3d{ 0, 0, -1 }, cross(Vec3d{ 0, 1, 0 }, Vec3d{ 1, 0, 0 }));
     try testing.expectEqual(Vec3{ 1, 2, 3 }, cast(f32, Vec3d{ 1, 2, 3 }));
+    // 点积按分量从左到右累加（上游的写法）：换个顺序会差最后一位的例子
+    const p: Vec3d = .{ 1e16, 1, -1e16 };
+    try testing.expectEqual(p[0] * p[0] + p[1] * p[1] + p[2] * p[2], dot(p, p));
+    try testing.expect(std.math.isNan(normalizeRaw(Vec3d{ 0, 0, 0 })[0]));
+    try testing.expectEqual(@as(f64, 25), distanceSq(Vec2d{ 0, 0 }, Vec2d{ 3, 4 }));
+    try testing.expect(isFinite(Vec4d{ 1, 2, 3, 4 }) and !isFinite(Vec3d{ 1, std.math.inf(f64), 0 }));
+    try testing.expectEqual(Vec3d{ 2, 2, 2 }, splat(Vec3d, 2));
 }
 
 test "向量：精确差积、垂直向量、符号、向外取整" {

@@ -5,7 +5,8 @@
 //! 和上游不同（自己定的）：没有惰性的 CSG 树，输入已经是算好的网格（变换已经做过，所以 Compose 不用边拷边变换）；
 //! 节点要么借用调用方的网格、要么拥有中间结果。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const boolean3 = @import("boolean3.zig");
 const Allocator = std.mem.Allocator;
@@ -52,7 +53,7 @@ pub fn simpleBoolean(gpa: Allocator, a: *const Impl, b: *const Impl, op: OpType)
 pub fn compose(gpa: Allocator, nodes: []const *const Impl) Allocator.Error!Impl {
     var epsilon: f64 = -1;
     var tolerance: f64 = -1;
-    var bbox: la.Box = .{};
+    var bbox: math.Aabbd = .{};
     var num_vert: usize = 0;
     var num_edge: usize = 0;
     var num_tri: usize = 0;
@@ -66,11 +67,11 @@ pub fn compose(gpa: Allocator, nodes: []const *const Impl) Allocator.Error!Impl 
             bad.status = n.status;
             return bad;
         }
-        var e = @max(n.epsilon, la.precision * n.bbox.scale());
+        var e = @max(n.epsilon, common.precision * n.bbox.maxAbsCoord());
         if (!std.math.isFinite(e)) e = -1;
         epsilon = @max(epsilon, e);
         tolerance = @max(tolerance, n.tolerance);
-        bbox = bbox.unionBox(n.bbox);
+        bbox = bbox.merge(n.bbox);
         o.* = .{ num_vert, 2 * num_edge, num_tri, num_prop_vert };
         num_vert += n.numVert();
         num_edge += n.numEdge();
@@ -213,7 +214,7 @@ fn batchUnionNodes(gpa: Allocator, children: *std.ArrayList(Node)) Allocator.Err
             const box = n.impl.bbox;
             const target = for (sets.items) |*s| {
                 const overlaps = for (s.items) |j| {
-                    if (box.doesOverlap(group[j].impl.bbox)) break true;
+                    if (box.overlaps(group[j].impl.bbox)) break true;
                 } else false;
                 if (!overlaps) break s;
             } else null;

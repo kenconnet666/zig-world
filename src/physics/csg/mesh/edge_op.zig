@@ -2,12 +2,13 @@
 //! 折叠短边、共线边，翻转退化三角形的长边。删除不真的删，只做标记（顶点 NaN、半边 -1），之后 sortGeometry 去掉。
 //! 移植自 Manifold v3.5.2 src/edge_op.cpp（Apache-2.0）。串行（上游大网格时并行找候选，结果一样）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec2 = la.Vec2;
-const Vec3 = la.Vec3;
+const Vec2 = math.Vec2d;
+const Vec3 = math.Vec3d;
 const nextHalfedge = impl_mod.nextHalfedge;
 
 fn triOf(edge: i32) [3]i32 {
@@ -18,12 +19,12 @@ fn triOf(edge: i32) [3]i32 {
 fn is01Longest(v0: Vec2, v1: Vec2, v2: Vec2) bool {
     const e = [3]Vec2{ v1 - v0, v2 - v1, v0 - v2 };
     var l: [3]f64 = undefined;
-    for (0..3) |i| l[i] = la.dot2(e[i], e[i]);
+    for (0..3) |i| l[i] = math.dot(e[i], e[i]);
     return l[0] > l[1] and l[0] > l[2];
 }
 
 fn nan3() Vec3 {
-    return la.splat(std.math.nan(f64));
+    return math.splat(math.Vec3d, std.math.nan(f64));
 }
 
 fn tri(edge: i32) usize {
@@ -93,7 +94,7 @@ fn collapseShortEdges(m: *Impl, first_new_vert: i32) Allocator.Error!void {
             const delta = c.m.vert_pos.items[@intCast(end)] - c.m.vert_pos.items[@intCast(start)];
             // 只有新顶点连旧顶点时放宽到 tol（旧顶点只允许移动 epsilon）
             const max_len = if (end < c.first_new_vert) c.tol * c.tol else c.m.epsilon * c.m.epsilon;
-            return la.dot(delta, delta) < max_len;
+            return math.dot(delta, delta) < max_len;
         }
     }.pred, ctx, struct {
         fn f(c: EdgeCtx, edge: i32) Allocator.Error!void {
@@ -164,14 +165,14 @@ fn swapDegenerates(m: *Impl, first_new_vert: i32) Allocator.Error!void {
             const pair_tri_edge = triOf(p);
             if (h.startOf(tri_edge[0]) < c.first_new_vert and h.startOf(tri_edge[1]) < c.first_new_vert and
                 h.startOf(tri_edge[2]) < c.first_new_vert and h.startOf(pair_tri_edge[2]) < c.first_new_vert) return false;
-            var proj = la.axisAlignedProjection(mm.face_normal.items[tri(edge_in)]);
+            var proj = common.axisAlignedProjection(mm.face_normal.items[tri(edge_in)]);
             var v: [3]Vec2 = undefined;
             for (0..3) |i| v[i] = proj.apply(mm.vert_pos.items[@intCast(h.startOf(tri_edge[i]))]);
-            if (la.ccw(v[0], v[1], v[2], mm.tolerance) > 0 or !is01Longest(v[0], v[1], v[2])) return false;
+            if (common.ccw(v[0], v[1], v[2], mm.tolerance) > 0 or !is01Longest(v[0], v[1], v[2])) return false;
             // 换成邻居三角形的投影
-            proj = la.axisAlignedProjection(mm.face_normal.items[tri(p)]);
+            proj = common.axisAlignedProjection(mm.face_normal.items[tri(p)]);
             for (0..3) |i| v[i] = proj.apply(mm.vert_pos.items[@intCast(h.startOf(pair_tri_edge[i]))]);
-            return la.ccw(v[0], v[1], v[2], mm.tolerance) > 0 or is01Longest(v[0], v[1], v[2]);
+            return common.ccw(v[0], v[1], v[2], mm.tolerance) > 0 or is01Longest(v[0], v[1], v[2]);
         }
     }.pred, ctx, struct {
         fn f(c: Ctx, edge: i32) Allocator.Error!void {
@@ -369,7 +370,7 @@ fn collapseEdge(m: *Impl, edge: i32, edges: *std.ArrayList(i32), tol_in: f64, fi
     const delta = p_new - p_old;
     // 不检查起点是不是还是新顶点：它可能已经折叠到别的邻居，继续折叠也只是把它自己原来的邻居合在一起，误差不会叠得很远
     const max_len = if (end_vert < first_new_vert) tol * tol else m.epsilon * m.epsilon;
-    const short_edge = la.dot(delta, delta) < max_len;
+    const short_edge = math.dot(delta, delta) < max_len;
 
     // 绕起点检查
     var start = h.pair(t1[1]);
@@ -383,21 +384,21 @@ fn collapseEdge(m: *Impl, edge: i32, edges: *std.ArrayList(i32), tol_in: f64, fi
             const p_next = m.vert_pos.items[@intCast(h.endOf(current))];
             const t = tri(current);
             const ref = tri_ref[t];
-            const proj = la.axisAlignedProjection(m.face_normal.items[t]);
+            const proj = common.axisAlignedProjection(m.face_normal.items[t]);
             // 边不再多余就不折叠（邻居折叠后可能变了）
             if (!ref.sameFace(ref_check)) {
                 const old_ref = ref_check;
                 ref_check = tri_ref[tri(edge)];
                 if (!ref.sameFace(ref_check)) return false;
                 if (ref.mesh_id != old_ref.mesh_id or ref.face_id != old_ref.face_id or
-                    la.dot(m.face_normal.items[tri(p)], m.face_normal.items[t]) < -0.5)
+                    math.dot(m.face_normal.items[tri(p)], m.face_normal.items[t]) < -0.5)
                 {
                     // 边分开两个面或很尖时只折叠共线的，免得沿切平面挪动太多
-                    if (la.ccw(proj.apply(p_last), proj.apply(p_old), proj.apply(p_new), tol) != 0) return false;
+                    if (common.ccw(proj.apply(p_last), proj.apply(p_old), proj.apply(p_new), tol) != 0) return false;
                 }
             }
             // 会让三角形翻面就不折叠
-            if (la.ccw(proj.apply(p_next), proj.apply(p_last), proj.apply(p_new), m.epsilon) < 0) return false;
+            if (common.ccw(proj.apply(p_next), proj.apply(p_last), proj.apply(p_new), m.epsilon) < 0) return false;
             p_last = p_next;
             current = h.pair(current);
         }
@@ -461,23 +462,23 @@ fn recursiveEdgeSwap(m: *Impl, edge: i32, tag: *i32, visited: []i32, stack: *std
     if (visited[@intCast(edge)] == tag.* and visited[@intCast(p)] == tag.*) return;
     const t0 = triOf(edge);
     const t1 = triOf(p);
-    var proj = la.axisAlignedProjection(m.face_normal.items[tri(edge)]);
+    var proj = common.axisAlignedProjection(m.face_normal.items[tri(edge)]);
     var v: [4]Vec2 = undefined;
     for (0..3) |i| v[i] = proj.apply(m.vert_pos.items[@intCast(h.startOf(t0[i]))]);
     // 只处理退化三角形的长边
-    if (la.ccw(v[0], v[1], v[2], m.tolerance) > 0 or !is01Longest(v[0], v[1], v[2])) return;
+    if (common.ccw(v[0], v[1], v[2], m.tolerance) > 0 or !is01Longest(v[0], v[1], v[2])) return;
     // 换成邻居的投影
-    proj = la.axisAlignedProjection(m.face_normal.items[tri(p)]);
+    proj = common.axisAlignedProjection(m.face_normal.items[tri(p)]);
     for (0..3) |i| v[i] = proj.apply(m.vert_pos.items[@intCast(h.startOf(t0[i]))]);
     v[3] = proj.apply(m.vert_pos.items[@intCast(h.startOf(t1[2]))]);
 
     // 另一个三角形不退化才处理
-    if (la.ccw(v[1], v[0], v[3], m.tolerance) <= 0) {
+    if (common.ccw(v[1], v[0], v[3], m.tolerance) <= 0) {
         if (!is01Longest(v[1], v[0], v[3])) return;
         // 两个面对面的长边退化三角形可以翻转
         try swapEdge(m, t0, t1, v);
         const e23 = v[3] - v[2];
-        if (la.dot2(e23, e23) < m.tolerance * m.tolerance) {
+        if (math.dot(e23, e23) < m.tolerance * m.tolerance) {
             tag.* += 1;
             _ = try collapseEdge(m, t0[2], edges, -1, 0);
             edges.clearRetainingCapacity();
@@ -487,7 +488,7 @@ fn recursiveEdgeSwap(m: *Impl, edge: i32, tag: *i32, visited: []i32, stack: *std
             try stack.appendSlice(m.gpa, &.{ t1[1], t1[0], t0[1], t0[0] });
         }
         return;
-    } else if (la.ccw(v[0], v[3], v[2], m.tolerance) <= 0 or la.ccw(v[1], v[2], v[3], m.tolerance) <= 0) {
+    } else if (common.ccw(v[0], v[3], v[2], m.tolerance) <= 0 or common.ccw(v[1], v[2], v[3], m.tolerance) <= 0) {
         return;
     }
     // 一般情况
@@ -514,8 +515,8 @@ fn swapEdge(m: *Impl, t0: [3]i32, t1: [3]i32, v: [4]Vec2) Allocator.Error!void {
     const tri1 = tri(t1[0]);
     m.face_normal.items[tri0] = m.face_normal.items[tri1];
     m.mesh_relation.tri_ref.items[tri0] = m.mesh_relation.tri_ref.items[tri1];
-    const l01 = la.length2d(v[1] - v[0]);
-    const l02 = la.length2d(v[2] - v[0]);
+    const l01 = math.length(v[1] - v[0]);
+    const l02 = math.length(v[2] - v[0]);
     const a = @max(0.0, @min(1.0, l02 / l01));
     // 有属性时插值出新的属性顶点
     if (m.properties.items.len > 0) {

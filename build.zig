@@ -214,7 +214,7 @@ pub fn build(b: *std.Build) void {
     const nav_bench = c.module("tools/bench/navigation.zig", &.{ imp("physics", physics), imp("core", core) });
     nav_bench.link_libc = true;
     _ = c.run("bench-navigation", c.exe("navigation-bench", nav_bench), "导航的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
-    const manifold_bench = c.module("tools/bench/manifold.zig", &.{imp("physics", physics)});
+    const manifold_bench = c.module("tools/bench/manifold.zig", &.{ imp("physics", physics), imp("core", core) });
     manifold_bench.link_libc = true;
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "网格布尔（Manifold）的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
 

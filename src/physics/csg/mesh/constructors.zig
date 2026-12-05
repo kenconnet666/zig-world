@@ -3,7 +3,8 @@
 //! 移植自 Manifold v3.5.2 src/constructors.cpp、manifold.cpp（Quality）（Apache-2.0）。
 //! 不移植 Smooth（要半边切线）、Compose（用批量布尔代替）、Decompose（M3 再做）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const polygon = @import("../geometry/polygon.zig");
 const subdivision = @import("subdivision.zig");
@@ -11,9 +12,9 @@ const trig = @import("../geometry/trig.zig");
 const Manifold = @import("../manifold.zig").Manifold;
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec2 = la.Vec2;
-const Vec3 = la.Vec3;
-const IVec3 = la.IVec3;
+const Vec2 = math.Vec2d;
+const Vec3 = math.Vec3d;
+const IVec3 = common.IVec3;
 
 /// 圆的默认段数：段之间的角度不小于 min_angle、段长不小于 min_edge_length，向上取到 4 的倍数；
 /// segments > 0 时直接用它（上游 Quality，默认 10° 和 1）
@@ -25,7 +26,7 @@ pub const Quality = struct {
     pub fn circularSegments(q: Quality, radius: f64) i32 {
         if (q.segments > 0) return q.segments;
         const n_seg_a: i32 = @intFromFloat(360.0 / q.min_angle);
-        const n_seg_l: i32 = @intFromFloat(2.0 * @abs(radius) * la.pi / q.min_edge_length);
+        const n_seg_l: i32 = @intFromFloat(2.0 * @abs(radius) * std.math.pi / q.min_edge_length);
         var n_seg = @min(n_seg_a, n_seg_l) + 3;
         n_seg -= @mod(n_seg, 4);
         return @max(n_seg, 4);
@@ -48,8 +49,8 @@ pub fn tetrahedron(gpa: Allocator) Allocator.Error!Manifold {
 
 /// 长方体，默认在第一卦限贴着原点；center 时中心在原点。有负的边长或全是 0 时返回无效的空网格
 pub fn cube(gpa: Allocator, size: Vec3, center: bool) Allocator.Error!Manifold {
-    if (size[0] < 0 or size[1] < 0 or size[2] < 0 or la.length(size) == 0) return invalid(gpa);
-    const t: la.Mat3x4 = .{ .cols = .{ .{ size[0], 0, 0 }, .{ 0, size[1], 0 }, .{ 0, 0, size[2] }, if (center) -size / la.splat(2) else la.splat(0) } };
+    if (size[0] < 0 or size[1] < 0 or size[2] < 0 or math.length(size) == 0) return invalid(gpa);
+    const t: math.Mat3x4d = .{ .cols = .{ .{ size[0], 0, 0 }, .{ 0, size[1], 0 }, .{ 0, 0, size[2] }, if (center) -size / math.splat(math.Vec3d, 2) else math.splat(math.Vec3d, 0) } };
     return .{ .impl = try .fromShape(gpa, .cube, t) };
 }
 
@@ -104,8 +105,8 @@ pub fn sphere(gpa: Allocator, radius: f64, segments: i32) Allocator.Error!Manifo
     const half_pi = 1.57079632679489661923132169163975144;
     for (m.vert_pos.items) |*v| {
         var p: Vec3 = .{ trig.cos(half_pi * (1.0 - v[0])), trig.cos(half_pi * (1.0 - v[1])), trig.cos(half_pi * (1.0 - v[2])) };
-        p = la.splat(radius) * la.normalize(p);
-        v.* = if (std.math.isNan(p[0])) la.splat(0) else p;
+        p = math.splat(math.Vec3d, radius) * math.normalizeRaw(p);
+        v.* = if (std.math.isNan(p[0])) math.splat(math.Vec3d, 0) else p;
     }
     // 不再是那个八面体了
     try m.initializeOriginal();
@@ -298,7 +299,7 @@ test "构造：立方体、圆柱、圆锥、球、拉伸、旋转体" {
     try testing.expectEqual(@as(usize, 128), cyl.numVert());
     try testing.expectEqual(@as(i32, 0), cyl.genus());
     // 内接正 64 边形的面积 × 高
-    const area = 0.5 * 64.0 * @sin(2.0 * la.pi / 64.0);
+    const area = 0.5 * 64.0 * @sin(2.0 * std.math.pi / 64.0);
     try testing.expectApproxEqAbs(2 * area, cyl.volume(), 1e-9);
 
     var cone = try cylinder(gpa, 3, 0, 1, 32, true);
@@ -312,7 +313,7 @@ test "构造：立方体、圆柱、圆锥、球、拉伸、旋转体" {
     try testing.expectEqual(@as(i32, 0), s.genus());
     try testing.expect(s.impl.isManifold());
     // 内接多面体：比球小一点（32 段时小不到 5%）
-    try testing.expect(s.volume() < 4.0 / 3.0 * la.pi and s.volume() > 0.95 * 4.0 / 3.0 * la.pi);
+    try testing.expect(s.volume() < 4.0 / 3.0 * std.math.pi and s.volume() > 0.95 * 4.0 / 3.0 * std.math.pi);
 
     const square = [_]Vec2{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } };
     var e = try extrude(gpa, &.{&square}, 2, 3, 45, .{ 0.5, 0.5 });

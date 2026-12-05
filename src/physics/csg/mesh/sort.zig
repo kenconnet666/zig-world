@@ -4,13 +4,14 @@
 //!
 //! 稳定排序都写成「键 << 32 | 序号」的整数排序（键相同按序号，和稳定排序结果一样，快）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const collider = @import("../boolean/collider.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Box = la.Box;
-const Vec3 = la.Vec3;
+const Box = math.Aabbd;
+const Vec3 = math.Vec3d;
 
 /// 标成删除的顶点 / 三角形的莫顿码：排到最后（正常的码只用 30 位）
 const no_code: u32 = 0xFFFFFFFF;
@@ -188,13 +189,13 @@ pub fn getFaceBoxMorton(m: *const Impl, face_box: []Box, face_morton: []u32) voi
             c.* = no_code;
             continue;
         }
-        var center = la.splat(0);
+        var center = math.splat(math.Vec3d, 0);
         for (0..3) |i| {
             const p = pos[@intCast(h.startOf(3 * face + @as(i32, @intCast(i))))];
             center += p;
-            b.unionPoint(p);
+            b.* = b.addPoint(p);
         }
-        center /= la.splat(3);
+        center /= math.splat(math.Vec3d, 3);
         c.* = mortonCode(center, m.bbox);
     }
 }

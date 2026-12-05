@@ -6,7 +6,8 @@
 //! 和上游不同（自己定的）：上游用 std::map 按键收集每条边上的点再按键的顺序处理，这里收集成（键, 序号）的数组排序，
 //! 顺序一样；配对前的划分照 libc++ 的 std::partition 写（两头往中间交换），同位置的点先后和上游一致。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const boolean3 = @import("boolean3.zig");
 const face_op = @import("../mesh/face_op.zig");
@@ -14,8 +15,8 @@ const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Halfedge = impl_mod.Halfedge;
 const TriRef = impl_mod.TriRef;
-const Vec3 = la.Vec3;
-const Box = la.Box;
+const Vec3 = math.Vec3d;
+const Box = math.Aabbd;
 const Boolean3 = boolean3.Boolean3;
 const OpType = boolean3.OpType;
 
@@ -171,11 +172,11 @@ fn appendPartialEdges(gpa: Allocator, out: *const Impl, face_halfedges: []Halfed
         const v_end = h.endOf(edge_p);
         const edge_vec = pos_p[@intCast(v_end)] - pos_p[@intCast(v_start)];
         // 交点沿边的位置
-        for (edge_pos.items) |*x| x.edge_pos = la.dot(out.vert_pos.items[@intCast(x.vert)], edge_vec);
+        for (edge_pos.items) |*x| x.edge_pos = math.dot(out.vert_pos.items[@intCast(x.vert)], edge_vec);
         // 两个端点（按包含次数复制）
         for ([2]i32{ v_start, v_end }, [2]bool{ true, false }) |v, is_start_end| {
             const inclusion = inc03[@intCast(v)];
-            var p: EdgePos = .{ .edge_pos = la.dot(out.vert_pos.items[@intCast(vp2r[@intCast(v)])], edge_vec), .vert = vp2r[@intCast(v)], .collision_id = std.math.maxInt(i32), .is_start = if (is_start_end) inclusion > 0 else inclusion < 0 };
+            var p: EdgePos = .{ .edge_pos = math.dot(out.vert_pos.items[@intCast(vp2r[@intCast(v)])], edge_vec), .vert = vp2r[@intCast(v)], .collision_id = std.math.maxInt(i32), .is_start = if (is_start_end) inclusion > 0 else inclusion < 0 };
             for (0..@intCast(absI(inclusion))) |_| {
                 try edge_pos.append(gpa, p);
                 p.vert += 1;
@@ -211,7 +212,7 @@ fn appendNewEdges(gpa: Allocator, out: *const Impl, face_halfedges: []Halfedge, 
         for (entries[b..e]) |x| try edge_pos.append(gpa, x.pos);
         std.sort.block(EdgePos, edge_pos.items, {}, EdgePos.lessThan);
         var bbox: Box = .{};
-        for (edge_pos.items) |x| bbox.unionPoint(pos_r[@intCast(x.vert)]);
+        for (edge_pos.items) |x| bbox = bbox.addPoint(pos_r[@intCast(x.vert)]);
         const size = bbox.size();
         // 沿最长的方向排
         const axis: usize = if (size[0] > size[1] and size[0] > size[2]) 0 else if (size[1] > size[2]) 1 else 2;
@@ -273,15 +274,15 @@ fn appendWholeEdges(face_ptr: []i32, face_halfedges: []Halfedge, halfedge_ref: [
 /// 点在三角形里的重心坐标；离顶点或边在 tolerance 内时精确地给 1 或 0（上游 GetBarycentric）
 fn getBarycentric(v: Vec3, tri_pos: [3]Vec3, tolerance: f64) Vec3 {
     const edges = [3]Vec3{ tri_pos[2] - tri_pos[1], tri_pos[0] - tri_pos[2], tri_pos[1] - tri_pos[0] };
-    const d2 = [3]f64{ la.dot(edges[0], edges[0]), la.dot(edges[1], edges[1]), la.dot(edges[2], edges[2]) };
+    const d2 = [3]f64{ math.dot(edges[0], edges[0]), math.dot(edges[1], edges[1]), math.dot(edges[2], edges[2]) };
     const long_side: usize = if (d2[0] > d2[1] and d2[0] > d2[2]) 0 else if (d2[1] > d2[2]) 1 else 2;
-    const cross_p = la.cross(edges[0], edges[1]);
-    const area2 = la.dot(cross_p, cross_p);
+    const cross_p = math.cross(edges[0], edges[1]);
+    const area2 = math.dot(cross_p, cross_p);
     const tol2 = tolerance * tolerance;
     var uvw: [3]f64 = .{ 0, 0, 0 };
     for (0..3) |i| {
         const dv = v - tri_pos[i];
-        if (la.dot(dv, dv) < tol2) {
+        if (math.dot(dv, dv) < tol2) {
             // 在顶点上
             uvw[i] = 1;
             return uvw;
@@ -291,17 +292,17 @@ fn getBarycentric(v: Vec3, tri_pos: [3]Vec3, tolerance: f64) Vec3 {
     if (area2 > d2[long_side] * tol2) { // 三角形
         for (0..3) |i| {
             const j = (i + 1) % 3;
-            const cross_pv = la.cross(edges[i], v - tri_pos[j]);
-            const area2v = la.dot(cross_pv, cross_pv);
+            const cross_pv = math.cross(edges[i], v - tri_pos[j]);
+            const area2v = math.dot(cross_pv, cross_pv);
             // 在边上
-            uvw[i] = if (area2v < d2[i] * tol2) 0 else la.dot(cross_pv, cross_p);
+            uvw[i] = if (area2v < d2[i] * tol2) 0 else math.dot(cross_pv, cross_p);
         }
         const sum = uvw[0] + uvw[1] + uvw[2];
-        return @as(Vec3, uvw) / la.splat(sum);
+        return @as(Vec3, uvw) / math.splat(math.Vec3d, sum);
     }
     // 退化成线段
     const next_v = (long_side + 1) % 3;
-    const alpha = la.dot(v - tri_pos[next_v], edges[long_side]) / d2[long_side];
+    const alpha = math.dot(v - tri_pos[next_v], edges[long_side]) / d2[long_side];
     uvw[long_side] = 0;
     uvw[next_v] = 1 - alpha;
     uvw[(next_v + 1) % 3] = alpha;
@@ -417,7 +418,7 @@ fn createProperties(out: *Impl, in_p: *const Impl, in_q: *const Impl, invert_q: 
                 if (p < old_num_prop) {
                     var old: Vec3 = undefined;
                     inline for (0..3) |j| old[j] = props[old_num_prop * @as(usize, @intCast(src_h.prop(3 * ref.face_id + @as(i32, j)))) + p];
-                    var val = la.dot(uvw, old);
+                    var val = math.dot(@as(Vec3, uvw), old);
                     if (negate_normals and p < 3) val = -val;
                     try out.properties.append(gpa, val);
                 } else {

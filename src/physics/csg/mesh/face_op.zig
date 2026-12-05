@@ -4,15 +4,16 @@
 //! 另外有按水平面切片（slice）和沿 z 投影的轮廓（project）。
 //! 移植自 Manifold v3.5.2 src/face_op.cpp（Apache-2.0）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const polygon = @import("../geometry/polygon.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Halfedge = impl_mod.Halfedge;
 const TriRef = impl_mod.TriRef;
-const Vec3 = la.Vec3;
-const IVec3 = la.IVec3;
+const Vec3 = math.Vec3d;
+const IVec3 = common.IVec3;
 
 /// 把一组半边（每个顶点做起点和终点的次数一样）连成若干个环，环里是半边序号（加上 start_idx）
 /// （上游 AssembleHalfedges：顶点 → 半边的 multimap，每次取起点等于当前终点的第一条）
@@ -67,7 +68,7 @@ pub fn assembleHalfedges(gpa: Allocator, edges: []const Halfedge, start_idx: i32
 }
 
 /// 环里的半边换成投影后的起点位置（上游 ProjectPolygons）
-fn projectPolygons(gpa: Allocator, polys: []const std.ArrayList(i32), halfedge: []const Halfedge, vert_pos: []const Vec3, projection: la.Projection) Allocator.Error![][]polygon.PolyVert {
+fn projectPolygons(gpa: Allocator, polys: []const std.ArrayList(i32), halfedge: []const Halfedge, vert_pos: []const Vec3, projection: common.Projection) Allocator.Error![][]polygon.PolyVert {
     const out = try gpa.alloc([]polygon.PolyVert, polys.len);
     var done: usize = 0;
     errdefer {
@@ -154,7 +155,7 @@ pub fn face2Tri(m: *Impl, face_edge: []const i32, face_halfedge: []const Halfedg
         std.debug.assert(num_edge >= 3);
         tri_offset[face] = num_edge - 2;
         if (num_edge > 4) {
-            const projection = la.axisAlignedProjection(m.face_normal.items[face]);
+            const projection = common.axisAlignedProjection(m.face_normal.items[face]);
             var loops = try assembleHalfedges(gpa, face_halfedge[@intCast(face_edge[face])..@intCast(face_edge[face + 1])], face_edge[face]);
             defer {
                 for (loops.items) |*l| l.deinit(gpa);
@@ -201,7 +202,7 @@ pub fn face2Tri(m: *Impl, face_edge: []const i32, face_halfedge: []const Halfedg
             writeLocalTriangles(&m.halfedge, contour2tri, face_halfedge, first_tri, &.{tri_edge});
         } else if (num_edge == 4) {
             // 两个三角形：选两个都逆时针的分法，都行时选短的对角线
-            const projection = la.axisAlignedProjection(normal);
+            const projection = common.axisAlignedProjection(normal);
             var loops = try assembleHalfedges(gpa, face_halfedge[@intCast(first_edge)..@intCast(face_edge[face + 1])], first_edge);
             defer {
                 for (loops.items) |*l| l.deinit(gpa);
@@ -215,10 +216,10 @@ pub fn face2Tri(m: *Impl, face_edge: []const i32, face_halfedge: []const Halfedg
             const Ccw = struct {
                 m: *const Impl,
                 fh: []const Halfedge,
-                proj: la.Projection,
+                proj: common.Projection,
                 fn ok(c: @This(), t: IVec3) bool {
                     const p = c.m.vert_pos.items;
-                    return la.ccw(
+                    return common.ccw(
                         c.proj.apply(p[@intCast(c.fh[@intCast(t[0])].start_vert)]),
                         c.proj.apply(p[@intCast(c.fh[@intCast(t[1])].start_vert)]),
                         c.proj.apply(p[@intCast(c.fh[@intCast(t[2])].start_vert)]),
@@ -234,7 +235,7 @@ pub fn face2Tri(m: *Impl, face_edge: []const i32, face_halfedge: []const Halfedg
                 const p = m.vert_pos.items;
                 const diag0 = p[@intCast(face_halfedge[@intCast(q[0])].start_vert)] - p[@intCast(face_halfedge[@intCast(q[2])].start_vert)];
                 const diag1 = p[@intCast(face_halfedge[@intCast(q[1])].start_vert)] - p[@intCast(face_halfedge[@intCast(q[3])].start_vert)];
-                if (la.length2(diag0) > la.length2(diag1)) choice = 1;
+                if (math.lengthSq(diag0) > math.lengthSq(diag1)) choice = 1;
             }
             writeLocalTriangles(&m.halfedge, contour2tri, face_halfedge, first_tri, &tris[choice]);
         } else {
@@ -260,7 +261,7 @@ pub fn face2Tri(m: *Impl, face_edge: []const i32, face_halfedge: []const Halfedg
 }
 
 /// 多边形（每条轮廓一个点数组），调用方用 freePolygons 释放
-pub const OwnedPolygons = [][]la.Vec2;
+pub const OwnedPolygons = [][]math.Vec2d;
 
 pub fn freePolygons(gpa: Allocator, polys: OwnedPolygons) void {
     for (polys) |p| gpa.free(p);
@@ -279,7 +280,7 @@ pub fn slice(m: *const Impl, height: f64) Allocator.Error!OwnedPolygons {
     defer hit.deinit(gpa);
     const Ctx = struct { m: *const Impl, height: f64, hit: *std.ArrayList(i32), gpa: Allocator, err: ?Allocator.Error = null };
     var ctx: Ctx = .{ .m = m, .height = height, .hit = &hit, .gpa = gpa };
-    m.collider.collisions(false, &[_]la.Box{plane}, &ctx, struct {
+    m.collider.collisions(false, &[_]math.Aabbd{plane}, &ctx, struct {
         fn f(c: *Ctx, _: i32, tri: i32) void {
             var lo = std.math.inf(f64);
             var hi = -std.math.inf(f64);
@@ -300,12 +301,12 @@ pub fn slice(m: *const Impl, height: f64) Allocator.Error!OwnedPolygons {
     @memset(remaining, false);
     for (hit.items) |t| remaining[@intCast(t)] = true;
 
-    var polys: std.ArrayList([]la.Vec2) = .empty;
+    var polys: std.ArrayList([]math.Vec2d) = .empty;
     errdefer {
         for (polys.items) |p| gpa.free(p);
         polys.deinit(gpa);
     }
-    var poly: std.ArrayList(la.Vec2) = .empty;
+    var poly: std.ArrayList(math.Vec2d) = .empty;
     defer poly.deinit(gpa);
     const h = &m.halfedge;
     const pos = m.vert_pos.items;
@@ -329,14 +330,14 @@ pub fn slice(m: *const Impl, height: f64) Allocator.Error!OwnedPolygons {
             const below = pos[@intCast(h.startOf(up))];
             const above = pos[@intCast(h.endOf(up))];
             const a = (height - below[2]) / (above[2] - below[2]);
-            const p = below * la.splat(1 - a) + above * la.splat(a);
+            const p = below * math.splat(math.Vec3d, 1 - a) + above * math.splat(math.Vec3d, a);
             try poly.append(gpa, .{ p[0], p[1] });
             const pair = h.pair(up);
             tri = @divTrunc(pair, 3);
             k = @mod(@mod(pair, 3) + 1, 3);
             if (tri == start_tri) break;
         }
-        try polys.append(gpa, try gpa.dupe(la.Vec2, poly.items));
+        try polys.append(gpa, try gpa.dupe(math.Vec2d, poly.items));
     }
     return polys.toOwnedSlice(gpa);
 }
@@ -358,15 +359,15 @@ pub fn project(m: *const Impl) Allocator.Error!OwnedPolygons {
         for (loops.items) |*l| l.deinit(gpa);
         loops.deinit(gpa);
     }
-    const proj = la.axisAlignedProjection(.{ 0, 0, 1 });
-    const out = try gpa.alloc([]la.Vec2, loops.items.len);
+    const proj = common.axisAlignedProjection(.{ 0, 0, 1 });
+    const out = try gpa.alloc([]math.Vec2d, loops.items.len);
     var done: usize = 0;
     errdefer {
         for (out[0..done]) |p| gpa.free(p);
         gpa.free(out);
     }
     for (loops.items, out) |l, *o| {
-        o.* = try gpa.alloc(la.Vec2, l.items.len);
+        o.* = try gpa.alloc(math.Vec2d, l.items.len);
         done += 1;
         for (l.items, o.*) |e, *p| p.* = proj.apply(m.vert_pos.items[@intCast(cusps.items[@intCast(e)].start_vert)]);
     }

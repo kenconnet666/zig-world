@@ -4,7 +4,7 @@
 const std = @import("std");
 const mf = @import("physics").csg;
 
-const Vec3 = mf.linalg.Vec3;
+const Vec3 = @import("core").math.Vec3d;
 const Manifold = mf.Manifold;
 const runs = 5;
 

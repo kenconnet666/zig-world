@@ -3,6 +3,7 @@
 const std = @import("std");
 const vec = @import("vec.zig");
 const Mat4 = @import("mat.zig").Mat4;
+const Mat3x4d = @import("mat3.zig").Mat3x4d;
 const Vec3 = vec.Vec3;
 const Vec3d = vec.Vec3d;
 const Vec4 = vec.Vec4;
@@ -175,6 +176,61 @@ pub const Aabb = struct {
     }
 };
 
+/// 双精度的轴对齐包围盒（绝对坐标：网格布尔、导航、三角网格）。空盒子是 min = +∞、max = -∞（字段默认值，`.{}` 就是空的）：
+/// 和 Manifold 一致，空网格的尺度不是有限数，调用方靠 `isFinite` 认出来；单精度的 `Aabb` 照 Jolt 用有限的 ±FLT_MAX。
+pub const Aabbd = struct {
+    min: Vec3d = @splat(std.math.inf(f64)),
+    max: Vec3d = @splat(-std.math.inf(f64)),
+
+    pub const empty: Aabbd = .{};
+
+    pub fn fromTwoPoints(a: Vec3d, b: Vec3d) Aabbd {
+        return .{ .min = @min(a, b), .max = @max(a, b) };
+    }
+
+    pub fn isEmpty(b: Aabbd) bool {
+        return @reduce(.Or, b.min > b.max);
+    }
+
+    pub fn addPoint(b: Aabbd, p: Vec3d) Aabbd {
+        return .{ .min = @min(b.min, p), .max = @max(b.max, p) };
+    }
+
+    pub fn merge(a: Aabbd, b: Aabbd) Aabbd {
+        return .{ .min = @min(a.min, b.min), .max = @max(a.max, b.max) };
+    }
+
+    pub fn size(b: Aabbd) Vec3d {
+        return b.max - b.min;
+    }
+
+    pub fn center(b: Aabbd) Vec3d {
+        return @as(Vec3d, @splat(0.5)) * (b.max + b.min);
+    }
+
+    /// 包含的点里绝对值最大的坐标（容差按它的尺度取）
+    pub fn maxAbsCoord(b: Aabbd) f64 {
+        return @reduce(.Max, @max(@abs(b.min), @abs(b.max)));
+    }
+
+    pub fn contains(b: Aabbd, p: Vec3d) bool {
+        return @reduce(.And, p >= b.min) and @reduce(.And, b.max >= p);
+    }
+
+    pub fn overlaps(a: Aabbd, b: Aabbd) bool {
+        return @reduce(.And, a.min <= b.max) and @reduce(.And, a.max >= b.min);
+    }
+
+    pub fn isFinite(b: Aabbd) bool {
+        return vec.isFinite(b.min) and vec.isFinite(b.max);
+    }
+
+    /// 轴对齐的仿射变换（旋转是 90° 的倍数）：只变换两个角
+    pub fn transformedAxisAligned(b: Aabbd, t: Mat3x4d) Aabbd {
+        return fromTwoPoints(t.mulPoint(b.min), t.mulPoint(b.max));
+    }
+};
+
 /// 无限平面：x · normal + constant = 0。
 pub const Plane = struct {
     /// xyz 是法线，w 是常数
@@ -272,6 +328,21 @@ test "包围盒：空盒、并、包含、相交、变换、支撑点和支撑�
     // 双精度平移：向外取整，仍然包住
     const t = b.translatedDouble(.{ 1e8 + 0.3, 0, 0 });
     try testing.expect(@as(f64, t.min[0]) <= 1e8 + 0.3 - 1 and @as(f64, t.max[0]) >= 1e8 + 0.3 + 1);
+}
+
+test "双精度包围盒：空盒是 ±∞（不是有限数）、并、尺度、相交、轴对齐变换" {
+    var b: Aabbd = .{};
+    try std.testing.expect(b.isEmpty() and !b.isFinite());
+    b = b.addPoint(.{ 1, -3, 2 }).addPoint(.{ -1, 2, 0 });
+    try std.testing.expectEqual(@as(f64, 3), b.maxAbsCoord());
+    try std.testing.expectEqual(Vec3d{ 0, -0.5, 1 }, b.center());
+    try std.testing.expect(b.contains(.{ 0, 0, 1 }) and !b.contains(.{ 0, 0, 3 }));
+    try std.testing.expect(b.overlaps(Aabbd.fromTwoPoints(.{ 1, 2, 2 }, .{ 5, 5, 5 })));
+    try std.testing.expect(!b.overlaps(Aabbd.fromTwoPoints(.{ 1.5, 0, 0 }, .{ 5, 5, 5 })));
+    const t: Mat3x4d = .{ .cols = .{ .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 }, .{ 10, 0, 0 } } };
+    const moved = b.transformedAxisAligned(t);
+    try std.testing.expectEqual(Vec3d{ 9, -3, 0 }, moved.min);
+    try std.testing.expectEqual(Vec3d{ 11, 2, 2 }, moved.max);
 }
 
 test "平面：有符号距离、变换、缩放、三平面交点" {

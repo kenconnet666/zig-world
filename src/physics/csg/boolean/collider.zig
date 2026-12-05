@@ -5,10 +5,11 @@
 //! 和上游不同（自己定的）：查询是泛型回调（`collisions(queries, ctx, f)`，f(ctx, query_idx, leaf_idx)），
 //! 串行跑（上游可以并行加线程局部记录器，热点再按需要并行）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const Allocator = std.mem.Allocator;
-const Box = la.Box;
-const Vec3 = la.Vec3;
+const Box = math.Aabbd;
+const Vec3 = math.Vec3d;
 
 const initial_length = 128;
 const length_multiple = 4;
@@ -46,7 +47,7 @@ fn spreadBits3(v_in: u32) u32 {
 /// 位置在包围盒里的 30 位莫顿码（上游 MortonCode）
 pub fn mortonCode(position: Vec3, bbox: Box) u32 {
     var xyz = (position - bbox.min) / (bbox.max - bbox.min);
-    xyz = @min(la.splat(1023), @max(la.splat(0), la.splat(1024) * xyz));
+    xyz = @min(math.splat(math.Vec3d, 1023), @max(math.splat(math.Vec3d, 0), math.splat(math.Vec3d, 1024) * xyz));
     const x = spreadBits3(@intFromFloat(xyz[0]));
     const y = spreadBits3(@intFromFloat(xyz[1]));
     const z = spreadBits3(@intFromFloat(xyz[2]));
@@ -54,7 +55,7 @@ pub fn mortonCode(position: Vec3, bbox: Box) u32 {
 }
 
 /// 变换是不是轴对齐的（每行恰好一个非零；上游 IsAxisAligned）
-pub fn isAxisAligned(t: la.Mat3x4) bool {
+pub fn isAxisAligned(t: math.Mat3x4d) bool {
     inline for (0..3) |row| {
         var zeros: u32 = 0;
         inline for (0..3) |col| {
@@ -135,16 +136,16 @@ pub const Collider = struct {
                 counter[internal] += 1;
                 if (counter[internal] == 1) break;
                 const ch = c.internal_children.items[internal];
-                boxes[@intCast(node)] = boxes[@intCast(ch[0])].unionBox(boxes[@intCast(ch[1])]);
+                boxes[@intCast(node)] = boxes[@intCast(ch[0])].merge(boxes[@intCast(ch[1])]);
                 if (node == root) break;
             }
         }
     }
 
     /// 轴对齐的变换直接变换包围盒（上游 Transform）
-    pub fn transform(c: *Collider, t: la.Mat3x4) void {
+    pub fn transform(c: *Collider, t: math.Mat3x4d) void {
         std.debug.assert(isAxisAligned(t));
-        for (c.node_bbox.items) |*b| b.* = b.transform(t);
+        for (c.node_bbox.items) |*b| b.* = b.transformedAxisAligned(t);
     }
 
     /// 每个查询（包围盒或点；点只比 xy）和哪些叶子重叠：f(ctx, query_idx, leaf_idx)。
@@ -182,7 +183,7 @@ pub const Collider = struct {
     /// 重叠的叶子交给 f；返回要不要往这个内部节点里走
     fn record(c: *const Collider, comptime self_collision: bool, q: anytype, node: i32, query_idx: i32, ctx: anytype, comptime f: fn (@TypeOf(ctx), i32, i32) void) bool {
         const b = c.node_bbox.items[@intCast(node)];
-        const overlaps = if (@TypeOf(q) == Box) b.doesOverlap(q) else b.doesOverlapPoint(q);
+        const overlaps = if (@TypeOf(q) == Box) b.overlaps(q) else common.overlapsXY(b, q);
         if (overlaps and isLeaf(node)) {
             const leaf = node2Leaf(node);
             if (!self_collision or leaf != query_idx) f(ctx, query_idx, leaf);
@@ -212,25 +213,25 @@ const RadixTree = struct {
     fn rangeEnd(t: RadixTree, i: i32) i32 {
         var dir = t.prefixLength(i, i + 1) - t.prefixLength(i, i - 1);
         dir = @as(i32, @intFromBool(dir > 0)) - @as(i32, @intFromBool(dir < 0));
-        const common = t.prefixLength(i, i - dir);
+        const prefix = t.prefixLength(i, i - dir);
         var max_length: i32 = initial_length;
-        while (t.prefixLength(i, i + dir * max_length) > common) max_length *= length_multiple;
+        while (t.prefixLength(i, i + dir * max_length) > prefix) max_length *= length_multiple;
         var length: i32 = 0;
         var step = @divTrunc(max_length, 2);
         while (step > 0) : (step = @divTrunc(step, 2)) {
-            if (t.prefixLength(i, i + dir * (length + step)) > common) length += step;
+            if (t.prefixLength(i, i + dir * (length + step)) > prefix) length += step;
         }
         return i + dir * length;
     }
 
     fn findSplit(t: RadixTree, first: i32, last: i32) i32 {
-        const common = t.prefixLength(first, last);
+        const prefix = t.prefixLength(first, last);
         var split = first;
         var step = last - first;
         while (true) {
             step = (step + 1) >> 1;
             const new_split = split + step;
-            if (new_split < last and t.prefixLength(first, new_split) > common) split = new_split;
+            if (new_split < last and t.prefixLength(first, new_split) > prefix) split = new_split;
             if (step <= 1) break;
         }
         return split;

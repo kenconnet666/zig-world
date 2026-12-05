@@ -4,6 +4,12 @@ pub const Vec2 = vec.Vec2;
 pub const Vec3 = vec.Vec3;
 pub const Vec4 = vec.Vec4;
 pub const Vec3d = vec.Vec3d;
+pub const Vec2d = vec.Vec2d;
+pub const Vec4d = vec.Vec4d;
+pub const splat = vec.splat;
+pub const distanceSq = vec.distanceSq;
+pub const isFinite = vec.isFinite;
+pub const normalizeRaw = vec.normalizeRaw;
 pub const dot = vec.dot;
 pub const cross = vec.cross;
 pub const length = vec.length;
@@ -40,16 +46,21 @@ pub const Scalar = vec.Scalar;
 
 pub const Quat = @import("quat.zig").Quat;
 pub const Mat4 = @import("mat.zig").Mat4;
+const mat3 = @import("mat3.zig");
+pub const Mat3d = mat3.Mat3d;
+pub const Mat3x4d = mat3.Mat3x4d;
 const transform = @import("transform.zig");
 pub const Transform = transform.Transform;
 const bounds = @import("bounds.zig");
 pub const Aabb = bounds.Aabb;
+pub const Aabbd = bounds.Aabbd;
 pub const Plane = bounds.Plane;
 
 test {
     _ = vec;
     _ = @import("quat.zig");
     _ = @import("mat.zig");
+    _ = mat3;
     _ = transform;
     _ = bounds;
 }

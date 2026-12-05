@@ -4,27 +4,28 @@
 //! 所有点都在同一个平面上时补一个面外的点做出体积，最后再把它挪回去（结果是退化的）。
 //! 移植自 Manifold v3.5.2 src/quickhull.h / .cpp（Apache-2.0）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const math = @import("core").math;
+const common = @import("common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec3 = la.Vec3;
+const Vec3 = math.Vec3d;
 
 /// 点在面正侧的最小距离（相对点云的尺度）
 const default_eps = 0.0000001;
 
 const Plane = struct {
-    n: Vec3 = la.splat(0),
+    n: Vec3 = math.splat(math.Vec3d, 0),
     /// 原点到平面的有符号距离（法线是单位长度时）
     d: f64 = 0,
     /// 法线长度的平方
     sqr_n_length: f64 = 0,
 
     fn init(n: Vec3, p: Vec3) Plane {
-        return .{ .n = n, .d = la.dot(-n, p), .sqr_n_length = la.dot(n, n) };
+        return .{ .n = n, .d = math.dot(-n, p), .sqr_n_length = math.dot(n, n) };
     }
     fn isPointOnPositiveSide(pl: Plane, q: Vec3) bool {
-        return la.dot(pl.n, q) + pl.d >= 0;
+        return math.dot(pl.n, q) + pl.d >= 0;
     }
 };
 
@@ -55,7 +56,7 @@ fn triangleNormal(a: Vec3, b: Vec3, c: Vec3) Vec3 {
     const rx = b[0] - c[0];
     const ry = b[1] - c[1];
     const rz = b[2] - c[2];
-    return la.normalize(.{ y * rz - z * ry, z * rx - x * rz, x * ry - y * rx });
+    return math.normalizeRaw(Vec3{ y * rz - z * ry, z * rx - x * rz, x * ry - y * rx });
 }
 
 const QuickHull = struct {
@@ -197,7 +198,7 @@ const QuickHull = struct {
     /// 点在面的正侧（超出 epsilon）时分给它
     fn addPointToFace(q: *QuickHull, fi: usize, point: usize) Allocator.Error!bool {
         const f = &q.faces.items[fi];
-        const d = la.dot(f.p.n, q.data[point]) + f.p.d;
+        const d = math.dot(f.p.n, q.data[point]) + f.p.d;
         if (d > 0 and d * d > q.epsilon2 * f.p.sqr_n_length) {
             if (f.points == null) f.points = q.getList();
             try f.points.?.append(q.gpa, point);
@@ -278,7 +279,7 @@ const QuickHull = struct {
         for (0..6) |i| {
             for (i + 1..6) |j| {
                 const diff = q.data[q.extreme[i]] - q.data[q.extreme[j]];
-                const d = la.dot(diff, diff);
+                const d = math.dot(diff, diff);
                 if (d > max_d) {
                     max_d = d;
                     sel = .{ q.extreme[i], q.extreme[j] };
@@ -290,13 +291,13 @@ const QuickHull = struct {
         // 离这两点连线最远的点
         const rs = q.data[sel[0]];
         const rv = q.data[sel[1]] - q.data[sel[0]];
-        const rinv = 1 / la.dot(rv, rv);
+        const rinv = 1 / math.dot(rv, rv);
         max_d = q.epsilon2;
         var max_i: usize = std.math.maxInt(usize);
         for (q.data, 0..) |p, i| {
             const s = p - rs;
-            const t = la.dot(s, rv);
-            const d = la.dot(s, s) - t * t * rinv;
+            const t = math.dot(s, rv);
+            const d = math.dot(s, s) - t * t * rinv;
             if (d > max_d) {
                 max_d = d;
                 max_i = i;
@@ -318,7 +319,7 @@ const QuickHull = struct {
         const nrm = triangleNormal(bv[0], bv[1], bv[2]);
         const tri_plane = Plane.init(nrm, bv[0]);
         for (q.data, 0..) |p, i| {
-            const d = @abs(la.dot(tri_plane.n, p) + tri_plane.d);
+            const d = @abs(math.dot(tri_plane.n, p) + tri_plane.d);
             if (d > max_d) {
                 max_d = d;
                 max_i = i;
@@ -382,7 +383,7 @@ const QuickHull = struct {
                     if (pvf.visible) continue;
                 } else {
                     pvf.visibility_checked = iter;
-                    const d = la.dot(pvf.p.n, active) + pvf.p.d;
+                    const d = math.dot(pvf.p.n, active) + pvf.p.d;
                     if (d > 0) {
                         pvf.visible = true;
                         pvf.horizon = 0;

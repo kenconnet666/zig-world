@@ -2,12 +2,13 @@
 //! 折角大于 min_sharp_angle 的边两侧用不同的法线（属性顶点拆开），这样渲染时硬边是硬的、圆滑的地方是平滑的。
 //! 移植自 Manifold v3.5.2 src/smoothing.cpp（Apache-2.0）。曲率、凸性、最小间距等检查以后用到时再加。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const trig = @import("../geometry/trig.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec3 = la.Vec3;
+const Vec3 = math.Vec3d;
 const nextHalfedge = impl_mod.nextHalfedge;
 
 /// 比这小的折角（度）算共面：法线点积的浮点噪声能到 1e-6 度
@@ -15,12 +16,12 @@ const min_sharp_angle_floor = 1e-4;
 
 /// 两个单位向量的夹角（弧度）
 fn angleBetween(a: Vec3, b: Vec3) f64 {
-    const d = la.dot(a, b);
-    return if (d >= 1) 0 else if (d <= -1) la.pi else trig.acos(d);
+    const d = math.dot(a, b);
+    return if (d >= 1) 0 else if (d <= -1) std.math.pi else trig.acos(d);
 }
 
 fn degrees(r: f64) f64 {
-    return r * 180.0 / la.pi;
+    return r * 180.0 / std.math.pi;
 }
 
 /// 法线写进属性 normal_idx..normal_idx+2（属性个数不够时扩到 normal_idx + 3）。
@@ -131,7 +132,7 @@ pub fn setNormals(m: *Impl, normal_idx: usize, min_sharp_angle_in: f64) Allocato
         const FaceEdge = struct { face: i32, edge: Vec3 };
         const fe = struct {
             fn f(mm: *const Impl, c: Vec3, he: i32) FaceEdge {
-                return .{ .face = @divTrunc(he, 3), .edge = la.safeNormalize(mm.vert_pos.items[@intCast(mm.halfedge.endOf(he))] - c) };
+                return .{ .face = @divTrunc(he, 3), .edge = math.normalize(mm.vert_pos.items[@intCast(mm.halfedge.endOf(he))] - c) };
             }
         }.f;
         var here = fe(m, center, end_edge);
@@ -140,13 +141,13 @@ pub fn setNormals(m: *Impl, normal_idx: usize, min_sharp_angle_in: f64) Allocato
             const next_he = nextHalfedge(h.pair(current));
             var next = fe(m, center, next_he);
             if (degrees(angleBetween(fnorm[@intCast(here.face)], fnorm[@intCast(next.face)])) > min_sharp_angle) {
-                try normals.append(gpa, la.splat(0));
+                try normals.append(gpa, math.splat(math.Vec3d, 0));
                 try mesh_ids.append(gpa, tri_ref[@intCast(next.face)].mesh_id);
             }
             try groups.append(gpa, normals.items.len - 1);
             if (std.math.isFinite(next.edge[0])) {
-                const dir = la.safeNormalize(la.cross(next.edge, here.edge));
-                normals.items[normals.items.len - 1] += dir * la.splat(angleBetween(here.edge, next.edge));
+                const dir = math.normalize(math.cross(next.edge, here.edge));
+                normals.items[normals.items.len - 1] += dir * math.splat(math.Vec3d, angleBetween(here.edge, next.edge));
             } else {
                 next.edge = here.edge;
             }
@@ -156,7 +157,7 @@ pub fn setNormals(m: *Impl, normal_idx: usize, min_sharp_angle_in: f64) Allocato
         }
         for (normals.items, mesh_ids.items) |*n, id| {
             if (normal_idx != 0) n.* = inverseNormalTransform(m, id).mulVec(n.*);
-            n.* = la.safeNormalize(n.*);
+            n.* = math.normalize(n.*);
         }
 
         var last_group: usize = 0;
@@ -187,8 +188,8 @@ pub fn setNormals(m: *Impl, normal_idx: usize, min_sharp_angle_in: f64) Allocato
 }
 
 /// 网格实例的逆法线变换（法线存成实例自己坐标系时用；上游 Relation::GetInverseNormalTransform）
-fn inverseNormalTransform(m: *const Impl, mesh_id: i32) la.Mat3 {
-    const rel = m.mesh_relation.mesh_id_transform.get(mesh_id) orelse return la.Mat3.identity;
+fn inverseNormalTransform(m: *const Impl, mesh_id: i32) math.Mat3d {
+    const rel = m.mesh_relation.mesh_id_transform.get(mesh_id) orelse return math.Mat3d.identity;
     const t = rel.transform.linear().inverse().transpose().inverse();
     return t.scale(if (rel.back_side) -1 else 1);
 }

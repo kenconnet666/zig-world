@@ -5,11 +5,12 @@
 //!
 //! 和上游不同（自己定的）：序号总是 u32（不需要 40 亿以上的顶点）；不带半边切线（不移植光滑细分）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const IVec3 = la.IVec3;
+const IVec3 = common.IVec3;
 
 /// F 是属性的浮点类型（f32 给渲染、f64 给精确交换）
 pub fn MeshGLP(comptime F: type) type {
@@ -51,7 +52,7 @@ pub fn MeshGLP(comptime F: type) type {
         pub fn hasNormals(m: Self, run: usize) bool {
             return run < m.run_flags.len and m.run_flags[run] & 2 != 0;
         }
-        pub fn position(m: Self, v: usize) la.Vec3 {
+        pub fn position(m: Self, v: usize) math.Vec3d {
             const p = m.vert_properties[v * m.num_prop ..];
             return .{ p[0], p[1], p[2] };
         }
@@ -222,7 +223,7 @@ pub fn toMeshGL(gpa: Allocator, m: *const Impl, comptime F: type, normal_idx: i3
     const out_num_prop: u32 = @intCast(3 + num_prop);
 
     var tolerance: F = @floatCast(m.tolerance);
-    if (F == f32) tolerance = @max(tolerance, @as(F, @floatCast(std.math.floatEps(f32) * m.bbox.scale())));
+    if (F == f32) tolerance = @max(tolerance, @as(F, @floatCast(std.math.floatEps(f32) * m.bbox.maxAbsCoord())));
 
     // 三角形分段（原始网格保持原来的顺序）
     const tri_ref = m.mesh_relation.tri_ref.items;
@@ -334,15 +335,15 @@ pub fn toMeshGL(gpa: Allocator, m: *const Impl, comptime F: type, normal_idx: i3
                     for (m.properties.items[prop * num_prop ..][0..num_prop]) |x| try vert_props.append(gpa, @floatCast(x));
                     if (update_normals) {
                         const n0 = start + 3 + @as(usize, @intCast(normal_idx));
-                        var normal: la.Vec3 = .{ vert_props.items[n0], vert_props.items[n0 + 1], vert_props.items[n0 + 2] };
+                        var normal: math.Vec3d = .{ vert_props.items[n0], vert_props.items[n0 + 1], vert_props.items[n0 + 2] };
                         const run_has_n = run_flags.items[run] & 2 != 0;
                         if (!run_has_n) {
                             var a: [12]f64 = undefined;
                             for (&a, run_transform.items[12 * run ..][0..12]) |*d, s| d.* = s;
                             const sign: f64 = if (run_flags.items[run] & 1 != 0) -1 else 1;
-                            normal = la.normalTransform(.fromArray(a)).scale(sign).mulVec(normal);
+                            normal = math.Mat3x4d.fromArray(a).normalMatrix().scale(sign).mulVec(normal);
                         }
-                        normal = la.safeNormalize(normal);
+                        normal = math.normalize(normal);
                         inline for (0..3) |k| vert_props.items[n0 + k] = @floatCast(normal[k]);
                     }
                     if (vert2idx[vert] == -1) {

@@ -7,10 +7,11 @@
 //! 和上游不同（自己定的）：环形链表用数组下标；耳朵队列用带插入序号的堆加惰性删除（等价于上游的 multiset：
 //! 代价相同的先插入的先出）；三角化结果的半边配对用「键 → 栈顶」的哈希表加链表（上游每个键一个 vector）。
 const std = @import("std");
-const la = @import("linalg.zig");
+const math = @import("core").math;
+const common = @import("common.zig");
 const Allocator = std.mem.Allocator;
-const Vec2 = la.Vec2;
-const IVec3 = la.IVec3;
+const Vec2 = math.Vec2d;
+const IVec3 = common.IVec3;
 const Halfedge = @import("../mesh/impl.zig").Halfedge;
 
 pub const PolyVert = struct {
@@ -24,46 +25,32 @@ pub const PolygonsIdx = []const []const PolyVert;
 /// 只有位置的多边形
 pub const Polygons = []const []const Vec2;
 
-fn splat2(v: f64) Vec2 {
-    return @splat(v);
-}
-
 fn det2(a: Vec2, b: Vec2) f64 {
     return a[0] * b[1] - a[1] * b[0];
 }
 
-fn normalize2(v: Vec2) Vec2 {
-    return v / splat2(la.length2d(v));
-}
-
-fn safeNormalize2(v: Vec2) Vec2 {
-    const n = normalize2(v);
-    return if (std.math.isFinite(n[0])) n else splat2(0);
-}
-
-/// 二维包围盒（上游 Rect）
+/// 二维包围盒（上游 Rect；方法名和 core.math.Aabbd 一致）
 pub const Rect = struct {
-    min: Vec2 = splat2(std.math.inf(f64)),
-    max: Vec2 = splat2(-std.math.inf(f64)),
+    min: Vec2 = math.splat(Vec2, std.math.inf(f64)),
+    max: Vec2 = math.splat(Vec2, -std.math.inf(f64)),
 
-    pub fn fromPoints(a: Vec2, b: Vec2) Rect {
+    pub fn fromTwoPoints(a: Vec2, b: Vec2) Rect {
         return .{ .min = @min(a, b), .max = @max(a, b) };
     }
     pub fn size(r: Rect) Vec2 {
         return r.max - r.min;
     }
-    pub fn scale(r: Rect) f64 {
+    pub fn maxAbsCoord(r: Rect) f64 {
         const m = @max(@abs(r.min), @abs(r.max));
         return @max(m[0], m[1]);
     }
-    pub fn unionPoint(r: *Rect, p: Vec2) void {
-        r.min = @min(r.min, p);
-        r.max = @max(r.max, p);
+    pub fn addPoint(r: Rect, p: Vec2) Rect {
+        return .{ .min = @min(r.min, p), .max = @max(r.max, p) };
     }
     pub fn contains(r: Rect, p: Vec2) bool {
         return p[0] >= r.min[0] and p[1] >= r.min[1] and r.max[0] >= p[0] and r.max[1] >= p[1];
     }
-    pub fn doesOverlap(a: Rect, b: Rect) bool {
+    pub fn overlaps(a: Rect, b: Rect) bool {
         return a.min[0] <= b.max[0] and a.min[1] <= b.max[1] and a.max[0] >= b.min[0] and a.max[1] >= b.min[1];
     }
 };
@@ -146,12 +133,12 @@ fn isConvex(polys: PolygonsIdx, epsilon: f64) bool {
     for (polys) |poly| {
         const first_edge = poly[0].pos - poly[poly.len - 1].pos;
         // 零长度的边单位化得 NaN，不会触发提前返回；它不单位化再测一次时 det == 0 会触发
-        var last_edge = normalize2(first_edge);
+        var last_edge = math.normalizeRaw(first_edge);
         for (0..poly.len) |v| {
             const edge = if (v + 1 < poly.len) poly[v + 1].pos - poly[v].pos else first_edge;
             const det = det2(last_edge, edge);
-            if (det <= 0 or (@abs(det) < epsilon and la.dot2(last_edge, edge) < 0)) return false;
-            last_edge = normalize2(edge);
+            if (det <= 0 or (@abs(det) < epsilon and math.dot(last_edge, edge) < 0)) return false;
+            last_edge = math.normalizeRaw(edge);
         }
     }
     return true;
@@ -205,7 +192,7 @@ fn queryTwoDTree(points: []const PolyVert, r: Rect, ctx: anytype, comptime f: fn
         }
         return;
     }
-    var current: Rect = .{ .min = splat2(-std.math.inf(f64)), .max = splat2(std.math.inf(f64)) };
+    var current: Rect = .{ .min = math.splat(Vec2, -std.math.inf(f64)), .max = math.splat(Vec2, std.math.inf(f64)) };
     var level: u32 = 0;
     var view = points;
     var rect_stack: [64]Rect = undefined;
@@ -235,8 +222,8 @@ fn queryTwoDTree(points: []const PolyVert, r: Rect, ctx: anytype, comptime f: fn
             right.min[1] = middle.pos[1];
         }
         if (r.contains(middle.pos)) f(ctx, middle);
-        if (left.doesOverlap(r)) {
-            if (right.doesOverlap(r)) {
+        if (left.overlaps(r)) {
+            if (right.overlaps(r)) {
                 std.debug.assert(sp < 64);
                 rect_stack[sp] = right;
                 view_stack[sp] = view[view.len / 2 + 1 ..];
@@ -265,7 +252,7 @@ const Vert = struct {
     /// 在耳朵队列里时是那次插入的序号，否则 0
     ear: u64 = 0,
     pos: Vec2,
-    right_dir: Vec2 = splat2(0),
+    right_dir: Vec2 = math.splat(Vec2, 0),
     left: u32 = none,
     right: u32 = none,
 };
@@ -331,11 +318,11 @@ const EarClip = struct {
         for (polys, starts) |poly, *s| {
             const first: u32 = @intCast(e.polygon.items.len);
             e.polygon.appendAssumeCapacity(.{ .mesh_idx = poly[0].idx, .pos = poly[0].pos });
-            e.bbox.unionPoint(poly[0].pos);
+            e.bbox = e.bbox.addPoint(poly[0].pos);
             s.* = first;
             var last = first;
             for (poly[1..]) |pv| {
-                e.bbox.unionPoint(pv.pos);
+                e.bbox = e.bbox.addPoint(pv.pos);
                 const next: u32 = @intCast(e.polygon.items.len);
                 e.polygon.appendAssumeCapacity(.{ .mesh_idx = pv.idx, .pos = pv.pos });
                 e.link(last, next);
@@ -343,7 +330,7 @@ const EarClip = struct {
             }
             e.link(last, first);
         }
-        if (e.epsilon < 0) e.epsilon = e.bbox.scale() * la.precision;
+        if (e.epsilon < 0) e.epsilon = e.bbox.maxAbsCoord() * common.precision;
         try e.result.addContours(gpa, polys);
         for (0..e.polygon.items.len) |i| try e.clipIfDegenerate(@intCast(i));
         for (starts) |first| try e.findStart(first);
@@ -367,7 +354,7 @@ const EarClip = struct {
     fn link(e: *EarClip, left: u32, right: u32) void {
         e.v(left).right = right;
         e.v(right).left = left;
-        e.v(left).right_dir = safeNormalize2(e.pos(right) - e.pos(left));
+        e.v(left).right_dir = math.normalize(e.pos(right) - e.pos(left));
     }
 
     /// 切掉的耳朵：邻居互相连上了，它自己还连着邻居
@@ -378,7 +365,7 @@ const EarClip = struct {
     /// 比 epsilon 的一半还短（保守，免得舍入误差让三角形翻过 epsilon）
     fn isShort(e: *EarClip, i: u32) bool {
         const edge = e.pos(e.rightOf(i)) - e.pos(i);
-        return la.dot2(edge, edge) * 4 < e.epsilon * e.epsilon;
+        return math.dot(edge, edge) * 4 < e.epsilon * e.epsilon;
     }
 
     /// 这个顶点（self）在从 tail 到 tail.right 这条边的里侧吗。需要时沿边往下走，直到超出 epsilon 能确定为止；
@@ -392,19 +379,19 @@ const EarClip = struct {
         const stop = if (to_left) e.rightOf(self) else e.leftOf(self);
         while (next_l != next_r and tail != next_r and next_l != stop) {
             const edge_l = e.pos(next_l) - e.pos(center);
-            const l2 = la.dot2(edge_l, edge_l);
+            const l2 = math.dot(edge_l, edge_l);
             if (l2 <= p2) {
                 next_l = if (to_left) e.leftOf(next_l) else e.rightOf(next_l);
                 continue;
             }
             const edge_r = e.pos(next_r) - e.pos(center);
-            const r2 = la.dot2(edge_r, edge_r);
+            const r2 = math.dot(edge_r, edge_r);
             if (r2 <= p2) {
                 next_r = e.rightOf(next_r);
                 continue;
             }
             const vec_lr = e.pos(next_r) - e.pos(next_l);
-            const lr2 = la.dot2(vec_lr, vec_lr);
+            const lr2 = math.dot(vec_lr, vec_lr);
             if (lr2 <= p2) {
                 last = center;
                 center = next_l;
@@ -413,10 +400,10 @@ const EarClip = struct {
                 next_r = e.rightOf(next_r);
                 continue;
             }
-            var convexity = la.ccw(e.pos(next_l), e.pos(center), e.pos(next_r), epsilon);
+            var convexity = common.ccw(e.pos(next_l), e.pos(center), e.pos(next_r), epsilon);
             if (center != last) {
-                convexity += la.ccw(e.pos(last), e.pos(center), e.pos(next_l), epsilon) +
-                    la.ccw(e.pos(next_r), e.pos(center), e.pos(last), epsilon);
+                convexity += common.ccw(e.pos(last), e.pos(center), e.pos(next_l), epsilon) +
+                    common.ccw(e.pos(next_r), e.pos(center), e.pos(last), epsilon);
             }
             if (convexity != 0) return convexity > 0;
             if (l2 < r2) {
@@ -434,7 +421,7 @@ const EarClip = struct {
 
     /// 凸或共线的耳朵
     fn isConvexVert(e: *EarClip, i: u32, epsilon: f64) bool {
-        return la.ccw(e.pos(e.leftOf(i)), e.pos(i), e.pos(e.rightOf(i)), epsilon) >= 0;
+        return common.ccw(e.pos(e.leftOf(i)), e.pos(i), e.pos(e.rightOf(i)), epsilon) >= 0;
     }
 
     /// 和 !isConvexVert 稍有不同：共线不折回的点 isConvexVert 给 true，这里会一直查到真能确定
@@ -489,19 +476,19 @@ const EarClip = struct {
         const l = e.leftOf(i);
         const r = e.rightOf(i);
         var open_side = e.pos(l) - e.pos(r);
-        const center = splat2(0.5) * (e.pos(l) + e.pos(r));
-        const scale = 4 / la.dot2(open_side, open_side);
-        const radius = la.length2d(open_side) / 2;
-        open_side = normalize2(open_side);
+        const center = math.splat(Vec2, 0.5) * (e.pos(l) + e.pos(r));
+        const scale = 4 / math.dot(open_side, open_side);
+        const radius = math.length(open_side) / 2;
+        open_side = math.normalizeRaw(open_side);
 
-        var total = la.dot2(e.v(l).right_dir, e.v(i).right_dir) - 1 - epsilon;
+        var total = math.dot(e.v(l).right_dir, e.v(i).right_dir) - 1 - epsilon;
         // 折回去的耳朵先切
-        if (la.ccw(e.pos(i), e.pos(l), e.pos(r), epsilon) == 0) return total;
+        if (common.ccw(e.pos(i), e.pos(l), e.pos(r), epsilon) == 0) return total;
 
-        var ear_box: Rect = .fromPoints(center - splat2(radius), center + splat2(radius));
-        ear_box.unionPoint(e.pos(i));
-        ear_box.min -= splat2(epsilon);
-        ear_box.max += splat2(epsilon);
+        var ear_box: Rect = .fromTwoPoints(center - math.splat(Vec2, radius), center + math.splat(Vec2, radius));
+        ear_box = ear_box.addPoint(e.pos(i));
+        ear_box.min -= math.splat(Vec2, epsilon);
+        ear_box.max += math.splat(Vec2, epsilon);
 
         const Ctx = struct { e: *EarClip, i: u32, l: u32, r: u32, epsilon: f64, open_side: Vec2, center: Vec2, scale: f64, total: *f64, itr: []u32 };
         queryTwoDTree(collider.points, ear_box, Ctx{ .e = e, .i = i, .l = l, .r = r, .epsilon = epsilon, .open_side = open_side, .center = center, .scale = scale, .total = &total, .itr = collider.itr }, struct {
@@ -513,7 +500,7 @@ const EarClip = struct {
                 var co = c.e.cost(c.i, t, c.open_side, c.epsilon);
                 if (co < -c.epsilon) {
                     const diff = tv.pos - c.center;
-                    co = -c.epsilon - c.scale * la.dot2(diff, diff);
+                    co = -c.epsilon - c.scale * math.dot(diff, diff);
                 }
                 if (co > c.total.*) c.total.* = co;
             }
@@ -591,7 +578,7 @@ const EarClip = struct {
         const l = e.leftOf(ear);
         const r = e.rightOf(ear);
         if (l == r) return;
-        if (e.isShort(ear) or (la.ccw(e.pos(l), e.pos(ear), e.pos(r), e.epsilon) == 0 and la.dot2(e.pos(l) - e.pos(ear), e.pos(r) - e.pos(ear)) > 0)) {
+        if (e.isShort(ear) or (common.ccw(e.pos(l), e.pos(ear), e.pos(r), e.epsilon) == 0 and math.dot(e.pos(l) - e.pos(ear), e.pos(r) - e.pos(ear)) > 0)) {
             try e.clipEar(ear);
             try e.clipIfDegenerate(e.leftOf(ear));
             try e.clipIfDegenerate(e.rightOf(ear));
@@ -609,7 +596,7 @@ const EarClip = struct {
         var comp: f64 = 0;
         var it = e.loop(first);
         while (it.next()) |i| {
-            bbox.unionPoint(e.pos(i));
+            bbox = bbox.addPoint(e.pos(i));
             const area1 = det2(e.pos(i) - origin, e.pos(e.rightOf(i)) - origin);
             const t1 = area + area1;
             comp += (area - t1) + area1;
@@ -643,7 +630,7 @@ const EarClip = struct {
                 const x = e.interpY2X(edge, sp, on_top, e.epsilon);
                 if (std.math.isFinite(x) and e.insideEdge(start, edge, e.epsilon, true) and
                     (connector == none or
-                        la.ccw(.{ x, sp[1] }, e.pos(connector), e.pos(e.rightOf(connector)), e.epsilon) == 1 or
+                        common.ccw(.{ x, sp[1] }, e.pos(connector), e.pos(e.rightOf(connector)), e.epsilon) == 1 or
                         (if (e.pos(connector)[1] < e.pos(edge)[1]) e.insideEdge(edge, connector, e.epsilon, false) else !e.insideEdge(connector, edge, e.epsilon, false))))
                 {
                     connector = edge;
@@ -672,7 +659,7 @@ const EarClip = struct {
             while (it.next()) |vert| {
                 const vp = e.pos(vert);
                 const cp = e.pos(connector);
-                const inside = above * @as(f64, @floatFromInt(la.ccw(sp, vp, cp, e.epsilon)));
+                const inside = above * @as(f64, @floatFromInt(common.ccw(sp, vp, cp, e.epsilon)));
                 if (vp[0] > sp[0] - e.epsilon and vp[1] * above > sp[1] * above - e.epsilon and
                     (inside > 0 or (inside == 0 and vp[0] < cp[0] and vp[1] * above < cp[1] * above)) and
                     e.insideEdge(vert, edge, e.epsilon, true) and e.isReflex(vert, e.epsilon))

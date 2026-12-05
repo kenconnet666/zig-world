@@ -6,12 +6,13 @@
 //! 和上游不同（自己定的）：容器是 std.ArrayList + 显式分配器（上游 Vec / SharedVec 写时复制，这里要复制时显式 clone）；
 //! 网格编号到关系的表是按编号排好的数组（上游 std::map，要按编号顺序遍历）；不做取消 / 进度、切线（光滑）、OBJ 读写。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const Allocator = std.mem.Allocator;
-const Vec3 = la.Vec3;
-const IVec3 = la.IVec3;
-const Box = la.Box;
-const Mat3x4 = la.Mat3x4;
+const Vec3 = math.Vec3d;
+const IVec3 = common.IVec3;
+const Box = math.Aabbd;
+const Mat3x4 = math.Mat3x4d;
 const sort = @import("sort.zig");
 const edge_op = @import("edge_op.zig");
 const collider_mod = @import("../boolean/collider.zig");
@@ -418,29 +419,29 @@ pub const Impl = struct {
     /// 所有顶点都是有限数（上游 IsFinite）
     pub fn isFinite(m: *const Impl) bool {
         for (m.vert_pos.items) |v| {
-            if (!la.isFinite(v)) return false;
+            if (!math.isFinite(v)) return false;
         }
         return true;
     }
 
     /// 包围盒（忽略 NaN；不是有限的就变空网格；上游 CalculateBBox）
     pub fn calculateBBox(m: *Impl) void {
-        var lo = la.splat(std.math.inf(f64));
-        var hi = la.splat(-std.math.inf(f64));
+        var lo = math.splat(math.Vec3d, std.math.inf(f64));
+        var hi = math.splat(math.Vec3d, -std.math.inf(f64));
         for (m.vert_pos.items) |v| {
             if (std.math.isNan(v[0])) continue;
             lo = @min(lo, v);
             hi = @max(hi, v);
         }
         m.bbox = .{ .min = lo, .max = hi };
-        if (!m.bbox.isFiniteBox()) m.makeEmpty(.no_error);
+        if (!m.bbox.isFinite()) m.makeEmpty(.no_error);
     }
 
     /// 按包围盒定 epsilon，min_epsilon 是下限（上游 SetEpsilon）
     pub fn setEpsilon(m: *Impl, min_epsilon: f64, use_single: bool) void {
-        m.epsilon = la.maxEpsilon(min_epsilon, m.bbox);
+        m.epsilon = common.maxEpsilon(min_epsilon, m.bbox);
         var min_tol = m.epsilon;
-        if (use_single) min_tol = @max(min_tol, std.math.floatEps(f32) * m.bbox.scale());
+        if (use_single) min_tol = @max(min_tol, std.math.floatEps(f32) * m.bbox.maxAbsCoord());
         m.tolerance = @max(m.tolerance, min_tol);
     }
 
@@ -471,10 +472,10 @@ pub const Impl = struct {
         for (0..m.numTri()) |t| {
             const tri: i32 = @intCast(t);
             const v = m.vert_pos.items[@intCast(m.halfedge.startOf(3 * tri))];
-            const c = la.cross(m.vert_pos.items[@intCast(m.halfedge.startOf(3 * tri + 1))] - v, m.vert_pos.items[@intCast(m.halfedge.startOf(3 * tri + 2))] - v);
+            const c = math.cross(m.vert_pos.items[@intCast(m.halfedge.startOf(3 * tri + 1))] - v, m.vert_pos.items[@intCast(m.halfedge.startOf(3 * tri + 2))] - v);
             const value1 = switch (what) {
-                .volume => la.dot(c, v) / 6.0,
-                .surface_area => la.length(c) / 2.0,
+                .volume => math.dot(c, v) / 6.0,
+                .surface_area => math.length(c) / 2.0,
             };
             const t1 = value + value1;
             compensation += (value - t1) + value1;
@@ -492,7 +493,7 @@ pub const Impl = struct {
             if (s >= 0) keep[@intCast(s)] = true;
         }
         for (keep, m.vert_pos.items) |k, *v| {
-            if (!k) v.* = la.splat(std.math.nan(f64));
+            if (!k) v.* = math.splat(math.Vec3d, std.math.nan(f64));
         }
     }
 
@@ -539,10 +540,10 @@ pub const Impl = struct {
                 continue;
             }
             const v = m.vert_pos.items[@intCast(h.startOf(3 * tri))];
-            const n = la.cross(m.vert_pos.items[@intCast(h.endOf(3 * tri))] - v, m.vert_pos.items[@intCast(h.endOf(3 * tri + 1))] - v);
-            m.face_normal.items[t] = la.normalize(n);
+            const n = math.cross(m.vert_pos.items[@intCast(h.endOf(3 * tri))] - v, m.vert_pos.items[@intCast(h.endOf(3 * tri + 1))] - v);
+            m.face_normal.items[t] = math.normalizeRaw(n);
             if (std.math.isNan(m.face_normal.items[t][0])) m.face_normal.items[t] = .{ 0, 0, 1 };
-            p.* = .{ .area2 = la.length2(n), .tri = tri };
+            p.* = .{ .area2 = math.lengthSq(n), .tri = tri };
         }
         // 按面积从大到小稳定排序（非负的浮点数按位比大小和按值一样，取反就是从大到小）
         {
@@ -575,7 +576,7 @@ pub const Impl = struct {
                 const ht: usize = @intCast(@divTrunc(hh, 3));
                 if (tri_ref[ht].coplanar_id >= 0) continue;
                 const v = m.vert_pos.items[@intCast(h.endOf(hh))];
-                if (@abs(la.dot(v - base, normal)) < m.tolerance) {
+                if (@abs(math.dot(v - base, normal)) < m.tolerance) {
                     tri_ref[ht].coplanar_id = tp.tri;
                     m.face_normal.items[ht] = normal;
                     if (interior.items.len == 0 or hh != h.pair(interior.items[interior.items.len - 1])) {
@@ -606,10 +607,10 @@ pub const Impl = struct {
         const Ctx = struct { m: *const Impl, normal: *Vec3 };
         for (first, m.vert_normal.items) |f, *out| {
             if (f == std.math.maxInt(i32)) {
-                out.* = la.splat(0);
+                out.* = math.splat(math.Vec3d, 0);
                 continue;
             }
-            var normal = la.splat(0);
+            var normal = math.splat(math.Vec3d, 0);
             m.forVert(f, Ctx{ .m = m, .normal = &normal }, struct {
                 fn each(c: Ctx, edge: i32) void {
                     const h = &c.m.halfedge;
@@ -617,16 +618,16 @@ pub const Impl = struct {
                     const v0 = p[@intCast(h.startOf(edge))];
                     const v1 = p[@intCast(h.endOf(edge))];
                     const v2 = p[@intCast(h.endOf(nextHalfedge(edge)))];
-                    const curr = la.normalize(v1 - v0);
-                    const prev = la.normalize(v0 - v2);
+                    const curr = math.normalizeRaw(v1 - v0);
+                    const prev = math.normalizeRaw(v0 - v2);
                     // 退化三角形不算
                     if (!std.math.isFinite(curr[0]) or !std.math.isFinite(prev[0])) return;
-                    const d = -la.dot(prev, curr);
-                    const phi: f64 = if (d >= 1) 0 else if (d <= -1) la.pi else trig.acos(d);
-                    c.normal.* += la.splat(phi) * c.m.face_normal.items[@intCast(@divTrunc(edge, 3))];
+                    const d = -math.dot(prev, curr);
+                    const phi: f64 = if (d >= 1) 0 else if (d <= -1) std.math.pi else trig.acos(d);
+                    c.normal.* += math.splat(math.Vec3d, phi) * c.m.face_normal.items[@intCast(@divTrunc(edge, 3))];
                 }
             }.each);
-            out.* = la.safeNormalize(normal);
+            out.* = math.normalize(normal);
         }
     }
 
@@ -785,7 +786,7 @@ pub const Impl = struct {
 
     /// 带法线的网格实例，属性 0..2 按法线变换并重新单位化。属性布局 properties[(offset + prop) * stride + i]
     /// （上游 EagerTransformPropNormals）
-    pub fn eagerTransformPropNormals(gpa: Allocator, halfedge: *const Halfedges, rel: *const MeshRelation, normal_transform: la.Mat3, properties: []f64, num_prop_vert: usize, stride: usize, offset: usize) Allocator.Error!void {
+    pub fn eagerTransformPropNormals(gpa: Allocator, halfedge: *const Halfedges, rel: *const MeshRelation, normal_transform: math.Mat3d, properties: []f64, num_prop_vert: usize, stride: usize, offset: usize) Allocator.Error!void {
         for (rel.mesh_id_transform.rels.items) |r| {
             if (r.has_normals) break;
         } else return;
@@ -798,7 +799,7 @@ pub const Impl = struct {
             if (prop < 0 or visited[@intCast(prop)]) continue;
             visited[@intCast(prop)] = true;
             const base = (offset + @as(usize, @intCast(prop))) * stride;
-            const n = la.safeNormalize(normal_transform.mulVec(.{ properties[base], properties[base + 1], properties[base + 2] }));
+            const n = math.normalize(normal_transform.mulVec(.{ properties[base], properties[base + 1], properties[base + 2] }));
             properties[base] = n[0];
             properties[base + 1] = n[1];
             properties[base + 2] = n[2];
@@ -815,7 +816,7 @@ pub const Impl = struct {
             r.status = m.status;
             return r;
         }
-        if (!t.isFiniteM()) {
+        if (!t.isFinite()) {
             r.makeEmpty(.non_finite_vertex);
             return r;
         }
@@ -831,7 +832,7 @@ pub const Impl = struct {
 
         try r.vert_pos.resize(gpa, m.numVert());
         for (r.vert_pos.items, m.vert_pos.items) |*o, v| o.* = t.mulPoint(v);
-        const nt = la.normalTransform(t);
+        const nt = t.normalMatrix();
         try r.face_normal.resize(gpa, m.face_normal.items.len);
         for (r.face_normal.items, m.face_normal.items) |*o, n| o.* = transformNormal(nt, n);
         try r.vert_normal.resize(gpa, m.vert_normal.items.len);
@@ -843,7 +844,7 @@ pub const Impl = struct {
         }
         r.calculateBBox();
         // epsilon 按线性部分的范数放大，再和平移带来的精度损失取大
-        r.epsilon *= la.spectralNorm(t.linear());
+        r.epsilon *= t.linear().spectralNorm();
         r.setEpsilon(r.epsilon, false);
         if (!r.isEmpty()) {
             r.collider = try m.collider.clone(gpa);
@@ -861,9 +862,9 @@ pub const Impl = struct {
         return r;
     }
 
-    fn transformNormal(nt: la.Mat3, n: Vec3) Vec3 {
-        const out = la.normalize(nt.mulVec(n));
-        return if (std.math.isNan(out[0])) la.splat(0) else out;
+    fn transformNormal(nt: math.Mat3d, n: Vec3) Vec3 {
+        const out = math.normalizeRaw(nt.mulVec(n));
+        return if (std.math.isNan(out[0])) math.splat(math.Vec3d, 0) else out;
     }
 
     /// 三角形翻面：半边反向、配对跟着换位置（上游 FlipTris）。
@@ -940,8 +941,8 @@ test "基本形体：半边、排序、法线、体积；变换和镜像" {
     try testing.expectApproxEqAbs(@as(f64, 4.0 / 3.0), oct.getProperty(.volume), 1e-12);
 
     // 旋转 30° 加平移：体积不变，包围盒换了
-    const c = @cos(la.pi / 6.0);
-    const s = @sin(la.pi / 6.0);
+    const c = @cos(std.math.pi / 6.0);
+    const s = @sin(std.math.pi / 6.0);
     var rot = try cube.transform(.{ .cols = .{ .{ c, s, 0 }, .{ -s, c, 0 }, .{ 0, 0, 1 }, .{ 5, 0, 0 } } });
     defer rot.deinit();
     try testing.expectApproxEqAbs(@as(f64, 1), rot.getProperty(.volume), 1e-12);

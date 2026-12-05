@@ -5,13 +5,14 @@
 //! 和上游不同（自己定的）：不移植半边切线，所以没有「四边形」（两个三角形按切线标成一个四边形一起细分），
 //! 划分只有三角形一种；划分的缓存只在一次细分里有效（上游全局缓存加锁）。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec3 = la.Vec3;
-const Vec4 = la.Vec4;
-const IVec3 = la.IVec3;
+const Vec3 = math.Vec3d;
+const Vec4 = math.Vec4d;
+const IVec3 = common.IVec3;
 const nextHalfedge = impl_mod.nextHalfedge;
 
 /// 新顶点在原来哪个三角形里、重心坐标（第四个分量给四边形用，这里总是 0）
@@ -439,7 +440,7 @@ pub fn subdivide(m: *Impl, ctx: anytype, comptime edge_divisions: fn (@TypeOf(ct
         try part.reindex(gpa, tri3, offsets, fwd, interior_offset[t], tri_verts[tri_offset[t]..tri_offset[t + 1]]);
         for (tri_offset[t]..tri_offset[t + 1]) |_| {
             tri_ref.appendAssumeCapacity(m.mesh_relation.tri_ref.items[t]);
-            face_normal.appendAssumeCapacity(if (m.face_normal.items.len > t) m.face_normal.items[t] else la.splat(0));
+            face_normal.appendAssumeCapacity(if (m.face_normal.items.len > t) m.face_normal.items[t] else math.splat(math.Vec3d, 0));
         }
         // 划分内部点的重心坐标换回这个三角形的顶点顺序
         const idx = part.idx;
@@ -462,7 +463,7 @@ pub fn subdivide(m: *Impl, ctx: anytype, comptime edge_divisions: fn (@TypeOf(ct
     errdefer new_pos.deinit(gpa);
     for (vert_bary.items) |b| {
         const t: i32 = b.tri;
-        const tri_pos: la.Mat3 = .{ .cols = .{
+        const tri_pos: math.Mat3d = .{ .cols = .{
             m.vert_pos.items[@intCast(h.startOf(3 * t))],
             m.vert_pos.items[@intCast(h.startOf(3 * t + 1))],
             m.vert_pos.items[@intCast(h.startOf(3 * t + 2))],
@@ -490,7 +491,7 @@ pub fn subdivide(m: *Impl, ctx: anytype, comptime edge_divisions: fn (@TypeOf(ct
             for (0..num_prop) |pi| {
                 var tp: Vec3 = undefined;
                 inline for (0..3) |k| tp[k] = old_props[@as(usize, @intCast(h.prop(3 * b.tri + @as(i32, k)))) * num_prop + pi];
-                prop[vert * num_prop + pi] = la.dot(tp, .{ b.uvw[0], b.uvw[1], b.uvw[2] });
+                prop[vert * num_prop + pi] = math.dot(tp, .{ b.uvw[0], b.uvw[1], b.uvw[2] });
             }
         }
         // 反向边上的点（有些是没人引用的重复）

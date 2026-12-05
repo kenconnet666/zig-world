@@ -1,7 +1,8 @@
 //! 回归测试：一组覆盖主要功能的用例，和 C++ 版 Manifold v3.5.2 的结果比（数值由对照测试生成，
 //! 当时两边的顶点、三角形顺序和位置都逐个对过）。删掉 C++ 对照层以后靠它发现回归。
 const std = @import("std");
-const la = @import("geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("geometry/common.zig");
 const Manifold = @import("manifold.zig").Manifold;
 const testing = std.testing;
 const gpa = testing.allocator;
@@ -94,7 +95,7 @@ test "回归：和 C++ 版的结果比（布尔、批量、凸包、切割、拉
     n += 1;
     // 8：扭转拉伸的 L 形减立方体
     {
-        const l_shape = [_]la.Vec2{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 1 }, .{ 1, 1 }, .{ 1, 2 }, .{ 0, 2 } };
+        const l_shape = [_]math.Vec2d{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 1 }, .{ 1, 1 }, .{ 1, 2 }, .{ 0, 2 } };
         var ex = try Manifold.extrude(gpa, &.{&l_shape}, 2, 4, 60, .{ 0.8, 0.8 });
         defer ex.deinit();
         results[n] = try ex.boolean(&cube, .subtract);
@@ -102,7 +103,7 @@ test "回归：和 C++ 版的结果比（布尔、批量、凸包、切割、拉
     }
     // 9：圆环交立方体
     {
-        const rect = [_]la.Vec2{ .{ 1, -0.4 }, .{ 1.8, -0.4 }, .{ 1.8, 0.4 }, .{ 1, 0.4 } };
+        const rect = [_]math.Vec2d{ .{ 1, -0.4 }, .{ 1.8, -0.4 }, .{ 1.8, 0.4 }, .{ 1, 0.4 } };
         var torus = try Manifold.revolve(gpa, &.{&rect}, 32, 360);
         defer torus.deinit();
         var big = try Manifold.cube(gpa, .{ 3, 3, 3 }, false);

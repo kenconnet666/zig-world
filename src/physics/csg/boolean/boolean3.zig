@@ -6,14 +6,15 @@
 //! s 是其中「在影子里」的部分。所有判断都是沿 z（或 y）投影的「阴影」测试，相等时按顶点法线方向做符号扰动
 //! （并：P、Q 都往外推；差和交：P 往里收、Q 往外推），所以没有退化情况。
 const std = @import("std");
-const la = @import("../geometry/linalg.zig");
+const math = @import("core").math;
+const common = @import("../geometry/common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
-const Vec2 = la.Vec2;
-const Vec3 = la.Vec3;
-const Vec4 = la.Vec4;
-const Box = la.Box;
+const Vec2 = math.Vec2d;
+const Vec3 = math.Vec3d;
+const Vec4 = math.Vec4d;
+const Box = math.Aabbd;
 
 pub const OpType = enum(u8) { add, subtract, intersect };
 
@@ -235,7 +236,7 @@ fn kernel12(comptime expand_p: bool, comptime forward: bool, in_a: *const Impl, 
             }
         }
     }
-    if (x12 == 0) return .{ .x = 0, .v = la.splat(std.math.nan(f64)) };
+    if (x12 == 0) return .{ .x = 0, .v = math.splat(math.Vec3d, std.math.nan(f64)) };
     std.debug.assert(k == 2);
     const xzyy = intersect(xzyLR0[0], xzyLR0[1], xzyLR1[0], xzyLR1[1]);
     return .{ .x = x12, .v = .{ xzyy[0], xzyy[2], xzyy[1] } };
@@ -251,7 +252,7 @@ fn intersect12(gpa: Allocator, comptime expand_p: bool, comptime forward: bool, 
     for (boxes, 0..) |*box, i| {
         const s = a.halfedge.startOf(@intCast(i));
         const e = a.halfedge.endOf(@intCast(i));
-        box.* = if (s < e) Box.fromPoints(a.vert_pos.items[@intCast(s)], a.vert_pos.items[@intCast(e)]) else .{};
+        box.* = if (s < e) Box.fromTwoPoints(a.vert_pos.items[@intCast(s)], a.vert_pos.items[@intCast(e)]) else .{};
     }
     var result: Intersections = .{};
     errdefer result.deinit(gpa);
@@ -359,17 +360,17 @@ pub const RayHit = struct {
 pub fn rayCast(gpa: Allocator, m: *const Impl, origin: Vec3, endpoint: Vec3) Allocator.Error![]RayHit {
     if (m.isEmpty()) return &.{};
     const dir = endpoint - origin;
-    if (la.dot(dir, dir) == 0) return &.{};
+    if (math.dot(dir, dir) == 0) return &.{};
     // 只有一条边的网格：边 0 是射线、边 1 是反向，边 2 只是补齐三条
     var ray: Impl = .init(gpa);
     defer ray.deinit();
     try ray.vert_pos.appendSlice(gpa, &.{ origin, endpoint });
-    try ray.vert_normal.appendSlice(gpa, &.{ la.splat(0), la.splat(0) });
+    try ray.vert_normal.appendSlice(gpa, &.{ math.splat(math.Vec3d, 0), math.splat(math.Vec3d, 0) });
     try ray.halfedge.resize(gpa, 3);
     ray.halfedge.set(0, 0, 1, 0);
     ray.halfedge.set(1, 1, 0, 0);
     ray.halfedge.set(2, -1, -1, 0);
-    try ray.face_normal.append(gpa, la.splat(0));
+    try ray.face_normal.append(gpa, math.splat(math.Vec3d, 0));
     // 用分量最大的轴算参数，稳
     const ad = @abs(dir);
     const t_axis: usize = if (ad[0] > ad[1] and ad[0] > ad[2]) 0 else if (ad[1] > ad[2]) 1 else 2;
@@ -377,7 +378,7 @@ pub fn rayCast(gpa: Allocator, m: *const Impl, origin: Vec3, endpoint: Vec3) All
     errdefer hits.deinit(gpa);
     const Ctx = struct { ray: *const Impl, m: *const Impl, origin: Vec3, dir: Vec3, axis: usize, hits: *std.ArrayList(RayHit), gpa: Allocator, err: ?Allocator.Error = null };
     var ctx: Ctx = .{ .ray = &ray, .m = m, .origin = origin, .dir = dir, .axis = t_axis, .hits = &hits, .gpa = gpa };
-    m.collider.collisions(false, &[_]Box{Box.fromPoints(origin, endpoint)}, &ctx, struct {
+    m.collider.collisions(false, &[_]Box{Box.fromTwoPoints(origin, endpoint)}, &ctx, struct {
         fn f(c: *Ctx, _: i32, tri: i32) void {
             const r = kernel12(false, true, c.ray, c.m, c.ray, c.m, 0, tri);
             if (r.x == 0 or !std.math.isFinite(r.v[0])) return;
@@ -414,7 +415,7 @@ pub const Boolean3 = struct {
         // 符号扰动：并时 P、Q 都往外推；差和交时 P 往里收、Q 往外推（交本该收 Q，但这样 Split 快，次优的情况很少）
         var b: Boolean3 = .{ .gpa = gpa, .in_p = in_p, .in_q = in_q, .expand_p = op == .add };
         errdefer b.deinit();
-        if (in_p.isEmpty() or in_q.isEmpty() or !in_p.bbox.doesOverlap(in_q.bbox)) {
+        if (in_p.isEmpty() or in_q.isEmpty() or !in_p.bbox.overlaps(in_q.bbox)) {
             // 不重叠：缠绕数都是 0
             b.w03 = try gpa.alloc(i32, in_p.numVert());
             @memset(b.w03, 0);
