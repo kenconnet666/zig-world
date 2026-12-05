@@ -587,6 +587,8 @@ test "机械文档：示例 mecha_anvil（M7 机甲一号）建得出来、按�
     const mm = s.min_margin.?;
     if (mm.margin <= 0) std.log.warn("最小裕度 {d:.1} mm（t = {d:.2} s）", .{ mm.margin, mm.t });
     try testing.expect(mm.margin > 0);
+    // 干涉检查报出了设计问题（肩部上臂和躯干重叠、出拳时桩碰到上臂），记在 mech.md 的问题清单里
+    try testing.expect(s.clashes.len > 0);
 }
 
 test "机械文档：示例 mecha_falcon（M7 机甲二号）建得出来、边走边用液压缸展翼，自由度 0、整段不翻倒，液压缸出力" {

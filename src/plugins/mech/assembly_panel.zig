@@ -126,6 +126,16 @@ fn report(g: *kit.Gui, d: Assembly, st: Study) void {
             _ = g.text(g.fmt("{s}ZMP 跑到了支撑多边形外面：加大骨盆横摆（让质心移到支撑脚上）、放慢、加宽脚。", .{msg}), .{ .size = .sm });
         } else _ = g.text(msg, .{ .size = .sm, .tone = .muted });
     }
+    if (st.result.clashes.len > 0) {
+        g.separator(.{});
+        var al = g.alert(.{ .tone = .warning, .variant = .surface, .title = g.fmt("{d} 处干涉", .{st.result.clashes.len}) });
+        defer al.end();
+        for (st.result.clashes) |c| {
+            const pa = if (c.a < d.parts.len) d.parts[c.a].name else "?";
+            const pb = if (c.b < d.parts.len) d.parts[c.b].name else "?";
+            _ = g.text(g.fmt("{s} ↔ {s}：t = {d:.2} s 起", .{ pa, pb, c.t }), .{ .size = .sm });
+        }
+    } else if (st.result.frames.len > 0) _ = g.text("没有干涉（没有关节连着的零件之间没碰上）。", .{ .size = .sm, .tone = .muted });
     const n = @min(d.joints.len, st.result.peaks.len);
     if (n == 0) return;
     g.separator(.{});

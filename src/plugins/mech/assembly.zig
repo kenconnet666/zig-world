@@ -267,6 +267,9 @@ pub const Balance = struct {
 
 pub const Load = mb.inverse.Load;
 
+/// 两个零件第一次碰上（网格有交线）的时刻
+pub const Clash = struct { a: usize, b: usize, t: f64 };
+
 /// 一个关节整段算例里载荷的峰值：力的大小、沿轴的力矩（电机）、力矩的大小（弯矩一起）
 pub const Peak = struct { force: f64 = 0, axial: f64 = 0, moment: f64 = 0 };
 
@@ -279,6 +282,8 @@ pub const Result = struct {
     peaks: []const Peak = &.{},
     /// 整段里最小的稳定裕度（mm）和那一刻；没有接触球时 null
     min_margin: ?struct { margin: f64, t: f64 } = null,
+    /// 干涉：哪两个零件（没有关节直接连着的）在哪一刻第一次碰上
+    clashes: []const Clash = &.{},
     /// 有驱动时的自由度（0 是运动完全确定）和机构本身的自由度（不算驱动）
     dof: usize = 0,
     mobility: usize = 0,
@@ -577,6 +582,70 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     for (s.actuators.items) |ac| lock[ac.joint] = true;
     for (s.drivers.items) |dr| lock[dr.joint] = false;
     try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, d.study.mode == .kinematic, out);
+    try interference(gpa, a, d, meshes, part_body, frames.items, out);
+}
+
+/// 干涉检查：每帧先用零件网格的包围盒（体坐标的八个角变换过去）筛，重叠的再把两个网格变换到世界里求网格干涉
+/// （cad.mesh.analyze.interference，扫描修剪）；有关节直接连着的两个零件跳过（关节处本来就贴着），
+/// 每对只记第一次碰上的时刻。只报表面相交的，一个整个包在另一个里面的不报
+fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []const Mesh, part_body: []const usize, frames: []const Frame, out: *Result) !void {
+    const np = part_body.len;
+    if (np < 2 or frames.len == 0) return;
+    // 有关节连着的对
+    const linked = try a.alloc(bool, np * np);
+    @memset(linked, false);
+    for (d.joints) |j| {
+        const bi = findName(Part, d.parts, j.b) orelse continue;
+        const ai = if (j.a) |n| findName(Part, d.parts, n) orelse continue else continue;
+        linked[ai * np + bi] = true;
+        linked[bi * np + ai] = true;
+    }
+    // 各体网格在体坐标里的包围盒
+    const local = try a.alloc([2][3]f64, np);
+    for (local, part_body) |*bx, body| {
+        bx.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
+        for (meshes[body].positions) |p| for (0..3) |k| {
+            bx[0][k] = @min(bx[0][k], p[k]);
+            bx[1][k] = @max(bx[1][k], p[k]);
+        };
+    }
+    const done = try a.alloc(bool, np * np);
+    @memset(done, false);
+    var list: std.ArrayList(Clash) = .empty;
+    const world = try a.alloc([2][3]f64, np);
+    var bufs: [2]std.ArrayList([3]f64) = .{ .empty, .empty };
+    defer for (&bufs) |*b| b.deinit(gpa);
+    for (frames) |*f| {
+        for (world, local, 0..) |*w, bx, i| {
+            w.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
+            for (0..8) |c| {
+                const corner: Vec3 = .{ bx[c & 1][0], bx[(c >> 1) & 1][1], bx[(c >> 2) & 1][2] };
+                const p: [3]f64 = @as(Vec3, f.positions[i]) + pose.rotate(f.rotations[i], corner);
+                for (0..3) |k| {
+                    w[0][k] = @min(w[0][k], p[k]);
+                    w[1][k] = @max(w[1][k], p[k]);
+                }
+            }
+        }
+        for (0..np) |i| for (i + 1..np) |k| {
+            if (linked[i * np + k] or done[i * np + k]) continue;
+            const wi = world[i];
+            const wk = world[k];
+            if (wi[1][0] < wk[0][0] or wk[1][0] < wi[0][0] or wi[1][1] < wk[0][1] or wk[1][1] < wi[0][1] or wi[1][2] < wk[0][2] or wk[1][2] < wi[0][2]) continue;
+            // 两个网格变换到世界
+            for ([2]usize{ i, k }, &bufs) |pi, *buf| {
+                buf.clearRetainingCapacity();
+                for (meshes[part_body[pi]].positions) |p| try buf.append(gpa, @as(Vec3, f.positions[pi]) + pose.rotate(f.rotations[pi], .{ p[0], p[1], p[2] }));
+            }
+            var segs = try cad.mesh.analyze.interference(gpa, .{ .positions = bufs[0].items, .triangles = meshes[part_body[i]].triangles }, .{ .positions = bufs[1].items, .triangles = meshes[part_body[k]].triangles });
+            defer segs.deinit(gpa);
+            if (segs.items.len > 0) {
+                done[i * np + k] = true;
+                try list.append(a, .{ .a = i, .b = k, .t = f.t });
+            }
+        };
+    }
+    out.clashes = list.items;
 }
 
 /// 这一帧的平衡：着地的接触点（离地不到 1 mm）的凸包、ZMP、裕度
@@ -747,6 +816,34 @@ test "装配：PD 作用器把一根水平伸出的臂转到 30° 托住（动�
     var kin = try run(testing.allocator, &d, &names, &meshes);
     defer kin.deinit();
     try testing.expectEqual(@as(f64, 0), kin.frames[kin.frames.len - 1].actuator_efforts[0]);
+}
+
+test "装配：干涉检查——滑块朝固定方块走，间隙走完之后报出第一次碰上的时刻；有关节连着的不报" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const meshes = [_]Mesh{ try boxMesh(a, .{ 0, 0, 0 }, .{ 10, 10, 10 }), try boxMesh(a, .{ 0, 0, 0 }, .{ 10, 10, 10 }) };
+    const names = [_][]const u8{ "块", "滑块" };
+    const d: Assembly = .{
+        .parts = &.{ .{ .name = "块", .body = "块", .grounded = true }, .{ .name = "滑块", .body = "滑块", .position = .{ 20, 0, 0 } } },
+        // 滑块沿 -x 以 100 mm/s 走：10 mm 的间隙 0.1 s 走完
+        .joints = &.{.{ .name = "滑轨", .kind = .slider, .b = "滑块", .axis_a = .{ -1, 0, 0 }, .axis_b = .{ -1, 0, 0 } }},
+        .drivers = &.{.{ .joint = "滑轨", .coordinate = .displacement, .rate = 100 }},
+        .study = .{ .duration = 0.3, .step = 0.02 },
+    };
+    var r = try run(testing.allocator, &d, &names, &meshes);
+    defer r.deinit();
+    try testing.expect(r.problem == null);
+    try testing.expectEqual(@as(usize, 1), r.clashes.len);
+    // 贴上的那一刻（0.1 s，浮点上已经重叠一点点）起报
+    try testing.expect(r.clashes[0].t >= 0.1 - 1e-9 and r.clashes[0].t <= 0.12 + 1e-9);
+    // 两个零件用关节连着时不报（关节处本来就贴着）
+    var d2 = d;
+    d2.joints = &.{ d.joints[0], .{ .name = "连着", .kind = .distance, .a = "块", .b = "滑块", .distance = 20 } };
+    d2.drivers = &.{};
+    var r2 = try run(testing.allocator, &d2, &names, &meshes);
+    defer r2.deinit();
+    try testing.expectEqual(@as(usize, 0), r2.clashes.len);
 }
 
 test "装配：曲柄滑块（零件引用体、关节按零件坐标），运动学转一圈滑块位置对解析式；动力学的驱动力矩不是 0" {
