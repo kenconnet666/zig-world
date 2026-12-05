@@ -43,6 +43,42 @@ pub fn parseLine(raw: []const u8) ?Line {
     return .{ .path = path, .line = ln, .col = col, .level = b.level, .message = line[b.at + @tagName(b.level).len + 4 ..] };
 }
 
+/// 一行里第一个 `路径:行:列`（编译错误、栈回溯、测试失败的位置都是这个样子）。路径往前取到空白、引号、括号为止，
+/// 要带扩展名；盘符的冒号后面不是数字，不会认错
+pub fn findLocation(text: []const u8) ?struct { path: []const u8, line: u32, col: u32 } {
+    var i: usize = 0;
+    while (std.mem.findScalarPos(u8, text, i, ':')) |c1| : (i = c1 + 1) {
+        var j = c1 + 1;
+        while (j < text.len and std.ascii.isDigit(text[j])) j += 1;
+        if (j == c1 + 1 or j >= text.len or text[j] != ':') continue;
+        var k = j + 1;
+        while (k < text.len and std.ascii.isDigit(text[k])) k += 1;
+        if (k == j + 1) continue;
+        var s = c1;
+        while (s > 0 and std.mem.findScalar(u8, " \t\"'(<[", text[s - 1]) == null) s -= 1;
+        const path = text[s..c1];
+        if (path.len == 0 or std.mem.findScalar(u8, std.Io.Dir.path.basename(path), '.') == null) continue;
+        const line = std.fmt.parseInt(u32, text[c1 + 1 .. j], 10) catch continue;
+        const col = std.fmt.parseInt(u32, text[j + 1 .. k], 10) catch continue;
+        return .{ .path = path, .line = line, .col = col };
+    }
+    return null;
+}
+
+test "位置：编译错误、带盘符的栈回溯、引号里的；没有行列的不算" {
+    const t = std.testing;
+    const a = findLocation("src\\a.zig:3:50: error: x").?;
+    try t.expectEqualStrings("src\\a.zig", a.path);
+    try t.expectEqual(@as(u32, 3), a.line);
+    try t.expectEqual(@as(u32, 50), a.col);
+    const b = findLocation("C:\\code\\w\\src\\b.zig:12:5: 0x7ff6 in main (x.obj)").?;
+    try t.expectEqualStrings("C:\\code\\w\\src\\b.zig", b.path);
+    try t.expectEqual(@as(u32, 12), b.line);
+    try t.expectEqualStrings("src/c.zig", findLocation("failed at 'src/c.zig:7:1'").?.path);
+    try t.expect(findLocation("time 12:30:45 done") == null);
+    try t.expect(findLocation("C:\\x\\y") == null);
+}
+
 /// 一条诊断（error / warning；note 和“被引用”在 notes 里）
 pub const Diag = struct {
     file: []const u8,

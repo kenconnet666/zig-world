@@ -39,5 +39,5 @@ fn fill(s: *State, gpa: std.mem.Allocator) void {
 pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), .{});
     if (s.arena == null) fill(s, g.core.gpa);
-    g.logView("渲染日志", &s.view, s.lines.items, .{ .height_px = 320, .follow = false });
+    _ = g.logView("渲染日志", &s.view, s.lines.items, .{ .height_px = 320, .follow = false });
 }

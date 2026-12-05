@@ -95,7 +95,9 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
     快捷键表加了主键盘的符号键（`/ \ - = , . ; ' \` [ ]`，按物理键位）。
   - 问题来源：`Registry.addProblems`，Zig 插件把 ZLS 的诊断登记上（agent 的 ide_diagnostics 用）。
   - 没跟的：ZLS / 工具链下载和设置页（只做这台机器）、direnv、新建项目向导、字符串里的语言注入。以后可以做：
-    项目树里的标准库和 build.zig.zon 依赖（External Libraries）、输出里的 `路径:行:列` 变链接、字符串引号 / 多行互换的意图动作。
+    项目树里的标准库和 build.zig.zon 依赖（External Libraries）、字符串引号 / 多行互换的意图动作。
+  - 运行 / 调试输出里双击（或 Enter）带 `路径:行:列` 的行跳过去（同 ZigBrains 的 ZigSourceFileFilter；
+    `zig_toolchain.diagnostics.findLocation` 认编译错误、栈回溯、测试失败的位置，kit.log_view 的返回值加了 activated）。
 - [x] 项目树（tools/ide/explorer.zig）换成组件库的树：展开箭头、缩进参考线（kit.tree 的 guides，用户 2026-12-04 要求）、
   带颜色的文件类型图标、键盘导航；点一下选中，双击或 Enter 打开（同 IDEA）。
 - [x] 调试（自己定的做法，照 mat 的 src/debug 踩过的坑）：

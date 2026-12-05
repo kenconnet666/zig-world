@@ -10,7 +10,8 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const editor = @import("editor.zig");
 const text_mod = @import("text.zig");
-const build_task = @import("zig_toolchain").build_task;
+const toolchain = @import("zig_toolchain");
+const build_task = toolchain.build_task;
 const dap = @import("dap");
 const debug_mod = @import("debug.zig");
 const run_mod = @import("run.zig");
@@ -220,6 +221,15 @@ pub const State = struct {
         };
         const owned = s.gpa.dupe(u8, path) catch return;
         s.breakpoints.append(s.gpa, .{ .path = owned, .line = line }) catch s.gpa.free(owned);
+    }
+
+    /// 输出里的一行带着 `路径:行:列` 就打开那里（工作区里的路径换成相对的，和标签一致）
+    pub fn openLocation(s: *State, text: []const u8) void {
+        const loc = toolchain.diagnostics.findLocation(text) orelse return;
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const rel = text_mod.relativize(arena.allocator(), s.root, loc.path) catch loc.path;
+        s.reg.requestOpenAt(rel, .{ loc.line, @max(loc.col, 1) });
     }
 
     /// 这个文档的行号栏标记：断点和程序停在的行

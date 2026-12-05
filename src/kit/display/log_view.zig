@@ -3,7 +3,8 @@
 //!
 //!   var logs: kit.log_view.State = .{};          // 调用方保留：过滤结果、选区、跟随、工具栏的开关
 //!   defer logs.deinit(gpa);
-//!   g.logView("运行日志", &logs, lines.items, .{ .height_px = 480 });   // lines: []const kit.log_view.Line
+//!   const r = g.logView("运行日志", &logs, lines.items, .{ .height_px = 480 });   // lines: []const kit.log_view.Line
+//!   if (r.activated) |i| jumpTo(lines.items[i]);   // 双击一行
 //!
 //! - 行：行号（淡显、右对齐）、级别（等宽的英文缩写，按级别着色）、时间、来源、正文；等宽字体、字号 sm。
 //!   错误行浅红底、警告行浅黄底，正文跟着变色（同开发者工具的控制台）。
@@ -13,6 +14,7 @@
 //! - 选中：点一行选中，Shift+点击扩展；有焦点时 ↑↓ 移动（Shift 扩展）、PageUp / PageDown 翻页、Home / End、
 //!   Ctrl+A 全选（过滤后留下的行）、Ctrl+C 复制（每行“时间 级别 [来源] 正文”）、Esc 取消。
 //!   选区记的是原数组的下标范围：过滤变了还是那几行，复制只复制留下的。
+//! - 打开一行：双击（或有焦点时 Enter）在返回值的 activated 里（运行输出拿来跳到 `路径:行:列`）。
 //! - 折行（工具栏的开关或 wrap）：长行折成多行，列表按实际高度测量；不折时一行一格，超出的截断。
 //!
 //! 自己定的：按行选中而不是任意文字选区（内核还没有静态文字的选区，见 components.md 的 text.selectable；
@@ -292,7 +294,19 @@ fn levelColor(l: Level) ui.Color {
     };
 }
 
-pub fn logView(g: *Gui, label: []const u8, s: *State, lines: []const Line, o: Props) void {
+/// 这一帧的结果
+pub const Result = struct {
+    /// 双击的行（或有焦点时按 Enter 的当前行）在 lines 里的下标：调用方拿来跳到日志里写的位置（同 IDEA 控制台的链接）
+    activated: ?usize = null,
+};
+
+pub fn logView(g: *Gui, label: []const u8, s: *State, lines: []const Line, o: Props) Result {
+    var res: Result = .{};
+    build(g, label, s, lines, o, &res);
+    return res;
+}
+
+fn build(g: *Gui, label: []const u8, s: *State, lines: []const Line, o: Props, res: *Result) void {
     const m = g.resolve(@This(), o);
     const gpa = g.core.gpa;
     if (!s.started) {
@@ -353,6 +367,9 @@ pub fn logView(g: *Gui, label: []const u8, s: *State, lines: []const Line, o: Pr
     list.el.patchRoot(&.{ .input = .{ .focusable = .on }, .look = .{ .ring_place = .inset }, .states = .{ .focus = .{ .ring = .accent } } });
     s.list_id = list.el.id();
     keyboard(g, s, &list, lines, row_h);
+    if (g.input().focused == list.el.id() and g.input().enter) if (s.caret) |c| {
+        res.activated = c;
+    };
     if (s.to_bottom) {
         _ = list.scrollToIndex(count - 1, .end);
         s.to_bottom = false;
@@ -381,6 +398,7 @@ pub fn logView(g: *Gui, label: []const u8, s: *State, lines: []const Line, o: Pr
         _ = g.core.key(@as(u64, i) + 1);
         const line = el.childWith(.line, l.text, &d);
         defer line.close();
+        if (clicked != 0 and clicked == line.id() and g.input().click_count == 2) res.activated = i;
         if (clicked != 0 and clicked == line.id()) {
             if (g.input().shift and s.anchor != null) s.caret = i else {
                 s.anchor = i;
@@ -531,10 +549,27 @@ const TestData = struct {
     s: State = .{},
     lines: []const Line,
     o: Props = .{ .height_px = 220 },
+    activated: ?usize = null,
     fn build(g: *Gui, d: *@This()) void {
-        g.logView("运行日志", &d.s, d.lines, d.o);
+        d.activated = g.logView("运行日志", &d.s, d.lines, d.o).activated;
     }
 };
+
+test "日志查看器：双击一行报告它的下标（单击只选中）" {
+    const lines = try sampleLines(testing.allocator, 5);
+    defer testing.allocator.free(lines);
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: TestData = .{ .lines = lines };
+    defer d.s.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 900, .height = 400 });
+    for (0..3) |_| try h.frame();
+    try h.click(.{ .component = "log_view", .part = "line", .nth = 2 });
+    try testing.expectEqual(@as(?usize, null), d.activated);
+    try h.advance(1);
+    try h.doubleClick(.{ .component = "log_view", .part = "line", .nth = 2 });
+    try testing.expectEqual(@as(?usize, 2), d.activated);
+}
 
 test "日志查看器：十万行只建看得见的行、一开始停在底部；按级别过滤和搜索只扫一次，追加时只扫新行" {
     const lines = try sampleLines(testing.allocator, 100_000);

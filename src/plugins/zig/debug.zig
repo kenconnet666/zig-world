@@ -297,7 +297,7 @@ pub const Debug = struct {
         }
         switch (d.tab) {
             .debugger => d.drawDebugger(g),
-            .console => d.drawConsole(g),
+            .console => d.drawConsole(s, g),
         }
     }
 
@@ -373,7 +373,7 @@ pub const Debug = struct {
     }
 
     /// 控制台页：构建过程和程序输出（跟随最新）
-    fn drawConsole(d: *Debug, g: *kit.Gui) void {
+    fn drawConsole(d: *Debug, s: *State, g: *kit.Gui) void {
         const a = g.core.arena();
         var lines: std.ArrayList(kit.log_view.Line) = .empty;
         addLines(a, &lines, d.log.items, "ide");
@@ -383,7 +383,7 @@ pub const Debug = struct {
         {
             const body = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none } });
             defer body.end();
-            g.logView("调试输出", &d.console_lines, lines.items, .{ .toolbar = false, .line_numbers = false });
+            if (g.logView("调试输出", &d.console_lines, lines.items, .{ .toolbar = false, .line_numbers = false }).activated) |i| s.openLocation(lines.items[i].text);
         }
     }
 };

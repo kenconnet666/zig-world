@@ -318,7 +318,8 @@ pub const Run = struct {
         }
         const body = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none } });
         defer body.end();
-        g.logView("运行输出", &r.lines, lines.items, .{ .toolbar = false, .line_numbers = false });
+        // 双击带 `路径:行:列` 的行（编译错误、栈回溯、测试失败的位置）跳过去
+        if (g.logView("运行输出", &r.lines, lines.items, .{ .toolbar = false, .line_numbers = false }).activated) |i| s.openLocation(lines.items[i].text);
     }
 };
 

@@ -78,5 +78,5 @@ pub fn demo(g: *kit.Gui) void {
             if (s.arena) |*a| _ = a.reset(.retain_capacity);
         }
     }
-    g.logView("服务日志", &s.view, s.lines.items, .{ .height_px = 360 });
+    _ = g.logView("服务日志", &s.view, s.lines.items, .{ .height_px = 360 });
 }

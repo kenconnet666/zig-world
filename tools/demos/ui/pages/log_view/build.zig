@@ -22,5 +22,5 @@ const State = struct {
 
 pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), .{});
-    g.logView("构建输出", &s.view, &lines, .{ .height_px = 320, .wrap = true });
+    _ = g.logView("构建输出", &s.view, &lines, .{ .height_px = 320, .wrap = true });
 }
