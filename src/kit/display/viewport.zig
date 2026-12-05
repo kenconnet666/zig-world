@@ -74,7 +74,9 @@ const State = struct { last: ?[2]f32 = null };
 
 pub fn viewport(g: *Gui, label: []const u8, o: Props) Viewport {
     const m = g.resolve(@This(), o);
-    const el = g.open(@This(), label, &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
+    // 标签只用来算 id 和读屏：根节点不带文字（没有子节点的根会把文字画出来，叠在贴图上）
+    _ = g.key(label);
+    const el = g.open(@This(), "", &m, g.recipeParts(@TypeOf(recipe), &recipe, .{}));
     defer el.close();
     el.patchRoot(&.{ .a11y = .{ .label = label } });
     const r = el.response();
@@ -153,5 +155,6 @@ test "视口：报告物理像素尺寸；按住拖动报告移动（锁定时�
     d.tex = .{ .index = 5, .width = 320, .height = 180 };
     try h.frame();
     try t.expectEqual(@as(u32, 5), (try h.get(.{ .component = "viewport" })).node.props.raw.texture.?.index);
+    try t.expectEqualStrings("", (try h.get(.{ .component = "viewport" })).node.text);
     try t.expectEqual(@as(usize, 0), h.count(.{ .component = "viewport", .part = "placeholder" }));
 }

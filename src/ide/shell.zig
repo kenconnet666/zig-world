@@ -23,6 +23,16 @@ const builtin_commands = [_]kit.Command{
     .{ .id = "workbench.hide_tool_windows", .label = "隐藏所有工具窗口", .icon = &kit.lucide.panel_bottom, .hotkey = .parse("Ctrl+Shift+F12"), .group = "窗口", .in_inputs = true },
     .{ .id = "workbench.save", .label = "保存", .icon = &kit.lucide.save, .hotkey = .parse("Ctrl+S"), .group = "文件", .in_inputs = true },
     .{ .id = "workbench.close_editor", .label = "关闭标签页", .icon = &kit.lucide.x, .hotkey = .parse("Ctrl+F4"), .group = "窗口", .in_inputs = true },
+    // 标签页操作（同 IDEA 标签上的右键菜单）：命令表里的作用于当前标签，右键菜单作用于点的那个
+    .{ .id = "workbench.close_others", .label = "关闭其他标签页", .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.close_all", .label = "关闭所有标签页", .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.close_unmodified", .label = "关闭未修改标签页", .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.close_left", .label = "关闭左侧标签页", .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.close_right", .label = "关闭右侧标签页", .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.pin_tab", .label = "固定 / 取消固定标签页", .icon = &kit.lucide.pin, .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.reopen_closed", .label = "重新打开关闭的标签页", .icon = &kit.lucide.rotate_ccw, .hotkey = .parse("Ctrl+Shift+T"), .group = "窗口", .in_inputs = true },
+    .{ .id = "workbench.copy_path", .label = "复制路径", .icon = &kit.lucide.copy, .hotkey = .parse("Ctrl+Shift+C"), .group = "编辑", .in_inputs = false },
+    .{ .id = "workbench.copy_name", .label = "复制文件名", .group = "编辑", .in_inputs = true },
     // 导航（同 IDEA 的 Windows 默认键位）：后退 / 前进是 Ctrl+Alt+← / →（方向键不进快捷键表，外壳从编辑键里认）
     .{ .id = "workbench.recent", .label = "最近的文件", .icon = &kit.lucide.clock, .hotkey = .parse("Ctrl+E"), .group = "视图", .in_inputs = true },
     .{ .id = "workbench.goto_line", .label = "转到行:列…", .icon = &kit.lucide.corner_down_right, .hotkey = .parse("Ctrl+G"), .group = "导航", .in_inputs = true },
@@ -81,6 +91,8 @@ pub const Shell = struct {
     /// 转到行（Ctrl+G）：对话框开着、填的“行[:列]”
     goto_open: bool = false,
     goto_text: std.ArrayList(u8) = .empty,
+    /// 关掉的标签（新的在后）：「重新打开关闭的标签页」按原来的位置打开
+    closed_tabs: std.ArrayList(Spot) = .empty,
 
     pub const Spot = struct { path: []u8, line: u32, column: u32 };
     const recent_max = 30;
@@ -150,6 +162,70 @@ pub const Shell = struct {
         for (s.recent.items) |p| s.gpa.free(p);
         s.recent.deinit(s.gpa);
         s.goto_text.deinit(s.gpa);
+        for (s.closed_tabs.items) |sp| s.gpa.free(sp.path);
+        s.closed_tabs.deinit(s.gpa);
+    }
+
+    /// 标签页操作（右键菜单和命令表共用）
+    pub const TabOp = enum { close, close_others, close_all, close_unmodified, close_left, close_right, pin, copy_path, copy_name, reopen };
+
+    /// 对第 index 个标签做 op。批量关闭不关固定的和有改动的（自己定的：免得丢掉没存的修改）
+    pub fn tabOp(s: *Shell, reg: *Registry, core: *ui.Core, op: TabOp, index: usize) void {
+        if (op == .reopen) return s.reopenClosed(reg);
+        if (index >= s.docs.items.len) return;
+        switch (op) {
+            .close => return s.close(reg, index),
+            .pin => return s.togglePin(index),
+            .copy_path => return core.copyText(s.docs.items[index].path),
+            .copy_name => return core.copyText(std.Io.Dir.path.basename(s.docs.items[index].path)),
+            else => {},
+        }
+        // 批量关闭：记住目标和当前文档的指针身份（路径），关完按路径找回当前的
+        const target_path = s.docs.items[index].path;
+        const active_path = s.docs.items[s.active].path;
+        var keep_active = true;
+        var i = s.docs.items.len;
+        while (i > 0) {
+            i -= 1;
+            const d = &s.docs.items[i];
+            if (d.pinned or d.dirty) continue;
+            const is_target = d.path.ptr == target_path.ptr;
+            const go = switch (op) {
+                .close_others => !is_target,
+                .close_all, .close_unmodified => true,
+                .close_left => i < index,
+                .close_right => i > index,
+                else => unreachable,
+            };
+            if (!go) continue;
+            if (d.path.ptr == active_path.ptr) keep_active = false;
+            s.closeAt(reg, i);
+        }
+        // 当前文档还在就留在它上面，不在了就落到目标上（目标也关了就是最后一个）
+        const want = if (keep_active) active_path else target_path;
+        s.active = for (s.docs.items, 0..) |d, k| {
+            if (d.path.ptr == want.ptr) break k;
+        } else s.docs.items.len -| 1;
+    }
+
+    /// 固定 / 取消固定：固定的挪到已固定的后面，取消的挪到未固定的最前面（同 IDEA）
+    fn togglePin(s: *Shell, index: usize) void {
+        const active_path = s.docs.items[s.active].path;
+        var d = s.docs.orderedRemove(index);
+        d.pinned = !d.pinned;
+        var at: usize = 0;
+        while (at < s.docs.items.len and s.docs.items[at].pinned) at += 1;
+        s.docs.insertAssumeCapacity(at, d);
+        for (s.docs.items, 0..) |x, k| if (x.path.ptr == active_path.ptr) {
+            s.active = k;
+        };
+    }
+
+    /// 打开最近关掉的标签（按关时的行列）
+    fn reopenClosed(s: *Shell, reg: *Registry) void {
+        const sp = s.closed_tabs.pop() orelse return;
+        defer s.gpa.free(sp.path);
+        reg.requestOpenAt(sp.path, .{ sp.line, sp.column });
     }
 
     /// 后退 / 前进：从一边的历史取一个位置跳过去，现在的位置放进另一边
@@ -243,12 +319,23 @@ pub const Shell = struct {
         slot.* = if (on) null else v.id;
     }
 
-    /// 关掉一个文档（编辑器已经卸掉时只丢标签）
+    /// 关掉一个文档（编辑器已经卸掉时只丢标签）；当前标签在它右边时跟着左移，仍是同一个文档
     pub fn close(s: *Shell, reg: *Registry, index: usize) void {
+        s.closeAt(reg, index);
+        if (index < s.active) s.active -= 1;
+        if (s.active >= s.docs.items.len and s.active > 0) s.active = s.docs.items.len - 1;
+    }
+
+    /// 关掉、记进「关掉的标签」（路径的所有权交过去，最多留 30 个）；不动 active
+    fn closeAt(s: *Shell, reg: *Registry, index: usize) void {
         const d = s.docs.orderedRemove(index);
         if (reg.editor(d.editor)) |e| e.close(e.ctx, s.gpa, d.state);
-        s.gpa.free(d.path);
-        if (s.active >= s.docs.items.len and s.active > 0) s.active = s.docs.items.len - 1;
+        // 路径是外壳 open 时复制的（Document 里存成 const）
+        s.closed_tabs.append(s.gpa, .{ .path = @constCast(d.path), .line = d.line, .column = d.column }) catch {
+            s.gpa.free(d.path);
+            return;
+        };
+        if (s.closed_tabs.items.len > recent_max) s.gpa.free(s.closed_tabs.orderedRemove(0).path);
     }
 };
 
@@ -295,7 +382,19 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         .in_inputs = true,
     });
     list.appendSliceAssumeCapacity(&builtin_commands);
-    const cmds = g.commands(list.items, .{ .key = 0x1DE_5E11, .disabled = if (s.docs.items.len == 0) &.{ "workbench.close_editor", "workbench.save" } else &.{} });
+    // 没有文档时标签页操作不可用；没关过标签时「重新打开」不可用
+    const no_docs = [_][]const u8{ "workbench.close_editor", "workbench.save", "workbench.close_others", "workbench.close_all", "workbench.close_unmodified", "workbench.close_left", "workbench.close_right", "workbench.pin_tab", "workbench.copy_path", "workbench.copy_name" };
+    const disabled: []const []const u8 = if (s.docs.items.len == 0)
+        (if (s.closed_tabs.items.len == 0) &(no_docs ++ [_][]const u8{"workbench.reopen_closed"}) else &no_docs)
+    else if (s.closed_tabs.items.len == 0) &.{"workbench.reopen_closed"} else &.{};
+    const cmds = g.commands(list.items, .{ .key = 0x1DE_5E11, .disabled = disabled });
+    inline for (.{
+        .{ "workbench.close_others", .close_others },   .{ "workbench.close_all", .close_all },
+        .{ "workbench.close_unmodified", .close_unmodified }, .{ "workbench.close_left", .close_left },
+        .{ "workbench.close_right", .close_right },     .{ "workbench.pin_tab", .pin },
+        .{ "workbench.copy_path", .copy_path },         .{ "workbench.copy_name", .copy_name },
+        .{ "workbench.reopen_closed", .reopen },
+    }) |c| if (cmds.ran(c[0])) s.tabOp(reg, &g.core, c[1], s.active);
     for (reg.commands.items) |c| if (cmds.ran(c.command.id)) c.run.call({});
     for (reg.views.items) |*v| if (v.hotkey != null and cmds.ran(g.core.fmt(view_command_prefix ++ "{s}", .{v.id}))) s.toggle(v);
     if (cmds.ran("workbench.palette")) s.palette = true;
@@ -554,6 +653,8 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         return;
     }
     var closed: ?usize = null;
+    // 每个标签的节点 id（标签组件建完后在外面挂右键菜单）
+    const tab_ids = g.core.arena().alloc(u64, s.docs.items.len) catch @panic("OOM");
     {
         // 面板的最小高度默认是内容高（同 CSS 的 min-height: auto）：不改的话编辑器被撑成全文高、再被外层裁掉，滚不动
         var t = g.tabs(usize, &s.active, .{ .label = "编辑器", .layout = .{ .grow = .on, .min_height = .none, .gap = .none }, .parts = &.{ .panel = .{ .layout = .{ .min_height = .none } } } });
@@ -561,7 +662,9 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         for (s.docs.items, 0..) |d, i| {
             _ = g.core.key(std.hash.Wyhash.hash(0, d.path));
             const icon = file_icon.of(std.Io.Dir.path.basename(d.path));
-            _ = t.tab(if (d.dirty) g.core.fmt("● {s}", .{d.title}) else d.title, i, .{ .closable = true, .icon = icon.vector, .icon_color = icon.color });
+            // 固定的标签没有关闭按钮（同 IDEA），标题前加图钉
+            const title = if (d.pinned) g.core.fmt("📌 {s}", .{d.title}) else d.title;
+            tab_ids[i] = t.tab(if (d.dirty) g.core.fmt("● {s}", .{title}) else title, i, .{ .closable = !d.pinned, .icon = icon.vector, .icon_color = icon.color }).id;
         }
         if (t.panel(s.active)) |p| {
             defer p.end();
@@ -582,6 +685,34 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         closed = t.closed;
     }
     if (closed) |i| if (i < s.docs.items.len) s.close(reg, i);
+    // 标签上的右键菜单（同 IDEA）：点哪一项，对右键的那个标签做
+    var op: ?struct { Shell.TabOp, usize } = null;
+    for (tab_ids, 0..) |id, i| if (i < s.docs.items.len) if (g.contextMenu(id, .{})) |m| {
+        defer m.end();
+        const d = s.docs.items[i];
+        const n = s.docs.items.len;
+        const Item = struct { []const u8, Shell.TabOp, ?[]const u8, bool };
+        const groups = [_][]const Item{
+            &.{
+                .{ "关闭", .close, "Ctrl+F4", true },
+                .{ "关闭其他标签页", .close_others, null, n > 1 },
+                .{ "关闭所有标签页", .close_all, null, true },
+                .{ "关闭未修改标签页", .close_unmodified, null, true },
+                .{ "关闭左侧标签页", .close_left, null, i > 0 },
+                .{ "关闭右侧标签页", .close_right, null, i + 1 < n },
+            },
+            &.{.{ if (d.pinned) "取消固定标签页" else "固定标签页", .pin, null, true }},
+            &.{ .{ "复制路径", .copy_path, "Ctrl+Shift+C", true }, .{ "复制文件名", .copy_name, null, true } },
+            &.{.{ "重新打开关闭的标签页", .reopen, "Ctrl+Shift+T", s.closed_tabs.items.len > 0 }},
+        };
+        for (groups, 0..) |items, gi| {
+            if (gi > 0) m.separator();
+            for (items) |it| if (m.item(it[0], .{ .shortcut = it[2], .disabled = !it[3] })) {
+                op = .{ it[1], i };
+            };
+        }
+    };
+    if (op) |o| s.tabOp(reg, &g.core, o[0], o[1]);
 }
 
 /// 状态栏：左边、右边的项各按优先级从大到小往里排

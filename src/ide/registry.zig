@@ -87,6 +87,8 @@ pub const Document = struct {
     column: u32 = 1,
     /// 外部库里的文件（Registry.inLibrary，跳到定义进了标准库 / 依赖）：编辑器只读，能选、复制、继续跳
     readonly: bool = false,
+    /// 固定的标签（同 IDEA）：排在前面、没有关闭按钮，「关闭其他 / 所有」不关它
+    pinned: bool = false,
     /// 文件是 CRLF 换行的：编辑器里一律是 LF（同 IDEA：打开时换掉，存盘、交给 agent 时换回去），
     /// 编辑器只管 \n，不用处处提防行尾的 \r
     crlf: bool = false,

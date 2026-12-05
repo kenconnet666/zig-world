@@ -310,6 +310,83 @@ test "IDE 外壳：工具窗口条开关左侧和底部窗口、Alt+数字；登
     try h.frame();
 }
 
+test "IDE 外壳：标签右键菜单——关闭其他 / 左侧 / 右侧 / 未修改、固定的和有改动的不被批量关、固定的排前面、重新打开关闭的" {
+    const gpa = testing.allocator;
+    var reg: Registry = .init(gpa);
+    defer reg.deinit();
+    var scope: Scope = .init(gpa, "test");
+    defer scope.deinit();
+    const Plain = struct {
+        fn open(_: *anyopaque, _: std.mem.Allocator, _: []const u8, _: []const u8) anyerror!*anyopaque {
+            return @ptrFromInt(0x10);
+        }
+        fn draw(_: *anyopaque, _: *kit.Gui, _: *Document) void {}
+        fn close(_: *anyopaque, _: std.mem.Allocator, _: *anyopaque) void {}
+    };
+    var dummy: u8 = 0;
+    try reg.addEditor(&scope, .{ .id = "text", .ctx = &dummy, .open = Plain.open, .draw = Plain.draw, .close = Plain.close });
+    const D = struct {
+        reg: *Registry,
+        shell: Shell,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            shell(g, d.reg, &d.shell);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .reg = &reg, .shell = .{ .gpa = gpa } };
+    defer d.shell.deinit(&reg);
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 1200, .height = 700 });
+    for ([_][]const u8{ "a.txt", "b.txt", "c.txt", "d.txt", "e.txt" }) |p| try d.shell.open(&reg, p, "");
+    const titles = struct {
+        fn of(s: *const Shell, buf: []u8) []const u8 {
+            var w: std.Io.Writer = .fixed(buf);
+            for (s.docs.items) |x| w.writeAll(x.title[0..1]) catch {};
+            return w.buffered();
+        }
+    }.of;
+    var buf: [16]u8 = undefined;
+    try h.frame();
+    // c 上右键：关闭右侧 → a b c
+    try h.rightClick(.{ .role = .tab, .text = "c.txt" });
+    try h.frame();
+    try h.click(.{ .role = .menuitem, .text = "关闭右侧标签页" });
+    try h.frame();
+    try testing.expectEqualStrings("abc", titles(&d.shell, &buf));
+    // 固定 c：排到最前面、没有关闭按钮；b 有改动
+    try h.rightClick(.{ .role = .tab, .text = "c.txt" });
+    try h.frame();
+    try h.click(.{ .role = .menuitem, .text = "固定标签页" });
+    try h.frame();
+    try testing.expectEqualStrings("cab", titles(&d.shell, &buf));
+    d.shell.docs.items[2].dirty = true;
+    try h.frame();
+    // a 上「关闭其他」：c 固定、b 有改动，都留着
+    try h.rightClick(.{ .role = .tab, .text = "a.txt" });
+    try h.frame();
+    try h.click(.{ .role = .menuitem, .text = "关闭其他标签页" });
+    try h.frame();
+    try testing.expectEqualStrings("cab", titles(&d.shell, &buf));
+    // 「关闭未修改」：只关 a
+    d.shell.tabOp(&reg, &g.core, .close_unmodified, 0);
+    try testing.expectEqualStrings("cb", titles(&d.shell, &buf));
+    // 重新打开关闭的：a 回来（宿主读文件，这里只看请求）
+    d.shell.tabOp(&reg, &g.core, .reopen, 0);
+    const req = reg.takeOpenRequests();
+    defer {
+        for (req) |r| gpa.free(r.path);
+        gpa.free(req);
+    }
+    try testing.expectEqual(@as(usize, 1), req.len);
+    try testing.expectEqualStrings("a.txt", req[0].path);
+    // 关掉当前标签左边的：当前的还是同一个文档
+    try d.shell.open(&reg, "z.txt", "");
+    d.shell.active = 2;
+    d.shell.close(&reg, 1);
+    try testing.expectEqualStrings("z.txt", d.shell.docs.items[d.shell.active].title);
+    scope.close();
+}
+
 test "IDE 外壳：切换主题的面板列出默认和主题包里的，选中就换上、这一帧 theme_changed；换回默认；不认得的名字报错" {
     const gpa = testing.allocator;
     var reg: Registry = .init(gpa);
