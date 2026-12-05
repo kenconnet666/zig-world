@@ -305,11 +305,11 @@ pub fn BSplineSurface(comptime P: type) type {
             const n = c[0].points().len;
             const m = c[3].points().len;
             try cp.appendSlice(gpa, c[3].points());
-            for (1..n - 1) |i| {
+            for (1..@max(n, 2) - 1) |i| {
                 const u = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
                 const p0 = c[2].points()[i] + mulS(c[0].points()[i] - c[2].points()[i], u);
                 try cp.append(gpa, c[0].points()[i]);
-                for (1..m - 1) |j| {
+                for (1..@max(m, 2) - 1) |j| {
                     const v = @as(f64, @floatFromInt(j)) / @as(f64, @floatFromInt(m));
                     const p1 = c[1].points()[j] + mulS(c[3].points()[j] - c[1].points()[j], v);
                     try cp.append(gpa, p0 + divS(p1 - p0, 2));

@@ -75,7 +75,7 @@ pub const KnotVec = struct {
 
     /// 拷一份已排好序的节点（没排好报 `NotSortedVector`）
     pub fn fromSlice(gpa: Allocator, values: []const f64) Error!KnotVec {
-        for (1..values.len) |i| if (values[i - 1] > values[i]) return error.NotSortedVector;
+        for (1..@max(values.len, 1)) |i| if (values[i - 1] > values[i]) return error.NotSortedVector;
         var k: KnotVec = .{};
         try k.knots.appendSlice(gpa, values);
         return k;
@@ -92,7 +92,7 @@ pub const KnotVec = struct {
     /// 从「不重复的节点 + 重数」构造
     pub fn fromSingleMulti(gpa: Allocator, knots: []const f64, mults: []const usize) Error!KnotVec {
         if (knots.len != mults.len) return error.DifferentLength;
-        for (1..knots.len) |i| if (knots[i - 1] > knots[i]) return error.NotSortedVector;
+        for (1..@max(knots.len, 1)) |i| if (knots[i - 1] > knots[i]) return error.NotSortedVector;
         var k: KnotVec = .{};
         errdefer k.deinit(gpa);
         for (knots, mults) |x, m| try k.knots.appendNTimes(gpa, x, m);

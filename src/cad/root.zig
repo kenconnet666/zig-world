@@ -1,7 +1,9 @@
 //! cad：B-rep 内核（truck 的 Zig 移植，用户 2026-12-05 定）：精确几何、拓扑、建模、布尔、网格化、STEP。
 //! 方案见 docs/design/cad.md；只依赖 core，不知道界面和显卡。
 pub const geom = @import("geom/root.zig");
+pub const topo = @import("topo/root.zig");
 
 test {
     _ = geom;
+    _ = topo;
 }

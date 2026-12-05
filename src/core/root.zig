@@ -9,6 +9,7 @@ const handle_mod = @import("mem/handle.zig");
 pub const handle = handle_mod;
 pub const Handle = handle_mod.Handle;
 pub const Pool = handle_mod.Pool;
+pub const TaggedPool = handle_mod.TaggedPool;
 
 pub const FrameArena = @import("mem/arena.zig").FrameArena;
 /// 记账的分配器（次数、现存、峰值）：基准和浸泡测试看堆用

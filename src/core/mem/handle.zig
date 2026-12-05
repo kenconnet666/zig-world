@@ -32,9 +32,14 @@ pub fn Handle(comptime Tag: type) type {
 }
 
 pub fn Pool(comptime T: type) type {
+    return TaggedPool(T, T);
+}
+
+/// 句柄类型由 Tag 定、和值的类型无关的池：值类型带泛型参数（如 CAD 拓扑的 `EdgeRecord(Curve)`）但句柄要通用时用。
+pub fn TaggedPool(comptime T: type, comptime Tag: type) type {
     return struct {
         const Self = @This();
-        pub const Id = Handle(T);
+        pub const Id = Handle(Tag);
 
         values: std.ArrayList(T) = .empty,
         generations: std.ArrayList(u32) = .empty,
@@ -180,6 +185,17 @@ test "句柄：不同池的句柄是不同类型" {
     const Texture = struct { b: u8 };
     try testing.expect(Handle(Mesh) != Handle(Texture));
     try testing.expectEqual(8, @sizeOf(Handle(Mesh)));
+}
+
+test "句柄：带标签的池，句柄类型和值类型无关" {
+    const EdgeTag = struct {};
+    var a: TaggedPool(struct { x: u8 }, EdgeTag) = .empty;
+    defer a.deinit(testing.allocator);
+    var b: TaggedPool(struct { y: f64 }, EdgeTag) = .empty;
+    defer b.deinit(testing.allocator);
+    try testing.expect(@TypeOf(a).Id == @TypeOf(b).Id);
+    const h = try a.add(testing.allocator, .{ .x = 3 });
+    try testing.expectEqual(3, a.get(h).?.x);
 }
 
 test "句柄：代数用到头的槽位退役" {
