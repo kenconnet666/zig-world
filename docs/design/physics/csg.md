@@ -70,7 +70,7 @@ src/physics/csg/
   polygon.zig         多边形三角化（凸快速路径 + 耳切法）
   subdivision.zig     细分（球用）
   constructors.zig    构造：四面体、立方体、圆柱 / 圆锥、球、拉伸、旋转体；默认段数
-  linalg.zig          双精度向量、矩阵、包围盒、投影、CCW
+  common.zig          容差、轴对齐投影、CCW（向量、矩阵、包围盒用 core.math 的 Vec3d / Mat3x4d / Aabbd，2026-12-05 统一）
   trig.zig            确定性的三角函数
   boolean3.zig        布尔的相交核、缠绕数；射线
   boolean_result.zig  布尔结果组装、属性

@@ -2,7 +2,6 @@
 //!（当时和 C++ 版逐位一致，见 docs/design/physics/navigation.md），之后改了算法、结果一变就会失败。
 //! 有意改变结果时（修上游的问题等）重算：失败时会打印实际值，确认改动是对的再抄进 `expected`，原因写进提交说明。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const dt = @import("../detour/root.zig");
 const dc = @import("../crowd/root.zig");
 const tc = @import("../tile_cache/root.zig");
@@ -10,7 +9,8 @@ const pipeline = @import("../pipeline.zig");
 const util = @import("testutil.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const V3 = dt.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 
 const Snapshot = struct {
     /// 32 格瓦片建出的全部瓦片数据（连好之后）
@@ -26,14 +26,17 @@ const Snapshot = struct {
 /// 最早的一组是 2026-12-01 删对照层前算的（各部分当时都和 C++ 版逐位一致）；同日 BV 树少一个节点（只变了 tiles）；
 /// 同日坐标换 f64（docs/design/precision.md），全部重算。换前换后比过：三个网格的多边形数、顶点数、300 对随机点的
 /// 寻路成功数都一样，路径总长相对差百万分之五（undulating 的随机点按面积累加选，精度变了选到的点对不同）；
-/// 接着网格数据版本 7 → 8、层头版本 1 → 2（版本号在整块散列的瓦片字节里，只变了 tiles 和 tile_cache）
+/// 接着网格数据版本 7 → 8、层头版本 1 → 2（版本号在整块散列的瓦片字节里，只变了 tiles 和 tile_cache）；
+/// 2026-12-05 向量运算统一到 core.math：单位化从「乘 1/|v|」换成「除以 |v|」（和网格布尔共用一个函数），只变了
+/// queries（射线的撞击法线）和 crowd（转向）。核对过：把单位化临时改回「乘 1/|v|」时四项都和原来的值一样，
+/// 所以别的替换都是逐位相同的，差别只有单位化最后一位的舍入
 const expected = [_]Snapshot{
-    .{ .tiles = 0x9685b36736937143, .queries = 0x4d4cca34cb500f78, .crowd = 0xa9385c98db5c4c44, .tile_cache = 0xb0dbca66a93fef71 }, // dungeon
-    .{ .tiles = 0x77bc21d7d13279db, .queries = 0x84f56bb6a1085cd5, .crowd = 0xb783d5c47f3ee1f0, .tile_cache = 0x15d74d432b130ec2 }, // nav_test
-    .{ .tiles = 0xe926d0431fd30ad0, .queries = 0xd521b6680fdfbeeb, .crowd = 0x5460ca69aa56e497, .tile_cache = 0x1b7532307be19b6f }, // undulating
+    .{ .tiles = 0x9685b36736937143, .queries = 0xe8997aaa2fcc84e3, .crowd = 0x33503b22749e1178, .tile_cache = 0xb0dbca66a93fef71 }, // dungeon
+    .{ .tiles = 0x77bc21d7d13279db, .queries = 0xd7bc0cb1e2e22d32, .crowd = 0x7b22e4348fb9f0bb, .tile_cache = 0x15d74d432b130ec2 }, // nav_test
+    .{ .tiles = 0xe926d0431fd30ad0, .queries = 0x46f990e6f041d1a3, .crowd = 0x27e6f9a878d31778, .tile_cache = 0x1b7532307be19b6f }, // undulating
 };
 
-/// 按值的字节累进哈希（数、数组、向量、它们的切片）。向量先转成数组：`@Vector(3, Real)` 按 4 个分量占地方，多出来的那个内容不定
+/// 按值的字节累进哈希（数、数组、向量、它们的切片）。向量先转成数组：`@Vector(3, f64)` 按 4 个分量占地方，多出来的那个内容不定
 const Hasher = struct {
     h: std.hash.Wyhash = .init(0),
 
@@ -72,7 +75,7 @@ fn hashQueries(gpa: Allocator, nav: *const dt.NavMesh) !u64 {
     const filter: dt.QueryFilter = .{};
     var rng: util.Lcg = .{ .state = 7 };
     var path: [256]dt.PolyRef = undefined;
-    var pts: [64]V3 = undefined;
+    var pts: [64]Vec3d = undefined;
     var flags: [64]u8 = undefined;
     var visited: [32]dt.PolyRef = undefined;
     for (0..100) |_| {
@@ -117,7 +120,7 @@ fn hashCrowd(gpa: Allocator, nav: *const dt.NavMesh) !u64 {
     for (0..48) |i| {
         const start = try q.findRandomPoint(&filter, &rng);
         const goal = try q.findRandomPoint(&filter, &rng);
-        const fi: Real = @floatFromInt(i % 3);
+        const fi: f64 = @floatFromInt(i % 3);
         const radius = 0.6 * (0.8 + 0.2 * fi);
         const idx = crowd.addAgent(start.pt, .{
             .radius = radius,

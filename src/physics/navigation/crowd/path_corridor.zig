@@ -2,12 +2,12 @@
 //! 定期用射线 / 局部搜索抄近路；拉直出前面的几个拐点给转向用（上游 dtPathCorridor）。
 //! 移植自 recastnavigation 9f4ce64 DetourCrowd/Include/DetourPathCorridor.h、Source/DetourPathCorridor.cpp（zlib）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const dt_query = @import("../detour/query.zig");
 const Allocator = std.mem.Allocator;
-const V3 = common.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const PolyRef = nm.PolyRef;
 const Query = dt_query.Query;
 const QueryFilter = dt_query.QueryFilter;
@@ -103,14 +103,14 @@ pub fn mergeCorridorStartShortcut(path: []PolyRef, npath: usize, visited: []cons
 }
 
 pub const Corners = struct {
-    verts: []V3,
+    verts: []Vec3d,
     flags: []u8,
     polys: []PolyRef,
 };
 
 pub const PathCorridor = struct {
-    pos: V3 = .{ 0, 0, 0 },
-    target: V3 = .{ 0, 0, 0 },
+    pos: Vec3d = .{ 0, 0, 0 },
+    target: Vec3d = .{ 0, 0, 0 },
     path: []PolyRef,
     npath: usize = 0,
 
@@ -124,7 +124,7 @@ pub const PathCorridor = struct {
     }
 
     /// 走廊只剩 ref 一个多边形，目标就是位置
-    pub fn reset(c: *PathCorridor, ref: PolyRef, pos: V3) void {
+    pub fn reset(c: *PathCorridor, ref: PolyRef, pos: Vec3d) void {
         c.pos = pos;
         c.target = pos;
         c.path[0] = ref;
@@ -157,14 +157,14 @@ pub const PathCorridor = struct {
     }
 
     /// next 从当前位置看得见（射线打得过去）时直接朝它走，走廊开头抄近路（上游 optimizePathVisibility）
-    pub fn optimizePathVisibility(c: *PathCorridor, next: V3, path_optimization_range: Real, query: *const Query, filter: *const QueryFilter) void {
+    pub fn optimizePathVisibility(c: *PathCorridor, next: Vec3d, path_optimization_range: f64, query: *const Query, filter: *const QueryFilter) void {
         var dist = common.vdist2D(c.pos, next);
         // 太近了不用
         if (dist < 0.01) return;
         // 稍微多打一点（瓦片网格的空地上更容易抄到近路）
         dist = @min(dist + 0.01, path_optimization_range);
-        const delta = common.vsub(next, c.pos);
-        const goal = common.vmad(c.pos, delta, path_optimization_range / dist);
+        const delta = (next - c.pos);
+        const goal = c.pos + math.scale(delta, path_optimization_range / dist);
         const max_res = 32;
         var res: [max_res]PolyRef = undefined;
         const hit = query.raycast(c.path[0], c.pos, goal, filter, 0, &res, 0) catch return;
@@ -186,7 +186,7 @@ pub const PathCorridor = struct {
     }
 
     /// 走廊推进到离网连接之后：refs 是 [离网连接前的多边形, 离网连接]，返回两个端点（上游 moveOverOffmeshConnection）
-    pub fn moveOverOffmeshConnection(c: *PathCorridor, off_mesh_con_ref: PolyRef, refs: *[2]PolyRef, query: *const Query) ?[2]V3 {
+    pub fn moveOverOffmeshConnection(c: *PathCorridor, off_mesh_con_ref: PolyRef, refs: *[2]PolyRef, query: *const Query) ?[2]Vec3d {
         var prev_ref: PolyRef = 0;
         var poly_ref = c.path[0];
         var npos: usize = 0;
@@ -207,7 +207,7 @@ pub const PathCorridor = struct {
     }
 
     /// 位置换成安全的位置（走廊开头的多边形也换掉）（上游 fixPathStart）
-    pub fn fixPathStart(c: *PathCorridor, safe_ref: PolyRef, safe_pos: V3) void {
+    pub fn fixPathStart(c: *PathCorridor, safe_ref: PolyRef, safe_pos: Vec3d) void {
         c.pos = safe_pos;
         if (c.npath < 3 and c.npath > 0) {
             c.path[2] = c.path[c.npath - 1];
@@ -221,7 +221,7 @@ pub const PathCorridor = struct {
     }
 
     /// 走廊里无效的多边形截掉；第一个就无效时换成安全的位置（上游 trimInvalidPath）
-    pub fn trimInvalidPath(c: *PathCorridor, safe_ref: PolyRef, safe_pos: V3, query: *const Query, filter: *const QueryFilter) void {
+    pub fn trimInvalidPath(c: *PathCorridor, safe_ref: PolyRef, safe_pos: Vec3d, query: *const Query, filter: *const QueryFilter) void {
         var n: usize = 0;
         while (n < c.npath and query.isValidPolyRef(c.path[n], filter)) n += 1;
         // 都有效
@@ -246,7 +246,7 @@ pub const PathCorridor = struct {
     }
 
     /// 位置沿网格表面移到 npos，走廊开头跟着调整（上游 movePosition）
-    pub fn movePosition(c: *PathCorridor, npos: V3, query: *Query, filter: *const QueryFilter) bool {
+    pub fn movePosition(c: *PathCorridor, npos: Vec3d, query: *Query, filter: *const QueryFilter) bool {
         const max_visited = 16;
         var visited: [max_visited]PolyRef = undefined;
         const r = query.moveAlongSurface(c.path[0], c.pos, npos, filter, &visited) catch return false;
@@ -259,7 +259,7 @@ pub const PathCorridor = struct {
     }
 
     /// 目标沿网格表面移到 npos，走廊末尾跟着调整（上游 moveTargetPosition）
-    pub fn moveTargetPosition(c: *PathCorridor, npos: V3, query: *Query, filter: *const QueryFilter) bool {
+    pub fn moveTargetPosition(c: *PathCorridor, npos: Vec3d, query: *Query, filter: *const QueryFilter) bool {
         const max_visited = 16;
         var visited: [max_visited]PolyRef = undefined;
         const r = query.moveAlongSurface(c.path[c.npath - 1], c.target, npos, filter, &visited) catch return false;
@@ -269,7 +269,7 @@ pub const PathCorridor = struct {
     }
 
     /// 换一条走廊和目标（目标在最后一个多边形里）
-    pub fn setCorridor(c: *PathCorridor, target: V3, path: []const PolyRef) void {
+    pub fn setCorridor(c: *PathCorridor, target: Vec3d, path: []const PolyRef) void {
         std.debug.assert(path.len > 0 and path.len <= c.path.len);
         c.target = target;
         @memcpy(c.path[0..path.len], path);

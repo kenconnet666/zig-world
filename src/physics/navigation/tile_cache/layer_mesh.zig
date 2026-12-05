@@ -8,7 +8,6 @@
 //!   去顶点时的缓冲区按需分配（上游定长 48 条边，超了就不去或报错；临时顶点数组按 3 个数开、按 4 个数写，会越界）。
 //! - 区域的邻居最多 16 个，满了不再加（上游不查，会越界）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const Allocator = std.mem.Allocator;
 const layer_mod = @import("layer.zig");
 const contour = @import("../recast/contour.zig");
@@ -302,22 +301,22 @@ fn walkContour(layer: *const Layer, x_in: i32, y_in: i32, cont: *TempContour) bo
     return true;
 }
 
-fn distancePtSeg(x: i32, z: i32, px: i32, pz: i32, qx: i32, qz: i32) Real {
-    const pqx: Real = @floatFromInt(qx - px);
-    const pqz: Real = @floatFromInt(qz - pz);
-    var dx: Real = @floatFromInt(x - px);
-    var dz: Real = @floatFromInt(z - pz);
+fn distancePtSeg(x: i32, z: i32, px: i32, pz: i32, qx: i32, qz: i32) f64 {
+    const pqx: f64 = @floatFromInt(qx - px);
+    const pqz: f64 = @floatFromInt(qz - pz);
+    var dx: f64 = @floatFromInt(x - px);
+    var dz: f64 = @floatFromInt(z - pz);
     const d = pqx * pqx + pqz * pqz;
     var t = pqx * dx + pqz * dz;
     if (d > 0) t /= d;
     t = std.math.clamp(t, 0, 1);
-    dx = @as(Real, @floatFromInt(px)) + t * pqx - @as(Real, @floatFromInt(x));
-    dz = @as(Real, @floatFromInt(pz)) + t * pqz - @as(Real, @floatFromInt(z));
+    dx = @as(f64, @floatFromInt(px)) + t * pqx - @as(f64, @floatFromInt(x));
+    dz = @as(f64, @floatFromInt(pz)) + t * pqz - @as(f64, @floatFromInt(z));
     return dx * dx + dz * dz;
 }
 
 /// 按最大偏差简化：邻居变化的点必留，再往偏差最大的地方加点（上游 simplifyContour）
-fn simplifyContour(cont: *TempContour, max_error: Real) void {
+fn simplifyContour(cont: *TempContour, max_error: f64) void {
     cont.npoly = 0;
     const n = cont.nverts;
     for (0..n) |i| {
@@ -365,7 +364,7 @@ fn simplifyContour(cont: *TempContour, max_error: Real) void {
         const bx: i32 = cont.verts[bi * 4];
         const bz: i32 = cont.verts[bi * 4 + 2];
         // 按字典序遍历这一段，反方向的段算出一样的偏差
-        var maxd: Real = 0;
+        var maxd: f64 = 0;
         var maxi: ?usize = null;
         var ci: usize = undefined;
         var cinc: usize = undefined;
@@ -448,7 +447,7 @@ pub fn freeContours(gpa: Allocator, conts: []Contour) void {
 
 /// 每个区域一个轮廓（下标是区域编号；走不出来的是空的）。顶点第四个数：低 4 位门口方向（0xf 不是门口），0x80 要去掉
 ///（上游 dtBuildTileCacheContours）。用 freeContours 释放
-pub fn buildContours(gpa: Allocator, layer: *const Layer, walkable_climb: i32, max_error: Real) Error![]Contour {
+pub fn buildContours(gpa: Allocator, layer: *const Layer, walkable_climb: i32, max_error: f64) Error![]Contour {
     const w: usize = layer.header.width;
     const h: usize = layer.header.height;
     const conts = try gpa.alloc(Contour, layer.reg_count);

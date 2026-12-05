@@ -3,10 +3,10 @@
 //!
 //! 和上游不同（自己定的）：位域拆成普通字段；节点池和队列显式传分配器、初始化会失败（上游用断言）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const common = @import("common.zig");
 const Allocator = std.mem.Allocator;
-const V3 = common.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const PolyRef = u32;
 
 pub const flag_open: u8 = 0x01;
@@ -22,11 +22,11 @@ pub const parent_bits = 24;
 pub const max_states_per_node = 4;
 
 pub const Node = struct {
-    pos: V3 = .{ 0, 0, 0 },
+    pos: Vec3d = .{ 0, 0, 0 },
     /// 从上一个节点到这里的代价
-    cost: Real = 0,
+    cost: f64 = 0,
     /// 到这里的总代价
-    total: Real = 0,
+    total: f64 = 0,
     /// 父节点序号（0 是没有，1 是第一个节点）
     pidx: u32 = 0,
     /// 附加状态（同一个多边形可以有几个不同状态的节点）
@@ -219,12 +219,12 @@ test "节点池和开放表：同一个多边形不同状态各一个节点，�
     try std.testing.expect(a != b);
     try std.testing.expectEqual(a, pool.getNode(7, 0).?);
     try std.testing.expectEqual(@as(u32, 1), pool.nodeIdx(a));
-    for ([_]Real{ 5, 1, 3, 2, 4 }, 0..) |t, i| {
+    for ([_]f64{ 5, 1, 3, 2, 4 }, 0..) |t, i| {
         const n = pool.getNode(@intCast(100 + i), 0).?;
         n.total = t;
         q.push(n);
     }
-    var last: Real = 0;
+    var last: f64 = 0;
     while (!q.empty()) {
         const n = q.pop();
         try std.testing.expect(n.total >= last);

@@ -9,14 +9,14 @@
 //! - 失败走 Zig 错误；障碍是带标签的联合。
 //! - `buildNavMeshTile` 的瓦片序号检查用 `>=`（上游 `>`，序号等于 maxTiles 时越界读）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const Allocator = std.mem.Allocator;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const builder = @import("../detour/builder.zig");
 const layer_mod = @import("layer.zig");
 const layer_mesh = @import("layer_mesh.zig");
-const V3 = common.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const LayerHeader = layer_mod.LayerHeader;
 const Layer = layer_mod.Layer;
 
@@ -31,16 +31,16 @@ const max_update = 64;
 pub const Error = Allocator.Error || nm.Error || layer_mod.Error || layer_mesh.Error || error{ TileExists, TooManyTiles, TooManyObstacles, TooManyRequests };
 
 pub const Params = struct {
-    orig: V3,
-    cs: Real,
-    ch: Real,
+    orig: Vec3d,
+    cs: f64,
+    ch: f64,
     /// 一个瓦片多少格
     width: i32,
     height: i32,
-    walkable_height: Real,
-    walkable_radius: Real,
-    walkable_climb: Real,
-    max_simplification_error: Real,
+    walkable_height: f64,
+    walkable_radius: f64,
+    walkable_climb: f64,
+    max_simplification_error: f64,
     max_tiles: usize,
     max_obstacles: usize,
 };
@@ -61,13 +61,13 @@ pub const CompressedTile = struct {
 pub const ObstacleState = enum(u8) { empty, processing, processed, removing };
 
 pub const Shape = union(enum) {
-    cylinder: struct { pos: V3, radius: Real, height: Real },
-    box: struct { bmin: V3, bmax: V3 },
+    cylinder: struct { pos: Vec3d, radius: f64, height: f64 },
+    box: struct { bmin: Vec3d, bmax: Vec3d },
     /// 绕 y 转的盒子；rot_aux 见 layer.orientedBoxRotAux
-    oriented_box: struct { center: V3, half_extents: V3, rot_aux: [2]Real },
+    oriented_box: struct { center: Vec3d, half_extents: Vec3d, rot_aux: [2]f64 },
 
     /// 包围盒（转过的盒子按外接圆算）
-    pub fn bounds(s: Shape) [2]V3 {
+    pub fn bounds(s: Shape) [2]Vec3d {
         return switch (s) {
             .cylinder => |c| .{ .{ c.pos[0] - c.radius, c.pos[1], c.pos[2] - c.radius }, .{ c.pos[0] + c.radius, c.pos[1] + c.height, c.pos[2] + c.radius } },
             .box => |b| .{ b.bmin, b.bmax },
@@ -316,21 +316,21 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         }
 
         /// 去掉边框后的瓦片包围盒
-        pub fn tightTileBounds(c: *const Self, h: *const LayerHeader) [2]V3 {
+        pub fn tightTileBounds(c: *const Self, h: *const LayerHeader) [2]Vec3d {
             const cs = c.params.cs;
             return .{
-                .{ h.bmin[0] + @as(Real, @floatFromInt(h.minx)) * cs, h.bmin[1], h.bmin[2] + @as(Real, @floatFromInt(h.miny)) * cs },
-                .{ h.bmin[0] + @as(Real, @floatFromInt(@as(i32, h.maxx) + 1)) * cs, h.bmax[1], h.bmin[2] + @as(Real, @floatFromInt(@as(i32, h.maxy) + 1)) * cs },
+                .{ h.bmin[0] + @as(f64, @floatFromInt(h.minx)) * cs, h.bmin[1], h.bmin[2] + @as(f64, @floatFromInt(h.miny)) * cs },
+                .{ h.bmin[0] + @as(f64, @floatFromInt(@as(i32, h.maxx) + 1)) * cs, h.bmax[1], h.bmin[2] + @as(f64, @floatFromInt(@as(i32, h.maxy) + 1)) * cs },
             };
         }
 
         /// 和包围盒相交的层
-        pub fn queryTiles(c: *const Self, bmin: V3, bmax: V3, out: []TileRef) usize {
+        pub fn queryTiles(c: *const Self, bmin: Vec3d, bmax: Vec3d, out: []TileRef) usize {
             const max_tiles = 32;
             var tiles: [max_tiles]TileRef = undefined;
             var n: usize = 0;
-            const tw = @as(Real, @floatFromInt(c.params.width)) * c.params.cs;
-            const th = @as(Real, @floatFromInt(c.params.height)) * c.params.cs;
+            const tw = @as(f64, @floatFromInt(c.params.width)) * c.params.cs;
+            const th = @as(f64, @floatFromInt(c.params.height)) * c.params.cs;
             const tx0: i32 = @intFromFloat(@floor((bmin[0] - c.params.orig[0]) / tw));
             const tx1: i32 = @intFromFloat(@floor((bmax[0] - c.params.orig[0]) / tw));
             const ty0: i32 = @intFromFloat(@floor((bmin[2] - c.params.orig[2]) / th));
@@ -367,16 +367,16 @@ pub fn TileCache(comptime Compressor: type, comptime MeshProcess: type) type {
         }
 
         /// 圆柱障碍（pos 是底面中心）；下一次 update 起生效
-        pub fn addObstacle(c: *Self, pos: V3, radius: Real, height: Real) Error!ObstacleRef {
+        pub fn addObstacle(c: *Self, pos: Vec3d, radius: f64, height: f64) Error!ObstacleRef {
             return c.addObstacleShape(.{ .cylinder = .{ .pos = pos, .radius = radius, .height = height } });
         }
 
-        pub fn addBoxObstacle(c: *Self, bmin: V3, bmax: V3) Error!ObstacleRef {
+        pub fn addBoxObstacle(c: *Self, bmin: Vec3d, bmax: Vec3d) Error!ObstacleRef {
             return c.addObstacleShape(.{ .box = .{ .bmin = bmin, .bmax = bmax } });
         }
 
         /// 绕 y 转 y_radians 的盒子
-        pub fn addOrientedBoxObstacle(c: *Self, center: V3, half_extents: V3, y_radians: Real) Error!ObstacleRef {
+        pub fn addOrientedBoxObstacle(c: *Self, center: Vec3d, half_extents: Vec3d, y_radians: f64) Error!ObstacleRef {
             return c.addObstacleShape(.{ .oriented_box = .{ .center = center, .half_extents = half_extents, .rot_aux = layer_mod.orientedBoxRotAux(y_radians) } });
         }
 

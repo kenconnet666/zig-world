@@ -2,8 +2,8 @@
 //! 去掉瓦片边上多余的顶点，算多边形之间的邻接；还有合并多个网格、复制网格。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastMesh.cpp（zlib）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
-const V3 = hf_mod.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const hf_mod = @import("heightfield.zig");
 const contour = @import("contour.zig");
 const Allocator = std.mem.Allocator;
@@ -28,12 +28,12 @@ pub const PolyMesh = struct {
     npolys: usize = 0,
     maxpolys: usize = 0,
     nvp: usize = 0,
-    bmin: V3 = .{ 0, 0, 0 },
-    bmax: V3 = .{ 0, 0, 0 },
-    cs: Real = 0,
-    ch: Real = 0,
+    bmin: Vec3d = .{ 0, 0, 0 },
+    bmax: Vec3d = .{ 0, 0, 0 },
+    cs: f64 = 0,
+    ch: f64 = 0,
     border_size: i32 = 0,
-    max_edge_error: Real = 0,
+    max_edge_error: f64 = 0,
 
     pub fn deinit(m: *PolyMesh, gpa: Allocator) void {
         gpa.free(m.verts);

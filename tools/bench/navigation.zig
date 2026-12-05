@@ -8,8 +8,7 @@ const dt = nav.detour;
 const dc = nav.crowd;
 const tc = nav.tile_cache;
 const util = nav.testing;
-const V3 = dt.V3;
-const Real = nav.Real;
+const Vec3d = core.math.Vec3d;
 
 const runs = 5;
 const gpa = std.heap.c_allocator;
@@ -38,7 +37,7 @@ fn setup() !void {
     for (query_nav.tiles) |*t| {
         if (t.header == null) continue;
         bytes += t.data.len;
-        coord_bytes += (t.verts.len + t.detail_verts.len) * @sizeOf(Real);
+        coord_bytes += (t.verts.len + t.detail_verts.len) * @sizeOf(f64);
     }
     std.debug.print("nav_test 的瓦片数据 {d} KB（其中顶点和细节顶点 {d} KB）\n", .{ bytes / 1024, coord_bytes / 1024 });
 }
@@ -68,7 +67,7 @@ fn paths() !usize {
     defer q.deinit();
     const filter: dt.QueryFilter = .{};
     var path: [256]dt.PolyRef = undefined;
-    var pts: [256]V3 = undefined;
+    var pts: [256]Vec3d = undefined;
     var total: usize = 0;
     for (&pairs) |p| {
         const r = q.findPath(p[0].ref, p[1].ref, p[0].pt, p[1].pt, &filter, &path) catch continue;
@@ -81,7 +80,7 @@ fn crowd() !usize {
     var cr = try dc.Crowd.init(gpa, crowd_starts.len, 0.72, &query_nav);
     defer cr.deinit();
     for (&crowd_starts, 0..) |s, i| {
-        const fi: Real = @floatFromInt(i % 3);
+        const fi: f64 = @floatFromInt(i % 3);
         const radius = 0.6 * (0.8 + 0.2 * fi);
         const idx = cr.addAgent(s[0].pt, .{
             .radius = radius,

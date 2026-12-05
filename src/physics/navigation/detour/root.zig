@@ -5,7 +5,6 @@ const nav_mesh = @import("nav_mesh.zig");
 const builder = @import("builder.zig");
 const query = @import("query.zig");
 
-pub const V3 = common.V3;
 pub const PolyRef = nav_mesh.PolyRef;
 pub const TileRef = nav_mesh.TileRef;
 pub const Poly = nav_mesh.Poly;

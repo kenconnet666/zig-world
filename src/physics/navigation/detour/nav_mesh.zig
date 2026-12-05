@@ -7,10 +7,10 @@
 //! 和上游不同（自己定的）：失败走 Zig 错误（没有空瓦片位叫 OutOfTiles，上游叫 DT_OUT_OF_MEMORY）；
 //! 网格自己持有分配器，`owns_data` 的瓦片数据由它释放（上游 DT_TILE_FREE_DATA）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const common = @import("common.zig");
 const Allocator = std.mem.Allocator;
-const V3 = common.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const vert = common.vert;
 
 pub const PolyRef = u32;
@@ -91,8 +91,8 @@ pub const BVNode = extern struct {
 /// 离网连接（上游 dtOffMeshConnection）
 pub const OffMeshConnection = extern struct {
     /// 两个端点 [ax ay az bx by bz]
-    pos: [6]Real,
-    rad: Real,
+    pos: [6]f64,
+    rad: f64,
     /// 瓦片里对应的多边形
     poly: u16,
     flags: u8,
@@ -118,12 +118,12 @@ pub const MeshHeader = extern struct {
     bv_node_count: i32,
     off_mesh_con_count: i32,
     off_mesh_base: i32,
-    walkable_height: Real,
-    walkable_radius: Real,
-    walkable_climb: Real,
-    bmin: [3]Real,
-    bmax: [3]Real,
-    bv_quant_factor: Real,
+    walkable_height: f64,
+    walkable_radius: f64,
+    walkable_climb: f64,
+    bmin: [3]f64,
+    bmax: [3]f64,
+    bv_quant_factor: f64,
 };
 
 /// 瓦片数据里各段的字节数（建数据和加载都用）
@@ -146,11 +146,11 @@ pub const DataLayout = struct {
         }.f;
         return .{
             .header = common.align8(@sizeOf(MeshHeader)),
-            .verts = common.align8(@sizeOf(Real) * 3 * n(h.vert_count)),
+            .verts = common.align8(@sizeOf(f64) * 3 * n(h.vert_count)),
             .polys = common.align8(@sizeOf(Poly) * n(h.poly_count)),
             .links = common.align8(@sizeOf(Link) * n(h.max_link_count)),
             .detail_meshes = common.align8(@sizeOf(PolyDetail) * n(h.detail_mesh_count)),
-            .detail_verts = common.align8(@sizeOf(Real) * 3 * n(h.detail_vert_count)),
+            .detail_verts = common.align8(@sizeOf(f64) * 3 * n(h.detail_vert_count)),
             .detail_tris = common.align8(4 * n(h.detail_tri_count)),
             .bv_tree = common.align8(@sizeOf(BVNode) * n(h.bv_node_count)),
             .off_mesh_cons = common.align8(@sizeOf(OffMeshConnection) * n(h.off_mesh_con_count)),
@@ -169,10 +169,10 @@ pub const MeshTile = struct {
     links_free_list: u32 = 0,
     header: ?*MeshHeader = null,
     polys: []Poly = &.{},
-    verts: []Real = &.{},
+    verts: []f64 = &.{},
     links: []Link = &.{},
     detail_meshes: []PolyDetail = &.{},
-    detail_verts: []Real = &.{},
+    detail_verts: []f64 = &.{},
     /// 每个三角形 4 字节：3 个顶点和边标志（每条边 2 位）
     detail_tris: []u8 = &.{},
     /// 没有 BV 树时为空
@@ -189,12 +189,12 @@ pub const MeshTile = struct {
     }
 
     /// 多边形的第 i 个顶点
-    pub fn polyVert(t: *const MeshTile, p: *const Poly, i: usize) V3 {
+    pub fn polyVert(t: *const MeshTile, p: *const Poly, i: usize) Vec3d {
         return vert(t.verts, p.verts[i]);
     }
 
     /// 细节三角形的顶点：前 vert_count 个是多边形的顶点，之后是细节顶点
-    pub fn detailVert(t: *const MeshTile, p: *const Poly, pd: *const PolyDetail, k: u8) V3 {
+    pub fn detailVert(t: *const MeshTile, p: *const Poly, pd: *const PolyDetail, k: u8) Vec3d {
         if (k < p.vert_count) return vert(t.verts, p.verts[k]);
         return vert(t.detail_verts, pd.vert_base + (k - p.vert_count));
     }
@@ -207,16 +207,16 @@ pub fn detailTriEdgeFlags(tri_flags: u8, edge: u32) u8 {
 
 /// 多瓦片导航网格的参数（上游 dtNavMeshParams）
 pub const Params = struct {
-    orig: V3,
-    tile_width: Real,
-    tile_height: Real,
+    orig: Vec3d,
+    tile_width: f64,
+    tile_height: f64,
     max_tiles: u32,
     max_polys: u32,
 };
 
 pub const Error = Allocator.Error || error{ WrongMagic, WrongVersion, InvalidParam, AlreadyOccupied, OutOfTiles, BufferTooSmall };
 
-fn overlapSlabs(amin: [2]Real, amax: [2]Real, bmin: [2]Real, bmax: [2]Real, px: Real, py: Real) bool {
+fn overlapSlabs(amin: [2]f64, amax: [2]f64, bmin: [2]f64, bmax: [2]f64, px: f64, py: f64) bool {
     // 水平方向缩一点，端点相接的不算
     const minx = @max(amin[0] + px, bmin[0] + px);
     const maxx = @min(amax[0] - px, bmax[0] - px);
@@ -239,13 +239,13 @@ fn overlapSlabs(amin: [2]Real, amax: [2]Real, bmin: [2]Real, bmax: [2]Real, px: 
     return dmin * dmin <= thr or dmax * dmax <= thr;
 }
 
-fn slabCoord(va: V3, side: u32) Real {
+fn slabCoord(va: Vec3d, side: u32) f64 {
     if (side == 0 or side == 4) return va[0];
     if (side == 2 or side == 6) return va[2];
     return 0;
 }
 
-fn slabEndPoints(va: V3, vb: V3, side: u32) [2][2]Real {
+fn slabEndPoints(va: Vec3d, vb: Vec3d, side: u32) [2][2]f64 {
     if (side == 0 or side == 4) {
         return if (va[2] < vb[2]) .{ .{ va[2], va[1] }, .{ vb[2], vb[1] } } else .{ .{ vb[2], vb[1] }, .{ va[2], va[1] } };
     } else if (side == 2 or side == 6) {
@@ -295,11 +295,11 @@ pub fn bindTileData(tile: *MeshTile, data: []align(8) u8) void {
             return p[0..@intCast(count)];
         }
     }.f;
-    tile.verts = take(Real, data, &off, l.verts, header.vert_count * 3);
+    tile.verts = take(f64, data, &off, l.verts, header.vert_count * 3);
     tile.polys = take(Poly, data, &off, l.polys, header.poly_count);
     tile.links = take(Link, data, &off, l.links, header.max_link_count);
     tile.detail_meshes = take(PolyDetail, data, &off, l.detail_meshes, header.detail_mesh_count);
-    tile.detail_verts = take(Real, data, &off, l.detail_verts, header.detail_vert_count * 3);
+    tile.detail_verts = take(f64, data, &off, l.detail_verts, header.detail_vert_count * 3);
     tile.detail_tris = take(u8, data, &off, l.detail_tris, header.detail_tri_count * 4);
     tile.bv_tree = take(BVNode, data, &off, l.bv_tree, header.bv_node_count);
     tile.off_mesh_cons = take(OffMeshConnection, data, &off, l.off_mesh_cons, header.off_mesh_con_count);
@@ -310,9 +310,9 @@ pub fn bindTileData(tile: *MeshTile, data: []align(8) u8) void {
 pub const NavMesh = struct {
     gpa: Allocator,
     params: Params,
-    orig: V3,
-    tile_width: Real,
-    tile_height: Real,
+    orig: Vec3d,
+    tile_width: f64,
+    tile_height: f64,
     tile_lut_mask: u32,
     pos_lookup: []?*MeshTile,
     next_free: ?*MeshTile,
@@ -427,7 +427,7 @@ pub const NavMesh = struct {
 
     // ─── 查瓦片和多边形 ───
 
-    pub fn calcTileLoc(nav: *const NavMesh, pos: V3) [2]i32 {
+    pub fn calcTileLoc(nav: *const NavMesh, pos: Vec3d) [2]i32 {
         return .{
             @intFromFloat(@floor((pos[0] - nav.orig[0]) / nav.tile_width)),
             @intFromFloat(@floor((pos[2] - nav.orig[2]) / nav.tile_height)),
@@ -504,7 +504,7 @@ pub const NavMesh = struct {
     }
 
     /// 离网连接的两个端点，按走的方向排（从 prev_ref 进来的那头在前）
-    pub fn offMeshConnectionPolyEndPoints(nav: *const NavMesh, prev_ref: PolyRef, poly_ref: PolyRef) Error![2]V3 {
+    pub fn offMeshConnectionPolyEndPoints(nav: *const NavMesh, prev_ref: PolyRef, poly_ref: PolyRef) Error![2]Vec3d {
         const tp = nav.tileAndPolyByRef(poly_ref) orelse return error.InvalidParam;
         if (tp.poly.polyType() != .offmesh_connection) return error.InvalidParam;
         var idx0: usize = 0;
@@ -697,7 +697,7 @@ pub const NavMesh = struct {
     // ─── 连接 ───
 
     /// 邻居瓦片里和线段 va-vb（在 side 那一边）接上的多边形，以及接上的那一段
-    fn findConnectingPolys(nav: *const NavMesh, va: V3, vb: V3, tile: ?*const MeshTile, side: u32, con: []PolyRef, conarea: [][2]Real) usize {
+    fn findConnectingPolys(nav: *const NavMesh, va: Vec3d, vb: Vec3d, tile: ?*const MeshTile, side: u32, con: []PolyRef, conarea: [][2]f64) usize {
         const t = tile orelse return 0;
         const a = slabEndPoints(va, vb, side);
         const apos = slabCoord(va, side);
@@ -762,7 +762,7 @@ pub const NavMesh = struct {
                 const va = tile.polyVert(poly, j);
                 const vb = tile.polyVert(poly, (j + 1) % nv);
                 var nei: [4]PolyRef = undefined;
-                var neia: [4][2]Real = undefined;
+                var neia: [4][2]f64 = undefined;
                 const nnei = nav.findConnectingPolys(va, vb, target, common.oppositeTile(dir), &nei, &neia);
                 for (0..nnei) |k| {
                     // 门口占这条边的哪一段，压成字节
@@ -774,7 +774,7 @@ pub const NavMesh = struct {
                         const vb_ax = common.comp(vb, ax);
                         var tmin = (neia[k][0] - va_ax) / (vb_ax - va_ax);
                         var tmax = (neia[k][1] - va_ax) / (vb_ax - va_ax);
-                        if (tmin > tmax) std.mem.swap(Real, &tmin, &tmax);
+                        if (tmin > tmax) std.mem.swap(f64, &tmin, &tmax);
                         bmin = @intFromFloat(@round(std.math.clamp(tmin, 0.0, 1.0) * 255.0));
                         bmax = @intFromFloat(@round(std.math.clamp(tmax, 0.0, 1.0) * 255.0));
                     }
@@ -792,9 +792,9 @@ pub const NavMesh = struct {
             const target_poly = &target.polys[target_con.poly];
             // 起点没接上的跳过
             if (target_poly.first_link == null_link) continue;
-            const half_extents: V3 = .{ target_con.rad, target.header.?.walkable_climb, target_con.rad };
+            const half_extents: Vec3d = .{ target_con.rad, target.header.?.walkable_climb, target_con.rad };
             // 找终点所在的多边形
-            const p: V3 = target_con.pos[3..6].*;
+            const p: Vec3d = target_con.pos[3..6].*;
             const found = nav.findNearestPolyInTile(tile, p, half_extents) orelse continue;
             // findNearestPoly 可能太乐观，再确认一下
             if ((found.pt[0] - p[0]) * (found.pt[0] - p[0]) + (found.pt[2] - p[2]) * (found.pt[2] - p[2]) > target_con.rad * target_con.rad) continue;
@@ -831,8 +831,8 @@ pub const NavMesh = struct {
         const base = nav.polyRefBase(tile);
         for (tile.off_mesh_cons) |*con| {
             const poly = &tile.polys[con.poly];
-            const half_extents: V3 = .{ con.rad, tile.header.?.walkable_climb, con.rad };
-            const p: V3 = con.pos[0..3].*;
+            const half_extents: Vec3d = .{ con.rad, tile.header.?.walkable_climb, con.rad };
+            const p: Vec3d = con.pos[0..3].*;
             const found = nav.findNearestPolyInTile(tile, p, half_extents) orelse continue;
             if ((found.pt[0] - p[0]) * (found.pt[0] - p[0]) + (found.pt[2] - p[2]) * (found.pt[2] - p[2]) > con.rad * con.rad) continue;
             tile.verts[@as(usize, poly.verts[0]) * 3 ..][0..3].* = found.pt;
@@ -846,24 +846,24 @@ pub const NavMesh = struct {
     // ─── 多边形上的点 ───
 
     /// 细节网格的边上离 pos 最近的点（only_boundary：只看多边形边界上的边）
-    fn closestPointOnDetailEdges(tile: *const MeshTile, poly: *const Poly, pos: V3, only_boundary: bool) V3 {
+    fn closestPointOnDetailEdges(tile: *const MeshTile, poly: *const Poly, pos: Vec3d, only_boundary: bool) Vec3d {
         const pd = &tile.detail_meshes[tile.polyIndex(poly)];
-        var dmin: Real = common.flt_max;
-        var tmin: Real = 0;
-        var pmin: V3 = undefined;
-        var pmax: V3 = undefined;
+        var dmin: f64 = common.flt_max;
+        var tmin: f64 = 0;
+        var pmin: Vec3d = undefined;
+        var pmax: Vec3d = undefined;
         const any_boundary_edge = (detail_edge_boundary << 0) | (detail_edge_boundary << 2) | (detail_edge_boundary << 4);
         for (0..pd.tri_count) |i| {
             const tris = tile.detail_tris[(pd.tri_base + i) * 4 ..][0..4];
             if (only_boundary and tris[3] & any_boundary_edge == 0) continue;
-            var v: [3]V3 = undefined;
+            var v: [3]Vec3d = undefined;
             for (0..3) |j| v[j] = tile.detailVert(poly, pd, tris[j]);
             var j: usize = 2;
             for (0..3) |k| {
                 defer j = k;
                 // 只看边界边时跳过内部边；内部边两个三角形都有，只看一次
                 if (detailTriEdgeFlags(tris[3], @intCast(j)) & detail_edge_boundary == 0 and (only_boundary or tris[j] < tris[k])) continue;
-                var t: Real = undefined;
+                var t: f64 = undefined;
                 const d = common.distancePtSegSqr2D(pos, v[j], v[k], &t);
                 if (d < dmin) {
                     dmin = d;
@@ -873,14 +873,14 @@ pub const NavMesh = struct {
                 }
             }
         }
-        return common.vlerp(pmin, pmax, tmin);
+        return math.lerp(pmin, pmax, tmin);
     }
 
     /// pos 在多边形的 xz 投影里时，细节网格在那里的高度（离网连接没有高度）
-    pub fn polyHeight(tile: *const MeshTile, poly: *const Poly, pos: V3) ?Real {
+    pub fn polyHeight(tile: *const MeshTile, poly: *const Poly, pos: Vec3d) ?f64 {
         if (poly.polyType() == .offmesh_connection) return null;
         const pd = &tile.detail_meshes[tile.polyIndex(poly)];
-        var verts: [verts_per_polygon * 3]Real = undefined;
+        var verts: [verts_per_polygon * 3]f64 = undefined;
         const nv = poly.vert_count;
         for (0..nv) |i| verts[i * 3 ..][0..3].* = tile.polyVert(poly, i);
         if (!common.pointInPolygon(pos, &verts, nv)) return null;
@@ -893,43 +893,43 @@ pub const NavMesh = struct {
         return closestPointOnDetailEdges(tile, poly, pos, false)[1];
     }
 
-    pub const ClosestPoint = struct { pt: V3, over_poly: bool };
+    pub const ClosestPoint = struct { pt: Vec3d, over_poly: bool };
 
     /// 多边形上离 pos 最近的点（over_poly：pos 在多边形的 xz 投影里）
-    pub fn closestPointOnPoly(nav: *const NavMesh, ref: PolyRef, pos: V3) ClosestPoint {
+    pub fn closestPointOnPoly(nav: *const NavMesh, ref: PolyRef, pos: Vec3d) ClosestPoint {
         const tp = nav.tileAndPolyByRefUnsafe(ref);
         if (polyHeight(tp.tile, tp.poly, pos)) |h| return .{ .pt = .{ pos[0], h, pos[2] }, .over_poly = true };
         // 离网连接没有细节网格
         if (tp.poly.polyType() == .offmesh_connection) {
             const v0 = tp.tile.polyVert(tp.poly, 0);
             const v1 = tp.tile.polyVert(tp.poly, 1);
-            var t: Real = undefined;
+            var t: f64 = undefined;
             _ = common.distancePtSegSqr2D(pos, v0, v1, &t);
-            return .{ .pt = common.vlerp(v0, v1, t), .over_poly = false };
+            return .{ .pt = math.lerp(v0, v1, t), .over_poly = false };
         }
         return .{ .pt = closestPointOnDetailEdges(tp.tile, tp.poly, pos, true), .over_poly = false };
     }
 
-    const Nearest = struct { ref: PolyRef, pt: V3 };
+    const Nearest = struct { ref: PolyRef, pt: Vec3d };
 
     /// 瓦片里离 center 最近的多边形（在 half_extents 范围里找）
-    fn findNearestPolyInTile(nav: *const NavMesh, tile: *const MeshTile, center: V3, half_extents: V3) ?Nearest {
-        const bmin = common.vsub(center, half_extents);
-        const bmax = common.vadd(center, half_extents);
+    fn findNearestPolyInTile(nav: *const NavMesh, tile: *const MeshTile, center: Vec3d, half_extents: Vec3d) ?Nearest {
+        const bmin = (center - half_extents);
+        const bmax = (center + half_extents);
         var polys: [128]PolyRef = undefined;
         const poly_count = nav.queryPolygonsInTile(tile, bmin, bmax, &polys);
         var nearest: ?Nearest = null;
-        var nearest_distance_sqr: Real = common.flt_max;
+        var nearest_distance_sqr: f64 = common.flt_max;
         for (polys[0..poly_count]) |ref| {
             const cp = nav.closestPointOnPoly(ref, center);
             // 在多边形正上方、高度差不超过台阶时优先它，而不是直线最近的
-            const diff = common.vsub(center, cp.pt);
-            var d: Real = undefined;
+            const diff = (center - cp.pt);
+            var d: f64 = undefined;
             if (cp.over_poly) {
                 d = @abs(diff[1]) - tile.header.?.walkable_climb;
                 d = if (d > 0) d * d else 0;
             } else {
-                d = common.vlenSqr(diff);
+                d = math.lengthSq(diff);
             }
             if (d < nearest_distance_sqr) {
                 nearest = .{ .ref = ref, .pt = cp.pt };
@@ -940,7 +940,7 @@ pub const NavMesh = struct {
     }
 
     /// 瓦片里包围盒和 [qmin, qmax] 重叠的多边形（有 BV 树就用树）
-    pub fn queryPolygonsInTile(nav: *const NavMesh, tile: *const MeshTile, qmin: V3, qmax: V3, out: []PolyRef) usize {
+    pub fn queryPolygonsInTile(nav: *const NavMesh, tile: *const MeshTile, qmin: Vec3d, qmax: Vec3d, out: []PolyRef) usize {
         const header = tile.header.?;
         const base = nav.polyRefBase(tile);
         var n: usize = 0;
@@ -965,8 +965,8 @@ pub const NavMesh = struct {
             var bmin = tile.polyVert(p, 0);
             var bmax = bmin;
             for (1..p.vert_count) |j| {
-                bmin = common.vmin(bmin, tile.polyVert(p, j));
-                bmax = common.vmax(bmax, tile.polyVert(p, j));
+                bmin = @min(bmin, tile.polyVert(p, j));
+                bmax = @max(bmax, tile.polyVert(p, j));
             }
             if (common.overlapBounds(qmin, qmax, bmin, bmax) and n < out.len) {
                 out[n] = base | @as(PolyRef, @intCast(i));
@@ -978,7 +978,7 @@ pub const NavMesh = struct {
 };
 
 /// 查询框夹到瓦片包围盒里、量化成 BV 树的坐标（min 取偶、max 取奇）
-pub fn quantizeQueryBox(header: *const MeshHeader, qmin: V3, qmax: V3) [2][3]u16 {
+pub fn quantizeQueryBox(header: *const MeshHeader, qmin: Vec3d, qmax: Vec3d) [2][3]u16 {
     const tbmin = header.bmin;
     const tbmax = header.bmax;
     const qfac = header.bv_quant_factor;

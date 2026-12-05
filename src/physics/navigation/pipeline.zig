@@ -13,8 +13,8 @@ const rc = @import("recast/root.zig");
 const dt = @import("detour/root.zig");
 const tc = @import("tile_cache/root.zig");
 const Allocator = std.mem.Allocator;
-const Real = @import("real.zig").Real;
-const V3 = @import("real.zig").V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 
 pub const Error = Allocator.Error || dt.Error || error{ RegionIdOverflow, TooManyVertices, TooManyPolygons, LayerOverflow };
 
@@ -22,24 +22,24 @@ pub const Partition = enum { watershed, monotone, layers };
 
 /// 建网格的参数（世界单位；默认值和 RecastDemo 一样，中值过滤默认开）
 pub const Settings = struct {
-    cs: Real = 0.3,
-    ch: Real = 0.2,
-    walkable_slope_angle: Real = 45,
-    agent_height: Real = 2.0,
-    agent_radius: Real = 0.6,
-    agent_climb: Real = 0.9,
+    cs: f64 = 0.3,
+    ch: f64 = 0.2,
+    walkable_slope_angle: f64 = 45,
+    agent_height: f64 = 2.0,
+    agent_radius: f64 = 0.6,
+    agent_climb: f64 = 0.9,
     /// 网格边界上轮廓边的最大长度（世界单位）
-    max_edge_len: Real = 12,
-    max_simplification_error: Real = 1.3,
+    max_edge_len: f64 = 12,
+    max_simplification_error: f64 = 1.3,
     /// 孤岛区域至少多少格见方
     min_region_size: i32 = 8,
     /// 小于多少格见方的区域尽量合并
     merge_region_size: i32 = 20,
     max_verts_per_poly: i32 = 6,
     /// 细节网格的采样间距（格的倍数；< 0.9 时不采样）
-    detail_sample_dist: Real = 6,
+    detail_sample_dist: f64 = 6,
     /// 细节网格的最大偏差（格高的倍数）
-    detail_sample_max_error: Real = 1,
+    detail_sample_max_error: f64 = 1,
     partition: Partition = .watershed,
     median_filter: bool = true,
     /// 瓦片边长（格）
@@ -73,7 +73,7 @@ pub const Settings = struct {
 
 /// 输入的三角形
 pub const Geometry = struct {
-    verts: []const Real,
+    verts: []const f64,
     tris: []const i32,
     /// 每个三角形的区域；null 时按坡度标（可走的 rc.walkable_area，其余 null_area）
     areas: ?[]const u8 = null,
@@ -85,8 +85,8 @@ pub const TiledBuild = struct {
     geom: Geometry,
     settings: Settings,
     cfg: rc.Config,
-    bmin: V3,
-    bmax: V3,
+    bmin: Vec3d,
+    bmax: Vec3d,
     /// 每个三角形的区域
     areas: []u8,
     tw: i32,
@@ -129,17 +129,17 @@ pub const TiledBuild = struct {
     /// layers_per_tile：每个瓦片预计几层（直接建瓦片是 1；TileCache 按层建，上游示例用 4）
     pub fn navMeshParams(self: *const TiledBuild, layers_per_tile: u32) dt.Params {
         const tile_bits: u32 = @min(dt.common.ilog2(dt.common.nextPow2(@as(u32, @intCast(self.tileCount())) * layers_per_tile)), 14);
-        const tcs = @as(Real, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
+        const tcs = @as(f64, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
         return .{ .orig = self.bmin, .tile_width = tcs, .tile_height = tcs, .max_tiles = @as(u32, 1) << @intCast(tile_bits), .max_polys = @as(u32, 1) << @intCast(22 - tile_bits) };
     }
 
     /// 瓦片 (tx, ty) 含边框的包围盒（y 是整个输入的范围）
-    pub fn tileBounds(self: *const TiledBuild, tx: i32, ty: i32) [2]V3 {
-        const tcs = @as(Real, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
-        const border_w = @as(Real, @floatFromInt(self.cfg.border_size)) * self.cfg.cs;
+    pub fn tileBounds(self: *const TiledBuild, tx: i32, ty: i32) [2]Vec3d {
+        const tcs = @as(f64, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
+        const border_w = @as(f64, @floatFromInt(self.cfg.border_size)) * self.cfg.cs;
         return .{
-            .{ self.bmin[0] + @as(Real, @floatFromInt(tx)) * tcs - border_w, self.bmin[1], self.bmin[2] + @as(Real, @floatFromInt(ty)) * tcs - border_w },
-            .{ self.bmin[0] + @as(Real, @floatFromInt(tx + 1)) * tcs + border_w, self.bmax[1], self.bmin[2] + @as(Real, @floatFromInt(ty + 1)) * tcs + border_w },
+            .{ self.bmin[0] + @as(f64, @floatFromInt(tx)) * tcs - border_w, self.bmin[1], self.bmin[2] + @as(f64, @floatFromInt(ty)) * tcs - border_w },
+            .{ self.bmin[0] + @as(f64, @floatFromInt(tx + 1)) * tcs + border_w, self.bmax[1], self.bmin[2] + @as(f64, @floatFromInt(ty + 1)) * tcs + border_w },
         };
     }
 
@@ -178,8 +178,8 @@ pub const TiledBuild = struct {
 
     /// 三角形的 xz 包围盒碰到哪些瓦片（含边框；和光栅化的相交判断同样用闭区间）：[x0, x1, y0, y1]，碰不到时空范围
     fn tileRange(self: *const TiledBuild, t: usize) [4]i32 {
-        var tmin: V3 = undefined;
-        var tmax: V3 = undefined;
+        var tmin: Vec3d = undefined;
+        var tmax: Vec3d = undefined;
         for (0..3) |k| {
             const v = self.geom.verts[@as(usize, @intCast(self.geom.tris[t * 3 + k])) * 3 ..][0..3].*;
             if (k == 0) {
@@ -191,7 +191,7 @@ pub const TiledBuild = struct {
             }
         }
         // 先按格估一个范围（多算一格），再逐个用和光栅化同样的浮点比较筛
-        const tcs = @as(Real, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
+        const tcs = @as(f64, @floatFromInt(self.settings.tile_size)) * self.cfg.cs;
         // 类型写明：@max(0, x) 会把结果收窄成无符号数，下面要减一
         const x0: i32 = @max(0, @as(i32, @intFromFloat(@floor((tmin[0] - self.bmin[0]) / tcs))) - 1);
         const x1: i32 = @min(self.tw - 1, @as(i32, @intFromFloat(@floor((tmax[0] - self.bmin[0]) / tcs))) + 1);
@@ -380,7 +380,7 @@ pub const TiledBuild = struct {
 test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并行建出的网格逐字节一样" {
     const gpa = std.testing.allocator;
     // 40 × 40 的地面，切成 8 × 8 = 64 块；中间一个台子
-    var verts: std.ArrayList(Real) = .empty;
+    var verts: std.ArrayList(f64) = .empty;
     defer verts.deinit(gpa);
     var tris: std.ArrayList(i32) = .empty;
     defer tris.deinit(gpa);
@@ -403,8 +403,8 @@ test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并�
         var expected: std.ArrayList(u32) = .empty;
         defer expected.deinit(gpa);
         for (0..tris.items.len / 3) |t| {
-            var lo: V3 = @splat(std.math.floatMax(Real));
-            var hi: V3 = @splat(-std.math.floatMax(Real));
+            var lo: Vec3d = @splat(std.math.floatMax(f64));
+            var hi: Vec3d = @splat(-std.math.floatMax(f64));
             for (tris.items[t * 3 ..][0..3]) |vi| inline for (0..3) |a| {
                 lo[a] = @min(lo[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);
                 hi[a] = @max(hi[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);

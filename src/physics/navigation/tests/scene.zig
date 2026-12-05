@@ -1,22 +1,23 @@
 //! 导航的集成测试：同一个小场景（地面 + 爬不上的台子 + 地面上方的桥）跑 Recast 的整个流程（和上游 Sample_SoloMesh 的顺序一样），
 //! 再建 Detour 的瓦片和导航网格、跑各种查询、群体和 TileCache。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const rc = @import("../recast/root.zig");
 const dt = @import("../detour/root.zig");
 const dc = @import("../crowd/root.zig");
 const tc = @import("../tile_cache/root.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 
 const RegionKind = enum { watershed, monotone, layer };
 
-const cs: Real = 0.3;
-const ch: Real = 0.2;
+const cs: f64 = 0.3;
+const ch: f64 = 0.2;
 const walkable_height = 10;
 const walkable_climb = 4;
 
-const scene_verts = [_]Real{
+const scene_verts = [_]f64{
     0, 0, 0, 20, 0, 0, 20, 0, 20, 0, 0, 20, // 地面
     5, 1, 5, 9,  1, 5, 9,  1, 9,  5, 1, 9, // 台子顶（高 1，爬不上）
     2, 3, 11, 18, 3, 11, 18, 3, 15, 2, 3, 15, // 桥（高 3，宽 4：两边是悬崖、再按半径收进去，太窄就没了；下面能走人）
@@ -208,7 +209,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     var q = try dt.Query.init(gpa, &nav, 512);
     defer q.deinit();
     const filter: dt.QueryFilter = .{};
-    const ext: dt.V3 = .{ 1, 2, 1 };
+    const ext: Vec3d = .{ 1, 2, 1 };
 
     // 地面上的两个点：台子（5..9）挡在中间
     const a = try q.findNearestPoly(.{ 3, 0, 7 }, ext, &filter);
@@ -218,7 +219,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     const pr = try q.findPath(a.ref, b.ref, a.pt, b.pt, &filter, &path);
     try testing.expect(pr.count >= 2 and !pr.detail.partial_result);
     try testing.expectEqual(b.ref, path[pr.count - 1]);
-    var pts: [32]dt.V3 = undefined;
+    var pts: [32]Vec3d = undefined;
     var pflags: [32]u8 = undefined;
     const sp = try q.findStraightPath(a.pt, b.pt, path[0..pr.count], .{ .points = &pts, .flags = &pflags }, 0);
     // 绕开台子至少拐一次；起点和终点标志对
@@ -235,7 +236,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     const c = try q.findNearestPoly(.{ 3, 0, 2 }, ext, &filter);
     const d = try q.findNearestPoly(.{ 3, 0, 4 }, ext, &filter);
     const free_ray = try q.raycast(c.ref, c.pt, d.pt, &filter, 0, &rpath, 0);
-    try testing.expectEqual(std.math.floatMax(Real), free_ray.t);
+    try testing.expectEqual(std.math.floatMax(f64), free_ray.t);
 
     // 沿表面移动：往台子里走会停在台子外面
     var visited: [16]dt.PolyRef = undefined;
@@ -244,7 +245,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
 
     // 搜索
     var refs: [64]dt.PolyRef = undefined;
-    var costs: [64]Real = undefined;
+    var costs: [64]f64 = undefined;
     const around = try q.findPolysAroundCircle(a.ref, a.pt, 5, &filter, .{ .refs = &refs, .costs = &costs, .max = 64 });
     try testing.expect(around.count >= 2);
     try testing.expectEqual(a.ref, refs[0]);
@@ -253,7 +254,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     const dpath = try q.pathFromDijkstraSearch(refs[around.count - 1], &path);
     try testing.expectEqual(a.ref, path[0]);
     try testing.expect(dpath.count >= 1);
-    const shape = [_]Real{ 2, 0, 6, 4, 0, 6, 4, 0, 8, 2, 0, 8 };
+    const shape = [_]f64{ 2, 0, 6, 4, 0, 6, 4, 0, 8, 2, 0, 8 };
     const sh = try q.findPolysAroundShape(a.ref, &shape, &filter, .{ .refs = &refs, .max = 64 });
     try testing.expect(sh.count >= 1);
     const local = try q.findLocalNeighbourhood(a.ref, a.pt, 3, &filter, &refs, null);
@@ -264,7 +265,7 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
     for (0..nav.tiles[0].polys.len) |i| try testing.expect(std.mem.findScalar(dt.PolyRef, refs[0..qp.count], nav.polyRefBase(&nav.tiles[0]) | @as(dt.PolyRef, @intCast(i))) != null);
 
     // 墙
-    var segs: [16][2]dt.V3 = undefined;
+    var segs: [16][2]Vec3d = undefined;
     var srefs: [16]dt.PolyRef = undefined;
     const walls = try q.polyWallSegments(a.ref, &filter, &segs, &srefs);
     try testing.expect(walls.count >= 3);
@@ -294,19 +295,19 @@ test "Detour 查询：找路绕开台子、射线撞墙、沿表面移动、搜�
 const WalkFlags = @import("testutil.zig").WalkFlags;
 
 /// a 到 b 拉直后的路径长度（走不到时 null）
-fn pathLength(q: *dt.Query, a: dt.V3, b: dt.V3) !?Real {
+fn pathLength(q: *dt.Query, a: Vec3d, b: Vec3d) !?f64 {
     const filter: dt.QueryFilter = .{};
-    const ext: dt.V3 = .{ 0.5, 1, 0.5 };
+    const ext: Vec3d = .{ 0.5, 1, 0.5 };
     const na = try q.findNearestPoly(a, ext, &filter);
     const nb = try q.findNearestPoly(b, ext, &filter);
     if (na.ref == 0 or nb.ref == 0) return null;
     var path: [64]dt.PolyRef = undefined;
     const pr = try q.findPath(na.ref, nb.ref, na.pt, nb.pt, &filter, &path);
     if (pr.detail.partial_result) return null;
-    var pts: [32]dt.V3 = undefined;
+    var pts: [32]Vec3d = undefined;
     const sp = try q.findStraightPath(na.pt, nb.pt, path[0..pr.count], .{ .points = &pts }, 0);
-    var len: Real = 0;
-    for (1..sp.count) |i| len += dt.common.vdist(pts[i - 1], pts[i]);
+    var len: f64 = 0;
+    for (1..sp.count) |i| len += math.distance(pts[i - 1], pts[i]);
     return len;
 }
 
@@ -318,8 +319,8 @@ test "TileCache：场景的两层（地面和桥）压缩存进缓存、建出�
     defer lset.deinit(gpa);
     try testing.expect(lset.layers.len >= 2);
     const l0 = lset.layers[0];
-    const tw = @as(Real, @floatFromInt(l0.width)) * cs;
-    const th = @as(Real, @floatFromInt(l0.height)) * cs;
+    const tw = @as(f64, @floatFromInt(l0.width)) * cs;
+    const th = @as(f64, @floatFromInt(l0.height)) * cs;
     var nav = try dt.NavMesh.init(gpa, .{ .orig = chf.bmin, .tile_width = tw, .tile_height = th, .max_tiles = 8, .max_polys = 1 << 12 });
     defer nav.deinit();
     const Cache = tc.TileCache(tc.fastlz.Compressor, WalkFlags);
@@ -371,8 +372,8 @@ test "TileCache：场景的两层（地面和桥）压缩存进缓存、建出�
     var q = try dt.Query.init(gpa, &nav, 512);
     defer q.deinit();
     // 地面下边那条（z 0..5，台子在 5..9）从左走到右，差不多是直线
-    const a: dt.V3 = .{ 3, 0, 2 };
-    const b: dt.V3 = .{ 17, 0, 2 };
+    const a: Vec3d = .{ 3, 0, 2 };
+    const b: Vec3d = .{ 17, 0, 2 };
     const direct = (try pathLength(&q, a, b)).?;
     try testing.expect(direct < 14.5);
     // 盒子堵住下边那条：只能从台子上边绕
@@ -417,10 +418,10 @@ test "群体：两队角色隔着台子互相走到对面，绕开台子、不�
         .update_flags = .{ .anticipate_turns = true, .obstacle_avoidance = true, .separation = true, .optimize_vis = true, .optimize_topo = true },
     };
     // 左边三个往右走、右边三个往左走（都在台子 z 5..9 那一带）
-    var targets: [6]dt.V3 = undefined;
+    var targets: [6]Vec3d = undefined;
     for (0..6) |i| {
         const left = i < 3;
-        const z: Real = 6 + @as(Real, @floatFromInt(i % 3));
+        const z: f64 = 6 + @as(f64, @floatFromInt(i % 3));
         const idx = crowd.addAgent(.{ if (left) 2 else 12, 0, z }, params).?;
         try testing.expectEqual(i, idx);
         targets[i] = .{ if (left) 12 else 2, 0, z };

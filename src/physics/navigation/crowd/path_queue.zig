@@ -4,7 +4,8 @@ const std = @import("std");
 const dt_query = @import("../detour/query.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const Allocator = std.mem.Allocator;
-const V3 = @import("../detour/common.zig").V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const PolyRef = nm.PolyRef;
 const Query = dt_query.Query;
 const QueryFilter = dt_query.QueryFilter;
@@ -18,8 +19,8 @@ pub const Status = enum { not_started, in_progress, success, failure };
 
 const PathQuery = struct {
     ref: Ref = invalid,
-    start_pos: V3 = .{ 0, 0, 0 },
-    end_pos: V3 = .{ 0, 0, 0 },
+    start_pos: Vec3d = .{ 0, 0, 0 },
+    end_pos: Vec3d = .{ 0, 0, 0 },
     start_ref: PolyRef = 0,
     end_ref: PolyRef = 0,
     path: []PolyRef,
@@ -114,7 +115,7 @@ pub const PathQueue = struct {
     }
 
     /// 加一个请求；队列满了返回 invalid。filter 要在请求做完前一直有效
-    pub fn request(q: *PathQueue, start_ref: PolyRef, end_ref: PolyRef, start_pos: V3, end_pos: V3, filter: *const QueryFilter) Ref {
+    pub fn request(q: *PathQueue, start_ref: PolyRef, end_ref: PolyRef, start_pos: Vec3d, end_pos: Vec3d, filter: *const QueryFilter) Ref {
         for (&q.queue) |*pq| {
             if (pq.ref != invalid) continue;
             const ref = q.next_handle;

@@ -1,6 +1,5 @@
 //! 导航测试共用的：RecastDemo 的三个演示网格（构建脚本以 `dungeon.obj` 这样的名字嵌进来）、读 OBJ、确定的随机数。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const dt = @import("../detour/root.zig");
 const tc = @import("../tile_cache/root.zig");
 const Allocator = std.mem.Allocator;
@@ -15,14 +14,14 @@ pub const WalkFlags = struct {
 /// 测试用的随机数（LCG，和上游测试、对照层的 C++ 版同一个序列）
 pub const Lcg = struct {
     state: u32 = 1,
-    pub fn next(r: *Lcg) Real {
+    pub fn next(r: *Lcg) f64 {
         r.state = r.state *% 1664525 +% 1013904223;
-        return @as(Real, @floatFromInt(r.state >> 8)) / 16777216.0;
+        return @as(f64, @floatFromInt(r.state >> 8)) / 16777216.0;
     }
 };
 
 pub const Mesh = struct {
-    verts: std.ArrayList(Real) = .empty,
+    verts: std.ArrayList(f64) = .empty,
     tris: std.ArrayList(i32) = .empty,
 
     pub fn deinit(m: *Mesh, gpa: Allocator) void {
@@ -40,7 +39,7 @@ pub fn loadObj(gpa: Allocator, text: []const u8) !Mesh {
         var it = std.mem.tokenizeAny(u8, line, " \t");
         const head = it.next() orelse continue;
         if (std.mem.eql(u8, head, "v")) {
-            for (0..3) |_| try m.verts.append(gpa, try std.fmt.parseFloat(Real, it.next() orelse return error.BadObj));
+            for (0..3) |_| try m.verts.append(gpa, try std.fmt.parseFloat(f64, it.next() orelse return error.BadObj));
         } else if (std.mem.eql(u8, head, "f")) {
             var face: [32]i32 = undefined;
             var nf: usize = 0;

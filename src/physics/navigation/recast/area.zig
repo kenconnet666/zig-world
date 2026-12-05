@@ -2,8 +2,8 @@
 //! 盒子 / 凸多边形 / 圆柱范围里标区域、凸多边形外扩。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastArea.cpp（zlib）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
-const V3 = hf_mod.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
 const CompactHeightfield = hf_mod.CompactHeightfield;
@@ -133,7 +133,7 @@ pub fn medianFilterWalkableArea(gpa: Allocator, chf: *CompactHeightfield) Alloca
 }
 
 /// 网格范围 [min, max]（格），裁到场里；完全在外面时 null
-fn footprint(chf: *const CompactHeightfield, bmin: V3, bmax: V3) ?struct { x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32 } {
+fn footprint(chf: *const CompactHeightfield, bmin: Vec3d, bmax: Vec3d) ?struct { x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32 } {
     var x0: i32 = @intFromFloat((bmin[0] - chf.bmin[0]) / chf.cs);
     const y0: i32 = @intFromFloat((bmin[1] - chf.bmin[1]) / chf.ch);
     var z0: i32 = @intFromFloat((bmin[2] - chf.bmin[2]) / chf.cs);
@@ -149,7 +149,7 @@ fn footprint(chf: *const CompactHeightfield, bmin: V3, bmax: V3) ?struct { x0: i
 }
 
 /// 盒子里的可走区间标成 area_id（上游 rcMarkBoxArea）
-pub fn markBoxArea(bmin: V3, bmax: V3, area_id: u8, chf: *CompactHeightfield) void {
+pub fn markBoxArea(bmin: Vec3d, bmax: Vec3d, area_id: u8, chf: *CompactHeightfield) void {
     const f = footprint(chf, bmin, bmax) orelse return;
     var z = f.z0;
     while (z <= f.z1) : (z += 1) {
@@ -166,7 +166,7 @@ pub fn markBoxArea(bmin: V3, bmax: V3, area_id: u8, chf: *CompactHeightfield) vo
     }
 }
 
-fn pointInPoly(verts: []const Real, p: V3) bool {
+fn pointInPoly(verts: []const f64, p: Vec3d) bool {
     const n = verts.len / 3;
     var inside = false;
     var j = n - 1;
@@ -182,9 +182,9 @@ fn pointInPoly(verts: []const Real, p: V3) bool {
 }
 
 /// 凸多边形（投影到 xz 平面，从 min_y 拉伸到 max_y）里的可走区间标成 area_id（上游 rcMarkConvexPolyArea）
-pub fn markConvexPolyArea(verts: []const Real, min_y: Real, max_y: Real, area_id: u8, chf: *CompactHeightfield) void {
-    var bmin: V3 = verts[0..3].*;
-    var bmax: V3 = verts[0..3].*;
+pub fn markConvexPolyArea(verts: []const f64, min_y: f64, max_y: f64, area_id: u8, chf: *CompactHeightfield) void {
+    var bmin: Vec3d = verts[0..3].*;
+    var bmax: Vec3d = verts[0..3].*;
     var i: usize = 3;
     while (i < verts.len) : (i += 3) {
         for (0..3) |k| {
@@ -204,16 +204,16 @@ pub fn markConvexPolyArea(verts: []const Real, min_y: Real, max_y: Real, area_id
                 if (chf.areas[si] == null_area) continue;
                 const y: i32 = chf.spans[si].y;
                 if (y < f.y0 or y > f.y1) continue;
-                const p = V3{ chf.bmin[0] + (@as(Real, @floatFromInt(x)) + 0.5) * chf.cs, 0, chf.bmin[2] + (@as(Real, @floatFromInt(z)) + 0.5) * chf.cs };
+                const p = Vec3d{ chf.bmin[0] + (@as(f64, @floatFromInt(x)) + 0.5) * chf.cs, 0, chf.bmin[2] + (@as(f64, @floatFromInt(z)) + 0.5) * chf.cs };
                 if (pointInPoly(verts, p)) chf.areas[si] = area_id;
             }
         }
     }
 }
 
-const epsilon: Real = 1e-6;
+const epsilon: f64 = 1e-6;
 
-fn safeNormalize(v: *V3) void {
+fn safeNormalize(v: *Vec3d) void {
     const sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     if (sq > epsilon) {
         const inv = 1.0 / @sqrt(sq);
@@ -225,9 +225,9 @@ fn safeNormalize(v: *V3) void {
 
 /// 凸多边形沿顶点法线往外扩 offset，尖角处加点切成斜角（给 markConvexPolyArea 用；上游 rcOffsetPoly）。
 /// out 最多要 2 × 顶点数；放不下时返回 0
-pub fn offsetPoly(verts: []const Real, offset: Real, out: []Real) usize {
+pub fn offsetPoly(verts: []const f64, offset: f64, out: []f64) usize {
     // 斜接变成斜切的界限（同 SVG 的 stroke-miterlimit）
-    const miter_limit: Real = 1.20;
+    const miter_limit: f64 = 1.20;
     const n = verts.len / 3;
     const max_out = out.len / 3;
     var n_out: usize = 0;
@@ -236,9 +236,9 @@ pub fn offsetPoly(verts: []const Real, offset: Real, out: []Real) usize {
         const b = verts[vi * 3 ..][0..3];
         const c = verts[((vi + 1) % n) * 3 ..][0..3];
         // xz 平面上 A→B、B→C 的方向
-        var prev_dir = V3{ b[0] - a[0], 0, b[2] - a[2] };
+        var prev_dir = Vec3d{ b[0] - a[0], 0, b[2] - a[2] };
         safeNormalize(&prev_dir);
-        var cur_dir = V3{ c[0] - b[0], 0, c[2] - b[2] };
+        var cur_dir = Vec3d{ c[0] - b[0], 0, c[2] - b[2] };
         safeNormalize(&cur_dir);
         const cross = cur_dir[0] * prev_dir[2] - prev_dir[0] * cur_dir[2];
         // 两条边逆时针的法线
@@ -281,9 +281,9 @@ pub fn offsetPoly(verts: []const Real, offset: Real, out: []Real) usize {
 }
 
 /// 竖直圆柱（底面中心 pos）里的可走区间标成 area_id（上游 rcMarkCylinderArea）
-pub fn markCylinderArea(pos: V3, radius: Real, height: Real, area_id: u8, chf: *CompactHeightfield) void {
-    const bmin = V3{ pos[0] - radius, pos[1], pos[2] - radius };
-    const bmax = V3{ pos[0] + radius, pos[1] + height, pos[2] + radius };
+pub fn markCylinderArea(pos: Vec3d, radius: f64, height: f64, area_id: u8, chf: *CompactHeightfield) void {
+    const bmin = Vec3d{ pos[0] - radius, pos[1], pos[2] - radius };
+    const bmax = Vec3d{ pos[0] + radius, pos[1] + height, pos[2] + radius };
     const f = footprint(chf, bmin, bmax) orelse return;
     const r2 = radius * radius;
     var z = f.z0;
@@ -291,8 +291,8 @@ pub fn markCylinderArea(pos: V3, radius: Real, height: Real, area_id: u8, chf: *
         var x = f.x0;
         while (x <= f.x1) : (x += 1) {
             const cell = chf.cells[@intCast(x + z * chf.width)];
-            const cx = chf.bmin[0] + (@as(Real, @floatFromInt(x)) + 0.5) * chf.cs;
-            const cz = chf.bmin[2] + (@as(Real, @floatFromInt(z)) + 0.5) * chf.cs;
+            const cx = chf.bmin[0] + (@as(f64, @floatFromInt(x)) + 0.5) * chf.cs;
+            const cz = chf.bmin[2] + (@as(f64, @floatFromInt(z)) + 0.5) * chf.cs;
             const dx = cx - pos[0];
             const dz = cz - pos[2];
             // 离圆心太远的整列跳过

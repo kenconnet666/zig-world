@@ -5,7 +5,6 @@
 //!
 //! 和上游不同（自己定的）：初始化失败走 Zig 错误；角色序号用 usize、找不到空位返回 null；过滤器数组直接是字段。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
 const common = @import("../detour/common.zig");
 const nm = @import("../detour/nav_mesh.zig");
 const dt_query = @import("../detour/query.zig");
@@ -15,7 +14,8 @@ const LocalBoundary = @import("local_boundary.zig").LocalBoundary;
 const PathCorridor = @import("path_corridor.zig").PathCorridor;
 const avoidance = @import("obstacle_avoidance.zig");
 const Allocator = std.mem.Allocator;
-const V3 = common.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const PolyRef = nm.PolyRef;
 const Query = dt_query.Query;
 const QueryFilter = dt_query.QueryFilter;
@@ -35,7 +35,7 @@ pub const Neighbour = struct {
     /// 邻居在群体里的序号
     idx: usize,
     /// 距离平方（xz）
-    dist: Real,
+    dist: f64,
 };
 
 pub const AgentState = enum { invalid, walking, offmesh };
@@ -55,16 +55,16 @@ pub const UpdateFlags = packed struct(u8) {
 };
 
 pub const AgentParams = struct {
-    radius: Real,
-    height: Real,
-    max_acceleration: Real,
-    max_speed: Real,
+    radius: f64,
+    height: f64,
+    max_acceleration: f64,
+    max_speed: f64,
     /// 多近的东西才参与转向
-    collision_query_range: Real,
+    collision_query_range: f64,
     /// 走廊抄近路的射线长度
-    path_optimization_range: Real,
+    path_optimization_range: f64,
     /// 分离的力度
-    separation_weight: Real,
+    separation_weight: f64,
     update_flags: UpdateFlags,
     obstacle_avoidance_type: u8 = 0,
     query_filter_type: u8 = 0,
@@ -79,103 +79,103 @@ pub const Agent = struct {
     corridor: PathCorridor,
     boundary: LocalBoundary = .{},
     /// 距上次优化走廊的时间
-    topology_opt_time: Real = 0,
+    topology_opt_time: f64 = 0,
     neis: [max_neighbours]Neighbour = undefined,
     nneis: usize = 0,
-    desired_speed: Real = 0,
+    desired_speed: f64 = 0,
     /// 当前位置
-    npos: V3 = .{ 0, 0, 0 },
+    npos: Vec3d = .{ 0, 0, 0 },
     /// 解穿透时累计的位移
-    disp: V3 = .{ 0, 0, 0 },
+    disp: Vec3d = .{ 0, 0, 0 },
     /// 期望速度（按路径每帧重算）
-    dvel: V3 = .{ 0, 0, 0 },
+    dvel: Vec3d = .{ 0, 0, 0 },
     /// 避让调整后的期望速度
-    nvel: V3 = .{ 0, 0, 0 },
+    nvel: Vec3d = .{ 0, 0, 0 },
     /// 实际速度（nvel → vel 受最大加速度限制）
-    vel: V3 = .{ 0, 0, 0 },
+    vel: Vec3d = .{ 0, 0, 0 },
     params: AgentParams = undefined,
-    corner_verts: [max_corners]V3 = undefined,
+    corner_verts: [max_corners]Vec3d = undefined,
     corner_flags: [max_corners]u8 = undefined,
     corner_polys: [max_corners]PolyRef = undefined,
     ncorners: usize = 0,
     target_state: MoveRequestState = .none,
     target_ref: PolyRef = 0,
     /// 目标位置（按速度移动时是速度）
-    target_pos: V3 = .{ 0, 0, 0 },
+    target_pos: Vec3d = .{ 0, 0, 0 },
     target_pathq_ref: path_queue.Ref = path_queue.invalid,
     /// 正在重新规划
     target_replan: bool = false,
-    target_replan_time: Real = 0,
+    target_replan_time: f64 = 0,
 };
 
 const AgentAnimation = struct {
     active: bool = false,
-    init_pos: V3 = .{ 0, 0, 0 },
-    start_pos: V3 = .{ 0, 0, 0 },
-    end_pos: V3 = .{ 0, 0, 0 },
+    init_pos: Vec3d = .{ 0, 0, 0 },
+    start_pos: Vec3d = .{ 0, 0, 0 },
+    end_pos: Vec3d = .{ 0, 0, 0 },
     poly_ref: PolyRef = 0,
-    t: Real = 0,
-    tmax: Real = 0,
+    t: f64 = 0,
+    tmax: f64 = 0,
 };
 
 /// 调试信息（idx 那个角色的抄近路射线和避让采样）
 pub const DebugInfo = struct {
     idx: ?usize,
-    opt_start: V3 = .{ 0, 0, 0 },
-    opt_end: V3 = .{ 0, 0, 0 },
+    opt_start: Vec3d = .{ 0, 0, 0 },
+    opt_end: Vec3d = .{ 0, 0, 0 },
     vod: ?*avoidance.DebugData = null,
 };
 
-fn tween(t: Real, t0: Real, t1: Real) Real {
+fn tween(t: f64, t0: f64, t1: f64) f64 {
     return std.math.clamp((t - t0) / (t1 - t0), 0.0, 1.0);
 }
 
 /// 速度按最大加速度朝 nvel 变，再积分位置
-fn integrate(ag: *Agent, dt: Real) void {
+fn integrate(ag: *Agent, dt: f64) void {
     const max_delta = ag.params.max_acceleration * dt;
-    var dv = common.vsub(ag.nvel, ag.vel);
-    const ds = common.vlen(dv);
-    if (ds > max_delta) dv = common.vscale(dv, max_delta / ds);
-    ag.vel = common.vadd(ag.vel, dv);
-    if (common.vlen(ag.vel) > 0.0001) ag.npos = common.vmad(ag.npos, ag.vel, dt) else ag.vel = .{ 0, 0, 0 };
+    var dv = (ag.nvel - ag.vel);
+    const ds = math.length(dv);
+    if (ds > max_delta) dv = math.scale(dv, max_delta / ds);
+    ag.vel = (ag.vel + dv);
+    if (math.length(ag.vel) > 0.0001) ag.npos = ag.npos + math.scale(ag.vel, dt) else ag.vel = .{ 0, 0, 0 };
 }
 
-fn overOffmeshConnection(ag: *const Agent, radius: Real) bool {
+fn overOffmeshConnection(ag: *const Agent, radius: f64) bool {
     if (ag.ncorners == 0) return false;
     if (ag.corner_flags[ag.ncorners - 1] & dt_query.straightpath_offmesh_connection == 0) return false;
     return common.vdist2DSqr(ag.npos, ag.corner_verts[ag.ncorners - 1]) < radius * radius;
 }
 
-fn distanceToGoal(ag: *const Agent, range: Real) Real {
+fn distanceToGoal(ag: *const Agent, range: f64) f64 {
     if (ag.ncorners == 0) return range;
     if (ag.corner_flags[ag.ncorners - 1] & dt_query.straightpath_end != 0) return @min(common.vdist2D(ag.npos, ag.corner_verts[ag.ncorners - 1]), range);
     return range;
 }
 
 /// 朝第一个拐点、带一点第二个拐点方向的平滑转向
-fn calcSmoothSteerDirection(ag: *const Agent) V3 {
+fn calcSmoothSteerDirection(ag: *const Agent) Vec3d {
     if (ag.ncorners == 0) return .{ 0, 0, 0 };
     const p0 = ag.corner_verts[0];
     const p1 = ag.corner_verts[@min(1, ag.ncorners - 1)];
-    var dir0 = common.vsub(p0, ag.npos);
-    var dir1 = common.vsub(p1, ag.npos);
+    var dir0 = (p0 - ag.npos);
+    var dir1 = (p1 - ag.npos);
     dir0[1] = 0;
     dir1[1] = 0;
-    const len0 = common.vlen(dir0);
-    const len1 = common.vlen(dir1);
-    if (len1 > 0.001) dir1 = common.vscale(dir1, 1.0 / len1);
-    return common.vnormalize(.{ dir0[0] - dir1[0] * len0 * 0.5, 0, dir0[2] - dir1[2] * len0 * 0.5 });
+    const len0 = math.length(dir0);
+    const len1 = math.length(dir1);
+    if (len1 > 0.001) dir1 = math.scale(dir1, 1.0 / len1);
+    return math.normalizeRaw(Vec3d{ dir0[0] - dir1[0] * len0 * 0.5, 0, dir0[2] - dir1[2] * len0 * 0.5 });
 }
 
-fn calcStraightSteerDirection(ag: *const Agent) V3 {
+fn calcStraightSteerDirection(ag: *const Agent) Vec3d {
     if (ag.ncorners == 0) return .{ 0, 0, 0 };
-    var dir = common.vsub(ag.corner_verts[0], ag.npos);
+    var dir = (ag.corner_verts[0] - ag.npos);
     dir[1] = 0;
-    return common.vnormalize(dir);
+    return math.normalizeRaw(dir);
 }
 
 /// 按距离插进邻居列表（满了时最远的挤掉）
-fn addNeighbour(idx: usize, dist: Real, neis: []Neighbour, nneis: usize) usize {
+fn addNeighbour(idx: usize, dist: f64, neis: []Neighbour, nneis: usize) usize {
     const max_neis = neis.len;
     var at: usize = undefined;
     if (nneis == 0) {
@@ -230,15 +230,15 @@ pub const Crowd = struct {
     obstacle_query: avoidance.ObstacleAvoidanceQuery,
     grid: ProximityGrid,
     path_result: []PolyRef,
-    agent_placement_half_extents: V3,
+    agent_placement_half_extents: Vec3d,
     filters: [max_query_filter_type]QueryFilter = @splat(.{}),
-    max_agent_radius: Real,
+    max_agent_radius: f64,
     velocity_sample_count: usize = 0,
     /// 局部搜索用（节点池不用大）
     query: Query,
 
     /// max_agent_radius：加进来的角色半径都不超过它
-    pub fn init(gpa: Allocator, max_agents: usize, max_agent_radius: Real, nav: *const nm.NavMesh) dt_query.Error!Crowd {
+    pub fn init(gpa: Allocator, max_agents: usize, max_agent_radius: f64, nav: *const nm.NavMesh) dt_query.Error!Crowd {
         var grid = try ProximityGrid.init(gpa, max_agents * 4, max_agent_radius * 3);
         errdefer grid.deinit(gpa);
         var obstacle_query = try avoidance.ObstacleAvoidanceQuery.init(gpa, 6, 8);
@@ -307,7 +307,7 @@ pub const Crowd = struct {
     }
 
     /// 加一个角色（位置夹到网格上）；没有空位时 null
-    pub fn addAgent(c: *Crowd, pos: V3, params: AgentParams) ?usize {
+    pub fn addAgent(c: *Crowd, pos: Vec3d, params: AgentParams) ?usize {
         const idx = for (c.agents, 0..) |a, i| {
             if (!a.active) break i;
         } else return null;
@@ -341,7 +341,7 @@ pub const Crowd = struct {
         if (idx < c.agents.len) c.agents[idx].active = false;
     }
 
-    fn requestMoveTargetReplan(c: *Crowd, idx: usize, ref: PolyRef, pos: V3) void {
+    fn requestMoveTargetReplan(c: *Crowd, idx: usize, ref: PolyRef, pos: Vec3d) void {
         const ag = &c.agents[idx];
         ag.target_ref = ref;
         ag.target_pos = pos;
@@ -351,7 +351,7 @@ pub const Crowd = struct {
     }
 
     /// 让角色去 pos（在多边形 ref 里）；下一次 update 处理
-    pub fn requestMoveTarget(c: *Crowd, idx: usize, ref: PolyRef, pos: V3) bool {
+    pub fn requestMoveTarget(c: *Crowd, idx: usize, ref: PolyRef, pos: Vec3d) bool {
         if (idx >= c.agents.len or ref == 0) return false;
         const ag = &c.agents[idx];
         ag.target_ref = ref;
@@ -363,7 +363,7 @@ pub const Crowd = struct {
     }
 
     /// 让角色按速度 vel 走
-    pub fn requestMoveVelocity(c: *Crowd, idx: usize, vel: V3) bool {
+    pub fn requestMoveVelocity(c: *Crowd, idx: usize, vel: Vec3d) bool {
         if (idx >= c.agents.len) return false;
         const ag = &c.agents[idx];
         ag.target_ref = 0;
@@ -411,7 +411,7 @@ pub const Crowd = struct {
                 const path = ag.corridor.path[0..ag.corridor.npath];
                 std.debug.assert(path.len > 0);
                 const max_res = 32;
-                var req_pos: V3 = undefined;
+                var req_pos: Vec3d = undefined;
                 var req_path: [max_res]PolyRef = undefined;
                 var req_path_count: usize = 0;
                 // 朝目标快速搜几步
@@ -524,7 +524,7 @@ pub const Crowd = struct {
         }
     }
 
-    fn updateTopologyOptimization(c: *Crowd, agents: []*Agent, dt: Real) void {
+    fn updateTopologyOptimization(c: *Crowd, agents: []*Agent, dt: f64) void {
         if (agents.len == 0) return;
         const opt_time_thr = 0.5; // 秒
         const opt_max_agents = 1;
@@ -543,7 +543,7 @@ pub const Crowd = struct {
         }
     }
 
-    fn checkPathValidity(c: *Crowd, agents: []*Agent, dt: Real) void {
+    fn checkPathValidity(c: *Crowd, agents: []*Agent, dt: f64) void {
         const check_lookahead = 10;
         const target_replan_delay = 1.0; // 秒
         for (agents) |ag| {
@@ -604,7 +604,7 @@ pub const Crowd = struct {
         }
     }
 
-    fn neighbours(c: *Crowd, pos: V3, height: Real, range: Real, skip: *const Agent, result: []Neighbour, agents: []*Agent) usize {
+    fn neighbours(c: *Crowd, pos: Vec3d, height: f64, range: f64, skip: *const Agent, result: []Neighbour, agents: []*Agent) usize {
         var n: usize = 0;
         const max_neis = 32;
         var ids: [max_neis]u16 = undefined;
@@ -613,10 +613,10 @@ pub const Crowd = struct {
             const ag = agents[id];
             if (ag == skip) continue;
             // 高度上重叠吗
-            var diff = common.vsub(pos, ag.npos);
+            var diff = (pos - ag.npos);
             if (@abs(diff[1]) >= (height + ag.params.height) / 2.0) continue;
             diff[1] = 0;
-            const dist_sqr = common.vlenSqr(diff);
+            const dist_sqr = math.lengthSq(diff);
             if (dist_sqr > range * range) continue;
             n = addNeighbour(id, dist_sqr, result, n);
         }
@@ -624,7 +624,7 @@ pub const Crowd = struct {
     }
 
     /// 推进 dt 秒（上游 update）
-    pub fn update(c: *Crowd, dt: Real, debug: ?*DebugInfo) void {
+    pub fn update(c: *Crowd, dt: f64, debug: ?*DebugInfo) void {
         c.velocity_sample_count = 0;
         const debug_idx: ?usize = if (debug) |d| d.idx else null;
         const agents = c.active_agents[0..c.activeAgents(c.active_agents)];
@@ -702,44 +702,44 @@ pub const Crowd = struct {
         for (agents) |ag| {
             if (ag.state != .walking) continue;
             if (ag.target_state == .none) continue;
-            var dvel: V3 = .{ 0, 0, 0 };
+            var dvel: Vec3d = .{ 0, 0, 0 };
             if (ag.target_state == .velocity) {
                 dvel = ag.target_pos;
-                ag.desired_speed = common.vlen(ag.target_pos);
+                ag.desired_speed = math.length(ag.target_pos);
             } else {
                 dvel = if (ag.params.update_flags.anticipate_turns) calcSmoothSteerDirection(ag) else calcStraightSteerDirection(ag);
                 // 快到终点时减速
                 const slow_down_radius = ag.params.radius * 2;
                 const speed_scale = distanceToGoal(ag, slow_down_radius) / slow_down_radius;
                 ag.desired_speed = ag.params.max_speed;
-                dvel = common.vscale(dvel, ag.desired_speed * speed_scale);
+                dvel = math.scale(dvel, ag.desired_speed * speed_scale);
             }
             // 分离
             if (ag.params.update_flags.separation) {
                 const separation_dist = ag.params.collision_query_range;
                 const inv_separation_dist = 1.0 / separation_dist;
                 const separation_weight = ag.params.separation_weight;
-                var w: Real = 0;
-                var disp: V3 = .{ 0, 0, 0 };
+                var w: f64 = 0;
+                var disp: Vec3d = .{ 0, 0, 0 };
                 for (ag.neis[0..ag.nneis]) |nb| {
                     const nei = &c.agents[nb.idx];
-                    var diff = common.vsub(ag.npos, nei.npos);
+                    var diff = (ag.npos - nei.npos);
                     diff[1] = 0;
-                    const dist_sqr = common.vlenSqr(diff);
+                    const dist_sqr = math.lengthSq(diff);
                     if (dist_sqr < 0.00001) continue;
                     if (dist_sqr > separation_dist * separation_dist) continue;
                     const dist = @sqrt(dist_sqr);
                     const x = dist * inv_separation_dist;
                     const weight = separation_weight * (1.0 - x * x);
-                    disp = common.vmad(disp, diff, weight / dist);
+                    disp = disp + math.scale(diff, weight / dist);
                     w += 1.0;
                 }
                 if (w > 0.0001) {
-                    dvel = common.vmad(dvel, disp, 1.0 / w);
+                    dvel = dvel + math.scale(disp, 1.0 / w);
                     // 不超过期望速度
-                    const speed_sqr = common.vlenSqr(dvel);
+                    const speed_sqr = math.lengthSq(dvel);
                     const desired_sqr = ag.desired_speed * ag.desired_speed;
-                    if (speed_sqr > desired_sqr) dvel = common.vscale(dvel, desired_sqr / speed_sqr);
+                    if (speed_sqr > desired_sqr) dvel = math.scale(dvel, desired_sqr / speed_sqr);
                 }
             }
             ag.dvel = dvel;
@@ -783,13 +783,13 @@ pub const Crowd = struct {
                 const idx0 = c.agentIndex(ag);
                 if (ag.state != .walking) continue;
                 ag.disp = .{ 0, 0, 0 };
-                var w: Real = 0;
+                var w: f64 = 0;
                 for (ag.neis[0..ag.nneis]) |nb| {
                     const nei = &c.agents[nb.idx];
                     const idx1 = c.agentIndex(nei);
-                    var diff = common.vsub(ag.npos, nei.npos);
+                    var diff = (ag.npos - nei.npos);
                     diff[1] = 0;
-                    var dist = common.vlenSqr(diff);
+                    var dist = math.lengthSq(diff);
                     const rr = ag.params.radius + nei.params.radius;
                     if (dist > rr * rr) continue;
                     dist = @sqrt(dist);
@@ -801,16 +801,16 @@ pub const Crowd = struct {
                     } else {
                         pen = (1.0 / dist) * (pen * 0.5) * collision_resolve_factor;
                     }
-                    ag.disp = common.vmad(ag.disp, diff, pen);
+                    ag.disp = ag.disp + math.scale(diff, pen);
                     w += 1.0;
                 }
                 if (w > 0.0001) {
                     const iw = 1.0 / w;
-                    ag.disp = common.vscale(ag.disp, iw);
+                    ag.disp = math.scale(ag.disp, iw);
                 }
             }
             for (agents) |ag| {
-                if (ag.state == .walking) ag.npos = common.vadd(ag.npos, ag.disp);
+                if (ag.state == .walking) ag.npos = (ag.npos + ag.disp);
             }
         }
 
@@ -840,9 +840,9 @@ pub const Crowd = struct {
             const ta = anim.tmax * 0.15;
             const tb = anim.tmax;
             if (anim.t < ta) {
-                ag.npos = common.vlerp(anim.init_pos, anim.start_pos, tween(anim.t, 0.0, ta));
+                ag.npos = math.lerp(anim.init_pos, anim.start_pos, tween(anim.t, 0.0, ta));
             } else {
-                ag.npos = common.vlerp(anim.start_pos, anim.end_pos, tween(anim.t, ta, tb));
+                ag.npos = math.lerp(anim.start_pos, anim.end_pos, tween(anim.t, ta, tb));
             }
             ag.vel = .{ 0, 0, 0 };
             ag.dvel = .{ 0, 0, 0 };

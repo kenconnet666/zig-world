@@ -13,18 +13,15 @@ const core = @import("core");
 const physics = @import("../root.zig");
 const dt = @import("detour/root.zig");
 const pipeline = @import("pipeline.zig");
-const real = @import("real.zig");
 const Allocator = std.mem.Allocator;
-const Real = real.Real;
-const V3 = real.V3;
 const Vec3 = math.Vec3;
 const Vec3d = math.Vec3d;
 const Quat = math.Quat;
 
 /// 世界坐标的包围盒（双精度）
 const Bounds = struct {
-    min: V3 = @splat(std.math.floatMax(Real)),
-    max: V3 = @splat(-std.math.floatMax(Real)),
+    min: Vec3d = @splat(std.math.floatMax(f64)),
+    max: Vec3d = @splat(-std.math.floatMax(f64)),
 };
 const Bodies = physics.body.Bodies;
 const BodyId = physics.BodyId;
@@ -53,7 +50,7 @@ pub const PhysicsNavMesh = struct {
     options: Options,
     nav: ?dt.NavMesh = null,
     build: ?pipeline.TiledBuild = null,
-    verts: std.ArrayList(Real) = .empty,
+    verts: std.ArrayList(f64) = .empty,
     tris: std.ArrayList(i32) = .empty,
     entries: std.AutoHashMapUnmanaged(BodyId, Entry) = .empty,
 
@@ -99,8 +96,8 @@ pub const PhysicsNavMesh = struct {
             try self.verts.ensureUnusedCapacity(gpa, tri_buf.items.len * 3);
             try self.tris.ensureUnusedCapacity(gpa, tri_buf.items.len);
             for (tri_buf.items, 0..) |local, k| {
-                const p: V3 = v.position_com + math.cast(f64, local);
-                const a: [3]Real = p;
+                const p: Vec3d = v.position_com + math.cast(f64, local);
+                const a: [3]f64 = p;
                 self.verts.appendSliceAssumeCapacity(&a);
                 self.tris.appendAssumeCapacity(base + @as(i32, @intCast(k)));
                 bounds.min = @min(bounds.min, p);
@@ -187,8 +184,8 @@ pub const PhysicsNavMesh = struct {
         self.build.?.deinit();
         self.build = new_build;
         const b = &self.build.?;
-        const border = @as(Real, @floatFromInt(b.cfg.border_size)) * b.cfg.cs;
-        const tcs = @as(Real, @floatFromInt(b.settings.tile_size)) * b.cfg.cs;
+        const border = @as(f64, @floatFromInt(b.cfg.border_size)) * b.cfg.cs;
+        const tcs = @as(f64, @floatFromInt(b.settings.tile_size)) * b.cfg.cs;
         var dirty = try gpa.alloc(bool, b.tileCount());
         defer gpa.free(dirty);
         @memset(dirty, false);
@@ -334,25 +331,25 @@ test "从物理世界建导航网格：静态地面和箱子建出网格，动�
             const b = full.navMesh().?.tileAt(tx, ty, 0);
             try testing.expectEqual(a == null, b == null);
             if (a) |ta| {
-                try testing.expectEqualSlices(Real, ta.verts, b.?.verts);
+                try testing.expectEqualSlices(f64, ta.verts, b.?.verts);
                 try testing.expectEqual(ta.polys.len, b.?.polys.len);
             }
         }
     }
 }
 
-fn pathLength(q: *dt.Query, a: V3, b: V3) !Real {
+fn pathLength(q: *dt.Query, a: Vec3d, b: Vec3d) !f64 {
     const filter: dt.QueryFilter = .{};
-    const ext: V3 = .{ 1, 2, 1 };
+    const ext: Vec3d = .{ 1, 2, 1 };
     const na = try q.findNearestPoly(a, ext, &filter);
     const nb = try q.findNearestPoly(b, ext, &filter);
     try testing.expect(na.ref != 0 and nb.ref != 0);
     var path: [256]dt.PolyRef = undefined;
     const pr = try q.findPath(na.ref, nb.ref, na.pt, nb.pt, &filter, &path);
     try testing.expect(!pr.detail.partial_result);
-    var pts: [64]V3 = undefined;
+    var pts: [64]Vec3d = undefined;
     const sp = try q.findStraightPath(na.pt, nb.pt, path[0..pr.count], .{ .points = &pts }, 0);
-    var len: Real = 0;
-    for (1..sp.count) |i| len += dt.common.vdist(pts[i - 1], pts[i]);
+    var len: f64 = 0;
+    for (1..sp.count) |i| len += math.distance(pts[i - 1], pts[i]);
     return len;
 }

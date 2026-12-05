@@ -16,7 +16,8 @@ pub const Curve = enum {
     step,
 };
 
-pub const Point = @Vector(2, f32);
+/// 图表里的点（逻辑像素）；就是 core.math 的 Vec2
+pub const Point = @import("core").math.Vec2;
 const Cmds = std.ArrayList(ui.PathCmd);
 
 /// 一串点连成的路径追加到 out；接着画（cont）时开头是 line 不是 move（面积的下沿）。少于三个点时平滑曲线退化成直线

@@ -2,8 +2,8 @@
 //! 给 TileCache 存瓦片、运行时重建用。
 //! 移植自 recastnavigation 9f4ce64 Recast/Source/RecastLayers.cpp（zlib）。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
-const V3 = hf_mod.V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const hf_mod = @import("heightfield.zig");
 const Allocator = std.mem.Allocator;
 const CompactHeightfield = hf_mod.CompactHeightfield;
@@ -22,10 +22,10 @@ const max_neis = 16;
 
 /// 一张层（上游 rcHeightfieldLayer）
 pub const HeightfieldLayer = struct {
-    bmin: V3,
-    bmax: V3,
-    cs: Real,
-    ch: Real,
+    bmin: Vec3d,
+    bmax: Vec3d,
+    cs: f64,
+    ch: f64,
     width: i32,
     height: i32,
     /// 有数据的范围
@@ -325,7 +325,7 @@ pub fn buildHeightfieldLayers(gpa: Allocator, chf: *const CompactHeightfield, bo
     // 去掉边框的包围盒
     var bmin = chf.bmin;
     var bmax = chf.bmax;
-    const border_f = @as(Real, @floatFromInt(border_size)) * chf.cs;
+    const border_f = @as(f64, @floatFromInt(border_size)) * chf.cs;
     bmin[0] += border_f;
     bmin[2] += border_f;
     bmax[0] -= border_f;
@@ -358,8 +358,8 @@ pub fn buildHeightfieldLayers(gpa: Allocator, chf: *const CompactHeightfield, bo
             }
         }
         layer.* = .{
-            .bmin = .{ bmin[0], bmin[1] + @as(Real, @floatFromInt(hmin)) * chf.ch, bmin[2] },
-            .bmax = .{ bmax[0], bmin[1] + @as(Real, @floatFromInt(hmax)) * chf.ch, bmax[2] },
+            .bmin = .{ bmin[0], bmin[1] + @as(f64, @floatFromInt(hmin)) * chf.ch, bmin[2] },
+            .bmax = .{ bmax[0], bmin[1] + @as(f64, @floatFromInt(hmax)) * chf.ch, bmax[2] },
             .cs = chf.cs,
             .ch = chf.ch,
             .width = lw,

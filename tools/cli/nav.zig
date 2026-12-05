@@ -81,9 +81,9 @@ const Path = struct {
         var q = try dt.Query.init(c.gpa, &b.nav, 2048);
         defer q.deinit();
         const filter: dt.QueryFilter = .{};
-        const from: dt.V3 = a.from;
-        const to: dt.V3 = a.to;
-        const ext: dt.V3 = a.extents;
+        const from: @import("core").math.Vec3d = a.from;
+        const to: @import("core").math.Vec3d = a.to;
+        const ext: @import("core").math.Vec3d = a.extents;
         const s = try q.findNearestPoly(from, ext, &filter);
         const e = try q.findNearestPoly(to, ext, &filter);
         if (s.ref == 0 or e.ref == 0) {
@@ -92,12 +92,12 @@ const Path = struct {
         }
         var path: [512]dt.PolyRef = undefined;
         const r = try q.findPath(s.ref, e.ref, s.pt, e.pt, &filter, &path);
-        var pts: [512]dt.V3 = undefined;
+        var pts: [512]@import("core").math.Vec3d = undefined;
         const sp = try q.findStraightPath(s.pt, e.pt, path[0..r.count], .{ .points = &pts }, 0);
         try c.out.print("多边形路径 {d} 个{s}；拉直后 {d} 个路点：\n", .{ r.count, if (r.detail.partial_result) "（走不到终点，到最近的地方为止）" else "", sp.count });
         var len: f64 = 0;
         for (pts[0..sp.count], 0..) |p, i| {
-            if (i > 0) len += dt.common.vdist(pts[i - 1], p);
+            if (i > 0) len += @import("core").math.distance(pts[i - 1], p);
             try c.out.print("  {d:.3}, {d:.3}, {d:.3}\n", .{ p[0], p[1], p[2] });
         }
         try c.out.print("总长 {d:.3}\n", .{len});

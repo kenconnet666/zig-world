@@ -6,8 +6,8 @@
 //! 压缩器是调用方给的任何有 `maxCompressedSize(n) usize`、`compress(src, dst) usize`、`decompress(src, dst) !usize`
 //! 的对象（编译期鸭子类型；上游是虚类 dtTileCacheCompressor），`fastlz.Compressor` 是默认的。
 const std = @import("std");
-const Real = @import("../real.zig").Real;
-const V3 = @import("../real.zig").V3;
+const math = @import("core").math;
+const Vec3d = math.Vec3d;
 const Allocator = std.mem.Allocator;
 
 pub const magic: i32 = ('D' << 24) | ('T' << 16) | ('L' << 8) | 'R';
@@ -25,8 +25,8 @@ pub const LayerHeader = extern struct {
     tx: i32,
     ty: i32,
     tlayer: i32,
-    bmin: [3]Real,
-    bmax: [3]Real,
+    bmin: [3]f64,
+    bmax: [3]f64,
     /// 高度范围（体素）
     hmin: u16,
     hmax: u16,
@@ -106,9 +106,9 @@ pub const Layer = struct {
     }
 
     /// 圆柱盖到的格子标成 area（上游 dtMarkCylinderArea）
-    pub fn markCylinder(l: *Layer, orig: V3, cs: Real, ch: Real, pos: V3, radius: Real, height: Real, area: u8) void {
-        const bmin: V3 = .{ pos[0] - radius, pos[1], pos[2] - radius };
-        const bmax: V3 = .{ pos[0] + radius, pos[1] + height, pos[2] + radius };
+    pub fn markCylinder(l: *Layer, orig: Vec3d, cs: f64, ch: f64, pos: Vec3d, radius: f64, height: f64, area: u8) void {
+        const bmin: Vec3d = .{ pos[0] - radius, pos[1], pos[2] - radius };
+        const bmax: Vec3d = .{ pos[0] + radius, pos[1] + height, pos[2] + radius };
         const r2 = sqr(radius / cs + 0.5);
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
@@ -120,8 +120,8 @@ pub const Layer = struct {
         const r = l.markRange(floorI((bmin[0] - orig[0]) * ics), floorI((bmax[0] - orig[0]) * ics), floorI((bmin[2] - orig[2]) * ics), floorI((bmax[2] - orig[2]) * ics)) orelse return;
         for (r[2]..r[3] + 1) |z| {
             for (r[0]..r[1] + 1) |x| {
-                const dx = (@as(Real, @floatFromInt(x)) + 0.5) - px;
-                const dz = (@as(Real, @floatFromInt(z)) + 0.5) - pz;
+                const dx = (@as(f64, @floatFromInt(x)) + 0.5) - px;
+                const dz = (@as(f64, @floatFromInt(z)) + 0.5) - pz;
                 if (dx * dx + dz * dz > r2) continue;
                 const y: i32 = l.heights[x + z * w];
                 if (y < miny or y > maxy) continue;
@@ -131,7 +131,7 @@ pub const Layer = struct {
     }
 
     /// 轴对齐的盒子（上游 dtMarkBoxArea 的 bmin / bmax 版）
-    pub fn markBox(l: *Layer, orig: V3, cs: Real, ch: Real, bmin: V3, bmax: V3, area: u8) void {
+    pub fn markBox(l: *Layer, orig: Vec3d, cs: f64, ch: f64, bmin: Vec3d, bmax: Vec3d, area: u8) void {
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
         const ich = 1.0 / ch;
@@ -148,7 +148,7 @@ pub const Layer = struct {
     }
 
     /// 绕 y 转的盒子；rot_aux 见 orientedBoxRotAux（上游 dtMarkBoxArea 的 center / halfExtents 版）
-    pub fn markOrientedBox(l: *Layer, orig: V3, cs: Real, ch: Real, center: V3, half_extents: V3, rot_aux: [2]Real, area: u8) void {
+    pub fn markOrientedBox(l: *Layer, orig: Vec3d, cs: f64, ch: f64, center: Vec3d, half_extents: Vec3d, rot_aux: [2]f64, area: u8) void {
         const w: usize = l.header.width;
         const ics = 1.0 / cs;
         const ich = 1.0 / ch;
@@ -162,8 +162,8 @@ pub const Layer = struct {
         const zhalf = half_extents[2] * ics + 0.5;
         for (r[2]..r[3] + 1) |z| {
             for (r[0]..r[1] + 1) |x| {
-                const x2 = 2.0 * (@as(Real, @floatFromInt(x)) - cx);
-                const z2 = 2.0 * (@as(Real, @floatFromInt(z)) - cz);
+                const x2 = 2.0 * (@as(f64, @floatFromInt(x)) - cx);
+                const z2 = 2.0 * (@as(f64, @floatFromInt(z)) - cz);
                 const xrot = rot_aux[1] * x2 + rot_aux[0] * z2;
                 if (xrot > xhalf or xrot < -xhalf) continue;
                 const zrot = rot_aux[1] * z2 - rot_aux[0] * x2;
@@ -177,17 +177,17 @@ pub const Layer = struct {
 };
 
 /// 绕 y 转 y_radians 的盒子在 markOrientedBox 里用的两个数：{ cos(a/2)·sin(−a/2), cos²(a/2) − 0.5 }
-pub fn orientedBoxRotAux(y_radians: Real) [2]Real {
+pub fn orientedBoxRotAux(y_radians: f64) [2]f64 {
     const coshalf = @cos(0.5 * y_radians);
     const sinhalf = @sin(-0.5 * y_radians);
     return .{ coshalf * sinhalf, coshalf * coshalf - 0.5 };
 }
 
-fn sqr(x: Real) Real {
+fn sqr(x: f64) f64 {
     return x * x;
 }
 
-fn floorI(x: Real) i32 {
+fn floorI(x: f64) i32 {
     return @intFromFloat(@floor(x));
 }
 
