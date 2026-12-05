@@ -537,7 +537,8 @@ fn fromJson(a: Allocator, j: std.json.Value) Allocator.Error!Value {
 /// T 各字段的描述：bool 是开关、整数和浮点是数、枚举是 choice（值是标签名）、`[N]f32` 之类是向量（元数据写 `.color = true` 时是颜色）、
 /// 结构体是对象、`?X` 可空、`std.ArrayList(u8)` 是文字（`[]const u8` 也是文字，但写回时只指向修改里的字符串、不复制，
 /// 适合改完马上用掉的副本）、其他 `std.ArrayList(X)` 是列表。
-/// 元数据写在 `pub const property = .{ .字段 = .{ .label, .description, .min, .max, .step, .unit, .color, .alpha, .linear, .labels } }`（labels 是枚举各值的显示文字）
+/// 元数据写在 `pub const property = .{ .字段 = .{ .label, .description, .min, .max, .step, .unit, .color, .alpha, .linear, .labels } }`（labels 是枚举各值的显示文字）；
+/// 没写 description 时用 `pub const docs = .{ .字段 = "说明" }`
 pub fn describe(comptime T: type) []const Field {
     comptime {
         const info = @typeInfo(T).@"struct";
@@ -552,7 +553,8 @@ pub fn describe(comptime T: type) []const Field {
                 .type = typeOf(Inner, meta),
                 .nullable = nullable,
                 .label = if (@hasField(@TypeOf(meta), "label")) meta.label else null,
-                .description = if (@hasField(@TypeOf(meta), "description")) meta.description else null,
+                // 没写说明的用类型的 docs（文档格式、配置类型本来就写了字段说明，不用再写一遍）
+                .description = if (@hasField(@TypeOf(meta), "description")) meta.description else if (@hasDecl(T, "docs") and @hasField(@TypeOf(T.docs), name)) @field(T.docs, name) else null,
             };
         }
         const out = fields;

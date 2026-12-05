@@ -302,6 +302,26 @@ pub const Encoder = struct {
     }
 
     fn items(e: *Encoder, slice: anytype) Error!void {
+        const Item = @TypeOf(slice[0]);
+        // 短的数字 / 布尔数组（坐标、颜色、向量）写在一行：`[0, 1, 0]`，不按缩进一个数一行（文件又长又难读）
+        const scalar = switch (@typeInfo(Item)) {
+            .int, .float, .bool, .comptime_int, .comptime_float => true,
+            else => false,
+        };
+        if (comptime scalar) if (e.options.indent > 0 and slice.len <= 16) {
+            try e.s.beginWriteRaw();
+            try e.s.writer.writeByte('[');
+            for (slice, 0..) |item, i| {
+                if (i > 0) try e.s.writer.writeAll(", ");
+                if (Item == bool) try e.s.writer.writeAll(if (item) "true" else "false") else {
+                    if (@typeInfo(Item) == .float and !std.math.isFinite(item)) return error.NonFiniteFloat;
+                    try e.s.writer.print("{d}", .{item});
+                }
+            }
+            try e.s.writer.writeByte(']');
+            e.s.endWriteRaw();
+            return;
+        };
         try e.s.beginArray();
         for (slice) |item| try e.write(item);
         try e.s.endArray();
