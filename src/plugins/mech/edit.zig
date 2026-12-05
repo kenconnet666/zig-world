@@ -40,6 +40,8 @@ pub const Op = union(enum) {
     set_sketch: struct { index: usize, sketch: SketchDoc },
     delete_body: usize,
     delete_sketch: usize,
+    /// 整个装配换成新的（属性面板改了零件 / 关节 / 驱动 / 作用器 / 算例，或者加、删了一项）；null 是去掉装配
+    set_assembly: ?document.assembly.Assembly,
 };
 
 /// 对 text 做 op，返回新的文本（gpa 分配）；文本解析不了时返回 error.InvalidDocument
@@ -92,6 +94,7 @@ pub fn apply(gpa: Allocator, text: []const u8, op: Op) ![]u8 {
         },
         .delete_body => |i| doc.bodies = try remove(Body, a, doc.bodies, i),
         .delete_sketch => |i| doc.sketches = try remove(SketchDoc, a, doc.sketches, i),
+        .set_assembly => |s| doc.assembly = s,
     }
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();

@@ -1,0 +1,140 @@
+//! 装配的面板：工具栏的「装配」菜单（加零件、关节、驱动、作用器）和选中项的属性（kit.propertyGridOf 按文档类型生成，
+//! 各类型的 docs 就是名字的说明）。改动都交成 `edit.Op.set_assembly`（整个装配换成新的），文本怎么改在 edit.zig。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const kit = @import("kit");
+const document = @import("document.zig");
+const edit = @import("edit.zig");
+const asmdoc = document.assembly;
+const Assembly = asmdoc.Assembly;
+
+/// 装配里选中的一项
+pub const Item = union(enum) { part: usize, joint: usize, driver: usize, actuator: usize, study };
+
+/// 新加一项之后选中它
+pub fn added(old: ?Assembly, op_new: Assembly) ?Item {
+    const o = old orelse Assembly{};
+    if (op_new.parts.len > o.parts.len) return .{ .part = op_new.parts.len - 1 };
+    if (op_new.joints.len > o.joints.len) return .{ .joint = op_new.joints.len - 1 };
+    if (op_new.drivers.len > o.drivers.len) return .{ .driver = op_new.drivers.len - 1 };
+    if (op_new.actuators.len > o.actuators.len) return .{ .actuator = op_new.actuators.len - 1 };
+    return null;
+}
+
+/// 这一项还在不在（删了、外面改了）
+pub fn valid(asm_doc: ?Assembly, item: Item) bool {
+    const d = asm_doc orelse return false;
+    return switch (item) {
+        .part => |i| i < d.parts.len,
+        .joint => |i| i < d.joints.len,
+        .driver => |i| i < d.drivers.len,
+        .actuator => |i| i < d.actuators.len,
+        .study => true,
+    };
+}
+
+fn append(comptime T: type, a: Allocator, items: []const T, x: T) ![]const T {
+    const out = try a.alloc(T, items.len + 1);
+    @memcpy(out[0..items.len], items);
+    out[items.len] = x;
+    return out;
+}
+
+fn remove(comptime T: type, a: Allocator, items: []const T, i: usize) ![]const T {
+    const out = try a.alloc(T, items.len - 1);
+    @memcpy(out[0..i], items[0..i]);
+    @memcpy(out[i..], items[i + 1 ..]);
+    return out;
+}
+
+/// 工具栏的「装配」菜单。body：选中的体（加零件时用它，没选就用第一个体）
+pub fn menu(g: *kit.Gui, doc: *const document.Document, body: ?usize) ?edit.Op {
+    const a = g.core.arena();
+    const d = doc.assembly orelse Assembly{};
+    const r = g.button("装配", .{ .variant = .ghost, .size = .sm, .icon = &kit.lucide.layers, .icon_end = &kit.lucide.chevron_down, .disabled = doc.bodies.len == 0 });
+    g.tooltip(r, if (doc.bodies.len == 0) "先建一个体，再把它作为零件放进装配" else "把体放进装配、连关节、加驱动和作用器", .{});
+    const m = g.menu(r, .{}) orelse return null;
+    defer m.end();
+    var next = d;
+    if (m.item("加零件（选中的体）", .{})) {
+        const bi = body orelse 0;
+        const b = doc.bodies[@min(bi, doc.bodies.len - 1)];
+        const name = a.print("{s} {d}", .{ if (b.name.len > 0) b.name else "零件", d.parts.len + 1 }) catch return null;
+        next.parts = append(asmdoc.Part, a, d.parts, .{ .name = name, .body = b.name }) catch return null;
+        return .{ .set_assembly = next };
+    }
+    if (m.item("加转动关节", .{ .disabled = d.parts.len == 0 })) {
+        // 连最后两个零件；只有一个零件时连地面
+        const n = d.parts.len;
+        const name = a.print("关节 {d}", .{d.joints.len + 1}) catch return null;
+        next.joints = append(asmdoc.JointDoc, a, d.joints, .{
+            .name = name,
+            .kind = .revolute,
+            .a = if (n >= 2) d.parts[n - 2].name else null,
+            .b = d.parts[n - 1].name,
+        }) catch return null;
+        return .{ .set_assembly = next };
+    }
+    if (m.item("加驱动（最后一个关节）", .{ .disabled = d.joints.len == 0 })) {
+        next.drivers = append(asmdoc.DriverDoc, a, d.drivers, .{ .joint = d.joints[d.joints.len - 1].name, .rate = 90 }) catch return null;
+        return .{ .set_assembly = next };
+    }
+    if (m.item("加作用器（最后一个关节）", .{ .disabled = d.joints.len == 0 })) {
+        next.actuators = append(asmdoc.ActuatorDoc, a, d.actuators, .{ .joint = d.joints[d.joints.len - 1].name, .kp = 100, .kd = 5 }) catch return null;
+        return .{ .set_assembly = next };
+    }
+    return null;
+}
+
+/// 选中项的属性；改了、删了返回操作
+pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item) ?edit.Op {
+    const a = g.core.arena();
+    var d = asm_doc;
+    var changed = false;
+    var del = false;
+    switch (item) {
+        .part => |i| {
+            _ = g.heading(6, g.fmt("零件 · {s}", .{d.parts[i].name}), .{});
+            const list = a.dupe(asmdoc.Part, d.parts) catch return null;
+            changed = g.propertyGridOf("零件", &list[i], .{ .decimals = 4 });
+            d.parts = list;
+        },
+        .joint => |i| {
+            _ = g.heading(6, g.fmt("关节 · {s}", .{d.joints[i].name}), .{});
+            const list = a.dupe(asmdoc.JointDoc, d.joints) catch return null;
+            changed = g.propertyGridOf("关节", &list[i], .{ .decimals = 4 });
+            d.joints = list;
+        },
+        .driver => |i| {
+            _ = g.heading(6, g.fmt("驱动 · {s}", .{d.drivers[i].joint}), .{});
+            const list = a.dupe(asmdoc.DriverDoc, d.drivers) catch return null;
+            changed = g.propertyGridOf("驱动", &list[i], .{ .decimals = 4 });
+            d.drivers = list;
+        },
+        .actuator => |i| {
+            _ = g.heading(6, g.fmt("作用器 · {s}", .{d.actuators[i].joint}), .{});
+            const list = a.dupe(asmdoc.ActuatorDoc, d.actuators) catch return null;
+            changed = g.propertyGridOf("作用器", &list[i], .{ .decimals = 4 });
+            d.actuators = list;
+        },
+        .study => {
+            _ = g.heading(6, "运动算例", .{});
+            changed = g.propertyGridOf("算例", &d.study, .{ .decimals = 4 });
+        },
+    }
+    if (item != .study) {
+        g.separator(.{});
+        del = g.button("删除", .{ .size = .sm, .variant = .ghost, .tone = .danger, .icon = &kit.lucide.trash }).clicked;
+    }
+    if (del) {
+        switch (item) {
+            .part => |i| d.parts = remove(asmdoc.Part, a, d.parts, i) catch return null,
+            .joint => |i| d.joints = remove(asmdoc.JointDoc, a, d.joints, i) catch return null,
+            .driver => |i| d.drivers = remove(asmdoc.DriverDoc, a, d.drivers, i) catch return null,
+            .actuator => |i| d.actuators = remove(asmdoc.ActuatorDoc, a, d.actuators, i) catch return null,
+            .study => {},
+        }
+        return .{ .set_assembly = d };
+    }
+    return if (changed) .{ .set_assembly = d } else null;
+}

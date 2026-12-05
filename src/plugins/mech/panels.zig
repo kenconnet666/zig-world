@@ -11,7 +11,9 @@ const Document = document.Document;
 const Shape = document.Shape;
 const Body = document.Body;
 
-pub const Selection = union(enum) { none, sketch: usize, body: usize };
+const ap = @import("assembly_panel.zig");
+
+pub const Selection = union(enum) { none, sketch: usize, body: usize, assembly: ap.Item };
 
 /// 一个打开的文档的面板状态
 pub const Panels = struct {
@@ -35,6 +37,13 @@ pub const Panels = struct {
             .add_shape, .extrude, .revolve => p.selection = .{ .body = doc.bodies.len },
             .delete_body, .delete_sketch => p.selection = .none,
             .set_body, .set_sketch => {},
+            .set_assembly => |s| if (s) |new| {
+                if (ap.added(doc.assembly, new)) |item| p.selection = .{ .assembly = item } else if (p.selection == .assembly and !ap.valid(new, p.selection.assembly)) {
+                    p.selection = .none;
+                }
+            } else {
+                p.selection = .none;
+            },
         }
     }
 
@@ -46,6 +55,9 @@ pub const Panels = struct {
                 p.selection = .none;
             },
             .body => |i| if (i >= doc.bodies.len) {
+                p.selection = .none;
+            },
+            .assembly => |item| if (!ap.valid(doc.assembly, item)) {
                 p.selection = .none;
             },
         }
@@ -121,6 +133,8 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         o.icon = x[1];
         if (g.button(x[0], o).clicked) op = .{ .add_shape = x[2] };
     }
+    g.separator(.{ .orientation = .vertical });
+    if (ap.menu(g, in.doc, if (p.selection == .body) p.selection.body else null)) |x| op = x;
     return op;
 }
 
@@ -153,7 +167,34 @@ fn keyOf(g: *kit.Gui, s: Selection) []const u8 {
         .none => "",
         .sketch => |i| g.fmt("s{d}", .{i}),
         .body => |i| g.fmt("b{d}", .{i}),
+        .assembly => |item| switch (item) {
+            .part => |i| g.fmt("ap{d}", .{i}),
+            .joint => |i| g.fmt("aj{d}", .{i}),
+            .driver => |i| g.fmt("ad{d}", .{i}),
+            .actuator => |i| g.fmt("aa{d}", .{i}),
+            .study => "as",
+        },
     };
+}
+
+/// 装配一组的节点：零件、关节、驱动、作用器各一组，再加运动算例
+fn assemblyNodes(g: *kit.Gui, d: document.assembly.Assembly) ?[]const Node {
+    const a = g.core.arena();
+    const parts = a.alloc(Node, d.parts.len) catch return null;
+    for (d.parts, parts, 0..) |x, *n, i| n.* = .{ .key = keyOf(g, .{ .assembly = .{ .part = i } }), .label = g.fmt("{s}{s}", .{ x.name, if (x.grounded) "（固定）" else "" }), .icon = &kit.lucide.box, .select = .{ .assembly = .{ .part = i } } };
+    const joints = a.alloc(Node, d.joints.len) catch return null;
+    for (d.joints, joints, 0..) |x, *n, i| n.* = .{ .key = keyOf(g, .{ .assembly = .{ .joint = i } }), .label = g.fmt("{s} · {s}", .{ if (x.name.len > 0) x.name else "关节", document.assembly.kindName(x.kind) }), .icon = &kit.lucide.rotate_cw, .select = .{ .assembly = .{ .joint = i } } };
+    const drivers = a.alloc(Node, d.drivers.len) catch return null;
+    for (d.drivers, drivers, 0..) |x, *n, i| n.* = .{ .key = keyOf(g, .{ .assembly = .{ .driver = i } }), .label = g.fmt("驱动 {s}", .{x.joint}), .icon = &kit.lucide.play, .select = .{ .assembly = .{ .driver = i } } };
+    const acts = a.alloc(Node, d.actuators.len) catch return null;
+    for (d.actuators, acts, 0..) |x, *n, i| n.* = .{ .key = keyOf(g, .{ .assembly = .{ .actuator = i } }), .label = g.fmt("作用器 {s}", .{x.joint}), .icon = &kit.lucide.refresh_cw, .select = .{ .assembly = .{ .actuator = i } } };
+    return a.dupe(Node, &.{
+        .{ .key = "a-parts", .label = g.fmt("零件（{d}）", .{parts.len}), .icon = &kit.lucide.shapes, .children = parts },
+        .{ .key = "a-joints", .label = g.fmt("关节（{d}）", .{joints.len}), .icon = &kit.lucide.layers, .children = joints },
+        .{ .key = "a-drivers", .label = g.fmt("驱动（{d}）", .{drivers.len}), .icon = &kit.lucide.play, .children = drivers },
+        .{ .key = "a-actuators", .label = g.fmt("作用器（{d}）", .{acts.len}), .icon = &kit.lucide.refresh_cw, .children = acts },
+        .{ .key = keyOf(g, .{ .assembly = .study }), .label = "运动算例", .icon = &kit.lucide.play, .select = .{ .assembly = .study } },
+    }) catch null;
 }
 
 /// 特征树：草图一组、体一组（体下面列出它减去 / 并上的形状）；点一项选中
@@ -174,21 +215,26 @@ fn tree(g: *kit.Gui, p: *Panels, in: Input) void {
         const name = if (b.name.len > 0) b.name else g.fmt("体 {d}", .{i + 1});
         n.* = .{ .key = keyOf(g, .{ .body = i }), .label = g.fmt("{s} · {s}", .{ name, b.shape.kindName() }), .icon = &kit.lucide.box, .children = if (tools.len > 0) tools else null, .select = .{ .body = i } };
     }
-    const groups = [_]Node{
+    const asm_nodes: ?[]const Node = if (in.doc.assembly) |d| assemblyNodes(g, d) else null;
+    const all_groups = [_]Node{
         .{ .key = "sketches", .label = g.fmt("草图（{d}）", .{sketches.len}), .icon = &kit.lucide.layers, .children = sketches },
         .{ .key = "bodies", .label = g.fmt("体（{d}）", .{bodies.len}), .icon = &kit.lucide.shapes, .children = bodies },
+        .{ .key = "assembly", .label = "装配", .icon = &kit.lucide.move_3d, .children = asm_nodes },
     };
+    const groups = if (asm_nodes != null) all_groups[0..] else all_groups[0..2];
     if (!p.tree_ready) {
         p.tree_ready = true;
-        p.tree.expanded.put(gpa, "sketches");
-        p.tree.expanded.put(gpa, "bodies");
+        for ([_][]const u8{ "sketches", "bodies", "assembly", "a-parts", "a-joints", "a-drivers", "a-actuators" }) |k| p.tree.expanded.put(gpa, k);
     }
     // 选中的以 Panels.selection 为准（视图里点选面也会改它）
     p.tree.selected.clear(gpa);
     if (p.selection != .none) p.tree.selected.put(gpa, keyOf(g, p.selection));
-    var t = g.tree(Node, Node.Acc, "特征", &groups, &p.tree, .{ .selection = .single, .guides = true });
+    var t = g.tree(Node, Node.Acc, "特征", groups, &p.tree, .{ .selection = .single, .guides = true });
     t.end();
-    if (t.picked) |n| p.selection = n.select;
+    // 分组节点（select 是 none）只展开收起，不改选中
+    if (t.picked) |n| if (n.select != .none) {
+        p.selection = n.select;
+    };
 }
 
 /// 左栏：特征树
@@ -209,6 +255,7 @@ pub fn right(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         },
         .sketch => |i| sketchProps(g, p, in, i),
         .body => |i| bodyProps(g, in, i),
+        .assembly => |item| if (in.doc.assembly) |d| ap.props(g, d, item) else null,
     };
 }
 

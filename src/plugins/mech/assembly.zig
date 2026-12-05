@@ -32,6 +32,7 @@ pub const Part = struct {
     density: f64 = 7.85e-6,
 
     pub const docs = .{ .name = "零件名（关节按它引用）", .body = "用文档里的哪个体（按名字）", .position = "放置：体的原点放到哪（mm）", .axis = "放置的转轴", .angle = "放置绕轴转的角（度）", .grounded = "固定在地面上", .density = "密度（kg/mm³，默认钢）" };
+    pub const property = .{ .name = .{ .label = "名字" }, .body = .{ .label = "体" }, .position = .{ .label = "位置" }, .axis = .{ .label = "转轴" }, .angle = .{ .label = "角度", .unit = "°" }, .grounded = .{ .label = "固定" }, .density = .{ .label = "密度" } };
 };
 
 pub const JointDoc = struct {
@@ -49,7 +50,31 @@ pub const JointDoc = struct {
     distance: f64 = 0,
 
     pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离" };
+    pub const property = .{
+        .name = .{ .label = "名字" },
+        .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .planar = "平面", .distance = "距离" } },
+        .a = .{ .label = "零件 A" },
+        .b = .{ .label = "零件 B" },
+        .origin_a = .{ .label = "A 上的原点" },
+        .axis_a = .{ .label = "A 上的轴" },
+        .origin_b = .{ .label = "B 上的原点" },
+        .axis_b = .{ .label = "B 上的轴" },
+        .distance = .{ .label = "距离", .unit = " mm" },
+    };
 };
+
+/// 关节种类的显示名（特征树）
+pub fn kindName(k: mb.joint.Kind) []const u8 {
+    return switch (k) {
+        .fixed => "固定",
+        .revolute => "转动",
+        .cylindrical => "圆柱",
+        .slider => "滑动",
+        .ball => "球",
+        .planar => "平面",
+        .distance => "距离",
+    };
+}
 
 pub const RelationDoc = struct {
     kind: mb.Relation.Kind,
@@ -73,6 +98,7 @@ pub const DriverDoc = struct {
     phase: f64 = 0,
 
     pub const docs = .{ .joint = "驱动哪个关节", .coordinate = "转角还是位移", .value = "起点（相对装配好的位置）", .rate = "速度（度/秒 或 mm/秒）", .amplitude = "正弦摆动的幅度", .frequency = "摆动的频率（Hz）", .phase = "摆动的相位（弧度）" };
+    pub const property = .{ .joint = .{ .label = "关节" }, .coordinate = .{ .label = "坐标", .labels = .{ .angle = "转角", .displacement = "位移" } }, .value = .{ .label = "起点" }, .rate = .{ .label = "速度" }, .amplitude = .{ .label = "幅度" }, .frequency = .{ .label = "频率", .unit = " Hz" }, .phase = .{ .label = "相位" } };
 };
 
 /// 作用器（只在动力学算例里起作用）：弹簧阻尼、恒力、PD 跟踪目标、限位。转角类按度、N·m、N·m/rad，位移类按 mm、N、N/mm
@@ -113,6 +139,23 @@ pub const ActuatorDoc = struct {
         .lower = "下限位（度或 mm）",
         .upper = "上限位（度或 mm）",
     };
+    pub const property = .{
+        .joint = .{ .label = "关节" },
+        .coordinate = .{ .label = "坐标", .labels = .{ .angle = "转角", .displacement = "位移" } },
+        .stiffness = .{ .label = "刚度" },
+        .damping = .{ .label = "阻尼" },
+        .rest = .{ .label = "自由位置" },
+        .force = .{ .label = "恒力" },
+        .target = .{ .label = "目标" },
+        .target_rate = .{ .label = "目标速度" },
+        .target_amplitude = .{ .label = "目标幅度" },
+        .target_frequency = .{ .label = "目标频率", .unit = " Hz" },
+        .kp = .{ .label = "比例增益" },
+        .kd = .{ .label = "微分增益" },
+        .max_effort = .{ .label = "最大出力" },
+        .lower = .{ .label = "下限" },
+        .upper = .{ .label = "上限" },
+    };
 };
 
 pub const Study = struct {
@@ -124,6 +167,7 @@ pub const Study = struct {
     gravity: [3]f64 = .{ 0, 0, -9810 },
 
     pub const docs = .{ .mode = "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）", .duration = "时长（s）", .step = "记录间隔（s）", .gravity = "重力（mm/s²）" };
+    pub const property = .{ .mode = .{ .label = "方式", .labels = .{ .kinematic = "运动学", .dynamic = "动力学" } }, .duration = .{ .label = "时长", .unit = " s", .min = 0.001 }, .step = .{ .label = "记录间隔", .unit = " s", .min = 0.0001 }, .gravity = .{ .label = "重力" } };
 };
 
 pub const Assembly = struct {
