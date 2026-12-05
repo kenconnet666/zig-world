@@ -23,6 +23,9 @@ pub const swept = @import("swept.zig");
 pub const Revolved = swept.Revolved;
 pub const Extruded = swept.Extruded;
 pub const Homotopy = swept.Homotopy;
+pub const surface_curve = @import("surface_curve.zig");
+pub const PCurve = surface_curve.PCurve;
+pub const IntersectionCurve = surface_curve.IntersectionCurve;
 pub const Error = knot.Error;
 pub const tolerance = base.tolerance;
 pub const near = base.near;
@@ -38,4 +41,5 @@ test {
     _ = specified;
     _ = processor;
     _ = swept;
+    _ = surface_curve;
 }

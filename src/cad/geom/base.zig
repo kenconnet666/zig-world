@@ -384,6 +384,44 @@ pub fn SurfaceDers(comptime V: type) type {
     };
 }
 
+/// 复合函数 S(u(t), v(t)) 的 0～n 阶导数：sd 是 S 在 (u0, v0) 的偏导数，cd 是 (u, v)(t) 的导数（cd[0] = (u0, v0)）。
+/// 做法（自己定的，和 truck 的 Faà di Bruno 组合枚举结果一样、代码短）：截断泰勒级数相乘——
+/// Δu、Δv 的泰勒系数求幂，S(c(t)) = Σ Sₘₙ / (m! n!) Δuᵐ Δvⁿ，再按 k! 换回导数
+pub fn compositeDers(comptime V: type, sd: SurfaceDers(V), cd: Ders(@Vector(2, f64))) Ders(V) {
+    const N = @min(sd.max_order, cd.max_order);
+    const L = max_der_order + 1;
+    var fact: [L]f64 = undefined;
+    fact[0] = 1;
+    for (1..L) |i| fact[i] = fact[i - 1] * @as(f64, @floatFromInt(i));
+    // pu[m][k]：(Δu)^m 的 t^k 系数；pv 同理
+    var pu: [L][L]f64 = @splat(@splat(0));
+    var pv: [L][L]f64 = @splat(@splat(0));
+    pu[0][0] = 1;
+    pv[0][0] = 1;
+    for (1..N + 1) |m| for (0..N + 1) |k| {
+        var su: f64 = 0;
+        var sv: f64 = 0;
+        for (1..k + 1) |j| {
+            su += pu[m - 1][k - j] * cd.array[j][0] / fact[j];
+            sv += pv[m - 1][k - j] * cd.array[j][1] / fact[j];
+        }
+        pu[m][k] = su;
+        pv[m][k] = sv;
+    };
+    var r: Ders(V) = .{ .max_order = N };
+    for (0..N + 1) |k| {
+        var sum = zero(V);
+        for (0..k + 1) |m| for (0..k + 1 - m) |n| {
+            // (Δu)^m (Δv)^n 的 t^k 系数
+            var c: f64 = 0;
+            for (0..k + 1) |i| c += pu[m][i] * pv[n][k - i];
+            if (c != 0) sum += mulS(sd.array[m][n], c / (fact[m] * fact[n]));
+        };
+        r.array[k] = mulS(sum, fact[k]);
+    }
+    return r;
+}
+
 // ─── 曲线 / 曲面接口的默认实现 ───
 
 fn Deref(comptime T: type) type {
@@ -622,6 +660,20 @@ test "导数数组：有理曲面的偏导数（(u³v², u²v³, uv, u) 投影�
     try testing.expect(near2(r.array[1][0], P{ 2 * u * v * v, v * v * v, 0 }));
     try testing.expect(near2(r.array[1][1], P{ 4 * u * v, 3 * v * v, 0 }));
     try testing.expect(near2(r.array[2][0], P{ 2 * v * v, 0, 0 }));
+}
+
+test "导数数组：复合函数的导数（s(u, v) = u³ + v，c(t) = (t, t²)）" {
+    const t = 2.0;
+    const cd = Ders(@Vector(2, f64)).fromSlice(&.{ .{ t, t * t }, .{ 1, 2 * t }, .{ 0, 2 }, .{ 0, 0 } });
+    const u = t;
+    var sd: SurfaceDers(f64) = .init(3);
+    sd.array[0][0] = u * u * u + t * t;
+    sd.array[0][1] = 1;
+    sd.array[1][0] = 3 * u * u;
+    sd.array[2][0] = 6 * u;
+    sd.array[3][0] = 6;
+    const r = compositeDers(f64, sd, cd);
+    try testing.expect(near2(r, Ders(f64).fromSlice(&.{ t * t * t + t * t, 3 * t * t + 2 * t, 6 * t + 2, 6 })));
 }
 
 test "牛顿法：√2 和二维方程组" {
