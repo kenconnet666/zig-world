@@ -822,6 +822,28 @@ test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BR
         var solids: usize = 0;
         for (built.bodies.items) |b| solids += b.solid.shells.items.len;
         try testing.expectEqual(solids, std.mem.count(u8, step, "MANIFOLD_SOLID_BREP("));
+        // 读回来：实体个数、每个的体积和建模的网格体积差不到 1%
+        var m2 = Model.init(gpa);
+        defer m2.deinit();
+        var back = try cad.step.read(&m2, step);
+        defer back.deinit(gpa);
+        for (back.notes.items) |n| std.log.warn("{s}: {s}", .{ name, n });
+        try testing.expectEqual(solids, back.bodies.items.len);
+        for (back.bodies.items, built.bodies.items) |b, orig| {
+            // 原来的体积：建模时的网格（显示用的那份）
+            const pos = try a.alloc([3]f64, orig.positions.items.len);
+            for (pos, orig.positions.items) |*x, y| x.* = .{ y[0], y[1], y[2] };
+            const v0 = cad.mesh.analyze.massProperties(.{ .positions = pos, .triangles = orig.triangles.items }).volume;
+            const v1 = (try cad.mesh.tessellate.solidVolumeWith(&m2, &b.solid, doc.tessellation, .robust)) orelse {
+                std.log.warn("{s}: {s} does not tessellate after reading back", .{ name, b.name });
+                var sm = try cad.mesh.tessellate.tessellateSolid(&m2, &b.solid, doc.tessellation, .robust);
+                defer sm.deinit(gpa);
+                for (sm.faces.items, b.solid.shells.items[0].items) |fm, fc| if (fm == null) std.log.warn("  face {t} reversed {} loops {d} not tessellated", .{ m2.surface(fc).*, fc.reversed, m2.boundaryCount(fc) });
+                std.log.warn("  original: exact {?d} robust {?d}; read back condition {t}", .{ try cad.mesh.tessellate.solidVolume(&built.model, &orig.solid, doc.tessellation), try cad.mesh.tessellate.solidVolumeWith(&built.model, &orig.solid, doc.tessellation, .robust), try cad.topo.shell.condition(&m2, b.solid.shells.items[0].items) });
+                return error.TestUnexpectedResult;
+            };
+            try testing.expectApproxEqRel(v0, v1, 1e-2);
+        }
     }
 }
 

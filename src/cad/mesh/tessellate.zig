@@ -636,8 +636,13 @@ pub fn featureEdges(m: *Model, shell: []const topo.Face, min_angle: f64) !std.Ar
 
 /// 实体网格化、焊接后的体积；有面网格化不了或焊接后不封闭时 null（检查建模 / 布尔结果用）
 pub fn solidVolume(m: *Model, s: *const topo.Solid, tol: f64) !?f64 {
+    return solidVolumeWith(m, s, tol, .exact);
+}
+
+/// 同上，指定边界点投到曲面上的方式（读入的 STEP 边不一定严格在面上，用 robust）
+pub fn solidVolumeWith(m: *Model, s: *const topo.Solid, tol: f64, mode: Mode) !?f64 {
     const gpa = m.gpa;
-    var sm = try tessellateSolid(m, s, tol, .exact);
+    var sm = try tessellateSolid(m, s, tol, mode);
     defer sm.deinit(gpa);
     for (sm.faces.items) |f| if (f == null) return null;
     const tm = try sm.toTriMesh(gpa);
