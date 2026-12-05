@@ -302,10 +302,14 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 - [x] 1. **physics 合并（纯搬家）**：`src/navigation` → `src/physics/navigation`、`src/manifold` → `src/physics/csg`（`git mv`），导入改成包内相对路径，
   build.zig 只剩一个 `physics` 包（`test-physics` 覆盖三部分），三个基准源文件挖到 `tools/bench/`（步骤名不变），zw 只导入 physics，
   设计文档搬进 `docs/design/physics/`。验收：回归快照一个不变。
-- [ ] 2. **数学统一**：`core.math` 补 `Vec2d`、`Vec4d`、f64 的 3×3 / 3×4 矩阵、`Aabbd`、按度数的精确三角函数；点积改成从左到右累加。
+- [x] 2. **数学统一**：`core.math` 补 `Vec2d`、`Vec4d`、f64 的 3×3 / 3×4 矩阵、`Aabbd`、按度数的精确三角函数；点积改成从左到右累加。
   csg 的 `linalg.zig`、导航的 `real.zig` 和 Detour 的 `vsub / vdot / vdist …` 删掉，全部改用 `core.math`。
   验收：快照变了的逐个核对（顶点 / 三角形 / 多边形数和寻路成功数不变、几何量的相对差在 1e-9 内）后更新并在提交说明里写原因；
   物理、导航、布尔三个基准量前后的数字。
+  做完（a153c80、03fee8f）：网格布尔的回归一个数没变；导航快照只有单位化最后一位的舍入变了（queries、crowd）。
+  基准（ReleaseFast，中位数毫秒，前 → 后）：导航串行建瓦片两边交替跑了三轮都在 162～184 的波动里、并行 19～21、
+  找路 129 → 126、群体 419 → 402、TileCache 108 → 108；网格布尔七项都在波动内（300 个球的并 654 → 599）。
+  物理只用到 core.math 里没改的函数，没重量。
 - [ ] 3. **同一个三角网格类型和共用几何**：`core.math.TriMesh`（顶点 `[]const [3]f64`、三角形 `[]const [3]u32`、可选的每个三角形一个标记 `u32`：
   导航的区域、物理材质、布尔的来源面共用）是三个系统**接口上唯一的网格类型**，不另写转换：导航建网格直接收它（删掉 `pipeline.Geometry`）、
   刚体的网格形状和凸包形状从它建（给原点，按精度规矩减去原点再转 f32）、物理世界的静态几何导出成它、`Manifold.fromTriMesh / toTriMesh`
