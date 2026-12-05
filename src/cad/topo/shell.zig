@@ -247,7 +247,7 @@ pub fn singularVertices(store: anytype, shell: []const Face) Allocator.Error!std
     return res;
 }
 
-/// 在壳里把边 edge_id 在点 v 处切开：所有用到它的面的边界都换成两条新边。
+/// 在壳里把边 edge_id 在点 v 处切开：所有用到它的面的边界都换成两条新边（接缝边在同一个环里正反出现两次，两处都换）。
 /// v 已经在壳里、壳里没有这条边、或切不开时 null（不改）
 pub fn cutEdge(store: anytype, shell: []const Face, edge_id: EdgeId, v: VertexId) !?[2]Edge {
     for (shell) |f| {
@@ -258,15 +258,17 @@ pub fn cutEdge(store: anytype, shell: []const Face, edge_id: EdgeId, v: VertexId
     for (shell) |f| {
         const rec = store.faces.get(f.id).?;
         for (rec.boundaries.items) |*w| {
-            const idx = for (w.items, 0..) |e, i| {
-                if (e.id.eql(edge_id)) break i;
-            } else continue;
-            const e = w.items[idx];
-            if (cut == null) cut = (try store.cutEdge(.{ .id = edge_id }, v)) orelse return null;
-            const c = cut.?;
-            const sub: [2]Edge = if (e.reversed) .{ c[1].inverse(), c[0].inverse() } else c;
-            const ok = try wire_ops.swapEdgeIntoWire(store, w, idx, &sub);
-            std.debug.assert(ok);
+            while (true) {
+                const idx = for (w.items, 0..) |e, i| {
+                    if (e.id.eql(edge_id)) break i;
+                } else break;
+                const e = w.items[idx];
+                if (cut == null) cut = (try store.cutEdge(.{ .id = edge_id }, v)) orelse return null;
+                const c = cut.?;
+                const sub: [2]Edge = if (e.reversed) .{ c[1].inverse(), c[0].inverse() } else c;
+                const ok = try wire_ops.swapEdgeIntoWire(store, w, idx, &sub);
+                std.debug.assert(ok);
+            }
         }
     }
     return cut;
