@@ -151,8 +151,11 @@ pub const Build = struct {
         b.task = null;
         switch (b.phase) {
             .configure => {
-                if (!ok) return b.fail(out);
-                const cmd = lastCompileCommand(a, out) orelse return b.fail("步骤没有打印出 zig build-exe / zig test 的编译命令（要用只编译的 build-<名字> 步骤）");
+                // 步骤失败但编译命令已经打印出来：多半是 `test-xxx` 这类步骤连带跑的测试没过 / 崩了——正是要调试的时候，
+                // 照样重编；真是编译错误的话重编那一步会失败、报出错误
+                const cmd = lastCompileCommand(a, out) orelse
+                    return b.fail(if (ok) "步骤没有打印出 zig build-exe / zig test 的编译命令（要用只编译的 build-<名字> 步骤）" else out);
+                if (!ok) b.log = "步骤本身失败了（多半是连带运行的测试没过），照样用它的编译命令重编来调试";
                 const name, const suffix = artifactName(cmd);
                 b.exe = outputPath(a, b.root, name, suffix) catch return b.fail("建不了 .zig-cache/ide-debug");
                 const argv = rebuildArgs(a, b.zig, cmd, b.exe) catch return b.fail("内存不够");
