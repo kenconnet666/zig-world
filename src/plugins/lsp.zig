@@ -129,7 +129,8 @@ pub const Client = struct {
                 .general = .{ .positionEncodings = .{"utf-8"} },
                 .textDocument = .{
                     .publishDiagnostics = Empty{},
-                    .hover = .{ .contentFormat = .{ "plaintext", "markdown" } },
+                    // markdown 在前：服务器按先后挑，要代码围栏才分得出签名和说明（plaintext 是一整段）
+                    .hover = .{ .contentFormat = .{ "markdown", "plaintext" } },
                     .completion = .{ .completionItem = .{ .snippetSupport = false } },
                     .definition = Empty{},
                     .references = Empty{},
