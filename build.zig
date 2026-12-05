@@ -227,6 +227,9 @@ pub fn build(b: *std.Build) void {
     manifold_bench.link_libc = true;
     _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "网格布尔（Manifold）的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
 
+    // ─── cad：B-rep 内核（truck 移植，用户 2026-12-05 定）：精确几何、拓扑、建模、布尔、网格化；设计见 docs/design/cad.md ───
+    _ = c.lib("cad", "src/cad/root.zig", &.{imp("core", core)}, "只跑 B-rep 内核的测试");
+
     // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───
     const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel), imp("physics", physics) }, "只跑调试命令行的测试").module;
     _ = c.run("zw", c.exe("zw", zw), "调试命令行：zig build zw -- <组> <命令> [参数]（zig build zw 列出各组）", .{ .cwd_root = true });
