@@ -254,7 +254,7 @@ pub const Control = struct {
 extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
 
 /// 宿主这边做请求：读屏树当场回；操作合成成平台事件（和真实输入走同一条路），等处理它们的帧建完再回；
-/// 截图请求下一帧的屏幕内容、编成 PNG 再回。都在界面线程里调
+/// 截图请求下一帧的屏幕内容，编 PNG、写文件、回复在后台线程（界面不卡）。除了这个后台线程，都在界面线程里调
 pub const Remote = struct {
     gpa: Allocator,
     io: std.Io,
@@ -268,6 +268,8 @@ pub const Remote = struct {
     shot: ?Shot = null,
     shot_requested: bool = false,
     shots: u32 = 0,
+    /// 在编上一张截图的后台线程（下一张、退出时先等它）
+    encoder: ?std.Thread = null,
 
     const Waiting = struct { req: Request, due: u64, text: []u8 };
     const Shot = struct { req: Request, path: []u8 };
@@ -295,6 +297,7 @@ pub const Remote = struct {
     /// 程序退出（在 Control.stop 之前调）：等着界面建完再回的请求现在就回（操作已经做了，比如点的就是“关闭”），
     /// 没截到的图回错误；对面收到的是回复，不是连接断了
     pub fn deinit(r: *Remote, ctl: ?*Control) void {
+        if (r.encoder) |t| t.join();
         r.next.deinit(r.gpa);
         r.current.deinit(r.gpa);
         r.next_arena.deinit();
@@ -456,26 +459,43 @@ pub const Remote = struct {
         return true;
     }
 
-    /// 截图来了：BGRA → PNG 写到请求的路径，回复
-    pub fn finishShot(r: *Remote, ctl: *Control, width: u32, height: u32, bgra: []const u8) void {
-        const s = r.shot orelse return;
+    /// 截图来了（交换链读回的 BGRA，由 gpa 分配，交给这里释放）：后台线程编 PNG、写到请求的路径、回复。
+    /// 4K 的窗口在界面线程里用标准库的 zlib 编要 3 秒多（调试构建），这期间界面卡住；现在用 png 的 `.fast`，还不占界面线程
+    pub fn finishShot(r: *Remote, ctl: *Control, width: u32, height: u32, bgra: []u8) void {
+        const s = r.shot orelse {
+            r.gpa.free(bgra);
+            return;
+        };
         r.shot = null;
-        defer r.gpa.free(s.path);
-        var arena: std.heap.ArenaAllocator = .init(r.gpa);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const rgba = a.alloc(u8, bgra.len) catch return ctl.reply(s.req, "内存不够", true);
-        var i: usize = 0;
-        while (i + 4 <= bgra.len) : (i += 4) {
-            rgba[i] = bgra[i + 2];
-            rgba[i + 1] = bgra[i + 1];
-            rgba[i + 2] = bgra[i];
-            rgba[i + 3] = 255;
-        }
-        const bytes = png.encode(a, width, height, rgba) catch return ctl.reply(s.req, "编不了 PNG", true);
-        std.Io.Dir.cwd().writeFile(r.io, .{ .sub_path = s.path, .data = bytes }) catch |e| return ctl.reply(s.req, a.print("写不了 {s}：{t}", .{ s.path, e }) catch "写不了", true);
-        ctl.reply(s.req, a.print("截图：{s}（{d}×{d} 物理像素）", .{ s.path, width, height }) catch "截图好了", false);
+        if (r.encoder) |t| t.join();
+        r.encoder = null;
+        const job: ShotJob = .{ .gpa = r.gpa, .io = r.io, .ctl = ctl, .shot = s, .width = width, .height = height, .bgra = bgra };
+        r.encoder = std.Thread.spawn(.{}, ShotJob.run, .{job}) catch {
+            job.run();
+            return;
+        };
     }
+
+    const ShotJob = struct {
+        gpa: Allocator,
+        io: std.Io,
+        ctl: *Control,
+        shot: Shot,
+        width: u32,
+        height: u32,
+        bgra: []u8,
+
+        fn run(j: ShotJob) void {
+            defer j.gpa.free(j.bgra);
+            defer j.gpa.free(j.shot.path);
+            var arena: std.heap.ArenaAllocator = .init(j.gpa);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const bytes = png.encode(a, j.width, j.height, j.bgra, .{ .order = .bgrx }) catch return j.ctl.reply(j.shot.req, "编不了 PNG", true);
+            std.Io.Dir.cwd().writeFile(j.io, .{ .sub_path = j.shot.path, .data = bytes }) catch |e| return j.ctl.reply(j.shot.req, a.print("写不了 {s}：{t}", .{ j.shot.path, e }) catch "写不了", true);
+            j.ctl.reply(j.shot.req, a.print("截图：{s}（{d}×{d} 物理像素）", .{ j.shot.path, j.width, j.height }) catch "截图好了", false);
+        }
+    };
 };
 
 fn str(v: std.json.Value, key: []const u8) ?[]const u8 {

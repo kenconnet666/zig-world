@@ -517,7 +517,7 @@ fn crop(a: std.mem.Allocator, rgba: []const u8, stride: u32, area: [4]u32) ![]u8
 }
 
 fn writePng(c: *Ctx, path: []const u8, w: u32, h: u32, rgba: []const u8) !void {
-    const png = try core.png.encode(c.gpa, w, h, rgba);
+    const png = try core.png.encode(c.gpa, w, h, rgba, .{});
     defer c.gpa.free(png);
     try std.Io.Dir.cwd().writeFile(c.io, .{ .sub_path = path, .data = png });
 }

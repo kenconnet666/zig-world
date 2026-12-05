@@ -783,7 +783,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                             const surface = palette.get(.surface);
                             const rgba = try graphics.renderer.capture(gpa, dev, frames, &canvas, sc.format, gfx2d.Color.srgb(@intCast(surface >> 24), @intCast((surface >> 16) & 0xFF), @intCast((surface >> 8) & 0xFF), 1));
                             defer gpa.free(rgba);
-                            break :capture try png.encode(u.core.arena(), shot_size[0], shot_size[1], rgba);
+                            break :capture try png.encode(u.core.arena(), shot_size[0], shot_size[1], rgba, .{ .compression = .small });
                         },
                     };
                     const tag = try saves.add(bytes);
@@ -795,15 +795,15 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             }
             if (frames.takeCapture()) |shot| {
                 var cap = shot;
-                defer cap.deinit(gpa);
-                if (remote.shot != null) {
-                    // agent 要的截图
-                    if (control) |ctl| remote.finishShot(ctl, cap.width, cap.height, cap.bgra);
+                if (remote.shot != null and control != null) {
+                    // agent 要的截图：像素交给它（后台线程编 PNG）
+                    remote.finishShot(control.?, cap.width, cap.height, cap.bgra);
                 } else if (capture_path) |p| {
+                    defer cap.deinit(gpa);
                     try cap.writeBmp(io, gpa, p);
                     std.debug.print("captured {d}x{d} to {s}: {d} nodes, {d} prims, validation errors {d}\n", .{ cap.width, cap.height, p, u.core.nodes.items.len, canvas.prims.items.len, graphics.previous_errors + dev.validationErrors() });
                     running = false;
-                }
+                } else cap.deinit(gpa);
             }
             frame_count += 1;
             if (theme_changed_at) |t0| {
