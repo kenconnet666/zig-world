@@ -14,8 +14,10 @@ const drop_after_frames = 600;
 pub const HostService = struct {
     renderer: Renderer,
     frames: *gpu.FrameLoop,
-    /// 这一帧登记的场景（切片借插件的帧内存，画完就不再用）
+    /// 这一帧登记的场景：登记时把切片（物体、线和线的点）复制到 arena。不借调用方的内存：登记在建界面时、画在界面建完后，
+    /// 中间调用方可能已经释放了（草图编辑器同一帧里重新求解、换掉线段数组，实际碰到过读已释放的内存）
     pending: std.ArrayList(struct { view: u64, scene: scene.Scene }) = .empty,
+    arena: ?std.heap.ArenaAllocator = null,
     /// 视口最后一次登记是第几帧
     seen: std.AutoHashMapUnmanaged(u64, u64) = .empty,
     frame: u64 = 0,
@@ -30,6 +32,7 @@ pub const HostService = struct {
     pub fn deinit(h: *HostService) void {
         const gpa = h.renderer.dev.gpa;
         h.pending.deinit(gpa);
+        if (h.arena) |*a| a.deinit();
         h.seen.deinit(gpa);
         h.renderer.deinit();
     }
@@ -40,6 +43,7 @@ pub const HostService = struct {
 
     pub fn beginFrame(h: *HostService) void {
         h.pending.clearRetainingCapacity();
+        if (h.arena) |*a| _ = a.reset(.retain_capacity) else h.arena = .init(h.renderer.dev.gpa);
         h.frame += 1;
     }
 
@@ -91,13 +95,26 @@ pub const HostService = struct {
             return null;
         };
         h.seen.put(gpa, view, h.frame) catch {};
+        const copy = h.own(s) catch return null;
         // 同一个视口一帧登记两次：后一次算数
         for (h.pending.items) |*p| if (p.view == view) {
-            p.scene = s.*;
+            p.scene = copy;
             return tex;
         };
-        h.pending.append(gpa, .{ .view = view, .scene = s.* }) catch return null;
+        h.pending.append(gpa, .{ .view = view, .scene = copy }) catch return null;
         return tex;
+    }
+
+    /// 场景里的切片复制到这一帧的 arena
+    fn own(h: *HostService, s: *const scene.Scene) !scene.Scene {
+        if (h.arena == null) h.arena = .init(h.renderer.dev.gpa);
+        const a = h.arena.?.allocator();
+        var out = s.*;
+        out.items = try a.dupe(scene.Item, s.items);
+        const lines = try a.dupe(scene.Lines, s.lines);
+        for (lines) |*l| l.points = try a.dupe([3]f32, l.points);
+        out.lines = lines;
+        return out;
     }
 
     fn pick(ptr: *anyopaque, view: u64, x: u32, y: u32) ?scene.Pick {

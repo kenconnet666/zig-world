@@ -14,7 +14,7 @@ pub const Tris = struct {
     positions: []const [3]f64,
     triangles: []const [3]u32,
 
-    fn at(m: Tris, i: usize) [3]Vec3 {
+    pub fn at(m: Tris, i: usize) [3]Vec3 {
         const t = m.triangles[i];
         return .{ m.positions[t[0]], m.positions[t[1]], m.positions[t[2]] };
     }
@@ -244,6 +244,16 @@ pub fn openEdges(gpa: Allocator, m: Tris) Allocator.Error!std.ArrayList([2]u32) 
     var it = edges.iterator();
     while (it.next()) |e| if (e.value_ptr.* != 0) try out.append(gpa, e.key_ptr.*);
     return out;
+}
+
+/// 三角形按散度定理累加的带符号体积（不查封闭：一个壳各面分开的网格也能分别算了加起来）；法向朝外为正
+pub fn signedVolume(m: Tris) f64 {
+    var vol: f64 = 0;
+    for (0..m.triangles.len) |i| {
+        const p = m.at(i);
+        vol += dot(p[0], math.cross(p[1], p[2])) / 6;
+    }
+    return vol;
 }
 
 /// 封闭网格的体积（散度定理）；有边不是恰好被两个三角形反向共用（不封闭或绕向乱）时 null

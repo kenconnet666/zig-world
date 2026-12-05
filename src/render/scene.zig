@@ -6,7 +6,7 @@
 //!   state.last_size = v.size;
 //!   if (v.clicked) if (svc.pick(view_id, x, y)) |hit| select(hit.id, hit.tag);
 //!
-//! 场景里的切片要活到这一帧画完（用界面的帧内存就行）；宿主在应用建完界面后、画二维之前把三维画到离屏图。
+//! 场景里的切片只需要在 `draw` 调用期间有效（宿主登记时复制一份）；宿主在应用建完界面后、画二维之前把三维画到离屏图。
 //! 这些类型宿主和 DLL 各编一份：改了形状要重启宿主（`Service.version` 对不上时插件不用它）。
 const std = @import("std");
 

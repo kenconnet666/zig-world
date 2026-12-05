@@ -64,7 +64,8 @@ pub const Wire = std.ArrayList(Edge);
 /// 壳：有向面的集合
 pub const Shell = std.ArrayList(Face);
 
-/// 实体：若干个封闭、连通、流形的壳（第一个是外壳，其余是空腔）
+/// 实体：若干个封闭、连通、流形的壳。法向朝外的是外壳、朝里的是空腔；可以有好几块（好几个外壳：并了不相交的体、
+/// 拉伸几个分开的轮廓，同 truck）。布尔运算按测出来的朝向分块，不靠壳的顺序
 pub const Solid = struct {
     shells: std.ArrayList(Shell) = .empty,
 

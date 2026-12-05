@@ -979,6 +979,28 @@ test "草图模式：线工具画闭合的四边形（捕捉起点、推断水�
     try testing.expect(std.mem.find(u8, next, "草图 1") != null);
 }
 
+test "草图模式：在示例的 L 截面（XZ 平面、全约束）旁边画折线（IDE 里第三下点击崩过）" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/bracket.mech", arena.allocator(), .limited(1 << 20));
+    var diag: @import("core").jsonc.Diagnostic = .{};
+    const doc = try document.parse(arena.allocator(), text, &diag);
+    var e = try Editor.init(gpa, 0, &doc.sketches[0]);
+    defer e.deinit();
+    var cam: render.Camera = .{ .ortho = true };
+    cam.face(e.plane.normal);
+    const b = e.bounds().?;
+    cam.target = (b[0] + b[1]) * @as(Vec3, @splat(0.5));
+    cam.distance = 150;
+    const c: Clicker = .{ .e = &e, .cam = cam };
+    e.setTool(.line);
+    const n0 = e.points.items.len;
+    for ([_][2]f64{ .{ 80, 60 }, .{ 100, 30 }, .{ 70, 30.2 }, .{ 80.2, 60.1 } }) |p| try c.click(p, false);
+    try testing.expectEqual(n0 + 3, e.points.items.len);
+    try testing.expect(e.commit);
+}
+
 test "草图模式：矩形、圆工具；删圆心连带删圆" {
     const gpa = testing.allocator;
     const sd: SketchDoc = .{ .name = "s" };

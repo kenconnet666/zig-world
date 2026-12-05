@@ -52,41 +52,232 @@ pub const Error = error{
     DivisionFailed,
 };
 
+// 实体可以有好几块（并了不相交的体、拉伸几个分开的轮廓）：朝外的壳各是一块的外壳，朝内的是空腔、归到包着它的那块。
+// 布尔按块做（自己定的，truck 的实体也允许多个外壳）：
+// - 交：两边的块两两求交（包围盒不重叠的跳过），结果合起来；
+// - 差：a 的每块依次减去 b 的每一块（减完可能裂成几块，接着各自减）；
+// - 并：两边的块放在一起，包围盒重叠的两块合并，合成一块就替换、合不成（其实没碰到）就记下这对不再试，直到没有能合的。
+// 结果为空（不相交的两个求交、整块被减掉）时报 EmptyResult：不交出空实体（后面拿它再做布尔、网格化都会出错）。
+
 /// 两个实体的交
 pub fn intersect(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
-    return run(m, a, b, tol, 0);
+    var la = try splitLumps(m, a.shells.items, tol);
+    defer freeLumps(m.gpa, &la);
+    var lb = try splitLumps(m, b.shells.items, tol);
+    defer freeLumps(m.gpa, &lb);
+    var out: std.ArrayList(Lump) = .empty;
+    defer freeLumps(m.gpa, &out);
+    for (la.items) |*x| for (lb.items) |*y| {
+        if (!overlap(x.box, y.box)) continue;
+        try appendPieces(m, &out, try runLump(m, x, y, tol, 0), tol);
+    };
+    return toSolid(m.gpa, &out);
 }
 
 /// 两个实体的并
 pub fn unite(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
-    return run(m, a, b, tol, 1);
-}
-
-/// a 减去 b（a 和反过来的 b 求交）
-pub fn subtract(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
-    var nb: Solid = .{};
-    defer nb.deinit(m.gpa);
-    for (b.shells.items) |sh| {
-        var copy: Shell = .empty;
-        errdefer copy.deinit(m.gpa);
-        try copy.appendSlice(m.gpa, sh.items);
-        try nb.shells.append(m.gpa, copy);
+    const gpa = m.gpa;
+    var pool = try splitLumps(m, a.shells.items, tol);
+    defer freeLumps(gpa, &pool);
+    {
+        var lb = try splitLumps(m, b.shells.items, tol);
+        defer lb.deinit(gpa);
+        try pool.appendSlice(gpa, lb.items);
     }
-    topo.shell.notSolid(&nb);
-    return intersect(m, a, &nb, tol);
+    // 合不成的两块（包围盒重叠但没碰到）按块的编号记下，不再试
+    var apart: std.AutoHashMapUnmanaged([2]u64, void) = .empty;
+    defer apart.deinit(gpa);
+    var next_id: u64 = pool.items.len;
+    for (pool.items, 0..) |*l, k| l.id = k;
+    outer: while (true) {
+        for (pool.items, 0..) |*x, i| for (pool.items[i + 1 ..], i + 1..) |*y, j| {
+            if (!overlap(x.box, y.box) or apart.contains(.{ x.id, y.id })) continue;
+            var pieces: std.ArrayList(Lump) = .empty;
+            defer freeLumps(gpa, &pieces);
+            try appendPieces(m, &pieces, try runLump(m, x, y, tol, 1), tol);
+            if (pieces.items.len != 1) {
+                try apart.put(gpa, .{ x.id, y.id }, {});
+                continue;
+            }
+            var merged = pieces.pop().?;
+            merged.id = next_id;
+            next_id += 1;
+            var gone = pool.orderedRemove(j);
+            gone.deinit(gpa);
+            pool.items[i].deinit(gpa);
+            pool.items[i] = merged;
+            continue :outer;
+        };
+        break;
+    }
+    return toSolid(gpa, &pool);
 }
 
-/// 壳一对一对地做：先两个外壳，再把结果和余下的壳（空腔）依次做；which：0 交、1 并
-fn run(m: *Model, a: *const Solid, b: *const Solid, tol: f64, comptime which: usize) !Solid {
+/// a 减去 b：a 的每块和 b 的每块反过来（补集）求交
+pub fn subtract(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
+    const gpa = m.gpa;
+    var cur = try splitLumps(m, a.shells.items, tol);
+    defer freeLumps(gpa, &cur);
+    var lb = try splitLumps(m, b.shells.items, tol);
+    defer freeLumps(gpa, &lb);
+    for (lb.items) |*y| {
+        // 这一块的补集：壳都反过来（外壳在前）
+        var neg: Lump = .{ .box = y.box };
+        defer neg.deinit(gpa);
+        for (y.shells.items) |sh| {
+            var copy: Shell = .empty;
+            errdefer copy.deinit(gpa);
+            try copy.appendSlice(gpa, sh.items);
+            try neg.shells.append(gpa, copy);
+        }
+        var tmp: Solid = .{ .shells = neg.shells };
+        topo.shell.notSolid(&tmp);
+        neg.shells = tmp.shells;
+        var next: std.ArrayList(Lump) = .empty;
+        errdefer freeLumps(gpa, &next);
+        for (cur.items) |*x| {
+            if (!overlap(x.box, y.box)) {
+                try next.append(gpa, x.*);
+                x.* = .{ .box = x.box };
+                continue;
+            }
+            try appendPieces(m, &next, try runLump(m, x, &neg, tol, 0), tol);
+        }
+        freeLumps(gpa, &cur);
+        cur = next;
+    }
+    return toSolid(gpa, &cur);
+}
+
+/// 一块：一个外壳（朝外）和它包着的空腔（朝内）；面列表是自己的
+const Lump = struct {
+    shells: std.ArrayList(Shell) = .empty,
+    /// 外壳网格的包围盒（放宽了容差）
+    box: [2]Vec3,
+    /// 并运算里认块用
+    id: u64 = 0,
+
+    fn deinit(l: *Lump, gpa: Allocator) void {
+        for (l.shells.items) |*s| s.deinit(gpa);
+        l.shells.deinit(gpa);
+    }
+};
+
+fn freeLumps(gpa: Allocator, list: *std.ArrayList(Lump)) void {
+    for (list.items) |*l| l.deinit(gpa);
+    list.deinit(gpa);
+}
+
+fn overlap(a: [2]Vec3, b: [2]Vec3) bool {
+    return !(@reduce(.Or, a[1] < b[0]) or @reduce(.Or, b[1] < a[0]));
+}
+
+/// 壳们分块：朝外的各起一块，朝内的（空腔）归到包着它的最小的那块；输入没有壳时报 EmptyResult
+fn splitLumps(m: *Model, shells: []const Shell, tol: f64) !std.ArrayList(Lump) {
+    const gpa = m.gpa;
+    if (shells.len == 0) return error.EmptyResult;
+    var meshes: std.ArrayList(mesh.ShellMesh) = .empty;
+    defer {
+        for (meshes.items) |*sm| sm.deinit(gpa);
+        meshes.deinit(gpa);
+    }
+    for (shells) |sh| {
+        var sm = try mesh.tessellate.tessellateShell(m, sh.items, tol, .exact);
+        errdefer sm.deinit(gpa);
+        for (sm.faces.items) |f| if (f == null) return error.TessellationFailed;
+        try meshes.append(gpa, sm);
+    }
+    var out: std.ArrayList(Lump) = .empty;
+    errdefer freeLumps(gpa, &out);
+    // 每块外壳的网格下标（判断空腔在哪块里）
+    var outer_mesh: std.ArrayList(usize) = .empty;
+    defer outer_mesh.deinit(gpa);
+    for (shells, meshes.items, 0..) |sh, *sm, i| if (signedVolume(sm) >= 0) {
+        var l: Lump = .{ .box = shellBox(sm) };
+        errdefer l.deinit(gpa);
+        var copy: Shell = .empty;
+        errdefer copy.deinit(gpa);
+        try copy.appendSlice(gpa, sh.items);
+        try l.shells.append(gpa, copy);
+        try out.append(gpa, l);
+        try outer_mesh.append(gpa, i);
+    };
+    for (shells, meshes.items) |sh, *sm| if (signedVolume(sm) < 0) {
+        if (out.items.len == 0) return error.EmptyResult;
+        const pt = m.point(m.front(m.absoluteBoundaries(sh.items[0])[0].items[0])).*;
+        const dir = base.takeOneUnit(pt);
+        // 包着它的外壳里包围盒最小的（嵌套时是直接包着它的）
+        var best: usize = 0;
+        var best_size = std.math.inf(f64);
+        for (outer_mesh.items, 0..) |mi, k| {
+            var count: i32 = 0;
+            for (meshes.items[mi].faces.items) |*fm| count += analyze.signedCrossings(tris(&fm.*.?), pt, dir);
+            const b = out.items[k].box;
+            const size = @reduce(.Mul, b[1] - b[0]);
+            if (count >= 1 and size < best_size) {
+                best = k;
+                best_size = size;
+            }
+        }
+        var copy: Shell = .empty;
+        errdefer copy.deinit(gpa);
+        try copy.appendSlice(gpa, sh.items);
+        try out.items[best].shells.append(gpa, copy);
+    };
+    return out;
+}
+
+fn shellBox(sm: *const mesh.ShellMesh) [2]Vec3 {
+    var lo: Vec3 = @splat(std.math.inf(f64));
+    var hi: Vec3 = @splat(-std.math.inf(f64));
+    for (sm.faces.items) |*fm| {
+        const b = faceBox(&fm.*.?);
+        lo = @min(lo, b[0]);
+        hi = @max(hi, b[1]);
+    }
+    return .{ lo, hi };
+}
+
+/// 一块和一块：先两个外壳，再把结果和余下的壳（空腔）依次做；which：0 交、1 并。返回结果的面（可能是空的）
+fn runLump(m: *Model, a: *const Lump, b: *const Lump, tol: f64, comptime which: usize) !Shell {
     const gpa = m.gpa;
     var acc = try pickOne(m, a.shells.items[0].items, b.shells.items[0].items, tol, which);
-    defer acc.deinit(gpa);
+    errdefer acc.deinit(gpa);
     for ([_][]const Shell{ a.shells.items[1..], b.shells.items[1..] }) |rest| for (rest) |sh| {
+        if (acc.items.len == 0) break;
         const next = try pickOne(m, acc.items, sh.items, tol, which);
         acc.deinit(gpa);
         acc = next;
     };
-    return .{ .shells = try topo.shell.connectedComponents(m, acc.items) };
+    return acc;
+}
+
+/// 结果的面按连通分成壳、再分块，接到 out 后面（faces 用掉）
+fn appendPieces(m: *Model, out: *std.ArrayList(Lump), faces: Shell, tol: f64) !void {
+    const gpa = m.gpa;
+    var f = faces;
+    defer f.deinit(gpa);
+    if (f.items.len == 0) return;
+    var comps = try topo.shell.connectedComponents(m, f.items);
+    defer {
+        for (comps.items) |*c| c.deinit(gpa);
+        comps.deinit(gpa);
+    }
+    var lumps = try splitLumps(m, comps.items, tol);
+    defer lumps.deinit(gpa);
+    try out.appendSlice(gpa, lumps.items);
+}
+
+/// 各块的壳交给一个实体（每块外壳在前、空腔跟在后面）；一块都没有是 EmptyResult。lumps 里的壳交出去了
+fn toSolid(gpa: Allocator, lumps: *std.ArrayList(Lump)) !Solid {
+    if (lumps.items.len == 0) return error.EmptyResult;
+    var s: Solid = .{};
+    errdefer s.deinit(gpa);
+    for (lumps.items) |*l| {
+        try s.shells.appendSlice(gpa, l.shells.items);
+        l.shells.clearRetainingCapacity();
+    }
+    return s;
 }
 
 fn pickOne(m: *Model, sh0: []const Face, sh1: []const Face, tol: f64, comptime which: usize) !Shell {
@@ -646,14 +837,24 @@ fn tris(f: *const mesh.FaceMesh) analyze.Tris {
 }
 
 /// 还没有侧别的面：从它的一个点打射线，数穿过另一个壳网格的带符号次数
+/// 另一个壳朝内（法向朝里、体积为负：差运算里反过来的那个，代表它外面的全部空间）时，次数 0（在原实体外面）就是在里面
 fn resolveUnknown(m: *Model, c: *Classified, other: *const mesh.ShellMesh) void {
+    const inverted = signedVolume(other) < 0;
     for (c.faces.items, c.sides.items) |f, *s| if (s.* == .unknown) {
         const pt = m.point(m.front(m.absoluteBoundaries(f)[0].items[0])).*;
         const dir = base.takeOneUnit(pt);
         var count: i32 = 0;
         for (other.faces.items) |*fm| count += analyze.signedCrossings(tris(&fm.*.?), pt, dir);
-        s.* = if (count >= 1) .inside else .outside;
+        const inside = if (inverted) count >= 0 else count >= 1;
+        s.* = if (inside) .inside else .outside;
     };
+}
+
+/// 壳的网格的带符号体积（各面的网格没焊接也能直接按三角形累加）：朝外为正
+fn signedVolume(sm: *const mesh.ShellMesh) f64 {
+    var vol: f64 = 0;
+    for (sm.faces.items) |*fm| vol += analyze.signedVolume(tris(&fm.*.?));
+    return vol;
 }
 
 fn faceBox(f: *const mesh.FaceMesh) [2]Vec3 {
@@ -755,6 +956,37 @@ test "布尔：两个错开的立方体，交 / 并 / 差封闭、体积对" {
     try expectVolume(&m, &d, 0.875, 1e-6);
     try expectFaces(&d, 9);
     for ([_]*const Solid{ &i, &u, &d }) |s| try topo.shell.checkSolid(&m, &.{s.shells.items[0].items});
+}
+
+test "布尔：不相交的两个实体——并是两块、差是原样、交是空" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var a = try primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 1, 1, 1 });
+    defer a.deinit(gpa);
+    var b = try primitive.cuboid(&m, .{ 3, 0, 0 }, .{ 4, 2, 1 });
+    defer b.deinit(gpa);
+    var u = try unite(&m, &a, &b, 0.05);
+    defer u.deinit(gpa);
+    try testing.expectEqual(@as(usize, 2), u.shells.items.len);
+    try expectVolume(&m, &u, 3, 1e-6);
+    var d = try subtract(&m, &a, &b, 0.05);
+    defer d.deinit(gpa);
+    try expectVolume(&m, &d, 1, 1e-6);
+    try testing.expectError(error.EmptyResult, intersect(&m, &a, &b, 0.05));
+    // 两块的实体（上面的并）再减一个只打穿第二块的圆柱：还是两块，第一块不动；再并一个把两块连起来的长方体：一块
+    var hole = try primitive.cylinder(&m, .{ 3.5, 1, -1 }, .{ 0, 0, 1 }, 0.25, 3);
+    defer hole.deinit(gpa);
+    var drilled = try subtract(&m, &u, &hole, 0.05);
+    defer drilled.deinit(gpa);
+    try testing.expectEqual(@as(usize, 2), drilled.shells.items.len);
+    try expectVolume(&m, &drilled, 3 - std.math.pi * 0.0625, 0.01);
+    var bridge = try primitive.cuboid(&m, .{ 0.5, 0.25, 0.25 }, .{ 3.25, 0.75, 0.75 });
+    defer bridge.deinit(gpa);
+    var joined = try unite(&m, &drilled, &bridge, 0.05);
+    defer joined.deinit(gpa);
+    try testing.expectEqual(@as(usize, 1), joined.shells.items.len);
+    try expectVolume(&m, &joined, 3 - std.math.pi * 0.0625 + 2 * 0.5 * 0.5, 0.01);
 }
 
 test "布尔：毫米尺度的底板打孔（交线在圆柱接缝上相接）——体积、拓扑封闭" {
