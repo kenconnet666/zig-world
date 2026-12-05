@@ -19,6 +19,10 @@ pub const Torus = specified.Torus;
 pub const processor = @import("processor.zig");
 pub const Processor = processor.Processor;
 pub const Trimmed = processor.Trimmed;
+pub const swept = @import("swept.zig");
+pub const Revolved = swept.Revolved;
+pub const Extruded = swept.Extruded;
+pub const Homotopy = swept.Homotopy;
 pub const Error = knot.Error;
 pub const tolerance = base.tolerance;
 pub const near = base.near;
@@ -33,4 +37,5 @@ test {
     _ = nurbs;
     _ = specified;
     _ = processor;
+    _ = swept;
 }
