@@ -235,9 +235,12 @@ const Session = struct {
         errdefer s.child.kill(sio);
         s.readers[0] = try std.Thread.spawn(.{}, readLoop, .{ s, s.child.stdout.?, false });
         s.readers[1] = try std.Thread.spawn(.{}, readLoop, .{ s, s.child.stderr.?, true });
-        // 输出用 UTF-8（不带 BOM：管道给原生程序时 BOM 会写在最前面），不显示进度条；cd 时 .NET 的当前目录也跟着换
-        var buf: [2048]u8 = undefined;
-        const init = try std.mem.print(&buf, "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Text.UTF8Encoding]::new($false); $ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Continue'; $ExecutionContext.InvokeCommand.LocationChangedAction = {{ if ($_.NewPath.Provider.Name -eq 'FileSystem') {{ [Environment]::CurrentDirectory = $_.NewPath.ProviderPath }} }}; Set-Location -LiteralPath '{s}'", .{root});
+        // 输出用 UTF-8（不带 BOM：管道给原生程序时 BOM 会写在最前面），不显示进度条；cd 时 .NET 的当前目录也跟着换。
+        // 标准输入换成 NUL（SetStdHandle，用 Reflection.Emit 的 P/Invoke，不用 Add-Type 编 C#）：进程的标准输入是送命令的管道，
+        // 原生程序继承它就会把后面的命令当输入读走（不带参数的 mat.exe、findstr 这类读标准输入的会一直卡着）。
+        // pwsh 自己读命令的流已经拿着原来的句柄，不受影响；之后起的原生程序继承到 NUL，一读就是结尾
+        var buf: [4096]u8 = undefined;
+        const init = try std.mem.print(&buf, "$__mb = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly([Reflection.AssemblyName]::new('mat_stdin'), 'Run').DefineDynamicModule('m'); $__tb = $__mb.DefineType('MatStdin', 'Public'); [void]$__tb.DefinePInvokeMethod('SetStdHandle', 'kernel32.dll', 'Public,Static,PinvokeImpl', 'Standard', [bool], [Type[]]@([int], [IntPtr]), 'Winapi', 'Auto'); $global:__mat_nul = [IO.File]::Open('NUL', 'Open', 'ReadWrite'); [void]$__tb.CreateType()::SetStdHandle(-10, $global:__mat_nul.SafeFileHandle.DangerousGetHandle()); Remove-Variable __mb, __tb; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Text.UTF8Encoding]::new($false); $ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Continue'; $ExecutionContext.InvokeCommand.LocationChangedAction = {{ if ($_.NewPath.Provider.Name -eq 'FileSystem') {{ [Environment]::CurrentDirectory = $_.NewPath.ProviderPath }} }}; Set-Location -LiteralPath '{s}'", .{root});
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         _ = try s.runLine(arena.allocator(), init, .{ .limit_ms = 30_000 });
@@ -537,6 +540,11 @@ test "pwsh：会话里跑命令、cd 和变量留着、退出码、错误算失�
     try testing.expect(std.mem.find(u8, out, "42") != null);
     out = try run(ctx, .{ .command = "cmd /c exit 3" });
     try testing.expect(std.mem.find(u8, out, "失败，退出码 3") != null);
+    // 读标准输入的原生程序立刻读到结尾（不吃掉后面的命令、不卡住），会话照常可用
+    out = try run(ctx, .{ .command = "findstr x; \"findstr $LASTEXITCODE\"" });
+    try testing.expect(std.mem.find(u8, out, "findstr 1") != null);
+    out = try run(ctx, .{ .command = "$x" });
+    try testing.expect(std.mem.find(u8, out, "41") != null);
     out = try run(ctx, .{ .command = "Write-Error 'boom'" });
     try testing.expect(std.mem.find(u8, out, "ERROR: boom") != null);
 }
