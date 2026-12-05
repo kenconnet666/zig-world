@@ -19,14 +19,56 @@ const primitive = cad.model.primitive;
 const Vec3 = @Vector(3, f64);
 
 pub const Shape = union(enum) {
-    box: struct { min: [3]f64, max: [3]f64 },
-    cylinder: struct { center: [3]f64, axis: [3]f64 = .{ 0, 0, 1 }, radius: f64, height: f64 },
-    sphere: struct { center: [3]f64 = .{ 0, 0, 0 }, radius: f64 },
-    torus: struct { center: [3]f64 = .{ 0, 0, 0 }, large_radius: f64, small_radius: f64 },
+    // 各种的 `property` 是属性面板（kit.property.describe）的显示名和范围
+    box: struct {
+        min: [3]f64,
+        max: [3]f64,
+        pub const property = .{ .min = .{ .label = "角点 1" }, .max = .{ .label = "角点 2" } };
+    },
+    cylinder: struct {
+        center: [3]f64,
+        axis: [3]f64 = .{ 0, 0, 1 },
+        radius: f64,
+        height: f64,
+        pub const property = .{ .center = .{ .label = "底面圆心" }, .axis = .{ .label = "轴向" }, .radius = .{ .label = "半径", .min = 0.001 }, .height = .{ .label = "高", .min = 0.001 } };
+    },
+    sphere: struct {
+        center: [3]f64 = .{ 0, 0, 0 },
+        radius: f64,
+        pub const property = .{ .center = .{ .label = "球心" }, .radius = .{ .label = "半径", .min = 0.001 } };
+    },
+    torus: struct {
+        center: [3]f64 = .{ 0, 0, 0 },
+        large_radius: f64,
+        small_radius: f64,
+        pub const property = .{ .center = .{ .label = "中心" }, .large_radius = .{ .label = "大半径", .min = 0.001 }, .small_radius = .{ .label = "小半径", .min = 0.001 } };
+    },
     /// 草图的闭合轮廓沿草图法向拉伸（负的往反方向）
-    extrude: struct { sketch: []const u8, distance: f64 },
+    extrude: struct {
+        sketch: []const u8,
+        distance: f64,
+        pub const property = .{ .sketch = .{ .label = "草图" }, .distance = .{ .label = "距离" } };
+    },
     /// 草图的闭合轮廓绕轴旋转（角度，度）
-    revolve: struct { sketch: []const u8, origin: [3]f64 = .{ 0, 0, 0 }, axis: [3]f64 = .{ 0, 0, 1 }, angle: f64 = 360 },
+    revolve: struct {
+        sketch: []const u8,
+        origin: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, 1 },
+        angle: f64 = 360,
+        pub const property = .{ .sketch = .{ .label = "草图" }, .origin = .{ .label = "轴上一点" }, .axis = .{ .label = "轴向" }, .angle = .{ .label = "角度", .min = 0.001, .max = 360, .step = 15, .unit = "°" } };
+    },
+
+    /// 显示的种类名（特征树、属性面板）
+    pub fn kindName(s: Shape) []const u8 {
+        return switch (s) {
+            .box => "长方体",
+            .cylinder => "圆柱",
+            .sphere => "球",
+            .torus => "环体",
+            .extrude => "拉伸",
+            .revolve => "旋转",
+        };
+    }
 
     pub const docs = .{
         .box = "长方体（两个对角点）",

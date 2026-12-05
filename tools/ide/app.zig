@@ -186,12 +186,26 @@ pub fn update(app: *App, ctx: *Ctx) void {
     // 资源管理器要打开的文件：读出来交给外壳（按扩展名选编辑器）
     const requests = reg.takeOpenRequests();
     defer {
-        for (requests) |p| gpa.free(p.path);
+        for (requests) |p| {
+            gpa.free(p.path);
+            if (p.create) |c| gpa.free(c);
+        }
         gpa.free(requests);
     }
+    var created: ?[]u8 = null;
+    defer if (created) |c| gpa.free(c);
     for (requests) |req| {
-        const p = req.path;
-        if (shell.focus(p, req.at)) continue;
+        var p: []const u8 = req.path;
+        // 新建：找一个还没有的文件名（重名加 -2、-3……）写进去，再照常打开
+        if (req.create) |content| {
+            p = uniquePath(gpa, req.path) catch continue;
+            if (created) |c| gpa.free(c);
+            created = @constCast(p);
+            std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = p, .data = content }) catch |err| {
+                std.log.warn("create {s}: {t}", .{ p, err });
+                continue;
+            };
+        } else if (shell.focus(p, req.at)) continue;
         const bytes = std.Io.Dir.cwd().readFileAlloc(io(), p, gpa, .limited(16 << 20)) catch |err| {
             std.log.warn("open {s}: {t}", .{ p, err });
             continue;
@@ -214,6 +228,19 @@ pub fn update(app: *App, ctx: *Ctx) void {
     ctx.window_action = shell.window.action;
     ctx.loaded_theme = shell.theme;
     if (shell.theme_changed) saveSettings(app, shell);
+}
+
+/// path 不存在就是它，存在就在扩展名前加 -2、-3……直到不存在（gpa 分配）
+fn uniquePath(gpa: std.mem.Allocator, path: []const u8) ![]u8 {
+    const ext = std.Io.Dir.path.extension(path);
+    const stem = path[0 .. path.len - ext.len];
+    var n: usize = 1;
+    while (n < 1000) : (n += 1) {
+        const p = if (n == 1) try gpa.dupe(u8, path) else try gpa.print("{s}-{d}{s}", .{ stem, n, ext });
+        std.Io.Dir.cwd().access(io(), p, .{}) catch return p;
+        gpa.free(p);
+    }
+    return error.NoFreeName;
 }
 
 /// 把文档用它的编辑器给的内容写回磁盘，成功后清 dirty

@@ -1,0 +1,428 @@
+//! 机械编辑器的面板（布局同 Fusion 360 / Onshape：上面工具栏、左边特征树、中间三维视图、右边属性）。
+//! 面板只读解析好的文档、产生 `edit.Op`；改文本、重建在 root.zig。从零建模的路径：
+//!   草图（选基准面，先放一个矩形）→ 选中草图 → 拉伸 / 旋转；或者直接加基本体 → 属性面板改参数、加减去 / 并上的形状。
+//! 草图里画线、加约束（草图模式）还没做：现在改文本。
+const std = @import("std");
+const ui = @import("ui");
+const kit = @import("kit");
+const document = @import("document.zig");
+const edit = @import("edit.zig");
+const Document = document.Document;
+const Shape = document.Shape;
+const Body = document.Body;
+
+pub const Selection = union(enum) { none, sketch: usize, body: usize };
+
+/// 一个打开的文档的面板状态
+pub const Panels = struct {
+    selection: Selection = .none,
+    tree: kit.TreeState = .{},
+    /// 两个分组（草图、体）第一次画时展开
+    tree_ready: bool = false,
+    /// 工具栏「拉伸」用的距离
+    distance: f64 = 10,
+
+    pub fn deinit(p: *Panels, gpa: std.mem.Allocator) void {
+        p.tree.deinit(gpa);
+    }
+
+    /// 对文档 doc（改之前的）做了 op 以后：新建的草图 / 体直接选中（接着拉伸、改参数），删掉的不再选
+    pub fn applied(p: *Panels, doc: *const Document, op: edit.Op) void {
+        switch (op) {
+            .add_sketch => p.selection = .{ .sketch = doc.sketches.len },
+            .add_shape, .extrude, .revolve => p.selection = .{ .body = doc.bodies.len },
+            .delete_body, .delete_sketch => p.selection = .none,
+            .set_body, .set_sketch => {},
+        }
+    }
+
+    /// 文档变了（删了、外面改了）：选中的没了就不选
+    pub fn validate(p: *Panels, doc: *const Document) void {
+        switch (p.selection) {
+            .none => {},
+            .sketch => |i| if (i >= doc.sketches.len) {
+                p.selection = .none;
+            },
+            .body => |i| if (i >= doc.bodies.len) {
+                p.selection = .none;
+            },
+        }
+    }
+};
+
+/// 面板要的：解析好的文档，和建好的结果（可能还没有、可能是上一版文档的）
+pub const Input = struct {
+    doc: *const Document,
+    built: ?*const document.Built,
+
+    fn bodyBounds(in: Input, i: usize) ?[2][3]f64 {
+        const b = in.built orelse return null;
+        if (i >= b.bodies.items.len) return null;
+        const r = b.bodies.items[i].bounds;
+        return if (r[0][0] <= r[1][0]) r else null;
+    }
+
+    fn sketchStatus(in: Input, name: []const u8) ?*const document.BuiltSketch {
+        const b = in.built orelse return null;
+        for (b.sketches.items) |*s| if (std.mem.eql(u8, s.name, name)) return s;
+        return null;
+    }
+};
+
+const sm: kit.button.Props = .{ .variant = .ghost, .size = .sm };
+
+/// 工具栏：草图（三个基准面）、拉伸 / 旋转（选中草图时）、四种基本体
+pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
+    var op: ?edit.Op = null;
+    const bar = g.flex(.{ .layout = .{ .direction = .row, .gap = .xxs, .padding = .{ .x = .xs, .y = .xxs }, .shrink = .off, .align_items = .center, .wrap = .on } });
+    defer bar.end();
+    {
+        var o = sm;
+        o.icon = &kit.lucide.pen_line;
+        o.icon_end = &kit.lucide.chevron_down;
+        const r = g.button("草图", o);
+        g.tooltip(r, "新建草图：选一个基准面", .{});
+        if (g.menu(r, .{})) |m| {
+            defer m.end();
+            if (m.item("XY 平面（俯视）", .{})) op = .{ .add_sketch = .xy };
+            if (m.item("XZ 平面（前视）", .{})) op = .{ .add_sketch = .xz };
+            if (m.item("YZ 平面（右视）", .{})) op = .{ .add_sketch = .yz };
+        }
+    }
+    const sketch: ?[]const u8 = if (p.selection == .sketch) in.doc.sketches[p.selection.sketch].name else null;
+    {
+        var o = sm;
+        o.icon = &kit.lucide.box;
+        o.disabled = sketch == null;
+        const r = g.button("拉伸", o);
+        g.tooltip(r, if (sketch == null) "先在左边选一个草图" else "把选中草图的闭合轮廓拉伸成体", .{});
+        if (r.clicked) if (sketch) |s| {
+            op = .{ .extrude = .{ .sketch = s, .distance = p.distance } };
+        };
+        o.icon = &kit.lucide.rotate_3d;
+        const v = g.button("旋转", o);
+        g.tooltip(v, if (sketch == null) "先在左边选一个草图" else "把选中草图的闭合轮廓绕 Z 轴转一圈（轴在属性里改）", .{});
+        if (v.clicked) if (sketch) |s| {
+            op = .{ .revolve = .{ .sketch = s } };
+        };
+    }
+    g.separator(.{ .orientation = .vertical });
+    const Prim = struct { []const u8, *const ui.Vector, Shape };
+    const prims = [_]Prim{
+        .{ "长方体", &kit.lucide.box, .{ .box = .{ .min = .{ 0, 0, 0 }, .max = .{ 40, 30, 20 } } } },
+        .{ "圆柱", &kit.lucide.cylinder, .{ .cylinder = .{ .center = .{ 0, 0, 0 }, .radius = 10, .height = 30 } } },
+        .{ "球", &kit.lucide.globe, .{ .sphere = .{ .radius = 15 } } },
+        .{ "环体", &kit.lucide.circle, .{ .torus = .{ .large_radius = 20, .small_radius = 5 } } },
+    };
+    for (prims) |x| {
+        var o = sm;
+        o.icon = x[1];
+        if (g.button(x[0], o).clicked) op = .{ .add_shape = x[2] };
+    }
+    return op;
+}
+
+/// 特征树的一个节点
+const Node = struct {
+    key: []const u8,
+    label: []const u8,
+    icon: ?*const ui.Vector = null,
+    children: ?[]const Node = null,
+    select: Selection = .none,
+
+    pub const Acc = struct {
+        pub fn key(n: *const Node) []const u8 {
+            return n.key;
+        }
+        pub fn label(n: *const Node) []const u8 {
+            return n.label;
+        }
+        pub fn children(n: *const Node) ?[]const Node {
+            return n.children;
+        }
+        pub fn icon(n: *const Node, _: bool) ?*const ui.Vector {
+            return n.icon;
+        }
+    };
+};
+
+fn keyOf(g: *kit.Gui, s: Selection) []const u8 {
+    return switch (s) {
+        .none => "",
+        .sketch => |i| g.fmt("s{d}", .{i}),
+        .body => |i| g.fmt("b{d}", .{i}),
+    };
+}
+
+/// 特征树：草图一组、体一组（体下面列出它减去 / 并上的形状）；点一项选中
+fn tree(g: *kit.Gui, p: *Panels, in: Input) void {
+    const a = g.core.arena();
+    const gpa = g.gpa();
+    const sketches = a.alloc(Node, in.doc.sketches.len) catch return;
+    for (in.doc.sketches, sketches, 0..) |s, *n, i| {
+        const st = in.sketchStatus(s.name);
+        const mark = if (st) |x| (if (x.conflicts > 0) "（矛盾）" else if (x.dof > 0) "" else "（全约束）") else "";
+        n.* = .{ .key = keyOf(g, .{ .sketch = i }), .label = g.fmt("{s}{s}", .{ s.name, mark }), .icon = &kit.lucide.pen_line, .select = .{ .sketch = i } };
+    }
+    const bodies = a.alloc(Node, in.doc.bodies.len) catch return;
+    for (in.doc.bodies, bodies, 0..) |b, *n, i| {
+        const tools = a.alloc(Node, b.subtract.len + b.unite.len) catch return;
+        for (b.subtract, tools[0..b.subtract.len], 0..) |s, *t, j| t.* = .{ .key = g.fmt("b{d}-s{d}", .{ i, j }), .label = g.fmt("减去 {s}", .{s.kindName()}), .icon = &kit.lucide.minus, .select = .{ .body = i } };
+        for (b.unite, tools[b.subtract.len..], 0..) |s, *t, j| t.* = .{ .key = g.fmt("b{d}-u{d}", .{ i, j }), .label = g.fmt("并上 {s}", .{s.kindName()}), .icon = &kit.lucide.plus, .select = .{ .body = i } };
+        const name = if (b.name.len > 0) b.name else g.fmt("体 {d}", .{i + 1});
+        n.* = .{ .key = keyOf(g, .{ .body = i }), .label = g.fmt("{s} · {s}", .{ name, b.shape.kindName() }), .icon = &kit.lucide.box, .children = if (tools.len > 0) tools else null, .select = .{ .body = i } };
+    }
+    const groups = [_]Node{
+        .{ .key = "sketches", .label = g.fmt("草图（{d}）", .{sketches.len}), .icon = &kit.lucide.layers, .children = sketches },
+        .{ .key = "bodies", .label = g.fmt("体（{d}）", .{bodies.len}), .icon = &kit.lucide.shapes, .children = bodies },
+    };
+    if (!p.tree_ready) {
+        p.tree_ready = true;
+        p.tree.expanded.put(gpa, "sketches");
+        p.tree.expanded.put(gpa, "bodies");
+    }
+    // 选中的以 Panels.selection 为准（视图里点选面也会改它）
+    p.tree.selected.clear(gpa);
+    if (p.selection != .none) p.tree.selected.put(gpa, keyOf(g, p.selection));
+    var t = g.tree(Node, Node.Acc, "特征", &groups, &p.tree, .{ .selection = .single, .guides = true });
+    t.end();
+    if (t.picked) |n| p.selection = n.select;
+}
+
+/// 左栏：特征树
+pub fn left(g: *kit.Gui, p: *Panels, in: Input) void {
+    _ = g.heading(6, "特征", .{});
+    tree(g, p, in);
+    if (in.doc.sketches.len == 0 and in.doc.bodies.len == 0)
+        _ = g.text("还是空的：用上面的「草图」新建一个草图再拉伸，或者点长方体、圆柱加一个基本体。", .{ .size = .sm, .tone = .muted });
+}
+
+/// 右栏：选中的草图或体的属性
+pub fn right(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
+    return switch (p.selection) {
+        .none => {
+            _ = g.heading(6, "属性", .{});
+            _ = g.text("在左边的特征树或视图里选一个草图、体。", .{ .size = .sm, .tone = .muted });
+            return null;
+        },
+        .sketch => |i| sketchProps(g, p, in, i),
+        .body => |i| bodyProps(g, in, i),
+    };
+}
+
+fn planeName(pl: anytype) []const u8 {
+    const n = pl.normal;
+    if (@abs(n[2]) > 0.999) return "XY 平面";
+    if (@abs(n[1]) > 0.999) return "XZ 平面";
+    if (@abs(n[0]) > 0.999) return "YZ 平面";
+    return "斜平面";
+}
+
+fn sketchProps(g: *kit.Gui, p: *Panels, in: Input, i: usize) ?edit.Op {
+    var op: ?edit.Op = null;
+    const s = in.doc.sketches[i];
+    _ = g.heading(6, s.name, .{});
+    _ = g.text(g.fmt("{s} · {d} 个点、{d} 条线、{d} 个圆、{d} 段圆弧、{d} 个约束", .{ planeName(s.plane), s.points.len, s.lines.len, s.circles.len, s.arcs.len, s.constraints.len }), .{ .size = .sm, .tone = .muted });
+    if (in.sketchStatus(s.name)) |st| {
+        const msg = if (st.conflicts > 0) g.fmt("{d} 个矛盾的约束（红色）", .{st.conflicts}) else if (st.dof > 0) g.fmt("还有 {d} 个自由度（蓝色的没定住）", .{st.dof}) else "全约束";
+        _ = g.text(msg, .{ .size = .sm, .tone = if (st.conflicts > 0) .danger else if (st.dof > 0) .muted else .success });
+    }
+    _ = g.numberField("拉伸距离", &p.distance, .{ .step = 1, .unit = " mm" });
+    {
+        const row = g.flex(.{ .layout = .{ .direction = .row, .gap = .xs, .wrap = .on } });
+        defer row.end();
+        if (g.button("拉伸", .{ .size = .sm, .icon = &kit.lucide.box }).clicked) op = .{ .extrude = .{ .sketch = s.name, .distance = p.distance } };
+        if (g.button("旋转", .{ .size = .sm, .icon = &kit.lucide.rotate_3d }).clicked) op = .{ .revolve = .{ .sketch = s.name } };
+    }
+    g.separator(.{});
+    if (g.button("删除草图", .{ .size = .sm, .variant = .ghost, .tone = .danger, .icon = &kit.lucide.trash }).clicked) op = .{ .delete_sketch = i };
+    return op;
+}
+
+/// 一个形状的参数（属性面板，按种类的字段生成）；改了返回 true
+fn shapeGrid(g: *kit.Gui, label: []const u8, s: *Shape) bool {
+    return switch (s.*) {
+        inline else => |*v| g.propertyGridOf(label, v, .{ .decimals = 4 }),
+    };
+}
+
+/// 减去 / 并上时新加的形状：放在体的包围盒中间，大小按包围盒（还没建好时按原点 40 mm）
+fn toolShape(kind: enum { box, cylinder, sphere }, bounds: ?[2][3]f64) Shape {
+    const b: [2][3]f64 = bounds orelse .{ .{ 0, 0, 0 }, .{ 40, 40, 40 } };
+    const c: [3]f64 = .{ (b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, (b[0][2] + b[1][2]) / 2 };
+    const d: [3]f64 = .{ b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2] };
+    const small = @max(@min(d[0], d[1]), 1e-3);
+    return switch (kind) {
+        // 穿透的孔（上下各多 1）
+        .cylinder => .{ .cylinder = .{ .center = .{ c[0], c[1], b[0][2] - 1 }, .radius = small / 5, .height = d[2] + 2 } },
+        // 从顶面往下一半的槽
+        .box => .{ .box = .{ .min = .{ c[0] - d[0] / 4, c[1] - d[1] / 4, c[2] }, .max = .{ c[0] + d[0] / 4, c[1] + d[1] / 4, b[1][2] + 1 } } },
+        .sphere => .{ .sphere = .{ .center = .{ c[0], c[1], b[1][2] }, .radius = small / 4 } },
+    };
+}
+
+fn bodyProps(g: *kit.Gui, in: Input, i: usize) ?edit.Op {
+    const a = g.core.arena();
+    var body = in.doc.bodies[i];
+    var changed = false;
+    var removed: ?struct { which: enum { subtract, unite }, j: usize } = null;
+    _ = g.heading(6, if (body.name.len > 0) body.name else g.fmt("体 {d}", .{i + 1}), .{});
+    changed = shapeGrid(g, g.fmt("形状 · {s}", .{body.shape.kindName()}), &body.shape) or changed;
+    // 减去 / 并上的形状：各自一块（种类、删除按钮、参数）
+    const sub = a.dupe(Shape, body.subtract) catch return null;
+    const uni = a.dupe(Shape, body.unite) catch return null;
+    inline for (.{ .{ "减去", sub, .subtract }, .{ "并上", uni, .unite } }) |sec| {
+        for (sec[1], 0..) |*s, j| {
+            const box = g.key(g.fmt("{s}{d}", .{ sec[0], j })).flex(.{ .layout = .{ .direction = .column, .gap = .xxs } });
+            defer box.end();
+            g.separator(.{});
+            {
+                const head = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } });
+                defer head.end();
+                {
+                    const t = g.flex(.{ .layout = .{ .grow = .on, .min_width = .none } });
+                    defer t.end();
+                    _ = g.text(g.fmt("{s} {s}", .{ sec[0], s.kindName() }), .{ .weight = .medium });
+                }
+                const r = g.iconButton(g.fmt("删掉这个{s}的形状", .{sec[0]}), &kit.lucide.trash, .{ .variant = .ghost, .size = .xs });
+                if (r.clicked) removed = .{ .which = sec[2], .j = j };
+            }
+            changed = shapeGrid(g, g.fmt("{s} {s} 的参数", .{ sec[0], s.kindName() }), s) or changed;
+        }
+    }
+    body.subtract = sub;
+    body.unite = uni;
+    // 加减去 / 并上的形状
+    g.separator(.{});
+    var added: ?struct { which: enum { subtract, unite }, shape: Shape } = null;
+    {
+        const row = g.flex(.{ .layout = .{ .direction = .row, .gap = .xs, .wrap = .on } });
+        defer row.end();
+        inline for (.{ .{ "减去", .subtract, &kit.lucide.minus }, .{ "并上", .unite, &kit.lucide.plus } }) |x| {
+            const r = g.button(x[0], .{ .size = .sm, .variant = .outline, .icon = x[2], .icon_end = &kit.lucide.chevron_down });
+            if (g.menu(r, .{})) |m| {
+                defer m.end();
+                const bounds = in.bodyBounds(i);
+                if (m.item("圆柱（孔）", .{})) added = .{ .which = x[1], .shape = toolShape(.cylinder, bounds) };
+                if (m.item("长方体（槽）", .{})) added = .{ .which = x[1], .shape = toolShape(.box, bounds) };
+                if (m.item("球", .{})) added = .{ .which = x[1], .shape = toolShape(.sphere, bounds) };
+            }
+        }
+    }
+    if (removed) |r| {
+        const list = if (r.which == .subtract) &body.subtract else &body.unite;
+        const out = a.alloc(Shape, list.len - 1) catch return null;
+        @memcpy(out[0..r.j], list.*[0..r.j]);
+        @memcpy(out[r.j..], list.*[r.j + 1 ..]);
+        list.* = out;
+        changed = true;
+    }
+    if (added) |x| {
+        const list = if (x.which == .subtract) &body.subtract else &body.unite;
+        const out = a.alloc(Shape, list.len + 1) catch return null;
+        @memcpy(out[0..list.len], list.*);
+        out[list.len] = x.shape;
+        list.* = out;
+        changed = true;
+    }
+    g.separator(.{});
+    if (g.button("删除体", .{ .size = .sm, .variant = .ghost, .tone = .danger, .icon = &kit.lucide.trash }).clicked) return .{ .delete_body = i };
+    return if (changed) .{ .set_body = .{ .index = i, .body = body } } else null;
+}
+
+const testing = std.testing;
+
+test "面板从零建模：加长方体 → 减去圆柱 → 新建草图 → 树里选草图 → 拉伸；每步写回的文本都能解析" {
+    const core = @import("core");
+    const Demo = struct {
+        text: []u8,
+        /// 做完操作的新文本：下一帧开头再换（同 root.zig：这一帧的界面文字还引用着旧文本）
+        pending: ?[]u8 = null,
+        p: Panels = .{},
+        arena: std.heap.ArenaAllocator,
+
+        fn build(g: *kit.Gui, d: *@This()) void {
+            d.swap();
+            _ = d.arena.reset(.retain_capacity);
+            var diag: core.jsonc.Diagnostic = .{};
+            const doc = document.parse(d.arena.allocator(), d.text, &diag) catch unreachable;
+            d.p.validate(&doc);
+            const in: Input = .{ .doc = &doc, .built = null };
+            var op = toolbar(g, &d.p, in);
+            left(g, &d.p, in);
+            if (right(g, &d.p, in)) |x| op = x;
+            if (op) |x| {
+                d.pending = edit.apply(testing.allocator, d.text, x) catch unreachable;
+                d.p.applied(&doc, x);
+            }
+        }
+
+        fn swap(d: *@This()) void {
+            const next = d.pending orelse return;
+            testing.allocator.free(d.text);
+            d.text = next;
+            d.pending = null;
+        }
+
+        fn parsed(d: *@This()) !Document {
+            d.swap();
+            var diag: core.jsonc.Diagnostic = .{};
+            return document.parse(d.arena.allocator(), d.text, &diag);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: Demo = .{ .text = try testing.allocator.dupe(u8, edit.template), .arena = .init(testing.allocator) };
+    defer {
+        testing.allocator.free(d.text);
+        d.p.deinit(testing.allocator);
+        d.arena.deinit();
+    }
+    var h = ui.Harness(kit.Gui, *Demo).init(&g, &d, Demo.build, .{ .width = 1400, .height = 1000 });
+    try h.frame();
+    try h.click(.{ .role = .button, .text = "长方体" });
+    try h.frame();
+    try testing.expectEqual(Selection{ .body = 0 }, d.p.selection);
+    try testing.expect(h.find(.{ .role = .treeitem, .text = "体 1 · 长方体" }) != null);
+    // 属性面板：减去 → 圆柱（孔）
+    try h.click(.{ .role = .button, .text = "减去" });
+    try h.frame();
+    try h.click(.{ .role = .menuitem, .text = "圆柱（孔）" });
+    try h.frame();
+    var doc = try d.parsed();
+    try testing.expectEqual(@as(usize, 1), doc.bodies[0].subtract.len);
+    try testing.expect(doc.bodies[0].subtract[0] == .cylinder);
+    // 新建草图（XZ）→ 选中它 → 拉伸
+    try h.click(.{ .role = .button, .text = "草图" });
+    try h.frame();
+    try h.click(.{ .role = .menuitem, .text = "XZ 平面（前视）" });
+    try h.frame();
+    try testing.expectEqual(Selection{ .sketch = 0 }, d.p.selection);
+    // 先选体、再在树里点回草图
+    try h.click(.{ .role = .treeitem, .text = "体 1 · 长方体" });
+    try h.frame();
+    try testing.expectEqual(Selection{ .body = 0 }, d.p.selection);
+    try h.click(.{ .role = .treeitem, .text = "草图 1" });
+    try h.frame();
+    try testing.expectEqual(Selection{ .sketch = 0 }, d.p.selection);
+    try h.click(.{ .role = .button, .text = "拉伸" });
+    try h.frame();
+    doc = try d.parsed();
+    try testing.expectEqual(@as(usize, 2), doc.bodies.len);
+    try testing.expectEqualStrings("草图 1", doc.bodies[1].shape.extrude.sketch);
+    try testing.expectEqual(Selection{ .body = 1 }, d.p.selection);
+    // 改拉伸距离（属性面板的数字框）
+    // 拉伸体的属性只有草图名（文字）和距离一个数
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .role = .spinbutton }));
+    const field = try h.get(.{ .role = .spinbutton });
+    try h.frameWith(.{ .range_assign = .{ .target = field.id(), .value = 25 } });
+    try h.frame();
+    doc = try d.parsed();
+    try testing.expectEqual(@as(f64, 25), doc.bodies[1].shape.extrude.distance);
+    // 删除体
+    try h.click(.{ .role = .button, .text = "删除体" });
+    try h.frame();
+    doc = try d.parsed();
+    try testing.expectEqual(@as(usize, 1), doc.bodies.len);
+    try testing.expectEqual(Selection.none, d.p.selection);
+}

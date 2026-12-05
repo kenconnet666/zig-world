@@ -1,0 +1,168 @@
+//! 界面上的编辑操作：解析现在的文本 → 改文档 → 写回 jsonc。文档始终是一份文本（agent 和人改的同一份），
+//! 工具栏、特征树、属性面板只是产生这些操作。写回时只写和默认值不同的字段；原文里的注释会丢（界面改过的文档）。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const core = @import("core");
+const cad = @import("cad");
+const document = @import("document.zig");
+const Document = document.Document;
+const Body = document.Body;
+const Shape = document.Shape;
+const SketchDoc = document.SketchDoc;
+
+/// 新建草图放在哪个基准面上（同 Fusion 360 / Onshape 的三个原点平面）
+pub const BasePlane = enum {
+    xy,
+    xz,
+    yz,
+
+    pub fn plane(p: BasePlane) cad.sketch.Plane {
+        return switch (p) {
+            .xy => .{},
+            // 草图 x = 世界 x、草图 y = 世界 z
+            .xz => .{ .x = .{ 1, 0, 0 }, .normal = .{ 0, -1, 0 } },
+            // 草图 x = 世界 y、草图 y = 世界 z
+            .yz => .{ .x = .{ 0, 1, 0 }, .normal = .{ 1, 0, 0 } },
+        };
+    }
+};
+
+pub const Op = union(enum) {
+    /// 新建一个体（基本体）
+    add_shape: Shape,
+    /// 新建一个草图（先放一个 40×20 的矩形，四边水平 / 竖直、一角固定在原点，宽高没定：蓝色，拖或标尺寸）
+    add_sketch: BasePlane,
+    /// 拉伸 / 旋转一个草图成新的体
+    extrude: struct { sketch: []const u8, distance: f64 },
+    revolve: struct { sketch: []const u8 },
+    /// 整个体换成新的（属性面板改了参数）
+    set_body: struct { index: usize, body: Body },
+    set_sketch: struct { index: usize, sketch: SketchDoc },
+    delete_body: usize,
+    delete_sketch: usize,
+};
+
+/// 对 text 做 op，返回新的文本（gpa 分配）；文本解析不了时返回 error.InvalidDocument
+pub fn apply(gpa: Allocator, text: []const u8, op: Op) ![]u8 {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: core.jsonc.Diagnostic = .{};
+    var doc = document.parse(a, if (std.mem.trim(u8, text, " \r\n\t").len == 0) "{}" else text, &diag) catch return error.InvalidDocument;
+    switch (op) {
+        .add_shape => |s| {
+            const name = try a.print("体 {d}", .{doc.bodies.len + 1});
+            doc.bodies = try append(Body, a, doc.bodies, .{ .name = name, .shape = s });
+        },
+        .add_sketch => |p| {
+            const name = try a.print("草图 {d}", .{doc.sketches.len + 1});
+            doc.sketches = try append(SketchDoc, a, doc.sketches, .{
+                .name = name,
+                .plane = p.plane(),
+                .points = &.{ .{ 0, 0 }, .{ 40, 0 }, .{ 40, 20 }, .{ 0, 20 } },
+                .lines = &.{ .{ 0, 1 }, .{ 1, 2 }, .{ 2, 3 }, .{ 3, 0 } },
+                .constraints = &.{
+                    .{ .fixed = .{ .p = @enumFromInt(0), .at = .{ 0, 0 } } },
+                    .{ .horizontal = @enumFromInt(0) },
+                    .{ .vertical = @enumFromInt(1) },
+                    .{ .horizontal = @enumFromInt(2) },
+                    .{ .vertical = @enumFromInt(3) },
+                },
+            });
+        },
+        .extrude => |e| {
+            const name = try a.print("体 {d}", .{doc.bodies.len + 1});
+            doc.bodies = try append(Body, a, doc.bodies, .{ .name = name, .shape = .{ .extrude = .{ .sketch = e.sketch, .distance = e.distance } } });
+        },
+        .revolve => |r| {
+            const name = try a.print("体 {d}", .{doc.bodies.len + 1});
+            doc.bodies = try append(Body, a, doc.bodies, .{ .name = name, .shape = .{ .revolve = .{ .sketch = r.sketch } } });
+        },
+        .set_body => |s| {
+            if (s.index >= doc.bodies.len) return error.BadIndex;
+            const copy = try a.dupe(Body, doc.bodies);
+            copy[s.index] = s.body;
+            doc.bodies = copy;
+        },
+        .set_sketch => |s| {
+            if (s.index >= doc.sketches.len) return error.BadIndex;
+            const copy = try a.dupe(SketchDoc, doc.sketches);
+            copy[s.index] = s.sketch;
+            doc.sketches = copy;
+        },
+        .delete_body => |i| doc.bodies = try remove(Body, a, doc.bodies, i),
+        .delete_sketch => |i| doc.sketches = try remove(SketchDoc, a, doc.sketches, i),
+    }
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    try core.typed.encode(&out.writer, doc, .{ .skip_defaults = true });
+    try out.writer.writeByte('\n');
+    return out.toOwnedSlice();
+}
+
+fn append(comptime T: type, a: Allocator, items: []const T, x: T) ![]const T {
+    const out = try a.alloc(T, items.len + 1);
+    @memcpy(out[0..items.len], items);
+    out[items.len] = x;
+    return out;
+}
+
+fn remove(comptime T: type, a: Allocator, items: []const T, i: usize) ![]const T {
+    if (i >= items.len) return error.BadIndex;
+    const out = try a.alloc(T, items.len - 1);
+    @memcpy(out[0..i], items[0..i]);
+    @memcpy(out[i..], items[i + 1 ..]);
+    return out;
+}
+
+/// 新建零件的文本
+pub const template =
+    \\{
+    \\  // 新建的机械零件：用上面的工具栏加草图、拉伸、基本体，或者直接改这份文本（格式见 src/plugins/mech/document.zig）
+    \\  "units": "mm",
+    \\  "tessellation": 0.1
+    \\}
+    \\
+;
+
+const testing = std.testing;
+
+test "编辑操作：新建草图 → 拉伸 → 改距离 → 删除，每一步写回的文本都能再解析、建模" {
+    const gpa = testing.allocator;
+    var text = try gpa.dupe(u8, template);
+    defer gpa.free(text);
+    const steps = [_]Op{
+        .{ .add_sketch = .xy },
+        .{ .extrude = .{ .sketch = "草图 1", .distance = 10 } },
+        .{ .add_shape = .{ .cylinder = .{ .center = .{ 10, 10, -1 }, .radius = 4, .height = 12 } } },
+    };
+    for (steps) |op| {
+        const next = try apply(gpa, text, op);
+        gpa.free(text);
+        text = next;
+    }
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var diag: core.jsonc.Diagnostic = .{};
+    var doc = try document.parse(arena.allocator(), text, &diag);
+    try testing.expectEqual(@as(usize, 1), doc.sketches.len);
+    try testing.expectEqual(@as(usize, 2), doc.bodies.len);
+    try testing.expectEqualStrings("草图 1", doc.bodies[0].shape.extrude.sketch);
+    // 改拉伸距离、给体 1 加一个减去的圆柱（属性面板就是这样改的）
+    var b = doc.bodies[0];
+    b.shape.extrude.distance = 15;
+    b.subtract = &.{doc.bodies[1].shape};
+    const next = try apply(gpa, text, .{ .set_body = .{ .index = 0, .body = b } });
+    gpa.free(text);
+    text = next;
+    const next2 = try apply(gpa, text, .{ .delete_body = 1 });
+    gpa.free(text);
+    text = next2;
+    doc = try document.parse(arena.allocator(), text, &diag);
+    var built = try document.build(gpa, &doc);
+    defer built.deinit();
+    // 40×20 的矩形（草图里宽高没定，按初值）拉伸 15，减一个 r=4 的圆柱（只到 z = 11：盲孔）
+    const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.05)).?;
+    try testing.expectApproxEqRel(40 * 20 * 15 - std.math.pi * 16 * 11, v, 3e-3);
+    try testing.expectEqual(@as(usize, 2), built.sketches.items[0].dof);
+}

@@ -12,6 +12,8 @@ const ide = @import("ide");
 const render = @import("render");
 pub const document = @import("document.zig");
 pub const view3d = @import("view3d.zig");
+pub const edit = @import("edit.zig");
+pub const panels = @import("panels.zig");
 const View3d = view3d.View3d;
 
 pub const name = "mech";
@@ -89,6 +91,26 @@ const Doc = struct {
     bodies: std.ArrayList(view3d.Body) = .empty,
     /// 外面换的整篇内容（agent 改了文件）：下一次画时重建
     pending: ?[]u8 = null,
+    panels: panels.Panels = .{},
+    /// 面板读的解析结果：文字变了才重新解析（界面线程上，jsonc 解析很快）；解析不了是 null
+    parsed: ?document.Document = null,
+    parsed_arena: ?std.heap.ArenaAllocator = null,
+    parsed_hash: u64 = 0,
+    /// 上一帧视图里点选的体：变了才同步到面板的选中（否则树里选的会被视图盖掉）
+    last_pick: ?usize = null,
+
+    /// 文字变了就重新解析
+    fn reparse(d: *Doc, gpa: Allocator) void {
+        const h = std.hash.Wyhash.hash(0, d.text.items);
+        if (d.parsed_arena != null and h == d.parsed_hash) return;
+        if (d.parsed_arena) |*a| a.deinit();
+        d.parsed_arena = .init(gpa);
+        d.parsed_hash = h;
+        var diag: core.jsonc.Diagnostic = .{};
+        const text = if (std.mem.trim(u8, d.text.items, " \r\n\t").len == 0) "{}" else d.text.items;
+        d.parsed = document.parse(d.parsed_arena.?.allocator(), text, &diag) catch null;
+        if (d.parsed) |*p| d.panels.validate(p);
+    }
 };
 
 const State = Service;
@@ -97,6 +119,12 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     self.* = .{ .reg = ctx.get(ide.Registry) };
     try self.reg.addEditor(ctx.scope, .{ .id = "mech", .extensions = &.{"mech"}, .ctx = self, .open = open, .draw = draw, .close = close, .contents = contents, .replace = replace });
     try self.reg.addStatus(ctx.scope, .{ .id = "mech.selection", .side = .left, .draw = .of(self, drawStatus) });
+    try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.new", .label = "新建机械零件", .icon = &kit.lucide.box, .group = "文件" }, .run = .of(self, newPart) });
+}
+
+/// 新建一个空的零件文档（应用写在工作目录下、重名时加序号）并打开
+fn newPart(self: *State, _: void) void {
+    self.reg.requestCreate("零件.mech", edit.template);
 }
 
 /// 按现在的文字开始后台建模；正在建就排队（做完再建）
@@ -179,11 +207,55 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     }
     // 草图：欠约束蓝、全约束白、矛盾红（同常见 CAD 的习惯）
     var overlays: std.ArrayList(render.Lines) = .empty;
-    if (d.current) |c| if (c.built) |*built| for (built.sketches.items) |*sk| {
+    const built: ?*const document.Built = if (d.current) |c| (if (c.built) |*b| b else null) else null;
+    if (built) |b| for (b.sketches.items) |*sk| {
         const colors = [3][4]f32{ .{ 0.3, 0.6, 1, 1 }, .{ 0.92, 0.93, 0.96, 1 }, .{ 1, 0.25, 0.2, 1 } };
         for (sk.lines, colors) |l, rgba| if (l.items.len > 0) overlays.append(g.core.arena(), .{ .points = l.items, .color = rgba }) catch {};
     };
-    d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+    d.reparse(gpa);
+    // 视图里点选了另一个体：面板跟着选它
+    const pick: ?usize = if (d.view.selected) |s| s.body else null;
+    if (pick != d.last_pick) {
+        d.last_pick = pick;
+        if (pick) |b| d.panels.selection = .{ .body = b };
+    }
+    const parsed = if (d.parsed) |*p| p else {
+        // 文本解析不了（上面的提示说了哪里错）：只显示视图，改好文本再用面板
+        d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+        return;
+    };
+    const in: panels.Input = .{ .doc = parsed, .built = built };
+    var op = panels.toolbar(g, &d.panels, in);
+    {
+        const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });
+        defer row.end();
+        const side: kit.flex.Props = .{ .layout = .{ .direction = .column, .gap = .sm, .padding = .{ .x = .sm, .y = .sm }, .shrink = .off, .overflow = .clip }, .look = .{ .background = .surface } };
+        {
+            var o = side;
+            o.raw = .{ .width_px = 240 };
+            const l = g.flex(o);
+            defer l.end();
+            panels.left(g, &d.panels, in);
+        }
+        d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+        {
+            const r = g.scrollArea(.{ .layout = side.layout, .look = side.look, .raw = .{ .width_px = 300 } });
+            defer r.end();
+            if (panels.right(g, &d.panels, in)) |x| op = x;
+        }
+    }
+    if (op) |x| {
+        // 新文本下一帧开头再换（走 pending）：这一帧界面节点的文字还引用着解析出的名字，名字引用着现在的文本
+        const next = edit.apply(gpa, d.text.items, x) catch |err| {
+            std.log.warn("mech: edit: {t}", .{err});
+            return;
+        };
+        if (d.pending) |p| gpa.free(p);
+        d.pending = next;
+        doc.dirty = true;
+        d.panels.applied(parsed, x);
+        g.core.wakeAt(0);
+    }
 }
 
 /// 状态栏左边：选中的面
@@ -220,6 +292,8 @@ fn close(ctx: *anyopaque, gpa: Allocator, state: *anyopaque) void {
     const self: *State = @ptrCast(@alignCast(ctx));
     const d: *Doc = @ptrCast(@alignCast(state));
     d.view.deinit(gpa, self.render);
+    d.panels.deinit(gpa);
+    if (d.parsed_arena) |*a| a.deinit();
     if (d.pending) |p| gpa.free(p);
     // 还在建的等它做完（建模不能中途停）
     if (d.building) |j| j.destroy();
@@ -237,4 +311,6 @@ fn contents(_: *anyopaque, state: *anyopaque) []const u8 {
 test {
     _ = document;
     _ = view3d;
+    _ = edit;
+    _ = panels;
 }

@@ -131,8 +131,9 @@ test "文档的换行：CRLF 的文件编辑器里是 LF，存盘换回去；LF 
     try t.expectEqualStrings("a\nb", try d.toDisk(a, "a\nb"));
 }
 
-/// 要打开的文件和打开后跳到的位置
-pub const OpenRequest = struct { path: []u8, at: ?[2]u32 = null };
+/// 要打开的文件和打开后跳到的位置；create 不是 null 时是新建：应用把它写进一个还不存在的文件
+///（path 已经有了就在文件名后加 -2、-3……）再打开
+pub const OpenRequest = struct { path: []u8, at: ?[2]u32 = null, create: ?[]u8 = null };
 
 pub const DocDraw = Bound(struct { g: *kit.Gui, doc: *Document });
 
@@ -429,7 +430,20 @@ pub const Registry = struct {
         r.open_requests.append(r.gpa, .{ .path = owned, .at = at }) catch r.gpa.free(owned);
     }
 
-    /// 取走要打开的文件（列表和里面的路径归调用方，用 gpa 释放）
+    /// 新建一个文件（内容是 bytes）并打开：path 已经有了就换个带序号的名字（应用写盘，插件不碰文件系统）
+    pub fn requestCreate(r: *Registry, path: []const u8, bytes: []const u8) void {
+        const owned = r.gpa.dupe(u8, path) catch return;
+        const content = r.gpa.dupe(u8, bytes) catch {
+            r.gpa.free(owned);
+            return;
+        };
+        r.open_requests.append(r.gpa, .{ .path = owned, .create = content }) catch {
+            r.gpa.free(owned);
+            r.gpa.free(content);
+        };
+    }
+
+    /// 取走要打开的文件（列表和里面的路径、新建的内容归调用方，用 gpa 释放）
     pub fn takeOpenRequests(r: *Registry) []OpenRequest {
         return r.open_requests.toOwnedSlice(r.gpa) catch &.{};
     }
