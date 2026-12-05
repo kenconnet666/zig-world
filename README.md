@@ -12,14 +12,15 @@
 
 | 位置 | 内容 |
 |---|---|
-| `src/core` `src/math` | 句柄池、帧 arena、jsonc、反射；向量、矩阵、四元数 |
-| `src/platform` | 窗口、输入、输入法、剪贴板、拖放、文件监视、读屏（Windows 实现） |
-| `src/gpu` `src/gfx2d` `src/text` | Vulkan 设备层；二维画布和它的渲染；字体解析 |
-| `src/ui` `src/kit` `src/kernel` `src/hot` | 界面内核、组件库、应用内核、热重载 |
-| `src/physics` | Jolt 的 Zig 移植（[docs/design/physics.md](docs/design/physics.md)） |
-| `src/manifold` | Manifold（网格布尔运算）的 Zig 移植（[docs/design/manifold.md](docs/design/manifold.md)） |
-| `src/navigation` | Recast / Detour 导航的 Zig 移植，N1～N5 已完成（[docs/design/navigation.md](docs/design/navigation.md)） |
-| `tools/demos` `tools/bench` `tools/gen` | 演示（手动验收）、基准、生成器 |
+| `src/platform` | 操作系统抽象：窗口、输入、输入法、剪贴板、拖放、文件监视、读屏（Windows 实现） |
+| `src/core` | 句柄池、分配器、jsonc 和反射、数学库（`core.math`）、任务池、插件内核、热重载 |
+| `src/gpu` `src/text` | Vulkan 设备层；字体解析和整形 |
+| `src/physics` | 三维世界的几何和模拟：刚体（Jolt 移植）、导航（Recast / Detour 移植）、网格布尔（Manifold 移植）（[docs/design/physics/](docs/design/physics/rigid.md)） |
+| `src/ui` `src/kit` | 界面内核和二维画布、组件库 |
+| `src/host` `src/ide` | 桌面运行时（把界面应用跑成桌面程序）；IDE 核心（[docs/design/ide.md](docs/design/ide.md)） |
+| `src/plugins` `src/agent` | IDE 插件（LSP、DAP、Zig、Git、JSON）；mat 的工具库（[docs/design/agent.md](docs/design/agent.md)） |
+| `tools/ide` `tools/mat` `tools/cli` | IDE 程序、mat、调试命令行 zw |
+| `tools/demos` `tools/bench` `tools/gen` | 文档站和演示、基准、生成器 |
 | [docs/conventions.md](docs/conventions.md) | Zig 写法约定 |
 | [docs/third-party.md](docs/third-party.md) | 第三方代码的规矩和清单 |
 | [docs/environment.md](docs/environment.md) | 工具链、字体回退链、Zig 在 Windows 上的坑 |

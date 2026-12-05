@@ -1,5 +1,5 @@
 //! 回归快照：三个演示网格上建瓦片、查询、群体、TileCache 的结果记成哈希。最早的一组值是删 C++ 对照层前算的
-//!（当时和 C++ 版逐位一致，见 docs/design/navigation.md），之后改了算法、结果一变就会失败。
+//!（当时和 C++ 版逐位一致，见 docs/design/physics/navigation.md），之后改了算法、结果一变就会失败。
 //! 有意改变结果时（修上游的问题等）重算：失败时会打印实际值，确认改动是对的再抄进 `expected`，原因写进提交说明。
 const std = @import("std");
 const Real = @import("../real.zig").Real;

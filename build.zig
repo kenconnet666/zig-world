@@ -205,26 +205,22 @@ pub fn build(b: *std.Build) void {
     const lucide_dir = b.option([]const u8, "lucide", "lucide 仓库 icons 目录（默认 C:/code/refs/lucide-1.69.0/icons）") orelse "C:/code/refs/lucide-1.69.0/icons";
     c.run("gen-icons", c.exe("gen-icons", gen_icons), "从 lucide 的 SVG 重新生成 src/kit/base/lucide.zig", .{ .cwd_root = true }).addArgs(&.{ lucide_dir, "src/kit/base/lucide.zig" });
 
-    // ─── 移植来的库（纯 Zig） ───
-    // physics：Jolt 的 Zig 移植（docs/design/physics.md）；基准是 8000 个方块堆倒塌
-    const physics = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试").module;
-    _ = c.run("bench-physics", c.exe("physics-bench", c.module("src/physics/bench.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
-    // manifold：网格布尔运算的 Zig 移植（docs/design/manifold.md）；基准用 C 的 malloc，和当时比过的 C++ 版一样
-    const manifold = c.lib("manifold", "src/manifold/root.zig", &.{}, "只跑 Manifold 的测试").module;
-    const manifold_bench = c.module("src/manifold/bench.zig", &.{imp("manifold", manifold)});
-    manifold_bench.link_libc = true;
-    _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "Manifold 的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
-    // navigation：recastnavigation 的 Zig 移植（docs/design/navigation.md）；依赖物理（从物理世界取几何建网格，用户 2026-12-01 定）
-    const navigation = c.lib("navigation", "src/navigation/root.zig", &.{ imp("core", core), imp("physics", physics) }, "只跑导航的测试").module;
-    addNavDemoMeshes(b, navigation);
-
-    // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───
-    const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel), imp("physics", physics), imp("manifold", manifold), imp("navigation", navigation) }, "只跑调试命令行的测试").module;
-    _ = c.run("zw", c.exe("zw", zw), "调试命令行：zig build zw -- <组> <命令> [参数]（zig build zw 列出各组）", .{ .cwd_root = true });
-
-    const nav_bench = c.module("src/navigation/bench.zig", &.{ imp("navigation", navigation), imp("core", core) });
+    // ─── physics：三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、navigation（Recast / Detour 移植）、
+    // csg（Manifold 移植）；设计见 docs/design/physics/。导航的回归快照和基准要 RecastDemo 的演示网格 ───
+    const physics = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试（刚体、导航、网格布尔）").module;
+    addNavDemoMeshes(b, physics);
+    // 基准（tools/bench）：物理是 8000 个方块堆倒塌；导航和布尔用 C 的 malloc，和当时比过的 C++ 版一样
+    _ = c.run("bench-physics", c.exe("physics-bench", c.module("tools/bench/physics.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
+    const nav_bench = c.module("tools/bench/navigation.zig", &.{ imp("physics", physics), imp("core", core) });
     nav_bench.link_libc = true;
     _ = c.run("bench-navigation", c.exe("navigation-bench", nav_bench), "导航的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
+    const manifold_bench = c.module("tools/bench/manifold.zig", &.{imp("physics", physics)});
+    manifold_bench.link_libc = true;
+    _ = c.run("bench-manifold", c.exe("manifold-bench", manifold_bench), "网格布尔（Manifold）的基准（加 -Doptimize=ReleaseFast；-- <名字里的一段> 只跑匹配的）", .{});
+
+    // ─── tools/cli：zw 调试命令行（`zig build zw -- <组> <命令>`，在仓库根目录跑；设计见 docs/design/cli.md） ───
+    const zw = c.lib("zw", "tools/cli/main.zig", &.{ imp("ui", ui), imp("kit", kit), imp("gpu", gpu), imp("text", text), imp("platform", platform), imp("core", core), imp("panel", demo_panel), imp("physics", physics) }, "只跑调试命令行的测试").module;
+    _ = c.run("zw", c.exe("zw", zw), "调试命令行：zig build zw -- <组> <命令> [参数]（zig build zw 列出各组）", .{ .cwd_root = true });
 
     // ─── SIMD 和 ECS 存储的实测（tools/bench/simd_ecs.zig） ───
     _ = c.run("bench-ecs", c.exe("simd-ecs", c.module("tools/bench/simd_ecs.zig", &.{})), "SIMD 和 ECS 存储的实测（加 -Doptimize=fast -Dcpu=x86_64_v3）", .{});

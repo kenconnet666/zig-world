@@ -1,4 +1,4 @@
-//! 形状和形状查询（P2，docs/design/physics.md）。
+//! 形状和形状查询（P2，docs/design/physics/rigid.md）。
 const shape = @import("shape.zig");
 pub const Shape = shape.Shape;
 pub const Kind = shape.Kind;

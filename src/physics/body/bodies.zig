@@ -1,4 +1,4 @@
-//! 物体的存储：列存（用户定的方案 B，布局见 docs/design/physics.md "列存的布局"）。
+//! 物体的存储：列存（用户定的方案 B，布局见 docs/design/physics/rigid.md "列存的布局"）。
 //! 移植自 JoltPhysics 56d45090 Jolt/Physics/Body/Body.h / .cpp / .inl、BodyManager.h / .cpp、MotionProperties.h / .cpp / .inl（MIT）。
 //!
 //! - 物体列 `rows`：一行一个物体，按 `BodyId.index` 索引；空槽位 `shape == null`，串成空闲链，复用时序号加一。

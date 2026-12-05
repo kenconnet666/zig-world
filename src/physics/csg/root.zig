@@ -1,5 +1,5 @@
 //! Manifold（网格布尔运算）的 Zig 移植：保证是流形的三角网格，布尔运算（并、差、交）、构造、属性。
-//! 设计和取舍见 docs/design/manifold.md。移植自 Manifold v3.5.2（Apache-2.0，third_party/manifold/UPSTREAM.md）。
+//! 设计和取舍见 docs/design/physics/csg.md。移植自 Manifold v3.5.2（Apache-2.0，third_party/manifold/UPSTREAM.md）。
 pub const linalg = @import("geometry/linalg.zig");
 pub const Manifold = @import("manifold.zig").Manifold;
 pub const Error = @import("manifold.zig").Error;

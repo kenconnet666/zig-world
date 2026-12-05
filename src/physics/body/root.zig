@@ -1,4 +1,4 @@
-//! 物体：创建设置和列存的存储（P4，docs/design/physics.md）。
+//! 物体：创建设置和列存的存储（P4，docs/design/physics/rigid.md）。
 const settings = @import("settings.zig");
 const bodies = @import("bodies.zig");
 

@@ -1,5 +1,5 @@
 //! DetourTileCache：按瓦片存压缩的高度场层，加减障碍物后只重建受影响的瓦片，移植自 recastnavigation 9f4ce64
-//! DetourTileCache（zlib）；压缩用 FastLZ（MIT），见 docs/design/navigation.md。
+//! DetourTileCache（zlib）；压缩用 FastLZ（MIT），见 docs/design/physics/navigation.md。
 pub const fastlz = @import("fastlz.zig");
 const layer = @import("layer.zig");
 const layer_mesh = @import("layer_mesh.zig");

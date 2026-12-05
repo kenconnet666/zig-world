@@ -1,5 +1,5 @@
 //! Recast：从三角形建导航网格（体素化 → 紧凑高度场 → 区域 → 轮廓 → 多边形网格 → 细节网格），
-//! 移植自 recastnavigation 9f4ce64 Recast（zlib），见 docs/design/navigation.md。
+//! 移植自 recastnavigation 9f4ce64 Recast（zlib），见 docs/design/physics/navigation.md。
 const heightfield = @import("heightfield.zig");
 const rasterization = @import("rasterization.zig");
 const filter = @import("filter.zig");

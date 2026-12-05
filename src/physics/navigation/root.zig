@@ -1,4 +1,4 @@
-//! navigation：导航（recastnavigation 的 Zig 移植，docs/design/navigation.md）。
+//! navigation：导航（recastnavigation 的 Zig 移植，docs/design/physics/navigation.md）。
 const real = @import("real.zig");
 /// 导航的浮点类型和向量（双精度，docs/design/precision.md）
 pub const Real = real.Real;

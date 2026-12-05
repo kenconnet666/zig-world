@@ -15,7 +15,7 @@
 - **建 GitHub 仓库，开源，Apache-2.0 协议**。
 - **插件化**：参考 deepseek-harness（Cordis）的"一切皆插件"，做法见 [design/plugins.md](design/plugins.md)；生命周期、性能做法、语言边界的结论见 [design/](design/)。
 - **Jolt 移植成 Zig**（用户 2026-11-30 定，取代早先的"先搬进仓库编 C++"）：不必和上游完全一致、更适配我们，做完删 C++ 版。
-  已做完（`src/physics`，见 [design/physics.md](design/physics.md)）；其他按推荐做。
+  已做完（`src/physics`，见 [design/physics/rigid.md](design/physics/rigid.md)）；其他按推荐做。
 
 2026-12-01（组件库和文档站）：
 - 组件库对照 vue-tsx-pro：行为和样式尽量一致，写法可以不同；**vue-tsx-pro 的组件库或它的文档站有问题，一起在那边改**。
@@ -299,7 +299,7 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 
 ### Z13 架构整理（2026-12-05 起）
 目标是 §3.2、§3.3。每步单独提交（搬家和改动分开），整套测试全过、基准量过再进下一步。
-- [ ] 1. **physics 合并（纯搬家）**：`src/navigation` → `src/physics/navigation`、`src/manifold` → `src/physics/csg`（`git mv`），导入改成包内相对路径，
+- [x] 1. **physics 合并（纯搬家）**：`src/navigation` → `src/physics/navigation`、`src/manifold` → `src/physics/csg`（`git mv`），导入改成包内相对路径，
   build.zig 只剩一个 `physics` 包（`test-physics` 覆盖三部分），三个基准源文件挖到 `tools/bench/`（步骤名不变），zw 只导入 physics，
   设计文档搬进 `docs/design/physics/`。验收：回归快照一个不变。
 - [ ] 2. **数学统一**：`core.math` 补 `Vec2d`、`Vec4d`、f64 的 3×3 / 3×4 矩阵、`Aabbd`、按度数的精确三角函数；点积改成从左到右累加。
@@ -348,8 +348,8 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
      不照抄 Rust 版，按 Zig 的长处做；发现 vue-tsx-pro 的问题一起改。
   4. 要做正式的桌面文档站：和 vue-tsx-pro 一样只用组件库的组件搭，不自己画基础组件和样式（可以先临时、后期改）。
 - 已定：Manifold（网格布尔运算）和 Recast / Detour（导航）都移植成 Zig（用户 2026-11-30 定，适配我们自己、不照抄），见 third-party.md；
-  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/manifold.md）→ 导航（2026-12-01：
-  N1～N5 完成，见 design/navigation.md）→ 组件库。
+  顺序（自己定的）：Jolt 移植做完（2026-11-30 完成）→ Manifold（2026-12-01 完成，见 design/physics/csg.md）→ 导航（2026-12-01：
+  N1～N5 完成，见 design/physics/navigation.md）→ 组件库。
 - 已做（用户 2026-12-02 定，2026-12-03 做完）：整理整个仓库——core / hot / kernel / math 合成核心包 `core`，gfx2d 并进 `ui`；
   manifold 分 boolean / geometry / mesh，ui 分 text / frame / overlay（`core.zig` 改名 `node_tree.zig`）；重复的函数合并
   （双向 L2 重排、下拉面板尺寸、高亮移动、列表骨架行、字段状态继承）；函数名统一成驼峰。

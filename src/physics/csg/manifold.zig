@@ -1,7 +1,7 @@
 //! 对外的网格类型（上游 Manifold）：拥有一个算好的半边网格，构造、变换、布尔运算都返回新的 Manifold（调用方 deinit）。
 //! 移植自 Manifold v3.5.2 include/manifold/manifold.h、src/manifold.cpp、csg_tree.cpp（变换部分）（Apache-2.0）。
 //!
-//! 和上游不同（自己定的，见 docs/design/manifold.md）：不是惰性的 CSG 树，每个操作立刻算出结果
+//! 和上游不同（自己定的，见 docs/design/physics/csg.md）：不是惰性的 CSG 树，每个操作立刻算出结果
 //! （连续的变换上游会先合并矩阵再变换一次，这里每次都变换；多个物体的并用 batchBoolean 显式合并）。
 const std = @import("std");
 const la = @import("geometry/linalg.zig");

@@ -1,4 +1,4 @@
-//! Detour：导航网格（瓦片、连接）和寻路查询，移植自 recastnavigation 9f4ce64 Detour（zlib），见 docs/design/navigation.md。
+//! Detour：导航网格（瓦片、连接）和寻路查询，移植自 recastnavigation 9f4ce64 Detour（zlib），见 docs/design/physics/navigation.md。
 pub const common = @import("common.zig");
 const node = @import("node.zig");
 const nav_mesh = @import("nav_mesh.zig");

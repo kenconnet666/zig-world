@@ -54,12 +54,12 @@
 移植时用 Zig 构建系统编成静态库（不带 TBB、不带 CrossSection），包一层 C 接口，同样的输入两边各算一遍比结果。
 移植完已删对照层和 C++ 构建（最后一个带对照层的提交是 `f2cc77a`，同步上游要重新对照时从那里拿回来；上游源码留作对照）。
 对照的做法：两边导出的 MeshGL 逐个比（顶点 / 三角形的顺序、位置、属性、合并表、分段），不只是个数和体积。
-删之前用对照测试生成了一组 C++ 结果的快照，留在 `regression.zig`（`zig build test-manifold` 里跑）。
+删之前用对照测试生成了一组 C++ 结果的快照，留在 `regression.zig`（`zig build test-physics` 里跑）。
 
 ## 目录
 
 ```text
-src/manifold/
+src/physics/csg/
   root.zig            对外接口（Manifold、MeshGL、Quality、三角化）和测试入口
   manifold.zig        Manifold 类型：查询、变换（平移 / 缩放 / 旋转 / 镜像）、AsOriginal
   impl.zig            半边网格（上游 Impl、shared.h）：建半边、法线和共面分组、变换、体积 / 面积

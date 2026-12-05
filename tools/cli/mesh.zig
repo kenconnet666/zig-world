@@ -1,6 +1,6 @@
 //! zw mesh：网格（Manifold）：检查是不是流形、体积面积亏格，布尔运算
 const std = @import("std");
-const manifold = @import("manifold");
+const manifold = @import("physics").csg;
 const Ctx = @import("main.zig").Ctx;
 
 pub const name = "mesh";

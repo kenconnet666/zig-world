@@ -1,6 +1,6 @@
 //! zw nav：读网格建导航网格、看统计、找路
 const std = @import("std");
-const nav = @import("navigation");
+const nav = @import("physics").navigation;
 const Ctx = @import("main.zig").Ctx;
 
 pub const name = "nav";

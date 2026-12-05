@@ -1,5 +1,5 @@
 //! DetourCrowd：群体移动（走廊、局部边界、邻近格、寻路队列、速度避让），移植自 recastnavigation 9f4ce64 DetourCrowd（zlib），
-//! 见 docs/design/navigation.md。
+//! 见 docs/design/physics/navigation.md。
 const crowd = @import("crowd.zig");
 const proximity_grid = @import("proximity_grid.zig");
 const path_queue = @import("path_queue.zig");

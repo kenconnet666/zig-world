@@ -1,4 +1,4 @@
-//! 从物理世界取静态几何建导航网格（用户 2026-12-01 定：导航依赖物理，适配放在导航里）：
+//! 从物理世界取静态几何建导航网格（导航和刚体在同一个包 physics 里，用户 2026-12-05 定）：
 //! 物理世界里在场的静态物体（可按对象层筛）的形状三角形 → pipeline 按瓦片建网格；
 //! 之后每次 `update` 和上次比较哪些物体加了、删了、挪了、换了形状，只重建它们前后包围盒（加上瓦片边框）盖到的瓦片。
 //!
@@ -10,7 +10,7 @@
 const std = @import("std");
 const math = @import("core").math;
 const core = @import("core");
-const physics = @import("physics");
+const physics = @import("../root.zig");
 const dt = @import("detour/root.zig");
 const pipeline = @import("pipeline.zig");
 const real = @import("real.zig");

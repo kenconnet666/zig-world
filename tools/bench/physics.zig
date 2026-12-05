@@ -1,6 +1,6 @@
 //! 物理基准：8000 个方块排成 20 × 20 的层叠起来、带一点随机偏移倒塌互撞，量每步耗时和各阶段耗时
 //!（`zig build bench-physics -Doptimize=ReleaseFast`；`-- <物体数> <工作线程数>` 只跑一种，给 VTune 采样用）。
-//! 量的时候机器上别的东西不要占 CPU。和 C++ 版 Jolt 同一场景的对照数字记在 docs/design/physics.md。
+//! 量的时候机器上别的东西不要占 CPU。和 C++ 版 Jolt 同一场景的对照数字记在 docs/design/physics/rigid.md。
 const std = @import("std");
 const physics = @import("physics");
 const core = @import("core");

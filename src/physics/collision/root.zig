@@ -1,4 +1,4 @@
-//! 窄相：形状对形状的碰撞、扫掠和接触流形（P2，docs/design/physics.md）。
+//! 窄相：形状对形状的碰撞、扫掠和接触流形（P2，docs/design/physics/rigid.md）。
 const collide = @import("collide.zig");
 pub const ActiveEdgeMode = collide.ActiveEdgeMode;
 pub const CollectFacesMode = collide.CollectFacesMode;

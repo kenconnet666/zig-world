@@ -1,8 +1,8 @@
 //! 导航的基准：三个演示网格上建瓦片网格（串行 / 并行）、找路、群体、TileCache，各跑 5 次取中位数（毫秒），用 C 的 malloc。
 //! `zig build bench-navigation -Doptimize=ReleaseFast`；`-- <名字里的一段>` 只跑匹配的。
-//! 删对照层前和 C++ 版同输入比过的数字记在 docs/design/navigation.md。
+//! 删对照层前和 C++ 版同输入比过的数字记在 docs/design/physics/navigation.md。
 const std = @import("std");
-const nav = @import("navigation");
+const nav = @import("physics").navigation;
 const core = @import("core");
 const dt = nav.detour;
 const dc = nav.crowd;

@@ -1555,7 +1555,7 @@ fn correctFractionForPadding(s: *const Shape, start: Mat4, displacement: Vec3, s
     }
 }
 
-// ─── 测试（和 C++ 版的逐帧对照结论见 docs/design/physics.md P6） ───
+// ─── 测试（和 C++ 版的逐帧对照结论见 docs/design/physics/rigid.md P6） ───
 
 const testing = std.testing;
 const layers = @import("broadphase/root.zig").layers;

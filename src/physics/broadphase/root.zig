@@ -1,4 +1,4 @@
-//! 宽相（P3，docs/design/physics.md）：对象层 / 宽相层、四叉树、按宽相层分树的宽相。
+//! 宽相（P3，docs/design/physics/rigid.md）：对象层 / 宽相层、四叉树、按宽相层分树的宽相。
 pub const layers = @import("layers.zig");
 pub const ObjectLayer = layers.ObjectLayer;
 pub const BroadPhaseLayer = layers.BroadPhaseLayer;

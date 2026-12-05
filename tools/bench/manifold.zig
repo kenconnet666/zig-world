@@ -1,8 +1,8 @@
 //! Manifold 的基准：七个典型用例各跑 5 次取中位数（毫秒）。
 //! `zig build bench-manifold -Doptimize=ReleaseFast`；`-- <名字里的一段>` 只跑匹配的，`-- - smp` 换成 smp_allocator（默认 C 的 malloc）。
-//! 和 C++ 版（串行）比过的数字记在 docs/design/manifold.md。
+//! 和 C++ 版（串行）比过的数字记在 docs/design/physics/csg.md。
 const std = @import("std");
-const mf = @import("manifold");
+const mf = @import("physics").csg;
 
 const Vec3 = mf.linalg.Vec3;
 const Manifold = mf.Manifold;
