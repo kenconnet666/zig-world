@@ -110,8 +110,13 @@ pub const Build = struct {
     started: std.Io.Timestamp,
     seconds: f32 = 0,
     patched: usize = 0,
+    extra: []const []const u8 = &.{},
+    /// 先试的 build-test-xxx 不存在时退回的原步骤
+    fallback_step: ?[]const u8 = null,
 
-    /// 在项目根目录 root 跑 `zig build <step> [extra...] --verbose`
+    /// 在项目根目录 root 跑 `zig build <step> [extra...] --verbose`。
+    /// `test-xxx` 先试只编译不运行的 `build-test-xxx`（zig-world 的构建脚本给每个测试都配了）：`test-xxx` 会连带运行测试，
+    /// 测试死循环 / 很慢时配置这一步就一直不结束、调试器起不来——而这正是要调试的时候。没有那个步骤再用原来的
     pub fn start(gpa: Allocator, zig: []const u8, root: []const u8, step: []const u8, extra: []const []const u8, notify: ?*const fn () void) !*Build {
         const b = try gpa.create(Build);
         errdefer gpa.destroy(b);
@@ -120,12 +125,21 @@ pub const Build = struct {
         const a = b.arena.allocator();
         b.zig = try a.dupe(u8, zig);
         b.root = try a.dupe(u8, root);
+        b.extra = try a.dupe([]const u8, extra);
+        if (std.mem.startsWith(u8, step, "test-")) {
+            b.fallback_step = try a.dupe(u8, step);
+            try b.configure(try a.print("build-{s}", .{step}));
+        } else try b.configure(step);
+        return b;
+    }
+
+    fn configure(b: *Build, step: []const u8) !void {
+        const a = b.arena.allocator();
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(a, &.{ b.zig, "build", step });
-        try argv.appendSlice(a, extra);
+        try argv.appendSlice(a, b.extra);
         try argv.append(a, "--verbose");
-        b.task = try build_task.Task.start(gpa, argv.items, b.root, notify);
-        return b;
+        b.task = try build_task.Task.start(b.gpa, argv.items, b.root, b.notify);
     }
 
     pub fn deinit(b: *Build) void {
@@ -151,6 +165,12 @@ pub const Build = struct {
         b.task = null;
         switch (b.phase) {
             .configure => {
+                // 先试的 build-test-xxx 没有这个步骤：退回原来的 test-xxx
+                if (!ok and std.mem.find(u8, out, "no step named") != null) if (b.fallback_step) |s| {
+                    b.fallback_step = null;
+                    b.configure(s) catch return b.fail("起不了 zig");
+                    return b.phase;
+                };
                 // 步骤失败但编译命令已经打印出来：多半是 `test-xxx` 这类步骤连带跑的测试没过 / 崩了——正是要调试的时候，
                 // 照样重编；真是编译错误的话重编那一步会失败、报出错误
                 const cmd = lastCompileCommand(a, out) orelse
