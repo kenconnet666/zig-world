@@ -52,10 +52,12 @@ pub fn Reloader(comptime Ctx: type) type {
             const text = std.Io.Dir.cwd().readFile(r.host.io, r.last_file, &buf) catch return false;
             const path = std.mem.trim(u8, text, " \r\n");
             if (path.len == 0) return false;
+            const t0 = std.Io.Clock.awake.now(r.host.io);
             const loaded = r.host.load(path, ctx) catch |err| {
                 std.log.info("hot reload: last plugin {s} not usable ({t}), waiting for the build", .{ path, err });
                 return false;
             };
+            r.last_swap_ns = @intCast(t0.untilNow(r.host.io, .awake).nanoseconds);
             if (loaded) std.log.info("hot reload: loaded the last plugin {s} while the build warms up", .{path});
             return loaded;
         }

@@ -322,8 +322,9 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 - [x] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
   test-rpc / test-term / test-zig-toolchain）。
 - [x] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。
-- [ ] 6. **IDE 热重载**：会话保存和恢复 → 进程内的“热重启”（存会话、`kernel.stop()`、换 DLL、`kernel.start()`、恢复），做法和数字见
-  [design/ide.md](design/ide.md) 的“开发循环”。
+- [x] 6. **IDE 热重载**：会话保存和恢复 → 进程内的“热重启”（存会话、`kernel.stop()`、换 DLL、`kernel.start()`、恢复），做法和数字见
+  [design/ide.md](design/ide.md) 的“开发循环”。实测改一行到换上 1.1～1.3 秒；后台构建常驻、启动先装上次的插件，
+  重开 IDE 4.2 秒能用。顺手修了关 IDE 时的崩溃和泄漏（登记表撤登记、agent 插件、控制端口）。
 
 合计约 40 天（估计）。
 
