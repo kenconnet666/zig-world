@@ -1,0 +1,768 @@
+//! 实体的布尔运算：交（`intersect`）、并（`unite`）、差（`subtract`）。只支持面之间横截相交（相切、共面重合的还不行，同 truck）。
+//!
+//! 做法（truck 的 transversal）：
+//! 1. 两个壳都网格化（边的折线放在一个缓存里）；
+//! 2. 每对面的网格求干涉线、串成折线，再用「引导曲线是折线的两曲面交线」把折线点拉到真正的交线上；
+//!    交线把两个面各分成「在另一个实体里」（进交集）和「在外面」（进并集）两侧，哪侧是哪个由交线切向和两法线定；
+//! 3. 交线的端点落在面的边界上：切开那条边（落在端点上就换成交线的点），交线作为新边插进面的环，环被一分为二；
+//! 4. 每个面按环在参数域里的绕向分成新面（外环逆时针、洞顺时针），带上侧别；
+//! 5. 没有侧别的面：和有侧别的面连着就跟它，否则从面上一点打射线数穿过另一个壳的次数；
+//! 6. 交线的引导曲线从折线拟合成二次 B 样条。
+//!
+//! 结果的面、边都在同一个 Model 里；中间产物（切开前的边、被分开的旧面）留着，调用方用 `retain` 回收。
+//!
+//! 移植自 truck 94a2088 truck-shapeops/src/transversal（Apache-2.0）。和 truck 不同（自己定的）：
+//! - truck 平行维护「折线壳」和「几何壳」两份环；这里只有一份，折线放在按边的缓存里（切边时一起切），只用来定位交线端点；
+//! - 碰过的面（边被切、点被换）一律按环重建，truck 只重建有侧别的面（只是边被切了的相邻面还用旧面，结果可能不封闭）；
+//! - 一个环里同一条边出现两次（接缝边）时都换掉；参数域的环按周期接续。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const math = @import("core").math;
+const geom = @import("../geom/root.zig");
+const topo = @import("../topo/root.zig");
+const model = @import("../model/root.zig");
+const mesh = @import("../mesh/root.zig");
+const base = geom.base;
+const algo = geom.algo;
+const Curve = geom.Curve;
+const Surface = geom.Surface;
+const Intersection = geom.geometry.Intersection;
+const Polyline = geom.geometry.Polyline;
+const Model = model.Model;
+const Edge = topo.Edge;
+const Face = topo.Face;
+const Wire = topo.Wire;
+const Shell = topo.Shell;
+const Solid = topo.Solid;
+const VertexId = topo.VertexId;
+const EdgeCache = mesh.tessellate.EdgeCache;
+const analyze = mesh.analyze;
+const Vec2 = @Vector(2, f64);
+const Vec3 = @Vector(3, f64);
+
+pub const Error = error{
+    /// 有面网格化不了
+    TessellationFailed,
+    /// 网格的交线拉不到两曲面真正的交线上
+    IntersectionFailed,
+    /// 交线端点投不到边界边上
+    ProjectionFailed,
+    /// 新的环在参数域里分不出面（洞找不到外环）
+    DivisionFailed,
+};
+
+/// 两个实体的交
+pub fn intersect(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
+    return run(m, a, b, tol, 0);
+}
+
+/// 两个实体的并
+pub fn unite(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
+    return run(m, a, b, tol, 1);
+}
+
+/// a 减去 b（a 和反过来的 b 求交）
+pub fn subtract(m: *Model, a: *const Solid, b: *const Solid, tol: f64) !Solid {
+    var nb: Solid = .{};
+    defer nb.deinit(m.gpa);
+    for (b.shells.items) |sh| {
+        var copy: Shell = .empty;
+        errdefer copy.deinit(m.gpa);
+        try copy.appendSlice(m.gpa, sh.items);
+        try nb.shells.append(m.gpa, copy);
+    }
+    topo.shell.notSolid(&nb);
+    return intersect(m, a, &nb, tol);
+}
+
+/// 壳一对一对地做：先两个外壳，再把结果和余下的壳（空腔）依次做；which：0 交、1 并
+fn run(m: *Model, a: *const Solid, b: *const Solid, tol: f64, comptime which: usize) !Solid {
+    const gpa = m.gpa;
+    var acc = try pickOne(m, a.shells.items[0].items, b.shells.items[0].items, tol, which);
+    defer acc.deinit(gpa);
+    for ([_][]const Shell{ a.shells.items[1..], b.shells.items[1..] }) |rest| for (rest) |sh| {
+        const next = try pickOne(m, acc.items, sh.items, tol, which);
+        acc.deinit(gpa);
+        acc = next;
+    };
+    return .{ .shells = try topo.shell.connectedComponents(m, acc.items) };
+}
+
+fn pickOne(m: *Model, sh0: []const Face, sh1: []const Face, tol: f64, comptime which: usize) !Shell {
+    var r = try processShells(m, sh0, sh1, tol);
+    r[1 - which].deinit(m.gpa);
+    return r[which];
+}
+
+// ─── 环 ───
+
+const Side = enum {
+    unknown,
+    /// 在另一个实体里面：进交集
+    inside,
+    /// 在另一个实体外面：进并集
+    outside,
+
+    fn not(s: Side) Side {
+        return switch (s) {
+            .unknown => .unknown,
+            .inside => .outside,
+            .outside => .inside,
+        };
+    }
+};
+
+const Loop = struct { wire: Wire, side: Side };
+
+const FaceLoops = struct {
+    loops: std.ArrayList(Loop) = .empty,
+    /// 环被改过（点被换、边被切、加了交线）：要按环重建面
+    dirty: bool = false,
+
+    fn deinit(f: *FaceLoops, gpa: Allocator) void {
+        for (f.loops.items) |*l| l.wire.deinit(gpa);
+        f.loops.deinit(gpa);
+    }
+};
+
+fn nearestOnSegment(a: Vec3, b: Vec3, p: Vec3) struct { f64, f64 } {
+    const d = b - a;
+    const dd = @reduce(.Add, d * d);
+    const s = if (dd == 0) 0 else std.math.clamp(@reduce(.Add, (p - a) * d) / dd, 0, 1);
+    return .{ s, base.dist2(a + base.mulS(d, s), p) };
+}
+
+fn dot(a: Vec3, b: Vec3) f64 {
+    return @reduce(.Add, a * b);
+}
+
+/// 一个壳每个面的环（绝对方向），交线一条条加进去（truck 的 LoopsStore）
+const LoopsStore = struct {
+    m: *Model,
+    /// 边的网格折线：定位交线端点落在哪条边上（交线的端点就是这些折线上的点）
+    cache: *EdgeCache,
+    faces: std.ArrayList(FaceLoops) = .empty,
+
+    fn init(m: *Model, cache: *EdgeCache, shell: []const Face) !LoopsStore {
+        const gpa = m.gpa;
+        var s: LoopsStore = .{ .m = m, .cache = cache };
+        errdefer s.deinit();
+        for (shell) |f| {
+            var fl: FaceLoops = .{};
+            errdefer fl.deinit(gpa);
+            for (m.absoluteBoundaries(f)) |w| {
+                var copy: Wire = .empty;
+                errdefer copy.deinit(gpa);
+                try copy.appendSlice(gpa, w.items);
+                try fl.loops.append(gpa, .{ .wire = copy, .side = .unknown });
+            }
+            try s.faces.append(gpa, fl);
+        }
+        return s;
+    }
+
+    fn deinit(s: *LoopsStore) void {
+        for (s.faces.items) |*f| f.deinit(s.m.gpa);
+        s.faces.deinit(s.m.gpa);
+    }
+
+    const Kind = enum { front, back, inner };
+    const Located = struct { loop: usize, edge: usize, kind: Kind, seg: usize, s: f64 };
+
+    /// pt 在第 fi 个面的哪条边上（按边的折线，容差内）：在边的绝对起点 / 终点 / 中间
+    fn locate(s: *LoopsStore, fi: usize, pt: Vec3) !?Located {
+        for (s.faces.items[fi].loops.items, 0..) |l, li| for (l.wire.items, 0..) |e, ei| {
+            const poly = try s.cache.polyline(.{ .id = e.id });
+            for (0..poly.len - 1) |k| {
+                const sk, const d = nearestOnSegment(poly[k], poly[k + 1], pt);
+                if (d >= base.tolerance2) continue;
+                const t = @as(f64, @floatFromInt(k)) + sk;
+                const n: f64 = @floatFromInt(poly.len - 1);
+                const kind: Kind = if (t < base.tolerance) .front else if (t > n - base.tolerance) .back else .inner;
+                return .{ .loop = li, .edge = ei, .kind = kind, .seg = k, .s = sk };
+            }
+        };
+        return null;
+    }
+
+    /// 两个壳里端点是 old 的边都换成端点是 new 的新边（曲线和折线照拷，同一条旧边只建一条新边）。
+    /// 两个壳一起换：交线边同时在两边的环里，只换一边结果就对不上
+    fn changeVertex(all: *[2]LoopsStore, old: VertexId, new: VertexId) !void {
+        const s = &all[0];
+        const m = s.m;
+        const gpa = m.gpa;
+        var emap: std.AutoHashMapUnmanaged(u64, topo.EdgeId) = .empty;
+        defer emap.deinit(gpa);
+        for (all) |*st| for (st.faces.items) |*fl| for (fl.loops.items) |*l| for (l.wire.items) |*e| {
+            const v = m.ends(.{ .id = e.id });
+            if (!v[0].eql(old) and !v[1].eql(old)) continue;
+            const r = try emap.getOrPut(gpa, topo.key(e.id));
+            if (!r.found_existing) {
+                errdefer _ = emap.remove(topo.key(e.id));
+                var c = try m.curve(.{ .id = e.id }).clone(gpa);
+                const ne = m.addEdgeUnchecked(if (v[0].eql(old)) new else v[0], if (v[1].eql(old)) new else v[1], c) catch |err| {
+                    c.deinit(gpa);
+                    return err;
+                };
+                try s.cache.put(ne.id, try s.cache.polyline(.{ .id = e.id }));
+                r.value_ptr.* = ne.id;
+            }
+            e.* = .{ .id = r.value_ptr.*, .reversed = e.reversed };
+            fl.dirty = true;
+        };
+    }
+
+    /// 两个壳里的边 id 换成切开的两段（cut 按绝对方向）
+    fn swapEdge(all: *[2]LoopsStore, id: topo.EdgeId, cut: [2]Edge) !void {
+        const gpa = all[0].m.gpa;
+        for (all) |*st| for (st.faces.items) |*fl| for (fl.loops.items) |*l| {
+            var i: usize = 0;
+            while (i < l.wire.items.len) {
+                const e = l.wire.items[i];
+                if (topo.key(e.id) != topo.key(id)) {
+                    i += 1;
+                    continue;
+                }
+                const sub: [2]Edge = if (e.reversed) .{ cut[1].inverse(), cut[0].inverse() } else cut;
+                try l.wire.replaceRange(gpa, i, 1, &sub);
+                fl.dirty = true;
+                i += 2;
+            }
+        };
+    }
+
+    /// 交线端点 v 落在第 fi 个面的边界上时把它接进环：落在边的端点上就把那个点换成 v，
+    /// 落在边中间就把 v 投到「边的曲线 ∩ 另一个曲面」上、在那里切开边。返回落没落在边界上
+    fn addVertex(all: *[2]LoopsStore, k: usize, fi: usize, v: VertexId, other: *const Surface) !bool {
+        const s = &all[k];
+        const m = s.m;
+        const gpa = m.gpa;
+        const pt = m.point(v).*;
+        const loc = (try s.locate(fi, pt)) orelse return false;
+        const abs: Edge = .{ .id = s.faces.items[fi].loops.items[loc.loop].wire.items[loc.edge].id };
+        switch (loc.kind) {
+            .front, .back => {
+                const old = m.ends(abs)[if (loc.kind == .front) 0 else 1];
+                m.point(v).* = m.point(old).*;
+                try changeVertex(all, old, v);
+            },
+            .inner => {
+                const r = curveSurfaceProjection(m.curve(abs), other, pt, 100) orelse return error.ProjectionFailed;
+                m.point(v).* = r.p;
+                const cut = (try m.cutEdgeWithParameter(abs, v, r.t)) orelse return error.ProjectionFailed;
+                // 折线在原来的网格点处切开（以后的交线端点还是落在这些网格点上）
+                var part: std.ArrayList(Vec3) = .empty;
+                defer part.deinit(gpa);
+                const poly = try s.cache.polyline(abs);
+                try part.appendSlice(gpa, poly[0 .. loc.seg + 1]);
+                try part.append(gpa, pt);
+                try s.cache.put(cut[0].id, part.items);
+                part.clearRetainingCapacity();
+                try part.append(gpa, pt);
+                try part.appendSlice(gpa, (try s.cache.polyline(abs))[loc.seg + 1 ..]);
+                try s.cache.put(cut[1].id, part.items);
+                try swapEdge(all, abs.id, cut);
+            },
+        }
+        return true;
+    }
+
+    /// 交线边加进第 fi 个面的环（truck 的 Loops::add_edge）：两端都在同一个环上就把环一分为二（两边侧别相反），
+    /// 在两个环上就把两个环连成一个，只有一端在环上就从那里伸出去又折回来，都不在就自己成一个来回的环
+    fn addEdge(s: *LoopsStore, fi: usize, e: Edge, side: Side) !void {
+        const m = s.m;
+        const gpa = m.gpa;
+        const fl = &s.faces.items[fi];
+        const L = &fl.loops;
+        fl.dirty = true;
+        const Pos = struct { usize, usize };
+        const find = struct {
+            fn f(mm: *Model, loops: []const Loop, v: VertexId) ?Pos {
+                for (loops, 0..) |l, i| for (l.wire.items, 0..) |x, j| {
+                    if (mm.front(x).eql(v)) return .{ i, j };
+                };
+                return null;
+            }
+        }.f;
+        const a = find(m, L.items, m.back(e));
+        const b = find(m, L.items, m.front(e));
+        if (a) |p| {
+            const w = &L.items[p[0]].wire;
+            std.mem.rotate(Edge, w.items, p[1]);
+            try w.insert(gpa, 0, e);
+            try w.append(gpa, e.inverse());
+        }
+        if (a != null and b != null) {
+            const pa = a.?;
+            const pb = b.?;
+            if (pa[0] == pb[0]) {
+                const w = &L.items[pa[0]].wire;
+                const len = w.items.len - 2;
+                const idx = (len + pb[1] - pa[1]) % len + 1;
+                var tail: Wire = .empty;
+                errdefer tail.deinit(gpa);
+                try tail.appendSlice(gpa, w.items[idx..]);
+                w.shrinkRetainingCapacity(idx);
+                L.items[pa[0]].side = side;
+                try L.append(gpa, .{ .wire = tail, .side = side.not() });
+            } else {
+                // 环 b 在 pb[1] 处断开，把环 a 夹进去，放在 a 的位置，删掉 b
+                var merged: Wire = .empty;
+                errdefer merged.deinit(gpa);
+                const wb = L.items[pb[0]].wire.items;
+                try merged.appendSlice(gpa, wb[0..pb[1]]);
+                try merged.appendSlice(gpa, L.items[pa[0]].wire.items);
+                try merged.appendSlice(gpa, wb[pb[1]..]);
+                L.items[pa[0]].wire.deinit(gpa);
+                L.items[pa[0]] = .{ .wire = merged, .side = L.items[pb[0]].side };
+                var gone = L.swapRemove(pb[0]);
+                gone.wire.deinit(gpa);
+            }
+        } else if (b) |p| {
+            const w = &L.items[p[0]].wire;
+            std.mem.rotate(Edge, w.items, p[1]);
+            try w.insert(gpa, 0, e.inverse());
+            try w.append(gpa, e);
+        } else if (a == null) {
+            var w: Wire = .empty;
+            errdefer w.deinit(gpa);
+            try w.appendSlice(gpa, &.{ e.inverse(), e });
+            try L.append(gpa, .{ .wire = w, .side = .unknown });
+        }
+    }
+
+    /// 不碰边界的闭合交线：环和它的反向都加进去（侧别相反）
+    fn addIndependentLoop(s: *LoopsStore, fi: usize, w: []const Edge, side: Side) !void {
+        const gpa = s.m.gpa;
+        const fl = &s.faces.items[fi];
+        var inv = try topo.wire.inverse(gpa, w);
+        errdefer inv.deinit(gpa);
+        try fl.loops.append(gpa, .{ .wire = inv, .side = side.not() });
+        var copy: Wire = .empty;
+        errdefer copy.deinit(gpa);
+        try copy.appendSlice(gpa, w);
+        try fl.loops.append(gpa, .{ .wire = copy, .side = side });
+        fl.dirty = true;
+    }
+};
+
+/// 曲线和曲面的交点（从 point 出发交替投影：曲线上最近点沿切线走到曲面的切平面）：交点和曲线参数
+fn curveSurfaceProjection(curve: *const Curve, surface: *const Surface, point: Vec3, trials: usize) ?struct { p: Vec3, t: f64 } {
+    var p = point;
+    var th: algo.Hint1 = .none;
+    var sh: algo.Hint2 = .none;
+    for (0..trials) |_| {
+        const t = curve.searchNearestParameter(p, th, 10) orelse return null;
+        const p0 = curve.subs(t);
+        const uv = surface.searchNearestParameter(p, sh, 10) orelse return null;
+        const p1 = surface.subs(uv[0], uv[1]);
+        if (base.near(p, p0) and base.near(p, p1) and base.near(p0, p1)) return .{ .p = p, .t = t };
+        const l = curve.der(t);
+        const n = surface.normal(uv[0], uv[1]);
+        const ln = dot(l, n);
+        if (ln == 0) return null;
+        p = p0 + base.mulS(l, dot(p1 - p0, n) / ln);
+        th = .{ .parameter = t };
+        sh = .{ .parameter = uv };
+    }
+    return null;
+}
+
+// ─── 交线 ───
+
+/// 网格交线拉到两曲面真正的交线上：折线的每个点在「过它、垂直于折线」的平面上找两曲面的公共点；
+/// 结果是以拉好的折线为引导的交线（堆上，调用方接管）
+fn refine(gpa: Allocator, s0: *const Surface, s1: *const Surface, chain: []const Vec3) !*Intersection {
+    const ic = try gpa.create(Intersection);
+    errdefer gpa.destroy(ic);
+    var c0 = try s0.clone(gpa);
+    errdefer c0.deinit(gpa);
+    var c1 = try s1.clone(gpa);
+    errdefer c1.deinit(gpa);
+    var pl = try Polyline.fromSlice(gpa, chain);
+    errdefer pl.deinit(gpa);
+    ic.* = Intersection.init(c0, c1, .{ .polyline = pl });
+    var pts: std.ArrayList(Vec3) = .empty;
+    defer pts.deinit(gpa);
+    const n = chain.len;
+    for (0..n - 1) |i| {
+        const tr = ic.searchTriple(@floatFromInt(i), 100) orelse return error.IntersectionFailed;
+        try pts.append(gpa, tr[0]);
+    }
+    if (base.near(chain[0], chain[n - 1])) {
+        try pts.append(gpa, pts.items[0]);
+    } else {
+        const tr = ic.searchTriple(@floatFromInt(n - 1), 100) orelse return error.IntersectionFailed;
+        try pts.append(gpa, tr[0]);
+    }
+    const lp = &ic.leader.polyline.points;
+    @memcpy(lp.items, pts.items);
+    return ic;
+}
+
+/// 交线左侧（曲面0 的法向 × 切向）在不在曲面1 里：按两个曲面的绝对方向算的曲面0 的侧别
+fn sideOf(ic: *const Intersection) !Side {
+    const r = ic.range();
+    const t = (r[0] + r[1]) / 2;
+    const tr = ic.searchTriple(t, 100) orelse return error.IntersectionFailed;
+    const d = ic.leader.der(t);
+    const n0 = ic.surface0.normal(tr[1][0], tr[1][1]);
+    const n1 = ic.surface1.normal(tr[2][0], tr[2][1]);
+    return if (dot(math.cross(n0, d), n1) > 0) .outside else .inside;
+}
+
+/// 第 i0 个面（壳0）和第 i1 个面（壳1）的一条网格交线加进两边的环
+fn addIntersection(m: *Model, st: *[2]LoopsStore, idx: [2]usize, faces: [2]Face, chain: []const Vec3) !void {
+    const gpa = m.gpa;
+    const ic = try refine(gpa, m.surface(faces[0]), m.surface(faces[1]), chain);
+    var curve: Curve = .{ .intersection = ic };
+    var handed = false;
+    errdefer if (!handed) curve.deinit(gpa);
+    const side = try sideOf(ic);
+    // 曲面按绝对方向算的侧别换成按面的朝向（truck 的四种组合）
+    const sides: [2]Side = switch (@as(u2, @intFromBool(faces[0].reversed)) * 2 + @intFromBool(faces[1].reversed)) {
+        0 => .{ side, side.not() },
+        1 => .{ side.not(), side.not() },
+        2 => .{ side, side },
+        3 => .{ side.not(), side },
+    };
+    if (base.near(chain[0], chain[chain.len - 1])) {
+        // 闭合的交线：从中间切成两条边成一个环
+        const r = curve.range();
+        var later = try curve.cut(gpa, (r[0] + r[1]) / 2);
+        var later_handed = false;
+        errdefer if (!later_handed) later.deinit(gpa);
+        const v0 = try m.addVertex(curve.front());
+        const v1 = try m.addVertex(later.front());
+        const e0 = try m.addEdgeUnchecked(v0, v1, curve);
+        handed = true;
+        const e1 = try m.addEdgeUnchecked(v1, v0, later);
+        later_handed = true;
+        const w = [_]Edge{ e0, e1 };
+        try st[0].addIndependentLoop(idx[0], &w, sides[0]);
+        try st[1].addIndependentLoop(idx[1], &w, sides[1]);
+        return;
+    }
+    const v0 = try m.addVertex(chain[0]);
+    const v1 = try m.addVertex(chain[chain.len - 1]);
+    const lp = ic.leader.polyline.points.items;
+    for (0..2) |k| {
+        const other = m.surface(faces[1 - k]);
+        if (try LoopsStore.addVertex(st, k, idx[k], v0, other)) lp[0] = m.point(v0).*;
+        if (try LoopsStore.addVertex(st, k, idx[k], v1, other)) lp[lp.len - 1] = m.point(v1).*;
+    }
+    const e = try m.addEdgeUnchecked(v0, v1, curve);
+    handed = true;
+    try st[0].cache.put(e.id, chain);
+    try st[0].addEdge(idx[0], e, sides[0]);
+    try st[1].addEdge(idx[1], e, sides[1]);
+}
+
+// ─── 分面、分侧 ───
+
+/// 面和它的侧别
+const Classified = struct {
+    faces: Shell = .empty,
+    sides: std.ArrayList(Side) = .empty,
+
+    fn deinit(c: *Classified, gpa: Allocator) void {
+        c.faces.deinit(gpa);
+        c.sides.deinit(gpa);
+    }
+    fn push(c: *Classified, gpa: Allocator, f: Face, s: Side) !void {
+        try c.faces.append(gpa, f);
+        errdefer _ = c.faces.pop();
+        try c.sides.append(gpa, s);
+    }
+    fn set(c: *Classified, f: Face, s: Side) void {
+        for (c.faces.items, c.sides.items) |x, *y| if (topo.key(x.id) == topo.key(f.id)) {
+            y.* = s;
+        };
+    }
+};
+
+fn area(poly: []const Vec2) f64 {
+    var sum: f64 = 0;
+    for (poly, 0..) |p, i| {
+        const q = poly[(i + 1) % poly.len];
+        sum += p[0] * q[1] - q[0] * p[1];
+    }
+    return sum / 2;
+}
+
+fn inPolygon(poly: []const Vec2, p: Vec2) bool {
+    var inside = false;
+    for (poly, 0..) |a, i| {
+        const b = poly[(i + 1) % poly.len];
+        if ((a[1] > p[1]) != (b[1] > p[1]) and p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1])) inside = !inside;
+    }
+    return inside;
+}
+
+/// 环在曲面参数域里的折线（边按弦高细分，周期方向接续）
+fn paramLoop(gpa: Allocator, m: *Model, s: *const Surface, w: []const Edge, divs: *EdgeCache) !std.ArrayList(Vec2) {
+    const searchUv = mesh.tessellate.searchUv;
+    const minDiff = mesh.tessellate.minDiff;
+    var out: std.ArrayList(Vec2) = .empty;
+    errdefer out.deinit(gpa);
+    const up = s.uPeriod();
+    const vp = s.vPeriod();
+    var prev = searchUv(s, m.point(m.front(w[0])).*, null, .robust) orelse return error.DivisionFailed;
+    try out.append(gpa, prev);
+    for (w) |e| {
+        const poly = try divs.polyline(.{ .id = e.id });
+        for (1..poly.len) |k| {
+            const p = if (e.reversed) poly[poly.len - 1 - k] else poly[k];
+            var uv = searchUv(s, p, prev, .robust) orelse return error.DivisionFailed;
+            if (up) |per| uv[0] = minDiff(uv[0], prev[0], per);
+            if (vp) |per| uv[1] = minDiff(uv[1], prev[1], per);
+            try out.append(gpa, uv);
+            prev = uv;
+        }
+    }
+    return out;
+}
+
+/// 按环重建一个面：参数域里逆时针的环各自成一个面，顺时针的（洞）归到包着它的那个面
+fn divideOne(m: *Model, f: Face, fl: *const FaceLoops, divs: *EdgeCache, res: *Classified) !void {
+    const gpa = m.gpa;
+    const n = fl.loops.items.len;
+    const uvs = try gpa.alloc(std.ArrayList(Vec2), n);
+    defer gpa.free(uvs);
+    @memset(uvs, .empty);
+    defer for (uvs) |*u| u.deinit(gpa);
+    var groups: std.ArrayList(std.ArrayList(usize)) = .empty;
+    defer {
+        for (groups.items) |*g| g.deinit(gpa);
+        groups.deinit(gpa);
+    }
+    var holes: std.ArrayList(usize) = .empty;
+    defer holes.deinit(gpa);
+    for (fl.loops.items, 0..) |l, i| {
+        uvs[i] = try paramLoop(gpa, m, m.surface(f), l.wire.items, divs);
+        if (area(uvs[i].items) > 0) {
+            var g: std.ArrayList(usize) = .empty;
+            errdefer g.deinit(gpa);
+            try g.append(gpa, i);
+            try groups.append(gpa, g);
+        } else try holes.append(gpa, i);
+    }
+    for (holes.items) |h| {
+        const p = uvs[h].items[0];
+        const g = for (groups.items) |*g| {
+            if (inPolygon(uvs[g.items[0]].items, p)) break g;
+        } else return error.DivisionFailed;
+        try g.append(gpa, h);
+    }
+    var wires: std.ArrayList([]const Edge) = .empty;
+    defer wires.deinit(gpa);
+    for (groups.items) |g| {
+        var side: Side = .unknown;
+        wires.clearRetainingCapacity();
+        for (g.items) |i| {
+            const l = fl.loops.items[i];
+            if (side == .unknown) side = l.side;
+            try wires.append(gpa, l.wire.items);
+        }
+        var sf = try m.surface(f).clone(gpa);
+        const nf = m.addFaceUnchecked(wires.items, sf) catch |err| {
+            sf.deinit(gpa);
+            return err;
+        };
+        try res.push(gpa, if (f.reversed) nf.inverse() else nf, side);
+    }
+}
+
+fn divideFaces(m: *Model, st: *const LoopsStore, shell: []const Face, tol: f64) !Classified {
+    var res: Classified = .{};
+    errdefer res.deinit(m.gpa);
+    // 参数域的环用边曲线的细分点（网格折线不在曲面上）
+    var divs: EdgeCache = .{ .m = m, .tol = tol };
+    defer divs.deinit();
+    for (shell, st.faces.items) |f, *fl| {
+        if (fl.dirty) try divideOne(m, f, fl, &divs, &res) else try res.push(m.gpa, f, .unknown);
+    }
+    return res;
+}
+
+fn containsEdge(wires: []const Wire, id: topo.EdgeId) bool {
+    for (wires) |w| for (w.items) |e| if (topo.key(e.id) == topo.key(id)) return true;
+    return false;
+}
+
+fn freeWires(gpa: Allocator, ws: *std.ArrayList(Wire)) void {
+    for (ws.items) |*w| w.deinit(gpa);
+    ws.deinit(gpa);
+}
+
+/// 没有侧别的面按连通分量跟着和它接壤的有侧别的面走（truck 的 integrate_by_component）
+fn integrate(m: *Model, c: *Classified) !void {
+    const gpa = m.gpa;
+    var sets: [3]Shell = .{ .empty, .empty, .empty };
+    defer for (&sets) |*s| s.deinit(gpa);
+    for (c.faces.items, c.sides.items) |f, s| try sets[@intFromEnum(s)].append(gpa, f);
+    var b_in = try topo.shell.extractBoundaries(m, sets[@intFromEnum(Side.inside)].items);
+    defer freeWires(gpa, &b_in);
+    var b_out = try topo.shell.extractBoundaries(m, sets[@intFromEnum(Side.outside)].items);
+    defer freeWires(gpa, &b_out);
+    var comps = try topo.shell.connectedComponents(m, sets[@intFromEnum(Side.unknown)].items);
+    defer {
+        for (comps.items) |*x| x.deinit(gpa);
+        comps.deinit(gpa);
+    }
+    for (comps.items) |comp| {
+        var b = try topo.shell.extractBoundaries(m, comp.items);
+        defer freeWires(gpa, &b);
+        if (b.items.len == 0 or b.items[0].items.len == 0) continue;
+        const id = b.items[0].items[0].id;
+        const side: Side = if (containsEdge(b_in.items, id)) .inside else if (containsEdge(b_out.items, id)) .outside else continue;
+        for (comp.items) |f| c.set(f, side);
+    }
+}
+
+fn tris(f: *const mesh.FaceMesh) analyze.Tris {
+    return .{ .positions = f.positions.items, .triangles = f.triangles.items };
+}
+
+/// 还没有侧别的面：从它的一个点打射线，数穿过另一个壳网格的带符号次数
+fn resolveUnknown(m: *Model, c: *Classified, other: *const mesh.ShellMesh) void {
+    for (c.faces.items, c.sides.items) |f, *s| if (s.* == .unknown) {
+        const pt = m.point(m.front(m.absoluteBoundaries(f)[0].items[0])).*;
+        const dir = base.takeOneUnit(pt);
+        var count: i32 = 0;
+        for (other.faces.items) |*fm| count += analyze.signedCrossings(tris(&fm.*.?), pt, dir);
+        s.* = if (count >= 1) .inside else .outside;
+    };
+}
+
+/// 交线的引导曲线从折线换成二次 B 样条（已经换过的跳过）
+fn fitLeaders(m: *Model, shell: []const Face, tol: f64) !void {
+    const gpa = m.gpa;
+    for (shell) |f| for (m.absoluteBoundaries(f)) |w| for (w.items) |e| {
+        const c = m.curve(e);
+        if (c.* != .intersection) continue;
+        const ic = c.intersection;
+        if (ic.leader != .polyline) continue;
+        const bsp = (try geom.geometry.BSpline.quadraticApproximation(gpa, ic, ic.range(), tol, 100)) orelse return error.IntersectionFailed;
+        ic.leader.deinit(gpa);
+        ic.leader = .{ .bspline = bsp };
+    };
+}
+
+fn faceBox(f: *const mesh.FaceMesh) [2]Vec3 {
+    var lo: Vec3 = @splat(std.math.inf(f64));
+    var hi: Vec3 = @splat(-std.math.inf(f64));
+    for (f.positions.items) |p| {
+        lo = @min(lo, @as(Vec3, p));
+        hi = @max(hi, @as(Vec3, p));
+    }
+    const e: Vec3 = @splat(base.tolerance);
+    return .{ lo - e, hi + e };
+}
+
+/// 一对壳：返回 [交的壳, 并的壳]（用 m.gpa 分配）
+fn processShells(m: *Model, sh0: []const Face, sh1: []const Face, tol: f64) ![2]Shell {
+    const gpa = m.gpa;
+    var cache: EdgeCache = .{ .m = m, .tol = tol };
+    defer cache.deinit();
+    var meshes: [2]mesh.ShellMesh = undefined;
+    meshes[0] = try mesh.tessellate.tessellateShellWith(m, sh0, .exact, &cache);
+    defer meshes[0].deinit(gpa);
+    meshes[1] = try mesh.tessellate.tessellateShellWith(m, sh1, .exact, &cache);
+    defer meshes[1].deinit(gpa);
+    for (meshes) |sm| for (sm.faces.items) |f| if (f == null) return error.TessellationFailed;
+    var st: [2]LoopsStore = undefined;
+    st[0] = try LoopsStore.init(m, &cache, sh0);
+    defer st[0].deinit();
+    st[1] = try LoopsStore.init(m, &cache, sh1);
+    defer st[1].deinit();
+    // 每对面：网格包围盒不重叠的跳过
+    const boxes1 = try gpa.alloc([2]Vec3, sh1.len);
+    defer gpa.free(boxes1);
+    for (meshes[1].faces.items, boxes1) |*f, *b| b.* = faceBox(&f.*.?);
+    for (sh0, meshes[0].faces.items, 0..) |f0, *fm0, i| {
+        const b0 = faceBox(&fm0.*.?);
+        for (sh1, meshes[1].faces.items, boxes1, 0..) |f1, *fm1, b1, j| {
+            if (@reduce(.Or, b0[1] < b1[0]) or @reduce(.Or, b1[1] < b0[0])) continue;
+            var segs = try analyze.interference(gpa, tris(&fm0.*.?), tris(&fm1.*.?));
+            defer segs.deinit(gpa);
+            if (segs.items.len == 0) continue;
+            var chains = try analyze.chain(gpa, segs.items);
+            defer analyze.freeChains(gpa, &chains);
+            for (chains.items) |c| {
+                if (c.items.len < 2) continue;
+                try addIntersection(m, &st, .{ i, j }, .{ f0, f1 }, c.items);
+            }
+        }
+    }
+    var cls: [2]Classified = undefined;
+    cls[0] = try divideFaces(m, &st[0], sh0, tol);
+    defer cls[0].deinit(gpa);
+    cls[1] = try divideFaces(m, &st[1], sh1, tol);
+    defer cls[1].deinit(gpa);
+    for (&cls, 0..) |*c, k| {
+        try integrate(m, c);
+        resolveUnknown(m, c, &meshes[1 - k]);
+    }
+    var res: [2]Shell = .{ .empty, .empty };
+    errdefer for (&res) |*r| r.deinit(gpa);
+    for (cls) |c| for (c.faces.items, c.sides.items) |f, s| {
+        try res[if (s == .inside) 0 else 1].append(gpa, f);
+    };
+    for (res) |r| try fitLeaders(m, r.items, tol);
+    return res;
+}
+
+// ─── 测试 ───
+
+const testing = std.testing;
+const primitive = model.primitive;
+
+fn expectVolume(m: *Model, s: *const Solid, expected: f64, rel: f64) !void {
+    const v = (try mesh.tessellate.solidVolume(m, s, 0.005)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel(expected, v, rel);
+}
+
+fn expectFaces(s: *const Solid, n: usize) !void {
+    try testing.expectEqual(@as(usize, 1), s.shells.items.len);
+    try testing.expectEqual(n, s.shells.items[0].items.len);
+}
+
+test "布尔：两个错开的立方体，交 / 并 / 差封闭、体积对" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var a = try primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 1, 1, 1 });
+    defer a.deinit(gpa);
+    var b = try primitive.cuboid(&m, .{ 0.5, 0.5, 0.5 }, .{ 1.5, 1.5, 1.5 });
+    defer b.deinit(gpa);
+    var i = try intersect(&m, &a, &b, 0.05);
+    defer i.deinit(gpa);
+    try expectVolume(&m, &i, 0.125, 1e-6);
+    try expectFaces(&i, 6);
+    var u = try unite(&m, &a, &b, 0.05);
+    defer u.deinit(gpa);
+    try expectVolume(&m, &u, 1.875, 1e-6);
+    try expectFaces(&u, 12);
+    var d = try subtract(&m, &a, &b, 0.05);
+    defer d.deinit(gpa);
+    try expectVolume(&m, &d, 0.875, 1e-6);
+    try expectFaces(&d, 9);
+    for ([_]*const Solid{ &i, &u, &d }) |s| try topo.shell.checkSolid(&m, &.{s.shells.items[0].items});
+}
+
+test "布尔：立方体打通一个圆孔" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var a = try primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 1, 1, 1 });
+    defer a.deinit(gpa);
+    var c = try primitive.cylinder(&m, .{ 0.5, 0.5, -0.5 }, .{ 0, 0, 1 }, 0.25, 2);
+    defer c.deinit(gpa);
+    var d = try subtract(&m, &a, &c, 0.02);
+    defer d.deinit(gpa);
+    try expectVolume(&m, &d, 1 - std.math.pi / 16.0, 0.01);
+    // 六个面（上下两个带孔）+ 孔壁（圆柱的两个半侧面各被上下两个平面截出一段）
+    try expectFaces(&d, 8);
+    try topo.shell.checkSolid(&m, &.{d.shells.items[0].items});
+}

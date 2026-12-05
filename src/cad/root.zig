@@ -4,10 +4,12 @@ pub const geom = @import("geom/root.zig");
 pub const topo = @import("topo/root.zig");
 pub const model = @import("model/root.zig");
 pub const mesh = @import("mesh/root.zig");
+pub const ops = @import("ops/root.zig");
 
 test {
     _ = geom;
     _ = topo;
     _ = model;
     _ = mesh;
+    _ = ops;
 }
