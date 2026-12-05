@@ -56,15 +56,25 @@ Add-Type -Namespace ZigWorld -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
 '@
 
-# 1. 这个项目的 IDE 开着就把它提到前面（发现文件是 IDE 的控制端口写的：进程号、工作目录）
-foreach ($f in Get-ChildItem "$env:LOCALAPPDATA\zig-world\control\zig-world-ide-*.json" -ErrorAction SilentlyContinue) {
-    $info = try { Get-Content $f.FullName -Raw | ConvertFrom-Json } catch { continue }
-    $p = Get-Process -Id $info.pid -ErrorAction SilentlyContinue
-    if (-not $p -or $p.MainWindowHandle -eq 0 -or $info.cwd -ne $root) { continue }
-    if ([ZigWorld.Win]::IsIconic($p.MainWindowHandle)) { [void][ZigWorld.Win]::ShowWindow($p.MainWindowHandle, 9) }
-    [void][ZigWorld.Win]::SetForegroundWindow($p.MainWindowHandle)
-    return
+# 这个项目的 IDE 开着就把它提到前面（发现文件是 IDE 的控制端口写的：进程号、工作目录）；提了返回 $true
+function Show-Running {
+    foreach ($f in Get-ChildItem "$env:LOCALAPPDATA\zig-world\control\zig-world-ide-*.json" -ErrorAction SilentlyContinue) {
+        $info = try { Get-Content $f.FullName -Raw | ConvertFrom-Json } catch { continue }
+        $p = Get-Process -Id $info.pid -ErrorAction SilentlyContinue
+        if (-not $p -or $p.MainWindowHandle -eq 0 -or $info.cwd -ne $root) { continue }
+        if ([ZigWorld.Win]::IsIconic($p.MainWindowHandle)) { [void][ZigWorld.Win]::ShowWindow($p.MainWindowHandle, 9) }
+        [void][ZigWorld.Win]::SetForegroundWindow($p.MainWindowHandle)
+        return $true
+    }
+    return $false
 }
+
+# 1. 同一个项目只让一个启动器编译、启动：编译时又双击的，等前一个做完再把它起的 IDE 提到前面（实测过两个启动器各起一个 IDE）
+$key = [BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))).Replace('-', '').Substring(0, 16)
+$lock = New-Object Threading.Mutex($false, "Local\zig-world-ide-launch-$key")
+try { [void]$lock.WaitOne() } catch [Threading.AbandonedMutexException] {}
+try {
+if (Show-Running) { return }
 
 # 2. 编译；超过 1.5 秒在托盘提示，失败弹框
 if (-not (Test-Path $icon)) { New-Icon }
@@ -91,6 +101,11 @@ try {
     # 等窗口出来再收托盘图标（起不来就报错）
     for ($i = 0; $i -lt 100 -and -not $ide.HasExited; $i++) { $ide.Refresh(); if ($ide.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 200 }
     if ($ide.HasExited) { [void][Windows.Forms.MessageBox]::Show("IDE 一启动就退出了（退出码 $($ide.ExitCode)）。在仓库里跑 zig build run-ide 看输出。", 'zig-world IDE', 'OK', 'Error') }
+    # 等控制端口写好发现文件再放锁，后面排队的启动器才找得到这个 IDE
+    for ($i = 0; $i -lt 50 -and -not $ide.HasExited -and -not (Test-Path "$env:LOCALAPPDATA\zig-world\control\zig-world-ide-$($ide.Id).json"); $i++) { Start-Sleep -Milliseconds 200 }
 } finally {
     if ($tray) { $tray.Dispose() }
+}
+} finally {
+    $lock.ReleaseMutex()
 }
