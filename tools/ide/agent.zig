@@ -33,8 +33,8 @@ pub const Log = struct {
     entries: std.ArrayList(Entry) = .empty,
     /// 跟着 agent 打开它读、改的地方
     follow: bool = true,
-    /// 工作目录（绝对路径）：文档的相对路径按它换算
-    cwd: []u8 = "",
+    /// 工作目录（绝对路径）：文档的相对路径按它换算。realPathFileAlloc 给的带 0 结尾，释放时也要按它（存成 []u8 会少释放一个字节）
+    cwd: [:0]const u8 = "",
 
     fn add(l: *Log, e: Entry) void {
         if (l.entries.items.len >= keep) freeEntry(l.gpa, l.entries.orderedRemove(0));
@@ -51,7 +51,7 @@ fn freeEntry(gpa: std.mem.Allocator, e: Entry) void {
 pub fn init(self: *Log, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     const gpa = ctx.gpa();
     self.* = .{ .gpa = gpa, .reg = ctx.get(ide.Registry) };
-    self.cwd = std.Io.Dir.cwd().realPathFileAlloc(io(), ".", gpa) catch try gpa.dupe(u8, ".");
+    self.cwd = std.Io.Dir.cwd().realPathFileAlloc(io(), ".", gpa) catch try gpa.dupeSentinel(u8, ".", 0);
     try self.reg.addView(ctx.scope, .{ .id = "agent", .title = "Agent", .location = .bottom, .icon = &kit.lucide.bot, .hotkey = .parse("Alt+8"), .draw = .of(self, draw) });
 }
 
