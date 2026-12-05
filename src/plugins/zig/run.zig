@@ -70,7 +70,11 @@ pub const Run = struct {
     list_error: bool = false,
     /// 正在跑 / 上一次的运行
     task: ?*build_task.Task = null,
-    task_name: []const u8 = "",
+    /// 运行窗口里显示的名字（自己存一份：配置重读时 arena 会清掉）
+    task_name: std.ArrayList(u8) = .empty,
+    /// build.zig / build.zig.zon 的修改时间（取大的）和上次看的时刻：变了就重读配置和构建图
+    build_mtime: i96 = 0,
+    last_check: ?std.Io.Timestamp = null,
     args: std.ArrayList(u8) = .empty,
     edit_open: bool = false,
     lines: kit.log_view.State = .{},
@@ -89,16 +93,33 @@ pub const Run = struct {
         if (r.graph_loader) |l| l.deinit();
         if (r.graph) |*g| g.deinit();
         r.extra.deinit(gpa);
+        r.task_name.deinit(gpa);
         r.args.deinit(gpa);
         r.lines.deinit(gpa);
         r.arena.deinit();
     }
 
-    /// 后台列出构建步骤、读构建图
+    /// 后台列出构建步骤、读构建图（启动时，和 build.zig 改了以后）
     pub fn start(r: *Run, s: *State) void {
+        r.build_mtime = buildMtime(s.root);
+        if (r.list_task) |t| t.deinit();
         r.list_task = build_task.Task.start(s.gpa, &.{ s.zig, "build", "-l" }, s.root, s.wake) catch null;
         r.list_error = r.list_task == null;
+        if (r.graph_loader) |l| l.deinit();
         r.graph_loader = build_graph.Loader.start(s.gpa, s.zig, s.root, s.wake) catch null;
+    }
+
+    /// build.zig、build.zig.zon 里较新的修改时间（都没有是 0）
+    fn buildMtime(root: []const u8) i96 {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        var newest: i96 = 0;
+        for ([_][]const u8{ "build.zig", "build.zig.zon" }) |name| {
+            var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const p = std.mem.print(&buf, "{s}{c}{s}", .{ root, std.Io.Dir.path.sep, name }) catch continue;
+            const st = std.Io.Dir.cwd().statFile(io, p, .{}) catch continue;
+            newest = @max(newest, st.mtime.nanoseconds);
+        }
+        return newest;
     }
 
     /// 这次 zig build 要加的参数（运行标记带来的，只对它选中的那个配置）
@@ -157,16 +178,24 @@ pub const Run = struct {
             },
             .main => argv.appendSlice(a, &.{ s.zig, "run", abs }) catch return,
         }
-        r.startTask(s, r.arena.allocator().dupe(u8, std.Io.Dir.path.basename(path)) catch "", argv.items);
+        r.startTask(s, std.Io.Dir.path.basename(path), argv.items);
     }
 
     pub fn current(r: *const Run) ?Config {
         return if (r.selected < r.configs.len) r.configs[r.selected] else null;
     }
 
-    /// 每帧：构建图读完了就接过来；步骤列出来了就拼成配置
-    pub fn tick(r: *Run) void {
+    /// 每帧：构建图读完了就接过来；步骤列出来了就拼成配置；每 2 秒看一眼 build.zig 改没改（改了重读，不用重启 IDE）
+    pub fn tick(r: *Run, s: *State) void {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        const due = if (r.last_check) |t| t.untilNow(io, .awake).nanoseconds >= 2 * std.time.ns_per_s else true;
+        if (due and r.list_task == null and r.graph_loader == null) {
+            r.last_check = std.Io.Clock.awake.now(io);
+            const m = buildMtime(s.root);
+            if (m != r.build_mtime) r.start(s);
+        }
         if (r.graph_loader) |l| if (l.take()) |res| {
+            if (r.graph) |*old| old.deinit();
             r.graph = res catch |e| blk: {
                 std.log.warn("zig build graph: {t}", .{e});
                 break :blk null;
@@ -176,15 +205,25 @@ pub const Run = struct {
         };
         const t = r.list_task orelse return;
         if (!t.done()) return;
+        // 重读时按名字留住选中的配置（配置的字串在 arena 里，先拷出来再清）
+        var keep_buf: [256]u8 = undefined;
+        const keep: []const u8 = if (r.current()) |c| (if (c.build.len <= keep_buf.len) blk: {
+            @memcpy(keep_buf[0..c.build.len], c.build);
+            break :blk keep_buf[0..c.build.len];
+        } else r.preferred) else r.preferred;
+        const had_extra = r.extra_for != null;
+        _ = r.arena.reset(.retain_capacity);
         const a = r.arena.allocator();
         const log = t.output(a);
         r.list_error = t.exit != 0;
         t.deinit();
         r.list_task = null;
         r.configs = configsFrom(a, log) catch &.{};
-        for (r.configs, 0..) |c, i| if (std.mem.eql(u8, c.build, r.preferred)) {
+        r.selected = 0;
+        for (r.configs, 0..) |c, i| if (std.mem.eql(u8, c.build, keep)) {
             r.selected = i;
         };
+        if (had_extra) r.extra_for = r.selected;
     }
 
     pub fn running(r: *Run) bool {
@@ -205,17 +244,18 @@ pub const Run = struct {
         var it = std.mem.tokenizeScalar(u8, r.args.items, ' ');
         if (it.peek() != null) argv.append(a, "--") catch return;
         while (it.next()) |arg| argv.append(a, arg) catch return;
-        const name = if (extra.len > 0) r.arena.allocator().print("{s} {s}", .{ c.name, extra[0] }) catch c.name else c.name;
+        const name = if (extra.len > 0) a.print("{s} {s}", .{ c.name, extra[0] }) catch c.name else c.name;
         r.notice = "";
         r.startTask(s, name, argv.items);
     }
 
-    /// 跑一个命令（还在跑的先停掉），把“运行”工具窗口切出来；name 要活得比任务久（常量或 r.arena 里的）
+    /// 跑一个命令（还在跑的先停掉），把“运行”工具窗口切出来；name 拷一份
     fn startTask(r: *Run, s: *State, name: []const u8, argv: []const []const u8) void {
         if (r.task) |t| t.deinit();
         r.task = null;
         r.lines.reset();
-        r.task_name = name;
+        r.task_name.clearRetainingCapacity();
+        r.task_name.appendSlice(s.gpa, name) catch {};
         r.task = build_task.Task.start(s.gpa, argv, s.root, s.wake) catch null;
         s.reg.revealView("zig.run");
     }
@@ -300,7 +340,8 @@ pub const Run = struct {
         };
         const finished = t.done();
         if (!finished) g.core.wakeAt(g.input().time + 0.25);
-        const status = if (!finished) g.core.fmt("{s}：正在运行……", .{r.task_name}) else if (t.exit == 0) g.core.fmt("{s}：已结束（退出码 0）", .{r.task_name}) else g.core.fmt("{s}：失败（退出码 {d}）", .{ r.task_name, t.exit orelse 255 });
+        const tn = r.task_name.items;
+        const status = if (!finished) g.core.fmt("{s}：正在运行……", .{tn}) else if (t.exit == 0) g.core.fmt("{s}：已结束（退出码 0）", .{tn}) else g.core.fmt("{s}：失败（退出码 {d}）", .{ tn, t.exit orelse 255 });
         _ = g.text(status, .{ .size = .sm, .weight = .medium, .tone = if (!finished) .neutral else if (t.exit == 0) .success else .danger });
         const a = g.core.arena();
         const output = std.mem.trimEnd(u8, t.output(a), "\r\n");

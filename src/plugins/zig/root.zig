@@ -339,7 +339,7 @@ pub const State = struct {
         s.debug.step(.stepOut);
     }
     fn tickDebug(s: *State, _: void) void {
-        s.run.tick();
+        s.run.tick(s);
         s.debug.tick(s);
     }
     fn drawDebug(s: *State, g: *kit.Gui) void {
