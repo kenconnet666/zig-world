@@ -391,7 +391,8 @@ fn gotoLine(g: *kit.Gui, s: *Shell) void {
     const dlg = g.dialog("转到行:列", &s.goto_open, .{ .size = .xs, .confirm = true, .confirm_text = "确定" }) orelse return;
     defer dlg.end();
     const current = if (s.docs.items.len > 0) s.docs.items[s.active] else return;
-    const f = g.textField("行:列", &s.goto_text, .{ .placeholder = g.core.fmt("{d}:{d}", .{ current.line, current.column }) });
+    // 打开时焦点直接进输入框（对话框打开时聚焦子树里写了 autofocus 的，否则是标题栏的关闭按钮）
+    const f = g.textField("行:列", &s.goto_text, .{ .placeholder = g.core.fmt("{d}:{d}", .{ current.line, current.column }), .parts = &.{ .input = .{ .input = .{ .autofocus = .on } } } });
     if (!(dlg.confirmed or f.committed)) return;
     var parts = std.mem.splitScalar(u8, std.mem.trim(u8, s.goto_text.items, " "), ':');
     const line = std.fmt.parseInt(u32, parts.first(), 10) catch return;

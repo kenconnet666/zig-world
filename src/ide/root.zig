@@ -209,11 +209,12 @@ test "IDE 外壳：导航历史（跳转前的位置进后退、Ctrl+Alt+← / �
     try h.frame();
     try h.frame();
     try testing.expectEqualStrings("c.txt", d.shell.docs.items[d.shell.active].path);
-    // 转到行：Ctrl+G 填“12:4”，确定后当前文档要跳到 12:4
+    // 转到行：Ctrl+G 打开时焦点在输入框里，直接打“12:4”，确定后当前文档要跳到 12:4
     try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+G")} });
     try h.frame();
     try testing.expect(d.shell.goto_open);
-    try d.shell.goto_text.appendSlice(gpa, "12:4");
+    try h.typeText("12:4");
+    try testing.expectEqualStrings("12:4", d.shell.goto_text.items);
     try h.click(.{ .role = .button, .text = "确定" });
     try testing.expect(!d.shell.goto_open);
     try testing.expectEqual([2]u32{ 12, 4 }, d.shell.docs.items[d.shell.active].goto.?);
