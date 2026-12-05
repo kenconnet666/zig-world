@@ -170,7 +170,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
         };
         shell.docs.items[shell.active].goto = req.at;
     }
-    if (shell.takeSave()) |doc| save(reg, doc);
+    if (shell.takeSave()) |doc| save(reg, doc, gpa);
     // 标题栏自绘：宿主给窗口状态，外壳画好后把标题栏的节点和窗口操作交回去
     shell.window.title = "zig-world ide";
     shell.window.draw = ctx.borderless;
@@ -184,10 +184,13 @@ pub fn update(app: *App, ctx: *Ctx) void {
 }
 
 /// 把文档用它的编辑器给的内容写回磁盘，成功后清 dirty
-fn save(reg: *ide.Registry, doc: *ide.Document) void {
+fn save(reg: *ide.Registry, doc: *ide.Document, gpa: std.mem.Allocator) void {
     const e = reg.editor(doc.editor) orelse return;
     const contents = e.contents orelse return;
-    std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = doc.path, .data = contents(e.ctx, doc.state) }) catch |err| {
+    const text = contents(e.ctx, doc.state);
+    const data = doc.toDisk(gpa, text) catch return;
+    defer if (data.ptr != text.ptr) gpa.free(data);
+    std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = doc.path, .data = data }) catch |err| {
         std.log.warn("save {s}: {t}", .{ doc.path, err });
         return;
     };

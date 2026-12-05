@@ -52,6 +52,9 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
     主工具栏（插件登记：Zig 插件的运行小部件——运行配置下拉、运行、调试、停止）、窗口按钮。
   - 左边工具窗口条：上面一组开关侧栏里的窗口（项目 Alt+1、结构 Alt+7），下面一组开关编辑区下面的窗口
     （查找 Alt+3、运行 Alt+4、调试 Alt+5、问题 Alt+6、构建）；窗口标题行有“隐藏”。状态栏右边：行:列、换行符、编码、语言服务器。
+  换行同 IDEA：CRLF 的文件打开时换成 LF（`Document.crlf` 记下），存盘、交给 agent（ide_documents）时换回 CRLF，
+  agent 经 ide_apply 给的内容也先换成 LF；编辑器只管 `\n`（自己定的：行尾的 `\r` 会被文字排版当换行，把行撑成两倍高、和行号错位，
+  在编辑器里处处提防 `\r` 不如在文档这一层统一换掉）。
   - 外壳的键：查找动作 Ctrl+Shift+A、保存 Ctrl+S、关闭标签页 Ctrl+F4、隐藏所有工具窗口 Ctrl+Shift+F12。
   - Zig 插件的键：声明 Ctrl+B（及 Ctrl+点击）、快速文档 Ctrl+Q、查找用法 Alt+F7、重命名 Shift+F6、格式化 Ctrl+Alt+L、构建 Ctrl+F9、
     运行 Shift+F10、调试 Shift+F9、重新运行 Ctrl+F5、停止 Ctrl+F2、继续 F9、单步 F8 / F7 / Shift+F8、断点 Ctrl+F8。

@@ -173,7 +173,9 @@ pub fn controlCall(log: *Log, shell: *ide.Shell, a: std.mem.Allocator, tool: []c
         var list: std.ArrayList(Doc) = .empty;
         for (shell.docs.items) |d| {
             const e = reg.editor(d.editor);
-            const text: ?[]const u8 = if (d.dirty) (if (e) |ed| (if (ed.contents) |c| c(ed.ctx, d.state) else null) else null) else null;
+            const raw: ?[]const u8 = if (d.dirty) (if (e) |ed| (if (ed.contents) |c| c(ed.ctx, d.state) else null) else null) else null;
+            // mat 要的是磁盘上的样子（CRLF 的文件换回 CRLF）
+            const text: ?[]const u8 = if (raw) |r| (d.toDisk(a, r) catch return null) else null;
             list.append(a, .{ .path = absolute(a, log.cwd, d.path), .dirty = d.dirty, .text = text }) catch return null;
         }
         return .{ .text = std.json.Stringify.valueAlloc(a, .{ .root = log.cwd, .documents = list.items }, .{}) catch "{}" };
@@ -188,11 +190,14 @@ pub fn controlCall(log: *Log, shell: *ide.Shell, a: std.mem.Allocator, tool: []c
         const old = if (e.contents) |c| a.dupe(u8, c(e.ctx, d.state)) catch "" else "";
         std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = absolute(a, log.cwd, d.path), .data = new }) catch |err|
             return .{ .text = a.print("写不进 {s}：{t}", .{ p, err }) catch "写不进", .is_error = true };
-        replace(e.ctx, shell.gpa, d.state, new);
+        // 磁盘上照给的写；编辑器里是 LF（见 Document.crlf）
+        const lf = ide.lfOnly(a, new) catch null;
+        d.crlf = lf != null;
+        replace(e.ctx, shell.gpa, d.state, lf orelse new);
         d.saved_externally = true;
         // IDE 看得到 agent 的修改：切到这个标签、跳到改动的第一行
         shell.active = i;
-        d.goto = .{ firstChangedLine(old, new), 1 };
+        d.goto = .{ firstChangedLine(old, lf orelse new), 1 };
         return .{ .text = "applied" };
     }
     if (std.mem.eql(u8, tool, "ide_diagnostics")) {

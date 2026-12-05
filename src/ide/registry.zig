@@ -70,12 +70,47 @@ pub const Document = struct {
     saved_externally: bool = false,
     /// 打开时要跳到的位置（行、列，都从 1 起；跳到定义、点问题列表）：编辑器画的时候 takeGoto 取走
     goto: ?[2]u32 = null,
+    /// 文件是 CRLF 换行的：编辑器里一律是 LF（同 IDEA：打开时换掉，存盘、交给 agent 时换回去），
+    /// 编辑器只管 \n，不用处处提防行尾的 \r
+    crlf: bool = false,
 
     pub fn takeGoto(d: *Document) ?[2]u32 {
         defer d.goto = null;
         return d.goto;
     }
+
+    /// 编辑器里的文字 → 磁盘上的样子（CRLF 的文件把 LF 换回 CRLF）；不用换时原样返回，否则在 a 上新分配
+    pub fn toDisk(d: *const Document, a: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error![]const u8 {
+        if (!d.crlf) return text;
+        var out: std.ArrayList(u8) = .empty;
+        try out.ensureTotalCapacity(a, text.len + std.mem.countScalar(u8, text, '\n'));
+        for (text, 0..) |c, i| {
+            if (c == '\n' and (i == 0 or text[i - 1] != '\r')) out.appendAssumeCapacity('\r');
+            out.appendAssumeCapacity(c);
+        }
+        return out.items;
+    }
 };
+
+/// 磁盘上的内容 → 编辑器里的：CRLF 换成 LF；没有 CRLF 时是 null（原样用），否则在 a 上新分配
+pub fn lfOnly(a: std.mem.Allocator, bytes: []const u8) std.mem.Allocator.Error!?[]u8 {
+    if (std.mem.find(u8, bytes, "\r\n") == null) return null;
+    return try std.mem.replaceOwned(u8, a, bytes, "\r\n", "\n");
+}
+
+test "文档的换行：CRLF 的文件编辑器里是 LF，存盘换回去；LF 的原样" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("a\nb\n", (try lfOnly(a, "a\r\nb\r\n")).?);
+    try t.expect(try lfOnly(a, "a\nb") == null);
+    var d: Document = .{ .path = "x", .title = "x", .editor = "e", .state = undefined, .crlf = true };
+    try t.expectEqualStrings("a\r\nb\r\n", try d.toDisk(a, "a\nb\n"));
+    try t.expectEqualStrings("a\r\nb", try d.toDisk(a, "a\r\nb")); // 已经是 CRLF 的不重复加
+    d.crlf = false;
+    try t.expectEqualStrings("a\nb", try d.toDisk(a, "a\nb"));
+}
 
 /// 要打开的文件和打开后跳到的位置
 pub const OpenRequest = struct { path: []u8, at: ?[2]u32 = null };

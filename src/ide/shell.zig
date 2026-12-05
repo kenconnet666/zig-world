@@ -134,11 +134,14 @@ pub const Shell = struct {
     pub fn open(s: *Shell, reg: *Registry, path: []const u8, bytes: []const u8) !void {
         if (s.focus(path, null)) return;
         const e = reg.editorFor(path) orelse return error.NoEditor;
-        const state = try e.open(e.ctx, s.gpa, path, bytes);
+        // CRLF 的文件在编辑器里是 LF（见 Document.crlf）
+        const lf = try reg_mod.lfOnly(s.gpa, bytes);
+        defer if (lf) |x| s.gpa.free(x);
+        const state = try e.open(e.ctx, s.gpa, path, lf orelse bytes);
         errdefer e.close(e.ctx, s.gpa, state);
         const owned = try s.gpa.dupe(u8, path);
         errdefer s.gpa.free(owned);
-        try s.docs.append(s.gpa, .{ .path = owned, .title = std.Io.Dir.path.basename(owned), .editor = e.id, .state = state });
+        try s.docs.append(s.gpa, .{ .path = owned, .title = std.Io.Dir.path.basename(owned), .editor = e.id, .state = state, .crlf = lf != null });
         s.active = s.docs.items.len - 1;
     }
 

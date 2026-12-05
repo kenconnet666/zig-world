@@ -17,6 +17,7 @@ pub const ProblemSource = registry.ProblemSource;
 pub const ProblemQuery = registry.ProblemQuery;
 pub const LibraryRoot = registry.LibraryRoot;
 pub const Document = registry.Document;
+pub const lfOnly = registry.lfOnly;
 pub const OpenRequest = registry.OpenRequest;
 pub const Draw = registry.Draw;
 pub const Action = registry.Action;
