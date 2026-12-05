@@ -1,6 +1,7 @@
 //! 多体动力学：最大坐标 + 半隐式积分 + 约束投影（用户 2026-12-05 定的路线，同 Adams、OndselSolver）。每一步：
 //! 1. 外力（重力、陀螺力矩 -ω × Iω）先给出不受约束的速度 v* = v + h M⁻¹ F；
-//! 2. 速度层的约束 J v⁺ = b（关节、关系的 b = -β Φ / h 只纠一点漂移；驱动的 b = -Φ(t+h) / h，下一时刻正好到驱动给的位置），
+//! 2. 速度层的约束 J v⁺ = b（关节、关系的 b = -β Φ / h 只纠一点漂移；驱动的 b = -Φ(t+h) / h，下一时刻正好到驱动给的位置；
+//!    都再减 h J̇v，让步末的速度在步末的约束切空间里，向心的约束力也在 λ 里），
 //!    拉格朗日乘子从 (J M⁻¹ Jᵀ) λ = b - J v* 解（最小范数：冗余的约束也行），v⁺ = v* + M⁻¹ Jᵀ λ；
 //! 3. 按 v⁺ 积分位置（姿态左乘 exp(hω)），再把位置投回约束上（牛顿最小范数步），速度投回 J v = -∂Φ/∂t；
 //! 4. λ / h 是约束力：驱动那一行就是驱动需要的力 / 力矩（运动驱动反算力矩），关节那几行是关节的反力。
@@ -135,6 +136,11 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
     var jac: nl.Matrix = if (m > 0) try nl.Matrix.init(a, m, n) else .{ .rows = 0, .cols = n, .data = &.{} };
     const phi = try a.alloc(f64, m);
     if (m > 0) s.eval(t + h, phi, &jac, null);
+    // 约束的 J̇v（向心那一项）：速度层要的是步末的 J(x⁺) v⁺ = b，J(x⁺) ≈ J + h J̇，所以右边减 h J̇v。
+    // 不减时向心的约束力由事后的速度投影顶上、不进 λ：曲柄滑块的驱动力矩少了连杆、滑块的惯性力，
+    // 和逆动力学、能量收支（dE/dt ÷ ω）差了 40%（实际碰到）
+    const jdv = try a.alloc(f64, m);
+    if (m > 0) try jdotV(a, s, t + h, jdv);
     const first_driver = s.driverRow();
     // 解一次；单向的行冲量符号不对（在往外拉）的去掉，作用器出力超过上限的改成显式加，摩擦超过 μ × 法向力的改成滑动，再解，最多几轮。
     // 滑动摩擦隐式地并进法向那一行：摩擦力 μ λn d 和法向力一起，那一行的力方向是 J_n + μ (dx J_tx + dy J_ty)（约束还是 J_n v = b），
@@ -154,7 +160,7 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
         const b = try a.alloc(f64, rows);
         const diag = try a.alloc(f64, rows);
         @memset(diag, 0);
-        for (b[0..m], phi, 0..) |*x, p, k| x.* = -(if (k >= first_driver) 1 else o.beta) * p / h;
+        for (b[0..m], phi, jdv, 0..) |*x, p, jd, k| x.* = -(if (k >= first_driver) 1 else o.beta) * p / h - h * jd;
         var r = m;
         for (extras.items, 0..) |x, xi| if (!x.dropped) {
             var fg = x.g;
@@ -245,6 +251,27 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
         try projectVelocity(a, s, t + h, inv_inertia);
     }
     return .{ .efforts = efforts, .actuator_efforts = actuator_efforts, .drift = drift };
+}
+
+/// J̇ v：沿现在的速度前后挪一点点求两次雅可比，中心差分（刚体的姿态算完恢复）
+fn jdotV(a: Allocator, s: *System, t: f64, out: []f64) !void {
+    const m = out.len;
+    const n = s.dofs();
+    const saved = try a.dupe(system.Body, s.bodies.items);
+    defer @memcpy(s.bodies.items, saved);
+    const v = try a.alloc(f64, n);
+    for (saved, 0..) |b, i| v[6 * i ..][0..6].* = .{ b.v[0], b.v[1], b.v[2], b.w[0], b.w[1], b.w[2] };
+    const phi = try a.alloc(f64, m);
+    var hi = try nl.Matrix.init(a, m, n);
+    var lo = try nl.Matrix.init(a, m, n);
+    const d = 1e-5;
+    s.apply(v, d);
+    s.eval(t, phi, &hi, null);
+    @memcpy(s.bodies.items, saved);
+    s.apply(v, -d);
+    s.eval(t, phi, &lo, null);
+    for (hi.data, lo.data) |*x, y| x.* = (x.* - y) / (2 * d);
+    hi.mulVec(v, out);
 }
 
 /// 不受约束的速度 v* = v + h M⁻¹ F（重力、陀螺力矩、显式的广义力），顺便算出世界系惯量的逆

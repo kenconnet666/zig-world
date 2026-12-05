@@ -86,8 +86,59 @@ pub fn menu(g: *kit.Gui, doc: *const document.Document, body: ?usize) ?edit.Op {
     return null;
 }
 
-/// 选中项的属性；改了、删了返回操作
-pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item) ?edit.Op {
+/// 算例的结果和回放到的时刻（显示关节载荷用）
+pub const Study = struct { result: *const asmdoc.Result, t: f32 };
+
+/// 关节力矩报告的一行（数值留一位小数：表格按 {d} 写数，排序按数值）
+const ReportRow = struct { joint: []const u8, axial: f64, moment: f64, force: f64 };
+
+fn round1(x: f64) f64 {
+    return @round(x * 10) / 10;
+}
+
+/// 一个关节的载荷：回放到的时刻的和整段的峰值
+fn jointLoad(g: *kit.Gui, st: Study, i: usize) void {
+    if (i >= st.result.peaks.len) return;
+    g.separator(.{});
+    var d = g.descriptions(.{ .title = "载荷（逆动力学）", .size = .sm });
+    defer d.end();
+    if (st.result.frameAt(st.t)) |f| if (i < f.loads.len) {
+        const l = f.loads[i];
+        d.text("此刻沿轴力矩", g.fmt("{d:.2} N·m", .{l.axial()}), .{});
+        d.text("此刻力矩", g.fmt("{d:.2} N·m（{d:.1}, {d:.1}, {d:.1}）", .{ l.momentMagnitude(), l.moment[0], l.moment[1], l.moment[2] }), .{});
+        d.text("此刻力", g.fmt("{d:.1} N", .{l.forceMagnitude()}), .{});
+    };
+    const p = st.result.peaks[i];
+    d.text("峰值沿轴力矩", g.fmt("{d:.2} N·m", .{p.axial}), .{});
+    d.text("峰值力矩", g.fmt("{d:.2} N·m", .{p.moment}), .{});
+    d.text("峰值力", g.fmt("{d:.1} N", .{p.force}), .{});
+}
+
+/// 关节力矩报告：每个关节整段的峰值（电机选型看沿轴力矩，球关节 / 万向节看力矩）
+fn report(g: *kit.Gui, d: Assembly, st: Study) void {
+    const n = @min(d.joints.len, st.result.peaks.len);
+    if (n == 0) return;
+    g.separator(.{});
+    _ = g.heading(6, "关节力矩报告", .{});
+    _ = g.text("整段算例里的峰值（N·m、N）。按记录的帧做逆动力学；有目标、步态时每个关节都算有电机，着地的零件算支撑。", .{ .size = .sm, .tone = .muted });
+    const a = g.core.arena();
+    const rows = a.alloc(ReportRow, n) catch return;
+    for (rows, d.joints[0..n], st.result.peaks[0..n]) |*r, j, p| r.* = .{ .joint = j.name, .axial = round1(p.axial), .moment = round1(p.moment), .force = round1(p.force) };
+    const sort = g.state(kit.data_table.Sort(ReportRow), 0x4A4F_5254, .{});
+    _ = g.dataTable(ReportRow, "关节力矩报告", rows, .{
+        .columns = .{
+            .joint = .{ .title = "关节", .sortable = true, .min_width_px = 56 },
+            .axial = .{ .title = "沿轴", .sortable = true, .min_width_px = 48 },
+            .moment = .{ .title = "力矩", .sortable = true, .min_width_px = 48 },
+            .force = .{ .title = "力", .sortable = true, .min_width_px = 48 },
+        },
+        .sort = sort,
+        .density = .compact,
+    });
+}
+
+/// 选中项的属性；改了、删了返回操作。study：算例的结果（有就显示关节载荷和报告）
+pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item, study: ?Study) ?edit.Op {
     const a = g.core.arena();
     var d = asm_doc;
     var changed = false;
@@ -104,6 +155,7 @@ pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item) ?edit.Op {
             const list = a.dupe(asmdoc.JointDoc, d.joints) catch return null;
             changed = g.propertyGridOf("关节", &list[i], .{ .decimals = 4 });
             d.joints = list;
+            if (study) |st| jointLoad(g, st, i);
         },
         .driver => |i| {
             _ = g.heading(6, g.fmt("驱动 · {s}", .{d.drivers[i].joint}), .{});
@@ -120,6 +172,7 @@ pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item) ?edit.Op {
         .study => {
             _ = g.heading(6, "运动算例", .{});
             changed = g.propertyGridOf("算例", &d.study, .{ .decimals = 4 });
+            if (study) |st| report(g, d, st);
         },
     }
     if (item != .study) {

@@ -26,7 +26,8 @@ pub const Args = struct {
         .command = "Rust: cargo subcommand and arguments, e.g. \"check\", \"clippy\", \"check --all-targets\", \"clippy -p foo\". Default \"check --all-targets\".\n" ++
             "TS: tsconfig path (relative to `path`). Default: tsconfig.json.\n" ++
             "Zig: zig arguments, e.g. \"build test\", \"build run-sketch\", \"build-exe src/main.zig -fno-emit-bin\", \"ast-check src/a.zig\". " ++
-            "Default \"build check\" when build.zig has a check step (the ZLS build-on-save convention: compile without emitting binaries), else \"build test\" when it has a test step, else \"build\". Uses the zig version build.zig.zon asks for.",
+            "Default \"build check\" when build.zig has a check step (the ZLS build-on-save convention: compile without emitting binaries), else \"build test\" when it has a test step, else \"build\". Uses the zig version build.zig.zon asks for.\n" ++
+            "Arguments split on whitespace; quote one that contains spaces: \"build test \\\"-Dtest-filter=two words\\\"\".",
         .warnings = "Include warnings. Default true.",
         .limit = "Max diagnostics to list. Default 60.",
         .watch = "Zig `build …` commands: keep a resident `zig build … --watch -fincremental` per command (default true). The first call compiles from scratch; later calls only recompile what changed (usually under a second) and test steps rerun by themselves. false runs once like a plain `zig build`.",

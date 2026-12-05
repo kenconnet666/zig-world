@@ -246,13 +246,22 @@ pub const Frame = struct {
     /// 各作用器出的力 / 力矩（N、N·m；运动学算例里是 0）
     actuator_efforts: []const f64 = &.{},
     energy: f64,
+    /// 文档里各关节传的力（N）和力矩（N·m）：逆动力学，见 jointReport
+    loads: []const Load = &.{},
 };
+
+pub const Load = mb.inverse.Load;
+
+/// 一个关节整段算例里载荷的峰值：力的大小、沿轴的力矩（电机）、力矩的大小（弯矩一起）
+pub const Peak = struct { force: f64 = 0, axial: f64 = 0, moment: f64 = 0 };
 
 pub const Result = struct {
     arena: std.heap.ArenaAllocator,
     /// 每个零件用哪个体（文档里的下标）
     part_body: []const usize,
     frames: []const Frame,
+    /// 文档里各关节的载荷峰值（关节力矩报告）
+    peaks: []const Peak = &.{},
     /// 有驱动时的自由度（0 是运动完全确定）和机构本身的自由度（不算驱动）
     dof: usize = 0,
     mobility: usize = 0,
@@ -518,6 +527,76 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         try frames.append(a, fr);
     }
     out.frames = frames.items;
+    // 有目标、步态的（人形、腿）每个关节都有电机；否则只有作用器的关节有，驱动的关节由驱动那一行出力
+    const lock = try a.alloc(bool, s.joints.items.len);
+    @memset(lock, s.targets.items.len > 0);
+    for (s.actuators.items) |ac| lock[ac.joint] = true;
+    try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, out);
+}
+
+/// 关节力矩报告（逆动力学）：按记录的帧做差分得到各刚体的速度、加速度，接触球离地不到 1 mm 的刚体当支撑（焊在地面上），
+/// 每帧解一次各关节的力和力矩，记进帧里，再取整段的峰值。动力学算例也一样（记录间隔里的冲击被抹平）
+fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartInfo, frames: []Frame, joint_base: usize, lock: []const bool, out: *Result) !void {
+    const n = frames.len;
+    const nj = s.joints.items.len - joint_base;
+    const peaks = try a.alloc(Peak, nj);
+    @memset(peaks, .{});
+    out.peaks = peaks;
+    if (n < 3 or nj == 0) return;
+    const com = struct {
+        fn f(fr: *const Frame, info: PartInfo, i: usize) Vec3 {
+            return @as(Vec3, fr.positions[i]) + pose.rotate(fr.rotations[i], info.com);
+        }
+    }.f;
+    const accel = try a.alloc(mb.inverse.Accel, s.bodies.items.len);
+    var support: std.ArrayList(u32) = .empty;
+    for (frames, 0..) |*fr, k| {
+        // 中心差分（两头用相邻的那一帧的）
+        const c = std.math.clamp(k, 1, n - 2);
+        const f0 = &frames[c - 1];
+        const f1 = &frames[c];
+        const f2 = &frames[c + 1];
+        const h1 = f1.t - f0.t;
+        const h2 = f2.t - f1.t;
+        for (s.bodies.items, infos, accel, 0..) |*b, info, *acc, i| {
+            const v1 = (com(f1, info, i) - com(f0, info, i)) / pose.splat(h1);
+            const v2 = (com(f2, info, i) - com(f1, info, i)) / pose.splat(h2);
+            const w1 = pose.log(pose.mul(f1.rotations[i], pose.conj(f0.rotations[i]))) / pose.splat(h1);
+            const w2 = pose.log(pose.mul(f2.rotations[i], pose.conj(f1.rotations[i]))) / pose.splat(h2);
+            const hm = pose.splat((h1 + h2) / 2);
+            acc.* = .{ .lin = (v2 - v1) / hm, .ang = (w2 - w1) / hm };
+            b.p = com(fr, info, i);
+            b.q = fr.rotations[i];
+            // 这一帧的速度：在 c 帧的两段之间按这帧的位置插（k 是两头时取一侧的）
+            b.v = if (k < c) v1 else if (k > c) v2 else (v1 + v2) / pose.splat(2);
+            b.w = if (k < c) w1 else if (k > c) w2 else (w1 + w2) / pose.splat(2);
+        }
+        // 支撑：接触球离地不到 1 mm 的刚体（算例没设地面高度时按 z = 0：运动学算例用不着地面，忘了写就没有支撑、报告全是错的：实际碰到）
+        support.clearRetainingCapacity();
+        const gz = s.ground orelse 0;
+        for (s.contacts.items) |ct| {
+            const b = s.bodies.items[ct.body];
+            if ((b.p + pose.rotate(b.q, ct.local))[2] - ct.radius - gz < 1) {
+                if (std.mem.findScalar(u32, support.items, ct.body) == null) try support.append(a, ct.body);
+            }
+        }
+        var res = try mb.inverse.jointLoads(gpa, s, fr.t, accel, .{ .lock = lock, .support = support.items });
+        defer res.deinit(gpa);
+        const loads = res.loads;
+        // 约束托不住这个运动：说清楚（只报第一帧）
+        if (res.imbalance > 0.01 and out.problem == null) {
+            out.problem = try a.print("关节力矩报告：t = {d:.2} s 时力不平衡（{d:.0}%）：没有支撑或支撑不够（接触球不着地、没固定的零件、关节没有电机 / 驱动），这时的载荷不可信", .{ fr.t, res.imbalance * 100 });
+        }
+        // mm、kg、s 换成 N、N·m
+        const doc_loads = try a.alloc(Load, nj);
+        for (doc_loads, loads[joint_base..], peaks) |*o, l, *pk| {
+            o.* = .{ .force = @as(Vec3, l.force) / pose.splat(1e3), .moment = @as(Vec3, l.moment) / pose.splat(1e6) };
+            pk.force = @max(pk.force, o.forceMagnitude());
+            pk.axial = @max(pk.axial, @abs(o.axial()));
+            pk.moment = @max(pk.moment, o.momentMagnitude());
+        }
+        fr.loads = doc_loads;
+    }
 }
 
 /// 记下各零件体坐标系的姿态（质心位置减去转过去的质心偏移）
@@ -637,6 +716,17 @@ test "装配：曲柄滑块（零件引用体、关节按零件坐标），运�
     defer dyn.deinit();
     try testing.expect(dyn.problem == null);
     try testing.expect(@abs(dyn.frames[dyn.frames.len - 1].efforts[0]) > 1e-4);
+    // 逆动力学：同样的运动按运动学算一遍，主轴沿轴的力矩 = 动力学里驱动要出的力矩
+    d.study.mode = .kinematic;
+    var kin = try run(testing.allocator, &d, &names, &meshes);
+    defer kin.deinit();
+    // 三者一致：逆动力学的力矩、动力学驱动出的力矩、能量收支 dE/dt ÷ ω（动力学漏了 J̇v 时差 40%：实际碰到）
+    for (kin.frames[2 .. kin.frames.len - 1], dyn.frames[2 .. dyn.frames.len - 1], 2..) |kf, df, k| {
+        const power = (dyn.frames[k + 1].energy - dyn.frames[k - 1].energy) / (2 * 0.02) / std.math.tau;
+        try testing.expectApproxEqRel(df.efforts[0], kf.loads[0].axial(), 0.02);
+        try testing.expectApproxEqRel(power, kf.loads[0].axial(), 0.02);
+    }
+    try testing.expect(kin.peaks[0].axial > 0.03);
     // 名字写错：说清楚
     d.joints = &.{.{ .name = "主轴", .kind = .revolute, .b = "曲柄x" }};
     var bad = try run(testing.allocator, &d, &names, &meshes);

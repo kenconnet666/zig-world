@@ -68,6 +68,8 @@ pub const Panels = struct {
 pub const Input = struct {
     doc: *const Document,
     built: ?*const document.Built,
+    /// 算例的结果和回放到的时刻（关节载荷、力矩报告）
+    study: ?ap.Study = null,
 
     fn bodyBounds(in: Input, i: usize) ?[2][3]f64 {
         const b = in.built orelse return null;
@@ -255,7 +257,7 @@ pub fn right(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         },
         .sketch => |i| sketchProps(g, p, in, i),
         .body => |i| bodyProps(g, in, i),
-        .assembly => |item| if (in.doc.assembly) |d| ap.props(g, d, item) else null,
+        .assembly => |item| if (in.doc.assembly) |d| ap.props(g, d, item, in.study) else null,
     };
 }
 

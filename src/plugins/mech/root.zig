@@ -253,7 +253,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         _ = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
         return;
     };
-    const in: panels.Input = .{ .doc = parsed, .built = built };
+    const in: panels.Input = .{ .doc = parsed, .built = built, .study = if (study) |s| .{ .result = s, .t = d.playback.t } else null };
     // 进 / 出草图模式
     if (d.panels.edit_sketch) |i| {
         d.panels.edit_sketch = null;

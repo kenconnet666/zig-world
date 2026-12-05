@@ -487,6 +487,12 @@ test "机械文档：示例 biped（两足按步态走两个周期）每帧解�
     // 最后两只脚都着地：脚的原点（踝）在 z = 60
     try testing.expectApproxEqAbs(@as(f64, 60), last.positions[3][2], 0.5);
     try testing.expectApproxEqAbs(@as(f64, 60), last.positions[6][2], 0.5);
+    // 关节力矩报告：骨盆只靠两个髋托着、高度不变，两个髋给大腿的竖直力加起来 = -骨盆重（120×260×100 mm 钢）
+    const pelvis_weight = 120.0 * 260 * 100 * 7.85e-6 * 9.81;
+    for (s.frames) |f| try testing.expectApproxEqRel(-pelvis_weight, f.loads[0].force[2] + f.loads[3].force[2], 1e-3);
+    // 膝的电机力矩：单腳支撑时上半身的重量压在弯着的膝上，几十 N·m
+    std.debug.print("峰值：髋 {d:.1} N·m、膝 {d:.1} N·m、踝 {d:.1} N·m，髋的力 {d:.0} N\n", .{ s.peaks[0].moment, s.peaks[1].axial, s.peaks[2].moment, s.peaks[0].force });
+    try testing.expect(s.peaks[1].axial > 10 and s.peaks[1].axial < 1000);
 }
 
 test "机械文档：示例 base_plate（底座五个孔 + 轴承座）建得出来，拓扑和网格封闭、体积对" {

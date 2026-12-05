@@ -57,6 +57,15 @@ pub fn exp(w: Vec3) Quat {
     return .{ @cos(a / 2), w[0] * s, w[1] * s, w[2] * s };
 }
 
+/// exp 的逆：四元数的转动向量（取短的那一边，角度在 [0, π]）
+pub fn log(q0: Quat) Vec3 {
+    const q = if (q0[0] < 0) Quat{ -q0[0], -q0[1], -q0[2], -q0[3] } else q0;
+    const u: Vec3 = .{ q[1], q[2], q[3] };
+    const s = len(u);
+    if (s < 1e-12) return u * splat(2);
+    return u * splat(2 * std.math.atan2(s, q[0]) / s);
+}
+
 /// 绕轴（单位向量）转 angle 弧度
 pub fn axisAngle(axis: Vec3, angle: f64) Quat {
     const s = @sin(angle / 2);
