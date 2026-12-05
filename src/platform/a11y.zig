@@ -319,7 +319,16 @@ pub const Tree = struct {
         if (n.current != .unset) try w.print(" current={t}", .{n.current});
         if (n.isLive()) try w.print(" live={t}", .{n.live});
         if (n.value) |v| {
-            try w.print(" 值「{s}」", .{v});
+            // 一行一个节点：多行或很长的值（编辑器里的整个文件）只显示第一行的开头，标上共几行、多少字节
+            const max_shown = 160;
+            const first_line = v[0 .. std.mem.findScalar(u8, v, '\n') orelse v.len];
+            if (first_line.len == v.len and v.len <= max_shown) {
+                try w.print(" 值「{s}」", .{v});
+            } else {
+                var end = @min(first_line.len, max_shown);
+                while (end > 0 and end < first_line.len and first_line[end] & 0xC0 == 0x80) end -= 1;
+                try w.print(" 值「{s}…」（{d} 行，{d} 字节）", .{ first_line[0..end], std.mem.countScalar(u8, v, '\n') + 1, v.len });
+            }
             if (n.actions.set_value) try w.writeAll(" writable");
         }
         inline for (.{ "disabled", "busy", "focusable", "required", "invalid", "offscreen" }) |flag| {

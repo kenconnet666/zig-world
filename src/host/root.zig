@@ -79,9 +79,9 @@ fn hotStatus(u: *kit.Gui, ctx: anytype, window_title: []const u8, loaded: bool, 
     defer page.end();
     if (reason.len == 0) {
         u.spinner(.{ .size = .xl, .label = "正在编译界面" });
-        var e = u.empty(.{ .no_icon = true, .size = .lg, .title = "正在编译界面", .description = "第一次要一两分钟。之后改了源码保存，一秒左右就换上新的界面，打开的文件和光标都保留。" });
+        var e = u.empty(.{ .no_icon = true, .size = .lg, .title = "正在编译界面", .description = u.core.fmt("第一次编译约需两分钟，已等 {d} 秒", .{@as(u64, @intFromFloat(in.time))}) });
         e.end();
-        _ = u.text(u.core.fmt("已等 {d} 秒", .{@as(u64, @intFromFloat(in.time))}), .{ .tone = .muted, .size = .sm, .numeric = true });
+        _ = u.text("之后保存源码，一秒左右换上新界面，打开的文件和光标都保留", .{ .tone = .muted, .size = .sm });
         // 秒数每秒跳一下
         u.core.wakeAt(@floor(in.time) + 1);
         return;
