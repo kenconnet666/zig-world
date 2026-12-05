@@ -5,6 +5,8 @@ pub const KnotVec = knot.KnotVec;
 pub const algo = @import("algo.zig");
 pub const bspline_curve = @import("bspline_curve.zig");
 pub const BSplineCurve = bspline_curve.BSplineCurve;
+pub const bspline_surface = @import("bspline_surface.zig");
+pub const BSplineSurface = bspline_surface.BSplineSurface;
 pub const Error = knot.Error;
 pub const tolerance = base.tolerance;
 pub const near = base.near;
@@ -15,4 +17,5 @@ test {
     _ = knot;
     _ = algo;
     _ = bspline_curve;
+    _ = bspline_surface;
 }

@@ -78,6 +78,199 @@ pub fn searchParameter(curve: anytype, point: anytype, hint: f64, trials: usize)
     return if (base.near(curve.subs(t), point)) t else null;
 }
 
+// ─── 曲面 ───
+
+/// 搜曲面参数的提示（truck 的 `SPHint2D`）
+pub const Hint2 = union(enum) {
+    parameter: [2]f64,
+    range: [2][2]f64,
+    none,
+};
+
+pub fn hintParameter2(surface: anytype, point: anytype, hint: Hint2) [2]f64 {
+    return switch (hint) {
+        .parameter => |p| p,
+        .range => |r| presearch2(surface, point, r, presearch_division),
+        .none => presearch2(surface, point, base.surfaceRange(surface), presearch_division),
+    };
+}
+
+/// 参数域分成 division × division 的格子，返回离 point 最近的格点
+pub fn presearch2(surface: anytype, point: anytype, r: [2][2]f64, division: usize) [2]f64 {
+    var res: [2]f64 = .{ 0, 0 };
+    var min = std.math.inf(f64);
+    const n: f64 = @floatFromInt(division);
+    for (0..division + 1) |i| for (0..division + 1) |j| {
+        const p = @as(f64, @floatFromInt(i)) / n;
+        const q = @as(f64, @floatFromInt(j)) / n;
+        const u = r[0][0] * (1 - p) + r[0][1] * p;
+        const v = r[1][0] * (1 - q) + r[1][1] * q;
+        const d = base.dist2(surface.subs(u, v), point);
+        if (d < min) {
+            min = d;
+            res = .{ u, v };
+        }
+    };
+    return res;
+}
+
+fn cross(a: @Vector(3, f64), b: @Vector(3, f64)) @Vector(3, f64) {
+    return @import("core").math.cross(a, b);
+}
+
+/// 离 point 最近的曲面参数（牛顿法）。二维曲面直接解 S(u, v) = p；三维曲面解 S(u, v) + w (Sᵤ × Sᵥ) = p（点在法线上）
+pub fn searchNearestParameter2(surface: anytype, point: anytype, hint: [2]f64, trials: usize) ?[2]f64 {
+    const P = @TypeOf(point);
+    const dim = @typeInfo(P).vector.len;
+    if (dim == 2) {
+        const Ctx = struct {
+            s: @TypeOf(surface),
+            p: P,
+            pub fn eval(c: @This(), x: @Vector(2, f64)) base.NewtonStep(@Vector(2, f64)) {
+                return .{ .value = c.s.subs(x[0], x[1]) - c.p, .jacobian = .{ c.s.uder(x[0], x[1]), c.s.vder(x[0], x[1]) } };
+            }
+        };
+        const r = base.newton(@Vector(2, f64), Ctx{ .s = surface, .p = point }, hint, trials) catch return null;
+        return r;
+    }
+    const Ctx = struct {
+        s: @TypeOf(surface),
+        p: P,
+        pub fn eval(c: @This(), x: @Vector(3, f64)) base.NewtonStep(@Vector(3, f64)) {
+            const u = x[0];
+            const v = x[1];
+            const w = x[2];
+            const su = c.s.uder(u, v);
+            const sv = c.s.vder(u, v);
+            const suu = c.s.uuder(u, v);
+            const suv = c.s.uvder(u, v);
+            const svv = c.s.vvder(u, v);
+            const n = cross(su, sv);
+            return .{ .value = c.s.subs(u, v) - c.p + base.mulS(n, w), .jacobian = .{
+                su + base.mulS(cross(suu, sv) + cross(su, suv), w),
+                sv + base.mulS(cross(suv, sv) + cross(su, svv), w),
+                n,
+            } };
+        }
+    };
+    const r = base.newton(@Vector(3, f64), Ctx{ .s = surface, .p = point }, .{ hint[0], hint[1], 0 }, trials) catch return null;
+    return .{ r[0], r[1] };
+}
+
+/// S(u, v) = point 的参数（最小二乘的牛顿法；找到的点不在容差内就 null）
+pub fn searchParameter2(surface: anytype, point: anytype, hint: [2]f64, trials: usize) ?[2]f64 {
+    const Ctx = struct {
+        s: @TypeOf(surface),
+        p: @TypeOf(point),
+        pub fn eval(c: @This(), x: @Vector(2, f64)) base.NewtonStep(@Vector(2, f64)) {
+            const diff = c.s.subs(x[0], x[1]) - c.p;
+            const su = c.s.uder(x[0], x[1]);
+            const sv = c.s.vder(x[0], x[1]);
+            const uu = dot(su, su);
+            const uv = dot(su, sv);
+            const vv = dot(sv, sv);
+            return .{ .value = .{ dot(su, diff), dot(sv, diff) }, .jacobian = .{ .{ uu, uv }, .{ uv, vv } } };
+        }
+    };
+    const r = base.newton(@Vector(2, f64), Ctx{ .s = surface, .p = point }, hint, trials) catch return null;
+    return if (base.near(surface.subs(r[0], r[1]), point)) .{ r[0], r[1] } else null;
+}
+
+/// 三维曲面和曲线的交点参数 ((u, v), t)
+pub fn searchIntersectionParameter(surface: anytype, hint0: [2]f64, curve: anytype, hint1: f64, trials: usize) ?struct { [2]f64, f64 } {
+    const V3 = @Vector(3, f64);
+    const Ctx = struct {
+        s: @TypeOf(surface),
+        c: @TypeOf(curve),
+        pub fn eval(x: @This(), p: V3) base.NewtonStep(V3) {
+            return .{ .value = x.s.subs(p[0], p[1]) - x.c.subs(p[2]), .jacobian = .{ x.s.uder(p[0], p[1]), x.s.vder(p[0], p[1]), -x.c.der(p[2]) } };
+        }
+    };
+    const r = base.newton(V3, Ctx{ .s = surface, .c = curve }, .{ hint0[0], hint0[1], hint1 }, trials) catch return null;
+    if (!base.near(surface.subs(r[0], r[1]), curve.subs(r[2]))) return null;
+    return .{ .{ r[0], r[1] }, r[2] };
+}
+
+/// 曲面参数域的细分线（u 方向和 v 方向各一组，调用方 deinit）
+pub const Division2 = struct {
+    u: std.ArrayList(f64) = .empty,
+    v: std.ArrayList(f64) = .empty,
+
+    pub fn deinit(d: *Division2, gpa: Allocator) void {
+        d.u.deinit(gpa);
+        d.v.deinit(gpa);
+    }
+};
+
+/// 把参数域细分到每个格子里曲面离双线性插值不超过 tol；只在弯得厉害的方向加细（tol ≥ tolerance）
+pub fn parameterDivision2(gpa: Allocator, surface: anytype, r: [2][2]f64, tol: f64) Allocator.Error!Division2 {
+    std.debug.assert(tol >= base.tolerance);
+    var d: Division2 = .{};
+    errdefer d.deinit(gpa);
+    try d.u.appendSlice(gpa, &r[0]);
+    try d.v.appendSlice(gpa, &r[1]);
+    var trials: usize = 100;
+    var fu: std.ArrayList(bool) = .empty;
+    defer fu.deinit(gpa);
+    var fv: std.ArrayList(bool) = .empty;
+    defer fv.deinit(gpa);
+    var next: std.ArrayList(f64) = .empty;
+    defer next.deinit(gpa);
+    while (trials > 0) : (trials -= 1) {
+        try fu.resize(gpa, d.u.items.len - 1);
+        try fv.resize(gpa, d.v.items.len - 1);
+        @memset(fu.items, false);
+        @memset(fv.items, false);
+        const U = d.u.items;
+        const V = d.v.items;
+        for (0..U.len - 1) |i| for (0..V.len - 1) |j| {
+            if (fu.items[i] and fv.items[j]) continue;
+            const u = [2]f64{ U[i], U[i + 1] };
+            const v = [2]f64{ V[j], V[j + 1] };
+            const h = base.hash2(surface.subs((u[0] + u[1]) / 2, (v[0] + v[1]) / 2));
+            const p = 0.5 + (0.2 * h[0] - 0.1);
+            const q = 0.5 + (0.2 * h[1] - 0.1);
+            const p0 = surface.subs(u[0] * (1 - p) + u[1] * p, v[0] * (1 - q) + v[1] * q);
+            const p00 = surface.subs(u[0], v[0]);
+            const p01 = surface.subs(u[0], v[1]);
+            const p10 = surface.subs(u[1], v[0]);
+            const p11 = surface.subs(u[1], v[1]);
+            const pt = base.mulS(p00, (1 - p) * (1 - q)) + base.mulS(p01, (1 - p) * q) + base.mulS(p10, p * (1 - q)) + base.mulS(p11, p * q);
+            if (base.dist2(p0, pt) <= tol * tol) continue;
+            const delu = @sqrt(base.dist2(base.mulS(p00 + p01, 0.5), p0)) + @sqrt(base.dist2(base.mulS(p10 + p11, 0.5), p0));
+            const delv = @sqrt(base.dist2(base.mulS(p00 + p10, 0.5), p0)) + @sqrt(base.dist2(base.mulS(p01 + p11, 0.5), p0));
+            if (delu > delv * 2) {
+                fu.items[i] = true;
+            } else if (delv > delu * 2) {
+                fv.items[j] = true;
+            } else {
+                fu.items[i] = true;
+                fv.items[j] = true;
+            }
+        };
+        const changed_u = try refine(gpa, &d.u, fu.items, &next);
+        const changed_v = try refine(gpa, &d.v, fv.items, &next);
+        if (!changed_u and !changed_v) break;
+    }
+    return d;
+}
+
+/// 按标记在区间中点插入分点；有插入返回 true
+fn refine(gpa: Allocator, div: *std.ArrayList(f64), flags: []const bool, tmp: *std.ArrayList(f64)) Allocator.Error!bool {
+    tmp.clearRetainingCapacity();
+    try tmp.append(gpa, div.items[0]);
+    var changed = false;
+    for (flags, 0..) |f, i| {
+        if (f) {
+            try tmp.append(gpa, (div.items[i] + div.items[i + 1]) / 2);
+            changed = true;
+        }
+        try tmp.append(gpa, div.items[i + 1]);
+    }
+    if (changed) std.mem.swap(std.ArrayList(f64), div, tmp);
+    return changed;
+}
+
 /// 自适应细分的结果：参数和对应的点（调用方 deinit）
 pub fn Division(comptime P: type) type {
     return struct {
