@@ -3,6 +3,7 @@ const std = @import("std");
 const platform = @import("platform");
 const gpu = @import("gpu").vulkan;
 const gfx2d = @import("ui").gfx2d;
+const render = @import("render");
 
 /// 窗口独占的 GPU 对象
 pub const Graphics = struct {
@@ -11,6 +12,10 @@ pub const Graphics = struct {
     frames: gpu.FrameLoop = undefined,
     renderer: gfx2d.Renderer = undefined,
     bitmaps: gfx2d.BitmapCache = undefined,
+    /// 三维渲染服务（应用的 Ctx 有 render 字段时交给它）
+    scene3d: render.HostService = undefined,
+    /// 每次打开加一：插件看到变了就重新上传网格
+    generation: u32 = 0,
     active: bool = false,
     repeat_present: bool = false,
     previous_errors: u32 = 0,
@@ -23,6 +28,9 @@ pub const Graphics = struct {
         self.frames = try gpu.FrameLoop.init(&self.dev);
         errdefer self.frames.deinit(&self.dev);
         self.renderer = try gfx2d.Renderer.init(&self.dev, .{ .color_format = self.sc.format });
+        errdefer self.renderer.deinit(&self.dev);
+        self.generation += 1;
+        self.scene3d = try render.HostService.init(&self.dev, &self.frames, self.generation);
         self.bitmaps = .init(gpa, &self.dev);
         // 静止页复用画布，切页后的过期贴图在下一次绘制按 GPU 时间线回收。
         self.bitmaps.idle_frames = 1;
@@ -34,6 +42,7 @@ pub const Graphics = struct {
         if (!self.active) return;
         self.dev.waitIdle();
         self.bitmaps.deinit();
+        self.scene3d.deinit();
         self.renderer.deinit(&self.dev);
         self.frames.deinit(&self.dev);
         self.sc.deinit(&self.dev);

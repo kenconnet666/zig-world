@@ -676,6 +676,11 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             ctx.window_action = null;
             ctx.window_fullscreen = status.fullscreen;
             ctx.fullscreen_request = null;
+            // 三维渲染服务：这一帧重新登记场景（显卡对象归还了就没有）
+            if (@hasField(Ui.Ctx, "render")) {
+                if (graphics.active) graphics.scene3d.beginFrame();
+                ctx.render = if (graphics.active) graphics.scene3d.service() else null;
+            }
             if (reloader) |*r| {
                 r.update(&ctx);
                 hotStatus(&u, &ctx, options.title, r.host.current != null, r.banner.items);
@@ -763,6 +768,8 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                 // 图像重新取得后仍保留上次的内容。只转换到 end 所需的布局，不清屏、不上传、不执行绘制。
                 gpu.imageBarrier(dev, f.cmd, f.image, .present_src_khr, .color_attachment_optimal, .{ .color_attachment_output = true }, .{}, .{ .color_attachment_output = true }, .{ .color_attachment_write = true });
             } else {
+                // 应用这一帧登记的三维场景先画进各自的离屏图（二维绘制里当贴图采样）
+                graphics.scene3d.renderAll(&f);
                 const bg = palette.get(.background);
                 f.beginRendering(gfx2d.Color.srgb(@intCast(bg >> 24), @intCast((bg >> 16) & 0xFF), @intCast((bg >> 8) & 0xFF), 1).premultiplied());
                 try graphics.renderer.drawCanvas(dev, frames, &f, &canvas);
