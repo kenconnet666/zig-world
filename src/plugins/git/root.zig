@@ -32,7 +32,7 @@ pub const Config = struct {
 pub var wake: ?*const fn () void = null;
 
 /// 请求的种类（放在 tag 的高 8 位）
-const Job = enum(u8) { status, refs, log, show, action, head, base, diff, last_message };
+const Job = enum(u8) { status, refs, log, show, action, head, base, diff, last_message, patch, compare };
 
 /// 日志最多取多少个提交（自己定的：IDEA 也是分批取；够看最近的历史，再多以后做翻页）
 const log_limit = "2000";
@@ -97,6 +97,15 @@ pub const State = struct {
     /// 提交详情里改动的文件按目录排成的树（在 detail_arena 里）和它的展开 / 选中状态
     detail_tree: []const FileNode = &.{},
     detail_tree_state: kit.TreeState = .{},
+    /// “与本地比较”：哪个提交（在 compare_buf 里）、和工作区不同的文件排成的树（在 compare_arena 里）和它的状态；开着时详情面板显示它
+    compare_buf: [64]u8 = undefined,
+    compare: ?[]const u8 = null,
+    compare_arena: std.heap.ArenaAllocator,
+    compare_tree: []const FileNode = &.{},
+    compare_count: usize = 0,
+    compare_state: kit.TreeState = .{},
+    /// 要放进剪贴板的文字（复制为补丁：后台取回来以后，下一次画日志时放）
+    clip: std.ArrayList(u8) = .empty,
 
     /// 先问再做的操作：命令参数里的 "{}" 换成填的文字
     const Asked = struct { ticket: kit.confirmer.Ticket, label: []const u8, commands: []const []const []const u8 };
@@ -130,6 +139,45 @@ pub const State = struct {
         s.ask(.refs, &repo.refs_args);
         s.ask(.log, &.{ "log", "--all", "--date-order", "-n", log_limit, repo.log_format, repo.date_format });
         s.last_status = std.Io.Clock.awake.now(io());
+    }
+
+    /// 看一个文件在某个提交和工作区之间的差异（与本地比较）
+    fn openCompareDiff(s: *State, hash: []const u8, path: []const u8) void {
+        _ = s.diff_arena.reset(.retain_capacity);
+        const a = s.diff_arena.allocator();
+        s.diff_path = a.dupe(u8, path) catch return;
+        s.diff_from = a.print("{s} → 工作区", .{hash[0..@min(hash.len, 8)]}) catch "";
+        s.diff = null;
+        s.diff_open = true;
+        s.ask(.diff, &.{ "diff", hash, "--", s.diff_path });
+    }
+
+    /// 开始“与本地比较”：取这个提交和工作区不同的文件
+    fn startCompare(s: *State, hash: []const u8) void {
+        const n = @min(hash.len, s.compare_buf.len);
+        @memcpy(s.compare_buf[0..n], hash[0..n]);
+        s.compare = s.compare_buf[0..n];
+        s.compare_tree = &.{};
+        s.compare_count = 0;
+        s.diff_open = false;
+        s.reg.reveal = "git.log";
+        s.ask(.compare, &.{ "diff", "--name-status", s.compare.? });
+    }
+
+    /// hash 在当前分支上（从 HEAD 顺着父提交走得到，按取回来的日志算）
+    fn onCurrentBranch(s: *const State, a: std.mem.Allocator, hash: []const u8) bool {
+        var index: std.StringHashMapUnmanaged(usize) = .empty;
+        for (s.log, 0..) |c, i| index.put(a, c.hash, i) catch return false;
+        var stack: std.ArrayList([]const u8) = .empty;
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        stack.append(a, s.head) catch return false;
+        while (stack.pop()) |h| {
+            if (std.mem.eql(u8, h, hash)) return true;
+            if ((seen.getOrPut(a, h) catch return false).found_existing) continue;
+            const i = index.get(h) orelse continue;
+            for (s.log[i].parents) |p| stack.append(a, p) catch return false;
+        }
+        return false;
     }
 
     /// 看一个文件的差异：hash 是提交（和它的第一个父提交比），null 是工作区和 HEAD 比（没跟踪的新文件整篇算新增）
@@ -351,7 +399,25 @@ pub const State = struct {
                 s.detail_tree = if (s.detail) |d| fileTree(a, d.files) else &.{};
                 s.detail_tree_state.expanded.clear(s.gpa);
                 s.detail_tree_state.selected.clear(s.gpa);
-                expandDirs(s, s.detail_tree);
+                expandDirsIn(s.gpa, &s.detail_tree_state, s.detail_tree);
+            },
+            .patch => {
+                s.notice.clearRetainingCapacity();
+                s.notice_error = !r.ok;
+                if (r.ok) {
+                    s.clip.clearRetainingCapacity();
+                    s.clip.appendSlice(s.gpa, r.out) catch {};
+                    s.notice.appendSlice(s.gpa, "补丁已复制到剪贴板") catch {};
+                } else s.notice.appendSlice(s.gpa, std.mem.trim(u8, r.err, " \r\n")) catch {};
+            },
+            .compare => if (r.ok and s.compare != null) {
+                _ = s.compare_arena.reset(.retain_capacity);
+                const a = s.compare_arena.allocator();
+                const files = repo.parseNameStatus(a, a.dupe(u8, r.out) catch return) catch return;
+                s.compare_count = files.len;
+                s.compare_tree = fileTree(a, files);
+                s.compare_state.expanded.clear(s.gpa);
+                expandDirsIn(s.gpa, &s.compare_state, s.compare_tree);
             },
             // 勾上“修正”时取上一次提交的说明填进来（说明空着的时候）
             .last_message => if (r.ok and s.amend and std.mem.trim(u8, s.message.items, " \r\n\t").len == 0) {
@@ -451,6 +517,8 @@ pub const State = struct {
         // 没推送的 HEAD 才能撤销（推送了的改历史要强推，同 IDEA 不给）
         const unpushed = s.status.upstream == null or s.status.ahead > 0;
         if (m.item("复制修订号", .{ .icon = &L.copy })) g.core.copyText(c.hash);
+        if (m.item("复制为补丁", .{ .icon = &L.file_diff, .description = "git format-patch 的内容放进剪贴板" })) s.ask(.patch, &.{ "format-patch", "-1", "--stdout", c.hash });
+        if (m.item("与本地比较", .{ .icon = &L.git_compare, .description = "这个提交和工作区不同的文件" })) s.startCompare(c.hash);
         m.separator();
         if (m.item("优选", .{ .icon = &L.cherry, .description = "把这个提交的改动应用到当前分支" })) s.startAction("优选", &.{&.{ "cherry-pick", c.hash }});
         if (m.item("签出修订", .{ .icon = &L.git_commit_horizontal })) s.startAction("签出修订", &.{&.{ "switch", "--detach", c.hash }});
@@ -470,6 +538,10 @@ pub const State = struct {
             s.startAction("撤销提交", &.{&.{ "reset", "--soft", "HEAD~1" }});
             s.reg.reveal = "git.commit";
         }
+        // 删除：只有当前分支上的、不是合并的提交（rebase --onto 父提交 它，把它后面的提交接到它的父提交上）
+        const droppable = c.parents.len == 1 and s.onCurrentBranch(g.core.arena(), c.hash);
+        if (m.item("删除提交…", .{ .icon = &L.trash, .tone = .danger, .disabled = !droppable, .description = "只能删当前分支上不是合并的提交" }))
+            s.askThen(.{ .title = "删除这个提交？", .description = g.core.fmt("从当前分支的历史里去掉 {s}（{s}），它后面的提交会重新应用。工作区要干净；已经推送的删了以后要强推。", .{ c.hash[0..@min(c.hash.len, 8)], c.subject }), .tone = .danger, .confirm_text = "删除" }, "删除提交", &.{&.{ "rebase", "--onto", g.core.fmt("{s}^", .{c.hash}), c.hash }});
         if (m.item("编辑提交消息…", .{ .icon = &L.pencil, .disabled = !is_head }))
             s.askThen(.{ .title = "编辑提交消息", .description = if (unpushed) null else "这个提交已经推送，改了以后要强推。", .confirm_text = "确定", .reason = .{ .label = "提交消息", .required = true, .initial = s.messageOf(c) } }, "编辑提交消息", &.{&.{ "commit", "--amend", "--only", "-m", "{}" }});
         m.separator();
@@ -573,6 +645,19 @@ pub const State = struct {
                 const bar = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .padding = .{ .x = .sm, .y = .xxs }, .shrink = .off } });
                 defer bar.end();
                 _ = g.textField("过滤提交", &s.filter, .{ .placeholder = "文本或哈希", .size = .sm, .clearable = true, .layout = .{ .grow = .on } });
+                // 上一个操作的结果（右键菜单做的优选、变基……失败了在这里看得到）
+                const busy = s.action_queue.items.len > 0 or s.pending.contains(.action);
+                if (busy) {
+                    _ = g.text(g.core.fmt("{s}……", .{s.action_name}), .{ .size = .xs, .tone = .muted, .layout = .{ .shrink = .off } });
+                } else if (s.notice.items.len > 0) {
+                    const first = s.notice.items[0 .. std.mem.findScalar(u8, s.notice.items, '\n') orelse s.notice.items.len];
+                    const t = g.text(first, .{ .size = .xs, .tone = if (s.notice_error) .danger else .muted, .truncate = true, .layout = .{ .min_width = .none }, .raw = .{ .max_width_px = 320 } });
+                    if (std.mem.findScalar(u8, s.notice.items, '\n') != null) g.tooltip(t, s.notice.items, .{});
+                }
+                if (s.clip.items.len > 0) {
+                    g.core.copyText(s.clip.items);
+                    s.clip.clearRetainingCapacity();
+                }
                 const r = g.iconButton("刷新", &kit.lucide.refresh_cw, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
                 g.tooltip(r, "刷新", .{});
                 if (r.clicked) s.refresh();
@@ -727,6 +812,7 @@ pub const State = struct {
             defer col.end();
             return s.drawDiff(g);
         }
+        if (s.compare) |hash| return s.drawCompare(g, hash);
         const d = s.detail orelse {
             _ = g.text("选择要查看改动的提交", .{ .tone = .muted, .size = .sm, .layout = .{ .padding = .{ .x = .md, .y = .sm } } });
             return;
@@ -749,6 +835,28 @@ pub const State = struct {
         _ = g.text(d.message, .{ .size = .sm, .text = .{ .selectable = .on } });
         _ = g.text(g.core.fmt("{s}  {s}", .{ d.author, d.date }), .{ .size = .xs, .tone = .muted });
         _ = g.text(d.hash, .{ .size = .xs, .tone = .muted, .mono = true, .text = .{ .selectable = .on } });
+    }
+
+    /// 与本地比较：上面一行是哪个提交和关闭，下面是和工作区不同的文件树（点文件看这个提交到工作区的差异）
+    fn drawCompare(s: *State, g: *kit.Gui, hash: []const u8) void {
+        {
+            const head = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .padding = .{ .left = .md, .right = .xs, .top = .xs } } });
+            defer head.end();
+            const label = if (s.pending.contains(.compare)) g.core.fmt("{s} 与本地比较：正在取…", .{hash[0..@min(hash.len, 8)]}) else g.core.fmt("{s} 与本地比较：{d} 个文件不同", .{ hash[0..@min(hash.len, 8)], s.compare_count });
+            _ = g.text(label, .{ .size = .xs, .tone = .muted, .weight = .medium, .truncate = true, .layout = .{ .grow = .on, .min_width = .none } });
+            const close = g.iconButton("关闭比较", &kit.lucide.x, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
+            g.tooltip(close, "回到提交详情", .{});
+            if (close.clicked) s.compare = null;
+        }
+        var t = g.tree(FileNode, Files, "和工作区不同的文件", s.compare_tree, &s.compare_state, .{ .selection = .single, .guides = true, .indent = 1, .layout = .{ .grow = .on, .min_height = .none } });
+        while (t.next()) |row| {
+            defer row.end();
+            const n = row.node;
+            _ = g.text(n.label, .{ .size = .sm, .truncate = true, .tone = if (n.dir) .inherit else textTone(n.change.status) });
+            if (n.dir) _ = g.text(g.core.fmt("{d} 个文件", .{n.files}), .{ .size = .xs, .tone = .muted, .layout = .{ .shrink = .off, .padding = .{ .left = .sm } } });
+        }
+        t.end();
+        if (t.picked) |n| if (!n.dir) s.openCompareDiff(hash, n.change.path);
     }
 
     /// 差异预览：返回、文件名、打开文件；下面是去掉前缀的差异（新增的行绿底、删除的红底，按扩展名高亮）
@@ -980,10 +1088,11 @@ fn treeLevel(a: std.mem.Allocator, items: []const repo.Change, off: usize) ![]co
     return dirs.items;
 }
 
-fn expandDirs(s: *State, nodes: []const FileNode) void {
+/// 树里的目录都展开
+fn expandDirsIn(gpa: std.mem.Allocator, state: *kit.TreeState, nodes: []const FileNode) void {
     for (nodes) |n| if (n.dir) {
-        s.detail_tree_state.expanded.put(s.gpa, n.key);
-        expandDirs(s, n.children orelse &.{});
+        state.expanded.put(gpa, n.key);
+        expandDirsIn(gpa, state, n.children orelse &.{});
     };
 }
 
@@ -1025,6 +1134,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .action_arena = .init(gpa),
         .diff_arena = .init(gpa),
         .asked_arena = .init(gpa),
+        .compare_arena = .init(gpa),
     };
     self.refresh();
     const reg = self.reg;
@@ -1069,6 +1179,9 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     self.confirms.deinit(self.gpa);
     self.asked_arena.deinit();
     self.detail_tree_state.deinit(self.gpa);
+    self.compare_arena.deinit();
+    self.compare_state.deinit(self.gpa);
+    self.clip.deinit(self.gpa);
 }
 
 test {

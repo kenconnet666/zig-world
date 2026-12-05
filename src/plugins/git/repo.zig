@@ -247,8 +247,14 @@ pub fn parseShow(a: Allocator, out: []const u8) !Detail {
         .date = f.next() orelse "",
         .message = std.mem.trimEnd(u8, f.next() orelse "", "\r\n "),
     };
+    d.files = try parseNameStatus(a, out[rs + 1 ..]);
+    return d;
+}
+
+/// `--name-status` 的输出：一行一个文件，“状态\t路径”，改名、复制是“状态\t原路径\t新路径”（`git diff --name-status <提交>` 也是）
+pub fn parseNameStatus(a: Allocator, out: []const u8) ![]const Change {
     var files: std.ArrayList(Change) = .empty;
-    var lines = std.mem.splitScalar(u8, out[rs + 1 ..], '\n');
+    var lines = std.mem.splitScalar(u8, out, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (line.len < 2) continue;
@@ -259,8 +265,7 @@ pub fn parseShow(a: Allocator, out: []const u8) !Detail {
             try files.append(a, .{ .status = st[0], .path = second, .from = first });
         } else try files.append(a, .{ .status = st[0], .path = first });
     }
-    d.files = files.items;
-    return d;
+    return files.items;
 }
 
 // ───────────── 差异：git show <哈希> -- <文件>、git diff HEAD -- <文件> ─────────────
