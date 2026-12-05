@@ -1,0 +1,104 @@
+# cad：B-rep 内核（truck 移植）
+
+机械设计的几何内核：精确的曲线曲面（B 样条 / NURBS / 解析几何）、边界表示的拓扑（点、边、环、面、壳、实体）、建模（拉伸、旋转、扫掠）、
+布尔和倒圆角、网格化（给显示、物理、导航用）、STEP 读写。总体规划见 [mech.md](mech.md) 的 M2；用户 2026-12-05 定：**移植 truck 做 B-rep**（“按 truck 来”）、
+在当前会话里直接做。
+
+## 1. 参考
+
+| 项目 | 许可 | 用法 | 本机 |
+|---|---|---|---|
+| truck（ricosjp） | Apache-2.0 | **移植**：base、geotrait、geometry、topology、modeling、shapeops、meshalgo、polymesh、stepio；上游 `94a2088` | `C:\code\refs\truck`，对照副本 `third_party/truck` |
+| spade | Apache-2.0 / MIT | **移植**约束 Delaunay 三角化（truck 的曲面网格化用它） | `C:\code\refs\spade`（1.9 万行） |
+| ruststep | Apache-2.0 | STEP（ISO 10303-21）解析，**移植**用到的部分（truck-stepio 依赖它） | `C:\code\refs\ruststep`（3.3 万行） |
+| vcad | Apache-2.0 | 参考 / 可移植：**持久拓扑命名**（`vcad-kernel-naming`：面按生成操作命名，布尔后继承、分裂加序号，边按相邻两面命名，解析失败明确报“丢了 / 有歧义”）、特征、约束、STEP | `C:\code\refs\vcad` |
+| curvo | MIT | 参考：NURBS 的插值、拟合、求交、偏移、布尔（曲线） | `C:\code\refs\curvo` |
+| verb、tinynurbs、NURBS-Python | MIT、BSD-3、MIT | 参考：NURBS 教科书算法（The NURBS Book 的 A2.x～A5.x）的三种写法，核对边界情况 | `C:\code\refs\verb` 等 |
+| brepkit | **AGPL** | 只看思路（不抄代码）：Rust 的句柄（arena）拓扑、带容差的校验、布尔的工程细节 | `C:\code\refs\brepkit` |
+| OCCT（TKBO、TKFillet、TKMesh、TKGeomAlgo） | **LGPL** | 只看思路：工业级布尔、倒圆角、网格化怎么处理退化和容差 | `C:\code\refs\OCCT`（稀疏检出） |
+
+## 2. truck 的结构和规模
+
+| crate | 内容 | 源码 | 测试 |
+|---|---|---|---|
+| base | 容差（`TOLERANCE = 1e-6`，`near` / `near2`）、导数数组（`CurveDers` / `SurfaceDers`）、牛顿法、包围盒、cgmath 扩展 | 2.8 千行 | 18 |
+| geotrait | 曲线 / 曲面的 trait（`ParametricCurve`、`BoundedCurve`、`ParametricSurface3D`、`SearchParameter`、`SearchNearestParameter`、`ParameterDivision1D/2D`、`Cut`、`Concat`、`Invertible`、`Transformed`）和通用算法（预搜索 + 牛顿、自适应细分） | 1.8 千行 | 7 |
+| geometry | 节点向量、B 样条 / NURBS 曲线曲面；解析几何（直线、圆、平面、球、环面、抛物线、双曲线）；装饰器（变换、旋转体、拉伸体、参数曲线、求交曲线、同伦面、偏移、倒圆角的滚球面） | 1.6 万行 | 52 |
+| topology | 点、边、环、面、壳、实体；壳的条件（连通、封闭、定向、流形）；压缩成可序列化的形式 | 5.1 千行 | 8 |
+| modeling | 建模：点、线、圆弧、贝塞尔、同伦、平移扫掠、旋转扫掠、贴面；基本体；`Curve` / `Surface` 枚举 | 2.8 千行 | 25 |
+| shapeops | 布尔（求交线 → 切环 → 分面 → 按内外拼）、倒圆角、修复 | 6 千行 | 33 |
+| meshalgo | 曲面网格化（参数域细分 + 约束 Delaunay）、法线、合并、分析 | 4.8 千行 | 42 |
+| polymesh | 多边形网格类型、OBJ / STL | 2.1 千行 | 13 |
+| stepio | STEP 读写 | 1.1 万行 | — |
+
+另有约 365 个文档示例（多数是可以直接当测试的小例子）。
+
+## 3. 移植方式（自己定的，2026-12-05）
+
+**不照搬 Rust 的写法，按本仓库的约定重写**（docs/conventions.md），对照 truck 的算法和测试。
+
+### 3.1 位置和依赖
+
+新包 `src/cad/`（L3，依赖 core；`physics` 要网格时反过来用 cad 的网格化结果，不让 cad 依赖它），构建脚本加 `cad` 库和 `test-cad`。
+
+```
+src/cad/
+  root.zig
+  geom/       曲线曲面：base（容差、导数、牛顿、参数范围）、knot、bspline_curve、bspline_surface、nurbs（曲线和曲面）、
+              specified（解析几何）、algo（搜参数、细分）、decorator 各件、curve / surface（建模用的联合）
+  topo/       拓扑：store（句柄池）、wire、shell（条件检查）、solid、compress
+  model/      建模：builder、sweep、primitive
+  ops/        布尔、倒圆角、修复
+  mesh/       网格化：cdt（spade 移植）、tessellate、filter
+  io/         STEP
+```
+
+### 3.2 trait → 编译期鸭子类型
+
+- Rust 的泛型 + trait 换成 `anytype` 参数和编译期检查：曲线是**有 `subs` / `der` / `der2` / `derN` / `range` 方法的任何类型**，
+  曲面同理（`subs(u, v)`、`uder`、`vder`、`uuder`、`uvder`、`vvder`、`derMn`）。trait 的默认方法（`ders`、`front`、`back`、`normal`……）
+  写成 `geom/base.zig` 里的自由函数，类型自己有同名的 `pub fn` 时用它的（`@hasDecl`），没有走默认实现——没有虚调用。
+- truck 为 `&C`、`Box<C>` 重复实现 trait 的样板全部不要：Zig 的方法调用自动解引用。
+- 点和向量都是 `core.math` 的 `@Vector`（`Vec2d` / `Vec3d`，NURBS 的齐次坐标 `Vec4d`），`BSplineCurve(P)` 对 P 泛型：
+  加减、数乘、`dot`、`lerp` 对三种维度都通用（`core.math.vec` 的函数本来就是泛型的）。cgmath 的 Point / Vector 之分不要。
+- 枚举（`Curve`：直线 / B 样条 / NURBS / 求交曲线；`Surface`：平面 / B 样条 / NURBS / 旋转体……）换成 `union(enum)`，方法用
+  `switch (self) { inline else => |c| c.subs(t) }` 分派；递归的成员（求交曲线里有曲面）用指针。
+
+### 3.3 内存
+
+- 几何对象自己持有切片（节点、控制点），`deinit(gpa)` / `clone(gpa)` 显式；**求值不分配**：基函数算在栈上的定长数组里
+  （`max_degree = 31`，超过报 `error.TooLargeDegree`；truck 是 32 个以内栈上、以上堆上，CAD 里次数超过 9 的几乎没有）。
+- 求值类函数（`subs`、`der`、搜参数）不返回错误；会失败的构造和修改返回 Zig 错误（truck 的 `try_xxx` / `xxx` 两套只留一套：调用方 `catch unreachable` 就是 panic 版）。
+
+### 3.4 拓扑：句柄池代替引用计数
+
+truck 的拓扑是 `Arc<Mutex<几何>>`（点、边、面共享几何，按指针当身份，引用计数回收）。换成：
+
+- `topo.Store(P, C, S)`：点、边、面各一个 `core.mem.Pool`（代数句柄，过期句柄查不到）。点存坐标，边存两端点的句柄和曲线，面存边界环、曲面和朝向。
+  几何类型是参数（测试用 `void`，同 truck 的 `()`；建模用 `Vec3d` / `geom.Curve` / `geom.Surface`）。
+- **有向边**是值：`Edge = struct { id: EdgeId, reversed: bool }`（truck 的 `Edge` 克隆后共享同一个 Arc，`inverse()` 只翻朝向，语义一样）。
+  环是有向边的列表，壳是有向面的列表，实体是壳的列表；这三个是普通的值（带列表），不进池。
+- 回收：一次建模（特征树重建一遍）用一个 Store；布尔这类操作的中间产物留在里面，结束时 `retain(根)` 标记从结果可达的、删掉其余的
+  （代替引用计数，也是特征树重建的自然边界）。
+- 并发：网格化只读 Store，可以多线程；修改只在一个线程上（truck 的 Mutex 不需要）。
+
+### 3.5 比 truck 做好的地方（移植时顺手改）
+
+- `KnotVec.floor` 线性倒查、`multiplicity` 每次扫全表：改成二分查找、按区间算。
+- 布尔、倒圆角记**来源**（结果的每个面来自哪个输入面、是否被切分），给特征树的持久命名用（vcad 的做法，M3 做命名本身）。
+- truck 的 proptest 随机测试改成固定种子的伪随机循环（可复现，次数和 truck 默认一样多）。
+- 序列化走 `core.data` 的 jsonc（truck 是 serde JSON），格式跟特征树文档一致。
+
+## 4. 顺序和验收
+
+| 步 | 内容 | 验收 |
+|---|---|---|
+| a | base、节点向量、B 样条曲线曲面、NURBS、解析几何、搜参数和细分 | geometry 的 nurbs / specifieds 测试和文档示例 |
+| b | 装饰器（变换、旋转体、拉伸体、参数曲线、求交曲线、同伦）、`Curve` / `Surface` 联合 | geometry 余下的测试 |
+| c | 拓扑 Store、环、壳的条件、实体、压缩 | topology 的测试 |
+| d | 建模 builder、基本体 | modeling 的测试（立方体、圆柱、扫掠体的面数、封闭性、体积） |
+| e | 约束 Delaunay（spade）、曲面网格化、法线、输出 `core.math` 的三角网格 | meshalgo 的测试；IDE 里看网格化的立方体 / 圆柱 / 环面 |
+| f | 布尔、倒圆角、修复 | shapeops 的测试；布尔和倒圆角的回归模型 |
+| g | STEP 读写（ruststep 用到的部分） | 读 truck 自带的 STEP 样例、写出再读回 |
+
+进度记在这里（每步完成时写数字：测试数、耗时）。

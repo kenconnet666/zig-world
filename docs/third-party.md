@@ -38,6 +38,10 @@
 | JoltPhysics | 物理 | C++ | **已移植成 Zig**（`src/physics`，用户 2026-11-30 定；上游 `56d45090`）；上游源码留在 `third_party/jolt` 作对照、不再编译，移植时用的 C++ 对照层已删（见其 UPSTREAM.md） | Z1、物理移植 | `C:\code\JoltPhysics`（`stride` 分支，Jolt 本体 8.8 万行；`StrideNative` 可参考） |
 | Manifold | 网格布尔运算 | C++ | **已移植成 Zig**（`src/physics/csg`，用户 2026-11-30 定：不搬 C++，也不照搬，按我们的需要取舍；和 Jolt 一样做性能优化和对照测试）；v3.5.2 源码留在 `third_party/manifold` 作对照、不再编译，移植时用的 C++ 对照层已删（见其 UPSTREAM.md），方案见 design/physics/csg.md | 物理移植完之后（自己定的顺序） | `C:\code\refs\manifold` |
 | recastnavigation | 导航（Recast 建导航网格、Detour 寻路、DetourCrowd 群体、DetourTileCache 动态障碍） | C++ | **已移植成 Zig**（`src/physics/navigation`，用户 2026-11-30 定：找完善的参考库移植，适配我们自己、不照抄）；四个库 46 个文件约 86 万字节，加 RecastDemo 里的 FastLZ；上游源码留在 `third_party/recastnavigation` 作对照、不再编译，移植时用的 C++ 对照层已删（见其 UPSTREAM.md）。自己定的：选它是因为 Unity、Unreal、Godot 都用它，是事实标准；Rust 的 oxidized_navigation 对照看另一种写法（ECS 里按瓦片异步生成） | Manifold 之后（自己定的顺序） | `C:\code\refs\recastnavigation`（`9f4ce64`）、`C:\code\refs\oxidized_navigation` |
+| truck | B-rep 内核（NURBS 几何、拓扑、建模、布尔、倒圆角、网格化、STEP） | Rust | **移植成 Zig**（`src/cad`，用户 2026-12-05 定）；`94a2088` 的移植范围内的 crate 进 `third_party/truck` 作对照（见其 UPSTREAM.md），方案见 [design/cad.md](design/cad.md) | Z14 M2 | `C:\code\refs\truck` |
+| spade、ruststep | 约束 Delaunay 三角化、STEP 解析（truck 的依赖） | Rust | 移植用到的部分（Apache-2.0 / MIT），用到时进 `third_party` | Z14 M2 | `C:\code\refs\spade`、`C:\code\refs\ruststep` |
+| vcad、curvo、verb、tinynurbs、NURBS-Python | CAD 内核 / NURBS 库 | Rust、Haxe、C++、Python | 参考（Apache-2.0 / MIT / BSD）：vcad 的持久拓扑命名、其余核对 NURBS 算法 | Z14 | `C:\code\refs\` 下同名 |
+| brepkit、OCCT | B-rep 内核 | Rust、C++ | **只看思路不抄代码**（AGPL、LGPL） | Z14 | `C:\code\refs\brepkit`、`C:\code\refs\OCCT`（稀疏） |
 | tinybvh | BVH | C++ | 核心移植成 Zig（用户定；仓库 14.8 万行多半是演示和测试，只移核心） | 三维阶段 | `C:\code\refs\tinybvh` |
 
 不需要第三方的：PNG / zlib 用标准库的 `std.compress.flate` 加自己的解码；JSON / jsonc、ECS、热重载、Win32 绑定、UIA、显存分配器都自己写。
