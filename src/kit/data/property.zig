@@ -605,7 +605,15 @@ fn typeOf(comptime F: type, comptime meta: anytype) Type {
                 if (metaOr(meta, "color", bool, false)) return .{ .color = .{ .alpha = arr.len == 4, .space = if (metaOr(meta, "linear", bool, false)) .linear else .srgb } };
                 return .{ .vector = .{ .size = arr.len, .unit = num.unit, .step = num.step } };
             },
-            .pointer => if (F == []const u8) return .string else @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
+            .pointer => |p| {
+                if (F == []const u8) return .string;
+                // 别的切片（[]const [4]f64 这类）是列表
+                if (p.size == .slice and p.attrs.@"const") {
+                    const item = typeOf(p.child, .{});
+                    return .{ .list = .{ .item = &item } };
+                }
+                @compileError("属性面板不支持字段类型 " ++ @typeName(F));
+            },
             .@"struct" => {
                 if (F == std.ArrayList(u8)) return .string;
                 if (isArrayList(F)) {
@@ -628,7 +636,13 @@ pub fn toValue(a: Allocator, v: anytype) Allocator.Error!Value {
         .float => return .{ .number = @floatCast(v) },
         .@"enum" => return .{ .string = @tagName(v) },
         .optional => return if (v) |x| try toValue(a, x) else .null,
-        .pointer => if (F == []const u8) return .{ .string = v } else @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
+        .pointer => |p| {
+            if (F == []const u8) return .{ .string = v };
+            if (p.size != .slice) @compileError("属性面板不支持字段类型 " ++ @typeName(F));
+            const out = try a.alloc(Value, v.len);
+            for (v, out) |x, *y| y.* = try toValue(a, x);
+            return .{ .list = out };
+        },
         .array => {
             const out = try a.alloc(Value, v.len);
             for (v, out) |x, *y| y.* = try toValue(a, x);
@@ -649,8 +663,9 @@ pub fn toValue(a: Allocator, v: anytype) Allocator.Error!Value {
     }
 }
 
-/// Value 写回 T（ptr 是 *T）：文字和列表用 gpa 改长度；类型对不上、absent / mixed 的地方不动
-pub fn store(gpa: Allocator, ptr: anytype, v: Value) Allocator.Error!void {
+/// Value 写回 T（ptr 是 *T）：文字和 ArrayList 用 gpa 改长度；`[]const T` 切片换成在 a 里新分配的（同 []const u8 的字符串：
+/// 指向修改用的临时内存，适合改完马上用掉的副本）；类型对不上、absent / mixed 的地方不动
+pub fn store(gpa: Allocator, a: Allocator, ptr: anytype, v: Value) Allocator.Error!void {
     const F = @typeInfo(@TypeOf(ptr)).pointer.child;
     switch (@typeInfo(F)) {
         .bool => if (v == .bool) {
@@ -670,15 +685,23 @@ pub fn store(gpa: Allocator, ptr: anytype, v: Value) Allocator.Error!void {
             .absent, .mixed => {},
             else => {
                 if (ptr.* == null) ptr.* = initial(o.child);
-                try store(gpa, &ptr.*.?, v);
+                try store(gpa, a, &ptr.*.?, v);
             },
         },
         .array => if (v == .list) {
-            for (ptr, 0..) |*x, i| try store(gpa, x, v.at(i));
+            for (ptr, 0..) |*x, i| try store(gpa, a, x, v.at(i));
         },
         // 不复制：指向 v 里的字符串（修改常在帧 arena 里），要活得更久的用 std.ArrayList(u8)
-        .pointer => if (F == []const u8) {
+        .pointer => |p| if (F == []const u8) {
             if (v == .string) ptr.* = v.string;
+        } else if (p.size == .slice) {
+            if (v != .list) return;
+            const out = try a.alloc(p.child, v.list.len);
+            for (out, 0..) |*x, i| {
+                x.* = if (i < ptr.len) ptr.*[i] else initial(p.child);
+                try store(gpa, a, x, v.list[i]);
+            }
+            ptr.* = out;
         } else @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
         .@"struct" => |info| {
             if (F == std.ArrayList(u8)) {
@@ -692,11 +715,11 @@ pub fn store(gpa: Allocator, ptr: anytype, v: Value) Allocator.Error!void {
                 if (v != .list) return;
                 const old = ptr.items.len;
                 if (v.list.len < old) ptr.shrinkRetainingCapacity(v.list.len) else try ptr.appendNTimes(gpa, std.mem.zeroes(ItemOf(F)), v.list.len - old);
-                for (ptr.items, v.list) |*x, y| try store(gpa, x, y);
+                for (ptr.items, v.list) |*x, y| try store(gpa, a, x, y);
                 return;
             }
             if (v != .object) return;
-            inline for (info.field_names) |name| try store(gpa, &@field(ptr.*, name), v.get(name));
+            inline for (info.field_names) |name| try store(gpa, a, &@field(ptr.*, name), v.get(name));
         },
         else => @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
     }
@@ -717,7 +740,7 @@ fn initial(comptime T: type) T {
 /// 把一次修改写回 *T：转成 Value、套上修改、写回（临时的在 a 里）
 pub fn applyTo(gpa: Allocator, a: Allocator, ptr: anytype, edit: Edit) Allocator.Error!void {
     const next = try apply(a, try toValue(a, ptr.*), edit.path, edit.update);
-    try store(gpa, ptr, next);
+    try store(gpa, a, ptr, next);
 }
 
 // ───────────── 测试 ─────────────

@@ -30,9 +30,12 @@ pub const Part = struct {
     grounded: bool = false,
     /// 密度（kg/mm³）
     density: f64 = 7.85e-6,
+    /// 和地面接触的小球（体坐标的球心 x, y, z 和半径，mm）：脚底、轮子；算例有地面时起作用
+    contacts: []const [4]f64 = &.{},
+    friction: f64 = 0.8,
 
-    pub const docs = .{ .name = "零件名（关节按它引用）", .body = "用文档里的哪个体（按名字）", .position = "放置：体的原点放到哪（mm）", .axis = "放置的转轴", .angle = "放置绕轴转的角（度）", .grounded = "固定在地面上", .density = "密度（kg/mm³，默认钢）" };
-    pub const property = .{ .name = .{ .label = "名字" }, .body = .{ .label = "体" }, .position = .{ .label = "位置" }, .axis = .{ .label = "转轴" }, .angle = .{ .label = "角度", .unit = "°" }, .grounded = .{ .label = "固定" }, .density = .{ .label = "密度" } };
+    pub const docs = .{ .name = "零件名（关节按它引用）", .body = "用文档里的哪个体（按名字）", .position = "放置：体的原点放到哪（mm）", .axis = "放置的转轴", .angle = "放置绕轴转的角（度）", .grounded = "固定在地面上", .density = "密度（kg/mm³，默认钢）", .contacts = "和地面接触的小球：[x, y, z, 半径]（体坐标，mm），脚底放四个角", .friction = "和地面的摩擦系数" };
+    pub const property = .{ .name = .{ .label = "名字" }, .body = .{ .label = "体" }, .position = .{ .label = "位置" }, .axis = .{ .label = "转轴" }, .angle = .{ .label = "角度", .unit = "°" }, .grounded = .{ .label = "固定" }, .density = .{ .label = "密度" }, .contacts = .{ .label = "接触球" }, .friction = .{ .label = "摩擦系数" } };
 };
 
 pub const JointDoc = struct {
@@ -165,9 +168,11 @@ pub const Study = struct {
     step: f64 = 0.01,
     /// 重力（mm/s²）
     gravity: [3]f64 = .{ 0, 0, -9810 },
+    /// 地面（z = ground 的平面，mm）：零件的接触球落在上面；不写是没有地面
+    ground: ?f64 = null,
 
-    pub const docs = .{ .mode = "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）", .duration = "时长（s）", .step = "记录间隔（s）", .gravity = "重力（mm/s²）" };
-    pub const property = .{ .mode = .{ .label = "方式", .labels = .{ .kinematic = "运动学", .dynamic = "动力学" } }, .duration = .{ .label = "时长", .unit = " s", .min = 0.001 }, .step = .{ .label = "记录间隔", .unit = " s", .min = 0.0001 }, .gravity = .{ .label = "重力" } };
+    pub const docs = .{ .mode = "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）", .duration = "时长（s）", .step = "记录间隔（s）", .gravity = "重力（mm/s²）", .ground = "地面的高度（mm）：零件的接触球落在上面，动力学算例用" };
+    pub const property = .{ .mode = .{ .label = "方式", .labels = .{ .kinematic = "运动学", .dynamic = "动力学" } }, .duration = .{ .label = "时长", .unit = " s", .min = 0.001 }, .step = .{ .label = "记录间隔", .unit = " s", .min = 0.0001 }, .gravity = .{ .label = "重力" }, .ground = .{ .label = "地面高度", .unit = " mm" } };
 };
 
 pub const Assembly = struct {
@@ -281,6 +286,12 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             .q = rot,
         });
     }
+    // 地面接触：接触球的球心按体坐标给，换成相对质心
+    s.ground = d.study.ground;
+    s.contact_margin = 1; // mm
+    for (d.parts, infos, 0..) |p, info, i| for (p.contacts) |c| {
+        try s.contacts.append(gpa, .{ .body = @intCast(i), .local = Vec3{ c[0], c[1], c[2] } - info.com, .radius = c[3], .mu = p.friction });
+    };
     // 固定在地面上的零件：和地面一个固定关节（地面那边的坐标系就是它现在的位置）
     for (s.bodies.items, d.parts, 0..) |b, p, i| if (p.grounded) {
         _ = try s.addJoint(.{ .kind = .fixed, .a = null, .b = @intCast(i), .frame_a = .{ .origin = b.p, .rotation = b.q } });
