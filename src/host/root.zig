@@ -48,27 +48,52 @@ pub const Options = struct {
     control: bool = false,
 };
 
-/// 热重载的横幅（编译失败、要重启、第一次在编）：画在最上层、视口中间，宿主自己画（不在插件里）
-const Banner = struct {
-    pub const Part = enum {
-        root,
-        pub const component = "demo_banner";
-    };
-    pub const Look = struct {};
-    pub const Own = struct {};
-    pub const docs = .{};
-    pub const Props = ui.PropsOf(@This());
-    pub const recipe: ui.Recipe(Part, Look) = .{ .base = .{ .root = .{
-        .layout = .{ .layer = .top, .placement = .center, .padding = .{ .x = .lg, .y = .md }, .max_width = .xl },
-        .look = .{ .background = .danger_soft, .foreground = .danger_text, .border = .{ .width = .xxs, .color = .danger_border }, .radius = .{ .all = .md }, .shadow = .lg },
-        .text = .{ .size = .sm },
-    } } };
-
-    fn show(u: *kit.Gui, s: []const u8) void {
-        const p: Props = .{};
-        u.open(@This(), s, &p, u.recipeParts(@TypeOf(recipe), &recipe, .{})).close();
+/// 热重载的状态（宿主自己画，不在插件里；用组件库的组件）：
+/// - 插件还没装上：整个窗口居中一个加载状态（转圈、标题、说明、已等的秒数），第一次编译就失败时换成错误状态和编译器输出；
+/// - 插件在跑、新的编译失败 / 装不上：顶上一条危险色的提示条（不挡界面，错误用等宽字）。
+/// reason 是 Reloader.banner：第一行标题、后面是详情，空的是没有问题。没装上插件时应用画不了标题栏（窗口边框一律自绘），
+/// 宿主自己画一个：能拖动、最小化 / 最大化 / 关闭
+fn hotStatus(u: *kit.Gui, ctx: anytype, window_title: []const u8, loaded: bool, reason: []const u8) void {
+    const nl = std.mem.findScalar(u8, reason, '\n');
+    const title = if (nl) |i| reason[0..i] else reason;
+    const detail = std.mem.trim(u8, if (nl) |i| reason[i + 1 ..] else "", " \r\n");
+    if (loaded) {
+        if (reason.len == 0) return;
+        // 贴着窗口顶上居中的浮层，最宽 56em
+        const top = u.flex(.{ .layout = .{ .layer = .top, .placement = .screen_top, .padding = .{ .all = .md } }, .raw = .{ .max_width_em = 56 } });
+        defer top.end();
+        var a = u.alert(.{ .tone = .danger, .variant = .surface, .title = title, .live = .assertive });
+        defer a.end();
+        if (detail.len > 0) _ = u.text(detail, .{ .mono = true, .size = .sm });
+        return;
     }
-};
+    const in = u.input();
+    const window = u.flex(.{ .layout = .{ .direction = .column, .width = .fill, .height = .fill }, .look = .{ .background = .background } });
+    defer window.end();
+    if (ctx.borderless) {
+        const bar = u.titleBar(window_title, .{ .maximized = ctx.maximized, .resizable = ctx.resizable });
+        ctx.chrome_root = bar.root.index;
+        ctx.window_action = bar.end();
+    }
+    const page = u.flex(.{ .layout = .{ .direction = .column, .align_items = .center, .justify = .center, .grow = .on, .gap = .md, .padding = .{ .all = .xl } } });
+    defer page.end();
+    if (reason.len == 0) {
+        u.spinner(.{ .size = .xl, .label = "正在编译界面" });
+        var e = u.empty(.{ .no_icon = true, .size = .lg, .title = "正在编译界面", .description = "第一次要一两分钟。之后改了源码保存，一秒左右就换上新的界面，打开的文件和光标都保留。" });
+        e.end();
+        _ = u.text(u.core.fmt("已等 {d} 秒", .{@as(u64, @intFromFloat(in.time))}), .{ .tone = .muted, .size = .sm, .numeric = true });
+        // 秒数每秒跳一下
+        u.core.wakeAt(@floor(in.time) + 1);
+        return;
+    }
+    var e = u.empty(.{ .icon = &kit.lucide.circle_x, .size = .lg, .title = title, .description = "修好源码保存后会自动重新编译。" });
+    e.end();
+    if (detail.len > 0) {
+        const box = u.flex(.{ .layout = .{ .padding = .{ .all = .md } }, .look = .{ .background = .surface_alt, .radius = .{ .all = .md }, .border = .{ .width = .xxs, .color = .border } }, .raw = .{ .max_width_em = 72 } });
+        defer box.end();
+        _ = u.text(detail, .{ .mono = true, .size = .sm });
+    }
+}
 
 /// 主题热改：盯住主题文件所在的目录，这个文件改了就重新读。
 /// 换下来的主题晚一帧释放：上一帧的节点可能还借着它的文字（如 placeholder），交互要读上一帧的节点
@@ -634,8 +659,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                     std.log.info("plugin reloaded ({d} swaps, swap {d:.1} ms, state: {d} added / {d} dropped / {d} reset) at unix ms {d}", .{ r.host.reloads, ms, r.host.report.added, r.host.report.dropped, r.host.report.reset, std.Io.Clock.real.now(io).toMilliseconds() });
                 }
                 r.update(&ctx);
-                if (r.host.current == null and r.banner.items.len == 0) Banner.show(&u, "正在编译界面插件……");
-                if (r.banner.items.len > 0) Banner.show(&u, r.banner.items);
+                hotStatus(&u, &ctx, options.title, r.host.current != null, r.banner.items);
             } else Ui.update(&app, &ctx);
             u.endFrame();
             const arranged = try ui.arrange(&u.core, .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) }, &metrics, simple.backend());
