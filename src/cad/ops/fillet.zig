@@ -227,6 +227,24 @@ fn newSide(m: *Model, side: Face, section: Edge, fillet_surface: *const Surface,
     return storeFace(m, side, &wires);
 }
 
+/// 接触线碍不碍面上别的边（除了倒圆角的边和它前后两条）：接触线上取 33 个点，离哪条边不到 tol 就算碰上。
+/// 碰上时倒圆角的边界和那条边贴在一起，做出来的实体网格有缝（「铁砧」躯干 r = 80 的接触线正好压在背板的边上：实际碰到）
+fn touchesOtherEdges(m: *const Model, f: Face, adj: Adjacent, curve: *const Curve, tol: f64) bool {
+    const cr = curve.range();
+    var it = m.faceEdges(f);
+    while (it.next()) |e| {
+        if (e.id.eql(adj.edge.id) or e.id.eql(adj.prev.id) or e.id.eql(adj.next.id)) continue;
+        const c = m.curve(e);
+        const r = c.range();
+        for (1..32) |k| {
+            const p = curve.subs(cr[0] + (cr[1] - cr[0]) * @as(f64, @floatFromInt(k)) / 32);
+            const t = c.searchNearestParameter(p, .{ .range = r }, trials) orelse continue;
+            if (base.dist2(c.subs(std.math.clamp(t, r[0], r[1])), p) < tol * tol) return true;
+        }
+    }
+    return false;
+}
+
 /// 实体里离 point 最近的边（倒圆角选边用：文档里按点选）
 pub fn nearestEdge(m: *const Model, s: *const Solid, point: Vec3) ?EdgeId {
     var best: ?EdgeId = null;
@@ -292,17 +310,29 @@ pub fn filletEdge(m: *Model, s: *const Solid, id: EdgeId, radius: f64, tol: f64)
     const t10 = try crossT(m, ball, 0, r[1], adj0.next, false);
     const t11 = try crossT(m, ball, 1, r[1], adj1.prev, true);
     const t01 = try crossT(m, ball, 1, r[0], adj1.next, false);
-    const fp = try gpa.create(Fillet);
-    errdefer gpa.destroy(fp);
-    fp.* = (try Fillet.approximate(gpa, ball, @min(t00, t01), @max(t10, t11), tol)) orelse return failed("fillet surface approximation");
+    var approx = (try Fillet.approximate(gpa, ball, @min(t00, t01), @max(t10, t11), tol)) orelse return failed("fillet surface approximation");
+    const fp = gpa.create(Fillet) catch |e| {
+        approx.deinit(gpa);
+        return e;
+    };
+    fp.* = approx;
+    // 从这里起倒圆角面归 fsurf（它的 deinit 连 fp 一起释放），交给面之后不再释放
     var fsurf: Surface = .{ .fillet = fp };
     var fsurf_owned = true;
     defer if (fsurf_owned) fsurf.deinit(gpa);
     // 两个面各裁一条：face0 用曲面 0 上的接触线，face1 用曲面 1 上的（反向，和 face1 里边的朝向一致）
-    const pc0 = try Curve.onSurface(gpa, try fp.sideCurve(gpa, 0), &surface0);
-    const cut0 = try cutFaceByCurve(m, face0, pc0, id);
+    var pc0 = try Curve.onSurface(gpa, try fp.sideCurve(gpa, 0), &surface0);
     var pc1 = try Curve.onSurface(gpa, try fp.sideCurve(gpa, 1), &surface1);
     pc1.invert();
+    if (touchesOtherEdges(m, face0, adj0, &pc0, @max(tol, 1e-3)) or touchesOtherEdges(m, face1, adj1, &pc1, @max(tol, 1e-3))) {
+        pc0.deinit(gpa);
+        pc1.deinit(gpa);
+        return failed("contact curve touches another edge of the face (radius too large)");
+    }
+    const cut0 = cutFaceByCurve(m, face0, pc0, id) catch |e| {
+        pc1.deinit(gpa);
+        return e;
+    };
     const cut1 = try cutFaceByCurve(m, face1, pc1, id);
     // 倒圆角面：两条接触线 + 两头的截面线
     const ends0 = m.ends(cut0.edge);
@@ -363,6 +393,43 @@ test "倒圆角：长方体的一条棱倒 r = 3 的圆角——壳封闭、能�
     const vol = (try mesh.tessellate.solidVolume(&m, &f, 0.01)).?;
     const expected = 40.0 * 20 * 10 - (1 - std.math.pi / 4.0) * r * r * 40;
     try testing.expectApproxEqRel(expected, vol, 2e-3);
+}
+
+test "倒圆角：「铁砧」的躯干（并上盒子、头、背板，减去观察缝）——r = 80 的接触线压在背板的边上要报错；r = 60 四条竖棱都能倒、网格封闭、体积对" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var box0 = try model.primitive.cuboid(&m, .{ -250, -380, 0 }, .{ 250, 380, 700 });
+    defer box0.deinit(gpa);
+    const boolean = @import("boolean.zig");
+    var front = try model.primitive.cuboid(&m, .{ 250, -200, 200 }, .{ 340, 200, 620 });
+    defer front.deinit(gpa);
+    var head = try model.primitive.cuboid(&m, .{ -120, -130, 700 }, .{ 170, 130, 900 });
+    defer head.deinit(gpa);
+    var with_front = try boolean.unite(&m, &box0, &front, 1);
+    defer with_front.deinit(gpa);
+    var with_head = try boolean.unite(&m, &with_front, &head, 1);
+    defer with_head.deinit(gpa);
+    var back = try model.primitive.cuboid(&m, .{ -330, -300, 250 }, .{ -250, 300, 650 });
+    defer back.deinit(gpa);
+    var with_back = try boolean.unite(&m, &with_head, &back, 1);
+    defer with_back.deinit(gpa);
+    var slit = try model.primitive.cuboid(&m, .{ 150, -95, 770 }, .{ 180, 95, 820 });
+    defer slit.deinit(gpa);
+    var box = try boolean.subtract(&m, &with_back, &slit, 1);
+    defer box.deinit(gpa);
+    const v0 = (try mesh.tessellate.solidVolume(&m, &box, 1)).?;
+    // 背面（x = -250）上背板的边在 y = ±300，r = 80 的接触线正好在 y = 300
+    try testing.expectError(error.FilletFailed, filletEdge(&m, &box, nearestEdge(&m, &box, .{ -250, 380, 350 }).?, 80, 0.5));
+    var cur = try filletEdge(&m, &box, nearestEdge(&m, &box, .{ 250, 380, 350 }).?, 60, 0.5);
+    for ([_]Vec3{ .{ -250, 380, 350 }, .{ 250, -380, 350 }, .{ -250, -380, 350 } }) |p| {
+        const next = try filletEdge(&m, &cur, nearestEdge(&m, &cur, p).?, 60, 0.5);
+        cur.deinit(gpa);
+        cur = next;
+    }
+    defer cur.deinit(gpa);
+    const v = (try mesh.tessellate.solidVolume(&m, &cur, 1)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel(v0 - 4 * (1 - std.math.pi / 4.0) * 3600 * 700, v, 1e-3);
 }
 
 test "倒圆角：同一个顶面两条平行的棱先后倒（第二次的侧面是第一次改过的）；凹棱（L 形内角）倒圆角体积变多" {
