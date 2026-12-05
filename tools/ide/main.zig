@@ -7,3 +7,7 @@ pub const std_options: std.Options = .{ .log_level = .info };
 pub fn main(init: std.process.Init) !void {
     try host.run(@import("app.zig"), init, .{ .title = "zig-world ide", .app_name = "zig-world-ide", .size = .{ 1280, 800 }, .control = true });
 }
+
+test {
+    _ = @import("agent.zig");
+}

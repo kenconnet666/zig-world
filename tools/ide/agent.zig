@@ -128,6 +128,26 @@ fn samePath(x: []const u8, y: []const u8) bool {
     return true;
 }
 
+/// 过滤用的路径对得上：整个一样，或者是完整路径从某个分隔符起的后半截（相对工作区的路径、光写文件名都行）；
+/// 不分大小写、/ 和 \ 一样
+fn pathMatches(full: []const u8, query: []const u8) bool {
+    const q = std.mem.trimStart(u8, query, "./\\");
+    if (samePath(full, query)) return true;
+    if (q.len == 0 or q.len >= full.len) return false;
+    const sep = full[full.len - q.len - 1];
+    return (sep == '/' or sep == '\\') and samePath(full[full.len - q.len ..], q);
+}
+
+test "问题的路径过滤：绝对路径、相对路径、文件名都对得上，半个名字对不上" {
+    const full = "c:/code/w/src/plugins/zig/assist.zig";
+    try std.testing.expect(pathMatches(full, "C:\\code\\w\\src\\plugins\\zig\\assist.zig"));
+    try std.testing.expect(pathMatches(full, "src/plugins/zig/assist.zig"));
+    try std.testing.expect(pathMatches(full, "./src\\plugins\\zig\\assist.zig"));
+    try std.testing.expect(pathMatches(full, "assist.zig"));
+    try std.testing.expect(!pathMatches(full, "sist.zig"));
+    try std.testing.expect(!pathMatches(full, "other.zig"));
+}
+
 /// 打开文件用的路径：在工作目录下的写成相对路径（和资源管理器打开的一样，标签不重复）
 fn openPath(a: std.mem.Allocator, cwd: []const u8, p: []const u8) []const u8 {
     if (!std.Io.Dir.path.isAbsolute(p)) return p;
@@ -204,7 +224,7 @@ pub fn controlCall(log: *Log, shell: *ide.Shell, a: std.mem.Allocator, tool: []c
         const all = reg.problems(a);
         const only = str.f(args, "path");
         var list: std.ArrayList(ide.Problem) = .empty;
-        for (all) |p| if (only == null or samePath(p.path, only.?)) list.append(a, p) catch return null;
+        for (all) |p| if (only == null or pathMatches(p.path, only.?)) list.append(a, p) catch return null;
         return .{ .text = std.json.Stringify.valueAlloc(a, .{ .problems = list.items }, .{}) catch "{}" };
     }
     if (std.mem.eql(u8, tool, "ide_reveal")) {
