@@ -618,6 +618,15 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             scheme_palette = scheme.palette();
             settle = 2;
         }
+        // 热重载换库放在一帧最前面（下面按 ctx.loaded_theme 同步主题之前）：旧库的 unloading 会释放它给的主题（IDE 的外壳），
+        // 放在重建里的话，这一帧已经按旧主题设好了组件定制和调色板，换库后接着建界面、画图就读到释放了的内存
+        if (reloader) |*r| if (r.poll(&ctx)) {
+            const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
+            std.log.info("plugin reloaded ({d} swaps, swap {d:.1} ms, state: {d} added / {d} dropped / {d} reset) at unix ms {d}", .{ r.host.reloads, ms, r.host.report.added, r.host.report.dropped, r.host.report.reset, std.Io.Clock.real.now(io).toMilliseconds() });
+            settle = 2;
+            // 换库清掉了上一帧的节点（Ctx.pluginUnloading），上一帧的排版跟着作废：这一帧的输入不按它算
+            last = null;
+        };
         // 应用自己给的主题（IDE 的 JetBrains 主题）：换了就换组件定制、重建重画；主题文件（--theme）优先
         const app_theme: ?*kit.LoadedTheme = if (@hasField(Ui.Ctx, "loaded_theme")) ctx.loaded_theme else null;
         if (theme_watch == null and app_theme != shown_app_theme) {
@@ -633,7 +642,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
         if (u.core.wake_at) |at| if (elapsed >= at) {
             settle = 2;
         };
-        // 热重载不用每帧重建：后台构建编好或失败时会叫醒这里（platform.wake），醒来的那帧 settle 是 2，就会 poll
+        // 热重载不用每帧重建：后台构建编好或失败时会叫醒这里（platform.wake），上面 poll 到就重建
         const rebuild = settle > 0 or u.core.focus_request != .none or capture_path != null;
         if (rebuild) {
             builds += 1;
@@ -661,10 +670,6 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             ctx.window_fullscreen = status.fullscreen;
             ctx.fullscreen_request = null;
             if (reloader) |*r| {
-                if (r.poll(&ctx)) {
-                    const ms = @as(f64, @floatFromInt(r.last_swap_ns)) / 1e6;
-                    std.log.info("plugin reloaded ({d} swaps, swap {d:.1} ms, state: {d} added / {d} dropped / {d} reset) at unix ms {d}", .{ r.host.reloads, ms, r.host.report.added, r.host.report.dropped, r.host.report.reset, std.Io.Clock.real.now(io).toMilliseconds() });
-                }
                 r.update(&ctx);
                 hotStatus(&u, &ctx, options.title, r.host.current != null, r.banner.items);
             } else Ui.update(&app, &ctx);
