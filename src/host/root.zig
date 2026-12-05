@@ -43,6 +43,8 @@ pub const Options = struct {
     /// 热重载：后台跑 `zig build <hot_step> --watch -fincremental` 编界面 DLL
     hot: bool = false,
     hot_step: []const u8 = "",
+    /// 后台构建的额外参数（构建脚本给：平时 -fincremental，-Dllvm 时是 -Dllvm）
+    hot_args: []const []const u8 = &.{"-fincremental"},
     zig_exe: []const u8 = "zig",
     /// 开本机控制端口（control.zig：agent 看读屏树、截图、点击、输入）；环境变量 ZW_CONTROL 也能开
     control: bool = false,
@@ -258,7 +260,11 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     // 不开热重载：界面代码编在程序里，状态在这里；开了：状态归热重载会话（换库时按字段名搬）
     var app: Ui.App = .{};
     defer if (!options.hot) Ui.deinit(&app, &ctx);
-    var reloader: ?hot.Reloader(Ui.Ctx) = if (options.hot) try .start(gpa, io, &.{ options.zig_exe, "build", options.hot_step, "--watch", "-fincremental", "--color", "off", "--cache-dir", hot.watch_cache_dir }, ".zig-cache/hot") else null;
+    var hot_argv: [16][]const u8 = undefined;
+    const hot_fixed = [_][]const u8{ options.zig_exe, "build", options.hot_step, "--watch", "--color", "off", "--cache-dir", hot.watch_cache_dir };
+    @memcpy(hot_argv[0..hot_fixed.len], &hot_fixed);
+    @memcpy(hot_argv[hot_fixed.len..][0..options.hot_args.len], options.hot_args);
+    var reloader: ?hot.Reloader(Ui.Ctx) = if (options.hot) try .start(gpa, io, hot_argv[0 .. hot_fixed.len + options.hot_args.len], ".zig-cache/hot") else null;
     defer if (reloader) |*r| r.stop(&ctx);
 
     var file_queue: platform.files.Queue = .{ .gpa = gpa, .io = io };

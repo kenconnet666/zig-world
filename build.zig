@@ -171,6 +171,8 @@ pub fn build(b: *std.Build) void {
     const hot_options = b.addOptions();
     hot_options.addOption(bool, "hot", hot);
     hot_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+    // 后台构建的参数：平时增量编译；-Dllvm 时插件也走 LLVM（有调试信息、出错时有栈，慢、不支持增量）
+    hot_options.addOption([]const []const u8, "hot_args", if (force_llvm) &.{"-Dllvm"} else &.{"-fincremental"});
     const hot_options_module = hot_options.createModule();
 
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录。

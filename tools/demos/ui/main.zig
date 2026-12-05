@@ -13,6 +13,7 @@ pub fn main(init: std.process.Init) !void {
         .app_name = "ui-demo",
         .hot = build_options.hot,
         .hot_step = "hot-ui-demo",
+        .hot_args = build_options.hot_args,
         .zig_exe = build_options.zig_exe,
     });
 }
