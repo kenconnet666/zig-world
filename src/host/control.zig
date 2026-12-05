@@ -2,7 +2,7 @@
 //!
 //! 在 127.0.0.1 的空闲端口上听，说 mat 工作进程那套协议（一行一条 JSON-RPC：initialize、tools/list、tools/call），
 //! 端口写进发现文件 `%LOCALAPPDATA%\zig-world\control\<应用>-<进程号>.json`（进程号、端口、应用名、工作目录）。
-//! 工具：ide_tree（读屏树）、ide_screenshot（整窗 PNG）、ide_click / ide_focus / ide_set_value / ide_expand（读屏操作）、
+//! 工具：ide_tree（读屏树）、ide_screenshot（整窗 PNG，可以按界面时钟截多帧、拼成接触表）、ide_clock（暂停 / 步进界面时钟）、ide_click / ide_focus / ide_set_value / ide_expand（读屏操作）、
 //! ide_type（输入文字）、ide_key（按键）、ide_pointer（鼠标）、ide_window（还原 / 最小化 / 最大化 / 大小）。
 //!
 //! 应用可以加自己的工具（IDE 的 ide_documents / ide_apply / ide_reveal / ide_activity / ide_diagnostics）：`Ui.control_tools` 给列表，
@@ -30,7 +30,8 @@ pub const tools_json: []const u8 = blk: {
 
 const tools_lines =
     \\[{"name":"ide_tree","title":"界面读屏树","description":"The running app's accessibility tree (what UIA/screen readers see): one line per node with role「name」, #id, value, states, focus and bounds (logical px). filter keeps matching nodes and their ancestors.","inputSchema":{"type":"object","properties":{"filter":{"type":["string","null"],"description":"Only nodes whose role, name or value contains this (plus ancestors)"},"max_depth":{"type":["integer","null"],"minimum":0}},"required":[]}},
-    \\{"name":"ide_screenshot","title":"界面截图","description":"Capture the app window as a PNG file and return its path (read the image to look at it).","inputSchema":{"type":"object","properties":{"path":{"type":["string","null"],"description":"Where to write the PNG (default: a temp file)"}},"required":[]}},
+    \\{"name":"ide_screenshot","title":"界面截图","description":"Capture the app window as PNG and return the path (read the image to look at it). Several frames to watch an animation: frames + step_ms (the UI clock is paused and stepped, so the frames are exact and repeatable), or times (ms from now, e.g. [0,100,250,500]), or frames alone (consecutive real-time frames). sheet:true puts them on one contact sheet (grid, left to right, top to bottom) so one image shows the whole sequence; otherwise one file per frame.","inputSchema":{"type":"object","properties":{"path":{"type":["string","null"],"description":"Where to write the PNG (default: a temp file); several frames without a sheet get -00, -01 … before .png"},"frames":{"type":["integer","null"],"minimum":1,"maximum":64},"step_ms":{"type":["number","null"],"description":"UI time between frames (pauses the UI clock while capturing, then restores it)"},"times":{"type":["array","null"],"items":{"type":"number"},"description":"UI times to capture, ms from now (pauses the clock like step_ms)"},"sheet":{"type":["boolean","null"]},"scale":{"type":["number","null"],"description":"Shrink each frame (0.5 = half). A sheet picks a scale that keeps it about 2560 px wide by default"}},"required":[]}},
+    \\{"name":"ide_clock","title":"界面时钟","description":"The UI clock that drives animations and transitions: pause it, step it by ms, set it to ms (UI time since the app started; get shows it), or run it again. Paused, nothing moves until stepped, so ide_screenshot shows an exact moment.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["pause","run","step","set","get"]},"ms":{"type":["number","null"]}},"required":["action"]}},
     \\{"name":"ide_click","title":"点界面","description":"Click a node through its accessibility action. target is #id from ide_tree or the node's name (exact first, then contains); role narrows it; nth picks among several.","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0}},"required":["target"]}},
     \\{"name":"ide_focus","title":"聚焦","description":"Move keyboard focus to a node (target as in ide_click).","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0}},"required":["target"]}},
     \\{"name":"ide_set_value","title":"设值","description":"Replace the text of an input (target as in ide_click).","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0},"value":{"type":"string"}},"required":["target","value"]}},
@@ -265,14 +266,52 @@ pub const Remote = struct {
     current_arena: std.heap.ArenaAllocator,
     /// 等界面建到第 due 次再回的请求
     waiting: std.ArrayList(Waiting) = .empty,
-    shot: ?Shot = null,
-    shot_requested: bool = false,
+    /// 在做的截图（一帧或一组）
+    burst: ?Burst = null,
     shots: u32 = 0,
-    /// 在编上一张截图的后台线程（下一张、退出时先等它）
+    /// 在编上一组截图的后台线程（下一组、退出时先等它）
     encoder: ?std.Thread = null,
+    /// 界面时钟（输入、动画、绘制用的时间）：平时跟着真实时间走，ide_clock 暂停后停住、按步推进
+    clock: Clock = .{},
 
     const Waiting = struct { req: Request, due: u64, text: []u8 };
-    const Shot = struct { req: Request, path: []u8 };
+
+    const Clock = struct {
+        paused: bool = false,
+        /// 跑着时界面时间 = 真实时间 - offset；停着时是 frozen（秒）
+        offset: f64 = 0,
+        frozen: f64 = 0,
+
+        fn now(c: Clock, real: f64) f64 {
+            return if (c.paused) c.frozen else real - c.offset;
+        }
+        fn pause(c: *Clock, real: f64) void {
+            if (c.paused) return;
+            c.frozen = c.now(real);
+            c.paused = true;
+        }
+        fn run(c: *Clock, real: f64) void {
+            if (!c.paused) return;
+            c.offset = real - c.frozen;
+            c.paused = false;
+        }
+    };
+
+    /// 一组截图：按界面时钟的时刻截（times，截的时候时钟停住、拨到这些时刻），或按真实时间连着截 count 帧
+    const Burst = struct {
+        req: Request,
+        path: []u8,
+        times: ?[]f64,
+        count: u32,
+        sheet: bool,
+        /// 0 是自动（接触表控制在约 2560 像素宽，单张原样）
+        scale: f64,
+        frames: std.ArrayList(Frame) = .empty,
+        requested: bool = false,
+        /// 截完要恢复的时钟（按时刻截的才有）
+        restore: ?Clock = null,
+    };
+    const Frame = struct { width: u32, height: u32, bgra: []u8, time: f64 };
 
     /// 当前宿主的状态（建读屏树、换算坐标用）
     pub const Env = struct {
@@ -288,7 +327,25 @@ pub const Remote = struct {
         /// 最小化时不建界面、不出画面：截图和输入做不了
         minimized: bool,
         temp_dir: []const u8,
+        /// 程序启动以来的真实时间（秒）：界面时钟按它算
+        real_time: f64,
     };
+
+    /// 这一帧的界面时间（秒）
+    pub fn uiTime(r: *const Remote, real: f64) f64 {
+        return r.clock.now(real);
+    }
+
+    /// 界面时钟停着：没播完的动画不该让宿主空转
+    pub fn clockPaused(r: *const Remote) bool {
+        return r.clock.paused;
+    }
+
+    /// 界面时间的唤醒时刻换成真实时间（宿主按它睡）；时钟停着时不会到，是 null
+    pub fn realWake(r: *const Remote, at: ?f64) ?f64 {
+        const t = at orelse return null;
+        return if (r.clock.paused) null else t + r.clock.offset;
+    }
 
     pub fn init(gpa: Allocator, io: std.Io) Remote {
         return .{ .gpa = gpa, .io = io, .next_arena = .init(gpa), .current_arena = .init(gpa) };
@@ -307,15 +364,22 @@ pub const Remote = struct {
             r.gpa.free(w.text);
         }
         r.waiting.deinit(r.gpa);
-        if (r.shot) |s| {
-            if (ctl) |c| c.reply(s.req, "程序退出了，没截到图", true);
-            r.gpa.free(s.path);
+        if (r.burst) |*b| {
+            if (ctl) |c| c.reply(b.req, "程序退出了，没截完图", true);
+            freeBurst(r.gpa, b);
         }
     }
 
-    /// 还有没做完的：宿主别睡
+    fn freeBurst(gpa: Allocator, b: *Burst) void {
+        for (b.frames.items) |f| gpa.free(f.bgra);
+        b.frames.deinit(gpa);
+        if (b.times) |t| gpa.free(t);
+        gpa.free(b.path);
+    }
+
+    /// 还有没做完的：宿主别睡（截图时每轮都要画一帧）
     pub fn busy(r: *const Remote) bool {
-        return r.next.items.len > 0 or r.waiting.items.len > 0 or r.shot != null;
+        return r.next.items.len > 0 or r.waiting.items.len > 0 or r.burst != null;
     }
 
     /// 下一批合成事件（上一批消耗完了才换）
@@ -355,13 +419,22 @@ pub const Remote = struct {
         }
         const draws = !(eql(u8, tool, "ide_tree") or eql(u8, tool, "ide_focus"));
         if (env.minimized and draws) return ctl.reply(req, "窗口最小化了，不建界面也不出画面：先 ide_window {\"state\":\"restore\"}", true);
-        if (eql(u8, tool, "ide_screenshot")) {
-            if (r.shot != null) return ctl.reply(req, "上一张截图还没做完", true);
-            r.shots += 1;
-            const path = if (str(args, "path")) |p| r.gpa.dupe(u8, p) catch return ctl.reply(req, "内存不够", true) else std.Io.Dir.path.join(r.gpa, &.{ env.temp_dir, a.print("zig-world-shot-{d}-{d}.png", .{ GetCurrentProcessId(), r.shots }) catch "shot.png" }) catch return ctl.reply(req, "内存不够", true);
-            r.shot = .{ .req = req, .path = path };
-            r.shot_requested = false;
-            return;
+        if (eql(u8, tool, "ide_screenshot")) return r.startBurst(ctl, req, args, env, a);
+        if (eql(u8, tool, "ide_clock")) {
+            const action = str(args, "action") orelse "get";
+            const ms = num(args, "ms") orelse 0;
+            if (eql(u8, action, "pause")) {
+                r.clock.pause(env.real_time);
+            } else if (eql(u8, action, "run")) {
+                r.clock.run(env.real_time);
+            } else if (eql(u8, action, "step")) {
+                r.clock.pause(env.real_time);
+                r.clock.frozen += ms / 1000;
+            } else if (eql(u8, action, "set")) {
+                r.clock.pause(env.real_time);
+                r.clock.frozen = ms / 1000;
+            } else if (!eql(u8, action, "get")) return ctl.reply(req, "action 是 pause / run / step / set / get", true);
+            return r.later(req, env, a.print("界面时间 {d:.3} 秒（{s}）", .{ r.clock.now(env.real_time), if (r.clock.paused) "停着" else "在走" }) catch "好了");
         }
         if (eql(u8, tool, "ide_type")) {
             const t = str(args, "text") orelse return ctl.reply(req, "要给 text", true);
@@ -452,50 +525,187 @@ pub const Remote = struct {
         }
     }
 
-    /// 要不要请求这一帧的截图（只请求一次）
+    /// 开始一组截图：解析参数；按时刻截的，记下现在的时钟、停住时钟、拨到第一个时刻
+    fn startBurst(r: *Remote, ctl: *Control, req: Request, args: std.json.Value, env: Env, a: Allocator) void {
+        if (r.burst != null) return ctl.reply(req, "上一组截图还没做完", true);
+        const max_frames = 64;
+        // 时刻（毫秒，从现在算）：times 直接给，或 frames + step_ms
+        var times: ?[]f64 = null;
+        var count: u32 = @intFromFloat(@min(@max(num(args, "frames") orelse 1, 1), max_frames));
+        if (args == .object) if (args.object.get("times")) |v| if (v == .array and v.array.items.len > 0) {
+            const list = v.array.items[0..@min(v.array.items.len, max_frames)];
+            const t = r.gpa.alloc(f64, list.len) catch return ctl.reply(req, "内存不够", true);
+            for (list, t) |x, *o| {
+                const ms: f64 = switch (x) {
+                    .integer => |i| @floatFromInt(i),
+                    .float => |f| f,
+                    else => 0,
+                };
+                o.* = ms / 1000;
+            }
+            times = t;
+            count = @intCast(t.len);
+        };
+        if (times == null) if (num(args, "step_ms")) |step| {
+            const t = r.gpa.alloc(f64, count) catch return ctl.reply(req, "内存不够", true);
+            for (t, 0..) |*o, i| o.* = @as(f64, @floatFromInt(i)) * step / 1000;
+            times = t;
+        };
+        r.shots += 1;
+        const path = if (str(args, "path")) |p| r.gpa.dupe(u8, p) else std.Io.Dir.path.join(r.gpa, &.{ env.temp_dir, a.print("zig-world-shot-{d}-{d}.png", .{ GetCurrentProcessId(), r.shots }) catch "shot.png" });
+        const owned_path = path catch {
+            if (times) |t| r.gpa.free(t);
+            return ctl.reply(req, "内存不够", true);
+        };
+        var b: Burst = .{ .req = req, .path = owned_path, .times = times, .count = count, .sheet = if (args == .object) (if (args.object.get("sheet")) |v| v == .bool and v.bool else false) else false, .scale = num(args, "scale") orelse 0 };
+        if (times) |t| {
+            // 时刻换成界面时间的绝对值：从现在的界面时间算
+            const t0 = r.clock.now(env.real_time);
+            for (t) |*x| x.* += t0;
+            b.restore = r.clock;
+            r.clock.pause(env.real_time);
+            r.clock.frozen = t[0];
+        }
+        r.burst = b;
+    }
+
+    /// 要不要请求这一帧的截图（每帧只请求一次；截图在这一帧末尾读回）
     pub fn wantsCapture(r: *Remote) bool {
-        if (r.shot == null or r.shot_requested) return false;
-        r.shot_requested = true;
+        const b = if (r.burst) |*x| x else return false;
+        if (b.requested) return false;
+        b.requested = true;
         return true;
     }
 
-    /// 截图来了（交换链读回的 BGRA，由 gpa 分配，交给这里释放）：后台线程编 PNG、写到请求的路径、回复。
-    /// 4K 的窗口在界面线程里用标准库的 zlib 编要 3 秒多（调试构建），这期间界面卡住；现在用 png 的 `.fast`，还不占界面线程
-    pub fn finishShot(r: *Remote, ctl: *Control, width: u32, height: u32, bgra: []u8) void {
-        const s = r.shot orelse {
+    /// 一帧截图来了（交换链读回的 BGRA，由 gpa 分配，交给这里释放）。还没截够就把时钟拨到下一个时刻、下一帧再截；
+    /// 截够了恢复时钟，交给后台线程编 PNG（或接触表）、写文件、回复。
+    /// 编码不在界面线程：4K 的窗口用标准库的 zlib 编要 3 秒多（调试构建），现在用 png 的 `.fast`（约 0.15 秒），还不卡界面
+    pub fn addFrame(r: *Remote, ctl: *Control, width: u32, height: u32, bgra: []u8, real_time: f64) void {
+        const b = if (r.burst) |*x| x else {
             r.gpa.free(bgra);
             return;
         };
-        r.shot = null;
-        if (r.encoder) |t| t.join();
-        r.encoder = null;
-        const job: ShotJob = .{ .gpa = r.gpa, .io = r.io, .ctl = ctl, .shot = s, .width = width, .height = height, .bgra = bgra };
-        r.encoder = std.Thread.spawn(.{}, ShotJob.run, .{job}) catch {
-            job.run();
+        const time = r.clock.now(real_time);
+        b.frames.append(r.gpa, .{ .width = width, .height = height, .bgra = bgra, .time = time }) catch r.gpa.free(bgra);
+        b.requested = false;
+        const done: u32 = @intCast(b.frames.items.len);
+        if (done < b.count) {
+            if (b.times) |t| r.clock.frozen = t[done];
             return;
+        }
+        if (b.restore) |c| r.clock = c;
+        const job: BurstJob = .{ .gpa = r.gpa, .io = r.io, .ctl = ctl, .burst = b.* };
+        r.burst = null;
+        if (r.encoder) |t| t.join();
+        r.encoder = std.Thread.spawn(.{}, BurstJob.run, .{job}) catch blk: {
+            job.run();
+            break :blk null;
         };
     }
 
-    const ShotJob = struct {
+    /// 后台线程：一帧就写一个 PNG；多帧按 sheet 拼成一张接触表，或每帧一个文件（path 的 .png 前加 -00、-01……）
+    const BurstJob = struct {
         gpa: Allocator,
         io: std.Io,
         ctl: *Control,
-        shot: Shot,
-        width: u32,
-        height: u32,
-        bgra: []u8,
+        burst: Burst,
 
-        fn run(j: ShotJob) void {
-            defer j.gpa.free(j.bgra);
-            defer j.gpa.free(j.shot.path);
+        fn run(j: BurstJob) void {
+            var b = j.burst;
+            defer freeBurst(j.gpa, &b);
             var arena: std.heap.ArenaAllocator = .init(j.gpa);
             defer arena.deinit();
             const a = arena.allocator();
-            const bytes = png.encode(a, j.width, j.height, j.bgra, .{ .order = .bgrx }) catch return j.ctl.reply(j.shot.req, "编不了 PNG", true);
-            std.Io.Dir.cwd().writeFile(j.io, .{ .sub_path = j.shot.path, .data = bytes }) catch |e| return j.ctl.reply(j.shot.req, a.print("写不了 {s}：{t}", .{ j.shot.path, e }) catch "写不了", true);
-            j.ctl.reply(j.shot.req, a.print("截图：{s}（{d}×{d} 物理像素）", .{ j.shot.path, j.width, j.height }) catch "截图好了", false);
+            const frames = b.frames.items;
+            if (frames.len == 0) return j.ctl.reply(b.req, "没截到图", true);
+            var report: std.Io.Writer.Allocating = .init(a);
+            const w = &report.writer;
+            if (b.sheet and frames.len > 1) {
+                const s = sheet(a, frames, b.scale) catch return j.ctl.reply(b.req, "内存不够", true);
+                j.write(b.path, s.width, s.height, s.bgra) catch |e| return j.ctl.reply(b.req, a.print("写不了 {s}：{t}", .{ b.path, e }) catch "写不了", true);
+                w.print("接触表：{s}（{d} 帧，{d}×{d} 格，每格 {d}×{d}，原图 {d}×{d} 物理像素）\n按行从左上起：", .{ b.path, frames.len, s.cols, s.rows, s.cell[0], s.cell[1], frames[0].width, frames[0].height }) catch {};
+            } else {
+                for (frames, 0..) |f, i| {
+                    const p = if (frames.len == 1) b.path else numbered(a, b.path, i) catch b.path;
+                    const k = factor(b.scale);
+                    const small = shrink(a, f, k) catch return j.ctl.reply(b.req, "内存不够", true);
+                    j.write(p, small.width, small.height, small.bgra) catch |e| return j.ctl.reply(b.req, a.print("写不了 {s}：{t}", .{ p, e }) catch "写不了", true);
+                    w.print("{s}截图：{s}（{d}×{d} 物理像素{s}）", .{ if (i > 0) "\n" else "", p, small.width, small.height, if (k > 1) "，缩小过" else "" }) catch {};
+                }
+                if (frames.len > 1) w.writeAll("\n各帧：") catch {};
+            }
+            if (frames.len > 1) for (frames, 0..) |f, i| w.print("{s}#{d} {d:.0} ms", .{ if (i > 0) "、" else "", i, (f.time - frames[0].time) * 1000 }) catch {};
+            j.ctl.reply(b.req, report.written(), false);
+        }
+
+        fn write(j: BurstJob, path: []const u8, width: u32, height: u32, bgra: []const u8) !void {
+            const bytes = try png.encode(j.gpa, width, height, bgra, .{ .order = .bgrx });
+            defer j.gpa.free(bytes);
+            try std.Io.Dir.cwd().writeFile(j.io, .{ .sub_path = path, .data = bytes });
         }
     };
+
+    /// 缩小的倍数（整数，按方块取平均）：scale 是 0 时不缩
+    fn factor(scale: f64) u32 {
+        if (scale <= 0 or scale >= 1) return 1;
+        return @intFromFloat(@ceil(1 / scale));
+    }
+
+    /// 按 k×k 方块取平均缩小（k = 1 时原样，不复制）
+    fn shrink(a: Allocator, f: Frame, k: u32) !Frame {
+        if (k <= 1) return f;
+        const w = f.width / k;
+        const h = f.height / k;
+        const out = try a.alloc(u8, @as(usize, w) * h * 4);
+        // 一个像素的四个通道当一个向量累加（调试构建里比逐通道的循环快得多）
+        const P = @Vector(4, u32);
+        const area: P = @splat(k * k);
+        for (0..h) |y| for (0..w) |x| {
+            var sum: P = @splat(0);
+            for (0..k) |dy| {
+                const row = f.bgra[((y * k + dy) * f.width + x * k) * 4 ..][0 .. k * 4];
+                for (0..k) |dx| {
+                    const px: @Vector(4, u8) = row[dx * 4 ..][0..4].*;
+                    sum += @as(P, px);
+                }
+            }
+            out[(y * w + x) * 4 ..][0..4].* = @as(@Vector(4, u8), @intCast(sum / area));
+        };
+        return .{ .width = w, .height = h, .bgra = out, .time = f.time };
+    }
+
+    /// 接触表：帧按行排成近乎方形的格子，格子之间 2 像素的灰线；不给 scale 时缩到整张约 2560 像素宽
+    fn sheet(a: Allocator, frames: []const Frame, scale: f64) !struct { width: u32, height: u32, bgra: []u8, cols: u32, rows: u32, cell: [2]u32 } {
+        const n: u32 = @intCast(frames.len);
+        const cols: u32 = @intFromFloat(@ceil(@sqrt(@as(f64, @floatFromInt(n)))));
+        const rows = (n + cols - 1) / cols;
+        const fw = frames[0].width;
+        const k = if (scale > 0) factor(scale) else @max(1, (fw * cols + 2559) / 2560);
+        const cw = fw / k;
+        const ch = frames[0].height / k;
+        const gap = 2;
+        const width = cols * cw + (cols - 1) * gap;
+        const height = rows * ch + (rows - 1) * gap;
+        const out = try a.alloc(u8, @as(usize, width) * height * 4);
+        @memset(out, 0x60);
+        for (frames, 0..) |f, i| {
+            if (f.width != fw or f.height != frames[0].height) continue; // 中途改了窗口大小的帧不拼
+            const small = try shrink(a, f, k);
+            const col: u32 = @intCast(i % cols);
+            const row: u32 = @intCast(i / cols);
+            for (0..ch) |y| {
+                const dst = out[((row * (ch + gap) + y) * width + col * (cw + gap)) * 4 ..][0 .. cw * 4];
+                @memcpy(dst, small.bgra[y * small.width * 4 ..][0 .. cw * 4]);
+            }
+        }
+        return .{ .width = width, .height = height, .bgra = out, .cols = cols, .rows = rows, .cell = .{ cw, ch } };
+    }
+
+    /// path 的扩展名前加 -00、-01……
+    fn numbered(a: Allocator, path: []const u8, i: usize) ![]u8 {
+        const ext = std.Io.Dir.path.extension(path);
+        return a.print("{s}-{d:0>2}{s}", .{ path[0 .. path.len - ext.len], i, ext });
+    }
 };
 
 fn str(v: std.json.Value, key: []const u8) ?[]const u8 {
@@ -552,7 +762,52 @@ test "控制端口：工具列表是一行、是合法的 JSON" {
     try std.testing.expect(std.mem.findScalar(u8, tools_json, '\n') == null);
     const v = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, tools_json, .{});
     defer v.deinit();
-    try std.testing.expectEqual(@as(usize, 10), v.value.array.items.len);
+    try std.testing.expectEqual(@as(usize, 11), v.value.array.items.len);
+}
+
+test "界面时钟：暂停后停住、步进，再跑从停住的地方接着走；停着时不按界面时间唤醒" {
+    const t = std.testing;
+    var r: Remote = .init(t.allocator, t.io);
+    defer r.deinit(null);
+    try t.expectEqual(@as(f64, 5), r.uiTime(5));
+    r.clock.pause(5);
+    try t.expectEqual(@as(f64, 5), r.uiTime(9));
+    try t.expectEqual(@as(?f64, null), r.realWake(6));
+    r.clock.frozen += 0.25;
+    r.clock.run(10);
+    try t.expectEqual(@as(f64, 5.25), r.uiTime(10));
+    try t.expectEqual(@as(f64, 6.25), r.uiTime(11));
+    // 界面时间 6 秒的唤醒是真实时间 10.75 秒
+    try t.expectEqual(@as(?f64, 10.75), r.realWake(6));
+}
+
+test "截图的接触表：5 帧拼成 3×2 格、按方块取平均缩小、格子之间是灰线" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var frames: [5]Remote.Frame = undefined;
+    for (&frames, 0..) |*f, i| {
+        const px = try a.alloc(u8, 8 * 4 * 4);
+        // 每帧一种灰度；每个 2×2 块里两个亮两个暗，平均是它们的中间
+        for (0..4) |y| for (0..8) |x| {
+            const v: u8 = @intCast(10 * i + (if ((x + y) % 2 == 0) @as(u8, 4) else 0));
+            px[(y * 8 + x) * 4 ..][0..4].* = .{ v, v, v, 255 };
+        };
+        f.* = .{ .width = 8, .height = 4, .bgra = px, .time = @floatFromInt(i) };
+    }
+    const s = try Remote.sheet(a, &frames, 0.5);
+    try t.expectEqual(@as(u32, 3), s.cols);
+    try t.expectEqual(@as(u32, 2), s.rows);
+    try t.expectEqual([2]u32{ 4, 2 }, s.cell);
+    try t.expectEqual(@as(u32, 3 * 4 + 2 * 2), s.width);
+    // 第 5 帧在第二行中间那格：灰度 40 + 块平均 2
+    const x0 = 4 + 2;
+    const y0 = 2 + 2;
+    try t.expectEqual(@as(u8, 42), s.bgra[(y0 * s.width + x0) * 4]);
+    // 格子之间是灰线，没有帧的格子也是灰的
+    try t.expectEqual(@as(u8, 0x60), s.bgra[(0 * s.width + 4) * 4]);
+    try t.expectEqual(@as(u8, 0x60), s.bgra[(y0 * s.width + 2 * 6) * 4]);
 }
 
 test "控制端口：按键的写法" {

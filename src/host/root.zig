@@ -374,6 +374,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                     .window = w,
                     .minimized = w.status().minimized,
                     .temp_dir = temp_dir,
+                    .real_time = @as(f64, @floatFromInt(start.untilNow(io, .awake).nanoseconds)) / 1e9,
                 });
             }
             if (remote.busy()) settle = 2;
@@ -579,18 +580,21 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             pointer.down = true;
         };
         const now = std.Io.Clock.awake.now(io);
-        const elapsed = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
-        if (!running or elapsed >= (seconds orelse std.math.inf(f64))) break;
+        // 真实时间（限时、最小化计时、睡多久）和界面时间（输入、动画、绘制）：平时一样，
+        // agent 用 ide_clock 暂停 / 步进界面时钟、按时刻截动画时不一样
+        const real = @as(f64, @floatFromInt(start.durationTo(now).nanoseconds)) / 1e9;
+        const elapsed = remote.uiTime(real);
+        if (!running or real >= (seconds orelse std.math.inf(f64))) break;
         const minimized = w.status().minimized;
         if (minimized) {
             // 短暂切换直接复用，超过一秒后释放设备和呈现线程。恢复时显存内容由当前页面重录。
-            const since = minimized_since orelse elapsed;
+            const since = minimized_since orelse real;
             minimized_since = since;
             const release_at = since + 1;
-            if (elapsed >= release_at) graphics.close();
+            if (real >= release_at) graphics.close();
             settle = 2;
             if (events.len == 0 and !file_queue.ready()) {
-                platform.waitEvents(waitDuration(elapsed, if (graphics.active) release_at else null, seconds));
+                platform.waitEvents(waitDuration(real, if (graphics.active) release_at else null, seconds));
                 continue;
             }
         } else {
@@ -795,9 +799,9 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             }
             if (frames.takeCapture()) |shot| {
                 var cap = shot;
-                if (remote.shot != null and control != null) {
-                    // agent 要的截图：像素交给它（后台线程编 PNG）
-                    remote.finishShot(control.?, cap.width, cap.height, cap.bgra);
+                if (remote.burst != null and control != null) {
+                    // agent 要的截图：像素交给它（截够了后台线程编 PNG）
+                    remote.addFrame(control.?, cap.width, cap.height, cap.bgra, real);
                 } else if (capture_path) |p| {
                     defer cap.deinit(gpa);
                     try cap.writeBmp(io, gpa, p);
@@ -816,9 +820,10 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             settle = 2;
         }
         if (theme_watch) |*tw| tw.endFrame();
-        if (!graphics.repeat_present and running and pending_events.len == 0 and settle == 0 and !u.core.motion.animating and u.core.focus_request == .none and capture_path == null and !remote.busy() and !(hold != null and frame_count <= 5)) {
+        // 界面时钟停着时动画不会播完，不为它空转
+        if (!graphics.repeat_present and running and pending_events.len == 0 and settle == 0 and (!u.core.motion.animating or remote.clockPaused()) and u.core.focus_request == .none and capture_path == null and !remote.busy() and !(hold != null and frame_count <= 5)) {
             const after = @as(f64, @floatFromInt(start.untilNow(io, .awake).nanoseconds)) / 1e9;
-            platform.waitEvents(waitDuration(after, u.core.wake_at, seconds));
+            platform.waitEvents(waitDuration(after, remote.realWake(u.core.wake_at), seconds));
             settle = 2;
         }
     }
