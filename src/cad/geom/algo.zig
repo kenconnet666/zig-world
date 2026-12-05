@@ -300,6 +300,43 @@ fn refine(gpa: Allocator, div: *std.ArrayList(f64), flags: []const bool, tmp: *s
     return changed;
 }
 
+fn Deref(comptime T: type) type {
+    return if (@typeInfo(T) == .pointer) @typeInfo(T).pointer.child else T;
+}
+
+/// 曲线自己有 `parameterDivision`（闭式的、更好的）就用它的，没有就用通用的自适应细分
+pub fn curveDivision(gpa: Allocator, curve: anytype, r: [2]f64, tol: f64) Allocator.Error!Division(@TypeOf(curve.subs(0))) {
+    if (@hasDecl(Deref(@TypeOf(curve)), "parameterDivision")) return curve.parameterDivision(gpa, r, tol);
+    return parameterDivision(gpa, curve, r, tol);
+}
+
+/// 同上，曲面
+pub fn surfaceDivision(gpa: Allocator, surface: anytype, r: [2][2]f64, tol: f64) Allocator.Error!Division2 {
+    if (@hasDecl(Deref(@TypeOf(surface)), "parameterDivision")) return surface.parameterDivision(gpa, r, tol);
+    return parameterDivision2(gpa, surface, r, tol);
+}
+
+/// 曲线自己有 `searchParameter` 就用它的（闭式的更准），没有就预搜索 + 牛顿
+pub fn curveSearchParameter(curve: anytype, point: anytype, hint: Hint1, trials: usize) ?f64 {
+    if (@hasDecl(Deref(@TypeOf(curve)), "searchParameter")) return curve.searchParameter(point, hint, trials);
+    return searchParameter(curve, point, hintParameter(curve, point, hint), trials);
+}
+
+pub fn curveSearchNearestParameter(curve: anytype, point: anytype, hint: Hint1, trials: usize) ?f64 {
+    if (@hasDecl(Deref(@TypeOf(curve)), "searchNearestParameter")) return curve.searchNearestParameter(point, hint, trials);
+    return searchNearestParameter(curve, point, hintParameter(curve, point, hint), trials);
+}
+
+pub fn surfaceSearchParameter(surface: anytype, point: anytype, hint: Hint2, trials: usize) ?[2]f64 {
+    if (@hasDecl(Deref(@TypeOf(surface)), "searchParameter")) return surface.searchParameter(point, hint, trials);
+    return searchParameter2(surface, point, hintParameter2(surface, point, hint), trials);
+}
+
+pub fn surfaceSearchNearestParameter(surface: anytype, point: anytype, hint: Hint2, trials: usize) ?[2]f64 {
+    if (@hasDecl(Deref(@TypeOf(surface)), "searchNearestParameter")) return surface.searchNearestParameter(point, hint, trials);
+    return searchNearestParameter2(surface, point, hintParameter2(surface, point, hint), trials);
+}
+
 /// 自适应细分的结果：参数和对应的点（调用方 deinit）
 pub fn Division(comptime P: type) type {
     return struct {

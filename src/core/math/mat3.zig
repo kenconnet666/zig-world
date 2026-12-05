@@ -135,6 +135,43 @@ pub const Mat3x4d = struct {
         return .{ .cols = .{ .{ a[0], a[1], a[2] }, .{ a[3], a[4], a[5] }, .{ a[6], a[7], a[8] }, .{ a[9], a[10], a[11] } } };
     }
 
+    /// 线性部分乘向量（不加平移）
+    pub fn mulVec(m: Mat3x4d, v: Vec3d) Vec3d {
+        return m.cols[0] * s3(v[0]) + m.cols[1] * s3(v[1]) + m.cols[2] * s3(v[2]);
+    }
+
+    /// 逆变换（线性部分可逆时）：(L, t)⁻¹ = (L⁻¹, -L⁻¹ t)
+    pub fn inverse(m: Mat3x4d) Mat3x4d {
+        const li = m.linear().inverse();
+        return .{ .cols = .{ li.cols[0], li.cols[1], li.cols[2], -li.mulVec(m.cols[3]) } };
+    }
+
+    /// 平移
+    pub fn translation(t: Vec3d) Mat3x4d {
+        var m = identity;
+        m.cols[3] = t;
+        return m;
+    }
+
+    /// 绕过原点的单位轴 axis 转 angle 弧度（Rodrigues 公式，右手）
+    pub fn rotation(axis: Vec3d, angle: f64) Mat3x4d {
+        const s = @sin(angle);
+        const c = @cos(angle);
+        const k = 1 - c;
+        const a = axis;
+        return .{ .cols = .{
+            .{ k * a[0] * a[0] + c, k * a[0] * a[1] + s * a[2], k * a[0] * a[2] - s * a[1] },
+            .{ k * a[0] * a[1] - s * a[2], k * a[1] * a[1] + c, k * a[1] * a[2] + s * a[0] },
+            .{ k * a[0] * a[2] + s * a[1], k * a[1] * a[2] - s * a[0], k * a[2] * a[2] + c },
+            .{ 0, 0, 0 },
+        } };
+    }
+
+    /// 均匀 / 各轴缩放
+    pub fn scaling(s: Vec3d) Mat3x4d {
+        return .{ .cols = .{ .{ s[0], 0, 0 }, .{ 0, s[1], 0 }, .{ 0, 0, s[2] }, .{ 0, 0, 0 } } };
+    }
+
     /// 法线的变换：线性部分的逆转置（结果要再单位化）
     pub fn normalMatrix(m: Mat3x4d) Mat3d {
         return m.linear().transpose().inverse();
@@ -158,4 +195,12 @@ test "3×3 / 3×4 矩阵：逆、行列式、谱范数、仿射变换" {
     try testing.expectEqual(Vec3d{ 3, 4, 5 }, t.mulPoint(.{ 1, 1, 1 }));
     try testing.expect(t.mul(Mat3x4d.identity).eql(t));
     try testing.expectEqual(Vec3d{ 0.5, 0, 0 }, t.normalMatrix().mulVec(.{ 1, 0, 0 }));
+    // 逆变换、旋转
+    const ti = t.inverse();
+    try testing.expectEqual(Vec3d{ 1, 1, 1 }, ti.mulPoint(.{ 3, 4, 5 }));
+    const rz = Mat3x4d.rotation(.{ 0, 0, 1 }, std.math.pi / 2.0);
+    const q = rz.mulPoint(.{ 1, 0, 0 });
+    try testing.expectApproxEqAbs(@as(f64, 0), q[0], 1e-15);
+    try testing.expectApproxEqAbs(@as(f64, 1), q[1], 1e-15);
+    try testing.expectEqual(Vec3d{ 2, 0, 0 }, Mat3x4d.translation(.{ 1, 0, 0 }).mul(Mat3x4d.scaling(.{ 1, 1, 1 })).mulPoint(.{ 1, 0, 0 }));
 }
