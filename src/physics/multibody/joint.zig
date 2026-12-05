@@ -1,0 +1,217 @@
+//! 关节（配合）、关系、驱动的定义和约束残差。
+//! 关节连两个刚体（a 是 null 时连地面），各在自己身上给一个坐标系（原点 + 转动，z 轴是关节轴）；残差按两个坐标系在世界里的
+//! 位置和轴写（同 Onshape 的配合坐标系、FreeCAD 装配的关节；只读算法，没有拷代码）：
+//!
+//! | 种类 | 约束 | 行数 | 留下的自由度 |
+//! |---|---|---|---|
+//! | fixed | 原点重合 + 三轴对齐 | 6 | 0 |
+//! | revolute | 原点重合 + z 轴平行 | 5 | 绕 z 转 |
+//! | cylindrical | b 的原点在 a 的 z 轴上 + z 轴平行 | 4 | 绕 z 转、沿 z 移 |
+//! | slider | 同圆柱 + x 轴不转 | 5 | 沿 z 移 |
+//! | ball | 原点重合 | 3 | 三个转动 |
+//! | planar | b 的原点在 a 的 xy 平面上 + z 轴平行 | 3 | 平面内移动和绕 z 转 |
+//! | distance | 两个原点的距离 | 1 | 五个 |
+//!
+//! 关节坐标：转角（b 的 x 轴在 a 的 xy 平面里相对 a 的 x 轴转过的角，绕 a 的 z 正向）、位移（b 的原点沿 a 的 z 轴）。
+//! 关系（齿轮、齿条、螺旋、线性）和驱动按关节坐标写。转角用展开的值（跨过 ±π 接着累加），关系的传动比对整圈也成立。
+const std = @import("std");
+const pose = @import("pose.zig");
+const Vec3 = pose.Vec3;
+const Quat = pose.Quat;
+const D = pose.D;
+const V = pose.V;
+
+/// 刚体上的坐标系（刚体本体系里）：原点和转动（z 轴是关节轴）
+pub const Frame = struct {
+    origin: [3]f64 = .{ 0, 0, 0 },
+    rotation: Quat = pose.identity,
+
+    /// 原点 + z 轴方向（x 轴取最小转动带过去的）
+    pub fn at(origin: [3]f64, axis: [3]f64) Frame {
+        const z: Vec3 = axis;
+        return .{ .origin = origin, .rotation = pose.fromTo(.{ 0, 0, 1 }, z / pose.splat(pose.len(z))) };
+    }
+};
+
+pub const Kind = enum {
+    fixed,
+    revolute,
+    cylindrical,
+    slider,
+    ball,
+    planar,
+    distance,
+
+    pub fn rows(k: Kind) usize {
+        return switch (k) {
+            .fixed => 6,
+            .revolute, .slider => 5,
+            .cylindrical => 4,
+            .ball, .planar => 3,
+            .distance => 1,
+        };
+    }
+
+    /// 有转角坐标的（能被驱动转动、能接齿轮）
+    pub fn hasAngle(k: Kind) bool {
+        return k == .revolute or k == .cylindrical;
+    }
+
+    /// 有位移坐标的
+    pub fn hasDisplacement(k: Kind) bool {
+        return k == .slider or k == .cylindrical;
+    }
+};
+
+pub const Joint = struct {
+    name: []const u8 = "",
+    kind: Kind,
+    /// 刚体下标；null 是地面
+    a: ?u32,
+    b: u32,
+    frame_a: Frame = .{},
+    frame_b: Frame = .{},
+    /// distance 的距离
+    distance: f64 = 0,
+};
+
+/// 关节坐标在世界里的样子：两个坐标系的原点和三根轴（对偶数）
+pub const World = struct {
+    o: V,
+    x: V,
+    y: V,
+    z: V,
+
+    pub fn of(p: V, q: pose.DQuat, f: Frame) World {
+        const qq = pose.dmul(q, pose.dquat(f.rotation));
+        return .{
+            .o = p.add(pose.drotate(q, V.c(f.origin))),
+            .x = pose.drotate(qq, V.c(.{ 1, 0, 0 })),
+            .y = pose.drotate(qq, V.c(.{ 0, 1, 0 })),
+            .z = pose.drotate(qq, V.c(.{ 0, 0, 1 })),
+        };
+    }
+};
+
+/// 关节的残差（out 长度 = kind.rows()）
+pub fn residual(kind: Kind, distance: f64, a: World, b: World, out: []D) void {
+    const d = b.o.sub(a.o);
+    switch (kind) {
+        .fixed => {
+            out[0] = d.x;
+            out[1] = d.y;
+            out[2] = d.z;
+            out[3] = b.z.dot(a.x);
+            out[4] = b.z.dot(a.y);
+            out[5] = b.x.dot(a.y);
+        },
+        .revolute => {
+            out[0] = d.x;
+            out[1] = d.y;
+            out[2] = d.z;
+            out[3] = b.z.dot(a.x);
+            out[4] = b.z.dot(a.y);
+        },
+        .cylindrical => {
+            out[0] = d.dot(a.x);
+            out[1] = d.dot(a.y);
+            out[2] = b.z.dot(a.x);
+            out[3] = b.z.dot(a.y);
+        },
+        .slider => {
+            out[0] = d.dot(a.x);
+            out[1] = d.dot(a.y);
+            out[2] = b.z.dot(a.x);
+            out[3] = b.z.dot(a.y);
+            out[4] = b.x.dot(a.y);
+        },
+        .ball => {
+            out[0] = d.x;
+            out[1] = d.y;
+            out[2] = d.z;
+        },
+        .planar => {
+            out[0] = d.dot(a.z);
+            out[1] = b.z.dot(a.x);
+            out[2] = b.z.dot(a.y);
+        },
+        .distance => out[0] = d.length().subC(distance),
+    }
+}
+
+/// 转角（没展开，在 (-π, π]）
+pub fn angle(a: World, b: World) D {
+    return D.atan2(b.x.dot(a.y), b.x.dot(a.x));
+}
+
+/// 位移：b 的原点沿 a 的 z 轴
+pub fn displacement(a: World, b: World) D {
+    return b.o.sub(a.o).dot(a.z);
+}
+
+/// 把没展开的角挪到离 near 最近的那一圈（导数不变）
+pub fn unwrap(theta: D, near: f64) D {
+    const k = @round((near - theta.v) / std.math.tau);
+    return theta.addC(k * std.math.tau);
+}
+
+/// 关系：两个关节坐标的线性关系（同 Onshape 的关系、FreeCAD 装配的齿轮 / 齿条 / 螺旋 / 皮带）
+pub const Relation = struct {
+    pub const Kind = enum {
+        /// 关节 2 的转角 = ratio × 关节 1 的转角（外啮合的齿轮 ratio 是负的齿数比，皮带是正的）
+        gear,
+        /// 关节 2 的位移 = ratio × 关节 1 的转角（ratio 是每弧度的行程 = 齿轮的节圆半径）
+        rack,
+        /// 同一个圆柱关节的位移 = ratio × 转角（ratio = 导程 / 2π）
+        screw,
+        /// 关节 2 的位移 = ratio × 关节 1 的位移
+        linear,
+    };
+    kind: Relation.Kind,
+    joint1: u32,
+    /// screw 不用
+    joint2: u32 = 0,
+    ratio: f64,
+};
+
+/// 驱动：关节坐标随时间的规律 value + rate·t + amplitude·sin(2π·frequency·t + phase)
+pub const Motion = struct {
+    value: f64 = 0,
+    rate: f64 = 0,
+    amplitude: f64 = 0,
+    frequency: f64 = 0,
+    phase: f64 = 0,
+
+    pub fn at(m: Motion, t: f64) f64 {
+        return m.value + m.rate * t + m.amplitude * @sin(std.math.tau * m.frequency * t + m.phase);
+    }
+    /// 对时间的导数
+    pub fn rateAt(m: Motion, t: f64) f64 {
+        return m.rate + m.amplitude * std.math.tau * m.frequency * @cos(std.math.tau * m.frequency * t + m.phase);
+    }
+};
+
+pub const Driver = struct {
+    joint: u32,
+    /// 驱动哪个坐标（圆柱关节两个都能驱动）
+    coordinate: enum { angle, displacement } = .angle,
+    motion: Motion,
+};
+
+test "关节残差：转动关节转过 θ 后原点重合、轴平行，转角读出 θ；位移" {
+    const t = std.testing;
+    const theta = 0.7;
+    const fa: Frame = .{};
+    const fb: Frame = .{};
+    const pa = pose.perturbed(.{ 0, 0, 0 }, pose.identity, null);
+    const pb = pose.perturbed(.{ 0, 0, 0 }, pose.axisAngle(.{ 0, 0, 1 }, theta), null);
+    const a = World.of(pa.p, pa.q, fa);
+    const b = World.of(pb.p, pb.q, fb);
+    var out: [5]D = undefined;
+    residual(.revolute, 0, a, b, &out);
+    for (out) |r| try t.expectApproxEqAbs(@as(f64, 0), r.v, 1e-12);
+    try t.expectApproxEqAbs(theta, angle(a, b).v, 1e-12);
+    const pc = pose.perturbed(.{ 0, 0, 2.5 }, pose.identity, null);
+    try t.expectApproxEqAbs(@as(f64, 2.5), displacement(a, World.of(pc.p, pc.q, fb)).v, 1e-12);
+    try t.expectApproxEqAbs(@as(f64, 0.7 + std.math.tau), unwrap(angle(a, b), 7).v, 1e-12);
+}

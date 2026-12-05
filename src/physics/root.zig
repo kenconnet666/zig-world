@@ -19,10 +19,13 @@ pub const PhysicsSettings = settings.PhysicsSettings;
 pub const settings = @import("settings.zig");
 pub const navigation = @import("navigation/root.zig");
 pub const csg = @import("csg/root.zig");
+/// 多体：装配的运动学和动力学（关节、齿轮等关系、驱动；docs/design/mech.md）
+pub const multibody = @import("multibody/root.zig");
 
 test {
     _ = navigation;
     _ = csg;
+    _ = multibody;
     _ = @import("integration_test.zig");
     _ = geometry;
     _ = shape;

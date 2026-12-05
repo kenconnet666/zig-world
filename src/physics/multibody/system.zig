@@ -1,0 +1,373 @@
+//! 多体系统：刚体（最大坐标：质心位置 + 四元数）、关节、关系、驱动；约束的组装（残差 + 对刚体运动量的雅可比）、
+//! 位置求解（装配、运动学：牛顿最小范数步，三维里平面机构的冗余约束也能解）、速度、自由度。动力学在 dynamics.zig。
+//!
+//!   var s = System.init(gpa);
+//!   const crank = try s.addBody(.{ .p = .{ 0.5, 0, 0 } });
+//!   _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = crank, .frame_a = .at(.{0,0,0}, .{0,1,0}), .frame_b = .at(.{-0.5,0,0}, .{0,1,0}) });
+//!   _ = try s.addDriver(.{ .joint = 0, .motion = .{ .rate = std.math.tau } });   // 一秒一圈
+//!   try s.begin();                     // 记下关系的参考值、展开角的起点
+//!   _ = try s.assemble(t);             // 解到时刻 t 的位置
+//!   try s.velocities(t);
+//!
+//! 行的顺序：关节（各自的行数）→ 关系（一行）→ 驱动（一行）。列：刚体 i 的 (δp, δθ) 在 6i .. 6i+6。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const nl = @import("core").math.solve;
+const pose = @import("pose.zig");
+const joint = @import("joint.zig");
+const Vec3 = pose.Vec3;
+const Quat = pose.Quat;
+const D = pose.D;
+
+pub const Body = struct {
+    name: []const u8 = "",
+    /// 质量、质心处的惯量（本体系）
+    mass: f64 = 1,
+    inertia: [3][3]f64 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } },
+    /// 质心位置和姿态（世界系）
+    p: Vec3 = .{ 0, 0, 0 },
+    q: Quat = pose.identity,
+    /// 质心速度和角速度（世界系）
+    v: Vec3 = .{ 0, 0, 0 },
+    w: Vec3 = .{ 0, 0, 0 },
+};
+
+pub const Status = struct { converged: bool, iterations: usize, residual: f64 };
+
+pub const System = struct {
+    gpa: Allocator,
+    bodies: std.ArrayList(Body) = .empty,
+    joints: std.ArrayList(joint.Joint) = .empty,
+    relations: std.ArrayList(joint.Relation) = .empty,
+    drivers: std.ArrayList(joint.Driver) = .empty,
+    gravity: Vec3 = .{ 0, 0, -9.81 },
+    /// 每个关节：展开的转角（跟着求解更新）、关系的参考转角和位移（begin 时记下）
+    angles: std.ArrayList(f64) = .empty,
+    angle0: std.ArrayList(f64) = .empty,
+    disp0: std.ArrayList(f64) = .empty,
+
+    pub fn init(gpa: Allocator) System {
+        return .{ .gpa = gpa };
+    }
+
+    pub fn deinit(s: *System) void {
+        const gpa = s.gpa;
+        s.bodies.deinit(gpa);
+        s.joints.deinit(gpa);
+        s.relations.deinit(gpa);
+        s.drivers.deinit(gpa);
+        s.angles.deinit(gpa);
+        s.angle0.deinit(gpa);
+        s.disp0.deinit(gpa);
+    }
+
+    pub fn addBody(s: *System, b: Body) !u32 {
+        try s.bodies.append(s.gpa, b);
+        return @intCast(s.bodies.items.len - 1);
+    }
+    pub fn addJoint(s: *System, j: joint.Joint) !u32 {
+        try s.joints.append(s.gpa, j);
+        return @intCast(s.joints.items.len - 1);
+    }
+    pub fn addRelation(s: *System, r: joint.Relation) !void {
+        try s.relations.append(s.gpa, r);
+    }
+    pub fn addDriver(s: *System, d: joint.Driver) !void {
+        try s.drivers.append(s.gpa, d);
+    }
+
+    /// 开始一次装配 / 仿真：现在的关节坐标作为关系的参考（齿轮从这里开始按比例转）、展开角的起点
+    pub fn begin(s: *System) !void {
+        const n = s.joints.items.len;
+        try s.angles.resize(s.gpa, n);
+        try s.angle0.resize(s.gpa, n);
+        try s.disp0.resize(s.gpa, n);
+        for (0..n) |j| {
+            const c = s.coordinates(@intCast(j), null);
+            s.angles.items[j] = c.angle.v;
+            s.angle0.items[j] = c.angle.v;
+            s.disp0.items[j] = c.disp.v;
+        }
+    }
+
+    pub fn dofs(s: *const System) usize {
+        return 6 * s.bodies.items.len;
+    }
+
+    pub fn rowCount(s: *const System) usize {
+        var n: usize = 0;
+        for (s.joints.items) |j| n += j.kind.rows();
+        return n + s.relations.items.len + s.drivers.items.len;
+    }
+
+    /// 驱动行从第几行开始
+    pub fn driverRow(s: *const System) usize {
+        return s.rowCount() - s.drivers.items.len;
+    }
+
+    fn frames(s: *const System, j: joint.Joint) [2]joint.World {
+        const pa = if (j.a) |a| pose.perturbed(s.bodies.items[a].p, s.bodies.items[a].q, 0) else pose.perturbed(.{ 0, 0, 0 }, pose.identity, null);
+        const pb = pose.perturbed(s.bodies.items[j.b].p, s.bodies.items[j.b].q, 6);
+        return .{ joint.World.of(pa.p, pa.q, j.frame_a), joint.World.of(pb.p, pb.q, j.frame_b) };
+    }
+
+    /// 关节的转角（按 near 展开；null 不展开）和位移，带对两个刚体运动量的梯度
+    fn coordinates(s: *const System, ji: u32, near: ?f64) struct { angle: D, disp: D } {
+        const j = s.joints.items[ji];
+        const w = s.frames(j);
+        const a = joint.angle(w[0], w[1]);
+        return .{ .angle = if (near) |n| joint.unwrap(a, n) else a, .disp = joint.displacement(w[0], w[1]) };
+    }
+
+    /// 把一行对偶数的梯度散到雅可比的列上（关节的 a 在变量 0..6、b 在 6..12）
+    fn scatter(jac: *nl.Matrix, row: usize, g: [12]f64, j: joint.Joint, k: f64) void {
+        if (j.a) |a| for (0..6) |c| {
+            jac.ptr(row, 6 * a + c).* += k * g[c];
+        };
+        for (0..6) |c| jac.ptr(row, 6 * j.b + c).* += k * g[6 + c];
+    }
+
+    /// 时刻 t 的残差 phi、雅可比（可选，调用方给 rowCount × dofs、清零由这里做）、残差对时间的偏导（可选，只有驱动行不是 0）
+    pub fn eval(s: *const System, t: f64, phi: []f64, jac: ?*nl.Matrix, phi_t: ?[]f64) void {
+        if (jac) |m| m.fill(0);
+        if (phi_t) |pt| @memset(pt, 0);
+        var row: usize = 0;
+        var buf: [6]D = undefined;
+        for (s.joints.items) |j| {
+            const w = s.frames(j);
+            const n = j.kind.rows();
+            joint.residual(j.kind, j.distance, w[0], w[1], buf[0..n]);
+            for (buf[0..n], 0..) |r, k| {
+                phi[row + k] = r.v;
+                if (jac) |m| scatter(m, row + k, r.g, j, 1);
+            }
+            row += n;
+        }
+        for (s.relations.items) |r| {
+            const j1 = s.joints.items[r.joint1];
+            const c1 = s.coordinates(r.joint1, s.angles.items[r.joint1]);
+            const ji2 = if (r.kind == .screw) r.joint1 else r.joint2;
+            const j2 = s.joints.items[ji2];
+            const c2 = s.coordinates(ji2, s.angles.items[ji2]);
+            // 输出坐标 - ratio × 输入坐标（都相对 begin 时的参考）
+            const in: D, const in0 = switch (r.kind) {
+                .gear, .rack, .screw => .{ c1.angle, s.angle0.items[r.joint1] },
+                .linear => .{ c1.disp, s.disp0.items[r.joint1] },
+            };
+            const out: D, const out0 = switch (r.kind) {
+                .gear => .{ c2.angle, s.angle0.items[ji2] },
+                .rack, .screw, .linear => .{ c2.disp, s.disp0.items[ji2] },
+            };
+            phi[row] = (out.v - out0) - r.ratio * (in.v - in0);
+            if (jac) |m| {
+                scatter(m, row, out.g, j2, 1);
+                scatter(m, row, in.g, j1, -r.ratio);
+            }
+            row += 1;
+        }
+        for (s.drivers.items) |d| {
+            const j = s.joints.items[d.joint];
+            const c = s.coordinates(d.joint, s.angles.items[d.joint]);
+            const v = if (d.coordinate == .angle) c.angle else c.disp;
+            phi[row] = v.v - d.motion.at(t);
+            if (jac) |m| scatter(m, row, v.g, j, 1);
+            if (phi_t) |pt| pt[row] = -d.motion.rateAt(t);
+            row += 1;
+        }
+    }
+
+    /// 按运动量 dx（每个刚体 6 个）挪一步：位置加、姿态左乘 exp(δθ)
+    pub fn apply(s: *System, dx: []const f64, k: f64) void {
+        for (s.bodies.items, 0..) |*b, i| {
+            const d = dx[6 * i ..][0..6];
+            b.p += Vec3{ d[0], d[1], d[2] } * pose.splat(k);
+            b.q = pose.normalize(pose.mul(pose.exp(Vec3{ d[3], d[4], d[5] } * pose.splat(k)), b.q));
+        }
+    }
+
+    /// 展开角跟上现在的位置（每次解完调）
+    pub fn updateAngles(s: *System) void {
+        for (s.joints.items, 0..) |j, ji| if (j.kind.hasAngle()) {
+            s.angles.items[ji] = s.coordinates(@intCast(ji), s.angles.items[ji]).angle.v;
+        };
+    }
+
+    /// 解到时刻 t 满足所有约束的位置（牛顿 + 最小范数步：欠约束时只动必须动的）
+    pub fn assemble(s: *System, t: f64) !Status {
+        const gpa = s.gpa;
+        const m = s.rowCount();
+        const n = s.dofs();
+        if (m == 0) return .{ .converged = true, .iterations = 0, .residual = 0 };
+        var jac = try nl.Matrix.init(gpa, m, n);
+        defer jac.deinit(gpa);
+        const phi = try gpa.alloc(f64, m);
+        defer gpa.free(phi);
+        const dx = try gpa.alloc(f64, n);
+        defer gpa.free(dx);
+        var it: usize = 0;
+        var res: f64 = 0;
+        while (it < 50) : (it += 1) {
+            s.eval(t, phi, &jac, null);
+            res = nl.normInf(phi);
+            if (res < 1e-10) break;
+            var mn = try nl.MinNorm.init(gpa, jac, 1e-10);
+            defer mn.deinit(gpa);
+            for (phi) |*x| x.* = -x.*;
+            mn.solve(phi, dx);
+            s.apply(dx, 1);
+            s.updateAngles();
+        }
+        return .{ .converged = res < 1e-8, .iterations = it, .residual = res };
+    }
+
+    /// 时刻 t 的速度（满足约束的最小范数解：J v = -∂Φ/∂t），写进各刚体的 v、w
+    pub fn velocities(s: *System, t: f64) !void {
+        const gpa = s.gpa;
+        const m = s.rowCount();
+        const n = s.dofs();
+        const v = try gpa.alloc(f64, n);
+        defer gpa.free(v);
+        @memset(v, 0);
+        if (m > 0) {
+            var jac = try nl.Matrix.init(gpa, m, n);
+            defer jac.deinit(gpa);
+            const phi = try gpa.alloc(f64, 2 * m);
+            defer gpa.free(phi);
+            s.eval(t, phi[0..m], &jac, phi[m..]);
+            for (phi[m..]) |*x| x.* = -x.*;
+            var mn = try nl.MinNorm.init(gpa, jac, 1e-10);
+            defer mn.deinit(gpa);
+            mn.solve(phi[m..], v);
+        }
+        for (s.bodies.items, 0..) |*b, i| {
+            b.v = .{ v[6 * i], v[6 * i + 1], v[6 * i + 2] };
+            b.w = .{ v[6 * i + 3], v[6 * i + 4], v[6 * i + 5] };
+        }
+    }
+
+    /// 自由度：刚体的 6 × 个数 - 约束雅可比的秩（drivers = false 时不算驱动：机构本身能动几个方向）
+    pub fn degreesOfFreedom(s: *const System, t: f64, drivers: bool) !usize {
+        const gpa = s.gpa;
+        const m = s.rowCount();
+        const n = s.dofs();
+        if (m == 0) return n;
+        var jac = try nl.Matrix.init(gpa, m, n);
+        defer jac.deinit(gpa);
+        const phi = try gpa.alloc(f64, m);
+        defer gpa.free(phi);
+        s.eval(t, phi, &jac, null);
+        if (!drivers) jac.rows = s.driverRow();
+        var mn = try nl.MinNorm.init(gpa, jac, 1e-9);
+        defer mn.deinit(gpa);
+        jac.rows = m;
+        return n - mn.rank();
+    }
+
+    /// 关节的转角（展开的）和位移
+    pub fn jointCoordinates(s: *const System, ji: u32) struct { angle: f64, displacement: f64 } {
+        const c = s.coordinates(ji, if (ji < s.angles.items.len) s.angles.items[ji] else null);
+        return .{ .angle = c.angle.v, .displacement = c.disp.v };
+    }
+
+    /// 动能 + 重力势能
+    pub fn energy(s: *const System) f64 {
+        var e: f64 = 0;
+        for (s.bodies.items) |b| {
+            const iw = pose.worldInertia(b.q, b.inertia);
+            e += 0.5 * b.mass * pose.dot(b.v, b.v) + 0.5 * pose.dot(b.w, pose.mat3Mul(iw, b.w)) - b.mass * pose.dot(s.gravity, b.p);
+        }
+        return e;
+    }
+};
+
+// ─── 测试：运动学 ───
+
+const testing = std.testing;
+const y_axis: [3]f64 = .{ 0, 1, 0 };
+
+/// 平面四连杆（xz 平面里、转轴都沿 y）：机架 a=4、曲柄 b=1（被驱动）、连杆 c=3.5、摇杆 d=3（格拉晓夫曲柄摇杆）
+fn fourBar(s: *System) !void {
+    // 曲柄绕原点、摇杆绕 (4, 0, 0)；刚体的参考点放在杆的中点
+    const crank = try s.addBody(.{ .p = .{ 0.5, 0, 0 } });
+    const coupler = try s.addBody(.{ .p = .{ 2.5, 0, 1.2 } });
+    const rocker = try s.addBody(.{ .p = .{ 4, 0, 1.5 } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = crank, .frame_a = .at(.{ 0, 0, 0 }, y_axis), .frame_b = .at(.{ -0.5, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = crank, .b = coupler, .frame_a = .at(.{ 0.5, 0, 0 }, y_axis), .frame_b = .at(.{ -1.75, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = coupler, .b = rocker, .frame_a = .at(.{ 1.75, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, 1.5 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = rocker, .frame_a = .at(.{ 4, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, -1.5 }, y_axis) });
+}
+
+test "运动学：四连杆（三维里全是转动关节，约束冗余）自由度 1，驱动曲柄转一整圈，各点始终闭合、摇杆长度不变" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    try fourBar(&s);
+    try s.begin();
+    // 先装配（初始位置是随手放的）
+    try testing.expect((try s.assemble(0)).converged);
+    try testing.expectEqual(@as(usize, 1), try s.degreesOfFreedom(0, false));
+    try s.addDriver(.{ .joint = 0, .motion = .{ .value = s.jointCoordinates(0).angle, .rate = std.math.tau } });
+    try s.begin();
+    try testing.expectEqual(@as(usize, 0), try s.degreesOfFreedom(0, true));
+    var t: f64 = 0;
+    while (t <= 1.0001) : (t += 0.02) {
+        const st = try s.assemble(t);
+        try testing.expect(st.converged);
+    }
+    // 一整圈后曲柄的展开角多了 2π
+    try testing.expectApproxEqAbs(s.angle0.items[0] + std.math.tau, s.jointCoordinates(0).angle, 1e-6);
+    // 摇杆的上端到曲柄端的距离 = 连杆长
+    const crank_tip = s.bodies.items[0].p + pose.rotate(s.bodies.items[0].q, .{ 0.5, 0, 0 });
+    const rocker_top = s.bodies.items[2].p + pose.rotate(s.bodies.items[2].q, .{ 0, 0, 1.5 });
+    try testing.expectApproxEqAbs(@as(f64, 3.5), pose.len(rocker_top - crank_tip), 1e-6);
+}
+
+test "运动学：曲柄滑块的滑块位置和解析式 x = r cosθ + sqrt(l² - r² sin²θ) 一致；速度和数值差分一致" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    const r = 1.0;
+    const l = 3.0;
+    const crank = try s.addBody(.{ .p = .{ 0.5, 0, 0 } });
+    const rod = try s.addBody(.{ .p = .{ 2.5, 0, 0 } });
+    const slider = try s.addBody(.{ .p = .{ 4, 0, 0 } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = crank, .frame_a = .at(.{ 0, 0, 0 }, y_axis), .frame_b = .at(.{ -0.5, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = crank, .b = rod, .frame_a = .at(.{ 0.5, 0, 0 }, y_axis), .frame_b = .at(.{ -1.5, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = rod, .b = slider, .frame_a = .at(.{ 1.5, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, 0 }, y_axis) });
+    // 滑块沿 x 轴（滑动关节的 z 轴是 x）
+    _ = try s.addJoint(.{ .kind = .slider, .a = null, .b = slider, .frame_a = .at(.{ 0, 0, 0 }, .{ 1, 0, 0 }), .frame_b = .at(.{ 0, 0, 0 }, .{ 1, 0, 0 }) });
+    try s.addDriver(.{ .joint = 0, .motion = .{ .rate = 2 } });
+    try s.begin();
+    var prev: ?f64 = null;
+    var t: f64 = 0;
+    const dt = 1e-3;
+    while (t < 2) : (t += dt) {
+        try testing.expect((try s.assemble(t)).converged);
+        try s.velocities(t);
+        const theta = 2 * t;
+        const x = r * @cos(theta) + @sqrt(l * l - r * r * @sin(theta) * @sin(theta));
+        try testing.expectApproxEqAbs(x, s.bodies.items[2].p[0], 1e-6);
+        if (prev) |px| try testing.expectApproxEqAbs((x - px) / dt, s.bodies.items[2].v[0], 0.02);
+        prev = x;
+    }
+}
+
+test "运动学：齿轮（-2）和齿条关系；关节坐标按比例" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    const g1 = try s.addBody(.{});
+    const g2 = try s.addBody(.{ .p = .{ 3, 0, 0 } });
+    const rack = try s.addBody(.{ .p = .{ 0, 0, -1 } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = g1, .frame_a = .at(.{ 0, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = g2, .frame_a = .at(.{ 3, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .slider, .a = null, .b = rack, .frame_a = .at(.{ 0, 0, -1 }, .{ 1, 0, 0 }), .frame_b = .at(.{ 0, 0, 0 }, .{ 1, 0, 0 }) });
+    try s.addRelation(.{ .kind = .gear, .joint1 = 0, .joint2 = 1, .ratio = -2 });
+    try s.addRelation(.{ .kind = .rack, .joint1 = 0, .joint2 = 2, .ratio = 0.5 });
+    try s.addDriver(.{ .joint = 0, .motion = .{ .rate = 1 } });
+    try s.begin();
+    try testing.expectEqual(@as(usize, 0), try s.degreesOfFreedom(0, true));
+    var t: f64 = 0;
+    while (t <= 5) : (t += 0.05) _ = try s.assemble(t);
+    const a1 = s.jointCoordinates(0).angle - s.angle0.items[0];
+    try testing.expectApproxEqAbs(@as(f64, 5), a1, 1e-6);
+    try testing.expectApproxEqAbs(-2 * a1, s.jointCoordinates(1).angle - s.angle0.items[1], 1e-6);
+    try testing.expectApproxEqAbs(0.5 * a1, s.jointCoordinates(2).displacement - s.disp0.items[2], 1e-6);
+}
