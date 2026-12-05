@@ -45,6 +45,8 @@ pub const Shell = struct {
     /// 侧栏宽、底部工具窗口高（逻辑像素）
     side_width: f32 = 280,
     bottom_height: f32 = 300,
+    /// 正在拖的工具窗口边：哪一条、按下时的尺寸和指针位置（逻辑像素）
+    drag: ?Drag = null,
     /// 要保存的文档（保存命令给的）：宿主取走、用编辑器的 contents 写盘、成功后清 dirty
     save_request: ?usize = null,
     /// 窗口标题栏（宿主自绘窗口边框时画，用户 2026-12-04 定）：菜单放在标题栏里（同 VS Code）
@@ -230,7 +232,6 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         };
         // 编辑区和底部工具窗口叠在右边一列（同 IDEA：底部窗口不占左侧工具窗口条和侧栏的位置）
         const main = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_width = .none, .min_height = .none } });
-        defer main.end();
         editorArea(g, reg, s);
         if (s.bottom) |id| if (reg.view(id)) |v| {
             _ = g.core.key(std.hash.Wyhash.hash(1, v.id));
@@ -239,10 +240,48 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
             if (panelTitle(g, v.title)) s.bottom = null;
             v.draw.call(g);
         };
+        // 工具窗口的边能拖（同 IDEA）：叠在边上的细条，按住拖动改侧栏宽 / 底部窗口高
+        if (s.bottom != null) resizeEdge(g, s, .bottom);
+        main.end();
+        if (s.left != null) resizeEdge(g, s, .side);
     }
     statusBar(g, reg);
     if (g.commandPalette(&s.palette, cmds.paletteOptions(), .{ .hotkey = .{}, .trigger = false, .label = "命令", .placeholder = "输入命令名" }).picked) |id| cmds.run(id);
     themePicker(g, s);
+}
+
+const Drag = struct { edge: Edge, from_size: f32, from: f32 };
+const Edge = enum { side, bottom };
+
+/// 拖动工具窗口的边：一条 6px 宽的透明命中区，居中压在边上（绝对定位，不占布局）。
+/// 侧栏的在左侧一行里、按工具窗口条和侧栏的宽摆；底部的在右边一列里、按底部窗口的高摆
+///（要在各自的父级里、内容之后建：叠在上面）。尺寸夹在合理范围里
+fn resizeEdge(g: *kit.Gui, s: *Shell, edge: Edge) void {
+    const in = g.input();
+    const scale = g.core.media.scale;
+    const hit = 6;
+    _ = g.core.key(0xED6E_0000 + @as(u64, @intFromEnum(edge)));
+    const el = switch (edge) {
+        .side => g.flex(.{ .layout = .{ .position = .absolute }, .input = .{ .cursor = .resize_x, .cursor_pressed = .resize_x, .focus_on_press = .off }, .a11y = .{ .hidden = .on }, .raw = .{ .left_pct = 0, .top_pct = 0, .height_pct = 100, .width_px = hit, .translate_px = .{ rail_px + s.side_width - hit / 2, 0 } } }),
+        .bottom => g.flex(.{ .layout = .{ .position = .absolute }, .input = .{ .cursor = .resize_y, .cursor_pressed = .resize_y, .focus_on_press = .off }, .a11y = .{ .hidden = .on }, .raw = .{ .left_pct = 0, .top_pct = 100, .width_pct = 100, .height_px = hit, .translate_px = .{ 0, -s.bottom_height - hit / 2 } } }),
+    };
+    const id = el.el.id();
+    el.end();
+    if (in.pressed != id) {
+        if (s.drag != null and s.drag.?.edge == edge) s.drag = null;
+        return;
+    }
+    const k: usize = if (edge == .side) 0 else 1;
+    const at = in.pointer[k] / scale;
+    const d = s.drag orelse {
+        s.drag = .{ .edge = edge, .from_size = if (edge == .side) s.side_width else s.bottom_height, .from = at };
+        return;
+    };
+    const view = g.core.media.viewport_px[k] / scale;
+    switch (edge) {
+        .side => s.side_width = std.math.clamp(d.from_size + (at - d.from), 120, @max(120, view - 320)),
+        .bottom => s.bottom_height = std.math.clamp(d.from_size - (at - d.from), 80, @max(80, view - 200)),
+    }
 }
 
 /// 选主题的面板：默认主题和主题包里的（按亮 / 暗分组，当前的在说明里标出来）

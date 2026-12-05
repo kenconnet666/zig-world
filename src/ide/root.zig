@@ -77,6 +77,63 @@ const Fake = struct {
     }
 };
 
+test "IDE 外壳：拖工具窗口的边改侧栏宽和底部窗口高" {
+    const gpa = testing.allocator;
+    var reg: Registry = .init(gpa);
+    defer reg.deinit();
+    var fake: Fake = .{};
+    var scope: Scope = .init(gpa, "fake");
+    defer scope.deinit();
+    try reg.addView(&scope, .{ .id = "outline", .title = "大纲", .draw = .of(&fake, Fake.outline) });
+    try reg.addView(&scope, .{ .id = "output", .title = "输出", .location = .bottom, .draw = .of(&fake, Fake.output) });
+    const D = struct {
+        reg: *Registry,
+        shell: Shell,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            shell(g, d.reg, &d.shell);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .reg = &reg, .shell = .{ .gpa = gpa, .left = "outline", .bottom = "output" } };
+    defer d.shell.deinit(&reg);
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 700 });
+    for (0..2) |_| try h.frame();
+    // 两条拖动的边：横向拖的压在侧栏右边，纵向拖的压在底部窗口上边
+    const Edges = struct {
+        fn find(hh: anytype, cursor: ui.Cursor) ui.Box {
+            for (hh.core().nodes.items, 0..) |n, i| if (n.props.input.cursor == cursor) return hh.arranged.?.boxes[i];
+            unreachable;
+        }
+    };
+    const side = Edges.find(&h, .resize_x);
+    try testing.expectApproxEqAbs(@as(f32, 40 + 280), side.x + side.w / 2, 0.5);
+    h.pointer.x, h.pointer.y = .{ side.x + side.w / 2, side.y + 100 };
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x += 60;
+    try h.frame();
+    try testing.expectApproxEqAbs(@as(f32, 340), d.shell.side_width, 0.5);
+    try h.release();
+    const bottom = Edges.find(&h, .resize_y);
+    h.pointer.x, h.pointer.y = .{ bottom.x + 300, bottom.y + bottom.h / 2 };
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.y -= 50;
+    try h.frame();
+    try testing.expectApproxEqAbs(@as(f32, 350), d.shell.bottom_height, 0.5);
+    try h.release();
+    // 太窄的夹在最小值
+    const side2 = Edges.find(&h, .resize_x);
+    h.pointer.x, h.pointer.y = .{ side2.x + side2.w / 2, side2.y + 100 };
+    h.pointer.down = true;
+    try h.frame();
+    h.pointer.x -= 900;
+    try h.frame();
+    try testing.expectApproxEqAbs(@as(f32, 120), d.shell.side_width, 0.5);
+    try h.release();
+}
+
 test "IDE 外壳：工具窗口条开关左侧和底部窗口、Alt+数字；登记的命令按 IDEA 的顺序进菜单栏、快捷键触发；打开的文档是标签、有改动时标题前有圆点、Ctrl+F4 关掉；状态栏；插件作用域关了登记就撤掉" {
     const gpa = testing.allocator;
     var reg: Registry = .init(gpa);
