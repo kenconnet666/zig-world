@@ -1,0 +1,24 @@
+{
+  // 一对啮合的渐开线直齿轮（标准件 gear）：模数 3，小齿轮 20 齿（分度圆半径 30）、大齿轮 31 齿（46.5），
+  // 中心距 = 3 × (20 + 31) / 2 = 76.5。小齿轮的第 0 个齿朝 +x，大齿轮齿数是奇数、朝 -x 的正好是齿槽，不用错开。
+  // 小齿轮驱动 90°/s，齿轮关系的传动比 = -20 / 31（反向转）。
+  "units": "mm",
+  "tessellation": 0.05,
+  "bodies": [
+    { "name": "小齿轮", "shape": { "gear": { "module": 3, "teeth": 20, "width": 12, "bore": 6 } }, "color": [0.85, 0.55, 0.2] },
+    { "name": "大齿轮", "shape": { "gear": { "module": 3, "teeth": 31, "width": 12, "bore": 8 } }, "color": [0.3, 0.55, 0.85] }
+  ],
+  "assembly": {
+    "parts": [
+      { "name": "小齿轮", "body": "小齿轮" },
+      { "name": "大齿轮", "body": "大齿轮", "position": [76.5, 0, 0] }
+    ],
+    "joints": [
+      { "name": "小轴", "kind": "revolute", "b": "小齿轮" },
+      { "name": "大轴", "kind": "revolute", "b": "大齿轮", "origin_a": [76.5, 0, 0] }
+    ],
+    "relations": [ { "kind": "gear", "joint1": "小轴", "joint2": "大轴", "ratio": -0.6451612903 } ],
+    "drivers": [ { "joint": "小轴", "rate": 90 } ],
+    "study": { "mode": "kinematic", "duration": 4, "step": 0.02 }
+  }
+}

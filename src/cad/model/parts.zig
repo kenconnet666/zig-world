@@ -1,0 +1,245 @@
+//! 标准件生成器（mech.md 的 M6）：按标准参数直接造出实体。现在有渐开线直齿轮。
+//!
+//! 直齿轮（标准齿轮、变位系数 0，自己定的写法，公式同机械设计手册 / ISO 21771）：
+//! 分度圆 r = m z / 2、基圆 rb = r cos α、齿顶圆 ra = r + m、齿根圆 rf = r - 1.25 m；分度圆上齿厚 = 齿槽 = π m / 2。
+//! 齿廓：齿根圆弧 →（齿根圆在基圆里面时）径向线到基圆 → 渐开线 → 齿顶圆弧 → 另一侧渐开线 → 径向线 → 下一个齿根圆弧，
+//! 绕轴逆时针一圈成外边界；有轴孔时加一个反向的圆当内边界；平面封住后沿轴拉伸。
+//! 渐开线 I(t) = rb (cos t + t sin t, sin t - t cos t) 换成参数 u = t²（基圆处 dI/du = rb (cos t, sin t) / 2 不为 0，
+//! 按 t 在基圆处导数是 0、三次曲线会尖），每个齿面分两段按 u 做 Hermite 三次贝塞尔：模数 1 时和真渐开线差不到 1 µm 量级（测试量）。
+//! 没做的：齿根过渡圆角（现在齿根是尖角接圆弧）、少齿数的根切、变位、斜齿 / 锥齿、齿条（留在这个文件里接着加）。
+const std = @import("std");
+const math = @import("core").math;
+const geom = @import("../geom/root.zig");
+const topo = @import("../topo/root.zig");
+const sweep = @import("sweep.zig");
+const builder = @import("builder.zig");
+const primitive = @import("primitive.zig");
+const base = geom.base;
+const Vec2 = @Vector(2, f64);
+const Vec3 = @Vector(3, f64);
+const Model = sweep.Model;
+const Edge = sweep.Edge;
+const Wire = sweep.Wire;
+const Solid = sweep.Solid;
+
+pub const Error = sweep.Error || error{BadGear};
+
+pub const Gear = struct {
+    /// 端面的中心（齿宽从这里沿轴方向）和轴向（单位向量）
+    center: Vec3 = .{ 0, 0, 0 },
+    axis: Vec3 = .{ 0, 0, 1 },
+    /// 模数（mm）、齿数、压力角（弧度）、齿宽、轴孔半径（0 是没有孔）
+    module: f64,
+    teeth: u32,
+    pressure_angle: f64 = std.math.degreesToRadians(20.0),
+    width: f64,
+    bore: f64 = 0,
+
+    pub fn pitchRadius(g: Gear) f64 {
+        return g.module * @as(f64, @floatFromInt(g.teeth)) / 2;
+    }
+    pub fn baseRadius(g: Gear) f64 {
+        return g.pitchRadius() * @cos(g.pressure_angle);
+    }
+    pub fn tipRadius(g: Gear) f64 {
+        return g.pitchRadius() + g.module;
+    }
+    pub fn rootRadius(g: Gear) f64 {
+        return g.pitchRadius() - 1.25 * g.module;
+    }
+};
+
+/// 渐开线函数 inv(α) = tan α - α（用展开角 t 写：基圆上展开 t 的点的极角 = t - atan t）
+fn involuteAngle(t: f64) f64 {
+    return t - std.math.atan(t);
+}
+
+/// 齿上半径 radius 处的展开角
+fn rollAngle(rb: f64, radius: f64) f64 {
+    return @sqrt(@max(0, (radius / rb) * (radius / rb) - 1));
+}
+
+/// 每个齿面分几段三次贝塞尔
+const flank_pieces = 4;
+
+/// 一个齿的下侧齿面（齿的中线是 +x，极角从负往 0 走）：从半径 r0 到 r1 的渐开线分成 pieces 段，每段一个三次贝塞尔的 4 个控制点（平面坐标）
+fn flank(g: Gear, r0: f64, r1: f64, comptime pieces: usize) [pieces][4]Vec2 {
+    const rb = g.baseRadius();
+    // 分度圆上半个齿厚对的角 + inv(α)：基圆上渐开线起点的极角（取负：下侧）
+    const half = std.math.pi / (2 * @as(f64, @floatFromInt(g.teeth))) + involuteAngle(@tan(g.pressure_angle));
+    const c = @cos(-half);
+    const s = @sin(-half);
+    const at = struct {
+        fn point(rbb: f64, cc: f64, ss: f64, u: f64) Vec2 {
+            const t = @sqrt(u);
+            const p: Vec2 = .{ rbb * (@cos(t) + t * @sin(t)), rbb * (@sin(t) - t * @cos(t)) };
+            return .{ cc * p[0] - ss * p[1], ss * p[0] + cc * p[1] };
+        }
+        fn der(rbb: f64, cc: f64, ss: f64, u: f64) Vec2 {
+            const t = @sqrt(u);
+            const d: Vec2 = .{ rbb * @cos(t) / 2, rbb * @sin(t) / 2 };
+            return .{ cc * d[0] - ss * d[1], ss * d[0] + cc * d[1] };
+        }
+    };
+    // 分段点按 t 均匀（基圆附近曲率趋于无穷、y ∝ (x - rb)^1.5：按 u 均匀分时第一段差到 1% 模数，实际量到）
+    const t0 = rollAngle(rb, r0);
+    const t1 = rollAngle(rb, r1);
+    const dt = (t1 - t0) / pieces;
+    var out: [pieces][4]Vec2 = undefined;
+    for (&out, 0..) |*seg, i| {
+        const ta = t0 + dt * @as(f64, @floatFromInt(i));
+        const tb = ta + dt;
+        const ua = ta * ta;
+        const ub = tb * tb;
+        const pa = at.point(rb, c, s, ua);
+        const pb = at.point(rb, c, s, ub);
+        const k: Vec2 = @splat((ub - ua) / 3);
+        seg.* = .{ pa, pa + at.der(rb, c, s, ua) * k, pb - at.der(rb, c, s, ub) * k, pb };
+    }
+    return out;
+}
+
+/// 渐开线直齿轮的实体
+pub fn spurGear(m: *Model, g: Gear) Error!Solid {
+    if (g.teeth < 6 or !(g.module > 0) or !(g.width > 0)) return error.BadGear;
+    const rb = g.baseRadius();
+    const ra = g.tipRadius();
+    const rf = g.rootRadius();
+    if (g.bore >= rf) return error.BadGear;
+    // 齿顶的半角：齿顶圆上渐开线的极角
+    const top = flank(g, @max(rf, rb), ra, flank_pieces);
+    if (!(top[flank_pieces - 1][3][1] < 0)) return error.BadGear; // 齿顶变尖（压力角太大 / 齿数太少）
+    // 平面坐标 → 世界：端面上的两根轴和轴向
+    const axis = math.normalize(g.axis);
+    const x = perpendicular(axis);
+    const y = math.cross(axis, x);
+    const world = struct {
+        fn of(c: Vec3, xx: Vec3, yy: Vec3, p: Vec2) Vec3 {
+            return c + base.mulS(xx, p[0]) + base.mulS(yy, p[1]);
+        }
+    }.of;
+    const z: usize = g.teeth;
+    const gpa = m.gpa;
+    var w: Wire = .empty;
+    defer w.deinit(gpa);
+    // 每个齿：下侧齿根点（第一个齿的留着，最后一个齿根圆弧连回去）
+    var first: ?topo.VertexId = null;
+    var prev: ?topo.VertexId = null;
+    const rot = struct {
+        fn of(p: Vec2, a: f64) Vec2 {
+            return .{ @cos(a) * p[0] - @sin(a) * p[1], @sin(a) * p[0] + @cos(a) * p[1] };
+        }
+        fn mirror(p: Vec2) Vec2 {
+            return .{ p[0], -p[1] };
+        }
+    };
+    const pitch = std.math.tau / @as(f64, @floatFromInt(z));
+    for (0..z) |k| {
+        const phi = pitch * @as(f64, @floatFromInt(k));
+        const start2 = top[0][0];
+        // 齿根上的点：渐开线起点的极角、齿根圆半径
+        const root_dir = start2 / @as(Vec2, @splat(math.length(Vec3{ start2[0], start2[1], 0 })));
+        const root_lo = rot.of(root_dir * @as(Vec2, @splat(rf)), phi);
+        const v_root = try m.addVertex(world(g.center, x, y, root_lo));
+        if (prev) |pv| {
+            // 上一个齿的齿根点到这个齿的齿根点：齿根圆弧（经过齿槽中线上的点）
+            const mid = rot.of(.{ rf, 0 }, phi - pitch / 2);
+            try w.append(gpa, try builder.circleArc(m, pv, v_root, .{ .transit = world(g.center, x, y, mid) }));
+        } else first = v_root;
+        var cur = v_root;
+        // 齿根圆在基圆里面：径向线到渐开线起点
+        if (rf < rb) {
+            const v = try m.addVertex(world(g.center, x, y, rot.of(start2, phi)));
+            try w.append(gpa, try builder.line(m, cur, v));
+            cur = v;
+        }
+        // 下侧渐开线往上
+        for (top) |seg| {
+            const v = try m.addVertex(world(g.center, x, y, rot.of(seg[3], phi)));
+            try w.append(gpa, try builder.bezier(m, cur, v, &.{ world(g.center, x, y, rot.of(seg[1], phi)), world(g.center, x, y, rot.of(seg[2], phi)) }));
+            cur = v;
+        }
+        // 齿顶圆弧到上侧
+        const tip_hi = rot.of(rot.mirror(top[flank_pieces - 1][3]), phi);
+        const v_tip = try m.addVertex(world(g.center, x, y, tip_hi));
+        try w.append(gpa, try builder.circleArc(m, cur, v_tip, .{ .transit = world(g.center, x, y, rot.of(.{ ra, 0 }, phi)) }));
+        cur = v_tip;
+        // 上侧渐开线往下（镜像，控制点倒过来）
+        var i: usize = top.len;
+        while (i > 0) {
+            i -= 1;
+            const seg = top[i];
+            const v = try m.addVertex(world(g.center, x, y, rot.of(rot.mirror(seg[0]), phi)));
+            try w.append(gpa, try builder.bezier(m, cur, v, &.{ world(g.center, x, y, rot.of(rot.mirror(seg[2]), phi)), world(g.center, x, y, rot.of(rot.mirror(seg[1]), phi)) }));
+            cur = v;
+        }
+        if (rf < rb) {
+            const v = try m.addVertex(world(g.center, x, y, rot.of(rot.mirror(root_dir * @as(Vec2, @splat(rf))), phi)));
+            try w.append(gpa, try builder.line(m, cur, v));
+            cur = v;
+        }
+        prev = cur;
+    }
+    // 最后一个齿根圆弧连回第一个齿
+    try w.append(gpa, try builder.circleArc(m, prev.?, first.?, .{ .transit = world(g.center, x, y, rot.of(.{ rf, 0 }, -pitch / 2)) }));
+    var hole: Wire = .empty;
+    defer hole.deinit(gpa);
+    if (g.bore > 0) hole = try primitive.circle(m, g.center + base.mulS(x, g.bore), g.center, -axis, 2);
+    const face = if (g.bore > 0) try builder.attachPlane(m, &.{ w.items, hole.items }) else try builder.attachPlane(m, &.{w.items});
+    return builder.tsweep(m, face, base.mulS(axis, g.width));
+}
+
+fn perpendicular(n: Vec3) Vec3 {
+    const a = @abs(n);
+    const e: Vec3 = if (a[0] < 0.9) .{ 1, 0, 0 } else .{ 0, 1, 0 };
+    return math.normalize(math.cross(e, n));
+}
+
+// ─── 测试 ───
+
+const testing = std.testing;
+
+test "齿轮：齿面的贝塞尔贴着真渐开线（模数 1 差不到 1 µm），分度圆上齿厚 = π m / 2" {
+    const g: Gear = .{ .module = 1, .teeth = 20, .width = 1 };
+    const rb = g.baseRadius();
+    const segs = flank(g, rb, g.tipRadius(), flank_pieces);
+    const half = std.math.pi / 40.0 + involuteAngle(@tan(g.pressure_angle));
+    var worst: f64 = 0;
+    for (segs) |p| for (0..21) |i| {
+        const s = @as(f64, @floatFromInt(i)) / 20;
+        const q = p[0] * @as(Vec2, @splat((1 - s) * (1 - s) * (1 - s))) + p[1] * @as(Vec2, @splat(3 * s * (1 - s) * (1 - s))) + p[2] * @as(Vec2, @splat(3 * s * s * (1 - s))) + p[3] * @as(Vec2, @splat(s * s * s));
+        // 这个半径上真渐开线的极角
+        const r = @sqrt(q[0] * q[0] + q[1] * q[1]);
+        const want = -half + involuteAngle(rollAngle(rb, r));
+        worst = @max(worst, @abs(std.math.atan2(q[1], q[0]) - want) * r);
+    };
+    if (worst >= 1e-3) std.debug.print("齿面误差 {e}\n", .{worst});
+    try testing.expect(worst < 1e-3);
+    // 分度圆上：下侧齿面的极角 = -π / (2z)（齿厚的一半）
+    const at_pitch = -half + involuteAngle(rollAngle(rb, g.pitchRadius()));
+    try testing.expectApproxEqAbs(-std.math.pi / 40.0, at_pitch, 1e-12);
+}
+
+test "齿轮：20 齿、模数 2、齿宽 10、轴孔 5 的实体几何一致、网格封闭，面积在齿根圆和齿顶圆之间、接近分度圆面积" {
+    const mesh = @import("../mesh/root.zig");
+    const analyze = @import("../mesh/analyze.zig");
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    const g: Gear = .{ .module = 2, .teeth = 20, .width = 10, .bore = 5 };
+    var s = try spurGear(&m, g);
+    defer s.deinit(testing.allocator);
+    try testing.expect(try builder.shellIsGeometricConsistent(&m, s.shells.items[0].items));
+    var sm = try mesh.tessellateSolid(&m, &s, 0.01, .exact);
+    defer sm.deinit(testing.allocator);
+    var vol: f64 = 0;
+    for (sm.faces.items) |*fm| if (fm.*) |*f| {
+        vol += analyze.signedVolume(.{ .positions = f.positions.items, .triangles = f.triangles.items });
+    };
+    const hole = std.math.pi * 25.0 * 10;
+    const area = (vol + hole) / 10;
+    const pi = std.math.pi;
+    try testing.expect(area > pi * g.rootRadius() * g.rootRadius() and area < pi * g.tipRadius() * g.tipRadius());
+    try testing.expectApproxEqRel(pi * g.pitchRadius() * g.pitchRadius(), area, 0.03);
+    // 齿数太少、齿顶变尖：报错
+    try testing.expectError(error.BadGear, spurGear(&m, .{ .module = 1, .teeth = 4, .width = 1 }));
+}

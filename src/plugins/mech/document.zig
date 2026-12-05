@@ -44,6 +44,26 @@ pub const Shape = union(enum) {
         small_radius: f64,
         pub const property = .{ .center = .{ .label = "中心" }, .large_radius = .{ .label = "大半径", .min = 0.001 }, .small_radius = .{ .label = "小半径", .min = 0.001 } };
     },
+    /// 渐开线直齿轮（标准件，cad.model.parts）：端面中心、轴向、模数、齿数、压力角（度）、齿宽、轴孔半径
+    gear: struct {
+        center: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, 1 },
+        module: f64 = 2,
+        teeth: u32 = 20,
+        pressure_angle: f64 = 20,
+        width: f64 = 10,
+        bore: f64 = 0,
+        pub const property = .{
+            .center = .{ .label = "端面中心" },
+            .axis = .{ .label = "轴向" },
+            .module = .{ .label = "模数", .min = 0.1, .unit = " mm" },
+            .teeth = .{ .label = "齿数", .min = 6, .max = 400 },
+            .pressure_angle = .{ .label = "压力角", .min = 10, .max = 35, .unit = "°" },
+            .width = .{ .label = "齿宽", .min = 0.01, .unit = " mm" },
+            .bore = .{ .label = "轴孔半径", .min = 0, .unit = " mm" },
+        };
+        pub const docs = .{ .module = "模数 m：分度圆直径 = m × 齿数，啄合的两个齿轮模数要一样，中心距 = m (z1 + z2) / 2", .teeth = "齿数（少于 17 齿实际会根切，这里没算）", .pressure_angle = "压力角（标准 20°）" };
+    },
     /// 草图的闭合轮廓沿草图法向拉伸（负的往反方向）
     extrude: struct {
         sketch: []const u8,
@@ -66,6 +86,7 @@ pub const Shape = union(enum) {
             .cylinder => "圆柱",
             .sphere => "球",
             .torus => "环体",
+            .gear => "齿轮",
             .extrude => "拉伸",
             .revolve => "旋转",
         };
@@ -76,6 +97,8 @@ pub const Shape = union(enum) {
         .cylinder = "圆柱（底面圆心、轴向、半径、高）",
         .sphere = "球",
         .torus = "环体（绕 z 轴）",
+        .gear = "渐开线直齿轮（标准齿轮：模数、齿数、压力角、齿宽、轴孔）",
+
         .extrude = "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）",
         .revolve = "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）",
     };
@@ -86,6 +109,15 @@ pub const Shape = union(enum) {
             .cylinder => |c| primitive.cylinder(m, c.center, normalized(c.axis), c.radius, c.height),
             .sphere => |p| primitive.sphere(m, p.center, p.radius),
             .torus => |t| primitive.torus(m, t.center, t.large_radius, t.small_radius),
+            .gear => |g| cad.model.parts.spurGear(m, .{
+                .center = g.center,
+                .axis = normalized(g.axis),
+                .module = g.module,
+                .teeth = g.teeth,
+                .pressure_angle = std.math.degreesToRadians(g.pressure_angle),
+                .width = g.width,
+                .bore = g.bore,
+            }),
             .extrude => |e| {
                 const sk = findSketch(sketches, e.sketch) orelse return error.UnknownSketch;
                 var fs = try cad.sketch.profile.faces(m, &sk.sketch, sk.plane, e.distance < 0);
@@ -493,6 +525,28 @@ test "机械文档：示例 biped（两足按步态走两个周期）每帧解�
     // 膝的电机力矩：单腳支撑时上半身的重量压在弯着的膝上，几十 N·m
     std.debug.print("峰值：髋 {d:.1} N·m、膝 {d:.1} N·m、踝 {d:.1} N·m，髋的力 {d:.0} N\n", .{ s.peaks[0].moment, s.peaks[1].axial, s.peaks[2].moment, s.peaks[0].force });
     try testing.expect(s.peaks[1].axial > 10 and s.peaks[1].axial < 1000);
+}
+
+test "机械文档：示例 gear_pair（两个渐开线齿轮啮合）建得出来，大齿轮按 -20/31 反向转" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/gear_pair.mech", arena.allocator(), .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    try testing.expectEqual(@as(usize, 2), built.bodies.items.len);
+    const s = built.study.?;
+    if (s.problem) |p| {
+        std.log.warn("study: {s}", .{p});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    // 4 s：小齿轮转 360°，大齿轮转 -360 × 20 / 31 = -232.26°（绕 z，四元数 (cos θ/2, 0, 0, sin θ/2)）
+    const q = s.frames[s.frames.len - 1].rotations[1];
+    const turned = std.math.radiansToDegrees(2 * std.math.atan2(q[3], q[0]));
+    try testing.expectApproxEqAbs(-232.258 + 360.0, @mod(turned, 360.0), 0.01);
 }
 
 test "机械文档：示例 base_plate（底座五个孔 + 轴承座）建得出来，拓扑和网格封闭、体积对" {

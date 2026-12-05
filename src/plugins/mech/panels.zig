@@ -129,6 +129,7 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         .{ "圆柱", &kit.lucide.cylinder, .{ .cylinder = .{ .center = .{ 0, 0, 0 }, .radius = 10, .height = 30 } } },
         .{ "球", &kit.lucide.globe, .{ .sphere = .{ .radius = 15 } } },
         .{ "环体", &kit.lucide.circle, .{ .torus = .{ .large_radius = 20, .small_radius = 5 } } },
+        .{ "齿轮", &kit.lucide.cog, .{ .gear = .{} } },
     };
     for (prims) |x| {
         var o = sm;
