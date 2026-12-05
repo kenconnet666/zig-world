@@ -177,7 +177,13 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         defer a.end();
         _ = g.text(msg, .{ .mono = true, .size = .sm });
     }
-    d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items);
+    // 草图：欠约束蓝、全约束白、矛盾红（同常见 CAD 的习惯）
+    var overlays: std.ArrayList(render.Lines) = .empty;
+    if (d.current) |c| if (c.built) |*built| for (built.sketches.items) |*sk| {
+        const colors = [3][4]f32{ .{ 0.3, 0.6, 1, 1 }, .{ 0.92, 0.93, 0.96, 1 }, .{ 1, 0.25, 0.2, 1 } };
+        for (sk.lines, colors) |l, rgba| if (l.items.len > 0) overlays.append(g.core.arena(), .{ .points = l.items, .color = rgba }) catch {};
+    };
+    d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
 }
 
 /// 状态栏左边：选中的面
@@ -188,7 +194,14 @@ fn drawStatus(self: *State, g: *kit.Gui) void {
     const cur = d.current orelse return;
     const built = cur.built orelse return;
     const sel = d.view.selected orelse {
-        _ = g.text(g.core.fmt("{d} 个体", .{built.bodies.items.len}), .{ .size = .sm, .tone = .muted });
+        var w: std.Io.Writer.Allocating = .init(g.core.arena());
+        w.writer.print("{d} 个体", .{built.bodies.items.len}) catch {};
+        for (built.sketches.items) |sk| {
+            w.writer.print(" · 草图 {s}：", .{sk.name}) catch {};
+            if (sk.conflicts > 0) w.writer.print("{d} 个矛盾的约束", .{sk.conflicts}) catch {} else if (sk.dof > 0) w.writer.print("还有 {d} 个自由度", .{sk.dof}) catch {} else w.writer.writeAll("全约束") catch {};
+            if (!sk.converged) w.writer.writeAll("（没解出来）") catch {};
+        }
+        _ = g.text(w.written(), .{ .size = .sm, .tone = .muted });
         return;
     };
     if (sel.body >= built.bodies.items.len) return;

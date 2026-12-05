@@ -10,9 +10,13 @@ pub const CircleId = sketch.CircleId;
 pub const ArcId = sketch.ArcId;
 pub const Round = sketch.Round;
 pub const dual = @import("dual.zig");
+/// 草图 → 平面上的轮廓面（拉伸 / 旋转的截面）
+pub const profile = @import("profile.zig");
+pub const Plane = profile.Plane;
 
 test {
     _ = sketch;
     _ = dual;
+    _ = profile;
     _ = @import("constraint.zig");
 }

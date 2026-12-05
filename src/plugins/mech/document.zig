@@ -23,18 +23,177 @@ pub const Shape = union(enum) {
     cylinder: struct { center: [3]f64, axis: [3]f64 = .{ 0, 0, 1 }, radius: f64, height: f64 },
     sphere: struct { center: [3]f64 = .{ 0, 0, 0 }, radius: f64 },
     torus: struct { center: [3]f64 = .{ 0, 0, 0 }, large_radius: f64, small_radius: f64 },
+    /// 草图的闭合轮廓沿草图法向拉伸（负的往反方向）
+    extrude: struct { sketch: []const u8, distance: f64 },
+    /// 草图的闭合轮廓绕轴旋转（角度，度）
+    revolve: struct { sketch: []const u8, origin: [3]f64 = .{ 0, 0, 0 }, axis: [3]f64 = .{ 0, 0, 1 }, angle: f64 = 360 },
 
-    pub const docs = .{ .box = "长方体（两个对角点）", .cylinder = "圆柱（底面圆心、轴向、半径、高）", .sphere = "球", .torus = "环体（绕 z 轴）" };
+    pub const docs = .{
+        .box = "长方体（两个对角点）",
+        .cylinder = "圆柱（底面圆心、轴向、半径、高）",
+        .sphere = "球",
+        .torus = "环体（绕 z 轴）",
+        .extrude = "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）",
+        .revolve = "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）",
+    };
 
-    fn make(s: Shape, m: *Model) !topo.Solid {
+    fn make(s: Shape, m: *Model, sketches: []const BuiltSketch) !topo.Solid {
         return switch (s) {
             .box => |b| primitive.cuboid(m, b.min, b.max),
             .cylinder => |c| primitive.cylinder(m, c.center, normalized(c.axis), c.radius, c.height),
             .sphere => |p| primitive.sphere(m, p.center, p.radius),
             .torus => |t| primitive.torus(m, t.center, t.large_radius, t.small_radius),
+            .extrude => |e| {
+                const sk = findSketch(sketches, e.sketch) orelse return error.UnknownSketch;
+                var fs = try cad.sketch.profile.faces(m, &sk.sketch, sk.plane, e.distance < 0);
+                defer fs.deinit(m.gpa);
+                const dir = @as(Vec3, sk.plane.normal) * @as(Vec3, @splat(e.distance));
+                return sweepAll(m, fs.items, struct {
+                    d: Vec3,
+                    fn f(x: @This(), mm: *Model, face: topo.Face) !topo.Solid {
+                        return cad.model.builder.tsweep(mm, face, x.d);
+                    }
+                }{ .d = dir });
+            },
+            .revolve => |r| {
+                const sk = findSketch(sketches, r.sketch) orelse return error.UnknownSketch;
+                var fs = try cad.sketch.profile.faces(m, &sk.sketch, sk.plane, false);
+                defer fs.deinit(m.gpa);
+                const angle = std.math.degreesToRadians(r.angle);
+                return sweepAll(m, fs.items, struct {
+                    o: Vec3,
+                    a: Vec3,
+                    angle: f64,
+                    fn f(x: @This(), mm: *Model, face: topo.Face) !topo.Solid {
+                        const div: usize = @max(2, @as(usize, @intFromFloat(@ceil(@abs(x.angle) / (std.math.pi / 2.0)))));
+                        return cad.model.builder.rsweep(mm, face, x.o, x.a, x.angle, div);
+                    }
+                }{ .o = r.origin, .a = normalized(r.axis), .angle = angle });
+            },
         };
     }
 };
+
+fn findSketch(sketches: []const BuiltSketch, name: []const u8) ?*const BuiltSketch {
+    for (sketches) |*s| if (std.mem.eql(u8, s.name, name)) return s;
+    return null;
+}
+
+/// 每个轮廓面扫成一个实体，多个就并起来
+fn sweepAll(m: *Model, faces: []const topo.Face, how: anytype) !topo.Solid {
+    if (faces.len == 0) return error.EmptyProfile;
+    var acc = try how.f(m, faces[0]);
+    errdefer acc.deinit(m.gpa);
+    for (faces[1..]) |f| {
+        var next = try how.f(m, f);
+        defer next.deinit(m.gpa);
+        const u = try cad.ops.unite(m, &acc, &next, 0.1);
+        acc.deinit(m.gpa);
+        acc = u;
+    }
+    return acc;
+}
+
+/// 文档里的草图：点（草图坐标）、线（两个点的下标）、圆、圆弧（逆时针从起点到终点）和约束（下标同上）
+pub const SketchDoc = struct {
+    name: []const u8,
+    plane: cad.sketch.Plane = .{},
+    points: []const [2]f64 = &.{},
+    lines: []const [2]u32 = &.{},
+    circles: []const struct { center: u32, radius: f64 } = &.{},
+    arcs: []const struct { center: u32, start: u32, end: u32 } = &.{},
+    constraints: []const cad.sketch.Constraint = &.{},
+
+    pub const docs = .{
+        .name = "草图名（特征按它引用）",
+        .plane = "所在平面",
+        .points = "点（草图坐标）",
+        .lines = "线段（两个点的下标）",
+        .circles = "圆（圆心点的下标、半径）",
+        .arcs = "圆弧（圆心、起点、终点的下标，逆时针）",
+        .constraints = "约束（实体按下标引用，如 { \"horizontal\": 0 }、{ \"length\": { \"l\": 1, \"value\": 40 } }）",
+    };
+};
+
+/// 解好的草图：求解后的参数、诊断（自由度、每个实体的状态），和按状态分好的显示线段
+pub const BuiltSketch = struct {
+    name: []const u8,
+    plane: cad.sketch.Plane,
+    sketch: cad.sketch.Sketch,
+    converged: bool,
+    dof: usize = 0,
+    conflicts: usize = 0,
+    /// 欠约束 / 全约束 / 矛盾的实体的线段（世界坐标，两两一段）
+    lines: [3]std.ArrayList([3]f32) = .{ .empty, .empty, .empty },
+
+    fn deinit(s: *BuiltSketch, gpa: Allocator) void {
+        s.sketch.deinit();
+        for (&s.lines) |*l| l.deinit(gpa);
+    }
+};
+
+/// 建草图、解约束、诊断
+fn buildSketch(gpa: Allocator, d: *const SketchDoc) !BuiltSketch {
+    var s = cad.sketch.Sketch.init(gpa);
+    errdefer s.deinit();
+    for (d.points) |p| _ = try s.addPoint(p[0], p[1]);
+    const np: u32 = @intCast(d.points.len);
+    for (d.lines) |l| {
+        if (l[0] >= np or l[1] >= np) return error.BadSketchIndex;
+        _ = try s.addLine(@enumFromInt(l[0]), @enumFromInt(l[1]));
+    }
+    for (d.circles) |c| {
+        if (c.center >= np) return error.BadSketchIndex;
+        _ = try s.addCircle(@enumFromInt(c.center), c.radius);
+    }
+    for (d.arcs) |a| {
+        if (a.center >= np or a.start >= np or a.end >= np) return error.BadSketchIndex;
+        _ = try s.addArc(@enumFromInt(a.center), @enumFromInt(a.start), @enumFromInt(a.end));
+    }
+    for (d.constraints) |c| _ = try s.add(c);
+    const r = try s.solve(.{});
+    var out: BuiltSketch = .{ .name = d.name, .plane = d.plane, .sketch = s, .converged = r.status == .converged };
+    errdefer {
+        for (&out.lines) |*l| l.deinit(gpa);
+    }
+    var diag = try out.sketch.diagnose();
+    defer diag.deinit(gpa);
+    out.dof = diag.dof;
+    out.conflicts = diag.conflicting.len;
+    // 显示用的线段（按实体的状态分组）
+    const sk = &out.sketch;
+    const toWorld = struct {
+        fn f(pl: cad.sketch.Plane, uv: [2]f64) [3]f32 {
+            const w = pl.at(uv);
+            return .{ @floatCast(w[0]), @floatCast(w[1]), @floatCast(w[2]) };
+        }
+    }.f;
+    for (sk.lines.items, diag.lines) |l, st| {
+        const list = &out.lines[@intFromEnum(st)];
+        try list.append(gpa, toWorld(d.plane, sk.point(l.a)));
+        try list.append(gpa, toWorld(d.plane, sk.point(l.b)));
+    }
+    const arcSegs = struct {
+        fn f(alloc: Allocator, list: *std.ArrayList([3]f32), pl: cad.sketch.Plane, c: [2]f64, radius: f64, t0: f64, sweep: f64) !void {
+            const n: usize = @max(8, @as(usize, @intFromFloat(@ceil(sweep / std.math.tau * 64))));
+            for (0..n) |k| for ([_]usize{ k, k + 1 }) |q| {
+                const t = t0 + sweep * @as(f64, @floatFromInt(q)) / @as(f64, @floatFromInt(n));
+                try list.append(alloc, toWorld(pl, .{ c[0] + radius * @cos(t), c[1] + radius * @sin(t) }));
+            };
+        }
+    }.f;
+    for (sk.circles.items, diag.circles) |c, st| try arcSegs(gpa, &out.lines[@intFromEnum(st)], d.plane, sk.point(c.center), sk.params.items[c.radius], 0, std.math.tau);
+    for (sk.arcs.items, diag.arcs) |a, st| {
+        const c = sk.point(a.center);
+        const p0 = sk.point(a.start);
+        const p1 = sk.point(a.end);
+        const t0 = std.math.atan2(p0[1] - c[1], p0[0] - c[0]);
+        var sweep = std.math.atan2(p1[1] - c[1], p1[0] - c[0]) - t0;
+        while (sweep <= 1e-12) sweep += std.math.tau;
+        try arcSegs(gpa, &out.lines[@intFromEnum(st)], d.plane, c, std.math.hypot(p0[0] - c[0], p0[1] - c[1]), t0, sweep);
+    }
+    return out;
+}
 
 const topo = cad.topo;
 
@@ -58,12 +217,13 @@ pub const Body = struct {
 
 pub const Document = struct {
     units: enum { mm, m } = .mm,
+    sketches: []const SketchDoc = &.{},
     bodies: []const Body = &.{},
     /// 网格化的弦高（文档单位）
     tessellation: f64 = 0.05,
 
     pub const description = "机械文档";
-    pub const docs = .{ .units = "长度单位", .bodies = "零件（体）", .tessellation = "网格化的弦高（文档单位）" };
+    pub const docs = .{ .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .tessellation = "网格化的弦高（文档单位）" };
 };
 
 /// 解析文档（结果引用 arena 和 text）；出错时 diag 里有行列号和说明
@@ -100,12 +260,15 @@ pub const BuiltBody = struct {
 /// 建好的整个文档：一个 cad.Model 和每个体
 pub const Built = struct {
     model: Model,
+    sketches: std.ArrayList(BuiltSketch) = .empty,
     bodies: std.ArrayList(BuiltBody) = .empty,
 
     pub fn deinit(b: *Built) void {
         const gpa = b.model.gpa;
         for (b.bodies.items) |*x| x.deinit(gpa);
         b.bodies.deinit(gpa);
+        for (b.sketches.items) |*x| x.deinit(gpa);
+        b.sketches.deinit(gpa);
         b.model.deinit();
     }
 
@@ -128,18 +291,23 @@ pub fn build(gpa: Allocator, doc: *const Document) !Built {
     var out: Built = .{ .model = Model.init(gpa) };
     errdefer out.deinit();
     const m = &out.model;
+    for (doc.sketches) |*sd| {
+        var s = try buildSketch(gpa, sd);
+        errdefer s.deinit(gpa);
+        try out.sketches.append(gpa, s);
+    }
     for (doc.bodies) |body| {
-        var solid = try body.shape.make(m);
+        var solid = try body.shape.make(m, out.sketches.items);
         errdefer solid.deinit(gpa);
         for (body.subtract) |tool_shape| {
-            var tool = try tool_shape.make(m);
+            var tool = try tool_shape.make(m, out.sketches.items);
             defer tool.deinit(gpa);
             const next = try cad.ops.subtract(m, &solid, &tool, doc.tessellation);
             solid.deinit(gpa);
             solid = next;
         }
         for (body.unite) |tool_shape| {
-            var tool = try tool_shape.make(m);
+            var tool = try tool_shape.make(m, out.sketches.items);
             defer tool.deinit(gpa);
             const next = try cad.ops.unite(m, &solid, &tool, doc.tessellation);
             solid.deinit(gpa);
@@ -224,6 +392,67 @@ test "机械文档：示例 base_plate（底座五个孔 + 轴承座）建得出
     const seat = pi * (25 * 25 - 16 * 16) * 30;
     const v2 = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[1].solid, doc.tessellation)) orelse return error.SeatMeshNotClosed;
     try testing.expectApproxEqRel(seat, v2, 1e-2);
+}
+
+test "机械文档：示例 bracket（L 截面拉伸打孔、V 槽皮带轮旋转）——两个草图都全约束，两个体拓扑和网格都封闭" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/bracket.mech", arena.allocator(), .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = parse(arena.allocator(), text, &diag) catch |e| {
+        std.debug.print("bracket.mech: {s}\n", .{diag.message()});
+        return e;
+    };
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    for (built.sketches.items) |sk| {
+        try testing.expect(sk.converged);
+        try testing.expectEqual(@as(usize, 0), sk.dof);
+        try testing.expectEqual(@as(usize, 0), sk.conflicts);
+    }
+    for (built.bodies.items) |b| {
+        try cad.topo.shell.checkSolid(&built.model, &.{b.solid.shells.items[0].items});
+        _ = (try cad.mesh.tessellate.solidVolume(&built.model, &b.solid, doc.tessellation)) orelse return error.MeshNotClosed;
+    }
+    // L 截面面积 60×8 + 8×42 = 816，拉伸 40，减三个孔
+    const pi = std.math.pi;
+    const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, doc.tessellation)).?;
+    try testing.expectApproxEqRel(816 * 40 - pi * 3.5 * 3.5 * 8 * 2 - pi * 36 * 8, v, 5e-3);
+}
+
+test "机械文档：草图（坐标随手写、靠约束定形）拉伸成体，带孔；草图全约束、体积对" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{
+        \\  "sketches": [{
+        \\    "name": "板",
+        \\    "points": [[0, 0], [38, 2], [41, 27], [-1, 31], [21, 14]],
+        \\    "lines": [[0, 1], [1, 2], [2, 3], [3, 0]],
+        \\    "circles": [{ "center": 4, "radius": 4 }],
+        \\    "constraints": [
+        \\      { "fixed": { "p": 0, "at": [0, 0] } },
+        \\      { "horizontal": 0 }, { "vertical": 1 }, { "horizontal": 2 }, { "vertical": 3 },
+        \\      { "length": { "l": 0, "value": 40 } }, { "length": { "l": 1, "value": 30 } },
+        \\      { "fixed": { "p": 4, "at": [20, 15] } }, { "radius": { "r": { "circle": 0 }, "value": 5 } }
+        \\    ]
+        \\  }],
+        \\  "bodies": [{ "name": "板", "shape": { "extrude": { "sketch": "板", "distance": 6 } } }],
+        \\  "tessellation": 0.05
+        \\}
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    const sk = built.sketches.items[0];
+    try testing.expect(sk.converged);
+    try testing.expectEqual(@as(usize, 0), sk.dof);
+    try testing.expect(sk.lines[@intFromEnum(cad.sketch.Status.full)].items.len > 0);
+    const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.05)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel((40 * 30 - std.math.pi * 25) * 6, v, 2e-3);
 }
 
 test "机械文档：解析、建模（长方体打孔）、网格化，面的子编号和面数对得上" {

@@ -1,0 +1,54 @@
+{
+  // 草图建模的示例：L 型支架（L 截面拉伸、再打三个孔）和带 V 槽的皮带轮（截面旋转一圈）。
+  // 草图里的坐标随手写，形状和尺寸靠约束定；改一个尺寸（如竖边的长度）保存，模型跟着重建。
+  "units": "mm",
+  "tessellation": 0.1,
+  "sketches": [
+    {
+      "name": "L 截面",
+      // xz 平面：草图 x = 世界 x、草图 y = 世界 z（法向 -y）
+      "plane": { "origin": [0, 0, 0], "x": [1, 0, 0], "normal": [0, -1, 0] },
+      "points": [[0, 0], [58, 1], [59, 9], [9, 7], [7, 52], [1, 49]],
+      "lines": [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]],
+      "constraints": [
+        { "fixed": { "p": 0, "at": [0, 0] } },
+        { "horizontal": 0 }, { "vertical": 1 }, { "horizontal": 2 }, { "vertical": 3 }, { "horizontal": 4 }, { "vertical": 5 },
+        { "length": { "l": 0, "value": 60 } },
+        { "length": { "l": 1, "value": 8 } },
+        { "length": { "l": 4, "value": 8 } },
+        { "length": { "l": 5, "value": 50 } }
+      ]
+    },
+    {
+      "name": "轮截面",
+      // 过轮轴的平面：草图 x 是半径方向、y 是轴向
+      "plane": { "origin": [100, 20, 0], "x": [1, 0, 0], "normal": [0, -1, 0] },
+      "points": [[8, 0], [30, 0], [30, 4], [25, 6], [30, 8], [30, 12], [8, 12]],
+      "lines": [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0]],
+      "constraints": [
+        { "fixed": { "p": 0, "at": [8, 0] } }, { "fixed": { "p": 6, "at": [8, 12] } },
+        { "horizontal": 0 }, { "vertical": 1 }, { "vertical": 4 }, { "horizontal": 5 },
+        { "length": { "l": 0, "value": 22 } },
+        { "length": { "l": 1, "value": 4 } }, { "length": { "l": 4, "value": 4 } },
+        { "vertical_points": [1, 5] },
+        { "fixed": { "p": 3, "at": [25, 6] } }
+      ]
+    }
+  ],
+  "bodies": [
+    {
+      "name": "支架",
+      "shape": { "extrude": { "sketch": "L 截面", "distance": -40 } },
+      "subtract": [
+        { "cylinder": { "center": [20, 12, -1], "radius": 3.5, "height": 10 } },
+        { "cylinder": { "center": [45, 28, -1], "radius": 3.5, "height": 10 } },
+        { "cylinder": { "center": [-1, 20, 32], "axis": [1, 0, 0], "radius": 6, "height": 10 } }
+      ]
+    },
+    {
+      "name": "皮带轮",
+      "shape": { "revolve": { "sketch": "轮截面", "origin": [100, 20, 0], "axis": [0, 0, 1] } },
+      "color": [0.78, 0.62, 0.36]
+    }
+  ]
+}
