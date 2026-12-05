@@ -306,14 +306,18 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   csg 的 `linalg.zig`、导航的 `real.zig` 和 Detour 的 `vsub / vdot / vdist …` 删掉，全部改用 `core.math`。
   验收：快照变了的逐个核对（顶点 / 三角形 / 多边形数和寻路成功数不变、几何量的相对差在 1e-9 内）后更新并在提交说明里写原因；
   物理、导航、布尔三个基准量前后的数字。
-- [ ] 3. **共用几何和三角网格**：csg 的 `polygon.zig`（三角化）、`quickhull.zig` 并进 `physics/geometry/`；`physics.TriMesh`（顶点 `[3]f64`、三角形 `[3]u32`、
-  可选的区域 / 材质）和转换：Manifold ↔ TriMesh、TriMesh → 刚体的网格形状（按精度规矩减去原点再转 f32）和凸包形状、
-  物理世界的静态几何 → TriMesh（导航建网格用它）、导航的输入直接收 TriMesh。验收：一个串起全程的测试——布尔运算挖出关卡 →
-  放进物理世界当静态体 → 建导航网格 → 找路。
+- [ ] 3. **同一个三角网格类型和共用几何**：`core.math.TriMesh`（顶点 `[]const [3]f64`、三角形 `[]const [3]u32`、可选的每个三角形一个标记 `u32`：
+  导航的区域、物理材质、布尔的来源面共用）是三个系统**接口上唯一的网格类型**，不另写转换：导航建网格直接收它（删掉 `pipeline.Geometry`）、
+  刚体的网格形状和凸包形状从它建（给原点，按精度规矩减去原点再转 f32）、物理世界的静态几何导出成它、`Manifold.fromTriMesh / toTriMesh`
+  是布尔运算的主接口（`MeshGL` 只在要带顶点属性时用）。各系统的内部结构（刚体的压缩 BVH、布尔的半边网格、导航的高度场）
+  是从它建出来的索引，不是互相转换的格式。放在 `core.math` 是因为将来的 render / asset / scene 也用；顶点存 `[3]f64`（24 字节，
+  `Vec3d` 按 32 字节对齐），计算时和 `Vec3d` 直接互相赋值。csg 的 `polygon.zig`（三角化）、`quickhull.zig` 并进 `physics/geometry/`。
+  验收：一个串起全程的测试——布尔运算挖出关卡 → 放进物理世界当静态体 → 建导航网格 → 找路。
 - [ ] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
   test-rpc / test-term / test-zig-toolchain）。
 - [ ] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。
-- [ ] 6. **IDE 的开发循环**：见 [design/ide.md](design/ide.md) 的“开发循环”（先量现状再定做法）。
+- [ ] 6. **IDE 热重载**：会话保存和恢复 → 进程内的“热重启”（存会话、`kernel.stop()`、换 DLL、`kernel.start()`、恢复），做法和数字见
+  [design/ide.md](design/ide.md) 的“开发循环”。
 
 合计约 40 天（估计）。
 
