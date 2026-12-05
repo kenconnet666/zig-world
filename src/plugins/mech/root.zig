@@ -18,6 +18,7 @@ pub const panels = @import("panels.zig");
 pub const sketch_mode = @import("sketch_mode.zig");
 pub const playback = @import("playback.zig");
 pub const gltf = @import("gltf.zig");
+pub const mjcf = @import("mjcf.zig");
 const View3d = view3d.View3d;
 
 pub const name = "mech";
@@ -153,25 +154,53 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     try self.reg.addStatus(ctx.scope, .{ .id = "mech.selection", .side = .left, .draw = .of(self, drawStatus) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.new", .label = "新建机械零件", .icon = &kit.lucide.box, .group = "文件" }, .run = .of(self, newPart) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_gltf", .label = "导出模型和动画（glTF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportGltf) });
+    try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_mjcf", .label = "导出仿真模型（MuJoCo MJCF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportMjcf) });
+}
+
+/// 导出用：当前机械文档显示着的建模结果，和建它的那份文字重新解析出的文档（在 a 里）
+const Exporting = struct { stem: []const u8, doc: document.Document, built: *const document.Built };
+
+fn exporting(self: *State, a: Allocator) ?Exporting {
+    const doc = self.reg.active orelse return null;
+    if (!std.mem.eql(u8, doc.editor, "mech")) return null;
+    const d: *Doc = @ptrCast(@alignCast(doc.state));
+    const job = d.current orelse return null;
+    const built = if (job.built) |*b| b else return null;
+    var diag: core.jsonc.Diagnostic = .{};
+    const parsed = document.parse(a, job.text, &diag) catch return null;
+    const stem = if (std.mem.endsWith(u8, doc.path, ".mech")) doc.path[0 .. doc.path.len - 5] else doc.path;
+    return .{ .stem = stem, .doc = parsed, .built = built };
 }
 
 /// 当前的机械文档导出成同名的 .glb（建好的体 + 运动算例烘焙的动画，见 gltf.zig）；应用写盘
 fn exportGltf(self: *State, _: void) void {
-    const doc = self.reg.active orelse return;
-    if (!std.mem.eql(u8, doc.editor, "mech")) return;
-    const d: *Doc = @ptrCast(@alignCast(doc.state));
-    const job = d.current orelse return;
-    const built = if (job.built) |*b| b else return;
     var arena: std.heap.ArenaAllocator = .init(self.reg.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const glb = gltf.write(a, built) catch |err| {
+    const e = exporting(self, a) orelse return;
+    const glb = gltf.write(a, e.built) catch |err| {
         std.log.warn("mech: export glTF: {t}", .{err});
         return;
     };
-    const stem = if (std.mem.endsWith(u8, doc.path, ".mech")) doc.path[0 .. doc.path.len - 5] else doc.path;
-    const path = a.print("{s}.glb", .{stem}) catch return;
-    self.reg.requestExport(path, glb);
+    self.reg.requestExport(a.print("{s}.glb", .{e.stem}) catch return, glb);
+}
+
+/// 当前的机械文档导出成同名的 MuJoCo 模型 .xml（零件、关节、闭环、关系，见 mjcf.zig）；没导出的东西记进日志
+fn exportMjcf(self: *State, _: void) void {
+    var arena: std.heap.ArenaAllocator = .init(self.reg.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const e = exporting(self, a) orelse return;
+    const asm_doc = if (e.doc.assembly) |*x| x else {
+        std.log.warn("mech: export MJCF: the document has no assembly", .{});
+        return;
+    };
+    const ex = mjcf.write(a, std.Io.Dir.path.basename(e.stem), asm_doc, e.built) catch |err| {
+        std.log.warn("mech: export MJCF: {t}", .{err});
+        return;
+    };
+    for (ex.notes) |n| std.log.info("mech: export MJCF: {s}", .{n});
+    self.reg.requestExport(a.print("{s}.xml", .{e.stem}) catch return, ex.xml);
 }
 
 /// 新建一个空的零件文档（应用写在工作目录下、重名时加序号）并打开
@@ -433,7 +462,9 @@ test {
     _ = document.assembly;
     _ = playback;
     _ = gltf;
+    _ = mjcf;
     _ = &exportGltf;
+    _ = &exportMjcf;
     // 取地址让编辑器的界面代码也参与分析（不然只有编 IDE 时才报错）
     _ = &init;
     _ = &draw;
