@@ -589,6 +589,37 @@ test "机械文档：示例 mecha_anvil（M7 机甲一号）建得出来、按�
     try testing.expect(mm.margin > 0);
 }
 
+test "机械文档：示例 mecha_falcon（M7 机甲二号）建得出来、边走边用液压缸展翼，自由度 0、整段不翻倒，液压缸出力" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/mecha_falcon.mech", arena.allocator(), .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    const s = built.study.?;
+    if (s.problem) |p| {
+        std.log.warn("study: {s}", .{p});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    const mm = s.min_margin.?;
+    if (mm.margin <= 0) std.log.warn("最小裕度 {d:.1} mm（t = {d:.2} s）", .{ mm.margin, mm.t });
+    try testing.expect(mm.margin > 0);
+    // 展翼到最大（t = 2.5 s，缸伸长 370 mm）时左翼外展：翼尖（翼坐标 (0, 0, -1300)）往外（+y）走了很多
+    const f = s.frameAt(2.5).?;
+    const wing = 8; // 第 9 个零件是左翼
+    const tip = @as(@Vector(3, f64), f.positions[wing]) + @import("physics").multibody.pose.rotate(f.rotations[wing], .{ 0, 0, -1300 });
+    try testing.expect(tip[1] > 250 + 900);
+    // 液压缸要出力（驱动行的逆动力学）
+    try testing.expect(s.peaks.len > 0 and @abs(f.efforts[0]) > 1);
+}
+
 test "机械文档：示例 gear_pair（两个渐开线齿轮啮合）建得出来，大齿轮按 -20/31 反向转" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
