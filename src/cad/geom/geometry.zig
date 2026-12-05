@@ -261,6 +261,16 @@ pub const Surface = union(enum) {
             inline else => |*x| base.surfaceRange(x),
         };
     }
+    pub fn uPeriod(s: *const Surface) ?f64 {
+        return switch (s.*) {
+            inline else => |*x| base.uPeriod(x),
+        };
+    }
+    pub fn vPeriod(s: *const Surface) ?f64 {
+        return switch (s.*) {
+            inline else => |*x| base.vPeriod(x),
+        };
+    }
 
     /// 反向（法线翻转；B 样条是交换 u v，要分配临时内存）
     pub fn invert(s: *Surface, gpa: Allocator) Allocator.Error!void {

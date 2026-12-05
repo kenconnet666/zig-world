@@ -213,6 +213,12 @@ fn SurfaceProcessor(comptime S: type) type {
             const r = base.surfaceRange(&p.entity);
             return if (p.orientation) r else .{ r[1], r[0] };
         }
+        pub fn uPeriod(p: *const Self) ?f64 {
+            return if (p.orientation) base.uPeriod(&p.entity) else base.vPeriod(&p.entity);
+        }
+        pub fn vPeriod(p: *const Self) ?f64 {
+            return if (p.orientation) base.vPeriod(&p.entity) else base.uPeriod(&p.entity);
+        }
 
         /// 法线：实体法线经「线性部分的逆转置」变换；反向时翻转；镜像变换（行列式为负）也翻转
         pub fn normal(p: *const Self, u: f64, v: f64) Vec3 {

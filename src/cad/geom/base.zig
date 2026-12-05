@@ -467,6 +467,15 @@ pub fn surfaceRange(surface: anytype) [2]Range {
     return if (@hasDecl(Deref(@TypeOf(surface)), "range")) surface.range() else .{ unbounded, unbounded };
 }
 
+/// 曲面 u / v 方向的周期（没有就是 null）
+pub fn uPeriod(surface: anytype) ?f64 {
+    return if (@hasDecl(Deref(@TypeOf(surface)), "uPeriod")) surface.uPeriod() else null;
+}
+
+pub fn vPeriod(surface: anytype) ?f64 {
+    return if (@hasDecl(Deref(@TypeOf(surface)), "vPeriod")) surface.vPeriod() else null;
+}
+
 pub fn SurfaceVector(comptime S: type) type {
     return @typeInfo(@TypeOf(Deref(S).uder)).@"fn".return_type.?;
 }
