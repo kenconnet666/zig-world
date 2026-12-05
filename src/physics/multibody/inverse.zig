@@ -39,6 +39,19 @@ pub const Options = struct {
     lock: ?[]const bool = null,
     /// 焊在地面上的刚体
     support: []const u32 = &.{},
+    /// 连续很多帧时传同一个：上一帧的分解接着用（见 Cache）
+    cache: ?*Cache = null,
+};
+
+/// 跨帧复用的分解：相邻两帧的矩阵只差一点，用上一帧的分解做迭代修正（λ += 旧分解解出的修正量，
+/// 残差用当前的 Jᵀ 算），几步内不收敛才重新分解。调试构建下每帧一次稠密 QR 要 40 ms（M7 机甲）
+pub const Cache = struct {
+    mn: ?nl.MinNorm = null,
+
+    pub fn deinit(c: *Cache, gpa: Allocator) void {
+        if (c.mn) |*f| f.deinit(gpa);
+        c.mn = null;
+    }
 };
 
 pub const Loads = struct {
@@ -99,16 +112,48 @@ pub fn jointLoads(gpa: Allocator, s: *const System, t: f64, accel: []const Accel
         rhs[6 * i ..][0..6].* = .{ f[0], f[1], f[2], tq[0], tq[1], tq[2] };
     }
     const jt = try jac.transpose(a);
-    var mn = try nl.MinNorm.init(a, jt, 1e-10);
     const lambda = try a.alloc(f64, m);
-    mn.solve(rhs, lambda);
     const back = try a.alloc(f64, n);
-    jt.mulVec(lambda, back);
-    var miss: f64 = 0;
+    const resid = try a.alloc(f64, n);
+    const dl = try a.alloc(f64, m);
     var want: f64 = 0;
-    for (back, rhs) |x, y| {
-        miss += (x - y) * (x - y);
-        want += y * y;
+    for (rhs) |y| want += y * y;
+    // 残差 r = rhs - Jᵀλ 的平方和
+    const missOf = struct {
+        fn f(jtm: *const nl.Matrix, lam: []const f64, rh: []const f64, bk: []f64, rr: []f64) f64 {
+            jtm.mulVec(lam, bk);
+            var sum: f64 = 0;
+            for (rr, rh, bk) |*x, y, z| {
+                x.* = y - z;
+                sum += x.* * x.*;
+            }
+            return sum;
+        }
+    }.f;
+    var miss: f64 = 0;
+    var done = false;
+    // 先用上一帧的分解迭代修正
+    if (opt.cache) |c| if (c.mn) |*old| if (old.rows() == n and old.cols() == m) {
+        @memset(lambda, 0);
+        @memcpy(resid, rhs);
+        for (0..6) |_| {
+            old.solve(resid, dl);
+            for (lambda, dl) |*x, y| x.* += y;
+            miss = missOf(&jt, lambda, rhs, back, resid);
+            if (miss <= 1e-20 * want) {
+                done = true;
+                break;
+            }
+        }
+    };
+    if (!done) {
+        var mn = try nl.MinNorm.init(gpa, jt, 1e-10);
+        mn.solve(rhs, lambda);
+        miss = missOf(&jt, lambda, rhs, back, resid);
+        if (opt.cache) |c| {
+            c.deinit(gpa);
+            c.mn = mn;
+        } else mn.deinit(gpa);
     }
     // 每个关节传给 b 的广义力：属于它的行的 λ × 雅可比在 b 那 6 列
     const gen = try a.alloc([6]f64, s.joints.items.len);

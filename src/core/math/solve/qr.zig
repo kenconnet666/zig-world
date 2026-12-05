@@ -137,6 +137,14 @@ pub const MinNorm = struct {
         return s.qr.rank;
     }
 
+    /// J 的行数（约束）、列数（变量）：分解的是 Jᵀ
+    pub fn rows(s: MinNorm) usize {
+        return s.qr.a.cols;
+    }
+    pub fn cols(s: MinNorm) usize {
+        return s.qr.a.rows;
+    }
+
     /// 主元约束（线性无关的一组）是 perm[0..rank]，其余是冗余或矛盾的
     pub fn dependent(s: MinNorm) []const usize {
         return s.qr.perm[s.qr.rank..];

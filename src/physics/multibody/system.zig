@@ -58,6 +58,8 @@ pub const System = struct {
     angles: std.ArrayList(f64) = .empty,
     angle0: std.ArrayList(f64) = .empty,
     disp0: std.ArrayList(f64) = .empty,
+    /// assemble 上一次的雅可比分解（弦牛顿跨帧复用：相邻两帧的雅可比差得很少）；行数、列数变了就不用
+    chord: ?nl.MinNorm = null,
 
     pub fn init(gpa: Allocator) System {
         return .{ .gpa = gpa };
@@ -75,6 +77,7 @@ pub const System = struct {
         s.angles.deinit(gpa);
         s.angle0.deinit(gpa);
         s.disp0.deinit(gpa);
+        if (s.chord) |*f| f.deinit(gpa);
     }
 
     pub fn addBody(s: *System, b: Body) !u32 {
@@ -330,30 +333,50 @@ pub const System = struct {
         // 阻尼（Levenberg–Marquardt）：0 是纯牛顿最小范数步；回溯得走很短、或者怎么走都不降时加阻尼（步子偏向梯度方向、总能降），
         // 顺利时再减回去（原来走不降时也硬接受最短的那一步，在原地乱走）
         var mu: f64 = 0;
+        // 弦牛顿：分解好的雅可比留着接着用，收缩变差（新残差没降到 1/4 以下）才重求雅可比、重新分解；
+        // 复用时也不求雅可比（对偶数求导）。调试构建下一帧要 2～3 次稠密 QR，是算例的大头（M7 机甲每帧 40 ms 一次）
+        // 上一次的分解接着用（维数对得上时），用完留给下一次
+        var fact: ?nl.MinNorm = s.chord;
+        s.chord = null;
+        if (fact) |*f| if (f.rows() != m or f.cols() != n) {
+            f.deinit(gpa);
+            fact = null;
+        };
+        defer s.chord = fact;
+        var refresh = fact == null;
         while (it < 100) : (it += 1) {
-            res = weighted(s, t, w, phi, &jac);
+            const need = refresh or fact == null or mu != 0;
+            res = weighted(s, t, w, phi, if (need) &jac else null);
             if (res < 1e-10) break;
             for (phi) |*x| x.* = -x.*;
             if (mu == 0) {
-                var mn = try nl.MinNorm.init(gpa, jac, 1e-10);
-                defer mn.deinit(gpa);
-                mn.solve(phi, dx);
+                if (need) {
+                    if (fact) |*f| f.deinit(gpa);
+                    fact = null;
+                    fact = try nl.MinNorm.init(gpa, jac, 1e-10);
+                }
+                fact.?.solve(phi, dx);
             } else try dampedStep(gpa, &jac, phi, mu, dx);
             // 回溯：走完残差反而变大（接近奇异的位置，膝几乎伸直时一步跳飞：实际碰到）就退回去、步长减半
             @memcpy(saved, s.bodies.items);
             @memcpy(saved_angles, s.angles.items);
             var k: f64 = 1;
             var better = false;
+            var after: f64 = res;
             while (k >= 1.0 / 64.0) : (k /= 2) {
                 s.apply(dx, k);
                 s.updateAngles();
-                if (weighted(s, t, w, phi, null) < res) {
+                after = weighted(s, t, w, phi, null);
+                if (after < res) {
                     better = true;
                     break;
                 }
                 @memcpy(s.bodies.items, saved);
                 @memcpy(s.angles.items, saved_angles);
             }
+            refresh = !(better and k == 1 and after < 0.25 * res);
+            // 用旧分解走不降：先换新的雅可比再说，不急着加阻尼
+            if (!better and !need) continue;
             if (better and k == 1) {
                 mu = if (mu < 1e-12) 0 else mu / 10;
             } else if (!better or k < 1.0 / 8.0) {

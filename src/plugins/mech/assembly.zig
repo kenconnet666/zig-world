@@ -530,10 +530,19 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     @memset(efforts, 0);
     const act_efforts = try a.alloc(f64, s.actuators.items.len);
     @memset(act_efforts, 0);
+    // 运动学：前两帧的姿态，外推当下一帧的初值（牛顿迭代少一半以上）
+    const prev = try a.alloc([2]mb.Body, s.bodies.items.len);
     for (0..nsteps + 1) |k| {
         const t = @as(f64, @floatFromInt(k)) * d.study.step;
         if (k > 0) switch (d.study.mode) {
             .kinematic => {
+                if (k >= 2) {
+                    for (s.bodies.items, prev) |*b, p| {
+                        b.p = p[1].p * pose.splat(2) - p[0].p;
+                        b.q = pose.normalize(pose.mul(pose.mul(p[1].q, pose.conj(p[0].q)), p[1].q));
+                    }
+                    s.updateAngles();
+                }
                 const r = try s.assemble(t);
                 if (!r.converged) {
                     out.problem = try a.print("t = {d:.3} s 解不出位置（机构卡死或驱动超出行程）", .{t});
@@ -555,6 +564,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         var fr = try snapshot(a, &s, infos, t, efforts);
         fr.actuator_efforts = try a.dupe(f64, act_efforts);
         try frames.append(a, fr);
+        for (prev, s.bodies.items) |*p, b| p.* = .{ p[1], b };
     }
     out.frames = frames.items;
     // 哪些关节有电机（锁死、传全部分量）：有目标、步态的（人形、腿）除了被动关节都有；有作用器的有。
@@ -601,6 +611,8 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
     }.f;
     const accel = try a.alloc(mb.inverse.Accel, s.bodies.items.len);
     var support: std.ArrayList(u32) = .empty;
+    var cache: mb.inverse.Cache = .{};
+    defer cache.deinit(gpa);
     for (frames, 0..) |*fr, k| {
         // 中心差分（两头用相邻的那一帧的）
         const c = std.math.clamp(k, 1, n - 2);
@@ -636,7 +648,7 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
             fr.balance = b;
             if (out.min_margin == null or b.margin < out.min_margin.?.margin) out.min_margin = .{ .margin = b.margin, .t = fr.t };
         }
-        var res = try mb.inverse.jointLoads(gpa, s, fr.t, accel, .{ .lock = lock, .support = support.items });
+        var res = try mb.inverse.jointLoads(gpa, s, fr.t, accel, .{ .lock = lock, .support = support.items, .cache = &cache });
         defer res.deinit(gpa);
         const loads = res.loads;
         // 约束托不住这个运动：说清楚（只报第一帧）
