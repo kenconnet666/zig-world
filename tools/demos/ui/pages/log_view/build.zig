@@ -3,7 +3,7 @@ const kit = @import("kit");
 pub const source = @embedFile("build.zig");
 
 const lines = [_]kit.log_view.Line{
-    .{ .text = "zig build test-kit -fincremental" },
+    .{ .text = "zig build test-kit" },
     .{ .level = .debug, .text = "cache hit: ui, core, text, platform (4 modules)" },
     .{ .text = "compile test debug native" },
     .{ .level = .warn, .text = "src/kit/display/log_view.zig:212:13: unused local constant 'scale'; the value is computed every frame but never read, consider removing it or using it for the bottom threshold" },

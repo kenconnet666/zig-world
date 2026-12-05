@@ -79,7 +79,8 @@ if (Show-Running) { return }
 # 2. 编译；超过 1.5 秒在托盘提示，失败弹框
 if (-not (Test-Path $icon)) { New-Icon }
 $log = "$data\build.log"
-$build = Start-Process $zig -ArgumentList 'build', 'build-ide', '-fincremental' -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$data\build.out" -PassThru
+# 不加 -fincremental：不带 --watch 时它让缓存失效，每次都从头编 77 秒；不加时没改动 2 秒（docs/environment.md）
+$build = Start-Process $zig -ArgumentList 'build', 'build-ide' -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput "$data\build.out" -PassThru
 $tray = $null
 if (-not $build.WaitForExit(1500)) {
     $tray = New-Object Windows.Forms.NotifyIcon

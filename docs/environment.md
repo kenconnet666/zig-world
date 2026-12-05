@@ -37,6 +37,9 @@
 - `zig build check`、`test-zw` 不编译 zw 各命令的 `run`（懒分析：只有真调到的函数才分析），改了命令要实际跑一下这个命令才算编过。
 - mat 的 `pwsh` 新开的后台会话里 PATH 没有 zig：命令里写全路径 `& "$env:LOCALAPPDATA\zig\0.17.1\zig.exe"`。
 - **增量编译实测**：`zig build <只编译的步骤> -fincremental --watch`，改一个函数保存到编完 170～230 ms（3.2 万行的测试工程）。
+- **`-fincremental` 只和 `--watch` 一起用**（2026-12-05 量，IDE 程序 `build-ide`）：不带 `--watch` 时它让缓存失效，每次从头编 77 秒
+  （没改动也是）；不加它冷编 48 秒、没改动 2.2 秒；`--watch -fincremental` 第一次 80 秒、之后改一行 0.7 秒。
+  所以一次性的构建、测试不加 `-fincremental`，要快速反复改就开一个常驻的 `--watch -fincremental`。
 - 0.17 的变化（写代码时注意）：`@typeInfo(T).@"struct"` 是 `field_names` / `field_types` / `field_attrs` 三个数组；造类型用 `@Struct(...)`；`std.lang.Optimize` 的成员是小写（`.debug`、`.fast`）；`main` 可以收 `std.process.Init`（带 `gpa`、`io`）；计时用 `std.Io.Clock.awake.now(io)`；没有 `usingnamespace`；`@cImport` 移除了（C 头文件用外部的 translate-c 包或手写声明）。
 
 ## 字体（用户定：只用系统字体，做好回退链；2026-11-30 核对过下面的文件都在 `C:\Windows\Fonts`）

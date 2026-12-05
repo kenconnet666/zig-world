@@ -13,7 +13,7 @@
 ## 实窗脚本
 
 菜单的实窗操作脚本在 `C:\Users\lionheart\.codex\visualizations\2026\12\02\01a23552-a4dd-7583-a0c2-de19b5d3fac8\menu-keyboard\verify.py`（依赖同级 `nav-list\nav_uia.py`）：
-`zig build run-ui-demo -fincremental --verbose -- --page menu --seconds 0.5` 取 `ui-demo.exe` 路径，再
+`zig build run-ui-demo --verbose -- --page menu --seconds 0.5` 取 `ui-demo.exe` 路径，再
 `uv run --python 3.14 --with comtypes --with pillow -- python verify.py <exe> final-light`（换 `final-dark` 跑暗色）。
 
 ## 接下来
