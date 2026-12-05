@@ -90,12 +90,16 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
     测试归到根源文件目录包含它、目录最深的测试步骤，项目有 `-Dtest-filter` 时只跑那一个；main 归到 exe 的根源文件就是它的运行步骤。
     自己定的：找到就把选中的运行配置换成它（同 IDEA 从标记建临时配置），重新运行、调试都跟着；找不到时同 ZigBrains 直接 `zig test / zig run <文件>`。
     ZigBrains 自己的构建步骤映射还是 TODO（它只会 `zig test <文件>`，文件用到 build.zig 的模块时编不过）。构建图启动时读一次，
-    build.zig 改了要重启 IDE（以后跟文件监视一起做）。
+    build.zig 改了会自动重读（见下）。
   - 编辑辅助（kit code_editor）：Ctrl+/ 行注释、Ctrl+- / Ctrl+= 折叠、Enter 的括号缩进和 Zig `\\` 多行字符串续行；
     快捷键表加了主键盘的符号键（`/ \ - = , . ; ' \` [ ]`，按物理键位）。
   - 问题来源：`Registry.addProblems`，Zig 插件把 ZLS 的诊断登记上（agent 的 ide_diagnostics 用）。
   - 没跟的：ZLS / 工具链下载和设置页（只做这台机器）、direnv、新建项目向导、字符串里的语言注入。以后可以做：
-    项目树里的标准库和 build.zig.zon 依赖（External Libraries）、字符串引号 / 多行互换的意图动作。
+    字符串引号 / 多行互换的意图动作。
+  - 项目树的“外部库”（同 IDEA 的 External Libraries）：Registry 加了 `addLibraryRoot`，Zig 插件登记 zig.exe 旁边的
+    `lib/std`（“Zig 标准库”）和 build.zig.zon 里取到了的依赖（全局缓存 `p/<hash>`，`zig_toolchain.locate.libraries`）；
+    项目树最后一项“外部库”，展开看各个库，里面的文件双击打开。
+  - build.zig / build.zig.zon 改了自动重读运行配置和构建图（每 2 秒看一眼修改时间），不用重启 IDE。
   - 运行 / 调试输出里双击（或 Enter）带 `路径:行:列` 的行跳过去（同 ZigBrains 的 ZigSourceFileFilter；
     `zig_toolchain.diagnostics.findLocation` 认编译错误、栈回溯、测试失败的位置，kit.log_view 的返回值加了 activated）。
 - [x] 项目树（tools/ide/explorer.zig）换成组件库的树：展开箭头、缩进参考线（kit.tree 的 guides，用户 2026-12-04 要求）、

@@ -144,9 +144,81 @@ pub fn hasStep(a: Allocator, io: std.Io, root: []const u8, name: []const u8) boo
     return std.mem.find(u8, text, needle) != null;
 }
 
+/// 项目树里的一个外部库：名字和目录（绝对路径）
+pub const Library = struct { name: []const u8, path: []const u8 };
+
+/// 外部库（同 IDEA 的 External Libraries）：zig.exe 旁边的 `lib/std`（zig 发行包的样子），
+/// 和 build.zig.zon 里的依赖——取全局缓存（`ZIG_GLOBAL_CACHE_DIR`，默认 `%LOCALAPPDATA%\zig`）里 `p/<hash>` 已经取到的；
+/// 用 `.path` 指向本地目录的依赖在项目里，不算外部库
+pub fn libraries(a: Allocator, io: std.Io, zig: []const u8, root: []const u8) []const Library {
+    var out: std.ArrayList(Library) = .empty;
+    if (std.Io.Dir.path.isAbsolute(zig)) if (std.Io.Dir.path.dirname(zig)) |dir| {
+        const std_dir = std.Io.Dir.path.join(a, &.{ dir, "lib", "std" }) catch return out.items;
+        if (kindOf(io, std_dir) == .directory) out.append(a, .{ .name = "Zig 标准库", .path = std_dir }) catch {};
+    };
+    const zon_path = std.Io.Dir.path.join(a, &.{ root, "build.zig.zon" }) catch return out.items;
+    const zon = std.Io.Dir.cwd().readFileAlloc(io, zon_path, a, .limited(1 << 20)) catch return out.items;
+    const cache = env(a, "ZIG_GLOBAL_CACHE_DIR") orelse blk: {
+        const lad = env(a, "LOCALAPPDATA") orelse return out.items;
+        break :blk std.Io.Dir.path.join(a, &.{ lad, "zig" }) catch return out.items;
+    };
+    for (zonDependencies(a, zon)) |dep| {
+        const p = std.Io.Dir.path.join(a, &.{ cache, "p", dep.hash }) catch continue;
+        if (kindOf(io, p) == .directory) out.append(a, .{ .name = dep.name, .path = p }) catch {};
+    }
+    return out.items;
+}
+
+const Dependency = struct { name: []const u8, hash: []const u8 };
+
+/// build.zig.zon 的 `.dependencies` 里带 `.hash` 的依赖：名字是 `.hash` 前面最近的 `.名字 = .{`（可以是 `.@"名字"`）
+fn zonDependencies(a: Allocator, zon: []const u8) []const Dependency {
+    var out: std.ArrayList(Dependency) = .empty;
+    const deps_at = std.mem.find(u8, zon, ".dependencies") orelse return &.{};
+    var i = deps_at;
+    while (std.mem.findPos(u8, zon, i, ".hash")) |h| : (i = h + 5) {
+        const q1 = std.mem.findScalarPos(u8, zon, h, '"') orelse break;
+        const q2 = std.mem.findScalarPos(u8, zon, q1 + 1, '"') orelse break;
+        const open = std.mem.findLast(u8, zon[deps_at..h], "= .{") orelse continue;
+        // “= .{”前面的名字：跳过空白，往前取到点
+        var end = deps_at + open;
+        while (end > 0 and zon[end - 1] == ' ') end -= 1;
+        var start = end;
+        while (start > 0 and zon[start - 1] != '.') start -= 1;
+        const name = std.mem.trim(u8, zon[start..end], "@\"");
+        if (name.len == 0 or std.mem.eql(u8, name, "dependencies")) continue;
+        out.append(a, .{ .name = name, .hash = zon[q1 + 1 .. q2] }) catch break;
+    }
+    return out.items;
+}
+
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
+
+test "外部库：build.zig.zon 里带 hash 的依赖（名字可以带引号），本地路径的不算" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const zon =
+        \\.{
+        \\    .name = .app,
+        \\    .dependencies = .{
+        \\        .zigimg = .{
+        \\            .url = "https://x/zigimg.tar.gz",
+        \\            .hash = "zigimg-0.1.0-abc",
+        \\        },
+        \\        .local = .{ .path = "third_party/local" },
+        \\        .@"z-math" = .{ .url = "u", .hash = "zmath-1-def" },
+        \\    },
+        \\}
+    ;
+    const deps = zonDependencies(arena.allocator(), zon);
+    try testing.expectEqual(@as(usize, 2), deps.len);
+    try testing.expectEqualStrings("zigimg", deps[0].name);
+    try testing.expectEqualStrings("zigimg-0.1.0-abc", deps[0].hash);
+    try testing.expectEqualStrings("z-math", deps[1].name);
+    try testing.expectEqualStrings("zmath-1-def", deps[1].hash);
+}
 
 test "版本号：正式版排在同号的开发版后面" {
     const gt = struct {

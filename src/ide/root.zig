@@ -15,6 +15,7 @@ pub const Tick = registry.Tick;
 pub const Problem = registry.Problem;
 pub const ProblemSource = registry.ProblemSource;
 pub const ProblemQuery = registry.ProblemQuery;
+pub const LibraryRoot = registry.LibraryRoot;
 pub const Document = registry.Document;
 pub const OpenRequest = registry.OpenRequest;
 pub const Draw = registry.Draw;

@@ -844,9 +844,16 @@ pub fn Tree(comptime T: type, comptime A: type) type {
             };
             const label = item.childWith(.label, "", if (r.matched) &.{ .text = .{ .weight = .semibold } } else null);
 
+            // 读屏的展开 / 收起（UIA 的 ExpandCollapse、控制端口的 ide_expand）：直接设展开状态，不当成点击（点击是选中）
+            //（交互层把展开请求也转成了对它的点击，这里忽略那次点击）
+            const expanding = g.core.input.expansion.target == item.id();
+            if (expanding and r.expandable) {
+                s.in.active = r.hash;
+                s.setExpanded(i, g.core.input.expansion.open);
+            }
             // 上一帧的点击（节点的 id 按 key 算，滚动、增删都不变）
             const clicked = g.core.input.clicked;
-            if (clicked != 0 and !s.suppress_click) {
+            if (clicked != 0 and !s.suppress_click and !expanding) {
                 if (clicked == toggle_id and r.expandable) {
                     s.in.active = r.hash;
                     s.setExpanded(i, !r.expanded);
@@ -1073,6 +1080,26 @@ const sample = [_]Node{
     .{ .name = "east", .children = &.{ .{ .name = "sh" }, .{ .name = "zj", .children = &.{ .{ .name = "hz" }, .{ .name = "nb" } } } } },
     .{ .name = "south", .children = &.{.{ .name = "gz" }} },
 };
+
+test "树：读屏的展开 / 收起（有选择时也不变成选中）" {
+    var g = kit.testGui();
+    defer g.deinit();
+    const testing = std.testing;
+    var d: TestData = .{ .o = .{ .selection = .single } };
+    defer d.state.deinit(testing.allocator);
+    var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 400, .height = 400 });
+    for (0..2) |_| try h.frame();
+    // 节点的 id 先存下来：Found 里的指针下一帧就失效
+    const east = (try h.get(.{ .role = .treeitem, .text = "east" })).node.id;
+    try h.frameWith(.{ .expansion = .{ .target = east, .open = true } });
+    try h.frame();
+    try testing.expect(d.state.expanded.has("east"));
+    try testing.expect(!d.state.selected.has("east"));
+    try testing.expect(h.find(.{ .role = .treeitem, .text = "sh" }) != null);
+    try h.frameWith(.{ .expansion = .{ .target = east, .open = false } });
+    try h.frame();
+    try testing.expect(!d.state.expanded.has("east"));
+}
 
 test "树：缩进参考线每层上级一条，在上级的展开箭头正下方，贯穿整行" {
     var g = kit.testGui();

@@ -71,6 +71,8 @@ pub const State = struct {
     run: run_mod.Run,
     /// 叫醒界面的函数（后台构建有输出时）
     wake: ?*const fn () void = null,
+    /// 登记的外部库的字串（要活得比登记久）
+    lib_arena: std.heap.ArenaAllocator,
 
     pub const Breakpoint = struct { path: []const u8, line: u32 };
 
@@ -545,10 +547,15 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .debug = .{ .sessions = ctx.get(dap.Sessions), .codelldb = config.codelldb },
         .run = .{ .arena = .init(gpa), .preferred = config.debug_step },
         .wake = lsp.Plugin.wake,
+        .lib_arena = .init(gpa),
     };
     self.run.start(self);
     self.startServer();
     const reg = self.reg;
+    // 外部库（项目树的“外部库”下列出来）：标准库和 build.zig.zon 取到了的依赖
+    const la = self.lib_arena.allocator();
+    for (toolchain.locate.libraries(la, io, self.zig, self.root)) |lib|
+        try reg.addLibraryRoot(ctx.scope, .{ .id = try la.print("zig.lib.{s}", .{lib.name}), .title = lib.name, .path = lib.path });
     try reg.addEditor(ctx.scope, .{ .id = "zig", .extensions = &.{ "zig", "zon" }, .ctx = self, .open = editor.open, .draw = editor.draw, .close = editor.close, .contents = editor.contents, .replace = editor.replace });
     // 工具窗口：名字、位置和 Alt+数字同 IntelliJ IDEA
     try reg.addView(ctx.scope, .{ .id = "zig.outline", .title = "结构", .icon = &kit.lucide.list_tree, .hotkey = .parse("Alt+7"), .draw = .of(self, State.drawOutline) });
@@ -597,6 +604,7 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     for (self.breakpoints.items) |b| self.gpa.free(b.path);
     self.breakpoints.deinit(self.gpa);
     self.gpa.free(self.root);
+    self.lib_arena.deinit();
 }
 
 test {

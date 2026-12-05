@@ -132,6 +132,14 @@ pub const ProblemSource = struct {
 
 pub const ProblemQuery = struct { a: std.mem.Allocator, out: *std.ArrayList(Problem) };
 
+/// 项目树里“外部库”下的一项（语言插件登记，同 IDEA 的 External Libraries）：path 是绝对路径的目录，字串要活得比登记久
+pub const LibraryRoot = struct {
+    id: []const u8,
+    /// 树里显示的名字（“Zig 标准库”、依赖包的名字）
+    title: []const u8,
+    path: []const u8,
+};
+
 pub const Side = enum { left, right };
 
 pub const StatusItem = struct {
@@ -159,6 +167,7 @@ pub const Registry = struct {
     toolbar: std.ArrayList(ToolbarItem) = .empty,
     ticks: std.ArrayList(Tick) = .empty,
     problem_sources: std.ArrayList(ProblemSource) = .empty,
+    library_roots: std.ArrayList(LibraryRoot) = .empty,
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
     /// 插件要打开的文件（资源管理器点了一个文件）：宿主每帧取走、读文件、交给 Shell.open（插件和外壳都不碰文件系统）
@@ -197,6 +206,7 @@ pub const Registry = struct {
         r.toolbar.deinit(r.gpa);
         r.ticks.deinit(r.gpa);
         r.problem_sources.deinit(r.gpa);
+        r.library_roots.deinit(r.gpa);
     }
 
     /// 各来源现在知道的问题（用 a 分配，这一帧里有效）
@@ -206,7 +216,7 @@ pub const Registry = struct {
         return out.items;
     }
 
-    const Kind = enum(u64) { command, view, editor, status, toolbar, tick, problems };
+    const Kind = enum(u64) { command, view, editor, status, toolbar, tick, problems, library };
 
     fn hashId(id: []const u8) u64 {
         return std.hash.Wyhash.hash(0x1DE, id);
@@ -220,6 +230,7 @@ pub const Registry = struct {
         .toolbar => *std.ArrayList(ToolbarItem),
         .tick => *std.ArrayList(Tick),
         .problems => *std.ArrayList(ProblemSource),
+        .library => *std.ArrayList(LibraryRoot),
     } {
         return switch (k) {
             .command => &r.commands,
@@ -229,6 +240,7 @@ pub const Registry = struct {
             .toolbar => &r.toolbar,
             .tick => &r.ticks,
             .problems => &r.problem_sources,
+            .library => &r.library_roots,
         };
     }
 
@@ -279,6 +291,9 @@ pub const Registry = struct {
     }
     pub fn addProblems(r: *Registry, scope: *Scope, s: ProblemSource) !void {
         return r.add(.problems, scope, s);
+    }
+    pub fn addLibraryRoot(r: *Registry, scope: *Scope, l: LibraryRoot) !void {
+        return r.add(.library, scope, l);
     }
 
     /// 要打开一个文件（路径拷一份）

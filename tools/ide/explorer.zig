@@ -38,7 +38,14 @@ const Entry = struct {
     name: []const u8,
     dir: bool,
     children: ?[]const Entry = null,
+    kind: Kind = .file,
+
+    /// file：项目里的文件和文件夹（也包括外部库里的）；libraries：“外部库”这一项；library：一个外部库的根
+    const Kind = enum { file, libraries, library };
 };
+
+/// “外部库”那一项的 key（不会是文件路径）
+const libraries_key = "<external-libraries>";
 
 /// 树取数据的方式
 const Files = struct {
@@ -55,10 +62,17 @@ const Files = struct {
         return e.dir;
     }
     pub fn icon(e: *const Entry, expanded: bool) ?*const ui.Vector {
-        return (if (e.dir) ide.file_icon.folder(e.name, expanded) else ide.file_icon.of(e.name)).vector;
+        return switch (e.kind) {
+            .libraries => &kit.lucide.library_big,
+            .library => &kit.lucide.package,
+            .file => (if (e.dir) ide.file_icon.folder(e.name, expanded) else ide.file_icon.of(e.name)).vector,
+        };
     }
     pub fn iconColor(e: *const Entry) ?ui.Color {
-        return (if (e.dir) ide.file_icon.folder(e.name, false) else ide.file_icon.of(e.name)).color;
+        return switch (e.kind) {
+            .libraries, .library => .text_muted,
+            .file => (if (e.dir) ide.file_icon.folder(e.name, false) else ide.file_icon.of(e.name)).color,
+        };
     }
 };
 
@@ -68,7 +82,7 @@ fn skipped(n: []const u8) bool {
 
 fn draw(self: *State, g: *kit.Gui) void {
     const a = g.core.arena();
-    const items = list(self, a, ".");
+    const items = withLibraries(self, a, list(self, a, "."));
     var t = g.tree(Entry, Files, "项目文件", items, &self.tree, .{ .selection = .single, .guides = true, .layout = .{ .grow = .on, .min_height = .none } });
     t.end();
     // 刚展开、还没读的文件夹：下一帧按展开的状态读它
@@ -78,6 +92,29 @@ fn draw(self: *State, g: *kit.Gui) void {
     if (!e.dir) return self.reg.requestOpen(e.path);
     if (self.tree.expanded.has(e.path)) self.tree.expanded.remove(self.gpa, e.path) else self.tree.expanded.put(self.gpa, e.path);
     g.core.wakeAt(g.input().time);
+}
+
+/// 项目的文件后面接“外部库”（语言插件登记的 Registry.library_roots，同 IDEA 的 External Libraries）：
+/// 展开它列出各个库，展开一个库按绝对路径读它的目录（里面的文件双击照样打开）
+fn withLibraries(self: *State, a: std.mem.Allocator, project: []const Entry) []const Entry {
+    const roots = self.reg.library_roots.items;
+    if (roots.len == 0) return project;
+    var libs: ?[]const Entry = null;
+    if (self.tree.expanded.has(libraries_key)) {
+        const out = a.alloc(Entry, roots.len) catch return project;
+        for (roots, out) |r, *e| e.* = .{
+            .path = r.path,
+            .name = r.title,
+            .dir = true,
+            .kind = .library,
+            .children = if (self.tree.expanded.has(r.path)) list(self, a, r.path) else null,
+        };
+        libs = out;
+    }
+    const all = a.alloc(Entry, project.len + 1) catch return project;
+    @memcpy(all[0..project.len], project);
+    all[project.len] = .{ .path = libraries_key, .name = "外部库", .dir = true, .kind = .libraries, .children = libs };
+    return all;
 }
 
 /// 一层目录：文件夹在前、按名字排；展开的文件夹接着读它的内容（都在帧 arena 里）
