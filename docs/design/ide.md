@@ -167,7 +167,10 @@ IDE 自己的控制端口工具（`ide_documents` 等）开着热重载时经插
 - `src/host/control.zig`：宿主在 127.0.0.1 的空闲端口上听（`host.Options.control`，IDE 默认开；别的程序设环境变量 `ZW_CONTROL=1`），
   端口写进发现文件 `%LOCALAPPDATA%\zig-world\control\<应用>-<进程号>.json`。协议同 mat 工作进程（一行一条 JSON-RPC：
   initialize、tools/list、tools/call）。
-- 工具：`ide_tree`（读屏树，和 Windows UIA 看到的是同一棵，带 #id，可按字过滤）、`ide_screenshot`（下一帧的画面存 PNG）、
+- 工具：`ide_tree`（读屏树，和 Windows UIA 看到的是同一棵，带 #id，可按字过滤；多行或很长的值只显示开头）、
+  `ide_screenshot`（下一帧的画面存 PNG；编码在后台线程、用快的 RLE 压缩，4K 窗口一张约 0.75 秒，原来 2.9 秒且卡界面；
+  看动画：`frames` + `step_ms` 或 `times` 按界面时钟的时刻截多帧，`sheet` 拼成一张接触表）、
+  `ide_clock`（界面时钟：暂停、步进、拨到某个时间；停着时动画和过渡不动，截图是确定的时刻、和机器快慢无关）、
   `ide_click` / `ide_focus` / `ide_set_value` / `ide_expand`（读屏动作，目标写 #id 或名字）、`ide_type`、`ide_key`（"Ctrl+B"、"Shift+F9"）、`ide_pointer`。
 - 操作合成成平台事件插进宿主的事件流，和真实输入走同一条路；等处理它们的界面建完两次再回复（回复时界面已经是操作后的样子）。
 - mat 里 `mat ide` 列出开着的程序和工具，`mat ide_tree '{}'` 转给最新的那个（`MAT_IDE_APP` 按应用名挑）。
