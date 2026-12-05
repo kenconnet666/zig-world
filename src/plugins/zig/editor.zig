@@ -28,6 +28,8 @@ pub const Doc = struct {
     hover_text: std.ArrayList(u8) = .empty,
     /// 悬停的说明（Markdown 里代码围栏外的文字）；hover_text 是围栏里的签名
     hover_doc: std.ArrayList(u8) = .empty,
+    /// 悬停处的定义在哪个文件（给人看的路径，浮层底下显示）
+    hover_location: std.ArrayList(u8) = .empty,
     /// Ctrl+Q 打开的快速文档在哪里（光标的字节）：光标一动就关
     quick_doc: ?u32 = null,
     /// 补全：问过的词起点和版本、答复的候选（在自己的 arena 里）
@@ -52,6 +54,7 @@ pub const Doc = struct {
         d.sem_tokens.deinit(gpa);
         d.hover_text.deinit(gpa);
         d.hover_doc.deinit(gpa);
+        d.hover_location.deinit(gpa);
         d.cmp_arena.deinit();
         gpa.free(d.path);
     }
@@ -130,7 +133,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         };
         diags = out;
     }
-    const hover: ?CE.Hover = if (d.hover_text.items.len > 0 or d.hover_doc.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items, .doc = d.hover_doc.items, .pinned = d.quick_doc != null } else null;
+    const hover: ?CE.Hover = if (d.hover_text.items.len > 0 or d.hover_doc.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items, .doc = d.hover_doc.items, .location = d.hover_location.items, .pinned = d.quick_doc != null } else null;
     // 行号栏：断点、程序停在的行，加上 .zig 文件里顶层的 test / main 的运行标记
     if (d.targets_version != d.version) {
         _ = d.targets_arena.reset(.retain_capacity);
@@ -171,6 +174,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.hover_asked = null;
         d.hover_text.clearRetainingCapacity();
         d.hover_doc.clearRetainingCapacity();
+        d.hover_location.clearRetainingCapacity();
     };
     // 指针停在新的地方：问悬停；移开了就清掉旧的（快速文档开着时不动它）
     if (r.hover_at) |at| {
@@ -179,7 +183,9 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             d.hover_asked = at;
             d.hover_text.clearRetainingCapacity();
             d.hover_doc.clearRetainingCapacity();
+            d.hover_location.clearRetainingCapacity();
             s.ask(.hover, d.path, at, d.text.items);
+            s.ask(.hover_location, d.path, at, d.text.items);
         }
     } else if (d.quick_doc == null) d.hover_asked = null;
     if (r.definition_at) |at| s.ask(.definition, d.path, at, d.text.items);

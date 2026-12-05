@@ -77,7 +77,8 @@ pub const State = struct {
     pub const Breakpoint = struct { path: []const u8, line: u32 };
 
     /// 请求的种类和上下文（堆上一份，回调里释放）
-    const Kind = enum { hover, completion, definition, references, rename, format, symbols, semantic };
+    /// hover_location：悬停时顺便问定义在哪，浮层底下显示文件（同 IDEA）
+    const Kind = enum { hover, hover_location, completion, definition, references, rename, format, symbols, semantic };
     const Req = struct { s: *State, kind: Kind, path: []u8, at: u32, version: u64 = 0 };
 
     /// 对文档 path 的 at 处发一个请求（text 是文档现在的字，换算行列用）
@@ -99,7 +100,7 @@ pub const State = struct {
         const sent = switch (kind) {
             .hover => c.request("textDocument/hover", .{ .textDocument = doc, .position = pos }, cb),
             .completion => c.request("textDocument/completion", .{ .textDocument = doc, .position = pos }, cb),
-            .definition => c.request("textDocument/definition", .{ .textDocument = doc, .position = pos }, cb),
+            .definition, .hover_location => c.request("textDocument/definition", .{ .textDocument = doc, .position = pos }, cb),
             .references => c.request("textDocument/references", .{ .textDocument = doc, .position = pos, .context = .{ .includeDeclaration = true } }, cb),
             .rename => c.request("textDocument/rename", .{ .textDocument = doc, .position = pos, .newName = s.rename_text.items }, cb),
             .format => c.request("textDocument/formatting", .{ .textDocument = doc, .options = .{ .tabSize = 4, .insertSpaces = true } }, cb),
@@ -126,6 +127,7 @@ pub const State = struct {
         switch (req.kind) {
             .semantic => if (d) |doc| if (s.client) |c| editor.takeSemantic(doc, c, req.version, r.result),
             .hover => if (d) |doc| editor.takeHover(doc, s.gpa, req.at, r.result),
+            .hover_location => if (d) |doc| s.takeHoverLocation(doc, req.at, r.result),
             .completion => if (d) |doc| editor.takeCompletion(doc, r.result),
             .definition => s.jump(r.result),
             .references => s.takeRefs(r.result),
@@ -144,6 +146,23 @@ pub const State = struct {
             else => result,
         }) orelse return;
         s.reg.requestOpenAt(loc.path, .{ loc.line + 1, loc.col + 1 });
+    }
+
+    /// 悬停处的定义在哪个文件：工作区里的写相对路径，外部库里的写“库名/路径”；就在这个文件里的不写
+    fn takeHoverLocation(s: *State, d: *editor.Doc, at: u32, result: std.json.Value) void {
+        if (d.hover_asked == null or d.hover_asked.? != at) return;
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const loc = locationOf(a, s.root, switch (result) {
+            .array => |arr| if (arr.items.len > 0) arr.items[0] else return,
+            else => result,
+        }) orelse return;
+        // 两边都是 relativize 过的（工作区里相对、用 /）
+        if (std.mem.eql(u8, loc.path, d.path)) return;
+        const shown = s.reg.libraryPath(a, loc.path) orelse loc.path;
+        d.hover_location.clearRetainingCapacity();
+        d.hover_location.appendSlice(s.gpa, shown) catch {};
     }
 
     fn takeRefs(s: *State, result: std.json.Value) void {
@@ -301,7 +320,9 @@ pub const State = struct {
         d.hover_asked = d.caret;
         d.hover_text.clearRetainingCapacity();
         d.hover_doc.clearRetainingCapacity();
+        d.hover_location.clearRetainingCapacity();
         s.ask(.hover, d.path, d.caret, d.text.items);
+        s.ask(.hover_location, d.path, d.caret, d.text.items);
     }
     /// Ctrl+F8：开关光标所在行的断点
     fn cmdToggleBreakpoint(s: *State, _: void) void {

@@ -78,6 +78,14 @@ pub const Part = enum {
     change_marker,
     /// 指针停在代码上时的浮层：诊断的说明、语言插件给的悬停信息
     hover_card,
+    /// 浮层里的一行签名（等宽、按语言高亮）和它的分段
+    hover_code,
+    hover_seg,
+    /// 签名和说明之间的分隔线、说明的一段、底下的位置行（图标 + 文件）
+    hover_rule,
+    hover_doc,
+    hover_location,
+    hover_location_icon,
     pub const component = "code_editor";
 };
 
@@ -133,7 +141,8 @@ pub const RunClick = struct { line: u32, debug: bool };
 /// 悬停信息（语言插件按 Result.hover_at 要来的）：at 和编辑器这一帧的 hover_at 一样时显示。
 /// text 是签名（等宽、按行显示），doc 是说明（正文字体、折行，和签名之间一条分隔线；同 IntelliJ IDEA 的快速文档）
 /// pinned：不管指针在哪都显示（快速文档 Ctrl+Q，光标处）
-pub const Hover = struct { at: u32, text: []const u8, doc: []const u8 = "", pinned: bool = false };
+/// location：定义在哪个文件（语言插件给，写成给人看的路径），画在底下（同 IDEA 快速文档底部的文件行）
+pub const Hover = struct { at: u32, text: []const u8, doc: []const u8 = "", location: []const u8 = "", pinned: bool = false };
 /// 行号栏的版本控制标记（Git 插件给，同 IDEA）：从第 line 行（从 0 起）开始 count 行新增 / 修改；
 /// deleted 时 count 是 0，标在 line 这一行的上边（那里删了行）
 pub const LineChange = struct {
@@ -293,9 +302,10 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .a11y = .{ .hidden = .on },
         .raw = .{ .left_pct = 0, .top_pct = 0 },
     },
-    // 悬停浮层：浮起的表面、折行、最宽 40em，不接收指针（指针一动就消失，同 CodeMirror 的 hoverTooltip）
+    // 悬停浮层：浮起的表面、折行、最宽 40em，不接收指针（指针一动就消失，同 CodeMirror 的 hoverTooltip）。
+    // 排版同 IDEA 的快速文档：高亮的签名、一条分隔线、正文字体的说明、底下是定义所在的文件
     .hover_card = .{
-        .layout = .{ .layer = .overlay, .direction = .column, .gap = .xs, .padding = .{ .x = .sm, .y = .xs }, .placement = .bottom_start },
+        .layout = .{ .layer = .overlay, .direction = .column, .gap = .xs, .padding = .{ .x = .md, .y = .sm }, .placement = .bottom_start },
         .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .md }, .shadow = .md, .border = .{ .width = .xxs, .color = .border } },
         .text = .{ .wrap = .on, .size = .sm },
         .input = .{ .passthrough = .on },
@@ -304,6 +314,14 @@ pub const recipe: ui.Recipe(Part, Look) = .{
     },
     .completion_label = .{ .layout = .{ .grow = .on }, .text = .{ .truncate = .on }, .input = .{ .follow_parent = .on } },
         .completion_detail = .{ .look = .{ .foreground = .text_muted }, .text = .{ .size = .xs, .truncate = .on }, .input = .{ .follow_parent = .on } },
+        // 一行签名：同色的段串成一个段落（同 code_block 的 .code），太长折行
+        .hover_code = .{ .layout = .{ .inline_flow = .on, .min_width = .none }, .text = .{ .family = .mono, .wrap = .on } },
+        .hover_seg = .{},
+        // 分隔线：横贯浮层内边距之间、边框色，上下留一点空
+        .hover_rule = .{ .layout = .{ .width = .fill, .margin = .{ .y = .xxs } }, .look = .{ .background = .border }, .raw = .{ .height_px = 1 } },
+        .hover_doc = .{ .text = .{ .family = .ui, .wrap = .on } },
+        .hover_location = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .margin = .{ .top = .xxs } }, .look = .{ .foreground = .text_muted }, .text = .{ .family = .ui, .size = .xs, .truncate = .on } },
+        .hover_location_icon = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .look = .{ .foreground = .accent_text } },
     },
     .variants = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
@@ -1110,7 +1128,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     if (s.search_open) searchPanel(g, el, s, editable);
     // Esc 先关补全列表（在搜索面板之后问：后问的拿到这次 Esc）
     if (s.cmp_open and g.core.takeEscape(s.body)) s.cmp_open = false;
-    if (s.hover_at) |at| hoverCard(g, el, s, m, at, text.items, starts) else if (m.hover) |h| if (h.pinned and h.at <= text.items.len) hoverCard(g, el, s, m, h.at, text.items, starts);
+    const hover_lang = m.lang orelse .typescript;
+    if (s.hover_at) |at| hoverCard(g, el, s, m, at, text.items, starts, hover_lang) else if (m.hover) |h| if (h.pinned and h.at <= text.items.len) hoverCard(g, el, s, m, h.at, text.items, starts, hover_lang);
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
     return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = starts.len, .line = caret_line + 1, .column = caret_col + 1, .hover_at = s.hover_at, .definition_at = definition_at, .gutter_clicked = gutter_clicked, .run_clicked = run_clicked };
 }
@@ -1353,7 +1372,7 @@ fn pointerByte(g: *Gui, s: *const State, starts: []const u32, rows: Rows, t: []c
 }
 
 /// 悬停浮层：盖着这个字节的诊断说明在前、语言插件给的悬停信息在后；都没有就不画。浮在那个字符的左下角
-fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []const u8, starts: []const u32) void {
+fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []const u8, starts: []const u32, lang: Lang) void {
     var diag: ?Diagnostic = null;
     if (m.diagnostics) |ds| for (ds) |d| if (at >= d.start and at < @max(d.end, d.start + 1)) {
         diag = d;
@@ -1379,22 +1398,45 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
         .info => .text,
     } }, .text = .{ .family = .ui, .wrap = .on } });
     const h = info orelse return;
-    // 签名逐行（等宽、不截断，太长折行），说明用正文字体，中间一条分隔线
-    var lines = std.mem.splitScalar(u8, std.mem.trim(u8, h.text, "\n"), '\n');
-    var k: u64 = 0;
-    while (lines.next()) |line| : (k += 1) {
-        _ = g.core.key(0x40_7E00 + k);
-        card.leafWith(.completion_label, if (line.len == 0) " " else line, &.{ .text = .{ .family = .mono, .wrap = .on, .truncate = .off } });
+    // 签名：按编辑器的语言高亮（和代码里一样的配色），一行一个段落
+    const sig = std.mem.trim(u8, h.text, "\n");
+    const lines = code_block.highlight(g.core.arena(), sig, lang) catch &.{};
+    for (lines, 0..) |segs, i| {
+        _ = g.core.key(0x40_7E00 + @as(u64, i));
+        const para = card.child(.hover_code, "");
+        defer para.close();
+        if (segs.len == 0) para.leaf(.hover_seg, " ");
+        for (segs, 0..) |seg, j| {
+            _ = g.core.key(j);
+            const d: ui.KitDiv = .{ .look = .{ .foreground = seg.color } };
+            para.leafWith(.hover_seg, seg.text, if (seg.color != .unset) &d else null);
+        }
     }
+    // 说明：和签名之间一条分隔线，空行分段、段内的换行合成空格（文档注释按行折的，浮层自己折行）
     const doc = std.mem.trim(u8, h.doc, "\n ");
-    if (doc.len == 0) return;
-    _ = g.core.key(0x40_7EFF);
-    card.leafWith(.completion_label, "", &.{ .look = .{ .background = .border_muted }, .raw = .{ .height_px = 1 }, .layout = .{ .width = .fill } });
-    var paras = std.mem.splitScalar(u8, doc, '\n');
-    while (paras.next()) |p| : (k += 1) {
-        if (std.mem.trim(u8, p, " \r").len == 0) continue;
-        _ = g.core.key(0x40_7E00 + k);
-        card.leafWith(.completion_label, p, &.{ .look = .{ .foreground = .text_muted }, .text = .{ .family = .ui, .wrap = .on, .truncate = .off } });
+    if (doc.len > 0) {
+        _ = g.core.key(0x40_7EFF);
+        if (sig.len > 0) card.leaf(.hover_rule, "");
+        var paras = std.mem.splitSequence(u8, doc, "\n\n");
+        var k: u64 = 0;
+        while (paras.next()) |p| : (k += 1) {
+            const para = std.mem.trim(u8, p, " \r\n");
+            if (para.len == 0) continue;
+            _ = g.core.key(0x40_7D00 + k);
+            const joined = g.core.arena().dupe(u8, para) catch para;
+            for (@constCast(joined)) |*c| if (c.* == '\n' or c.* == '\r') {
+                c.* = ' ';
+            };
+            card.leaf(.hover_doc, joined);
+        }
+    }
+    // 定义在哪个文件
+    if (h.location.len > 0) {
+        _ = g.core.key(0x40_7C00);
+        const row = card.child(.hover_location, "");
+        defer row.close();
+        row.vectorLeaf(.hover_location_icon, &kit.lucide.file_code, null);
+        row.leaf(.completion_label, h.location);
     }
 }
 
@@ -2713,9 +2755,15 @@ test "代码编辑器（IDE 用）：诊断画成下划线；指针停 0.5 秒�
     try h.advance(0.6);
     try testing.expectEqual(@as(?u32, 13), d.r.?.hover_at);
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "hover_card" }));
-    d.hover = .{ .at = 13, .text = "const b: comptime_int" };
+    d.hover = .{ .at = 13, .text = "const b: comptime_int", .doc = "第一段\n还是第一段\n\n第二段", .location = "Zig 标准库/mem.zig" };
     try h.frame();
-    _ = try h.get(.{ .component = "code_editor", .part = "completion_label", .text = "const b: comptime_int" });
+    // 签名按语言高亮成几段（关键字有自己的颜色）、一条分隔线、说明按空行分段（段内换行合成空格）、底下是文件
+    const kw = try h.get(.{ .component = "code_editor", .part = "hover_seg", .text = "comptime_int" });
+    try testing.expect(kw.node.props.look.foreground != .unset);
+    _ = try h.get(.{ .component = "code_editor", .part = "hover_rule" });
+    _ = try h.get(.{ .component = "code_editor", .part = "hover_doc", .text = "第一段 还是第一段" });
+    _ = try h.get(.{ .component = "code_editor", .part = "hover_doc", .text = "第二段" });
+    _ = try h.get(.{ .component = "code_editor", .part = "completion_label", .text = "Zig 标准库/mem.zig" });
     // 指针动了：浮层没了
     h.pointer.x += 30;
     try h.frame();

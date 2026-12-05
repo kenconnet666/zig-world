@@ -358,6 +358,17 @@ pub const Registry = struct {
         return false;
     }
 
+    /// 外部库里的文件写成给人看的“库名/库里的路径”（“Zig 标准库/mem.zig”）；不在库里是 null
+    pub fn libraryPath(r: *const Registry, a: std.mem.Allocator, path: []const u8) ?[]const u8 {
+        if (!std.Io.Dir.path.isAbsolute(path)) return null;
+        for (r.library_roots.items) |l| if (underDir(path, l.path)) {
+            const rel = a.dupe(u8, path[std.mem.trimEnd(u8, l.path, "/\\").len + 1 ..]) catch return null;
+            std.mem.replaceScalar(u8, rel, '\\', '/');
+            return a.print("{s}/{s}", .{ l.title, rel }) catch null;
+        };
+        return null;
+    }
+
     /// 要打开一个文件（路径拷一份）
     pub fn requestOpen(r: *Registry, path: []const u8) void {
         r.requestOpenAt(path, null);
