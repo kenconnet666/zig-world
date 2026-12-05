@@ -13,6 +13,7 @@ pub const Descriptor = plugin.Descriptor;
 pub const Host = plugin.Host;
 pub const LoadError = plugin.LoadError;
 pub const BuildWatch = watch.BuildWatch;
+pub const watch_cache_dir = watch.cache_dir;
 
 /// 宿主的热重载会话：后台构建 + 装插件。每帧先 `poll` 再 `update`
 pub fn Reloader(comptime Ctx: type) type {

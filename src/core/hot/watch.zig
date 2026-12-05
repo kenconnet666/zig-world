@@ -7,6 +7,11 @@ const platform = @import("platform");
 
 pub const ready_marker = "zw-hot-ready ";
 
+/// 后台构建用自己的本地缓存目录（`--cache-dir`）。`--watch` 监视着配置步骤的输入，同一个缓存里别的
+/// `zig build`（IDE 启动时列步骤的 `zig build -l`、读构建图的 `--listen=-`）一碰它，watch 就重新配置、丢掉常驻的
+/// 增量编译器，从头再编一遍（IDE 的界面插件要 100 多秒；2026-12-05 实测）。分开缓存后互不干扰
+pub const cache_dir = ".zig-cache/hot-watch";
+
 /// `poll` 的结果：文字活到下一次 `poll`
 pub const Event = union(enum) {
     ready: []const u8,

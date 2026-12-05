@@ -258,7 +258,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
     // 不开热重载：界面代码编在程序里，状态在这里；开了：状态归热重载会话（换库时按字段名搬）
     var app: Ui.App = .{};
     defer if (!options.hot) Ui.deinit(&app, &ctx);
-    var reloader: ?hot.Reloader(Ui.Ctx) = if (options.hot) try .start(gpa, io, &.{ options.zig_exe, "build", options.hot_step, "--watch", "-fincremental", "--color", "off" }, ".zig-cache/hot") else null;
+    var reloader: ?hot.Reloader(Ui.Ctx) = if (options.hot) try .start(gpa, io, &.{ options.zig_exe, "build", options.hot_step, "--watch", "-fincremental", "--color", "off", "--cache-dir", hot.watch_cache_dir }, ".zig-cache/hot") else null;
     defer if (reloader) |*r| r.stop(&ctx);
 
     var file_queue: platform.files.Queue = .{ .gpa = gpa, .io = io };
@@ -627,7 +627,8 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
         if (u.core.wake_at) |at| if (elapsed >= at) {
             settle = 2;
         };
-        const rebuild = settle > 0 or u.core.focus_request != .none or reloader != null or capture_path != null;
+        // 热重载不用每帧重建：后台构建编好或失败时会叫醒这里（platform.wake），醒来的那帧 settle 是 2，就会 poll
+        const rebuild = settle > 0 or u.core.focus_request != .none or capture_path != null;
         if (rebuild) {
             builds += 1;
             settle -|= 1;
