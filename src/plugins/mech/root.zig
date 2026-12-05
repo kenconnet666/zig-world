@@ -296,6 +296,10 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.view.instances = playback.instances(g.core.arena(), s, d.playback.t);
         const ground = if (parsed.assembly) |x| x.study.ground orelse 0 else 0;
         overlays.appendSlice(g.core.arena(), playback.balanceLines(g.core.arena(), s, d.playback.t, ground)) catch {};
+        // 选中的零件：画它的轨迹
+        if (d.panels.selection == .assembly) if (d.panels.selection.assembly == .part) {
+            overlays.appendSlice(g.core.arena(), playback.trajectory(g.core.arena(), s, d.panels.selection.assembly.part, d.playback.t)) catch {};
+        };
     };
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });

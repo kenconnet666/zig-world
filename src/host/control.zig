@@ -39,7 +39,7 @@ const tools_lines =
     \\{"name":"ide_type","title":"打字","description":"Type text into whatever has keyboard focus.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
     \\{"name":"ide_key","title":"按键","description":"Press keys or shortcuts, e.g. \"Ctrl+B\", \"Shift+F9\", \"Enter\", \"Escape\", \"Down\"; several separated by spaces are pressed in order.","inputSchema":{"type":"object","properties":{"keys":{"type":"string"}},"required":["keys"]}},
     \\{"name":"ide_window","title":"窗口","description":"Restore, minimize, maximize or focus the app window, or set its client size (logical px). A minimized window draws nothing: restore it before ide_screenshot or input.","inputSchema":{"type":"object","properties":{"state":{"type":["string","null"],"enum":["restore","minimize","maximize","focus",null]},"width":{"type":["integer","null"]},"height":{"type":["integer","null"]}},"required":[]}},
-    \\{"name":"ide_pointer","title":"鼠标","description":"Move the pointer to (x, y) in logical px and optionally click (button left/right/middle).","inputSchema":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"click":{"type":"boolean"},"button":{"type":["string","null"],"enum":["left","right","middle",null]}},"required":["x","y"]}}]
+    \\{"name":"ide_pointer","title":"鼠标","description":"Move the pointer to (x, y) in logical px and optionally click (button left/right/middle) or turn the mouse wheel there (scroll: lines, positive scrolls up / back, negative down; reaches rows a virtualized list or tree has not built yet).","inputSchema":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"click":{"type":"boolean"},"scroll":{"type":["number","null"]},"button":{"type":["string","null"],"enum":["left","right","middle",null]}},"required":["x","y"]}}]
 ;
 
 /// 一条连接：读线程和还没回复的请求各拿一个引用
@@ -464,7 +464,10 @@ pub const Remote = struct {
                 r.push(.{ .pointer_button = .{ .button = button, .pressed = true, .x = px, .y = py } });
                 r.push(.{ .pointer_button = .{ .button = button, .pressed = false, .x = px, .y = py } });
             }
-            return r.later(req, env, a.print("指针在 {d},{d}{s}", .{ x, y, if (click) "，点了" else "" }) catch "好了");
+            // 滚轮（虚拟化的列表 / 树里还没建的行只能滚过去：原来没有办法选到特征树最底下的「零件清单」）
+            const lines = num(args, "scroll") orelse 0;
+            if (lines != 0) r.push(.{ .scroll = .{ .lines = .{ 0, @floatCast(lines) } } });
+            return r.later(req, env, a.print("指针在 {d},{d}{s}{s}", .{ x, y, if (click) "，点了" else "", if (lines != 0) a.print("，滚了 {d} 行", .{lines}) catch "" else "" }) catch "好了");
         }
         // 下面的都要读屏树
         const arranged = env.arranged orelse return ctl.reply(req, "界面还没建好", true);

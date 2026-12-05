@@ -88,6 +88,30 @@ pub fn balanceLines(a: Allocator, r: *const assembly.Result, t: f32, ground: f64
     return out.items;
 }
 
+/// 一个零件在整段算例里的轨迹（体原点走过的折线，两两一段，画在最上面）；回放到的地方画一个小十字
+pub fn trajectory(a: Allocator, r: *const assembly.Result, part: usize, t: f32) []const render.Lines {
+    if (r.frames.len < 2 or part >= r.part_body.len) return &.{};
+    var path: std.ArrayList([3]f32) = .empty;
+    for (r.frames[0 .. r.frames.len - 1], r.frames[1..]) |f0, f1| {
+        const p0 = f0.positions[part];
+        const p1 = f1.positions[part];
+        path.appendSlice(a, &.{ .{ @floatCast(p0[0]), @floatCast(p0[1]), @floatCast(p0[2]) }, .{ @floatCast(p1[0]), @floatCast(p1[1]), @floatCast(p1[2]) } }) catch return &.{};
+    }
+    var mark: std.ArrayList([3]f32) = .empty;
+    if (r.frameAt(t)) |f| {
+        const p = f.positions[part];
+        const x: f32 = @floatCast(p[0]);
+        const y: f32 = @floatCast(p[1]);
+        const z: f32 = @floatCast(p[2]);
+        const k: f32 = 12;
+        mark.appendSlice(a, &.{ .{ x - k, y, z }, .{ x + k, y, z }, .{ x, y - k, z }, .{ x, y + k, z }, .{ x, y, z - k }, .{ x, y, z + k } }) catch return &.{};
+    }
+    return a.dupe(render.Lines, &.{
+        .{ .points = path.items, .color = .{ 0.2, 0.85, 0.95, 1 }, .on_top = true },
+        .{ .points = mark.items, .color = .{ 1, 1, 1, 1 }, .on_top = true },
+    }) catch &.{};
+}
+
 /// 时刻 t 各零件的实例（arena 分配）；没有帧时 null
 pub fn instances(a: Allocator, r: *const assembly.Result, t: f32) ?[]const view3d.Instance {
     const f = r.frameAt(t) orelse return null;

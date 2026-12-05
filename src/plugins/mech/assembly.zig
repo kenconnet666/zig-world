@@ -34,8 +34,8 @@ pub const Part = struct {
     contacts: []const [4]f64 = &.{},
     friction: f64 = 0.8,
 
-    pub const docs = .{ .name = "零件名（关节按它引用）", .body = "用文档里的哪个体（按名字）", .position = "放置：体的原点放到哪（mm）", .axis = "放置的转轴", .angle = "放置绕轴转的角（度）", .grounded = "固定在地面上", .density = "密度（kg/mm³，默认钢）", .contacts = "和地面接触的小球：[x, y, z, 半径]（体坐标，mm），脚底放四个角", .friction = "和地面的摩擦系数" };
-    pub const property = .{ .name = .{ .label = "名字" }, .body = .{ .label = "体" }, .position = .{ .label = "位置" }, .axis = .{ .label = "转轴" }, .angle = .{ .label = "角度", .unit = "°" }, .grounded = .{ .label = "固定" }, .density = .{ .label = "密度" }, .contacts = .{ .label = "接触球" }, .friction = .{ .label = "摩擦系数" } };
+    pub const docs = .{ .name = "零件名（关节按它引用）", .body = "用文档里的哪个体（按名字）", .position = "放置：体的原点放到哪（mm）", .axis = "放置的转轴", .angle = "放置绕轴转的角（度）", .grounded = "固定在地面上", .density = "密度（文件里是 kg/mm³，默认钢 7.85e-6；面板按 g/cm³ 显示）", .contacts = "和地面接触的小球：[x, y, z, 半径]（体坐标，mm），脚底放四个角", .friction = "和地面的摩擦系数" };
+    pub const property = .{ .name = .{ .label = "名字" }, .body = .{ .label = "体" }, .position = .{ .label = "位置" }, .axis = .{ .label = "转轴" }, .angle = .{ .label = "角度", .unit = "°" }, .grounded = .{ .label = "固定" }, .density = .{ .label = "密度", .unit = "g/cm³", .scale = 1e-6 }, .contacts = .{ .label = "接触球" }, .friction = .{ .label = "摩擦系数" } };
 };
 
 pub const JointDoc = struct {
@@ -277,6 +277,9 @@ pub const Result = struct {
     arena: std.heap.ArenaAllocator,
     /// 每个零件用哪个体（文档里的下标）
     part_body: []const usize,
+    /// 每个零件的体积（mm³）和质量（kg）：零件清单用
+    part_volume: []const f64 = &.{},
+    part_mass: []const f64 = &.{},
     frames: []const Frame,
     /// 文档里各关节的载荷峰值（关节力矩报告）
     peaks: []const Peak = &.{},
@@ -334,7 +337,11 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     const infos = try a.alloc(PartInfo, d.parts.len);
     const part_body = try a.alloc(usize, d.parts.len);
     out.part_body = part_body;
-    for (d.parts, infos, part_body) |p, *info, *pb| {
+    const part_volume = try a.alloc(f64, d.parts.len);
+    const part_mass = try a.alloc(f64, d.parts.len);
+    out.part_volume = part_volume;
+    out.part_mass = part_mass;
+    for (d.parts, infos, part_body, part_volume, part_mass) |p, *info, *pb, *pv, *pm| {
         const bi = for (body_names, 0..) |n, i| {
             if (std.mem.eql(u8, n, p.body)) break i;
         } else {
@@ -353,6 +360,8 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         const axis: Vec3 = p.axis;
         const rot = pose.axisAngle(axis / pose.splat(pose.len(axis)), std.math.degreesToRadians(p.angle));
         info.* = .{ .body = bi, .com = mp.centroid, .rot = rot };
+        pv.* = mp.volume;
+        pm.* = mp.volume * p.density;
         var inertia = mp.inertia;
         for (&inertia) |*row| for (row) |*x| {
             x.* *= p.density;

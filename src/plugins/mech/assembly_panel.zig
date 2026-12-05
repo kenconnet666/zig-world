@@ -9,7 +9,7 @@ const asmdoc = document.assembly;
 const Assembly = asmdoc.Assembly;
 
 /// 装配里选中的一项
-pub const Item = union(enum) { part: usize, joint: usize, driver: usize, actuator: usize, study };
+pub const Item = union(enum) { part: usize, joint: usize, driver: usize, actuator: usize, study, bom };
 
 /// 新加一项之后选中它
 pub fn added(old: ?Assembly, op_new: Assembly) ?Item {
@@ -29,7 +29,7 @@ pub fn valid(asm_doc: ?Assembly, item: Item) bool {
         .joint => |i| i < d.joints.len,
         .driver => |i| i < d.drivers.len,
         .actuator => |i| i < d.actuators.len,
-        .study => true,
+        .study, .bom => true,
     };
 }
 
@@ -96,10 +96,54 @@ fn round1(x: f64) f64 {
     return @round(x * 10) / 10;
 }
 
-/// 一个关节的载荷：回放到的时刻的和整段的峰值
+/// 零件清单的一行：一种体（同一个体、同一密度的零件算一种）
+const BomRow = struct { body: []const u8, count: f64, volume: f64, mass: f64, total: f64 };
+
+/// 零件清单（BOM）：按体和密度归并，单件体积（cm³）、单件质量和合计（kg），最后是总质量
+fn bom(g: *kit.Gui, d: Assembly, st: ?Study) void {
+    _ = g.heading(6, "零件清单", .{});
+    const r = (st orelse {
+        _ = g.text("建好模、算完装配后列出。", .{ .size = .sm, .tone = .muted });
+        return;
+    }).result;
+    if (r.part_mass.len != d.parts.len) return;
+    const a = g.core.arena();
+    var rows: std.ArrayList(BomRow) = .empty;
+    var total: f64 = 0;
+    for (d.parts, r.part_volume, r.part_mass) |p, v, m| {
+        total += m;
+        const same = for (rows.items) |*x| {
+            if (std.mem.eql(u8, x.body, p.body) and @abs(x.mass - round2(m)) < 1e-9) break x;
+        } else null;
+        if (same) |x| {
+            x.count += 1;
+            x.total = round2(x.total + m);
+        } else rows.append(a, .{ .body = p.body, .count = 1, .volume = @round(v / 1000), .mass = round2(m), .total = round2(m) }) catch return;
+    }
+    const sort = g.state(kit.data_table.Sort(BomRow), 0x424F_4D30, .{});
+    _ = g.dataTable(BomRow, "零件清单", rows.items, .{
+        .columns = .{
+            .body = .{ .title = "体", .sortable = true, .min_width_px = 52 },
+            .count = .{ .title = "数", .sortable = true, .min_width_px = 30 },
+            .volume = .{ .title = "cm³", .sortable = true, .min_width_px = 52 },
+            .mass = .{ .title = "单件", .sortable = true, .min_width_px = 46 },
+            .total = .{ .title = "合计", .sortable = true, .min_width_px = 46 },
+        },
+        .sort = sort,
+        .density = .compact,
+    });
+    _ = g.text(g.fmt("{d} 个零件、{d} 种，总质量 {d:.1} kg（体积 cm³，质量 kg）", .{ d.parts.len, rows.items.len, total }), .{ .size = .sm, .tone = .muted });
+}
+
+fn round2(x: f64) f64 {
+    return @round(x * 100) / 100;
+}
+
+/// 一个关节的载荷：回放到的时刻的和整段的峰值，沿轴力矩随时间的曲线（竖线是回放到的时刻）
 fn jointLoad(g: *kit.Gui, st: Study, i: usize) void {
     if (i >= st.result.peaks.len) return;
     g.separator(.{});
+    loadCurve(g, st, i);
     var d = g.descriptions(.{ .title = "载荷（逆动力学）", .size = .sm });
     defer d.end();
     if (st.result.frameAt(st.t)) |f| if (i < f.loads.len) {
@@ -112,6 +156,31 @@ fn jointLoad(g: *kit.Gui, st: Study, i: usize) void {
     d.text("峰值沿轴力矩", g.fmt("{d:.2} N·m", .{p.axial}), .{});
     d.text("峰值力矩", g.fmt("{d:.2} N·m", .{p.moment}), .{});
     d.text("峰值力", g.fmt("{d:.1} N", .{p.force}), .{});
+}
+
+/// 沿轴力矩和力矩大小随时间的折线（帧多时抽到最多 200 个点）
+fn loadCurve(g: *kit.Gui, st: Study, i: usize) void {
+    const frames = st.result.frames;
+    if (frames.len < 2) return;
+    const a = g.core.arena();
+    const step = @max(1, frames.len / 200);
+    const n = (frames.len + step - 1) / step;
+    const cats = a.alloc([]const u8, n) catch return;
+    const axial = a.alloc(?f64, n) catch return;
+    const mag = a.alloc(?f64, n) catch return;
+    var now: usize = 0;
+    for (0..n) |k| {
+        const f = &frames[k * step];
+        cats[k] = g.fmt("{d:.2} s", .{f.t});
+        axial[k] = if (i < f.loads.len) f.loads[i].axial() else null;
+        mag[k] = if (i < f.loads.len) f.loads[i].momentMagnitude() else null;
+        if (f.t <= st.t + 1e-9) now = k;
+    }
+    _ = g.lineChart("力矩随时间", cats, &.{ .{ .label = "沿轴 N·m", .values = axial }, .{ .label = "大小 N·m", .values = mag } }, .{
+        .annotations = &.{.{ .at = now, .label = "此刻" }},
+        .height_px = 180,
+        .unit = "N·m",
+    });
 }
 
 /// 关节力矩报告：每个关节整段的峰值（电机选型看沿轴力矩，球关节 / 万向节看力矩）
@@ -194,8 +263,9 @@ pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item, study: ?Study) ?edit.Op
             changed = g.propertyGridOf("算例", &d.study, .{ .decimals = 4 });
             if (study) |st| report(g, d, st);
         },
+        .bom => bom(g, d, study),
     }
-    if (item != .study) {
+    if (item != .study and item != .bom) {
         g.separator(.{});
         del = g.button("删除", .{ .size = .sm, .variant = .ghost, .tone = .danger, .icon = &kit.lucide.trash }).clicked;
     }
@@ -205,7 +275,7 @@ pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item, study: ?Study) ?edit.Op
             .joint => |i| d.joints = remove(asmdoc.JointDoc, a, d.joints, i) catch return null,
             .driver => |i| d.drivers = remove(asmdoc.DriverDoc, a, d.drivers, i) catch return null,
             .actuator => |i| d.actuators = remove(asmdoc.ActuatorDoc, a, d.actuators, i) catch return null,
-            .study => {},
+            .study, .bom => {},
         }
         return .{ .set_assembly = d };
     }

@@ -176,6 +176,7 @@ fn keyOf(g: *kit.Gui, s: Selection) []const u8 {
             .driver => |i| g.fmt("ad{d}", .{i}),
             .actuator => |i| g.fmt("aa{d}", .{i}),
             .study => "as",
+            .bom => "ab",
         },
     };
 }
@@ -197,6 +198,7 @@ fn assemblyNodes(g: *kit.Gui, d: document.assembly.Assembly) ?[]const Node {
         .{ .key = "a-drivers", .label = g.fmt("驱动（{d}）", .{drivers.len}), .icon = &kit.lucide.play, .children = drivers },
         .{ .key = "a-actuators", .label = g.fmt("作用器（{d}）", .{acts.len}), .icon = &kit.lucide.refresh_cw, .children = acts },
         .{ .key = keyOf(g, .{ .assembly = .study }), .label = "运动算例", .icon = &kit.lucide.play, .select = .{ .assembly = .study } },
+        .{ .key = keyOf(g, .{ .assembly = .bom }), .label = "零件清单", .icon = &kit.lucide.list, .select = .{ .assembly = .bom } },
     }) catch null;
 }
 

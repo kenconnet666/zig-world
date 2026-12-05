@@ -587,6 +587,11 @@ test "机械文档：示例 mecha_anvil（M7 机甲一号）建得出来、按�
     const mm = s.min_margin.?;
     if (mm.margin <= 0) std.log.warn("最小裕度 {d:.1} mm（t = {d:.2} s）", .{ mm.margin, mm.t });
     try testing.expect(mm.margin > 0);
+    // 每帧的关节载荷都是有限数
+    for (s.frames) |f| for (f.loads, 0..) |l, i| if (!std.math.isFinite(l.axial()) or !std.math.isFinite(l.forceMagnitude())) {
+        std.log.warn("t = {d:.2} 关节 {d} 的载荷不是有限数", .{ f.t, i });
+        return error.TestUnexpectedResult;
+    };
     // 没有干涉（原来肩部上臂和躯干重叠、出拳时桩捣进上臂：干涉检查查出来后改了设计）
     try testing.expectEqual(@as(usize, 0), s.clashes.len);
 }
