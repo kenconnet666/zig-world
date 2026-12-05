@@ -19,7 +19,7 @@
 | `src/ui` `src/kit` | 界面内核和二维画布、组件库 |
 | `src/host` `src/ide` | 桌面运行时（把界面应用跑成桌面程序）；IDE 核心（[docs/design/ide.md](docs/design/ide.md)） |
 | `src/plugins` `src/agent` | IDE 插件（LSP、DAP、Zig、Git、JSON）；mat 的工具库（[docs/design/agent.md](docs/design/agent.md)） |
-| `tools/ide` `tools/mat` `tools/cli` | IDE 程序、mat、调试命令行 zw |
+| `tools/ide` `tools/mat.zig` `tools/cli` | IDE 程序、mat、调试命令行 zw |
 | `tools/demos` `tools/bench` `tools/gen` | 文档站和演示、基准、生成器 |
 | [docs/conventions.md](docs/conventions.md) | Zig 写法约定 |
 | [docs/third-party.md](docs/third-party.md) | 第三方代码的规矩和清单 |

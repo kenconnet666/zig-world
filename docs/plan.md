@@ -150,7 +150,7 @@ zig-world/
     ide/           registry.zig shell.zig file_icon.zig jetbrains_theme.zig
     plugins/       lsp.zig dap.zig json.zig git/ zig/
     agent/         check/ debug/ files/ refactor/ shell/
-  tools/           ide/ mat/ cli/ demos/ bench/ gen/
+  tools/           ide/ cli/ demos/ bench/ gen/  mat.zig（mat.exe 的入口）
   third_party/     克隆进来的源码和数据，每个目录一个 UPSTREAM.md
 ```
 
@@ -321,7 +321,7 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   csg 的 trig 也搬进了 core.math（`math.trig`），csg/geometry/ 只剩 common.zig 时上提成 csg/common.zig。
 - [x] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
   test-rpc / test-term / test-zig-toolchain）。
-- [ ] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。
+- [x] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。
 - [ ] 6. **IDE 热重载**：会话保存和恢复 → 进程内的“热重启”（存会话、`kernel.stop()`、换 DLL、`kernel.start()`、恢复），做法和数字见
   [design/ide.md](design/ide.md) 的“开发循环”。
 

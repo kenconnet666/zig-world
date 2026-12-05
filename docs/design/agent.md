@@ -43,7 +43,7 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
 
 ## 进度
 
-- [x] 1 框架（`src/agent`，`zig build test-agent`；可执行文件 `tools/mat`，`zig build run-mat -- tools`，发布用 `zig build mat-release`）：
+- [x] 1 框架（`src/agent`，`zig build test-agent`；可执行文件 `tools/mat.zig`，`zig build run-mat -- tools`，发布用 `zig build mat-release`）：
   - `tool.zig`：工具登记，参数 Schema 从 Zig 类型编译期得出（字段说明在 `docs` 表、旧名字在 `aliases`）；字符串化参数还原、不认识的参数提一句；
     `ctx.fail` 给人看的错误；按类型懒建的共享服务 `ctx.service(T)`。
   - `workspace.zig`（根目录、路径）、`tasks.zig`（mat 自己的后台任务和 `tasks` 工具）、`worker.zig`（老协议 MCP 工作进程、`mat_info`）、

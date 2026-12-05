@@ -159,10 +159,10 @@ pub fn build(b: *std.Build) void {
     // agent：mat 用 Zig 重写的工具库（docs/design/agent.md），mat.exe 和 IDE 的 agent 插件共用
     const agent = c.lib("agent", "src/agent/root.zig", &.{ imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap) }, "只跑 agent 工具库的测试").module;
     // mat.exe：给 Claude Code 的 stdio MCP 服务（launch / install / serve / tools / 直接调一次）
-    const mat_exe = c.exe("mat", c.module("tools/mat/main.zig", &.{imp("agent", agent)}));
+    const mat_exe = c.exe("mat", c.module("tools/mat.zig", &.{imp("agent", agent)}));
     _ = c.run("run-mat", mat_exe, "mat（Zig 版 my-agent-tools）：-- tools 列工具，-- <工具> '<JSON>' 调一次，-- install 发布", .{ .cwd_root = true });
     // 发布用的 mat.exe 要快、不带调试检查：ReleaseFast + LLVM，装到 zig-out/bin（`zig build mat-release`）
-    const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat/main.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
+    const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
     b.step("mat-release", "编发布用的 mat.exe（ReleaseFast，装到 zig-out/bin）").dependOn(&b.addInstallArtifact(mat_release, .{}).step);
     // IDE 程序：桌面宿主 + IDE 核心 + 编译期插件表（tools/ide）；在仓库根目录跑，资源管理器列工作目录
     const ide_app = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide", ide), imp("ui", ui), imp("kit", kit), imp("core", core), imp("platform", platform), imp("lsp", lsp), imp("dap", dap), imp("zig_plugin", zig_plugin), imp("devtools", devtools), imp("git_plugin", git_plugin), imp("json", json_service) });
