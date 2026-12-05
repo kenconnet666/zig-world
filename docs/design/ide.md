@@ -55,9 +55,18 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   换行同 IDEA：CRLF 的文件打开时换成 LF（`Document.crlf` 记下），存盘、交给 agent（ide_documents）时换回 CRLF，
   agent 经 ide_apply 给的内容也先换成 LF；编辑器只管 `\n`（自己定的：行尾的 `\r` 会被文字排版当换行，把行撑成两倍高、和行号错位，
   在编辑器里处处提防 `\r` 不如在文档这一层统一换掉）。
-  - 外壳的键：查找动作 Ctrl+Shift+A、保存 Ctrl+S、关闭标签页 Ctrl+F4、隐藏所有工具窗口 Ctrl+Shift+F12。
-  - Zig 插件的键：声明 Ctrl+B（及 Ctrl+点击）、快速文档 Ctrl+Q、查找用法 Alt+F7、重命名 Shift+F6、格式化 Ctrl+Alt+L、构建 Ctrl+F9、
+  - 外壳的键：查找动作 Ctrl+Shift+A、保存 Ctrl+S、关闭标签页 Ctrl+F4、隐藏所有工具窗口 Ctrl+Shift+F12；
+    导航：后退 / 前进 Ctrl+Alt+← / →（跳转前的位置进历史：跳到定义、点问题、切标签、转到行……）、最近的文件 Ctrl+E、转到行:列 Ctrl+G、
+    转到文件 Ctrl+Shift+N（资源管理器登记）。跳转框是通用的：插件调 `Registry.pickPlace(标题, 位置)`，外壳画成命令面板、边输边筛。
+  - Zig 插件的键：声明 Ctrl+B（及 Ctrl+点击）、快速文档 Ctrl+Q、参数信息 Ctrl+P、查找用法 Alt+F7、重命名 Shift+F6、格式化 Ctrl+Alt+L、
+    文件结构 Ctrl+F12、下一个 / 上一个问题 F2 / Shift+F2、构建 Ctrl+F9、
     运行 Shift+F10、调试 Shift+F9、重新运行 Ctrl+F5、停止 Ctrl+F2、继续 F9、单步 F8 / F7 / Shift+F8、断点 Ctrl+F8。
+  - 代码编辑器的行编辑（kit code_editor）：Ctrl+D 复制行、Ctrl+Y 删行（重做只认 Ctrl+Shift+Z）、Alt+Shift+↑↓ 移行、Ctrl+Shift+J 合并行、
+    Ctrl+Shift+U 切换大小写、Shift+Enter / Ctrl+Alt+Enter 下面 / 上面另起一行、Ctrl+W / Ctrl+Shift+W 扩大 / 缩小选区。
+  - 代码辅助（编辑器通用的接口 + Zig 插件的 assist.zig）：参数信息（Ctrl+P，打了开括号自动弹；浮在调用上面、当前参数加粗）、
+    光标所在标识符的用法高亮（写入处另一种底色，颜色来自配色方案）、Alt+Enter 意图动作（ZLS 的快速修复、整理导入、字符串互换）。
+    自己定的：ZLS 的 codeAction 把整个文件的快速修复都给出来，按修改离光标不超过 2 行筛（“丢掉这个值”插在声明的下一行）。
+    插件改当前文档（格式化、改名、意图动作）都经编辑器的 replace_with：算一步用户修改，能撤销、改到的行闪一下。
   - 悬停 / 快速文档：签名等宽逐行、文档注释用正文字体（ZLS 的 Markdown 按代码围栏分开）。
   - 行号栏：断点是实心红圆、当前执行行是警示色箭头（行号左边一列，按行高居中）；调试器把断点挪到别的行时标记跟着挪。
   - 调试工具窗口（底部）：左边竖排重新运行 / 继续 / 暂停 / 停止，上面“调试器 / 控制台”和单步按钮，帧（“函数:行, 文件”）
@@ -97,8 +106,8 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
   - 编辑辅助（kit code_editor）：Ctrl+/ 行注释、Ctrl+- / Ctrl+= 折叠、Enter 的括号缩进和 Zig `\\` 多行字符串续行；
     快捷键表加了主键盘的符号键（`/ \ - = , . ; ' \` [ ]`，按物理键位）。
   - 问题来源：`Registry.addProblems`，Zig 插件把 ZLS 的诊断登记上（agent 的 ide_diagnostics 用）。
-  - 没跟的：ZLS / 工具链下载和设置页（只做这台机器）、direnv、新建项目向导、字符串里的语言注入。以后可以做：
-    字符串引号 / 多行互换的意图动作。
+  - 没跟的：ZLS / 工具链下载和设置页（只做这台机器）、direnv、新建项目向导、字符串里的语言注入。
+    字符串引号 / 多行互换的意图动作由 ZLS 的 codeAction 给（Alt+Enter）。
   - 项目树的“外部库”（同 IDEA 的 External Libraries）：Registry 加了 `addLibraryRoot`，Zig 插件登记 zig.exe 旁边的
     `lib/std`（“Zig 标准库”）和 build.zig.zon 里取到了的依赖（全局缓存 `p/<hash>`，`zig_toolchain.locate.libraries`）；
     项目树最后一项“外部库”，展开看各个库，里面的文件双击打开。

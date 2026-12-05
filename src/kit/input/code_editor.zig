@@ -360,7 +360,7 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         },
         // 动作列表：同补全列表，正文字体（动作的名字是句子）
         .actions = .{
-            .layout = .{ .direction = .column, .padding = .{ .y = .xxs }, .min_width = .none, .placement = .bottom_start },
+            .layout = .{ .layer = .overlay, .direction = .column, .padding = .{ .y = .xxs }, .min_width = .none, .placement = .bottom_start },
             .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .sm }, .shadow = .md },
             .text = .{ .family = .ui, .size = .sm, .wrap = .off },
             .input = .{ .focus_on_press = .off },
@@ -1579,11 +1579,16 @@ fn docParagraphs(g: *Gui, card: anytype, doc_in: []const u8, rule: bool) void {
         const para = std.mem.trim(u8, p, " \r\n");
         if (para.len == 0) continue;
         _ = g.core.key(0x40_7D00 + k);
-        const joined = g.core.arena().dupe(u8, para) catch @panic("OOM");
-        for (joined) |*c| if (c.* == '\n' or c.* == '\r') {
-            c.* = ' ';
-        };
-        card.leaf(.hover_doc, joined);
+        // 每行去掉两头的空白再用一个空格接起来（文档注释去掉 /// 后行首还有空格）
+        var joined: std.ArrayList(u8) = .empty;
+        var lines = std.mem.splitScalar(u8, para, '\n');
+        while (lines.next()) |l| {
+            const line = std.mem.trim(u8, l, " \t\r");
+            if (line.len == 0) continue;
+            if (joined.items.len > 0) joined.append(g.core.arena(), ' ') catch @panic("OOM");
+            joined.appendSlice(g.core.arena(), line) catch @panic("OOM");
+        }
+        card.leaf(.hover_doc, joined.items);
     }
 }
 
@@ -3300,7 +3305,7 @@ test "代码编辑器（IDE 用）：诊断画成下划线；指针停 0.5 秒�
     try h.advance(0.6);
     try testing.expectEqual(@as(?u32, 13), d.r.?.hover_at);
     try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "hover_card" }));
-    d.hover = .{ .at = 13, .text = "const b: comptime_int", .doc = "第一段\n还是第一段\n\n第二段", .location = "Zig 标准库/mem.zig" };
+    d.hover = .{ .at = 13, .text = "const b: comptime_int", .doc = "第一段\n 还是第一段\n\n第二段", .location = "Zig 标准库/mem.zig" };
     try h.frame();
     // 签名按语言高亮成几段（关键字有自己的颜色）、一条分隔线、说明按空行分段（段内换行合成空格）、底下是文件
     const kw = try h.get(.{ .component = "code_editor", .part = "hover_seg", .text = "comptime_int" });
@@ -3372,7 +3377,8 @@ test "代码编辑器（IDE 用）：用法铺底色（写入另一种）；参�
     // 给了动作：第一项选中；↓ 换到第二项（光标不动），Enter 选它（不换行）
     d.actions = .{ .at = caret, .items = &.{ "丢掉这个值", "整理导入" } };
     try h.frame();
-    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "code_editor", .part = "actions" }));
+    // 动作列表是浮层（不占编辑器的文档流，贴着光标放）
+    try testing.expectEqual(ui.Layer.overlay, (try h.get(.{ .component = "code_editor", .part = "actions" })).node.props.layout.layer);
     try testing.expectEqual(ui.Color.accent_soft, (try h.get(.{ .component = "code_editor", .part = "completion_item", .text = "丢掉这个值" })).node.props.look.background);
     try h.frameWith(.{ .edits = &.{.{ .key = .down }} });
     try testing.expectEqual(caret, d.r.?.state.edit.caret);
