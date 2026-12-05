@@ -464,6 +464,31 @@ test "机械文档：示例 slider_crank（曲柄滑块的装配和运动算例�
     try testing.expectApproxEqAbs(@as(f64, 400), hi, 0.5);
 }
 
+test "机械文档：示例 biped（两足按步态走两个周期）每帧解得出，骨盆前进两个步幅，脚落地时贴着地面" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/biped.mech", arena.allocator(), .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    const s = built.study.?;
+    if (s.problem) |p| {
+        std.log.warn("study: {s}", .{p});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 121), s.frames.len);
+    // 有目标之后完全确定（每条腿 6 个自由度对 6 个目标约束）
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    const last = s.frames[s.frames.len - 1];
+    // 两个周期、步幅 240：骨盆走了 480 mm
+    try testing.expectApproxEqAbs(@as(f64, 480), last.positions[0][0], 0.5);
+    // 最后两只脚都着地：脚的原点（踝）在 z = 60
+    try testing.expectApproxEqAbs(@as(f64, 60), last.positions[3][2], 0.5);
+    try testing.expectApproxEqAbs(@as(f64, 60), last.positions[6][2], 0.5);
+}
+
 test "机械文档：示例 base_plate（底座五个孔 + 轴承座）建得出来，拓扑和网格封闭、体积对" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);

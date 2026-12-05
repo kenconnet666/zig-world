@@ -52,10 +52,10 @@ pub const JointDoc = struct {
     /// distance 关节的距离（mm）
     distance: f64 = 0,
 
-    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离" };
+    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离" };
     pub const property = .{
         .name = .{ .label = "名字" },
-        .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .planar = "平面", .distance = "距离" } },
+        .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .universal = "万向节", .planar = "平面", .distance = "距离" } },
         .a = .{ .label = "零件 A" },
         .b = .{ .label = "零件 B" },
         .origin_a = .{ .label = "A 上的原点" },
@@ -74,6 +74,7 @@ pub fn kindName(k: mb.joint.Kind) []const u8 {
         .cylindrical => "圆柱",
         .slider => "滑动",
         .ball => "球",
+        .universal => "万向节",
         .planar => "平面",
         .distance => "距离",
     };
@@ -161,6 +162,51 @@ pub const ActuatorDoc = struct {
     };
 };
 
+/// 目标：零件上的点（或整个零件的姿态）跟着关键帧走（逆运动学）
+pub const TargetDoc = struct {
+    part: []const u8,
+    /// 零件上的点（体坐标，mm）
+    point: [3]f64 = .{ 0, 0, 0 },
+    /// point：只管位置；pose：位置和朝向（朝向保持装配好时的样子）
+    kind: enum { point, pose } = .point,
+    /// 关键帧 [t（s）, x, y, z（世界坐标 mm）]
+    keys: []const [4]f64 = &.{},
+
+    pub const docs = .{ .part = "哪个零件", .point = "零件上的点（体坐标 mm）", .kind = "point 只管位置，pose 连朝向一起", .keys = "关键帧 [t, x, y, z]（秒、世界坐标 mm）" };
+    pub const property = .{ .part = .{ .label = "零件" }, .point = .{ .label = "点" }, .kind = .{ .label = "种类", .labels = .{ .point = "位置", .pose = "位置和朝向" } }, .keys = .{ .label = "关键帧" } };
+};
+
+/// 步态：按步长、抬脚高度、周期生成骨盆和各脚的目标（physics.multibody.gait），起点是装配好的位置
+pub const GaitDoc = struct {
+    pelvis: []const u8,
+    /// 骨盆上被拉着走的点（体坐标 mm）
+    pelvis_point: [3]f64 = .{ 0, 0, 0 },
+    feet: []const FootDoc = &.{},
+    direction: [3]f64 = .{ 1, 0, 0 },
+    /// 一步的长度（mm；步幅 = 2 × 步长）和抬脚高度
+    step_length: f64 = 100,
+    step_height: f64 = 30,
+    /// 周期（s，每只脚摆动一次）和着地占周期的比例
+    period: f64 = 1.2,
+    duty: f64 = 0.6,
+    cycles: usize = 2,
+    /// 骨盆横摆幅度（mm）、开始前站多久（s）
+    sway: f64 = 0,
+    lead_in: f64 = 0,
+
+    pub const FootDoc = struct {
+        part: []const u8,
+        /// 脚底的点（体坐标 mm）
+        sole: [3]f64 = .{ 0, 0, 0 },
+        /// 摆动开始的时刻（周期的比例 0..1）
+        phase: f64 = 0,
+
+        pub const docs = .{ .part = "脚的零件", .sole = "脚底的点（体坐标 mm）", .phase = "摆动开始的时刻（周期的比例）" };
+    };
+
+    pub const docs = .{ .pelvis = "骨盆的零件", .pelvis_point = "骨盆上被拉着走的点（体坐标 mm）", .feet = "各只脚", .direction = "前进方向", .step_length = "一步的长度（mm）", .step_height = "抬脚高度（mm）", .period = "周期（s）", .duty = "着地占周期的比例", .cycles = "走几个周期", .sway = "骨盆横摆幅度（mm）", .lead_in = "开始前站多久（s）" };
+};
+
 pub const Study = struct {
     mode: enum { kinematic, dynamic } = .kinematic,
     /// 时长和记录间隔（s）；动力学的积分步长另外不超过 1 ms
@@ -181,9 +227,11 @@ pub const Assembly = struct {
     relations: []const RelationDoc = &.{},
     drivers: []const DriverDoc = &.{},
     actuators: []const ActuatorDoc = &.{},
+    targets: []const TargetDoc = &.{},
+    gait: ?GaitDoc = null,
     study: Study = .{},
 
-    pub const docs = .{ .parts = "零件（文档里的体放到装配里）", .joints = "关节（配合）", .relations = "关系（齿轮、齿条、螺旋、线性）", .drivers = "驱动（按规律运动，反算需要的力矩）", .actuators = "作用器（弹簧阻尼、恒力、PD 跟踪、限位；动力学算例用）", .study = "运动算例" };
+    pub const docs = .{ .parts = "零件（文档里的体放到装配里）", .joints = "关节（配合）", .relations = "关系（齿轮、齿条、螺旋、线性）", .drivers = "驱动（按规律运动，反算需要的力矩）", .actuators = "作用器（弹簧阻尼、恒力、PD 跟踪、限位；动力学算例用）", .targets = "目标（零件上的点 / 姿态跟着关键帧走，逆运动学）", .gait = "步态（生成骨盆和各脚的目标）", .study = "运动算例" };
 };
 
 /// 零件的网格（建模的结果）：算质量属性用
@@ -345,6 +393,54 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     }
     try s.begin();
     out.mobility = try s.degreesOfFreedom(0, false);
+    // 目标和步态：起点是装配好的位置（零件上的点换成相对质心）
+    for (d.targets) |td| {
+        const pi = findName(Part, d.parts, td.part) orelse {
+            out.problem = try a.print("目标的零件「{s}」不存在", .{td.part});
+            return error.BadAssembly;
+        };
+        const b = s.bodies.items[pi];
+        const keys = try a.alloc(mb.target.Key, td.keys.len);
+        for (keys, td.keys) |*k, x| k.* = .{ .t = x[0], .p = .{ x[1], x[2], x[3] }, .q = b.q };
+        try s.targets.append(gpa, .{ .name = td.part, .body = @intCast(pi), .frame = .{ .origin = @as(Vec3, td.point) - infos[pi].com }, .kind = if (td.kind == .point) .point else .pose, .path = .{ .keys = keys } });
+    }
+    if (d.gait) |gd| {
+        const world = struct {
+            fn of(body: mb.Body, local: Vec3) [3]f64 {
+                return body.p + pose.rotate(body.q, local);
+            }
+        };
+        const pv = findName(Part, d.parts, gd.pelvis) orelse {
+            out.problem = try a.print("步态的骨盆零件「{s}」不存在", .{gd.pelvis});
+            return error.BadAssembly;
+        };
+        const feet = try a.alloc(mb.gait.Foot, gd.feet.len);
+        for (feet, gd.feet) |*f, fd| {
+            const fi = findName(Part, d.parts, fd.part) orelse {
+                out.problem = try a.print("步态的脚「{s}」不存在", .{fd.part});
+                return error.BadAssembly;
+            };
+            const local = @as(Vec3, fd.sole) - infos[fi].com;
+            f.* = .{ .body = @intCast(fi), .frame = .{ .origin = local }, .start = world.of(s.bodies.items[fi], local), .rotation = s.bodies.items[fi].q, .phase = fd.phase };
+        }
+        const plocal = @as(Vec3, gd.pelvis_point) - infos[pv].com;
+        const targets = try mb.gait.generate(a, .{
+            .pelvis = @intCast(pv),
+            .pelvis_frame = .{ .origin = plocal },
+            .pelvis_start = world.of(s.bodies.items[pv], plocal),
+            .pelvis_rotation = s.bodies.items[pv].q,
+            .feet = feet,
+            .direction = gd.direction,
+            .step_length = gd.step_length,
+            .step_height = gd.step_height,
+            .period = gd.period,
+            .duty = gd.duty,
+            .cycles = gd.cycles,
+            .sway = gd.sway,
+            .lead_in = gd.lead_in,
+        });
+        try s.targets.appendSlice(gpa, targets);
+    }
     for (d.drivers) |dr| {
         const ji = jointIndex(d, joint_base, dr.joint) orelse {
             out.problem = try a.print("驱动的关节「{s}」不存在", .{dr.joint});

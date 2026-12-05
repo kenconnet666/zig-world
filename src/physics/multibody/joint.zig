@@ -9,6 +9,7 @@
 //! | cylindrical | b 的原点在 a 的 z 轴上 + z 轴平行 | 4 | 绕 z 转、沿 z 移 |
 //! | slider | 同圆柱 + x 轴不转 | 5 | 沿 z 移 |
 //! | ball | 原点重合 | 3 | 三个转动 |
+//! | universal | 原点重合 + a 的 z 轴和 b 的 z 轴保持垂直（十字轴） | 4 | 绕两根轴转（踝、腕） |
 //! | planar | b 的原点在 a 的 xy 平面上 + z 轴平行 | 3 | 平面内移动和绕 z 转 |
 //! | distance | 两个原点的距离 | 1 | 五个 |
 //!
@@ -39,6 +40,7 @@ pub const Kind = enum {
     cylindrical,
     slider,
     ball,
+    universal,
     planar,
     distance,
 
@@ -46,7 +48,7 @@ pub const Kind = enum {
         return switch (k) {
             .fixed => 6,
             .revolute, .slider => 5,
-            .cylindrical => 4,
+            .cylindrical, .universal => 4,
             .ball, .planar => 3,
             .distance => 1,
         };
@@ -129,6 +131,12 @@ pub fn residual(kind: Kind, distance: f64, a: World, b: World, out: []D) void {
             out[0] = d.x;
             out[1] = d.y;
             out[2] = d.z;
+        },
+        .universal => {
+            out[0] = d.x;
+            out[1] = d.y;
+            out[2] = d.z;
+            out[3] = b.z.dot(a.z);
         },
         .planar => {
             out[0] = d.dot(a.z);
