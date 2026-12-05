@@ -1398,8 +1398,9 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
         .info => .text,
     } }, .text = .{ .family = .ui, .wrap = .on } });
     const h = info orelse return;
-    // 签名：按编辑器的语言高亮（和代码里一样的配色），一行一个段落
-    const sig = std.mem.trim(u8, h.text, "\n");
+    // 签名：按编辑器的语言高亮（和代码里一样的配色），一行一个段落。先复制到这一帧的 arena：分段是它的切片、节点借着它，
+    // 调用方的缓冲（语言插件的 hover_text）在下一个答复来时会清掉（实测过排版时读到已释放的内存）
+    const sig = g.core.arena().dupe(u8, std.mem.trim(u8, h.text, "\n")) catch @panic("OOM");
     const lines = code_block.highlight(g.core.arena(), sig, lang) catch &.{};
     for (lines, 0..) |segs, i| {
         _ = g.core.key(0x40_7E00 + @as(u64, i));
@@ -1436,7 +1437,7 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
         const row = card.child(.hover_location, "");
         defer row.close();
         row.vectorLeaf(.hover_location_icon, &kit.lucide.file_code, null);
-        row.leaf(.completion_label, h.location);
+        row.leaf(.completion_label, g.core.arena().dupe(u8, h.location) catch @panic("OOM"));
     }
 }
 

@@ -224,9 +224,15 @@ pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Valu
             in_code = !in_code;
             continue;
         }
-        const out = if (in_code) &d.hover_text else &d.hover_doc;
-        if (out.items.len > 0) out.append(gpa, '\n') catch return;
-        out.appendSlice(gpa, line) catch return;
+        if (in_code) {
+            if (d.hover_text.items.len > 0) d.hover_text.append(gpa, '\n') catch return;
+            d.hover_text.appendSlice(gpa, line) catch return;
+            continue;
+        }
+        // 说明是 Markdown：ZLS 的“Go to [T](file:///…)”是给能点链接的客户端的，不要；链接只留文字，行内代码去掉反引号
+        if (std.mem.startsWith(u8, std.mem.trim(u8, line, " "), "Go to [")) continue;
+        if (d.hover_doc.items.len > 0) d.hover_doc.append(gpa, '\n') catch return;
+        appendPlainMarkdown(gpa, &d.hover_doc, line) catch return;
     }
     // 开头结尾的空行
     for ([_]*std.ArrayList(u8){ &d.hover_text, &d.hover_doc }) |l| {
@@ -234,6 +240,33 @@ pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Valu
         @memmove(l.items[0..trimmed.len], trimmed);
         l.shrinkRetainingCapacity(trimmed.len);
     }
+}
+
+/// 一行 Markdown 去掉样式记号接到 out：`[文字](链接)` 只留文字、反引号去掉
+fn appendPlainMarkdown(gpa: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !void {
+    var i: usize = 0;
+    while (i < line.len) {
+        if (line[i] == '`') {
+            i += 1;
+            continue;
+        }
+        if (line[i] == '[') if (std.mem.findScalarPos(u8, line, i + 1, ']')) |rb| {
+            if (rb + 1 < line.len and line[rb + 1] == '(') if (std.mem.findScalarPos(u8, line, rb + 2, ')')) |end| {
+                try out.appendSlice(gpa, line[i + 1 .. rb]);
+                i = end + 1;
+                continue;
+            };
+        };
+        try out.append(gpa, line[i]);
+        i += 1;
+    }
+}
+
+test "悬停说明：Markdown 的链接只留文字、去掉反引号" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    try appendPlainMarkdown(std.testing.allocator, &out, "比较 `a` 和 [b](file:///x.zig#L3)，[不是链接]");
+    try std.testing.expectEqualStrings("比较 a 和 b，[不是链接]", out.items);
 }
 
 /// 语义标记的答复（请求时的版本还是现在的才收）：按 ZLS 的类型和修饰换成颜色令牌、行列换成字节偏移
