@@ -102,3 +102,11 @@ truck 的拓扑是 `Arc<Mutex<几何>>`（点、边、面共享几何，按指�
 | g | STEP 读写（ruststep 用到的部分） | 读 truck 自带的 STEP 样例、写出再读回 |
 
 进度记在这里（每步完成时写数字：测试数、耗时）。
+
+- **a、b 完成**（2026-12-05）：`src/cad/geom` 13 个文件约 6100 行、57 个测试全过。base（容差、导数数组和有理化、复合导数、
+  牛顿法、确定性哈希、选主元消元）、knot、bspline_curve、bspline_surface、nurbs、specified（直线、圆、平面、球、环面）、
+  processor（变换 + 朝向、截取）、swept（旋转体、拉伸体、同伦面）、surface_curve（参数曲线、两曲面交线）、
+  algo（搜参数、细分、曲线在曲面上）、geometry（建模用的 `Curve` / `Surface` 联合）。
+  没移植的（用到时再做）：抛物线 / 双曲线（STEP）、偏移曲线曲面、倒圆角的滚球面 / 边混合面（做 f 步时一起）。
+  顺手修的上游问题：`sectional_curve` 的 v 坐标、`boundary` 多反向一次、旋转体细分的半径量纲、
+  反向曲线的奇数阶导数符号、大于 180° 的圆弧转 NURBS 权重变负。
