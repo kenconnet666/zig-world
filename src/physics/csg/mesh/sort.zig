@@ -5,7 +5,7 @@
 //! 稳定排序都写成「键 << 32 | 序号」的整数排序（键相同按序号，和稳定排序结果一样，快）。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const impl_mod = @import("impl.zig");
 const collider = @import("../boolean/collider.zig");
 const Allocator = std.mem.Allocator;

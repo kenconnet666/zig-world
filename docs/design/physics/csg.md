@@ -60,26 +60,18 @@
 
 ```text
 src/physics/csg/
-  root.zig            对外接口（Manifold、MeshGL、Quality、三角化）和测试入口
-  manifold.zig        Manifold 类型：查询、变换（平移 / 缩放 / 旋转 / 镜像）、AsOriginal
-  impl.zig            半边网格（上游 Impl、shared.h）：建半边、法线和共面分组、变换、体积 / 面积
-  mesh_gl.zig         MeshGL 格式和导入 / 导出
-  sort.zig            按莫顿码排序、去掉删除的顶点和三角形、压缩属性
-  edge_op.zig         拓扑清理：捏点、重复边、折叠短边 / 共线边、翻转退化三角形
-  collider.zig        碰撞树（莫顿码基数树）
-  polygon.zig         多边形三角化（凸快速路径 + 耳切法）
-  subdivision.zig     细分（球用）
-  constructors.zig    构造：四面体、立方体、圆柱 / 圆锥、球、拉伸、旋转体；默认段数
-  common.zig          容差、轴对齐投影、CCW（向量、矩阵、包围盒用 core.math 的 Vec3d / Mat3x4d / Aabbd，2026-12-05 统一）
-  trig.zig            确定性的三角函数
-  boolean3.zig        布尔的相交核、缠绕数；射线
-  boolean_result.zig  布尔结果组装、属性
-  face_op.zig         多边形面三角化、截面、投影
-  csg.zig             合成、批量布尔
-  quickhull.zig       凸包
-  properties.zig      顶点法线（顺着硬边拆开）
-  regression.zig      C++ 版结果的快照（回归测试）
-  bench.zig           基准（bench-manifold）
+  root.zig              对外接口（Manifold、MeshGL、Quality、三角化）和测试入口
+  manifold.zig          Manifold 类型：查询、变换、AsOriginal、和 core.math.TriMesh 互转（fromTriMesh / toTriMesh）
+  common.zig            容差、轴对齐投影、CCW
+  regression.zig        C++ 版结果的快照（回归测试）
+  mesh/                 impl（半边网格）、mesh_gl（MeshGL 导入导出）、sort、edge_op（拓扑清理）、face_op（面三角化、截面）、
+                        subdivision、constructors（构造）、properties（顶点法线）
+  boolean/              boolean3（相交核、缠绕数、射线）、boolean_result（结果组装）、csg（合成、批量布尔）、collider（碰撞树）
+
+和包里其他部分共用的（2026-12-05 统一）：
+  core.math             Vec2d / Vec3d / Vec4d、Mat3d / Mat3x4d、Aabbd、trig（确定性三角函数）、TriMesh
+  physics/geometry/     polygon（多边形三角化）、quickhull（点集的流形凸包）
+  tools/bench/manifold.zig  基准（bench-manifold）
 ```
 
 ## 进度

@@ -8,11 +8,11 @@
 //! 代价相同的先插入的先出）；三角化结果的半边配对用「键 → 栈顶」的哈希表加链表（上游每个键一个 vector）。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("common.zig");
+const common = @import("../csg/common.zig");
 const Allocator = std.mem.Allocator;
 const Vec2 = math.Vec2d;
 const IVec3 = common.IVec3;
-const Halfedge = @import("../mesh/impl.zig").Halfedge;
+const Halfedge = @import("../csg/mesh/impl.zig").Halfedge;
 
 pub const PolyVert = struct {
     pos: Vec2,

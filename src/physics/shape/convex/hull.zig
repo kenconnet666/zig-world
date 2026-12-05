@@ -79,6 +79,13 @@ pub const ConvexHull = struct {
         hull_tolerance: f32 = 1.0e-3,
         density: f32 = shape.default_density,
         material: shape.Material = 0,
+
+        /// 用三角网格的顶点建（世界坐标，先减去 origin 再转单精度）；点放在 a 里，建完形状就可以释放
+        pub fn fromTriMesh(a: Allocator, m: math.TriMesh, origin: math.Vec3d) Allocator.Error!Settings {
+            const pts = try a.alloc(Vec3, m.vertices.len);
+            for (pts, m.vertices) |*o, v| o.* = math.cast(f32, @as(math.Vec3d, v) - origin);
+            return .{ .points = pts };
+        }
     };
 
     pub fn initAlloc(gpa: Allocator, s: Settings) Error!ConvexHull {

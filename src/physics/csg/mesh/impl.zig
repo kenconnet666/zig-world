@@ -7,7 +7,7 @@
 //! 网格编号到关系的表是按编号排好的数组（上游 std::map，要按编号顺序遍历）；不做取消 / 进度、切线（光滑）、OBJ 读写。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const Allocator = std.mem.Allocator;
 const Vec3 = math.Vec3d;
 const IVec3 = common.IVec3;
@@ -16,7 +16,7 @@ const Mat3x4 = math.Mat3x4d;
 const sort = @import("sort.zig");
 const edge_op = @import("edge_op.zig");
 const collider_mod = @import("../boolean/collider.zig");
-const trig = @import("../geometry/trig.zig");
+const trig = math.trig;
 
 /// 出错的原因（上游 Manifold::Error）
 pub const Error = enum(u8) {

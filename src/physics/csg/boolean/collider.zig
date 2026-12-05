@@ -6,7 +6,7 @@
 //! 串行跑（上游可以并行加线程局部记录器，热点再按需要并行）。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const Allocator = std.mem.Allocator;
 const Box = math.Aabbd;
 const Vec3 = math.Vec3d;

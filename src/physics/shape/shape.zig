@@ -246,6 +246,31 @@ pub const Shape = struct {
         return @import("triangles.zig").append(self, gpa, m, scale, out);
     }
 
+    /// 放在 position_com（质心的世界位置，双精度）、旋转 rotation 的这个形状的三角形追加到三角网格（世界坐标）：
+    /// 形状本地只旋转（单精度的相对量），再加双精度的位置，大世界里不丢精度。每个三角形三个新顶点（不共用）；
+    /// tag 不是 null 时给每个三角形记上。返回这些三角形的包围盒。导航从物理世界取几何、导出都用它
+    pub fn appendTriangles(self: *const Shape, gpa: Allocator, position_com: math.Vec3d, rotation: math.Quat, out: *math.TriMesh.Builder, tag: ?u32) Allocator.Error!math.Aabbd {
+        var local: std.ArrayList(Vec3) = .empty;
+        defer local.deinit(gpa);
+        try self.triangles(gpa, Mat4.fromTrs(@splat(0), rotation, @splat(1)), @splat(1), &local);
+        var bounds: math.Aabbd = .{};
+        const base: u32 = @intCast(out.vertices.items.len);
+        try out.vertices.ensureUnusedCapacity(gpa, local.items.len);
+        try out.triangles.ensureUnusedCapacity(gpa, local.items.len / 3);
+        if (tag != null) try out.tags.ensureUnusedCapacity(gpa, local.items.len / 3);
+        for (local.items) |p| {
+            const w: math.Vec3d = position_com + math.cast(f64, p);
+            out.vertices.appendAssumeCapacity(w);
+            bounds = bounds.addPoint(w);
+        }
+        for (0..local.items.len / 3) |t| {
+            const first = base + @as(u32, @intCast(t * 3));
+            out.triangles.appendAssumeCapacity(.{ first, first + 1, first + 2 });
+            if (tag) |x| out.tags.appendAssumeCapacity(x);
+        }
+        return bounds;
+    }
+
     /// 凸形状的支撑函数（只对 isConvex() 的形状调）。buf 要活得比返回值久。
     pub fn convexSupport(self: *const Shape, mode: cvx.Mode, scale: Vec3, buf: *cvx.Buffer) cvx.Support {
         switch (self.kind) {

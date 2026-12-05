@@ -23,6 +23,7 @@ pub const csg = @import("csg/root.zig");
 test {
     _ = navigation;
     _ = csg;
+    _ = @import("integration_test.zig");
     _ = geometry;
     _ = shape;
     _ = collision;

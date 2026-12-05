@@ -59,6 +59,17 @@ pub const Mesh = struct {
         active_edge_cos_threshold: f32 = 0.996195,
         /// 存三角形的 user_data（多约 25% 内存）
         per_triangle_user_data: bool = false,
+
+        /// 从三角网格建（core.math.TriMesh，物理里统一的网格类型）：顶点是世界坐标，按精度规矩先减去 origin 再转单精度
+        ///（origin 就是放这个形状的物体位置）；网格的标记当材质下标（有标记时调用方要给 materials）。
+        /// 顶点和三角形放在 a 里，建完形状就可以释放（用 arena 合适）
+        pub fn fromTriMesh(a: Allocator, m: math.TriMesh, origin: math.Vec3d) Allocator.Error!Settings {
+            const verts = try a.alloc([3]f32, m.vertices.len);
+            for (verts, m.vertices) |*o, v| o.* = math.cast(f32, @as(math.Vec3d, v) - origin);
+            const tris = try a.alloc(IndexedTriangle, m.triangles.len);
+            for (tris, m.triangles, 0..) |*o, t, i| o.* = .{ .idx = t, .material = m.tag(i) orelse 0 };
+            return .{ .vertices = verts, .triangles = tris };
+        }
     };
 
     pub const Error = Allocator.Error || error{

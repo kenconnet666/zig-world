@@ -176,10 +176,13 @@ P4 的任务系统用引擎的（plan.md："引擎的任务系统，P4 做"）�
 ## 目录
 
 ```text
-src/physics/
+src/physics/      （整个包：刚体 + navigation/ + csg/，用户 2026-12-05 定合成一包）
   root.zig        对外接口
-  geometry/       P1
-  shape/          P2
+  integration_test.zig  串起三部分的测试（布尔挖关卡 → 静态网格 → 导航网格 → 找路）
+  navigation/     Recast / Detour（navigation.md）
+  csg/            Manifold（csg.md）
+  geometry/       P1；另有布尔用的多边形三角化和 quickhull
+  shape/          P2；网格 / 凸包形状可以从 core.math.TriMesh 建（fromTriMesh），`Shape.appendTriangles` 导出世界坐标的三角形
   broadphase/     P3（查询也在这里）
   collision/      P2 形状间碰撞
   body/           物体编号（P3 起宽相就用）、创建设置和列存（P4）
@@ -189,5 +192,5 @@ src/physics/
   character_virtual.zig   P6 虚拟角色
   settings.zig    常数和 PhysicsSettings
   quick_sort.zig  上游的排序（等值顺序和上游一样）
-  bench.zig       步进的基准（bench-physics）
+基准在 tools/bench/physics.zig（bench-physics）
 ```

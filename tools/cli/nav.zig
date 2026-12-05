@@ -12,7 +12,7 @@ const util = nav.testing;
 
 const mesh_doc = "OBJ 文件，或演示网格的名字（dungeon / nav_test / undulating）";
 
-fn loadMesh(c: *Ctx, src: []const u8) !util.Mesh {
+fn loadMesh(c: *Ctx, src: []const u8) !@import("core").math.TriMesh.Builder {
     for (util.demo_meshes) |m| if (std.mem.eql(u8, m.name, src)) return util.loadObj(c.gpa, m.text);
     const t = try std.Io.Dir.cwd().readFileAlloc(c.io, src, c.arena, .limited(256 << 20));
     return util.loadObj(c.gpa, t);
@@ -20,7 +20,7 @@ fn loadMesh(c: *Ctx, src: []const u8) !util.Mesh {
 
 /// 建好的导航网格（连同建它的流程，查询要用参数）
 const Built = struct {
-    mesh: util.Mesh,
+    mesh: @import("core").math.TriMesh.Builder,
     nav: dt.NavMesh,
     tiles: usize,
     ms: f64,
@@ -29,7 +29,7 @@ const Built = struct {
         var mesh = try loadMesh(c, src);
         errdefer mesh.deinit(c.gpa);
         const t0 = std.Io.Clock.awake.now(c.io);
-        var build = try nav.pipeline.TiledBuild.init(c.gpa, .{ .verts = mesh.verts.items, .tris = mesh.tris.items }, .{});
+        var build = try nav.pipeline.TiledBuild.init(c.gpa, mesh.mesh(), .{});
         defer build.deinit();
         var navmesh = try dt.NavMesh.init(c.gpa, build.navMeshParams(1));
         errdefer navmesh.deinit();
@@ -63,7 +63,7 @@ const Build = struct {
             verts += t.verts.len / 3;
             bytes += t.data.len;
         };
-        try c.out.print("输入：{d} 个顶点、{d} 个三角形\n", .{ b.mesh.verts.items.len / 3, b.mesh.tris.items.len / 3 });
+        try c.out.print("输入：{d} 个顶点、{d} 个三角形\n", .{ b.mesh.vertices.items.len, b.mesh.triangles.items.len });
         try c.out.print("建了 {d} 个瓦片（有数据的 {d}），{d} 个多边形，{d} 个顶点，瓦片数据 {d} KB，用时 {d:.1} ms（调试构建；量性能用 bench-navigation）\n", .{ b.tiles, used, polys, verts, bytes / 1024, b.ms });
     }
 };

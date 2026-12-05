@@ -310,13 +310,15 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   基准（ReleaseFast，中位数毫秒，前 → 后）：导航串行建瓦片两边交替跑了三轮都在 162～184 的波动里、并行 19～21、
   找路 129 → 126、群体 419 → 402、TileCache 108 → 108；网格布尔七项都在波动内（300 个球的并 654 → 599）。
   物理只用到 core.math 里没改的函数，没重量。
-- [ ] 3. **同一个三角网格类型和共用几何**：`core.math.TriMesh`（顶点 `[]const [3]f64`、三角形 `[]const [3]u32`、可选的每个三角形一个标记 `u32`：
+- [x] 3. **同一个三角网格类型和共用几何**：`core.math.TriMesh`（顶点 `[]const [3]f64`、三角形 `[]const [3]u32`、可选的每个三角形一个标记 `u32`：
   导航的区域、物理材质、布尔的来源面共用）是三个系统**接口上唯一的网格类型**，不另写转换：导航建网格直接收它（删掉 `pipeline.Geometry`）、
   刚体的网格形状和凸包形状从它建（给原点，按精度规矩减去原点再转 f32）、物理世界的静态几何导出成它、`Manifold.fromTriMesh / toTriMesh`
   是布尔运算的主接口（`MeshGL` 只在要带顶点属性时用）。各系统的内部结构（刚体的压缩 BVH、布尔的半边网格、导航的高度场）
   是从它建出来的索引，不是互相转换的格式。放在 `core.math` 是因为将来的 render / asset / scene 也用；顶点存 `[3]f64`（24 字节，
   `Vec3d` 按 32 字节对齐），计算时和 `Vec3d` 直接互相赋值。csg 的 `polygon.zig`（三角化）、`quickhull.zig` 并进 `physics/geometry/`。
   验收：一个串起全程的测试——布尔运算挖出关卡 → 放进物理世界当静态体 → 建导航网格 → 找路。
+  做完：`src/physics/integration_test.zig`（关卡放在 x ≈ 1000、z ≈ 2000，路径穿过墙上挖的门）；导航快照没变；
+  csg 的 trig 也搬进了 core.math（`math.trig`），csg/geometry/ 只剩 common.zig 时上提成 csg/common.zig。
 - [ ] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
   test-rpc / test-term / test-zig-toolchain）。
 - [ ] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。

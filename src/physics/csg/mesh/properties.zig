@@ -3,9 +3,9 @@
 //! 移植自 Manifold v3.5.2 src/smoothing.cpp（Apache-2.0）。曲率、凸性、最小间距等检查以后用到时再加。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const impl_mod = @import("impl.zig");
-const trig = @import("../geometry/trig.zig");
+const trig = math.trig;
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec3 = math.Vec3d;

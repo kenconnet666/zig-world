@@ -7,7 +7,7 @@
 //! （并：P、Q 都往外推；差和交：P 往里收、Q 往外推），所以没有退化情况。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;

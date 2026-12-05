@@ -13,7 +13,7 @@ const Vec3d = core.math.Vec3d;
 const runs = 5;
 const gpa = std.heap.c_allocator;
 
-var meshes: [util.demo_meshes.len]util.Mesh = undefined;
+var meshes: [util.demo_meshes.len]core.math.TriMesh.Builder = undefined;
 /// 查询和群体用 nav_test 的 32 格瓦片网格
 var query_nav: dt.NavMesh = undefined;
 var pairs: [10_000][2]dt.RandomPoint = undefined;
@@ -22,7 +22,7 @@ var pool: ?*core.TaskPool = null;
 
 fn setup() !void {
     for (&meshes, util.demo_meshes) |*m, e| m.* = try util.loadObj(gpa, e.text);
-    var build = try nav.pipeline.TiledBuild.init(gpa, .{ .verts = meshes[1].verts.items, .tris = meshes[1].tris.items }, .{});
+    var build = try nav.pipeline.TiledBuild.init(gpa, meshes[1].mesh(), .{});
     defer build.deinit();
     query_nav = try dt.NavMesh.init(gpa, build.navMeshParams(1));
     _ = try build.buildAll(gpa, null, &query_nav);
@@ -45,7 +45,7 @@ fn setup() !void {
 fn tiles(parallel: bool) !usize {
     var n: usize = 0;
     for (&meshes) |*m| {
-        var build = try nav.pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{});
+        var build = try nav.pipeline.TiledBuild.init(gpa, m.mesh(), .{});
         defer build.deinit();
         var navmesh = try dt.NavMesh.init(gpa, build.navMeshParams(1));
         defer navmesh.deinit();
@@ -107,7 +107,7 @@ fn crowd() !usize {
 fn tileCache() !usize {
     var steps: usize = 0;
     for (&meshes) |*m| {
-        var build = try nav.pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{ .tile_size = 48 });
+        var build = try nav.pipeline.TiledBuild.init(gpa, m.mesh(), .{ .tile_size = 48 });
         defer build.deinit();
         var navmesh = try dt.NavMesh.init(gpa, build.navMeshParams(4));
         defer navmesh.deinit();

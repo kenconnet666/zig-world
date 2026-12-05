@@ -7,7 +7,7 @@
 //! 顺序一样；配对前的划分照 libc++ 的 std::partition 写（两头往中间交换），同位置的点先后和上游一致。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const boolean3 = @import("boolean3.zig");
 const face_op = @import("../mesh/face_op.zig");

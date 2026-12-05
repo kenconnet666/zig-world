@@ -3,7 +3,7 @@
 //! 移植自 Manifold v3.5.2 src/edge_op.cpp（Apache-2.0）。串行（上游大网格时并行找候选，结果一样）。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const impl_mod = @import("impl.zig");
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;

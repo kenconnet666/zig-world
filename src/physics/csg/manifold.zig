@@ -5,7 +5,7 @@
 //! （连续的变换上游会先合并矩阵再变换一次，这里每次都变换；多个物体的并用 batchBoolean 显式合并）。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("geometry/common.zig");
+const common = @import("common.zig");
 const impl_mod = @import("mesh/impl.zig");
 const mesh_gl = @import("mesh/mesh_gl.zig");
 const constructors = @import("mesh/constructors.zig");
@@ -13,9 +13,9 @@ const csg = @import("boolean/csg.zig");
 const boolean3 = @import("boolean/boolean3.zig");
 const face_op = @import("mesh/face_op.zig");
 const subdivision = @import("mesh/subdivision.zig");
-const quickhull = @import("geometry/quickhull.zig");
+const quickhull = @import("../geometry/quickhull.zig");
 const properties = @import("mesh/properties.zig");
-const trig = @import("geometry/trig.zig");
+const trig = math.trig;
 const Allocator = std.mem.Allocator;
 const Impl = impl_mod.Impl;
 const Vec3 = math.Vec3d;
@@ -56,6 +56,32 @@ pub const Manifold = struct {
     /// 从 MeshGL 建（检查输入，输入有问题时 status 说明原因）
     pub fn fromMeshGL(gpa: Allocator, comptime F: type, mesh: mesh_gl.MeshGLP(F)) Allocator.Error!Manifold {
         return .{ .impl = try mesh_gl.fromMeshGL(gpa, F, mesh) };
+    }
+
+    /// 从三角网格建（core.math.TriMesh，物理里统一的网格类型）：顶点就是位置，没有别的属性；标记不用。
+    /// 三角形要拼成封闭的流形（同一位置只一个顶点），否则 status 说明原因
+    pub fn fromTriMesh(gpa: Allocator, mesh: math.TriMesh) Allocator.Error!Manifold {
+        return fromMeshGL(gpa, f64, .{ .num_prop = 3, .vert_properties = mesh.flatVertices(), .tri_verts = mesh.flatIndices() });
+    }
+
+    /// 导出成三角网格（调用方拥有，用 `TriMesh.free` 释放）：每个位置一个顶点（属性不拆顶点），
+    /// 标记是每个三角形来自哪个原始网格（`originalId`，没有时是 maxInt(u32)）：布尔运算后分得清各部分来自哪个输入
+    pub fn toTriMesh(m: *const Manifold, gpa: Allocator) Allocator.Error!math.TriMesh {
+        const impl = &m.impl;
+        const verts = try gpa.alloc([3]f64, impl.vert_pos.items.len);
+        errdefer gpa.free(verts);
+        for (verts, impl.vert_pos.items) |*o, p| o.* = p;
+        const n = impl.numTri();
+        const tris = try gpa.alloc([3]u32, n);
+        errdefer gpa.free(tris);
+        const tags = try gpa.alloc(u32, n);
+        const refs = impl.mesh_relation.tri_ref.items;
+        for (tris, tags, 0..) |*tri, *tag, t| {
+            inline for (0..3) |i| tri[i] = @intCast(impl.halfedge.startOf(@intCast(3 * t + i)));
+            const id = if (t < refs.len) refs[t].original_id else -1;
+            tag.* = if (id < 0) std.math.maxInt(u32) else @intCast(id);
+        }
+        return .{ .vertices = verts, .triangles = tris, .tags = tags };
     }
 
     /// 导出成 MeshGL（调用方 deinit）；normal_idx ≥ 0 时把那几个属性当法线更新
@@ -494,6 +520,38 @@ test "Manifold：变换、镜像、旋转 90° 精确" {
     var o = try s.asOriginal();
     defer o.deinit();
     try testing.expect(o.originalId() > 0);
+}
+
+test "Manifold：和三角网格互转（体积不变）、差集的三角形标着来自哪个输入" {
+    const gpa = testing.allocator;
+    var box = try Manifold.cube(gpa, .{ 2, 2, 2 }, true);
+    defer box.deinit();
+    const tm = try box.toTriMesh(gpa);
+    defer tm.free(gpa);
+    try testing.expectEqual(@as(usize, 8), tm.vertices.len);
+    try testing.expectEqual(@as(usize, 12), tm.triangles.len);
+    var back = try Manifold.fromTriMesh(gpa, tm);
+    defer back.deinit();
+    try testing.expectEqual(Error.no_error, back.status());
+    try testing.expectApproxEqAbs(@as(f64, 8), back.volume(), 1e-12);
+    // 两个原始网格做差：结果的三角形标记是两个输入的编号
+    var a = try box.asOriginal();
+    defer a.deinit();
+    var c0 = try Manifold.cube(gpa, .{ 1, 1, 4 }, true);
+    defer c0.deinit();
+    var c = try c0.asOriginal();
+    defer c.deinit();
+    var d = try a.boolean(&c, .subtract);
+    defer d.deinit();
+    const dm = try d.toTriMesh(gpa);
+    defer dm.free(gpa);
+    var from_a = false;
+    var from_c = false;
+    for (dm.tags) |t| {
+        if (t == @as(u32, @intCast(a.originalId()))) from_a = true;
+        if (t == @as(u32, @intCast(c.originalId()))) from_c = true;
+    }
+    try testing.expect(from_a and from_c);
 }
 
 test "Manifold：布尔（并、差、交、不相交的合成、批量）" {

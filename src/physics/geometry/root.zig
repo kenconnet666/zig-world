@@ -1,4 +1,6 @@
-//! 几何（P1）：最近点、凸体支撑函数、GJK、EPA、射线求交、凸包构建、多边形裁剪、定向包围盒。
+//! 物理包共用的几何算法：最近点、凸体支撑函数、GJK、EPA、射线求交、凸包构建、多边形裁剪、定向包围盒（以上来自 Jolt），
+//! 多边形三角化和点集的流形凸包（quickhull，来自 Manifold；两个凸包：convex_hull 给刚体的凸包形状，
+//! quickhull 出的是半边流形网格、给网格布尔）。
 pub const closest_point = @import("closest_point.zig");
 pub const convex_support = @import("convex_support.zig");
 pub const ray = @import("ray.zig");
@@ -14,6 +16,8 @@ pub const OrientedBox = oriented_box.OrientedBox;
 pub const aabox4 = @import("aabox4.zig");
 pub const Box4 = aabox4.Box4;
 pub const indexify = @import("indexify.zig");
+pub const polygon = @import("polygon.zig");
+pub const quickhull = @import("quickhull.zig");
 
 test {
     _ = convex_hull;
@@ -26,4 +30,6 @@ test {
     _ = oriented_box;
     _ = aabox4;
     _ = indexify;
+    _ = polygon;
+    _ = quickhull;
 }

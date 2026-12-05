@@ -50,8 +50,8 @@ pub const PhysicsNavMesh = struct {
     options: Options,
     nav: ?dt.NavMesh = null,
     build: ?pipeline.TiledBuild = null,
-    verts: std.ArrayList(f64) = .empty,
-    tris: std.ArrayList(i32) = .empty,
+    /// 全部静态三角形（世界坐标）：建网格的输入
+    geometry: math.TriMesh.Builder = .{},
     entries: std.AutoHashMapUnmanaged(BodyId, Entry) = .empty,
 
     pub fn init(gpa: Allocator, options: Options) PhysicsNavMesh {
@@ -61,8 +61,7 @@ pub const PhysicsNavMesh = struct {
     pub fn deinit(self: *PhysicsNavMesh) void {
         if (self.nav) |*n| n.deinit();
         if (self.build) |*b| b.deinit();
-        self.verts.deinit(self.gpa);
-        self.tris.deinit(self.gpa);
+        self.geometry.deinit(self.gpa);
         self.entries.deinit(self.gpa);
         self.* = undefined;
     }
@@ -81,28 +80,13 @@ pub const PhysicsNavMesh = struct {
     /// 重新取全部静态三角形，记下每个物体的样子和包围盒（new_entries 由调用方释放）
     fn collect(self: *PhysicsNavMesh, bodies: *const Bodies, new_entries: *std.AutoHashMapUnmanaged(BodyId, Entry)) Allocator.Error!void {
         const gpa = self.gpa;
-        self.verts.clearRetainingCapacity();
-        self.tris.clearRetainingCapacity();
-        var tri_buf: std.ArrayList(Vec3) = .empty;
-        defer tri_buf.deinit(gpa);
+        self.geometry.clear();
         for (0..bodies.slotCount()) |i| {
             const v = bodies.view(@intCast(i)) orelse continue;
             if (!self.wanted(v)) continue;
-            tri_buf.clearRetainingCapacity();
-            // 形状本地只旋转（单精度的相对量），再加双精度的质心位置
-            try v.shape.triangles(gpa, math.Mat4.fromTrs(@splat(0), v.rotation, @splat(1)), @splat(1), &tri_buf);
-            var bounds: Bounds = .{};
-            const base: i32 = @intCast(self.verts.items.len / 3);
-            try self.verts.ensureUnusedCapacity(gpa, tri_buf.items.len * 3);
-            try self.tris.ensureUnusedCapacity(gpa, tri_buf.items.len);
-            for (tri_buf.items, 0..) |local, k| {
-                const p: Vec3d = v.position_com + math.cast(f64, local);
-                const a: [3]f64 = p;
-                self.verts.appendSliceAssumeCapacity(&a);
-                self.tris.appendAssumeCapacity(base + @as(i32, @intCast(k)));
-                bounds.min = @min(bounds.min, p);
-                bounds.max = @max(bounds.max, p);
-            }
+            const b = try v.shape.appendTriangles(gpa, v.position_com, v.rotation, &self.geometry, null);
+            // 没有三角形时用有限的空盒子（下面按它算瓦片范围，不能是 ±∞）
+            const bounds: Bounds = if (b.isEmpty()) .{} else .{ .min = b.min, .max = b.max };
             try new_entries.put(gpa, v.id, .{ .shape = v.shape, .position_com = v.position_com, .rotation = v.rotation, .bounds = bounds });
         }
     }
@@ -122,8 +106,8 @@ pub const PhysicsNavMesh = struct {
         self.nav = null;
         if (self.build) |*b| b.deinit();
         self.build = null;
-        if (self.tris.items.len == 0) return;
-        self.build = try pipeline.TiledBuild.init(self.gpa, .{ .verts = self.verts.items, .tris = self.tris.items }, self.options.settings);
+        if (self.geometry.triangles.items.len == 0) return;
+        self.build = try pipeline.TiledBuild.init(self.gpa, self.geometry.mesh(), self.options.settings);
         self.nav = try dt.NavMesh.init(self.gpa, self.build.?.navMeshParams(1));
         _ = try self.build.?.buildAll(self.gpa, pool, &self.nav.?);
     }
@@ -171,7 +155,7 @@ pub const PhysicsNavMesh = struct {
         std.mem.swap(std.AutoHashMapUnmanaged(BodyId, Entry), &self.entries, &fresh);
 
         // 瓦片网格变了（或者以前没有）：整个重建
-        const new_build = if (self.tris.items.len == 0) null else try pipeline.TiledBuild.init(gpa, .{ .verts = self.verts.items, .tris = self.tris.items }, self.options.settings);
+        const new_build = if (self.geometry.triangles.items.len == 0) null else try pipeline.TiledBuild.init(gpa, self.geometry.mesh(), self.options.settings);
         if (old_build == null or new_build == null or self.nav == null or !sameGrid(&old_build.?, &new_build.?)) {
             if (new_build) |b| {
                 var nb = b;

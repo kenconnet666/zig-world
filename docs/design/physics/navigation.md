@@ -38,7 +38,7 @@
 | TileCache 的压缩器、建瓦片回调是虚类，临时内存由调用方给的 `dtTileCacheAlloc` 分 | `TileCache(Compressor, MeshProcess)` 编译期选定；临时内存是自带的 arena，每建一个瓦片重置；障碍是带标签的联合 | 和「编译期选定实现」的约定一致，没有虚调用 |
 | TileCache 各抄了一份 RecastMesh（字节顶点） | 轮廓直接用 Recast 的 `Contour`，三角化、合并、去顶点和建边共用 recast/mesh.zig 的 `buildPolys`、`buildEdges`、`storeAdjacency` | 少一份几百行的重复；顺带有了 Recast 后来加的「放松的三角化」兜底 |
 | 压缩用 RecastDemo 里的 FastLZ（C） | 移植成 Zig（`tile_cache/fastlz.zig`），压出来和 C 版逐字节一样；解压每个读写都查边界 | 层数据大片重复，LZ77 快而够用；不引新的库 |
-| 几何输入是三角形 | 同样三角形 + 每个三角形的区域；`from_physics.zig` 的 `PhysicsNavMesh` 从物理世界取静态物体的三角形（可按对象层筛；三角形在形状本地用 f32 算、再加 f64 的质心位置），`update` 只重建变了的物体前后包围盒（加瓦片边框）盖到的瓦片，瓦片网格变了时整个重建（用户 2026-12-01 定：导航依赖物理） | Recast 本身和来源无关；编辑器里改关卡后只重建局部 |
+| 几何输入是三角形 | 输入是 `core.math.TriMesh`（物理包里统一的三角网格类型，标记是每个三角形的区域，用户 2026-12-05 定）；`from_physics.zig` 的 `PhysicsNavMesh` 用 `Shape.appendTriangles` 从物理世界取静态物体的三角形（可按对象层筛；三角形在形状本地用 f32 算、再加 f64 的质心位置），`update` 只重建变了的物体前后包围盒（加瓦片边框）盖到的瓦片，瓦片网格变了时整个重建 | Recast 本身和来源无关；网格布尔挖的关卡、物理世界、读的文件都是同一个类型；编辑器里改关卡后只重建局部 |
 
 ## 阶段
 
@@ -143,7 +143,6 @@ src/physics/navigation/
   root.zig        对外接口和测试入口
   pipeline.zig    从三角形建导航网格的整个流程（按瓦片、三角形分桶、并行）
   from_physics.zig 从物理世界的静态几何建网格、按变化局部重建
-  bench.zig       基准（bench-navigation）
   tests/          集成测试：scene.zig（小场景跑 Recast 整个流程、建 Detour 网格、各种查询、一群角色绕开台子、TileCache 加减障碍）、
                   snapshot.zig（演示网格上的回归快照）、testutil.zig（演示网格、读 OBJ、LCG；对外是 `navigation.testing`）
   recast/         建导航网格（每个上游源文件一个组件文件）

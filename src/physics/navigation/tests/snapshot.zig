@@ -145,9 +145,9 @@ fn hashCrowd(gpa: Allocator, nav: *const dt.NavMesh) !u64 {
     return s.final();
 }
 
-fn hashTileCache(gpa: Allocator, m: *const util.Mesh) !u64 {
+fn hashTileCache(gpa: Allocator, m: *const @import("core").math.TriMesh.Builder) !u64 {
     var s: Hasher = .{};
-    var build = try pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{ .tile_size = 48 });
+    var build = try pipeline.TiledBuild.init(gpa, m.mesh(), .{ .tile_size = 48 });
     defer build.deinit();
     var nav = try dt.NavMesh.init(gpa, build.navMeshParams(4));
     defer nav.deinit();
@@ -198,7 +198,7 @@ test "回归快照：三个演示网格上建瓦片、查询、群体、TileCach
     for (util.demo_meshes, &actual) |entry, *out| {
         var m = try util.loadObj(gpa, entry.text);
         defer m.deinit(gpa);
-        var build = try pipeline.TiledBuild.init(gpa, .{ .verts = m.verts.items, .tris = m.tris.items }, .{});
+        var build = try pipeline.TiledBuild.init(gpa, m.mesh(), .{});
         defer build.deinit();
         var nav = try dt.NavMesh.init(gpa, build.navMeshParams(1));
         defer nav.deinit();

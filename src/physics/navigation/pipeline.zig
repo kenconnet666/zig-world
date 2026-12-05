@@ -71,18 +71,16 @@ pub const Settings = struct {
     }
 };
 
-/// 输入的三角形
-pub const Geometry = struct {
-    verts: []const f64,
-    tris: []const i32,
-    /// 每个三角形的区域；null 时按坡度标（可走的 rc.walkable_area，其余 null_area）
-    areas: ?[]const u8 = null,
-};
+/// Recast 的三角形下标是 i32（同上游）：把三角网格的 u32 下标原样看成 i32（顶点数小于 2³¹），不复制
+fn recastTris(m: math.TriMesh) []const i32 {
+    return @as([*]const i32, @ptrCast(m.triangles.ptr))[0 .. m.triangles.len * 3];
+}
 
-/// 按瓦片建网格：初始化时标区域、三角形分桶；之后每个瓦片可以单独建，也可以一起并行建
+/// 按瓦片建网格：初始化时标区域、三角形分桶；之后每个瓦片可以单独建，也可以一起并行建。
+/// 输入是三角网格（借来的，建完之前要活着）：标记是每个三角形的区域，没有标记时按坡度标（可走的 rc.walkable_area，其余 null_area）
 pub const TiledBuild = struct {
     gpa: Allocator,
-    geom: Geometry,
+    geom: math.TriMesh,
     settings: Settings,
     cfg: rc.Config,
     bmin: Vec3d,
@@ -95,19 +93,20 @@ pub const TiledBuild = struct {
     bucket_start: []u32,
     tile_tris: []u32,
 
-    pub fn init(gpa: Allocator, geom: Geometry, settings: Settings) Allocator.Error!TiledBuild {
-        const b = rc.calcBounds(geom.verts);
+    pub fn init(gpa: Allocator, geom: math.TriMesh, settings: Settings) Allocator.Error!TiledBuild {
+        const b = rc.calcBounds(geom.flatVertices());
         const cfg = settings.recastConfig();
         const g = rc.calcGridSize(b.bmin, b.bmax, cfg.cs);
         const ts = settings.tile_size;
         const tw = @divTrunc(g.x + ts - 1, ts);
         const th = @divTrunc(g.z + ts - 1, ts);
-        const ntris = geom.tris.len / 3;
-        const areas = try gpa.alloc(u8, ntris);
+        const areas = try gpa.alloc(u8, geom.triangles.len);
         errdefer gpa.free(areas);
-        if (geom.areas) |a| @memcpy(areas, a[0..ntris]) else {
+        if (geom.tags.len > 0) {
+            for (areas, geom.tags) |*a, t| a.* = @intCast(t);
+        } else {
             @memset(areas, 0);
-            rc.markWalkableTriangles(cfg.walkable_slope_angle, geom.verts, geom.tris, areas);
+            rc.markWalkableTriangles(cfg.walkable_slope_angle, geom.flatVertices(), recastTris(geom), areas);
         }
         var self: TiledBuild = .{ .gpa = gpa, .geom = geom, .settings = settings, .cfg = cfg, .bmin = b.bmin, .bmax = b.bmax, .areas = areas, .tw = tw, .th = th, .bucket_start = &.{}, .tile_tris = &.{} };
         try self.bucketTriangles();
@@ -151,7 +150,7 @@ pub const TiledBuild = struct {
         errdefer gpa.free(counts);
         @memset(counts, 0);
         for (0..2) |pass| {
-            for (0..self.geom.tris.len / 3) |t| {
+            for (0..self.geom.triangles.len) |t| {
                 const r = self.tileRange(t);
                 var ty = r[2];
                 while (ty <= r[3]) : (ty += 1) {
@@ -181,7 +180,7 @@ pub const TiledBuild = struct {
         var tmin: Vec3d = undefined;
         var tmax: Vec3d = undefined;
         for (0..3) |k| {
-            const v = self.geom.verts[@as(usize, @intCast(self.geom.tris[t * 3 + k])) * 3 ..][0..3].*;
+            const v: Vec3d = self.geom.vertices[self.geom.triangles[t][k]];
             if (k == 0) {
                 tmin = v;
                 tmax = v;
@@ -272,13 +271,13 @@ pub const TiledBuild = struct {
         const areas = try gpa.alloc(u8, bucket.len);
         defer gpa.free(areas);
         for (bucket, 0..) |t, k| {
-            @memcpy(tris[k * 3 ..][0..3], self.geom.tris[@as(usize, t) * 3 ..][0..3]);
+            @memcpy(tris[k * 3 ..][0..3], recastTris(self.geom)[@as(usize, t) * 3 ..][0..3]);
             areas[k] = self.areas[t];
         }
 
         var hf = try rc.Heightfield.init(gpa, cfg.width, cfg.height, cfg.bmin, cfg.bmax, cfg.cs, cfg.ch);
         defer hf.deinit(gpa);
-        try rc.rasterizeTriangles(gpa, self.geom.verts, tris, areas, &hf, cfg.walkable_climb);
+        try rc.rasterizeTriangles(gpa, self.geom.flatVertices(), tris, areas, &hf, cfg.walkable_climb);
         rc.filterLowHangingWalkableObstacles(cfg.walkable_climb, &hf);
         rc.filterLedgeSpans(cfg.walkable_height, cfg.walkable_climb, &hf);
         rc.filterWalkableLowHeightSpans(cfg.walkable_height, &hf);
@@ -380,21 +379,24 @@ pub const TiledBuild = struct {
 test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并行建出的网格逐字节一样" {
     const gpa = std.testing.allocator;
     // 40 × 40 的地面，切成 8 × 8 = 64 块；中间一个台子
-    var verts: std.ArrayList(f64) = .empty;
-    defer verts.deinit(gpa);
-    var tris: std.ArrayList(i32) = .empty;
-    defer tris.deinit(gpa);
+    var mb: math.TriMesh.Builder = .{};
+    defer mb.deinit(gpa);
     const n = 8;
-    for (0..n + 1) |z| for (0..n + 1) |x| try verts.appendSlice(gpa, &.{ @floatFromInt(x * 5), 0, @floatFromInt(z * 5) });
-    for (0..n) |z| for (0..n) |x| {
-        const a: i32 = @intCast(z * (n + 1) + x);
-        try tris.appendSlice(gpa, &.{ a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 });
+    for (0..n + 1) |z| for (0..n + 1) |x| {
+        _ = try mb.addVertex(gpa, .{ @floatFromInt(x * 5), 0, @floatFromInt(z * 5) });
     };
-    const base: i32 = @intCast(verts.items.len / 3);
-    try verts.appendSlice(gpa, &.{ 15, 2, 15, 25, 2, 15, 25, 2, 25, 15, 2, 25 });
-    try tris.appendSlice(gpa, &.{ base, base + 2, base + 1, base, base + 3, base + 2 });
+    for (0..n) |z| for (0..n) |x| {
+        const a: u32 = @intCast(z * (n + 1) + x);
+        try mb.addTriangle(gpa, .{ a, a + n + 1, a + 1 }, null);
+        try mb.addTriangle(gpa, .{ a + 1, a + n + 1, a + n + 2 }, null);
+    };
+    const base: u32 = @intCast(mb.vertices.items.len);
+    for ([_]Vec3d{ .{ 15, 2, 15 }, .{ 25, 2, 15 }, .{ 25, 2, 25 }, .{ 15, 2, 25 } }) |p| _ = try mb.addVertex(gpa, p);
+    try mb.addTriangle(gpa, .{ base, base + 2, base + 1 }, null);
+    try mb.addTriangle(gpa, .{ base, base + 3, base + 2 }, null);
+    const mesh = mb.mesh();
 
-    var build = try TiledBuild.init(gpa, .{ .verts = verts.items, .tris = tris.items }, .{});
+    var build = try TiledBuild.init(gpa, mesh, .{});
     defer build.deinit();
     try std.testing.expectEqual(@as(i32, 5), build.tw);
     // 每个桶里正好是 xz 包围盒和瓦片（含边框）相交的三角形（逐个暴力比），按原顺序
@@ -402,13 +404,13 @@ test "按瓦片建：桶里的三角形就是和瓦片相交的；串行和并�
         const b = build.tileBounds(@intCast(i % 5), @intCast(i / 5));
         var expected: std.ArrayList(u32) = .empty;
         defer expected.deinit(gpa);
-        for (0..tris.items.len / 3) |t| {
+        for (0..mesh.triangles.len) |t| {
             var lo: Vec3d = @splat(std.math.floatMax(f64));
             var hi: Vec3d = @splat(-std.math.floatMax(f64));
-            for (tris.items[t * 3 ..][0..3]) |vi| inline for (0..3) |a| {
-                lo[a] = @min(lo[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);
-                hi[a] = @max(hi[a], verts.items[@as(usize, @intCast(vi)) * 3 + a]);
-            };
+            for (mesh.corners(t)) |p| {
+                lo = @min(lo, p);
+                hi = @max(hi, p);
+            }
             if (lo[0] > b[1][0] or hi[0] < b[0][0] or lo[2] > b[1][2] or hi[2] < b[0][2]) continue;
             try expected.append(gpa, @intCast(t));
         }

@@ -54,6 +54,9 @@ pub const Transform = transform.Transform;
 const bounds = @import("bounds.zig");
 pub const Aabb = bounds.Aabb;
 pub const Aabbd = bounds.Aabbd;
+pub const TriMesh = @import("tri_mesh.zig").TriMesh;
+/// 双精度的确定性三角函数（不随后端和 C 运行库变；sind / cosd 让 90° 的倍数精确）
+pub const trig = @import("trig.zig");
 pub const Plane = bounds.Plane;
 
 test {
@@ -61,6 +64,8 @@ test {
     _ = @import("quat.zig");
     _ = @import("mat.zig");
     _ = mat3;
+    _ = @import("tri_mesh.zig");
+    _ = trig;
     _ = transform;
     _ = bounds;
 }

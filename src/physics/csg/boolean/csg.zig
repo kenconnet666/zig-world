@@ -6,7 +6,7 @@
 //! 节点要么借用调用方的网格、要么拥有中间结果。
 const std = @import("std");
 const math = @import("core").math;
-const common = @import("../geometry/common.zig");
+const common = @import("../common.zig");
 const impl_mod = @import("../mesh/impl.zig");
 const boolean3 = @import("boolean3.zig");
 const Allocator = std.mem.Allocator;
