@@ -366,6 +366,8 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                     .enter => {
                         keys.enter = true;
                         keys.ctrl = k.modifiers.ctrl;
+                        // 代码编辑器的 Ctrl+Alt+Enter（在上面另起一行，同 IDEA）
+                        keys.alt = k.modifiers.alt;
                     },
                     .f2 => keys.rename = true,
                     .space => if (!k.repeat) {
@@ -415,8 +417,9 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                         } else |_| {}
                     } else try edits.append(gpa, .{ .key = .insert }),
                     .a => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .select_all }),
-                    // 撤销 Ctrl+Z，重做 Ctrl+Y / Ctrl+Shift+Z（同 Windows 的输入框）
-                    .z => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = if (k.modifiers.shift) .redo else .undo }),
+                    // 撤销 Ctrl+Z，重做 Ctrl+Y / Ctrl+Shift+Z（同 Windows 的输入框）；Ctrl+Shift+Z 的重做带 shift，
+                    // 代码编辑器靠它和 Ctrl+Y 分开（同 IDEA：Ctrl+Y 是删行）
+                    .z => if (k.modifiers.ctrl) try edits.append(gpa, if (k.modifiers.shift) .{ .key = .redo, .shift = true } else .{ .key = .undo }),
                     .y => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .redo }),
                     .c => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .copy }),
                     .x => if (k.modifiers.ctrl) try edits.append(gpa, .{ .key = .cut }),

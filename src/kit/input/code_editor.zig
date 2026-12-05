@@ -6,7 +6,7 @@
 //!   if (jump) |p| r.goTo(p.line, p.column);          // 编译错误列表点一条跳过去：光标移到那里、滚到中间、聚焦
 //!   _ = g.codeEditor("字段清单", &manifest, .{ .lang = .json, .readonly = true, .height_px = 192 });
 //!
-//! 编辑：键位同多行文本框（←→ 按字、Ctrl 按词，Shift 选区，退格 / Delete，Ctrl+A / C / X / V，Ctrl+Z / Y 撤销重做）；
+//! 编辑：键位同多行文本框（←→ 按字、Ctrl 按词，Shift 选区，退格 / Delete，Ctrl+A / C / X / V，Ctrl+Z 撤销、Ctrl+Shift+Z 重做）；
 //! ↑↓ 按列移到上一行 / 下一行（连续按时保持最初的列），PageUp / PageDown 翻一屏，Home 先到本行第一个非空白字符、再按到行首
 //!（同 CodeMirror），End 到行尾，Ctrl+Home / End 到开头 / 末尾；Enter 换行并沿用本行的缩进。点击定位、拖动选择（拖出上下边时跟着滚）、
 //! 双击选词、三击选一行。高亮按语言（typescript 默认、json、zig、plain；分词器在 base/code_block.zig），颜色取主题的 code* token，
@@ -37,7 +37,10 @@
 //! 时收尾的另起一行、在 Zig 的 `\\` 多行字符串里接着写 `\\`。行号栏：折叠标记是矢量的 ⌄ / ›，展开着的只在指针停在行号栏上时显示；
 //! 标记按行号栏量出来的行距摆（和行号对齐）。编辑器这一帧自己改了字时不用语言插件给的语义着色和诊断（那是对着旧文字的），
 //! 分段和下划线的边界对齐到字符（偏移不对也不会把一个字切开，排版要合法的 UTF-8）。
-//! 未做（记下）：正则查找、补全项的类型图标。
+//! 行编辑（IDEA 的 Windows 默认键位）：Ctrl+D 复制行 / 选区、Ctrl+Y 删行（所以重做只认 Ctrl+Shift+Z）、Alt+Shift+↑↓ 上下移行、
+//! Ctrl+Shift+J 合并行、Ctrl+Shift+U 切换大小写、Shift+Enter / Ctrl+Alt+Enter 在下面 / 上面另起一行、Ctrl+W / Ctrl+Shift+W
+//! 扩大 / 缩小选区（词 → 引号 → 括号里 / 连括号 → 行 → 整篇；自己定的：没有语法树，按字符找，调用表达式这类不单独成一级）。
+//! 未做（记下）：正则查找、补全项的类型图标、多光标。
 const std = @import("std");
 const ui = @import("ui");
 const kit = @import("../root.zig");
@@ -414,11 +417,15 @@ pub const State = struct {
     hover_point: [2]f32 = .{ -1, -1 },
     hover_since: f64 = 0,
     hover_at: ?u32 = null,
+    /// Ctrl+W 扩大选区前的选区（Ctrl+Shift+W 按原路缩回去）和最后一次扩大的结果：选区被别的操作改了就作废
+    extend_stack: std.ArrayList([2]u32) = .empty,
+    extend_last: [2]u32 = .{ 0, 0 },
     /// 外面换掉文字时改到的行（从 0 起，含两头）和换的时刻：这些行闪一下
     flash: [2]u32 = .{ 0, 0 },
     flash_at: f64 = -1e9,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.extend_stack.deinit(gpa);
         s.search_query.deinit(gpa);
         s.search_replace.deinit(gpa);
         s.matches.deinit(gpa);
@@ -724,6 +731,42 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         s.active_at = now;
         s.reveal = .nearest;
     };
+    // 行编辑（IDEA 的 Windows 默认键位）：Ctrl+D 复制、Ctrl+Y 删行、Ctrl+Shift+J 合并行、Ctrl+Shift+U 切换大小写
+    if (focused and editable) {
+        const op: ?LineOp = if (g.core.hotkey(.{ .key = 'D', .ctrl = true }))
+            .duplicate
+        else if (g.core.hotkey(.{ .key = 'Y', .ctrl = true }))
+            .delete_line
+        else if (g.core.hotkey(.{ .key = 'J', .ctrl = true, .shift = true }))
+            .join
+        else if (g.core.hotkey(.{ .key = 'U', .ctrl = true, .shift = true }))
+            .toggle_case
+        else
+            null;
+        if (op) |line_op| {
+            runLineOp(g, s, text, line_op, lang, now);
+            changed = true;
+            starts = lineStarts(arena, text.items);
+        }
+    }
+    // Ctrl+W 扩大选区、Ctrl+Shift+W 按原路缩回去（只读时也能用）
+    if (focused) {
+        const cur: [2]u32 = .{ s.edit.start(), s.edit.end() };
+        if (s.extend_stack.items.len > 0 and !std.mem.eql(u32, &cur, &s.extend_last)) s.extend_stack.clearRetainingCapacity();
+        if (g.core.hotkey(.{ .key = 'W', .ctrl = true })) if (extendRange(text.items, cur[0], cur[1])) |r| {
+            s.extend_stack.append(gpa, cur) catch @panic("OOM");
+            s.edit.anchor = r[0];
+            s.edit.caret = r[1];
+            s.extend_last = r;
+            s.reveal = .nearest;
+        };
+        if (g.core.hotkey(.{ .key = 'W', .ctrl = true, .shift = true })) if (s.extend_stack.pop()) |prev| {
+            s.edit.anchor = prev[0];
+            s.edit.caret = prev[1];
+            s.extend_last = prev;
+            s.reveal = .nearest;
+        };
+    }
     // 折叠 / 展开光标所在的段：IDEA 的 Ctrl+- / Ctrl+=，CodeMirror 的 Ctrl+Shift+[ / ]
     if (focused) {
         const fold = g.core.hotkey(.{ .key = '-', .ctrl = true }) or g.core.hotkey(.{ .key = '[', .ctrl = true, .shift = true });
@@ -751,6 +794,16 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             }
             switch (p.key) {
                 .up, .down => {
+                    // Alt+Shift+↑↓：把盖到的行上移 / 下移一行（IDEA 的 Move Line Up / Down）
+                    if (p.shift and in.alt) {
+                        if (editable) {
+                            runLineOp(g, s, text, if (p.key == .up) .move_up else .move_down, lang, now);
+                            changed = true;
+                            starts = lineStarts(arena, text.items);
+                            rows = visibleRows(arena, s, starts, lineOf(starts, s.edit.caret));
+                        }
+                        continue;
+                    }
                     moveLines(s, text.items, starts, rows, if (p.key == .up) -1 else 1, p.shift);
                     continue;
                 },
@@ -784,7 +837,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             const per: isize = @max(1, @as(isize, @intFromFloat(view / lh)) - 1);
             moveLines(s, text.items, starts, rows, per * in.page, in.shift);
         }
-        if (editable) for (in.edits) |p| if (p.key == .undo or p.key == .redo) {
+        // 重做只认 Ctrl+Shift+Z（带 shift）：Ctrl+Y 在这里是删行（同 IDEA）
+        if (editable) for (in.edits) |p| if (p.key == .undo or (p.key == .redo and p.shift)) {
             const did = (if (p.key == .undo) s.history.undo(gpa, text, &s.edit) else s.history.redo(gpa, text, &s.edit)) catch @panic("OOM");
             if (did) {
                 changed = true;
@@ -794,6 +848,13 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         };
         // 补全列表开着时 Enter 接受选中的一项（不换行，同对面 completionKeymap）
         var enter = in.enter;
+        // Shift+Enter 在这行下面、Ctrl+Alt+Enter 在这行上面另起一行（不管光标在行里哪，同 IDEA）
+        if (editable and enter and !s.cmp_open and ((in.shift and !in.ctrl) or (in.ctrl and in.alt))) {
+            runLineOp(g, s, text, if (in.shift) .line_after else .line_before, lang, now);
+            changed = true;
+            starts = lineStarts(arena, text.items);
+            enter = false;
+        }
         if (editable and enter and !in.ctrl and s.cmp_open) {
             const items = candidates(arena, s, source, text.items, s.edit.caret, lang);
             if (items.len > 0) {
@@ -1554,6 +1615,212 @@ fn lineComment(lang: Lang) ?[]const u8 {
     };
 }
 
+// ───────────── 行编辑（IDEA 的 Windows 默认键位） ─────────────
+
+/// 一步行编辑：复制行 / 选区（Ctrl+D）、删行（Ctrl+Y）、合并行（Ctrl+Shift+J）、切换大小写（Ctrl+Shift+U）、
+/// 上移 / 下移行（Alt+Shift+↑↓）、在下面 / 上面另起一行（Shift+Enter / Ctrl+Alt+Enter）
+const LineOp = enum { duplicate, delete_line, join, toggle_case, move_up, move_down, line_after, line_before };
+
+/// 做一步行编辑：记进撤销历史、光标闪烁重来、滚到光标
+fn runLineOp(g: *Gui, s: *State, text: *std.ArrayList(u8), op: LineOp, lang: Lang, now: f64) void {
+    const gpa = g.gpa();
+    const arena = g.core.arena();
+    const before = arena.dupe(u8, text.items) catch @panic("OOM");
+    const before_edit = s.edit;
+    lineOp(gpa, arena, text, &s.edit, op, lang) catch @panic("OOM");
+    s.history.record(gpa, before, before_edit, s.edit.caret, false, now) catch @panic("OOM");
+    s.goal = null;
+    s.active_at = now;
+    s.reveal = .nearest;
+}
+
+/// 选区（没有就是光标）盖到的行：选区正好止于一行行首时那行不算（同 IDEA）
+fn coveredLines(starts: []const u32, e: ui.text_edit.Edit) [2]usize {
+    const first = lineOf(starts, e.start());
+    var last = lineOf(starts, e.end());
+    if (e.hasSelection() and last > first and starts[last] == e.end()) last -= 1;
+    return .{ first, last };
+}
+
+fn lineOp(gpa: std.mem.Allocator, arena: std.mem.Allocator, text: *std.ArrayList(u8), e: *ui.text_edit.Edit, op: LineOp, lang: Lang) !void {
+    const t = text.items;
+    const starts = lineStarts(arena, t);
+    const lines = coveredLines(starts, e.*);
+    const caret_line = lineOf(starts, e.caret);
+    const col = e.caret - starts[caret_line];
+    switch (op) {
+        // 有选区：紧跟着再来一份、选中新的那份；没有：光标那行复制到下面，光标跟到新行同一列
+        .duplicate => if (e.hasSelection()) {
+            const lo = e.start();
+            const hi = e.end();
+            const copy = try arena.dupe(u8, t[lo..hi]);
+            try text.insertSlice(gpa, hi, copy);
+            e.anchor = hi;
+            e.caret = hi + @as(u32, @intCast(copy.len));
+        } else {
+            const ls = starts[caret_line];
+            const le = lineEnd(starts, t, caret_line);
+            const copy = try std.mem.concat(arena, u8, &.{ "\n", t[ls..le] });
+            try text.insertSlice(gpa, le, copy);
+            e.collapse(le + 1 + col);
+        },
+        // 删掉盖到的整行（连同换行；最后一行删前面那个换行），光标留在原来的列（行短了就到行尾）
+        .delete_line => {
+            var from: usize = starts[lines[0]];
+            var to: usize = if (lines[1] + 1 < starts.len) starts[lines[1] + 1] else t.len;
+            if (lines[1] + 1 >= starts.len and from > 0) from -= 1;
+            if (from == to) return;
+            to = @min(to, t.len);
+            text.replaceRangeAssumeCapacity(from, to - from, &.{});
+            const after = lineStarts(arena, text.items);
+            const li = @min(lines[0], after.len - 1);
+            const len = lineEnd(after, text.items, li) - after[li];
+            e.collapse(after[li] + @min(col, len));
+        },
+        // 和下一行合成一行（有选区时把盖到的行合成一行）：去掉换行和下一行的缩进，两边都有字时中间一个空格；光标在接缝处
+        .join => {
+            const times = @max(1, lines[1] - lines[0]);
+            var joint: usize = 0;
+            for (0..times) |_| {
+                const s2 = lineStarts(arena, text.items);
+                if (lines[0] + 1 >= s2.len) break;
+                const le = lineEnd(s2, text.items, lines[0]);
+                const next_end = lineEnd(s2, text.items, lines[0] + 1);
+                const next = text.items[le + 1 .. next_end];
+                const indent = leadingSpace(next).len;
+                const left = std.mem.trimEnd(u8, text.items[s2[lines[0]]..le], " \t");
+                const keep = s2[lines[0]] + left.len;
+                const glue: []const u8 = if (left.len > 0 and next.len > indent) " " else "";
+                try text.replaceRange(gpa, keep, le + 1 + indent - keep, glue);
+                joint = keep;
+            }
+            e.collapse(@intCast(joint));
+        },
+        // 选区（没有就是光标处的词）里有小写就全变大写，否则全变小写（ASCII）；选中改过的那段
+        .toggle_case => {
+            const range: [2]u32 = if (e.hasSelection()) .{ e.start(), e.end() } else ui.text_edit.wordAt(t, e.caret);
+            const seg = text.items[range[0]..range[1]];
+            const upper = for (seg) |c| {
+                if (std.ascii.isLower(c)) break true;
+            } else false;
+            for (seg) |*c| c.* = if (upper) std.ascii.toUpper(c.*) else std.ascii.toLower(c.*);
+            e.anchor = range[0];
+            e.caret = range[1];
+        },
+        // 盖到的行和上一行 / 下一行换位置，选区跟着走；到头了不动（不换到文件末尾那个空行后面）
+        .move_up, .move_down => {
+            const up = op == .move_up;
+            if (up and lines[0] == 0) return;
+            if (!up and lines[1] + 1 >= starts.len) return;
+            const other_line = if (up) lines[0] - 1 else lines[1] + 1;
+            if (!up and other_line == starts.len - 1 and starts[other_line] == t.len) return;
+            const block = try arena.dupe(u8, t[starts[lines[0]]..lineEnd(starts, t, lines[1])]);
+            const other = try arena.dupe(u8, t[starts[other_line]..lineEnd(starts, t, other_line)]);
+            const from = starts[@min(lines[0], other_line)];
+            const to = lineEnd(starts, t, @max(lines[1], other_line));
+            const swapped = if (up) try std.mem.concat(arena, u8, &.{ block, "\n", other }) else try std.mem.concat(arena, u8, &.{ other, "\n", block });
+            text.replaceRangeAssumeCapacity(from, to - from, swapped);
+            const shift: u32 = @intCast(other.len + 1);
+            if (up) {
+                e.caret -= shift;
+                e.anchor -= shift;
+            } else {
+                e.caret += shift;
+                e.anchor += shift;
+            }
+        },
+        // Shift+Enter：不管光标在哪，在这行下面另起一行（缩进同在行尾按 Enter）
+        .line_after => {
+            const le = lineEnd(starts, t, caret_line);
+            const nl = newlineFor(arena, lang, t, le, le);
+            try text.insertSlice(gpa, le, nl.text);
+            e.collapse(@intCast(le + nl.text.len - nl.back));
+        },
+        // Ctrl+Alt+Enter：在这行上面另起一行，缩进同这行
+        .line_before => {
+            const ls = starts[caret_line];
+            const indent = leadingSpace(t[ls..lineEnd(starts, t, caret_line)]);
+            const ins = try std.mem.concat(arena, u8, &.{ indent, "\n" });
+            try text.insertSlice(gpa, ls, ins);
+            e.collapse(@intCast(ls + indent.len));
+        },
+    }
+}
+
+/// Ctrl+W：把选区扩大到下一级语法单位（同 IDEA 的 Extend Selection）：词 → 引号里 → 连引号 → 括号里（去掉两头空白）
+/// → 括号里 → 连括号 → …… → 整行 → 整篇。没有语法树，按字符找：候选里取严格包住当前选区的最小的一个
+fn extendRange(t: []const u8, lo: u32, hi: u32) ?[2]u32 {
+    var best: ?[2]u32 = null;
+    const Pick = struct {
+        fn consider(b: *?[2]u32, c: [2]u32, l: u32, h: u32) void {
+            if (c[0] > l or c[1] < h or c[1] - c[0] <= h - l) return;
+            if (b.* == null or c[1] - c[0] < b.*.?[1] - b.*.?[0]) b.* = c;
+        }
+    };
+    // 词
+    const w = ui.text_edit.wordAt(t, lo);
+    Pick.consider(&best, w, lo, hi);
+    // 同一行里的字符串（双引号、单引号，认反斜杠转义）
+    const ls: u32 = if (std.mem.findScalarLast(u8, t[0..lo], '\n')) |i| @intCast(i + 1) else 0;
+    const le: u32 = if (std.mem.findScalarPos(u8, t, hi, '\n')) |i| @intCast(i) else @intCast(t.len);
+    var i: u32 = ls;
+    while (i < le) : (i += 1) if (t[i] == '"' or t[i] == '\'') {
+        const q = t[i];
+        var j = i + 1;
+        while (j < le and t[j] != q) : (j += 1) if (t[j] == '\\') {
+            j += 1;
+        };
+        if (j >= le) break;
+        Pick.consider(&best, .{ i + 1, j }, lo, hi);
+        Pick.consider(&best, .{ i, j + 1 }, lo, hi);
+        i = j;
+    };
+    // 包住选区的那对括号：从选区前面往左找没配上的开括号，再从选区后面往右找它的收尾
+    if (enclosingPair(t, lo, hi)) |p| {
+        var a = p[0] + 1;
+        var b = p[1];
+        while (a < b and std.ascii.isWhitespace(t[a])) a += 1;
+        while (b > a and std.ascii.isWhitespace(t[b - 1])) b -= 1;
+        Pick.consider(&best, .{ a, b }, lo, hi);
+        Pick.consider(&best, .{ p[0] + 1, p[1] }, lo, hi);
+        Pick.consider(&best, .{ p[0], p[1] + 1 }, lo, hi);
+    }
+    // 这一行（去掉缩进和行尾空白）、盖到的整行、整篇
+    var a = ls;
+    while (a < le and (t[a] == ' ' or t[a] == '\t')) a += 1;
+    var b = le;
+    while (b > a and (t[b - 1] == ' ' or t[b - 1] == '\t' or t[b - 1] == '\r')) b -= 1;
+    Pick.consider(&best, .{ a, b }, lo, hi);
+    Pick.consider(&best, .{ ls, le }, lo, hi);
+    Pick.consider(&best, .{ 0, @intCast(t.len) }, lo, hi);
+    return best;
+}
+
+/// [lo, hi) 外面最近的一对括号（开括号和收尾的下标）；按嵌套计数，不管字符串里的括号（自己定的：没有语法树，够用）
+fn enclosingPair(t: []const u8, lo: u32, hi: u32) ?[2]u32 {
+    var depth: [3]i32 = .{ 0, 0, 0 };
+    var i = lo;
+    const open = while (i > 0) {
+        i -= 1;
+        const k = std.mem.findScalar(u8, "([{", t[i]) orelse (std.mem.findScalar(u8, ")]}", t[i]) orelse continue) + 3;
+        if (k >= 3) {
+            depth[k - 3] += 1;
+            continue;
+        }
+        if (depth[k] > 0) depth[k] -= 1 else break i;
+    } else return null;
+    const kind = std.mem.findScalar(u8, "([{", t[open]).?;
+    var d: i32 = 0;
+    var j = hi;
+    while (j < t.len) : (j += 1) {
+        if (t[j] == "([{"[kind]) d += 1 else if (t[j] == ")]}"[kind]) {
+            if (d == 0) return .{ open, j };
+            d -= 1;
+        }
+    }
+    return null;
+}
+
 /// Ctrl+/：切换选中的行（没有选区是光标那行）的行注释。不空的行都已经注释了就去掉（连同后面的一个空格），
 /// 否则在这些行共同的缩进处加 `// `（自己定的：IDEA 默认加在第 0 列，放在缩进处对齐得住、zig fmt 也不改它）；空行不动。
 /// 没有选区时光标移到下一行同一列（同 IDEA，连按一行行往下），有选区时选中这些整行
@@ -2021,6 +2288,63 @@ fn refreshHighlight(s: *State, gpa: std.mem.Allocator, arena: std.mem.Allocator,
 
 const testing = std.testing;
 
+test "代码编辑器：行编辑（复制 / 删行 / 合并 / 大小写 / 上下移 / 上下另起一行，同 IDEA）" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: std.ArrayList(u8) = .empty;
+    defer t.deinit(gpa);
+    const Case = struct { text: []const u8, edit: ui.text_edit.Edit, op: LineOp, want: []const u8, caret: u32, anchor: ?u32 = null };
+    const cases = [_]Case{
+        // Ctrl+D 没有选区：复制这行到下面，光标到新行同一列
+        .{ .text = "ab\ncd\n", .edit = .{ .caret = 1, .anchor = 1 }, .op = .duplicate, .want = "ab\nab\ncd\n", .caret = 4 },
+        // Ctrl+D 有选区：紧跟着再来一份、选中新的
+        .{ .text = "xyz", .edit = .{ .anchor = 0, .caret = 2 }, .op = .duplicate, .want = "xyxyz", .caret = 4, .anchor = 2 },
+        // Ctrl+Y：删掉这行，光标留在原来的列；最后一行连前面的换行一起删
+        .{ .text = "aaa\nbbbb\nc", .edit = .{ .caret = 6, .anchor = 6 }, .op = .delete_line, .want = "aaa\nc", .caret = 5 },
+        .{ .text = "aaa\nbbb", .edit = .{ .caret = 5, .anchor = 5 }, .op = .delete_line, .want = "aaa", .caret = 1 },
+        // 选区止于下一行行首时那行不算
+        .{ .text = "a\nb\nc\n", .edit = .{ .anchor = 0, .caret = 4 }, .op = .delete_line, .want = "c\n", .caret = 0 },
+        // Ctrl+Shift+J：去掉换行和下一行的缩进，中间一个空格，光标在接缝
+        .{ .text = "if (x) {\n    y();\n}", .edit = .{ .caret = 2, .anchor = 2 }, .op = .join, .want = "if (x) { y();\n}", .caret = 8 },
+        // Ctrl+Shift+U：词里有小写就变大写、选中它；再按变回小写
+        .{ .text = "let fooBar = 1", .edit = .{ .caret = 6, .anchor = 6 }, .op = .toggle_case, .want = "let FOOBAR = 1", .caret = 10, .anchor = 4 },
+        .{ .text = "FOO", .edit = .{ .anchor = 0, .caret = 3 }, .op = .toggle_case, .want = "foo", .caret = 3, .anchor = 0 },
+        // Alt+Shift+↑↓：和上一行 / 下一行换位置，光标跟着走；第一行不再上移、不移到末尾的空行后面
+        .{ .text = "a\nbb\nc\n", .edit = .{ .caret = 3, .anchor = 3 }, .op = .move_up, .want = "bb\na\nc\n", .caret = 1 },
+        .{ .text = "a\nbb\nc\n", .edit = .{ .caret = 3, .anchor = 3 }, .op = .move_down, .want = "a\nc\nbb\n", .caret = 5 },
+        .{ .text = "a\nb", .edit = .{ .caret = 0, .anchor = 0 }, .op = .move_up, .want = "a\nb", .caret = 0 },
+        .{ .text = "a\nb\n", .edit = .{ .caret = 2, .anchor = 2 }, .op = .move_down, .want = "a\nb\n", .caret = 2 },
+        // Shift+Enter：在这行下面另起一行（开括号后多缩进一级）；Ctrl+Alt+Enter：上面另起一行、缩进同这行
+        .{ .text = "fn f() {", .edit = .{ .caret = 2, .anchor = 2 }, .op = .line_after, .want = "fn f() {\n    ", .caret = 13 },
+        .{ .text = "    x;", .edit = .{ .caret = 5, .anchor = 5 }, .op = .line_before, .want = "    \n    x;", .caret = 4 },
+    };
+    for (cases) |c| {
+        t.clearRetainingCapacity();
+        try t.appendSlice(gpa, c.text);
+        var e = c.edit;
+        try lineOp(gpa, a, &t, &e, c.op, .zig);
+        testing.expectEqualStrings(c.want, t.items) catch |err| {
+            std.debug.print("{t}\n", .{c.op});
+            return err;
+        };
+        try testing.expectEqual(c.caret, e.caret);
+        try testing.expectEqual(c.anchor orelse c.caret, e.anchor);
+    }
+}
+
+test "代码编辑器：Ctrl+W 一级级扩大选区（词 → 引号里 → 连引号 → 括号里 → 连括号 → 整行 → 整篇）" {
+    const t = "    f(a, \"bc d\");\nx";
+    var r: [2]u32 = .{ 11, 11 }; // “bc d” 里的 c
+    const want = [_][]const u8{ "bc", "bc d", "\"bc d\"", "a, \"bc d\"", "(a, \"bc d\")", "f(a, \"bc d\");", "    f(a, \"bc d\");", t };
+    for (want) |w| {
+        r = extendRange(t, r[0], r[1]) orelse return error.TestExpectedEqual;
+        try testing.expectEqualStrings(w, t[r[0]..r[1]]);
+    }
+    try testing.expect(extendRange(t, 0, @intCast(t.len)) == null);
+}
+
 test "代码编辑器：外面换掉文字时算出改到的行（闪一下用）" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -2445,6 +2769,49 @@ test "代码编辑器：Enter 的缩进（开括号后多一级、括号中间�
     try testing.expectEqualStrings("\n    \\\\", str.text);
     // Markdown 不管括号
     try testing.expectEqualStrings("\n", newlineFor(a, .markdown, "[a](", 4, 4).text);
+}
+
+test "代码编辑器：IDEA 的行编辑快捷键接在按键上（Ctrl+D / Ctrl+Y 删行、Ctrl+Shift+Z 重做、Ctrl+W、Alt+Shift+↓）" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .lang = .zig, .height_px = 200 });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    try d.text.appendSlice(testing.allocator, "a();\nb();\n");
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    for (0..2) |_| try h.frame();
+    const s = d.r.?.state;
+    g.core.requestFocus(s.body);
+    try h.frame();
+    s.edit.collapse(1);
+    try h.frameWith(.{ .hotkeys = &.{.{ .key = 'D', .ctrl = true }} });
+    try testing.expectEqualStrings("a();\na();\nb();\n", d.text.items);
+    // Ctrl+Y 删行（它同时会带一个不带 shift 的重做键，编辑器不认）
+    try h.frameWith(.{ .hotkeys = &.{.{ .key = 'Y', .ctrl = true }}, .edits = &.{.{ .key = .redo }} });
+    try testing.expectEqualStrings("a();\nb();\n", d.text.items);
+    // 撤销删行，Ctrl+Shift+Z 重做
+    try h.frameWith(.{ .edits = &.{.{ .key = .undo }} });
+    try testing.expectEqualStrings("a();\na();\nb();\n", d.text.items);
+    try h.frameWith(.{ .edits = &.{.{ .key = .redo, .shift = true }} });
+    try testing.expectEqualStrings("a();\nb();\n", d.text.items);
+    // Ctrl+W 选中词、再按选中整行；Ctrl+Shift+W 缩回去
+    s.edit.collapse(5);
+    try h.frameWith(.{ .hotkeys = &.{.{ .key = 'W', .ctrl = true }} });
+    try testing.expectEqualStrings("b", d.text.items[s.edit.start()..s.edit.end()]);
+    try h.frameWith(.{ .hotkeys = &.{.{ .key = 'W', .ctrl = true }} });
+    try testing.expectEqualStrings("b();", d.text.items[s.edit.start()..s.edit.end()]);
+    try h.frameWith(.{ .hotkeys = &.{.{ .key = 'W', .ctrl = true, .shift = true }} });
+    try testing.expectEqualStrings("b", d.text.items[s.edit.start()..s.edit.end()]);
+    // Alt+Shift+↑：这行上移
+    s.edit.collapse(5);
+    try h.frameWith(.{ .edits = &.{.{ .key = .up, .shift = true }}, .alt = true });
+    try testing.expectEqualStrings("b();\na();\n", d.text.items);
 }
 
 test "代码编辑器：按键切换注释（Ctrl+/）、括号中间回车、折叠快捷键（Ctrl+- / Ctrl+=）" {
