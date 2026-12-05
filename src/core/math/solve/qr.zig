@@ -199,8 +199,8 @@ test "列主元 QR：秩、Q R 还原、最小范数解" {
     // 每个变量在零空间里的分量 = |(2, -1, 1)| 归一化后的各分量的绝对值
     var fr: [3]f64 = undefined;
     try ms.freedom(gpa, &fr);
-    try testing.expectApproxEqAbs(2 / @sqrt(6.0), fr[0], 1e-12);
-    try testing.expectApproxEqAbs(1 / @sqrt(6.0), fr[1], 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 2) / @sqrt(6.0), fr[0], 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 1) / @sqrt(6.0), fr[1], 1e-12);
     // 满秩方阵：Q R = A Π
     var a = try Matrix.init(gpa, 3, 3);
     defer a.deinit(gpa);
