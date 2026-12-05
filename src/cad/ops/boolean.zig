@@ -441,14 +441,22 @@ const LoopsStore = struct {
         const pt = m.point(v).*;
         const loc = (try s.locate(fi, pt)) orelse return false;
         const abs: Edge = .{ .id = s.faces.items[fi].loops.items[loc.loop].wire.items[loc.edge].id };
-        switch (loc.kind) {
+        var kind = loc.kind;
+        var proj: ?Projected = null;
+        if (kind == .inner) {
+            const r = curveSurfaceProjection(m.curve(abs), other, pt, 100) orelse return error.ProjectionFailed;
+            // 投到曲线上正好落在边的端点（交线端点离顶点近、按网格折线的参数没认成端点）：按端点处理，切不了边（M7 的盾臂碰到）
+            const ends = m.ends(abs);
+            if (base.near(r.p, m.point(ends[0]).*)) kind = .front else if (base.near(r.p, m.point(ends[1]).*)) kind = .back else proj = r;
+        }
+        switch (kind) {
             .front, .back => {
-                const old = m.ends(abs)[if (loc.kind == .front) 0 else 1];
+                const old = m.ends(abs)[if (kind == .front) 0 else 1];
                 m.point(v).* = m.point(old).*;
                 try changeVertex(all, old, v);
             },
             .inner => {
-                const r = curveSurfaceProjection(m.curve(abs), other, pt, 100) orelse return error.ProjectionFailed;
+                const r = proj.?;
                 m.point(v).* = r.p;
                 const cut = (try m.cutEdgeWithParameter(abs, v, r.t)) orelse return error.ProjectionFailed;
                 // 折线在原来的网格点处切开（以后的交线端点还是落在这些网格点上）
@@ -548,7 +556,9 @@ const LoopsStore = struct {
 };
 
 /// 曲线和曲面的交点（从 point 出发交替投影：曲线上最近点沿切线走到曲面的切平面）：交点和曲线参数
-fn curveSurfaceProjection(curve: *const Curve, surface: *const Surface, point: Vec3, trials: usize) ?struct { p: Vec3, t: f64 } {
+const Projected = struct { p: Vec3, t: f64 };
+
+fn curveSurfaceProjection(curve: *const Curve, surface: *const Surface, point: Vec3, trials: usize) ?Projected {
     var p = point;
     var th: algo.Hint1 = .none;
     var sh: algo.Hint2 = .none;
@@ -1253,6 +1263,25 @@ test "布尔：共面——贴在大方块侧面上的小板（并）、齐平�
     var half = try primitive.cuboid(&m, .{ 3, 1, 1 }, .{ 5, 2, 2 });
     defer half.deinit(gpa);
     try testing.expectError(error.CoplanarOverlap, unite(&m, &big, &half, 0.05));
+}
+
+test "布尔：前臂（盒子 ∪ 横穿顶面的圆柱）再并上一块切到圆柱的板（M7 机甲的盾臂）" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var arm = try primitive.cuboid(&m, .{ -90, -90, -650 }, .{ 90, 90, 0 });
+    defer arm.deinit(gpa);
+    var elbow = try primitive.cylinder(&m, .{ 0, -100, 0 }, .{ 0, 1, 0 }, 95, 200);
+    defer elbow.deinit(gpa);
+    var a = try unite(&m, &arm, &elbow, 1);
+    defer a.deinit(gpa);
+    var shield = try primitive.cuboid(&m, .{ -220, 60, -820 }, .{ 260, 140, -40 });
+    defer shield.deinit(gpa);
+    // 交线端点投到边上正好落在顶点：原来按参数切边失败（ProjectionFailed）
+    var u = try unite(&m, &a, &shield, 1);
+    defer u.deinit(gpa);
+    try topo.shell.checkSolid(&m, &.{u.shells.items[0].items});
+    try testing.expect((try mesh.tessellate.solidVolume(&m, &u, 0.5)) != null);
 }
 
 test "布尔：不相交的两个实体——并是两块、差是原样、交是空" {
