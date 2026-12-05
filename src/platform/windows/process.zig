@@ -1,5 +1,6 @@
-//! 进程级的东西：动态库（热重载装插件）、进程组（热重载在后台跑的 `zig build --watch` 连同它的子进程一起结束）。
-//! Zig 0.17.1 的 `std.DynLib` 不支持 Windows，这里直接用 LoadLibraryW / GetProcAddress。
+//! 进程级的东西：动态库（热重载装插件）、常驻进程（热重载在后台跑的 `zig build --watch`，跨程序重启活着）。
+//! Zig 0.17.1 的 `std.DynLib` 不支持 Windows，这里直接用 LoadLibraryW / GetProcAddress；`std.process.spawn` 没有脱离作业对象、
+//! 只继承指定句柄的选项，常驻进程直接用 CreateProcessW。
 const std = @import("std");
 const win = @import("win32.zig");
 
@@ -7,9 +8,14 @@ extern "kernel32" fn LoadLibraryW(name: [*:0]const u16) callconv(.winapi) ?win.H
 extern "kernel32" fn GetProcAddress(module: win.HINSTANCE, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
 extern "kernel32" fn FreeLibrary(module: win.HINSTANCE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn CopyFileW(from: [*:0]const u16, to: [*:0]const u16, fail_if_exists: win.BOOL) callconv(.winapi) win.BOOL;
-extern "kernel32" fn CreateJobObjectW(attributes: ?*anyopaque, name: ?[*:0]const u16) callconv(.winapi) ?win.HANDLE;
-extern "kernel32" fn SetInformationJobObject(job: win.HANDLE, class: c_int, info: *const anyopaque, len: win.DWORD) callconv(.winapi) win.BOOL;
-extern "kernel32" fn AssignProcessToJobObject(job: win.HANDLE, process: win.HANDLE) callconv(.winapi) win.BOOL;
+extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: win.DWORD, share: win.DWORD, sa: ?*const SecurityAttributes, disposition: win.DWORD, flags: win.DWORD, template: ?win.HANDLE) callconv(.winapi) win.HANDLE;
+extern "kernel32" fn CreateProcessW(app: ?[*:0]const u16, cmd: [*:0]u16, pa: ?*anyopaque, ta: ?*anyopaque, inherit: win.BOOL, flags: win.DWORD, env: ?*anyopaque, cwd: ?[*:0]const u16, si: *const StartupInfoEx, pi: *ProcessInformation) callconv(.winapi) win.BOOL;
+extern "kernel32" fn InitializeProcThreadAttributeList(list: ?*anyopaque, count: win.DWORD, flags: win.DWORD, size: *usize) callconv(.winapi) win.BOOL;
+extern "kernel32" fn UpdateProcThreadAttribute(list: *anyopaque, flags: win.DWORD, attribute: usize, value: *const anyopaque, size: usize, prev: ?*anyopaque, ret: ?*usize) callconv(.winapi) win.BOOL;
+extern "kernel32" fn DeleteProcThreadAttributeList(list: *anyopaque) callconv(.winapi) void;
+extern "kernel32" fn OpenProcess(access: win.DWORD, inherit: win.BOOL, pid: win.DWORD) callconv(.winapi) ?win.HANDLE;
+extern "kernel32" fn GetExitCodeProcess(process: win.HANDLE, code: *win.DWORD) callconv(.winapi) win.BOOL;
+extern "kernel32" fn QueryFullProcessImageNameW(process: win.HANDLE, flags: win.DWORD, name: [*]u16, size: *win.DWORD) callconv(.winapi) win.BOOL;
 
 /// 动态库。`close` 之前要确认没有东西还指着库里的代码和常量（热重载先把状态抄成副本、清掉宿主里指向插件的缓存，
 /// 见 docs/design/hot.md）
@@ -62,54 +68,162 @@ pub fn copyFile(gpa: std.mem.Allocator, from: []const u8, to: []const u8) error{
     if (CopyFileW(w_from, w_to, 0) == 0) return error.CopyFailed;
 }
 
-const JobObjectExtendedLimitInformation: c_int = 9;
-const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: win.DWORD = 0x2000;
-
-const JobBasicLimit = extern struct {
-    per_process_user_time: i64 = 0,
-    per_job_user_time: i64 = 0,
-    limit_flags: win.DWORD = 0,
-    min_working_set: usize = 0,
-    max_working_set: usize = 0,
-    active_process_limit: win.DWORD = 0,
-    affinity: usize = 0,
-    priority_class: win.DWORD = 0,
-    scheduling_class: win.DWORD = 0,
+const SecurityAttributes = extern struct { length: win.DWORD = @sizeOf(SecurityAttributes), descriptor: ?*anyopaque = null, inherit: win.BOOL = 1 };
+const StartupInfoEx = extern struct {
+    cb: win.DWORD = @sizeOf(StartupInfoEx),
+    reserved: ?[*:0]u16 = null,
+    desktop: ?[*:0]u16 = null,
+    title: ?[*:0]u16 = null,
+    x: win.DWORD = 0,
+    y: win.DWORD = 0,
+    x_size: win.DWORD = 0,
+    y_size: win.DWORD = 0,
+    x_chars: win.DWORD = 0,
+    y_chars: win.DWORD = 0,
+    fill_attribute: win.DWORD = 0,
+    flags: win.DWORD = 0,
+    show_window: u16 = 0,
+    reserved2_len: u16 = 0,
+    reserved2: ?*u8 = null,
+    stdin: ?win.HANDLE = null,
+    stdout: ?win.HANDLE = null,
+    stderr: ?win.HANDLE = null,
+    attributes: ?*anyopaque = null,
 };
-const JobExtendedLimit = extern struct {
-    basic: JobBasicLimit = .{},
-    io: [6]u64 = @splat(0),
-    process_memory_limit: usize = 0,
-    job_memory_limit: usize = 0,
-    peak_process_memory: usize = 0,
-    peak_job_memory: usize = 0,
-};
+const ProcessInformation = extern struct { process: win.HANDLE, thread: win.HANDLE, pid: win.DWORD, tid: win.DWORD };
 
-/// 进程组（作业对象）：加进来的进程和它以后起的子进程，在 `close` 时（或本进程退出时）一起结束
-pub const ProcessGroup = struct {
-    job: win.HANDLE,
+/// 常驻进程：起在自己的进程组里、脱离调用方的作业对象（作业不让脱离时不脱离，只是会跟着调用方结束），
+/// 没有窗口，标准输入是 NUL、标准输出和错误写进一个日志文件（新建，原来的清空）。只继承这两个句柄
+/// （PROC_THREAD_ATTRIBUTE_HANDLE_LIST）：调用方别的可继承句柄（子进程的管道）不会被它持有、让对面读不到结尾。
+/// 返回进程号。
+pub fn spawnDaemon(gpa: std.mem.Allocator, argv: []const []const u8, log_path: []const u8) error{ OutOfMemory, InvalidUtf8, SpawnFailed }!u32 {
+    const cmd = try commandLine(gpa, argv);
+    defer gpa.free(cmd);
+    const w_log = std.unicode.wtf8ToWtf16LeAllocZ(gpa, log_path) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidWtf8 => error.InvalidUtf8,
+    };
+    defer gpa.free(w_log);
+    const sa: SecurityAttributes = .{};
+    const generic_read: win.DWORD = 0x80000000;
+    const generic_write: win.DWORD = 0x40000000;
+    const share_all: win.DWORD = 0x7; // 读、写、删：宿主要边写边读
+    const log = CreateFileW(w_log, generic_write, share_all, &sa, 2, 0x80, null); // CREATE_ALWAYS、FILE_ATTRIBUTE_NORMAL
+    if (log == win.INVALID_HANDLE_VALUE) return error.SpawnFailed;
+    defer _ = win.CloseHandle(log);
+    const nul = CreateFileW(std.unicode.utf8ToUtf16LeStringLiteral("NUL"), generic_read, share_all, &sa, 3, 0, null); // OPEN_EXISTING
+    if (nul == win.INVALID_HANDLE_VALUE) return error.SpawnFailed;
+    defer _ = win.CloseHandle(nul);
 
-    pub fn create() error{SystemResources}!ProcessGroup {
-        const job = CreateJobObjectW(null, null) orelse return error.SystemResources;
-        const info: JobExtendedLimit = .{ .basic = .{ .limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } };
-        if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, @sizeOf(JobExtendedLimit)) == 0) {
-            _ = win.CloseHandle(job);
-            return error.SystemResources;
+    const handles = [_]win.HANDLE{ nul, log };
+    var list_size: usize = 0;
+    _ = InitializeProcThreadAttributeList(null, 1, 0, &list_size);
+    const list_mem = try gpa.alignedAlloc(u8, .of(usize), list_size);
+    defer gpa.free(list_mem);
+    const list: *anyopaque = list_mem.ptr;
+    if (InitializeProcThreadAttributeList(list, 1, 0, &list_size) == 0) return error.SpawnFailed;
+    defer DeleteProcThreadAttributeList(list);
+    const handle_list_attribute: usize = 0x20002;
+    if (UpdateProcThreadAttribute(list, 0, handle_list_attribute, &handles, @sizeOf(@TypeOf(handles)), null, null) == 0) return error.SpawnFailed;
+
+    const si: StartupInfoEx = .{ .flags = 0x100, .stdin = nul, .stdout = log, .stderr = log, .attributes = list }; // STARTF_USESTDHANDLES
+    var pi: ProcessInformation = undefined;
+    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT，先试 CREATE_BREAKAWAY_FROM_JOB
+    const base: win.DWORD = 0x08000000 | 0x200 | 0x00080000;
+    if (CreateProcessW(null, cmd, null, null, 1, base | 0x01000000, null, null, &si, &pi) == 0 and
+        CreateProcessW(null, cmd, null, null, 1, base, null, null, &si, &pi) == 0) return error.SpawnFailed;
+    _ = win.CloseHandle(pi.thread);
+    _ = win.CloseHandle(pi.process);
+    return pi.pid;
+}
+
+/// 这个进程号的进程还在跑、且程序文件名是 image_name（不分大小写；防进程号被重用）
+pub fn processRunning(pid: u32, image_name: []const u8) bool {
+    const h = OpenProcess(0x1000, 0, pid) orelse return false; // PROCESS_QUERY_LIMITED_INFORMATION
+    defer _ = win.CloseHandle(h);
+    var code: win.DWORD = 0;
+    if (GetExitCodeProcess(h, &code) == 0 or code != 259) return false; // STILL_ACTIVE
+    var buf: [1024]u16 = undefined;
+    var len: win.DWORD = buf.len;
+    if (QueryFullProcessImageNameW(h, 0, &buf, &len) == 0) return false;
+    var name_buf: [2048]u8 = undefined;
+    const full = name_buf[0..std.unicode.wtf16LeToWtf8(&name_buf, buf[0..len])];
+    return std.ascii.eqlIgnoreCase(std.Io.Dir.path.basename(full), image_name);
+}
+
+/// 结束进程和它的全部子进程（taskkill /T /F；常驻的 zig build 下面还有构建器和编译器进程）
+pub fn killProcessTree(gpa: std.mem.Allocator, io: std.Io, pid: u32) void {
+    var buf: [16]u8 = undefined;
+    const s = std.mem.print(&buf, "{d}", .{pid}) catch return;
+    const r = std.process.run(gpa, io, .{ .argv = &.{ "taskkill", "/PID", s, "/T", "/F" } }) catch return;
+    gpa.free(r.stdout);
+    gpa.free(r.stderr);
+}
+
+/// Windows 的命令行（按 CommandLineToArgvW / MSVC 的规则加引号和转义），UTF-16、带 0 结尾
+fn commandLine(gpa: std.mem.Allocator, argv: []const []const u8) error{ OutOfMemory, InvalidUtf8 }![:0]u16 {
+    var s: std.ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    for (argv, 0..) |arg, i| {
+        if (i > 0) try s.append(gpa, ' ');
+        const quote = arg.len == 0 or std.mem.findAny(u8, arg, " \t\"") != null;
+        if (!quote) {
+            try s.appendSlice(gpa, arg);
+            continue;
         }
-        return .{ .job = job };
+        try s.append(gpa, '"');
+        var backslashes: usize = 0;
+        for (arg) |c| {
+            if (c == '\\') {
+                backslashes += 1;
+                continue;
+            }
+            // 引号前的反斜杠加倍，引号本身转义
+            try s.appendNTimes(gpa, '\\', if (c == '"') backslashes * 2 + 1 else backslashes);
+            backslashes = 0;
+            try s.append(gpa, c);
+        }
+        // 结尾的引号前的反斜杠也要加倍
+        try s.appendNTimes(gpa, '\\', backslashes * 2);
+        try s.append(gpa, '"');
     }
+    return std.unicode.wtf8ToWtf16LeAllocZ(gpa, s.items) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidWtf8 => error.InvalidUtf8,
+    };
+}
 
-    /// 加一个进程（`std.process.Child.id`，Windows 上是进程句柄）
-    pub fn add(g: ProcessGroup, process: *anyopaque) error{SystemResources}!void {
-        if (AssignProcessToJobObject(g.job, @ptrCast(process)) == 0) return error.SystemResources;
+test "常驻进程的命令行：空格和引号加引号、引号前的反斜杠加倍，普通的原样" {
+    const t = std.testing;
+    const w = try commandLine(t.allocator, &.{ "C:\\zig\\zig.exe", "build", "a b", "x\"y", "C:\\dir with space\\", "" });
+    defer t.allocator.free(w);
+    const back = try std.unicode.wtf16LeToWtf8Alloc(t.allocator, w);
+    defer t.allocator.free(back);
+    try t.expectEqualStrings("C:\\zig\\zig.exe build \"a b\" \"x\\\"y\" \"C:\\dir with space\\\\\" \"\"", back);
+}
+
+test "常驻进程：起一个 cmd 写日志、查得到它在跑、结束后查不到" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(t.io, ".", t.allocator);
+    defer t.allocator.free(dir);
+    const log = try std.Io.Dir.path.join(t.allocator, &.{ dir, "d.log" });
+    defer t.allocator.free(log);
+    // ping 等几秒：够查到它在跑
+    const pid = try spawnDaemon(t.allocator, &.{ "cmd.exe", "/c", "echo hello daemon & ping -n 30 127.0.0.1 >NUL" }, log);
+    var tries: u32 = 0;
+    while (tries < 100) : (tries += 1) {
+        const text = std.Io.Dir.cwd().readFileAlloc(t.io, log, t.allocator, .limited(4096)) catch "";
+        defer if (text.len > 0) t.allocator.free(text);
+        if (std.mem.find(u8, text, "hello daemon") != null) break;
+        try t.io.sleep(.fromMilliseconds(20), .awake);
     }
-
-    /// 结束组里所有进程
-    pub fn close(g: ProcessGroup) void {
-        _ = win.CloseHandle(g.job);
-    }
-};
-
-test "进程组：作业对象的扩展限制结构是 144 字节（x64）" {
-    try std.testing.expectEqual(144, @sizeOf(JobExtendedLimit));
+    try t.expect(tries < 100);
+    try t.expect(processRunning(pid, "cmd.exe"));
+    try t.expect(!processRunning(pid, "zig.exe"));
+    killProcessTree(t.allocator, t.io, pid);
+    tries = 0;
+    while (processRunning(pid, "cmd.exe") and tries < 100) : (tries += 1) try t.io.sleep(.fromMilliseconds(20), .awake);
+    try t.expect(!processRunning(pid, "cmd.exe"));
 }

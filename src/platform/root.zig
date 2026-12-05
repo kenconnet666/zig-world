@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "ProcessGroup", "copyFile" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "processRunning", "killProcessTree", "copyFile" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "requestOpenPaths", "setDropEffect" }) |name| {
@@ -47,8 +47,11 @@ pub const FileWatcher = impl.FileWatcher;
 pub const systemFonts: fn (std.mem.Allocator) error{OutOfMemory}!FontList = impl.systemFonts;
 /// 动态库（热重载的插件）：`open(gpa, path)`、`lookup(T, name)`；没有 close，旧库不卸
 pub const DynLib = impl.DynLib;
-/// 进程组：`create()`、`add(进程句柄)`、`close()` 时组里的进程（连同它们的子进程）一起结束
-pub const ProcessGroup = impl.ProcessGroup;
+/// 常驻进程（热重载的后台构建，跨程序重启活着）：`spawnDaemon(gpa, argv, 日志路径)` 起在自己的进程组里、输出写日志，
+/// 返回进程号；`processRunning(pid, 程序文件名)`；`killProcessTree(gpa, io, pid)` 连同子进程结束
+pub const spawnDaemon = impl.spawnDaemon;
+pub const processRunning = impl.processRunning;
+pub const killProcessTree = impl.killProcessTree;
 /// 复制文件（系统的快速复制；`std.Io.Dir.copyFile` 在 Windows 上很慢）
 pub const copyFile = impl.copyFile;
 pub const keys = @import("keys.zig");

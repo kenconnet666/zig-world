@@ -13,7 +13,6 @@ pub const Descriptor = plugin.Descriptor;
 pub const Host = plugin.Host;
 pub const LoadError = plugin.LoadError;
 pub const BuildWatch = watch.BuildWatch;
-pub const watch_cache_dir = watch.cache_dir;
 
 /// 宿主的热重载会话：后台构建 + 装插件。每帧先 `poll` 再 `update`
 pub fn Reloader(comptime Ctx: type) type {
@@ -24,22 +23,50 @@ pub fn Reloader(comptime Ctx: type) type {
         banner: std.ArrayList(u8) = .empty,
         /// 最近一次换库：从发现编好到换完的耗时（纳秒）
         last_swap_ns: u64 = 0,
+        /// 记下上次编好的插件路径的文件（`<copy_dir>/last.txt`）；启动后第一次 poll 先装它（见 `warmStart`）
+        last_file: []u8,
+        warm_tried: bool = false,
 
         const Self = @This();
 
-        pub fn start(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8, copy_dir: []const u8) !Self {
-            return .{ .host = .init(gpa, io, copy_dir), .build = try BuildWatch.start(gpa, io, argv) };
+        /// argv 是后台构建的命令（见 watch.zig）；dir 是这个程序的状态目录（后台构建的缓存和日志、DLL 的副本、last.txt）
+        pub fn start(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8, dir: []const u8) !Self {
+            const last_file = try std.Io.Dir.path.join(gpa, &.{ dir, "last.txt" });
+            errdefer gpa.free(last_file);
+            return .{ .host = .init(gpa, io, dir), .build = try BuildWatch.start(gpa, io, argv, dir), .last_file = last_file };
         }
 
         pub fn stop(r: *Self, ctx: *Ctx) void {
             r.build.stop();
             r.host.deinit(ctx);
             r.banner.deinit(r.host.gpa);
+            r.host.gpa.free(r.last_file);
+        }
+
+        /// 启动时先装上次编好的插件：Zig 0.17 的增量编译结果只在常驻编译器的内存里，新起的 `--watch -fincremental`
+        /// 源码没改也要从头编一遍（IDE 的插件 100～150 秒）。上次的 DLL 就是没改的代码的结果，先用它，
+        /// 后台那遍只是把编译器的增量状态建起来，编完按平常换一次库（保证用的是最新代码）。
+        /// 文件没了、和宿主的接口对不上（上下文的形状变了）就照旧等后台编完
+        fn warmStart(r: *Self, ctx: *Ctx) bool {
+            var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const text = std.Io.Dir.cwd().readFile(r.host.io, r.last_file, &buf) catch return false;
+            const path = std.mem.trim(u8, text, " \r\n");
+            if (path.len == 0) return false;
+            const loaded = r.host.load(path, ctx) catch |err| {
+                std.log.info("hot reload: last plugin {s} not usable ({t}), waiting for the build", .{ path, err });
+                return false;
+            };
+            if (loaded) std.log.info("hot reload: loaded the last plugin {s} while the build warms up", .{path});
+            return loaded;
         }
 
         /// 看后台构建有没有新结果：编好了就换库，编译失败就出横幅（旧代码继续跑）。换了库返回 true。
         /// 要在插件这一帧还没建节点时调（换库会清掉指着旧插件的节点和缓存）
         pub fn poll(r: *Self, ctx: *Ctx) bool {
+            if (!r.warm_tried) {
+                r.warm_tried = true;
+                if (r.warmStart(ctx)) return true;
+            }
             const e = r.build.poll() orelse return false;
             switch (e) {
                 .ready => |path| {
@@ -52,6 +79,7 @@ pub fn Reloader(comptime Ctx: type) type {
                         return false;
                     };
                     r.banner.clearRetainingCapacity();
+                    std.Io.Dir.cwd().writeFile(r.host.io, .{ .sub_path = r.last_file, .data = path }) catch {};
                     if (!swapped) return false;
                     r.last_swap_ns = @intCast(t0.untilNow(r.host.io, .awake).nanoseconds);
                     return true;

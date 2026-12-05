@@ -11,7 +11,9 @@ pub const FileWatcher = @import("watch.zig").FileWatcher;
 pub const systemFonts = @import("fonts.zig").systemFonts;
 pub const lookupFamily = @import("fonts.zig").lookupFamily;
 pub const DynLib = @import("process.zig").DynLib;
-pub const ProcessGroup = @import("process.zig").ProcessGroup;
+pub const spawnDaemon = @import("process.zig").spawnDaemon;
+pub const processRunning = @import("process.zig").processRunning;
+pub const killProcessTree = @import("process.zig").killProcessTree;
 pub const copyFile = @import("process.zig").copyFile;
 
 test {
