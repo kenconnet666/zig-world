@@ -69,6 +69,94 @@ pub fn invOrZero(delta: f64) f64 {
     return if (@abs(delta) <= tolerance) 0 else 1 / delta;
 }
 
+/// |a - b|²（标量也行）
+pub inline fn dist2(a: anytype, b: @TypeOf(a)) f64 {
+    const d = a - b;
+    return if (@typeInfo(@TypeOf(a)) == .vector) @reduce(.Add, d * d) else d * d;
+}
+
+// ─── 确定性哈希：细分、拟合时用它在区间里取「看起来随机」但可复现的检查点（truck-base hash.rs） ───
+
+fn mix64(x0: u64) u64 {
+    var x = x0;
+    x ^= x >> 30;
+    x *%= 0xbf58_476d_1ce4_e5b9;
+    x ^= x >> 27;
+    x *%= 0x94d0_49bb_1331_11eb;
+    return x ^ (x >> 31);
+}
+
+fn floatBits(v: f64) u64 {
+    if (v == 0) return 0;
+    if (std.math.isNan(v)) return 0x7ff8_0000_0000_0000;
+    return @bitCast(v);
+}
+
+fn hashValue(values: []const f64, channel: u64) f64 {
+    var state: u64 = 0x9e37_79b9_7f4a_7c15 ^ (channel *% 0xd1b5_4a32_d192_ed03);
+    for (values, 0..) |v, i| {
+        const lane = @as(u64, i) *% 0x9e37_79b9_7f4a_7c15;
+        state = mix64(state ^ mix64(floatBits(v) ^ lane));
+    }
+    return @as(f64, @floatFromInt(mix64(state) >> 11)) * (1.0 / @as(f64, @floatFromInt(@as(u64, 1) << 53)));
+}
+
+fn hashInput(gen: anytype) [if (@typeInfo(@TypeOf(gen)) == .vector) @typeInfo(@TypeOf(gen)).vector.len else 1]f64 {
+    return if (@typeInfo(@TypeOf(gen)) == .vector) gen else .{gen};
+}
+
+/// 点（或标量）→ [0, 1) 的确定性伪随机数
+pub fn hash1(gen: anytype) f64 {
+    const a = hashInput(gen);
+    return hashValue(&a, 0);
+}
+
+pub fn hash2(gen: anytype) [2]f64 {
+    const a = hashInput(gen);
+    return .{ hashValue(&a, 0), hashValue(&a, 1) };
+}
+
+/// 由点确定的一个单位向量（球面上均匀）
+pub fn takeOneUnit(gen: anytype) @Vector(3, f64) {
+    const u = hash2(gen);
+    const theta = 2 * std.math.pi * u[0];
+    const z = 2 * u[1] - 1;
+    const r = @sqrt(1 - z * z);
+    return .{ r * @cos(theta), r * @sin(theta), z };
+}
+
+// ─── 稠密线性方程组（插值、最小二乘） ───
+
+/// 解 A x = b：A 是 n×n 行主序（会被改写），b 的元素是向量（每个分量一组右端，一次消元全解），结果写回 b。
+/// 部分主元（truck 的高斯消元不选主元，对角为 0 就失败；自己定的：选主元更稳）。奇异时返回 false
+pub fn gaussSolve(comptime P: type, n: usize, a: []f64, b: []P) bool {
+    for (0..n) |col| {
+        var piv = col;
+        for (col + 1..n) |r| if (@abs(a[r * n + col]) > @abs(a[piv * n + col])) {
+            piv = r;
+        };
+        if (@abs(a[piv * n + col]) < 1e-300) return false;
+        if (piv != col) {
+            for (0..n) |c| std.mem.swap(f64, &a[col * n + c], &a[piv * n + c]);
+            std.mem.swap(P, &b[col], &b[piv]);
+        }
+        for (col + 1..n) |r| {
+            const f = a[r * n + col] / a[col * n + col];
+            if (f == 0) continue;
+            for (col..n) |c| a[r * n + c] -= f * a[col * n + c];
+            b[r] -= mulS(b[col], f);
+        }
+    }
+    var i: usize = n;
+    while (i > 0) {
+        i -= 1;
+        var s = b[i];
+        for (i + 1..n) |c| s -= mulS(b[c], a[i * n + c]);
+        b[i] = divS(s, a[i * n + i]);
+    }
+    return true;
+}
+
 // ─── 参数范围 ───
 
 /// 参数范围 `[起, 止]`，无界的一端是 ±inf

@@ -2,6 +2,9 @@
 pub const base = @import("base.zig");
 pub const knot = @import("knot.zig");
 pub const KnotVec = knot.KnotVec;
+pub const algo = @import("algo.zig");
+pub const bspline_curve = @import("bspline_curve.zig");
+pub const BSplineCurve = bspline_curve.BSplineCurve;
 pub const Error = knot.Error;
 pub const tolerance = base.tolerance;
 pub const near = base.near;
@@ -10,4 +13,6 @@ pub const near2 = base.near2;
 test {
     _ = base;
     _ = knot;
+    _ = algo;
+    _ = bspline_curve;
 }
