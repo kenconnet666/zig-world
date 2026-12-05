@@ -184,7 +184,8 @@ pub const ProblemSource = struct {
 
 pub const ProblemQuery = struct { a: std.mem.Allocator, out: *std.ArrayList(Problem) };
 
-/// 项目树里“外部库”下的一项（语言插件登记，同 IDEA 的 External Libraries）：path 是绝对路径的目录，字串要活得比登记久
+/// 项目树里“外部库”下的一项（语言插件登记，同 IDEA 的 External Libraries）：path 是绝对路径的目录，
+/// 字串要活到插件的 deinit（之后内核撤登记只看登记时记下的散列，不再读它们）
 pub const LibraryRoot = struct {
     id: []const u8,
     /// 树里显示的名字（“Zig 标准库”、依赖包的名字）
@@ -238,6 +239,9 @@ pub const Registry = struct {
     ticks: std.ArrayList(Tick) = .empty,
     problem_sources: std.ArrayList(ProblemSource) = .empty,
     library_roots: std.ArrayList(LibraryRoot) = .empty,
+    /// 每类登记里各项 id 的散列（和上面的列表一一对应）。作用域关闭时按它撤，不再读各项的 id：
+    /// 内核先调插件的 deinit、再撤它的登记，id 是插件自己分配的字串时（zig 插件的库根目录）那时已经释放了
+    keys: [@typeInfo(Kind).@"enum".field_names.len]std.ArrayList(u64) = @splat(.empty),
     /// 登记变了就加一（外壳缓存的东西按它失效）
     revision: u64 = 0,
     /// 插件要打开的文件（资源管理器点了一个文件）：宿主每帧取走、读文件、交给 Shell.open（插件和外壳都不碰文件系统）
@@ -281,6 +285,7 @@ pub const Registry = struct {
         r.ticks.deinit(r.gpa);
         r.problem_sources.deinit(r.gpa);
         r.library_roots.deinit(r.gpa);
+        for (&r.keys) |*k| k.deinit(r.gpa);
     }
 
     /// 各来源现在知道的问题（用 a 分配，这一帧里有效）
@@ -326,20 +331,25 @@ pub const Registry = struct {
     fn add(r: *Registry, comptime k: Kind, scope: *Scope, item: anytype) !void {
         const list = r.listOf(k);
         for (list.items) |x| if (std.mem.eql(u8, idOf(x), idOf(item))) return error.DuplicateContribution;
+        const key = hashId(idOf(item));
+        const keys = &r.keys[@intFromEnum(k)];
+        try keys.ensureUnusedCapacity(r.gpa, 1);
         try list.append(r.gpa, item);
         errdefer _ = list.pop();
-        try scope.effectArg("ide contribution", r, .{ @intFromEnum(k), hashId(idOf(item)) }, removeArg);
+        keys.appendAssumeCapacity(key);
+        errdefer _ = keys.pop();
+        try scope.effectArg("ide contribution", r, .{ @intFromEnum(k), key }, removeArg);
         r.revision +%= 1;
     }
 
     fn removeArg(r: *Registry, arg: [2]u64) void {
         switch (@as(Kind, @enumFromInt(arg[0]))) {
             inline else => |k| {
-                const list = r.listOf(k);
-                for (list.items, 0..) |x, i| if (hashId(idOf(x)) == arg[1]) {
-                    _ = list.orderedRemove(i);
-                    break;
-                };
+                const keys = &r.keys[@intFromEnum(k)];
+                if (std.mem.findScalar(u64, keys.items, arg[1])) |i| {
+                    _ = r.listOf(k).orderedRemove(i);
+                    _ = keys.orderedRemove(i);
+                }
             },
         }
         r.revision +%= 1;
@@ -456,3 +466,24 @@ pub const Plugin = struct {
         self.deinit();
     }
 };
+
+test "登记：插件在 deinit 里先释放了 id 字串，作用域关闭时照样撤干净、别的登记不动" {
+    const t = std.testing;
+    var reg: Registry = .init(t.allocator);
+    defer reg.deinit();
+    var keep: Scope = .init(t.allocator, "keep");
+    defer keep.deinit();
+    try reg.addLibraryRoot(&keep, .{ .id = "keep.lib", .title = "keep", .path = "C:/keep" });
+    var scope: Scope = .init(t.allocator, "zig");
+    defer scope.deinit();
+    for ([_][]const u8{ "std", "compiler_rt" }) |name| {
+        const id = try t.allocator.print("zig.lib.{s}", .{name});
+        defer t.allocator.free(id);
+        try reg.addLibraryRoot(&scope, .{ .id = id, .title = name, .path = "C:/zig/lib" });
+    }
+    // 到这里 id 已经释放（调试分配器把内容改成了 0xAA），和插件 deinit 之后的情况一样
+    scope.close();
+    try t.expectEqual(@as(usize, 1), reg.library_roots.items.len);
+    try t.expectEqualStrings("keep.lib", reg.library_roots.items[0].id);
+    try t.expectEqual(@as(usize, 1), reg.keys[@intFromEnum(Registry.Kind.library)].items.len);
+}
