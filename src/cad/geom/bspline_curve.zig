@@ -66,6 +66,10 @@ pub fn BSplineCurve(comptime P: type) type {
             return .{ .knot_vec = kv, .control_points = try c.control_points.clone(gpa) };
         }
 
+        pub fn knotVec(c: *const Self) *const KnotVec {
+            return &c.knot_vec;
+        }
+
         pub fn knotAt(c: *const Self, i: usize) f64 {
             return c.knot_vec.at(i);
         }
@@ -482,7 +486,9 @@ pub fn BSplineCurve(comptime P: type) type {
             c.* = result;
         }
 
-        fn subNearAsCurve(c: *const Self, other: *const Self, div_coef: usize, tol: f64) bool {
+        /// 作为曲线接近的通用判断：每个节点区间分成「次数 × div_coef」等份，各点经 project 映射后都在 tol 以内
+        ///（NURBS 用 project = 齐次坐标投影）
+        pub fn nearAsCurveWith(c: *const Self, other: *const Self, div_coef: usize, comptime project: anytype, tol: f64) bool {
             if (!c.knot_vec.sameRange(&other.knot_vec)) return false;
             const division = @max(c.degree(), other.degree()) * div_coef;
             const kv = c.knot_vec.items();
@@ -491,19 +497,23 @@ pub fn BSplineCurve(comptime P: type) type {
                 if (base.soSmall(delta)) continue;
                 for (0..division) |j| {
                     const t = kv[i] + delta * @as(f64, @floatFromInt(j)) / @as(f64, @floatFromInt(division));
-                    if (!base.nearTol(c.subs(t), other.subs(t), tol)) return false;
+                    if (!base.nearTol(project(c.subs(t)), project(other.subs(t)), tol)) return false;
                 }
             }
             return true;
         }
 
+        fn identity(p: P) P {
+            return p;
+        }
+
         /// 作为曲线接近：每个节点区间分成「次数」等份，各点都在 tolerance 以内
         pub fn nearAsCurve(c: *const Self, other: *const Self) bool {
-            return c.subNearAsCurve(other, 1, base.tolerance);
+            return c.nearAsCurveWith(other, 1, identity, base.tolerance);
         }
 
         pub fn near2AsCurve(c: *const Self, other: *const Self) bool {
-            return c.subNearAsCurve(other, 1, base.tolerance2);
+            return c.nearAsCurveWith(other, 1, identity, base.tolerance2);
         }
 
         /// 在 t 处切开：自己留下前一段，返回后一段

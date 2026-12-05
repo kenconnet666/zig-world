@@ -191,6 +191,35 @@ pub fn searchIntersectionParameter(surface: anytype, hint0: [2]f64, curve: anyty
     return .{ .{ r[0], r[1] }, r[2] };
 }
 
+/// 判断曲线是否在曲面上时牛顿法的次数（truck 的 INCLUDE_CURVE_TRIALS）
+pub const include_curve_trials = 100;
+
+/// 样条曲线是否整条落在有界曲面上：每个节点区间取 6 × 次数个点，逐点接力搜参数，点要在曲面上且参数不出范围。
+/// curve 要有 `knotVec()`、`degree()`、`subs(t)`（B 样条和 NURBS 曲线都有）
+pub fn surfaceIncludesCurve(gpa: Allocator, surface: anytype, curve: anytype) Allocator.Error!bool {
+    const kvec = curve.knotVec();
+    const r = base.surfaceRange(surface);
+    const p0 = curve.subs(kvec.first());
+    var hint = presearch2(surface, p0, r, presearch_division);
+    hint = searchParameter2(surface, p0, hint, include_curve_trials) orelse return false;
+    const deg = curve.degree() * 6;
+    const sm = try kvec.toSingleMulti(gpa);
+    defer gpa.free(sm.knots);
+    defer gpa.free(sm.mults);
+    const ks = sm.knots;
+    const tol = base.tolerance;
+    for (1..ks.len) |i| for (1..deg + 1) |j| {
+        const p = @as(f64, @floatFromInt(j)) / @as(f64, @floatFromInt(deg));
+        const t = ks[i - 1] * (1 - p) + ks[i] * p;
+        const q = curve.subs(t);
+        hint = searchParameter2(surface, q, hint, include_curve_trials) orelse return false;
+        if (!base.near(surface.subs(hint[0], hint[1]), q) or
+            hint[0] < r[0][0] - tol or hint[0] > r[0][1] + tol or
+            hint[1] < r[1][0] - tol or hint[1] > r[1][1] + tol) return false;
+    };
+    return true;
+}
+
 /// 曲面参数域的细分线（u 方向和 v 方向各一组，调用方 deinit）
 pub const Division2 = struct {
     u: std.ArrayList(f64) = .empty,

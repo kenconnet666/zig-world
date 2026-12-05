@@ -16,9 +16,6 @@ const BSplineCurve = @import("bspline_curve.zig").BSplineCurve;
 const mulS = base.mulS;
 const divS = base.divS;
 
-/// 判断曲线是否在曲面上时牛顿法的次数（truck 的 INCLUDE_CURVE_TRIALS）
-pub const include_curve_trials = 100;
-
 pub fn BSplineSurface(comptime P: type) type {
     return struct {
         const Self = @This();
@@ -649,10 +646,11 @@ pub fn BSplineSurface(comptime P: type) type {
             return res;
         }
 
-        fn subNearAsSurface(s: *const Self, other: *const Self, tol: f64) bool {
+        /// 作为曲面接近的通用判断（同曲线的 nearAsCurveWith）
+        pub fn nearAsSurfaceWith(s: *const Self, other: *const Self, div_coef: usize, comptime project: anytype, tol: f64) bool {
             if (!s.knot_vecs[0].sameRange(&other.knot_vecs[0]) or !s.knot_vecs[1].sameRange(&other.knot_vecs[1])) return false;
-            const d0 = @max(s.udegree(), other.udegree());
-            const d1 = @max(s.vdegree(), other.vdegree());
+            const d0 = @max(s.udegree(), other.udegree()) * div_coef;
+            const d1 = @max(s.vdegree(), other.vdegree()) * div_coef;
             const ku = s.knot_vecs[0].items();
             const kv = s.knot_vecs[1].items();
             for (1..ku.len) |a| {
@@ -665,7 +663,7 @@ pub fn BSplineSurface(comptime P: type) type {
                         if (base.soSmall(dv)) continue;
                         for (0..d1) |d| {
                             const v = kv[c - 1] + dv * @as(f64, @floatFromInt(d)) / @as(f64, @floatFromInt(d1));
-                            if (!base.nearTol(s.subs(u, v), other.subs(u, v), tol)) return false;
+                            if (!base.nearTol(project(s.subs(u, v)), project(other.subs(u, v)), tol)) return false;
                         }
                     }
                 }
@@ -673,12 +671,16 @@ pub fn BSplineSurface(comptime P: type) type {
             return true;
         }
 
+        fn identity(p: P) P {
+            return p;
+        }
+
         pub fn nearAsSurface(s: *const Self, other: *const Self) bool {
-            return s.subNearAsSurface(other, base.tolerance);
+            return s.nearAsSurfaceWith(other, 1, identity, base.tolerance);
         }
 
         pub fn near2AsSurface(s: *const Self, other: *const Self) bool {
-            return s.subNearAsSurface(other, base.tolerance2);
+            return s.nearAsSurfaceWith(other, 1, identity, base.tolerance2);
         }
 
         pub fn roughBoundingBox(s: *const Self) [2]P {
@@ -709,28 +711,9 @@ pub fn BSplineSurface(comptime P: type) type {
             return algo.parameterDivision2(gpa, s, r, tol);
         }
 
-        /// 曲线是否整条落在曲面上（每个节点区间取 6 × 次数个点，逐点接力搜参数）。curve 是任何有 knot_vec / degree / subs 的曲线
+        /// 曲线（B 样条 / NURBS）是否整条落在曲面上
         pub fn includes(s: *const Self, gpa: Allocator, curve: anytype) Allocator.Error!bool {
-            const p0 = curve.subs(curve.knot_vec.first());
-            var hint = algo.presearch2(s, p0, s.range(), algo.presearch_division);
-            hint = algo.searchParameter2(s, p0, hint, include_curve_trials) orelse return false;
-            const ku = &s.knot_vecs[0];
-            const kv = &s.knot_vecs[1];
-            const deg = curve.degree() * 6;
-            const sm = try curve.knot_vec.toSingleMulti(gpa);
-            defer gpa.free(sm.knots);
-            defer gpa.free(sm.mults);
-            const ks = sm.knots;
-            for (1..ks.len) |i| for (1..deg + 1) |j| {
-                const p = @as(f64, @floatFromInt(j)) / @as(f64, @floatFromInt(deg));
-                const t = ks[i - 1] * (1 - p) + ks[i] * p;
-                const q = curve.subs(t);
-                hint = algo.searchParameter2(s, q, hint, include_curve_trials) orelse return false;
-                if (!base.near(s.subs(hint[0], hint[1]), q) or
-                    hint[0] < ku.first() - base.tolerance or hint[0] - ku.first() > ku.rangeLength() + base.tolerance or
-                    hint[1] < kv.first() - base.tolerance or hint[1] - kv.first() > kv.rangeLength() + base.tolerance) return false;
-            };
-            return true;
+            return algo.surfaceIncludesCurve(gpa, s, curve);
         }
     };
 }
