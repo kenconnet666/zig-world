@@ -23,6 +23,11 @@ const builtin_commands = [_]kit.Command{
     .{ .id = "workbench.hide_tool_windows", .label = "隐藏所有工具窗口", .icon = &kit.lucide.panel_bottom, .hotkey = .parse("Ctrl+Shift+F12"), .group = "窗口", .in_inputs = true },
     .{ .id = "workbench.save", .label = "保存", .icon = &kit.lucide.save, .hotkey = .parse("Ctrl+S"), .group = "文件", .in_inputs = true },
     .{ .id = "workbench.close_editor", .label = "关闭标签页", .icon = &kit.lucide.x, .hotkey = .parse("Ctrl+F4"), .group = "窗口", .in_inputs = true },
+    // 导航（同 IDEA 的 Windows 默认键位）：后退 / 前进是 Ctrl+Alt+← / →（方向键不进快捷键表，外壳从编辑键里认）
+    .{ .id = "workbench.recent", .label = "最近的文件", .icon = &kit.lucide.clock, .hotkey = .parse("Ctrl+E"), .group = "视图", .in_inputs = true },
+    .{ .id = "workbench.goto_line", .label = "转到行:列…", .icon = &kit.lucide.corner_down_right, .hotkey = .parse("Ctrl+G"), .group = "导航", .in_inputs = true },
+    .{ .id = "workbench.back", .label = "后退（Ctrl+Alt+←）", .icon = &kit.lucide.arrow_left, .group = "导航", .in_inputs = true },
+    .{ .id = "workbench.forward", .label = "前进（Ctrl+Alt+→）", .icon = &kit.lucide.arrow_right, .group = "导航", .in_inputs = true },
     // IDEA 在“视图 | 快速切换方案”里换主题
     .{ .id = "workbench.theme", .label = "切换主题…", .icon = &kit.lucide.palette, .group = "视图", .in_inputs = true },
 };
@@ -61,6 +66,25 @@ pub const Shell = struct {
     theme_retired: ?*kit.LoadedTheme = null,
     /// 主题包的列表（第一次用到时读，名字在自己的 arena 里）
     theme_list: ?ThemeList = null,
+    /// 导航历史（IDEA 的后退 / 前进）：跳转（跳到定义、点问题、切标签……）之前的位置进 nav_back
+    nav_back: std.ArrayList(Spot) = .empty,
+    nav_forward: std.ArrayList(Spot) = .empty,
+    /// 上一帧光标在哪（当前文档和行列）
+    here: ?Spot = null,
+    /// 这次跳转是后退 / 前进自己发起的：不再记进历史
+    navigating: bool = false,
+    /// 最近看过的文件（新的在前，Ctrl+E）
+    recent: std.ArrayList([]u8) = .empty,
+    /// 跳转框（插件的 Registry.pickPlace、最近的文件）：开着时的标题和项（内容在登记表的 pick_arena 里）
+    place_open: bool = false,
+    place: ?reg_mod.PlacePick = null,
+    /// 转到行（Ctrl+G）：对话框开着、填的“行[:列]”
+    goto_open: bool = false,
+    goto_text: std.ArrayList(u8) = .empty,
+
+    pub const Spot = struct { path: []u8, line: u32, column: u32 };
+    const recent_max = 30;
+    const nav_max = 100;
 
     const ThemeList = struct { arena: std.heap.ArenaAllocator, entries: []const jetbrains_theme.Entry };
 
@@ -118,6 +142,70 @@ pub const Shell = struct {
         if (s.theme) |t| t.destroy();
         if (s.theme_retired) |t| t.destroy();
         if (s.theme_list) |*l| l.arena.deinit();
+        for ([_]*std.ArrayList(Spot){ &s.nav_back, &s.nav_forward }) |list| {
+            for (list.items) |sp| s.gpa.free(sp.path);
+            list.deinit(s.gpa);
+        }
+        if (s.here) |h| s.gpa.free(h.path);
+        for (s.recent.items) |p| s.gpa.free(p);
+        s.recent.deinit(s.gpa);
+        s.goto_text.deinit(s.gpa);
+    }
+
+    /// 后退 / 前进：从一边的历史取一个位置跳过去，现在的位置放进另一边
+    fn navigate(s: *Shell, reg: *Registry, back: bool) void {
+        const from = if (back) &s.nav_back else &s.nav_forward;
+        const to = if (back) &s.nav_forward else &s.nav_back;
+        const spot = from.pop() orelse return;
+        defer s.gpa.free(spot.path);
+        if (s.here) |h| if (s.gpa.dupe(u8, h.path)) |p| {
+            to.append(s.gpa, .{ .path = p, .line = h.line, .column = h.column }) catch s.gpa.free(p);
+        } else |_| {};
+        s.navigating = true;
+        reg.requestOpenAt(spot.path, .{ spot.line, spot.column });
+    }
+
+    /// 跳转之前：上一帧的位置记进后退历史（和最后一条一样就不记），前进的清掉
+    fn recordJump(s: *Shell) void {
+        const h = s.here orelse return;
+        if (s.nav_back.items.len > 0) {
+            const last = s.nav_back.items[s.nav_back.items.len - 1];
+            if (std.mem.eql(u8, last.path, h.path) and last.line == h.line) return;
+        }
+        if (s.nav_back.items.len >= nav_max) s.gpa.free(s.nav_back.orderedRemove(0).path);
+        const p = s.gpa.dupe(u8, h.path) catch return;
+        s.nav_back.append(s.gpa, .{ .path = p, .line = h.line, .column = h.column }) catch s.gpa.free(p);
+        for (s.nav_forward.items) |sp| s.gpa.free(sp.path);
+        s.nav_forward.clearRetainingCapacity();
+    }
+
+    /// 这一帧光标在哪；换了文件就记进最近的文件
+    fn setHere(s: *Shell, d: *const Document) void {
+        if (s.here) |*h| if (std.mem.eql(u8, h.path, d.path)) {
+            h.line = d.line;
+            h.column = d.column;
+            return;
+        };
+        const p = s.gpa.dupe(u8, d.path) catch return;
+        if (s.here) |h| s.gpa.free(h.path);
+        s.here = .{ .path = p, .line = d.line, .column = d.column };
+        for (s.recent.items, 0..) |r, i| if (std.mem.eql(u8, r, d.path)) {
+            s.gpa.free(s.recent.orderedRemove(i));
+            break;
+        };
+        if (s.recent.items.len >= recent_max) s.gpa.free(s.recent.pop().?);
+        const q = s.gpa.dupe(u8, d.path) catch return;
+        s.recent.insert(s.gpa, 0, q) catch s.gpa.free(q);
+    }
+
+    /// 最近的文件（Ctrl+E）：除了当前这个，新的在前，用跳转框列出来
+    fn showRecent(s: *Shell, reg: *Registry, a: std.mem.Allocator) void {
+        var places: std.ArrayList(reg_mod.Place) = .empty;
+        for (s.recent.items) |p| {
+            if (s.here) |h| if (std.mem.eql(u8, h.path, p)) continue;
+            places.append(a, .{ .label = std.Io.Dir.path.basename(p), .detail = std.Io.Dir.path.dirname(p) orelse "", .path = p }) catch return;
+        }
+        reg.pickPlace("最近的文件", places.items);
     }
 
     /// 已经开着就切过去（返回 true）；at 是要跳到的行列
@@ -218,6 +306,19 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     }
     if (cmds.ran("workbench.close_editor") and s.docs.items.len > 0) s.close(reg, s.active);
     if (cmds.ran("workbench.save") and s.docs.items.len > 0) s.save_request = s.active;
+    if (cmds.ran("workbench.recent")) s.showRecent(reg, a);
+    if (cmds.ran("workbench.goto_line") and s.docs.items.len > 0) {
+        s.goto_open = true;
+        s.goto_text.clearRetainingCapacity();
+    }
+    if (cmds.ran("workbench.back") or altArrow(g, .left)) s.navigate(reg, true);
+    if (cmds.ran("workbench.forward") or altArrow(g, .right)) s.navigate(reg, false);
+    // 插件要弹的跳转框
+    if (reg.pick) |p| {
+        reg.pick = null;
+        s.place = p;
+        s.place_open = true;
+    }
 
     const root = g.flex(.{ .layout = .{ .direction = .column, .width = .fill, .height = .fill, .min_height = .none } });
     defer root.end();
@@ -251,6 +352,52 @@ pub fn shell(g: *kit.Gui, reg: *Registry, s: *Shell) void {
     statusBar(g, reg);
     if (g.commandPalette(&s.palette, cmds.paletteOptions(), .{ .hotkey = .{}, .trigger = false, .label = "命令", .placeholder = "输入命令名" }).picked) |id| cmds.run(id);
     themePicker(g, s);
+    placePicker(g, reg, s);
+    gotoLine(g, s);
+}
+
+/// Ctrl+Alt+← / →（后退 / 前进）：方向键不进快捷键表，从这一帧的编辑键里认（代码编辑器带 Alt 时不按它移光标）
+fn altArrow(g: *kit.Gui, key: ui.text_edit.Key) bool {
+    const in = g.input();
+    if (!in.alt) return false;
+    for (in.edits) |p| if (p.key == key and p.word) return true;
+    return false;
+}
+
+/// 跳转框：插件给的位置（转到文件、文件结构、最近的文件）画成命令面板，边输边筛；选了打开并跳过去
+fn placePicker(g: *kit.Gui, reg: *Registry, s: *Shell) void {
+    const p = s.place orelse return;
+    if (!s.place_open) {
+        s.place = null;
+        return;
+    }
+    const opts = g.core.arena().alloc(kit.ListOption(usize), p.places.len) catch @panic("OOM");
+    for (p.places, opts, 0..) |pl, *o, i| o.* = .{
+        .value = i,
+        .label = pl.label,
+        .description = if (pl.detail.len > 0) pl.detail else null,
+        .icon = pl.icon orelse file_icon.of(std.Io.Dir.path.basename(pl.path)).vector,
+    };
+    if (g.commandPalette(&s.place_open, opts, .{ .hotkey = .{}, .trigger = false, .label = p.title, .placeholder = p.title }).picked) |i| {
+        const pl = p.places[i];
+        reg.requestOpenAt(pl.path, if (pl.line > 0) .{ pl.line, @max(pl.column, 1) } else null);
+    }
+}
+
+/// 转到行（Ctrl+G）：填“行”或“行:列”，确定后当前文档跳过去（同 IDEA 的 Go to Line/Column）
+fn gotoLine(g: *kit.Gui, s: *Shell) void {
+    if (!s.goto_open) return;
+    _ = g.core.key(0x6070_11E);
+    const dlg = g.dialog("转到行:列", &s.goto_open, .{ .size = .xs, .confirm = true, .confirm_text = "确定" }) orelse return;
+    defer dlg.end();
+    const current = if (s.docs.items.len > 0) s.docs.items[s.active] else return;
+    const f = g.textField("行:列", &s.goto_text, .{ .placeholder = g.core.fmt("{d}:{d}", .{ current.line, current.column }) });
+    if (!(dlg.confirmed or f.committed)) return;
+    var parts = std.mem.splitScalar(u8, std.mem.trim(u8, s.goto_text.items, " "), ':');
+    const line = std.fmt.parseInt(u32, parts.first(), 10) catch return;
+    const col = if (parts.next()) |c| std.fmt.parseInt(u32, c, 10) catch 1 else 1;
+    s.docs.items[s.active].goto = .{ @max(line, 1), @max(col, 1) };
+    s.goto_open = false;
 }
 
 const Drag = struct { edge: Edge, from_size: f32, from: f32 };
@@ -418,7 +565,14 @@ fn editorArea(g: *kit.Gui, reg: *Registry, s: *Shell) void {
         if (t.panel(s.active)) |p| {
             defer p.end();
             const d = &s.docs.items[s.active];
+            // 导航历史：换了文档或要跳到某处（跳到定义、点问题、转到行）就是一次跳转，跳之前的位置进后退历史
+            const jumped = if (s.here) |h| d.goto != null or !std.mem.eql(u8, h.path, d.path) else false;
+            if (jumped) {
+                if (!s.navigating) s.recordJump();
+                s.navigating = false;
+            }
             if (reg.editor(d.editor)) |e| e.draw(e.ctx, g, d) else _ = g.text("这个文档的编辑器已经卸载", .{ .tone = .muted });
+            s.setHere(d);
             if (d.saved_externally) {
                 d.saved_externally = false;
                 d.dirty = false;

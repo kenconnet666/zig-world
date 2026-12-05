@@ -139,6 +139,8 @@ fn editor(self: *State, g: *kit.Gui, doc: *ide.Document, d: *Doc) void {
     }
     if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);
     d.caret = r.state.edit.caret;
+    doc.line = @intCast(r.line);
+    doc.column = @intCast(r.column);
     d.hover_at = r.hover_at;
     if (r.changed) doc.dirty = true;
 }

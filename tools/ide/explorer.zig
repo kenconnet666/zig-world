@@ -22,6 +22,39 @@ pub const State = struct {
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     self.* = .{ .gpa = ctx.gpa(), .reg = ctx.get(ide.Registry) };
     try self.reg.addView(ctx.scope, .{ .id = "explorer", .title = "项目", .icon = &kit.lucide.folder, .hotkey = .parse("Alt+1"), .draw = .of(self, draw) });
+    try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "explorer.goto_file", .label = "转到文件…", .icon = &kit.lucide.file_search, .hotkey = .parse("Ctrl+Shift+N"), .group = "导航", .in_inputs = true }, .run = .of(self, gotoFile) });
+}
+
+/// 转到文件（同 IDEA 的 Ctrl+Shift+N）：列出工作目录里的文件（和项目树一样不列隐藏的和构建产物），
+/// 在跳转框里按文件名搜、下面一行是目录。自己定的：每次打开都重新走一遍（这个仓库几千个文件，几十毫秒），最多 20000 个
+fn gotoFile(self: *State, _: void) void {
+    var arena: std.heap.ArenaAllocator = .init(self.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var places: std.ArrayList(ide.Place) = .empty;
+    walk(a, ".", &places);
+    std.mem.sort(ide.Place, places.items, {}, struct {
+        fn f(_: void, x: ide.Place, y: ide.Place) bool {
+            return std.ascii.lessThanIgnoreCase(x.path, y.path);
+        }
+    }.f);
+    self.reg.pickPlace("转到文件", places.items);
+}
+
+fn walk(a: std.mem.Allocator, dir_path: []const u8, out: *std.ArrayList(ide.Place)) void {
+    var dir = std.Io.Dir.cwd().openDir(io(), dir_path, .{ .iterate = true }) catch return;
+    defer dir.close(io());
+    var it = dir.iterate();
+    while (it.next(io()) catch null) |e| {
+        if (out.items.len >= 20000) return;
+        if (skipped(e.name)) continue;
+        const full = if (std.mem.eql(u8, dir_path, ".")) a.dupe(u8, e.name) catch return else std.Io.Dir.path.join(a, &.{ dir_path, e.name }) catch return;
+        if (e.kind == .directory) {
+            walk(a, full, out);
+            continue;
+        }
+        out.append(a, .{ .label = std.Io.Dir.path.basename(full), .detail = std.Io.Dir.path.dirname(full) orelse "", .path = full }) catch return;
+    }
 }
 
 pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {

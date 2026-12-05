@@ -49,6 +49,18 @@ pub const Command = struct {
 
 pub const Location = enum { left, bottom };
 
+/// 跳转框里的一项（同 IDEA 的 Go to File / File Structure / Recent Files 里的一行）：选了打开 path、
+/// 跳到 line:column（都从 1 起；0 是不跳）。label 是按它搜的名字，detail 是下面一行小字（目录、类型）
+pub const Place = struct {
+    label: []const u8,
+    detail: []const u8 = "",
+    path: []const u8,
+    line: u32 = 0,
+    column: u32 = 0,
+    icon: ?*const ui.Vector = null,
+};
+pub const PlacePick = struct { title: []const u8, places: []const Place };
+
 pub const View = struct {
     id: []const u8,
     title: []const u8,
@@ -70,6 +82,9 @@ pub const Document = struct {
     saved_externally: bool = false,
     /// 打开时要跳到的位置（行、列，都从 1 起；跳到定义、点问题列表）：编辑器画的时候 takeGoto 取走
     goto: ?[2]u32 = null,
+    /// 光标所在的行、列（从 1 起）：编辑器每帧写，外壳记导航历史（后退 / 前进）用
+    line: u32 = 1,
+    column: u32 = 1,
     /// 外部库里的文件（Registry.inLibrary，跳到定义进了标准库 / 依赖）：编辑器只读，能选、复制、继续跳
     readonly: bool = false,
     /// 文件是 CRLF 换行的：编辑器里一律是 LF（同 IDEA：打开时换掉，存盘、交给 agent 时换回去），
@@ -233,6 +248,9 @@ pub const Registry = struct {
     reveal: ?[]const u8 = null,
     /// 版本控制（Git 插件 init 时设、deinit 时清）：编辑器向它要行号栏的改动标记
     vcs: ?Vcs = null,
+    /// 插件要弹的跳转框（pickPlace）：外壳取走、画成命令面板；内容在 pick_arena 里，下一次 pickPlace 前有效
+    pick: ?PlacePick = null,
+    pick_arena: ?std.heap.ArenaAllocator = null,
 
     pub const Vcs = struct {
         ctx: *anyopaque,
@@ -252,6 +270,7 @@ pub const Registry = struct {
     }
 
     pub fn deinit(r: *Registry) void {
+        if (r.pick_arena) |*a| a.deinit();
         for (r.open_requests.items) |p| r.gpa.free(p.path);
         r.open_requests.deinit(r.gpa);
         r.commands.deinit(r.gpa);
@@ -367,6 +386,24 @@ pub const Registry = struct {
             return a.print("{s}/{s}", .{ l.title, rel }) catch null;
         };
         return null;
+    }
+
+    /// 弹一个“选一个位置跳过去”的框（转到文件、文件结构、最近的文件）：外壳下一帧画，选了就 requestOpenAt。
+    /// 内容拷一份（调用方的字串不用活得比这次调用久）
+    pub fn pickPlace(r: *Registry, title: []const u8, places: []const Place) void {
+        if (r.pick_arena == null) r.pick_arena = .init(r.gpa);
+        _ = r.pick_arena.?.reset(.retain_capacity);
+        const a = r.pick_arena.?.allocator();
+        const copy = a.alloc(Place, places.len) catch return;
+        for (places, copy) |p, *c| c.* = .{
+            .label = a.dupe(u8, p.label) catch return,
+            .detail = a.dupe(u8, p.detail) catch return,
+            .path = a.dupe(u8, p.path) catch return,
+            .line = p.line,
+            .column = p.column,
+            .icon = p.icon,
+        };
+        r.pick = .{ .title = a.dupe(u8, title) catch return, .places = copy };
     }
 
     /// 要打开一个文件（路径拷一份）

@@ -161,6 +161,8 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.pending = null;
     }
     d.caret = r.state.edit.caret;
+    doc.line = @intCast(r.line);
+    doc.column = @intCast(r.column);
     if (doc.takeGoto()) |p| r.goTo(p[0], p[1]);
     if (r.changed) {
         doc.dirty = true;

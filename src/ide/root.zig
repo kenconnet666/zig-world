@@ -18,6 +18,8 @@ pub const ProblemQuery = registry.ProblemQuery;
 pub const LibraryRoot = registry.LibraryRoot;
 pub const Document = registry.Document;
 pub const lfOnly = registry.lfOnly;
+pub const Place = registry.Place;
+pub const PlacePick = registry.PlacePick;
 pub const OpenRequest = registry.OpenRequest;
 pub const Draw = registry.Draw;
 pub const Action = registry.Action;
@@ -67,6 +69,8 @@ const Fake = struct {
     }
     fn draw(_: *anyopaque, g: *kit.Gui, doc: *Document) void {
         const t: *Text = @ptrCast(@alignCast(doc.state));
+        // 同真的编辑器：取走要跳的位置、写下光标的行
+        if (doc.takeGoto()) |p| doc.line = p[0];
         _ = g.text(t.bytes, .{});
         if (g.button("改一下", .{}).clicked) doc.dirty = true;
     }
@@ -134,6 +138,85 @@ test "IDE 外壳：拖工具窗口的边改侧栏宽和底部窗口高" {
     try h.frame();
     try testing.expectApproxEqAbs(@as(f32, 120), d.shell.side_width, 0.5);
     try h.release();
+}
+
+test "IDE 外壳：导航历史（跳转前的位置进后退、Ctrl+Alt+← / →）、最近的文件、插件的跳转框、转到行" {
+    const gpa = testing.allocator;
+    var reg: Registry = .init(gpa);
+    defer reg.deinit();
+    var fake: Fake = .{};
+    var scope: Scope = .init(gpa, "fake");
+    defer scope.deinit();
+    try reg.addEditor(&scope, .{ .id = "text", .ctx = &fake, .open = Fake.open, .draw = Fake.draw, .close = Fake.close });
+    const D = struct {
+        reg: *Registry,
+        shell: Shell,
+        fn build(g: *kit.Gui, d: *@This()) void {
+            // 宿主的活：打开插件要的文件（测试里内容就是路径）
+            const reqs = d.reg.takeOpenRequests();
+            defer {
+                for (reqs) |r| d.reg.gpa.free(r.path);
+                d.reg.gpa.free(reqs);
+            }
+            for (reqs) |r| {
+                if (!d.shell.focus(r.path, r.at)) {
+                    d.shell.open(d.reg, r.path, r.path) catch {};
+                    d.shell.docs.items[d.shell.active].goto = r.at;
+                }
+            }
+            shell(g, d.reg, &d.shell);
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{ .reg = &reg, .shell = .{ .gpa = gpa } };
+    defer d.shell.deinit(&reg);
+    var h = ui.Harness(kit.Gui, *D).init(&g, &d, D.build, .{ .width = 1000, .height = 700 });
+    try d.shell.open(&reg, "a.txt", "a");
+    try h.frame();
+    // 在 a 的第 5 行（编辑器写的行列），跳到 b 的第 9 行
+    d.shell.docs.items[0].line = 5;
+    try h.frame();
+    reg.requestOpenAt("b.txt", .{ 9, 1 });
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), d.shell.nav_back.items.len);
+    try testing.expectEqualStrings("a.txt", d.shell.nav_back.items[0].path);
+    try testing.expectEqual(@as(u32, 5), d.shell.nav_back.items[0].line);
+    // Ctrl+Alt+←：回到 a 的第 5 行；前进的历史里是 b
+    try h.frameWith(.{ .edits = &.{.{ .key = .left, .word = true }}, .alt = true });
+    try h.frame();
+    try testing.expectEqualStrings("a.txt", d.shell.docs.items[d.shell.active].path);
+    try testing.expectEqual(@as(usize, 1), d.shell.nav_forward.items.len);
+    try testing.expectEqual(@as(usize, 0), d.shell.nav_back.items.len);
+    try h.frameWith(.{ .edits = &.{.{ .key = .right, .word = true }}, .alt = true });
+    try h.frame();
+    try testing.expectEqualStrings("b.txt", d.shell.docs.items[d.shell.active].path);
+    // 最近的文件：新的在前；Ctrl+E 弹出跳转框（不列当前这个）
+    try testing.expectEqualStrings("b.txt", d.shell.recent.items[0]);
+    try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+E")} });
+    try h.frame();
+    try testing.expect(d.shell.place_open);
+    try testing.expectEqual(@as(usize, 1), d.shell.place.?.places.len);
+    try testing.expectEqualStrings("a.txt", d.shell.place.?.places[0].path);
+    // 插件的跳转框：选一项就打开并跳过去
+    d.shell.place_open = false;
+    try h.frame();
+    reg.pickPlace("文件结构", &.{.{ .label = "main", .path = "c.txt", .line = 3 }});
+    try h.frame();
+    try h.frame();
+    try h.click(.{ .role = .option, .text = "main" });
+    try h.frame();
+    try h.frame();
+    try testing.expectEqualStrings("c.txt", d.shell.docs.items[d.shell.active].path);
+    // 转到行：Ctrl+G 填“12:4”，确定后当前文档要跳到 12:4
+    try h.frameWith(.{ .hotkeys = &.{.parse("Ctrl+G")} });
+    try h.frame();
+    try testing.expect(d.shell.goto_open);
+    try d.shell.goto_text.appendSlice(gpa, "12:4");
+    try h.click(.{ .role = .button, .text = "确定" });
+    try testing.expect(!d.shell.goto_open);
+    try testing.expectEqual([2]u32{ 12, 4 }, d.shell.docs.items[d.shell.active].goto.?);
 }
 
 test "IDE 外壳：工具窗口条开关左侧和底部窗口、Alt+数字；登记的命令按 IDEA 的顺序进菜单栏、快捷键触发；打开的文档是标签、有改动时标题前有圆点、Ctrl+F4 关掉；状态栏；插件作用域关了登记就撤掉" {

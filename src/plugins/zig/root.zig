@@ -50,6 +50,8 @@ pub const State = struct {
     outline_for: ?[2]u64 = null,
     outline_arena: std.heap.ArenaAllocator,
     outline: []const Symbol = &.{},
+    /// 文件结构（Ctrl+F12）要的符号还在路上：答复来了就弹跳转框
+    structure_pending: bool = false,
     /// 引用的结果
     refs_arena: std.heap.ArenaAllocator,
     refs: []const Ref = &.{},
@@ -182,7 +184,27 @@ pub const State = struct {
         var out: std.ArrayList(Symbol) = .empty;
         flattenSymbols(a, &out, result.array.items, 0);
         s.outline = out.items;
-        _ = d;
+        if (s.structure_pending) {
+            s.structure_pending = false;
+            s.showStructure(d);
+        }
+    }
+
+    /// 文件结构的跳转框（同 IDEA 的 File Structure 弹窗）：每个符号一项，下面一行是它在哪个声明里、第几行
+    fn showStructure(s: *State, d: *editor.Doc) void {
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var places: std.ArrayList(ide.Place) = .empty;
+        var parents: std.ArrayList([]const u8) = .empty;
+        for (s.outline) |sym| {
+            parents.shrinkRetainingCapacity(@min(parents.items.len, sym.depth));
+            const owner = if (parents.items.len > 0) parents.items[parents.items.len - 1] else "";
+            const detail = if (owner.len > 0) a.print("{s} · 第 {d} 行", .{ owner, sym.line + 1 }) catch "" else a.print("第 {d} 行", .{sym.line + 1}) catch "";
+            places.append(a, .{ .label = sym.name, .detail = detail, .path = d.path, .line = sym.line + 1, .column = sym.col + 1, .icon = &kit.lucide.box }) catch return;
+            parents.append(a, sym.name) catch return;
+        }
+        s.reg.pickPlace("文件结构", places.items);
     }
 
     fn applyEdits(s: *State, d: *editor.Doc, edits: std.json.Value) void {
@@ -306,6 +328,54 @@ pub const State = struct {
             break :blk null;
         };
         s.reg.revealView("zig.build");
+    }
+
+    /// Ctrl+F12：文件结构（先问一遍符号，答复来了再弹框）
+    fn cmdFileStructure(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        s.structure_pending = true;
+        s.ask(.symbols, d.path, 0, d.text.items);
+    }
+    fn cmdNextError(s: *State, _: void) void {
+        s.jumpToProblem(true);
+    }
+    fn cmdPrevError(s: *State, _: void) void {
+        s.jumpToProblem(false);
+    }
+    /// F2 / Shift+F2：光标跳到当前文件里下一个 / 上一个问题（错误优先，没有错误时是警告；到头了绕回来，同 IDEA）
+    fn jumpToProblem(s: *State, forward: bool) void {
+        const doc = s.reg.active orelse return;
+        _ = s.activeDoc() orelse return;
+        const c = s.client orelse return;
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        const all = c.diagnosticsFor(arena.allocator(), doc.path);
+        const has_err = for (all) |x| {
+            if (x.severity == .err) break true;
+        } else false;
+        const here = [2]u32{ doc.line - 1, doc.column - 1 };
+        var best: ?[2]u32 = null;
+        var wrap: ?[2]u32 = null;
+        for (all) |x| {
+            if (has_err and x.severity != .err) continue;
+            const at = [2]u32{ x.range.start.line, x.range.start.character };
+            const after = at[0] > here[0] or (at[0] == here[0] and at[1] > here[1]);
+            const before = at[0] < here[0] or (at[0] == here[0] and at[1] < here[1]);
+            const less = struct {
+                fn f(p: [2]u32, q: [2]u32) bool {
+                    return p[0] < q[0] or (p[0] == q[0] and p[1] < q[1]);
+                }
+            }.f;
+            if (forward) {
+                if (after and (best == null or less(at, best.?))) best = at;
+                if (wrap == null or less(at, wrap.?)) wrap = at;
+            } else {
+                if (before and (best == null or less(best.?, at))) best = at;
+                if (wrap == null or less(wrap.?, at)) wrap = at;
+            }
+        }
+        const to = best orelse wrap orelse return;
+        doc.goto = .{ to[0] + 1, to[1] + 1 };
     }
 
     /// Ctrl+B：光标处跳到声明
@@ -601,6 +671,9 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .{ .id = "zig.references", .label = "查找用法", .group = "编辑", .key = "Alt+F7", .icon = &kit.lucide.search, .run = State.cmdReferences },
         .{ .id = "zig.quick_doc", .label = "快速文档", .group = "视图", .key = "Ctrl+Q", .icon = &kit.lucide.book_open, .run = State.cmdQuickDoc },
         .{ .id = "zig.goto_declaration", .label = "声明或用法", .group = "导航", .key = "Ctrl+B", .run = State.cmdGotoDeclaration },
+        .{ .id = "zig.file_structure", .label = "文件结构", .group = "导航", .key = "Ctrl+F12", .icon = &kit.lucide.list_tree, .run = State.cmdFileStructure },
+        .{ .id = "zig.next_error", .label = "下一个问题", .group = "导航", .key = "F2", .run = State.cmdNextError },
+        .{ .id = "zig.prev_error", .label = "上一个问题", .group = "导航", .key = "Shift+F2", .run = State.cmdPrevError },
         .{ .id = "zig.format", .label = "重新格式化代码", .group = "代码", .key = "Ctrl+Alt+L", .run = State.cmdFormat },
         .{ .id = "zig.rename", .label = "重命名…", .group = "重构", .key = "Shift+F6", .run = State.cmdRename },
         .{ .id = "zig.build", .label = "构建项目", .group = "构建", .key = "Ctrl+F9", .icon = &kit.lucide.hammer, .run = State.cmdBuild },

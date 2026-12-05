@@ -825,6 +825,8 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
                     continue;
                 },
                 .undo, .redo => continue,
+                // Ctrl+Alt+← / → 是 IDE 的后退 / 前进（同 IDEA），带 Alt 的左右键不移光标
+                .left, .right => if (in.alt) continue,
                 else => {},
             }
             s.goal = null;
