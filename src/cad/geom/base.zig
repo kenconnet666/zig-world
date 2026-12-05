@@ -540,10 +540,18 @@ pub fn newton(comptime V: type, ctx: anytype, hint: V, trials: usize) NewtonErro
         const s: NewtonStep(V) = ctx.eval(x);
         const delta = solveLinear(V, s.jacobian, s.value) orelse return error.Degenerate;
         const next = x - delta;
+        if (!allFinite(next)) return error.NotConverged;
         if (near2(next, x)) return x;
         x = next;
     }
     return error.NotConverged;
+}
+
+fn allFinite(x: anytype) bool {
+    if (@typeInfo(@TypeOf(x)) != .vector) return std.math.isFinite(x);
+    const a: [@typeInfo(@TypeOf(x)).vector.len]f64 = x;
+    for (a) |v| if (!std.math.isFinite(v)) return false;
+    return true;
 }
 
 /// 解 J x = b（列主序的 J；部分主元高斯消元，主元为 0 时 null）

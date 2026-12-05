@@ -2,8 +2,10 @@
 //! 方案见 docs/design/cad.md；只依赖 core，不知道界面和显卡。
 pub const geom = @import("geom/root.zig");
 pub const topo = @import("topo/root.zig");
+pub const model = @import("model/root.zig");
 
 test {
     _ = geom;
     _ = topo;
+    _ = model;
 }

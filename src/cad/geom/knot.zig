@@ -161,8 +161,9 @@ pub const KnotVec = struct {
     /// 满足 knots[i] ≤ x 的最大 i；x 比第一个节点小或空时 null
     pub fn floor(k: *const KnotVec, x: f64) ?usize {
         const S = struct {
+            // 不用 std.math.order：它碰到 NaN 是 unreachable（发散的牛顿法可能传进来 NaN）
             fn order(ctx: f64, item: f64) std.math.Order {
-                return std.math.order(ctx, item);
+                return if (ctx < item) .lt else if (ctx > item) .gt else .eq;
             }
         };
         const n = std.sort.upperBound(f64, k.items(), x, S.order);
