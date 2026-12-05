@@ -283,6 +283,14 @@ fn normalized(v: [3]f64) Vec3 {
     return x / @as(Vec3, @splat(@sqrt(@reduce(.Add, x * x))));
 }
 
+/// 倒圆角：离 near 最近的那条棱倒半径 radius 的圆角（cad.ops.fillet：两头都是三个面交于一点的棱）
+pub const FilletDoc = struct {
+    near: [3]f64,
+    radius: f64,
+
+    pub const docs = .{ .near = "选棱的点：取离它最近的棱（写棱中点最稳）", .radius = "半径" };
+};
+
 pub const Body = struct {
     name: []const u8 = "",
     shape: Shape,
@@ -290,10 +298,12 @@ pub const Body = struct {
     subtract: []const Shape = &.{},
     /// 依次并上的形状（先做）
     unite: []const Shape = &.{},
+    /// 依次倒的圆角（最后做：减出来的槽、口的棱也能倒）
+    fillets: []const FilletDoc = &.{},
     /// 显示颜色（sRGB 0～1），不写用默认的钢灰
     color: ?[3]f32 = null,
 
-    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .color = "显示颜色（sRGB 0～1）" };
+    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .fillets = "依次倒的圆角（最后做）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
 };
 
 pub const Document = struct {
@@ -375,9 +385,9 @@ const default_color: [3]f32 = .{ 0.62, 0.66, 0.72 };
 /// 建模失败时停在哪：哪个体、哪一步（只报错误名时不知道是九个体里的哪个、哪次布尔：M7 做机甲时碰到）
 pub const Failure = struct {
     body: []const u8 = "",
-    /// 基本形状 / 减去 / 并上 / 网格化
-    step: enum { shape, subtract, unite, mesh, assembly } = .shape,
-    /// 减去 / 并上的第几个（从 1 数）和它的种类
+    /// 基本形状 / 减去 / 并上 / 倒圆角 / 网格化
+    step: enum { shape, subtract, unite, fillet, mesh, assembly } = .shape,
+    /// 减去 / 并上 / 倒圆角的第几个（从 1 数）和它的种类
     index: usize = 0,
     kind: []const u8 = "",
 
@@ -387,6 +397,7 @@ pub const Failure = struct {
             .shape => a.print("体「{s}」的基本形状（{s}）建不出来：{t}", .{ f.body, f.kind, err }),
             .subtract => a.print("体「{s}」减去第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
             .unite => a.print("体「{s}」并上第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
+            .fillet => a.print("体「{s}」的第 {d} 个倒圆角失败：{t}", .{ f.body, f.index, err }),
             .mesh => a.print("体「{s}」网格化失败：{t}", .{ f.body, err }),
             .assembly => a.print("装配的算例出错：{t}", .{err}),
         } catch "建模失败";
@@ -427,6 +438,14 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
             var tool = try tool_shape.make(m, out.sketches.items);
             defer tool.deinit(gpa);
             const next = try cad.ops.subtract(m, &solid, &tool, doc.tessellation);
+            solid.deinit(gpa);
+            solid = next;
+        }
+        for (body.fillets, 1..) |fd, i| {
+            fail.* = .{ .body = body.name, .step = .fillet, .index = i, .kind = "倒圆角" };
+            const edge = cad.ops.fillet.nearestEdge(m, &solid, fd.near) orelse return error.EdgeNotFound;
+            // 倒圆角面逼近滚球面的容差取网格弦高的一半
+            const next = try cad.ops.filletEdge(m, &solid, edge, fd.radius, doc.tessellation / 2);
             solid.deinit(gpa);
             solid = next;
         }
@@ -495,6 +514,7 @@ pub fn surfaceKind(built: *const Built, body: usize, face: usize) []const u8 {
         .bspline => "B 样条曲面",
         .nurbs => "NURBS 曲面",
         .revolved => "旋转面",
+        .fillet => "倒圆角面",
     };
 }
 
@@ -735,6 +755,35 @@ test "机械文档：草图（坐标随手写、靠约束定形）拉伸成体�
     try testing.expect(sk.lines[@intFromEnum(cad.sketch.Status.full)].items.len > 0);
     const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.05)) orelse return error.TestUnexpectedResult;
     try testing.expectApproxEqRel((40 * 30 - std.math.pi * 25) * 6, v, 2e-3);
+}
+
+test "机械文档：倒圆角——长方体打孔后四条竖棱都倒 r = 5，体积对、面里有倒圆角面" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{ "tessellation": 0.2, "bodies": [ { "name": "块", "shape": { "box": { "min": [-20, -10, 0], "max": [20, 10, 10] } },
+        \\  "subtract": [ { "cylinder": { "center": [0, 0, -5], "radius": 3, "height": 20 } } ],
+        \\  "fillets": [ { "near": [-20, -10, 5], "radius": 5 }, { "near": [20, -10, 5], "radius": 5 },
+        \\               { "near": [20, 10, 5], "radius": 5 }, { "near": [-20, 10, 5], "radius": 5 } ] } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    const b = &built.bodies.items[0];
+    const vol = (try cad.mesh.tessellate.solidVolume(&built.model, &b.solid, 0.01)).?;
+    const expected = 40.0 * 20 * 10 - std.math.pi * 9 * 10 - 4 * (1 - std.math.pi / 4.0) * 25 * 10;
+    try testing.expectApproxEqRel(expected, vol, 3e-3);
+    var fillets: usize = 0;
+    for (b.faces.items, 0..) |_, fi| {
+        if (std.mem.eql(u8, surfaceKind(&built, 0, fi), "倒圆角面")) fillets += 1;
+    }
+    try testing.expectEqual(@as(usize, 4), fillets);
 }
 
 test "机械文档：解析、建模（长方体打孔）、网格化，面的子编号和面数对得上" {

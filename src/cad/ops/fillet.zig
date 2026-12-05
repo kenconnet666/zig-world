@@ -47,6 +47,14 @@ pub const Error = error{
 
 const trials = 100;
 
+const log = std.log.scoped(.fillet);
+
+/// 倒圆角做不下去：日志说停在哪一步（错误名只有一个，排查靠它）
+fn failed(comptime where: []const u8) error{FilletFailed} {
+    log.warn("fillet failed: " ++ where, .{});
+    return error.FilletFailed;
+}
+
 /// 面里这条边（按面的朝向）前后的两条边
 const Adjacent = struct { prev: Edge, edge: Edge, next: Edge };
 
@@ -122,7 +130,7 @@ fn cutFaceByCurve(m: *Model, f: Face, curve: Curve, id: EdgeId) !Cut {
     // 前一条边：接触线的起点
     const front_curve = m.curve(adj.prev);
     const fr = front_curve.range();
-    const ft = algo.searchCurveIntersection(&cur, front_curve, .{ cur.range()[0], if (adj.prev.reversed) fr[0] else fr[1] }, trials) orelse return error.FilletFailed;
+    const ft = algo.searchCurveIntersection(&cur, front_curve, .{ cur.range()[0], if (adj.prev.reversed) fr[0] else fr[1] }, trials) orelse return failed("contact curve does not meet the previous edge");
     const v0 = try m.addVertex((cur.subs(ft[0]) + front_curve.subs(ft[1])) / @as(Vec3, @splat(2)));
     if (!base.near(cur.range()[0], ft[0])) {
         const later = try cur.cut(gpa, ft[0]);
@@ -131,11 +139,11 @@ fn cutFaceByCurve(m: *Model, f: Face, curve: Curve, id: EdgeId) !Cut {
     }
     var front_der = front_curve.der(ft[1]);
     if (adj.prev.reversed) front_der = -front_der;
-    const new_front = ((try m.cutEdgeWithParameter(adj.prev, v0, ft[1])) orelse return error.FilletFailed)[0];
+    const new_front = ((try m.cutEdgeWithParameter(adj.prev, v0, ft[1])) orelse return failed("cannot cut the previous edge"))[0];
     // 后一条边：接触线的终点
     const back_curve = m.curve(adj.next);
     const br = back_curve.range();
-    const bt = algo.searchCurveIntersection(&cur, back_curve, .{ cur.range()[1], if (adj.next.reversed) br[1] else br[0] }, trials) orelse return error.FilletFailed;
+    const bt = algo.searchCurveIntersection(&cur, back_curve, .{ cur.range()[1], if (adj.next.reversed) br[1] else br[0] }, trials) orelse return failed("contact curve does not meet the next edge");
     const v1 = try m.addVertex((cur.subs(bt[0]) + back_curve.subs(bt[1])) / @as(Vec3, @splat(2)));
     if (!base.near(cur.range()[1], bt[0])) {
         var later = try cur.cut(gpa, bt[0]);
@@ -143,7 +151,7 @@ fn cutFaceByCurve(m: *Model, f: Face, curve: Curve, id: EdgeId) !Cut {
     }
     var back_der = back_curve.der(bt[1]);
     if (adj.next.reversed) back_der = -back_der;
-    const new_back = ((try m.cutEdgeWithParameter(adj.next, v1, bt[1])) orelse return error.FilletFailed)[1];
+    const new_back = ((try m.cutEdgeWithParameter(adj.next, v1, bt[1])) orelse return failed("cannot cut the next edge"))[1];
     const fillet_edge = try m.addEdgeUnchecked(m.back(new_front), m.front(new_back), cur);
     cur = .{ .line = .{ .p0 = @splat(0), .p1 = @splat(0) } }; // 已交给边
     // 面的环里：前一条、这条、后一条换成切短的前一条、接触线、切短的后一条
@@ -164,8 +172,8 @@ fn cutFaceByCurve(m: *Model, f: Face, curve: Curve, id: EdgeId) !Cut {
 /// 倒圆角面上从 v0 到 v1 的截面线：参数域里的三次贝塞尔，两端切向按 der0 / der1（相邻边的方向）
 fn sectionEdge(m: *Model, surface: *const Surface, v0: VertexId, hint0: Vec2, der0: Vec3, v1: VertexId, hint1: Vec2, der1: Vec3) !Edge {
     const gpa = m.gpa;
-    const uv0a = surface.searchParameter(m.point(v0).*, .{ .parameter = hint0 }, trials) orelse return error.FilletFailed;
-    const uv1a = surface.searchParameter(m.point(v1).*, .{ .parameter = hint1 }, trials) orelse return error.FilletFailed;
+    const uv0a = surface.searchParameter(m.point(v0).*, .{ .parameter = hint0 }, trials) orelse return failed("section start is not on the fillet surface");
+    const uv1a = surface.searchParameter(m.point(v1).*, .{ .parameter = hint1 }, trials) orelse return failed("section end is not on the fillet surface");
     const uv0: Vec2 = uv0a;
     const uv1: Vec2 = uv1a;
     const dist = @sqrt(@reduce(.Add, (uv1 - uv0) * (uv1 - uv0)));
@@ -183,8 +191,8 @@ fn sectionEdge(m: *Model, surface: *const Surface, v0: VertexId, hint0: Vec2, de
             return if (l > 0) x / @as(Vec2, @splat(l)) else null;
         }
     }.of;
-    const h0 = handle(surface, uv0, der0) orelse return error.FilletFailed;
-    const h1 = handle(surface, uv1, der1) orelse return error.FilletFailed;
+    const h0 = handle(surface, uv0, der0) orelse return failed("section start tangent");
+    const h1 = handle(surface, uv1, der1) orelse return failed("section end tangent");
     const k: Vec2 = @splat(dist / 3);
     const bsp = try BSpline2.fromSlices(gpa, &.{ 0, 0, 0, 0, 1, 1, 1, 1 }, &.{ uv0, uv0 + h0 * k, uv1 - h1 * k, uv1 });
     const c = try Curve.onSurface(gpa, bsp, surface);
@@ -276,7 +284,7 @@ pub fn filletEdge(m: *Model, s: *const Solid, id: EdgeId, radius: f64, tol: f64)
             var c = try mm.orientedCurve(e);
             defer c.deinit(mm.gpa);
             const cr = c.range();
-            const x = b.crossWithAdjacent(which, hint, &c, if (at_end) cr[1] else cr[0], trials) orelse return error.FilletFailed;
+            const x = b.crossWithAdjacent(which, hint, &c, if (at_end) cr[1] else cr[0], trials) orelse return failed("contact curve does not cross an adjacent edge");
             return x.t;
         }
     }.of;
@@ -286,7 +294,7 @@ pub fn filletEdge(m: *Model, s: *const Solid, id: EdgeId, radius: f64, tol: f64)
     const t01 = try crossT(m, ball, 1, r[0], adj1.next, false);
     const fp = try gpa.create(Fillet);
     errdefer gpa.destroy(fp);
-    fp.* = (try Fillet.approximate(gpa, ball, @min(t00, t01), @max(t10, t11), tol)) orelse return error.FilletFailed;
+    fp.* = (try Fillet.approximate(gpa, ball, @min(t00, t01), @max(t10, t11), tol)) orelse return failed("fillet surface approximation");
     var fsurf: Surface = .{ .fillet = fp };
     var fsurf_owned = true;
     defer if (fsurf_owned) fsurf.deinit(gpa);
@@ -307,8 +315,8 @@ pub fn filletEdge(m: *Model, s: *const Solid, id: EdgeId, radius: f64, tol: f64)
     const section0 = try sectionEdge(m, &fsurf, ends0[0], .{ ua, va }, cut0.ders[0], ends1[1], .{ ub, va }, cut1.ders[1]);
     const section1 = try sectionEdge(m, &fsurf, ends1[0], .{ ub, vb }, cut1.ders[0], ends0[1], .{ ua, vb }, cut0.ders[1]);
     // 两个侧面（要在倒圆角面交出去之前用它的曲面）
-    const a0 = adjacent(m, cut0.face, cut0.edge.id) orelse return error.FilletFailed;
-    const a1 = adjacent(m, cut1.face, cut1.edge.id) orelse return error.FilletFailed;
+    const a0 = adjacent(m, cut0.face, cut0.edge.id) orelse return failed("trimmed face 0");
+    const a1 = adjacent(m, cut1.face, cut1.edge.id) orelse return failed("trimmed face 1");
     const new_side0 = try newSide(m, shell[side0], section0, &fsurf, corner0, a0.prev, a1.next);
     const new_side1 = try newSide(m, shell[side1], section1, &fsurf, corner1, a1.prev, a0.next);
     const fillet_face = try m.addFaceUnchecked(&.{&.{ cut0.edge.inverse(), section0, cut1.edge.inverse(), section1 }}, fsurf);
