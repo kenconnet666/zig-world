@@ -27,6 +27,11 @@
 - 生成 lucide 的全部图标。
 - 无人值守时 zig-world 和 vue-tsx-pro 都在阶段完成后推送。
 
+2026-12-05（用户定）：
+- Jolt（刚体）、Recast / Detour（导航）、Manifold（网格布尔）三个移植**合成一个包 `physics`**，配合好：**类型和向量运算函数统一**（都用 `core.math`），
+  包里互相依赖、不分你我一起用（取代 2026-12-01 的“物理和导航两个包”）。
+- 定下整体的架构、模块和文件夹并整理规划：结果见 §3.2、§3.3，做法和步骤见 Z13。
+
 2026-12-02（用户定）：跨列表拖放由组件返回移动事件，调用方校验并写回源列表和目标列表，可接撤销和远程保存。
 
 2026-12-02（用户定）：DataTable 接收只读行。提交单元格编辑时，组件返回带行键、字段和新值的事件，由调用方校验并写回。
@@ -93,15 +98,32 @@ pub const Buffer = impl.Buffer;
 
 ### 3.2 分层（只依赖下层；Zig 的模块只能 `@import` 构建脚本声明过的依赖，分层由构建图保证，不需要单独的检查工具）
 
-| 层 | 模块 | 内容 |
-|---|---|---|
-| L0 | `platform`（接口 + `windows/`，不依赖任何包） | 窗口、输入、输入法、剪贴板、拖放、文件监视、系统设置、读屏（UIA）、排序规则 |
-| L1 | `core`（含 `core.math`、`core.kernel`、`core.hot`，用户 2026-12-02 定合成一个包；热重载要用 platform 装 DLL，所以 core 依赖 platform） | 句柄池（下标 + 代数）、arena 约定、哈希、jsonc、反射工具（按字段遍历、按字段名搬状态、从类型生成 JSON Schema）、日志、剖析埋点；向量、矩阵、四元数、双精度变换；插件内核（作用域、事件、编译期插件表和生命周期，见 [design/plugins.md](design/plugins.md)）；热重载 |
-| L2 | `gpu`（接口 + `vulkan/`）、`text`、`image`、`physics`、`manifold` | Vulkan 设备层；字体解析、整形、分段、换行；图片解码；物理（Jolt 的 Zig 移植）；网格布尔运算（Manifold 的 Zig 移植） |
-| L3 | `ecs`、`navigation` | ECS；导航（recastnavigation 的 Zig 移植，依赖物理：从物理世界取几何，用户 2026-12-01 定） |
-| L3 | `ui`（含 `ui.gfx2d`，用户 2026-12-02 定合成一个包）、`scene`、`render` | 界面内核（不知道有哪些组件）和它的二维画布（录制、裁剪、剔除）及 Vulkan 渲染（含 Slug 矢量文字）；场景；三维渲染 |
-| L4 | `kit` | 组件库（定义带组件方法的 `Gui` 外观类型和主题结构）（热重载宿主在 `core.hot`） |
-| L5 | `apps/editor`、`apps/docs`、`tools/*` | 编辑器、组件文档站、基准和生成器 |
+目标架构（2026-12-05 定，整理的步骤见 Z13；「将来」的还没有）：
+
+| 层 | 包（`src/`） | 内容 | 依赖 |
+|---|---|---|---|
+| L0 | `platform`（接口 + `windows/`） | 把操作系统包起来：窗口、输入、输入法、剪贴板、拖放、文件监视和对话框、系统设置、系统字体列表、读屏（UIA）、排序规则、进程组、动态库。不知道显卡和界面 | 无 |
+| L1 | `core` | mem（句柄池、分配器）、data（jsonc、按类型读写和 Schema、状态搬迁、png）、**math（全仓库唯一的数学库）**、任务池、kernel（插件内核，[design/plugins.md](design/plugins.md)）、hot（热重载） | platform |
+| L2 | `gpu`（接口 + `vulkan/`） | Vulkan 1.4 设备层 | platform、core |
+| L2 | `text` | 字体解析、整形（harfrust 移植）、双向、换行 | 无 |
+| L2 | `physics` | 三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、导航（Recast / Detour 移植）、网格布尔（Manifold 移植）、共用的几何算法和三角网格 | core |
+| L2 | `devtools` | 开发工具的底层库：子进程和 Content-Length 分帧（rpc）、伪终端和屏幕模拟（term）、Zig 工具链封装（后台构建、调试构建、PDB 修补） | 无 |
+| L3 | `ui`（含 `ui.gfx2d`） | 界面内核（不知道有哪些组件）和二维画布及其 Vulkan 渲染 | gpu、text、core、platform |
+| L4 | `kit` | 组件库（带组件方法的 `Gui`、主题结构） | ui、core |
+| L5 | `host` | 桌面运行时：把一个界面应用跑成桌面程序——交换链和画布渲染器、字体、平台事件 → 界面输入、主题热改、热重载、agent 的控制端口；将来在这里把二维界面和三维视口合在一起 | platform、gpu、text、ui、kit、core |
+| L5 | `ide` | IDE 核心：登记表（贡献点）、外壳、文档模型（[design/ide.md](design/ide.md)） | ui、kit、core |
+| L6 | `plugins/*`（每个一个包） | IDE 插件：lsp、dap（通用协议客户端）、json、git、zig | ide、kit、devtools、core |
+| L6 | `agent` | mat 的工具库（mat.exe 和 IDE 的 agent 插件共用，[design/agent.md](design/agent.md)） | devtools、lsp、dap |
+| 程序 | `tools/*` | ide（IDE 程序）、mat、cli（zw）、demos（文档站和演示）、bench（全部基准）、gen（生成器） | — |
+| 将来 | `scene`、`render`、`asset` | ECS 和场景（L3，依赖 physics）、三维渲染（L3，依赖 gpu，Slang）、资源管线（meshoptimizer 等移植） | — |
+
+自己定的几条规矩和理由：
+- **数学只有一套**：`core.math` 有 f32 和 f64 两组向量（`Vec2/3/4`、`Vec2d/3d/4d`）、矩阵、四元数、变换、包围盒（`Aabb`、`Aabbd`）和运算函数（对向量类型泛型），
+  各包不再自己定义向量类型和点积、叉积这类函数；点积按分量从左到右累加（各种构建模式、各个平台结果一致）。与领域有关的小函数（导航的 xz 平面距离、三角形面积）留在各自的地方。
+- **平台层和宿主分开**（同 Godot 的 platform/ 和 main/、Bevy 的 bevy_window 和 bevy_winit）：platform 在最底下、换系统只重写它；
+  host 在最上面、只是组合。合并会让 platform 反过来依赖 ui、kit、gpu（它们都依赖 platform，成环）。
+- **插件目录只放插件**：插件和 agent 都在用的底层库（rpc、term、Zig 工具链）合成 `devtools`。
+- **移植来的库不保留上游的分包**：按我们的用法合并（physics），和上游的对照靠回归快照，不靠逐位一致的写法。
 
 原型里内核 `tree.zig` 反过来 import 了组件登记表（为了 `ui.button()` 和主题类型），这在正式版里改掉：**内核只提供 `Core`**（节点树、状态、上下文、配方缓存），**组件库定义 `kit.Gui`**（包住 `Core`、挂组件方法、由登记表生成主题类型）。
 
@@ -109,14 +131,27 @@ pub const Buffer = impl.Buffer;
 
 ```
 zig-world/
-  build.zig  build.zig.zon  AGENTS.md
-  docs/          plan.md third-party.md conventions.md environment.md design/ research/
-  src/           platform/ core/（mem/ data/ math/ kernel/ hot/） gpu/ text/ image/ ecs/ ui/（frame/ gfx2d/ layout/ style/） kit/ scene/ render/
-                 physics/ manifold/ navigation/（移植来的库）
-  apps/          editor/ docs/
-  tools/         demos/（手动验收的演示） bench/ gen/（vk.xml → Zig 绑定、类型 → JSON Schema）
-  third_party/   克隆进来的源码和数据，每个目录一个 UPSTREAM.md
-  assets/        主题、字体、图标
+  build.zig  build.zig.zon  AGENTS.md  README.md
+  docs/            plan.md third-party.md conventions.md environment.md components.md design/（physics/ 三篇放一起）
+  src/
+    platform/      root.zig a11y.zig files.zig keys.zig windows/
+    core/          root.zig tasks.zig mem/ data/ math/ kernel/ hot/
+    gpu/           vulkan/
+    text/          font/ shape/ shapers/ aat/ layout/ unicode/
+    physics/       root.zig mesh.zig（共用的三角网格） world.zig character_virtual.zig …（刚体的顶层文件）
+                   geometry/（共用几何：GJK、EPA、凸包、射线、最近点、多边形三角化……）
+                   body/ broadphase/ collision/ constraints/ shape/（刚体）
+                   navigation/（recast/ detour/ crowd/ tile_cache/ tests/）
+                   csg/（boolean/ mesh/；不叫 manifold：刚体里已有 collision/manifold.zig 是接触流形）
+    devtools/      rpc.zig term/ toolchain/
+    ui/            frame/ gfx2d/ layout/ style/
+    kit/           base/ chart/ data/ display/ feedback/ input/ layout/ motion/ navigation/ overlay/
+    host/          root.zig input.zig graphics.zig control.zig
+    ide/           registry.zig shell.zig file_icon.zig jetbrains_theme.zig
+    plugins/       lsp.zig dap.zig json.zig git/ zig/
+    agent/         check/ debug/ files/ refactor/ shell/
+  tools/           ide/ mat/ cli/ demos/ bench/ gen/
+  third_party/     克隆进来的源码和数据，每个目录一个 UPSTREAM.md
 ```
 
 Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`），构建时用 slangc 编成 SPIR-V 嵌进去（自己定的：一个组件一个文件夹讲完）。
@@ -262,6 +297,24 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   核心的分层、贡献点和待定的事见 [design/ide.md](design/ide.md)。已做（2026-12-04）：命令表和快捷键、撤销历史和 PropertyGrid 三段、Viewport（宿主贴图、指针锁定）。
 - 之后（不在本规划内）：三维渲染（移植 WorldEngine 的 GPU 驱动渲染和 Slang 着色器）、物理、地形等，另立计划。
 
+### Z13 架构整理（2026-12-05 起）
+目标是 §3.2、§3.3。每步单独提交（搬家和改动分开），整套测试全过、基准量过再进下一步。
+- [ ] 1. **physics 合并（纯搬家）**：`src/navigation` → `src/physics/navigation`、`src/manifold` → `src/physics/csg`（`git mv`），导入改成包内相对路径，
+  build.zig 只剩一个 `physics` 包（`test-physics` 覆盖三部分），三个基准源文件挖到 `tools/bench/`（步骤名不变），zw 只导入 physics，
+  设计文档搬进 `docs/design/physics/`。验收：回归快照一个不变。
+- [ ] 2. **数学统一**：`core.math` 补 `Vec2d`、`Vec4d`、f64 的 3×3 / 3×4 矩阵、`Aabbd`、按度数的精确三角函数；点积改成从左到右累加。
+  csg 的 `linalg.zig`、导航的 `real.zig` 和 Detour 的 `vsub / vdot / vdist …` 删掉，全部改用 `core.math`。
+  验收：快照变了的逐个核对（顶点 / 三角形 / 多边形数和寻路成功数不变、几何量的相对差在 1e-9 内）后更新并在提交说明里写原因；
+  物理、导航、布尔三个基准量前后的数字。
+- [ ] 3. **共用几何和三角网格**：csg 的 `polygon.zig`（三角化）、`quickhull.zig` 并进 `physics/geometry/`；`physics.TriMesh`（顶点 `[3]f64`、三角形 `[3]u32`、
+  可选的区域 / 材质）和转换：Manifold ↔ TriMesh、TriMesh → 刚体的网格形状（按精度规矩减去原点再转 f32）和凸包形状、
+  物理世界的静态几何 → TriMesh（导航建网格用它）、导航的输入直接收 TriMesh。验收：一个串起全程的测试——布尔运算挖出关卡 →
+  放进物理世界当静态体 → 建导航网格 → 找路。
+- [ ] 4. **devtools**：`src/plugins/rpc.zig`、`src/plugins/term/`、`src/plugins/zig/toolchain/` 合成 `src/devtools`（`test-devtools` 取代
+  test-rpc / test-term / test-zig-toolchain）。
+- [ ] 5. **tools 和文档**：`tools/mat`（1 个文件）并成 `tools/mat.zig`；README、third-party.md、设计文档里的路径；整套测试的命令。
+- [ ] 6. **IDE 的开发循环**：见 [design/ide.md](design/ide.md) 的“开发循环”（先量现状再定做法）。
+
 合计约 40 天（估计）。
 
 ## 5. 第三方
@@ -284,8 +337,8 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
 
 - 已定（用户 2026-12-01）：
   1. 导航的向量从 `[3]f32` 里外全换成向量类型；精度按 [design/precision.md](design/precision.md) 执行（绝对量 f64、相对量 f32，导航里外 f64，已换完、没变慢）。
-  2. 物理和导航仍是两个包，**导航依赖物理**（先定了合成一个包，同日改定）：从物理世界取几何的适配放在导航里
-     （静态形状按瓦片喂给 pipeline，物体动了只重建覆盖到的瓦片）。
+  2. 从物理世界取几何建导航网格（静态形状按瓦片喂给 pipeline，物体动了只重建覆盖到的瓦片）。
+     当时定的“物理和导航两个包”已由用户 2026-12-05 改成三个移植合成一个包 `physics`（见 §0、Z13）。
   3. 组件库：先做编辑器要用的核心集，每个和 vue-tsx-pro 一一对照（写法不同），注意网页里 attr、DOM、CSS 这些隐藏的属性；
      样式用截图并排比对齐；清单按 components.md 的推荐做（用户看过同意，实际用起来不够再加）。
      不照抄 Rust 版，按 Zig 的长处做；发现 vue-tsx-pro 的问题一起改。
