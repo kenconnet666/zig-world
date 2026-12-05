@@ -180,6 +180,34 @@ pub const State = struct {
         return false;
     }
 
+    /// hash 离 HEAD 几个提交：顺着第一个父提交走，路上的提交都只有一个父提交（交互式变基改写历史要这样的直线，
+    /// 合并提交会被拉平）；不在这条直线上是 null。顺便给出它的父提交（日志里取得到的话）
+    fn linear(s: *const State, a: std.mem.Allocator, hash: []const u8) ?struct { distance: usize, parent: ?repo.Commit } {
+        var index: std.StringHashMapUnmanaged(usize) = .empty;
+        for (s.log, 0..) |c, i| index.put(a, c.hash, i) catch return null;
+        var cur = s.head;
+        for (0..s.log.len) |k| {
+            const c = s.log[index.get(cur) orelse return null];
+            if (std.mem.eql(u8, cur, hash)) return .{
+                .distance = k,
+                .parent = if (c.parents.len == 1) (if (index.get(c.parents[0])) |p| s.log[p] else null) else null,
+            };
+            if (c.parents.len != 1) return null;
+            cur = c.parents[0];
+        }
+        return null;
+    }
+
+    /// 不开编辑器的交互式变基：从 HEAD~n 变基，待办列表第 line 行的 pick 换成 verb（sequence.editor 用 sed 改，Git for Windows
+    /// 自带）；工作区的改动先收起、做完放回（--autostash）
+    fn rebaseTodo(a: std.mem.Allocator, line: u8, verb: []const u8, n: usize) []const []const u8 {
+        const editor = a.print("sequence.editor=sed -i {d}s/^pick/{s}/", .{ line, verb }) catch return &.{};
+        const base = a.print("HEAD~{d}", .{n}) catch return &.{};
+        return a.dupe([]const u8, &.{ "-c", editor, "-c", "core.editor=true", "rebase", "-i", "--autostash", base }) catch &.{};
+    }
+    const amend_message: []const []const u8 = &.{ "commit", "--amend", "--only", "-m", "{}" };
+    const rebase_continue: []const []const u8 = &.{ "-c", "core.editor=true", "rebase", "--continue" };
+
     /// 看一个文件的差异：hash 是提交（和它的第一个父提交比），null 是工作区和 HEAD 比（没跟踪的新文件整篇算新增）
     fn openDiff(s: *State, hash: ?[]const u8, path: []const u8, untracked: bool) void {
         _ = s.diff_arena.reset(.retain_capacity);
@@ -542,8 +570,29 @@ pub const State = struct {
         const droppable = c.parents.len == 1 and s.onCurrentBranch(g.core.arena(), c.hash);
         if (m.item("删除提交…", .{ .icon = &L.trash, .tone = .danger, .disabled = !droppable, .description = "只能删当前分支上不是合并的提交" }))
             s.askThen(.{ .title = "删除这个提交？", .description = g.core.fmt("从当前分支的历史里去掉 {s}（{s}），它后面的提交会重新应用。工作区要干净；已经推送的删了以后要强推。", .{ c.hash[0..@min(c.hash.len, 8)], c.subject }), .tone = .danger, .confirm_text = "删除" }, "删除提交", &.{&.{ "rebase", "--onto", g.core.fmt("{s}^", .{c.hash}), c.hash }});
-        if (m.item("编辑提交消息…", .{ .icon = &L.pencil, .disabled = !is_head }))
-            s.askThen(.{ .title = "编辑提交消息", .description = if (unpushed) null else "这个提交已经推送，改了以后要强推。", .confirm_text = "确定", .reason = .{ .label = "提交消息", .required = true, .initial = s.messageOf(c) } }, "编辑提交消息", &.{&.{ "commit", "--amend", "--only", "-m", "{}" }});
+        // 改写旧提交（同 IDEA 的“编辑提交消息”“压缩”）：当前分支上直线历史里的提交。HEAD 直接 --amend，更早的用不开编辑器的
+        // 交互式变基：在那个提交停下（edit）、--amend 改消息、继续
+        const ar = g.core.arena();
+        const line = s.linear(ar, c.hash);
+        const pushed = s.status.upstream != null and (line == null or line.?.distance >= s.status.ahead);
+        const force_note: ?[]const u8 = if (pushed) "这个提交已经推送，改了以后要强推。" else null;
+        const rewritable = line != null and c.parents.len == 1;
+        if (m.item("编辑提交消息…", .{ .icon = &L.pencil, .disabled = !(is_head or rewritable), .description = "当前分支上、后面没有合并提交的" })) {
+            const o: kit.confirmer.Options = .{ .title = "编辑提交消息", .description = force_note, .confirm_text = "确定", .reason = .{ .label = "提交消息", .required = true, .initial = s.messageOf(c) } };
+            if (is_head) s.askThen(o, "编辑提交消息", &.{amend_message}) else s.askThen(o, "编辑提交消息", &.{ rebaseTodo(ar, 1, "edit", line.?.distance + 1), amend_message, rebase_continue });
+        }
+        // 和父提交合成一个：先把它 fixup 进父提交（合起来的在 HEAD~距离 处），再按上面的办法改成填的消息
+        const parent = if (rewritable) line.?.parent else null;
+        const squashable = parent != null and parent.?.parents.len == 1;
+        if (m.item("与父提交合并…", .{ .icon = &L.combine, .disabled = !squashable, .description = "压缩成一个提交，消息可以改" })) {
+            const k = line.?.distance;
+            s.askThen(.{
+                .title = "与父提交合并",
+                .description = g.core.fmt("把 {s} 压缩进它的父提交 {s}，合起来的提交用下面的消息。工作区的改动先收起、做完放回。{s}", .{ c.hash[0..@min(c.hash.len, 8)], parent.?.hash[0..@min(parent.?.hash.len, 8)], force_note orelse "" }),
+                .confirm_text = "合并",
+                .reason = .{ .label = "提交消息", .required = true, .initial = g.core.fmt("{s}\n\n{s}", .{ parent.?.subject, s.messageOf(c) }) },
+            }, "合并提交", &.{ rebaseTodo(ar, 2, "fixup", k + 2), rebaseTodo(ar, 1, "edit", k + 1), amend_message, rebase_continue });
+        }
         m.separator();
         if (s.status.upstream) |up| {
             const r = splitRemote(up);
@@ -1116,6 +1165,46 @@ test "提交详情：改动的文件排成目录树，只套一层的目录连�
     try std.testing.expectEqualStrings("check.zig", t[1].children.?[0].children.?[0].label);
     try std.testing.expectEqualStrings("build.zig", t[2].label);
     try std.testing.expect(!t[2].dir);
+}
+
+test "改写旧提交：不开编辑器的交互式变基把提交压进父提交、改消息，工作区的改动放回去" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(t.io, ".", a);
+    const git = struct {
+        fn run(al: std.mem.Allocator, cwd: []const u8, args: []const []const u8, msg: []const u8) ![]const u8 {
+            const argv = try al.alloc([]const u8, args.len + 1);
+            argv[0] = "git";
+            for (args, argv[1..]) |x, *o| o.* = if (std.mem.eql(u8, x, "{}")) msg else x;
+            const r = try std.process.run(al, t.io, .{ .argv = argv, .cwd = .{ .path = cwd } });
+            if (!r.term.success()) {
+                std.debug.print("git {s}: {s}\n", .{ args[0], r.stderr });
+                return error.GitFailed;
+            }
+            return r.stdout;
+        }
+    }.run;
+    _ = git(a, dir, &.{ "init", "-q" }, "") catch return error.SkipZigTest;
+    for ([_][]const u8{ "a", "b", "c", "d" }) |n| {
+        try tmp.dir.writeFile(t.io, .{ .sub_path = try a.print("{s}.txt", .{n}), .data = n });
+        _ = try git(a, dir, &.{ "add", "." }, "");
+        _ = try git(a, dir, &.{ "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", try a.print("add {s}", .{n}) }, "");
+    }
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "a.txt", .data = "没提交的改动" });
+    // 把 c（离 HEAD 1 个）压进 b，消息改成填的（和菜单里“与父提交合并”的命令一样）
+    const ident: []const []const u8 = &.{ "-c", "user.email=t@example.com", "-c", "user.name=t" };
+    const k = 1;
+    for ([_][]const []const u8{ State.rebaseTodo(a, 2, "fixup", k + 2), State.rebaseTodo(a, 1, "edit", k + 1), State.amend_message, State.rebase_continue }) |cmd|
+        _ = try git(a, dir, try std.mem.concat(a, []const u8, &.{ ident, cmd }), "b 和 c");
+    const log = try git(a, dir, &.{ "log", "--format=%s" }, "");
+    try t.expectEqualStrings("add d\nb 和 c\nadd a\n", log);
+    const files = try git(a, dir, &.{ "show", "--name-only", "--format=", "HEAD~1" }, "");
+    try t.expectEqualStrings("b.txt\nc.txt\n", files);
+    try t.expectEqualStrings("没提交的改动", try tmp.dir.readFileAlloc(t.io, "a.txt", a, .limited(100)));
 }
 
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
