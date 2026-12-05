@@ -379,7 +379,13 @@ pub const State = struct {
 
     fn startServer(s: *State) void {
         if (s.zls.len == 0) return;
-        s.client = s.servers.start(&.{s.zls}, s.root) catch |err| blk: {
+        // 告诉 ZLS 用哪个 zig：不给它就去 PATH 里找，这台机器 PATH 里没有 zig（从桌面启动时一定没有），
+        // 找不到就没有标准库、跑不了 build.zig 拿模块表：@import("ui") 这类是 unknown、跳不到定义
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        var config: std.json.ObjectMap = .empty;
+        if (s.zig.len > 0) config.put(arena.allocator(), "zig_exe_path", .{ .string = s.zig }) catch {};
+        s.client = s.servers.start(&.{s.zls}, s.root, .{ .object = config }) catch |err| blk: {
             std.log.warn("zls: {t}", .{err});
             break :blk null;
         };

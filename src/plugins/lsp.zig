@@ -76,6 +76,8 @@ pub fn pathFromUri(a: Allocator, uri: []const u8) Allocator.Error![]u8 {
 
 pub const Options = struct {
     notify: ?*const fn () void = null,
+    /// initialize 里的 initializationOptions（服务器自己的配置，如 ZLS 的 zig_exe_path）
+    initialization: ?Value = null,
 };
 
 /// 一个语义标记（解好的绝对位置）：kind 是服务器图例里的类型名（namespace、parameter、property……），
@@ -122,6 +124,7 @@ pub const Client = struct {
             .processId = null,
             .rootUri = uri,
             .workspaceFolders = .{.{ .uri = uri, .name = std.Io.Dir.path.basename(root) }},
+            .initializationOptions = o.initialization,
             .capabilities = .{
                 .general = .{ .positionEncodings = .{"utf-8"} },
                 .textDocument = .{
@@ -363,14 +366,14 @@ pub const Client = struct {
 };
 
 /// kernel 插件：管着各语言插件起的语言服务器，每帧给它们 poll（ide 的 Tick），插件停下时全部关掉。
-/// 语言插件 inject 它：`const c = try servers.start(&.{zls}, root);`
+/// 语言插件 inject 它：`const c = try servers.start(&.{zls}, root, initialization_options);`
 pub const Servers = struct {
     gpa: Allocator,
     notify: ?*const fn () void = null,
     clients: std.ArrayList(*Client) = .empty,
 
-    pub fn start(s: *Servers, argv: []const []const u8, root: []const u8) !*Client {
-        const c = try Client.start(s.gpa, argv, root, .{ .notify = s.notify });
+    pub fn start(s: *Servers, argv: []const []const u8, root: []const u8, initialization: ?Value) !*Client {
+        const c = try Client.start(s.gpa, argv, root, .{ .notify = s.notify, .initialization = initialization });
         errdefer c.deinit();
         try s.clients.append(s.gpa, c);
         return c;
@@ -506,4 +509,51 @@ test "接 ZLS：initialize 之前的消息排队；打开有错的文件收到�
     try testing.expectEqualStrings("parameter", param.kind);
     try testing.expect(param.modifiers & c.modifierMask("declaration") != 0);
     try testing.expectEqual(@as(u32, 1), param.length);
+}
+
+test "接 ZLS：给了 zig_exe_path，跳到定义能进标准库的源码（没装 ZLS / zig 时跳过）" {
+    const gpa = testing.allocator;
+    const local = testing.environ.getAlloc(gpa, "LOCALAPPDATA") catch return error.SkipZigTest;
+    defer gpa.free(local);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const zls = try std.Io.Dir.path.join(a, &.{ local, "zls", "0.17.0", "zls.exe" });
+    const zig = try std.Io.Dir.path.join(a, &.{ local, "zig", "0.17.1", "zig.exe" });
+    std.Io.Dir.cwd().access(testing.io, zls, .{}) catch return error.SkipZigTest;
+    std.Io.Dir.cwd().access(testing.io, zig, .{}) catch return error.SkipZigTest;
+    const root = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, ".", a);
+    var config: std.json.ObjectMap = .empty;
+    try config.put(a, "zig_exe_path", .{ .string = zig });
+    const c = try Client.start(gpa, &.{zls}, root, .{ .initialization = .{ .object = config } });
+    defer c.deinit();
+    const path = "lsp_test_definition.zig";
+    try c.didOpen(path, "zig", "const std = @import(\"std\");\ntest { _ = std.mem.eql(u8, \"a\", \"b\"); }\n");
+    const Def = struct {
+        got: bool = false,
+        uri: [512]u8 = undefined,
+        len: usize = 0,
+        fn on(h: *@This(), r: Response) void {
+            h.got = true;
+            const loc = switch (r.result) {
+                .array => |arr| if (arr.items.len > 0) arr.items[0] else return,
+                else => r.result,
+            };
+            if (loc != .object) return;
+            const u = loc.object.get("uri") orelse loc.object.get("targetUri") orelse return;
+            if (u != .string) return;
+            h.len = @min(u.string.len, h.uri.len);
+            @memcpy(h.uri[0..h.len], u.string[0..h.len]);
+        }
+    };
+    var def: Def = .{};
+    // 第 1 行的 eql（第 19 字节）
+    try c.request("textDocument/definition", .{ .textDocument = .{ .uri = try c.uriOf(a, path) }, .position = Position{ .line = 1, .character = 20 } }, .of(&def, Def.on));
+    var waited: u32 = 0;
+    while (waited < 400 and !def.got) : (waited += 1) {
+        c.poll();
+        try testing.io.sleep(.fromMilliseconds(50), .awake);
+    }
+    try testing.expect(def.got);
+    try testing.expect(std.mem.endsWith(u8, def.uri[0..def.len], "/lib/std/mem.zig"));
 }
