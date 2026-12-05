@@ -1,14 +1,16 @@
 //! 草图的实体和约束。实体只引用参数的下标（点 = 两个连续参数 x、y；圆的半径一个参数），
-//! 约束的残差用对偶数写一遍（dual.zig），值和雅可比的一行一起得到。
+//! 约束的残差用对偶数写一遍（core.math.dual），值和雅可比的一行一起得到。
 //!
 //! 约束种类参考 SolveSpace / FreeCAD planegcs 的常用集合（只读算法，没有拷代码）：
 //! 重合、固定、水平 / 竖直（线或两点）、距离（点点、点线）、点在线上 / 圆上、平行、垂直、相等长度 / 半径、
 //! 相切（线圆、圆圆）、长度、半径、角度、中点、对称。带符号的量（点线距离、相切的侧）在建约束时按当前位置定，
 //! 之后不会因为求解翻到另一边。
 const std = @import("std");
-const dual = @import("dual.zig");
-const D = dual.D;
-const V2 = dual.V2;
+const dual = @import("core").math.dual;
+/// 一个约束最多牵涉的参数个数（两条线 = 4 个点 = 8 个坐标）
+pub const max_vars = 8;
+pub const D = dual.Dual(max_vars);
+const V2 = dual.V2(D);
 
 pub const PointId = enum(u32) { _ };
 pub const LineId = enum(u32) { _ };
@@ -95,13 +97,13 @@ pub const Eval = struct {
     arcs: []const Arc,
     x: []const f64,
     /// 局部变量 → 全局参数下标
-    vars: [dual.max_vars]u32 = undefined,
+    vars: [max_vars]u32 = undefined,
     n: usize = 0,
 
     /// 参数 i 作为局部变量（同一个参数出现两次用同一个局部变量）
     fn v(e: *Eval, i: u32) D {
         for (e.vars[0..e.n], 0..) |g, k| if (g == i) return D.variable(e.x[i], k);
-        std.debug.assert(e.n < dual.max_vars);
+        std.debug.assert(e.n < max_vars);
         e.vars[e.n] = i;
         e.n += 1;
         return D.variable(e.x[i], e.n - 1);

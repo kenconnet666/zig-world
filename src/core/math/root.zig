@@ -60,6 +60,8 @@ pub const trig = @import("trig.zig");
 pub const Plane = bounds.Plane;
 /// 非线性方程组 / 最小二乘（草图、装配共用）
 pub const solve = @import("solve/root.zig");
+/// 前向自动微分的对偶数（约束的雅可比）
+pub const dual = @import("dual.zig");
 
 test {
     _ = vec;
@@ -71,4 +73,5 @@ test {
     _ = transform;
     _ = bounds;
     _ = solve;
+    _ = dual;
 }

@@ -12,7 +12,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("core");
 const nl = core.math.solve;
-const dual = @import("dual.zig");
+
 const con = @import("constraint.zig");
 pub const Constraint = con.Constraint;
 pub const PointId = con.PointId;
@@ -139,7 +139,7 @@ pub const Sketch = struct {
             if (jac) |j| j.fill(0);
             var row: usize = 0;
             for (s.constraints.items) |c| {
-                var out: [2]dual.D = undefined;
+                var out: [2]con.D = undefined;
                 e.residuals(c, &out);
                 for (out[0..c.rows()]) |r| {
                     f[row] = r.v * pb.weight;
@@ -266,7 +266,7 @@ pub const Sketch = struct {
         @memset(bad, false);
         for (conflicting.items) |ci| {
             var e: con.Eval = .{ .points = s.points.items, .lines = s.lines.items, .circles = s.circles.items, .arcs = s.arcs.items, .x = s.params.items };
-            var out: [2]dual.D = undefined;
+            var out: [2]con.D = undefined;
             e.residuals(s.constraints.items[ci], &out);
             for (e.vars[0..e.n]) |g| bad[g] = true;
         }

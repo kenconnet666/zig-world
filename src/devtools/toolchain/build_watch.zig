@@ -31,6 +31,8 @@ pub const Round = struct {
     text: []u8,
     /// std.Io.Clock.real 的纳秒
     at: i96,
+    /// 最近一次跑了测试的那一轮的摘要（这一轮测试是缓存的、摘要里没有测试数时，告诉调用方测试结果没变）
+    tests: ?[]u8 = null,
 };
 
 pub const Options = struct {
@@ -61,6 +63,7 @@ pub const BuildWatch = struct {
     failed: ?[]u8 = null,
     round_text: std.ArrayList(u8) = .empty,
     last: ?Round = null,
+    last_tests: ?[]u8 = null,
     /// 上一次 poll 交出去的文字（下一次 poll 时释放）
     handed: ?[]u8 = null,
     /// 这次是接上了已有的常驻进程（没有新起）
@@ -110,6 +113,7 @@ pub const BuildWatch = struct {
         w.errors.deinit(w.gpa);
         w.round_text.deinit(w.gpa);
         if (w.last) |r| w.gpa.free(r.text);
+        if (w.last_tests) |s| w.gpa.free(s);
         if (w.ready) |s| w.gpa.free(s);
         if (w.failed) |s| w.gpa.free(s);
         if (w.handed) |s| w.gpa.free(s);
@@ -177,7 +181,7 @@ pub const BuildWatch = struct {
         w.mutex.lockUncancelable(w.io);
         defer w.mutex.unlock(w.io);
         const r = w.last orelse return null;
-        return .{ .seq = r.seq, .ok = r.ok, .text = try a.dupe(u8, r.text), .at = r.at };
+        return .{ .seq = r.seq, .ok = r.ok, .text = try a.dupe(u8, r.text), .at = r.at, .tests = if (w.last_tests) |s| try a.dupe(u8, s) else null };
     }
 
     /// 常驻进程还在不在
@@ -256,6 +260,10 @@ pub const BuildWatch = struct {
         if (summary) {
             // 一轮结束（成功的也有：调用方要加 --summary all）
             const failed = std.mem.find(u8, line, "failed") != null;
+            if (std.mem.find(u8, line, " tests ") != null) if (w.gpa.dupe(u8, line)) |copy| {
+                if (w.last_tests) |old| w.gpa.free(old);
+                w.last_tests = copy;
+            } else |_| {};
             if (w.round_text.toOwnedSlice(w.gpa)) |text| {
                 const seq = if (w.last) |r| r.seq + 1 else 1;
                 if (w.last) |r| w.gpa.free(r.text);
@@ -291,6 +299,7 @@ test "后台构建：按 Build Summary 分轮（成败、输出），编好的�
         w.errors.deinit(t.allocator);
         w.round_text.deinit(t.allocator);
         if (w.last) |r| t.allocator.free(r.text);
+        if (w.last_tests) |s| t.allocator.free(s);
         if (w.ready) |s| t.allocator.free(s);
         if (w.failed) |s| t.allocator.free(s);
         if (w.handed) |s| t.allocator.free(s);
@@ -309,5 +318,12 @@ test "后台构建：按 Build Summary 分轮（成败、输出），编好的�
     try t.expect(std.mem.find(u8, r.text, "5/5 tests passed") != null);
     try t.expect(std.mem.find(u8, r.text, "expected") == null);
     t.allocator.free(r.text);
+    t.allocator.free(r.tests.?);
     try t.expectEqualStrings("x.dll", w.poll().?.ready);
+    // 测试缓存的一轮：摘要里没有测试数，带着上次的
+    w.onLine("Build Summary: 3/3 steps succeeded");
+    r = (try w.round(t.allocator)).?;
+    t.allocator.free(r.text);
+    try t.expectEqualStrings("Build Summary: 3/3 steps succeeded; 5/5 tests passed", r.tests.?);
+    t.allocator.free(r.tests.?);
 }

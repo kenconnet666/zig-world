@@ -28,6 +28,8 @@ pub const Outcome = struct {
     seq: u64,
     /// 说明（第一次冷编、接上了已有的常驻进程、改动不是这个步骤的输入……）
     note: []const u8,
+    /// 最近一次跑了测试的摘要
+    tests: ?[]const u8 = null,
 };
 
 const Entry = struct { key: []u8, dir: []u8, w: *BuildWatch };
@@ -84,7 +86,7 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
     while (true) {
         const now = std.Io.Clock.real.now(io).nanoseconds;
         const r = try w.round(a);
-        if (r) |x| if (x.at >= newest) return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, false) };
+        if (r) |x| if (x.at >= newest) return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, false), .tests = x.tests };
         const c = w.cpu();
         if (c == null and !w.alive()) {
             // 常驻进程没了（构建脚本编不过时它会退出）：读线程会重起它；给出它最后的输出
@@ -96,7 +98,7 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
         }
         // 改动不是这个步骤的输入：zig 不会开新一轮
         if (r) |x| if (now - newest > settle_ns and now - last_busy > idle_ns)
-            return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, true) };
+            return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, true), .tests = x.tests };
         if (std.Io.Clock.awake.now(io).nanoseconds - t0.nanoseconds > max_wait_ns) return error.Timeout;
         io.sleep(.fromMilliseconds(100), .awake) catch {};
     }
