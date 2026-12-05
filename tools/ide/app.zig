@@ -10,11 +10,13 @@ const dap = @import("dap");
 const zig_plugin = @import("zig_plugin");
 const locate = @import("devtools").toolchain.locate;
 const git_plugin = @import("git_plugin");
+const mech = @import("mech");
+const render = @import("render");
 const platform = @import("platform");
 
 /// 编译期插件表：登记表、内置插件（资源管理器、通用编辑器、agent 的配合），和用户 2026-12-04 定的 LSP / DAP 协议插件 + Zig 插件、
 /// 要求的 Git 插件（图形编辑这些和用户讨论了再加）
-const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), agent, lsp.Plugin, dap.Plugin, zig_plugin, git_plugin });
+const Kernel = core.kernel.App(&.{ ide.RegistryPlugin, @import("explorer.zig"), @import("code.zig"), agent, lsp.Plugin, dap.Plugin, zig_plugin, git_plugin, mech });
 const agent = @import("agent.zig");
 
 /// 控制端口里 IDE 自己的工具（agent 和 IDE 的配合，见 agent.zig）
@@ -48,6 +50,8 @@ pub const Ctx = struct {
     /// 叫醒界面的函数（宿主给自己的 platform.wake）：热重载时这里的代码在 DLL 里、有自己一份 platform，
     /// 直接调它的 wake 叫不醒宿主
     wake: ?*const fn () void = null,
+    /// 宿主的三维渲染服务（每帧填；显卡对象归还时是 null）：交给 mech 插件
+    render: ?render.Service = null,
 
     pub fn pluginUnloading(c: *Ctx) void {
         c.ui.core.forgetPluginData();
@@ -175,6 +179,10 @@ pub fn update(app: *App, ctx: *Ctx) void {
     };
     const reg = k.kernel.service(ide.Registry) orelse return;
     const shell = app.shell.?;
+    if (k.state(mech)) |m| {
+        m.render = ctx.render;
+        m.wake = ctx.wake orelse platform.wake;
+    }
     // 资源管理器要打开的文件：读出来交给外壳（按扩展名选编辑器）
     const requests = reg.takeOpenRequests();
     defer {

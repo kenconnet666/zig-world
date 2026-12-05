@@ -1,0 +1,227 @@
+//! 机械设计插件（docs/design/mech.md）：`.mech` 文档的编辑器。M0：解析文档、用 cad 建模和布尔、网格化，
+//! 在三维视图里看（转、平移、推拉、标准视图），点选面（状态栏显示选中了哪个体的哪个面、什么曲面）。
+//! 草图、特征树、装配、运动仿真在后面的阶段加。
+//!
+//! 三维渲染在宿主（显卡在宿主、插件在热重载的 DLL 里）：IDE 应用每帧把 Ctx 里的渲染服务填进 `State.render`。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const kit = @import("kit");
+const core = @import("core");
+const kernel = core.kernel;
+const ide = @import("ide");
+const render = @import("render");
+pub const document = @import("document.zig");
+pub const view3d = @import("view3d.zig");
+const View3d = view3d.View3d;
+
+pub const name = "mech";
+pub const inject = .{ide.Registry};
+
+pub const Service = struct {
+    reg: *ide.Registry,
+    /// 宿主的三维渲染服务（IDE 应用每帧填；无头时是 null）
+    render: ?render.Service = null,
+    /// 叫醒界面（IDE 应用每帧填宿主的 platform.wake）：后台建模做完时叫
+    wake: ?*const fn () void = null,
+};
+
+/// 一次后台建模：解析 + 建模 + 布尔 + 网格化在自己的线程里做（调试构建下几秒到几十秒），界面不等。
+/// 做完设 done、叫醒界面；界面线程看到 done 后 join、接管结果
+const Job = struct {
+    gpa: Allocator,
+    text: []u8,
+    /// 解析出的文档和说明文字都在这里（建好的体名引用它）
+    arena: std.heap.ArenaAllocator,
+    built: ?document.Built = null,
+    /// 解析或建模失败的说明
+    problem: ?[]const u8 = null,
+    thread: ?std.Thread = null,
+    done: std.atomic.Value(bool) = .init(false),
+    wake: ?*const fn () void,
+    /// 界面时间（秒）：第一次画时记下，显示已用的时间
+    started: ?f64 = null,
+
+    fn start(gpa: Allocator, text: []const u8, wake: ?*const fn () void) !*Job {
+        const j = try gpa.create(Job);
+        errdefer gpa.destroy(j);
+        j.* = .{ .gpa = gpa, .text = try gpa.dupe(u8, text), .arena = .init(gpa), .wake = wake };
+        errdefer gpa.free(j.text);
+        j.thread = try std.Thread.spawn(.{}, run, .{j});
+        return j;
+    }
+
+    fn run(j: *Job) void {
+        defer {
+            j.done.store(true, .release);
+            if (j.wake) |w| w();
+        }
+        const a = j.arena.allocator();
+        var diag: core.jsonc.Diagnostic = .{};
+        const doc = document.parse(a, j.text, &diag) catch |err| {
+            j.problem = if (err == error.OutOfMemory) "内存不够" else a.dupe(u8, diag.message()) catch "文档写错了";
+            return;
+        };
+        j.built = document.build(j.gpa, &doc) catch |err| {
+            j.problem = a.print("建模失败：{t}", .{err}) catch "建模失败";
+            return;
+        };
+    }
+
+    /// 等线程做完（还在跑就阻塞：关文档时）、释放
+    fn destroy(j: *Job) void {
+        if (j.thread) |t| t.join();
+        if (j.built) |*b| b.deinit();
+        j.arena.deinit();
+        j.gpa.free(j.text);
+        j.gpa.destroy(j);
+    }
+};
+
+/// 打开的一个文档
+const Doc = struct {
+    text: std.ArrayList(u8) = .empty,
+    /// 显示着的结果（做完的那次建模）和正在做的
+    current: ?*Job = null,
+    building: ?*Job = null,
+    /// 建模期间文字又变了：做完再建一次
+    queued: bool = false,
+    view: View3d = .{},
+    bodies: std.ArrayList(view3d.Body) = .empty,
+    /// 外面换的整篇内容（agent 改了文件）：下一次画时重建
+    pending: ?[]u8 = null,
+};
+
+const State = Service;
+
+pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
+    self.* = .{ .reg = ctx.get(ide.Registry) };
+    try self.reg.addEditor(ctx.scope, .{ .id = "mech", .extensions = &.{"mech"}, .ctx = self, .open = open, .draw = draw, .close = close, .contents = contents, .replace = replace });
+    try self.reg.addStatus(ctx.scope, .{ .id = "mech.selection", .side = .left, .draw = .of(self, drawStatus) });
+}
+
+/// 按现在的文字开始后台建模；正在建就排队（做完再建）
+fn requestBuild(self: *const State, gpa: Allocator, d: *Doc) void {
+    if (d.building != null) {
+        d.queued = true;
+        return;
+    }
+    d.building = Job.start(gpa, d.text.items, self.wake) catch |err| blk: {
+        std.log.warn("mech: start build: {t}", .{err});
+        break :blk null;
+    };
+}
+
+/// 后台建模做完了：换上新结果（旧的释放），排着队的接着建
+fn collect(self: *const State, gpa: Allocator, d: *Doc) void {
+    const j = d.building orelse return;
+    if (!j.done.load(.acquire)) return;
+    j.thread.?.join();
+    j.thread = null;
+    d.building = null;
+    if (d.current) |c| c.destroy();
+    d.current = j;
+    d.bodies.clearRetainingCapacity();
+    d.view.invalidate();
+    d.view.selected = null;
+    if (j.built) |*built| for (built.bodies.items) |*b| d.bodies.append(gpa, .{
+        .positions = b.positions.items,
+        .normals = b.normals.items,
+        .triangles = b.triangles.items,
+        .tags = b.tags.items,
+        .edges = b.edges.items,
+        .color = b.color,
+    }) catch {};
+    if (d.queued) {
+        d.queued = false;
+        requestBuild(self, gpa, d);
+    }
+}
+
+fn open(ctx: *anyopaque, gpa: Allocator, _: []const u8, bytes: []const u8) anyerror!*anyopaque {
+    const self: *State = @ptrCast(@alignCast(ctx));
+    const d = try gpa.create(Doc);
+    errdefer gpa.destroy(d);
+    d.* = .{};
+    try d.text.appendSlice(gpa, bytes);
+    requestBuild(self, gpa, d);
+    return d;
+}
+
+fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
+    const self: *State = @ptrCast(@alignCast(ctx));
+    const d: *Doc = @ptrCast(@alignCast(doc.state));
+    const gpa = g.gpa();
+    if (d.pending) |p| {
+        d.text.clearRetainingCapacity();
+        d.text.appendSlice(gpa, p) catch {};
+        gpa.free(p);
+        d.pending = null;
+        requestBuild(self, gpa, d);
+    }
+    collect(self, gpa, d);
+    const col = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .min_width = .none } });
+    defer col.end();
+    if (d.building) |j| {
+        // 正在建模：一行转圈 + 已用的秒数（每秒跳一下），旧的模型照样显示
+        const now = g.input().time;
+        const t0 = j.started orelse now;
+        j.started = t0;
+        const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .sm, .padding = .{ .x = .sm, .y = .xxs }, .shrink = .off } });
+        defer row.end();
+        g.spinner(.{ .size = .sm, .label = "正在建模" });
+        _ = g.text(g.core.fmt("正在建模 · {d} 秒{s}", .{ @as(u64, @intFromFloat(now - t0)), if (d.queued) "（文档又改了，做完再建一次）" else "" }), .{ .size = .sm, .tone = .muted });
+        g.core.wakeAt(@floor(now) + 1);
+    }
+    if (if (d.current) |c| c.problem else null) |msg| {
+        var a = g.alert(.{ .tone = .danger, .variant = .surface, .title = "文档有问题" });
+        defer a.end();
+        _ = g.text(msg, .{ .mono = true, .size = .sm });
+    }
+    d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items);
+}
+
+/// 状态栏左边：选中的面
+fn drawStatus(self: *State, g: *kit.Gui) void {
+    const doc = self.reg.active orelse return;
+    if (!std.mem.eql(u8, doc.editor, "mech")) return;
+    const d: *Doc = @ptrCast(@alignCast(doc.state));
+    const cur = d.current orelse return;
+    const built = cur.built orelse return;
+    const sel = d.view.selected orelse {
+        _ = g.text(g.core.fmt("{d} 个体", .{built.bodies.items.len}), .{ .size = .sm, .tone = .muted });
+        return;
+    };
+    if (sel.body >= built.bodies.items.len) return;
+    const b = built.bodies.items[sel.body];
+    if (sel.face >= b.faces.items.len) return;
+    _ = g.text(g.core.fmt("选中：{s} · 面 {d}（{s}）", .{ if (b.name.len > 0) b.name else "未命名", sel.face, document.surfaceKind(&built, sel.body, sel.face) }), .{ .size = .sm, .tone = .muted });
+}
+
+fn replace(_: *anyopaque, gpa: Allocator, state: *anyopaque, bytes: []const u8) void {
+    const d: *Doc = @ptrCast(@alignCast(state));
+    if (d.pending) |p| gpa.free(p);
+    d.pending = gpa.dupe(u8, bytes) catch null;
+}
+
+fn close(ctx: *anyopaque, gpa: Allocator, state: *anyopaque) void {
+    const self: *State = @ptrCast(@alignCast(ctx));
+    const d: *Doc = @ptrCast(@alignCast(state));
+    d.view.deinit(gpa, self.render);
+    if (d.pending) |p| gpa.free(p);
+    // 还在建的等它做完（建模不能中途停）
+    if (d.building) |j| j.destroy();
+    if (d.current) |j| j.destroy();
+    d.bodies.deinit(gpa);
+    d.text.deinit(gpa);
+    gpa.destroy(d);
+}
+
+fn contents(_: *anyopaque, state: *anyopaque) []const u8 {
+    const d: *Doc = @ptrCast(@alignCast(state));
+    return d.pending orelse d.text.items;
+}
+
+test {
+    _ = document;
+    _ = view3d;
+}
