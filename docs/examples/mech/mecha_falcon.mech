@@ -2,7 +2,8 @@
   // M7 机甲二号「白隼」：轻装远程两足，约 2.8 m（外形原创；定位参考轻装远程 / 飞行型：细长四肢、背上可展开的翼、长枪）。
   // 腿同一号机的布置（髋球、膝转动、踝万向节，步态定、骨盆按 ZMP 规划），髋 z = 1800、踝 z = 130（腿各 900，膝屈 21.89°、往前 335.61）。
   // 背上两只翼各由一根液压缸展开：缸体铰在躯干上、活塞杆铰在翼上、杆在缸里滑动——翼根铰链、两个销、滑动副成平面闭环，
-  // 驱动加在滑动副上（缸从 541 mm 伸到 911 mm，翼外展约 60°），销和铰链是被动关节。右臂端长枪，抬臂瞄准。
+  // 驱动加在滑动副上（缸从 474 mm 伸到 763 mm，翼外展约 60°），销和铰链是被动关节；缸销和翼在同一侧、缸在翼后面的 x = -300 平面里
+  // （原来两根缸在背后交叉、收拢的翼压着缸：干涉检查查出来的）。右臂端长枪，抬臂瞄准。
   "units": "mm",
   "tessellation": 1,
   "bodies": [
@@ -19,11 +20,14 @@
       "unite": [ { "box": { "min": [-130, -40, -700], "max": [-50, 40, -150] } } ],
       "color": [0.90, 0.91, 0.94] },
     { "name": "脚", "shape": { "box": { "min": [-130, -100, -130], "max": [300, 100, 0] } }, "color": [0.22, 0.24, 0.30] },
-    { "name": "翼", "shape": { "box": { "min": [-25, -60, -1300], "max": [25, 60, 0] } },
-      "unite": [ { "box": { "min": [-15, -200, -1250], "max": [15, 200, -300] } } ],
+    { "name": "左翼", "shape": { "box": { "min": [-25, -60, -1300], "max": [25, 60, 0] } },
+      "unite": [ { "box": { "min": [-15, -200, -1250], "max": [15, 30, -300] } }, { "box": { "min": [-90, -20, -720], "max": [-20, 20, -680] } } ],
       "color": [0.25, 0.45, 0.85] },
-    { "name": "缸", "shape": { "cylinder": { "center": [0, 0, 0], "axis": [0, 0, 1], "radius": 35, "height": 450 } }, "color": [0.35, 0.36, 0.40] },
-    { "name": "杆", "shape": { "cylinder": { "center": [0, 0, -500], "axis": [0, 0, 1], "radius": 20, "height": 500 } }, "color": [0.80, 0.80, 0.82] },
+    { "name": "右翼", "shape": { "box": { "min": [-25, -60, -1300], "max": [25, 60, 0] } },
+      "unite": [ { "box": { "min": [-15, -30, -1250], "max": [15, 200, -300] } }, { "box": { "min": [-90, -20, -720], "max": [-20, 20, -680] } } ],
+      "color": [0.25, 0.45, 0.85] },
+    { "name": "缸", "shape": { "cylinder": { "center": [0, 0, 0], "axis": [0, 0, 1], "radius": 35, "height": 400 } }, "color": [0.35, 0.36, 0.40] },
+    { "name": "杆", "shape": { "cylinder": { "center": [0, 0, -450], "axis": [0, 0, 1], "radius": 20, "height": 450 } }, "color": [0.80, 0.80, 0.82] },
     { "name": "上臂", "shape": { "box": { "min": [-70, -70, -550], "max": [70, 70, 0] } },
       "unite": [ { "cylinder": { "center": [0, -90, 0], "axis": [0, 1, 0], "radius": 90, "height": 180 } } ],
       "color": [0.90, 0.91, 0.94] },
@@ -44,16 +48,16 @@
       { "name": "右小腿", "body": "小腿", "position": [335.61, -200, 965], "axis": [0, 1, 0], "angle": 21.89, "density": 1.5e-6 },
       { "name": "右脚", "body": "脚", "position": [0, -200, 130], "density": 2.5e-6,
         "contacts": [[-130, -100, -130, 0], [300, -100, -130, 0], [300, 100, -130, 0], [-130, 100, -130, 0]] },
-      { "name": "左翼", "body": "翼", "position": [-230, 250, 2470], "density": 1e-6 },
-      { "name": "左缸", "body": "缸", "position": [-230, -50, 2220], "axis": [1, 0, 0], "angle": -146.31, "density": 3e-6 },
-      { "name": "左杆", "body": "杆", "position": [-230, 250, 1770], "axis": [1, 0, 0], "angle": -146.31, "density": 3e-6 },
-      { "name": "右翼", "body": "翼", "position": [-230, -250, 2470], "density": 1e-6 },
-      { "name": "右缸", "body": "缸", "position": [-230, 50, 2220], "axis": [1, 0, 0], "angle": 146.31, "density": 3e-6 },
-      { "name": "右杆", "body": "杆", "position": [-230, -250, 1770], "axis": [1, 0, 0], "angle": 146.31, "density": 3e-6 },
-      { "name": "右上臂", "body": "上臂", "position": [0, -360, 2400], "density": 1.5e-6 },
-      { "name": "枪臂", "body": "枪臂", "position": [0, -360, 1850], "density": 1.5e-6 },
-      { "name": "左上臂", "body": "上臂", "position": [0, 360, 2400], "density": 1.5e-6 },
-      { "name": "左前臂", "body": "前臂", "position": [0, 360, 1850], "density": 1.5e-6 }
+      { "name": "左翼", "body": "左翼", "position": [-230, 250, 2470], "density": 1e-6 },
+      { "name": "左缸", "body": "缸", "position": [-300, 100, 2220], "axis": [1, 0, 0], "angle": -161.57, "density": 3e-6 },
+      { "name": "左杆", "body": "杆", "position": [-300, 250, 1770], "axis": [1, 0, 0], "angle": -161.57, "density": 3e-6 },
+      { "name": "右翼", "body": "右翼", "position": [-230, -250, 2470], "density": 1e-6 },
+      { "name": "右缸", "body": "缸", "position": [-300, -100, 2220], "axis": [1, 0, 0], "angle": 161.57, "density": 3e-6 },
+      { "name": "右杆", "body": "杆", "position": [-300, -250, 1770], "axis": [1, 0, 0], "angle": 161.57, "density": 3e-6 },
+      { "name": "右上臂", "body": "上臂", "position": [0, -400, 2400], "density": 1.5e-6 },
+      { "name": "枪臂", "body": "枪臂", "position": [0, -400, 1850], "density": 1.5e-6 },
+      { "name": "左上臂", "body": "上臂", "position": [0, 400, 2400], "density": 1.5e-6 },
+      { "name": "左前臂", "body": "前臂", "position": [0, 400, 1850], "density": 1.5e-6 }
     ],
     "joints": [
       { "name": "腰", "kind": "fixed", "a": "骨盆", "b": "躯干", "origin_a": [0, 0, 120] },
@@ -64,24 +68,24 @@
       { "name": "右膝", "kind": "revolute", "a": "右大腿", "b": "右小腿", "origin_a": [0, 0, -900], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "右踝", "kind": "universal", "a": "右小腿", "b": "右脚", "origin_a": [0, 0, -900], "axis_a": [1, 0, 0], "axis_b": [0, 1, 0] },
       { "name": "左翼根", "kind": "revolute", "a": "躯干", "b": "左翼", "origin_a": [-230, 250, 550], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
-      { "name": "左缸销", "kind": "revolute", "a": "躯干", "b": "左缸", "origin_a": [-230, -50, 300], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
-      { "name": "左杆销", "kind": "revolute", "a": "左翼", "b": "左杆", "origin_a": [0, 0, -700], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
+      { "name": "左缸销", "kind": "revolute", "a": "躯干", "b": "左缸", "origin_a": [-300, 100, 300], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
+      { "name": "左杆销", "kind": "revolute", "a": "左翼", "b": "左杆", "origin_a": [-70, 0, -700], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
       { "name": "左缸滑动", "kind": "slider", "a": "左缸", "b": "左杆" },
       { "name": "右翼根", "kind": "revolute", "a": "躯干", "b": "右翼", "origin_a": [-230, -250, 550], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
-      { "name": "右缸销", "kind": "revolute", "a": "躯干", "b": "右缸", "origin_a": [-230, 50, 300], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
-      { "name": "右杆销", "kind": "revolute", "a": "右翼", "b": "右杆", "origin_a": [0, 0, -700], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
+      { "name": "右缸销", "kind": "revolute", "a": "躯干", "b": "右缸", "origin_a": [-300, -100, 300], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
+      { "name": "右杆销", "kind": "revolute", "a": "右翼", "b": "右杆", "origin_a": [-70, 0, -700], "axis_a": [1, 0, 0], "axis_b": [1, 0, 0], "passive": true },
       { "name": "右缸滑动", "kind": "slider", "a": "右缸", "b": "右杆" },
-      { "name": "右肩", "kind": "revolute", "a": "躯干", "b": "右上臂", "origin_a": [0, -360, 480], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "右肩", "kind": "revolute", "a": "躯干", "b": "右上臂", "origin_a": [0, -400, 480], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "右肘", "kind": "revolute", "a": "右上臂", "b": "枪臂", "origin_a": [0, 0, -550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
-      { "name": "左肩", "kind": "revolute", "a": "躯干", "b": "左上臂", "origin_a": [0, 360, 480], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "左肩", "kind": "revolute", "a": "躯干", "b": "左上臂", "origin_a": [0, 400, 480], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "左肘", "kind": "revolute", "a": "左上臂", "b": "左前臂", "origin_a": [0, 0, -550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] }
     ],
     "drivers": [
-      { "joint": "左缸滑动", "coordinate": "displacement", "value": 185, "amplitude": 185, "frequency": 0.2, "phase": -1.5708 },
-      { "joint": "右缸滑动", "coordinate": "displacement", "value": 185, "amplitude": 185, "frequency": 0.2, "phase": -1.5708 },
+      { "joint": "左缸滑动", "coordinate": "displacement", "value": 144, "amplitude": 144, "frequency": 0.2, "phase": -1.5708 },
+      { "joint": "右缸滑动", "coordinate": "displacement", "value": 144, "amplitude": 144, "frequency": 0.2, "phase": -1.5708 },
       { "joint": "右肩", "value": -40, "amplitude": -40, "frequency": 0.2, "phase": -1.5708 },
       { "joint": "右肘" },
-      { "joint": "左肩", "amplitude": 15, "frequency": 0.55, "ease_in": 1.0 },
+      { "joint": "左肩", "value": -15, "amplitude": -15, "frequency": 0.55, "phase": -1.5708 },
       { "joint": "左肘", "amplitude": 10, "frequency": 0.55, "phase": 1.5708, "ease_in": 1.0 }
     ],
     "gait": {

@@ -51,11 +51,11 @@
       { "name": "右小腿", "body": "小腿", "position": [370.11, -220, 1025], "axis": [0, 1, 0], "angle": 22.928, "density": 2e-6 },
       { "name": "右脚", "body": "脚", "position": [0, -220, 150], "density": 3e-6,
         "contacts": [[-150, -120, -150, 0], [350, -120, -150, 0], [350, 120, -150, 0], [-150, 120, -150, 0]] },
-      { "name": "右上臂", "body": "上臂", "position": [0, -470, 2600], "density": 2e-6 },
-      { "name": "打桩机", "body": "打桩机", "position": [0, -470, 2000], "density": 2.5e-6 },
-      { "name": "桩", "body": "桩", "position": [0, -470, 2000] },
-      { "name": "左上臂", "body": "上臂", "position": [0, 470, 2600], "density": 2e-6 },
-      { "name": "盾臂", "body": "盾臂", "position": [0, 470, 2000], "density": 2e-6 }
+      { "name": "右上臂", "body": "上臂", "position": [0, -540, 2600], "density": 2e-6 },
+      { "name": "打桩机", "body": "打桩机", "position": [0, -540, 2000], "density": 2.5e-6 },
+      { "name": "桩", "body": "桩", "position": [0, -540, 2000] },
+      { "name": "左上臂", "body": "上臂", "position": [0, 540, 2600], "density": 2e-6 },
+      { "name": "盾臂", "body": "盾臂", "position": [0, 540, 2000], "density": 2e-6 }
     ],
     "joints": [
       { "name": "腰", "kind": "revolute", "a": "骨盆", "b": "躯干", "origin_a": [0, 0, 150] },
@@ -65,17 +65,17 @@
       { "name": "右髋", "kind": "ball", "a": "骨盆", "b": "右大腿", "origin_a": [0, -220, 0] },
       { "name": "右膝", "kind": "revolute", "a": "右大腿", "b": "右小腿", "origin_a": [0, 0, -950], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "右踝", "kind": "universal", "a": "右小腿", "b": "右脚", "origin_a": [0, 0, -950], "axis_a": [1, 0, 0], "axis_b": [0, 1, 0] },
-      { "name": "右肩", "kind": "revolute", "a": "躯干", "b": "右上臂", "origin_a": [0, -470, 550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "右肩", "kind": "revolute", "a": "躯干", "b": "右上臂", "origin_a": [0, -540, 550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "右肘", "kind": "revolute", "a": "右上臂", "b": "打桩机", "origin_a": [0, 0, -600], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "桩滑轨", "kind": "slider", "a": "打桩机", "b": "桩" },
-      { "name": "左肩", "kind": "revolute", "a": "躯干", "b": "左上臂", "origin_a": [0, 470, 550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "左肩", "kind": "revolute", "a": "躯干", "b": "左上臂", "origin_a": [0, 540, 550], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
       { "name": "左肘", "kind": "revolute", "a": "左上臂", "b": "盾臂", "origin_a": [0, 0, -600], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] }
     ],
     "drivers": [
       { "joint": "腰", "amplitude": 12, "frequency": 0.5, "ease_in": 1.0 },
       { "joint": "右肩", "amplitude": 40, "frequency": 0.5, "phase": 3.1416, "ease_in": 1.0 },
       { "joint": "右肘", "amplitude": 35, "frequency": 0.5, "phase": 1.5708, "ease_in": 1.0 },
-      { "joint": "桩滑轨", "coordinate": "displacement", "amplitude": 200, "frequency": 1, "ease_in": 1.0 },
+      { "joint": "桩滑轨", "coordinate": "displacement", "value": -100, "amplitude": 100, "frequency": 1, "phase": 1.5708, "ease_in": 1.0 },
       { "joint": "左肩", "amplitude": 20, "frequency": 0.5, "ease_in": 1.0 },
       { "joint": "左肘", "amplitude": 25, "frequency": 0.5, "phase": 1.5708, "ease_in": 1.0 }
     ],
