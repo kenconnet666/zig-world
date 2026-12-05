@@ -1,5 +1,5 @@
-//! 实体的布尔运算：交（`intersect`）、并（`unite`）、差（`subtract`）。面之间横截相交，加上共面的平面面一个整个落在
-//! 另一个里面（贴面的凸台 / 贴板、齐平的凹槽，见「共面」一节）；共面部分重叠、曲面相切的还不行。
+//! 实体的布尔运算：交（`intersect`）、并（`unite`）、差（`subtract`）。面之间横截相交，加上共面的平面面整个落在
+//! 另一个里面或者部分重叠（贴面的凸台 / 贴板、齐平的凹槽、伸出边外的板，见「共面」一节）；边界共线贴合、曲面相切的还不行。
 //!
 //! 做法（truck 的 transversal）：
 //! 1. 两个壳都网格化（边的折线放在一个缓存里）；
@@ -51,7 +51,7 @@ pub const Error = error{
     ProjectionFailed,
     /// 新的环在参数域里分不出面（洞找不到外环）
     DivisionFailed,
-    /// 两个共面的平面面部分重叠（边界互相穿过或贴在一起）：还不支持，只支持一个整个落在另一个里面
+    /// 两个共面的平面面的边界共线贴在一起：还不支持（包含、边界穿过的部分重叠都支持）
     CoplanarOverlap,
 };
 
@@ -935,7 +935,8 @@ fn faceBox(f: *const mesh.FaceMesh) [2]Vec3 {
 // - 一个面整个落在另一个面里面（内外边界不碰）：把里面那个面的环压印到外面的面上（两边共用同一组边），重合区按朝向定：
 //   同向时壳 0 的那份交集、并集都要、壳 1 的不要；反向（两个实体从两边贴着）两份都不要。差运算用的是反过来的 b，规则照样对；
 // - 不重叠：不用管；
-// - 部分重叠（边界互相穿过、边界贴在一起）：还不支持，报 CoplanarOverlap。
+// - 部分重叠（边界互相穿过）：在穿过点切开两边的边，对方边界落在自己里面的段当交线加进环，重合区的环按上面的规则定侧别
+//   （imprintPartial）；边界共线贴在一起的还不支持，报 CoplanarOverlap。
 // 曲面相切 / 重合（圆柱贴平面）也还不支持。
 
 fn pairKey(i: usize, j: usize) u64 {
@@ -1060,8 +1061,140 @@ fn imprint(st: *[2]LoopsStore, ko: usize, fo: usize, ki: usize, fi: usize, inner
     st[ki].faces.items[fi].forced = inner_side;
 }
 
+/// 部分重叠：两个面的边界在平面里的一个穿过点（两条边和交点）：折线找、曲线求交精修；只算严格穿过（不含端点）
+fn findCrossing(st: *[2]LoopsStore, idx: [2]usize, n: [2]usize, u: Vec3, v: Vec3) !?struct { edges: [2]Edge, p: Vec3 } {
+    const m = st[0].m;
+    const proj = struct {
+        fn f(p: Vec3, uu: Vec3, vv: Vec3) Vec2 {
+            return .{ dot(p, uu), dot(p, vv) };
+        }
+    }.f;
+    for (st[0].faces.items[idx[0]].loops.items[0..n[0]]) |la| for (la.wire.items) |ea| {
+        const pa = try st[0].cache.polyline(.{ .id = ea.id });
+        for (st[1].faces.items[idx[1]].loops.items[0..n[1]]) |lb| for (lb.wire.items) |eb| {
+            const pb = try st[1].cache.polyline(.{ .id = eb.id });
+            for (0..pa.len - 1) |i| for (0..pb.len - 1) |k| {
+                const a0 = proj(pa[i], u, v);
+                const a1 = proj(pa[i + 1], u, v);
+                const b0 = proj(pb[k], u, v);
+                const b1 = proj(pb[k + 1], u, v);
+                if (!segmentsCross(a0, a1, b0, b1)) continue;
+                // 二维直线求交的近似点，再在两条曲线上求交
+                const da = a1 - a0;
+                const db = b1 - b0;
+                const den = da[0] * db[1] - da[1] * db[0];
+                const s = ((b0[0] - a0[0]) * db[1] - (b0[1] - a0[1]) * db[0]) / den;
+                const approx = pa[i] + base.mulS(pa[i + 1] - pa[i], s);
+                const ca = m.curve(.{ .id = ea.id });
+                const cb = m.curve(.{ .id = eb.id });
+                const ta = ca.searchNearestParameter(approx, .none, 100) orelse continue;
+                const tb = cb.searchNearestParameter(approx, .none, 100) orelse continue;
+                const t = algo.searchCurveIntersection(ca, cb, .{ ta, tb }, 100) orelse continue;
+                return .{ .edges = .{ .{ .id = ea.id }, .{ .id = eb.id } }, .p = (ca.subs(t[0]) + cb.subs(t[1])) / @as(Vec3, @splat(2)) };
+            };
+        };
+    };
+    return null;
+}
+
+/// 两个壳里的边 abs 在点 v 处切开（折线在离 v 最近的段处切开）；v 贴着边的端点时把端点换成 v
+fn splitEdgeAt(all: *[2]LoopsStore, abs: Edge, v: VertexId) !void {
+    const s = &all[0];
+    const m = s.m;
+    const gpa = m.gpa;
+    const pt = m.point(v).*;
+    const ends = m.ends(abs);
+    for (ends) |e| if (e.eql(v)) return;
+    for (ends) |e| if (base.near(m.point(e).*, pt)) return changeVertexBoth(all, e, v);
+    const c = m.curve(abs);
+    const t = c.searchParameter(pt, .none, 100) orelse c.searchNearestParameter(pt, .none, 100) orelse return error.ProjectionFailed;
+    m.point(v).* = c.subs(t);
+    const cut = (try m.cutEdgeWithParameter(abs, v, t)) orelse return error.ProjectionFailed;
+    const poly = try s.cache.polyline(abs);
+    var seg: usize = 0;
+    var best = std.math.inf(f64);
+    for (0..poly.len - 1) |k| {
+        _, const d = nearestOnSegment(poly[k], poly[k + 1], pt);
+        if (d < best) {
+            best = d;
+            seg = k;
+        }
+    }
+    var part: std.ArrayList(Vec3) = .empty;
+    defer part.deinit(gpa);
+    try part.appendSlice(gpa, poly[0 .. seg + 1]);
+    try part.append(gpa, pt);
+    try s.cache.put(cut[0].id, part.items);
+    part.clearRetainingCapacity();
+    try part.append(gpa, pt);
+    try part.appendSlice(gpa, (try s.cache.polyline(abs))[seg + 1 ..]);
+    try s.cache.put(cut[1].id, part.items);
+    try LoopsStore.swapEdge(all, abs.id, cut);
+}
+
+fn changeVertexBoth(all: *[2]LoopsStore, old: VertexId, new: VertexId) !void {
+    all[0].m.point(new).* = all[0].m.point(old).*;
+    try LoopsStore.changeVertex(all, old, new);
+}
+
+/// 两个共面的平面面部分重叠（边界互相穿过）：在穿过点切开两边的边，对方边界落在自己里面的段当交线加进自己的环，
+/// 再按环左侧的一点在不在对方里定重合区的侧别（同 「包含」 的规则），其余的环留给后面的射线判断。
+/// 边界有共线贴合的段（落在对方边界上）还不支持，报 CoplanarOverlap
+fn imprintPartial(st: *[2]LoopsStore, shells: [2][]const Face, idx: [2]usize, n: [2]usize, polys: [2][]const []const Vec2, u: Vec3, v: Vec3, same: bool) !void {
+    const m = st[0].m;
+    const gpa = m.gpa;
+    // 1. 穿过点：两条边都在那里切开（共用一个点），切完重新找
+    var rounds: usize = 0;
+    while (try findCrossing(st, idx, n, u, v)) |x| : (rounds += 1) {
+        if (rounds > 256) return error.CoplanarOverlap;
+        const vx = try m.addVertex(x.p);
+        try splitEdgeAt(st, x.edges[0], vx);
+        try splitEdgeAt(st, x.edges[1], vx);
+    }
+    // 2. 对方边界落在自己里面的段：先都找出来（加进环会改环）
+    var inner: [2]std.ArrayList(Edge) = .{ .empty, .empty };
+    defer for (&inner) |*x| x.deinit(gpa);
+    for (0..2) |k| {
+        const other = 1 - k;
+        for (st[other].faces.items[idx[other]].loops.items[0..n[other]]) |l| for (l.wire.items) |e| {
+            const poly = try st[other].cache.polyline(.{ .id = e.id });
+            const mid = if (poly.len > 2) poly[poly.len / 2] else (poly[0] + poly[poly.len - 1]) / @as(Vec3, @splat(2));
+            switch (where(polys[k], .{ dot(mid, u), dot(mid, v) }, base.tolerance * 10)) {
+                .inside => try inner[k].append(gpa, .{ .id = e.id }),
+                .boundary => return error.CoplanarOverlap,
+                .outside => {},
+            }
+        };
+    }
+    for (0..2) |k| for (inner[k].items) |e| try st[k].addEdge(idx[k], e, .unknown);
+    // 3. 重合区：环左侧（绝对曲面法向 × 切向）一点在对方里的环
+    for (0..2) |k| {
+        const fl = &st[k].faces.items[idx[k]];
+        fl.dirty = true;
+        // 环是绝对方向的：绕绝对曲面法向逆时针，左侧是环围的区域
+        const nrm = m.surface(shells[k][idx[k]]).normal(0, 0);
+        for (fl.loops.items) |*l| {
+            const e = l.wire.items[0];
+            const poly = try st[k].cache.polyline(.{ .id = e.id });
+            var a = poly[0];
+            var b = poly[1];
+            if (e.reversed) {
+                a = poly[poly.len - 1];
+                b = poly[poly.len - 2];
+            }
+            const mid = (a + b) / @as(Vec3, @splat(2));
+            const left = math.normalize(math.cross(nrm, b - a));
+            const probe = mid + base.mulS(left, @min(1e-3, math.length(b - a) * 0.1));
+            if (where(polys[1 - k], .{ dot(probe, u), dot(probe, v) }, 0) == .inside) {
+                // 同向重合：壳 0 的那份交集、并集都要、壳 1 的不要；反向两份都不要
+                l.side = if (same and k == 0) .both else .none;
+            }
+        }
+    }
+}
+
 /// 找出共面的面对、压印；返回这些面对（不再求网格干涉）
-fn coplanar(m: *Model, st: *[2]LoopsStore, meshes: *const [2]mesh.ShellMesh, boxes1: []const [2]Vec3) !std.AutoHashMapUnmanaged(u64, void) {
+fn coplanar(m: *Model, st: *[2]LoopsStore, shells: [2][]const Face, meshes: *const [2]mesh.ShellMesh, boxes1: []const [2]Vec3) !std.AutoHashMapUnmanaged(u64, void) {
     const gpa = m.gpa;
     var out: std.AutoHashMapUnmanaged(u64, void) = .empty;
     errdefer out.deinit(gpa);
@@ -1093,7 +1226,7 @@ fn coplanar(m: *Model, st: *[2]LoopsStore, meshes: *const [2]mesh.ShellMesh, box
             const same = c > 0;
             switch (relate(pa, pb, base.tolerance * 10)) {
                 .disjoint => {},
-                .partial => return error.CoplanarOverlap,
+                .partial => try imprintPartial(st, shells, .{ i, j }, .{ counts[0][i], counts[1][j] }, .{ pa, pb }, u, v, same),
                 // 壳 1 的面在壳 0 的面里：压印到壳 0 的面上，重合区是壳 0 的新面
                 .second_inside => try imprint(st, 0, i, 1, j, counts[1][j], if (same) .both else .none, .none),
                 .first_inside => try imprint(st, 1, j, 0, i, counts[0][i], .none, if (same) .both else .none),
@@ -1138,7 +1271,7 @@ fn processShells(m: *Model, sh0: []const Face, sh1: []const Face, tol: f64) ![2]
     defer gpa.free(boxes1);
     for (meshes[1].faces.items, boxes1) |*f, *b| b.* = faceBox(&f.*.?);
     // 共面的两个平面面先压印（见 coplanar），这些面对不再求网格干涉
-    var coplanar_pairs = try coplanar(m, &st, &meshes, boxes1);
+    var coplanar_pairs = try coplanar(m, &st, .{ sh0, sh1 }, &meshes, boxes1);
     defer coplanar_pairs.deinit(gpa);
     for (sh0, meshes[0].faces.items, 0..) |f0, *fm0, i| {
         const b0 = faceBox(&fm0.*.?);
@@ -1259,10 +1392,50 @@ test "布尔：共面——贴在大方块侧面上的小板（并）、齐平�
     defer inner_common.deinit(gpa);
     try expectVolume(&m, &inner_common, 2, 1e-6);
     try expectFaces(&inner_common, 6);
-    // 部分重叠的共面（边界穿过）：还不支持，说清楚
+    // 部分重叠的共面（顶面伸出大方块的顶面，边界穿过）：并、差、交
     var half = try primitive.cuboid(&m, .{ 3, 1, 1 }, .{ 5, 2, 2 });
     defer half.deinit(gpa);
-    try testing.expectError(error.CoplanarOverlap, unite(&m, &big, &half, 0.05));
+    var hu = try unite(&m, &big, &half, 0.05);
+    defer hu.deinit(gpa);
+    try expectVolume(&m, &hu, 33, 1e-6);
+    try topo.shell.checkSolid(&m, &.{hu.shells.items[0].items});
+    var hd = try subtract(&m, &big, &half, 0.05);
+    defer hd.deinit(gpa);
+    try expectVolume(&m, &hd, 31, 1e-6);
+    try topo.shell.checkSolid(&m, &.{hd.shells.items[0].items});
+    var hi = try intersect(&m, &big, &half, 0.05);
+    defer hi.deinit(gpa);
+    try expectVolume(&m, &hi, 1, 1e-6);
+    try topo.shell.checkSolid(&m, &.{hi.shells.items[0].items});
+}
+
+test "布尔：共面部分重叠——两块等高的方块错开放（顶面、底面都部分重叠），并 / 差 / 交的体积和面数" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var a = try primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 10, 10, 10 });
+    defer a.deinit(gpa);
+    var b = try primitive.cuboid(&m, .{ 5, 5, 0 }, .{ 15, 15, 10 });
+    defer b.deinit(gpa);
+    var u = try unite(&m, &a, &b, 0.1);
+    defer u.deinit(gpa);
+    try expectVolume(&m, &u, 1750, 1e-6);
+    try topo.shell.checkSolid(&m, &.{u.shells.items[0].items});
+    var d = try subtract(&m, &a, &b, 0.1);
+    defer d.deinit(gpa);
+    try expectVolume(&m, &d, 750, 1e-6);
+    try topo.shell.checkSolid(&m, &.{d.shells.items[0].items});
+    var i = try intersect(&m, &a, &b, 0.1);
+    defer i.deinit(gpa);
+    try expectVolume(&m, &i, 250, 1e-6);
+    try topo.shell.checkSolid(&m, &.{i.shells.items[0].items});
+    // 反向的部分重叠：贴在 x = 10 面上、往 y 方向伸出边外的小板（两份重合区都去掉）
+    var plate = try primitive.cuboid(&m, .{ 10, 7, 2 }, .{ 12, 13, 6 });
+    defer plate.deinit(gpa);
+    var up = try unite(&m, &a, &plate, 0.1);
+    defer up.deinit(gpa);
+    try expectVolume(&m, &up, 1000 + 2 * 6 * 4, 1e-6);
+    try topo.shell.checkSolid(&m, &.{up.shells.items[0].items});
 }
 
 test "布尔：前臂（盒子 ∪ 横穿顶面的圆柱）再并上一块切到圆柱的板（M7 机甲的盾臂）" {
