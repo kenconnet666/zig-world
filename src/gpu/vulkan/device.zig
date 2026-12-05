@@ -391,7 +391,8 @@ fn createDevice(ivk: vk.InstanceDispatch, pd: vk.PhysicalDevice, family: u32, ca
         n += 1;
     }
     var f14: vk.PhysicalDeviceVulkan14Features = .{ .p_next = if (caps.present_fifo_latest_ready) &fifo_latest else null, .maintenance5 = vk.TRUE, .maintenance6 = vk.TRUE };
-    var f13: vk.PhysicalDeviceVulkan13Features = .{ .p_next = &f14, .dynamic_rendering = vk.TRUE, .synchronization2 = vk.TRUE, .maintenance4 = vk.TRUE };
+    // demote：Slang 把 discard 编成 OpDemoteToHelperInvocation（导数在被丢弃的像素旁边仍正确）
+    var f13: vk.PhysicalDeviceVulkan13Features = .{ .p_next = &f14, .dynamic_rendering = vk.TRUE, .synchronization2 = vk.TRUE, .maintenance4 = vk.TRUE, .shader_demote_to_helper_invocation = vk.TRUE };
     var f12: vk.PhysicalDeviceVulkan12Features = .{
         .p_next = &f13,
         .buffer_device_address = vk.TRUE,
@@ -409,7 +410,8 @@ fn createDevice(ivk: vk.InstanceDispatch, pd: vk.PhysicalDevice, family: u32, ca
         .host_query_reset = vk.TRUE,
     };
     var f11: vk.PhysicalDeviceVulkan11Features = .{ .p_next = &f12, .shader_draw_parameters = vk.TRUE };
-    const core: vk.PhysicalDeviceFeatures = .{ .shader_int64 = vk.TRUE, .sampler_anisotropy = vk.TRUE };
+    // independent_blend：三维视口的颜色图混合、拾取用的整数 ID 图不混合
+    const core: vk.PhysicalDeviceFeatures = .{ .shader_int64 = vk.TRUE, .sampler_anisotropy = vk.TRUE, .independent_blend = vk.TRUE };
     const priority: f32 = 1;
     const queue: vk.DeviceQueueCreateInfo = .{ .queue_family_index = family, .queue_count = 1, .p_queue_priorities = @ptrCast(&priority) };
     var device: vk.Device = .null_handle;

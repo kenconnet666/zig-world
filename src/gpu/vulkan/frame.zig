@@ -387,6 +387,24 @@ fn recordCapture(dev: *Device, f: *Frame) Error!Buffer {
     return buf;
 }
 
+/// `beginRenderingTo` 的一个附件：clear 是 null 时保留原有内容
+pub const Attachment = struct {
+    view: vk.ImageView,
+    clear: ?vk.ClearValue = null,
+
+    fn info(a: Attachment, layout: vk.ImageLayout) vk.RenderingAttachmentInfo {
+        return .{
+            .image_view = a.view,
+            .image_layout = layout,
+            .resolve_mode = .{},
+            .resolve_image_layout = .undefined,
+            .load_op = if (a.clear != null) .clear else .load,
+            .store_op = .store,
+            .clear_value = a.clear orelse .{ .color = .{ .float32 = .{ 0, 0, 0, 0 } } },
+        };
+    }
+};
+
 /// 正在录制的一帧
 pub const Frame = struct {
     dev: *Device,
@@ -445,6 +463,30 @@ pub const Frame = struct {
         d.cmdSetViewport(f.cmd, 0, 1, @ptrCast(&viewport));
         d.cmdSetScissor(f.cmd, 0, 1, @ptrCast(&area));
         // bindless 表在集 0，所有管线共用一个布局，绑一次整帧都有效
+        d.cmdBindDescriptorSets(f.cmd, .graphics, f.dev.pipeline_layout, 0, 1, @ptrCast(&f.dev.bindless.set), 0, null);
+        f.rendering = true;
+    }
+
+    /// 开始画到给定的附件上（离屏目标：三维视口的颜色 + ID + 深度）。布局由调用方先转好
+    /// （颜色 COLOR_ATTACHMENT_OPTIMAL、深度 DEPTH_ATTACHMENT_OPTIMAL）；viewport / scissor 是整个 extent
+    pub fn beginRenderingTo(f: *Frame, extent: vk.Extent2D, colors: []const Attachment, depth: ?Attachment) void {
+        const d = f.dev.dvk;
+        var infos: [4]vk.RenderingAttachmentInfo = undefined;
+        std.debug.assert(colors.len <= infos.len);
+        for (colors, infos[0..colors.len]) |c, *info| info.* = c.info(.color_attachment_optimal);
+        const depth_info = if (depth) |dp| dp.info(.depth_attachment_optimal) else undefined;
+        const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
+        d.cmdBeginRendering(f.cmd, &.{
+            .render_area = area,
+            .layer_count = 1,
+            .view_mask = 0,
+            .color_attachment_count = @intCast(colors.len),
+            .p_color_attachments = &infos,
+            .p_depth_attachment = if (depth != null) &depth_info else null,
+        });
+        const viewport: vk.Viewport = .{ .x = 0, .y = 0, .width = @floatFromInt(extent.width), .height = @floatFromInt(extent.height), .min_depth = 0, .max_depth = 1 };
+        d.cmdSetViewport(f.cmd, 0, 1, @ptrCast(&viewport));
+        d.cmdSetScissor(f.cmd, 0, 1, @ptrCast(&area));
         d.cmdBindDescriptorSets(f.cmd, .graphics, f.dev.pipeline_layout, 0, 1, @ptrCast(&f.dev.bindless.set), 0, null);
         f.rendering = true;
     }

@@ -33,6 +33,13 @@ pub const Image = image.Image;
 pub const ImageDesc = image.Desc;
 pub const SamplerDesc = image.SamplerDesc;
 pub const createSampler = image.createSampler;
+pub const aspectOf = image.aspectOf;
+pub const fullRange = image.fullRange;
+/// 任意子资源范围的布局转换（深度图、离屏目标）
+pub const barrier = image.barrier;
+pub const Topology = pipeline.Topology;
+pub const DepthDesc = pipeline.DepthDesc;
+pub const Attachment = frame.Attachment;
 const bindless = @import("bindless.zig");
 pub const Bindless = bindless.Bindless;
 pub const BindlessBinding = bindless.Binding;

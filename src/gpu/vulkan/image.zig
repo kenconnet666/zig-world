@@ -53,7 +53,7 @@ pub const Image = struct {
             .view_type = .@"2d",
             .format = desc.format,
             .components = .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
-            .subresource_range = .{ .aspect_mask = .{ .color = true }, .base_mip_level = 0, .level_count = desc.mip_levels, .base_array_layer = 0, .layer_count = 1 },
+            .subresource_range = .{ .aspect_mask = aspectOf(desc.format), .base_mip_level = 0, .level_count = desc.mip_levels, .base_array_layer = 0, .layer_count = 1 },
         }, null, &view), "vkCreateImageView");
         dev.setName(.image, @intFromEnum(handle), desc.name);
         return .{ .handle = handle, .view = view, .allocation = allocation, .format = desc.format, .extent = .{ .width = desc.width, .height = desc.height }, .mip_levels = desc.mip_levels };
@@ -92,6 +92,20 @@ pub const Image = struct {
         }{ .img = img, .src = staging.handle });
     }
 };
+
+/// 格式对应的 aspect：深度格式是 depth，其余是 color
+pub fn aspectOf(format: vk.Format) vk.ImageAspectFlags {
+    return switch (format) {
+        .d16_unorm, .d32_sfloat, .x8_d24_unorm_pack32 => .{ .depth = true },
+        .d16_unorm_s8_uint, .d24_unorm_s8_uint, .d32_sfloat_s8_uint => .{ .depth = true, .stencil = true },
+        else => .{ .color = true },
+    };
+}
+
+/// 整张图（所有 mip）的子资源范围
+pub fn fullRange(img: *const Image) vk.ImageSubresourceRange {
+    return .{ .aspect_mask = aspectOf(img.format), .base_mip_level = 0, .level_count = img.mip_levels, .base_array_layer = 0, .layer_count = 1 };
+}
 
 /// 图像布局转换 + 同步（任意子资源范围）
 pub fn barrier(dev: *const Device, cmd: vk.CommandBuffer, image: vk.Image, range: vk.ImageSubresourceRange, old: vk.ImageLayout, new: vk.ImageLayout, src_stage: vk.PipelineStageFlags2, src_access: vk.AccessFlags2, dst_stage: vk.PipelineStageFlags2, dst_access: vk.AccessFlags2) void {

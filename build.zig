@@ -138,8 +138,12 @@ pub fn build(b: *std.Build) void {
     const ui = ui_lib.module;
     _ = c.run("run-canvas-demo", c.exe("canvas-demo", c.module("tools/demos/canvas.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("core", core) })), "二维画布演示（Z5 验收；-- --capture x.bmp / --bench）", .{ .cwd_root = true });
     const kit = c.lib("kit", "src/kit/root.zig", &.{ imp("ui", ui), imp("core", core) }, "只跑组件库的测试").module;
-    // 桌面宿主：窗口、Vulkan、字体、输入映射、读屏、热重载循环（文档站和 IDE 共用）
-    const host = c.lib("host", "src/host/root.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("kit", kit), imp("core", core) }, "只跑桌面宿主的测试（输入映射）").module;
+    // render：编辑器够用的三维渲染（网格、线、地面网格、ID 拾取、相机），画到离屏图交给 Viewport（docs/design/mech.md 的 M0）
+    const render_lib = c.lib("render", "src/render/root.zig", &.{ imp("gpu", gpu), imp("core", core) }, "只跑三维渲染的测试（相机、真显卡上画立方体和拾取）");
+    render_lib.module.addAnonymousImport("scene.spv", .{ .root_source_file = compileShader(b, slangc, "src/render/scene.slang") });
+    const render = render_lib.module;
+    // 桌面宿主：窗口、Vulkan、字体、输入映射、读屏、热重载循环、三维渲染服务（文档站和 IDE 共用）
+    const host = c.lib("host", "src/host/root.zig", &.{ imp("platform", platform), imp("gpu", gpu), imp("text", text), imp("ui", ui), imp("kit", kit), imp("core", core), imp("render", render) }, "只跑桌面宿主的测试（输入映射）").module;
     // IDE 核心：贡献点登记表和工作台外壳（只依赖 core、ui、kit，docs/design/ide.md）
     // JetBrains 主题包（third_party/rider-theme-pack）的目录：界面主题和配色方案编进程序
     const rider_themes = c.module("third_party/rider-theme-pack/catalog.zig", &.{});
