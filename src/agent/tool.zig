@@ -179,7 +179,7 @@ pub fn define(comptime spec: Spec, comptime Args: type, comptime f: fn (*Ctx, Ar
             fn call(ctx: *Ctx, raw: Value) Result {
                 ctx.tool = spec.name;
                 var value = raw;
-                const note = prepare(Args, ctx.arena, spec.name, &value) catch return .{ .text = "内存不够", .is_error = true };
+                const note = prepare(Args, ctx.arena, spec.name, &value) catch |e| return .{ .text = if (e == error.BadJson) ctx.arena.print("{s} 的参数不是合法的 JSON：{s}", .{ spec.name, bad_json }) catch "参数不是合法的 JSON" else "内存不够", .is_error = true };
                 const args = std.json.parseFromValueLeaky(Args, ctx.arena, value, .{ .ignore_unknown_fields = true }) catch |e|
                     return .{ .text = ctx.arena.print("参数不对（{t}）；{s} 的参数是 {s}", .{ e, spec.name, fieldList(Args) }) catch "参数不对", .is_error = true };
                 const text = f(ctx, args) catch |e| return .{
@@ -208,7 +208,11 @@ fn isAlias(comptime Args: type, key: []const u8) bool {
     return false;
 }
 
-/// 调用前整理参数：别名换成正名、字符串化的数组 / 对象 / 布尔 / 数字还原；返回不认识的参数的提示
+/// prepare 报 BadJson 时的说明（哪个参数、第几行第几列、附近的原文）；工具调用一次只有一个线程在用
+threadlocal var bad_json: []const u8 = "";
+
+/// 调用前整理参数：别名换成正名、字符串化的数组 / 对象 / 布尔 / 数字还原；返回不认识的参数的提示。
+/// 数组 / 对象参数给了像 JSON 又解析不了的字符串（漏了转义）：报 BadJson，说明在 bad_json
 fn prepare(comptime Args: type, a: Allocator, name: []const u8, value: *Value) !?[]const u8 {
     if (value.* == .null) value.* = .{ .object = .empty };
     if (value.* != .object) return null;
@@ -219,8 +223,12 @@ fn prepare(comptime Args: type, a: Allocator, name: []const u8, value: *Value) !
     const info = @typeInfo(Args).@"struct";
     inline for (info.field_names, info.field_types) |fname, FT| {
         if (obj.getPtr(fname)) |v| if (v.* == .string) {
+            const trimmed = std.mem.trim(u8, v.string, " \t\r\n");
             if (restore(FT, a, v.string)) |r| {
                 v.* = r;
+            } else if ((kindOf(FT) == .array or kindOf(FT) == .object) and trimmed.len > 0 and (trimmed[0] == '[' or trimmed[0] == '{')) {
+                bad_json = try a.print("{s}：{s}", .{ fname, try jsonProblem(a, trimmed) });
+                return error.BadJson;
             } else if (kindOf(FT) == .array) {
                 // 数组参数给了一个普通字符串（不是字符串化的 JSON）：当成只有它一项（read_many 的 files 只写一个路径）
                 var one: std.json.Array = .init(a);
@@ -240,6 +248,20 @@ fn prepare(comptime Args: type, a: Allocator, name: []const u8, value: *Value) !
     }
     if (unknown.items.len == 0) return null;
     return try a.print("（不认识的参数，已忽略：{s}；{s} 的参数是 {s}）", .{ unknown.items, name, fieldList(Args) });
+}
+
+/// JSON 文字哪里错了：第几行第几列、什么错、前后的原文（一长串里漏了一个转义时一眼看到）
+fn jsonProblem(a: Allocator, text: []const u8) ![]const u8 {
+    var scanner = std.json.Scanner.initCompleteInput(a, text);
+    var diag: std.json.Diagnostics = .{};
+    scanner.enableDiagnostics(&diag);
+    _ = std.json.parseFromTokenSourceLeaky(Value, a, &scanner, .{}) catch |e| {
+        const at: usize = @intCast(@min(diag.getByteOffset(), text.len));
+        const from = at -| 60;
+        const to = @min(text.len, at + 30);
+        return a.print("第 {d} 行第 {d} 列（第 {d} 字节）{t}，附近是 …{s}❘{s}…（❘ 是出错的位置；常见原因：字符串里的 \\ \" 换行没转义、数组里的字符串没加引号。只改一处、新建文件时用顶层的参数写原文，不用转义）", .{ diag.getLine(), diag.getColumn(), at, e, text[from..at], text[at..to] });
+    };
+    return "类型对不上";
 }
 
 const Kind = enum { string, boolean, integer, number, array, object, any };
@@ -308,10 +330,13 @@ fn writeType(comptime T: type, w: *std.json.Stringify, nullable: bool) std.json.
     const kind = comptime kindOf(T);
     if (kind == .any) return;
     try w.objectField("type");
-    if (nullable) {
+    // 数组也认字符串：客户端按 "array" 会把参数当 JSON 解析，写了裸字符串（"include": *.zig）或漏了转义的长 JSON
+    // 在客户端就被拒（只说 could not be parsed）。认字符串后到这边：裸字符串当一项，坏 JSON 报第几行第几列（prepare）
+    if (nullable or kind == .array) {
         try w.beginArray();
         try w.write(typeName(kind));
-        try w.write("null");
+        if (kind == .array) try w.write("string");
+        if (nullable) try w.write("null");
         try w.endArray();
     } else try w.write(typeName(kind));
     switch (@typeInfo(T)) {
@@ -394,7 +419,7 @@ test "工具：参数 Schema 从类型来（说明、可空、枚举、嵌套、
     const t = define(.{ .name = "t", .title = "测试", .description = "d" }, TestArgs, testCall);
     const text = try schemaText(arena.allocator(), t);
     try testing.expectEqualStrings(
-        \\{"type":"object","properties":{"files":{"description":"Files to read","type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"start":{"type":["integer","null"],"minimum":0}},"required":["path"]}},"dry_run":{"description":"Only report","type":"boolean"},"limit":{"type":["integer","null"],"minimum":0},"mode":{"type":"string","enum":["fast","slow"]},"command":{"type":["string","null"]}},"required":["files"]}
+        \\{"type":"object","properties":{"files":{"description":"Files to read","type":["array","string"],"items":{"type":"object","properties":{"path":{"type":"string"},"start":{"type":["integer","null"],"minimum":0}},"required":["path"]}},"dry_run":{"description":"Only report","type":"boolean"},"limit":{"type":["integer","null"],"minimum":0},"mode":{"type":"string","enum":["fast","slow"]},"command":{"type":["string","null"]}},"required":["files"]}
     , text);
 }
 

@@ -36,10 +36,28 @@ pub const Edit = struct {
 };
 
 pub const Args = struct {
-    edits: []const Edit,
+    edits: []const Edit = &.{},
+    // 只改一处、新建一个文件：直接写在顶层。顶层的字符串参数客户端替调用方转义，写原文就行；
+    // edits 数组里的要调用方自己写 JSON 转义，长代码（带 "\n"、'\\' 的）很容易漏一个、整次调用作废
+    path: ?[]const u8 = null,
+    old: ?[]const u8 = null,
+    new: ?[]const u8 = null,
+    regex: bool = false,
+    count: ?u32 = null,
+    all: bool = false,
+    create: bool = false,
+    overwrite: bool = false,
     dry_run: bool = false,
     pub const docs = .{
-        .edits = "Replacements, applied in order per file (1–100). All are checked before anything is written.",
+        .edits = "Replacements, applied in order per file (1–100). All are checked before anything is written. For a single edit or a new file prefer the top-level path/old/new parameters: they take raw text, no JSON escaping.",
+        .path = "Single edit (instead of edits): the file. Top-level parameters take raw text — best for long code and new files.",
+        .old = "Single edit: exact text to find.",
+        .new = "Single edit: replacement text (or the whole content with create=true).",
+        .regex = "Single edit: treat old as a regular expression.",
+        .count = "Single edit: how many times old must occur (default 1).",
+        .all = "Single edit: replace every occurrence.",
+        .create = "Single edit: create the file with new as its content.",
+        .overwrite = "Single edit: with create=true, replace an existing file.",
         .dry_run = "Only report what would change.",
     };
 };
@@ -74,10 +92,19 @@ const State = struct {
 };
 
 fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
-    if (args.edits.len == 0 or args.edits.len > 100) return ctx.fail("edits 要 1–100 处", .{});
     const a = ctx.arena;
+    // 顶层的单处修改接在 edits 后面
+    const edits = if (args.path) |p| blk: {
+        const nw = args.new orelse return ctx.fail("顶层写了 path 就要写 new", .{});
+        const one: Edit = .{ .path = p, .old = args.old orelse "", .new = nw, .regex = args.regex, .count = args.count, .all = args.all, .create = args.create, .overwrite = args.overwrite };
+        const list = try a.alloc(Edit, args.edits.len + 1);
+        @memcpy(list[0..args.edits.len], args.edits);
+        list[args.edits.len] = one;
+        break :blk list;
+    } else args.edits;
+    if (edits.len == 0 or edits.len > 100) return ctx.fail("要 1–100 处修改（edits，或者顶层的 path / old / new）", .{});
     var s: State = .{ .a = a, .io = ctx.io, .ws = ctx.ws };
-    for (args.edits, 1..) |e, n| {
+    for (edits, 1..) |e, n| {
         // old 空的、正则写错是这处编辑本身的问题：只报一次（不按 glob 展开的每个文件各报一遍），正则也只编译一次
         var re: ?regex.Regex = null;
         if (!e.create) {
@@ -362,6 +389,38 @@ test "edit_many：只差空白时指出哪一行和缩进；中间一行写错�
     try testing.expectEqualStrings("第 1 行起只差空白：缩进格数都一样，差在制表符 / 空格或行尾空格", nearMiss(a, "a {\n\tb;\n}\n", "a {\n b;").?);
     try testing.expectEqualStrings("第 2 行起对得上 1 行，接下来 old 是「call(2);」，文件里是「call(1);」", nearMiss(a, text, "    if x {\n        call(2);").?);
     try testing.expect(nearMiss(a, text, "nothing here") == null);
+}
+
+test "edit_many：顶层的单处修改写原文（新建、替换）；edits 的 JSON 漏了转义时说清第几行第几列" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const a = f.ctx.arena;
+    const Value = std.json.Value;
+    // 走完整的调用（客户端给的是 JSON 对象）：代码里的引号、反斜杠、中文原样写进去
+    const code = "const s = \"a\\n中文\";\nconst c = '\\\\';\n";
+    var obj: std.json.ObjectMap = .empty;
+    try obj.put(a, "path", .{ .string = "n.zig" });
+    try obj.put(a, "new", .{ .string = code });
+    try obj.put(a, "create", .{ .bool = true });
+    var r = definition.call(&f.ctx, .{ .object = obj });
+    try testing.expect(!r.is_error);
+    try testing.expectEqualStrings(code, try f.read("n.zig"));
+    var obj2: std.json.ObjectMap = .empty;
+    try obj2.put(a, "path", .{ .string = "n.zig" });
+    try obj2.put(a, "old", .{ .string = "中文" });
+    try obj2.put(a, "new", .{ .string = "英文" });
+    r = definition.call(&f.ctx, .{ .object = obj2 });
+    try testing.expect(!r.is_error);
+    try testing.expect(std.mem.find(u8, try f.read("n.zig"), "英文") != null);
+    // edits 是字符串（客户端按说明里的 ["array","string"] 传过来），其中一个反斜杠没转义
+    var obj3: std.json.ObjectMap = .empty;
+    try obj3.put(a, "edits", .{ .string = "[{\"path\": \"n.zig\",\n \"old\": \"x\", \"new\": \"bad \\q here\"}]" });
+    r = definition.call(&f.ctx, .{ .object = obj3 });
+    try testing.expect(r.is_error);
+    try testing.expect(std.mem.find(u8, r.text, "第 2 行") != null);
+    try testing.expect(std.mem.find(u8, r.text, "edits") != null);
+    _ = Value;
 }
 
 test "edit_many：CRLF 和 BOM 照旧、次数对不上不写、跨文件全有或全无、新建" {
