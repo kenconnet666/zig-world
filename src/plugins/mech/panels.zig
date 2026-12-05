@@ -21,6 +21,8 @@ pub const Panels = struct {
     tree_ready: bool = false,
     /// 工具栏「拉伸」用的距离
     distance: f64 = 10,
+    /// 点了「编辑草图」：调用方取走、进草图模式
+    edit_sketch: ?usize = null,
 
     pub fn deinit(p: *Panels, gpa: std.mem.Allocator) void {
         p.tree.deinit(gpa);
@@ -226,6 +228,11 @@ fn sketchProps(g: *kit.Gui, p: *Panels, in: Input, i: usize) ?edit.Op {
     if (in.sketchStatus(s.name)) |st| {
         const msg = if (st.conflicts > 0) g.fmt("{d} 个矛盾的约束（红色）", .{st.conflicts}) else if (st.dof > 0) g.fmt("还有 {d} 个自由度（蓝色的没定住）", .{st.dof}) else "全约束";
         _ = g.text(msg, .{ .size = .sm, .tone = if (st.conflicts > 0) .danger else if (st.dof > 0) .muted else .success });
+    }
+    {
+        const r = g.button("编辑草图", .{ .size = .sm, .variant = .solid, .tone = .accent, .icon = &kit.lucide.pen_line });
+        g.tooltip(r, "进草图模式：正视于草图平面，在视口里画线、矩形、圆，拖点，加约束", .{});
+        if (r.clicked) p.edit_sketch = i;
     }
     _ = g.numberField("拉伸距离", &p.distance, .{ .step = 1, .unit = " mm" });
     {

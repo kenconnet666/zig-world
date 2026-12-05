@@ -23,6 +23,19 @@ pub const Body = struct {
 
 pub const Selection = struct { body: u32, face: u32 };
 
+/// 这一帧视口里的指针（草图这类工具用）：at 是视口里的物理像素（左上角为原点），悬停或按着时有
+pub const Pointer = struct {
+    at: ?[2]f64 = null,
+    size: [2]f64 = .{ 0, 0 },
+    press_started: bool = false,
+    held: bool = false,
+    /// 松开且没拖过（单击）
+    clicked: bool = false,
+    /// 松开的那一帧（不管拖没拖）
+    released: bool = false,
+    shift: bool = false,
+};
+
 pub const View3d = struct {
     camera: render.Camera = .{},
     /// 上一帧视口的物理像素尺寸
@@ -37,6 +50,12 @@ pub const View3d = struct {
     dragged: bool = false,
     /// 还没按包围盒居中过
     fitted: bool = false,
+    /// 工具接管左键（草图模式）：点击不拾取面；每帧由调用方设
+    tool: bool = false,
+    /// 这次按下被工具接住了（按在草图的点上）：拖动不转视角；松手后自动清掉
+    captured: bool = false,
+    /// 上一帧按着（判断松开的那一帧）
+    was_held: bool = false,
 
     pub fn deinit(v: *View3d, gpa: Allocator, svc: ?render.Service) void {
         v.releaseMeshes(svc);
@@ -74,6 +93,11 @@ pub const View3d = struct {
             hi = @max(hi, q);
         };
         if (!(lo[0] <= hi[0])) return;
+        v.fitBox(lo, hi);
+    }
+
+    /// 框住一个包围盒（世界坐标）
+    pub fn fitBox(v: *View3d, lo: @Vector(3, f64), hi: @Vector(3, f64)) void {
         const aspect: f32 = if (v.size[1] > 0) @as(f32, @floatFromInt(v.size[0])) / @as(f32, @floatFromInt(v.size[1])) else 1.5;
         v.camera.fit(lo, hi, aspect);
         v.fitted = true;
@@ -97,8 +121,8 @@ pub const View3d = struct {
     }
 
     /// 画视图；view_id 是这个视图在渲染服务里的编号（同一个文档每帧一样）
-    /// overlays：叠在上面的线（草图这类，不参与拾取）
-    pub fn draw(v: *View3d, g: *kit.Gui, svc: ?render.Service, view_id: u64, bodies: []const Body, overlays: []const render.Lines) void {
+    /// overlays：叠在上面的线（草图这类，不参与拾取）。返回这一帧的指针（工具用）
+    pub fn draw(v: *View3d, g: *kit.Gui, svc: ?render.Service, view_id: u64, bodies: []const Body, overlays: []const render.Lines) Pointer {
         const col = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .min_width = .none } });
         defer col.end();
         v.toolbar(g, bodies);
@@ -108,8 +132,8 @@ pub const View3d = struct {
             v.sync(g.gpa(), s, bodies);
             if (!v.fitted and v.size[1] > 0) v.fit(bodies);
             const aspect: f32 = if (v.size[1] > 0) @as(f32, @floatFromInt(v.size[0])) / @as(f32, @floatFromInt(v.size[1])) else 1;
-            const items = arena.alloc(render.Item, bodies.len) catch return;
-            const lines = arena.alloc(render.Lines, bodies.len + overlays.len) catch return;
+            const items = arena.alloc(render.Item, bodies.len) catch return .{};
+            const lines = arena.alloc(render.Lines, bodies.len + overlays.len) catch return .{};
             @memcpy(lines[bodies.len..], overlays);
             for (bodies, v.meshes.items, items, lines[0..bodies.len], 0..) |b, mesh, *it, *l, i| {
                 const sel: ?Selection = if (v.selected) |x| (if (x.body == i) x else null) else null;
@@ -127,22 +151,37 @@ pub const View3d = struct {
         const vp = g.viewport("三维视图", .{ .texture = tex, .placeholder = if (svc == null) "没有三维渲染服务（无头或宿主太旧）" else null, .raw = .{ .grow = 1 } });
         v.size = vp.size;
         const in = g.input();
+        var ptr: Pointer = .{
+            .at = if (vp.pointer) |p| .{ p[0], p[1] } else null,
+            .size = .{ @floatFromInt(vp.size[0]), @floatFromInt(vp.size[1]) },
+            .press_started = vp.press_started,
+            .held = vp.held,
+            .released = v.was_held and !vp.held,
+            .shift = in.shift,
+        };
+        v.was_held = vp.held;
+        if (vp.press_started) v.dragged = false;
         if (vp.drag) |d| {
             v.dragged = true;
-            if (in.shift) v.camera.pan(d[0], d[1], @floatFromInt(@max(v.size[1], 1))) else v.camera.orbit(d[0], d[1]);
+            if (!v.captured) {
+                if (in.shift) v.camera.pan(d[0], d[1], @floatFromInt(@max(v.size[1], 1))) else v.camera.orbit(d[0], d[1]);
+            }
         }
         if (vp.wheel != 0) v.camera.dolly(vp.wheel);
-        if (vp.clicked) {
-            if (!v.dragged) if (svc) |s| if (g.core.lastRect(vp.id)) |rect| {
-                const x = in.pointer[0] - rect[0];
-                const y = in.pointer[1] - rect[1];
-                if (x >= 0 and y >= 0) {
-                    const hit = s.pick(view_id, @intFromFloat(x), @intFromFloat(y));
-                    v.selected = if (hit) |h| .{ .body = h.id - 1, .face = h.tag } else null;
-                }
+        if (vp.clicked and !v.dragged) {
+            ptr.clicked = true;
+            if (!v.tool) if (svc) |s| if (ptr.at) |p| if (p[0] >= 0 and p[1] >= 0) {
+                const hit = s.pick(view_id, @intFromFloat(p[0]), @intFromFloat(p[1]));
+                v.selected = if (hit) |h| .{ .body = h.id - 1, .face = h.tag } else null;
             };
-            v.dragged = false;
         }
+        if (!vp.held) v.captured = false;
+        return ptr;
+    }
+
+    /// 视口里一个像素对应的世界长度（目标点处）：画固定像素大小的标记、按像素定捕捉距离
+    pub fn worldPerPixel(v: *const View3d) f64 {
+        return 2 * v.camera.distance * @tan(@as(f64, v.camera.fov_y) / 2) / @max(@as(f64, @floatFromInt(v.size[1])), 1);
     }
 };
 

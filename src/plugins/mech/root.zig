@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const kit = @import("kit");
+const ui = @import("ui");
 const core = @import("core");
 const kernel = core.kernel;
 const ide = @import("ide");
@@ -14,6 +15,7 @@ pub const document = @import("document.zig");
 pub const view3d = @import("view3d.zig");
 pub const edit = @import("edit.zig");
 pub const panels = @import("panels.zig");
+pub const sketch_mode = @import("sketch_mode.zig");
 const View3d = view3d.View3d;
 
 pub const name = "mech";
@@ -98,6 +100,31 @@ const Doc = struct {
     parsed_hash: u64 = 0,
     /// 上一帧视图里点选的体：变了才同步到面板的选中（否则树里选的会被视图盖掉）
     last_pick: ?usize = null,
+    /// 草图模式（编辑着的草图）：null 是普通的零件编辑
+    sketch: ?sketch_mode.Editor = null,
+
+    /// 进草图模式：记下相机、正视于草图平面（正交）、框住草图
+    fn enterSketch(d: *Doc, gpa: Allocator, index: usize, sd: *const document.SketchDoc) void {
+        d.leaveSketch();
+        var e = sketch_mode.Editor.init(gpa, index, sd) catch return;
+        e.saved_camera = d.view.camera;
+        d.view.camera.face(sd.plane.normal);
+        d.view.camera.ortho = true;
+        if (e.bounds()) |b| {
+            const pad: @Vector(3, f64) = @splat(@max(@reduce(.Max, b[1] - b[0]) * 0.2, 5));
+            d.view.fitBox(b[0] - pad, b[1] + pad);
+        } else d.view.camera.target = sd.plane.origin;
+        d.view.selected = null;
+        d.sketch = e;
+    }
+
+    /// 退出草图模式：相机回到进来前
+    fn leaveSketch(d: *Doc) void {
+        const e = &(d.sketch orelse return);
+        if (e.saved_camera) |c| d.view.camera = c;
+        e.deinit();
+        d.sketch = null;
+    }
 
     /// 文字变了就重新解析
     fn reparse(d: *Doc, gpa: Allocator) void {
@@ -205,10 +232,11 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         defer a.end();
         _ = g.text(msg, .{ .mono = true, .size = .sm });
     }
-    // 草图：欠约束蓝、全约束白、矛盾红（同常见 CAD 的习惯）
+    // 草图：欠约束蓝、全约束白、矛盾红（同常见 CAD 的习惯）；编辑着的那个由草图编辑器画
     var overlays: std.ArrayList(render.Lines) = .empty;
     const built: ?*const document.Built = if (d.current) |c| (if (c.built) |*b| b else null) else null;
     if (built) |b| for (b.sketches.items) |*sk| {
+        if (d.sketch) |*e| if (std.mem.eql(u8, e.name, sk.name)) continue;
         const colors = [3][4]f32{ .{ 0.3, 0.6, 1, 1 }, .{ 0.92, 0.93, 0.96, 1 }, .{ 1, 0.25, 0.2, 1 } };
         for (sk.lines, colors) |l, rgba| if (l.items.len > 0) overlays.append(g.core.arena(), .{ .points = l.items, .color = rgba }) catch {};
     };
@@ -221,11 +249,23 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     }
     const parsed = if (d.parsed) |*p| p else {
         // 文本解析不了（上面的提示说了哪里错）：只显示视图，改好文本再用面板
-        d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+        _ = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
         return;
     };
     const in: panels.Input = .{ .doc = parsed, .built = built };
-    var op = panels.toolbar(g, &d.panels, in);
+    // 进 / 出草图模式
+    if (d.panels.edit_sketch) |i| {
+        d.panels.edit_sketch = null;
+        if (i < parsed.sketches.len) d.enterSketch(gpa, i, &parsed.sketches[i]);
+    }
+    var finish = false;
+    var op: ?edit.Op = null;
+    if (d.sketch) |*e| {
+        finish = sketch_mode.toolbar(g, e);
+        const more = e.overlays(g.core.arena(), d.view.worldPerPixel()) catch &.{};
+        overlays.appendSlice(g.core.arena(), more) catch {};
+    } else op = panels.toolbar(g, &d.panels, in);
+    d.view.tool = d.sketch != null;
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });
         defer row.end();
@@ -237,13 +277,44 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             defer l.end();
             panels.left(g, &d.panels, in);
         }
-        d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+        const ptr = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
         {
             const r = g.scrollArea(.{ .layout = side.layout, .look = side.look, .raw = .{ .width_px = 300 } });
             defer r.end();
-            if (panels.right(g, &d.panels, in)) |x| op = x;
+            if (d.sketch) |*e| sketch_mode.panel(g, e) else if (panels.right(g, &d.panels, in)) |x| {
+                op = x;
+            }
+        }
+        // 草图模式：视口的左键交给草图编辑器；Esc（没有更上层的浮层要它时）、Delete（焦点不在输入框里时）
+        if (d.sketch) |*e| {
+            const esc = g.core.takeEscape(std.hash.Wyhash.hash(0x5E7C, doc.path));
+            const del = g.core.hotkey(ui.Hotkey.parse("Delete")) and !g.input().focus_in_text;
+            const captured = e.frame(.{
+                .camera = d.view.camera,
+                .at = ptr.at,
+                .size = ptr.size,
+                .press_started = ptr.press_started,
+                .held = ptr.held,
+                .clicked = ptr.clicked,
+                .released = ptr.released,
+                .shift = ptr.shift,
+                .escape = esc,
+                .delete = del,
+            }) catch false;
+            if (captured) d.view.captured = true;
         }
     }
+    if (d.sketch) |*e| {
+        if (e.commit) {
+            e.commit = false;
+            op = .{ .set_sketch = .{ .index = e.index, .sketch = e.view() } };
+        }
+        if (finish) {
+            // 完成：还没写回的也写回（set_sketch 在下面套上文本，编辑器的列表要活到那之后）
+            if (op == null) op = .{ .set_sketch = .{ .index = e.index, .sketch = e.view() } };
+        }
+    }
+    defer if (finish) d.leaveSketch();
     if (op) |x| {
         // 新文本下一帧开头再换（走 pending）：这一帧界面节点的文字还引用着解析出的名字，名字引用着现在的文本
         const next = edit.apply(gpa, d.text.items, x) catch |err| {
@@ -291,6 +362,7 @@ fn replace(_: *anyopaque, gpa: Allocator, state: *anyopaque, bytes: []const u8) 
 fn close(ctx: *anyopaque, gpa: Allocator, state: *anyopaque) void {
     const self: *State = @ptrCast(@alignCast(ctx));
     const d: *Doc = @ptrCast(@alignCast(state));
+    d.leaveSketch();
     d.view.deinit(gpa, self.render);
     d.panels.deinit(gpa);
     if (d.parsed_arena) |*a| a.deinit();
@@ -313,4 +385,8 @@ test {
     _ = view3d;
     _ = edit;
     _ = panels;
+    _ = sketch_mode;
+    // 取地址让编辑器的界面代码也参与分析（不然只有编 IDE 时才报错）
+    _ = &init;
+    _ = &draw;
 }

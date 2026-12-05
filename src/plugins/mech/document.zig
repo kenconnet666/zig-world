@@ -142,8 +142,8 @@ pub const SketchDoc = struct {
     plane: cad.sketch.Plane = .{},
     points: []const [2]f64 = &.{},
     lines: []const [2]u32 = &.{},
-    circles: []const struct { center: u32, radius: f64 } = &.{},
-    arcs: []const struct { center: u32, start: u32, end: u32 } = &.{},
+    circles: []const Circle = &.{},
+    arcs: []const Arc = &.{},
     constraints: []const cad.sketch.Constraint = &.{},
 
     pub const docs = .{
@@ -155,6 +155,9 @@ pub const SketchDoc = struct {
         .arcs = "圆弧（圆心、起点、终点的下标，逆时针）",
         .constraints = "约束（实体按下标引用，如 { \"horizontal\": 0 }、{ \"length\": { \"l\": 1, \"value\": 40 } }）",
     };
+
+    pub const Circle = struct { center: u32, radius: f64 };
+    pub const Arc = struct { center: u32, start: u32, end: u32 };
 };
 
 /// 解好的草图：求解后的参数、诊断（自由度、每个实体的状态），和按状态分好的显示线段
@@ -168,14 +171,14 @@ pub const BuiltSketch = struct {
     /// 欠约束 / 全约束 / 矛盾的实体的线段（世界坐标，两两一段）
     lines: [3]std.ArrayList([3]f32) = .{ .empty, .empty, .empty },
 
-    fn deinit(s: *BuiltSketch, gpa: Allocator) void {
+    pub fn deinit(s: *BuiltSketch, gpa: Allocator) void {
         s.sketch.deinit();
         for (&s.lines) |*l| l.deinit(gpa);
     }
 };
 
-/// 建草图、解约束、诊断
-fn buildSketch(gpa: Allocator, d: *const SketchDoc) !BuiltSketch {
+/// 建草图、解约束、诊断（草图模式在界面线程上也用它）
+pub fn buildSketch(gpa: Allocator, d: *const SketchDoc) !BuiltSketch {
     var s = cad.sketch.Sketch.init(gpa);
     errdefer s.deinit();
     for (d.points) |p| _ = try s.addPoint(p[0], p[1]);
@@ -202,29 +205,33 @@ fn buildSketch(gpa: Allocator, d: *const SketchDoc) !BuiltSketch {
     defer diag.deinit(gpa);
     out.dof = diag.dof;
     out.conflicts = diag.conflicting.len;
-    // 显示用的线段（按实体的状态分组）
-    const sk = &out.sketch;
-    const toWorld = struct {
-        fn f(pl: cad.sketch.Plane, uv: [2]f64) [3]f32 {
-            const w = pl.at(uv);
-            return .{ @floatCast(w[0]), @floatCast(w[1]), @floatCast(w[2]) };
-        }
-    }.f;
+    try sketchLines(gpa, &out.lines, d.plane, &out.sketch, &diag);
+    return out;
+}
+
+/// 草图坐标 → 世界坐标（f32，给渲染）
+pub fn toWorld(pl: cad.sketch.Plane, uv: [2]f64) [3]f32 {
+    const w = pl.at(uv);
+    return .{ @floatCast(w[0]), @floatCast(w[1]), @floatCast(w[2]) };
+}
+
+/// 一段圆弧近似成折线（两两一段），追加到 list
+pub fn arcSegments(gpa: Allocator, list: *std.ArrayList([3]f32), pl: cad.sketch.Plane, c: [2]f64, radius: f64, t0: f64, sweep: f64) !void {
+    const n: usize = @max(8, @as(usize, @intFromFloat(@ceil(@abs(sweep) / std.math.tau * 64))));
+    for (0..n) |k| for ([_]usize{ k, k + 1 }) |q| {
+        const t = t0 + sweep * @as(f64, @floatFromInt(q)) / @as(f64, @floatFromInt(n));
+        try list.append(gpa, toWorld(pl, .{ c[0] + radius * @cos(t), c[1] + radius * @sin(t) }));
+    };
+}
+
+/// 草图的显示线段（世界坐标，两两一段），按实体的约束状态分到 out[欠 / 全 / 矛盾]
+pub fn sketchLines(gpa: Allocator, out: *[3]std.ArrayList([3]f32), plane: cad.sketch.Plane, sk: *const cad.sketch.Sketch, diag: *const cad.sketch.Diagnosis) !void {
     for (sk.lines.items, diag.lines) |l, st| {
-        const list = &out.lines[@intFromEnum(st)];
-        try list.append(gpa, toWorld(d.plane, sk.point(l.a)));
-        try list.append(gpa, toWorld(d.plane, sk.point(l.b)));
+        const list = &out[@intFromEnum(st)];
+        try list.append(gpa, toWorld(plane, sk.point(l.a)));
+        try list.append(gpa, toWorld(plane, sk.point(l.b)));
     }
-    const arcSegs = struct {
-        fn f(alloc: Allocator, list: *std.ArrayList([3]f32), pl: cad.sketch.Plane, c: [2]f64, radius: f64, t0: f64, sweep: f64) !void {
-            const n: usize = @max(8, @as(usize, @intFromFloat(@ceil(sweep / std.math.tau * 64))));
-            for (0..n) |k| for ([_]usize{ k, k + 1 }) |q| {
-                const t = t0 + sweep * @as(f64, @floatFromInt(q)) / @as(f64, @floatFromInt(n));
-                try list.append(alloc, toWorld(pl, .{ c[0] + radius * @cos(t), c[1] + radius * @sin(t) }));
-            };
-        }
-    }.f;
-    for (sk.circles.items, diag.circles) |c, st| try arcSegs(gpa, &out.lines[@intFromEnum(st)], d.plane, sk.point(c.center), sk.params.items[c.radius], 0, std.math.tau);
+    for (sk.circles.items, diag.circles) |c, st| try arcSegments(gpa, &out[@intFromEnum(st)], plane, sk.point(c.center), sk.params.items[c.radius], 0, std.math.tau);
     for (sk.arcs.items, diag.arcs) |a, st| {
         const c = sk.point(a.center);
         const p0 = sk.point(a.start);
@@ -232,9 +239,8 @@ fn buildSketch(gpa: Allocator, d: *const SketchDoc) !BuiltSketch {
         const t0 = std.math.atan2(p0[1] - c[1], p0[0] - c[0]);
         var sweep = std.math.atan2(p1[1] - c[1], p1[0] - c[0]) - t0;
         while (sweep <= 1e-12) sweep += std.math.tau;
-        try arcSegs(gpa, &out.lines[@intFromEnum(st)], d.plane, c, std.math.hypot(p0[0] - c[0], p0[1] - c[1]), t0, sweep);
+        try arcSegments(gpa, &out[@intFromEnum(st)], plane, c, std.math.hypot(p0[0] - c[0], p0[1] - c[1]), t0, sweep);
     }
-    return out;
 }
 
 const topo = cad.topo;
