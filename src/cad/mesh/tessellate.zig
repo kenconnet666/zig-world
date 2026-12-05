@@ -13,6 +13,7 @@ const geom = @import("../geom/root.zig");
 const topo = @import("../topo/root.zig");
 const model = @import("../model/root.zig");
 const Cdt = @import("cdt.zig").Cdt;
+const analyze = @import("analyze.zig");
 const base = geom.base;
 const algo = geom.algo;
 const Surface = geom.Surface;
@@ -115,14 +116,19 @@ pub const Mode = enum {
 
 /// 壳的网格化（tol：弦高，≥ tolerance）
 pub fn tessellateShell(m: *Model, shell: []const topo.Face, tol: f64, mode: Mode) !ShellMesh {
-    std.debug.assert(tol >= base.tolerance);
-    const gpa = m.gpa;
     var cache: EdgeCache = .{ .m = m, .tol = tol };
     defer cache.deinit();
+    return tessellateShellWith(m, shell, mode, &cache);
+}
+
+/// 同上，边的折线用调用方的缓存（弦高是 cache.tol；布尔接着用这些折线定位交线的端点）
+pub fn tessellateShellWith(m: *Model, shell: []const topo.Face, mode: Mode, cache: *EdgeCache) !ShellMesh {
+    std.debug.assert(cache.tol >= base.tolerance);
+    const gpa = m.gpa;
     var res: ShellMesh = .{};
     errdefer res.deinit(gpa);
     for (shell) |f| {
-        var fm = try tessellateFace(m, f, tol, mode, &cache);
+        var fm = try tessellateFace(m, f, cache.tol, mode, cache);
         errdefer if (fm) |*x| x.deinit(gpa);
         try res.faces.append(gpa, fm);
     }
@@ -138,18 +144,30 @@ pub fn tessellateSolid(m: *Model, solid: *const topo.Solid, tol: f64, mode: Mode
 }
 
 /// 边的折线（绝对方向）缓存：同一条边在相邻的面里用同一串点
-const EdgeCache = struct {
+pub const EdgeCache = struct {
     m: *Model,
     tol: f64,
     map: std.AutoHashMapUnmanaged(u64, std.ArrayList(Vec3)) = .empty,
 
-    fn deinit(c: *EdgeCache) void {
+    pub fn deinit(c: *EdgeCache) void {
         var it = c.map.valueIterator();
         while (it.next()) |l| l.deinit(c.m.gpa);
         c.map.deinit(c.m.gpa);
     }
 
-    fn polyline(c: *EdgeCache, e: topo.Edge) ![]const Vec3 {
+    /// 指定一条边的折线（拷一份；已有的替换掉）
+    pub fn put(c: *EdgeCache, id: topo.EdgeId, pts: []const Vec3) Allocator.Error!void {
+        const gpa = c.m.gpa;
+        var l: std.ArrayList(Vec3) = .empty;
+        errdefer l.deinit(gpa);
+        try l.appendSlice(gpa, pts);
+        const r = try c.map.getOrPut(gpa, topo.key(id));
+        if (r.found_existing) r.value_ptr.deinit(gpa);
+        r.value_ptr.* = l;
+    }
+
+    /// 边的折线（绝对方向），没有就按弦高细分曲线。切片活到下一次 put / polyline
+    pub fn polyline(c: *EdgeCache, e: topo.Edge) ![]const Vec3 {
         const gpa = c.m.gpa;
         const r = try c.map.getOrPut(gpa, topo.key(e.id));
         if (!r.found_existing) {
@@ -171,7 +189,8 @@ const EdgeCache = struct {
 const SurfacePoint = struct { uv: Vec2, p: Vec3 };
 const Loop = std.ArrayList(SurfacePoint);
 
-fn searchUv(s: *const Surface, p: Vec3, hint: ?Vec2, mode: Mode) ?Vec2 {
+/// 点在曲面上的参数：先带提示、再不带提示搜；robust 时搜不到就取最近点
+pub fn searchUv(s: *const Surface, p: Vec3, hint: ?Vec2, mode: Mode) ?Vec2 {
     const h: algo.Hint2 = if (hint) |x| .{ .parameter = x } else .none;
     const r = s.searchParameter(p, h, 100) orelse s.searchParameter(p, .none, 100) orelse switch (mode) {
         .exact => null,
@@ -180,7 +199,8 @@ fn searchUv(s: *const Surface, p: Vec3, hint: ?Vec2, mode: Mode) ?Vec2 {
     return if (r) |x| .{ x[0], x[1] } else null;
 }
 
-fn minDiff(u: f64, target: f64, period: f64) f64 {
+/// u 加减整数个周期里离 target 最近的那个
+pub fn minDiff(u: f64, target: f64, period: f64) f64 {
     var best = u;
     var k: f64 = -2;
     while (k <= 2) : (k += 1) {
@@ -439,7 +459,7 @@ const Boundary = struct {
 };
 
 /// 一个面的网格化；边界投不到曲面上时 null
-pub fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCache) !?FaceMesh {
+fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCache) !?FaceMesh {
     const gpa = m.gpa;
     const s = m.surface(f);
     // 绝对边界（曲面按绝对方向），最后按面的朝向翻转三角形
@@ -562,46 +582,28 @@ pub fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *Edg
     return fm;
 }
 
+/// 实体网格化、焊接后的体积；有面网格化不了或焊接后不封闭时 null（检查建模 / 布尔结果用）
+pub fn solidVolume(m: *Model, s: *const topo.Solid, tol: f64) !?f64 {
+    const gpa = m.gpa;
+    var sm = try tessellateSolid(m, s, tol, .exact);
+    defer sm.deinit(gpa);
+    for (sm.faces.items) |f| if (f == null) return null;
+    const tm = try sm.toTriMesh(gpa);
+    defer tm.mesh.free(gpa);
+    defer gpa.free(tm.normals);
+    const w = try weld(gpa, tm.mesh);
+    defer w.free(gpa);
+    return analyze.closedVolume(gpa, .{ .positions = w.vertices, .triangles = w.triangles });
+}
+
 // ─── 测试 ───
 
 const testing = std.testing;
 const builder = model.builder;
 const primitive = model.primitive;
 
-/// 封闭网格的体积（散度定理）和每条边恰好被两个三角形反向共用
-fn checkClosed(gpa: Allocator, mesh: math.TriMesh) !f64 {
-    var edges: std.AutoHashMapUnmanaged([2]u32, i32) = .empty;
-    defer edges.deinit(gpa);
-    var vol: f64 = 0;
-    for (mesh.triangles) |t| {
-        const a: Vec3 = mesh.vertices[t[0]];
-        const b: Vec3 = mesh.vertices[t[1]];
-        const c: Vec3 = mesh.vertices[t[2]];
-        vol += @reduce(.Add, a * math.cross(b, c)) / 6;
-        for (0..3) |k| {
-            const e = [2]u32{ t[k], t[(k + 1) % 3] };
-            const key = if (e[0] < e[1]) e else [2]u32{ e[1], e[0] };
-            const r = try edges.getOrPut(gpa, key);
-            if (!r.found_existing) r.value_ptr.* = 0;
-            r.value_ptr.* += if (e[0] < e[1]) 1 else -1;
-        }
-    }
-    var it = edges.valueIterator();
-    while (it.next()) |v| try testing.expectEqual(@as(i32, 0), v.*);
-    return vol;
-}
-
-fn solidVolume(m: *Model, s: *const topo.Solid, tol: f64) !f64 {
-    const gpa = m.gpa;
-    var sm = try tessellateSolid(m, s, tol, .exact);
-    defer sm.deinit(gpa);
-    for (sm.faces.items) |f| try testing.expect(f != null);
-    const tm = try sm.toTriMesh(gpa);
-    defer tm.mesh.free(gpa);
-    defer gpa.free(tm.normals);
-    const w = try weld(gpa, tm.mesh);
-    defer w.free(gpa);
-    return checkClosed(gpa, w);
+fn expectVolume(m: *Model, s: *const topo.Solid, tol: f64) !f64 {
+    return (try solidVolume(m, s, tol)) orelse error.TestUnexpectedResult;
 }
 
 test "网格化：立方体封闭、体积 1，每个面的法线朝外" {
@@ -612,7 +614,7 @@ test "网格化：立方体封闭、体积 1，每个面的法线朝外" {
     const f = try builder.tsweep(&m, e, .{ 0, 1, 0 });
     var cube = try builder.tsweep(&m, f, .{ 0, 0, 1 });
     defer cube.deinit(testing.allocator);
-    try testing.expect(@abs(try solidVolume(&m, &cube, 0.01) - 1) < 1e-9);
+    try testing.expect(@abs(try expectVolume(&m, &cube, 0.01) - 1) < 1e-9);
     var sm = try tessellateSolid(&m, &cube, 0.01, .exact);
     defer sm.deinit(testing.allocator);
     for (sm.faces.items) |fm| {
@@ -630,14 +632,14 @@ test "网格化：圆柱、球、环体封闭，体积接近解析值" {
     const pi = std.math.pi;
     var cyl = try primitive.cylinder(&m, .{ 0, 0, 0 }, .{ 0, 0, 1 }, 1, 2);
     defer cyl.deinit(testing.allocator);
-    const vc = try solidVolume(&m, &cyl, 0.005);
+    const vc = try expectVolume(&m, &cyl, 0.005);
     try testing.expect(@abs(vc - 2 * pi) / (2 * pi) < 0.01);
     var sph = try primitive.sphere(&m, .{ 0, 0, 0 }, 1);
     defer sph.deinit(testing.allocator);
-    const vs = try solidVolume(&m, &sph, 0.005);
+    const vs = try expectVolume(&m, &sph, 0.005);
     try testing.expect(@abs(vs - 4.0 / 3.0 * pi) / (4.0 / 3.0 * pi) < 0.02);
     var tor = try primitive.torus(&m, .{ 0, 0, 0 }, 3, 1);
     defer tor.deinit(testing.allocator);
-    const vt = try solidVolume(&m, &tor, 0.01);
+    const vt = try expectVolume(&m, &tor, 0.01);
     try testing.expect(@abs(vt - 2 * pi * pi * 3) / (2 * pi * pi * 3) < 0.02);
 }

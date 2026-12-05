@@ -77,7 +77,7 @@ pub fn extrudedSurface(gpa: Allocator, c: *const Curve, v: Vec3) Error!Surface {
             moved.transformControlPoints(geom.geometry.HomogeneousMap{ .m = Mat3x4d.translation(v) });
             break :blk .{ .nurbs = .{ .bsp = try geom.BSplineSurface(Vec4).homotopy(gpa, &n.bsp, &moved) } };
         },
-        .intersection => error.Unsupported,
+        .polyline, .intersection => error.Unsupported,
     };
 }
 

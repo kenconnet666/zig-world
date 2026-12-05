@@ -16,6 +16,8 @@ pub const UnitCircle = specified.UnitCircle;
 pub const Plane = specified.Plane;
 pub const Sphere = specified.Sphere;
 pub const Torus = specified.Torus;
+pub const polyline = @import("polyline.zig");
+pub const Polyline = polyline.Polyline;
 pub const processor = @import("processor.zig");
 pub const Processor = processor.Processor;
 pub const Trimmed = processor.Trimmed;
@@ -43,6 +45,7 @@ test {
     _ = bspline_surface;
     _ = nurbs;
     _ = specified;
+    _ = polyline;
     _ = processor;
     _ = swept;
     _ = surface_curve;

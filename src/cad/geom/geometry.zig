@@ -22,6 +22,7 @@ const Vec3 = @Vector(3, f64);
 const Vec4 = @Vector(4, f64);
 
 pub const Line = specified.Line(Vec3);
+pub const Polyline = @import("polyline.zig").Polyline(Vec3);
 pub const BSpline = BSplineCurve(Vec3);
 pub const Nurbs = nurbs.NurbsCurve(Vec4);
 pub const BSplineSurf = BSplineSurface(Vec3);
@@ -52,11 +53,14 @@ pub const Curve = union(enum) {
     line: Line,
     bspline: BSpline,
     nurbs: Nurbs,
+    /// 折线：只在布尔的中间过程里当交线的引导曲线，结果里会拟合成 B 样条
+    polyline: Polyline,
     intersection: *Intersection,
 
     pub fn deinit(c: *Curve, gpa: Allocator) void {
         switch (c.*) {
             .line => {},
+            .polyline => |*p| p.deinit(gpa),
             .bspline => |*b| b.deinit(gpa),
             .nurbs => |*n| n.deinit(gpa),
             .intersection => |i| {
@@ -72,6 +76,7 @@ pub const Curve = union(enum) {
             .line => c.*,
             .bspline => |*b| .{ .bspline = try b.clone(gpa) },
             .nurbs => |*n| .{ .nurbs = try n.clone(gpa) },
+            .polyline => |*p| .{ .polyline = try p.clone(gpa) },
             .intersection => |i| blk: {
                 const p = try gpa.create(Intersection);
                 errdefer gpa.destroy(p);
@@ -126,6 +131,7 @@ pub const Curve = union(enum) {
             .line => |*l| .{ .line = l.cut(t) },
             .bspline => |*b| .{ .bspline = try b.cut(gpa, t) },
             .nurbs => |*n| .{ .nurbs = try n.cut(gpa, t) },
+            .polyline => |*p| .{ .polyline = try p.cut(gpa, t) },
             .intersection => |i| blk: {
                 const p = try gpa.create(Intersection);
                 errdefer gpa.destroy(p);
@@ -141,6 +147,7 @@ pub const Curve = union(enum) {
             .line => |*l| l.transformControlPoints(PointMap{ .m = m }),
             .bspline => |*b| b.transformControlPoints(PointMap{ .m = m }),
             .nurbs => |*n| n.transformControlPoints(HomogeneousMap{ .m = m }),
+            .polyline => |*p| p.transformControlPoints(PointMap{ .m = m }),
             .intersection => |i| {
                 i.surface0.transformBy(m);
                 i.surface1.transformBy(m);
@@ -180,7 +187,7 @@ pub const Curve = union(enum) {
             .line => |l| BSplineCurve(Vec4).fromSlices(gpa, &.{ 0, 0, 1, 1 }, &.{ base.fromPoint(l.p0, 1), base.fromPoint(l.p1, 1) }),
             .bspline => |*b| (try Nurbs.fromBSpline(gpa, b)).bsp,
             .nurbs => |*n| try n.bsp.clone(gpa),
-            .intersection => error.Unsupported,
+            .polyline, .intersection => error.Unsupported,
         };
     }
 };
