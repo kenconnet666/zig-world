@@ -51,8 +51,10 @@ pub const JointDoc = struct {
     axis_b: [3]f64 = .{ 0, 0, 1 },
     /// distance 关节的距离（mm）
     distance: f64 = 0,
+    /// 被动关节（销、铰链、液压缸两端）：关节力矩报告里不当成有电机（有步态 / 目标时其余没驱动的关节都算有电机）
+    passive: bool = false,
 
-    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离" };
+    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离", .passive = "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机" };
     pub const property = .{
         .name = .{ .label = "名字" },
         .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .universal = "万向节", .planar = "平面", .distance = "距离" } },
@@ -63,6 +65,7 @@ pub const JointDoc = struct {
         .origin_b = .{ .label = "B 上的原点" },
         .axis_b = .{ .label = "B 上的轴" },
         .distance = .{ .label = "距离", .unit = " mm" },
+        .passive = .{ .label = "被动" },
     };
 };
 
@@ -554,10 +557,15 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         try frames.append(a, fr);
     }
     out.frames = frames.items;
-    // 有目标、步态的（人形、腿）每个关节都有电机；否则只有作用器的关节有，驱动的关节由驱动那一行出力
+    // 哪些关节有电机（锁死、传全部分量）：有目标、步态的（人形、腿）除了被动关节都有；有作用器的有。
+    // 有驱动的关节不锁：驱动那一行出力（也锁上时两者冗余，最小范数把电机力矩分掉一半）
     const lock = try a.alloc(bool, s.joints.items.len);
     @memset(lock, s.targets.items.len > 0);
+    for (d.joints, joint_base..) |jd, ji| if (jd.passive) {
+        lock[ji] = false;
+    };
     for (s.actuators.items) |ac| lock[ac.joint] = true;
+    for (s.drivers.items) |dr| lock[dr.joint] = false;
     try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, d.study.mode == .kinematic, out);
 }
 
