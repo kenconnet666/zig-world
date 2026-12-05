@@ -1,7 +1,11 @@
 //! Git 插件（用户 2026-12-04 要求 Git 管理可视化，对照 IntelliJ IDEA；docs/design/ide.md）：
 //! - 底部“Git”工具窗口（Alt+9）：左边本地 / 远程分支和标签，中间提交日志（提交图、标题、引用、作者、日期，按文字或哈希过滤），
-//!   右边选中提交的说明和改动的文件（点文件打开）；
-//! - 左边“提交”工具窗口（Alt+0、Ctrl+K）：改动的文件（勾选要提交的）、提交说明、提交 / 提交并推送；
+//!   右边选中提交改动的文件（按目录排成带参考线的树，点文件看差异）和说明；
+//! - 左边“提交”工具窗口（Alt+0、Ctrl+K）：改动的文件（勾选要提交的，全选；右键显示差异 / 打开 / 回滚）、
+//!   修正（amend，改上一次提交）、提交说明、提交 / 提交并推送；
+//! - 右键菜单（同 IDEA）：日志里的提交（复制修订号、优选、签出修订、重置到此处、还原、撤销、编辑消息、推送到此、新建分支 / 标记、
+//!   转到父 / 子提交），分支和标记（签出、新建分支、合并、变基、推送、重命名、删除）。会丢东西的（硬重置、删除、回滚）先问，
+//!   要名字的（新建、重命名、编辑消息）弹输入框（kit.Confirmer，在标题栏的分支小部件里弹）；
 //! - 标题栏的分支小部件（当前分支、领先 / 落后），点开切换分支；Git 菜单：推送 Ctrl+Shift+K、更新项目 Ctrl+T。
 //!
 //! git 命令在后台线程跑（repo.zig），每帧的 tick 取回结果、解析进各自的 arena；状态每 5 秒、做完操作后刷新。
@@ -28,7 +32,7 @@ pub const Config = struct {
 pub var wake: ?*const fn () void = null;
 
 /// 请求的种类（放在 tag 的高 8 位）
-const Job = enum(u8) { status, refs, log, show, action, head, base, diff };
+const Job = enum(u8) { status, refs, log, show, action, head, base, diff, last_message };
 
 /// 日志最多取多少个提交（自己定的：IDEA 也是分批取；够看最近的历史，再多以后做翻页）
 const log_limit = "2000";
@@ -84,6 +88,18 @@ pub const State = struct {
     /// 在路上的 git show：请求号 → 路径（bases 的键）
     base_requests: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
     next_request: u32 = 0,
+    /// 确认和填名字的对话框（分支小部件里每帧弹）；在等回答的操作（命令在 asked_arena 里）
+    confirms: kit.Confirmer = .{},
+    asked: ?Asked = null,
+    asked_arena: std.heap.ArenaAllocator,
+    /// 提交窗口的“修正”：改上一次提交（commit --amend）
+    amend: bool = false,
+    /// 提交详情里改动的文件按目录排成的树（在 detail_arena 里）和它的展开 / 选中状态
+    detail_tree: []const FileNode = &.{},
+    detail_tree_state: kit.TreeState = .{},
+
+    /// 先问再做的操作：命令参数里的 "{}" 换成填的文字
+    const Asked = struct { ticket: kit.confirmer.Ticket, label: []const u8, commands: []const []const []const u8 };
 
     const Base = struct {
         arena: std.heap.ArenaAllocator,
@@ -156,6 +172,43 @@ pub const State = struct {
         s.nextAction();
     }
 
+    /// 先问（确认，或者填一个名字），答了再做；命令参数里的 "{}" 换成填的文字。已经在问别的就不问
+    fn askThen(s: *State, o: kit.confirmer.Options, label: []const u8, commands: []const []const []const u8) void {
+        if (s.asked != null) return;
+        _ = s.asked_arena.reset(.retain_capacity);
+        const a = s.asked_arena.allocator();
+        const cmds = a.alloc([]const []const u8, commands.len) catch return;
+        for (commands, cmds) |argv, *out| {
+            const copy = a.alloc([]const u8, argv.len) catch return;
+            for (argv, copy) |x, *y| y.* = a.dupe(u8, x) catch return;
+            out.* = copy;
+        }
+        s.asked = .{ .ticket = s.confirms.ask(s.gpa, o), .label = a.dupe(u8, label) catch "", .commands = cmds };
+    }
+
+    /// 问的有了回答：确认了就把填的文字代进命令、开始做
+    fn answered(s: *State) void {
+        const q = s.asked orelse return;
+        const ans = s.confirms.take(s.gpa, q.ticket) orelse return;
+        s.asked = null;
+        const text = switch (ans) {
+            .cancelled => return,
+            .confirmed => |t| t,
+        };
+        const a = s.asked_arena.allocator();
+        const cmds = a.alloc([]const []const u8, q.commands.len) catch return;
+        for (q.commands, cmds) |argv, *out| {
+            const copy = a.alloc([]const u8, argv.len) catch return;
+            for (argv, copy) |x, *y| {
+                if (!std.mem.eql(u8, x, "{}")) {
+                    y.* = x;
+                } else if (text.len == 0) return else y.* = text;
+            }
+            out.* = copy;
+        }
+        s.startAction(q.label, cmds);
+    }
+
     fn nextAction(s: *State) void {
         if (s.action_queue.items.len == 0) return;
         const argv = s.action_queue.orderedRemove(0);
@@ -167,6 +220,7 @@ pub const State = struct {
         const results = s.runner.take();
         defer s.runner.free(results);
         for (results) |r| s.take(r);
+        s.answered();
         if (s.last_status) |t| if (t.untilNow(io(), .awake).nanoseconds > 5 * std.time.ns_per_s and !s.pending.contains(.status)) {
             s.ask(.status, &repo.status_args);
             s.ask(.head, &.{ "rev-parse", "HEAD" });
@@ -293,6 +347,15 @@ pub const State = struct {
                 _ = s.detail_arena.reset(.retain_capacity);
                 const a = s.detail_arena.allocator();
                 s.detail = repo.parseShow(a, a.dupe(u8, r.out) catch return) catch null;
+                // 改动的文件排成目录树，目录都展开（同 IDEA 的提交详情）
+                s.detail_tree = if (s.detail) |d| fileTree(a, d.files) else &.{};
+                s.detail_tree_state.expanded.clear(s.gpa);
+                s.detail_tree_state.selected.clear(s.gpa);
+                expandDirs(s, s.detail_tree);
+            },
+            // 勾上“修正”时取上一次提交的说明填进来（说明空着的时候）
+            .last_message => if (r.ok and s.amend and std.mem.trim(u8, s.message.items, " \r\n\t").len == 0) {
+                s.message.appendSlice(s.gpa, std.mem.trimEnd(u8, r.out, " \r\n")) catch {};
             },
             .action => {
                 const text = std.mem.trim(u8, if (r.err.len > 0 and !r.ok) r.err else if (r.out.len > 0) r.out else r.err, " \r\n");
@@ -307,6 +370,7 @@ pub const State = struct {
                 if (r.ok and std.mem.eql(u8, s.action_name, "提交")) {
                     s.message.clearRetainingCapacity();
                     s.clearExcluded();
+                    s.amend = false;
                 }
                 if (s.notice.items.len == 0) s.notice.appendSlice(s.gpa, if (r.ok) "完成" else "失败") catch {};
                 s.refresh();
@@ -345,21 +409,149 @@ pub const State = struct {
         s.refresh();
     }
 
-    /// 提交勾选的文件（先 add 让新文件和删除进索引，再只提交这些路径）；push 时接着推送
+    /// 提交勾选的文件（先 add 让新文件和删除进索引，再只提交这些路径）；push 时接着推送。
+    /// 修正（amend）时改上一次提交：没勾文件就只改说明（--only 不带路径）
     fn commit(s: *State, push: bool) void {
         var paths: std.ArrayList([]const u8) = .empty;
         defer paths.deinit(s.gpa);
         for (s.status.files) |f| if (!s.excluded.contains(f.path)) paths.append(s.gpa, f.path) catch return;
-        if (paths.items.len == 0 or std.mem.trim(u8, s.message.items, " \r\n\t").len == 0) return;
+        if ((paths.items.len == 0 and !s.amend) or std.mem.trim(u8, s.message.items, " \r\n\t").len == 0) return;
         var add: std.ArrayList([]const u8) = .empty;
         defer add.deinit(s.gpa);
         var cm: std.ArrayList([]const u8) = .empty;
         defer cm.deinit(s.gpa);
         add.appendSlice(s.gpa, &.{ "add", "-A", "--" }) catch return;
         add.appendSlice(s.gpa, paths.items) catch return;
-        cm.appendSlice(s.gpa, &.{ "commit", "-m", s.message.items, "--" }) catch return;
+        cm.appendSlice(s.gpa, &.{ "commit", "-m", s.message.items }) catch return;
+        if (s.amend) cm.appendSlice(s.gpa, &.{ "--amend", "--only" }) catch return;
+        cm.append(s.gpa, "--") catch return;
         cm.appendSlice(s.gpa, paths.items) catch return;
-        if (push) s.startAction("提交", &.{ add.items, cm.items, &.{"push"} }) else s.startAction("提交", &.{ add.items, cm.items });
+        var steps: std.ArrayList([]const []const u8) = .empty;
+        defer steps.deinit(s.gpa);
+        if (paths.items.len > 0) steps.append(s.gpa, add.items) catch return;
+        steps.append(s.gpa, cm.items) catch return;
+        // 修正已经推送的提交要强推（带租约：远程被别人更新过就拒绝）
+        if (push) steps.append(s.gpa, if (s.amend) &.{ "push", "--force-with-lease" } else &.{"push"}) catch return;
+        s.startAction("提交", steps.items);
+    }
+
+    /// 上游“origin/main”拆成远程和分支
+    fn splitRemote(full: []const u8) struct { remote: []const u8, branch: []const u8 } {
+        const slash = std.mem.findScalar(u8, full, '/') orelse return .{ .remote = "origin", .branch = full };
+        return .{ .remote = full[0..slash], .branch = full[slash + 1 ..] };
+    }
+
+    /// 日志里一个提交的右键菜单（同 IDEA 的 Git 日志）
+    fn commitMenu(s: *State, g: *kit.Gui, region: u64, c: repo.Commit) void {
+        const m = g.contextMenu(region, .{}) orelse return;
+        defer m.end();
+        if (!std.mem.eql(u8, s.selected, c.hash)) s.select(c.hash);
+        const L = kit.lucide;
+        const is_head = std.mem.eql(u8, c.hash, s.head);
+        // 没推送的 HEAD 才能撤销（推送了的改历史要强推，同 IDEA 不给）
+        const unpushed = s.status.upstream == null or s.status.ahead > 0;
+        if (m.item("复制修订号", .{ .icon = &L.copy })) g.core.copyText(c.hash);
+        m.separator();
+        if (m.item("优选", .{ .icon = &L.cherry, .description = "把这个提交的改动应用到当前分支" })) s.startAction("优选", &.{&.{ "cherry-pick", c.hash }});
+        if (m.item("签出修订", .{ .icon = &L.git_commit_horizontal })) s.startAction("签出修订", &.{&.{ "switch", "--detach", c.hash }});
+        m.separator();
+        if (m.sub("将当前分支重置到此处", .{ .icon = &L.undo_2 })) |sub| {
+            defer sub.end();
+            if (sub.item("软", .{ .description = "改动留在暂存区" })) s.startAction("重置", &.{&.{ "reset", "--soft", c.hash }});
+            if (sub.item("混合", .{ .description = "改动留在工作区、不暂存" })) s.startAction("重置", &.{&.{ "reset", "--mixed", c.hash }});
+            if (sub.item("保留", .{ .description = "保留本地改动，和目标冲突就不做" })) s.startAction("重置", &.{&.{ "reset", "--keep", c.hash }});
+            if (sub.item("硬", .{ .tone = .danger, .description = "丢弃工作区和暂存区的改动" }))
+                s.askThen(.{ .title = "硬重置当前分支？", .description = g.core.fmt("重置到 {s}（{s}），工作区和暂存区没提交的改动都会丢掉。", .{ c.hash[0..@min(c.hash.len, 8)], c.subject }), .tone = .danger, .confirm_text = "重置" }, "重置", &.{&.{ "reset", "--hard", c.hash }});
+        }
+        if (m.item("还原提交", .{ .icon = &L.rotate_ccw, .description = "新建一个反向的提交" })) s.startAction("还原提交", &.{&.{ "revert", "--no-edit", c.hash }});
+        if (m.item("撤销提交", .{ .icon = &L.undo, .disabled = !is_head or c.parents.len != 1 or !unpushed, .description = "只能撤销没推送的最新提交；改动和说明回到提交窗口" })) {
+            s.message.clearRetainingCapacity();
+            s.message.appendSlice(s.gpa, s.messageOf(c)) catch {};
+            s.startAction("撤销提交", &.{&.{ "reset", "--soft", "HEAD~1" }});
+            s.reg.reveal = "git.commit";
+        }
+        if (m.item("编辑提交消息…", .{ .icon = &L.pencil, .disabled = !is_head }))
+            s.askThen(.{ .title = "编辑提交消息", .description = if (unpushed) null else "这个提交已经推送，改了以后要强推。", .confirm_text = "确定", .reason = .{ .label = "提交消息", .required = true, .initial = s.messageOf(c) } }, "编辑提交消息", &.{&.{ "commit", "--amend", "--only", "-m", "{}" }});
+        m.separator();
+        if (s.status.upstream) |up| {
+            const r = splitRemote(up);
+            if (m.item("推送此前所有提交", .{ .icon = &L.arrow_up_to_line, .description = g.core.fmt("推到 {s}", .{up}) })) s.startAction("推送", &.{&.{ "push", r.remote, g.core.fmt("{s}:refs/heads/{s}", .{ c.hash, r.branch }) }});
+        }
+        if (m.item("新建分支…", .{ .icon = &L.git_branch_plus })) s.askThen(.{ .title = "新建分支", .description = g.core.fmt("从 {s} 新建并签出", .{c.hash[0..@min(c.hash.len, 8)]}), .confirm_text = "创建", .reason = .{ .label = "分支名", .required = true, .single_line = true } }, "新建分支", &.{&.{ "switch", "-c", "{}", c.hash }});
+        if (m.item("新建标记…", .{ .icon = &L.tag })) s.askThen(.{ .title = "新建标记", .confirm_text = "创建", .reason = .{ .label = "标记名", .required = true, .single_line = true } }, "新建标记", &.{&.{ "tag", "{}", c.hash }});
+        m.separator();
+        if (m.item("转到父提交", .{ .disabled = c.parents.len == 0 })) s.select(c.parents[0]);
+        const child = childOf(s.log, c.hash);
+        if (m.item("转到子提交", .{ .disabled = child == null })) s.select(child.?);
+    }
+
+    /// 一个提交的完整说明（详情取回来了用它，否则是标题）
+    fn messageOf(s: *const State, c: repo.Commit) []const u8 {
+        if (s.detail) |d| if (std.mem.eql(u8, d.hash, c.hash)) return d.message;
+        return c.subject;
+    }
+
+    /// 日志里父提交是 hash 的提交（按日期排的日志里离它最近的那个）
+    fn childOf(log: []const repo.Commit, hash: []const u8) ?[]const u8 {
+        var found: ?[]const u8 = null;
+        for (log) |o| for (o.parents) |p| if (std.mem.eql(u8, p, hash)) {
+            found = o.hash;
+        };
+        return found;
+    }
+
+    /// 分支、标记的右键菜单（同 IDEA 的分支弹窗）
+    fn refMenu(s: *State, g: *kit.Gui, region: u64, r: repo.Ref) void {
+        const m = g.contextMenu(region, .{}) orelse return;
+        defer m.end();
+        const L = kit.lucide;
+        const current = s.status.branch;
+        switch (r.kind) {
+            .local, .remote => {
+                if (m.item("签出", .{ .icon = &L.git_branch, .disabled = r.head })) s.checkout(r);
+                if (m.item(g.core.fmt("从 '{s}' 新建分支…", .{r.name}), .{ .icon = &L.git_branch_plus }))
+                    s.askThen(.{ .title = "新建分支", .description = g.core.fmt("从 {s} 新建并签出", .{r.name}), .confirm_text = "创建", .reason = .{ .label = "分支名", .required = true, .single_line = true } }, "新建分支", &.{&.{ "switch", "-c", "{}", r.name }});
+                m.separator();
+                if (m.item(g.core.fmt("将 '{s}' 合并到 '{s}'", .{ r.name, current }), .{ .icon = &L.git_merge, .disabled = r.head })) s.startAction("合并", &.{&.{ "merge", r.name }});
+                if (m.item(g.core.fmt("将 '{s}' 变基到 '{s}'", .{ current, r.name }), .{ .icon = &L.git_pull_request, .disabled = r.head })) s.startAction("变基", &.{&.{ "rebase", r.name }});
+                m.separator();
+                if (r.kind == .local) {
+                    if (m.item("推送", .{ .icon = &L.arrow_up })) s.startAction("推送", &.{if (r.upstream.len > 0) &.{ "push", splitRemote(r.upstream).remote, r.name } else &.{ "push", "-u", "origin", r.name }});
+                    if (m.item("重命名…", .{ .icon = &L.pencil }))
+                        s.askThen(.{ .title = "重命名分支", .confirm_text = "重命名", .reason = .{ .label = "新名字", .required = true, .single_line = true, .initial = r.name } }, "重命名分支", &.{&.{ "branch", "-m", r.name, "{}" }});
+                    if (m.item("删除", .{ .icon = &L.trash, .tone = .danger, .disabled = r.head }))
+                        s.askThen(.{ .title = g.core.fmt("删除分支 '{s}'？", .{r.name}), .description = "没合并进当前分支的会拒绝（git branch -d）。", .tone = .danger, .confirm_text = "删除" }, "删除分支", &.{&.{ "branch", "-d", r.name }});
+                } else {
+                    const rr = splitRemote(r.name);
+                    if (m.item("删除", .{ .icon = &L.trash, .tone = .danger }))
+                        s.askThen(.{ .title = g.core.fmt("删除远程分支 '{s}'？", .{r.name}), .description = "会从远程仓库删掉这个分支（git push --delete）。", .tone = .danger, .confirm_text = "删除" }, "删除远程分支", &.{&.{ "push", rr.remote, "--delete", rr.branch }});
+                }
+            },
+            .tag => {
+                if (m.item("签出", .{ .icon = &L.tag })) s.startAction("签出", &.{&.{ "switch", "--detach", r.name }});
+                if (m.item("推送标记", .{ .icon = &L.arrow_up })) s.startAction("推送标记", &.{&.{ "push", "origin", g.core.fmt("refs/tags/{s}", .{r.name}) }});
+                if (m.item("删除", .{ .icon = &L.trash, .tone = .danger }))
+                    s.askThen(.{ .title = g.core.fmt("删除标记 '{s}'？", .{r.name}), .description = "只删本地的（git tag -d）。", .tone = .danger, .confirm_text = "删除" }, "删除标记", &.{&.{ "tag", "-d", r.name }});
+            },
+        }
+    }
+
+    /// 提交窗口里一个改动的文件的右键菜单：显示差异、打开、回滚（先问）
+    fn fileMenu(s: *State, g: *kit.Gui, region: u64, f: repo.FileStatus) void {
+        const m = g.contextMenu(region, .{}) orelse return;
+        defer m.end();
+        const L = kit.lucide;
+        const untracked = f.index == '?';
+        if (m.item("显示差异", .{ .icon = &L.file_diff })) s.openDiff(null, f.path, untracked);
+        if (m.item("打开", .{ .icon = &L.file_input, .disabled = f.work == 'D' or f.index == 'D' })) s.reg.requestOpen(f.path);
+        m.separator();
+        if (m.item("回滚…", .{ .icon = &L.undo_2, .tone = .danger })) {
+            if (untracked) {
+                s.askThen(.{ .title = "删除没跟踪的文件？", .description = g.core.fmt("{s} 还没加入版本库，回滚就是删掉它。", .{f.path}), .tone = .danger, .confirm_text = "删除" }, "回滚", &.{&.{ "clean", "-f", "--", f.path }});
+            } else {
+                s.askThen(.{ .title = "回滚改动？", .description = g.core.fmt("{s} 回到 HEAD 的样子（工作区和暂存区），没提交的改动会丢掉。", .{f.path}), .tone = .danger, .confirm_text = "回滚" }, "回滚", &.{&.{ "restore", "--source=HEAD", "--staged", "--worktree", "--", f.path }});
+            }
+        }
     }
 
     // ───────────── 界面 ─────────────
@@ -403,8 +595,9 @@ pub const State = struct {
                 _ = g.core.key(0x8EF0_0000 + i);
                 const b = g.button(r.name, .{ .variant = if (r.head) .soft else .ghost, .size = .sm, .tone = if (r.head) .accent else .neutral, .icon = if (r.head) &kit.lucide.check else sec[2], .layout = .{ .justify = .start, .width = .fill } });
                 if (b.clicked) s.select(r.hash);
-                g.tooltip(b, if (r.kind == .tag) r.name else g.core.fmt("{s}{s}{s}（双击签出）", .{ r.name, if (r.upstream.len > 0) " → " else "", r.upstream }), .{});
-                if (b.clicked and g.input().click_count >= 1 and r.kind != .tag and !r.head) s.checkout(r);
+                g.tooltip(b, if (r.kind == .tag) r.name else g.core.fmt("{s}{s}{s}（双击签出，右键更多操作）", .{ r.name, if (r.upstream.len > 0) " → " else "", r.upstream }), .{});
+                if (b.clicked and g.input().click_count == 2 and r.kind != .tag and !r.head) s.checkout(r);
+                s.refMenu(g, b.id, r);
             };
         }
     }
@@ -455,6 +648,7 @@ pub const State = struct {
             _ = g.text(c.author, .{ .size = .sm, .tone = .muted, .truncate = true, .layout = .{ .shrink = .off }, .raw = .{ .width_px = 84 } });
             _ = g.text(c.date, .{ .size = .sm, .tone = .muted, .numeric = true, .layout = .{ .shrink = .off }, .raw = .{ .width_px = 116 } });
             b.end();
+            s.commitMenu(g, b.id, c);
         }
     }
 
@@ -521,28 +715,40 @@ pub const State = struct {
         }
     }
 
+    /// 右边的提交详情（同 IDEA）：上面是改动的文件树（占满剩下的高、自己滚），下面是说明、作者和日期、哈希
+    ///（最高 120，长了自己滚，可以选中复制）；点文件看差异
     fn drawDetail(s: *State, g: *kit.Gui) void {
-        const side = g.scrollArea(.{ .layout = .{ .shrink = .off, .min_height = .none }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .left } }, .raw = .{ .width_px = 320 } });
+        const side = g.flex(.{ .layout = .{ .direction = .column, .shrink = .off, .min_height = .none }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .left } }, .raw = .{ .width_px = 320 } });
         defer side.end();
-        const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm, .padding = .{ .x = .md, .y = .sm } } });
-        defer col.end();
-        if (s.diff_open) return s.drawDiff(g);
+        if (s.diff_open) {
+            const area = g.scrollArea(.{ .layout = .{ .grow = .on, .min_height = .none } });
+            defer area.end();
+            const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm, .padding = .{ .x = .md, .y = .sm } } });
+            defer col.end();
+            return s.drawDiff(g);
+        }
         const d = s.detail orelse {
-            _ = g.text("选择要查看改动的提交", .{ .tone = .muted, .size = .sm });
+            _ = g.text("选择要查看改动的提交", .{ .tone = .muted, .size = .sm, .layout = .{ .padding = .{ .x = .md, .y = .sm } } });
             return;
         };
-        // 说明、作者和日期、哈希在上（可以选中复制），改动的文件在下（点了打开）
+        _ = g.text(g.core.fmt("{d} 个文件", .{d.files.len}), .{ .size = .xs, .tone = .muted, .weight = .medium, .layout = .{ .padding = .{ .x = .md, .top = .sm } } });
+        // 改动的文件按目录排成树：目录后面写几个文件，文件名按改动上色
+        var t = g.tree(FileNode, Files, "改动的文件", s.detail_tree, &s.detail_tree_state, .{ .selection = .single, .guides = true, .indent = 1, .layout = .{ .grow = .on, .min_height = .none } });
+        while (t.next()) |row| {
+            defer row.end();
+            const n = row.node;
+            _ = g.text(n.label, .{ .size = .sm, .truncate = true, .tone = if (n.dir) .inherit else textTone(n.change.status) });
+            if (n.dir) _ = g.text(g.core.fmt("{d} 个文件", .{n.files}), .{ .size = .xs, .tone = .muted, .layout = .{ .shrink = .off, .padding = .{ .left = .sm } } });
+        }
+        t.end();
+        if (t.picked) |n| if (!n.dir) s.openDiff(d.hash, n.change.path, false);
+        const area = g.scrollArea(.{ .layout = .{ .shrink = .off, .min_height = .none }, .look = .{ .border = .{ .width = .xxs, .color = .border_muted, .sides = .top } }, .raw = .{ .max_height_px = 120 } });
+        defer area.end();
+        const col = g.flex(.{ .layout = .{ .direction = .column, .gap = .xs, .padding = .{ .x = .md, .y = .sm } } });
+        defer col.end();
         _ = g.text(d.message, .{ .size = .sm, .text = .{ .selectable = .on } });
         _ = g.text(g.core.fmt("{s}  {s}", .{ d.author, d.date }), .{ .size = .xs, .tone = .muted });
         _ = g.text(d.hash, .{ .size = .xs, .tone = .muted, .mono = true, .text = .{ .selectable = .on } });
-        g.separator(.{});
-        _ = g.text(g.core.fmt("{d} 个文件", .{d.files.len}), .{ .size = .xs, .tone = .muted, .weight = .medium });
-        for (d.files, 0..) |f, i| {
-            _ = g.core.key(0xF11E_0000 + i);
-            const icon = ide.file_icon.of(std.Io.Dir.path.basename(f.path));
-            const b = g.button(f.path, .{ .variant = .ghost, .size = .sm, .tone = changeTone(f.status), .icon = icon.vector, .layout = .{ .justify = .start, .width = .fill }, .parts = &.{ .icon = .{ .look = .{ .foreground = icon.color } } } });
-            if (b.clicked) s.openDiff(d.hash, f.path, false);
-        }
     }
 
     /// 差异预览：返回、文件名、打开文件；下面是去掉前缀的差异（新增的行绿底、删除的红底，按扩展名高亮）
@@ -575,6 +781,16 @@ pub const State = struct {
         return .plain;
     }
 
+    /// 改动的文件名的颜色（同 IDEA：新增绿、删除红、修改蓝）
+    fn textTone(status: u8) kit.text.Tone {
+        return switch (status) {
+            'A', '?' => .success,
+            'D' => .danger,
+            'M', 'R' => .accent,
+            else => .inherit,
+        };
+    }
+
     fn changeTone(status: u8) kit.button.Tone {
         return switch (status) {
             'A', '?' => .success,
@@ -592,7 +808,17 @@ pub const State = struct {
         {
             const head = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .shrink = .off } });
             defer head.end();
-            _ = g.text(g.core.fmt("变更（{d}）", .{s.status.files.len}), .{ .size = .sm, .weight = .medium, .layout = .{ .grow = .on } });
+            // 全选：部分勾选时是横线
+            const n = s.status.files.len;
+            const excluded = s.excluded.count();
+            var all = n > 0 and excluded == 0;
+            if (g.checkbox(g.core.fmt("变更 {d} 个文件", .{n}), &all, .{ .size = .sm, .indeterminate = excluded > 0 and excluded < n, .disabled = n == 0 }).changed) {
+                if (all) s.clearExcluded() else for (s.status.files) |f| if (!s.excluded.contains(f.path)) {
+                    const key = s.gpa.dupe(u8, f.path) catch break;
+                    s.excluded.put(s.gpa, key, {}) catch s.gpa.free(key);
+                };
+            }
+            _ = g.flex(.{ .layout = .{ .grow = .on } }).end();
             const r = g.iconButton("刷新", &kit.lucide.refresh_cw, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
             if (r.clicked) s.refresh();
         }
@@ -618,17 +844,20 @@ pub const State = struct {
                 const icon = ide.file_icon.of(std.Io.Dir.path.basename(f.path));
                 const b = g.button(f.path, .{ .variant = .ghost, .size = .sm, .tone = changeTone(code), .icon = icon.vector, .layout = .{ .grow = .on, .justify = .start, .min_width = .none }, .parts = &.{ .icon = .{ .look = .{ .foreground = icon.color } } } });
                 if (b.clicked and code != 'D') s.reg.requestOpen(f.path);
+                s.fileMenu(g, b.id, f);
                 const df = g.iconButton("显示差异", &kit.lucide.file_diff, .{ .variant = .ghost, .size = .sm, .tone = .neutral });
                 g.tooltip(df, "显示差异", .{});
                 if (df.clicked) s.openDiff(null, f.path, f.index == '?');
             }
         }
+        // 修正：改上一次提交（说明空着时取它的说明填进来）
+        if (g.checkbox("修正（改上一次提交）", &s.amend, .{ .size = .sm }).changed and s.amend) s.ask(.last_message, &.{ "log", "-1", "--format=%B" });
         _ = g.textarea("提交说明", &s.message, .{ .placeholder = "提交说明", .rows = 4, .max_rows = 10 });
         {
             const btns = g.flex(.{ .layout = .{ .direction = .row, .gap = .sm, .shrink = .off } });
             defer btns.end();
             const busy = s.action_queue.items.len > 0 or s.pending.contains(.action);
-            const can = !busy and s.status.files.len > s.excluded.count() and std.mem.trim(u8, s.message.items, " \r\n\t").len > 0;
+            const can = !busy and (s.amend or s.status.files.len > s.excluded.count()) and std.mem.trim(u8, s.message.items, " \r\n\t").len > 0;
             if (g.button("提交", .{ .variant = .solid, .tone = .accent, .size = .sm, .disabled = !can, .loading = busy }).clicked) s.commit(false);
             if (g.button("提交并推送…", .{ .size = .sm, .disabled = !can }).clicked) s.commit(true);
         }
@@ -637,6 +866,8 @@ pub const State = struct {
 
     /// 标题栏的分支小部件：当前分支和领先 / 落后，点开切换分支
     fn drawBranchWidget(s: *State, g: *kit.Gui) void {
+        // 确认和填名字的对话框：标题栏的小部件每帧都画，弹在这里（Git 的两个工具窗口关着也能答）
+        g.confirmHost(&s.confirms);
         if (!s.is_repo or s.status.branch.len == 0) return;
         const label = if (s.status.ahead > 0 or s.status.behind > 0)
             g.core.fmt("{s}  ↑{d} ↓{d}", .{ s.status.branch, s.status.ahead, s.status.behind })
@@ -665,6 +896,119 @@ pub const State = struct {
     }
 };
 
+/// 提交详情里改动的文件树的一个节点：目录（只套着一个目录、自己没有文件的连成一段，同 IDEA 的“docs\design”）或文件
+const FileNode = struct {
+    key: []const u8,
+    label: []const u8,
+    dir: bool,
+    /// 目录下一共几个文件
+    files: usize = 0,
+    change: repo.Change = .{ .status = ' ', .path = "" },
+    children: ?[]const FileNode = null,
+};
+
+/// 树取数据的方式
+const Files = struct {
+    pub fn key(n: *const FileNode) []const u8 {
+        return n.key;
+    }
+    pub fn label(n: *const FileNode) []const u8 {
+        return n.label;
+    }
+    pub fn children(n: *const FileNode) ?[]const FileNode {
+        return n.children;
+    }
+    fn iconOf(n: *const FileNode, expanded: bool) ide.file_icon.Icon {
+        return if (n.dir) ide.file_icon.folder(std.Io.Dir.path.basename(n.key), expanded) else ide.file_icon.of(std.Io.Dir.path.basename(n.key));
+    }
+    pub fn icon(n: *const FileNode, expanded: bool) ?*const ui.Vector {
+        return iconOf(n, expanded).vector;
+    }
+    pub fn iconColor(n: *const FileNode) ?ui.Color {
+        return iconOf(n, false).color;
+    }
+};
+
+/// 改动的文件排成目录树：目录在前、文件在后，都按路径排（在 a 里）
+fn fileTree(a: std.mem.Allocator, files: []const repo.Change) []const FileNode {
+    const sorted = a.dupe(repo.Change, files) catch return &.{};
+    std.mem.sort(repo.Change, sorted, {}, struct {
+        fn lt(_: void, x: repo.Change, y: repo.Change) bool {
+            return std.mem.lessThan(u8, x.path, y.path);
+        }
+    }.lt);
+    return treeLevel(a, sorted, 0) catch &.{};
+}
+
+/// 路径在目录 dir 下
+fn inDir(path: []const u8, dir: []const u8) bool {
+    return path.len > dir.len and std.mem.startsWith(u8, path, dir) and path[dir.len] == '/';
+}
+
+/// 一层：items 按路径排好、都在同一个目录下，off 是这一层名字开始的字节（同一个前缀的路径在排好的列表里是连着的）
+fn treeLevel(a: std.mem.Allocator, items: []const repo.Change, off: usize) ![]const FileNode {
+    var dirs: std.ArrayList(FileNode) = .empty;
+    var leaves: std.ArrayList(FileNode) = .empty;
+    var i: usize = 0;
+    while (i < items.len) {
+        const path = items[i].path;
+        const slash = std.mem.findScalar(u8, path[off..], '/') orelse {
+            try leaves.append(a, .{ .key = path, .label = path[off..], .dir = false, .change = items[i] });
+            i += 1;
+            continue;
+        };
+        var end = off + slash;
+        var j = i + 1;
+        while (j < items.len and inDir(items[j].path, path[0..end])) j += 1;
+        // 这一组都接着在同一个子目录里时连成一段
+        while (std.mem.findScalar(u8, path[end + 1 ..], '/')) |s2| {
+            const cand = end + 1 + s2;
+            for (items[i..j]) |it| {
+                if (!inDir(it.path, path[0..cand])) break;
+            } else {
+                end = cand;
+                continue;
+            }
+            break;
+        }
+        const label = try a.dupe(u8, path[off..end]);
+        std.mem.replaceScalar(u8, label, '/', '\\');
+        try dirs.append(a, .{ .key = path[0..end], .label = label, .dir = true, .files = j - i, .children = try treeLevel(a, items[i..j], end + 1) });
+        i = j;
+    }
+    try dirs.appendSlice(a, leaves.items);
+    return dirs.items;
+}
+
+fn expandDirs(s: *State, nodes: []const FileNode) void {
+    for (nodes) |n| if (n.dir) {
+        s.detail_tree_state.expanded.put(s.gpa, n.key);
+        expandDirs(s, n.children orelse &.{});
+    };
+}
+
+test "提交详情：改动的文件排成目录树，只套一层的目录连成一段，目录在前" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const files = [_]repo.Change{
+        .{ .status = 'M', .path = "src/agent/check/check.zig" },
+        .{ .status = 'M', .path = "docs/design/ide.md" },
+        .{ .status = 'M', .path = "docs/design/agent.md" },
+        .{ .status = 'A', .path = "src/agent/files/edit.zig" },
+        .{ .status = 'M', .path = "build.zig" },
+    };
+    const t = fileTree(arena.allocator(), &files);
+    try std.testing.expectEqual(@as(usize, 3), t.len);
+    try std.testing.expectEqualStrings("docs\\design", t[0].label);
+    try std.testing.expectEqual(@as(usize, 2), t[0].files);
+    try std.testing.expectEqualStrings("src\\agent", t[1].label);
+    try std.testing.expectEqual(@as(usize, 2), t[1].children.?.len);
+    try std.testing.expectEqualStrings("check", t[1].children.?[0].label);
+    try std.testing.expectEqualStrings("check.zig", t[1].children.?[0].children.?[0].label);
+    try std.testing.expectEqualStrings("build.zig", t[2].label);
+    try std.testing.expect(!t[2].dir);
+}
+
 pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     const gpa = ctx.gpa();
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -680,6 +1024,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
         .detail_arena = .init(gpa),
         .action_arena = .init(gpa),
         .diff_arena = .init(gpa),
+        .asked_arena = .init(gpa),
     };
     self.refresh();
     const reg = self.reg;
@@ -721,6 +1066,9 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
     self.notice.deinit(self.gpa);
     self.clearExcluded();
     self.excluded.deinit(self.gpa);
+    self.confirms.deinit(self.gpa);
+    self.asked_arena.deinit();
+    self.detail_tree_state.deinit(self.gpa);
 }
 
 test {

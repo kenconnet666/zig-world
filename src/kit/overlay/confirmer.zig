@@ -8,6 +8,7 @@
 //!
 //! 要填理由：`.reason = .{ .label = "驳回理由", .required = true, .max_length = 200 }`，对话框里多一个多行输入框（焦点先进它），
 //! `a.confirmed` 里是填的理由（去掉首尾空白）；必填没填时点确认不关、字段提示“必填”（点过一次才提示，之后随输入更新）。
+//! `initial` 是一开始填好的文字（改名时的原名），`single_line` 时是单行输入框（名字这类）。
 //! 取消、Esc 得到 cancelled。外观和焦点同 AlertDialog（没有理由时焦点在“取消”上）。
 //!
 //! 和 vue-tsx-pro 的不同：不是 Promise，按票号取结果；没有异步的 onConfirm（确认后要等接口的，调用方自己放 AlertDialog 用 pending）。
@@ -29,6 +30,10 @@ pub const Reason = struct {
     description: ?[]const u8 = null,
     /// 最多几个字，显示字数
     max_length: ?u32 = null,
+    /// 一开始填好的文字（改名、编辑提交消息时是原来的）
+    initial: ?[]const u8 = null,
+    /// 单行输入框（分支名、标记名这类）；默认多行
+    single_line: bool = false,
 };
 
 pub const Options = struct {
@@ -52,7 +57,8 @@ const Request = struct {
     ticket: Ticket,
     o: Options,
     open: bool = true,
-    shown: bool = false,
+    /// 要过几次焦点（前两帧要）
+    focus_frames: u8 = 0,
     confirmed: bool = false,
     tried: bool = false,
     text: std.ArrayList(u8) = .empty,
@@ -95,6 +101,8 @@ pub const Confirmer = struct {
             r.o.reason.?.label = dup.s(a, rs.label);
             r.o.reason.?.placeholder = dup.opt(a, rs.placeholder);
             r.o.reason.?.description = dup.opt(a, rs.description);
+            r.o.reason.?.initial = null;
+            if (rs.initial) |t| r.text.appendSlice(gpa, t) catch @panic("OOM");
         }
         c.queue.append(gpa, r) catch @panic("OOM");
         return r.ticket;
@@ -151,15 +159,46 @@ pub fn confirmHost(g: *Gui, c: *Confirmer) void {
     const rs = r.o.reason orelse return;
     const f = g.field(rs.label, .{ .required = rs.required, .description = rs.description, .err = if (r.tried and missing) g.t(.form_required) else null });
     defer f.end();
-    const ta = g.textarea(rs.label, &r.text, .{ .placeholder = rs.placeholder, .max_length = rs.max_length, .show_count = rs.max_length != null });
-    // 要填理由时焦点先进输入框（同对面）
-    if (!r.shown) g.core.focusFirstIn(ta.id);
-    r.shown = true;
+    const input_id = if (rs.single_line)
+        g.textField(rs.label, &r.text, .{ .placeholder = rs.placeholder, .max_length = rs.max_length }).id
+    else
+        g.textarea(rs.label, &r.text, .{ .placeholder = rs.placeholder, .max_length = rs.max_length, .show_count = rs.max_length != null }).id;
+    // 要填理由时焦点先进输入框（同对面）。焦点请求按上一帧的树找：弹出来的第一帧输入框还不在，第二帧再要一次
+    if (r.focus_frames < 2) {
+        g.core.focusFirstIn(input_id);
+        r.focus_frames += 1;
+    }
 }
 
 // ───────────── 测试 ─────────────
 
 const testing = std.testing;
+
+test "命令式确认：单行的名字输入框带上一开始的文字、焦点在里面，打字接在后面" {
+    const D = struct {
+        confirms: Confirmer = .{},
+        fn build(g: *Gui, d: *@This()) void {
+            confirmHost(g, &d.confirms);
+        }
+    };
+    const gpa = testing.allocator;
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.confirms.deinit(gpa);
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 800, .height = 600 });
+    const t = d.confirms.ask(gpa, .{ .title = "重命名分支", .reason = .{ .label = "新名字", .required = true, .single_line = true, .initial = "main" } });
+    for (0..3) |_| try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "text_field", .part = "root" }));
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "textarea", .part = "root" }));
+    try h.press(.end);
+    try h.typeText("-2");
+    try h.frame();
+    try h.click(.{ .component = "button", .part = "root", .text = "确定" });
+    try h.frame();
+    try h.advance(0.3);
+    try testing.expectEqualStrings("main-2", d.confirms.take(gpa, t).?.confirmed);
+}
 
 test "命令式确认：排队一个一个弹；确认 / 取消按票号取；必填理由没填时确认不关、填了拿到去掉空白的理由" {
     const D = struct {
