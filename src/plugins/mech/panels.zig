@@ -234,7 +234,12 @@ fn sketchProps(g: *kit.Gui, p: *Panels, in: Input, i: usize) ?edit.Op {
         g.tooltip(r, "进草图模式：正视于草图平面，在视口里画线、矩形、圆，拖点，加约束", .{});
         if (r.clicked) p.edit_sketch = i;
     }
-    _ = g.numberField("拉伸距离", &p.distance, .{ .step = 1, .unit = " mm" });
+    {
+        const row = g.flex(.{ .layout = .{ .direction = .row, .gap = .sm, .align_items = .center } });
+        defer row.end();
+        _ = g.text("拉伸距离", .{ .size = .sm });
+        _ = g.numberField("拉伸距离", &p.distance, .{ .step = 1, .unit = " mm" });
+    }
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .gap = .xs, .wrap = .on } });
         defer row.end();
