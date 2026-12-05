@@ -498,7 +498,10 @@ pub fn run(ctx: *tool.Ctx, args: Args) ![]const u8 {
     else
         try a.print("会话 {s}（已开 {d} 秒）", .{ name, age_s });
     const body = std.mem.trimEnd(u8, r.output, " \t\r\n");
-    return a.print("{s} · {d} ms · {s}\n{s}{s}", .{ status, elapsed_ms, note, curlyQuoteNote(args.command), if (body.len == 0) "（没有输出）" else body });
+    const text = try a.print("{s} · {d} ms · {s}\n{s}{s}", .{ status, elapsed_ms, note, curlyQuoteNote(args.command), if (body.len == 0) "（没有输出）" else body });
+    // 失败、超时的带上出错标记：后台任务按它记 ✓ / ✗（原来一律是 ✓，超时被结束的也显示成功）
+    if (r.timed_out or !(r.ok and (r.exit_code orelse 0) == 0)) return ctx.fail("{s}", .{text});
+    return text;
 }
 
 // ───────────── 测试 ─────────────
@@ -538,13 +541,15 @@ test "pwsh：会话里跑命令、cd 和变量留着、退出码、错误算失�
     try testing.expect(std.mem.find(u8, out, "hello") != null);
     out = try run(ctx, .{ .command = "$x + 1" });
     try testing.expect(std.mem.find(u8, out, "42") != null);
-    out = try run(ctx, .{ .command = "cmd /c exit 3" });
-    try testing.expect(std.mem.find(u8, out, "失败，退出码 3") != null);
+    // 失败的带出错标记（ToolFailed，文字在 ctx.message）：后台任务记成 ✗
+    try testing.expectError(error.ToolFailed, run(ctx, .{ .command = "cmd /c exit 3" }));
+    try testing.expect(std.mem.find(u8, ctx.message, "失败，退出码 3") != null);
     // 读标准输入的原生程序立刻读到结尾（不吃掉后面的命令、不卡住），会话照常可用
-    out = try run(ctx, .{ .command = "findstr x; \"findstr $LASTEXITCODE\"" });
-    try testing.expect(std.mem.find(u8, out, "findstr 1") != null);
+    // （findstr 没找到是退出码 1：这次算失败）
+    try testing.expectError(error.ToolFailed, run(ctx, .{ .command = "findstr x; \"findstr $LASTEXITCODE\"" }));
+    try testing.expect(std.mem.find(u8, ctx.message, "findstr 1") != null);
     out = try run(ctx, .{ .command = "$x" });
     try testing.expect(std.mem.find(u8, out, "41") != null);
-    out = try run(ctx, .{ .command = "Write-Error 'boom'" });
-    try testing.expect(std.mem.find(u8, out, "ERROR: boom") != null);
+    try testing.expectError(error.ToolFailed, run(ctx, .{ .command = "Write-Error 'boom'" }));
+    try testing.expect(std.mem.find(u8, ctx.message, "ERROR: boom") != null);
 }

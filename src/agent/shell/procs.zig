@@ -110,10 +110,10 @@ fn ports(ctx: *tool.Ctx, args: PortsArgs) ![]const u8 {
         \\  "{{0}}|{{1}}|{{2}}|{{3}}|{{4}}" -f $c.LocalPort, $c.LocalAddress, $c.OwningProcess, $name, $cmd
         \\}}
     , .{ port_filter, text_filter, text_filter });
-    const result = try pwsh.run(ctx, .{ .command = script, .session = "mat-system", .timeout_ms = 60_000 });
+    const result = pwsh.run(ctx, .{ .command = script, .session = "mat-system", .timeout_ms = 60_000 }) catch |e|
+        return if (e == error.ToolFailed) ctx.fail("查端口失败：{s}", .{ctx.message}) else e;
     var lines = std.mem.splitScalar(u8, result, '\n');
-    const status = lines.next() orelse "";
-    if (!std.mem.startsWith(u8, status, "成功")) return ctx.fail("查端口失败：{s}", .{result});
+    _ = lines.next(); // 第一行是状态（成功 · 耗时 · 会话）
     var out: std.ArrayList(u8) = .empty;
     var n: usize = 0;
     var body: std.ArrayList(u8) = .empty;
