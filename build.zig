@@ -161,8 +161,12 @@ pub fn build(b: *std.Build) void {
     const json_service = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试").module;
     // cad：B-rep 内核（truck 移植，用户 2026-12-05 定）：精确几何、拓扑、建模、布尔、网格化；设计见 docs/design/cad.md
     const cad = c.lib("cad", "src/cad/root.zig", &.{imp("core", core)}, "只跑 B-rep 内核的测试").module;
-    // mech：机械设计插件（.mech 文档的编辑器：建模、三维视图、选面；docs/design/mech.md）
-    const mech_lib = c.lib("mech-plugin", "src/plugins/mech/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("core", core), imp("cad", cad), imp("render", render) }, "只跑机械设计插件的测试");
+    // physics：三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、navigation（Recast / Detour 移植）、
+    // csg（Manifold 移植）、multibody（装配的运动学和动力学）；设计见 docs/design/physics/、mech.md。导航的回归快照和基准要 RecastDemo 的演示网格
+    const physics = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试（刚体、导航、网格布尔、多体）").module;
+    addNavDemoMeshes(b, physics);
+    // mech：机械设计插件（.mech 文档的编辑器：建模、三维视图、草图、装配和运动算例；docs/design/mech.md）
+    const mech_lib = c.lib("mech-plugin", "src/plugins/mech/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("core", core), imp("cad", cad), imp("render", render), imp("physics", physics) }, "只跑机械设计插件的测试");
     // 示例文档按仓库根目录的相对路径读（docs/examples/mech）
     mech_lib.tests.setCwd(b.path("."));
     const mech_plugin = mech_lib.module;
@@ -226,10 +230,7 @@ pub fn build(b: *std.Build) void {
     const lucide_dir = b.option([]const u8, "lucide", "lucide 仓库 icons 目录（默认 C:/code/refs/lucide-1.69.0/icons）") orelse "C:/code/refs/lucide-1.69.0/icons";
     c.run("gen-icons", c.exe("gen-icons", gen_icons), "从 lucide 的 SVG 重新生成 src/kit/base/lucide.zig", .{ .cwd_root = true }).addArgs(&.{ lucide_dir, "src/kit/base/lucide.zig" });
 
-    // ─── physics：三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、navigation（Recast / Detour 移植）、
-    // csg（Manifold 移植）；设计见 docs/design/physics/。导航的回归快照和基准要 RecastDemo 的演示网格 ───
-    const physics = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试（刚体、导航、网格布尔）").module;
-    addNavDemoMeshes(b, physics);
+    // ─── physics（定义在 mech 插件前面）的基准 ───
     // 基准（tools/bench）：物理是 8000 个方块堆倒塌；导航和布尔用 C 的 malloc，和当时比过的 C++ 版一样
     _ = c.run("bench-physics", c.exe("physics-bench", c.module("tools/bench/physics.zig", &.{ imp("physics", physics), imp("core", core) })), "物理步进的基准（加 -Doptimize=ReleaseFast；-- <物体数> <工作线程数> 只跑一种）", .{});
     const nav_bench = c.module("tools/bench/navigation.zig", &.{ imp("physics", physics), imp("core", core) });

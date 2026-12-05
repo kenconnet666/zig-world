@@ -21,7 +21,19 @@ pub const Body = struct {
     color: [3]f32,
 };
 
+/// 选中的面：body 是体的下标（有 instances 时是实例的下标）
 pub const Selection = struct { body: u32, face: u32 };
+
+/// 一个实例：用哪个体的网格、放在哪（列主序 4×4）。装配里的零件、运动算例的一帧
+pub const Instance = struct { body: u32, transform: [16]f32 };
+
+fn apply(t: [16]f32, p: [3]f32) [3]f32 {
+    return .{
+        t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12],
+        t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13],
+        t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14],
+    };
+}
 
 /// 这一帧视口里的指针（草图这类工具用）：at 是视口里的物理像素（左上角为原点），悬停或按着时有
 pub const Pointer = struct {
@@ -56,6 +68,8 @@ pub const View3d = struct {
     captured: bool = false,
     /// 上一帧按着（判断松开的那一帧）
     was_held: bool = false,
+    /// 每帧由调用方设：装配里各零件（哪个体、放在哪，运动算例回放时每帧不同）；null 是各个体原样显示
+    instances: ?[]const Instance = null,
 
     pub fn deinit(v: *View3d, gpa: Allocator, svc: ?render.Service) void {
         v.releaseMeshes(svc);
@@ -87,7 +101,14 @@ pub const View3d = struct {
     pub fn fit(v: *View3d, bodies: []const Body) void {
         var lo: @Vector(3, f64) = @splat(std.math.inf(f64));
         var hi: @Vector(3, f64) = @splat(-std.math.inf(f64));
-        for (bodies) |b| for (b.positions) |p| {
+        if (v.instances) |list| {
+            for (list) |inst| if (inst.body < bodies.len) for (bodies[inst.body].positions) |p| {
+                const w = apply(inst.transform, p);
+                const q: @Vector(3, f64) = .{ w[0], w[1], w[2] };
+                lo = @min(lo, q);
+                hi = @max(hi, q);
+            };
+        } else for (bodies) |b| for (b.positions) |p| {
             const q: @Vector(3, f64) = .{ p[0], p[1], p[2] };
             lo = @min(lo, q);
             hi = @max(hi, q);
@@ -132,13 +153,29 @@ pub const View3d = struct {
             v.sync(g.gpa(), s, bodies);
             if (!v.fitted and v.size[1] > 0) v.fit(bodies);
             const aspect: f32 = if (v.size[1] > 0) @as(f32, @floatFromInt(v.size[0])) / @as(f32, @floatFromInt(v.size[1])) else 1;
-            const items = arena.alloc(render.Item, bodies.len) catch return .{};
-            const lines = arena.alloc(render.Lines, bodies.len + overlays.len) catch return .{};
-            @memcpy(lines[bodies.len..], overlays);
-            for (bodies, v.meshes.items, items, lines[0..bodies.len], 0..) |b, mesh, *it, *l, i| {
+            // 没有实例时每个体一个（原位）
+            const plain = arena.alloc(Instance, bodies.len) catch return .{};
+            for (plain, 0..) |*x, i| x.* = .{ .body = @intCast(i), .transform = render.scene.identity };
+            const insts = v.instances orelse plain;
+            const items = arena.alloc(render.Item, insts.len) catch return .{};
+            const lines = arena.alloc(render.Lines, insts.len + overlays.len) catch return .{};
+            @memcpy(lines[insts.len..], overlays);
+            for (insts, items, lines[0..insts.len], 0..) |inst, *it, *l, i| {
+                if (inst.body >= bodies.len or inst.body >= v.meshes.items.len) {
+                    it.* = .{ .mesh = .none };
+                    l.* = .{ .points = &.{} };
+                    continue;
+                }
+                const b = bodies[inst.body];
                 const sel: ?Selection = if (v.selected) |x| (if (x.body == i) x else null) else null;
-                it.* = .{ .mesh = mesh, .id = @intCast(i + 1), .color = linear(b.color), .highlight = if (sel) |x| x.face else render.scene.no_tag };
-                l.* = .{ .points = b.edges, .color = .{ 0.02, 0.02, 0.03, 1 } };
+                it.* = .{ .mesh = v.meshes.items[inst.body], .transform = inst.transform, .id = @intCast(i + 1), .color = linear(b.color), .highlight = if (sel) |x| x.face else render.scene.no_tag };
+                // 边线没有变换：按实例的变换在 CPU 上转过去（原位的直接用）
+                const pts = if (v.instances == null) b.edges else blk: {
+                    const out = arena.alloc([3]f32, b.edges.len) catch return .{};
+                    for (out, b.edges) |*o, p| o.* = apply(inst.transform, p);
+                    break :blk out;
+                };
+                l.* = .{ .points = pts, .color = .{ 0.02, 0.02, 0.03, 1 } };
             }
             const sc: render.Scene = .{
                 .camera = v.camera.matrices(aspect),

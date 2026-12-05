@@ -256,6 +256,67 @@ pub fn signedVolume(m: Tris) f64 {
     return vol;
 }
 
+/// 质量属性（密度 1）：体积、质心、对质心的惯量张量（网格的坐标轴）
+pub const MassProperties = struct {
+    volume: f64,
+    centroid: [3]f64,
+    inertia: [3][3]f64,
+};
+
+/// 封闭网格（法向朝外）的质量属性：按散度定理把体积分换成三角形上的面积分
+/// （D. Eberly《Polyhedral Mass Properties》的子表达式；不查封闭，各面分开的网格也行）
+pub fn massProperties(m: Tris) MassProperties {
+    var in: [10]f64 = @splat(0);
+    const Sub = struct {
+        f1: f64,
+        f2: f64,
+        f3: f64,
+        g0: f64,
+        g1: f64,
+        g2: f64,
+        fn of(w0: f64, w1: f64, w2: f64) @This() {
+            const t0 = w0 + w1;
+            const f1 = t0 + w2;
+            const t1 = w0 * w0;
+            const t2 = t1 + w1 * t0;
+            const f2 = t2 + w2 * f1;
+            return .{ .f1 = f1, .f2 = f2, .f3 = w0 * t1 + w1 * t2 + w2 * f2, .g0 = f2 + w0 * (f1 + w0), .g1 = f2 + w1 * (f1 + w1), .g2 = f2 + w2 * (f1 + w2) };
+        }
+    };
+    for (0..m.triangles.len) |i| {
+        const p = m.at(i);
+        const d = math.cross(p[1] - p[0], p[2] - p[0]);
+        const sx = Sub.of(p[0][0], p[1][0], p[2][0]);
+        const sy = Sub.of(p[0][1], p[1][1], p[2][1]);
+        const sz = Sub.of(p[0][2], p[1][2], p[2][2]);
+        in[0] += d[0] * sx.f1;
+        in[1] += d[0] * sx.f2;
+        in[2] += d[1] * sy.f2;
+        in[3] += d[2] * sz.f2;
+        in[4] += d[0] * sx.f3;
+        in[5] += d[1] * sy.f3;
+        in[6] += d[2] * sz.f3;
+        in[7] += d[0] * (p[0][1] * sx.g0 + p[1][1] * sx.g1 + p[2][1] * sx.g2);
+        in[8] += d[1] * (p[0][2] * sy.g0 + p[1][2] * sy.g1 + p[2][2] * sy.g2);
+        in[9] += d[2] * (p[0][0] * sz.g0 + p[1][0] * sz.g1 + p[2][0] * sz.g2);
+    }
+    in[0] /= 6;
+    for (in[1..4]) |*x| x.* /= 24;
+    for (in[4..7]) |*x| x.* /= 60;
+    for (in[7..10]) |*x| x.* /= 120;
+    const v = in[0];
+    if (v == 0) return .{ .volume = 0, .centroid = .{ 0, 0, 0 }, .inertia = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 } } };
+    const c: [3]f64 = .{ in[1] / v, in[2] / v, in[3] / v };
+    // 对原点的惯量，再平移到质心
+    const xx = in[5] + in[6] - v * (c[1] * c[1] + c[2] * c[2]);
+    const yy = in[4] + in[6] - v * (c[2] * c[2] + c[0] * c[0]);
+    const zz = in[4] + in[5] - v * (c[0] * c[0] + c[1] * c[1]);
+    const xy = -(in[7] - v * c[0] * c[1]);
+    const yz = -(in[8] - v * c[1] * c[2]);
+    const xz = -(in[9] - v * c[2] * c[0]);
+    return .{ .volume = v, .centroid = c, .inertia = .{ .{ xx, xy, xz }, .{ xy, yy, yz }, .{ xz, yz, zz } } };
+}
+
 /// 封闭网格的体积（散度定理）；有边不是恰好被两个三角形反向共用（不封闭或绕向乱）时 null
 pub fn closedVolume(gpa: Allocator, m: Tris) Allocator.Error!?f64 {
     var edges: std.AutoHashMapUnmanaged([2]u32, i32) = .empty;
@@ -277,6 +338,24 @@ pub fn closedVolume(gpa: Allocator, m: Tris) Allocator.Error!?f64 {
 }
 
 const testing = std.testing;
+
+test "质量属性：立方体（体积 1、质心在中心、对质心 Ixx = 1/6、积为 0）；四面体的质心" {
+    // 单位立方体 [0,1]³，12 个外法向的三角形
+    const p = [_][3]f64{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 }, .{ 1, 0, 1 }, .{ 1, 1, 1 }, .{ 0, 1, 1 } };
+    const t = [_][3]u32{
+        .{ 0, 2, 1 }, .{ 0, 3, 2 }, .{ 4, 5, 6 }, .{ 4, 6, 7 }, .{ 0, 1, 5 }, .{ 0, 5, 4 },
+        .{ 1, 2, 6 }, .{ 1, 6, 5 }, .{ 2, 3, 7 }, .{ 2, 7, 6 }, .{ 3, 0, 4 }, .{ 3, 4, 7 },
+    };
+    const mp = massProperties(.{ .positions = &p, .triangles = &t });
+    try testing.expectApproxEqAbs(@as(f64, 1), mp.volume, 1e-12);
+    for (mp.centroid) |c| try testing.expectApproxEqAbs(@as(f64, 0.5), c, 1e-12);
+    for (0..3) |i| for (0..3) |j| try testing.expectApproxEqAbs(@as(f64, if (i == j) 1.0 / 6.0 else 0), mp.inertia[i][j], 1e-12);
+    const pos = [_][3]f64{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+    const tri = [_][3]u32{ .{ 0, 2, 1 }, .{ 0, 1, 3 }, .{ 0, 3, 2 }, .{ 1, 2, 3 } };
+    const mt = massProperties(.{ .positions = &pos, .triangles = &tri });
+    try testing.expectApproxEqAbs(@as(f64, 1.0 / 6.0), mt.volume, 1e-12);
+    for (mt.centroid) |c| try testing.expectApproxEqAbs(@as(f64, 0.25), c, 1e-12);
+}
 
 test "网格分析：三角形求交、串折线、射线内外、体积" {
     const gpa = testing.allocator;

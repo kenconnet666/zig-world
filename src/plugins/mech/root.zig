@@ -16,6 +16,7 @@ pub const view3d = @import("view3d.zig");
 pub const edit = @import("edit.zig");
 pub const panels = @import("panels.zig");
 pub const sketch_mode = @import("sketch_mode.zig");
+pub const playback = @import("playback.zig");
 const View3d = view3d.View3d;
 
 pub const name = "mech";
@@ -102,6 +103,8 @@ const Doc = struct {
     last_pick: ?usize = null,
     /// 草图模式（编辑着的草图）：null 是普通的零件编辑
     sketch: ?sketch_mode.Editor = null,
+    /// 运动算例的回放
+    playback: playback.Playback = .{},
 
     /// 进草图模式：记下相机、正视于草图平面（正交）、框住草图
     fn enterSketch(d: *Doc, gpa: Allocator, index: usize, sd: *const document.SketchDoc) void {
@@ -227,7 +230,8 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         _ = g.text(g.core.fmt("正在建模 · {d} 秒{s}", .{ @as(u64, @intFromFloat(now - t0)), if (d.queued) "（文档又改了，做完再建一次）" else "" }), .{ .size = .sm, .tone = .muted });
         g.core.wakeAt(@floor(now) + 1);
     }
-    const problem: ?[]const u8 = if (d.current) |c| c.problem else null;
+    const study: ?*const document.assembly.Result = if (d.current) |c| (if (c.built) |*b| (if (b.study) |*s| s else null) else null) else null;
+    const problem: ?[]const u8 = if (d.current) |c| (c.problem orelse if (study) |s| s.problem else null) else null;
     // 草图：欠约束蓝、全约束白、矛盾红（同常见 CAD 的习惯）；编辑着的那个由草图编辑器画
     var overlays: std.ArrayList(render.Lines) = .empty;
     const built: ?*const document.Built = if (d.current) |c| (if (c.built) |*b| b else null) else null;
@@ -263,6 +267,12 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         overlays.appendSlice(g.core.arena(), more) catch {};
     } else op = panels.toolbar(g, &d.panels, in);
     d.view.tool = d.sketch != null;
+    // 装配：时间轴和当前时刻各零件的姿态（草图模式里看体本身）
+    d.view.instances = null;
+    if (d.sketch == null) if (study) |s| if (s.frames.len > 0) {
+        playback.bar(g, &d.playback, s, if (parsed.assembly) |asm_doc| asm_doc.drivers else &.{});
+        d.view.instances = playback.instances(g.core.arena(), s, d.playback.t);
+    };
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });
         defer row.end();
@@ -392,6 +402,8 @@ test {
     _ = edit;
     _ = panels;
     _ = sketch_mode;
+    _ = document.assembly;
+    _ = playback;
     // 取地址让编辑器的界面代码也参与分析（不然只有编 IDE 时才报错）
     _ = &init;
     _ = &draw;

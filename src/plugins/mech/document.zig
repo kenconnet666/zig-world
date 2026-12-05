@@ -15,6 +15,7 @@ const Allocator = std.mem.Allocator;
 const core = @import("core");
 const cad = @import("cad");
 const Model = cad.model.Model;
+pub const assembly = @import("assembly.zig");
 const primitive = cad.model.primitive;
 const Vec3 = @Vector(3, f64);
 
@@ -267,11 +268,13 @@ pub const Document = struct {
     units: enum { mm, m } = .mm,
     sketches: []const SketchDoc = &.{},
     bodies: []const Body = &.{},
+    /// 装配和运动算例（assembly.zig）
+    assembly: ?assembly.Assembly = null,
     /// 网格化的弦高（文档单位）
     tessellation: f64 = 0.05,
 
     pub const description = "机械文档";
-    pub const docs = .{ .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .tessellation = "网格化的弦高（文档单位）" };
+    pub const docs = .{ .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .assembly = "装配：零件的放置、关节、驱动和运动算例", .tessellation = "网格化的弦高（文档单位）" };
 };
 
 /// 解析文档（结果引用 arena 和 text）；出错时 diag 里有行列号和说明
@@ -310,9 +313,12 @@ pub const Built = struct {
     model: Model,
     sketches: std.ArrayList(BuiltSketch) = .empty,
     bodies: std.ArrayList(BuiltBody) = .empty,
+    /// 运动算例的结果（文档有 assembly 时）
+    study: ?assembly.Result = null,
 
     pub fn deinit(b: *Built) void {
         const gpa = b.model.gpa;
+        if (b.study) |*s| s.deinit();
         for (b.bodies.items) |*x| x.deinit(gpa);
         b.bodies.deinit(gpa);
         for (b.sketches.items) |*x| x.deinit(gpa);
@@ -363,6 +369,18 @@ pub fn build(gpa: Allocator, doc: *const Document) !Built {
         }
         try out.bodies.append(gpa, .{ .name = body.name, .color = body.color orelse default_color, .solid = solid });
         try tessellate(m, &out.bodies.items[out.bodies.items.len - 1], doc.tessellation);
+    }
+    if (doc.assembly) |*asm_doc| {
+        const n = out.bodies.items.len;
+        const names = try gpa.alloc([]const u8, n);
+        defer gpa.free(names);
+        const meshes = try gpa.alloc(assembly.Mesh, n);
+        defer gpa.free(meshes);
+        for (out.bodies.items, names, meshes) |*b, *nm, *ms| {
+            nm.* = b.name;
+            ms.* = .{ .positions = b.positions.items, .triangles = b.triangles.items };
+        }
+        out.study = try assembly.run(gpa, asm_doc, names, meshes);
     }
     return out;
 }
@@ -416,6 +434,35 @@ pub fn surfaceKind(built: *const Built, body: usize, face: usize) []const u8 {
 }
 
 const testing = std.testing;
+
+test "机械文档：示例 slider_crank（曲柄滑块的装配和运动算例）建得出来，滑块在导轨上来回、行程 = 2 × 曲柄长" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/slider_crank.mech", arena.allocator(), .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    const s = built.study.?;
+    if (s.problem) |p| {
+        std.log.warn("study: {s}", .{p});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    try testing.expectEqual(@as(usize, 201), s.frames.len);
+    // 滑块（第 3 个零件）的 x 在 400 - 100 = 300 和 400 + 100 = 500 之间来回（曲柄转一整圈：2 s × 180°/s）
+    var lo: f64 = std.math.inf(f64);
+    var hi: f64 = -std.math.inf(f64);
+    for (s.frames) |f| {
+        lo = @min(lo, f.positions[2][0]);
+        hi = @max(hi, f.positions[2][0]);
+        // 导轨固定不动
+        try testing.expectApproxEqAbs(@as(f64, 0), f.positions[3][0], 1e-6);
+    }
+    try testing.expectApproxEqAbs(@as(f64, 200), hi - lo, 0.5);
+    try testing.expectApproxEqAbs(@as(f64, 400), hi, 0.5);
+}
 
 test "机械文档：示例 base_plate（底座五个孔 + 轴承座）建得出来，拓扑和网格封闭、体积对" {
     const gpa = testing.allocator;

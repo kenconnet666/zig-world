@@ -1,0 +1,37 @@
+{
+  // 曲柄滑块：曲柄绕 y 轴转（驱动 180°/s），连杆带着滑块在导轨上沿 x 来回走。
+  // 零件引用下面的体；关节的配合坐标系按各自零件的坐标给（体的原点就是孔的中心）。
+  "units": "mm",
+  "tessellation": 0.2,
+  "bodies": [
+    { "name": "曲柄", "shape": { "box": { "min": [-12, -6, -10], "max": [112, 6, 10] } },
+      "subtract": [
+        { "cylinder": { "center": [0, -7, 0], "axis": [0, 1, 0], "radius": 4, "height": 14 } },
+        { "cylinder": { "center": [100, -7, 0], "axis": [0, 1, 0], "radius": 4, "height": 14 } }
+      ],
+      "color": [0.85, 0.55, 0.2] },
+    { "name": "连杆", "shape": { "box": { "min": [-10, 6, -7], "max": [310, 14, 7] } },
+      "subtract": [
+        { "cylinder": { "center": [0, 5, 0], "axis": [0, 1, 0], "radius": 4, "height": 10 } },
+        { "cylinder": { "center": [300, 5, 0], "axis": [0, 1, 0], "radius": 4, "height": 10 } }
+      ] },
+    { "name": "滑块", "shape": { "box": { "min": [-25, 14, -15], "max": [25, 34, 15] } }, "color": [0.3, 0.55, 0.85] },
+    { "name": "导轨", "shape": { "box": { "min": [150, 14, -25], "max": [480, 34, -15] } }, "color": [0.4, 0.42, 0.45] }
+  ],
+  "assembly": {
+    "parts": [
+      { "name": "曲柄", "body": "曲柄" },
+      { "name": "连杆", "body": "连杆", "position": [100, 0, 0] },
+      { "name": "滑块", "body": "滑块", "position": [400, 0, 0] },
+      { "name": "导轨", "body": "导轨", "grounded": true }
+    ],
+    "joints": [
+      { "name": "主轴", "kind": "revolute", "b": "曲柄", "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "曲柄销", "kind": "revolute", "a": "曲柄", "b": "连杆", "origin_a": [100, 0, 0], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "滑块销", "kind": "revolute", "a": "连杆", "b": "滑块", "origin_a": [300, 0, 0], "axis_a": [0, 1, 0], "axis_b": [0, 1, 0] },
+      { "name": "导轨滑动", "kind": "slider", "a": "导轨", "b": "滑块", "axis_a": [1, 0, 0], "axis_b": [1, 0, 0] }
+    ],
+    "drivers": [ { "joint": "主轴", "rate": 180 } ],
+    "study": { "mode": "kinematic", "duration": 2, "step": 0.01 }
+  }
+}

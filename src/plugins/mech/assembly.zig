@@ -1,0 +1,390 @@
+//! 机械文档里的装配和运动算例（docs/design/mech.md 的 M4 / M5）：零件（引用文档里的体、放在哪）、关节（配合坐标系按零件
+//! 自己的坐标给）、关系（齿轮 / 齿条 / 螺旋 / 线性）、驱动；算例按运动学（每个时刻解位置）或动力学（重力 + 驱动，积分）跑，
+//! 交出每一帧各零件的姿态、驱动需要的力 / 力矩、能量。求解在 physics.multibody。
+//!
+//!   "assembly": {
+//!     "parts": [ { "name": "曲柄", "body": "曲柄", "position": [0, 0, 0] }, ... ],
+//!     "joints": [ { "name": "主轴", "kind": "revolute", "b": "曲柄", "origin_a": [0, 0, 0], "axis_a": [0, 1, 0],
+//!                   "origin_b": [0, 0, 0], "axis_b": [0, 1, 0] }, ... ],          // a 不写是地面（世界坐标）
+//!     "drivers": [ { "joint": "主轴", "rate": 360 } ],                                // 转角按度、位移按毫米
+//!     "study": { "mode": "kinematic", "duration": 2 }
+//!   }
+//!
+//! 单位：长度 mm、时间 s、质量 kg（密度 kg/mm³，默认钢 7.85e-6）；驱动力报告成 N、力矩报告成 N·m。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const cad = @import("cad");
+const mb = @import("physics").multibody;
+const pose = mb.pose;
+const Vec3 = pose.Vec3;
+
+pub const Part = struct {
+    name: []const u8,
+    /// 文档里的体（按名字）
+    body: []const u8,
+    /// 放置：体的坐标原点放到 position，再绕 axis 转 angle 度
+    position: [3]f64 = .{ 0, 0, 0 },
+    axis: [3]f64 = .{ 0, 0, 1 },
+    angle: f64 = 0,
+    /// 固定在地面上
+    grounded: bool = false,
+    /// 密度（kg/mm³）
+    density: f64 = 7.85e-6,
+
+    pub const docs = .{ .name = "零件名（关节按它引用）", .body = "用文档里的哪个体（按名字）", .position = "放置：体的原点放到哪（mm）", .axis = "放置的转轴", .angle = "放置绕轴转的角（度）", .grounded = "固定在地面上", .density = "密度（kg/mm³，默认钢）" };
+};
+
+pub const JointDoc = struct {
+    name: []const u8 = "",
+    kind: mb.joint.Kind,
+    /// 零件名；不写是地面（坐标是世界的）
+    a: ?[]const u8 = null,
+    b: []const u8,
+    /// 两边的配合坐标系：原点和 z 轴（关节轴），按各自零件的坐标（放置之前的体坐标）
+    origin_a: [3]f64 = .{ 0, 0, 0 },
+    axis_a: [3]f64 = .{ 0, 0, 1 },
+    origin_b: [3]f64 = .{ 0, 0, 0 },
+    axis_b: [3]f64 = .{ 0, 0, 1 },
+    /// distance 关节的距离（mm）
+    distance: f64 = 0,
+
+    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离" };
+};
+
+pub const RelationDoc = struct {
+    kind: mb.Relation.Kind,
+    joint1: []const u8,
+    /// screw 不用
+    joint2: []const u8 = "",
+    /// gear：转角比；rack：每弧度的行程（mm，= 节圆半径）；screw：导程 / 2π（mm）；linear：位移比
+    ratio: f64,
+
+    pub const docs = .{ .kind = "gear / rack / screw / linear", .joint1 = "输入关节", .joint2 = "输出关节", .ratio = "比例" };
+};
+
+pub const DriverDoc = struct {
+    joint: []const u8,
+    coordinate: enum { angle, displacement } = .angle,
+    /// 相对装配好的位置：value + rate·t + amplitude·sin(2π·frequency·t + phase)；转角按度、位移按 mm
+    value: f64 = 0,
+    rate: f64 = 0,
+    amplitude: f64 = 0,
+    frequency: f64 = 0,
+    phase: f64 = 0,
+
+    pub const docs = .{ .joint = "驱动哪个关节", .coordinate = "转角还是位移", .value = "起点（相对装配好的位置）", .rate = "速度（度/秒 或 mm/秒）", .amplitude = "正弦摆动的幅度", .frequency = "摆动的频率（Hz）", .phase = "摆动的相位（弧度）" };
+};
+
+pub const Study = struct {
+    mode: enum { kinematic, dynamic } = .kinematic,
+    /// 时长和记录间隔（s）；动力学的积分步长另外不超过 1 ms
+    duration: f64 = 2,
+    step: f64 = 0.01,
+    /// 重力（mm/s²）
+    gravity: [3]f64 = .{ 0, 0, -9810 },
+
+    pub const docs = .{ .mode = "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）", .duration = "时长（s）", .step = "记录间隔（s）", .gravity = "重力（mm/s²）" };
+};
+
+pub const Assembly = struct {
+    parts: []const Part = &.{},
+    joints: []const JointDoc = &.{},
+    relations: []const RelationDoc = &.{},
+    drivers: []const DriverDoc = &.{},
+    study: Study = .{},
+
+    pub const docs = .{ .parts = "零件（文档里的体放到装配里）", .joints = "关节（配合）", .relations = "关系（齿轮、齿条、螺旋、线性）", .drivers = "驱动", .study = "运动算例" };
+};
+
+/// 零件的网格（建模的结果）：算质量属性用
+pub const Mesh = struct { positions: []const [3]f32, triangles: []const [3]u32 };
+
+/// 一帧：时刻、各零件体坐标系的姿态（体原点在世界里的位置 + 转动）、驱动的力 / 力矩（N、N·m）、能量（J）
+pub const Frame = struct {
+    t: f64,
+    positions: []const [3]f64,
+    rotations: []const pose.Quat,
+    efforts: []const f64,
+    energy: f64,
+};
+
+pub const Result = struct {
+    arena: std.heap.ArenaAllocator,
+    /// 每个零件用哪个体（文档里的下标）
+    part_body: []const usize,
+    frames: []const Frame,
+    /// 有驱动时的自由度（0 是运动完全确定）和机构本身的自由度（不算驱动）
+    dof: usize = 0,
+    mobility: usize = 0,
+    /// 出了问题的说明（名字对不上、装配不上……）；有问题时 frames 可能只有装配好的那一帧或空
+    problem: ?[]const u8 = null,
+
+    pub fn deinit(r: *Result) void {
+        r.arena.deinit();
+    }
+
+    /// 时刻 t 所在的帧（不插值，取不晚于 t 的最后一帧）
+    pub fn frameAt(r: *const Result, t: f64) ?*const Frame {
+        if (r.frames.len == 0) return null;
+        var best = &r.frames[0];
+        for (r.frames) |*f| {
+            if (f.t > t + 1e-9) break;
+            best = f;
+        }
+        return best;
+    }
+};
+
+fn findName(comptime T: type, items: []const T, name: []const u8) ?usize {
+    for (items, 0..) |x, i| if (std.mem.eql(u8, x.name, name)) return i;
+    return null;
+}
+
+/// 建多体系统、跑算例。body_names / meshes 是文档里的体（下标对应）
+pub fn run(gpa: Allocator, asm_doc: *const Assembly, body_names: []const []const u8, meshes: []const Mesh) !Result {
+    var out: Result = .{ .arena = .init(gpa), .part_body = &.{}, .frames = &.{} };
+    errdefer out.deinit();
+    const a = out.arena.allocator();
+    simulate(gpa, a, asm_doc, body_names, meshes, &out) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => if (out.problem == null) {
+            out.problem = try a.print("运动算例出错：{t}", .{err});
+        },
+    };
+    return out;
+}
+
+const PartInfo = struct { body: usize, com: Vec3, rot: pose.Quat };
+
+fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []const []const u8, meshes: []const Mesh, out: *Result) !void {
+    var s = mb.System.init(gpa);
+    defer s.deinit();
+    s.gravity = d.study.gravity;
+    const infos = try a.alloc(PartInfo, d.parts.len);
+    const part_body = try a.alloc(usize, d.parts.len);
+    out.part_body = part_body;
+    for (d.parts, infos, part_body) |p, *info, *pb| {
+        const bi = for (body_names, 0..) |n, i| {
+            if (std.mem.eql(u8, n, p.body)) break i;
+        } else {
+            out.problem = try a.print("零件「{s}」用的体「{s}」不存在", .{ p.name, p.body });
+            return error.BadAssembly;
+        };
+        pb.* = bi;
+        // 质量属性：体的网格（体坐标）
+        const pos = try a.alloc([3]f64, meshes[bi].positions.len);
+        for (pos, meshes[bi].positions) |*x, y| x.* = .{ y[0], y[1], y[2] };
+        const mp = cad.mesh.analyze.massProperties(.{ .positions = pos, .triangles = meshes[bi].triangles });
+        if (!(mp.volume > 0)) {
+            out.problem = try a.print("零件「{s}」的体积是 {d}：网格不封闭或法向朝里", .{ p.name, mp.volume });
+            return error.BadAssembly;
+        }
+        const axis: Vec3 = p.axis;
+        const rot = pose.axisAngle(axis / pose.splat(pose.len(axis)), std.math.degreesToRadians(p.angle));
+        info.* = .{ .body = bi, .com = mp.centroid, .rot = rot };
+        var inertia = mp.inertia;
+        for (&inertia) |*row| for (row) |*x| {
+            x.* *= p.density;
+        };
+        _ = try s.addBody(.{
+            .name = p.name,
+            .mass = mp.volume * p.density,
+            .inertia = inertia,
+            .p = @as(Vec3, p.position) + pose.rotate(rot, mp.centroid),
+            .q = rot,
+        });
+    }
+    // 固定在地面上的零件：和地面一个固定关节（地面那边的坐标系就是它现在的位置）
+    for (s.bodies.items, d.parts, 0..) |b, p, i| if (p.grounded) {
+        _ = try s.addJoint(.{ .kind = .fixed, .a = null, .b = @intCast(i), .frame_a = .{ .origin = b.p, .rotation = b.q } });
+    };
+    const joint_base = s.joints.items.len;
+    for (d.joints) |j| {
+        const bi = findName(Part, d.parts, j.b) orelse {
+            out.problem = try a.print("关节「{s}」的零件「{s}」不存在", .{ j.name, j.b });
+            return error.BadAssembly;
+        };
+        const ai: ?usize = if (j.a) |n| findName(Part, d.parts, n) orelse {
+            out.problem = try a.print("关节「{s}」的零件「{s}」不存在", .{ j.name, n });
+            return error.BadAssembly;
+        } else null;
+        // 配合坐标系的原点改成相对质心（刚体的参考点是质心）；地面那边是世界坐标
+        const oa: Vec3 = if (ai) |k| @as(Vec3, j.origin_a) - infos[k].com else j.origin_a;
+        const ob: Vec3 = @as(Vec3, j.origin_b) - infos[bi].com;
+        _ = try s.addJoint(.{
+            .name = j.name,
+            .kind = j.kind,
+            .a = if (ai) |k| @intCast(k) else null,
+            .b = @intCast(bi),
+            .frame_a = .at(oa, j.axis_a),
+            .frame_b = .at(ob, j.axis_b),
+            .distance = j.distance,
+        });
+    }
+    const jointIndex = struct {
+        fn f(dd: *const Assembly, base: usize, name: []const u8) ?u32 {
+            for (dd.joints, 0..) |j, i| if (std.mem.eql(u8, j.name, name)) return @intCast(base + i);
+            return null;
+        }
+    }.f;
+    for (d.relations) |r| {
+        const j1 = jointIndex(d, joint_base, r.joint1) orelse {
+            out.problem = try a.print("关系用的关节「{s}」不存在", .{r.joint1});
+            return error.BadAssembly;
+        };
+        const j2 = if (r.kind == .screw) j1 else jointIndex(d, joint_base, r.joint2) orelse {
+            out.problem = try a.print("关系用的关节「{s}」不存在", .{r.joint2});
+            return error.BadAssembly;
+        };
+        try s.addRelation(.{ .kind = r.kind, .joint1 = j1, .joint2 = j2, .ratio = r.ratio });
+    }
+    // 先装配（零件的初始放置不一定满足关节），再按装配好的位置加驱动（驱动的 value 相对它）
+    try s.begin();
+    const st = try s.assemble(0);
+    if (!st.converged) {
+        out.problem = try a.print("装配不上：约束矛盾或者放置离得太远（残差 {e:.2}）", .{st.residual});
+        return error.BadAssembly;
+    }
+    try s.begin();
+    out.mobility = try s.degreesOfFreedom(0, false);
+    for (d.drivers) |dr| {
+        const ji = jointIndex(d, joint_base, dr.joint) orelse {
+            out.problem = try a.print("驱动的关节「{s}」不存在", .{dr.joint});
+            return error.BadAssembly;
+        };
+        const c = s.jointCoordinates(ji);
+        const k: f64 = if (dr.coordinate == .angle) std.math.pi / 180.0 else 1;
+        try s.addDriver(.{ .joint = ji, .coordinate = if (dr.coordinate == .angle) .angle else .displacement, .motion = .{
+            .value = (if (dr.coordinate == .angle) c.angle else c.displacement) + dr.value * k,
+            .rate = dr.rate * k,
+            .amplitude = dr.amplitude * k,
+            .frequency = dr.frequency,
+            .phase = dr.phase,
+        } });
+    }
+    try s.begin();
+    out.dof = try s.degreesOfFreedom(0, true);
+    // 跑：每隔 step 记一帧
+    var frames: std.ArrayList(Frame) = .empty;
+    const nsteps: usize = @intFromFloat(@ceil(d.study.duration / d.study.step));
+    const efforts = try a.alloc(f64, s.drivers.items.len);
+    @memset(efforts, 0);
+    for (0..nsteps + 1) |k| {
+        const t = @as(f64, @floatFromInt(k)) * d.study.step;
+        if (k > 0) switch (d.study.mode) {
+            .kinematic => {
+                const r = try s.assemble(t);
+                if (!r.converged) {
+                    out.problem = try a.print("t = {d:.3} s 解不出位置（机构卡死或驱动超出行程）", .{t});
+                    break;
+                }
+            },
+            .dynamic => {
+                // 积分步长不超过 1 ms，记录间隔里走几步
+                const sub: usize = @max(1, @as(usize, @intFromFloat(@ceil(d.study.step / 1e-3))));
+                const h = d.study.step / @as(f64, @floatFromInt(sub));
+                for (0..sub) |i| {
+                    var r = try mb.dynamics.step(&s, t - d.study.step + @as(f64, @floatFromInt(i)) * h, h, .{});
+                    defer r.deinit(gpa);
+                    for (efforts, r.efforts, s.drivers.items) |*e, x, dr| e.* = x / (if (dr.coordinate == .angle) @as(f64, 1e6) else 1e3);
+                }
+            },
+        };
+        try frames.append(a, try snapshot(a, &s, infos, t, efforts));
+    }
+    out.frames = frames.items;
+}
+
+/// 记下各零件体坐标系的姿态（质心位置减去转过去的质心偏移）
+fn snapshot(a: Allocator, s: *const mb.System, infos: []const PartInfo, t: f64, efforts: []const f64) !Frame {
+    const positions = try a.alloc([3]f64, infos.len);
+    const rotations = try a.alloc(pose.Quat, infos.len);
+    for (s.bodies.items, infos, positions, rotations) |b, info, *p, *r| {
+        p.* = b.p - pose.rotate(b.q, info.com);
+        r.* = b.q;
+    }
+    // 能量：mm、kg 的单位换成焦耳（÷ 1e6）
+    return .{ .t = t, .positions = positions, .rotations = rotations, .efforts = try a.dupe(f64, efforts), .energy = s.energy() / 1e6 };
+}
+
+/// 一帧里零件的姿态写成列主序的 4×4 变换（给渲染）
+pub fn transform(f: *const Frame, part: usize) [16]f32 {
+    const m = pose.matrix(f.rotations[part]);
+    const p = f.positions[part];
+    var out: [16]f32 = undefined;
+    for (0..3) |c| {
+        for (0..3) |r| out[c * 4 + r] = @floatCast(m[r][c]);
+        out[c * 4 + 3] = 0;
+    }
+    out[12] = @floatCast(p[0]);
+    out[13] = @floatCast(p[1]);
+    out[14] = @floatCast(p[2]);
+    out[15] = 1;
+    return out;
+}
+
+// ─── 测试 ───
+
+const testing = std.testing;
+
+/// 测试用的长方体网格（[lo, hi]，外法向）
+fn boxMesh(a: Allocator, lo: [3]f32, hi: [3]f32) !Mesh {
+    const p = try a.alloc([3]f32, 8);
+    for (p, 0..) |*x, i| x.* = .{ if (i & 1 != 0) hi[0] else lo[0], if (i & 2 != 0) hi[1] else lo[1], if (i & 4 != 0) hi[2] else lo[2] };
+    const t = try a.dupe([3]u32, &.{
+        .{ 0, 2, 1 }, .{ 1, 2, 3 }, .{ 4, 5, 6 }, .{ 5, 7, 6 }, .{ 0, 1, 4 }, .{ 1, 5, 4 },
+        .{ 2, 6, 3 }, .{ 3, 6, 7 }, .{ 0, 4, 2 }, .{ 2, 4, 6 }, .{ 1, 3, 5 }, .{ 3, 7, 5 },
+    });
+    return .{ .positions = p, .triangles = t };
+}
+
+test "装配：曲柄滑块（零件引用体、关节按零件坐标），运动学转一圈滑块位置对解析式；动力学的驱动力矩不是 0" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 曲柄 100 长（沿 x，从原点起）、连杆 300 长、滑块
+    const meshes = [_]Mesh{
+        try boxMesh(a, .{ 0, -5, -5 }, .{ 100, 5, 5 }),
+        try boxMesh(a, .{ 0, -5, -5 }, .{ 300, 5, 5 }),
+        try boxMesh(a, .{ -20, -10, -10 }, .{ 20, 10, 10 }),
+    };
+    const names = [_][]const u8{ "曲柄", "连杆", "滑块" };
+    var d: Assembly = .{
+        .parts = &.{
+            .{ .name = "曲柄", .body = "曲柄" },
+            .{ .name = "连杆", .body = "连杆", .position = .{ 100, 0, 0 } },
+            .{ .name = "滑块", .body = "滑块", .position = .{ 400, 0, 0 } },
+        },
+        .joints = &.{
+            .{ .name = "主轴", .kind = .revolute, .b = "曲柄", .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } },
+            .{ .name = "曲柄销", .kind = .revolute, .a = "曲柄", .b = "连杆", .origin_a = .{ 100, 0, 0 }, .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } },
+            .{ .name = "滑块销", .kind = .revolute, .a = "连杆", .b = "滑块", .origin_a = .{ 300, 0, 0 }, .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } },
+            .{ .name = "导轨", .kind = .slider, .b = "滑块", .axis_a = .{ 1, 0, 0 }, .axis_b = .{ 1, 0, 0 } },
+        },
+        .drivers = &.{.{ .joint = "主轴", .rate = 360 }},
+        .study = .{ .duration = 1, .step = 0.05 },
+    };
+    var r = try run(testing.allocator, &d, &names, &meshes);
+    defer r.deinit();
+    try testing.expect(r.problem == null);
+    try testing.expectEqual(@as(usize, 1), r.mobility);
+    try testing.expectEqual(@as(usize, 0), r.dof);
+    try testing.expectEqual(@as(usize, 21), r.frames.len);
+    for (r.frames) |f| {
+        // 曲柄绕 +y 转 θ = 2πt：曲柄端在 (100 cosθ, 0, -100 sinθ)，滑块的 x = 100 cosθ + sqrt(300² - (100 sinθ)²)
+        const th = std.math.tau * f.t;
+        const x = 100 * @cos(th) + @sqrt(300 * 300 - 100 * 100 * @sin(th) * @sin(th));
+        try testing.expectApproxEqAbs(x, f.positions[2][0], 1e-4);
+    }
+    // 动力学（有重力）：电机要出力矩
+    d.study = .{ .mode = .dynamic, .duration = 0.2, .step = 0.02 };
+    var dyn = try run(testing.allocator, &d, &names, &meshes);
+    defer dyn.deinit();
+    try testing.expect(dyn.problem == null);
+    try testing.expect(@abs(dyn.frames[dyn.frames.len - 1].efforts[0]) > 1e-4);
+    // 名字写错：说清楚
+    d.joints = &.{.{ .name = "主轴", .kind = .revolute, .b = "曲柄x" }};
+    var bad = try run(testing.allocator, &d, &names, &meshes);
+    defer bad.deinit();
+    try testing.expect(std.mem.find(u8, bad.problem.?, "曲柄x") != null);
+}
