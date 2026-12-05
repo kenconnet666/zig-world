@@ -17,6 +17,7 @@ pub const edit = @import("edit.zig");
 pub const panels = @import("panels.zig");
 pub const sketch_mode = @import("sketch_mode.zig");
 pub const playback = @import("playback.zig");
+pub const gltf = @import("gltf.zig");
 const View3d = view3d.View3d;
 
 pub const name = "mech";
@@ -151,6 +152,26 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     try self.reg.addEditor(ctx.scope, .{ .id = "mech", .extensions = &.{"mech"}, .ctx = self, .open = open, .draw = draw, .close = close, .contents = contents, .replace = replace });
     try self.reg.addStatus(ctx.scope, .{ .id = "mech.selection", .side = .left, .draw = .of(self, drawStatus) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.new", .label = "新建机械零件", .icon = &kit.lucide.box, .group = "文件" }, .run = .of(self, newPart) });
+    try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_gltf", .label = "导出模型和动画（glTF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportGltf) });
+}
+
+/// 当前的机械文档导出成同名的 .glb（建好的体 + 运动算例烘焙的动画，见 gltf.zig）；应用写盘
+fn exportGltf(self: *State, _: void) void {
+    const doc = self.reg.active orelse return;
+    if (!std.mem.eql(u8, doc.editor, "mech")) return;
+    const d: *Doc = @ptrCast(@alignCast(doc.state));
+    const job = d.current orelse return;
+    const built = if (job.built) |*b| b else return;
+    var arena: std.heap.ArenaAllocator = .init(self.reg.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const glb = gltf.write(a, built) catch |err| {
+        std.log.warn("mech: export glTF: {t}", .{err});
+        return;
+    };
+    const stem = if (std.mem.endsWith(u8, doc.path, ".mech")) doc.path[0 .. doc.path.len - 5] else doc.path;
+    const path = a.print("{s}.glb", .{stem}) catch return;
+    self.reg.requestExport(path, glb);
 }
 
 /// 新建一个空的零件文档（应用写在工作目录下、重名时加序号）并打开
@@ -407,6 +428,8 @@ test {
     _ = sketch_mode;
     _ = document.assembly;
     _ = playback;
+    _ = gltf;
+    _ = &exportGltf;
     // 取地址让编辑器的界面代码也参与分析（不然只有编 IDE 时才报错）
     _ = &init;
     _ = &draw;

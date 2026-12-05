@@ -196,6 +196,15 @@ pub fn update(app: *App, ctx: *Ctx) void {
     defer if (created) |c| gpa.free(c);
     for (requests) |req| {
         var p: []const u8 = req.path;
+        // 导出：按路径写、不打开
+        if (req.export_only) {
+            if (req.create) |content| std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = p, .data = content }) catch |err| {
+                std.log.warn("export {s}: {t}", .{ p, err });
+                continue;
+            };
+            std.log.info("exported {s}", .{p});
+            continue;
+        }
         // 新建：找一个还没有的文件名（重名加 -2、-3……）写进去，再照常打开
         if (req.create) |content| {
             p = uniquePath(gpa, req.path) catch continue;

@@ -132,8 +132,8 @@ test "文档的换行：CRLF 的文件编辑器里是 LF，存盘换回去；LF 
 }
 
 /// 要打开的文件和打开后跳到的位置；create 不是 null 时是新建：应用把它写进一个还不存在的文件
-///（path 已经有了就在文件名后加 -2、-3……）再打开
-pub const OpenRequest = struct { path: []u8, at: ?[2]u32 = null, create: ?[]u8 = null };
+///（path 已经有了就在文件名后加 -2、-3……）再打开。export 时是导出：按 path 写（覆盖）、不打开（二进制的模型、动画）
+pub const OpenRequest = struct { path: []u8, at: ?[2]u32 = null, create: ?[]u8 = null, export_only: bool = false };
 
 pub const DocDraw = Bound(struct { g: *kit.Gui, doc: *Document });
 
@@ -438,6 +438,19 @@ pub const Registry = struct {
             return;
         };
         r.open_requests.append(r.gpa, .{ .path = owned, .create = content }) catch {
+            r.gpa.free(owned);
+            r.gpa.free(content);
+        };
+    }
+
+    /// 导出一个文件（内容是 bytes）：应用按 path 写、覆盖，不打开（应用写盘，插件不碰文件系统）
+    pub fn requestExport(r: *Registry, path: []const u8, bytes: []const u8) void {
+        const owned = r.gpa.dupe(u8, path) catch return;
+        const content = r.gpa.dupe(u8, bytes) catch {
+            r.gpa.free(owned);
+            return;
+        };
+        r.open_requests.append(r.gpa, .{ .path = owned, .create = content, .export_only = true }) catch {
             r.gpa.free(owned);
             r.gpa.free(content);
         };
