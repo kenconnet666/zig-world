@@ -103,7 +103,9 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
        （read_many 标出“IDE 里没保存的内容”），`text.writeAtomic` 对开着的文件调 `ide_apply`，没开的照写磁盘。
        调用完把工具名、结果第一行、成败、用时和 `ctx.location`（read_many / edit_many 填的文件和行）报给 `ide_activity`。
        `ide`、`tasks`、`mat_info` 不配合。check 在 IDE 有没保存的文件时，在结果后面补上 IDE 对这些文件报的问题
-       （检查读的是磁盘，看不到未保存的改动）；lint 没接。
+       （检查读的是磁盘，看不到未保存的改动）。lint 对没保存的 Zig 文件把编辑器里的内容复制到 `.zig-cache/mat-lint` 下跑 zig fmt，
+       结果里换回原路径，fix 时改好的内容经 `ide_apply` 写回（能撤销）；别的语言的工具按文件位置找配置，只能查磁盘，
+       结果里列出这些文件说明按磁盘查的，fix 时不动它们（免得覆盖没保存的改动）。
        每次请求最多等 1.5 秒，IDE 卡住时这次调用就不配合。Zig 0.17.1 在 Windows 上带超时的 connect 还是 TODO（panic）、
        net_receive 对 TCP 报 INVALID_PARAMETER，所以超时是请求和一个睡眠用 `Io.Select` 并发跑、睡醒先到就取消请求。
     3. IDE 底部的“Agent”工具窗口（Alt+8）：新的在上，每条是工具、位置、结果第一行、用时，点一条跳过去；

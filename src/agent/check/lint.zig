@@ -4,11 +4,16 @@
 //!
 //! 直接用 node 调项目 node_modules 里各工具的入口脚本，不经 `pnpm exec` / `npx`：Windows 上它们是 .cmd，
 //! 一组文件名会被拼成一个参数（Rust 版实际踩过），也省掉每次一秒的包管理器启动。
+//!
+//! IDE 开着、文件改了没保存时（磁盘上是旧内容）：Zig 文件拿编辑器里的内容查，fix 时改好的内容经 IDE 写回（能撤销）；
+//! 别的工具只认磁盘上的文件（prettier / eslint 的配置按文件位置找），按磁盘查并说明，fix 时不动这些文件，免得覆盖没保存的改动。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const tool = @import("../tool.zig");
 const procs = @import("../shell/procs.zig");
+const text_mod = @import("../files/text.zig");
+const workspace = @import("../workspace.zig");
 const toolchain = @import("zig_toolchain");
 const path = std.Io.Dir.path;
 
@@ -40,6 +45,36 @@ fn extIs(file: []const u8, exts: []const []const u8) bool {
     if (ext.len < 2) return false;
     for (exts) |e| if (std.ascii.eqlIgnoreCase(ext[1..], e)) return true;
     return false;
+}
+
+/// 文件开在 IDE 里、改了没保存时编辑器里的内容（见 files/text.zig 的 overlay）
+fn editorText(p: []const u8) ?[]const u8 {
+    const o = text_mod.overlay orelse return null;
+    return o.read(o.ctx, p);
+}
+
+const Shadow = struct { real: []const u8, copy: []const u8 };
+
+/// IDE 里没保存的文件：把编辑器里的内容复制到 <root>/.zig-cache/mat-lint 下（zig fmt 不看配置，换个位置结果一样），
+/// files 里换成副本；调用方查完删掉副本
+fn shadowUnsaved(a: Allocator, io: std.Io, root: []const u8, files: [][]const u8) ![]const Shadow {
+    var out: std.ArrayList(Shadow) = .empty;
+    const stamp: u64 = @truncate(@as(u96, @bitCast(std.Io.Clock.awake.now(io).nanoseconds)));
+    for (files, 0..) |*f, n| if (editorText(f.*)) |bytes| {
+        const dir = try path.join(a, &.{ root, ".zig-cache", "mat-lint" });
+        try std.Io.Dir.cwd().createDirPath(io, dir);
+        const copy = try path.join(a, &.{ dir, try a.print("{x}-{d}-{s}", .{ stamp, n, path.basename(f.*) }) });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = copy, .data = bytes });
+        try out.append(a, .{ .real = f.*, .copy = copy });
+        f.* = copy;
+    };
+    return out.items;
+}
+
+/// 结果里副本的路径换回原文件
+fn original(shadows: []const Shadow, p: []const u8) []const u8 {
+    for (shadows) |s| if (workspace.samePath(s.copy, p)) return s.real;
+    return p;
 }
 
 fn isFile(io: std.Io, p: []const u8) bool {
@@ -86,6 +121,24 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const sh: Shower = .{ .ctx = ctx, .root = root };
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "{d} 个文件{s}\n", .{ existing.items.len, if (args.fix) "（fix：能改的已改）" else "" });
+    // IDE 里没保存的非 Zig 文件：按磁盘查；fix 时从列表里拿掉
+    var unsaved: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < existing.items.len) {
+        const f = existing.items[i];
+        if (!extIs(f, &.{ "zig", "zon" }) and editorText(f) != null) {
+            try unsaved.append(a, f);
+            if (args.fix) {
+                _ = existing.orderedRemove(i);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if (unsaved.items.len > 0) {
+        try out.print(a, "IDE 里有 {d} 个文件没保存，{s}：\n", .{ unsaved.items.len, if (args.fix) "没去改（先在 IDE 里保存）" else "下面按磁盘上的内容查" });
+        for (unsaved.items) |f| try out.print(a, "  {s}\n", .{sh.show(f)});
+    }
     var ran = false;
 
     // prettier
@@ -149,6 +202,8 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         ran = true;
         const t0 = std.Io.Clock.awake.now(io);
         const zig = toolchain.locate.zigExe(a, io, dir) catch return ctx.fail("找不到 zig：没有 MAT_ZIG，PATH 里没有，%LOCALAPPDATA%\\zig 下也没有", .{});
+        const shadows = try shadowUnsaved(a, io, root, zig_files.items);
+        defer for (shadows) |s| std.Io.Dir.cwd().deleteFile(io, s.copy) catch {};
         const check: []const []const u8 = if (args.fix) &.{} else &.{"--check"};
         const argv = try std.mem.concat(a, []const u8, &.{ &.{ zig, "fmt", "--ast-check" }, check, zig_files.items });
         const r = procs.capture(a, io, argv, root) catch |e| return ctx.fail("运行不了 {s}：{t}", .{ zig, e });
@@ -156,9 +211,17 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         var it = std.mem.splitScalar(u8, r.stdout, '\n');
         while (it.next()) |l| {
             const t = std.mem.trim(u8, l, " \t\r");
-            if (t.len > 0) try listed.append(a, sh.show(t));
+            if (t.len == 0) continue;
+            try listed.append(a, sh.show(original(shadows, t)));
+            // 副本改好了格式：经 IDE 写回原文件（编辑器里当一步修改）
+            if (args.fix) for (shadows) |s| if (workspace.samePath(s.copy, t)) {
+                const bytes = std.Io.Dir.cwd().readFileAlloc(io, s.copy, a, .limited(text_mod.max_file)) catch continue;
+                text_mod.writeAtomic(a, io, s.real, &.{bytes}) catch {};
+            };
         }
         const diags = try toolchain.diagnostics.parse(a, r.stderr);
+        for (diags) |*d| d.file = original(shadows, d.file);
+        if (shadows.len > 0) try out.print(a, "\n（{d} 个 Zig 文件 IDE 里没保存，查的是编辑器里的内容）", .{shadows.len});
         try out.print(a, "\n## zig fmt（{d:.1} 秒）：", .{secsSince(io, t0)});
         if (diags.len == 0 and listed.items.len == 0) {
             try out.appendSlice(a, "格式都对，没有语法问题\n");
@@ -425,4 +488,35 @@ test "lint：zig fmt 查出格式不对和语法问题" {
     try testing.expect(std.mem.find(u8, out, "## zig fmt") != null);
     try testing.expect(std.mem.find(u8, out, "1 个语法问题") != null);
     try testing.expect(std.mem.find(u8, out, "unused local constant") != null);
+}
+
+test "lint：IDE 里没保存的 Zig 文件查编辑器里的内容，fix 经 IDE 写回" {
+    var f: tool.Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.write("build.zig", "");
+    try f.write("a.zig", "pub fn main() void {}\n"); // 磁盘上格式是对的
+    const Fake = struct {
+        written: ?[]const u8 = null,
+        fn read(_: *anyopaque, p: []const u8) ?[]const u8 {
+            return if (std.mem.endsWith(u8, p, "a.zig")) "pub fn  main() void {}\n" else null;
+        }
+        fn write(ctx: *anyopaque, al: Allocator, p: []const u8, bytes: []const u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (!std.mem.endsWith(u8, p, "a.zig")) return false;
+            self.written = al.dupe(u8, bytes) catch return false;
+            return true;
+        }
+    };
+    var fake: Fake = .{};
+    text_mod.overlay = .{ .ctx = &fake, .read = Fake.read, .write = Fake.write };
+    defer text_mod.overlay = null;
+    const out = call(&f.ctx, .{ .files = &.{"a.zig"}, .fix = true }) catch |e| {
+        if (std.mem.find(u8, f.ctx.message, "找不到 zig") != null) return error.SkipZigTest;
+        return e;
+    };
+    try testing.expect(std.mem.find(u8, out, "查的是编辑器里的内容") != null);
+    try testing.expect(std.mem.find(u8, out, "a.zig") != null);
+    try testing.expect(std.mem.find(u8, out, "mat-lint") == null); // 结果里是原文件，不是副本
+    try testing.expectEqualStrings("pub fn main() void {}\n", fake.written.?);
 }
