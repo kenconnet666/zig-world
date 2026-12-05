@@ -535,7 +535,8 @@ fn fromJson(a: Allocator, j: std.json.Value) Allocator.Error!Value {
 // ───────────── 编译期的一层：结构体 ↔ 描述和值 ─────────────
 
 /// T 各字段的描述：bool 是开关、整数和浮点是数、枚举是 choice（值是标签名）、`[N]f32` 之类是向量（元数据写 `.color = true` 时是颜色）、
-/// 结构体是对象、`?X` 可空、`std.ArrayList(u8)` 是文字、其他 `std.ArrayList(X)` 是列表。
+/// 结构体是对象、`?X` 可空、`std.ArrayList(u8)` 是文字（`[]const u8` 也是文字，但写回时只指向修改里的字符串、不复制，
+/// 适合改完马上用掉的副本）、其他 `std.ArrayList(X)` 是列表。
 /// 元数据写在 `pub const property = .{ .字段 = .{ .label, .description, .min, .max, .step, .unit, .color, .alpha, .linear, .labels } }`（labels 是枚举各值的显示文字）
 pub fn describe(comptime T: type) []const Field {
     comptime {
@@ -602,6 +603,7 @@ fn typeOf(comptime F: type, comptime meta: anytype) Type {
                 if (metaOr(meta, "color", bool, false)) return .{ .color = .{ .alpha = arr.len == 4, .space = if (metaOr(meta, "linear", bool, false)) .linear else .srgb } };
                 return .{ .vector = .{ .size = arr.len, .unit = num.unit, .step = num.step } };
             },
+            .pointer => if (F == []const u8) return .string else @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
             .@"struct" => {
                 if (F == std.ArrayList(u8)) return .string;
                 if (isArrayList(F)) {
@@ -624,6 +626,7 @@ pub fn toValue(a: Allocator, v: anytype) Allocator.Error!Value {
         .float => return .{ .number = @floatCast(v) },
         .@"enum" => return .{ .string = @tagName(v) },
         .optional => return if (v) |x| try toValue(a, x) else .null,
+        .pointer => if (F == []const u8) return .{ .string = v } else @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
         .array => {
             const out = try a.alloc(Value, v.len);
             for (v, out) |x, *y| y.* = try toValue(a, x);
@@ -671,6 +674,10 @@ pub fn store(gpa: Allocator, ptr: anytype, v: Value) Allocator.Error!void {
         .array => if (v == .list) {
             for (ptr, 0..) |*x, i| try store(gpa, x, v.at(i));
         },
+        // 不复制：指向 v 里的字符串（修改常在帧 arena 里），要活得更久的用 std.ArrayList(u8)
+        .pointer => if (F == []const u8) {
+            if (v == .string) ptr.* = v.string;
+        } else @compileError("属性面板不支持字段类型 " ++ @typeName(F)),
         .@"struct" => |info| {
             if (F == std.ArrayList(u8)) {
                 if (v == .string and !std.mem.eql(u8, ptr.items, v.string)) {
