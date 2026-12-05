@@ -132,6 +132,9 @@ pub const Client = struct {
                     // markdown 在前：服务器按先后挑，要代码围栏才分得出签名和说明（plaintext 是一整段）
                     .hover = .{ .contentFormat = .{ "markdown", "plaintext" } },
                     .completion = .{ .completionItem = .{ .snippetSupport = false } },
+                    .signatureHelp = .{ .signatureInformation = .{ .documentationFormat = .{ "markdown", "plaintext" }, .parameterInformation = .{ .labelOffsetSupport = true } } },
+                    .documentHighlight = Empty{},
+                    .codeAction = .{ .codeActionLiteralSupport = .{ .codeActionKind = .{ .valueSet = .{ "quickfix", "refactor", "source" } } } },
                     .definition = Empty{},
                     .references = Empty{},
                     .rename = Empty{},

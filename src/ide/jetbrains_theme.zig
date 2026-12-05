@@ -183,6 +183,12 @@ const color_rules = [_]struct { ui.Color, []const u8 }{
     .{ .selection, "SELECTION_BACKGROUND" },
 };
 
+/// 编辑器令牌 ← 配色方案属性的背景色
+const background_rules = [_]struct { ui.Color, []const u8 }{
+    .{ .editor_usage, "IDENTIFIER_UNDER_CARET_ATTRIBUTES" },
+    .{ .editor_usage_write, "WRITE_IDENTIFIER_UNDER_CARET_ATTRIBUTES" },
+};
+
 const Attr = struct { fg: ?ui.Rgba = null, bg: ?ui.Rgba = null, base: ?[]const u8 = null };
 
 const Scheme = struct {
@@ -251,6 +257,7 @@ fn applyScheme(a: Allocator, palette: *ui.Palette, xml: []const u8) !void {
         palette.set(.editor_gutter, bg);
     };
     for (color_rules) |r| if (s.colors.get(r[1])) |c| palette.set(r[0], c);
+    for (background_rules) |r| if (s.attrs.get(r[1])) |at| if (at.bg) |c| palette.set(r[0], c);
 }
 
 /// 只认标签和属性的 XML 读取：一个个吐出开标签、闭标签（注释、<?xml?> 跳过；属性值里可以有 >）

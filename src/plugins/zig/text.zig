@@ -40,6 +40,33 @@ pub fn apply(gpa: std.mem.Allocator, text: *std.ArrayList(u8), edits: []const Ed
     for (spots) |s| try text.replaceRange(gpa, s.from, @max(s.to, s.from) - s.from, s.with);
 }
 
+/// 一行 Markdown 去掉样式记号接到 out（悬停、参数信息的说明）：`[文字](链接)` 只留文字、反引号去掉
+pub fn appendPlainMarkdown(gpa: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !void {
+    var i: usize = 0;
+    while (i < line.len) {
+        if (line[i] == '`') {
+            i += 1;
+            continue;
+        }
+        if (line[i] == '[') if (std.mem.findScalarPos(u8, line, i + 1, ']')) |rb| {
+            if (rb + 1 < line.len and line[rb + 1] == '(') if (std.mem.findScalarPos(u8, line, rb + 2, ')')) |end| {
+                try out.appendSlice(gpa, line[i + 1 .. rb]);
+                i = end + 1;
+                continue;
+            };
+        };
+        try out.append(gpa, line[i]);
+        i += 1;
+    }
+}
+
+test "Markdown 去掉记号：链接只留文字、去掉反引号" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    try appendPlainMarkdown(std.testing.allocator, &out, "比较 `a` 和 [b](file:///x.zig#L3)，[不是链接]");
+    try std.testing.expectEqualStrings("比较 a 和 b，[不是链接]", out.items);
+}
+
 /// 工作区里的路径换成相对的、用 / ；不在工作区里的保持绝对（也换成 /）
 pub fn relativize(a: std.mem.Allocator, root: []const u8, path: []const u8) std.mem.Allocator.Error![]const u8 {
     const out = try a.dupe(u8, path);

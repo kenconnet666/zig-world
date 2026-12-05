@@ -288,6 +288,9 @@ pub const Color = enum(u8) {
     editor_vcs_added,
     editor_vcs_modified,
     editor_vcs_deleted,
+    /// 光标所在标识符的用法、写入处的底色（IDENTIFIER_UNDER_CARET / WRITE_IDENTIFIER_UNDER_CARET_ATTRIBUTES 的背景）
+    editor_usage,
+    editor_usage_write,
     // 图表的系列色（vue-tsx-pro 的 chart1～chart8）：系列默认按顺序取，第一个同品牌色
     chart1,
     chart2,

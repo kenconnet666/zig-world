@@ -10,6 +10,7 @@ const lsp = @import("lsp");
 const text_mod = @import("text.zig");
 const plugin = @import("root.zig");
 const run_mod = @import("run.zig");
+const assist = @import("assist.zig");
 const CE = kit.code_editor;
 
 pub const Doc = struct {
@@ -46,10 +47,28 @@ pub const Doc = struct {
     targets_arena: std.heap.ArenaAllocator,
     targets: []const run_mod.Target = &.{},
     targets_version: ?u64 = null,
+    /// 参数信息（Ctrl+P、打了开括号时）：开没开、上次问时的光标（光标动了再问）、答复（在 sig_arena 里）和调用的开括号在哪
+    sig_open: bool = false,
+    sig_asked: ?u32 = null,
+    sig: ?assist.Signature = null,
+    sig_at: u32 = 0,
+    sig_arena: std.heap.ArenaAllocator,
+    /// 用法高亮：上次问时的光标和版本、答复（在 usage_arena 里，版本对得上、光标在其中一处上才用）
+    usage_asked: ?[2]u64 = null,
+    usage_version: ?u64 = null,
+    usages: []const CE.Usage = &.{},
+    usage_arena: std.heap.ArenaAllocator,
+    /// 意图动作（Alt+Enter）：答复对应的光标（光标走开就收）、动作（在 act_arena 里）
+    actions_at: ?u32 = null,
+    actions: []const assist.Action = &.{},
+    act_arena: std.heap.ArenaAllocator,
 
     fn deinit(d: *Doc, gpa: std.mem.Allocator) void {
         if (d.pending) |p| gpa.free(p);
         d.targets_arena.deinit();
+        d.sig_arena.deinit();
+        d.usage_arena.deinit();
+        d.act_arena.deinit();
         d.text.deinit(gpa);
         d.sem_tokens.deinit(gpa);
         d.hover_text.deinit(gpa);
@@ -71,7 +90,7 @@ pub fn open(ctx: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const rel = try text_mod.relativize(arena.allocator(), s.root, path);
-    d.* = .{ .state = s, .path = try gpa.dupe(u8, rel), .lang = langOf(path), .cmp_arena = .init(gpa), .targets_arena = .init(gpa) };
+    d.* = .{ .state = s, .path = try gpa.dupe(u8, rel), .lang = langOf(path), .cmp_arena = .init(gpa), .targets_arena = .init(gpa), .sig_arena = .init(gpa), .usage_arena = .init(gpa), .act_arena = .init(gpa) };
     errdefer d.deinit(gpa);
     try d.text.appendSlice(gpa, bytes);
     try s.docs.put(gpa, d.path, d);
@@ -143,12 +162,24 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     var markers: std.ArrayList(CE.Marker) = .empty;
     markers.appendSlice(a, s.markersFor(a, d.path)) catch @panic("OOM");
     for (d.targets) |t| markers.append(a, .{ .line = t.line, .kind = .run }) catch @panic("OOM");
+    // 代码辅助的浮层和底色（assist.zig）
+    const signature: ?CE.Signature = if (d.sig_open) if (d.sig) |sg| .{ .at = d.sig_at, .text = sg.text, .active = sg.active, .doc = sg.doc } else null else null;
+    const usages: ?[]const CE.Usage = if (d.usage_version == d.version and caretOn(d.usages, d.caret)) d.usages else null;
+    var actions: ?CE.Actions = null;
+    if (d.actions_at) |at| {
+        const titles = a.alloc([]const u8, d.actions.len) catch @panic("OOM");
+        for (d.actions, titles) |act, *t| t.* = act.title;
+        actions = .{ .at = at, .items = titles };
+    }
     const r = g.codeEditor(doc.title, &d.text, .{
         .lang = d.lang,
         .fill = true,
         .readonly = doc.readonly,
         .diagnostics = diags,
         .hover = hover,
+        .signature = signature,
+        .usages = usages,
+        .actions = actions,
         .markers = markers.items,
         .completion = if (s.client != null) .{ .ptr = d, .source = completionSource } else null,
         // 文字变了、新的还没回来时先显示词法的
@@ -170,22 +201,41 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         d.cmp_asked = null;
         if (s.client) |c| c.didChange(d.path, d.text.items) catch {};
     }
-    // 快速文档：光标动了（或改了字）就关
-    if (d.quick_doc) |at| if (d.caret != at or r.changed) {
-        d.quick_doc = null;
-        d.hover_asked = null;
-        d.hover_text.clearRetainingCapacity();
-        d.hover_doc.clearRetainingCapacity();
-        d.hover_location.clearRetainingCapacity();
+    // 快速文档：光标动了（或改了字）就关；Esc 关掉插件给的浮层（快速文档、参数信息、动作列表）
+    if (d.quick_doc) |at| if (d.caret != at or r.changed or r.dismissed) closeQuickDoc(d);
+    if (r.dismissed) {
+        d.sig_open = false;
+        d.actions_at = null;
+    }
+    // 参数信息：打了开括号就弹（同 IDEA 的自动弹出），开着时光标一动再问（ZLS 说不在调用里了就关）
+    if (r.changed and d.caret > 0 and d.caret <= d.text.items.len and d.text.items[d.caret - 1] == '(') d.sig_open = true;
+    if (d.sig_open and (d.sig_asked == null or d.sig_asked.? != d.caret or r.changed)) {
+        d.sig_asked = d.caret;
+        s.ask(.signature, d.path, d.caret, d.text.items);
+    }
+    if (!d.sig_open) d.sig = null;
+    // 用法高亮：光标停在标识符上就问（换了位置或改了字再问）
+    const usage_key = [2]u64{ d.caret, d.version };
+    if (s.client != null and (d.usage_asked == null or !std.mem.eql(u64, &d.usage_asked.?, &usage_key))) {
+        d.usage_asked = usage_key;
+        if (onWord(d.text.items, d.caret)) s.ask(.highlight, d.path, d.caret, d.text.items);
+    }
+    // 意图动作：Alt+Enter 问 ZLS；选了一项套它的修改；光标走开或改了字就收
+    if (r.actions_at) |at| s.ask(.code_action, d.path, at, d.text.items);
+    if (r.action_picked) |k| if (k < d.actions.len) {
+        var arena: std.heap.ArenaAllocator = .init(s.gpa);
+        defer arena.deinit();
+        if (std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), d.actions[k].edit, .{})) |edit| s.applyWorkspaceEdit(edit) else |_| {}
+        d.actions_at = null;
+    };
+    if (d.actions_at) |at| if (at != d.caret or r.changed) {
+        d.actions_at = null;
     };
     // 指针停在新的地方：问悬停；移开了就清掉旧的（快速文档开着时不动它）
     if (r.hover_at) |at| {
         if (d.hover_asked == null or d.hover_asked.? != at) {
-            d.quick_doc = null;
+            closeQuickDoc(d);
             d.hover_asked = at;
-            d.hover_text.clearRetainingCapacity();
-            d.hover_doc.clearRetainingCapacity();
-            d.hover_location.clearRetainingCapacity();
             s.ask(.hover, d.path, at, d.text.items);
             s.ask(.hover_location, d.path, at, d.text.items);
         }
@@ -201,6 +251,59 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         break;
     };
     s.renameDialog(g, d);
+}
+
+/// 关掉快速文档 / 悬停的答复（下次停住再问）
+fn closeQuickDoc(d: *Doc) void {
+    d.quick_doc = null;
+    d.hover_asked = null;
+    d.hover_text.clearRetainingCapacity();
+    d.hover_doc.clearRetainingCapacity();
+    d.hover_location.clearRetainingCapacity();
+}
+
+/// 光标在一个标识符上（或紧挨着它的结尾）
+fn onWord(t: []const u8, caret: u32) bool {
+    const isWord = struct {
+        fn f(c: u8) bool {
+            return std.ascii.isAlphanumeric(c) or c == '_' or c == '@';
+        }
+    }.f;
+    return (caret < t.len and isWord(t[caret])) or (caret > 0 and caret <= t.len and isWord(t[caret - 1]));
+}
+
+/// 光标在其中一处用法上（含结尾）：移到别的地方、新的答复还没来时不显示旧的
+fn caretOn(usages: []const CE.Usage, caret: u32) bool {
+    for (usages) |u| if (caret >= u.start and caret <= u.end) return true;
+    return false;
+}
+
+/// 参数信息的答复（问的时候的光标还是最后问的那个才收）；不在调用里就关掉
+pub fn takeSignature(d: *Doc, at: u32, result: std.json.Value) void {
+    if (!d.sig_open or d.sig_asked == null or d.sig_asked.? != at) return;
+    _ = d.sig_arena.reset(.retain_capacity);
+    d.sig = assist.signature(d.sig_arena.allocator(), result);
+    if (d.sig == null) {
+        d.sig_open = false;
+        return;
+    }
+    d.sig_at = assist.callStart(d.text.items, at);
+}
+
+/// 用法高亮的答复（版本和光标都还是问的时候的才收）
+pub fn takeUsages(d: *Doc, version: u64, at: u32, result: std.json.Value) void {
+    if (version != d.version or d.usage_asked == null or d.usage_asked.?[0] != at) return;
+    _ = d.usage_arena.reset(.retain_capacity);
+    d.usages = assist.usages(d.usage_arena.allocator(), d.text.items, result);
+    d.usage_version = version;
+}
+
+/// 意图动作的答复（版本和光标都还是问的时候的才收）：筛成光标处的，编辑器在光标下面列出来
+pub fn takeActions(d: *Doc, version: u64, at: u32, result: std.json.Value) void {
+    if (version != d.version or d.caret != at) return;
+    _ = d.act_arena.reset(.retain_capacity);
+    d.actions = assist.actions(d.act_arena.allocator(), d.text.items, at, result);
+    d.actions_at = at;
 }
 
 /// 悬停的答复：MarkupContent / 字符串 / MarkedString 的数组。Markdown 里代码围栏中的是签名（hover_text），
@@ -234,7 +337,7 @@ pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Valu
         // 说明是 Markdown：ZLS 的“Go to [T](file:///…)”是给能点链接的客户端的，不要；链接只留文字，行内代码去掉反引号
         if (std.mem.startsWith(u8, std.mem.trim(u8, line, " "), "Go to [")) continue;
         if (d.hover_doc.items.len > 0) d.hover_doc.append(gpa, '\n') catch return;
-        appendPlainMarkdown(gpa, &d.hover_doc, line) catch return;
+        text_mod.appendPlainMarkdown(gpa, &d.hover_doc, line) catch return;
     }
     // 开头结尾的空行
     for ([_]*std.ArrayList(u8){ &d.hover_text, &d.hover_doc }) |l| {
@@ -242,33 +345,6 @@ pub fn takeHover(d: *Doc, gpa: std.mem.Allocator, at: u32, result: std.json.Valu
         @memmove(l.items[0..trimmed.len], trimmed);
         l.shrinkRetainingCapacity(trimmed.len);
     }
-}
-
-/// 一行 Markdown 去掉样式记号接到 out：`[文字](链接)` 只留文字、反引号去掉
-fn appendPlainMarkdown(gpa: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !void {
-    var i: usize = 0;
-    while (i < line.len) {
-        if (line[i] == '`') {
-            i += 1;
-            continue;
-        }
-        if (line[i] == '[') if (std.mem.findScalarPos(u8, line, i + 1, ']')) |rb| {
-            if (rb + 1 < line.len and line[rb + 1] == '(') if (std.mem.findScalarPos(u8, line, rb + 2, ')')) |end| {
-                try out.appendSlice(gpa, line[i + 1 .. rb]);
-                i = end + 1;
-                continue;
-            };
-        };
-        try out.append(gpa, line[i]);
-        i += 1;
-    }
-}
-
-test "悬停说明：Markdown 的链接只留文字、去掉反引号" {
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(std.testing.allocator);
-    try appendPlainMarkdown(std.testing.allocator, &out, "比较 `a` 和 [b](file:///x.zig#L3)，[不是链接]");
-    try std.testing.expectEqualStrings("比较 a 和 b，[不是链接]", out.items);
 }
 
 /// 语义标记的答复（请求时的版本还是现在的才收）：按 ZLS 的类型和修饰换成颜色令牌、行列换成字节偏移

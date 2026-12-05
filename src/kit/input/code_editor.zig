@@ -40,6 +40,9 @@
 //! 行编辑（IDEA 的 Windows 默认键位）：Ctrl+D 复制行 / 选区、Ctrl+Y 删行（所以重做只认 Ctrl+Shift+Z）、Alt+Shift+↑↓ 上下移行、
 //! Ctrl+Shift+J 合并行、Ctrl+Shift+U 切换大小写、Shift+Enter / Ctrl+Alt+Enter 在下面 / 上面另起一行、Ctrl+W / Ctrl+Shift+W
 //! 扩大 / 缩小选区（词 → 引号 → 括号里 / 连括号 → 行 → 整篇；自己定的：没有语法树，按字符找，调用表达式这类不单独成一级）。
+//! 代码辅助（同 IDEA，语言插件接）：`signature` 是参数信息（Ctrl+P，浮在调用那一行上面、当前参数加粗）；`usages` 是光标所在
+//! 标识符的用法（铺底色，写入处另一种底色）；Alt+Enter 报 `Result.actions_at`，插件要来动作后给 `actions`，列表浮在光标下面，
+//! ↑↓ 选、Enter 或点一项报 `Result.action_picked`。这些（和钩住的快速文档）开着时 Esc 报 `Result.dismissed`，插件关掉它们。
 //! 未做（记下）：正则查找、补全项的类型图标、多光标。
 const std = @import("std");
 const ui = @import("ui");
@@ -89,6 +92,10 @@ pub const Part = enum {
     hover_doc,
     hover_location,
     hover_location_icon,
+    /// 参数信息的浮层（调用那一行上面）；签名用 hover_code / hover_seg，说明用 hover_rule / hover_doc
+    signature,
+    /// 动作列表（Alt+Enter，浮在光标下面）；一项用 completion_item / completion_label
+    actions,
     pub const component = "code_editor";
 };
 
@@ -146,6 +153,14 @@ pub const RunClick = struct { line: u32, debug: bool };
 /// pinned：不管指针在哪都显示（快速文档 Ctrl+Q，光标处）
 /// location：定义在哪个文件（语言插件给，写成给人看的路径），画在底下（同 IDEA 快速文档底部的文件行）
 pub const Hover = struct { at: u32, text: []const u8, doc: []const u8 = "", location: []const u8 = "", pinned: bool = false };
+/// 参数信息（语言插件给，同 IDEA 的 Ctrl+P）：浮在 at 这一行上面、从 at 起；text 是签名（按语言高亮），
+/// active 是当前参数在 text 里的 [start, end)（加粗、下划线），doc 是说明（正文字体，分隔线下面）
+pub const Signature = struct { at: u32, text: []const u8, active: ?[2]u32 = null, doc: []const u8 = "" };
+/// 光标所在标识符的一处用法（语言插件给，同 IDEA 的用法高亮）：[start, end) 字节偏移；write 是写入处（editor_usage_write 底色）
+pub const Usage = struct { start: u32, end: u32, write: bool = false };
+/// 光标处能做的动作（同 IDEA 的 Alt+Enter）：at 是要动作时光标在哪（Result.actions_at），光标还在那里时列表浮在光标下面；
+/// ↑↓ 选、Enter 或点一项由 Result.action_picked 报告（items 的下标）；items 是空的时写“没有可用的动作”
+pub const Actions = struct { at: u32, items: []const []const u8 };
 /// 行号栏的版本控制标记（Git 插件给，同 IDEA）：从第 line 行（从 0 起）开始 count 行新增 / 修改；
 /// deleted 时 count 是 0，标在 line 这一行的上边（那里删了行）
 pub const LineChange = struct {
@@ -179,6 +194,12 @@ pub const Own = struct {
     markers: ?[]const Marker = null,
     /// 悬停信息（at 等于这一帧的 hover_at 时显示）
     hover: ?Hover = null,
+    /// 参数信息（Ctrl+P）：浮在调用那一行上面
+    signature: ?Signature = null,
+    /// 光标所在标识符的用法：铺底色（没有选中整词、搜索面板没在找时；必须是对着这一帧的文字算的）
+    usages: ?[]const Usage = null,
+    /// 光标处能做的动作（按 Result.actions_at 要来的）
+    actions: ?Actions = null,
     /// 语义着色：盖在词法高亮上（必须是对着这一帧的文字算的；文字变了、新的还没回来时不给，先显示词法的）
     tokens: ?[]const Token = null,
     /// 行号栏的版本控制标记：新增、修改的行是行号右边一条细色条，删除的位置是一小段横条
@@ -204,6 +225,9 @@ pub const docs = .{
     .tokens = "语义着色（字节范围和颜色令牌，排好、不重叠）：盖在词法高亮上，语言插件把 LSP 的语义标记映射成 code_* 令牌传进来；必须对应这一帧的文字",
     .replace_with = "这一帧把整篇文字换成它（外面改的，如 agent 的修改）：当作一步用户修改，进撤销历史（Ctrl+Z 能撤回）、Result.changed；光标尽量留在原处；只给一帧",
     .hover = "悬停信息：指针停在代码上 0.5 秒后 Result.hover_at 报告那里的字节偏移，语言插件要来信息后按 { at, text } 传回来，显示在那里",
+    .signature = "参数信息（同 IDEA 的 Ctrl+P）：签名浮在 at 这一行上面，active 范围（当前参数）加粗、下划线，doc 写在分隔线下面；聚焦时才显示",
+    .usages = "光标所在标识符的用法（同 IDEA）：字节范围铺 editor_usage 底色，写入处 editor_usage_write；选中了整词或搜索面板在找时让给同名 / 搜索高亮",
+    .actions = "光标处能做的动作（同 IDEA 的 Alt+Enter）：Alt+Enter 报 Result.actions_at，插件按 { at, items } 传回来，光标还在 at 时列表浮在光标下面，↑↓ 选、Enter 或点一项报 Result.action_picked",
 };
 
 pub const managed = .{ .body = .{ .a11y = .{ .role, .label, .value_text } } };
@@ -325,6 +349,24 @@ pub const recipe: ui.Recipe(Part, Look) = .{
         .hover_doc = .{ .text = .{ .family = .ui, .wrap = .on } },
         .hover_location = .{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs, .margin = .{ .top = .xxs } }, .look = .{ .foreground = .text_muted }, .text = .{ .family = .ui, .size = .xs, .truncate = .on } },
         .hover_location_icon = .{ .layout = .{ .width = .xs, .height = .xs, .shrink = .off }, .look = .{ .foreground = .accent_text } },
+        // 参数信息：同悬停浮层，浮在调用那一行上面（同 IDEA 的 Parameter Info）
+        .signature = .{
+            .layout = .{ .layer = .overlay, .direction = .column, .gap = .xs, .padding = .{ .x = .md, .y = .xs }, .placement = .top_start },
+            .look = .{ .background = .surface_raised, .foreground = .text, .radius = .{ .all = .md }, .shadow = .md, .border = .{ .width = .xxs, .color = .border } },
+            .text = .{ .wrap = .on, .size = .sm },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .role = .tooltip },
+            .raw = .{ .max_width_em = 60 },
+        },
+        // 动作列表：同补全列表，正文字体（动作的名字是句子）
+        .actions = .{
+            .layout = .{ .direction = .column, .padding = .{ .y = .xxs }, .min_width = .none, .placement = .bottom_start },
+            .look = .{ .background = .surface, .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .sm }, .shadow = .md },
+            .text = .{ .family = .ui, .size = .sm, .wrap = .off },
+            .input = .{ .focus_on_press = .off },
+            .a11y = .{ .role = .listbox },
+            .raw = .{ .min_width_px = 200, .max_width_px = 560 },
+        },
     },
     .variants = .{
         .radius = ui.axisTable(Part, .root, "look", "radius", ui.Radius),
@@ -417,6 +459,10 @@ pub const State = struct {
     hover_point: [2]f32 = .{ -1, -1 },
     hover_since: f64 = 0,
     hover_at: ?u32 = null,
+    /// 动作列表：选中第几项、这一帧 ↑↓ 要挪的项数、列表对应的 at（换了就从第一项起）
+    act_selected: usize = 0,
+    act_move: isize = 0,
+    act_at: ?u32 = null,
     /// Ctrl+W 扩大选区前的选区（Ctrl+Shift+W 按原路缩回去）和最后一次扩大的结果：选区被别的操作改了就作废
     extend_stack: std.ArrayList([2]u32) = .empty,
     extend_last: [2]u32 = .{ 0, 0 },
@@ -467,6 +513,12 @@ pub const Result = struct {
     gutter_clicked: ?u32 = null,
     /// 这一帧在运行标记的菜单里选了运行 / 调试
     run_clicked: ?RunClick = null,
+    /// 这一帧按了 Alt+Enter：光标的字节偏移（语言插件按它要动作，给 Own.actions）
+    actions_at: ?u32 = null,
+    /// 这一帧在动作列表里选了第几项（Own.actions.items 的下标）
+    action_picked: ?usize = null,
+    /// 这一帧按了 Esc，而要关的是语言插件给的浮层（参数信息、动作列表、钉住的快速文档）：插件把它们清掉
+    dismissed: bool = false,
 
     /// 光标移到第 line 行第 column 列（都从 1 起，超出时取最近的）、滚到中间并聚焦
     pub fn goTo(r: Result, line: usize, column: usize) void {
@@ -782,12 +834,24 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             }
         }
     }
+    // 动作列表（Alt+Enter 要来的）：光标还在要时的位置就开着；换了一份从第一项起
+    const act_open = focused and !s.cmp_open and if (m.actions) |ac| ac.at == s.edit.caret and !s.edit.hasSelection() else false;
+    if (m.actions) |ac| if (s.act_at == null or s.act_at.? != ac.at) {
+        s.act_at = ac.at;
+        s.act_selected = 0;
+    };
+    var actions_at: ?u32 = null;
+    var action_picked: ?usize = null;
     if (focused) {
         const keys = arena.alloc(ui.text_edit.Press, in.edits.len) catch @panic("OOM");
         var n: usize = 0;
         for (in.edits) |p| {
             if (!(editable or readonlyKey(p))) continue;
-            // 补全列表开着时 ↑↓ 换选中项，不动光标
+            // 动作列表、补全列表开着时 ↑↓ 换选中项，不动光标
+            if (act_open and (p.key == .up or p.key == .down) and !p.shift) {
+                s.act_move += if (p.key == .up) -1 else 1;
+                continue;
+            }
             if (s.cmp_open and (p.key == .up or p.key == .down) and !p.shift) {
                 s.cmp_move += if (p.key == .up) -1 else 1;
                 continue;
@@ -850,6 +914,15 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
         };
         // 补全列表开着时 Enter 接受选中的一项（不换行，同对面 completionKeymap）
         var enter = in.enter;
+        // Alt+Enter：要光标处能做的动作（同 IDEA，不换行）；动作列表开着时 Enter 选中那一项
+        if (enter and in.alt and !in.ctrl and !in.shift) {
+            actions_at = s.edit.caret;
+            enter = false;
+        }
+        if (enter and act_open and !in.ctrl and !in.shift) {
+            if (m.actions.?.items.len > 0) action_picked = @min(s.act_selected, m.actions.?.items.len - 1);
+            enter = false;
+        }
         // Shift+Enter 在这行下面、Ctrl+Alt+Enter 在这行上面另起一行（不管光标在行里哪，同 IDEA）
         if (editable and enter and !s.cmp_open and ((in.shift and !in.ctrl) or (in.ctrl and in.alt))) {
             runLineOp(g, s, text, if (in.shift) .line_after else .line_before, lang, now);
@@ -1148,7 +1221,10 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
             if (s.search_open and s.search_query.items.len > 0)
                 mark.marks = searchMarks(arena, s, ls, le, &.{})
             else if (word) |w|
-                mark.marks = wordMatches(arena, text.items[ls..le], w);
+                mark.marks = wordMatches(arena, text.items[ls..le], w)
+            else if (!changed) if (m.usages) |us| {
+                mark.marks = usageMarks(arena, us, text.items, ls, le);
+            };
             if (diagnostics) |ds| mark.marks = diagnosticMarks(arena, ds, text.items, ls, le, mark.marks);
             g.core.nodes.items[g.core.nodes.items.len - 1].edit = mark;
         }
@@ -1189,12 +1265,22 @@ pub fn codeEditor(g: *Gui, label: []const u8, text: *std.ArrayList(u8), o: Props
     }
     if (s.cmp_open) completionList(g, el, s, candidates(arena, s, source, text.items, s.edit.caret, lang), text.items, starts);
     if (s.search_open) searchPanel(g, el, s, editable);
-    // Esc 先关补全列表（在搜索面板之后问：后问的拿到这次 Esc）
-    if (s.cmp_open and g.core.takeEscape(s.body)) s.cmp_open = false;
     const hover_lang = m.lang orelse .typescript;
+    // 语言插件给的浮层：动作列表（光标动了就不画）、参数信息（聚焦时）
+    const show_actions = focused and !s.cmp_open and if (m.actions) |ac| ac.at == s.edit.caret and !s.edit.hasSelection() else false;
+    if (show_actions) if (actionList(g, el, s, m.actions.?, text.items, starts)) |k| {
+        action_picked = k;
+    };
+    if (m.signature) |sg| if (focused and sg.at <= text.items.len) signatureCard(g, el, s, sg, text.items, starts, hover_lang);
+    // Esc 一次关一层：补全列表开着时先关它，否则让插件关它给的浮层（在搜索面板之后问：后问的拿到这次 Esc）
+    var dismissed = false;
+    const plugin_popup = show_actions or (focused and m.signature != null) or (if (m.hover) |h| h.pinned else false);
+    if (s.cmp_open) {
+        if (g.core.takeEscape(s.body)) s.cmp_open = false;
+    } else if (plugin_popup) dismissed = g.core.takeEscape(s.body);
     if (s.hover_at) |at| hoverCard(g, el, s, m, at, text.items, starts, hover_lang) else if (m.hover) |h| if (h.pinned and h.at <= text.items.len) hoverCard(g, el, s, m, h.at, text.items, starts, hover_lang);
     const caret_col = std.unicode.utf8CountCodepoints(text.items[starts[caret_line]..s.edit.caret]) catch 0;
-    return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = starts.len, .line = caret_line + 1, .column = caret_col + 1, .hover_at = s.hover_at, .definition_at = definition_at, .gutter_clicked = gutter_clicked, .run_clicked = run_clicked };
+    return .{ .g = g, .state = s, .id = el.id(), .changed = changed, .focused = focused, .lines = starts.len, .line = caret_line + 1, .column = caret_col + 1, .hover_at = s.hover_at, .definition_at = definition_at, .gutter_clicked = gutter_clicked, .run_clicked = run_clicked, .actions_at = actions_at, .action_picked = action_picked, .dismissed = dismissed };
 }
 
 /// 搜索面板（同 CodeMirror 的 search panel，在编辑区下面）：查找框（Enter 下一个、Shift+Enter 上一个）、命中计数、上一个 / 下一个、
@@ -1443,14 +1529,7 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
     };
     const info: ?Hover = if (m.hover) |h| (if (h.at == at and (h.text.len > 0 or h.doc.len > 0)) h else null) else null;
     if (diag == null and info == null) return;
-    const li = lineOf(starts, at);
-    const b = builtIndex(s, li) orelse return;
-    const line_id = s.line_ids.items[b];
-    const cr = g.core.caretRect(line_id, at - starts[li]) orelse blk: {
-        const r = g.core.lastRect(line_id) orelse return;
-        const x = r[0] + (6 + @as(f32, @floatFromInt(cells(t[starts[li]..at]))) * s.cell_px) * g.core.media.scale;
-        break :blk [3]f32{ x, r[1], r[3] };
-    };
+    const cr = charRect(g, s, t, starts, at) orelse return;
     _ = g.core.key(0x40_7E3C);
     const card = el.child(.hover_card, "");
     defer card.close();
@@ -1476,24 +1555,7 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
             para.leafWith(.hover_seg, seg.text, if (seg.color != .unset) &d else null);
         }
     }
-    // 说明：和签名之间一条分隔线，空行分段、段内的换行合成空格（文档注释按行折的，浮层自己折行）
-    const doc = std.mem.trim(u8, h.doc, "\n ");
-    if (doc.len > 0) {
-        _ = g.core.key(0x40_7EFF);
-        if (sig.len > 0) card.leaf(.hover_rule, "");
-        var paras = std.mem.splitSequence(u8, doc, "\n\n");
-        var k: u64 = 0;
-        while (paras.next()) |p| : (k += 1) {
-            const para = std.mem.trim(u8, p, " \r\n");
-            if (para.len == 0) continue;
-            _ = g.core.key(0x40_7D00 + k);
-            const joined = g.core.arena().dupe(u8, para) catch para;
-            for (@constCast(joined)) |*c| if (c.* == '\n' or c.* == '\r') {
-                c.* = ' ';
-            };
-            card.leaf(.hover_doc, joined);
-        }
-    }
+    docParagraphs(g, card, h.doc, sig.len > 0);
     // 定义在哪个文件
     if (h.location.len > 0) {
         _ = g.core.key(0x40_7C00);
@@ -1502,6 +1564,127 @@ fn hoverCard(g: *Gui, el: ui.El(@This()), s: *State, m: anytype, at: u32, t: []c
         row.vectorLeaf(.hover_location_icon, &kit.lucide.file_code, null);
         row.leaf(.completion_label, g.core.arena().dupe(u8, h.location) catch @panic("OOM"));
     }
+}
+
+/// 说明（悬停浮层、参数信息）：和上面的签名之间一条分隔线（rule），空行分段、段内的换行合成空格
+///（文档注释按行折的，浮层自己折行）。文字复制到这一帧的 arena（调用方的缓冲会被清掉）
+fn docParagraphs(g: *Gui, card: anytype, doc_in: []const u8, rule: bool) void {
+    const doc = std.mem.trim(u8, doc_in, "\n ");
+    if (doc.len == 0) return;
+    _ = g.core.key(0x40_7EFF);
+    if (rule) card.leaf(.hover_rule, "");
+    var paras = std.mem.splitSequence(u8, doc, "\n\n");
+    var k: u64 = 0;
+    while (paras.next()) |p| : (k += 1) {
+        const para = std.mem.trim(u8, p, " \r\n");
+        if (para.len == 0) continue;
+        _ = g.core.key(0x40_7D00 + k);
+        const joined = g.core.arena().dupe(u8, para) catch @panic("OOM");
+        for (joined) |*c| if (c.* == '\n' or c.* == '\r') {
+            c.* = ' ';
+        };
+        card.leaf(.hover_doc, joined);
+    }
+}
+
+/// 第 at 个字节的字符在屏幕上的位置（物理像素：x、行顶、行高）：按上一帧画出来的；那一行还没有字符位置（刚打的）
+/// 时按行的盒子加格数 × 格宽估；那一行没建或还没画过是 null
+fn charRect(g: *Gui, s: *State, t: []const u8, starts: []const u32, at: u32) ?[3]f32 {
+    const li = lineOf(starts, at);
+    const b = builtIndex(s, li) orelse return null;
+    const line_id = s.line_ids.items[b];
+    if (g.core.caretRect(line_id, at - starts[li])) |cr| return cr;
+    const r = g.core.lastRect(line_id) orelse return null;
+    const x = r[0] + (6 + @as(f32, @floatFromInt(cells(t[starts[li]..at]))) * s.cell_px) * g.core.media.scale;
+    return .{ x, r[1], r[3] };
+}
+
+/// 参数信息（同 IDEA 的 Parameter Info）：浮在 sg.at 那一行上面、从那个字符起；签名按语言高亮，当前参数加粗带下划线，说明在分隔线下面
+fn signatureCard(g: *Gui, el: ui.El(@This()), s: *State, sg: Signature, t: []const u8, starts: []const u32, lang: Lang) void {
+    const cr = charRect(g, s, t, starts, sg.at) orelse return;
+    const a = g.core.arena();
+    // 先复制到这一帧的 arena：分段是它的切片、节点借着它（同悬停浮层）
+    const sig = a.dupe(u8, sg.text) catch @panic("OOM");
+    const act = sg.active orelse .{ 0, 0 };
+    _ = g.core.key(0x5164_0000);
+    const card = el.child(.signature, "");
+    defer card.close();
+    card.anchorAt(.{ cr[0], cr[1] });
+    const lines = code_block.highlight(a, sig, lang) catch &.{};
+    for (lines, 0..) |segs, i| {
+        _ = g.core.key(0x5164_0100 + @as(u64, i));
+        const para = card.child(.hover_code, "");
+        defer para.close();
+        if (segs.len == 0) para.leaf(.hover_seg, " ");
+        var k: u64 = 0;
+        for (segs) |seg| {
+            // 按当前参数的边界把一段切成三段：中间那段加粗、带下划线
+            const lo: u32 = @intCast(seg.text.ptr - sig.ptr);
+            const hi: u32 = lo + @as(u32, @intCast(seg.text.len));
+            const cuts = [4]u32{ lo, std.math.clamp(act[0], lo, hi), std.math.clamp(@max(act[0], act[1]), lo, hi), hi };
+            for (0..3) |p| if (cuts[p + 1] > cuts[p]) {
+                _ = g.core.key(k);
+                k += 1;
+                var d: ui.KitDiv = .{ .look = .{ .foreground = seg.color } };
+                if (p == 1) {
+                    d.text.weight = .bold;
+                    d.look.decoration = .underline;
+                }
+                para.leafWith(.hover_seg, sig[cuts[p]..cuts[p + 1]], &d);
+            };
+        }
+    }
+    docParagraphs(g, card, sg.doc, sig.len > 0);
+}
+
+/// 动作列表（Alt+Enter）：浮在光标下面，选中项品牌色浅底（↑↓ 按项数绕着换）；返回这一帧点了的一项。
+/// 没有动作时写一行“没有可用的动作”
+fn actionList(g: *Gui, el: ui.El(@This()), s: *State, ac: Actions, t: []const u8, starts: []const u32) ?usize {
+    if (ac.items.len > 0) {
+        const n: isize = @intCast(ac.items.len);
+        s.act_selected = @intCast(@mod(@as(isize, @intCast(@min(s.act_selected, ac.items.len - 1))) + s.act_move, n));
+    }
+    s.act_move = 0;
+    const cr = charRect(g, s, t, starts, ac.at) orelse return null;
+    _ = g.core.key(0xAC7_0000);
+    const panel = el.child(.actions, "");
+    defer panel.close();
+    panel.anchorAt(.{ cr[0], cr[1] + cr[2] });
+    if (ac.items.len == 0) {
+        panel.leafWith(.completion_detail, g.t(.code_no_actions), &.{ .layout = .{ .padding = .{ .x = .sm, .y = .xxs } } });
+        return null;
+    }
+    const in = g.input();
+    var picked: ?usize = null;
+    for (ac.items, 0..) |label, k| {
+        _ = g.core.key(0xAC7_0001_0000 + @as(u64, k));
+        const on = k == s.act_selected;
+        var d: ui.KitDiv = .{ .a11y = .{ .selected = if (on) .yes else .no } };
+        if (on) {
+            d.look.background = .accent_soft;
+            d.states.hover.background = .accent_soft_hover;
+        }
+        const row = panel.childWith(.completion_item, label, &d);
+        row.leaf(.completion_label, label);
+        if (in.clicked == row.id()) picked = k;
+        row.close();
+    }
+    return picked;
+}
+
+/// 一行里的用法底色（光标所在标识符，语言插件给的）：读是 editor_usage、写是 editor_usage_write；两端对齐到字符边界
+fn usageMarks(a: std.mem.Allocator, usages: []const Usage, t: []const u8, ls: u32, le: u32) []const ui.TextMark {
+    var out: std.ArrayList(ui.TextMark) = .empty;
+    for (usages) |u| {
+        if (u.end <= ls or u.start >= le or u.end <= u.start) continue;
+        var s0 = @max(u.start, ls) - ls;
+        var e0 = @min(u.end, le) - ls;
+        const line = t[ls..le];
+        while (s0 > 0 and line[s0] & 0xC0 == 0x80) s0 -= 1;
+        while (e0 < line.len and line[e0] & 0xC0 == 0x80) e0 += 1;
+        out.append(a, .{ .start = s0, .end = e0, .background = if (u.write) .editor_usage_write else .editor_usage }) catch @panic("OOM");
+    }
+    return out.items;
 }
 
 /// 一行里的诊断下划线，接在已有的标记后面；空的范围画成一个字符（在行尾时画最后一个）。两端对齐到字符边界
@@ -1542,18 +1725,10 @@ fn completionList(g: *Gui, el: ui.El(@This()), s: *State, items: []const Complet
     if (s.cmp_selected < s.cmp_top) s.cmp_top = s.cmp_selected;
     if (s.cmp_selected >= s.cmp_top + completion_rows) s.cmp_top = s.cmp_selected + 1 - completion_rows;
     s.cmp_top = @min(s.cmp_top, items.len -| completion_rows);
-    const li = lineOf(starts, s.cmp_from);
-    const b = builtIndex(s, li) orelse return;
-    // 按上一帧那个字符的位置；还没画过（刚打的行）时按这一行的盒子加格数 × 格宽估
-    const line_id = s.line_ids.items[b];
-    const cr = g.core.caretRect(line_id, s.cmp_from - starts[li]) orelse blk: {
-        const r = g.core.lastRect(line_id) orelse {
-            g.core.wakeAt(g.input().time);
-            return;
-        };
-        const px = g.core.media.scale;
-        const x = r[0] + (6 + @as(f32, @floatFromInt(cells(text[starts[li]..s.cmp_from]))) * s.cell_px) * px;
-        break :blk [3]f32{ x, r[1], r[3] };
+    // 按上一帧那个字符的位置；那一行建了但还没画过（刚打的行）时下一帧再来
+    const cr = charRect(g, s, text, starts, s.cmp_from) orelse {
+        if (builtIndex(s, lineOf(starts, s.cmp_from)) != null) g.core.wakeAt(g.input().time);
+        return;
     };
     _ = g.core.key(0xC0_3B1E);
     const panel = el.childWith(.completion, "", &.{ .layout = .{ .placement = .bottom_start } });
@@ -3143,4 +3318,74 @@ test "代码编辑器（IDE 用）：诊断画成下划线；指针停 0.5 秒�
     try h.click(.{ .component = "code_editor", .part = "line", .nth = 0 });
     try h.frameWith(.{ .hotkeys = &.{.parse("F12")} });
     try testing.expect(d.r.?.definition_at != null);
+}
+
+test "代码编辑器（IDE 用）：用法铺底色（写入另一种）；参数信息当前参数加粗、Esc 报 dismissed；Alt+Enter 报 actions_at、动作列表 ↑↓ Enter / 点一项选、光标动了就收" {
+    const D = struct {
+        text: std.ArrayList(u8) = .empty,
+        r: ?Result = null,
+        usages: ?[]const Usage = null,
+        signature: ?Signature = null,
+        actions: ?Actions = null,
+        fn build(g: *Gui, d: *@This()) void {
+            d.r = g.codeEditor("代码", &d.text, .{ .lang = .zig, .usages = d.usages, .signature = d.signature, .actions = d.actions });
+        }
+    };
+    var g = kit.testGui();
+    defer g.deinit();
+    var d: D = .{};
+    defer d.text.deinit(testing.allocator);
+    // 第 2 行从 27 起：“var x = f(1, 2);”
+    try d.text.appendSlice(testing.allocator, "fn f(a: u8, b: u8) void {}\nvar x = f(1, 2);\nx = 3;\n");
+    d.usages = &.{ .{ .start = 31, .end = 32 }, .{ .start = 44, .end = 45, .write = true } };
+    var h = ui.Harness(Gui, *D).init(&g, &d, D.build, .{ .width = 600, .height = 400 });
+    try h.frame();
+    try h.frame();
+    const lines = try h.all(.{ .component = "code_editor", .part = "line" });
+    try testing.expectEqual(ui.Color.editor_usage, lines[1].node.edit.?.marks[0].background);
+    try testing.expectEqualStrings("x", lines[1].node.text[lines[1].node.edit.?.marks[0].start..lines[1].node.edit.?.marks[0].end]);
+    try testing.expectEqual(ui.Color.editor_usage_write, lines[2].node.edit.?.marks[0].background);
+    d.usages = null;
+    // 参数信息：聚焦后显示，当前参数（b: u8）加粗、其余不加粗，说明在分隔线下面
+    try h.click(.{ .component = "code_editor", .part = "line", .nth = 1 });
+    const caret = d.r.?.state.edit.caret;
+    d.signature = .{ .at = caret, .text = "fn f(a: u8, b: u8) void", .active = .{ 12, 17 }, .doc = "说明" };
+    try h.frame();
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "code_editor", .part = "signature" }));
+    var bold: std.ArrayList(u8) = .empty;
+    defer bold.deinit(testing.allocator);
+    for (try h.all(.{ .component = "code_editor", .part = "hover_seg" })) |seg| if (seg.node.props.text.weight == .bold) try bold.appendSlice(testing.allocator, seg.node.text);
+    try testing.expectEqualStrings("b: u8", bold.items);
+    _ = try h.get(.{ .component = "code_editor", .part = "hover_doc", .text = "说明" });
+    try h.frameWith(.{ .escape = true });
+    try testing.expect(d.r.?.dismissed);
+    d.signature = null;
+    try h.frame();
+    try testing.expect(!d.r.?.dismissed);
+    // Alt+Enter：报光标处、不换行
+    const before = try testing.allocator.dupe(u8, d.text.items);
+    defer testing.allocator.free(before);
+    try h.frameWith(.{ .enter = true, .alt = true });
+    try testing.expectEqual(@as(?u32, caret), d.r.?.actions_at);
+    try testing.expectEqualStrings(before, d.text.items);
+    // 给了动作：第一项选中；↓ 换到第二项（光标不动），Enter 选它（不换行）
+    d.actions = .{ .at = caret, .items = &.{ "丢掉这个值", "整理导入" } };
+    try h.frame();
+    try testing.expectEqual(@as(usize, 1), h.count(.{ .component = "code_editor", .part = "actions" }));
+    try testing.expectEqual(ui.Color.accent_soft, (try h.get(.{ .component = "code_editor", .part = "completion_item", .text = "丢掉这个值" })).node.props.look.background);
+    try h.frameWith(.{ .edits = &.{.{ .key = .down }} });
+    try testing.expectEqual(caret, d.r.?.state.edit.caret);
+    try h.frameWith(.{ .enter = true });
+    try testing.expectEqual(@as(?usize, 1), d.r.?.action_picked);
+    try testing.expectEqualStrings(before, d.text.items);
+    try h.click(.{ .component = "code_editor", .part = "completion_item", .text = "丢掉这个值" });
+    try testing.expectEqual(@as(?usize, 0), d.r.?.action_picked);
+    // 没有动作：写一行提示；光标动了列表就不画
+    d.actions = .{ .at = caret, .items = &.{} };
+    try h.frame();
+    _ = try h.get(.{ .component = "code_editor", .part = "completion_detail", .text = "这里没有可用的动作" });
+    try h.frameWith(.{ .edits = &.{.{ .key = .right }} });
+    try h.frame();
+    try testing.expectEqual(@as(usize, 0), h.count(.{ .component = "code_editor", .part = "actions" }));
 }

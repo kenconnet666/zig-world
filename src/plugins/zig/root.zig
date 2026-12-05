@@ -80,7 +80,8 @@ pub const State = struct {
 
     /// 请求的种类和上下文（堆上一份，回调里释放）
     /// hover_location：悬停时顺便问定义在哪，浮层底下显示文件（同 IDEA）
-    const Kind = enum { hover, hover_location, completion, definition, references, rename, format, symbols, semantic };
+    /// signature / highlight / code_action：参数信息、用法高亮、意图动作（assist.zig）
+    const Kind = enum { hover, hover_location, completion, definition, references, rename, format, symbols, semantic, signature, highlight, code_action };
     const Req = struct { s: *State, kind: Kind, path: []u8, at: u32, version: u64 = 0 };
 
     /// 对文档 path 的 at 处发一个请求（text 是文档现在的字，换算行列用）
@@ -108,6 +109,10 @@ pub const State = struct {
             .format => c.request("textDocument/formatting", .{ .textDocument = doc, .options = .{ .tabSize = 4, .insertSpaces = true } }, cb),
             .symbols => c.request("textDocument/documentSymbol", .{ .textDocument = doc }, cb),
             .semantic => c.request("textDocument/semanticTokens/full", .{ .textDocument = doc }, cb),
+            .signature => c.request("textDocument/signatureHelp", .{ .textDocument = doc, .position = pos }, cb),
+            .highlight => c.request("textDocument/documentHighlight", .{ .textDocument = doc, .position = pos }, cb),
+            // ZLS 自己跑 ast-check 找要修的，不看请求里的诊断（筛光标处的在 assist.actions）
+            .code_action => c.request("textDocument/codeAction", .{ .textDocument = doc, .range = .{ .start = pos, .end = pos }, .context = .{ .diagnostics = [0]u32{} } }, cb),
         };
         sent catch {
             s.gpa.free(req.path);
@@ -136,6 +141,9 @@ pub const State = struct {
             .symbols => if (d) |doc| s.takeSymbols(doc, r.result),
             .format => if (d) |doc| if (r.result == .array) s.applyEdits(doc, r.result),
             .rename => s.applyWorkspaceEdit(r.result),
+            .signature => if (d) |doc| editor.takeSignature(doc, req.at, r.result),
+            .highlight => if (d) |doc| editor.takeUsages(doc, req.version, req.at, r.result),
+            .code_action => if (d) |doc| editor.takeActions(doc, req.version, req.at, r.result),
         }
     }
 
@@ -212,6 +220,19 @@ pub const State = struct {
         defer arena.deinit();
         const list = std.json.parseFromValueLeaky([]text_mod.Edit, arena.allocator(), edits, .{ .ignore_unknown_fields = true }) catch return;
         if (list.len == 0) return;
+        // 当前文档：改好的整篇交给编辑器（replace_with），算一步用户修改：能撤销、改到的行闪一下，
+        // 版本、didChange、有改动由编辑器那边跟上；别的开着的文档直接改（它们没在画）
+        if (s.activeDoc() == d) {
+            var next: std.ArrayList(u8) = .empty;
+            next.appendSlice(s.gpa, d.text.items) catch return;
+            text_mod.apply(s.gpa, &next, list) catch {
+                next.deinit(s.gpa);
+                return;
+            };
+            if (d.pending) |p| s.gpa.free(p);
+            d.pending = next.toOwnedSlice(s.gpa) catch null;
+            return;
+        }
         text_mod.apply(s.gpa, &d.text, list) catch return;
         d.version += 1;
         d.cmp_asked = null;
@@ -222,7 +243,7 @@ pub const State = struct {
     }
 
     /// 改名的结果（WorkspaceEdit）：开着的文档直接改（标成有改动），没开的文件先打开再改（下一帧到）
-    fn applyWorkspaceEdit(s: *State, result: std.json.Value) void {
+    pub fn applyWorkspaceEdit(s: *State, result: std.json.Value) void {
         if (result != .object) return;
         var arena: std.heap.ArenaAllocator = .init(s.gpa);
         defer arena.deinit();
@@ -393,6 +414,17 @@ pub const State = struct {
         d.hover_location.clearRetainingCapacity();
         s.ask(.hover, d.path, d.caret, d.text.items);
         s.ask(.hover_location, d.path, d.caret, d.text.items);
+    }
+    /// Ctrl+P：光标处的参数信息（不在调用里时 ZLS 答 null，什么也不显示）
+    fn cmdParameterInfo(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        d.sig_open = true;
+        d.sig_asked = null;
+    }
+    /// 显示意图动作（菜单里的入口；编辑器里按 Alt+Enter 是同一件事）
+    fn cmdShowActions(s: *State, _: void) void {
+        const d = s.activeDoc() orelse return;
+        s.ask(.code_action, d.path, d.caret, d.text.items);
     }
     /// Ctrl+F8：开关光标所在行的断点
     fn cmdToggleBreakpoint(s: *State, _: void) void {
@@ -670,6 +702,8 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), config: Config) !void {
     inline for ([_]Cmd{
         .{ .id = "zig.references", .label = "查找用法", .group = "编辑", .key = "Alt+F7", .icon = &kit.lucide.search, .run = State.cmdReferences },
         .{ .id = "zig.quick_doc", .label = "快速文档", .group = "视图", .key = "Ctrl+Q", .icon = &kit.lucide.book_open, .run = State.cmdQuickDoc },
+        .{ .id = "zig.parameter_info", .label = "参数信息", .group = "视图", .key = "Ctrl+P", .icon = &kit.lucide.parentheses, .run = State.cmdParameterInfo },
+        .{ .id = "zig.show_actions", .label = "显示意图动作（Alt+Enter）", .group = "代码", .icon = &kit.lucide.lightbulb, .run = State.cmdShowActions },
         .{ .id = "zig.goto_declaration", .label = "声明或用法", .group = "导航", .key = "Ctrl+B", .run = State.cmdGotoDeclaration },
         .{ .id = "zig.file_structure", .label = "文件结构", .group = "导航", .key = "Ctrl+F12", .icon = &kit.lucide.list_tree, .run = State.cmdFileStructure },
         .{ .id = "zig.next_error", .label = "下一个问题", .group = "导航", .key = "F2", .run = State.cmdNextError },
@@ -709,6 +743,7 @@ pub fn deinit(self: *State, _: kernel.Ctx(@This())) void {
 
 test {
     _ = text_mod;
+    _ = @import("assist.zig");
     _ = debug_mod;
     _ = run_mod;
 }
