@@ -594,6 +594,46 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
     return fm;
 }
 
+/// 壳里的「棱」：两侧的面在边的中点法向夹角超过 min_angle（弧度）的边，和只属于一个面的边；
+/// 光滑相接的边（圆柱的接缝、相切的面之间）不算。画线框、选边用。结果用 m.gpa，调用方 deinit
+pub fn featureEdges(m: *Model, shell: []const topo.Face, min_angle: f64) !std.ArrayList(topo.Edge) {
+    const gpa = m.gpa;
+    // 边 → 用它的面（最多记两个）
+    const Use = struct { faces: [2]topo.Face, n: u8 = 0, edge: topo.Edge };
+    var uses: std.array_hash_map.Auto(u64, Use) = .empty;
+    defer uses.deinit(gpa);
+    for (shell) |f| {
+        var it = m.faceEdges(f);
+        while (it.next()) |e| {
+            const r = try uses.getOrPut(gpa, topo.key(e.id));
+            if (!r.found_existing) r.value_ptr.* = .{ .faces = undefined, .edge = .{ .id = e.id } };
+            if (r.value_ptr.n < 2) r.value_ptr.faces[r.value_ptr.n] = f;
+            r.value_ptr.n +|= 1;
+        }
+    }
+    var out: std.ArrayList(topo.Edge) = .empty;
+    errdefer out.deinit(gpa);
+    const cos_min = @cos(min_angle);
+    for (uses.values()) |u| {
+        if (u.n != 2) {
+            try out.append(gpa, u.edge);
+            continue;
+        }
+        const c = m.curve(u.edge);
+        const r = c.range();
+        const p = c.subs((r[0] + r[1]) / 2);
+        var normals: [2]Vec3 = undefined;
+        const ok = for (u.faces, &normals) |f, *n| {
+            const s = m.surface(f);
+            const uv = s.searchNearestParameter(p, .none, 100) orelse break false;
+            const raw = s.normal(uv[0], uv[1]);
+            n.* = if (f.reversed) -raw else raw;
+        } else true;
+        if (!ok or @reduce(.Add, normals[0] * normals[1]) < cos_min) try out.append(gpa, u.edge);
+    }
+    return out;
+}
+
 /// 实体网格化、焊接后的体积；有面网格化不了或焊接后不封闭时 null（检查建模 / 布尔结果用）
 pub fn solidVolume(m: *Model, s: *const topo.Solid, tol: f64) !?f64 {
     const gpa = m.gpa;

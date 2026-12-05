@@ -174,14 +174,18 @@ fn tessellate(m: *Model, b: *BuiltBody, tol: f64) !void {
             try b.tags.append(gpa, @intCast(fi));
         }
     }
-    // 边线：网格化时每条边的折线（相邻面共用）
-    var it = cache.map.valueIterator();
-    while (it.next()) |poly| for (0..poly.items.len -| 1) |k| {
-        const a = poly.items[k];
-        const c = poly.items[k + 1];
-        try b.edges.append(gpa, .{ @floatCast(a[0]), @floatCast(a[1]), @floatCast(a[2]) });
-        try b.edges.append(gpa, .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]) });
-    };
+    // 边线：只画棱（两侧面不光滑相接的边，圆柱接缝这类不画），用网格化时的折线（和三角形严丝合缝）
+    var sharp = try cad.mesh.tessellate.featureEdges(m, b.faces.items, std.math.degreesToRadians(1.0));
+    defer sharp.deinit(gpa);
+    for (sharp.items) |e| {
+        const poly = try cache.polyline(e);
+        for (0..poly.len -| 1) |k| {
+            const a = poly[k];
+            const c = poly[k + 1];
+            try b.edges.append(gpa, .{ @floatCast(a[0]), @floatCast(a[1]), @floatCast(a[2]) });
+            try b.edges.append(gpa, .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]) });
+        }
+    }
 }
 
 /// 面的曲面种类（状态栏、agent 看选中了什么）
@@ -209,6 +213,8 @@ test "机械文档：示例 base_plate（底座五个孔 + 轴承座）建得出
     defer built.deinit();
     std.log.info("base_plate built in {d} ms", .{@divTrunc(t0.untilNow(testing.io, .awake).nanoseconds, 1_000_000)});
     try testing.expectEqual(@as(usize, 2), built.bodies.items.len);
+    // 轴承座的棱：上下各两个圆（内外）；圆柱的接缝不算，所以所有边线点的 z 只有 15 和 45
+    for (built.bodies.items[1].edges.items) |p| try testing.expect(@abs(p[2] - 15) < 1e-6 or @abs(p[2] - 45) < 1e-6);
     const pi = std.math.pi;
     const plate = 120.0 * 80 * 15 - pi * (4 * 25 + 144) * 15;
     for (built.bodies.items) |b| try cad.topo.shell.checkSolid(&built.model, &.{b.solid.shells.items[0].items});
