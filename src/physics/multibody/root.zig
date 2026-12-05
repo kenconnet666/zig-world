@@ -10,6 +10,7 @@ pub const system = @import("system.zig");
 pub const dynamics = @import("dynamics.zig");
 pub const target = @import("target.zig");
 pub const gait = @import("gait.zig");
+pub const inverse = @import("inverse.zig");
 
 pub const System = system.System;
 pub const Body = system.Body;
@@ -26,4 +27,5 @@ test {
     _ = dynamics;
     _ = target;
     _ = gait;
+    _ = inverse;
 }
