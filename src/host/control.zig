@@ -78,6 +78,9 @@ pub const Control = struct {
     tools: []u8,
     stopping: std.atomic.Value(bool) = .init(false),
     thread: std.Thread = undefined,
+    /// 开着的连接（在锁里）和还在跑的读线程数：停的时候关掉连接、等读线程都退出再释放（读线程是 detach 的）
+    conns: std.ArrayList(*Conn) = .empty,
+    readers: std.atomic.Value(u32) = .init(0),
 
     /// 开始听；写发现文件（local_app_data 是 %LOCALAPPDATA%）。app_tools 是应用自己的工具（逗号分开的 JSON 对象，可以是空的）
     pub fn start(gpa: Allocator, io: std.Io, app: []const u8, local_app_data: []const u8, app_tools: []const u8, notify: ?*const fn () void) !*Control {
@@ -107,7 +110,8 @@ pub const Control = struct {
         return c;
     }
 
-    /// 停：删发现文件，叫醒并等接受线程退出（连一下自己），没回复的请求丢掉
+    /// 停：删发现文件，叫醒并等接受线程退出（连一下自己），关掉还开着的连接、等读线程退出，没回复的请求丢掉
+    /// （等着界面建完再回的请求在 Remote.deinit 里已经回复了）
     pub fn stop(c: *Control) void {
         std.Io.Dir.cwd().deleteFile(c.io, c.file) catch {};
         c.stopping.store(true, .release);
@@ -115,6 +119,13 @@ pub const Control = struct {
         if (addr.connect(c.io, .{ .mode = .stream })) |s| s.close(c.io) else |_| {}
         c.thread.join();
         c.server.deinit(c.io);
+        c.lock.lockUncancelable(c.io);
+        for (c.conns.items) |conn| conn.stream.shutdown(c.io, .both) catch {};
+        c.lock.unlock(c.io);
+        // 读线程读到连接关了就退出；最多等 2 秒（对面卡住也不拖住退出）
+        var waited: u32 = 0;
+        while (c.readers.load(.acquire) > 0 and waited < 1000) : (waited += 1) c.io.sleep(.fromMilliseconds(2), .awake) catch {};
+        c.conns.deinit(c.gpa);
         for (c.queue.items) |r| c.freeRequest(r);
         c.queue.deinit(c.gpa);
         c.gpa.free(c.file);
@@ -134,16 +145,33 @@ pub const Control = struct {
                 continue;
             };
             conn.* = .{ .stream = stream };
-            const th = std.Thread.spawn(.{}, readLoop, .{ c, conn }) catch {
+            c.lock.lockUncancelable(c.io);
+            c.conns.append(c.gpa, conn) catch {
+                c.lock.unlock(c.io);
                 conn.release(c);
+                continue;
+            };
+            c.lock.unlock(c.io);
+            _ = c.readers.fetchAdd(1, .acq_rel);
+            const th = std.Thread.spawn(.{}, readLoop, .{ c, conn }) catch {
+                c.closed(conn);
                 continue;
             };
             th.detach();
         }
     }
 
+    /// 读线程结束：从连接表里去掉、放掉读线程的引用，最后才减计数（stop 等到 0 时这些都做完了）
+    fn closed(c: *Control, conn: *Conn) void {
+        c.lock.lockUncancelable(c.io);
+        if (std.mem.findScalar(*Conn, c.conns.items, conn)) |i| _ = c.conns.swapRemove(i);
+        c.lock.unlock(c.io);
+        conn.release(c);
+        _ = c.readers.fetchSub(1, .acq_rel);
+    }
+
     fn readLoop(c: *Control, conn: *Conn) void {
-        defer conn.release(c);
+        defer c.closed(conn);
         const buf = c.gpa.alloc(u8, 4 << 20) catch return;
         defer c.gpa.free(buf);
         var r = conn.stream.reader(c.io, buf);
@@ -264,14 +292,22 @@ pub const Remote = struct {
         return .{ .gpa = gpa, .io = io, .next_arena = .init(gpa), .current_arena = .init(gpa) };
     }
 
-    pub fn deinit(r: *Remote) void {
+    /// 程序退出（在 Control.stop 之前调）：等着界面建完再回的请求现在就回（操作已经做了，比如点的就是“关闭”），
+    /// 没截到的图回错误；对面收到的是回复，不是连接断了
+    pub fn deinit(r: *Remote, ctl: ?*Control) void {
         r.next.deinit(r.gpa);
         r.current.deinit(r.gpa);
         r.next_arena.deinit();
         r.current_arena.deinit();
-        for (r.waiting.items) |w| r.gpa.free(w.text);
+        for (r.waiting.items) |w| {
+            if (ctl) |c| c.reply(w.req, w.text, false);
+            r.gpa.free(w.text);
+        }
         r.waiting.deinit(r.gpa);
-        if (r.shot) |s| r.gpa.free(s.path);
+        if (r.shot) |s| {
+            if (ctl) |c| c.reply(s.req, "程序退出了，没截到图", true);
+            r.gpa.free(s.path);
+        }
     }
 
     /// 还有没做完的：宿主别睡

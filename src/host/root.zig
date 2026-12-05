@@ -323,7 +323,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
         null;
     defer if (control) |c| c.stop();
     var remote: control_mod.Remote = .init(gpa, io);
-    defer remote.deinit();
+    defer remote.deinit(control);
     const temp_dir = init.environ_map.get("TEMP") orelse ".";
     while (running) {
         pointer.was_down = pointer.down;
