@@ -33,19 +33,38 @@ pub const Step = struct {
     }
 };
 
-/// 作用器的一行软约束：f = -K (q - q*) - C (q̇ - q̇*)（隐式：和硬约束一起解）。限位只许往回推（sign 是允许的冲量符号）
-const Soft = struct {
-    actuator: usize,
+/// 一行附加的约束（和关节、驱动的硬约束一起解）：作用器的弹簧阻尼 / PD、越过的限位、地面接触的法向和摩擦。
+/// 行是 g · v⁺ = bias - diag · λ（diag 是柔度：软约束 1 / (h (C + h K))，硬的是 0）
+const Extra = struct {
+    a: ?u32,
+    b: u32,
+    /// 对 a（0..6）、b（6..12）运动量的梯度
     g: [12]f64,
-    k: f64,
-    c: f64,
-    /// q - q*
-    e: f64,
-    qd_target: f64,
+    diag: f64,
+    bias: f64,
+    /// 冲量允许的符号（0 是双向；限位、法向只许往回推）
     sign: f64 = 0,
-    limit: bool = false,
+    kind: union(enum) {
+        actuator: usize,
+        limit: usize,
+        normal,
+        /// 摩擦（每个接触点两行，x 那行记着 y 那行的下标）：同一个接触点的法向行在 extras 里的下标、摩擦系数；
+        /// 滑动后 slide 是滑动摩擦方向在这一行上的分量（每轮按最新的法向力算 μN）
+        friction: struct { normal: usize, mu: f64, partner: ?usize = null, slide: ?f64 = null },
+    },
     dropped: bool = false,
+    /// 本轮解出的力（冲量 / h）
+    force: f64 = 0,
 };
+
+/// 显式的广义力：沿 g 的方向 f（作用器的恒力、超过最大出力的、滑动的摩擦）
+const Push = struct { a: ?u32, b: u32, g: [12]f64, f: f64, actuator: ?usize = null };
+
+/// 软约束（Catto 的 soft step）：f = -K e - C (ė - ė*) 写成柔度和目标速度
+fn soft(k: f64, c: f64, e: f64, ed_target: f64, h: f64) struct { diag: f64, bias: f64 } {
+    const denom = c + h * k;
+    return .{ .diag = 1 / (h * denom), .bias = ed_target - (k / denom) * e };
+}
 
 /// 从 t 走一步到 t + h（各刚体的位置、速度原地更新；调用前要 s.begin()）
 pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
@@ -58,21 +77,54 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
     const a = arena.allocator();
 
     // 作用器：恒力显式加；弹簧阻尼 / PD 和越过的限位做成软约束行（显式加刚性的 PD，h·C/I 大于 2 就发散：实际碰到）
-    const explicit = try a.alloc(f64, s.actuators.items.len);
-    var softs: std.ArrayList(Soft) = .empty;
-    for (s.actuators.items, explicit, 0..) |act, *ex, ai| {
-        ex.* = act.force;
+    var extras: std.ArrayList(Extra) = .empty;
+    var pushes: std.ArrayList(Push) = .empty;
+    for (s.actuators.items, 0..) |act, ai| {
+        const j = s.joints.items[act.joint];
         const c = s.coordinate(act.joint, act.coordinate);
+        if (act.force != 0) try pushes.append(a, .{ .a = j.a, .b = j.b, .g = c.g, .f = act.force, .actuator = ai });
         const k = act.stiffness + act.kp;
         const cc = act.damping + act.kd;
         if (k > 0 or cc > 0) {
             const q_target = if (k > 0) (act.stiffness * act.rest + act.kp * act.target.at(t + h)) / k else c.q;
             const qd_target = if (cc > 0) act.kd * act.target.rateAt(t + h) / cc else 0;
-            try softs.append(a, .{ .actuator = ai, .g = c.g, .k = k, .c = cc, .e = c.q - q_target, .qd_target = qd_target });
+            const sf = soft(k, cc, c.q - q_target, qd_target, h);
+            try extras.append(a, .{ .a = j.a, .b = j.b, .g = c.g, .diag = sf.diag, .bias = sf.bias, .kind = .{ .actuator = ai } });
         }
-        if (act.lower) |lo| if (c.q < lo) try softs.append(a, .{ .actuator = ai, .g = c.g, .k = act.limit_stiffness, .c = act.limit_damping, .e = c.q - lo, .qd_target = 0, .sign = 1, .limit = true });
-        if (act.upper) |hi| if (c.q > hi) try softs.append(a, .{ .actuator = ai, .g = c.g, .k = act.limit_stiffness, .c = act.limit_damping, .e = c.q - hi, .qd_target = 0, .sign = -1, .limit = true });
+        if (act.lower) |lo| if (c.q < lo) {
+            const sf = soft(act.limit_stiffness, act.limit_damping, c.q - lo, 0, h);
+            try extras.append(a, .{ .a = j.a, .b = j.b, .g = c.g, .diag = sf.diag, .bias = sf.bias, .sign = 1, .kind = .{ .limit = ai } });
+        };
+        if (act.upper) |hi| if (c.q > hi) {
+            const sf = soft(act.limit_stiffness, act.limit_damping, c.q - hi, 0, h);
+            try extras.append(a, .{ .a = j.a, .b = j.b, .g = c.g, .diag = sf.diag, .bias = sf.bias, .sign = -1, .kind = .{ .limit = ai } });
+        };
     }
+    // 地面接触（z = ground 的平面）：法向是硬的单向约束（间隙为正时投机式：下一步不穿进去；穿进去了按 β 纠回），
+    // 两个切向的摩擦是让切向速度为 0 的行，解完超过 μ × 法向力的改成按 μ × 法向力显式加（滑动）
+    if (s.ground) |gz| for (s.contacts.items) |ct| {
+        const b = s.bodies.items[ct.body];
+        const r = pose.rotate(b.q, ct.local);
+        const e = b.p[2] + r[2] - ct.radius - gz;
+        if (e > s.contact_margin) continue;
+        // 接触点（球的最低点）相对质心的位置
+        const rp = r - Vec3{ 0, 0, ct.radius };
+        const row = struct {
+            fn of(dir: Vec3, arm: Vec3) [12]f64 {
+                const tq = pose.cross(arm, dir);
+                return .{ 0, 0, 0, 0, 0, 0, dir[0], dir[1], dir[2], tq[0], tq[1], tq[2] };
+            }
+        }.of;
+        const ni = extras.items.len;
+        try extras.append(a, .{ .a = null, .b = ct.body, .g = row(.{ 0, 0, 1 }, rp), .diag = 0, .bias = if (e > 0) -e / h else -o.beta * e / h, .sign = 1, .kind = .normal });
+        if (ct.mu > 0) {
+            try extras.append(a, .{ .a = null, .b = ct.body, .g = row(.{ 1, 0, 0 }, rp), .diag = 0, .bias = 0, .kind = .{ .friction = .{ .normal = ni, .mu = ct.mu, .partner = ni + 2 } } });
+            try extras.append(a, .{ .a = null, .b = ct.body, .g = row(.{ 0, 1, 0 }, rp), .diag = 0, .bias = 0, .kind = .{ .friction = .{ .normal = ni, .mu = ct.mu } } });
+        }
+    };
+    // 作用器的恒力和超过最大出力的部分（每轮不变）；滑动摩擦每轮按最新的法向力另算
+    const fixed_pushes = &pushes;
+
     const inv_inertia = try a.alloc([3][3]f64, nb);
     const v = try a.alloc(f64, n);
     const efforts = try gpa.alloc(f64, s.drivers.items.len);
@@ -84,55 +136,99 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
     const phi = try a.alloc(f64, m);
     if (m > 0) s.eval(t + h, phi, &jac, null);
     const first_driver = s.driverRow();
-    // 解一次；限位的冲量符号不对（在往外拉）、出力超过上限的去掉那一行（超限的改成按上限显式加）再解，最多几轮
+    // 解一次；单向的行冲量符号不对（在往外拉）的去掉，作用器出力超过上限的改成显式加，摩擦超过 μ × 法向力的改成滑动，再解，最多几轮。
+    // 滑动摩擦隐式地并进法向那一行：摩擦力 μ λn d 和法向力一起，那一行的力方向是 J_n + μ (dx J_tx + dy J_ty)（约束还是 J_n v = b），
+    // 一次解出来的法向力和摩擦就是一致的（显式按上一轮法向力加摩擦要迭代、还不收敛：实际碰到）
     var round: usize = 0;
     while (true) : (round += 1) {
-        unconstrained(s, h, explicit, inv_inertia, v);
-        @memcpy(actuator_efforts, explicit);
+        unconstrained(s, h, fixed_pushes.items, inv_inertia, v);
         var live: usize = 0;
-        for (softs.items) |x| live += @intFromBool(!x.dropped);
+        for (extras.items) |x| live += @intFromBool(!x.dropped);
         const rows = m + live;
         if (rows == 0) break;
-        // 硬约束在前，软约束在后
+        // 硬约束在前，附加的在后；力的方向（forces）除了滑动接触的法向行，和约束的行一样
         var all = try nl.Matrix.init(a, rows, n);
         @memcpy(all.data[0 .. m * n], jac.data[0 .. m * n]);
+        var forces = try nl.Matrix.init(a, rows, n);
+        @memcpy(forces.data[0 .. m * n], jac.data[0 .. m * n]);
         const b = try a.alloc(f64, rows);
         const diag = try a.alloc(f64, rows);
         @memset(diag, 0);
         for (b[0..m], phi, 0..) |*x, p, k| x.* = -(if (k >= first_driver) 1 else o.beta) * p / h;
         var r = m;
-        for (softs.items) |x| if (!x.dropped) {
-            const j = s.joints.items[s.actuators.items[x.actuator].joint];
-            if (j.a) |ja| for (0..6) |k| {
-                all.ptr(r, 6 * ja + k).* += x.g[k];
+        for (extras.items, 0..) |x, xi| if (!x.dropped) {
+            var fg = x.g;
+            if (x.kind == .normal) for (extras.items) |y| if (y.kind == .friction and y.kind.friction.normal == xi) if (y.kind.friction.slide) |d| {
+                for (&fg, y.g) |*f, gy| f.* += y.kind.friction.mu * d * gy;
             };
-            for (0..6) |k| all.ptr(r, 6 * j.b + k).* += x.g[6 + k];
-            // 软约束（Catto 的 soft step）：γ = 1 / (h (C + h K))，β = h K / (C + h K)
-            const denom = x.c + h * x.k;
-            diag[r] = 1 / (h * denom);
-            b[r] = x.qd_target - (h * x.k / denom) * x.e / h;
+            if (x.a) |ja| for (0..6) |k| {
+                all.ptr(r, 6 * ja + k).* += x.g[k];
+                forces.ptr(r, 6 * ja + k).* += fg[k];
+            };
+            for (0..6) |k| {
+                all.ptr(r, 6 * x.b + k).* += x.g[6 + k];
+                forces.ptr(r, 6 * x.b + k).* += fg[6 + k];
+            }
+            diag[r] = x.diag;
+            b[r] = x.bias;
             r += 1;
         };
         const lambda = try a.alloc(f64, rows);
-        try solveImpulse(a, s, &all, inv_inertia, v, b, diag, lambda);
+        try solveImpulse(a, s, &all, &forces, inv_inertia, v, b, diag, lambda);
         for (efforts, lambda[first_driver..m]) |*e, l| e.* = l / h;
-        var changed = false;
         r = m;
-        for (softs.items) |*x| if (!x.dropped) {
-            const f = lambda[r] / h;
+        for (extras.items) |*x| if (!x.dropped) {
+            x.force = lambda[r] / h;
             r += 1;
-            const act = s.actuators.items[x.actuator];
-            if (x.limit and f * x.sign < 0) {
-                x.dropped = true;
-                changed = true;
-            } else if (!x.limit and act.max_effort > 0 and @abs(f + explicit[x.actuator]) > act.max_effort) {
-                explicit[x.actuator] = std.math.clamp(f + explicit[x.actuator], -act.max_effort, act.max_effort);
-                x.dropped = true;
-                changed = true;
-            } else actuator_efforts[x.actuator] += f;
         };
-        if (!changed or round >= 3) break;
+        var changed = false;
+        var slid = false;
+        for (extras.items) |*x| if (!x.dropped) switch (x.kind) {
+            .limit, .normal => if (x.force * x.sign < 0) {
+                x.dropped = true;
+                changed = true;
+            },
+            .actuator => |ai| {
+                const act = s.actuators.items[ai];
+                if (act.max_effort > 0 and @abs(x.force + act.force) > act.max_effort) {
+                    try pushes.append(a, .{ .a = x.a, .b = x.b, .g = x.g, .f = std.math.clamp(x.force + act.force, -act.max_effort, act.max_effort) - act.force, .actuator = ai });
+                    x.dropped = true;
+                    changed = true;
+                }
+            },
+            // 按摩擦锥：两个切向合起来超过 μN 就滑动（方向沿粘住时的力），两行一起去掉
+            .friction => |fr| if (fr.partner) |pi| {
+                const y = &extras.items[pi];
+                const nrm = extras.items[fr.normal];
+                const limit = if (nrm.dropped) 0 else fr.mu * @max(nrm.force, 0);
+                const ft = std.math.hypot(x.force, y.force);
+                if (ft > limit + 1e-12) {
+                    const dx = if (ft > 0) x.force / ft else 0;
+                    const dy = if (ft > 0) y.force / ft else 0;
+                    x.kind.friction.slide = dx;
+                    y.kind.friction.slide = dy;
+                    x.dropped = true;
+                    y.dropped = true;
+                    changed = true;
+                    slid = true;
+                }
+            },
+        };
+        // 有摩擦转成滑动时，之前因为「粘住的摩擦」被判成往外拉而去掉的法向行要放回来重新判（只删不加时后角一直不承重，方块翻倒：实际碰到）
+        if (slid) for (extras.items) |*x| if (x.kind == .normal or x.kind == .limit) {
+            x.dropped = false;
+        };
+        if (!changed or round >= 8) break;
     }
+    // 作用器的出力：显式的（恒力、被夹住的）+ 还在的软约束行的力
+    @memset(actuator_efforts, 0);
+    for (pushes.items) |p| if (p.actuator) |ai| {
+        actuator_efforts[ai] += p.f;
+    };
+    for (extras.items) |x| if (!x.dropped) switch (x.kind) {
+        .actuator, .limit => |ai| actuator_efforts[ai] += x.force,
+        else => {},
+    };
     var drift: f64 = 0;
     // 积分位置
     s.apply(v, h);
@@ -151,39 +247,37 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
     return .{ .efforts = efforts, .actuator_efforts = actuator_efforts, .drift = drift };
 }
 
-/// 不受约束的速度 v* = v + h M⁻¹ F（重力、陀螺力矩、作用器的显式力），顺便算出世界系惯量的逆
-fn unconstrained(s: *const System, h: f64, explicit: []const f64, inv_inertia: [][3][3]f64, v: []f64) void {
-    const n = v.len;
-    _ = n;
+/// 不受约束的速度 v* = v + h M⁻¹ F（重力、陀螺力矩、显式的广义力），顺便算出世界系惯量的逆
+fn unconstrained(s: *const System, h: f64, pushes: []const Push, inv_inertia: [][3][3]f64, v: []f64) void {
     for (s.bodies.items, 0..) |b, i| {
         const iw = pose.worldInertia(b.q, b.inertia);
         inv_inertia[i] = pose.inverse3(iw);
         var f = s.gravity * pose.splat(b.mass);
         var tau = -pose.cross(b.w, pose.mat3Mul(iw, b.w));
-        // 作用器的显式力：广义力 = 关节坐标的梯度 × f（功率 f · q̇ = f · (g · v)）
-        for (s.actuators.items, explicit) |act, fx| if (fx != 0) {
-            const j = s.joints.items[act.joint];
-            const off: ?usize = if (j.a != null and j.a.? == i) 0 else if (j.b == i) 6 else null;
+        // 显式的力：广义力 = 梯度 × f（功率 f · (g · v)）
+        for (pushes) |p| {
+            const off: ?usize = if (p.a != null and p.a.? == i) 0 else if (p.b == i) 6 else null;
             if (off) |o| {
-                const c = s.coordinate(act.joint, act.coordinate);
-                f += Vec3{ c.g[o], c.g[o + 1], c.g[o + 2] } * pose.splat(fx);
-                tau += Vec3{ c.g[o + 3], c.g[o + 4], c.g[o + 5] } * pose.splat(fx);
+                f += Vec3{ p.g[o], p.g[o + 1], p.g[o + 2] } * pose.splat(p.f);
+                tau += Vec3{ p.g[o + 3], p.g[o + 4], p.g[o + 5] } * pose.splat(p.f);
             }
-        };
+        }
         const lin = b.v + f * pose.splat(h / b.mass);
         const ang = b.w + pose.mat3Mul(inv_inertia[i], tau) * pose.splat(h);
         v[6 * i ..][0..6].* = .{ lin[0], lin[1], lin[2], ang[0], ang[1], ang[2] };
     }
 }
 
-/// (J M⁻¹ Jᵀ + diag) λ = b - J v；v += M⁻¹ Jᵀ λ（λ 是冲量；diag 是软约束的柔度，硬约束那几行是 0）
-fn solveImpulse(a: Allocator, s: *const System, jac: *const nl.Matrix, inv_inertia: []const [3][3]f64, v: []f64, b: []const f64, diag: ?[]const f64, lambda: []f64) !void {
+/// (J M⁻¹ Fᵀ + diag) λ = b - J v；v += M⁻¹ Fᵀ λ（λ 是冲量；F 是各行的力方向，一般就是 J，滑动接触的法向行带上摩擦；
+/// diag 是软约束的柔度，硬约束那几行是 0）
+fn solveImpulse(a: Allocator, s: *const System, jac: *const nl.Matrix, force_dirs: ?*const nl.Matrix, inv_inertia: []const [3][3]f64, v: []f64, b: []const f64, diag: ?[]const f64, lambda: []f64) !void {
     const m = jac.rows;
     const n = jac.cols;
-    // M⁻¹ Jᵀ（n × m）
+    const fm = force_dirs orelse jac;
+    // M⁻¹ Fᵀ（n × m）
     var minv_jt = try nl.Matrix.init(a, n, m);
     for (0..m) |r| for (s.bodies.items, 0..) |body, i| {
-        const row = jac.row(r)[6 * i ..][0..6];
+        const row = fm.row(r)[6 * i ..][0..6];
         // 向量的下标要编译期已知：转成数组再按运行时下标取
         const lin: [3]f64 = Vec3{ row[0], row[1], row[2] } / pose.splat(body.mass);
         const ang: [3]f64 = pose.mat3Mul(inv_inertia[i], .{ row[3], row[4], row[5] });
@@ -224,7 +318,7 @@ fn projectVelocity(a: Allocator, s: *System, t: f64, inv_inertia: []const [3][3]
     const v = try a.alloc(f64, n);
     for (s.bodies.items, 0..) |body, i| v[6 * i ..][0..6].* = .{ body.v[0], body.v[1], body.v[2], body.w[0], body.w[1], body.w[2] };
     const lambda = try a.alloc(f64, m);
-    try solveImpulse(a, s, &jac, inv_inertia, v, b, null, lambda);
+    try solveImpulse(a, s, &jac, null, inv_inertia, v, b, null, lambda);
     for (s.bodies.items, 0..) |*body, i| {
         body.v = .{ v[6 * i], v[6 * i + 1], v[6 * i + 2] };
         body.w = .{ v[6 * i + 3], v[6 * i + 4], v[6 * i + 5] };
@@ -336,6 +430,41 @@ test "动力学：滑动关节上的弹簧振子周期 2π√(m/k)；PD 把一�
             st.deinit(gpa);
         }
         try testing.expectApproxEqAbs(@as(f64, -0.5), s.bodies.items[0].p[2], 0.01);
+    }
+}
+
+test "动力学：地面接触——方块（四角的接触球）落地停稳、不下沉；摩擦 μ 时初速度按 μg 减速，μ = 0 时保持" {
+    const gpa = testing.allocator;
+    for ([_]f64{ 0.5, 0 }) |mu| {
+        var s = System.init(gpa);
+        defer s.deinit();
+        s.ground = 0;
+        // 边长 0.2 的方块，四个底角的球半径 0.01；先从 0.3 高处落下停稳（落地的冲击里摩擦冲量上限 μN 也大，这段不量减速）
+        const box = try s.addBody(.{ .mass = 1, .inertia = .{ .{ 0.0067, 0, 0 }, .{ 0, 0.0067, 0 }, .{ 0, 0, 0.0067 } }, .p = .{ 0, 0, 0.3 } });
+        for ([_][2]f64{ .{ -0.1, -0.1 }, .{ 0.1, -0.1 }, .{ 0.1, 0.1 }, .{ -0.1, 0.1 } }) |c|
+            try s.contacts.append(gpa, .{ .body = box, .local = .{ c[0], c[1], -0.09 }, .radius = 0.01, .mu = mu });
+        try s.begin();
+        const h: f64 = 1e-3;
+        var t: f64 = 0;
+        while (t < 0.6) : (t += h) {
+            var st = try step(&s, t, h, .{});
+            st.deinit(gpa);
+        }
+        try testing.expectApproxEqAbs(@as(f64, 0.1), s.bodies.items[0].p[2], 2e-3);
+        // 贴着地面推一下：水平 2 m/s，按 μ g 减速（0.2 s 后是 2 - 0.2 μ g）
+        s.bodies.items[0].v = .{ 2, 0, 0 };
+        const t0 = t;
+        while (t < t0 + 1) : (t += h) {
+            var st = try step(&s, t, h, .{});
+            st.deinit(gpa);
+            if (mu > 0 and t > t0 + 0.2 - h / 2 and t < t0 + 0.2 + h / 2)
+                try testing.expectApproxEqAbs(2 - mu * 9.81 * 0.2, s.bodies.items[0].v[0], 0.03);
+        }
+        const b = s.bodies.items[0];
+        // 停在质心高 0.1（底面贴地），没沉下去
+        try testing.expectApproxEqAbs(@as(f64, 0.1), b.p[2], 2e-3);
+        try testing.expect(@abs(b.v[2]) < 1e-3);
+        if (mu == 0) try testing.expectApproxEqAbs(@as(f64, 2), b.v[0], 1e-3) else try testing.expect(@abs(b.v[0]) < 1e-3);
     }
 }
 

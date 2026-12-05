@@ -34,6 +34,9 @@ pub const Body = struct {
 
 pub const Status = struct { converged: bool, iterations: usize, residual: f64 };
 
+/// 刚体上和地面接触的小球：球心（相对质心、本体系）、半径、摩擦系数
+pub const ContactPoint = struct { body: u32, local: Vec3, radius: f64 = 0, mu: f64 = 0.8 };
+
 pub const System = struct {
     gpa: Allocator,
     bodies: std.ArrayList(Body) = .empty,
@@ -42,6 +45,11 @@ pub const System = struct {
     drivers: std.ArrayList(joint.Driver) = .empty,
     /// 作用器（弹簧阻尼、恒力、PD 跟踪、限位）：只在动力学里起作用
     actuators: std.ArrayList(joint.Actuator) = .empty,
+    /// 和地面接触的点（刚体上的小球）；ground 是地面的高度（z），null 是没有地面
+    contacts: std.ArrayList(ContactPoint) = .empty,
+    ground: ?f64 = null,
+    /// 离地面多近就开始算接触（投机式：下一步不穿进去）
+    contact_margin: f64 = 1e-3,
     gravity: Vec3 = .{ 0, 0, -9.81 },
     /// 每个关节：展开的转角（跟着求解更新）、关系的参考转角和位移（begin 时记下）
     angles: std.ArrayList(f64) = .empty,
@@ -59,6 +67,7 @@ pub const System = struct {
         s.relations.deinit(gpa);
         s.drivers.deinit(gpa);
         s.actuators.deinit(gpa);
+        s.contacts.deinit(gpa);
         s.angles.deinit(gpa);
         s.angle0.deinit(gpa);
         s.disp0.deinit(gpa);
