@@ -141,7 +141,7 @@ pub const Shell = struct {
         errdefer e.close(e.ctx, s.gpa, state);
         const owned = try s.gpa.dupe(u8, path);
         errdefer s.gpa.free(owned);
-        try s.docs.append(s.gpa, .{ .path = owned, .title = std.Io.Dir.path.basename(owned), .editor = e.id, .state = state, .crlf = lf != null });
+        try s.docs.append(s.gpa, .{ .path = owned, .title = std.Io.Dir.path.basename(owned), .editor = e.id, .state = state, .crlf = lf != null, .readonly = reg.inLibrary(owned) });
         s.active = s.docs.items.len - 1;
     }
 

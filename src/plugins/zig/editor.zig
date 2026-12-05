@@ -143,6 +143,7 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     const r = g.codeEditor(doc.title, &d.text, .{
         .lang = d.lang,
         .fill = true,
+        .readonly = doc.readonly,
         .diagnostics = diags,
         .hover = hover,
         .markers = markers.items,

@@ -70,6 +70,8 @@ pub const Document = struct {
     saved_externally: bool = false,
     /// 打开时要跳到的位置（行、列，都从 1 起；跳到定义、点问题列表）：编辑器画的时候 takeGoto 取走
     goto: ?[2]u32 = null,
+    /// 外部库里的文件（Registry.inLibrary，跳到定义进了标准库 / 依赖）：编辑器只读，能选、复制、继续跳
+    readonly: bool = false,
     /// 文件是 CRLF 换行的：编辑器里一律是 LF（同 IDEA：打开时换掉，存盘、交给 agent 时换回去），
     /// 编辑器只管 \n，不用处处提防行尾的 \r
     crlf: bool = false,
@@ -174,6 +176,24 @@ pub const LibraryRoot = struct {
     title: []const u8,
     path: []const u8,
 };
+
+/// path 在 dir 下面（Windows：不分大小写、/ 和 \ 算一样）
+fn underDir(path: []const u8, dir: []const u8) bool {
+    const d = std.mem.trimEnd(u8, dir, "/\\");
+    if (path.len <= d.len or (path[d.len] != '/' and path[d.len] != '\\')) return false;
+    for (path[0..d.len], d) |x, y| {
+        const sep = (x == '/' or x == '\\') and (y == '/' or y == '\\');
+        if (!sep and std.ascii.toLower(x) != std.ascii.toLower(y)) return false;
+    }
+    return true;
+}
+
+test "外部库里的文件：不分大小写、分隔符两种都认；前缀相同的兄弟目录不算" {
+    const t = std.testing;
+    try t.expect(underDir("C:/Users/x/AppData/Local/zig/0.17.1/lib/std/mem.zig", "C:\\Users\\X\\AppData\\Local\\zig\\0.17.1\\lib\\std\\"));
+    try t.expect(!underDir("C:/lib/stdx/a.zig", "C:/lib/std"));
+    try t.expect(!underDir("C:/lib/std", "C:/lib/std"));
+}
 
 pub const Side = enum { left, right };
 
@@ -329,6 +349,13 @@ pub const Registry = struct {
     }
     pub fn addLibraryRoot(r: *Registry, scope: *Scope, l: LibraryRoot) !void {
         return r.add(.library, scope, l);
+    }
+
+    /// path 在登记的外部库里（标准库、依赖包）：打开时只读（同 IDEA 的库源码）。工作区里的相对路径不算
+    pub fn inLibrary(r: *const Registry, path: []const u8) bool {
+        if (!std.Io.Dir.path.isAbsolute(path)) return false;
+        for (r.library_roots.items) |l| if (underDir(path, l.path)) return true;
+        return false;
     }
 
     /// 要打开一个文件（路径拷一份）

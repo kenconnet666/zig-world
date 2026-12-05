@@ -126,6 +126,7 @@ fn editor(self: *State, g: *kit.Gui, doc: *ide.Document, d: *Doc) void {
     const r = g.codeEditor(doc.title, &d.text, .{
         .lang = d.lang,
         .fill = true,
+        .readonly = doc.readonly,
         .line_changes = self.reg.lineChanges(doc.path, d.text.items),
         .diagnostics = if (is_json) self.json.diagnostics(doc.path, d.text.items) else null,
         .hover = hover,
