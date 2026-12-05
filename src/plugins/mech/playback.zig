@@ -13,6 +13,8 @@ pub const Playback = struct {
     playing: bool = false,
     /// 上一帧的界面时间（播放时算经过了多久）
     last: ?f64 = null,
+    /// 爆炸图：零件从装配的中心沿各自中心的方向推开，距离是离中心距离的这么多倍（0 是装好的样子）
+    explode: f32 = 0,
 };
 
 /// 时间轴；推进播放的时间（播放时要求下一帧接着画）
@@ -40,6 +42,14 @@ pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, doc: ?*const as
         const w = g.flex(.{ .layout = .{ .grow = .on, .min_width = .none } });
         defer w.end();
         if (g.slider("时刻", &p.t, .{ .min = 0, .max = @max(end, 1e-3), .step = 0.001 }).changed) p.playing = false;
+    }
+    {
+        _ = g.text("爆炸", .{ .size = .sm, .tone = .muted });
+        var o: kit.flex.Props = .{ .layout = .{ .shrink = .off } };
+        o.raw = .{ .width_px = 96 };
+        const w = g.flex(o);
+        defer w.end();
+        _ = g.slider("爆炸", &p.explode, .{ .min = 0, .max = 1.5, .step = 0.01 });
     }
     var text: std.Io.Writer.Allocating = .init(g.core.arena());
     const wr = &text.writer;
@@ -112,10 +122,26 @@ pub fn trajectory(a: Allocator, r: *const assembly.Result, part: usize, t: f32) 
     }) catch &.{};
 }
 
-/// 时刻 t 各零件的实例（arena 分配）；没有帧时 null
-pub fn instances(a: Allocator, r: *const assembly.Result, t: f32) ?[]const view3d.Instance {
+/// 时刻 t 各零件的实例（arena 分配）；没有帧时 null。explode > 0 时按爆炸图推开：零件的中心是体的包围盒中心（bounds 按体的下标），
+/// 装配的中心是各零件中心的平均
+pub fn instances(a: Allocator, r: *const assembly.Result, t: f32, explode: f32, bounds: []const [2][3]f64) ?[]const view3d.Instance {
     const f = r.frameAt(t) orelse return null;
-    const out = a.alloc(view3d.Instance, r.part_body.len) catch return null;
+    const n = r.part_body.len;
+    const out = a.alloc(view3d.Instance, n) catch return null;
     for (out, r.part_body, 0..) |*o, body, i| o.* = .{ .body = @intCast(body), .transform = assembly.transform(f, i) };
+    if (explode <= 0 or n == 0) return out;
+    const centers = a.alloc([3]f32, n) catch return out;
+    var mean: [3]f32 = .{ 0, 0, 0 };
+    for (out, centers) |o, *c| {
+        const bb = if (o.body < bounds.len) bounds[o.body] else [2][3]f64{ @splat(0), @splat(0) };
+        const local: [3]f32 = .{ @floatCast((bb[0][0] + bb[1][0]) / 2), @floatCast((bb[0][1] + bb[1][1]) / 2), @floatCast((bb[0][2] + bb[1][2]) / 2) };
+        // 变换是列主序：世界点 = M[0..3] x + M[4..7] y + M[8..11] z + M[12..15]
+        const m = o.transform;
+        for (0..3) |k| c[k] = m[k] * local[0] + m[4 + k] * local[1] + m[8 + k] * local[2] + m[12 + k];
+        for (0..3) |k| mean[k] += c[k] / @as(f32, @floatFromInt(n));
+    }
+    for (out, centers) |*o, c| for (0..3) |k| {
+        o.transform[12 + k] += explode * (c[k] - mean[k]);
+    };
     return out;
 }
