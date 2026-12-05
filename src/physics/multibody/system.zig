@@ -40,6 +40,8 @@ pub const System = struct {
     joints: std.ArrayList(joint.Joint) = .empty,
     relations: std.ArrayList(joint.Relation) = .empty,
     drivers: std.ArrayList(joint.Driver) = .empty,
+    /// 作用器（弹簧阻尼、恒力、PD 跟踪、限位）：只在动力学里起作用
+    actuators: std.ArrayList(joint.Actuator) = .empty,
     gravity: Vec3 = .{ 0, 0, -9.81 },
     /// 每个关节：展开的转角（跟着求解更新）、关系的参考转角和位移（begin 时记下）
     angles: std.ArrayList(f64) = .empty,
@@ -56,6 +58,7 @@ pub const System = struct {
         s.joints.deinit(gpa);
         s.relations.deinit(gpa);
         s.drivers.deinit(gpa);
+        s.actuators.deinit(gpa);
         s.angles.deinit(gpa);
         s.angle0.deinit(gpa);
         s.disp0.deinit(gpa);
@@ -74,6 +77,26 @@ pub const System = struct {
     }
     pub fn addDriver(s: *System, d: joint.Driver) !void {
         try s.drivers.append(s.gpa, d);
+    }
+    pub fn addActuator(s: *System, a: joint.Actuator) !void {
+        try s.actuators.append(s.gpa, a);
+    }
+
+    /// 关节坐标（转角展开）的值、对时间的导数（按现在的速度）和对两个刚体运动量的梯度（a 在 0..6、b 在 6..12）
+    pub fn coordinate(s: *const System, ji: u32, which: joint.Coordinate) struct { q: f64, qd: f64, g: [12]f64 } {
+        const j = s.joints.items[ji];
+        const c = s.coordinates(ji, if (ji < s.angles.items.len) s.angles.items[ji] else null);
+        const d = if (which == .angle) c.angle else c.disp;
+        var qd: f64 = 0;
+        if (j.a) |a| {
+            const b = s.bodies.items[a];
+            const v = [6]f64{ b.v[0], b.v[1], b.v[2], b.w[0], b.w[1], b.w[2] };
+            for (0..6) |k| qd += d.g[k] * v[k];
+        }
+        const b = s.bodies.items[j.b];
+        const v = [6]f64{ b.v[0], b.v[1], b.v[2], b.w[0], b.w[1], b.w[2] };
+        for (0..6) |k| qd += d.g[6 + k] * v[k];
+        return .{ .q = d.v, .qd = qd, .g = d.g };
     }
 
     /// 开始一次装配 / 仿真：现在的关节坐标作为关系的参考（齿轮从这里开始按比例转）、展开角的起点

@@ -270,7 +270,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     // 装配：时间轴和当前时刻各零件的姿态（草图模式里看体本身）
     d.view.instances = null;
     if (d.sketch == null) if (study) |s| if (s.frames.len > 0) {
-        playback.bar(g, &d.playback, s, if (parsed.assembly) |asm_doc| asm_doc.drivers else &.{});
+        playback.bar(g, &d.playback, s, if (parsed.assembly) |*asm_doc| asm_doc else null);
         d.view.instances = playback.instances(g.core.arena(), s, d.playback.t);
     };
     {

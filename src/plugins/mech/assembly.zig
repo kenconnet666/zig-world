@@ -75,6 +75,46 @@ pub const DriverDoc = struct {
     pub const docs = .{ .joint = "驱动哪个关节", .coordinate = "转角还是位移", .value = "起点（相对装配好的位置）", .rate = "速度（度/秒 或 mm/秒）", .amplitude = "正弦摆动的幅度", .frequency = "摆动的频率（Hz）", .phase = "摆动的相位（弧度）" };
 };
 
+/// 作用器（只在动力学算例里起作用）：弹簧阻尼、恒力、PD 跟踪目标、限位。转角类按度、N·m、N·m/rad，位移类按 mm、N、N/mm
+pub const ActuatorDoc = struct {
+    joint: []const u8,
+    coordinate: enum { angle, displacement } = .angle,
+    stiffness: f64 = 0,
+    damping: f64 = 0,
+    /// 弹簧的自由位置（相对装配好的位置）
+    rest: f64 = 0,
+    force: f64 = 0,
+    /// PD 跟踪的目标（相对装配好的位置）：target + target_rate·t + target_amplitude·sin(2π·target_frequency·t)
+    target: f64 = 0,
+    target_rate: f64 = 0,
+    target_amplitude: f64 = 0,
+    target_frequency: f64 = 0,
+    kp: f64 = 0,
+    kd: f64 = 0,
+    max_effort: f64 = 0,
+    /// 限位（相对装配好的位置）
+    lower: ?f64 = null,
+    upper: ?f64 = null,
+
+    pub const docs = .{
+        .joint = "作用在哪个关节",
+        .coordinate = "转角还是位移",
+        .stiffness = "弹簧刚度（N·m/rad 或 N/mm）",
+        .damping = "阻尼（N·m·s/rad 或 N·s/mm）",
+        .rest = "弹簧的自由位置（度或 mm）",
+        .force = "恒定的力矩 / 力（N·m 或 N）",
+        .target = "PD 跟踪的目标（度或 mm）",
+        .target_rate = "目标的速度",
+        .target_amplitude = "目标正弦摆动的幅度",
+        .target_frequency = "目标摆动的频率（Hz）",
+        .kp = "PD 的比例增益（同刚度的单位）",
+        .kd = "PD 的微分增益（同阻尼的单位）",
+        .max_effort = "最大出力（N·m 或 N，0 是不限）",
+        .lower = "下限位（度或 mm）",
+        .upper = "上限位（度或 mm）",
+    };
+};
+
 pub const Study = struct {
     mode: enum { kinematic, dynamic } = .kinematic,
     /// 时长和记录间隔（s）；动力学的积分步长另外不超过 1 ms
@@ -91,9 +131,10 @@ pub const Assembly = struct {
     joints: []const JointDoc = &.{},
     relations: []const RelationDoc = &.{},
     drivers: []const DriverDoc = &.{},
+    actuators: []const ActuatorDoc = &.{},
     study: Study = .{},
 
-    pub const docs = .{ .parts = "零件（文档里的体放到装配里）", .joints = "关节（配合）", .relations = "关系（齿轮、齿条、螺旋、线性）", .drivers = "驱动", .study = "运动算例" };
+    pub const docs = .{ .parts = "零件（文档里的体放到装配里）", .joints = "关节（配合）", .relations = "关系（齿轮、齿条、螺旋、线性）", .drivers = "驱动（按规律运动，反算需要的力矩）", .actuators = "作用器（弹簧阻尼、恒力、PD 跟踪、限位；动力学算例用）", .study = "运动算例" };
 };
 
 /// 零件的网格（建模的结果）：算质量属性用
@@ -105,6 +146,8 @@ pub const Frame = struct {
     positions: []const [3]f64,
     rotations: []const pose.Quat,
     efforts: []const f64,
+    /// 各作用器出的力 / 力矩（N、N·m；运动学算例里是 0）
+    actuator_efforts: []const f64 = &.{},
     energy: f64,
 };
 
@@ -262,6 +305,32 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             .phase = dr.phase,
         } });
     }
+    // 作用器：位置类的量（自由位置、目标、限位）相对装配好的位置；力和刚度换成 mm、kg、s（N = 1e3 kg·mm/s²，N·m = 1e6）
+    for (d.actuators) |ad| {
+        const ji = jointIndex(d, joint_base, ad.joint) orelse {
+            out.problem = try a.print("作用器的关节「{s}」不存在", .{ad.joint});
+            return error.BadAssembly;
+        };
+        const c = s.jointCoordinates(ji);
+        const angle = ad.coordinate == .angle;
+        const base = if (angle) c.angle else c.displacement;
+        const k: f64 = if (angle) std.math.pi / 180.0 else 1;
+        const f: f64 = if (angle) 1e6 else 1e3;
+        try s.addActuator(.{
+            .joint = ji,
+            .coordinate = if (angle) .angle else .displacement,
+            .stiffness = ad.stiffness * f,
+            .damping = ad.damping * f,
+            .rest = base + ad.rest * k,
+            .force = ad.force * f,
+            .target = .{ .value = base + ad.target * k, .rate = ad.target_rate * k, .amplitude = ad.target_amplitude * k, .frequency = ad.target_frequency },
+            .kp = ad.kp * f,
+            .kd = ad.kd * f,
+            .max_effort = ad.max_effort * f,
+            .lower = if (ad.lower) |x| base + x * k else null,
+            .upper = if (ad.upper) |x| base + x * k else null,
+        });
+    }
     try s.begin();
     out.dof = try s.degreesOfFreedom(0, true);
     // 跑：每隔 step 记一帧
@@ -269,6 +338,8 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     const nsteps: usize = @intFromFloat(@ceil(d.study.duration / d.study.step));
     const efforts = try a.alloc(f64, s.drivers.items.len);
     @memset(efforts, 0);
+    const act_efforts = try a.alloc(f64, s.actuators.items.len);
+    @memset(act_efforts, 0);
     for (0..nsteps + 1) |k| {
         const t = @as(f64, @floatFromInt(k)) * d.study.step;
         if (k > 0) switch (d.study.mode) {
@@ -287,10 +358,13 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
                     var r = try mb.dynamics.step(&s, t - d.study.step + @as(f64, @floatFromInt(i)) * h, h, .{});
                     defer r.deinit(gpa);
                     for (efforts, r.efforts, s.drivers.items) |*e, x, dr| e.* = x / (if (dr.coordinate == .angle) @as(f64, 1e6) else 1e3);
+                    for (act_efforts, r.actuator_efforts, s.actuators.items) |*e, x, ac| e.* = x / (if (ac.coordinate == .angle) @as(f64, 1e6) else 1e3);
                 }
             },
         };
-        try frames.append(a, try snapshot(a, &s, infos, t, efforts));
+        var fr = try snapshot(a, &s, infos, t, efforts);
+        fr.actuator_efforts = try a.dupe(f64, act_efforts);
+        try frames.append(a, fr);
     }
     out.frames = frames.items;
 }
@@ -336,6 +410,36 @@ fn boxMesh(a: Allocator, lo: [3]f32, hi: [3]f32) !Mesh {
         .{ 2, 6, 3 }, .{ 3, 6, 7 }, .{ 0, 4, 2 }, .{ 2, 4, 6 }, .{ 1, 3, 5 }, .{ 3, 7, 5 },
     });
     return .{ .positions = p, .triangles = t };
+}
+
+test "装配：PD 作用器把一根水平伸出的臂转到 30° 托住（动力学），出力 ≈ 重力矩；运动学算例里作用器不出力" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 臂 200 × 20 × 20 mm（钢，约 0.628 kg），绕 y 轴的转动关节在原点
+    const meshes = [_]Mesh{try boxMesh(a, .{ 0, -10, -10 }, .{ 200, 10, 10 })};
+    const names = [_][]const u8{"臂"};
+    var d: Assembly = .{
+        .parts = &.{.{ .name = "臂", .body = "臂" }},
+        .joints = &.{.{ .name = "肩", .kind = .revolute, .b = "臂", .axis_a = .{ 0, -1, 0 }, .axis_b = .{ 0, -1, 0 } }},
+        // 绕 -y 转正角是抬起（x 往 +z 转）；kp 500 N·m/rad、kd 20
+        .actuators = &.{.{ .joint = "肩", .target = 30, .kp = 500, .kd = 20 }},
+        .study = .{ .mode = .dynamic, .duration = 1.5, .step = 0.01 },
+    };
+    var r = try run(testing.allocator, &d, &names, &meshes);
+    defer r.deinit();
+    try testing.expect(r.problem == null);
+    const last = r.frames[r.frames.len - 1];
+    // 末端（体坐标 (200, 0, 0)）抬到 sin 30° × 200 = 100 mm 左右（静差 = 重力矩 / kp，很小）
+    const tip = last.positions[0] + pose.rotate(last.rotations[0], .{ 200, 0, 0 });
+    try testing.expectApproxEqAbs(@as(f64, 100), tip[2], 3);
+    // 出力 ≈ m g (L/2) cos 30°
+    const mass = 200.0 * 20 * 20 * 7.85e-6;
+    try testing.expectApproxEqRel(mass * 9.81 * 0.1 * @cos(std.math.pi / 6.0), last.actuator_efforts[0], 0.05);
+    d.study.mode = .kinematic;
+    var kin = try run(testing.allocator, &d, &names, &meshes);
+    defer kin.deinit();
+    try testing.expectEqual(@as(f64, 0), kin.frames[kin.frames.len - 1].actuator_efforts[0]);
 }
 
 test "装配：曲柄滑块（零件引用体、关节按零件坐标），运动学转一圈滑块位置对解析式；动力学的驱动力矩不是 0" {

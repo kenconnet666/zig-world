@@ -191,11 +191,50 @@ pub const Motion = struct {
     }
 };
 
+pub const Coordinate = enum { angle, displacement };
+
 pub const Driver = struct {
     joint: u32,
     /// 驱动哪个坐标（圆柱关节两个都能驱动）
-    coordinate: enum { angle, displacement } = .angle,
+    coordinate: Coordinate = .angle,
     motion: Motion,
+};
+
+/// 作用器：按关节坐标给力（动力学用；运动学不管它）。力 / 力矩沿关节坐标的正向：
+///   f = -stiffness (q - rest) - damping q̇ + force + kp (target(t) - q) + kd (target'(t) - q̇)，再夹到 ±max_effort；
+/// 越过限位（lower / upper）时另加一个很硬的弹簧阻尼把它推回来（软限位，自己定的：比不等式约束简单、稳）
+pub const Actuator = struct {
+    joint: u32,
+    coordinate: Coordinate = .angle,
+    stiffness: f64 = 0,
+    damping: f64 = 0,
+    rest: f64 = 0,
+    force: f64 = 0,
+    /// PD 跟踪：kp = kd = 0 时不跟踪
+    target: Motion = .{},
+    kp: f64 = 0,
+    kd: f64 = 0,
+    /// 最大出力（≤ 0 是不限）；只限弹簧、恒力、PD 这几项，不限限位
+    max_effort: f64 = 0,
+    lower: ?f64 = null,
+    upper: ?f64 = null,
+    /// 限位的刚度和阻尼
+    limit_stiffness: f64 = 1e6,
+    limit_damping: f64 = 1e3,
+
+    /// 坐标 q、速度 qd、时刻 t 时的力
+    pub fn effort(a: Actuator, q: f64, qd: f64, t: f64) f64 {
+        var f = -a.stiffness * (q - a.rest) - a.damping * qd + a.force;
+        if (a.kp != 0 or a.kd != 0) f += a.kp * (a.target.at(t) - q) + a.kd * (a.target.rateAt(t) - qd);
+        if (a.max_effort > 0) f = std.math.clamp(f, -a.max_effort, a.max_effort);
+        if (a.lower) |lo| if (q < lo) {
+            f += a.limit_stiffness * (lo - q) - a.limit_damping * @min(qd, 0);
+        };
+        if (a.upper) |hi| if (q > hi) {
+            f += a.limit_stiffness * (hi - q) - a.limit_damping * @max(qd, 0);
+        };
+        return f;
+    }
 };
 
 test "关节残差：转动关节转过 θ 后原点重合、轴平行，转角读出 θ；位移" {

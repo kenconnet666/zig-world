@@ -15,7 +15,9 @@ pub const Playback = struct {
 };
 
 /// 时间轴；推进播放的时间（播放时要求下一帧接着画）
-pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, drivers: []const assembly.DriverDoc) void {
+pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, doc: ?*const assembly.Assembly) void {
+    const drivers: []const assembly.DriverDoc = if (doc) |x| x.drivers else &.{};
+    const actuators: []const assembly.ActuatorDoc = if (doc) |x| x.actuators else &.{};
     const now = g.input().time;
     const end: f32 = if (r.frames.len > 0) @floatCast(r.frames[r.frames.len - 1].t) else 0;
     if (p.playing) {
@@ -46,6 +48,11 @@ pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, drivers: []cons
             const d = if (i < drivers.len) drivers[i] else null;
             const unit = if (d != null and d.?.coordinate == .displacement) "N" else "N·m";
             wr.print(" · {s} {d:.3} {s}", .{ if (d) |x| x.joint else "驱动", e, unit }) catch {};
+        }
+        for (f.actuator_efforts, 0..) |e, i| {
+            const ad = if (i < actuators.len) actuators[i] else null;
+            const unit = if (ad != null and ad.?.coordinate == .displacement) "N" else "N·m";
+            wr.print(" · {s}（作用器）{d:.3} {s}", .{ if (ad) |x| x.joint else "?", e, unit }) catch {};
         }
         wr.print(" · 能量 {d:.3} J", .{f.energy}) catch {};
     }
