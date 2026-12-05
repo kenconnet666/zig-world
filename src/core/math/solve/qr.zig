@@ -142,6 +142,24 @@ pub const MinNorm = struct {
         return s.qr.perm[s.qr.rank..];
     }
 
+    /// 每个变量在零空间里的分量 ‖Q[i, r..n]‖（Jᵀ Π = Q R，零空间是 Q 的后 n - r 列）：
+    /// 0 是被约束死了，大于 0 是还能动（草图里欠约束的实体标蓝用）
+    pub fn freedom(s: MinNorm, gpa: Allocator, out: []f64) Allocator.Error!void {
+        const q = s.qr;
+        const n = q.a.rows;
+        std.debug.assert(out.len == n);
+        @memset(out, 0);
+        const col = try gpa.alloc(f64, n);
+        defer gpa.free(col);
+        for (q.rank..n) |k| {
+            @memset(col, 0);
+            col[k] = 1;
+            q.applyQ(col);
+            for (out, col) |*o, c| o.* += c * c;
+        }
+        for (out) |*o| o.* = @sqrt(o.*);
+    }
+
     /// x（长度是变量数）= 最小范数解
     pub fn solve(s: MinNorm, b: []const f64, x: []f64) void {
         const q = s.qr;
@@ -178,6 +196,11 @@ test "列主元 QR：秩、Q R 还原、最小范数解" {
     for (jx, b) |p, q| try testing.expectApproxEqAbs(q, p, 1e-12);
     // 零空间方向 (2, -1, 1)
     try testing.expectApproxEqAbs(@as(f64, 0), 2 * x[0] - x[1] + x[2], 1e-12);
+    // 每个变量在零空间里的分量 = |(2, -1, 1)| 归一化后的各分量的绝对值
+    var fr: [3]f64 = undefined;
+    try ms.freedom(gpa, &fr);
+    try testing.expectApproxEqAbs(2 / @sqrt(6.0), fr[0], 1e-12);
+    try testing.expectApproxEqAbs(1 / @sqrt(6.0), fr[1], 1e-12);
     // 满秩方阵：Q R = A Π
     var a = try Matrix.init(gpa, 3, 3);
     defer a.deinit(gpa);
