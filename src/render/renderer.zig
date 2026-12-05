@@ -83,6 +83,8 @@ pub const Renderer = struct {
     dev: *gpu.Device,
     mesh_pipe: gpu.Pipeline,
     line_pipe: gpu.Pipeline,
+    /// 不做深度测试的线（Lines.on_top）
+    overlay_pipe: gpu.Pipeline,
     grid_pipe: gpu.Pipeline,
     /// 下标 + 1 是 MeshId；null 是空位
     meshes: std.ArrayList(?GpuMesh) = .empty,
@@ -113,6 +115,17 @@ pub const Renderer = struct {
             .topology = .line_list,
         });
         errdefer line_pipe.deinit(dev);
+        var overlay_pipe = try gpu.Pipeline.initGraphics(dev, .{
+            .name = "scene overlay lines",
+            .vertex = .{ .spirv = spirv, .entry = "lineVs" },
+            .fragment = .{ .spirv = spirv, .entry = "lineFs" },
+            .color_format = color_format,
+            .extra_color_formats = &extra,
+            .blend = .premultiplied_alpha,
+            .depth = .{ .format = depth_format, .write = false, .compare = .always },
+            .topology = .line_list,
+        });
+        errdefer overlay_pipe.deinit(dev);
         var grid_pipe = try gpu.Pipeline.initGraphics(dev, .{
             .name = "scene grid",
             .vertex = .{ .spirv = spirv, .entry = "gridVs" },
@@ -123,7 +136,7 @@ pub const Renderer = struct {
             .depth = .{ .format = depth_format, .write = false },
         });
         errdefer grid_pipe.deinit(dev);
-        return .{ .dev = dev, .mesh_pipe = mesh_pipe, .line_pipe = line_pipe, .grid_pipe = grid_pipe };
+        return .{ .dev = dev, .mesh_pipe = mesh_pipe, .line_pipe = line_pipe, .overlay_pipe = overlay_pipe, .grid_pipe = grid_pipe };
     }
 
     /// 销毁（调用方保证 GPU 已空闲）
@@ -137,6 +150,7 @@ pub const Renderer = struct {
         r.targets.deinit(dev.gpa);
         r.mesh_pipe.deinit(dev);
         r.line_pipe.deinit(dev);
+        r.overlay_pipe.deinit(dev);
         r.grid_pipe.deinit(dev);
         r.* = undefined;
     }
@@ -283,32 +297,40 @@ pub const Renderer = struct {
             f.draw(m.tri_count * 3, 1);
         }
 
-        if (s.lines.len > 0) {
-            f.bindPipeline(r.line_pipe);
-            for (s.lines) |l| {
-                if (l.points.len < 2) continue;
-                const n = l.points.len & ~@as(usize, 1);
-                const verts = r.dev.gpa.alloc([8]f32, n) catch return error.OutOfHostMemory;
-                defer r.dev.gpa.free(verts);
-                for (l.points[0..n], verts) |p, *v| v.* = .{ p[0], p[1], p[2], 1, l.color[0], l.color[1], l.color[2], l.color[3] };
-                const va = f.upload(verts);
-                const item_addr = f.upload(&[_]ItemData{std.mem.zeroInit(ItemData, .{ .info = .{ l.id, 0, 0, 0 } })});
-                if (va == 0 or item_addr == 0) return error.OutOfDeviceMemory;
-                f.pushConstants(Push{ .frame = frame_addr, .item = item_addr, .vertices = va });
-                f.draw(@intCast(n), 1);
-            }
-        }
-
+        try r.drawLines(f, frame_addr, s.lines, false);
         if (s.grid) {
             f.bindPipeline(r.grid_pipe);
             f.pushConstants(Push{ .frame = frame_addr, .item = 0 });
             f.draw(3, 1);
         }
+        // 画在最上面的辅助线最后画（网格也盖不住）
+        try r.drawLines(f, frame_addr, s.lines, true);
         f.endRendering();
         gpu.barrier(dev, cmd, t.color.handle, gpu.fullRange(&t.color), .color_attachment_optimal, .shader_read_only_optimal, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .fragment_shader = true }, .{ .shader_sampled_read = true });
         gpu.barrier(dev, cmd, t.ids.handle, gpu.fullRange(&t.ids), .color_attachment_optimal, .transfer_src_optimal, .{ .color_attachment_output = true }, .{ .color_attachment_write = true }, .{ .copy = true }, .{ .transfer_read = true });
         gpu.barrier(dev, cmd, t.depth.handle, gpu.fullRange(&t.depth), .depth_attachment_optimal, .transfer_src_optimal, .{ .late_fragment_tests = true }, .{ .depth_stencil_attachment_write = true }, .{ .copy = true }, .{ .transfer_read = true });
         t.rendered = true;
+    }
+
+    /// 画 on_top 等于 top 的那些线（深度测试的用边线管线，画在最上面的用叠加管线）
+    fn drawLines(r: *Renderer, f: *gpu.Frame, frame_addr: u64, lines: []const scene.Lines, top: bool) gpu.Error!void {
+        var bound = false;
+        for (lines) |l| {
+            if (l.on_top != top or l.points.len < 2) continue;
+            if (!bound) {
+                f.bindPipeline(if (top) r.overlay_pipe else r.line_pipe);
+                bound = true;
+            }
+            const n = l.points.len & ~@as(usize, 1);
+            const verts = r.dev.gpa.alloc([8]f32, n) catch return error.OutOfHostMemory;
+            defer r.dev.gpa.free(verts);
+            for (l.points[0..n], verts) |p, *v| v.* = .{ p[0], p[1], p[2], 1, l.color[0], l.color[1], l.color[2], l.color[3] };
+            const va = f.upload(verts);
+            const item_addr = f.upload(&[_]ItemData{std.mem.zeroInit(ItemData, .{ .info = .{ l.id, 0, 0, 0 } })});
+            if (va == 0 or item_addr == 0) return error.OutOfDeviceMemory;
+            f.pushConstants(Push{ .frame = frame_addr, .item = item_addr, .vertices = va });
+            f.draw(@intCast(n), 1);
+        }
     }
 
     /// view 上一次画出的图里 (x, y) 处的编号、子编号和世界坐标；空白处 null。拷一个像素回来、等显卡做完

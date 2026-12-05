@@ -45,6 +45,8 @@ pub const Lines = struct {
     points: []const [3]f32,
     color: [4]f32 = .{ 0.08, 0.08, 0.1, 1 },
     id: u32 = 0,
+    /// 画在最上面（不做深度测试）：支撑多边形、质心这类分析的辅助线，在实体里面也要看得见
+    on_top: bool = false,
 };
 
 pub const identity: [16]f32 = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };

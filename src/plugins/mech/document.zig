@@ -510,21 +510,26 @@ test "机械文档：示例 biped（两足按步态走两个周期）每帧解�
         std.log.warn("study: {s}", .{p});
         return error.TestUnexpectedResult;
     }
-    try testing.expectEqual(@as(usize, 121), s.frames.len);
+    try testing.expectEqual(@as(usize, 241), s.frames.len);
     // 有目标之后完全确定（每条腿 6 个自由度对 6 个目标约束）
     try testing.expectEqual(@as(usize, 0), s.dof);
     const last = s.frames[s.frames.len - 1];
-    // 两个周期、步幅 240：骨盆走了 480 mm
-    try testing.expectApproxEqAbs(@as(f64, 480), last.positions[0][0], 0.5);
+    // 两个周期、步幅 200、起步和收步各半步：两只脚各走了 300 mm、脚底中点并拢在 x = 340；收势后质心停在两脚中点的正上方
+    const com = last.balance.?.com;
+    // （规划假定骨盆和质心的水平偏差不变，腿的姿势变了偏差会差几毫米）
+    try testing.expectApproxEqAbs(@as(f64, 340), com[0], 5);
+    try testing.expectApproxEqAbs(@as(f64, 0), com[1], 5);
     // 最后两只脚都着地：脚的原点（踝）在 z = 60
     try testing.expectApproxEqAbs(@as(f64, 60), last.positions[3][2], 0.5);
     try testing.expectApproxEqAbs(@as(f64, 60), last.positions[6][2], 0.5);
-    // 关节力矩报告：骨盆只靠两个髋托着、高度不变，两个髋给大腿的竖直力加起来 = -骨盆重（120×260×100 mm 钢）
-    const pelvis_weight = 120.0 * 260 * 100 * 7.85e-6 * 9.81;
+    // 关节力矩报告：骨盆只靠两个髋托着、高度不变，两个髋给大腿的竖直力加起来 = -骨盆重（120×260×100 mm，密度 1.5e-5）
+    const pelvis_weight = 120.0 * 260 * 100 * 1.5e-5 * 9.81;
     for (s.frames) |f| try testing.expectApproxEqRel(-pelvis_weight, f.loads[0].force[2] + f.loads[3].force[2], 1e-3);
-    // 膝的电机力矩：单腳支撑时上半身的重量压在弯着的膝上，几十 N·m
-    std.debug.print("峰值：髋 {d:.1} N·m、膝 {d:.1} N·m、踝 {d:.1} N·m，髋的力 {d:.0} N\n", .{ s.peaks[0].moment, s.peaks[1].axial, s.peaks[2].moment, s.peaks[0].force });
+    // 膝的电机力矩：单脚支撑时上半身的重量压在弯着的膝上（量到峰值约 99 N·m）
     try testing.expect(s.peaks[1].axial > 10 and s.peaks[1].axial < 1000);
+    // 平衡：每帧都有支撑多边形；骨盆按 ZMP 规划后整段 ZMP 都在支撑多边形里（手写横摆时最小裕度 -99 mm）
+    for (s.frames) |f| try testing.expect(f.balance.?.support.len >= 3);
+    try testing.expect(s.min_margin.?.margin > 0);
 }
 
 test "机械文档：示例 gear_pair（两个渐开线齿轮啮合）建得出来，大齿轮按 -20/31 反向转" {

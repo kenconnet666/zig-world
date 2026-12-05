@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const kit = @import("kit");
 const assembly = @import("assembly.zig");
 const view3d = @import("view3d.zig");
+const render = @import("render");
 
 pub const Playback = struct {
     /// 当前时刻（s）
@@ -55,8 +56,36 @@ pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, doc: ?*const as
             wr.print(" · {s}（作用器）{d:.3} {s}", .{ if (ad) |x| x.joint else "?", e, unit }) catch {};
         }
         wr.print(" · 能量 {d:.3} J", .{f.energy}) catch {};
+        if (f.balance) |b| wr.print(" · ZMP 裕度 {d:.0} mm{s}", .{ b.margin, if (b.margin < 0) "（会翻倒）" else "" }) catch {};
     }
     _ = g.text(text.written(), .{ .size = .sm, .tone = .muted, .mono = true });
+}
+
+/// 时刻 t 的平衡叠加线（世界坐标，两两一段）：支撑多边形（裕度为正绿、负红）、ZMP 的十字、质心到地面的竖线（黄）
+pub fn balanceLines(a: Allocator, r: *const assembly.Result, t: f32, ground: f64) []const render.Lines {
+    const f = r.frameAt(t) orelse return &.{};
+    const b = f.balance orelse return &.{};
+    const z: f32 = @floatCast(ground + 0.5);
+    var out: std.ArrayList(render.Lines) = .empty;
+    var poly: std.ArrayList([3]f32) = .empty;
+    for (b.support, 0..) |p, i| {
+        const q = b.support[(i + 1) % b.support.len];
+        poly.appendSlice(a, &.{ .{ @floatCast(p[0]), @floatCast(p[1]), z }, .{ @floatCast(q[0]), @floatCast(q[1]), z } }) catch return &.{};
+    }
+    const ok = b.margin >= 0;
+    out.append(a, .{ .points = poly.items, .color = if (ok) .{ 0.3, 0.9, 0.4, 1 } else .{ 1, 0.3, 0.25, 1 }, .on_top = true }) catch return &.{};
+    var marks: std.ArrayList([3]f32) = .empty;
+    if (b.zmp) |p| {
+        const x: f32 = @floatCast(p[0]);
+        const y: f32 = @floatCast(p[1]);
+        const k: f32 = 15;
+        marks.appendSlice(a, &.{ .{ x - k, y, z }, .{ x + k, y, z }, .{ x, y - k, z }, .{ x, y + k, z } }) catch return &.{};
+    }
+    out.append(a, .{ .points = marks.items, .color = if (ok) .{ 0.3, 0.9, 0.4, 1 } else .{ 1, 0.3, 0.25, 1 }, .on_top = true }) catch return &.{};
+    const c = b.com;
+    const com_line = a.dupe([3]f32, &.{ .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]) }, .{ @floatCast(c[0]), @floatCast(c[1]), z } }) catch return &.{};
+    out.append(a, .{ .points = com_line, .color = .{ 1, 0.85, 0.2, 1 }, .on_top = true }) catch return &.{};
+    return out.items;
 }
 
 /// 时刻 t 各零件的实例（arena 分配）；没有帧时 null

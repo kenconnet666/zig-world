@@ -116,6 +116,16 @@ fn jointLoad(g: *kit.Gui, st: Study, i: usize) void {
 
 /// 关节力矩报告：每个关节整段的峰值（电机选型看沿轴力矩，球关节 / 万向节看力矩）
 fn report(g: *kit.Gui, d: Assembly, st: Study) void {
+    if (st.result.min_margin) |mm| {
+        g.separator(.{});
+        _ = g.heading(6, "平衡", .{});
+        const msg = g.fmt("最小稳定裕度 {d:.0} mm（t = {d:.2} s）：ZMP 离支撑多边形边界的距离。", .{ mm.margin, mm.t });
+        if (mm.margin < 0) {
+            var al = g.alert(.{ .tone = .warning, .variant = .surface, .title = "按这个步态会翻倒" });
+            defer al.end();
+            _ = g.text(g.fmt("{s}ZMP 跑到了支撑多边形外面：加大骨盆横摆（让质心移到支撑脚上）、放慢、加宽脚。", .{msg}), .{ .size = .sm });
+        } else _ = g.text(msg, .{ .size = .sm, .tone = .muted });
+    }
     const n = @min(d.joints.len, st.result.peaks.len);
     if (n == 0) return;
     g.separator(.{});

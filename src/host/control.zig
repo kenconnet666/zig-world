@@ -34,7 +34,7 @@ const tools_lines =
     \\{"name":"ide_clock","title":"界面时钟","description":"The UI clock that drives animations and transitions: pause it, step it by ms, set it to ms (UI time since the app started; get shows it), or run it again. Paused, nothing moves until stepped, so ide_screenshot shows an exact moment.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["pause","run","step","set","get"]},"ms":{"type":["number","null"]}},"required":["action"]}},
     \\{"name":"ide_click","title":"点界面","description":"Click a node through its accessibility action. target is #id from ide_tree or the node's name (exact first, then contains); role narrows it; nth picks among several.","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0}},"required":["target"]}},
     \\{"name":"ide_focus","title":"聚焦","description":"Move keyboard focus to a node (target as in ide_click).","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0}},"required":["target"]}},
-    \\{"name":"ide_set_value","title":"设值","description":"Replace the text of an input (target as in ide_click).","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0},"value":{"type":"string"}},"required":["target","value"]}},
+    \\{"name":"ide_set_value","title":"设值","description":"Replace the text of an input, or set the number of a slider / spin box (target as in ide_click).","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0},"value":{"type":"string"}},"required":["target","value"]}},
     \\{"name":"ide_expand","title":"展开 / 收起","description":"Expand or collapse a node that has an expanded state (target as in ide_click).","inputSchema":{"type":"object","properties":{"target":{"type":"string"},"role":{"type":["string","null"]},"nth":{"type":["integer","null"],"minimum":0},"open":{"type":"boolean"}},"required":["target","open"]}},
     \\{"name":"ide_type","title":"打字","description":"Type text into whatever has keyboard focus.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
     \\{"name":"ide_key","title":"按键","description":"Press keys or shortcuts, e.g. \"Ctrl+B\", \"Shift+F9\", \"Enter\", \"Escape\", \"Down\"; several separated by spaces are pressed in order.","inputSchema":{"type":"object","properties":{"keys":{"type":"string"}},"required":["keys"]}},
@@ -501,6 +501,12 @@ pub const Remote = struct {
         }
         if (eql(u8, tool, "ide_set_value")) {
             const value = str(args, "value") orelse return ctl.reply(req, "要给 value", true);
+            // 滑块这类范围控件认的是范围值（set_range），发文字它不理：原来报「设成了」、值却没变（实际碰到）
+            if (node.range != null) {
+                const x = std.fmt.parseFloat(f64, std.mem.trim(u8, value, " ")) catch return ctl.reply(req, a.print("{s} 是范围控件，value 要是数字", .{label}) catch "value 要是数字", true);
+                r.push(.{ .accessibility_action = .{ .target = id, .action = .{ .set_range = x } } });
+                return r.later(req, env, a.print("{s} 设成了 {d}", .{ label, x }) catch "好了");
+            }
             r.push(.{ .accessibility_action = .{ .target = id, .action = .{ .set_value = r.next_arena.allocator().dupe(u8, value) catch return } } });
             return r.later(req, env, a.print("{s} 设成了「{s}」", .{ label, value }) catch "好了");
         }

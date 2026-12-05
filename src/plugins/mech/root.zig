@@ -272,6 +272,8 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     if (d.sketch == null) if (study) |s| if (s.frames.len > 0) {
         playback.bar(g, &d.playback, s, if (parsed.assembly) |*asm_doc| asm_doc else null);
         d.view.instances = playback.instances(g.core.arena(), s, d.playback.t);
+        const ground = if (parsed.assembly) |x| x.study.ground orelse 0 else 0;
+        overlays.appendSlice(g.core.arena(), playback.balanceLines(g.core.arena(), s, d.playback.t, ground)) catch {};
     };
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });

@@ -190,8 +190,7 @@ pub const GaitDoc = struct {
     period: f64 = 1.2,
     duty: f64 = 0.6,
     cycles: usize = 2,
-    /// 骨盆横摆幅度（mm）、开始前站多久（s）
-    sway: f64 = 0,
+    /// 开始前站多久（s，把重心移到第一步的支撑脚上）；骨盆按 ZMP 规划，横摆和起步停步自己出来
     lead_in: f64 = 0,
 
     pub const FootDoc = struct {
@@ -204,7 +203,7 @@ pub const GaitDoc = struct {
         pub const docs = .{ .part = "脚的零件", .sole = "脚底的点（体坐标 mm）", .phase = "摆动开始的时刻（周期的比例）" };
     };
 
-    pub const docs = .{ .pelvis = "骨盆的零件", .pelvis_point = "骨盆上被拉着走的点（体坐标 mm）", .feet = "各只脚", .direction = "前进方向", .step_length = "一步的长度（mm）", .step_height = "抬脚高度（mm）", .period = "周期（s）", .duty = "着地占周期的比例", .cycles = "走几个周期", .sway = "骨盆横摆幅度（mm）", .lead_in = "开始前站多久（s）" };
+    pub const docs = .{ .pelvis = "骨盆的零件", .pelvis_point = "骨盆上被拉着走的点（体坐标 mm）", .feet = "各只脚", .direction = "前进方向", .step_length = "一步的长度（mm）", .step_height = "抬脚高度（mm）", .period = "周期（s）", .duty = "着地占周期的比例", .cycles = "走几个周期（之后收势半个周期）", .lead_in = "开始前站多久（s）：重心先移到第一步的支撑脚上" };
 };
 
 pub const Study = struct {
@@ -248,6 +247,17 @@ pub const Frame = struct {
     energy: f64,
     /// 文档里各关节传的力（N）和力矩（N·m）：逆动力学，见 jointReport
     loads: []const Load = &.{},
+    /// 平衡（有接触球的装配）：质心、ZMP、支撑多边形、稳定裕度
+    balance: ?Balance = null,
+};
+
+/// 一帧的平衡（mm）：ZMP 离支撑多边形边界的距离是裕度，外面是负的（会绕边翻倒）
+pub const Balance = struct {
+    com: [3]f64,
+    zmp: ?[2]f64,
+    /// 着地点的凸包（逆时针）
+    support: []const [2]f64,
+    margin: f64,
 };
 
 pub const Load = mb.inverse.Load;
@@ -262,6 +272,8 @@ pub const Result = struct {
     frames: []const Frame,
     /// 文档里各关节的载荷峰值（关节力矩报告）
     peaks: []const Peak = &.{},
+    /// 整段里最小的稳定裕度（mm）和那一刻；没有接触球时 null
+    min_margin: ?struct { margin: f64, t: f64 } = null,
     /// 有驱动时的自由度（0 是运动完全确定）和机构本身的自由度（不算驱动）
     dof: usize = 0,
     mobility: usize = 0,
@@ -445,8 +457,11 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             .period = gd.period,
             .duty = gd.duty,
             .cycles = gd.cycles,
-            .sway = gd.sway,
             .lead_in = gd.lead_in,
+            // 骨盆按质心的 ZMP 规划走：装配好时的质心和它离地面的高度（mm、mm/s²）
+            .com_start = mb.balance.centerOfMass(s.bodies.items),
+            .com_height = mb.balance.centerOfMass(s.bodies.items)[2] - (d.study.ground orelse 0),
+            .gravity = -d.study.gravity[2],
         });
         try s.targets.appendSlice(gpa, targets);
     }
@@ -534,6 +549,22 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, out);
 }
 
+/// 这一帧的平衡：着地的接触点（离地不到 1 mm）的凸包、ZMP、裕度
+fn balanceOf(a: Allocator, s: *const mb.System, accel: []const mb.inverse.Accel, gz: f64) !Balance {
+    const bal = mb.balance;
+    var pts: std.ArrayList(bal.Point) = .empty;
+    for (s.contacts.items) |ct| {
+        const b = s.bodies.items[ct.body];
+        const c = b.p + pose.rotate(b.q, ct.local);
+        if (c[2] - ct.radius - gz < 1) try pts.append(a, .{ c[0], c[1] });
+    }
+    const buf = try a.alloc(bal.Point, pts.items.len + 1);
+    const hull = bal.convexHull(pts.items, buf);
+    const com = bal.centerOfMass(s.bodies.items);
+    const z = bal.zmp(s.bodies.items, accel, s.gravity, gz);
+    return .{ .com = com, .zmp = z, .support = hull, .margin = if (z) |p| bal.margin(p, hull) else -std.math.inf(f64) };
+}
+
 /// 关节力矩报告（逆动力学）：按记录的帧做差分得到各刚体的速度、加速度，接触球离地不到 1 mm 的刚体当支撑（焊在地面上），
 /// 每帧解一次各关节的力和力矩，记进帧里，再取整段的峰值。动力学算例也一样（记录间隔里的冲击被抹平）
 fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartInfo, frames: []Frame, joint_base: usize, lock: []const bool, out: *Result) !void {
@@ -579,6 +610,11 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
             if ((b.p + pose.rotate(b.q, ct.local))[2] - ct.radius - gz < 1) {
                 if (std.mem.findScalar(u32, support.items, ct.body) == null) try support.append(a, ct.body);
             }
+        }
+        if (s.contacts.items.len > 0) {
+            const b = try balanceOf(a, s, accel, gz);
+            fr.balance = b;
+            if (out.min_margin == null or b.margin < out.min_margin.?.margin) out.min_margin = .{ .margin = b.margin, .t = fr.t };
         }
         var res = try mb.inverse.jointLoads(gpa, s, fr.t, accel, .{ .lock = lock, .support = support.items });
         defer res.deinit(gpa);
