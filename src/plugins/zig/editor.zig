@@ -9,6 +9,7 @@ const ide = @import("ide");
 const lsp = @import("lsp");
 const text_mod = @import("text.zig");
 const plugin = @import("root.zig");
+const run_mod = @import("run.zig");
 const CE = kit.code_editor;
 
 pub const Doc = struct {
@@ -39,9 +40,14 @@ pub const Doc = struct {
     sem_pending: bool = false,
     /// 外面换的整篇内容（replace）：下一次画时交给编辑器
     pending: ?[]u8 = null,
+    /// 行号栏的运行标记（顶层的 test 和 main）：文字变了再扫（在自己的 arena 里）
+    targets_arena: std.heap.ArenaAllocator,
+    targets: []const run_mod.Target = &.{},
+    targets_version: ?u64 = null,
 
     fn deinit(d: *Doc, gpa: std.mem.Allocator) void {
         if (d.pending) |p| gpa.free(p);
+        d.targets_arena.deinit();
         d.text.deinit(gpa);
         d.sem_tokens.deinit(gpa);
         d.hover_text.deinit(gpa);
@@ -62,7 +68,7 @@ pub fn open(ctx: *anyopaque, gpa: std.mem.Allocator, path: []const u8, bytes: []
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const rel = try text_mod.relativize(arena.allocator(), s.root, path);
-    d.* = .{ .state = s, .path = try gpa.dupe(u8, rel), .lang = langOf(path), .cmp_arena = .init(gpa) };
+    d.* = .{ .state = s, .path = try gpa.dupe(u8, rel), .lang = langOf(path), .cmp_arena = .init(gpa), .targets_arena = .init(gpa) };
     errdefer d.deinit(gpa);
     try d.text.appendSlice(gpa, bytes);
     try s.docs.put(gpa, d.path, d);
@@ -125,12 +131,21 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         diags = out;
     }
     const hover: ?CE.Hover = if (d.hover_text.items.len > 0 or d.hover_doc.items.len > 0) .{ .at = d.hover_at, .text = d.hover_text.items, .doc = d.hover_doc.items, .pinned = d.quick_doc != null } else null;
+    // 行号栏：断点、程序停在的行，加上 .zig 文件里顶层的 test / main 的运行标记
+    if (d.targets_version != d.version) {
+        _ = d.targets_arena.reset(.retain_capacity);
+        d.targets = if (std.mem.endsWith(u8, d.path, ".zig")) run_mod.targets(d.targets_arena.allocator(), d.text.items) else &.{};
+        d.targets_version = d.version;
+    }
+    var markers: std.ArrayList(CE.Marker) = .empty;
+    markers.appendSlice(a, s.markersFor(a, d.path)) catch @panic("OOM");
+    for (d.targets) |t| markers.append(a, .{ .line = t.line, .kind = .run }) catch @panic("OOM");
     const r = g.codeEditor(doc.title, &d.text, .{
         .lang = d.lang,
         .fill = true,
         .diagnostics = diags,
         .hover = hover,
-        .markers = s.markersFor(a, d.path),
+        .markers = markers.items,
         .completion = if (s.client != null) .{ .ptr = d, .source = completionSource } else null,
         // 文字变了、新的还没回来时先显示词法的
         .tokens = if (d.sem_version == d.version) d.sem_tokens.items else null,
@@ -172,6 +187,10 @@ pub fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         s.ask(.semantic, d.path, 0, d.text.items);
     }
     if (r.gutter_clicked) |line| s.toggleBreakpoint(d.path, line);
+    if (r.run_clicked) |rc| for (d.targets) |t| if (t.line == rc.line) {
+        s.run.runTarget(s, d.path, t, rc.debug);
+        break;
+    };
     s.renameDialog(g, d);
 }
 

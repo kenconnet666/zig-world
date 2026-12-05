@@ -283,9 +283,10 @@ pub const Input = struct {
     pub const Assign = struct { target: u64 = 0, text: []const u8 = "" };
 };
 
-/// 快捷键：key 是大写字母、数字、空格（ASCII），或 0x80 起的功能键（`Hotkey.f(n)`、`delete`、`insert`）；0 是没有。
-/// 宿主交来的（Input.hotkeys）：带 Ctrl / Alt 的字母、数字、空格，以及任何修饰下的 F1～F24、Delete、Insert（不带修饰的字母是打字，不进来）。
-/// 字母、数字按物理键位（和键盘布局无关）。写法和显示同 vue-tsx-pro 的 hotkeys（Windows 上 Mod 就是 Ctrl）：
+/// 快捷键：key 是大写字母、数字、空格、主键盘的符号键（`/ \ - = , . ; ' ` [ ]`，美式布局不按 Shift 的字符），
+/// 或 0x80 起的功能键（`Hotkey.f(n)`、`delete`、`insert`）；0 是没有。
+/// 宿主交来的（Input.hotkeys）：带 Ctrl / Alt 的字母、数字、空格、符号键，以及任何修饰下的 F1～F24、Delete、Insert（不带修饰的字母是打字，不进来）。
+/// 字母、数字、符号按物理键位（和键盘布局无关，Ctrl+Shift+[ 的键是 '['）。写法和显示同 vue-tsx-pro 的 hotkeys（Windows 上 Mod 就是 Ctrl）：
 ///
 ///   const save = ui.Hotkey.parse("Ctrl+S");            // 写错编译期报错；配置文件里的用 tryParse
 ///   g.core.fmt("{f}", .{save})                         // "Ctrl+S"（菜单、Kbd 显示用）
@@ -302,6 +303,8 @@ pub const Hotkey = struct {
     }
     pub const delete: u8 = 0x98;
     pub const insert: u8 = 0x99;
+    /// 能当快捷键的符号键（`+` 不在里面：它是连接符，主键盘上的 + 写 `=`）
+    pub const symbol_keys = "/\\-=,.;'`[]";
 
     pub fn eql(a: Hotkey, b: Hotkey) bool {
         return a.key == b.key and a.ctrl == b.ctrl and a.shift == b.shift and a.alt == b.alt;
@@ -334,7 +337,8 @@ pub const Hotkey = struct {
         if (name.len == 0) return null;
         if (name.len == 1) {
             const c = std.ascii.toUpper(name[0]);
-            return if (std.ascii.isAlphanumeric(c)) c else null;
+            if (std.ascii.isAlphanumeric(c)) return c;
+            return if (std.mem.findScalar(u8, symbol_keys, c) != null) c else null;
         }
         if (std.ascii.eqlIgnoreCase(name, "space")) return ' ';
         if (std.ascii.eqlIgnoreCase(name, "delete") or std.ascii.eqlIgnoreCase(name, "del")) return delete;
@@ -377,6 +381,9 @@ test "快捷键：解析修饰键和功能键、不认识的是 null、显示文
     try t.expectEqual(Hotkey{ .key = Hotkey.f(5) }, Hotkey.parse("F5"));
     try t.expectEqual(Hotkey{ .key = Hotkey.delete, .ctrl = true }, Hotkey.parse("ctrl + delete"));
     try t.expectEqual(Hotkey{ .key = ' ', .ctrl = true }, Hotkey.parse("Ctrl+Space"));
+    try t.expectEqual(Hotkey{ .key = '/', .ctrl = true }, Hotkey.parse("Ctrl+/"));
+    try t.expectEqual(Hotkey{ .key = '[', .ctrl = true, .shift = true }, Hotkey.parse("Ctrl+Shift+["));
+    try t.expect(Hotkey.tryParse("Ctrl+!") == null);
     try t.expect(Hotkey.tryParse("Ctrl+Ctrl+K") == null);
     try t.expect(Hotkey.tryParse("Hyper+K") == null);
     try t.expect(Hotkey.tryParse("F25") == null);

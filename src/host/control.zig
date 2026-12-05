@@ -481,6 +481,12 @@ pub fn parseKey(spec: []const u8) ?struct { key: platform.Key, mods: platform.Mo
             var b: [8]u8 = undefined;
             key = std.meta.stringToEnum(platform.Key, std.mem.print(&b, "digit{c}", .{lower[0]}) catch return null);
         }
+        // 符号键直接写字符："Ctrl+/"、"Ctrl+Shift+["
+        const Sym = struct { u8, platform.Key };
+        const syms = [_]Sym{ .{ '/', .slash }, .{ '\\', .backslash }, .{ '-', .minus }, .{ '=', .equal }, .{ ',', .comma }, .{ '.', .period }, .{ ';', .semicolon }, .{ '\'', .quote }, .{ '`', .backquote }, .{ '[', .bracket_left }, .{ ']', .bracket_right } };
+        if (key == null and lower.len == 1) for (syms) |sy| if (sy[0] == lower[0]) {
+            key = sy[1];
+        };
         if (key == null) key = std.meta.stringToEnum(platform.Key, lower);
     }
     return .{ .key = key orelse return null, .mods = mods };
@@ -502,6 +508,8 @@ test "控制端口：按键的写法" {
     try t.expectEqual(platform.Key.arrow_down, parseKey("Down").?.key);
     try t.expectEqual(platform.Key.digit7, parseKey("Alt+7").?.key);
     try t.expectEqual(platform.Key.b, parseKey("ctrl+b").?.key);
+    try t.expectEqual(platform.Key.slash, parseKey("Ctrl+/").?.key);
+    try t.expectEqual(platform.Key.bracket_left, parseKey("Ctrl+Shift+[").?.key);
     try t.expect(parseKey("Hyper+X") == null);
     try t.expect(parseKey("Nope") == null);
 }

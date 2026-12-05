@@ -84,6 +84,20 @@ tools/ide  IDE 程序：编译期插件列表 + 启动时加载的 DLL 插件
 - [x] `rpc`（子进程 + Content-Length 分帧）、`lsp`（Client + kernel 插件 Servers），接本机 ZLS 的测试通过。
 - [x] CodeEditor 的 diagnostics / hover / definition_at / markers / gutter_clicked / fill。
 - [x] Zig 插件：诊断、补全、悬停、跳转、大纲、引用、改名、格式化、断点标记、构建面板（zig build + 编译错误跳转）。
+- [x] 对照 ZigBrains（`C:\code\refs\ZigBrains`，用户 2026-12-04 给的参考）补的：
+  - 行号栏的运行标记：顶层的 `test` 和 `pub fn main` 旁边绿色 ▶，点了选运行 / 调试（run.zig）。步骤按构建图找
+    （`zig_toolchain.build_graph`：经 Zig 0.17 的构建系统协议 `zig build --listen=-` 拿配置文件，用 std.Build.Configuration 读，同 ZLS 的 bsp.zig）：
+    测试归到根源文件目录包含它、目录最深的测试步骤，项目有 `-Dtest-filter` 时只跑那一个；main 归到 exe 的根源文件就是它的运行步骤。
+    自己定的：找到就把选中的运行配置换成它（同 IDEA 从标记建临时配置），重新运行、调试都跟着；找不到时同 ZigBrains 直接 `zig test / zig run <文件>`。
+    ZigBrains 自己的构建步骤映射还是 TODO（它只会 `zig test <文件>`，文件用到 build.zig 的模块时编不过）。构建图启动时读一次，
+    build.zig 改了要重启 IDE（以后跟文件监视一起做）。
+  - 编辑辅助（kit code_editor）：Ctrl+/ 行注释、Ctrl+- / Ctrl+= 折叠、Enter 的括号缩进和 Zig `\\` 多行字符串续行；
+    快捷键表加了主键盘的符号键（`/ \ - = , . ; ' \` [ ]`，按物理键位）。
+  - 问题来源：`Registry.addProblems`，Zig 插件把 ZLS 的诊断登记上（agent 的 ide_diagnostics 用）。
+  - 没跟的：ZLS / 工具链下载和设置页（只做这台机器）、direnv、新建项目向导、字符串里的语言注入。以后可以做：
+    项目树里的标准库和 build.zig.zon 依赖（External Libraries）、输出里的 `路径:行:列` 变链接、字符串引号 / 多行互换的意图动作。
+- [x] 项目树（tools/ide/explorer.zig）换成组件库的树：展开箭头、缩进参考线（kit.tree 的 guides，用户 2026-12-04 要求）、
+  带颜色的文件类型图标、键盘导航；点一下选中，双击或 Enter 打开（同 IDEA）。
 - [x] 调试（自己定的做法，照 mat 的 src/debug 踩过的坑）：
   - 传输走 TCP：`codelldb.exe --port N`（Windows 上被调试的程序继承 CodeLLDB 的标准输出，走 stdio 会和 DAP 混在一起）；
     `rpc.Transport.spawnTcp`（同样的 Content-Length 分帧），适配器的标准输出就是程序的输出（进调试控制台）。

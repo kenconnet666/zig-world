@@ -3,9 +3,24 @@ const std = @import("std");
 const platform = @import("platform");
 const ui = @import("ui");
 
-/// 快捷键的键：字母、数字换成大写 ASCII（按物理位置，和键盘布局无关），空格是 ' '（Ctrl+空格：代码编辑器的补全）
+/// 快捷键的键：字母、数字换成大写 ASCII（按物理位置，和键盘布局无关），空格是 ' '（Ctrl+空格：代码编辑器的补全），
+/// 主键盘的符号键是美式布局不按 Shift 时的字符（Ctrl+/ 注释、Ctrl+- 折叠、Ctrl+Shift+[ ……）
 pub fn hotkeyChar(k: platform.Key) ?u8 {
-    if (k == .space) return ' ';
+    switch (k) {
+        .space => return ' ',
+        .slash => return '/',
+        .backslash => return '\\',
+        .minus => return '-',
+        .equal => return '=',
+        .comma => return ',',
+        .period => return '.',
+        .semicolon => return ';',
+        .quote => return '\'',
+        .backquote => return '`',
+        .bracket_left => return '[',
+        .bracket_right => return ']',
+        else => {},
+    }
     const i = @backingInt(k);
     if (i >= @backingInt(platform.Key.a) and i <= @backingInt(platform.Key.z)) return 'A' + @as(u8, i - @backingInt(platform.Key.a));
     if (i >= @backingInt(platform.Key.digit0) and i <= @backingInt(platform.Key.digit9)) return '0' + @as(u8, i - @backingInt(platform.Key.digit0));

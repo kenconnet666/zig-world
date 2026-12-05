@@ -6,6 +6,7 @@
 //!       pub fn label(e: *const Entry) []const u8 { return e.name; }
 //!       pub fn children(e: *const Entry) ?[]const Entry { return e.children; }
 //!       pub fn icon(e: *const Entry, expanded: bool) ?*const ui.Vector { ... }       // 可选
+//!       pub fn iconColor(e: *const Entry) ?ui.Color { ... }  // 可选：图标的颜色（文件类型图标），不写跟文字色
 //!       pub fn hasChildren(e: *const Entry) bool { ... }    // 可选：子节点还没取回来也能展开（按需加载）
 //!       pub fn disabled(e: *const Entry) bool { ... }       // 可选：能经过、展开，不能选中
 //!       pub fn canDrop(e: *const Entry, to: kit.TreeMoveTarget) bool { ... }   // 可选：移动时能不能放到这里
@@ -33,6 +34,7 @@
 //!   移到哪个节点下的第几位（按移走之后的同级算），调用方改数据；读屏念“X 移到 Y 下第 N 位”。
 //! 外观同对面：行是列表行（悬停浅底、选中品牌色浅底和文字、有焦点时当前项浅底、不可用变淡），上下各留 1px；
 //! 每层缩进 1.25em；箭头 1.5em 见方、次要色、展开时转 90°；勾选框同 Checkbox。
+//! guides：缩进参考线（同 IDEA 的项目树），每一层上级的展开箭头正下方一条 1px 的竖线，贯穿它的子孙各行。
 //!
 //! 和 vue-tsx-pro 的不同：取数据的函数放在一个编译期的命名空间里；自定义内容是迭代器里的行作用域（不是 renderItem）；
 //! 按需加载是报告要加载的节点（`t.load`），调用方取回后放进数据，不是返回 Promise；点击、展开在下一帧生效。
@@ -67,6 +69,8 @@ pub const Part = enum {
     label_text,
     /// 拖动时放在一项前面 / 后面的落点线
     drop_line,
+    /// 缩进参考线（guides）：一层上级一条竖线，贯穿整行
+    guide,
     /// 移动后给读屏念的话（看不见）
     announce,
     pub const component = "tree";
@@ -102,6 +106,8 @@ pub const Own = struct {
     empty_text: ?[]const u8 = null,
     /// 能拖动节点（或按 Alt + 方向键）改变层级和顺序：这一帧的移动在 t.moved，调用方改数据
     reorderable: ?bool = null,
+    /// 缩进参考线（同 IDEA 的项目树）
+    guides: ?bool = null,
 };
 
 pub const docs = .{
@@ -114,6 +120,7 @@ pub const docs = .{
     .loading = "整棵树还没取回来：显示几行骨架",
     .empty_text = "没有节点时的说明；默认“暂无数据”（过滤时“没有匹配的节点”）",
     .reorderable = "能拖动节点（或 Alt + 方向键）改变层级与顺序；松手那一帧 t.moved 报告移到哪个节点下的第几位，调用方改数据；取数据的命名空间里的 canDrop 可以拒绝某些落点",
+    .guides = "缩进参考线（同 IDEA 的项目树）：每一层上级的展开箭头正下方一条 1px 的竖线，贯穿它的子孙各行",
 };
 
 pub const managed = .{ .root = .{ .a11y = .{ .role, .label } } };
@@ -143,6 +150,14 @@ pub const recipe: ui.Recipe(Part, Look) = .{
             .raw = .{ .min_height_px = 24 },
         },
         .indent = .{ .layout = .{ .shrink = .off } },
+        // 缩进参考线：行里绝对定位、整行高（连上下 1px 的内边距，行与行之间不断），横向位置画的时候算
+        .guide = .{
+            .layout = .{ .position = .absolute },
+            .look = .{ .background = .border },
+            .input = .{ .passthrough = .on },
+            .a11y = .{ .hidden = .on },
+            .raw = .{ .left_pct = 0, .top_pct = 0, .width_px = 1, .height_pct = 100 },
+        },
         .toggle = .{ .layout = .{ .direction = .row, .align_items = .center, .justify = .center, .shrink = .off }, .look = .{ .foreground = .text_muted }, .raw = .{ .width_em = 1.5, .height_em = 1.5 } },
         .toggle_icon = icon_box,
         // 同 Checkbox 的方框：1.125em、圆角 sm、描边；勾上时品牌色实底
@@ -301,6 +316,7 @@ pub fn Tree(comptime T: type, comptime A: type) type {
     return struct {
         const Self = @This();
         const has_icon = @hasDecl(A, "icon");
+        const has_icon_color = @hasDecl(A, "iconColor");
         const has_lazy = @hasDecl(A, "hasChildren");
         const has_disabled = @hasDecl(A, "disabled");
         const has_can_drop = @hasDecl(A, "canDrop");
@@ -714,6 +730,16 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                     r.item.leafWith(.drop_line, "", &line);
                 };
                 r.item.close();
+                // 缩进参考线：每一层上级的展开箭头正下方。横向位置都是 em（间距档位 xs 是 0.25em）：
+                // 项的起始内边距 xs + 上级的缩进 + 缩进和箭头之间的间距 xs（有缩进时）+ 箭头格子的一半
+                if (r.s.m.guides orelse false) {
+                    const indent = r.s.m.indent orelse 1.25;
+                    for (0..r.depth) |lvl| {
+                        const d: f32 = @floatFromInt(lvl);
+                        _ = r.s.g.core.key(0x6D1D_E000 + lvl);
+                        r.row.leafWith(.guide, "", &.{ .raw = .{ .margin_left_em = 0.25 + d * indent + @as(f32, if (lvl > 0) 0.25 else 0) + 0.75 } });
+                    }
+                }
                 r.row.close();
             }
         };
@@ -812,7 +838,10 @@ pub fn Tree(comptime T: type, comptime A: type) type {
                 check_id = cb.id();
                 cb.close();
             }
-            if (has_icon) if (A.icon(r.node, r.expanded)) |v| item.vectorLeaf(.icon, v, null);
+            if (has_icon) if (A.icon(r.node, r.expanded)) |v| {
+                const color: ?ui.Color = if (has_icon_color) A.iconColor(r.node) else null;
+                item.vectorLeaf(.icon, v, if (color) |c| &.{ .look = .{ .foreground = c } } else null);
+            };
             const label = item.childWith(.label, "", if (r.matched) &.{ .text = .{ .weight = .semibold } } else null);
 
             // 上一帧的点击（节点的 id 按 key 算，滚动、增删都不变）
@@ -1044,6 +1073,27 @@ const sample = [_]Node{
     .{ .name = "east", .children = &.{ .{ .name = "sh" }, .{ .name = "zj", .children = &.{ .{ .name = "hz" }, .{ .name = "nb" } } } } },
     .{ .name = "south", .children = &.{.{ .name = "gz" }} },
 };
+
+test "树：缩进参考线每层上级一条，在上级的展开箭头正下方，贯穿整行" {
+    var g = kit.testGui();
+    defer g.deinit();
+    const testing = std.testing;
+    var d: TestData = .{ .o = .{ .guides = true } };
+    defer d.state.deinit(testing.allocator);
+    d.state.expanded.put(testing.allocator, "east");
+    d.state.expanded.put(testing.allocator, "zj");
+    var h = ui.Harness(Gui, *TestData).init(&g, &d, TestData.build, .{ .width = 400, .height = 400 });
+    for (0..2) |_| try h.frame();
+    // east、sh、zj、hz、nb、south：第 1 层的 sh、zj 各 1 条，第 2 层的 hz、nb 各 2 条
+    try testing.expectEqual(@as(usize, 6), h.count(.{ .component = "tree", .part = "guide" }));
+    const guides = try h.all(.{ .component = "tree", .part = "guide" });
+    const toggles = try h.all(.{ .component = "tree", .part = "toggle" });
+    const rows = try h.all(.{ .component = "tree", .part = "row" });
+    // 第一条（sh 行）在 east 的箭头中间、和行一样高；第二层的那条在 zj 的箭头中间
+    try testing.expectApproxEqAbs(toggles[0].box.x + toggles[0].box.w / 2, guides[0].box.x, 1);
+    try testing.expectApproxEqAbs(rows[1].box.h, guides[0].box.h, 0.5);
+    try testing.expectApproxEqAbs(toggles[2].box.x + toggles[2].box.w / 2, guides[3].box.x, 1);
+}
 
 const TestData = struct {
     items: []const Node = &sample,

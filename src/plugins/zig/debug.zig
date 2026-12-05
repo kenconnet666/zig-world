@@ -64,8 +64,12 @@ pub const Debug = struct {
         d.log.clearRetainingCapacity();
         d.console_lines.reset();
         d.tab = .console;
-        d.note(s, "zig build {s} --verbose，取编译命令……", .{config.build});
-        d.build = debug_build.Build.start(s.gpa, s.zig, s.root, config.build, &.{}, s.wake) catch |e| blk: {
+        var tmp: std.heap.ArenaAllocator = .init(s.gpa);
+        defer tmp.deinit();
+        // 运行标记带来的参数（-Dtest-filter=…）：编出来的测试程序只跑那一个
+        const extra = s.run.buildArgs(tmp.allocator());
+        d.note(s, "zig build {s}{s}{s} --verbose，取编译命令……", .{ config.build, if (extra.len > 0) " " else "", if (extra.len > 0) extra[0] else "" });
+        d.build = debug_build.Build.start(s.gpa, s.zig, s.root, config.build, extra, s.wake) catch |e| blk: {
             d.note(s, "起不了 zig：{t}", .{e});
             break :blk null;
         };
