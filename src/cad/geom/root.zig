@@ -28,6 +28,7 @@ pub const Homotopy = swept.Homotopy;
 pub const surface_curve = @import("surface_curve.zig");
 pub const PCurve = surface_curve.PCurve;
 pub const IntersectionCurve = surface_curve.IntersectionCurve;
+pub const fillet_surface = @import("fillet_surface.zig");
 pub const geometry = @import("geometry.zig");
 /// 建模用的曲线 / 曲面联合
 pub const Curve = geometry.Curve;
@@ -49,5 +50,6 @@ test {
     _ = processor;
     _ = swept;
     _ = surface_curve;
+    _ = fillet_surface;
     _ = geometry;
 }

@@ -1,6 +1,6 @@
 //! 建模用的曲线 / 曲面联合：拓扑的边和面存的就是它们（truck-modeling 的 `Curve` / `Surface`）。
-//! - `Curve`：直线段 / B 样条 / NURBS / 两曲面交线（布尔产生，堆上，里面又有曲线和曲面）；
-//! - `Surface`：平面 / B 样条 / NURBS / 旋转体（带变换）。
+//! - `Curve`：直线段 / B 样条 / NURBS / 两曲面交线（布尔产生，堆上，里面又有曲线和曲面）/ 曲面上的参数曲线（倒圆角的接触线，堆上）；
+//! - `Surface`：平面 / B 样条 / NURBS / 旋转体（带变换）/ 近似倒圆角面（堆上）。
 //! 方法用 `inline else` 分派到各种类（没有虚调用）；变换只有仿射的 `Mat3x4d`。
 //!
 //! 移植自 truck 94a2088 truck-modeling/src/{geometry,geom_impls}.rs（Apache-2.0）。
@@ -30,6 +30,10 @@ pub const NurbsSurf = nurbs.NurbsSurface(Vec4);
 /// 两曲面交线：引导曲线和两个曲面都是联合类型
 pub const Intersection = surface_curve.IntersectionCurve(Curve, Surface, Surface);
 pub const RevolvedSurf = Processor(Revolved(Curve));
+/// 曲面上的参数曲线（二维 B 样条复合曲面）
+pub const PCurveS = surface_curve.PCurve(BSplineCurve(@Vector(2, f64)), Surface);
+/// 近似的滚球倒圆角面
+pub const Fillet = @import("fillet_surface.zig").ApproxFillet(Surface);
 
 /// 仿射变换控制点（普通点）
 pub const PointMap = struct {
@@ -56,6 +60,7 @@ pub const Curve = union(enum) {
     /// 折线：只在布尔的中间过程里当交线的引导曲线，结果里会拟合成 B 样条
     polyline: Polyline,
     intersection: *Intersection,
+    pcurve: *PCurveS,
 
     pub fn deinit(c: *Curve, gpa: Allocator) void {
         switch (c.*) {
@@ -63,12 +68,23 @@ pub const Curve = union(enum) {
             .polyline => |*p| p.deinit(gpa),
             .bspline => |*b| b.deinit(gpa),
             .nurbs => |*n| n.deinit(gpa),
-            .intersection => |i| {
+            inline .intersection, .pcurve => |i| {
                 i.deinit(gpa);
                 gpa.destroy(i);
             },
         }
         c.* = undefined;
+    }
+
+    /// 二维 B 样条在曲面上的参数曲线（接管 curve，曲面拷一份）
+    pub fn onSurface(gpa: Allocator, curve: BSplineCurve(@Vector(2, f64)), surface: *const Surface) Allocator.Error!Curve {
+        var c = curve;
+        errdefer c.deinit(gpa);
+        var s = try surface.clone(gpa);
+        errdefer s.deinit(gpa);
+        const p = try gpa.create(PCurveS);
+        p.* = .init(c, s);
+        return .{ .pcurve = p };
     }
 
     pub fn clone(c: *const Curve, gpa: Allocator) Allocator.Error!Curve {
@@ -77,11 +93,11 @@ pub const Curve = union(enum) {
             .bspline => |*b| .{ .bspline = try b.clone(gpa) },
             .nurbs => |*n| .{ .nurbs = try n.clone(gpa) },
             .polyline => |*p| .{ .polyline = try p.clone(gpa) },
-            .intersection => |i| blk: {
-                const p = try gpa.create(Intersection);
+            inline .intersection, .pcurve => |i, tag| blk: {
+                const p = try gpa.create(@TypeOf(i.*));
                 errdefer gpa.destroy(p);
                 p.* = try i.clone(gpa);
-                break :blk .{ .intersection = p };
+                break :blk @unionInit(Curve, @tagName(tag), p);
             },
         };
     }
@@ -120,7 +136,7 @@ pub const Curve = union(enum) {
 
     pub fn invert(c: *Curve) void {
         switch (c.*) {
-            .intersection => |i| i.invert(),
+            inline .intersection, .pcurve => |i| i.invert(),
             inline else => |*x| x.invert(),
         }
     }
@@ -132,11 +148,11 @@ pub const Curve = union(enum) {
             .bspline => |*b| .{ .bspline = try b.cut(gpa, t) },
             .nurbs => |*n| .{ .nurbs = try n.cut(gpa, t) },
             .polyline => |*p| .{ .polyline = try p.cut(gpa, t) },
-            .intersection => |i| blk: {
-                const p = try gpa.create(Intersection);
+            inline .intersection, .pcurve => |i, tag| blk: {
+                const p = try gpa.create(@TypeOf(i.*));
                 errdefer gpa.destroy(p);
                 p.* = try i.cut(gpa, t);
-                break :blk .{ .intersection = p };
+                break :blk @unionInit(Curve, @tagName(tag), p);
             },
         };
     }
@@ -154,6 +170,8 @@ pub const Curve = union(enum) {
                 i.leader.transformBy(m);
                 i.transformHints(m);
             },
+            // 参数域里的曲线不动，曲面跟着变
+            .pcurve => |p| p.surface.transformBy(m),
         }
     }
 
@@ -188,7 +206,7 @@ pub const Curve = union(enum) {
             .line => |l| BSplineCurve(Vec4).fromSlices(gpa, &.{ 0, 0, 1, 1 }, &.{ base.fromPoint(l.p0, 1), base.fromPoint(l.p1, 1) }),
             .bspline => |*b| (try Nurbs.fromBSpline(gpa, b)).bsp,
             .nurbs => |*n| try n.bsp.clone(gpa),
-            .polyline, .intersection => error.Unsupported,
+            .polyline, .intersection, .pcurve => error.Unsupported,
         };
     }
 };
@@ -208,10 +226,15 @@ pub const Surface = union(enum) {
     bspline: BSplineSurf,
     nurbs: NurbsSurf,
     revolved: RevolvedSurf,
+    fillet: *Fillet,
 
     pub fn deinit(s: *Surface, gpa: Allocator) void {
         switch (s.*) {
             .plane => {},
+            .fillet => |f| {
+                f.deinit(gpa);
+                gpa.destroy(f);
+            },
             inline else => |*x| x.deinit(gpa),
         }
         s.* = undefined;
@@ -220,63 +243,75 @@ pub const Surface = union(enum) {
     pub fn clone(s: *const Surface, gpa: Allocator) Allocator.Error!Surface {
         return switch (s.*) {
             .plane => s.*,
+            .fillet => |f| blk: {
+                const p = try gpa.create(Fillet);
+                errdefer gpa.destroy(p);
+                p.* = try f.clone(gpa);
+                break :blk .{ .fillet = p };
+            },
             inline else => |*x, tag| @unionInit(Surface, @tagName(tag), try x.clone(gpa)),
         };
     }
 
     pub fn subs(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.subs(u, v),
+            inline else => |*x| deref(x).subs(u, v),
         };
     }
     pub fn uder(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.uder(u, v),
+            inline else => |*x| deref(x).uder(u, v),
         };
     }
     pub fn vder(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.vder(u, v),
+            inline else => |*x| deref(x).vder(u, v),
         };
     }
     pub fn uuder(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.uuder(u, v),
+            inline else => |*x| deref(x).uuder(u, v),
         };
     }
     pub fn uvder(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.uvder(u, v),
+            inline else => |*x| deref(x).uvder(u, v),
         };
     }
     pub fn vvder(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.vvder(u, v),
+            inline else => |*x| deref(x).vvder(u, v),
         };
     }
     pub fn derMn(s: *const Surface, m: usize, n: usize, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| x.derMn(m, n, u, v),
+            inline else => |*x| deref(x).derMn(m, n, u, v),
+        };
+    }
+    /// m + n ≤ max_order 的全部偏导数（各种类自己有 ders 的一次算完）
+    pub fn ders(s: *const Surface, max_order: usize, u: f64, v: f64) base.SurfaceDers(Vec3) {
+        return switch (s.*) {
+            inline else => |*x| base.surfaceDers(deref(x), max_order, u, v),
         };
     }
     pub fn normal(s: *const Surface, u: f64, v: f64) Vec3 {
         return switch (s.*) {
-            inline else => |*x| base.normal(x, u, v),
+            inline else => |*x| base.normal(deref(x), u, v),
         };
     }
     pub fn range(s: *const Surface) [2]base.Range {
         return switch (s.*) {
-            inline else => |*x| base.surfaceRange(x),
+            inline else => |*x| base.surfaceRange(deref(x)),
         };
     }
     pub fn uPeriod(s: *const Surface) ?f64 {
         return switch (s.*) {
-            inline else => |*x| base.uPeriod(x),
+            inline else => |*x| base.uPeriod(deref(x)),
         };
     }
     pub fn vPeriod(s: *const Surface) ?f64 {
         return switch (s.*) {
-            inline else => |*x| base.vPeriod(x),
+            inline else => |*x| base.vPeriod(deref(x)),
         };
     }
 
@@ -287,6 +322,7 @@ pub const Surface = union(enum) {
             .bspline => |*b| try b.swapAxes(gpa),
             .nurbs => |*n| try n.invert(gpa),
             .revolved => |*r| r.invert(),
+            .fillet => |f| f.invert(),
         }
     }
 
@@ -296,18 +332,19 @@ pub const Surface = union(enum) {
             .bspline => |*b| b.transformControlPoints(PointMap{ .m = m }),
             .nurbs => |*n| n.transformControlPoints(HomogeneousMap{ .m = m }),
             .revolved => |*r| r.transformBy(m),
+            .fillet => |f| f.transformBy(m),
         }
     }
 
     pub fn searchParameter(s: *const Surface, point: Vec3, hint: algo.Hint2, trials: usize) ?[2]f64 {
         return switch (s.*) {
-            inline else => |*x| algo.surfaceSearchParameter(x, point, hint, trials),
+            inline else => |*x| algo.surfaceSearchParameter(deref(x), point, hint, trials),
         };
     }
 
     pub fn searchNearestParameter(s: *const Surface, point: Vec3, hint: algo.Hint2, trials: usize) ?[2]f64 {
         return switch (s.*) {
-            inline else => |*x| algo.surfaceSearchNearestParameter(x, point, hint, trials),
+            inline else => |*x| algo.surfaceSearchNearestParameter(deref(x), point, hint, trials),
         };
     }
 
@@ -320,18 +357,18 @@ pub const Surface = union(enum) {
                 try d.v.appendSlice(gpa, &r[1]);
                 break :blk d;
             },
-            inline else => |*x| algo.surfaceDivision(gpa, x, r, tol),
+            inline else => |*x| algo.surfaceDivision(gpa, deref(x), r, tol),
         };
     }
 
     /// 曲线整条在曲面上（交线按定义就在它的两个曲面上，这里返回 error.Unsupported）
     pub fn includes(s: *const Surface, gpa: Allocator, curve: *const Curve) (knot.Error || error{Unsupported})!bool {
-        if (curve.* == .intersection) return error.Unsupported;
+        if (curve.* == .intersection or curve.* == .pcurve) return error.Unsupported;
         var lifted: Nurbs = .{ .bsp = try curve.liftUp(gpa) };
         defer lifted.deinit(gpa);
         return switch (s.*) {
             .plane => |p| p.includes(&lifted),
-            .bspline, .nurbs => algo.surfaceIncludesCurve(gpa, s, &lifted),
+            .bspline, .nurbs, .fillet => algo.surfaceIncludesCurve(gpa, s, &lifted),
             .revolved => |*r| blk: {
                 // 把曲线变换回旋转体的局部坐标里问实体（反向不影响「在不在曲面上」）
                 lifted.transformControlPoints(HomogeneousMap{ .m = r.transform.inverse() });

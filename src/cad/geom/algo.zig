@@ -191,6 +191,26 @@ pub fn searchIntersectionParameter(surface: anytype, hint0: [2]f64, curve: anyty
     return .{ .{ r[0], r[1] }, r[2] };
 }
 
+/// 两条曲线的交点参数 (t0, t1)：把 c0(u) - c1(v) 当成曲面找它的零点（truck 的 `search_intersection_parameter`）
+pub fn searchCurveIntersection(curve0: anytype, curve1: anytype, hint: [2]f64, trials: usize) ?[2]f64 {
+    const Diff = struct {
+        c0: @TypeOf(curve0),
+        c1: @TypeOf(curve1),
+        pub fn subs(d: @This(), u: f64, v: f64) @TypeOf(curve0.subs(0)) {
+            return d.c0.subs(u) - d.c1.subs(v);
+        }
+        pub fn uder(d: @This(), u: f64, v: f64) @TypeOf(curve0.subs(0)) {
+            _ = v;
+            return d.c0.der(u);
+        }
+        pub fn vder(d: @This(), u: f64, v: f64) @TypeOf(curve0.subs(0)) {
+            _ = u;
+            return -d.c1.der(v);
+        }
+    };
+    return searchParameter2(Diff{ .c0 = curve0, .c1 = curve1 }, base.zero(@TypeOf(curve0.subs(0))), hint, trials);
+}
+
 /// 判断曲线是否在曲面上时牛顿法的次数（truck 的 INCLUDE_CURVE_TRIALS）
 pub const include_curve_trials = 100;
 

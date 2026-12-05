@@ -1,0 +1,385 @@
+//! 倒圆角：实体的一条边换成半径 r 的滚球面（`geom.fillet_surface` 的近似倒圆角面）。
+//! 做法（truck 的 simple_fillet + fillet_with_side）：
+//! 1. 边两边的面 face0 / face1（边在 face0 里的朝向为准），滚球的接触线和两个面上相邻边的交点定出倒圆角面的棱参数范围；
+//! 2. 逼近出倒圆角面，它的两条边界（参数域的 B 样条 × 各自的曲面，精确落在面上）各自裁掉 face0 / face1 靠边的一条：
+//!    接触线和前后两条相邻边求交、切开相邻边、接触线换下原来的边；
+//! 3. 倒圆角面的四条边：两条接触线 + 两头的截面线（倒圆角面上的三次贝塞尔参数曲线，端点切向接相邻边）；
+//! 4. 边两头各有一个侧面（长方体的角上第三个面）：把它在角上的两条相邻边换成切短的、中间插进截面线，
+//!    截面线的几何换成侧面和倒圆角面的交线（贝塞尔不精确在侧面上）。
+//! 只支持边两头都恰好有一个侧面（三个面交于一个角，长方体、拉伸件的棱都是）；倒圆角之后相邻边整条被吃掉、
+//! 两个倒圆角在角上相遇（要过渡面）的不支持，报 FilletFailed。
+//!
+//! 移植自 truck 94a2088 truck-shapeops/src/fillet/mod.rs（Apache-2.0）。和 truck 不同（自己定的）：环在面的朝向里改完再
+//! 按面的朝向存回去（truck 分正反两套下标，反向侧面的插入位置差一位）。
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const math = @import("core").math;
+const geom = @import("../geom/root.zig");
+const topo = @import("../topo/root.zig");
+const model = @import("../model/root.zig");
+const base = geom.base;
+const algo = geom.algo;
+const Curve = geom.Curve;
+const Surface = geom.Surface;
+const Fillet = geom.geometry.Fillet;
+const Intersection = geom.geometry.Intersection;
+const RollingBall = geom.fillet_surface.RollingBall(Curve, Surface);
+const BSpline2 = geom.BSplineCurve(@Vector(2, f64));
+const Model = model.Model;
+const Edge = topo.Edge;
+const Face = topo.Face;
+const Wire = topo.Wire;
+const Shell = topo.Shell;
+const Solid = topo.Solid;
+const VertexId = topo.VertexId;
+const EdgeId = topo.EdgeId;
+const Vec2 = @Vector(2, f64);
+const Vec3 = @Vector(3, f64);
+
+pub const Error = error{
+    /// 实体里没有这条边，或者它不是正好被两个面共用
+    EdgeNotFound,
+    /// 边的一头不是正好三个面交于一点（没有唯一的侧面）
+    NoSideFace,
+    /// 滚球的接触线和相邻边求不出交点、逼近不收敛、截面线放不上去
+    FilletFailed,
+};
+
+const trials = 100;
+
+/// 面里这条边（按面的朝向）前后的两条边
+const Adjacent = struct { prev: Edge, edge: Edge, next: Edge };
+
+fn adjacent(m: *const Model, f: Face, id: EdgeId) ?Adjacent {
+    for (0..m.boundaryCount(f)) |bi| {
+        const b = m.boundary(f, bi);
+        const n = b.len();
+        for (0..n) |k| if (b.at(k).id.eql(id)) {
+            return .{ .prev = b.at((k + n - 1) % n), .edge = b.at(k), .next = b.at((k + 1) % n) };
+        };
+    }
+    return null;
+}
+
+fn contains(m: *const Model, f: Face, id: EdgeId) bool {
+    var it = m.faceEdges(f);
+    while (it.next()) |e| if (e.id.eql(id)) return true;
+    return false;
+}
+
+/// 壳里除了 skip 之外有一条边以 corner 为终点的那个面（唯一，否则 null）
+fn sideFace(m: *const Model, shell: []const Face, skip: [2]usize, corner: VertexId) ?usize {
+    var found: ?usize = null;
+    for (shell, 0..) |f, i| {
+        if (i == skip[0] or i == skip[1]) continue;
+        var it = m.faceEdges(f);
+        const has = while (it.next()) |e| {
+            if (m.back(e).eql(corner)) break true;
+        } else false;
+        if (has) {
+            if (found != null) return null;
+            found = i;
+        }
+    }
+    return found;
+}
+
+/// 面的各个边界环按面的朝向拷出来（改完用 storeFace 存回去）
+fn orientedWires(m: *const Model, f: Face) !std.ArrayList(Wire) {
+    var out: std.ArrayList(Wire) = .empty;
+    errdefer freeWires(m.gpa, &out);
+    for (0..m.boundaryCount(f)) |bi| try out.append(m.gpa, try m.boundary(f, bi).toWire(m.gpa));
+    return out;
+}
+
+fn freeWires(gpa: Allocator, ws: *std.ArrayList(Wire)) void {
+    for (ws.items) |*w| w.deinit(gpa);
+    ws.deinit(gpa);
+}
+
+/// 按面的朝向给的环存成新面（反向的面存反向的绝对边界），曲面拷原面的
+fn storeFace(m: *Model, f: Face, wires: *std.ArrayList(Wire)) !Face {
+    const gpa = m.gpa;
+    if (f.reversed) for (wires.items) |*w| topo.wire.invert(w);
+    const views = try gpa.alloc([]const Edge, wires.items.len);
+    defer gpa.free(views);
+    for (wires.items, views) |w, *v| v.* = w.items;
+    var s = try m.surface(f).clone(gpa);
+    errdefer s.deinit(gpa);
+    const nf = try m.addFaceUnchecked(views, s);
+    return .{ .id = nf.id, .reversed = f.reversed };
+}
+
+const Cut = struct { face: Face, edge: Edge, ders: [2]Vec3 };
+
+/// 用接触线 curve（接管）裁掉面 f 上靠 id 那条边的一条：接触线和前后相邻边求交、切开相邻边，接触线换下原来的边。
+/// 返回新面、接触线的边（绝对方向就是面里的方向）和两个交点处相邻边的切向（按面的朝向）
+fn cutFaceByCurve(m: *Model, f: Face, curve: Curve, id: EdgeId) !Cut {
+    const gpa = m.gpa;
+    var cur = curve;
+    defer cur.deinit(gpa);
+    const adj = adjacent(m, f, id) orelse return error.EdgeNotFound;
+    // 前一条边：接触线的起点
+    const front_curve = m.curve(adj.prev);
+    const fr = front_curve.range();
+    const ft = algo.searchCurveIntersection(&cur, front_curve, .{ cur.range()[0], if (adj.prev.reversed) fr[0] else fr[1] }, trials) orelse return error.FilletFailed;
+    const v0 = try m.addVertex((cur.subs(ft[0]) + front_curve.subs(ft[1])) / @as(Vec3, @splat(2)));
+    if (!base.near(cur.range()[0], ft[0])) {
+        const later = try cur.cut(gpa, ft[0]);
+        cur.deinit(gpa);
+        cur = later;
+    }
+    var front_der = front_curve.der(ft[1]);
+    if (adj.prev.reversed) front_der = -front_der;
+    const new_front = ((try m.cutEdgeWithParameter(adj.prev, v0, ft[1])) orelse return error.FilletFailed)[0];
+    // 后一条边：接触线的终点
+    const back_curve = m.curve(adj.next);
+    const br = back_curve.range();
+    const bt = algo.searchCurveIntersection(&cur, back_curve, .{ cur.range()[1], if (adj.next.reversed) br[1] else br[0] }, trials) orelse return error.FilletFailed;
+    const v1 = try m.addVertex((cur.subs(bt[0]) + back_curve.subs(bt[1])) / @as(Vec3, @splat(2)));
+    if (!base.near(cur.range()[1], bt[0])) {
+        var later = try cur.cut(gpa, bt[0]);
+        later.deinit(gpa);
+    }
+    var back_der = back_curve.der(bt[1]);
+    if (adj.next.reversed) back_der = -back_der;
+    const new_back = ((try m.cutEdgeWithParameter(adj.next, v1, bt[1])) orelse return error.FilletFailed)[1];
+    const fillet_edge = try m.addEdgeUnchecked(m.back(new_front), m.front(new_back), cur);
+    cur = .{ .line = .{ .p0 = @splat(0), .p1 = @splat(0) } }; // 已交给边
+    // 面的环里：前一条、这条、后一条换成切短的前一条、接触线、切短的后一条
+    var wires = try orientedWires(m, f);
+    defer freeWires(gpa, &wires);
+    for (wires.items) |*w| {
+        const n = w.items.len;
+        for (w.items, 0..) |e, k| if (e.id.eql(adj.prev.id)) {
+            w.items[k] = new_front;
+            w.items[(k + 1) % n] = fillet_edge;
+            w.items[(k + 2) % n] = new_back;
+            break;
+        };
+    }
+    return .{ .face = try storeFace(m, f, &wires), .edge = fillet_edge, .ders = .{ front_der, back_der } };
+}
+
+/// 倒圆角面上从 v0 到 v1 的截面线：参数域里的三次贝塞尔，两端切向按 der0 / der1（相邻边的方向）
+fn sectionEdge(m: *Model, surface: *const Surface, v0: VertexId, hint0: Vec2, der0: Vec3, v1: VertexId, hint1: Vec2, der1: Vec3) !Edge {
+    const gpa = m.gpa;
+    const uv0a = surface.searchParameter(m.point(v0).*, .{ .parameter = hint0 }, trials) orelse return error.FilletFailed;
+    const uv1a = surface.searchParameter(m.point(v1).*, .{ .parameter = hint1 }, trials) orelse return error.FilletFailed;
+    const uv0: Vec2 = uv0a;
+    const uv1: Vec2 = uv1a;
+    const dist = @sqrt(@reduce(.Add, (uv1 - uv0) * (uv1 - uv0)));
+    const handle = struct {
+        fn of(s: *const Surface, uv: Vec2, der: Vec3) ?Vec2 {
+            const d = s.ders(1, uv[0], uv[1]);
+            const su = d.array[1][0];
+            const sv = d.array[0][1];
+            const n = math.cross(su, sv);
+            // [su sv n] x = der（Cramer）
+            const det = @reduce(.Add, su * math.cross(sv, n));
+            if (@abs(det) < 1e-300) return null;
+            const x: Vec2 = .{ @reduce(.Add, der * math.cross(sv, n)) / det, @reduce(.Add, su * math.cross(der, n)) / det };
+            const l = @sqrt(@reduce(.Add, x * x));
+            return if (l > 0) x / @as(Vec2, @splat(l)) else null;
+        }
+    }.of;
+    const h0 = handle(surface, uv0, der0) orelse return error.FilletFailed;
+    const h1 = handle(surface, uv1, der1) orelse return error.FilletFailed;
+    const k: Vec2 = @splat(dist / 3);
+    const bsp = try BSpline2.fromSlices(gpa, &.{ 0, 0, 0, 0, 1, 1, 1, 1 }, &.{ uv0, uv0 + h0 * k, uv1 - h1 * k, uv1 });
+    const c = try Curve.onSurface(gpa, bsp, surface);
+    return m.addEdgeUnchecked(v0, v1, c);
+}
+
+/// 侧面在角 corner 上：以 corner 为终点的边换成 right_back 的反向、下一条换成 left_front 的反向、中间插进截面线的反向；
+/// 截面线的几何换成侧面和倒圆角面的交线
+fn newSide(m: *Model, side: Face, section: Edge, fillet_surface: *const Surface, corner: VertexId, left_front: Edge, right_back: Edge) !Face {
+    const gpa = m.gpa;
+    var wires = try orientedWires(m, side);
+    defer freeWires(gpa, &wires);
+    const found = for (wires.items) |*w| {
+        const k = for (w.items, 0..) |e, i| {
+            if (m.back(e).eql(corner)) break i;
+        } else continue;
+        const n = w.items.len;
+        w.items[k] = right_back.inverse();
+        w.items[(k + 1) % n] = left_front.inverse();
+        try w.insert(gpa, k + 1, section.inverse());
+        break true;
+    } else false;
+    if (!found) return error.NoSideFace;
+    // 截面线的几何：侧面（按面的朝向）和倒圆角面的交线，引导曲线是原来的贝塞尔参数曲线
+    var s0 = try m.orientedSurface(side);
+    errdefer s0.deinit(gpa);
+    var s1 = try fillet_surface.clone(gpa);
+    errdefer s1.deinit(gpa);
+    const ic = try gpa.create(Intersection);
+    ic.* = .init(s0, s1, m.curve(section).*);
+    m.curve(section).* = .{ .intersection = ic };
+    return storeFace(m, side, &wires);
+}
+
+/// 实体里离 point 最近的边（倒圆角选边用：文档里按点选）
+pub fn nearestEdge(m: *const Model, s: *const Solid, point: Vec3) ?EdgeId {
+    var best: ?EdgeId = null;
+    var best_d = std.math.inf(f64);
+    for (s.shells.items) |sh| for (sh.items) |f| {
+        var it = m.faceEdges(f);
+        while (it.next()) |e| {
+            const c = m.curve(e);
+            const t = c.searchNearestParameter(point, .{ .range = c.range() }, trials) orelse continue;
+            const r = c.range();
+            const tc = std.math.clamp(t, r[0], r[1]);
+            const d = base.dist2(c.subs(tc), point);
+            if (d < best_d) {
+                best_d = d;
+                best = e.id;
+            }
+        }
+    };
+    return best;
+}
+
+/// 实体 s 的边 id 倒半径 radius 的圆角（tol 是倒圆角面逼近滚球面的容差）；新实体在同一个 Model 里，s 不动
+pub fn filletEdge(m: *Model, s: *const Solid, id: EdgeId, radius: f64, tol: f64) !Solid {
+    const gpa = m.gpa;
+    // 边所在的壳和两边的面
+    const si, const fi0, const fi1 = blk: for (s.shells.items, 0..) |sh, k| {
+        var first: ?usize = null;
+        for (sh.items, 0..) |f, i| if (contains(m, f, id)) {
+            if (first) |a| break :blk .{ k, a, i };
+            first = i;
+        };
+    } else return error.EdgeNotFound;
+    const shell = s.shells.items[si].items;
+    const face0 = shell[fi0];
+    const face1 = shell[fi1];
+    const adj0 = adjacent(m, face0, id) orelse return error.EdgeNotFound;
+    const adj1 = adjacent(m, face1, id) orelse return error.EdgeNotFound;
+    const edge = adj0.edge;
+    const corner0 = m.front(edge);
+    const corner1 = m.back(edge);
+    const side0 = sideFace(m, shell, .{ fi0, fi1 }, corner0) orelse return error.NoSideFace;
+    const side1 = sideFace(m, shell, .{ fi0, fi1 }, corner1) orelse return error.NoSideFace;
+    // 滚球
+    var surface0 = try m.orientedSurface(face0);
+    defer surface0.deinit(gpa);
+    var surface1 = try m.orientedSurface(face1);
+    defer surface1.deinit(gpa);
+    var curve = try m.orientedCurve(edge);
+    defer curve.deinit(gpa);
+    const ball: RollingBall = .{ .edge = &curve, .surface0 = &surface0, .surface1 = &surface1, .radius = radius };
+    const r = curve.range();
+    // 棱参数的范围：接触线和四条相邻边的交点
+    const crossT = struct {
+        fn of(mm: *Model, b: RollingBall, comptime which: u1, hint: f64, e: Edge, at_end: bool) !f64 {
+            var c = try mm.orientedCurve(e);
+            defer c.deinit(mm.gpa);
+            const cr = c.range();
+            const x = b.crossWithAdjacent(which, hint, &c, if (at_end) cr[1] else cr[0], trials) orelse return error.FilletFailed;
+            return x.t;
+        }
+    }.of;
+    const t00 = try crossT(m, ball, 0, r[0], adj0.prev, true);
+    const t10 = try crossT(m, ball, 0, r[1], adj0.next, false);
+    const t11 = try crossT(m, ball, 1, r[1], adj1.prev, true);
+    const t01 = try crossT(m, ball, 1, r[0], adj1.next, false);
+    const fp = try gpa.create(Fillet);
+    errdefer gpa.destroy(fp);
+    fp.* = (try Fillet.approximate(gpa, ball, @min(t00, t01), @max(t10, t11), tol)) orelse return error.FilletFailed;
+    var fsurf: Surface = .{ .fillet = fp };
+    var fsurf_owned = true;
+    defer if (fsurf_owned) fsurf.deinit(gpa);
+    // 两个面各裁一条：face0 用曲面 0 上的接触线，face1 用曲面 1 上的（反向，和 face1 里边的朝向一致）
+    const pc0 = try Curve.onSurface(gpa, try fp.sideCurve(gpa, 0), &surface0);
+    const cut0 = try cutFaceByCurve(m, face0, pc0, id);
+    var pc1 = try Curve.onSurface(gpa, try fp.sideCurve(gpa, 1), &surface1);
+    pc1.invert();
+    const cut1 = try cutFaceByCurve(m, face1, pc1, id);
+    // 倒圆角面：两条接触线 + 两头的截面线
+    const ends0 = m.ends(cut0.edge);
+    const ends1 = m.ends(cut1.edge);
+    const rg = fsurf.range();
+    const ua = rg[0][0];
+    const ub = rg[0][1];
+    const va = rg[1][0];
+    const vb = rg[1][1];
+    const section0 = try sectionEdge(m, &fsurf, ends0[0], .{ ua, va }, cut0.ders[0], ends1[1], .{ ub, va }, cut1.ders[1]);
+    const section1 = try sectionEdge(m, &fsurf, ends1[0], .{ ub, vb }, cut1.ders[0], ends0[1], .{ ua, vb }, cut0.ders[1]);
+    // 两个侧面（要在倒圆角面交出去之前用它的曲面）
+    const a0 = adjacent(m, cut0.face, cut0.edge.id) orelse return error.FilletFailed;
+    const a1 = adjacent(m, cut1.face, cut1.edge.id) orelse return error.FilletFailed;
+    const new_side0 = try newSide(m, shell[side0], section0, &fsurf, corner0, a0.prev, a1.next);
+    const new_side1 = try newSide(m, shell[side1], section1, &fsurf, corner1, a1.prev, a0.next);
+    const fillet_face = try m.addFaceUnchecked(&.{&.{ cut0.edge.inverse(), section0, cut1.edge.inverse(), section1 }}, fsurf);
+    fsurf_owned = false;
+    // 新实体：这个壳里换掉四个面、加上倒圆角面
+    var out: Solid = .{};
+    errdefer out.deinit(gpa);
+    for (s.shells.items, 0..) |sh, k| {
+        var copy: Shell = .empty;
+        errdefer copy.deinit(gpa);
+        try copy.appendSlice(gpa, sh.items);
+        if (k == si) {
+            copy.items[fi0] = cut0.face;
+            copy.items[fi1] = cut1.face;
+            copy.items[side0] = new_side0;
+            copy.items[side1] = new_side1;
+            try copy.append(gpa, fillet_face);
+        }
+        try out.shells.append(gpa, copy);
+    }
+    return out;
+}
+
+// ─── 测试 ───
+
+const testing = std.testing;
+const mesh = @import("../mesh/root.zig");
+
+test "倒圆角：长方体的一条棱倒 r = 3 的圆角——壳封闭、能网格化，体积少了 (1 - π/4) r² L" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var box = try model.primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 40, 20, 10 });
+    defer box.deinit(gpa);
+    // 上表面靠 +y 的那条棱（沿 x，长 40）
+    const id = nearestEdge(&m, &box, .{ 20, 20, 10 }).?;
+    const mid = m.curve(.{ .id = id }).subs(m.curve(.{ .id = id }).range()[0] * 0.5 + m.curve(.{ .id = id }).range()[1] * 0.5);
+    try testing.expect(base.near(mid, Vec3{ 20, 20, 10 }));
+    const r = 3.0;
+    var f = try filletEdge(&m, &box, id, r, 1e-3);
+    defer f.deinit(gpa);
+    try testing.expectEqual(@as(usize, 7), f.shells.items[0].items.len);
+    try testing.expectEqual(topo.shell.Condition.closed, try topo.shell.condition(&m, f.shells.items[0].items));
+    const vol = (try mesh.tessellate.solidVolume(&m, &f, 0.01)).?;
+    const expected = 40.0 * 20 * 10 - (1 - std.math.pi / 4.0) * r * r * 40;
+    try testing.expectApproxEqRel(expected, vol, 2e-3);
+}
+
+test "倒圆角：同一个顶面两条平行的棱先后倒（第二次的侧面是第一次改过的）；凹棱（L 形内角）倒圆角体积变多" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var box = try model.primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 40, 20, 10 });
+    defer box.deinit(gpa);
+    var f1 = try filletEdge(&m, &box, nearestEdge(&m, &box, .{ 20, 20, 10 }).?, 3, 1e-3);
+    defer f1.deinit(gpa);
+    var f2 = try filletEdge(&m, &f1, nearestEdge(&m, &f1, .{ 20, 0, 10 }).?, 2, 1e-3);
+    defer f2.deinit(gpa);
+    try testing.expectEqual(topo.shell.Condition.closed, try topo.shell.condition(&m, f2.shells.items[0].items));
+    const k = 1 - std.math.pi / 4.0;
+    try testing.expectApproxEqRel(40.0 * 20 * 10 - k * (9 + 4) * 40, (try mesh.tessellate.solidVolume(&m, &f2, 0.01)).?, 2e-3);
+    // L 形：40×20×20 的块减去右上角 40×10×10，内角的棱在 (x, 10, 10)
+    var a = try model.primitive.cuboid(&m, .{ 0, 0, 0 }, .{ 40, 20, 20 });
+    defer a.deinit(gpa);
+    var b = try model.primitive.cuboid(&m, .{ -1, 10, 10 }, .{ 41, 21, 21 });
+    defer b.deinit(gpa);
+    var l = try @import("boolean.zig").subtract(&m, &a, &b, 0.05);
+    defer l.deinit(gpa);
+    const inner = nearestEdge(&m, &l, .{ 20, 10, 10 }).?;
+    var lf = try filletEdge(&m, &l, inner, 4, 1e-3);
+    defer lf.deinit(gpa);
+    try testing.expectEqual(topo.shell.Condition.closed, try topo.shell.condition(&m, lf.shells.items[0].items));
+    try testing.expectApproxEqRel(40.0 * 20 * 20 - 40 * 10 * 10 + k * 16 * 40, (try mesh.tessellate.solidVolume(&m, &lf, 0.01)).?, 2e-3);
+}
