@@ -36,6 +36,8 @@
     { "name": "打桩机", "shape": { "box": { "min": [-120, -120, -720], "max": [120, 120, 0] } },
       "subtract": [ { "cylinder": { "center": [0, 0, -730], "axis": [0, 0, 1], "radius": 55, "height": 620 } } ],
       "unite": [ { "cylinder": { "center": [0, -100, 0], "axis": [0, 1, 0], "radius": 95, "height": 200 } } ],
+      // 打桩机口两条对边倒角（四条都倒的话两个倒角在角上相遇，还不支持）
+      "chamfers": [ { "near": [0, 120, -720], "distance": 20 }, { "near": [0, -120, -720], "distance": 20 } ],
       "color": [0.30, 0.31, 0.34] },
     { "name": "桩", "shape": { "cylinder": { "center": [0, 0, -1000], "axis": [0, 0, 1], "radius": 45, "height": 880 } },
       "color": [0.80, 0.80, 0.82] },

@@ -291,6 +291,14 @@ pub const FilletDoc = struct {
     pub const docs = .{ .near = "选棱的点：取离它最近的棱（写棱中点最稳）", .radius = "半径" };
 };
 
+/// 倒角：离 near 最近的那条棱倒距离 distance 的角（cad.ops.fillet.chamferEdge：两个平面之间的直棱）
+pub const ChamferDoc = struct {
+    near: [3]f64,
+    distance: f64,
+
+    pub const docs = .{ .near = "选棱的点：取离它最近的棱（写棱中点最稳）", .distance = "两边的面上各退多少" };
+};
+
 pub const Body = struct {
     name: []const u8 = "",
     shape: Shape,
@@ -300,10 +308,12 @@ pub const Body = struct {
     unite: []const Shape = &.{},
     /// 依次倒的圆角（最后做：减出来的槽、口的棱也能倒）
     fillets: []const FilletDoc = &.{},
+    /// 依次倒的角（在倒圆角之后）
+    chamfers: []const ChamferDoc = &.{},
     /// 显示颜色（sRGB 0～1），不写用默认的钢灰
     color: ?[3]f32 = null,
 
-    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .fillets = "依次倒的圆角（最后做）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
+    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
 };
 
 pub const Document = struct {
@@ -386,7 +396,7 @@ const default_color: [3]f32 = .{ 0.62, 0.66, 0.72 };
 pub const Failure = struct {
     body: []const u8 = "",
     /// 基本形状 / 减去 / 并上 / 倒圆角 / 网格化
-    step: enum { shape, subtract, unite, fillet, mesh, assembly } = .shape,
+    step: enum { shape, subtract, unite, fillet, chamfer, mesh, assembly } = .shape,
     /// 减去 / 并上 / 倒圆角的第几个（从 1 数）和它的种类
     index: usize = 0,
     kind: []const u8 = "",
@@ -398,6 +408,7 @@ pub const Failure = struct {
             .subtract => a.print("体「{s}」减去第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
             .unite => a.print("体「{s}」并上第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
             .fillet => a.print("体「{s}」的第 {d} 个倒圆角失败：{t}", .{ f.body, f.index, err }),
+            .chamfer => a.print("体「{s}」的第 {d} 个倒角失败：{t}", .{ f.body, f.index, err }),
             .mesh => a.print("体「{s}」网格化失败：{t}", .{ f.body, err }),
             .assembly => a.print("装配的算例出错：{t}", .{err}),
         } catch "建模失败";
@@ -446,6 +457,13 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
             const edge = cad.ops.fillet.nearestEdge(m, &solid, fd.near) orelse return error.EdgeNotFound;
             // 倒圆角面逼近滚球面的容差取网格弦高的一半
             const next = try cad.ops.filletEdge(m, &solid, edge, fd.radius, doc.tessellation / 2);
+            solid.deinit(gpa);
+            solid = next;
+        }
+        for (body.chamfers, 1..) |cd, i| {
+            fail.* = .{ .body = body.name, .step = .chamfer, .index = i, .kind = "倒角" };
+            const edge = cad.ops.fillet.nearestEdge(m, &solid, cd.near) orelse return error.EdgeNotFound;
+            const next = try cad.ops.fillet.chamferEdge(m, &solid, edge, cd.distance);
             solid.deinit(gpa);
             solid = next;
         }
