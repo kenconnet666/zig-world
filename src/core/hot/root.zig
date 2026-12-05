@@ -1,11 +1,12 @@
 //! 热重载（L4）：界面等代码编成 DLL，改了源码后台增量编译、换库，状态按字段名搬（docs/design/hot.md）。
 //! - `exportPlugin`：插件这边导出入口；
 //! - `Host`：宿主这边装插件、每帧调它、换库搬状态；
-//! - `BuildWatch`：后台跑 `zig build <步骤> --watch -fincremental`，认出"编好了"和编译错误；
+//! - `BuildWatch`：后台跑 `zig build <步骤> --watch -fincremental`，认出"编好了"和编译错误（在 devtools.toolchain.build_watch，mat 的 check 也用）；
 //! - `Reloader`：把两者接起来，给界面一个状态（正常 / 编译失败 / 要重启）出横幅。
 const std = @import("std");
 const plugin = @import("plugin.zig");
-const watch = @import("watch.zig");
+const watch = @import("devtools").toolchain.build_watch;
+const platform = @import("platform");
 
 pub const exportPlugin = plugin.exportPlugin;
 pub const exportPluginWith = plugin.exportPluginWith;
@@ -29,11 +30,11 @@ pub fn Reloader(comptime Ctx: type) type {
 
         const Self = @This();
 
-        /// argv 是后台构建的命令（见 watch.zig）；dir 是这个程序的状态目录（后台构建的缓存和日志、DLL 的副本、last.txt）
+        /// argv 是后台构建的命令（见 devtools/toolchain/build_watch.zig）；dir 是这个程序的状态目录（后台构建的缓存和日志、DLL 的副本、last.txt）
         pub fn start(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8, dir: []const u8) !Self {
             const last_file = try std.Io.Dir.path.join(gpa, &.{ dir, "last.txt" });
             errdefer gpa.free(last_file);
-            return .{ .host = .init(gpa, io, dir), .build = try BuildWatch.start(gpa, io, argv, dir), .last_file = last_file };
+            return .{ .host = .init(gpa, io, dir), .build = try BuildWatch.start(gpa, io, argv, dir, .{ .notify = platform.wake }), .last_file = last_file };
         }
 
         pub fn stop(r: *Self, ctx: *Ctx) void {

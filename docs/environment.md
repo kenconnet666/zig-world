@@ -40,6 +40,10 @@
 - **`-fincremental` 只和 `--watch` 一起用**（2026-12-05 量，IDE 程序 `build-ide`）：不带 `--watch` 时它让缓存失效，每次从头编 77 秒
   （没改动也是）；不加它冷编 48 秒、没改动 2.2 秒；`--watch -fincremental` 第一次 80 秒、之后改一行 0.7 秒。
   所以一次性的构建、测试不加 `-fincremental`，要快速反复改就开一个常驻的 `--watch -fincremental`。
+- **mat 的 check 默认就是常驻增量编译**（2026-12-05，用户要求）：`check`（`command: "build test-xxx"` 也一样）给每条命令留一个
+  常驻的 `zig build … --watch -fincremental --summary all`（状态在 `.zig-cache/mat-watch/<命令>`，自己的缓存），第一次冷编，之后只增量重编、
+  测试自己重跑；mat 热升级、重开会话后接上还活着的常驻进程。最多同时常驻 4 个（按最久没用的结束）。写 `watch: false` 跑一次性的。
+  要手动全停：结束 `.zig-cache\mat-watch\*\watch.pid` 里的进程树。
 - 0.17 的变化（写代码时注意）：`@typeInfo(T).@"struct"` 是 `field_names` / `field_types` / `field_attrs` 三个数组；造类型用 `@Struct(...)`；`std.lang.Optimize` 的成员是小写（`.debug`、`.fast`）；`main` 可以收 `std.process.Init`（带 `gpa`、`io`）；计时用 `std.Io.Clock.awake.now(io)`；没有 `usingnamespace`；`@cImport` 移除了（C 头文件用外部的 translate-c 包或手写声明）。
 
 ## 字体（用户定：只用系统字体，做好回退链；2026-11-30 核对过下面的文件都在 `C:\Windows\Fonts`）

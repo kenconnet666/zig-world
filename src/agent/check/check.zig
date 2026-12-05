@@ -8,6 +8,7 @@ const tool = @import("../tool.zig");
 const procs = @import("../shell/procs.zig");
 const toolchain = @import("devtools").toolchain;
 const tsc = @import("tsc.zig");
+const zig_watch = @import("zig_watch.zig");
 const ide = @import("../ide.zig");
 
 pub const Args = struct {
@@ -17,6 +18,7 @@ pub const Args = struct {
     warnings: bool = true,
     limit: u32 = 60,
     all: bool = false,
+    watch: bool = true,
 
     pub const docs = .{
         .lang = "\"rust\", \"ts\" or \"zig\". Default: inferred from the directory (Cargo.toml → rust, build.zig → zig, tsconfig.json → ts).",
@@ -27,6 +29,7 @@ pub const Args = struct {
             "Default \"build check\" when build.zig has a check step (the ZLS build-on-save convention: compile without emitting binaries), else \"build test\" when it has a test step, else \"build\". Uses the zig version build.zig.zon asks for.",
         .warnings = "Include warnings. Default true.",
         .limit = "Max diagnostics to list. Default 60.",
+        .watch = "Zig `build …` commands: keep a resident `zig build … --watch -fincremental` per command (default true). The first call compiles from scratch; later calls only recompile what changed (usually under a second) and test steps rerun by themselves. false runs once like a plain `zig build`.",
         .all = "TS monorepo: check every package's tsconfig under `path` (pnpm-workspace.yaml / package.json workspaces and each package's typecheck script; skipping node_modules), in parallel, and merge the results.",
     };
 };
@@ -81,7 +84,7 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const t0 = std.Io.Clock.awake.now(ctx.io);
     const checked = switch (lang) {
         .rust => try cargo(ctx, dir, args.command),
-        .zig => try zig(ctx, dir, args.command),
+        .zig => try zig(ctx, dir, args.command, args.watch),
         .ts => if (args.all) try tsc.all(ctx, dir) else try tsc.one(ctx, dir, args.command orelse "tsconfig.json"),
     };
     const secs = @as(f64, @floatFromInt(t0.untilNow(ctx.io, .awake).nanoseconds)) / std.time.ns_per_s;
@@ -274,7 +277,7 @@ fn cargo(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
 // ───────────── Zig ─────────────
 
 /// 跑 `zig <命令>`，解析输出里的诊断。用项目 build.zig.zon 要求的那个 zig
-fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
+fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Checked {
     const a = ctx.arena;
     const exe = toolchain.locate.zigExe(a, ctx.io, dir) catch return ctx.fail("找不到 zig：没有 MAT_ZIG，PATH 里没有，%LOCALAPPDATA%\\zig 下也没有", .{});
     const root = toolchain.locate.projectRoot(a, ctx.io, dir) orelse dir;
@@ -283,6 +286,17 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
     if (args.len > 0 and std.mem.eql(u8, args[0], "zig")) args = args[1..];
     if (args.len == 0) args = &.{"build"};
     const title = try a.print("zig {s}（{s}）", .{ try std.mem.join(a, " ", args), toolchain.locate.zigVersion(a, ctx.io, exe) });
+    if (watch and std.mem.eql(u8, args[0], "build")) {
+        // 常驻增量编译（zig_watch.zig）：标题里带上这一轮的摘要（几步成功、测试过了几个）
+        const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, args) catch |e| return ctx.fail("{s} 的常驻构建出错：{t}", .{ title, e });
+        const summary = if (std.mem.find(u8, o.text, "Build Summary:")) |at| std.mem.trimEnd(u8, o.text[at..][0 .. std.mem.findScalar(u8, o.text[at..], '\n') orelse o.text.len - at], " \r") else "";
+        const wtitle = try a.print("{s} · 第 {d} 轮 · {s}{s}{s}", .{ title, o.seq, o.note, if (summary.len > 0) " · " else "", summary });
+        const parsed = try toolchain.diagnostics.parse(a, o.text);
+        const diags = try a.alloc(Diag, parsed.len);
+        for (parsed, diags) |p, *d| d.* = .{ .file = p.file, .line = p.line, .col = p.col, .level = @tagName(p.level), .message = p.message, .source = p.source, .notes = p.notes };
+        if (diags.len == 0 and !o.ok) return ctx.fail("{s} 失败：\n{s}", .{ wtitle, tail(a, try toolchain.diagnostics.generalErrors(a, o.text)) });
+        return .{ .title = wtitle, .diags = diags };
+    }
     // 构建摘要只要一行（失败时仍会列出失败的步骤）
     const has_summary = for (args) |x| {
         if (std.mem.eql(u8, x, "--summary")) break true;

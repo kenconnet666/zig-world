@@ -1,14 +1,15 @@
 # 热重载（Z7）
 
 界面代码（以后还有编辑器面板、游戏逻辑）编成 DLL，改了源码后台增量编译、换库，状态按字段名搬到新库，编译失败保留旧代码并出横幅。
-代码在核心包的 `src/core/hot/`（`core.hot`：插件接口和宿主 `plugin.zig`、后台构建 `watch.zig`、两者接起来的 `Reloader`），状态迁移在 `src/core/data/migrate.zig`。
+代码在核心包的 `src/core/hot/`（`core.hot`：插件接口和宿主 `plugin.zig`、两者接起来的 `Reloader`）和 `src/devtools/toolchain/build_watch.zig`
+（后台构建；2026-12-05 从 core/hot 挪过去，mat 的 check 也用它做常驻增量编译，自己定的：它是 Zig 工具链层面的东西），状态迁移在 `src/core/data/migrate.zig`。
 演示：`zig build run-ui-demo -Dhot=true`，改 `tools/demos/ui/panel.zig` 保存即生效。
 
 ## 流程
 
 1. 后台构建 `zig build hot-<程序> --watch -fincremental --cache-dir .zig-cache/hot/<步骤>/cache`（不走安装步骤）是**常驻进程**：
    宿主启动时它还活着、命令也一样就接上（读它的日志），否则新起一个（自己的进程组、脱离宿主的作业对象、输出写日志）；宿主退出它不退。
-   `-Dllvm` 时把 `-fincremental` 换成 `-Dllvm`（插件有调试信息，查崩溃用）；状态目录和文件见 `src/core/hot/watch.zig` 开头；
+   `-Dllvm` 时把 `-fincremental` 换成 `-Dllvm`（插件有调试信息，查崩溃用）；状态目录和文件见 `src/devtools/toolchain/build_watch.zig` 开头；
    启动后第一次 poll 先装上次编好的 DLL（`last.txt`），不等后台编；
 2. 插件每次编成功，构建脚本里的 `cmd /c echo zw-hot-ready <DLL 路径>` 打印一行，宿主从输出里认出来；编译失败时攒下 `error:` 行出横幅；
 3. 换库（`Host.load`）：

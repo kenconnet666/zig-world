@@ -14,6 +14,7 @@ pub const DynLib = @import("process.zig").DynLib;
 pub const spawnDaemon = @import("process.zig").spawnDaemon;
 pub const processRunning = @import("process.zig").processRunning;
 pub const killProcessTree = @import("process.zig").killProcessTree;
+pub const processTreeCpu = @import("process.zig").processTreeCpu;
 pub const copyFile = @import("process.zig").copyFile;
 
 test {

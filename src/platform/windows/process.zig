@@ -151,6 +151,67 @@ pub fn processRunning(pid: u32, image_name: []const u8) bool {
     return std.ascii.eqlIgnoreCase(std.Io.Dir.path.basename(full), image_name);
 }
 
+extern "kernel32" fn CreateToolhelp32Snapshot(flags: win.DWORD, pid: win.DWORD) callconv(.winapi) win.HANDLE;
+extern "kernel32" fn Process32FirstW(snapshot: win.HANDLE, entry: *ProcessEntry) callconv(.winapi) win.BOOL;
+extern "kernel32" fn Process32NextW(snapshot: win.HANDLE, entry: *ProcessEntry) callconv(.winapi) win.BOOL;
+extern "kernel32" fn GetProcessTimes(process: win.HANDLE, creation: *u64, exit: *u64, kernel: *u64, user: *u64) callconv(.winapi) win.BOOL;
+
+const ProcessEntry = extern struct {
+    size: win.DWORD = @sizeOf(ProcessEntry),
+    usage: win.DWORD = 0,
+    pid: win.DWORD = 0,
+    heap: usize = 0,
+    module: win.DWORD = 0,
+    threads: win.DWORD = 0,
+    parent: win.DWORD = 0,
+    priority: i32 = 0,
+    flags: win.DWORD = 0,
+    exe: [260]u16 = undefined,
+};
+
+/// 进程和它全部子孙进程用过的 CPU 时间（内核 + 用户态，100 ns 为单位）；进程没了是 null。
+/// 看常驻的 zig build 在不在编（它在管道里不打印进度，编译器是构建器的子进程）
+pub fn processTreeCpu(pid: u32) ?u64 {
+    const snap = CreateToolhelp32Snapshot(0x2, 0); // TH32CS_SNAPPROCESS
+    if (snap == win.INVALID_HANDLE_VALUE) return null;
+    defer _ = win.CloseHandle(snap);
+    // 先记下全部（进程号、父进程号），再从 pid 往下找子孙（进程不多，定长数组够用）
+    var pids: [4096]u32 = undefined;
+    var parents: [4096]u32 = undefined;
+    var n: usize = 0;
+    var e: ProcessEntry = .{};
+    var ok = Process32FirstW(snap, &e) != 0;
+    while (ok and n < pids.len) : (ok = Process32NextW(snap, &e) != 0) {
+        pids[n] = e.pid;
+        parents[n] = e.parent;
+        n += 1;
+    }
+    var tree: [256]u32 = undefined;
+    tree[0] = pid;
+    var count: usize = 1;
+    var i: usize = 0;
+    while (i < count) : (i += 1) {
+        for (pids[0..n], parents[0..n]) |p, parent| if (parent == tree[i] and p != pid and count < tree.len) {
+            tree[count] = p;
+            count += 1;
+        };
+    }
+    var total: u64 = 0;
+    var root_alive = false;
+    for (tree[0..count], 0..) |p, k| {
+        const h = OpenProcess(0x1000, 0, p) orelse continue; // PROCESS_QUERY_LIMITED_INFORMATION
+        defer _ = win.CloseHandle(h);
+        var c: u64 = 0;
+        var x: u64 = 0;
+        var kt: u64 = 0;
+        var ut: u64 = 0;
+        if (GetProcessTimes(h, &c, &x, &kt, &ut) == 0) continue;
+        if (k == 0) root_alive = true;
+        total += kt + ut;
+    }
+    return if (root_alive) total else null;
+}
+
 /// 结束进程和它的全部子进程（taskkill /T /F；常驻的 zig build 下面还有构建器和编译器进程）
 pub fn killProcessTree(gpa: std.mem.Allocator, io: std.Io, pid: u32) void {
     var buf: [16]u8 = undefined;
@@ -191,6 +252,12 @@ fn commandLine(gpa: std.mem.Allocator, argv: []const []const u8) error{ OutOfMem
         error.OutOfMemory => error.OutOfMemory,
         error.InvalidWtf8 => error.InvalidUtf8,
     };
+}
+
+test "进程树的 CPU 时间：自己的进程有、不存在的进程是 null" {
+    const self: u32 = std.os.windows.GetCurrentProcessId();
+    try std.testing.expect(processTreeCpu(self) != null);
+    try std.testing.expect(processTreeCpu(0xFFFF_FFF0) == null);
 }
 
 test "常驻进程的命令行：空格和引号加引号、引号前的反斜杠加倍，普通的原样" {

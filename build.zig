@@ -99,7 +99,9 @@ pub fn build(b: *std.Build) void {
     _ = c.run("run-window-log", c.exe("window-log", c.module("tools/demos/window_log.zig", &.{imp("platform", platform)})), "开一个窗口、把事件打到控制台（平台层手动验收；`-- --borderless` 开无边框窗口）", .{});
 
     // ─── core：核心包（句柄池、分配器、jsonc 和按类型读写、任务、math、kernel、hot；用户 2026-12-02 定合成一个包） ───
-    const core_lib = c.lib("core", "src/core/root.zig", &.{imp("platform", platform)}, "只跑核心包的测试（句柄池、分配器、jsonc、任务、math、kernel、hot，含两版插件来回换 1000 次）");
+    // devtools：开发工具的底层库（热重载的后台构建也在这里，所以在 core 前面）
+    const devtools = c.lib("devtools", "src/devtools/root.zig", &.{imp("platform", platform)}, "只跑开发工具底层库的测试（消息传输、终端真起 cmd、PDB 修补、调试构建的命令改写、编译错误、后台构建分轮）").module;
+    const core_lib = c.lib("core", "src/core/root.zig", &.{ imp("platform", platform), imp("devtools", devtools) }, "只跑核心包的测试（句柄池、分配器、jsonc、任务、math、kernel、hot，含两版插件来回换 1000 次）");
     const core = core_lib.module;
     // 热重载的验收测试：两版状态布局不同的测试插件来回换 1000 次（插件 DLL 由这里编好，路径从构建选项传进去）
     const hot_test_shared = c.module("src/core/hot/testdata/shared.zig", &.{});
@@ -150,7 +152,6 @@ pub fn build(b: *std.Build) void {
     const ide = c.lib("ide", "src/ide/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("core", core), imp("rider_themes", rider_themes) }, "只跑 IDE 核心的测试").module;
     // devtools：开发工具的底层库（子进程 + Content-Length 分帧的 rpc、伪终端 term、Zig 工具链封装 toolchain），
     // IDE 插件和 agent 共用、不依赖界面（用户 2026-12-05 定整理：插件目录只留插件）
-    const devtools = c.lib("devtools", "src/devtools/root.zig", &.{}, "只跑开发工具底层库的测试（消息传输、终端真起 cmd、PDB 修补、调试构建的命令改写、编译错误）").module;
     // 插件（src/plugins，docs/design/ide.md）。lsp：通用的 LSP 客户端（测试会接本机的 ZLS，没装就跳过）
     const lsp = c.lib("lsp", "src/plugins/lsp.zig", &.{ imp("devtools", devtools), imp("ide", ide), imp("core", core) }, "只跑 LSP 客户端的测试").module;
     const dap = c.lib("dap", "src/plugins/dap.zig", &.{ imp("devtools", devtools), imp("ide", ide), imp("core", core) }, "只跑 DAP 客户端的测试（接 CodeLLDB 真调一次）").module;
@@ -168,7 +169,7 @@ pub fn build(b: *std.Build) void {
     // git：Git 插件（提交日志和提交图、分支、提交 / 推送 / 更新，调 git 命令行）
     const git_plugin = c.lib("git-plugin", "src/plugins/git/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("core", core) }, "只跑 Git 插件的测试").module;
     // agent：mat 用 Zig 重写的工具库（docs/design/agent.md），mat.exe 和 IDE 的 agent 插件共用
-    const agent = c.lib("agent", "src/agent/root.zig", &.{ imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap) }, "只跑 agent 工具库的测试").module;
+    const agent = c.lib("agent", "src/agent/root.zig", &.{ imp("devtools", devtools), imp("platform", platform), imp("lsp", lsp), imp("dap", dap) }, "只跑 agent 工具库的测试").module;
     // mat.exe：给 Claude Code 的 stdio MCP 服务（launch / install / serve / tools / 直接调一次）
     const mat_exe = c.exe("mat", c.module("tools/mat.zig", &.{imp("agent", agent)}));
     _ = c.run("run-mat", mat_exe, "mat（Zig 版 my-agent-tools）：-- tools 列工具，-- <工具> '<JSON>' 调一次，-- install 发布", .{ .cwd_root = true });

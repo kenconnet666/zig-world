@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "processRunning", "killProcessTree", "copyFile" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "processRunning", "killProcessTree", "processTreeCpu", "copyFile" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "requestOpenPaths", "setDropEffect" }) |name| {
@@ -52,6 +52,8 @@ pub const DynLib = impl.DynLib;
 pub const spawnDaemon = impl.spawnDaemon;
 pub const processRunning = impl.processRunning;
 pub const killProcessTree = impl.killProcessTree;
+/// 进程和它全部子孙用过的 CPU 时间（100 ns），进程没了是 null：看常驻的后台构建在不在忙
+pub const processTreeCpu: fn (u32) ?u64 = impl.processTreeCpu;
 /// 复制文件（系统的快速复制；`std.Io.Dir.copyFile` 在 Windows 上很慢）
 pub const copyFile = impl.copyFile;
 pub const keys = @import("keys.zig");
