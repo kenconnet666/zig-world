@@ -44,6 +44,11 @@
   常驻的 `zig build … --watch -fincremental --summary all`（状态在 `.zig-cache/mat-watch/<命令>`，自己的缓存），第一次冷编，之后只增量重编、
   测试自己重跑；mat 热升级、重开会话后接上还活着的常驻进程。最多同时常驻 4 个（按最久没用的结束）。写 `watch: false` 跑一次性的。
   要手动全停：结束 `.zig-cache\mat-watch\*\watch.pid` 里的进程树。
+- **Zig 0.17 的增量编译偶尔编出错的程序**（2026-12-05 碰到：改了 physics.multibody 的 dynamics.zig 之后，增量编出的测试一直
+  panic「index out of bounds: index 0xAAAA…（未初始化）, len 0」，同样的源码一次性构建和 LLVM 都没事）。mat check 遇到测试崩溃
+  会自动用一次性构建复核，复核没事就重启那个常驻构建、交复核的结果。
+- **Zig 0.17 的增量编译器会死循环**（2026-12-05 碰到：kit.property 里一处 `@compileError` 分支改了以后，常驻的编译器子进程
+  空转了一个多小时、一直没交出新一轮）。mat check 对已经有过结果的常驻构建等 4 分钟没新一轮就结束它，这次改用一次性构建。
 - 0.17 的变化（写代码时注意）：`@typeInfo(T).@"struct"` 是 `field_names` / `field_types` / `field_attrs` 三个数组；造类型用 `@Struct(...)`；`std.lang.Optimize` 的成员是小写（`.debug`、`.fast`）；`main` 可以收 `std.process.Init`（带 `gpa`、`io`）；计时用 `std.Io.Clock.awake.now(io)`；没有 `usingnamespace`；`@cImport` 移除了（C 头文件用外部的 translate-c 包或手写声明）。
 
 ## 字体（用户定：只用系统字体，做好回退链；2026-11-30 核对过下面的文件都在 `C:\Windows\Fonts`）

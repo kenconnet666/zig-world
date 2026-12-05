@@ -18,8 +18,10 @@ const max_alive = 4;
 /// 改完多久、CPU 闲了多久，认定这次改动不是它的输入（zig 的去抖动是 50 毫秒）
 const settle_ns = 2500 * std.time.ns_per_ms;
 const idle_ns = 1500 * std.time.ns_per_ms;
-/// 一次最多等多久（冷编大程序要几分钟；check 是只读的慢调用，超过 10 秒 mat 自己转后台）
-const max_wait_ns = 30 * std.time.ns_per_min;
+/// 第一次冷编最多等多久（大程序要几分钟）；已经有过结果的常驻构建，多久没交出新一轮就当它卡住了
+/// （Zig 0.17 的增量编译器会死循环：2026-12-05 碰到编译器子进程空转了一个多小时，改完的源码一直没编）
+const cold_wait_ns = 15 * std.time.ns_per_min;
+const stuck_ns = 4 * std.time.ns_per_min;
 
 pub const Outcome = struct {
     ok: bool,
@@ -99,9 +101,43 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
         // 改动不是这个步骤的输入：zig 不会开新一轮
         if (r) |x| if (now - newest > settle_ns and now - last_busy > idle_ns)
             return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, true), .tests = x.tests };
-        if (std.Io.Clock.awake.now(io).nanoseconds - t0.nanoseconds > max_wait_ns) return error.Timeout;
+        // 卡住了：结束这个常驻构建（下次重起、从头冷编），调用方改用一次性构建
+        const waited = std.Io.Clock.awake.now(io).nanoseconds - t0.nanoseconds;
+        const limit: i96 = if (r == null) cold_wait_ns else stuck_ns;
+        if (waited > limit) {
+            restart(gpa, io, root, args);
+            return error.Stuck;
+        }
         io.sleep(.fromMilliseconds(100), .awake) catch {};
     }
+}
+
+/// 结束这条命令的常驻构建（增量状态坏了：增量编出的测试崩了、一次性构建却没事），下次 check 重起、从头冷编
+pub fn restart(gpa: Allocator, io: std.Io, root: []const u8, args: []const []const u8) void {
+    var buf: [4096]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&buf);
+    const a = fba.allocator();
+    var clean: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--summary")) {
+            i += 1;
+            continue;
+        }
+        if (std.mem.eql(u8, args[i], "--watch") or std.mem.eql(u8, args[i], "-fincremental")) continue;
+        clean.append(a, args[i]) catch return;
+    }
+    const key = std.mem.join(a, " ", clean.items) catch return;
+    const full_key = std.mem.concat(a, u8, &.{ root, "\x00", key }) catch return;
+    mutex.lockUncancelable(io);
+    defer mutex.unlock(io);
+    for (entries.items, 0..) |e, k| if (std.mem.eql(u8, e.key, full_key)) {
+        e.w.kill();
+        gpa.free(e.key);
+        gpa.free(e.dir);
+        _ = entries.orderedRemove(k);
+        return;
+    };
 }
 
 fn note(a: Allocator, started_now: bool, attached: bool, unrelated: bool) ![]const u8 {

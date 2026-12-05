@@ -288,7 +288,14 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
     const title = try a.print("zig {s}（{s}）", .{ try std.mem.join(a, " ", args), toolchain.locate.zigVersion(a, ctx.io, exe) });
     if (watch and std.mem.eql(u8, args[0], "build")) {
         // 常驻增量编译（zig_watch.zig）：标题里带上这一轮的摘要（几步成功、测试过了几个）
-        const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, args) catch |e| return ctx.fail("{s} 的常驻构建出错：{t}", .{ title, e });
+        const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, args) catch |e| switch (e) {
+            // 常驻构建卡住了（已经结束它）：这次用一次性构建
+            error.Stuck => {
+                const once = try zig(ctx, dir, command, false);
+                return .{ .title = try a.print("{s} · 常驻增量编译卡住了（Zig 0.17 的增量编译器死循环），已结束它、这次用一次性构建", .{once.title}), .diags = once.diags };
+            },
+            else => return ctx.fail("{s} 的常驻构建出错：{t}", .{ title, e }),
+        };
         const summary = if (std.mem.find(u8, o.text, "Build Summary:")) |at| std.mem.trimEnd(u8, o.text[at..][0 .. std.mem.findScalar(u8, o.text[at..], '\n') orelse o.text.len - at], " \r") else "";
         // 这一轮测试是缓存的（编译结果没变）：带上最近一次跑测试的结果
         const tests_note = if (o.ok and std.mem.find(u8, summary, " tests ") == null) if (o.tests) |s| try a.print("（测试没变，上次：{s}）", .{if (std.mem.findScalar(u8, s, ';')) |k| std.mem.trim(u8, s[k + 1 ..], " ") else s}) else "" else "";
@@ -296,6 +303,16 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
         const parsed = try toolchain.diagnostics.parse(a, o.text);
         const diags = try a.alloc(Diag, parsed.len);
         for (parsed, diags) |p, *d| d.* = .{ .file = p.file, .line = p.line, .col = p.col, .level = @tagName(p.level), .message = p.message, .source = p.source, .notes = p.notes };
+        // 测试崩了（panic）：Zig 0.17 的增量编译偶尔编出错的程序（同样的源码一次性构建没事，2026-12-05 实测：崩在未初始化的下标上）。
+        // 用一次性构建复核：复核没事就是增量状态坏了，重启这个常驻构建，交复核的结果
+        const crashed = !o.ok and diags.len == 0 and (std.mem.find(u8, o.text, "panic:") != null or std.mem.find(u8, o.text, "crashed") != null or std.mem.find(u8, o.text, "Segmentation fault") != null);
+        if (crashed) {
+            if (zig(ctx, dir, command, false)) |again| {
+                zig_watch.restart(ctx.gpa, ctx.io, root, args);
+                return .{ .title = try a.print("{s} · 常驻增量编译的测试崩了、一次性构建复核没事：增量状态坏了（Zig 0.17 增量编译的问题），已重启常驻构建", .{again.title}), .diags = again.diags };
+            } else |e| if (e != error.ToolFailed) return e;
+            return ctx.fail("{s} 失败（一次性构建复核也失败）：\n{s}", .{ wtitle, ctx.message });
+        }
         if (diags.len == 0 and !o.ok) return ctx.fail("{s} 失败：\n{s}", .{ wtitle, tail(a, try toolchain.diagnostics.generalErrors(a, o.text)) });
         return .{ .title = wtitle, .diags = diags };
     }
