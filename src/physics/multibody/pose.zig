@@ -87,6 +87,39 @@ pub fn fromTo(from: Vec3, to: Vec3) Quat {
     return normalize(.{ 1 + d, c[0], c[1], c[2] });
 }
 
+/// 三根单位正交轴（转动后的 x、y、z，右手）对应的转动（Shepperd：按迹和对角线最大的那项开方，数值稳）
+pub fn fromAxes(x: Vec3, y: Vec3, z: Vec3) Quat {
+    // 矩阵的列是 x、y、z：m[r][c]
+    const m00 = x[0];
+    const m11 = y[1];
+    const m22 = z[2];
+    const tr = m00 + m11 + m22;
+    if (tr > 0) {
+        const s = @sqrt(tr + 1) * 2;
+        return normalize(.{ s / 4, (y[2] - z[1]) / s, (z[0] - x[2]) / s, (x[1] - y[0]) / s });
+    }
+    if (m00 > m11 and m00 > m22) {
+        const s = @sqrt(1 + m00 - m11 - m22) * 2;
+        return normalize(.{ (y[2] - z[1]) / s, s / 4, (y[0] + x[1]) / s, (z[0] + x[2]) / s });
+    }
+    if (m11 > m22) {
+        const s = @sqrt(1 + m11 - m00 - m22) * 2;
+        return normalize(.{ (z[0] - x[2]) / s, (y[0] + x[1]) / s, s / 4, (z[1] + y[2]) / s });
+    }
+    const s = @sqrt(1 + m22 - m00 - m11) * 2;
+    return normalize(.{ (x[1] - y[0]) / s, (z[0] + x[2]) / s, (z[1] + y[2]) / s, s / 4 });
+}
+
+test "转动：三根轴换回四元数（迹为正、各条对角线最大的四种情况）" {
+    const cases = [_]Quat{ identity, axisAngle(.{ 1, 0, 0 }, 3), axisAngle(.{ 0, 1, 0 }, 3), axisAngle(.{ 0, 0, 1 }, 3), normalize(.{ 0.3, -0.5, 0.7, 0.2 }) };
+    for (cases) |q| {
+        const r = fromAxes(rotate(q, .{ 1, 0, 0 }), rotate(q, .{ 0, 1, 0 }), rotate(q, .{ 0, 0, 1 }));
+        const v: Vec3 = .{ 0.3, -1.2, 2.5 };
+        const d = rotate(r, v) - rotate(q, v);
+        try std.testing.expect(len(d) < 1e-12);
+    }
+}
+
 /// 3×3 矩阵（行主序）乘向量
 pub fn mat3Mul(m: [3][3]f64, v: Vec3) Vec3 {
     return .{ dot(m[0], v), dot(m[1], v), dot(m[2], v) };

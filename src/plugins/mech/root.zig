@@ -194,6 +194,7 @@ pub fn init(self: *State, ctx: kernel.Ctx(@This()), _: struct {}) !void {
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_gltf", .label = "导出模型和动画（glTF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportGltf) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_step", .label = "导出 STEP", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportStep) });
     try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.export_mjcf", .label = "导出仿真模型（MuJoCo MJCF）", .icon = &kit.lucide.download, .group = "文件" }, .run = .of(self, exportMjcf) });
+    try self.reg.addCommand(ctx.scope, .{ .command = .{ .id = "mech.import_mjcf", .label = "导入 MuJoCo 模型（当前的 MJCF .xml）", .icon = &kit.lucide.upload, .group = "文件" }, .run = .of(self, importMjcf) });
 }
 
 /// 导出用：当前机械文档显示着的建模结果，和建它的那份文字重新解析出的文档（在 a 里）
@@ -253,6 +254,26 @@ fn exportMjcf(self: *State, _: void) void {
     };
     for (ex.notes) |n| std.log.info("mech: export MJCF: {s}", .{n});
     self.reg.requestExport(a.print("{s}.xml", .{e.stem}) catch return, ex.xml);
+}
+
+/// 当前打开的 MJCF（.xml，编辑器里的内容，没存盘的也算）转成同名的 .mech 并打开（mjcf.read）；没导入的东西写在文档开头的注释里
+fn importMjcf(self: *State, _: void) void {
+    const doc = self.reg.active orelse return;
+    if (!std.mem.endsWith(u8, doc.path, ".xml")) {
+        std.log.warn("mech: import MJCF: open the MuJoCo .xml first (active: {s})", .{doc.path});
+        return;
+    }
+    const ed = self.reg.editor(doc.editor) orelse return;
+    const get = ed.contents orelse return;
+    var arena: std.heap.ArenaAllocator = .init(self.reg.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const im = mjcf.read(a, get(ed.ctx, doc.state)) catch |err| {
+        std.log.warn("mech: import MJCF: {t}", .{err});
+        return;
+    };
+    for (im.notes) |n| std.log.info("mech: import MJCF: {s}", .{n});
+    self.reg.requestCreate(a.print("{s}.mech", .{doc.path[0 .. doc.path.len - 4]}) catch return, im.text);
 }
 
 /// 新建一个空的零件文档（应用写在工作目录下、重名时加序号）并打开
@@ -613,6 +634,7 @@ test {
     _ = &exportGltf;
     _ = &exportMjcf;
     _ = &exportStep;
+    _ = &importMjcf;
     // 取地址让编辑器的界面代码也参与分析（不然只有编 IDE 时才报错）
     _ = &init;
     _ = &draw;
