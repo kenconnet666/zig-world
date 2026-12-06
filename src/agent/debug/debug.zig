@@ -592,7 +592,26 @@ fn eval(ctx: *tool.Ctx, args: EvalArgs) ![]const u8 {
             continue;
         };
         var why: []const u8 = "";
+        const command = s.lang.native() and std.mem.eql(u8, context, "repl");
+        if (command) s.captureConsole();
         var result = s.request(a, "evaluate", .{ .expression = expr, .frameId = get(frame, "id"), .context = context }, session_mod.request_ms, &why, a);
+        // LLDB 命令（thread backtrace all 之类）的输出不在回复里，在 console 事件里：多行原样给出（最多 200 行）
+        const console = if (command) try s.takeConsole(a) else "";
+        if (std.mem.trim(u8, console, " \r\n").len > 0) {
+            try out.print(a, "{s}:\n", .{expr});
+            var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, console, " \r\n"), '\n');
+            var n: usize = 0;
+            while (it.next()) |l| : (n += 1) {
+                if (n == 200) {
+                    try out.appendSlice(a, "  …（后面省略）\n");
+                    break;
+                }
+                try out.print(a, "  {s}\n", .{std.mem.trimEnd(u8, l, "\r")});
+            }
+            // 回复里没有别的就不再打一行空的「= 」
+            const empty = if (result) |body| (str(get(body, "result")) orelse @as([]const u8, "")).len == 0 else |_| false;
+            if (empty) continue;
+        }
         // CodeLLDB 的简单表达式不能透过引用取字段，原生 LLDB 表达式不能下标：简单的不行就换原生的再试
         const failed = if (result) |_| false else |e| e == error.RequestFailed;
         if (failed and s.lang.native() and std.mem.eql(u8, context, "watch") and !std.mem.startsWith(u8, std.mem.trimStart(u8, expr, " "), "/")) {

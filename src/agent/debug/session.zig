@@ -104,6 +104,8 @@ pub const Session = struct {
     dropped: usize = 0,
     seen: usize = 0,
     partial: std.ArrayList(u8) = .empty,
+    /// 原生调试 repl 求值时 LLDB 命令的输出：CodeLLDB 把它当 console 输出事件发（先于求值的回复），平时丢掉，求值期间收在这里（gpa）
+    console: ?std.ArrayList(u8) = null,
     notes: std.ArrayList([]u8) = .empty,
     breakpoints: std.ArrayList(FileBps) = .empty,
     bp_status: std.ArrayList(struct { path: []const u8, line: u32, status: BpStatus }) = .empty,
@@ -216,6 +218,7 @@ pub const Session = struct {
         for (s.output.items) |l| s.gpa.free(l);
         s.output.deinit(s.gpa);
         s.partial.deinit(s.gpa);
+        if (s.console) |*c| c.deinit(s.gpa);
         s.stdin_pending.deinit(s.gpa);
         for (s.notes.items) |n| s.gpa.free(n);
         s.notes.deinit(s.gpa);
@@ -582,8 +585,11 @@ pub const Session = struct {
         const program = std.mem.eql(u8, cat, "stdout") or std.mem.eql(u8, cat, "stderr");
         const prefix: []const u8 = if (std.mem.eql(u8, cat, "stderr")) "! " else "";
         if (s.lang.native()) {
-            // CodeLLDB：程序的输出从适配器的标准输出来；console 是它自己的提示
-            if (program) s.addOutput(text, prefix);
+            // CodeLLDB：程序的输出从适配器的标准输出来；console 是它自己的提示，repl 求值期间是命令的输出
+            if (program) return s.addOutput(text, prefix);
+            s.lock.lockUncancelable(s.io());
+            defer s.lock.unlock(s.io());
+            if (s.console) |*c| c.appendSlice(s.gpa, text) catch {};
             return;
         }
         // js-debug：进程是我们起的时，程序的输出从管道读，它转发的那份不要（免得重复）；console 里是它自己的提示
@@ -830,6 +836,23 @@ pub const Session = struct {
             f.* = null;
             s.stdin_closed = true;
         }
+    }
+
+    /// 开始收 console 输出（repl 求值前调）
+    pub fn captureConsole(s: *Session) void {
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        if (s.console) |*c| c.clearRetainingCapacity() else s.console = .empty;
+    }
+
+    /// 停止收 console 输出，取走收到的（在 a 里）
+    pub fn takeConsole(s: *Session, a: Allocator) ![]const u8 {
+        s.lock.lockUncancelable(s.io());
+        defer s.lock.unlock(s.io());
+        var c = s.console orelse return "";
+        defer c.deinit(s.gpa);
+        s.console = null;
+        return a.dupe(u8, c.items);
     }
 
     /// 取走新的程序输出：最近 limit 行（在 a 里）和更早没给的行数
