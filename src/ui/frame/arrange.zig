@@ -553,10 +553,10 @@ pub fn arrange(core: *Core, viewport: lt.Size(f32), metrics: *const values.Metri
             // 节点自己的取值装进一个小数组一次算（只放数值，没有填充字节）
             const words = [_]u64{
                 memo.get(node.props, seed),
-                @as(u64, @as(u32, @bitCast(font_px[i]))) << 32 | @as(u32, @bitCast(control_px[i])),
-                @as(u64, @as(u32, @bitCast(rem_px[i]))) << 32 | @intFromBool(nowrap[i]),
-                @as(u64, @as(u32, @bitCast(ts.size))) << 32 | @as(u32, @bitCast(ts.line_height)),
-                @as(u64, ts.max_lines) << 32 | @as(u64, @backingInt(ts.wrap_style)) << 28 | @as(u64, @intFromBool(ts.tabular)) << 25 | @as(u64, @intFromBool(ts.italic)) << 24 | @as(u64, @backingInt(ts.weight)) << 16 | @as(u64, @backingInt(ts.family)) << 8 | @backingInt(ts.alignment),
+                (@as(u64, @as(u32, @bitCast(font_px[i]))) << 32) | @as(u32, @bitCast(control_px[i])),
+                (@as(u64, @as(u32, @bitCast(rem_px[i]))) << 32) | @intFromBool(nowrap[i]),
+                (@as(u64, @as(u32, @bitCast(ts.size))) << 32) | @as(u32, @bitCast(ts.line_height)),
+                (@as(u64, ts.max_lines) << 32) | (@as(u64, @backingInt(ts.wrap_style)) << 28) | (@as(u64, @intFromBool(ts.tabular)) << 25) | (@as(u64, @intFromBool(ts.italic)) << 24) | (@as(u64, @backingInt(ts.weight)) << 16) | (@as(u64, @backingInt(ts.family)) << 8) | @backingInt(ts.alignment),
                 if (leaf) std.hash.Wyhash.hash(0, node.text) else 0,
                 // 均衡的网格：列数跟着上一帧的宽度变
                 if (balanceOf(core, node.*, 0)) |b| @as(u32, @bitCast(b.width)) else 0,
@@ -986,7 +986,7 @@ const PropsMemo = struct {
 
     fn get(m: *PropsMemo, d: *const props.Div, seed: u64) u64 {
         const key = @intFromPtr(d);
-        var i = (key >> 4) *% 0x9E3779B97F4A7C15 >> 7 & m.mask;
+        var i = ((((key >> 4) *% 0x9E3779B97F4A7C15) >> 7) & m.mask);
         while (true) : (i = (i + 1) & m.mask) {
             if (m.keys[i] == key) return m.vals[i];
             if (m.keys[i] == 0) break;

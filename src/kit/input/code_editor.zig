@@ -1349,7 +1349,7 @@ fn pushOp(g: *Gui, s: *State, op: Op) void {
 
 /// 按当前的查找条件找出所有命中的起点（文字、要找的字、条件都没变就不重找）；区分大小写之外按 ASCII 忽略大小写
 fn refreshMatches(s: *State, gpa: std.mem.Allocator, t: []const u8) void {
-    var h = std.hash.Wyhash.init(@intFromBool(s.search_case) | @as(u64, @intFromBool(s.search_word)) << 1);
+    var h = std.hash.Wyhash.init(@intFromBool(s.search_case) | (@as(u64, @intFromBool(s.search_word)) << 1));
     h.update(s.search_query.items);
     h.update(&.{0});
     h.update(t);
@@ -1984,7 +1984,7 @@ fn enclosingPair(t: []const u8, lo: u32, hi: u32) ?[2]u32 {
     var i = lo;
     const open = while (i > 0) {
         i -= 1;
-        const k = std.mem.findScalar(u8, "([{", t[i]) orelse (std.mem.findScalar(u8, ")]}", t[i]) orelse continue) + 3;
+        const k = std.mem.findScalar(u8, "([{", t[i]) orelse ((std.mem.findScalar(u8, ")]}", t[i]) orelse continue) + 3);
         if (k >= 3) {
             depth[k - 3] += 1;
             continue;

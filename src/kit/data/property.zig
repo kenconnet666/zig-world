@@ -405,7 +405,7 @@ pub fn colorToRgba(v: Value, space: Type.Space) u32 {
 pub fn rgbaToColor(rgba: u32, space: Type.Space) [3]f64 {
     var out: [3]f64 = undefined;
     for (&out, 0..) |*c, i| {
-        const s = @as(f64, @floatFromInt(rgba >> @intCast(24 - 8 * i) & 0xff)) / 255;
+        const s = @as(f64, @floatFromInt((rgba >> @intCast(24 - 8 * i)) & 0xff)) / 255;
         c.* = @round((if (space == .linear) toLinear(s) else s) * 1e5) / 1e5;
     }
     return out;

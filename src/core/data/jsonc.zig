@@ -91,7 +91,7 @@ pub const Location = struct { line: u32, column: u32 };
 pub fn locate(text: []const u8, at: usize) Location {
     const before = text[0..@min(at, text.len)];
     const line_start = if (std.mem.findScalarLast(u8, before, '\n')) |i| i + 1 else 0;
-    const column = std.unicode.utf8CountCodepoints(before[line_start..]) catch before.len - line_start;
+    const column = std.unicode.utf8CountCodepoints(before[line_start..]) catch (before.len - line_start);
     return .{ .line = @intCast(std.mem.countScalar(u8, before, '\n') + 1), .column = @intCast(column + 1) };
 }
 

@@ -46,7 +46,7 @@ test "物体编号：下标、序号、无效值" {
     try std.testing.expectEqual(1234, id.index);
     try std.testing.expectEqual(7, id.sequence);
     try std.testing.expectEqual(0, id.broad_phase_bit);
-    try std.testing.expectEqual(@as(u32, 7 << 23 | 1234), id.raw());
+    try std.testing.expectEqual(@as(u32, (7 << 23) | 1234), id.raw());
     try std.testing.expect(BodyId.invalid.isInvalid());
     try std.testing.expectEqual(@as(u32, 0x7fffffff), BodyId.invalid.raw());
     try std.testing.expect(BodyId.init(1, 0).lessThan(BodyId.init(2, 0)));

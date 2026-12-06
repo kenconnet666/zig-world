@@ -381,7 +381,7 @@ pub const ShapedText = struct {
                     line_start = last;
                 }
             };
-            if (b.mandatory and b.index < str.len or (b.mandatory and b.index == str.len and isNewline(str[str.len - 1]))) {
+            if ((b.mandatory and b.index < str.len) or (b.mandatory and b.index == str.len and isNewline(str[str.len - 1]))) {
                 // 强制换行前的空格照算宽度（只有自动折行处的行尾空格不算，同行内排版）
                 const e = trimNewline(str, line_start, b.index);
                 visit(ctx, .{ .start = line_start, .end = e, .width = sh.width(line_start, e) });

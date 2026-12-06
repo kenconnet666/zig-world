@@ -354,7 +354,7 @@ pub const State = struct {
         s.base_requests.put(s.gpa, id, owned) catch {};
         var spec_buf: [std.Io.Dir.max_path_bytes + 8]u8 = undefined;
         const spec = std.mem.print(&spec_buf, "HEAD:{s}", .{owned}) catch return;
-        s.runner.run(@as(u64, @intFromEnum(Job.base)) << 56 | id, &.{ "show", spec });
+        s.runner.run((@as(u64, @intFromEnum(Job.base)) << 56) | id, &.{ "show", spec });
     }
 
     fn destroyBase(s: *State, b: *Base) void {

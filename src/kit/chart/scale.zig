@@ -206,7 +206,7 @@ pub fn histogramBins(a: std.mem.Allocator, values: []const f64, bins: ?usize, bi
         n += 1;
     };
     if (n == 0) return &.{};
-    const count: f64 = @floatFromInt(bins orelse @as(usize, @intFromFloat(@ceil(std.math.log2(@as(f64, @floatFromInt(n)))))) + 1);
+    const count: f64 = @floatFromInt(bins orelse (@as(usize, @intFromFloat(@ceil(std.math.log2(@as(f64, @floatFromInt(n)))))) + 1));
     const width = if (bin_width) |w| (if (w > 0) w else niceStep((high - low) / count)) else niceStep((if (high - low == 0) 1 else high - low) / count);
     const start = @floor(low / width) * width;
     // 最大值正好落在档的边界上时归最后一档，不多出一个空档（减去一点浮点误差）

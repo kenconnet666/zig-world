@@ -94,7 +94,7 @@ const invalid_handle: u32 = std.math.maxInt(u32);
 
 /// 物体对的键：低 32 位物体 A、高 32 位物体 B（A < B），和上游 BodyPair 按 uint64 读出来一样
 fn bodyPairKey(a: BodyId, b: BodyId) u64 {
-    return @as(u64, a.raw()) | @as(u64, b.raw()) << 32;
+    return @as(u64, a.raw()) | (@as(u64, b.raw()) << 32);
 }
 
 /// Thomas Wang 的 64 位哈希（上游 Hash64）
@@ -1217,7 +1217,7 @@ test "接触缓存：键的哈希和上游一样" {
         h *%= 0x100000001b3;
     }
     try std.testing.expectEqual(h, k.hash());
-    try std.testing.expectEqual(@as(u64, 2) << 32 | 1, bodyPairKey(.init(1, 0), .init(2, 0)));
+    try std.testing.expectEqual((@as(u64, 2) << 32) | 1, bodyPairKey(.init(1, 0), .init(2, 0)));
     // 只存 xyz 的旋转能还原（w 取正）
     const q = Quat.fromAxisAngle(.{ 0, 1, 0 }, 3);
     const back = loadRotation(storeRotation(.{ .v = -q.v }));

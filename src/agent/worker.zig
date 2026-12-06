@@ -152,10 +152,10 @@ pub const App = struct {
     pub fn serve(app: *App, reader: *std.Io.Reader, writer: *std.Io.Writer) void {
         app.out = writer;
         while (true) {
-            const line = reader.takeDelimiter('\n') catch |e| {
+            const line = (reader.takeDelimiter('\n') catch |e| {
                 std.log.err("读消息：{t}", .{e});
                 break;
-            } orelse break;
+            }) orelse break;
             const trimmed = std.mem.trim(u8, line, " \r\t");
             if (trimmed.len == 0) continue;
             app.handle(trimmed);

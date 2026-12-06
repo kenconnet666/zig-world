@@ -47,7 +47,7 @@ fn drawStatus(self: *State, g: *kit.Gui) void {
     const caret = @min(d.caret, t.len);
     const line_start = if (std.mem.findScalarLast(u8, t[0..caret], '\n')) |i| i + 1 else 0;
     const line = std.mem.countScalar(u8, t[0..line_start], '\n') + 1;
-    const col = (std.unicode.utf8CountCodepoints(t[line_start..caret]) catch caret - line_start) + 1;
+    const col = (std.unicode.utf8CountCodepoints(t[line_start..caret]) catch (caret - line_start)) + 1;
     _ = g.text(g.core.fmt("{d}:{d}", .{ line, col }), .{ .size = .sm, .tone = .muted });
     _ = g.text(if (doc.crlf) "CRLF" else "LF", .{ .size = .sm, .tone = .muted });
     _ = g.text("UTF-8", .{ .size = .sm, .tone = .muted });

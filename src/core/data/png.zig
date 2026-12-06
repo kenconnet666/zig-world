@@ -329,7 +329,7 @@ fn adler32(data: []const u8) u32 {
         s1 = (s1 + b) % base;
         s2 = (s2 + s1) % base;
     }
-    return s2 << 16 | s1;
+    return (s2 << 16) | s1;
 }
 
 fn chunk(w: *std.Io.Writer, comptime kind: *const [4]u8, data: []const u8) !void {

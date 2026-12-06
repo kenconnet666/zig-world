@@ -177,7 +177,7 @@ pub const Control = struct {
         defer c.gpa.free(buf);
         var r = conn.stream.reader(c.io, buf);
         while (true) {
-            const line = r.interface.takeDelimiter('\n') catch break orelse break;
+            const line = (r.interface.takeDelimiter('\n') catch break) orelse break;
             c.handle(conn, std.mem.trim(u8, line, " \r\t"));
         }
     }

@@ -161,8 +161,8 @@ pub const Gradient = struct {
 pub fn mix(a: u32, b: u32, u: f32) u32 {
     var out: u32 = 0;
     inline for (.{ 24, 16, 8, 0 }) |sh| {
-        const ca: f32 = @floatFromInt(a >> sh & 0xff);
-        const cb: f32 = @floatFromInt(b >> sh & 0xff);
+        const ca: f32 = @floatFromInt((a >> sh) & 0xff);
+        const cb: f32 = @floatFromInt((b >> sh) & 0xff);
         const c: u32 = @intFromFloat(@round(std.math.clamp(ca + (cb - ca) * u, 0, 255)));
         out |= c << sh;
     }

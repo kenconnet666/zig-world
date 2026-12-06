@@ -317,7 +317,7 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool, outpu
             },
             else => return ctx.fail("{s} 的常驻构建出错：{t}", .{ title, e }),
         };
-        const summary = if (std.mem.find(u8, o.text, "Build Summary:")) |at| std.mem.trimEnd(u8, o.text[at..][0 .. std.mem.findScalar(u8, o.text[at..], '\n') orelse o.text.len - at], " \r") else "";
+        const summary = if (std.mem.find(u8, o.text, "Build Summary:")) |at| std.mem.trimEnd(u8, o.text[at..][0 .. std.mem.findScalar(u8, o.text[at..], '\n') orelse (o.text.len - at)], " \r") else "";
         // 这一轮测试是缓存的（编译结果没变）：带上最近一次跑测试的结果
         const tests_note = if (o.ok and std.mem.find(u8, summary, " tests ") == null) if (o.tests) |s| try a.print("（测试没变，上次：{s}）", .{if (std.mem.findScalar(u8, s, ';')) |k| std.mem.trim(u8, s[k + 1 ..], " ") else s}) else "" else "";
         const wtitle = try a.print("{s} · 第 {d} 轮 · {s}{s}{s}{s}", .{ title, o.seq, o.note, if (summary.len > 0) " · " else "", summary, tests_note });

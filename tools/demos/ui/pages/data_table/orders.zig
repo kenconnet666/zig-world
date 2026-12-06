@@ -21,7 +21,7 @@ pub fn demo(g: *kit.Gui) void {
     const s = g.state(State, g.core.scopeId(0), .{});
     if (s.rows.items.len == 0) {
         s.rows.resize(g.gpa(), 10000) catch @panic("OOM");
-        for (s.rows.items, 0..) |*row, i| row.* = .{ .id = @intCast(i + 1), .customer = customers[i % customers.len], .status = ([_][]const u8{ "待审核", "处理中", "已完成" })[i % 3], .amount = @intCast(50 + i * 31 % 8000) };
+        for (s.rows.items, 0..) |*row, i| row.* = .{ .id = @intCast(i + 1), .customer = customers[i % customers.len], .status = ([_][]const u8{ "待审核", "处理中", "已完成" })[i % 3], .amount = @intCast(50 + (i * 31) % 8000) };
     }
     const column = g.flex(.{ .layout = .{ .direction = .column, .gap = .sm } });
     defer column.end();

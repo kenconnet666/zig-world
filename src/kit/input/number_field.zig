@@ -442,7 +442,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     }
     // 键盘：↑↓ 加减 step、Page Up / Down 加减 big_step、Home / End 到 min / max
     if (f.focused and editable) {
-        const big = m.big_step orelse step * 10;
+        const big = m.big_step orelse (step * 10);
         if (in.arrow[1] != 0) Ops.stepBy(g, s, value, fmt, m, step, -@as(f64, @floatFromInt(in.arrow[1])) * step);
         if (in.page != 0) Ops.stepBy(g, s, value, fmt, m, step, -@as(f64, @floatFromInt(in.page)) * big);
         for (in.edits) |p| switch (p.key) {
@@ -519,7 +519,7 @@ pub fn numberField(g: *Gui, label: []const u8, value: anytype, o: Props) ui.Resp
     // 拖动微调且没在编辑：左右调整的光标，按下不立刻聚焦（松手时没拖才进入编辑）
     const scrub_look: ui.KitDiv = if (scrub) .{ .input = .{ .cursor = .resize_x, .focus_on_press = .off } } else .{};
     s.editor.leaf(g, el, .input, s.draft.items, .{ .placeholder = m.placeholder orelse "", .label = label, .invalid = m.invalid, .value_text = if (cur) |v| display(a, v, fmt) else "", .extra = scrub_look });
-    ui.a11y.setRange(&g.core, s.editor.input, .{ .value = cur, .min = low, .max = high, .small = @max(0, step), .large = @max(0, m.big_step orelse step * 10), .readonly = !editable });
+    ui.a11y.setRange(&g.core, s.editor.input, .{ .value = cur, .min = low, .max = high, .small = @max(0, step), .large = @max(0, m.big_step orelse (step * 10)), .readonly = !editable });
     if (m.suffix) |sx| el.leaf(.suffix, sx);
     s.clear = 0;
     if (optional and (m.clearable orelse false) and editable and (cur != null or s.draft.items.len > 0)) {

@@ -688,7 +688,7 @@ const In = struct {
             return r.noteOnce(t, "geom 类型 {s} 不支持，跳过", .{t});
         }
         out.volume += vol;
-        out.mass += if (r.get(n, "mass")) |s| std.fmt.parseFloat(f64, s) catch density * vol else density * vol;
+        out.mass += if (r.get(n, "mass")) |s| std.fmt.parseFloat(f64, s) catch (density * vol) else density * vol;
         if (out.color == null) if (r.get(n, "rgba")) |s| if (nums(4, s)) |v| {
             out.color = .{ @floatCast(v[0]), @floatCast(v[1]), @floatCast(v[2]) };
         };

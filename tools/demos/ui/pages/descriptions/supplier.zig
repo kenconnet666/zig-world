@@ -37,7 +37,7 @@ pub fn demo(g: *kit.Gui) void {
         const area = g.flex(.{
             .layout = .{ .direction = .column, .padding = .{ .all = .lg }, .overflow = .clip },
             .look = .{ .border = .{ .width = .xxs, .color = .border }, .radius = .{ .all = .md } },
-            .raw = .{ .width_px = s.width orelse 40 * 16 },
+            .raw = .{ .width_px = s.width orelse (40 * 16) },
         });
         defer area.end();
         {

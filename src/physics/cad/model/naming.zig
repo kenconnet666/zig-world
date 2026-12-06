@@ -107,7 +107,7 @@ pub fn edgeBetween(m: *const Model, solid: *const Solid, a: []const u8, b: []con
             const p = near orelse return e.id;
             const c = m.curve(e);
             const r = c.range();
-            const t = c.searchNearestParameter(p, .{ .range = r }, 100) orelse (r[0] + r[1]) / 2;
+            const t = c.searchNearestParameter(p, .{ .range = r }, 100) orelse ((r[0] + r[1]) / 2);
             const d = base.dist2(c.subs(std.math.clamp(t, r[0], r[1])), p);
             if (d < best_d) {
                 best_d = d;

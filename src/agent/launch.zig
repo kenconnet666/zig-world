@@ -637,7 +637,7 @@ fn readLines(queue: *Queue, file: std.Io.File, comptime make: fn ([]u8, u64) Eve
     defer queue.gpa.free(buf);
     var r = file.readerStreaming(io, buf);
     while (true) {
-        const line = r.interface.takeDelimiter('\n') catch break orelse break;
+        const line = (r.interface.takeDelimiter('\n') catch break) orelse break;
         const copy = queue.gpa.dupe(u8, std.mem.trimEnd(u8, line, "\r")) catch break;
         queue.post(make(copy, generation));
     }

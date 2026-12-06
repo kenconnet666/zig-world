@@ -25,7 +25,7 @@ pub fn photo(i: usize) ?*const ui.Bitmap {
     const colors = members[i].colors orelse return null;
     if (bitmaps[i] == null) {
         paint(&pixels[i], colors);
-        bitmaps[i] = .{ .key = 0xA7A7_0000_0000 | @as(u64, colors[0]) << 4 ^ colors[1], .width = side, .height = side, .pixels = &pixels[i] };
+        bitmaps[i] = .{ .key = (0xA7A7_0000_0000 | (@as(u64, colors[0]) << 4)) ^ colors[1], .width = side, .height = side, .pixels = &pixels[i] };
     }
     return &bitmaps[i].?;
 }

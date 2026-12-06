@@ -179,7 +179,7 @@ pub const Timeline = struct {
         const g = tl.g;
         const n = tl.shown;
         tl.shown += 1;
-        _ = g.core.key(@as(u64, tl.index) << 8 | @intFromBool(pending));
+        _ = g.core.key((@as(u64, tl.index) << 8) | @intFromBool(pending));
         const it = tl.el.child(.item, title);
         if (pending) it.patchRoot(&.{ .a11y = .{ .busy = .on } });
         // 交替：奇数项左侧放时间、内容在右；偶数项内容在左（靠右对齐）、时间在右

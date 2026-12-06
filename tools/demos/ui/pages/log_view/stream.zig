@@ -45,7 +45,7 @@ fn push(s: *State, gpa: std.mem.Allocator) void {
         s.lines.append(gpa, .{
             .level = ev.level,
             .source = ev.source,
-            .time = arena.print("{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}", .{ ms / 3600_000 % 24, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000 }) catch return,
+            .time = arena.print("{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}", .{ (ms / 3600_000) % 24, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000 }) catch return,
             .text = arena.print(ev.text, .{ 1000 + n % 977, 3 + (n * 37) % 480 }) catch return,
         }) catch return;
     };

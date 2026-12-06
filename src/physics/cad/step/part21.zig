@@ -150,7 +150,7 @@ const Parser = struct {
             if (c == ' ' or c == '\t' or c == '\r' or c == '\n') {
                 p.i += 1;
             } else if (c == '/' and p.i + 1 < p.s.len and p.s[p.i + 1] == '*') {
-                const end = std.mem.findPos(u8, p.s, p.i + 2, "*/") orelse p.s.len - 2;
+                const end = std.mem.findPos(u8, p.s, p.i + 2, "*/") orelse (p.s.len - 2);
                 p.i = end + 2;
             } else break;
         }

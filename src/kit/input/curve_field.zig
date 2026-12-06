@@ -237,7 +237,7 @@ pub fn curveField(g: *Gui, label: []const u8, value: *Curve, o: Props) Result {
             hi = @max(hi, k.y);
         }
         const low = m.y_min orelse lo;
-        const high = m.y_max orelse hi * 1.1;
+        const high = m.y_max orelse (hi * 1.1);
         break :blk if (high > low) .{ low, high } else .{ low, low + 1 };
     };
     const y_step = m.y_step orelse niceStep((range[1] - range[0]) / 100);

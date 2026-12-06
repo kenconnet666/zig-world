@@ -480,8 +480,8 @@ pub fn layoutLayers(a: std.mem.Allocator, nodes: []const LayerNode, edges: []con
         const c: f32 = @floatFromInt(column[v]);
         const shift = (@as(f32, @floatFromInt(tallest)) - @as(f32, @floatFromInt(members[column[v]]))) / 2;
         p.* = .{
-            node.x orelse o.margin + c * o.column_gap + (cell_w - node.width) / 2,
-            node.y orelse o.margin + (@as(f32, @floatFromInt(row[v])) + shift) * o.row_gap + (cell_h - node.height) / 2,
+            node.x orelse (o.margin + c * o.column_gap + (cell_w - node.width) / 2),
+            node.y orelse (o.margin + (@as(f32, @floatFromInt(row[v])) + shift) * o.row_gap + (cell_h - node.height) / 2),
         };
     }
     return out;

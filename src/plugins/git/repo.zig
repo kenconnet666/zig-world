@@ -283,7 +283,7 @@ pub fn parseUnified(a: Allocator, out: []const u8) !DiffView {
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (std.mem.startsWith(u8, line, "@@")) started = true;
-        if (!started or line.len == 0 and lines.peek() == null) continue;
+        if (!started or (line.len == 0 and lines.peek() == null)) continue;
         // 新的文件头（多个文件时）
         if (std.mem.startsWith(u8, line, "diff --git")) {
             started = false;
