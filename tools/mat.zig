@@ -10,10 +10,39 @@ const agent = @import("agent");
 
 pub const std_options: std.Options = .{ .log_level = .info };
 
+/// 工作进程 panic 时先把消息写进 %LOCALAPPDATA%\zig-world\mat\run\crash-<毫秒>.log，再按默认的处理（打栈、退出）。
+/// 启动器重启它时只回报「工具进程意外退出」，工作进程的 stderr 进了客户端自己的日志，原来查不到原因
+///（2026-12-05 一个会话里碰到三次）
+pub const panic = std.debug.FullPanic(crashPanic);
+
+var crash_dir_buf: [1024]u8 = undefined;
+var crash_dir: []const u8 = "";
+
+fn crashPanic(msg: []const u8, first: ?usize) noreturn {
+    @branchHint(.cold);
+    writeCrash(msg, first orelse @returnAddress());
+    std.debug.defaultPanic(msg, first);
+}
+
+fn writeCrash(msg: []const u8, addr: usize) void {
+    if (crash_dir.len == 0) return;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var path_buf: [1200]u8 = undefined;
+    const ms = @divTrunc(std.Io.Clock.real.now(io).nanoseconds, std.time.ns_per_ms);
+    const path = std.fmt.bufPrint(&path_buf, "{s}\\crash-{d}.log", .{ crash_dir, ms }) catch return;
+    var text_buf: [4096]u8 = undefined;
+    const text = std.fmt.bufPrint(&text_buf, "mat {s} panic（线程 {d}，地址 0x{x}）：\n{s}\n", .{ agent.worker.version, std.Thread.getCurrentId(), addr, msg }) catch return;
+    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch {};
+}
+
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
     const env = init.environ_map;
+    if (env.get("LOCALAPPDATA")) |base| {
+        crash_dir = std.fmt.bufPrint(&crash_dir_buf, "{s}\\zig-world\\mat\\run", .{base}) catch "";
+        if (crash_dir.len > 0) std.Io.Dir.cwd().createDirPath(io, crash_dir) catch {};
+    }
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var out_buf: [64 * 1024]u8 = undefined;
     var out = std.Io.File.stdout().writer(io, &out_buf);
@@ -22,6 +51,8 @@ pub fn main(init: std.process.Init) !void {
     const eql = std.mem.eql;
     if (eql(u8, cmd, "launch")) return agent.launch.launch(gpa, io, env);
     if (eql(u8, cmd, "--version")) return out.interface.print("my-agent-tools {s}\n", .{agent.worker.version});
+    // 验证崩溃记录（run\crash-*.log）
+    if (eql(u8, cmd, "--panic-test")) @panic("panic test");
     if (eql(u8, cmd, "install")) {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
