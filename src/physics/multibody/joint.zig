@@ -198,6 +198,32 @@ pub fn angle(a: World, b: World) D {
     return D.atan2(b.x.dot(a.y), b.x.dot(a.x));
 }
 
+/// 摆角：b 的 z 轴偏离 a 的 z 轴的角度，[0, π]（摆开是 0 时梯度没定义，只在越过限位时用）
+pub fn swing(a: World, b: World) D {
+    return D.atan2(a.z.cross(b.z).length(), a.z.dot(b.z));
+}
+
+/// 扭转角：相对转动（a 系里 m_ij = a_i · b_j）做摆动-扭转分解后绕 z 的那部分，(-π, π]。
+/// 四元数里只留 w、z 两个分量就是扭转，转角 2·atan2(z, w)；4wz = m10 - m01、4w² = 1 + m00 + m11 + m22（摆角 180° 时没定义）。
+/// 纯扭转时就是它本身，叠上摆动不变（测试里对过）
+pub fn twist(a: World, b: World) D {
+    const num = a.y.dot(b.x).sub(a.x.dot(b.y));
+    const den = a.x.dot(b.x).add(a.y.dot(b.y)).add(a.z.dot(b.z)).addC(1);
+    return D.atan2(num, den).scale(2);
+}
+
+/// 摆动-扭转限位（M5，球关节这类绕一点转的：人形的肩、髋）：扭转轴是两边配合坐标系的 z 轴（自己定的：和其余关节的轴一致；
+/// Jolt 的 SwingTwist 用 x 轴）。b 的 z 轴偏离 a 的 z 轴不超过 swing（圆锥），绕 z 的扭转在 [twist_lower, twist_upper]（弧度）。
+/// 只在动力学里起作用：越过时加一行很硬的软约束推回来（同作用器的限位）
+pub const SwingTwist = struct {
+    joint: u32,
+    swing: ?f64 = null,
+    twist_lower: ?f64 = null,
+    twist_upper: ?f64 = null,
+    stiffness: f64 = 1e6,
+    damping: f64 = 1e3,
+};
+
 /// 位移：b 的原点沿 a 的 z 轴（销槽沿 a 的 x 轴）
 pub fn displacement(kind: Kind, a: World, b: World) D {
     return b.o.sub(a.o).dot(if (kind == .pin_slot) a.x else a.z);

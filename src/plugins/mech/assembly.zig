@@ -59,8 +59,12 @@ pub const JointDoc = struct {
     angle: f64 = 90,
     /// 被动关节（销、铰链、液压缸两端）：关节力矩报告里不当成有电机（有步态 / 目标时其余没驱动的关节都算有电机）
     passive: bool = false,
+    /// 摆动-扭转限位（球关节这类绕一点转的，动力学算例用）：b 的轴偏离 a 的轴最多多少度（圆锥），
+    /// 绕轴的扭转在 [下限, 上限] 度里（multibody.joint.SwingTwist）
+    swing_limit: ?f64 = null,
+    twist_limit: ?[2]f64 = null,
 
-    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance / pin_slot（销槽：B 的原点沿 A 的 x 轴移动、绕 z 转）/ parallel / perpendicular / angle（只管两根 z 轴的方向）", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .xaxis_a = "第一个零件上配合坐标系 x 轴的大致方向：销槽的槽方向、转角的零点（不写按最小转动带过去）", .distance = "distance 关节的距离", .angle = "angle 关节两根轴的夹角（度；0 / 180 用 parallel）", .passive = "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机" };
+    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance / pin_slot（销槽：B 的原点沿 A 的 x 轴移动、绕 z 转）/ parallel / perpendicular / angle（只管两根 z 轴的方向）", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .xaxis_a = "第一个零件上配合坐标系 x 轴的大致方向：销槽的槽方向、转角的零点（不写按最小转动带过去）", .distance = "distance 关节的距离", .angle = "angle 关节两根轴的夹角（度；0 / 180 用 parallel）", .passive = "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机", .swing_limit = "摆动限位（度）：B 的关节轴偏离 A 的关节轴最多多少度（圆锥），球关节用；动力学算例里起作用", .twist_limit = "扭转限位（度）：绕关节轴的扭转范围 [下限, 上限]，球关节用；动力学算例里起作用" };
     pub const property = .{
         .name = .{ .label = "名字" },
         .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .universal = "万向节", .planar = "平面", .distance = "距离", .pin_slot = "销槽", .parallel = "平行", .perpendicular = "垂直", .angle = "角度" } },
@@ -74,6 +78,8 @@ pub const JointDoc = struct {
         .distance = .{ .label = "距离", .unit = " mm" },
         .angle = .{ .label = "夹角", .unit = "°" },
         .passive = .{ .label = "被动" },
+        .swing_limit = .{ .label = "摆动限位", .unit = "°", .min = 0 },
+        .twist_limit = .{ .label = "扭转限位" },
     };
 };
 
@@ -439,7 +445,7 @@ fn setup(gpa: Allocator, a: Allocator, s: *mb.System, d: *const Assembly, body_n
         // 配合坐标系的原点改成相对质心（刚体的参考点是质心）；地面那边是世界坐标
         const oa: Vec3 = if (ai) |k| @as(Vec3, j.origin_a) - infos[k].com else j.origin_a;
         const ob: Vec3 = @as(Vec3, j.origin_b) - infos[bi].com;
-        _ = try s.addJoint(.{
+        const ji = try s.addJoint(.{
             .name = j.name,
             .kind = j.kind,
             .a = if (ai) |k| @intCast(k) else null,
@@ -448,6 +454,15 @@ fn setup(gpa: Allocator, a: Allocator, s: *mb.System, d: *const Assembly, body_n
             .frame_b = .at(ob, j.axis_b),
             .value = if (j.kind == .angle) std.math.degreesToRadians(j.angle) else j.distance,
         });
+        if (j.swing_limit != null or j.twist_limit != null) {
+            const rad = std.math.degreesToRadians;
+            try s.addSwingTwist(.{
+                .joint = ji,
+                .swing = if (j.swing_limit) |x| rad(x) else null,
+                .twist_lower = if (j.twist_limit) |x| rad(x[0]) else null,
+                .twist_upper = if (j.twist_limit) |x| rad(x[1]) else null,
+            });
+        }
     }
     const jointIndex = struct {
         fn f(dd: *const Assembly, base: usize, name: []const u8) ?u32 {

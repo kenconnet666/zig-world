@@ -46,6 +46,8 @@ pub const System = struct {
     drivers: std.ArrayList(joint.Driver) = .empty,
     /// 作用器（弹簧阻尼、恒力、PD 跟踪、限位）：只在动力学里起作用
     actuators: std.ArrayList(joint.Actuator) = .empty,
+    /// 摆动-扭转限位（球关节的圆锥 + 扭转范围）：只在动力学里起作用
+    swing_twists: std.ArrayList(joint.SwingTwist) = .empty,
     /// 目标（逆运动学：刚体上的点 / 姿态跟着轨迹走）
     targets: std.ArrayList(target.Target) = .empty,
     /// 姿态伺服（两个刚体的相对转动跟着参考，PD）：只在动力学里起作用
@@ -74,6 +76,7 @@ pub const System = struct {
         s.relations.deinit(gpa);
         s.drivers.deinit(gpa);
         s.actuators.deinit(gpa);
+        s.swing_twists.deinit(gpa);
         s.contacts.deinit(gpa);
         s.targets.deinit(gpa);
         s.servos.deinit(gpa);
@@ -99,6 +102,15 @@ pub const System = struct {
     }
     pub fn addActuator(s: *System, a: joint.Actuator) !void {
         try s.actuators.append(s.gpa, a);
+    }
+    pub fn addSwingTwist(s: *System, l: joint.SwingTwist) !void {
+        try s.swing_twists.append(s.gpa, l);
+    }
+
+    /// 关节两边配合坐标系的摆角和扭转角（带对两个刚体运动量的梯度，见 joint.swing / joint.twist）
+    pub fn swingTwist(s: *const System, ji: u32) struct { swing: D, twist: D } {
+        const w = s.frames(s.joints.items[ji]);
+        return .{ .swing = joint.swing(w[0], w[1]), .twist = joint.twist(w[0], w[1]) };
     }
 
     /// 关节坐标（转角展开）的值、对时间的导数（按现在的速度）和对两个刚体运动量的梯度（a 在 0..6、b 在 6..12）

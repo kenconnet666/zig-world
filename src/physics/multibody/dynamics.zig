@@ -48,6 +48,8 @@ const Extra = struct {
     kind: union(enum) {
         actuator: usize,
         limit: usize,
+        /// 摆动-扭转限位（不算作用器的出力）
+        cone,
         servo,
         normal,
         /// 摩擦（每个接触点两行，x 那行记着 y 那行的下标）：同一个接触点的法向行在 extras 里的下标、摩擦系数；
@@ -101,6 +103,18 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
             const sf = soft(act.limit_stiffness, act.limit_damping, c.q - hi, 0, h);
             try extras.append(a, .{ .a = j.a, .b = j.b, .g = c.g, .diag = sf.diag, .bias = sf.bias, .sign = -1, .kind = .{ .limit = ai } });
         };
+    }
+    // 摆动-扭转限位：摆角超过圆锥、扭转出了范围时各一行很硬的软约束（只许往回推，同作用器的限位）
+    for (s.swing_twists.items) |lim| {
+        const j = s.joints.items[lim.joint];
+        const st = s.swingTwist(lim.joint);
+        const Bound = struct { value: ?f64, q: @TypeOf(st.swing), upper: bool };
+        for ([_]Bound{ .{ .value = lim.swing, .q = st.swing, .upper = true }, .{ .value = lim.twist_lower, .q = st.twist, .upper = false }, .{ .value = lim.twist_upper, .q = st.twist, .upper = true } }) |bd| {
+            const v = bd.value orelse continue;
+            if (if (bd.upper) bd.q.v <= v else bd.q.v >= v) continue;
+            const sf = soft(lim.stiffness, lim.damping, bd.q.v - v, 0, h);
+            try extras.append(a, .{ .a = j.a, .b = j.b, .g = bd.q.g, .diag = sf.diag, .bias = sf.bias, .sign = if (bd.upper) -1 else 1, .kind = .cone });
+        }
     }
     // 姿态伺服：b 的朝向相对参考（qa · rel）转过的角（世界系的转动向量）每个分量一行软约束，行是两边的相对角速度；
     // 目标角速度是参考自己的转动速度（跟着 a 转的那部分在相对速度里已经抵掉了）
@@ -209,7 +223,7 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
         var slid = false;
         for (extras.items) |*x| if (!x.dropped) switch (x.kind) {
             .servo => {},
-            .limit, .normal => if (x.force * x.sign < 0) {
+            .limit, .cone, .normal => if (x.force * x.sign < 0) {
                 x.dropped = true;
                 changed = true;
             },
@@ -240,7 +254,7 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
             },
         };
         // 有摩擦转成滑动时，之前因为「粘住的摩擦」被判成往外拉而去掉的法向行要放回来重新判（只删不加时后角一直不承重，方块翻倒：实际碰到）
-        if (slid) for (extras.items) |*x| if (x.kind == .normal or x.kind == .limit) {
+        if (slid) for (extras.items) |*x| if (x.kind == .normal or x.kind == .limit or x.kind == .cone) {
             x.dropped = false;
         };
         if (!changed or round >= 8) break;
@@ -512,6 +526,64 @@ test "动力学：滑动关节上的弹簧振子周期 2π√(m/k)；PD 把一�
         }
         try testing.expectApproxEqAbs(@as(f64, -0.5), s.bodies.items[0].p[2], 0.01);
     }
+}
+
+test "动力学：摆动-扭转限位——球关节吊着的摆甩起来，没限位能摆到 80° 以上，加 30° 的圆锥就停在圆锥边上；绕竖轴转的扭转停在上限" {
+    const gpa = testing.allocator;
+    const Case = struct { swing: ?f64, twist: ?f64, w: Vec3 };
+    const cases = [_]Case{
+        .{ .swing = null, .twist = null, .w = .{ 0, 6, 0 } },
+        .{ .swing = std.math.degreesToRadians(30.0), .twist = null, .w = .{ 0, 6, 0 } },
+        // 配合坐标系的 z 轴朝下：绕世界 -z 转是正的扭转
+        .{ .swing = null, .twist = 0.5, .w = .{ 0, 0, -5 } },
+    };
+    var max_swing: [3]f64 = @splat(0);
+    var max_twist: [3]f64 = @splat(0);
+    for (cases, 0..) |cs, ci| {
+        var s = System.init(gpa);
+        defer s.deinit();
+        // 摆长 0.5，挂在原点下面；两边配合坐标系的 z 轴都朝下（扭转轴是竖的）
+        const bob = try s.addBody(.{ .mass = 1, .inertia = .{ .{ 0.01, 0, 0 }, .{ 0, 0.01, 0 }, .{ 0, 0, 0.01 } }, .p = .{ 0, 0, -0.5 } });
+        _ = try s.addJoint(.{ .kind = .ball, .a = null, .b = bob, .frame_a = .at(.{ 0, 0, 0 }, .{ 0, 0, -1 }), .frame_b = .at(.{ 0, 0, 0.5 }, .{ 0, 0, -1 }) });
+        if (cs.swing != null or cs.twist != null) try s.addSwingTwist(.{ .joint = 0, .swing = cs.swing, .twist_lower = if (cs.twist) |t| -t else null, .twist_upper = cs.twist });
+        try s.begin();
+        // 初速度：绕 y 转（往 x 方向甩）时质心的线速度是 ω × r
+        s.bodies.items[bob].w = cs.w;
+        s.bodies.items[bob].v = pose.cross(cs.w, .{ 0, 0, -0.5 });
+        const h = 1e-3;
+        var t: f64 = 0;
+        while (t < 1.5) : (t += h) {
+            var st = try step(&s, t, h, .{});
+            st.deinit(gpa);
+            const q = s.swingTwist(0);
+            max_swing[ci] = @max(max_swing[ci], q.swing.v);
+            max_twist[ci] = @max(max_twist[ci], q.twist.v);
+        }
+    }
+    try testing.expect(max_swing[0] > std.math.degreesToRadians(80.0));
+    // 软限位：越过一点点（很硬的弹簧），不超过 1°
+    try testing.expect(max_swing[1] < std.math.degreesToRadians(31.0));
+    try testing.expect(max_swing[1] > std.math.degreesToRadians(29.0));
+    try testing.expect(max_twist[2] < 0.5 + std.math.degreesToRadians(1.0));
+    try testing.expect(max_twist[2] > 0.45);
+}
+
+test "动力学：摆动-扭转分解——纯扭转 φ 得 φ、摆角 0；先扭 20° 再摆 40°（b 的 z 轴偏 40°）得摆角 40°、扭转 20°" {
+    const gpa = testing.allocator;
+    var s = System.init(gpa);
+    defer s.deinit();
+    const b = try s.addBody(.{});
+    _ = try s.addJoint(.{ .kind = .ball, .a = null, .b = b });
+    const d2r = std.math.degreesToRadians;
+    s.bodies.items[b].q = pose.axisAngle(.{ 0, 0, 1 }, d2r(35.0));
+    var q = s.swingTwist(0);
+    try testing.expectApproxEqAbs(d2r(35.0), q.twist.v, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 0), q.swing.v, 1e-9);
+    // q = 摆动（绕 x 40°）· 扭转（绕 z 20°）
+    s.bodies.items[b].q = pose.mul(pose.axisAngle(.{ 1, 0, 0 }, d2r(40.0)), pose.axisAngle(.{ 0, 0, 1 }, d2r(20.0)));
+    q = s.swingTwist(0);
+    try testing.expectApproxEqAbs(d2r(40.0), q.swing.v, 1e-9);
+    try testing.expectApproxEqAbs(d2r(20.0), q.twist.v, 1e-9);
 }
 
 test "动力学：地面接触——方块（四角的接触球）落地停稳、不下沉；摩擦 μ 时初速度按 μg 减速，μ = 0 时保持" {

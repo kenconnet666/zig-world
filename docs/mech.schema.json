@@ -2745,6 +2745,43 @@
           "type": "boolean",
           "description": "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机",
           "default": false
+        },
+        "swing_limit": {
+          "anyOf": [
+            {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "摆动限位（度）：B 的关节轴偏离 A 的关节轴最多多少度（圆锥），球关节用；动力学算例里起作用",
+          "default": null
+        },
+        "twist_limit": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "pattern": "^="
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "扭转限位（度）：绕关节轴的扭转范围 [下限, 上限]，球关节用；动力学算例里起作用",
+          "default": null
         }
       },
       "required": [

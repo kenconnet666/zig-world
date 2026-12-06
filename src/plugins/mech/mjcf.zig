@@ -140,7 +140,12 @@ const Ctx = struct {
             },
             .ball => {
                 try indent(w, depth);
-                try w.print("<joint name=\"{f}\" type=\"ball\" pos=\"{f}\"/>\n", .{ attr(name), meters(origin) });
+                try w.print("<joint name=\"{f}\" type=\"ball\" pos=\"{f}\"", .{ attr(name), meters(origin) });
+                // 摆动限位 → range="0 角"：MuJoCo 的球关节限的是相对参考姿态的总转角（含扭转），近似；扭转限位写不出来
+                if (jd.swing_limit) |sw| try w.print(" range=\"0 {d}\"", .{std.math.degreesToRadians(sw)});
+                try w.writeAll("/>\n");
+                if (jd.swing_limit != null) try c.note("关节「{s}」的摆动限位写成 MuJoCo 球关节的 range（那边限的是总转角，含扭转）", .{jd.name});
+                if (jd.twist_limit != null) try c.note("关节「{s}」的扭转限位 MuJoCo 的球关节没有，没导出", .{jd.name});
             },
             .universal => {
                 // 两个转轴：先绕对面（parent 那侧）的轴，再绕自己的轴；对面的轴按参考姿态换到子零件的坐标里
@@ -787,7 +792,7 @@ const In = struct {
         if (mj.items.len == 1) {
             jd.kind = if (is(j0, "slide")) .slider else if (is(j0, "ball")) .ball else .revolute;
             try r.joint_of.put(r.a, r.get(j0.node, "name") orelse name, .{ .name = name, .slide = jd.kind == .slider });
-            try r.jointProperties(name, j0.node, jd.kind == .slider);
+            if (jd.kind == .ball) try r.ballProperties(&jd, j0.node) else try r.jointProperties(name, j0.node, jd.kind == .slider);
         } else if (mj.items.len == 2 and same_pos and is(j0, "hinge") and is(mj.items[1], "hinge") and @abs(pose.dot(j0.axis, mj.items[1].axis)) < 1e-6) {
             // 万向节：第一个轴跟着父零件，第二个跟着自己
             jd.kind = .universal;
@@ -821,6 +826,17 @@ const In = struct {
         ac.damping = r.num(n, "damping", 0) * per;
         any = any or ac.stiffness != 0 or ac.damping != 0;
         if (any) try r.actuators.append(r.a, ac);
+    }
+
+    /// 球关节的 range（MuJoCo 是 [0, 最大转角]，相对参考姿态的总转角）→ 摆动限位（这边的圆锥摆角，不含扭转：近似，记进说明）。
+    /// 原来走 jointProperties，把它当成「转角」作用器的限位，球关节没有那个转角，意思不对
+    fn ballProperties(r: *In, jd: *assembly.JointDoc, n: *const Node) !void {
+        if (std.mem.eql(u8, r.get(n, "limited") orelse "auto", "false")) return;
+        const s = r.get(n, "range") orelse return;
+        const v = nums(2, s) orelse return;
+        if (!(v[1] > 0)) return;
+        jd.swing_limit = v[1] * (if (r.degrees) @as(f64, 1) else std.math.deg_per_rad);
+        try r.note("关节「{s}」：球关节的 range 是总转角，导成摆动限位（圆锥，不含扭转）", .{jd.name});
     }
 
     /// worldbody：平面是地面，其余直接写在里面的 geom 合成一个固定的零件「地面」
@@ -985,6 +1001,24 @@ fn numsUpTo(comptime n: usize, s: []const u8) [n]f64 {
 }
 
 const testing = std.testing;
+
+test "MJCF 导入：球关节的 range（总转角）导成摆动限位，不再变成转角作用器的限位" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const im = try read(a,
+        \\<mujoco><compiler angle="degree"/><worldbody>
+        \\  <body name="head" pos="0 0 1"><joint name="neck" type="ball" range="0 45"/><geom size="0.1"/></body>
+        \\</worldbody></mujoco>
+    );
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try document.parse(a, im.text, &diag);
+    const asm_doc = doc.assembly.?;
+    try testing.expectEqual(@as(usize, 1), asm_doc.joints.len);
+    try testing.expectEqual(mb_joint.Kind.ball, asm_doc.joints[0].kind);
+    try testing.expectEqual(@as(f64, 45), asm_doc.joints[0].swing_limit.?);
+    try testing.expectEqual(@as(usize, 0), asm_doc.actuators.len);
+}
 
 test "MJCF 导入：默认类和 childclass、fromto 胶囊、斜放的长方体、滑动带限位、自由体的接触球、connect、作用器；建得出来、能装配" {
     const gpa = testing.allocator;
