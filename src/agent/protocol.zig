@@ -158,15 +158,39 @@ pub fn toolsChanged(a: Allocator, subscription: Value) ![]u8 {
 
 // ─── 哪些调用一开始就转后台 ───
 
-/// 这次工具调用要不要一开始就放进后台：只有 `pwsh`——参数写了 `background` 听它的；没写时看命令是不是
-/// 构建、测试、类型检查、安装依赖。`check`、`lint` 留在前台：改完代码马上要看结果
+/// 这次工具调用要不要一开始就放进后台（客户端支持时做成它的原生任务）：`pwsh`——参数写了 `background` 听它的；
+/// 没写时看命令是不是构建、测试、类型检查、安装依赖。`check` 只有明显慢的（见 slowCheck）；其余的 check、`lint` 留在前台：
+/// 改完代码马上要看结果，增量检查一两秒，做成任务反而要多等一次通知
 pub fn runsAsTask(tool: []const u8, args: Value) bool {
+    if (std.mem.eql(u8, tool, "check")) return slowCheck(args);
     if (!std.mem.eql(u8, tool, "pwsh")) return false;
     if (args == .object) if (args.object.get("background")) |b| if (b == .bool) return b.bool;
     const cmd = worker.str(args, "command") orelse return false;
     var buf: [16 * 1024]u8 = undefined;
     var fba: std.heap.FixedBufferAllocator = .init(&buf);
     return slowCommand(outsideHereStrings(fba.allocator(), cmd) catch cmd);
+}
+
+/// 明显慢的 check（几十秒到几分钟）：整个模块的测试（`zig build test` / `test-xxx` 不带 `-Dtest-filter`）、编出整个程序的步骤
+/// （`build-xxx`、`run-xxx`）、`watch: false` 的一次性构建（冷编）、`cargo test` / `cargo build`。
+/// 原来 check 一律留在前台，跑整套测试时只能在界面上「转到后台」进 mat 自己的任务表，和 pwsh 的原生任务分在两处
+fn slowCheck(args: Value) bool {
+    const cmd = worker.str(args, "command") orelse return false; // 默认 build check：常驻增量，快
+    if (std.mem.find(u8, cmd, "test-filter") != null) return false;
+    if (args == .object) if (args.object.get("watch")) |w| if (w == .bool and !w.bool) return true;
+    var words = std.mem.tokenizeAny(u8, cmd, " \t");
+    var first = words.next() orelse return false;
+    if (std.mem.eql(u8, first, "zig")) first = words.next() orelse return false;
+    const cargo = !std.mem.eql(u8, first, "build");
+    if (cargo) {
+        // cargo 的子命令：test / build 慢，check / clippy 照旧前台
+        return std.mem.eql(u8, first, "test") or std.mem.eql(u8, first, "build");
+    }
+    while (words.next()) |w| {
+        if (std.mem.startsWith(u8, w, "-")) continue;
+        if (std.mem.eql(u8, w, "test") or std.mem.startsWith(u8, w, "test-") or std.mem.startsWith(u8, w, "build-") or std.mem.startsWith(u8, w, "run-")) return true;
+    }
+    return false;
 }
 
 /// 命令里 here-string（@'…'@、@"…"@）以外的部分：里面是文字不是要跑的命令。
@@ -483,6 +507,21 @@ test "新协议：慢的调用作为任务（同 Rust 版的用例，另加 zig 
         }
     }
     try testing.expect(!runsAsTask("check", .{ .object = .empty }) and !runsAsTask("lint", .{ .object = .empty }));
+    // check：整个模块的测试、编整个程序、一次性的冷编、cargo test / build 做成任务；带过滤的单测、build check、cargo check 留在前台
+    for ([_][]const u8{
+        "{\"command\": \"build test-physics test-mech-plugin\"}",
+        "{\"command\": \"build test\"}",
+        "{\"command\": \"build build-ide\"}",
+        "{\"command\": \"build check\", \"watch\": false}",
+        "{\"command\": \"test --workspace\"}",
+        "{\"command\": \"zig build test-ui\"}",
+    }) |slow| try testing.expect(runsAsTask("check", parse(a, slow)));
+    for ([_][]const u8{
+        "{\"command\": \"build test-physics -Dtest-filter=摆动\"}",
+        "{\"command\": \"build check\"}",
+        "{\"command\": \"check --all-targets\"}",
+        "{\"command\": \"tsconfig.json\"}",
+    }) |quick| try testing.expect(!runsAsTask("check", parse(a, quick)));
     try testing.expect(!pwsh(a, "git add -A; git commit -q -F - @'\n修好了\n\ncargo test 69 个都过\n'@"));
     try testing.expect(!pwsh(a, "$m = @\"\npnpm test 过了\n\"@\ngit commit -m $m"));
     try testing.expect(pwsh(a, "$m = @'\n说明\n'@; cargo test"));

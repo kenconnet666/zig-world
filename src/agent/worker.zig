@@ -256,8 +256,9 @@ pub fn instructions(client_tasks: bool) []const u8 {
     const waiting = "Meanwhile do only work that neither depends on that result nor changes the files it covers (reading, looking things up, " ++
         "edits elsewhere); if there is none, end your turn and wait for the notification instead of polling.";
     return if (client_tasks)
-        base ++ " Builds, tests and installs run by pwsh (cargo/pnpm builds and tests, tsc, vitest …; or pwsh background=true) run as " ++
-            "background tasks from the start; any running mat call can be moved to the background from the UI (the call then returns a task id); other long calls may be moved to the background by the client. Either way the result arrives later as a " ++
+        base ++ " Builds, tests and installs run by pwsh (cargo/pnpm builds and tests, tsc, vitest …; or pwsh background=true), and slow check runs " ++
+            "(whole test suites such as zig build test-xxx without -Dtest-filter, build-xxx / run-xxx steps, watch=false builds, cargo test / build) run as " ++
+            "background tasks from the start; filtered tests and the default incremental check stay in the foreground; any running mat call can be moved to the background from the UI (the call then returns a task id); other long calls may be moved to the background by the client. Either way the result arrives later as a " ++
             "notification: a client task notification, or (when the client has no MCP tasks) a message \"[后台任务完成] #n …\" after the call returned " ++
             "\"已在后台跑：任务 #n\" — tasks {id, wait_ms} gets that result at once when you must have it. " ++ waiting
     else
