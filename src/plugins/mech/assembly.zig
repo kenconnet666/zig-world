@@ -270,6 +270,11 @@ pub const Frame = struct {
     loads: []const Load = &.{},
     /// 平衡（有接触球的装配）：质心、ZMP、支撑多边形、稳定裕度
     balance: ?Balance = null,
+
+    /// 这一帧各零件的姿态
+    pub fn placement(f: *const Frame) Pose {
+        return .{ .positions = f.positions, .rotations = f.rotations };
+    }
 };
 
 /// 一帧的平衡（mm）：ZMP 离支撑多边形边界的距离是裕度，外面是负的（会绕边翻倒）
@@ -928,8 +933,8 @@ fn snapshot(a: Allocator, s: *const mb.System, infos: []const PartInfo, t: f64, 
     return .{ .t = t, .positions = positions, .rotations = rotations, .efforts = try a.dupe(f64, efforts), .energy = s.energy() / 1e6 };
 }
 
-/// 一帧里零件的姿态写成列主序的 4×4 变换（给渲染）
-pub fn transform(f: *const Frame, part: usize) [16]f32 {
+/// 零件的姿态写成列主序的 4×4 变换（给渲染）
+pub fn transform(f: Pose, part: usize) [16]f32 {
     const m = pose.matrix(f.rotations[part]);
     const p = f.positions[part];
     var out: [16]f32 = undefined;
@@ -948,8 +953,8 @@ pub fn transform(f: *const Frame, part: usize) [16]f32 {
 
 const testing = std.testing;
 
-/// 测试用的长方体网格（[lo, hi]，外法向）
-fn boxMesh(a: Allocator, lo: [3]f32, hi: [3]f32) !Mesh {
+/// 测试用的长方体网格（[lo, hi]，外法向；回放、拖动的测试也用）
+pub fn boxMesh(a: Allocator, lo: [3]f32, hi: [3]f32) !Mesh {
     const p = try a.alloc([3]f32, 8);
     for (p, 0..) |*x, i| x.* = .{ if (i & 1 != 0) hi[0] else lo[0], if (i & 2 != 0) hi[1] else lo[1], if (i & 4 != 0) hi[2] else lo[2] };
     const t = try a.dupe([3]u32, &.{

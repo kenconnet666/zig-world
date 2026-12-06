@@ -1,11 +1,14 @@
 //! 运动算例的回放：一行时间轴（播放 / 暂停、拖到某个时刻、机构和驱动后的自由度、各驱动当时的力 / 力矩、能量），
 //! 和当前时刻各零件的实例（交给 View3d 画）。时间跟界面时钟走（播放时每帧按真实经过的时间前进，到头回到开始）。
+//! 时间轴上的「拖动」开关：视口里按住零件拖，机构按关节跟着走（Drag）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const kit = @import("kit");
 const assembly = @import("assembly.zig");
 const view3d = @import("view3d.zig");
 const render = @import("render");
+const pose = @import("physics").multibody.pose;
+const Vec3 = @Vector(3, f64);
 
 pub const Playback = struct {
     /// 当前时刻（s）
@@ -15,6 +18,74 @@ pub const Playback = struct {
     last: ?f64 = null,
     /// 爆炸图：零件从装配的中心沿各自中心的方向推开，距离是离中心距离的这么多倍（0 是装好的样子）
     explode: f32 = 0,
+    drag: Drag = .{},
+
+    /// 现在显示的各零件姿态：拖过就是拖出来的，否则是时刻 t 的那一帧
+    pub fn shown(p: *const Playback, r: *const assembly.Result) ?assembly.Pose {
+        if (p.drag.current()) |x| if (x.positions.len == r.part_body.len) return x;
+        const f = r.frameAt(p.t) orelse return null;
+        return f.placement();
+    }
+};
+
+/// 视口里拖机构（M4）：拖动模式下左键按在零件上拖它，按到的点跟着指针走（在过这一点、正对视线的平面上），
+/// 其余零件按关节和关系跟着解（assembly.drag：够不着就停在最近处）。拖出的姿态替换回放的那一帧显示；
+/// 动了时间轴、点播放、重新建模就丢掉。按在空白处照样转视角
+pub const Drag = struct {
+    /// 拖动模式（时间轴上的开关）
+    on: bool = false,
+    grab: ?Grab = null,
+    /// 拖出的各零件姿态（gpa）；空是没拖过
+    positions: std.ArrayList([3]f64) = .empty,
+    rotations: std.ArrayList(pose.Quat) = .empty,
+
+    /// 按住的零件、体坐标里按到的点、拖动平面（过按到的世界点，法向是按下时的视线）、上次求解的目标（指针没动不再解）
+    pub const Grab = struct { part: usize, local: [3]f64, point: [3]f64, normal: [3]f64, last: ?[3]f64 = null };
+
+    pub fn deinit(d: *Drag, gpa: Allocator) void {
+        d.positions.deinit(gpa);
+        d.rotations.deinit(gpa);
+    }
+
+    /// 丢掉拖出的姿态（回到回放）
+    pub fn clear(d: *Drag) void {
+        d.positions.clearRetainingCapacity();
+        d.rotations.clearRetainingCapacity();
+        d.grab = null;
+    }
+
+    /// 拖出的姿态；没拖过 null
+    pub fn current(d: *const Drag) ?assembly.Pose {
+        if (d.positions.items.len == 0) return null;
+        return .{ .positions = d.positions.items, .rotations = d.rotations.items };
+    }
+
+    /// 按下：零件 part 上的世界点 at 被按住（now 是现在显示的姿态，view_dir 是视线方向）
+    pub fn begin(d: *Drag, part: usize, at: [3]f64, now: assembly.Pose, view_dir: [3]f64) void {
+        if (part >= now.positions.len) return;
+        const local = pose.rotate(pose.conj(now.rotations[part]), @as(Vec3, at) - @as(Vec3, now.positions[part]));
+        d.grab = .{ .part = part, .local = local, .point = at, .normal = view_dir };
+    }
+
+    /// 拖着：视线（origin、dir）和拖动平面的交点是目标，从 now 出发求解、换上新姿态。视线和平面平行时不动
+    pub fn move(d: *Drag, gpa: Allocator, doc: *const assembly.Assembly, body_names: []const []const u8, meshes: []const assembly.Mesh, now: assembly.Pose, origin: [3]f64, dir: [3]f64) !void {
+        const g = &(d.grab orelse return);
+        const n: Vec3 = g.normal;
+        const den = @reduce(.Add, @as(Vec3, dir) * n);
+        if (@abs(den) < 1e-9) return;
+        const s = @reduce(.Add, (@as(Vec3, g.point) - @as(Vec3, origin)) * n) / den;
+        const target: [3]f64 = @as(Vec3, origin) + @as(Vec3, dir) * @as(Vec3, @splat(s));
+        if (g.last) |l| if (@reduce(.And, @as(Vec3, l) == @as(Vec3, target))) return;
+        g.last = target;
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const next = try assembly.drag(gpa, arena.allocator(), doc, body_names, meshes, now, g.part, g.local, target);
+        // now 可能就是这两个列表：先解完再换
+        d.positions.clearRetainingCapacity();
+        d.rotations.clearRetainingCapacity();
+        try d.positions.appendSlice(gpa, next.positions);
+        try d.rotations.appendSlice(gpa, next.rotations);
+    }
 };
 
 /// 时间轴；推进播放的时间（播放时要求下一帧接着画）
@@ -36,12 +107,24 @@ pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, doc: ?*const as
         if (b.clicked) {
             p.playing = !p.playing;
             p.last = null;
+            p.drag.clear();
+        }
+    }
+    {
+        const b = g.iconButton("拖动机构", &kit.lucide.hand, .{ .variant = if (p.drag.on) .soft else .ghost, .tone = if (p.drag.on) .accent else .neutral, .size = .sm });
+        g.tooltip(b, if (p.drag.on) "拖动机构：开（按住零件拖，其余零件按关节跟着走；按空白处转视角）" else "拖动机构：关", .{});
+        if (b.clicked) {
+            p.drag.on = !p.drag.on;
+            if (!p.drag.on) p.drag.clear();
         }
     }
     {
         const w = g.flex(.{ .layout = .{ .grow = .on, .min_width = .none } });
         defer w.end();
-        if (g.slider("时刻", &p.t, .{ .min = 0, .max = @max(end, 1e-3), .step = 0.001 }).changed) p.playing = false;
+        if (g.slider("时刻", &p.t, .{ .min = 0, .max = @max(end, 1e-3), .step = 0.001 }).changed) {
+            p.playing = false;
+            p.drag.clear();
+        }
     }
     {
         _ = g.text("爆炸", .{ .size = .sm, .tone = .muted });
@@ -54,7 +137,10 @@ pub fn bar(g: *kit.Gui, p: *Playback, r: *const assembly.Result, doc: ?*const as
     var text: std.Io.Writer.Allocating = .init(g.core.arena());
     const wr = &text.writer;
     wr.print("{d:.2} / {d:.2} s · 自由度 {d}（机构 {d}）", .{ p.t, end, r.dof, r.mobility }) catch {};
-    if (r.frameAt(p.t)) |f| {
+    // 拖过：显示的是拖出来的姿态，不是这一帧（力、能量不对应，不写）
+    if (p.drag.current() != null) {
+        wr.print(" · 拖动中（动时间轴回到算例）", .{}) catch {};
+    } else if (r.frameAt(p.t)) |f| {
         for (f.efforts, 0..) |e, i| {
             const d = if (i < drivers.len) drivers[i] else null;
             const unit = if (d != null and d.?.coordinate == .displacement) "N" else "N·m";
@@ -122,13 +208,43 @@ pub fn trajectory(a: Allocator, r: *const assembly.Result, part: usize, t: f32) 
     }) catch &.{};
 }
 
-/// 时刻 t 各零件的实例（arena 分配）；没有帧时 null。explode > 0 时按爆炸图推开：零件的中心是体的包围盒中心（bounds 按体的下标），
+test "拖动机构：按住曲柄末端、视线打在拖动平面上的一点，末端到那里；指针没动不再解；clear 丢掉拖出的姿态（动时间轴、播放、重新建模时调）" {
+    const testing = std.testing;
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const meshes = [_]assembly.Mesh{try assembly.boxMesh(arena.allocator(), .{ 0, -5, -5 }, .{ 100, 5, 5 })};
+    const names = [_][]const u8{"曲柄"};
+    const doc: assembly.Assembly = .{
+        .parts = &.{.{ .name = "曲柄", .body = "曲柄" }},
+        .joints = &.{.{ .name = "主轴", .kind = .revolute, .b = "曲柄", .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } }},
+    };
+    var d: Drag = .{ .on = true };
+    defer d.deinit(gpa);
+    const start: assembly.Pose = .{ .positions = &.{.{ 0, 0, 0 }}, .rotations = &.{.{ 1, 0, 0, 0 }} };
+    // 从 +y 往 -y 看：拖动平面是 y = 0；视线从 (0, 500, 100) 打下来，交点 (0, 0, 100)
+    d.begin(0, .{ 100, 0, 0 }, start, .{ 0, -1, 0 });
+    try testing.expectEqual(@as(usize, 0), d.grab.?.part);
+    try d.move(gpa, &doc, &names, &meshes, start, .{ 0, 500, 100 }, .{ 0, -1, 0 });
+    const p = d.current().?;
+    const tip = @as(Vec3, p.positions[0]) + pose.rotate(p.rotations[0], .{ 100, 0, 0 });
+    try testing.expectApproxEqAbs(@as(f64, 0), tip[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 100), tip[2], 1e-6);
+    // 指针没动：不重解（姿态的存储不变）
+    const before = d.positions.items.ptr;
+    try d.move(gpa, &doc, &names, &meshes, p, .{ 0, 500, 100 }, .{ 0, -1, 0 });
+    try testing.expectEqual(before, d.positions.items.ptr);
+    d.clear();
+    try testing.expect(d.current() == null and d.grab == null);
+}
+
+/// 各零件按姿态 p 的实例（arena 分配）。explode > 0 时按爆炸图推开：零件的中心是体的包围盒中心（bounds 按体的下标），
 /// 装配的中心是各零件中心的平均
-pub fn instances(a: Allocator, r: *const assembly.Result, t: f32, explode: f32, bounds: []const [2][3]f64) ?[]const view3d.Instance {
-    const f = r.frameAt(t) orelse return null;
+pub fn instances(a: Allocator, r: *const assembly.Result, p: assembly.Pose, explode: f32, bounds: []const [2][3]f64) ?[]const view3d.Instance {
     const n = r.part_body.len;
+    if (p.positions.len != n) return null;
     const out = a.alloc(view3d.Instance, n) catch return null;
-    for (out, r.part_body, 0..) |*o, body, i| o.* = .{ .body = @intCast(body), .transform = assembly.transform(f, i) };
+    for (out, r.part_body, 0..) |*o, body, i| o.* = .{ .body = @intCast(body), .transform = assembly.transform(p, i) };
     if (explode <= 0 or n == 0) return out;
     const centers = a.alloc([3]f32, n) catch return out;
     var mean: [3]f32 = .{ 0, 0, 0 };

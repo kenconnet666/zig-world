@@ -284,6 +284,7 @@ fn collect(self: *const State, gpa: Allocator, d: *Doc) void {
     d.bodies.clearRetainingCapacity();
     d.view.invalidate();
     d.view.selected = null;
+    d.playback.drag.clear();
     if (j.built) |*built| for (built.bodies.items) |*b| d.bodies.append(gpa, .{
         .positions = b.positions.items,
         .normals = b.normals.items,
@@ -396,7 +397,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         playback.bar(g, &d.playback, s, if (parsed.assembly) |*asm_doc| asm_doc else null);
         const bounds = g.core.arena().alloc([2][3]f64, d.current.?.built.?.bodies.items.len) catch @panic("OOM");
         for (bounds, d.current.?.built.?.bodies.items) |*bb, b| bb.* = b.bounds;
-        d.view.instances = playback.instances(g.core.arena(), s, d.playback.t, d.playback.explode, bounds);
+        if (d.playback.shown(s)) |shown| d.view.instances = playback.instances(g.core.arena(), s, shown, d.playback.explode, bounds);
         const ground = if (parsed.assembly) |x| x.study.ground orelse 0 else 0;
         overlays.appendSlice(g.core.arena(), playback.balanceLines(g.core.arena(), s, d.playback.t, ground)) catch {};
         // 选中的零件：画它的轨迹
@@ -416,7 +417,11 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             panels.left(g, &d.panels, in);
         }
         const labels: []const view3d.Label = if (d.sketch) |*e| e.dimensionLabels(g.core.arena()) catch &.{} else &.{};
-        const ptr = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items, labels);
+        const view_id = std.hash.Wyhash.hash(0x6D65_6368, doc.path);
+        const ptr = d.view.draw(g, self.render, view_id, d.bodies.items, overlays.items, labels);
+        if (d.sketch == null and d.playback.drag.on) if (study) |s| if (parsed.assembly) |*asm_doc| {
+            dragMechanism(self, g, d, view_id, ptr, asm_doc, s, built.?);
+        };
         {
             // 用滚动区自己的 overflow（side 的 clip 会盖掉 scroll_y，下面的选型表滚不到：实际碰到）
             var lay = side.layout;
@@ -474,6 +479,41 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     }
 }
 
+/// 拖动模式下视口里的左键（playback.Drag）：按下时拾取，按在零件上就接住这次按下（不转视角）、记下按到的点；
+/// 按着移动时把那一点拉到指针的视线和拖动平面的交点，装配跟着解；松开放下（姿态留着）
+fn dragMechanism(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.Pointer, asm_doc: *const document.assembly.Assembly, s: *const document.assembly.Result, built: *const document.Built) void {
+    const gpa = g.gpa();
+    const drag = &d.playback.drag;
+    if (ptr.released or !ptr.held) drag.grab = null;
+    const at = ptr.at orelse return;
+    const shown = d.playback.shown(s) orelse return;
+    if (ptr.press_started) {
+        const svc = self.render orelse return;
+        if (at[0] < 0 or at[1] < 0) return;
+        const hit = svc.pick(view_id, @intFromFloat(at[0]), @intFromFloat(at[1])) orelse return;
+        if (hit.id == 0 or hit.id - 1 >= s.part_body.len) return;
+        const ray = d.view.camera.ray(at, ptr.size);
+        drag.begin(hit.id - 1, .{ hit.point[0], hit.point[1], hit.point[2] }, shown, ray.dir);
+        d.playback.playing = false;
+        d.view.captured = true;
+        return;
+    }
+    if (drag.grab == null or !ptr.held) return;
+    const arena = g.core.arena();
+    const n = built.bodies.items.len;
+    const names = arena.alloc([]const u8, n) catch return;
+    const meshes = arena.alloc(document.assembly.Mesh, n) catch return;
+    for (built.bodies.items, names, meshes) |*b, *nm, *ms| {
+        nm.* = b.name;
+        ms.* = .{ .positions = b.positions.items, .triangles = b.triangles.items };
+    }
+    const ray = d.view.camera.ray(at, ptr.size);
+    drag.move(gpa, asm_doc, names, meshes, shown, ray.origin, ray.dir) catch |err| {
+        std.log.warn("mech: drag: {t}", .{err});
+        drag.grab = null;
+    };
+}
+
 /// 建模的问题（右栏顶上的红框）
 fn problemAlert(g: *kit.Gui, msg: []const u8) void {
     var a = g.alert(.{ .tone = .danger, .variant = .surface, .title = "文档有问题" });
@@ -520,6 +560,7 @@ fn close(ctx: *anyopaque, gpa: Allocator, state: *anyopaque) void {
     d.view.deinit(gpa, self.render);
     d.panels.deinit(gpa);
     d.history.deinit(gpa);
+    d.playback.drag.deinit(gpa);
     if (d.parsed_arena) |*a| a.deinit();
     if (d.pending) |p| gpa.free(p);
     // 还在建的等它做完（建模不能中途停）
