@@ -201,14 +201,31 @@ pub const EdgeCache = struct {
 const SurfacePoint = struct { uv: Vec2, p: Vec3 };
 const Loop = std.ArrayList(SurfacePoint);
 
-/// 点在曲面上的参数：先带提示、再不带提示搜；robust 时搜不到就取最近点
+/// 点在曲面上的参数：先带提示、再不带提示搜；robust 时搜不到就取最近点。
+/// 带提示搜到了非周期方向的参数范围外时不带提示再搜一次：极点附近同一个点有两组参数（旋转面的 (t, v) 和
+/// (-t, v + π)），提示在极点上时牛顿法会走到范围外那组，边界在参数域里翻到另一边、三角化出错
+/// （球心在某些位置时网格不封闭：做轴承的钢球时碰到）
 pub fn searchUv(s: *const Surface, p: Vec3, hint: ?Vec2, mode: Mode) ?Vec2 {
     const h: algo.Hint2 = if (hint) |x| .{ .parameter = x } else .none;
-    const r = s.searchParameter(p, h, 100) orelse s.searchParameter(p, .none, 100) orelse switch (mode) {
+    const hinted = if (hint != null) s.searchParameter(p, h, 100) else null;
+    if (hinted) |x| if (!inRange(s, x)) {
+        if (s.searchParameter(p, .none, 100)) |y| if (inRange(s, y)) return .{ y[0], y[1] };
+    };
+    const r = hinted orelse s.searchParameter(p, .none, 100) orelse switch (mode) {
         .exact => null,
         .robust => s.searchNearestParameter(p, h, 100) orelse s.searchNearestParameter(p, .none, 100),
     };
     return if (r) |x| .{ x[0], x[1] } else null;
+}
+
+/// 参数在非周期、有界的方向上都不出范围（容差内）
+fn inRange(s: *const Surface, uv: anytype) bool {
+    const rg = s.range();
+    const periods = [2]?f64{ s.uPeriod(), s.vPeriod() };
+    inline for (0..2) |k| if (periods[k] == null) if (finite(rg[k])) |r| {
+        if (uv[k] < r[0] - base.tolerance or uv[k] > r[1] + base.tolerance) return false;
+    };
+    return true;
 }
 
 /// u 加减整数个周期里离 target 最近的那个
@@ -680,6 +697,19 @@ test "网格化：立方体封闭、体积 1，每个面的法线朝外" {
             const c = @as(Vec3, p) - Vec3{ 0.5, 0.5, 0.5 };
             try testing.expect(@reduce(.Add, c * @as(Vec3, n)) > 0);
         }
+    }
+}
+
+test "网格化：球心在各种位置的球都封闭（极点附近搜参数不走到范围外那组）" {
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    // 一圈钢球（轴承 6204 的节圆）：原来有 5 个网格不封闭
+    for (0..9) |i| {
+        const t = std.math.tau * @as(f64, @floatFromInt(i)) / 9.0;
+        var sp = try primitive.sphere(&m, .{ 16.75 * @cos(t), 7, -16.75 * @sin(t) }, 4.05);
+        defer sp.deinit(testing.allocator);
+        const v = try expectVolume(&m, &sp, 0.005);
+        try testing.expectApproxEqRel(4.0 / 3.0 * std.math.pi * 4.05 * 4.05 * 4.05, v, 2e-3);
     }
 }
 
