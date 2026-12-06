@@ -202,7 +202,8 @@ pub const Shape = union(enum) {
         distance: f64,
         pub const property = .{ .sketch = .{ .label = "草图" }, .distance = .{ .label = "距离" } };
     },
-    /// 孔（放进 subtract）：盲孔带钻尖、通孔、沉头、锥形沉头；写 screw（螺钉公称直径）时孔径按 ISO 273，screw_head 加圆柱头的沉头
+    /// 孔（放进 subtract）：盲孔带钻尖、通孔、沉头、锥形沉头；写 screw（螺钉公称直径）时孔径按 ISO 273，screw_head 加圆柱头的沉头；
+    /// 写 thread 是螺纹孔（简化画法：攻丝底孔 + 孔口倒角）
     hole: struct {
         center: [3]f64 = .{ 0, 0, 0 },
         axis: [3]f64 = .{ 0, 0, -1 },
@@ -214,6 +215,7 @@ pub const Shape = union(enum) {
         countersink_diameter: f64 = 0,
         screw: f64 = 0,
         screw_head: bool = false,
+        thread: f64 = 0,
         pub const property = .{
             .center = .{ .label = "孔口中心" },
             .axis = .{ .label = "钻入方向" },
@@ -225,8 +227,9 @@ pub const Shape = union(enum) {
             .countersink_diameter = .{ .label = "锥形沉头口径", .min = 0, .unit = " mm" },
             .screw = .{ .label = "螺钉直径", .min = 0, .unit = " mm" },
             .screw_head = .{ .label = "放螺钉头" },
+            .thread = .{ .label = "螺纹（M）", .min = 0, .unit = " mm" },
         };
-        pub const docs = .{ .depth = "圆柱部分的深度（不含钻尖）；通孔写得比零件厚", .through = "通孔不带钻尖", .screw = "螺钉公称直径（M8 写 8）：写了就按螺钉定孔径（1.1 d），忽略 diameter 和沉头尺寸", .screw_head = "按内六角圆柱头螺钉加沉头（≈ 1.5 d + 1、深 d）" };
+        pub const docs = .{ .depth = "圆柱部分的深度（不含钻尖）；通孔写得比零件厚", .through = "通孔不带钻尖", .screw = "螺钉公称直径（M8 写 8）：写了就按螺钉定孔径（1.1 d），忽略 diameter 和沉头尺寸", .screw_head = "按内六角圆柱头螺钉加沉头（≈ 1.5 d + 1、深 d）", .thread = "螺纹孔的公称直径（M6 写 6）：孔径取攻丝底孔 d − P（粗牙）、孔口 90° 倒角到 d，depth 是螺纹长（盲孔再多钻 3 个螺距）；忽略 diameter 和沉头尺寸" };
     },
     /// 放样：两个草图的外轮廓（各取第一个轮廓的外环，边数要一样）之间逐边连直纹面：锥形的四肢、过渡段
     loft: struct {
@@ -385,7 +388,7 @@ pub const Shape = union(enum) {
             },
             .link => |l| cad.parts.link(m, .{ .start = l.start, .end = l.end, .normal = l.normal, .width = l.width, .thickness = l.thickness, .hole = l.hole }),
             .spring => |p| cad.parts.spring(m, .{ .center = p.center, .axis = normalized(p.axis), .mean_diameter = p.mean_diameter, .wire = p.wire, .pitch = p.pitch, .turns = p.turns, .left_hand = p.left_hand }),
-            .hole => |h| cad.parts.hole(m, if (h.screw > 0) cad.parts.Hole.forScrew(h.center, h.axis, h.screw, h.depth, h.screw_head) else .{
+            .hole => |h| cad.parts.hole(m, if (h.thread > 0) cad.parts.Hole.forThread(h.center, h.axis, h.thread, h.depth, h.through) else if (h.screw > 0) cad.parts.Hole.forScrew(h.center, h.axis, h.screw, h.depth, h.screw_head) else .{
                 .center = h.center,
                 .axis = h.axis,
                 .diameter = h.diameter,

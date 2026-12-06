@@ -3,6 +3,8 @@
 //! 和零件表面不共面（布尔里共面重合的边界还不支持）。
 //! 尺寸可以按螺钉给：`forScrew` 按 ISO 273 中等配合的通孔（1.1 d，取整到 0.5）和内六角圆柱头螺钉（ISO 4762）
 //! 的沉头（直径≈ 1.5 d + 1、深 = d，常见设计手册的取法）。
+//! 螺纹孔（`forThread`）按简化画法只造底孔：孔径是攻丝底孔 d − P（ISO 261 粗牙螺距），孔口 90° 倒角到大径，
+//! 盲孔的钻深比螺纹长 3 个螺距（螺纹收尾，常见手册的取法）；螺纹的大径记在 thread 里（出图、明细表用）。
 const std = @import("std");
 const profile = @import("profile.zig");
 const Vec3 = @Vector(3, f64);
@@ -22,6 +24,14 @@ pub const Hole = struct {
     counterbore_depth: f64 = 0,
     /// 锥形沉头：孔口处的直径（0 是没有，锥角 90°）
     countersink_diameter: f64 = 0,
+    /// 螺纹孔的公称直径（只记下来，形状是底孔；0 是光孔）
+    thread: f64 = 0,
+
+    /// 螺纹孔（简化画法）：公称直径 d、螺纹长 length；底孔 d − P，孔口 90° 倒角到 d，盲孔钻深 length + 3P
+    pub fn forThread(center: Vec3, axis: Vec3, d: f64, length: f64, through: bool) Hole {
+        const p = coarsePitch(d);
+        return .{ .center = center, .axis = axis, .diameter = d - p, .depth = if (through) length else length + 3 * p, .through = through, .countersink_diameter = d, .thread = d };
+    }
 
     /// 螺钉用的孔：通孔 1.1 d（取整到 0.5）；counterbore 时加内六角圆柱头的沉头
     pub fn forScrew(center: Vec3, axis: Vec3, d: f64, depth: f64, counterbore: bool) Hole {
@@ -33,6 +43,20 @@ pub const Hole = struct {
         return h;
     }
 };
+
+/// ISO 261 粗牙螺距（M1.6～M36）；不在表里的取不大于它的最大一档
+pub fn coarsePitch(d: f64) f64 {
+    const table = [_][2]f64{
+        .{ 1.6, 0.35 }, .{ 2, 0.4 },   .{ 2.5, 0.45 }, .{ 3, 0.5 },  .{ 4, 0.7 },  .{ 5, 0.8 },  .{ 6, 1 },
+        .{ 8, 1.25 },   .{ 10, 1.5 },  .{ 12, 1.75 },  .{ 14, 2 },   .{ 16, 2 },   .{ 18, 2.5 }, .{ 20, 2.5 },
+        .{ 22, 2.5 },   .{ 24, 3 },    .{ 27, 3 },     .{ 30, 3.5 }, .{ 33, 3.5 }, .{ 36, 4 },
+    };
+    var p = table[0][1];
+    for (table) |e| if (e[0] <= d + 1e-9) {
+        p = e[1];
+    };
+    return p;
+}
 
 pub const Error = profile.Error || error{BadHole};
 
@@ -97,4 +121,18 @@ test "孔：盲孔（带钻尖）、沉头孔、锥形沉头孔的刀具体积�
     const cone = pi * 3.6 / 3.0 * (6.6 * 6.6 + 6.6 * 3 + 9);
     try testing.expectApproxEqRel(cone + pi * 9 * 7, vc, 2e-3);
     try testing.expectError(error.BadHole, hole(&m, .{ .diameter = 6, .depth = 10, .counterbore_diameter = 4, .counterbore_depth = 2 }));
+}
+
+test "螺纹孔：M8 的底孔 6.75、孔口倒角到 8、盲孔钻深多 3 个螺距；M10 螺距 1.5，表外的 M7 取 M6 的 1" {
+    const h = Hole.forThread(.{ 0, 0, 0 }, .{ 0, 0, -1 }, 8, 12, false);
+    try testing.expectApproxEqAbs(@as(f64, 6.75), h.diameter, 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 8), h.countersink_diameter, 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 12 + 3 * 1.25), h.depth, 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 1.5), coarsePitch(10), 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 1), coarsePitch(7), 1e-12);
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    var s = try hole(&m, h);
+    defer s.deinit(testing.allocator);
+    try testing.expect((try mesh.tessellate.solidVolume(&m, &s, 0.01)).? > 0);
 }
