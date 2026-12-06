@@ -220,7 +220,9 @@ pub const BuildWatch = struct {
                 idle += 1;
                 // 每秒看一次常驻进程还在不在（被结束了、崩了）：重起，接着从新日志的开头读
                 if (idle % 32 == 0 and !platform.processRunning(w.pid, "zig.exe")) {
+                    if (pending.items.len > 0) w.onLine(std.mem.trimEnd(u8, pending.items, "\r\n"));
                     pending.clearRetainingCapacity();
+                    w.exitRound();
                     w.spawn() catch |err| {
                         w.report(@errorName(err));
                         return;
@@ -261,6 +263,17 @@ pub const BuildWatch = struct {
         if (w.failed) |old| w.gpa.free(old);
         w.failed = copy;
         w.notify();
+    }
+
+    /// 常驻进程没打印 Build Summary 就退出了（没有这个步骤、构建脚本编不过）：它的输出算失败的一轮。
+    /// 原来没有这一轮，调用方等不到结果、读线程一秒一次地重起，mat check 卡到冷编的上限（15 分钟）才放弃（实际碰到）
+    fn exitRound(w: *BuildWatch) void {
+        w.mutex.lockUncancelable(w.io);
+        const empty = w.round_text.items.len == 0;
+        w.mutex.unlock(w.io);
+        if (empty) return;
+        w.onLine("error: the build exited without a summary");
+        w.onLine("Build Summary: build exited (failed)");
     }
 
     fn onLine(w: *BuildWatch, line: []const u8) void {
@@ -309,6 +322,20 @@ pub const BuildWatch = struct {
         }
     }
 };
+
+test "后台构建：常驻进程没打印 Build Summary 就退出了，输出算失败的一轮；没有输出就不算" {
+    const t = std.testing;
+    var w: BuildWatch = .{ .gpa = t.allocator, .io = t.io, .options = .{}, .argv = &.{}, .command = &.{}, .log_path = &.{}, .pid_path = &.{} };
+    defer w.freeState();
+    w.exitRound();
+    try t.expect((try w.round(t.allocator)) == null);
+    w.onLine("error: no step named '导入'");
+    w.exitRound();
+    const r = (try w.round(t.allocator)).?;
+    defer t.allocator.free(r.text);
+    try t.expect(!r.ok);
+    try t.expect(std.mem.find(u8, r.text, "no step named") != null);
+}
 
 test "后台构建：按 Build Summary 分轮（成败、输出），编好的标记和失败的错误行照旧" {
     const t = std.testing;
