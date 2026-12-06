@@ -55,6 +55,13 @@ pub const App = struct {
             const holds = app.services.get(@import("launch.zig").Holds);
             holds.file = try gpa.dupe(u8, file);
             app.services.get(tasks.Tasks).hold = .{ .ptr = holds, .f = @import("launch.zig").Holds.set };
+            // 由启动器管着的工作进程：任务表锁卡死时写记录、结束自己，启动器重启它（不用重开会话）
+            if (std.Io.Dir.path.dirname(file)) |dir| {
+                const n = @min(dir.len, stuck_dir_buf.len);
+                @memcpy(stuck_dir_buf[0..n], dir[0..n]);
+                stuck_dir = stuck_dir_buf[0..n];
+            }
+            app.services.get(tasks.Tasks).stuck = onStuck;
         }
         return app;
     }
@@ -214,6 +221,32 @@ pub const App = struct {
         app.reply(a, id, .{ .content = .{.{ .type = "text", .text = r.text }}, .isError = r.is_error });
     }
 };
+
+var stuck_dir_buf: [1024]u8 = undefined;
+var stuck_dir: []const u8 = "";
+extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
+
+/// 任务表的锁卡死了（tasks.Tasks 的看门狗发现）：把谁拿着、拿了多久、在跑哪些任务写进 run\stuck-<毫秒>.log，
+/// 再结束自己和子进程（PowerShell 会话、编译器……）。启动器看到工作进程退出会重启它，在途的调用报「请重试」
+fn onStuck(site: tasks.Site, held_ms: i64, labels: []const u8) void {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const pid = GetCurrentProcessId();
+    if (stuck_dir.len > 0) {
+        var path_buf: [1200]u8 = undefined;
+        const ms = @divTrunc(std.Io.Clock.real.now(io).nanoseconds, std.time.ns_per_ms);
+        if (std.fmt.bufPrint(&path_buf, "{s}\\stuck-{d}.log", .{ stuck_dir, ms })) |path| {
+            var text_buf: [8192]u8 = undefined;
+            const text = std.fmt.bufPrint(&text_buf, "mat {s}（进程 {d}）任务表的锁被 {t} 拿着 {d} 秒没放，结束自己让启动器重启。任务：\n{s}", .{ version, pid, site, @divTrunc(held_ms, 1000), labels }) catch labels;
+            std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch {};
+        } else |_| {}
+    }
+    std.log.err("任务表的锁被 {t} 拿着 {d} 秒没放，结束工作进程", .{ site, @divTrunc(held_ms, 1000) });
+    var pid_buf: [16]u8 = undefined;
+    const pid_text = std.fmt.bufPrint(&pid_buf, "{d}", .{pid}) catch "";
+    if (std.process.spawn(io, .{ .argv = &.{ "taskkill", "/F", "/T", "/PID", pid_text }, .create_no_window = true, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |_| {} else |_| {}
+    io.sleep(.fromMilliseconds(3000), .awake) catch {};
+    std.process.exit(70);
+}
 
 /// 给客户端的使用说明（同 Rust 版）：转后台交给客户端（新协议的 Claude Code）时不再讲我们自己的 10 秒转任务
 pub fn instructions(client_tasks: bool) []const u8 {

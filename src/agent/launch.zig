@@ -93,6 +93,7 @@ pub fn install(a: Allocator, io: std.Io, env: *const std.process.Environ.Map, ar
         if (result) |_| try notes.print(a, "启动器：{s}（正在用的会话重开后换上）\n", .{launcher}) else |e| try notes.print(a, "启动器没更新：{t}\n", .{e});
     } else try notes.print(a, "启动器不变：{s}\n", .{launcher});
     try notes.print(a, "清理旧版本：删了 {d} 个\n", .{prune(a, io, home_dir, id)});
+    pruneHolds(a, io, home_dir);
     // 正在用的会话手上有调试、终端或没取走结果的后台任务时先不换版：说出来
     if (std.Io.Dir.cwd().openDir(io, try path.join(a, &.{ home_dir, "run" }), .{ .iterate = true })) |d_const| {
         var d = d_const;
@@ -130,6 +131,34 @@ fn prune(a: Allocator, io: std.Io, home_dir: []const u8, keep: []const u8) usize
         removed += 1;
     };
     return removed;
+}
+
+/// 删掉启动器已经不在了的 hold 文件（hold-<启动器进程号>-<代>）：会话被强行关掉时留下的，
+/// 不删的话 install 会一直说「有会话暂不换版」（实际碰到）
+fn pruneHolds(a: Allocator, io: std.Io, home_dir: []const u8) void {
+    const run_dir = path.join(a, &.{ home_dir, "run" }) catch return;
+    var d = std.Io.Dir.cwd().openDir(io, run_dir, .{ .iterate = true }) catch return;
+    defer d.close(io);
+    var it = d.iterate();
+    while (it.next(io) catch null) |e| {
+        if (!std.mem.startsWith(u8, e.name, "hold-")) continue;
+        const rest = e.name["hold-".len..];
+        const pid = std.fmt.parseInt(u32, rest[0 .. std.mem.findScalar(u8, rest, '-') orelse rest.len], 10) catch continue;
+        if (!processAlive(pid)) d.deleteFile(io, e.name) catch {};
+    }
+}
+
+extern "kernel32" fn OpenProcess(access: u32, inherit: windows.BOOL, pid: u32) callconv(.winapi) ?windows.HANDLE;
+extern "kernel32" fn GetExitCodeProcess(process: windows.HANDLE, code: *u32) callconv(.winapi) windows.BOOL;
+
+/// 进程还在不在（打不开就算不在；还在的退出码是 STILL_ACTIVE）
+fn processAlive(pid: u32) bool {
+    const query_limited = 0x1000;
+    const h = OpenProcess(query_limited, .FALSE, pid) orelse return false;
+    defer windows.CloseHandle(h);
+    var code: u32 = 0;
+    if (GetExitCodeProcess(h, &code) == .FALSE) return false;
+    return code == 259; // STILL_ACTIVE
 }
 
 // ─── hold：工作进程手上有不能断的东西时别换版 ───
@@ -646,6 +675,11 @@ pub fn launch(gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map) !
     const home_dir = try home(gpa, env);
     defer gpa.free(home_dir);
     var l: Launcher = .{ .gpa = gpa, .io = io, .env = env, .home = home_dir, .queue = &queue, .out = &out.interface, .job = killOnCloseJob(), .pid = GetCurrentProcessId(), .tasks = .init(gpa, io) };
+    {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        pruneHolds(arena.allocator(), io, home_dir);
+    }
     (try std.Thread.spawn(.{}, clientReader, .{&queue})).detach();
     (try std.Thread.spawn(.{}, ticker, .{&queue})).detach();
     while (true) {

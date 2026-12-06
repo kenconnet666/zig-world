@@ -313,6 +313,20 @@ fn clip(s: []const u8, n: usize) []const u8 {
     return s[0..end];
 }
 
+test "和 IDE 配合：IDE 连得上但不回话时，带超时的请求按时返回（工具调用不跟着卡）" {
+    const io = std.testing.io;
+    // 只监听不接受：连接进内核的队列，写得进去，读一直等不到回复（界面线程忙着的 IDE 就是这样）
+    const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try addr.listen(io, .{});
+    defer server.deinit(io);
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const t0 = std.Io.Clock.awake.now(io);
+    try std.testing.expectError(error.Timeout, request(arena.allocator(), io, server.socket.address.getPort(), "tools/call", "{}", 300));
+    const ms = @divTrunc(t0.untilNow(io, .awake).nanoseconds, std.time.ns_per_ms);
+    try std.testing.expect(ms < 3000);
+}
+
 test "和 IDE 配合：读钩子只给没保存的开着的文件；截断不切开字符" {
     var docs = [_]Session.Doc{
         .{ .path = "C:\\w\\a.zig", .dirty = true, .text = "缓冲" },

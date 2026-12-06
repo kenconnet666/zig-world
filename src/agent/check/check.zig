@@ -20,6 +20,7 @@ pub const Args = struct {
     all: bool = false,
     watch: bool = true,
     output: bool = false,
+    timeout_s: u32 = 600,
 
     pub const docs = .{
         .lang = "\"rust\", \"ts\" or \"zig\". Default: inferred from the directory (Cargo.toml → rust, build.zig → zig, tsconfig.json → ts).",
@@ -33,6 +34,7 @@ pub const Args = struct {
         .limit = "Max diagnostics to list. Default 60.",
         .watch = "Zig `build …` commands: keep a resident `zig build … --watch -fincremental` per command (default true). The first call compiles from scratch; later calls only recompile what changed (usually under a second) and test steps rerun by themselves. `build test-xxx [-Dtest-filter=…]` keeps one resident compile-only `build build-test-xxx` per package and runs the test program itself with the filters, so changing filters never recompiles (needs the build script to print `zw-ready <test exe>`, as zig-world's does; otherwise the whole command is resident as above). false runs once like a plain `zig build`.",
         .output = "Zig `build test-xxx`: also show the end of the test program's output when the tests pass (debug prints, timings). Failing runs always show it.",
+        .timeout_s = "Zig `build test-xxx`: end the test program if it has not finished after this many seconds (default 600) and report it as stuck, instead of waiting forever on an endless loop.",
         .all = "TS monorepo: check every package's tsconfig under `path` (pnpm-workspace.yaml / package.json workspaces and each package's typecheck script; skipping node_modules), in parallel, and merge the results.",
     };
 };
@@ -87,7 +89,7 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const t0 = std.Io.Clock.awake.now(ctx.io);
     const checked = switch (lang) {
         .rust => try cargo(ctx, dir, args.command),
-        .zig => try zig(ctx, dir, args.command, args.watch, args.output),
+        .zig => try zig(ctx, dir, args.command, args.watch, .{ .output = args.output, .timeout_s = args.timeout_s }),
         .ts => if (args.all) try tsc.all(ctx, dir) else try tsc.one(ctx, dir, args.command orelse "tsconfig.json"),
     };
     const secs = @as(f64, @floatFromInt(t0.untilNow(ctx.io, .awake).nanoseconds)) / std.time.ns_per_s;
@@ -279,8 +281,11 @@ fn cargo(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
 
 // ───────────── Zig ─────────────
 
+/// 直接跑测试程序时的选项（Args.output / Args.timeout_s）
+const TestOpts = struct { output: bool = false, timeout_s: u32 = 600 };
+
 /// 跑 `zig <命令>`，解析输出里的诊断。用项目 build.zig.zon 要求的那个 zig
-fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool, output: bool) !Checked {
+fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool, output: TestOpts) !Checked {
     const a = ctx.arena;
     const exe = toolchain.locate.zigExe(a, ctx.io, dir) catch return ctx.fail("找不到 zig：没有 MAT_ZIG，PATH 里没有，%LOCALAPPDATA%\\zig 下也没有", .{});
     const root = toolchain.locate.projectRoot(a, ctx.io, dir) orelse dir;
@@ -321,7 +326,7 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool, outpu
         for (parsed, diags) |p, *d| d.* = .{ .file = p.file, .line = p.line, .col = p.col, .level = @tagName(p.level), .message = p.message, .source = p.source, .notes = p.notes };
         // 测试崩了（panic）：Zig 0.17 的增量编译偶尔编出错的程序（同样的源码一次性构建没事，2026-12-05 实测：崩在未初始化的下标上）。
         // 用一次性构建复核：复核没事就是增量状态坏了，重启这个常驻构建，交复核的结果
-        const crashed = !o.ok and diags.len == 0 and (std.mem.find(u8, o.text, "panic:") != null or std.mem.find(u8, o.text, "crashed") != null or std.mem.find(u8, o.text, "Segmentation fault") != null);
+        const crashed = !o.ok and diags.len == 0 and (crashedOutput(o.text) or std.mem.find(u8, o.text, "crashed") != null);
         if (crashed) {
             if (zig(ctx, dir, command, false, output)) |again| {
                 zig_watch.restart(ctx.gpa, ctx.io, root, args);
@@ -338,7 +343,12 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool, outpu
     } else false;
     const extra: []const []const u8 = if (std.mem.eql(u8, args[0], "build") and !has_summary) &.{ "--summary", "none" } else &.{};
     const argv = try std.mem.concat(a, []const u8, &.{ &.{exe}, args, extra });
-    const r = procs.capture(a, ctx.io, argv, dir) catch |e| return ctx.fail("运行不了 {s}：{t}", .{ exe, e });
+    // 一次性构建也限时（从头编译留 20 分钟，再加测试的 timeout_s）：里面跑的测试死循环时不跟着一直等
+    const limit_s = @as(i64, output.timeout_s) + 1200;
+    const r = procs.captureWithin(a, ctx.io, argv, dir, .{ .duration = .{ .raw = .fromSeconds(limit_s), .clock = .awake } }) catch |e| switch (e) {
+        error.Timeout => return ctx.fail("{s}：跑了 {d} 秒还没完，结束了它（测试死循环或慢得异常）", .{ title, limit_s }),
+        else => return ctx.fail("运行不了 {s}：{t}", .{ exe, e }),
+    };
     const text = try std.mem.concat(a, u8, &.{ r.stderr, "\n", r.stdout });
     const parsed = try toolchain.diagnostics.parse(a, text);
     const diags = try a.alloc(Diag, parsed.len);
@@ -358,8 +368,10 @@ const ByArtifact = union(enum) {
     crashed: struct { title: []const u8, output: []const u8, watch_args: []const []const u8 },
 };
 
-fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []const u8, args: []const []const u8, output: bool) !?ByArtifact {
+fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []const u8, args: []const []const u8, opts: TestOpts) !?ByArtifact {
     const a = ctx.arena;
+    const output = opts.output;
+    const timeout_s = opts.timeout_s;
     var filters: std.ArrayList([]const u8) = .empty;
     var wargs: std.ArrayList([]const u8) = .empty;
     try wargs.appendSlice(a, &.{ "build", try a.print("build-{s}", .{args[1]}) });
@@ -374,7 +386,8 @@ fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []co
     };
     const wtitle = try a.print("{s} · 第 {d} 轮 · {s}（只编译 build-{s}，测试程序带过滤直接跑）", .{ title, o.seq, o.note, args[1] });
     if (!o.ok) {
-        if (std.mem.find(u8, o.text, "no step named") != null) {
+        // 项目没有 build-test-xxx 步骤（0.17 报「no such step」，老版本「no step named」）：结束这个常驻构建，按整条命令跑
+        if (std.mem.find(u8, o.text, "no such step") != null or std.mem.find(u8, o.text, "no step named") != null) {
             zig_watch.restart(ctx.gpa, ctx.io, root, wargs.items);
             return null;
         }
@@ -389,7 +402,11 @@ fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []co
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.append(a, program);
     for (filters.items) |f| try argv.append(a, try a.print("--test-filter={s}", .{f}));
-    const r = procs.capture(a, ctx.io, argv.items, root) catch |e| return ctx.fail("{s}：起不了测试程序 {s}：{t}", .{ wtitle, program, e });
+    // 测试死循环时不能一直等（掏空的测试卡了 27 分钟没有任何提示：实际碰到）
+    const r = procs.captureWithin(a, ctx.io, argv.items, root, .{ .duration = .{ .raw = .fromSeconds(timeout_s), .clock = .awake } }) catch |e| switch (e) {
+        error.Timeout => return ctx.fail("{s}：测试程序跑了 {d} 秒还没完，结束了它（多半是死循环或慢得异常；确实要跑更久就加大 timeout_s）", .{ wtitle, timeout_s }),
+        else => return ctx.fail("{s}：起不了测试程序 {s}：{t}", .{ wtitle, program, e }),
+    };
     const out = try std.mem.concat(a, u8, &.{ r.stderr, if (r.stdout.len > 0) "\n" else "", r.stdout });
     const summary: ?[]const u8 = if (std.mem.find(u8, out, "zw-tests: ")) |at| blk: {
         const rest = out[at + "zw-tests: ".len ..];
@@ -398,7 +415,12 @@ fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []co
     var lines = std.mem.splitScalar(u8, out, '\n');
     var list: std.ArrayList([]const u8) = .empty;
     while (lines.next()) |l| try list.append(a, std.mem.trimEnd(u8, l, "\r"));
-    const s = summary orelse return .{ .crashed = .{ .title = wtitle, .output = tail(a, list.items), .watch_args = wargs.items } };
+    // 没有摘要：panic / 段错误才算崩溃（增量编译编出了错的程序，用一次性构建复核）；被结束的（死循环时手动结束、超时）
+    // 不复核：复核会把死循环的测试再跑一遍，又卡住（实际碰到）
+    const s = summary orelse {
+        if (crashedOutput(out)) return .{ .crashed = .{ .title = wtitle, .output = tail(a, list.items), .watch_args = wargs.items } };
+        return ctx.fail("{s}：测试程序没跑完就退出了（退出码 {?d}，没有 panic：多半是被结束了）：\n{s}", .{ wtitle, r.code, tail(a, list.items) });
+    };
     const none = std.mem.find(u8, s, "; 0 matched") != null;
     // 过了也把慢的、跳过的测试带上（test_runner 打印的 SLOW / SKIP 行）：测试慢到拖累反复改的节奏时要看得见
     var notes: std.ArrayList(u8) = .empty;
@@ -410,6 +432,11 @@ fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []co
     if (!r.ok) return ctx.fail("{s} 失败：\n{s}", .{ t2, tail(a, list.items) });
     if (output) return .{ .done = .{ .title = try a.print("{s}\n测试程序的输出（末尾）：\n{s}", .{ t2, tail(a, list.items) }), .diags = &.{} } };
     return .{ .done = .{ .title = t2, .diags = &.{} } };
+}
+
+/// 输出里有崩溃的迹象（panic、段错误）
+fn crashedOutput(text: []const u8) bool {
+    return std.mem.find(u8, text, "panic") != null or std.mem.find(u8, text, "Segmentation fault") != null;
 }
 
 // ───────────── 测试 ─────────────

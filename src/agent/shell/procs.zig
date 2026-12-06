@@ -53,7 +53,13 @@ pub fn splitArgs(a: Allocator, s: []const u8) Allocator.Error![]const []const u8
 pub const Captured = struct { ok: bool, code: ?u8, stdout: []const u8, stderr: []const u8 };
 
 pub fn capture(a: Allocator, io: std.Io, argv: []const []const u8, cwd: ?[]const u8) !Captured {
-    const r = try std.process.run(a, io, .{ .argv = argv, .cwd = if (cwd) |d| .{ .path = d } else .inherit });
+    return captureWithin(a, io, argv, cwd, .none);
+}
+
+/// 同 capture，过了 timeout 还没跑完就结束它、返回 error.Timeout（输出丢掉）
+pub fn captureWithin(a: Allocator, io: std.Io, argv: []const []const u8, cwd: ?[]const u8, timeout: std.Io.Timeout) !Captured {
+    // 截止时间对整个进程算（std.process.run 的 timeout 每次等输出都用，给 duration 就成了「多久没输出」）
+    const r = try std.process.run(a, io, .{ .argv = argv, .cwd = if (cwd) |d| .{ .path = d } else .inherit, .timeout = timeout.toDeadline(io) });
     const code: ?u8 = switch (r.term) {
         .exited => |c| c,
         else => null,

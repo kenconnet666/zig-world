@@ -69,6 +69,13 @@ pub fn inBackground() bool {
     return t.background.load(.acquire);
 }
 
+/// 拿着任务表锁的地方（看门狗报告用）
+pub const Site = enum(u8) { none, run, finish, progress, detach, summary, tool };
+
+/// 任务表锁被拿着不放时调（工作进程写记录、结束自己，启动器重启它）：site 是谁拿着、held_ms 拿了多久、labels 是在跑的任务
+pub const StuckHook = *const fn (site: Site, held_ms: i64, labels: []const u8) void;
+
+
 pub const Tasks = struct {
     gpa: Allocator,
     io: std.Io,
@@ -77,6 +84,78 @@ pub const Tasks = struct {
     all: std.ArrayList(*Task) = .empty,
     next: u32 = 1,
     hold: ?Hold = null,
+    /// 看门狗：锁从什么时候开始被拿着（毫秒，0 是没人拿）、谁拿着；卡住时调 stuck
+    held_at: std.atomic.Value(i64) = .init(0),
+    held_site: std.atomic.Value(u8) = .init(0),
+    stuck: ?StuckHook = null,
+    /// 拿锁超过这么久就算卡死（锁里的操作都是毫秒级的）
+    stuck_after_ms: i64 = 60_000,
+    watchdog_started: std.atomic.Value(bool) = .init(false),
+    /// 要写的 hold 内容（在锁里算好、放锁以后再写文件：锁里不做文件读写）
+    pending_hold: ?[]u8 = null,
+
+    fn nowMs(ts: *Tasks) i64 {
+        return @intCast(@divTrunc(ts.now(), std.time.ns_per_ms));
+    }
+
+    /// 拿锁，记下谁、什么时候拿的（第一次顺便起看门狗）
+    fn acquire(ts: *Tasks, site: Site) void {
+        if (ts.stuck != null and !ts.watchdog_started.swap(true, .acq_rel)) {
+            if (std.Thread.spawn(.{}, watchdog, .{ts})) |th| th.detach() else |_| {}
+        }
+        ts.lock.lockUncancelable(ts.io);
+        ts.held_site.store(@intFromEnum(site), .release);
+        ts.held_at.store(@max(1, ts.nowMs()), .release);
+    }
+
+    /// 放锁；锁里算好的 hold 内容在放锁以后写
+    fn release(ts: *Tasks) void {
+        const pending = ts.pending_hold;
+        ts.pending_hold = null;
+        ts.held_at.store(0, .release);
+        ts.held_site.store(0, .release);
+        ts.lock.unlock(ts.io);
+        const text = pending orelse return;
+        defer ts.gpa.free(text);
+        const h = ts.hold orelse return;
+        var arena: std.heap.ArenaAllocator = .init(ts.gpa);
+        defer arena.deinit();
+        var items: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.splitScalar(u8, text, '\n');
+        while (it.next()) |l| if (l.len > 0) items.append(arena.allocator(), l) catch return;
+        h.f(h.ptr, "tasks", items.items);
+    }
+
+    /// 在条件变量上等（等的时候锁是放开的：看门狗不算它拿着）；timeout_ns 为 null 一直等
+    fn wait(ts: *Tasks, timeout_ns: ?i96) void {
+        const site = ts.held_site.load(.acquire);
+        ts.held_at.store(0, .release);
+        if (timeout_ns) |ns| {
+            ts.changed.waitTimeout(ts.io, &ts.lock, .{ .duration = .{ .raw = .{ .nanoseconds = ns }, .clock = .awake } }) catch {};
+        } else ts.changed.waitUncancelable(ts.io, &ts.lock);
+        ts.held_site.store(site, .release);
+        ts.held_at.store(@max(1, ts.nowMs()), .release);
+    }
+
+    /// 每隔一会儿（最多 5 秒）看一次锁：被拿着超过 stuck_after_ms 就报告（工作进程对它的处理是写记录、结束自己）。
+    /// 原来这把锁卡住时整个工作进程不再响应，启动器又只在没有在途调用时换版，只能重开会话（2026-12-06 实际碰到）
+    fn watchdog(ts: *Tasks) void {
+        const interval = @min(5000, @max(10, @divTrunc(ts.stuck_after_ms, 4)));
+        while (true) {
+            ts.io.sleep(.fromMilliseconds(interval), .awake) catch return;
+            const at = ts.held_at.load(.acquire);
+            if (at == 0) continue;
+            const held = ts.nowMs() - at;
+            if (held < ts.stuck_after_ms) continue;
+            const site: Site = @enumFromInt(ts.held_site.load(.acquire));
+            // 在跑的任务：不拿锁读（锁就是卡住的那把），只拷名字，尽力而为
+            var buf: [4096]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&buf);
+            for (ts.all.items) |t| w.print("#{d} {s}{s}\n", .{ t.id, t.label, if (t.finished != null) "（做完了）" else "" }) catch break;
+            if (ts.stuck) |f| f(site, held, w.buffered());
+            return;
+        }
+    }
 
     pub fn init(gpa: Allocator, io: std.Io) Tasks {
         return .{ .gpa = gpa, .io = io };
@@ -86,6 +165,7 @@ pub const Tasks = struct {
     pub fn deinit(ts: *Tasks) void {
         for (ts.all.items) |t| if (t.finished != null) ts.free(t);
         ts.all.deinit(ts.gpa);
+        if (ts.pending_hold) |p| ts.gpa.free(p);
     }
 
     fn now(ts: *Tasks) i96 {
@@ -101,24 +181,22 @@ pub const Tasks = struct {
         ts.gpa.destroy(t);
     }
 
-    /// 在跑的、做完没取走的：有就别换版（在锁里调）
+    /// 在跑的、做完没取走的：有就别换版（在锁里调：只算内容，release 放锁后再写文件）
     fn refreshHold(ts: *Tasks) void {
-        const h = ts.hold orelse return;
-        var arena: std.heap.ArenaAllocator = .init(ts.gpa);
-        defer arena.deinit();
-        const a = arena.allocator();
-        var items: std.ArrayList([]const u8) = .empty;
+        if (ts.hold == null) return;
+        var out: std.ArrayList(u8) = .empty;
         for (ts.all.items) |t| if (t.listed and (t.finished == null or !t.taken)) {
-            items.append(a, a.print("#{d} {s}{s}", .{ t.id, t.label, if (t.finished != null) "（结果没取走）" else "" }) catch continue) catch continue;
+            out.print(ts.gpa, "#{d} {s}{s}\n", .{ t.id, t.label, if (t.finished != null) "（结果没取走）" else "" }) catch {};
         };
-        h.f(h.ptr, "tasks", items.items);
+        if (ts.pending_hold) |old| ts.gpa.free(old);
+        ts.pending_hold = out.toOwnedSlice(ts.gpa) catch null;
     }
 
     fn workerMain(ts: *Tasks, t: *Task) void {
         current = t;
         const out = t.work.f(t.work.ptr);
-        ts.lock.lockUncancelable(ts.io);
-        defer ts.lock.unlock(ts.io);
+        ts.acquire(.finish);
+        defer ts.release();
         t.finished = .{ .at = ts.now(), .ok = out.ok, .text = out.text };
         if (t.listed) ts.refreshHold();
         ts.changed.broadcast(ts.io);
@@ -136,8 +214,8 @@ pub const Tasks = struct {
             .work = work,
             .background = .init(budget == .now),
         };
-        ts.lock.lockUncancelable(ts.io);
-        defer ts.lock.unlock(ts.io);
+        ts.acquire(.run);
+        defer ts.release();
         try ts.all.append(ts.gpa, t);
         const thread = std.Thread.spawn(.{}, workerMain, .{ ts, t }) catch |e| {
             _ = ts.all.pop();
@@ -154,8 +232,8 @@ pub const Tasks = struct {
             if (deadline) |d| {
                 const left = d - ts.now();
                 if (left <= 0) break;
-                ts.changed.waitTimeout(ts.io, &ts.lock, .{ .duration = .{ .raw = .{ .nanoseconds = left }, .clock = .awake } }) catch {};
-            } else ts.changed.waitUncancelable(ts.io, &ts.lock);
+                ts.wait(left);
+            } else ts.wait(null);
         }
         if (t.finished) |f| {
             for (ts.all.items, 0..) |x, i| if (x == t) {
@@ -209,8 +287,8 @@ pub const Tasks = struct {
         var cut = @min(line.len, 240 * 3);
         while (cut < line.len and cut > 0 and (line[cut] & 0xC0) == 0x80) cut -= 1;
         const copy = ts.gpa.dupe(u8, line[0..cut]) catch return;
-        ts.lock.lockUncancelable(ts.io);
-        defer ts.lock.unlock(ts.io);
+        ts.acquire(.progress);
+        defer ts.release();
         if (t.tail_len == tail_lines) {
             ts.gpa.free(t.tail[t.tail_start]);
             t.tail[t.tail_start] = copy;
@@ -223,8 +301,8 @@ pub const Tasks = struct {
 
     /// 界面上点了「转到后台」：正在前台等的调用（指定了工具就只算那个工具的）马上转后台；返回叫了几个
     pub fn detach(ts: *Tasks, tool_name: ?[]const u8) usize {
-        ts.lock.lockUncancelable(ts.io);
-        defer ts.lock.unlock(ts.io);
+        ts.acquire(.detach);
+        defer ts.release();
         var n: usize = 0;
         for (ts.all.items) |t| {
             if (t.listed or t.finished != null or t.detach_requested) continue;
@@ -238,8 +316,8 @@ pub const Tasks = struct {
 
     /// mat_info 用
     pub fn summary(ts: *Tasks, a: Allocator) ?[]const u8 {
-        ts.lock.lockUncancelable(ts.io);
-        defer ts.lock.unlock(ts.io);
+        ts.acquire(.summary);
+        defer ts.release();
         var running: usize = 0;
         var waiting: usize = 0;
         for (ts.all.items) |t| if (t.listed) {
@@ -257,7 +335,7 @@ pub const Tasks = struct {
     fn waitUntil(ts: *Tasks, end: i96) bool {
         const left = end - ts.now();
         if (left <= 0) return false;
-        ts.changed.waitTimeout(ts.io, &ts.lock, .{ .duration = .{ .raw = .{ .nanoseconds = left }, .clock = .awake } }) catch {};
+        ts.wait(left);
         return true;
     }
 };
@@ -309,8 +387,8 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
         return if (n == 0) a.print("没有正在前台跑的{s}调用（可能刚做完，或已经在后台）", .{what}) else a.print("{d} 个正在前台跑的{s}调用转到后台了，做完的结果会送回会话", .{ n, what });
     }
     const wait: i96 = @as(i96, @min(args.wait_ms orelse 0, 120_000)) * std.time.ns_per_ms;
-    ts.lock.lockUncancelable(ts.io);
-    defer ts.lock.unlock(ts.io);
+    ts.acquire(.tool);
+    defer ts.release();
     const end = ts.now() + wait;
 
     if (args.id) |id| while (true) {
@@ -449,6 +527,29 @@ test "后台任务：快的直接返回、慢的转后台、按 id 等全文、�
     const list = tasksCall(&services, a, .{});
     try testing.expect(std.mem.find(u8, list, "有进度  —  第 10 行") != null);
     _ = tasksCall(&services, a, .{ .id = idOf(note.text), .wait_ms = 5000 });
+}
+
+var stuck_seen: std.atomic.Value(u8) = .init(0);
+
+test "后台任务：任务表的锁被拿着不放时看门狗报出是谁拿着；等待条件变量时不算拿着" {
+    var ts: Tasks = .init(testing.allocator, testing.io);
+    defer ts.deinit();
+    ts.stuck_after_ms = 200;
+    ts.stuck = struct {
+        fn f(site: Site, held_ms: i64, _: []const u8) void {
+            if (held_ms >= 200) stuck_seen.store(@intFromEnum(site), .release);
+        }
+    }.f;
+    // 在条件变量上等 500 毫秒：锁是放开的，不报
+    ts.acquire(.tool);
+    ts.wait(500 * std.time.ns_per_ms);
+    ts.release();
+    try testing.expectEqual(@as(u8, 0), stuck_seen.load(.acquire));
+    // 拿着锁 600 毫秒：报出是 .tool 拿着
+    ts.acquire(.tool);
+    testing.io.sleep(.fromMilliseconds(600), .awake) catch {};
+    ts.release();
+    try testing.expectEqual(@intFromEnum(Site.tool), stuck_seen.load(.acquire));
 }
 
 test "后台任务：一直等的调用点了「转到后台」才转；工作里知道自己在不在后台" {
