@@ -30,7 +30,7 @@ pub const Args = struct {
             "Arguments split on whitespace; quote one that contains spaces: \"build test \\\"-Dtest-filter=two words\\\"\".",
         .warnings = "Include warnings. Default true.",
         .limit = "Max diagnostics to list. Default 60.",
-        .watch = "Zig `build …` commands: keep a resident `zig build … --watch -fincremental` per command (default true). The first call compiles from scratch; later calls only recompile what changed (usually under a second) and test steps rerun by themselves. false runs once like a plain `zig build`.",
+        .watch = "Zig `build …` commands: keep a resident `zig build … --watch -fincremental` per command (default true). The first call compiles from scratch; later calls only recompile what changed (usually under a second) and test steps rerun by themselves. `build test-xxx [-Dtest-filter=…]` keeps one resident compile-only `build build-test-xxx` per package and runs the test program itself with the filters, so changing filters never recompiles (needs the build script to print `zw-ready <test exe>`, as zig-world's does; otherwise the whole command is resident as above). false runs once like a plain `zig build`.",
         .all = "TS monorepo: check every package's tsconfig under `path` (pnpm-workspace.yaml / package.json workspaces and each package's typecheck script; skipping node_modules), in parallel, and merge the results.",
     };
 };
@@ -287,6 +287,19 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
     if (args.len > 0 and std.mem.eql(u8, args[0], "zig")) args = args[1..];
     if (args.len == 0) args = &.{"build"};
     const title = try a.print("zig {s}（{s}）", .{ try std.mem.join(a, " ", args), toolchain.locate.zigVersion(a, ctx.io, exe) });
+    if (watch and args.len >= 2 and std.mem.eql(u8, args[0], "build") and std.mem.startsWith(u8, args[1], "test-")) {
+        if (try testByArtifact(ctx, exe, root, title, args)) |res| switch (res) {
+            .done => |c| return c,
+            // 测试程序崩了（panic，没有摘要）：Zig 0.17 的增量编译偶尔编出错的程序，用一次性构建复核（同下面常驻整条命令的做法）
+            .crashed => |x| {
+                if (zig(ctx, dir, command, false)) |again| {
+                    zig_watch.restart(ctx.gpa, ctx.io, root, x.watch_args);
+                    return .{ .title = try a.print("{s} · 增量编出的测试程序崩了、一次性构建复核没事：增量状态坏了（Zig 0.17 增量编译的问题），已重启常驻构建", .{again.title}), .diags = again.diags };
+                } else |e| if (e != error.ToolFailed) return e;
+                return ctx.fail("{s}：测试程序崩了（一次性构建复核也失败）：\n{s}", .{ x.title, x.output });
+            },
+        };
+    }
     if (watch and std.mem.eql(u8, args[0], "build")) {
         // 常驻增量编译（zig_watch.zig）：标题里带上这一轮的摘要（几步成功、测试过了几个）
         const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, args) catch |e| switch (e) {
@@ -330,6 +343,68 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
     for (parsed, diags) |p, *d| d.* = .{ .file = p.file, .line = p.line, .col = p.col, .level = @tagName(p.level), .message = p.message, .source = p.source, .notes = p.notes };
     if (diags.len == 0 and !r.ok) return ctx.fail("{s} 失败：\n{s}", .{ title, tail(a, try toolchain.diagnostics.generalErrors(a, text)) });
     return .{ .title = title, .diags = diags };
+}
+
+/// `zig build test-xxx [-Dtest-filter=…]…`：常驻构建只编译 `build-test-xxx`（不带过滤、带全部测试；一个包一个），
+/// 编好后按构建脚本打印的 `zw-ready <测试程序>` 直接跑它、带 `--test-filter=`（tools/test_runner.zig 在运行时过滤）。
+/// 原来每种过滤条件是一条不同的命令、一个新的常驻进程，换一次就从头冷编（mech 插件 100～380 秒），好几个常驻进程还会
+/// 在每次存盘后一起重编、重跑各自的测试抢 CPU（2026-12-05 实际碰到）。
+/// 项目没有 build-test-xxx 步骤、或它不打印 zw-ready 时返回 null，照原来的方式跑整条命令
+const ByArtifact = union(enum) {
+    done: Checked,
+    /// 测试程序崩了：调用方用一次性构建复核（带着常驻构建的参数，复核没事时重启它）
+    crashed: struct { title: []const u8, output: []const u8, watch_args: []const []const u8 },
+};
+
+fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []const u8, args: []const []const u8) !?ByArtifact {
+    const a = ctx.arena;
+    var filters: std.ArrayList([]const u8) = .empty;
+    var wargs: std.ArrayList([]const u8) = .empty;
+    try wargs.appendSlice(a, &.{ "build", try a.print("build-{s}", .{args[1]}) });
+    for (args[2..]) |x| {
+        if (std.mem.startsWith(u8, x, "-Dtest-filter=")) try filters.append(a, x["-Dtest-filter=".len..]) else try wargs.append(a, x);
+    }
+    const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, wargs.items) catch |e| switch (e) {
+        error.Stuck => return null, // 常驻构建卡住了（已经结束它）：按原来的方式跑
+        else => return ctx.fail("{s} 的常驻构建出错：{t}", .{ title, e }),
+    };
+    const wtitle = try a.print("{s} · 第 {d} 轮 · {s}（只编译 build-{s}，测试程序带过滤直接跑）", .{ title, o.seq, o.note, args[1] });
+    if (!o.ok) {
+        if (std.mem.find(u8, o.text, "no step named") != null) {
+            zig_watch.restart(ctx.gpa, ctx.io, root, wargs.items);
+            return null;
+        }
+        const parsed = try toolchain.diagnostics.parse(a, o.text);
+        const diags = try a.alloc(Diag, parsed.len);
+        for (parsed, diags) |p, *d| d.* = .{ .file = p.file, .line = p.line, .col = p.col, .level = @tagName(p.level), .message = p.message, .source = p.source, .notes = p.notes };
+        if (diags.len == 0) return ctx.fail("{s} 失败：\n{s}", .{ wtitle, tail(a, try toolchain.diagnostics.generalErrors(a, o.text)) });
+        return .{ .done = .{ .title = wtitle, .diags = diags } };
+    }
+    // zw-ready 给的是相对构建根目录的路径（.\.zig-cache\o\…\test.exe）：Windows 起进程时相对路径按父进程的当前目录找，拼成绝对的
+    const program = if (o.artifact) |p| (if (std.Io.Dir.path.isAbsolute(p)) p else try std.Io.Dir.path.join(a, &.{ root, p })) else return null;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.append(a, program);
+    for (filters.items) |f| try argv.append(a, try a.print("--test-filter={s}", .{f}));
+    const r = procs.capture(a, ctx.io, argv.items, root) catch |e| return ctx.fail("{s}：起不了测试程序 {s}：{t}", .{ wtitle, program, e });
+    const out = try std.mem.concat(a, u8, &.{ r.stderr, if (r.stdout.len > 0) "\n" else "", r.stdout });
+    const summary: ?[]const u8 = if (std.mem.find(u8, out, "zw-tests: ")) |at| blk: {
+        const rest = out[at + "zw-tests: ".len ..];
+        break :blk std.mem.trimEnd(u8, rest[0 .. std.mem.findScalar(u8, rest, '\n') orelse rest.len], " \r");
+    } else null;
+    var lines = std.mem.splitScalar(u8, out, '\n');
+    var list: std.ArrayList([]const u8) = .empty;
+    while (lines.next()) |l| try list.append(a, std.mem.trimEnd(u8, l, "\r"));
+    const s = summary orelse return .{ .crashed = .{ .title = wtitle, .output = tail(a, list.items), .watch_args = wargs.items } };
+    const none = std.mem.find(u8, s, "; 0 matched") != null;
+    // 过了也把慢的、跳过的测试带上（test_runner 打印的 SLOW / SKIP 行）：测试慢到拖累反复改的节奏时要看得见
+    var notes: std.ArrayList(u8) = .empty;
+    for (list.items) |l| if (std.mem.startsWith(u8, l, "SLOW ") or std.mem.startsWith(u8, l, "SKIP ")) {
+        try notes.appendSlice(a, "\n  ");
+        try notes.appendSlice(a, l);
+    };
+    const t2 = try a.print("{s} · {s}{s}{s}", .{ wtitle, s, if (none) "（没有名字含这些过滤条件的测试）" else "", notes.items });
+    if (!r.ok) return ctx.fail("{s} 失败：\n{s}", .{ t2, tail(a, list.items) });
+    return .{ .done = .{ .title = t2, .diags = &.{} } };
 }
 
 // ───────────── 测试 ─────────────

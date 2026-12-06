@@ -33,6 +33,8 @@ pub const Outcome = struct {
     note: []const u8,
     /// 最近一次跑了测试的摘要
     tests: ?[]const u8 = null,
+    /// 最近一次 zw-ready 报的产物（build-test-xxx 编出的测试程序）
+    artifact: ?[]const u8 = null,
 };
 
 const Entry = struct { key: []u8, dir: []u8, w: *BuildWatch };
@@ -102,7 +104,9 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
     while (true) {
         const now = std.Io.Clock.real.now(io).nanoseconds;
         const r = try w.round(a);
-        if (r) |x| if (x.at >= newest) return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, false), .tests = x.tests };
+        // 结束得比最新的改动晚还不够：这一轮可能是改之前开始的（编的是旧源码），zig 编完立刻开新一轮。
+        // 看 150 ms 里常驻进程树的 CPU 涨没涨：涨了就是在编新的一轮，等它（原来直接交旧的，删掉的调试代码还在输出里：实际碰到）
+        if (r) |x| if (x.at >= newest and !busy(io, w)) return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, false), .tests = x.tests, .artifact = x.artifact };
         const c = w.cpu();
         if (c == null and !w.alive()) {
             // 常驻进程没了（构建脚本编不过时它会退出）：读线程会重起它；给出它最后的输出
@@ -114,7 +118,7 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
         }
         // 改动不是这个步骤的输入：zig 不会开新一轮
         if (r) |x| if (now - newest > settle_ns and now - last_busy > idle_ns)
-            return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, true), .tests = x.tests };
+            return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, true), .tests = x.tests, .artifact = x.artifact };
         // 卡住了：结束这个常驻构建（下次重起、从头冷编），调用方改用一次性构建
         const waited = std.Io.Clock.awake.now(io).nanoseconds - t0.nanoseconds;
         const limit: i96 = if (r == null) cold_wait_ns else stuck_ns;
@@ -152,6 +156,14 @@ pub fn restart(gpa: Allocator, io: std.Io, root: []const u8, args: []const []con
         _ = entries.orderedRemove(k);
         return;
     };
+}
+
+/// 常驻进程树正在编：150 ms 里用了超过 50 ms 的 CPU（编译时至少占满一个核，空闲几乎是 0）
+fn busy(io: std.Io, w: *BuildWatch) bool {
+    const c0 = w.cpu() orelse return false;
+    io.sleep(.fromMilliseconds(150), .awake) catch {};
+    const c1 = w.cpu() orelse return false;
+    return c1 -| c0 > 50 * std.time.ns_per_ms / 100;
 }
 
 fn note(a: Allocator, started_now: bool, attached: bool, unrelated: bool) ![]const u8 {

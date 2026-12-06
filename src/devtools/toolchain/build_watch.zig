@@ -1,7 +1,8 @@
 //! 后台构建：`zig build <步骤> --watch -fincremental`（不走安装步骤）做成**常驻进程**，从它的输出里认出：
 //! - 一轮构建结束（`--summary all` 时每轮最后打印一行 `Build Summary:`）：这一轮的全部输出、成没成（`round`）；
 //!   mat 的 check 和测试按轮取结果（改一行之后不到一秒）；
-//! - 插件编好了：构建脚本里的 `cmd /c echo zw-hot-ready <DLL 路径>` 在每次编成功后打印一行（热重载用，`poll`）；
+//! - 产物编好了：构建脚本里的 `cmd /c echo zw-ready <产物路径>` 在每次编成功后打印一行（热重载拿 DLL 用 `poll`；
+//!   mat check 拿测试程序用 `Round.artifact`）；
 //! - 编译失败：`Build Summary: ... failed` 之前出现的 `error:` 行，攒起来给界面出横幅（旧代码继续跑，`poll`）。
 //!
 //! 为什么常驻：Zig 0.17 的增量编译结果只在常驻编译器进程的内存里（`.zcs` 只写不读），编译器一退出，
@@ -16,7 +17,7 @@
 const std = @import("std");
 const platform = @import("platform");
 
-pub const ready_marker = "zw-hot-ready ";
+pub const ready_marker = "zw-ready ";
 
 /// `poll` 的结果：文字活到下一次 `poll`
 pub const Event = union(enum) {
@@ -33,6 +34,8 @@ pub const Round = struct {
     at: i96,
     /// 最近一次跑了测试的那一轮的摘要（这一轮测试是缓存的、摘要里没有测试数时，告诉调用方测试结果没变）
     tests: ?[]u8 = null,
+    /// 最近一次 `zw-ready` 报的产物路径（编好的 DLL / 测试程序；这一轮没重编时是之前的）
+    artifact: ?[]u8 = null,
 };
 
 pub const Options = struct {
@@ -64,6 +67,8 @@ pub const BuildWatch = struct {
     round_text: std.ArrayList(u8) = .empty,
     last: ?Round = null,
     last_tests: ?[]u8 = null,
+    /// 最近一次 zw-ready 报的产物路径（round 带出去；ready 是给 poll 取走的）
+    last_artifact: ?[]u8 = null,
     /// 上一次 poll 交出去的文字（下一次 poll 时释放）
     handed: ?[]u8 = null,
     /// 这次是接上了已有的常驻进程（没有新起）
@@ -110,19 +115,21 @@ pub const BuildWatch = struct {
     pub fn stop(w: *BuildWatch) void {
         w.stopping.store(true, .release);
         if (w.reader) |t| t.join();
-        w.errors.deinit(w.gpa);
-        w.round_text.deinit(w.gpa);
-        if (w.last) |r| w.gpa.free(r.text);
-        if (w.last_tests) |s| w.gpa.free(s);
-        if (w.ready) |s| w.gpa.free(s);
-        if (w.failed) |s| w.gpa.free(s);
-        if (w.handed) |s| w.gpa.free(s);
+        w.freeState();
         w.gpa.free(w.argv[w.argv.len - 1]);
         w.gpa.free(w.argv);
         w.gpa.free(w.command);
         w.gpa.free(w.log_path);
         w.gpa.free(w.pid_path);
         w.gpa.destroy(w);
+    }
+
+    /// 读日志攒下的状态（锁里那几个）
+    fn freeState(w: *BuildWatch) void {
+        w.errors.deinit(w.gpa);
+        w.round_text.deinit(w.gpa);
+        if (w.last) |r| w.gpa.free(r.text);
+        for ([_]?[]u8{ w.last_tests, w.last_artifact, w.ready, w.failed, w.handed }) |x| if (x) |s| w.gpa.free(s);
     }
 
     /// 连同常驻进程一起结束（腾内存）
@@ -181,7 +188,14 @@ pub const BuildWatch = struct {
         w.mutex.lockUncancelable(w.io);
         defer w.mutex.unlock(w.io);
         const r = w.last orelse return null;
-        return .{ .seq = r.seq, .ok = r.ok, .text = try a.dupe(u8, r.text), .at = r.at, .tests = if (w.last_tests) |s| try a.dupe(u8, s) else null };
+        return .{
+            .seq = r.seq,
+            .ok = r.ok,
+            .text = try a.dupe(u8, r.text),
+            .at = r.at,
+            .tests = if (w.last_tests) |s| try a.dupe(u8, s) else null,
+            .artifact = if (w.last_artifact) |s| try a.dupe(u8, s) else null,
+        };
     }
 
     /// 常驻进程还在不在
@@ -275,6 +289,10 @@ pub const BuildWatch = struct {
             const path = w.gpa.dupe(u8, line[ready_marker.len..]) catch return;
             if (w.ready) |old| w.gpa.free(old);
             w.ready = path;
+            if (w.gpa.dupe(u8, path)) |copy| {
+                if (w.last_artifact) |old| w.gpa.free(old);
+                w.last_artifact = copy;
+            } else |_| {}
             w.errors.clearRetainingCapacity();
             w.notify();
         } else if (summary and std.mem.find(u8, line, "failed") != null) {
@@ -295,15 +313,7 @@ pub const BuildWatch = struct {
 test "后台构建：按 Build Summary 分轮（成败、输出），编好的标记和失败的错误行照旧" {
     const t = std.testing;
     var w: BuildWatch = .{ .gpa = t.allocator, .io = t.io, .options = .{}, .argv = &.{}, .command = &.{}, .log_path = &.{}, .pid_path = &.{} };
-    defer {
-        w.errors.deinit(t.allocator);
-        w.round_text.deinit(t.allocator);
-        if (w.last) |r| t.allocator.free(r.text);
-        if (w.last_tests) |s| t.allocator.free(s);
-        if (w.ready) |s| t.allocator.free(s);
-        if (w.failed) |s| t.allocator.free(s);
-        if (w.handed) |s| t.allocator.free(s);
-    }
+    defer w.freeState();
     w.onLine("src/a.zig:3:5: error: expected ';'");
     w.onLine("Build Summary: 2/3 steps succeeded (1 failed)");
     var r = (try w.round(t.allocator)).?;
@@ -311,7 +321,7 @@ test "后台构建：按 Build Summary 分轮（成败、输出），编好的�
     try t.expect(std.mem.find(u8, r.text, "expected ';'") != null);
     t.allocator.free(r.text);
     try t.expectEqualStrings("src/a.zig:3:5: error: expected ';'", w.poll().?.failed);
-    w.onLine("zw-hot-ready x.dll");
+    w.onLine("zw-ready x.dll");
     w.onLine("Build Summary: 3/3 steps succeeded; 5/5 tests passed");
     r = (try w.round(t.allocator)).?;
     try t.expect(r.ok and r.seq == 2);
@@ -319,6 +329,8 @@ test "后台构建：按 Build Summary 分轮（成败、输出），编好的�
     try t.expect(std.mem.find(u8, r.text, "expected") == null);
     t.allocator.free(r.text);
     t.allocator.free(r.tests.?);
+    try t.expectEqualStrings("x.dll", r.artifact.?);
+    t.allocator.free(r.artifact.?);
     try t.expectEqualStrings("x.dll", w.poll().?.ready);
     // 测试缓存的一轮：摘要里没有测试数，带着上次的
     w.onLine("Build Summary: 3/3 steps succeeded");
@@ -326,4 +338,7 @@ test "后台构建：按 Build Summary 分轮（成败、输出），编好的�
     t.allocator.free(r.text);
     try t.expectEqualStrings("Build Summary: 3/3 steps succeeded; 5/5 tests passed", r.tests.?);
     t.allocator.free(r.tests.?);
+    // 这一轮没重编：产物还是上次的
+    try t.expectEqualStrings("x.dll", r.artifact.?);
+    t.allocator.free(r.artifact.?);
 }

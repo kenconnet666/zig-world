@@ -43,6 +43,10 @@
 - **mat 的 check 默认就是常驻增量编译**（2026-12-05，用户要求）：`check`（`command: "build test-xxx"` 也一样）给每条命令留一个
   常驻的 `zig build … --watch -fincremental --summary all`（状态在 `.zig-cache/mat-watch/<命令>`，自己的缓存），第一次冷编，之后只增量重编、
   测试自己重跑；mat 热升级、重开会话后接上还活着的常驻进程。最多同时常驻 4 个（按最久没用的结束）。写 `watch: false` 跑一次性的。
+  `build test-xxx [-Dtest-filter=…]` 另走一条路（2026-12-05，原来每种过滤条件一个常驻进程、换一次就冷编几分钟）：每个包只常驻
+  `build build-test-xxx`（只编译、不带过滤、带全部测试，编好打印 `zw-ready <测试程序>`），mat 拿到测试程序后自己带
+  `--test-filter=…` 直接跑（`tools/test_runner.zig` 支持运行时过滤，终端模式只报失败 / 跳过 / 泄漏 / 超过 3 秒的测试，
+  最后一行 `zw-tests: …` 摘要）。换过滤条件不用重编；存盘后常驻进程只增量编译，不自动跑测试。
   要手动全停：结束 `.zig-cache\mat-watch\*\watch.pid` 里的进程树。
   `--watch` 不重新跑构建脚本（步骤图是启动时定的），改了 build.zig / build.zig.zon 后 mat check 自动重起常驻构建（原来接着交旧结果）。
 - **常驻的 `--watch` 占着源码目录**（2026-12-05 搬 src/cad 时碰到）：它监视的目录不能改名，`git mv <目录>` 报 Permission denied

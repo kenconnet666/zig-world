@@ -28,21 +28,38 @@ const Build = struct {
         return c.b.createModule(.{ .root_source_file = c.b.path(path), .target = c.target, .optimize = c.optimize, .imports = imports });
     }
 
+    /// 测试用自己的 test runner（tools/test_runner.zig：直接运行测试程序时支持 --test-filter= 在运行时挑测试）
     fn testOf(c: Build, m: *Module) *std.Build.Step.Run {
-        return c.b.addRunArtifact(c.b.addTest(.{ .root_module = m, .filters = c.test_filters, .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted }));
+        return c.b.addRunArtifact(c.b.addTest(.{
+            .root_module = m,
+            .filters = c.test_filters,
+            .test_runner = .{ .path = c.b.path("tools/test_runner.zig"), .mode = .server },
+            .use_llvm = !c.self_hosted,
+            .use_lld = !c.self_hosted,
+        }));
     }
 
     /// 只编译、不运行的步骤 `build-<名字>`：IDE 调试时跑它加 --verbose 拿到编译命令，再换 LLVM 后端重编出带调试信息的程序
     /// （zig build 没有“只打印命令不执行”的开关，跑运行步骤会把程序跑一遍）
-    fn compileStep(c: Build, name: []const u8, artifact: *std.Build.Step.Compile) void {
-        c.b.step(c.b.fmt("build-{s}", .{name}), "只编译不运行（IDE 调试拿编译命令用）").dependOn(&artifact.step);
+    fn compileStep(c: Build, name: []const u8, artifact: *std.Build.Step.Compile) *std.Build.Step {
+        const step = c.b.step(c.b.fmt("build-{s}", .{name}), "只编译不运行（IDE 调试拿编译命令用）");
+        step.dependOn(&artifact.step);
+        return step;
     }
 
-    /// 一个库模块：`zig build test` 跑它的测试，`test-<name>` 只跑它的，`build-test-<name>` 只编译它的测试，`check` 编它
+    /// 编好后打印一行 `zw-ready <产物路径>`：后台常驻的 `--watch` 构建（devtools.toolchain.build_watch）认出来。
+    /// 热重载拿 DLL 换库，mat check 拿测试程序带过滤条件去跑（用系统的 cmd：自己编的小程序每次起进程 200～370 ms，cmd 40 ms）
+    fn readyNotice(c: Build, artifact: *std.Build.Step.Compile) *std.Build.Step {
+        const cmd = c.b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-ready" });
+        cmd.addArtifactArg(artifact);
+        return &cmd.step;
+    }
+
+    /// 一个库模块：`zig build test` 跑它的测试，`test-<name>` 只跑它的，`build-test-<name>` 只编译它的测试（编好打印 zw-ready 和测试程序路径），`check` 编它
     fn lib(c: Build, name: []const u8, path: []const u8, imports: []const Import, desc: []const u8) struct { module: *Module, tests: *std.Build.Step.Run, step: *std.Build.Step } {
         const m = c.module(path, imports);
         const tests = c.testOf(m);
-        c.compileStep(c.b.fmt("test-{s}", .{name}), tests.producer.?);
+        c.compileStep(c.b.fmt("test-{s}", .{name}), tests.producer.?).dependOn(c.readyNotice(tests.producer.?));
         c.test_step.dependOn(&tests.step);
         const step = c.b.step(c.b.fmt("test-{s}", .{name}), desc);
         step.dependOn(&tests.step);
@@ -57,7 +74,7 @@ const Build = struct {
     /// 运行程序的步骤（`--` 之后的参数传给程序；cwd_root：在仓库根目录跑，程序按相对路径读仓库里的文件）。
     /// 另有只编译的 `build-<步骤名去掉 run->`（run-ide → build-ide）
     fn run(c: Build, step: []const u8, artifact: *std.Build.Step.Compile, desc: []const u8, opts: struct { cwd_root: bool = false }) *std.Build.Step.Run {
-        c.compileStep(if (std.mem.startsWith(u8, step, "run-")) step["run-".len..] else step, artifact);
+        _ = c.compileStep(if (std.mem.startsWith(u8, step, "run-")) step["run-".len..] else step, artifact);
         const r = c.b.addRunArtifact(artifact);
         r.addPassthruArgs();
         if (opts.cwd_root) r.setCwd(c.b.path("."));
@@ -182,8 +199,7 @@ pub fn build(b: *std.Build) void {
     const mat_release = b.addExecutable(.{ .name = "mat", .root_module = b.createModule(.{ .root_source_file = b.path("tools/mat.zig"), .target = c.target, .optimize = .ReleaseFast, .imports = &.{imp("agent", agent)} }) });
     b.step("mat-release", "编发布用的 mat.exe（ReleaseFast，装到 zig-out/bin）").dependOn(&b.addInstallArtifact(mat_release, .{}).step);
     // 热重载（-Dhot=true）：文档站和 IDE 共用。界面代码编成 DLL，宿主在后台跑 `zig build hot-<程序> --watch -fincremental`，
-    // 改了源码自动换库（docs/design/hot.md）。插件每次编成功后用系统的 cmd 打印一行 `zw-hot-ready <DLL 路径>`，
-    // 宿主的后台构建认出来换库（自己编的小程序每次起进程 200～370 ms，cmd 40 ms）
+    // 改了源码自动换库（docs/design/hot.md）。插件每次编成功后打印一行 `zw-ready <DLL 路径>`（readyNotice），宿主的后台构建认出来换库
     const hot = b.option(bool, "hot", "开热重载（文档站、IDE）：界面代码编成 DLL，改了源码自动换库") orelse false;
     const hot_options = b.addOptions();
     hot_options.addOption(bool, "hot", hot);
@@ -198,9 +214,7 @@ pub fn build(b: *std.Build) void {
     const ide_main = c.module("tools/ide/main.zig", &.{ imp("host", host), imp("ide_app", ide_ui), imp("build_options", hot_options_module) });
     _ = c.run("run-ide", c.exe("zig-world-ide", ide_main), "IDE（docs/design/ide.md；-- --capture x.bmp 截图退出；-Dhot=true 开热重载）", .{ .cwd_root = true });
     const ide_plugin = b.addLibrary(.{ .name = "zig-world-ide-app", .linkage = .dynamic, .root_module = c.module("tools/ide/plugin.zig", &.{ imp("core", core), imp("ide_app", ide_ui) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
-    const notify_ide_plugin = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
-    notify_ide_plugin.addArtifactArg(ide_plugin);
-    b.step("hot-ide", "编 IDE 的界面插件并通知宿主（由 run-ide -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_ide_plugin.step);
+    b.step("hot-ide", "编 IDE 的界面插件并通知宿主（由 run-ide -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(c.readyNotice(ide_plugin));
     // IDE 程序自己的测试（tools/ide 里的：agent.zig 的路径处理、会话）
     const ide_app_tests = c.testOf(ide_ui);
     c.test_step.dependOn(&ide_app_tests.step);
@@ -215,9 +229,7 @@ pub fn build(b: *std.Build) void {
     _ = c.run("run-ui-demo", c.exe("ui-demo", demo_host), "界面演示（Z6 验收；-- --capture x.bmp / --theme tools/demos/ui/theme.jsonc；-Dhot=true 开热重载）", .{ .cwd_root = true });
     // 演示的界面代码编成 DLL（热重载时演示在后台跑 `zig build hot-ui-demo --watch -fincremental`，通知方式同 IDE 的）
     const demo_plugin = b.addLibrary(.{ .name = "ui-demo-panel", .linkage = .dynamic, .root_module = c.module("tools/demos/ui/plugin.zig", &.{ imp("kit", kit), imp("core", core), imp("panel", demo_panel) }), .use_llvm = !c.self_hosted, .use_lld = !c.self_hosted });
-    const notify_demo_plugin = b.addSystemCommand(&.{ "cmd.exe", "/c", "echo", "zw-hot-ready" });
-    notify_demo_plugin.addArtifactArg(demo_plugin);
-    b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(&notify_demo_plugin.step);
+    b.step("hot-ui-demo", "编演示的界面插件并通知宿主（由 run-ui-demo -Dhot=true 在后台带 --watch -fincremental 跑）").dependOn(c.readyNotice(demo_plugin));
 
     // ─── tools/gen/vk：vk.xml → src/gpu/vulkan/vk.zig（生成结果进仓库，换 vk.xml 或改扩展清单后手动跑） ───
     const gen_vk = c.lib("gen-vk", "tools/gen/vk/main.zig", &.{}, "只跑 Vulkan 绑定生成器的测试").module;
