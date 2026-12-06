@@ -241,11 +241,17 @@ fn energyCurves(g: *kit.Gui, st: Study) void {
         e_hi = @max(e_hi, f.energy);
         err_max = @max(err_max, f.constraint_error);
     }
+    // 约束误差常在 1e-11 量级：按数量级缩放再画（不然纵轴刻度全是 0），标签写上倍数
+    const exp: i32 = if (err_max > 0) @intFromFloat(@floor(std.math.log10(err_max))) else 0;
+    const scale = std.math.pow(f64, 10, @floatFromInt(-exp));
+    for (err) |*x| if (x.*) |v| {
+        x.* = v * scale;
+    };
     g.separator(.{});
     _ = g.heading(6, "能量和约束误差", .{});
     _ = g.text(g.fmt("能量在 {d:.3}～{d:.3} J 之间（变化 {d:.3} J）；约束误差最大 {e:.2}。没有驱动、作用器、接触的动力学算例里能量应该守恒。", .{ e_lo, e_hi, e_hi - e_lo, err_max }), .{ .size = .sm, .tone = .muted });
     _ = g.lineChart("能量随时间", cats, &.{.{ .label = "能量 J", .values = energy }}, .{ .annotations = &.{.{ .at = now, .label = "此刻" }}, .height_px = 140, .unit = "J" });
-    _ = g.lineChart("约束误差随时间", cats, &.{.{ .label = "最大残差", .values = err }}, .{ .annotations = &.{.{ .at = now, .label = "此刻" }}, .height_px = 140 });
+    _ = g.lineChart("约束误差随时间", cats, &.{.{ .label = if (exp != 0) g.fmt("最大残差 ×1e{d}", .{exp}) else "最大残差", .values = err }}, .{ .annotations = &.{.{ .at = now, .label = "此刻" }}, .height_px = 140, .unit = if (exp != 0) g.fmt("×1e{d}", .{exp}) else "" });
 }
 
 /// 关节力矩报告：每个关节整段的峰值（电机选型看沿轴力矩，球关节 / 万向节看力矩）

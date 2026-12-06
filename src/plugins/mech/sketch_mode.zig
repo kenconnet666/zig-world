@@ -18,7 +18,7 @@ const Constraint = cad.sketch.Constraint;
 const Plane = cad.sketch.Plane;
 const Vec3 = @Vector(3, f64);
 
-pub const Tool = enum { select, line, rectangle, circle };
+pub const Tool = enum { select, line, rectangle, circle, arc };
 
 /// 草图里的一个实体（下标）
 pub const Entity = union(enum) {
@@ -78,6 +78,8 @@ pub const Editor = struct {
     /// 矩形的第一个角、圆心：草图坐标和捕捉到的已有点
     anchor: ?[2]f64 = null,
     anchor_point: ?u32 = null,
+    /// 圆弧工具：点过圆心（anchor）之后的起点
+    arc_start: ?u32 = null,
     /// 正在拖的点、这次拖动动过没有
     dragging: ?u32 = null,
     drag_moved: bool = false,
@@ -334,6 +336,7 @@ pub const Editor = struct {
         e.chain_first = null;
         e.anchor = null;
         e.anchor_point = null;
+        e.arc_start = null;
     }
 
     pub fn setTool(e: *Editor, t: Tool) void {
@@ -446,6 +449,33 @@ pub const Editor = struct {
                     e.anchor_point = if (e.hover) |h| (if (h == .point) h.point else null) else null;
                 }
             },
+            // 圆心 → 起点 → 终点（从起点逆时针转到终点，同常见 CAD 的「圆心、起点、终点」圆弧）；终点投到半径上，捕捉到已有的点就用它
+            .arc => if (in.clicked) if (e.hover_uv) |uv| {
+                if (e.anchor) |c0| {
+                    const center = e.anchor_point orelse try e.addPoint(c0);
+                    e.anchor_point = center;
+                    const c = e.points.items[center];
+                    if (e.arc_start) |start| {
+                        const s = e.points.items[start];
+                        const r = std.math.hypot(s[0] - c[0], s[1] - c[1]);
+                        const d = std.math.hypot(uv[0] - c[0], uv[1] - c[1]);
+                        if (d > 1e-9) {
+                            const snapped: ?u32 = if (e.hover) |h| (if (h == .point and h.point != start and h.point != center) h.point else null) else null;
+                            const end = snapped orelse try e.addPoint(.{ c[0] + (uv[0] - c[0]) * r / d, c[1] + (uv[1] - c[1]) * r / d });
+                            try e.arcs.append(e.gpa, .{ .center = center, .start = start, .end = end });
+                            e.rebuild();
+                            e.commit = true;
+                        }
+                        e.endChain();
+                    } else {
+                        const start = try e.pointAt(uv, e.hover);
+                        if (start != center) e.arc_start = start;
+                    }
+                } else {
+                    e.anchor = uv;
+                    e.anchor_point = if (e.hover) |h| (if (h == .point) h.point else null) else null;
+                }
+            },
         }
         return captured;
     }
@@ -489,6 +519,17 @@ pub const Editor = struct {
                         }
                     },
                     .circle => try document.arcSegments(a, &pre, e.plane, c0, std.math.hypot(target[0] - c0[0], target[1] - c0[1]), 0, std.math.tau),
+                    // 圆弧：还没点起点时是圆心到指针的半径线，点了起点后是从起点逆时针转到指针方向的弧
+                    .arc => if (e.arc_start) |start| {
+                        const s = e.points.items[start];
+                        const t0 = std.math.atan2(s[1] - c0[1], s[0] - c0[0]);
+                        var sweep = std.math.atan2(target[1] - c0[1], target[0] - c0[0]) - t0;
+                        while (sweep <= 1e-9) sweep += std.math.tau;
+                        try document.arcSegments(a, &pre, e.plane, c0, std.math.hypot(s[0] - c0[0], s[1] - c0[1]), t0, sweep);
+                    } else {
+                        try pre.append(a, document.toWorld(e.plane, c0));
+                        try pre.append(a, document.toWorld(e.plane, target));
+                    },
                     else => {},
                 }
             }
@@ -654,6 +695,7 @@ pub fn toolbar(g: *kit.Gui, e: *Editor) bool {
         .{ "线", .line, &kit.lucide.pen_line, "连续点击画折线，点回起点闭合，Esc 结束" },
         .{ "矩形", .rectangle, &kit.lucide.square, "点两个对角" },
         .{ "圆", .circle, &kit.lucide.circle, "先点圆心，再点圆上一点" },
+        .{ "圆弧", .arc, &kit.lucide.rotate_ccw, "点圆心、起点、终点（从起点逆时针转到终点）" },
     }) |t| {
         const r = g.button(t[0], .{ .size = .sm, .variant = if (e.tool == t[1]) .soft else .ghost, .icon = t[2] });
         g.tooltip(r, t[3], .{});
@@ -1026,4 +1068,35 @@ test "草图模式：矩形、圆工具；删圆心连带删圆" {
     try e.deleteSelection();
     try testing.expectEqual(@as(usize, 0), e.circles.items.len);
     try testing.expectEqual(@as(usize, 4), e.points.items.len);
+}
+
+test "草图模式：圆弧工具（圆心、起点、终点）把终点投到半径上；接在矩形的边上做圆角缺口的轮廓能拉伸" {
+    const gpa = testing.allocator;
+    const sd: SketchDoc = .{ .name = "s" };
+    var e = try Editor.init(gpa, 0, &sd);
+    defer e.deinit();
+    var cam: render.Camera = .{ .distance = 100, .ortho = true };
+    cam.face(.{ 0, 0, 1 });
+    const c: Clicker = .{ .e = &e, .cam = cam };
+    e.setTool(.arc);
+    try c.click(.{ 0, 0 }, false); // 圆心
+    try c.click(.{ 10, 0 }, false); // 起点
+    try c.click(.{ 0, 20 }, false); // 终点方向：投到半径 10 上
+    try testing.expectEqual(@as(usize, 1), e.arcs.items.len);
+    const a = e.arcs.items[0];
+    const end = e.points.items[a.end];
+    try testing.expectApproxEqAbs(@as(f64, 0), end[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 10), end[1], 1e-6);
+    try testing.expect(e.commit);
+    // 弧的两端用线连回圆心：四分之一圆的扇形，轮廓能拉伸
+    e.setTool(.line);
+    try c.click(.{ 0, 10 }, false);
+    try c.click(.{ 0, 0 }, false);
+    try c.click(.{ 10, 0 }, false);
+    var m = cad.model.Model.init(gpa);
+    defer m.deinit();
+    const b = e.built orelse return error.TestUnexpectedResult;
+    var fs = try cad.sketch.profile.faces(&m, &b.sketch, e.plane, false);
+    defer fs.deinit(gpa);
+    try testing.expectEqual(@as(usize, 1), fs.items.len);
 }
