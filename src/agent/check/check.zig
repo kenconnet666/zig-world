@@ -364,6 +364,8 @@ fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []co
     var wargs: std.ArrayList([]const u8) = .empty;
     try wargs.appendSlice(a, &.{ "build", try a.print("build-{s}", .{args[1]}) });
     for (args[2..]) |x| {
+        // 多出来的不带 - 的词会被当成构建步骤：常驻构建报「没有这个步骤」后等文件变化、一直不回（过滤条件里有空格没加引号时碰到，卡了 8 分钟）
+        if (x.len > 0 and x[0] != '-') return ctx.fail("{s}：多出来的参数「{s}」。过滤条件里有空格要加引号：\"-Dtest-filter=两个 词\"；一次只跑一个测试步骤", .{ title, x });
         if (std.mem.startsWith(u8, x, "-Dtest-filter=")) try filters.append(a, x["-Dtest-filter=".len..]) else try wargs.append(a, x);
     }
     const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, wargs.items) catch |e| switch (e) {
