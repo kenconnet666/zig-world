@@ -194,6 +194,7 @@ pub fn update(app: *App, ctx: *Ctx) void {
     }
     var created: ?[]u8 = null;
     defer if (created) |c| gpa.free(c);
+    var real_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     for (requests) |req| {
         var p: []const u8 = req.path;
         // 导出：按路径写、不打开
@@ -214,7 +215,13 @@ pub fn update(app: *App, ctx: *Ctx) void {
                 std.log.warn("create {s}: {t}", .{ p, err });
                 continue;
             };
-        } else if (shell.focus(p, req.at)) continue;
+        } else {
+            // 绝对路径换成磁盘上的真实路径（8.3 短名展开）：同一个文件按短名、长名各打开一次会开出两个标签（实际碰到）
+            if (std.Io.Dir.path.isAbsolute(p)) if (std.Io.Dir.realPathFileAbsolute(io(), p, &real_buf)) |n| {
+                p = real_buf[0..n];
+            } else |_| {};
+            if (shell.focus(p, req.at)) continue;
+        }
         const bytes = std.Io.Dir.cwd().readFileAlloc(io(), p, gpa, .limited(16 << 20)) catch |err| {
             std.log.warn("open {s}: {t}", .{ p, err });
             continue;
