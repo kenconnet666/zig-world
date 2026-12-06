@@ -16,7 +16,7 @@
 | 工具 | 位置 / 版本 | 说明 |
 |---|---|---|
 | Zig 0.17.1 | `%LOCALAPPDATA%\zig\0.17.1\zig.exe` | 本仓库锁定的版本（`build.zig.zon` 的 `minimum_zig_version`）；标准库源码在同目录 `lib\` |
-| Zig 0.18.0-dev | `%LOCALAPPDATA%\zig\0.18.0-dev.1311+3a0e028c5`、`…1339+1ca205940` | 只做对比测试，不用于本仓库 |
+| Zig 0.18.0-dev | `%LOCALAPPDATA%\zig\0.18.0-dev.1311+3a0e028c5`、`…1339+1ca205940`、`…1452+1261d08ff` | 只做对比测试，不用于本仓库。2026-12-06 用 dev.1452 在工作树 `C:\code\zig-world-next`（分支 zig-next）试过：改 19 个文件的 `packed`→`bitpack`、24 处运算符优先级歧义加括号、png 的编译期表改具名类型、`std.json.Array` 变非托管、`Child.Term.success` 变常量后全部编过，机械插件测试全过。冷编 check 78 秒 / 0.17.1 79 秒，改一行 22 秒 / 22 秒，机械插件测试 298 秒 / 301 秒：**没有可测的收益**；我们在 Windows 上的痛点（自带链接器的 DLL 没有重定位、自带后端不写 PDB、`--watch` 在 Windows 上会漏事件）这一段都没动（`src/link/Coff.zig` 只有改名）。结论（自己定的）：留在 0.17.1，等 0.18.0 正式版、上面三件有一件修了再换 |
 | ZLS 0.17.0 | `%LOCALAPPDATA%\zls\0.17.0\zls.exe` | 和 Zig 0.17.1 配套；mat 和 my-lsp 按主次版本自动选它。zls 不执行编译期代码：`@Struct` 造出来的类型（如组件的 `PropsOf`）推不出，类型提示显示 `(unknown type)`（2026-11-30 用 0.17.0 和 0.18-dev 都试过） |
 | ZLS 0.18.0-dev.71 | `%LOCALAPPDATA%\zls\0.18.0-dev.71+37a0d598\zls.exe` | 要求 Zig ≥ 0.18.0-dev.1260，只配 0.18 测试版 |
 | **Zig 0.17.1 源码** | `C:\code\refs\zig-0.17.1` | 官网源码包 `zig-0.17.1.tar.xz`（SHA-256 和 `ziglang.org/download/index.json` 一致，`lib/std` 和本机安装的逐字节相同）。查标准库、构建系统、编译器（`src/`）行为都以它为准，不凭印象 |
