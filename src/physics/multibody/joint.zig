@@ -314,6 +314,67 @@ pub const Actuator = struct {
     }
 };
 
+/// 姿态伺服（动力学用）：把 b 相对 a（null 是世界）的转动拉向参考 rel(t)（a 坐标系里 b 的朝向，等间隔的采样，球面插值），
+/// 转角误差的三个分量各一行软约束（同作用器的 PD：kp、kd 隐式地解，刚性的增益也稳）。
+/// 关节伺服用它（动力学步行：运动学解出各关节两边的相对转动当参考）：球关节、万向节、转动关节一样处理（自己定的：
+/// 作用器只管一个关节坐标，球关节三个转动管不了）；关节已经锁住的方向上参考和实际一致，那几行不出力。只有内力（两边等值反向的力矩）
+/// ，和电机一样，不会凭空把骨盆托住
+pub const Servo = struct {
+    a: ?u32,
+    b: u32,
+    t0: f64 = 0,
+    dt: f64,
+    rel: []const Quat,
+    kp: f64,
+    kd: f64,
+    /// 前馈力矩（和 rel 同样的采样，a 的本体系，加在 b 上、a 上反向）：参考动作的逆动力学给的关节力矩（计算力矩法），
+    /// PD 只纠偏差；没有前馈时伺服要等偏差出来才出力，重心转移跟不上、抬脚时翻倒（两足实际碰到）
+    torque: []const [3]f64 = &.{},
+    /// 叠在参考上的转动（b 的本体系，右乘）：上层每步按反馈改（动力学步行的踝策略：着地脚俯仰 / 侧摆一点把压力中心挪过去）
+    offset: Quat = pose.identity,
+
+    /// 时刻 t 的前馈力矩（线性插值，范围外取两端）
+    pub fn torqueAt(sv: Servo, t: f64) Vec3 {
+        const n = sv.torque.len;
+        if (n == 0) return .{ 0, 0, 0 };
+        const u = std.math.clamp((t - sv.t0) / sv.dt, 0, @as(f64, @floatFromInt(n - 1)));
+        const i: usize = @min(@as(usize, @intFromFloat(@floor(u))), n - 1);
+        if (i + 1 >= n) return sv.torque[n - 1];
+        const f = u - @as(f64, @floatFromInt(i));
+        return @as(Vec3, sv.torque[i]) * pose.splat(1 - f) + @as(Vec3, sv.torque[i + 1]) * pose.splat(f);
+    }
+
+    /// 时刻 t 的参考朝向，和它的转动速度（a 坐标系里）；采样范围外取两端、速度 0
+    pub fn at(sv: Servo, t: f64) struct { q: Quat, w: Vec3 } {
+        const r = sv.sampled(t);
+        return .{ .q = pose.mul(r.q, sv.offset), .w = r.w };
+    }
+
+    fn sampled(sv: Servo, t: f64) struct { q: Quat, w: Vec3 } {
+        const n = sv.rel.len;
+        if (n == 0) return .{ .q = pose.identity, .w = .{ 0, 0, 0 } };
+        const u = (t - sv.t0) / sv.dt;
+        if (n == 1 or u <= 0) return .{ .q = sv.rel[0], .w = .{ 0, 0, 0 } };
+        if (u >= @as(f64, @floatFromInt(n - 1))) return .{ .q = sv.rel[n - 1], .w = .{ 0, 0, 0 } };
+        const i: usize = @intFromFloat(@floor(u));
+        const f = u - @as(f64, @floatFromInt(i));
+        const step = pose.log(pose.mul(pose.conj(sv.rel[i]), sv.rel[i + 1]));
+        const q = pose.normalize(pose.mul(sv.rel[i], pose.exp(step * pose.splat(f))));
+        return .{ .q = q, .w = pose.rotate(q, step / pose.splat(sv.dt)) };
+    }
+};
+
+test "姿态伺服的参考：采样之间球面插值、速度是相邻两个的差除以间隔，范围外取两端" {
+    const t = std.testing;
+    const rel = [_]Quat{ pose.identity, pose.axisAngle(.{ 0, 0, 1 }, 0.2), pose.axisAngle(.{ 0, 0, 1 }, 0.4) };
+    const sv: Servo = .{ .a = null, .b = 0, .dt = 0.1, .rel = &rel, .kp = 1, .kd = 1 };
+    const mid = sv.at(0.15);
+    try t.expectApproxEqAbs(@as(f64, 0.3), pose.log(mid.q)[2], 1e-12);
+    try t.expectApproxEqAbs(@as(f64, 2), mid.w[2], 1e-12);
+    try t.expectApproxEqAbs(@as(f64, 0.4), pose.log(sv.at(5).q)[2], 1e-12);
+    try t.expectEqual(@as(f64, 0), sv.at(-1).w[2]);
+}
+
 test "关节残差：转动关节转过 θ 后原点重合、轴平行，转角读出 θ；位移" {
     const t = std.testing;
     const theta = 0.7;

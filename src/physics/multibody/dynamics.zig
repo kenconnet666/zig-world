@@ -48,6 +48,7 @@ const Extra = struct {
     kind: union(enum) {
         actuator: usize,
         limit: usize,
+        servo,
         normal,
         /// 摩擦（每个接触点两行，x 那行记着 y 那行的下标）：同一个接触点的法向行在 extras 里的下标、摩擦系数；
         /// 滑动后 slide 是滑动摩擦方向在这一行上的分量（每轮按最新的法向力算 μN）
@@ -100,6 +101,23 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
             const sf = soft(act.limit_stiffness, act.limit_damping, c.q - hi, 0, h);
             try extras.append(a, .{ .a = j.a, .b = j.b, .g = c.g, .diag = sf.diag, .bias = sf.bias, .sign = -1, .kind = .{ .limit = ai } });
         };
+    }
+    // 姿态伺服：b 的朝向相对参考（qa · rel）转过的角（世界系的转动向量）每个分量一行软约束，行是两边的相对角速度；
+    // 目标角速度是参考自己的转动速度（跟着 a 转的那部分在相对速度里已经抵掉了）
+    for (s.servos.items) |sv| {
+        const qa = if (sv.a) |ia| s.bodies.items[ia].q else pose.identity;
+        const ref = sv.at(t + h);
+        const e: [3]f64 = pose.log(pose.mul(s.bodies.items[sv.b].q, pose.conj(pose.mul(qa, ref.q))));
+        const wt: [3]f64 = pose.rotate(qa, ref.w);
+        const ff: [3]f64 = pose.rotate(qa, sv.torqueAt(t + h));
+        for (0..3) |k| {
+            var g: [12]f64 = @splat(0);
+            g[3 + k] = -1;
+            g[9 + k] = 1;
+            const sf = soft(sv.kp, sv.kd, e[k], wt[k], h);
+            try extras.append(a, .{ .a = sv.a, .b = sv.b, .g = g, .diag = sf.diag, .bias = sf.bias, .kind = .servo });
+            if (ff[k] != 0) try pushes.append(a, .{ .a = sv.a, .b = sv.b, .g = g, .f = ff[k] });
+        }
     }
     // 地面接触（z = ground 的平面）：法向是硬的单向约束（间隙为正时投机式：下一步不穿进去；穿进去了按 β 纠回），
     // 两个切向的摩擦是让切向速度为 0 的行，解完超过 μ × 法向力的改成按 μ × 法向力显式加（滑动）
@@ -190,6 +208,7 @@ pub fn step(s: *System, t: f64, h: f64, o: Options) !Step {
         var changed = false;
         var slid = false;
         for (extras.items) |*x| if (!x.dropped) switch (x.kind) {
+            .servo => {},
             .limit, .normal => if (x.force * x.sign < 0) {
                 x.dropped = true;
                 changed = true;
@@ -389,6 +408,41 @@ test "动力学：单摆（细杆末端的质点）小角度周期和 2π√(L/g
     try testing.expectApproxEqRel(std.math.tau * @sqrt(l / 9.81), period, 5e-3);
     try testing.expectApproxEqRel(e0, s.energy(), 1e-2);
     try testing.expect(max_drift < 1e-4);
+}
+
+test "动力学：姿态伺服把水平的杆托住（静差 = mgL / kp），再跟着转到 0.5 rad 的参考（只差静差）" {
+    const gpa = testing.allocator;
+    var s = System.init(gpa);
+    defer s.deinit();
+    // 1 kg、质心离转轴 0.5 m 的杆，绕 y 转；重力矩 mgL = 4.905 N·m
+    const arm = try s.addBody(.{ .mass = 1, .inertia = .{ .{ 0.01, 0, 0 }, .{ 0, 0.01, 0 }, .{ 0, 0, 0.01 } }, .p = .{ 0.5, 0, 0 } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = arm, .frame_a = .at(.{ 0, 0, 0 }, .{ 0, 1, 0 }), .frame_b = .at(.{ -0.5, 0, 0 }, .{ 0, 1, 0 }) });
+    // 参考：先停 1 s，再用 1 s 匀速转到绕 y 0.5 rad（杆往下转）
+    var rel: [21]pose.Quat = undefined;
+    for (&rel, 0..) |*q, i| q.* = pose.axisAngle(.{ 0, 1, 0 }, 0.5 * std.math.clamp((@as(f64, @floatFromInt(i)) - 10) / 10, 0, 1));
+    const kp: f64 = 1000;
+    try s.servos.append(gpa, .{ .a = null, .b = arm, .dt = 0.1, .rel = &rel, .kp = kp, .kd = 20 });
+    try s.begin();
+    const angle = struct {
+        fn of(b: System) f64 {
+            const p = b.bodies.items[0].p;
+            return std.math.atan2(-p[2], p[0]);
+        }
+    }.of;
+    const h: f64 = 1e-3;
+    var t: f64 = 0;
+    while (t < 1 - h / 2) : (t += h) {
+        var st = try step(&s, t, h, .{});
+        st.deinit(gpa);
+    }
+    const sag = 1 * 9.81 * 0.5 / kp;
+    try testing.expectApproxEqRel(sag, angle(s), 0.05);
+    while (t < 3 - h / 2) : (t += h) {
+        var st = try step(&s, t, h, .{});
+        st.deinit(gpa);
+    }
+    // 转到 0.5 rad 时重力矩小了（cos 0.5）
+    try testing.expectApproxEqAbs(0.5 + sag * @cos(0.5), angle(s), 2e-4);
 }
 
 test "动力学：滑动关节上的弹簧振子周期 2π√(m/k)；PD 把一根杆托在目标角度（静差小）；限位挡住下落的滑块" {

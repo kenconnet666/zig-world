@@ -1080,6 +1080,30 @@ test "机械文档：示例 biped（两足按步态走两个周期）每帧解�
     try testing.expect(s.min_margin.?.margin > 0);
 }
 
+test "机械文档：biped 换成动力学算例——关节伺服跟踪运动学解出的步态，骨盆自由、只靠脚着地：不倒、往前走" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/biped.mech", a, .limited(1 << 20));
+    // 默认的伺服增益（5000 N·m/rad、100 N·m·s/rad）、前馈、踝策略（0.002 rad/mm、0.0005 rad·s/mm）。
+    // 试过的：没有踝策略时第一步单脚支撑就翻（ZMP 裕度只有十几毫米，支撑脚翻到边上、滑动）；伺服更硬（15000）反而第一步就倒
+    // （两脚着地时硬伺服隔着地面互相顶，脚滑）；踝增益加大到 0.005 会过冲
+    const dynamic = try std.mem.replaceOwned(u8, a, text, "\"mode\": \"kinematic\"", "\"mode\": \"dynamic\"");
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(a, dynamic, &diag);
+    try testing.expect(doc.assembly.?.study.mode == .dynamic);
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    const s = built.study.?;
+    // 骨盆一直在 700 mm 以上（站着是 760）
+    for (s.frames) |f| try testing.expect(f.positions[0][2] > 700);
+    // 往前走了（计划的终点质心 x = 340，量到骨盆 361）；横向漂了（量到最多约 130 mm：还没有落脚点反馈）
+    const last = s.frames[s.frames.len - 1];
+    try testing.expect(last.positions[0][0] > 250 and last.positions[0][0] < 450);
+    for (s.frames) |f| try testing.expect(@abs(f.positions[0][1]) < 200);
+}
+
 test "机械文档：示例 mecha_anvil（M7 机甲一号）建得出来、按步态边走边出拳，自由度 0、整段不翻倒" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);

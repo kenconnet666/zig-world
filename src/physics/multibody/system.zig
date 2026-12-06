@@ -48,6 +48,8 @@ pub const System = struct {
     actuators: std.ArrayList(joint.Actuator) = .empty,
     /// 目标（逆运动学：刚体上的点 / 姿态跟着轨迹走）
     targets: std.ArrayList(target.Target) = .empty,
+    /// 姿态伺服（两个刚体的相对转动跟着参考，PD）：只在动力学里起作用
+    servos: std.ArrayList(joint.Servo) = .empty,
     /// 和地面接触的点（刚体上的小球）；ground 是地面的高度（z），null 是没有地面
     contacts: std.ArrayList(ContactPoint) = .empty,
     ground: ?f64 = null,
@@ -74,6 +76,7 @@ pub const System = struct {
         s.actuators.deinit(gpa);
         s.contacts.deinit(gpa);
         s.targets.deinit(gpa);
+        s.servos.deinit(gpa);
         s.angles.deinit(gpa);
         s.angle0.deinit(gpa);
         s.disp0.deinit(gpa);

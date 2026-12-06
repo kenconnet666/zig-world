@@ -234,8 +234,16 @@ pub const Study = struct {
     gravity: [3]f64 = .{ 0, 0, -9810 },
     /// 地面（z = ground 的平面，mm）：零件的接触球落在上面；不写是没有地面
     ground: ?f64 = null,
+    /// 动力学算例里有步态 / 目标时关节伺服的增益（N·m/rad、N·m·s/rad）：先按运动学解出各关节的参考，再由伺服跟踪（见 simulate）
+    servo_kp: f64 = 5000,
+    servo_kd: f64 = 100,
+    /// 伺服加上参考动作逆动力学的前馈力矩（计算力矩法）
+    servo_feedforward: bool = true,
+    /// 动力学步行的踝策略：质心比参考每偏 1 mm（速度每偏 1 mm/s），着地脚的踝俯仰 / 侧摆多少弧度（0 是不反馈）
+    ankle_kp: f64 = 0.002,
+    ankle_kd: f64 = 0.0005,
 
-    pub const docs = .{ .mode = "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）", .duration = "时长（s）", .step = "记录间隔（s）", .gravity = "重力（mm/s²）", .ground = "地面的高度（mm）：零件的接触球落在上面，动力学算例用" };
+    pub const docs = .{ .mode = "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）", .duration = "时长（s）", .step = "记录间隔（s）", .gravity = "重力（mm/s²）", .ground = "地面的高度（mm）：零件的接触球落在上面，动力学算例用", .servo_kp = "动力学步行 / 目标跟踪时关节伺服的刚度（N·m/rad）", .servo_kd = "关节伺服的阻尼（N·m·s/rad）" };
     pub const property = .{ .mode = .{ .label = "方式", .labels = .{ .kinematic = "运动学", .dynamic = "动力学" } }, .duration = .{ .label = "时长", .unit = " s", .min = 0.001 }, .step = .{ .label = "记录间隔", .unit = " s", .min = 0.0001 }, .gravity = .{ .label = "重力" }, .ground = .{ .label = "地面高度", .unit = " mm" } };
 };
 
@@ -465,6 +473,135 @@ fn setup(gpa: Allocator, a: Allocator, s: *mb.System, d: *const Assembly, body_n
     return .{ .infos = infos, .joint_base = joint_base };
 }
 
+/// 动力学里跟踪目标（见 simulate）：按记录间隔做一遍运动学，记下每个要伺服的关节两边的相对转动；然后回到起点、去掉目标、加上伺服。
+/// 伺服的关节：文档里不是被动、不是固定、没有驱动和作用器的（有的按它们自己的规律走）；只管转动，滑动关节不伺服
+/// 动力学步行的踝策略（自己定的，常见的最简单的平衡反馈）：质心和它的速度比参考超前 / 偏了多少，就把着地脚的踝伺服的参考
+/// 俯仰 / 侧摆一点（脚尖 / 那一侧往下压），压力中心挪过去把质心拉回来。只开环跟踪时，计划的 ZMP 裕度只有十几毫米，
+/// 一点跟踪误差就让支撑脚翻到边上、滑动，第一步就倒（两足实际碰到）
+const Balancer = struct {
+    feet: []const Foot,
+    /// 参考的质心（每个记录时刻）和记录间隔
+    com: []const Vec3,
+    dt: f64,
+    kp: f64,
+    kd: f64,
+    ground: f64,
+
+    const Foot = struct { servo: usize, body: u32 };
+    /// 踝的偏转上限（弧度）
+    const max_tilt = 0.2;
+
+    fn update(bl: *const Balancer, s: *mb.System, t: f64) void {
+        const n = bl.com.len;
+        if (n < 2) return;
+        const u = std.math.clamp(t / bl.dt, 0, @as(f64, @floatFromInt(n - 1)));
+        const i = @min(@as(usize, @intFromFloat(@floor(u))), n - 2);
+        const f = u - @as(f64, @floatFromInt(i));
+        const ref = bl.com[i] * pose.splat(1 - f) + bl.com[i + 1] * pose.splat(f);
+        const vref = (bl.com[i + 1] - bl.com[i]) / pose.splat(bl.dt);
+        var mass: f64 = 0;
+        var c: Vec3 = .{ 0, 0, 0 };
+        var v: Vec3 = .{ 0, 0, 0 };
+        for (s.bodies.items) |b| {
+            mass += b.mass;
+            c += b.p * pose.splat(b.mass);
+            v += b.v * pose.splat(b.mass);
+        }
+        c /= pose.splat(mass);
+        v /= pose.splat(mass);
+        const e = c - ref;
+        const ev = v - vref;
+        // 质心超前（+x）：脚绕自己的 y 转正角（脚尖往下压）；偏向 +y：绕 x 转负角（+y 那侧往下压）
+        const pitch = std.math.clamp(bl.kp * e[0] + bl.kd * ev[0], -max_tilt, max_tilt);
+        const roll = std.math.clamp(-(bl.kp * e[1] + bl.kd * ev[1]), -max_tilt, max_tilt);
+        const tilt = pose.mul(pose.axisAngle(.{ 1, 0, 0 }, roll), pose.axisAngle(.{ 0, 1, 0 }, pitch));
+        for (bl.feet) |ft| {
+            const down = for (s.contacts.items) |ct| {
+                if (ct.body != ft.body) continue;
+                const b = s.bodies.items[ct.body];
+                if ((b.p + pose.rotate(b.q, ct.local))[2] - ct.radius - bl.ground < 1) break true;
+            } else false;
+            s.servos.items[ft.servo].offset = if (down) tilt else pose.identity;
+        }
+    }
+};
+
+fn trackTargets(gpa: Allocator, a: Allocator, s: *mb.System, d: *const Assembly, infos: []const PartInfo, joint_base: usize, nsteps: usize, out: *Result) !?Balancer {
+    var servo_joints: std.ArrayList(usize) = .empty;
+    for (d.joints, joint_base..) |jd, ji| {
+        if (jd.passive or jd.kind == .fixed or jd.kind == .slider) continue;
+        const driven = for (s.drivers.items) |dr| {
+            if (dr.joint == ji) break true;
+        } else for (s.actuators.items) |ac| {
+            if (ac.joint == ji) break true;
+        } else false;
+        if (!driven) try servo_joints.append(a, ji);
+    }
+    const start = try a.dupe(mb.Body, s.bodies.items);
+    const rel = try a.alloc([]pose.Quat, servo_joints.items.len);
+    for (rel) |*r| r.* = try a.alloc(pose.Quat, nsteps + 1);
+    const prev = try a.alloc([2]mb.Body, s.bodies.items.len);
+    const ref_frames = try a.alloc(Frame, nsteps + 1);
+    for (0..nsteps + 1) |k| {
+        const t = @as(f64, @floatFromInt(k)) * d.study.step;
+        if (k > 0) {
+            if (k >= 2) {
+                for (s.bodies.items, prev) |*b, p| {
+                    b.p = p[1].p * pose.splat(2) - p[0].p;
+                    b.q = pose.normalize(pose.mul(pose.mul(p[1].q, pose.conj(p[0].q)), p[1].q));
+                }
+                s.updateAngles();
+            }
+            const r = try s.assemble(t);
+            if (!r.converged) {
+                out.problem = try a.print("动力学跟踪的参考：t = {d:.3} s 运动学解不出位置", .{t});
+                return error.BadAssembly;
+            }
+        }
+        for (servo_joints.items, rel) |ji, r| {
+            const j = s.joints.items[ji];
+            const qa = if (j.a) |ia| s.bodies.items[ia].q else pose.identity;
+            r[k] = pose.mul(pose.conj(qa), s.bodies.items[j.b].q);
+        }
+        ref_frames[k] = try snapshot(a, s, infos, t, &.{});
+        for (prev, s.bodies.items) |*p, b| p.* = .{ p[1], b };
+    }
+    // 前馈：参考动作的逆动力学（同关节力矩报告：伺服的关节锁死、着地的脚焊在地面上），关节传给 b 的力矩换到 a 的本体系
+    const lock = try a.alloc(bool, s.joints.items.len);
+    @memset(lock, false);
+    for (servo_joints.items) |ji| lock[ji] = true;
+    for (s.actuators.items) |ac| lock[ac.joint] = true;
+    var scratch: Result = .{ .arena = .init(gpa), .part_body = &.{}, .frames = &.{} };
+    defer scratch.deinit();
+    try jointReport(gpa, a, s, infos, ref_frames, joint_base, lock, true, &scratch);
+    const torque = try a.alloc([][3]f64, servo_joints.items.len);
+    for (servo_joints.items, torque) |ji, *tq| {
+        tq.* = try a.alloc([3]f64, nsteps + 1);
+        const fa = s.joints.items[ji].frame_a.rotation;
+        for (tq.*, ref_frames) |*x, fr| x.* = if (d.study.servo_feedforward and fr.loads.len > 0) pose.rotate(fa, @as(Vec3, fr.loads[ji - joint_base].moment) * pose.splat(1e6)) else .{ 0, 0, 0 };
+    }
+    // 回到起点（站着不动），目标换成伺服（增益换成 mm、kg、s：N·m = 1e6）
+    @memcpy(s.bodies.items, start);
+    for (s.bodies.items) |*b| {
+        b.v = .{ 0, 0, 0 };
+        b.w = .{ 0, 0, 0 };
+    }
+    s.updateAngles();
+    s.targets.clearRetainingCapacity();
+    var feet: std.ArrayList(Balancer.Foot) = .empty;
+    for (servo_joints.items, rel, torque) |ji, r, tq| {
+        const j = s.joints.items[ji];
+        if (d.gait) |g| for (g.feet) |fd| if (findName(Part, d.parts, fd.part)) |fi| if (fi == j.b) {
+            try feet.append(a, .{ .servo = s.servos.items.len, .body = j.b });
+        };
+        try s.servos.append(gpa, .{ .a = j.a, .b = j.b, .dt = d.study.step, .rel = r, .torque = tq, .kp = d.study.servo_kp * 1e6, .kd = d.study.servo_kd * 1e6 });
+    }
+    if (feet.items.len == 0 or (d.study.ankle_kp == 0 and d.study.ankle_kd == 0)) return null;
+    const com = try a.alloc(Vec3, ref_frames.len);
+    for (com, ref_frames) |*c, fr| c.* = if (fr.balance) |b| b.com else return null;
+    return .{ .feet = feet.items, .com = com, .dt = d.study.step, .kp = d.study.ankle_kp, .kd = d.study.ankle_kd, .ground = d.study.ground orelse 0 };
+}
+
 /// 各零件体坐标系的姿态（同 Frame：体原点在世界里的位置 + 转动）
 pub const Pose = struct { positions: []const [3]f64, rotations: []const pose.Quat };
 
@@ -620,9 +757,13 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             return error.BadAssembly;
         }
     }
+    const nsteps: usize = @intFromFloat(@ceil(d.study.duration / d.study.step));
+    // 动力学里的步态 / 目标：不当硬约束（那样骨盆和脚是被轨迹拽着走的），而是先按运动学解出每个记录时刻各关节两边的相对转动，
+    // 再从 t = 0 的姿态出发、去掉目标，由关节伺服（PD）跟踪这些参考：骨盆自由、只靠脚和地面的接触，站不站得住是算出来的（M6 的「PD 跟踪的动力学步行」）
+    const tracked = d.study.mode == .dynamic and s.targets.items.len > 0;
+    var balancer: ?Balancer = if (tracked) try trackTargets(gpa, a, &s, d, infos, joint_base, nsteps, out) else null;
     // 跑：每隔 step 记一帧
     var frames: std.ArrayList(Frame) = .empty;
-    const nsteps: usize = @intFromFloat(@ceil(d.study.duration / d.study.step));
     const efforts = try a.alloc(f64, s.drivers.items.len);
     @memset(efforts, 0);
     const act_efforts = try a.alloc(f64, s.actuators.items.len);
@@ -653,7 +794,9 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
                 const sub: usize = @max(1, @as(usize, @intFromFloat(@ceil(d.study.step / 1e-3))));
                 const h = d.study.step / @as(f64, @floatFromInt(sub));
                 for (0..sub) |i| {
-                    var r = try mb.dynamics.step(&s, t - d.study.step + @as(f64, @floatFromInt(i)) * h, h, .{});
+                    const ti = t - d.study.step + @as(f64, @floatFromInt(i)) * h;
+                    if (balancer) |*bl| bl.update(&s, ti);
+                    var r = try mb.dynamics.step(&s, ti, h, .{});
                     defer r.deinit(gpa);
                     err = @max(err, r.drift);
                     for (efforts, r.efforts, s.drivers.items) |*e, x, dr| e.* = x / (if (dr.coordinate == .angle) @as(f64, 1e6) else 1e3);
@@ -671,7 +814,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     // 哪些关节有电机（锁死、传全部分量）：有目标、步态的（人形、腿）除了被动关节都有；有作用器的有。
     // 有驱动的关节不锁：驱动那一行出力（也锁上时两者冗余，最小范数把电机力矩分掉一半）
     const lock = try a.alloc(bool, s.joints.items.len);
-    @memset(lock, s.targets.items.len > 0);
+    @memset(lock, s.targets.items.len > 0 or tracked);
     for (d.joints, joint_base..) |jd, ji| if (jd.passive) {
         lock[ji] = false;
     };
