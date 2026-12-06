@@ -411,7 +411,6 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             g.core.wakeAt(0);
         };
     }
-    d.view.tool = d.sketch != null;
     // 特征树里选中的体 / 装配里选中的零件：视图里高亮
     d.view.highlight = switch (d.panels.selection) {
         .body => |b| .{ .body = @intCast(b) },
@@ -432,6 +431,9 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             overlays.appendSlice(g.core.arena(), playback.trajectory(g.core.arena(), s, d.panels.selection.assembly.part, d.playback.t)) catch {};
         };
     };
+    // 工具接管左键：草图模式、点棱倒圆角 / 倒角（只在看零件本身时：装配里各零件挤到了别处）
+    const edge_tool = if (d.sketch == null and d.view.instances == null) d.panels.edge_tool else null;
+    d.view.tool = d.sketch != null or edge_tool != null;
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });
         defer row.end();
@@ -461,6 +463,9 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
                 op = x;
             }
         }
+        if (edge_tool) |t| if (ptr.clicked and op == null) if (built) |b| {
+            op = edgeClick(self, g, d, view_id, ptr, parsed, b, t);
+        };
         // 草图模式：视口的左键交给草图编辑器；Esc（没有更上层的浮层要它时）、Delete（焦点不在输入框里时）
         if (d.sketch) |*e| {
             const esc = g.core.takeEscape(std.hash.Wyhash.hash(0x5E7C, doc.path));
@@ -539,6 +544,31 @@ fn dragMechanism(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.P
         std.log.warn("mech: drag: {t}", .{err});
         drag.grab = null;
     };
+}
+
+/// 点棱工具（panels.EdgeTool）：点在棱附近（12 像素内）就给这条棱加一个倒圆角 / 倒角，按棱两侧面的名字写进文档
+fn edgeClick(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.Pointer, parsed: *const document.Document, built: *const document.Built, tool: panels.EdgeTool) ?edit.Op {
+    const at = ptr.at orelse return null;
+    if (at[0] < 0 or at[1] < 0) return null;
+    const svc = self.render orelse return null;
+    const hit = svc.pick(view_id, @intFromFloat(at[0]), @intFromFloat(at[1])) orelse return null;
+    if (hit.id == 0 or hit.id - 1 >= parsed.bodies.len) return null;
+    const bi = hit.id - 1;
+    const p: [3]f64 = .{ hit.point[0], hit.point[1], hit.point[2] };
+    // 点处一个像素的世界长度：worldPerPixel 是目标点处的，按到眼睛的距离换算
+    const eye = d.view.camera.eye();
+    const off = @as(@Vector(3, f64), p) - eye;
+    const scale = @sqrt(@reduce(.Add, off * off)) / @max(d.view.camera.distance, 1e-9);
+    const e = document.pickEdge(built, bi, p, d.view.worldPerPixel() * scale * 12) orelse return null;
+    var body = parsed.bodies[bi];
+    const arena = g.core.arena();
+    const size = d.panels.edge_size;
+    switch (tool) {
+        .fillet => body.fillets = std.mem.concat(arena, document.FilletDoc, &.{ body.fillets, &.{.{ .edge = e.edge, .near = e.near, .radius = size }} }) catch return null,
+        .chamfer => body.chamfers = std.mem.concat(arena, document.ChamferDoc, &.{ body.chamfers, &.{.{ .edge = e.edge, .near = e.near, .distance = size }} }) catch return null,
+    }
+    d.panels.selection = .{ .body = bi };
+    return .{ .set_body = .{ .index = bi, .body = body } };
 }
 
 /// 建模的问题（右栏顶上的红框）

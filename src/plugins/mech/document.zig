@@ -242,6 +242,12 @@ pub const Shape = union(enum) {
         angle: f64 = 360,
         pub const property = .{ .sketch = .{ .label = "草图" }, .origin = .{ .label = "轴上一点" }, .axis = .{ .label = "轴向" }, .angle = .{ .label = "角度", .min = 0.001, .max = 360, .step = 15, .unit = "°" } };
     },
+    /// 扫掠：截面草图的闭合轮廓沿路径草图里的一条链走一遍（管子、线缆、弯臂）
+    sweep: struct {
+        profile: []const u8,
+        path: []const u8,
+        pub const property = .{ .profile = .{ .label = "截面草图" }, .path = .{ .label = "路径草图" } };
+    },
 
     /// 显示的种类名（特征树、属性面板）
     pub fn kindName(s: Shape) []const u8 {
@@ -262,6 +268,7 @@ pub const Shape = union(enum) {
             .extrude => "拉伸",
             .loft => "放样",
             .revolve => "旋转",
+            .sweep => "扫掠",
         };
     }
 
@@ -283,6 +290,8 @@ pub const Shape = union(enum) {
         .extrude = "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）",
         .loft = "放样（from 和 to 是两个草图名，各取第一个轮廓的外环，边数要一样；起点和绕向自动对齐）",
         .revolve = "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）",
+        .sweep = "扫掠（profile 是截面草图、path 是路径草图：一条不闭合、不分叉、处处相切的线 / 圆弧 / 样条链，尖角处用圆弧过渡；" ++
+            "从离截面草图原点近的那头扫起，截面画在哪里就从哪里开始，一般画在路径起点、垂直于起点处的走向）",
     };
 
     /// 抽壳要挖掉的腔：形状往里缩 thickness，开口的一面反而往外伸出 thickness（减的时候不和原来的面共面）
@@ -424,6 +433,21 @@ pub const Shape = union(enum) {
                         return cad.model.builder.rsweep(mm, face, x.o, x.a, x.angle, div);
                     }
                 }{ .o = r.origin, .a = normalized(r.axis), .angle = angle });
+            },
+            .sweep => |w| {
+                const ps = findSketch(sketches, w.profile) orelse return error.UnknownSketch;
+                const pa = findSketch(sketches, w.path) orelse return error.UnknownSketch;
+                var p = try cad.sketch.profile.path(m.gpa, &pa.sketch, pa.plane, ps.plane.origin);
+                defer p.deinit(m.gpa);
+                // 截面的法向和起点处的走向同侧，实体才朝外
+                var fs = try cad.sketch.profile.faces(m, &ps.sketch, ps.plane, @reduce(.Add, @as(Vec3, ps.plane.normal) * p.tangent) < 0);
+                defer fs.deinit(m.gpa);
+                return sweepAll(m, fs.items, struct {
+                    steps: []const cad.model.sweep.PathStep,
+                    fn f(x: @This(), mm: *Model, face: topo.Face) !topo.Solid {
+                        return cad.model.builder.pathSweep(mm, face, x.steps);
+                    }
+                }{ .steps = p.steps.items });
             },
         };
     }
@@ -641,6 +665,30 @@ fn findEdge(m: *const Model, solid: *const topo.Solid, edge: ?[2][]const u8, nea
     if (edge) |e| return cad.model.naming.edgeBetween(m, solid, e[0], e[1], if (near) |p| @as(Vec3, p) else null);
     const p = near orelse return null;
     return cad.ops.fillet.nearestEdge(m, solid, p);
+}
+
+/// 视口里点到的棱：两侧面的名字，同一对面有好几条棱时再带上点到的位置（写进 FilletDoc / ChamferDoc）
+pub const EdgePick = struct { edge: ?[2][]const u8, near: ?[3]f64 };
+
+/// 体 body 上离 point（世界坐标，点到的面上的点）不超过 max_dist 的最近的棱；面没有名字时退回只按 near 选
+pub fn pickEdge(built: *const Built, body: usize, point: [3]f64, max_dist: f64) ?EdgePick {
+    if (body >= built.bodies.items.len) return null;
+    const m = &built.model;
+    const solid = &built.bodies.items[body].solid;
+    const p: Vec3 = point;
+    const id = cad.ops.fillet.nearestEdge(m, solid, p) orelse return null;
+    const c = m.curve(.{ .id = id });
+    const r = c.range();
+    var best = std.math.inf(f64);
+    // 折线上取最近点量距离（只用来判断点得够不够近，不必精确）
+    for (0..65) |k| {
+        const q = c.subs(r[0] + (r[1] - r[0]) * @as(f64, @floatFromInt(k)) / 64) - p;
+        best = @min(best, @sqrt(@reduce(.Add, q * q)));
+    }
+    if (best > max_dist) return null;
+    const names = cad.model.naming.edgeFaceNames(m, solid, id) orelse return .{ .edge = null, .near = point };
+    const unique = if (cad.model.naming.edgeBetween(m, solid, names[0], names[1], null)) |e| e.eql(id) else false;
+    return .{ .edge = names, .near = if (unique) null else point };
 }
 
 /// 面的名字（状态栏显示，写倒圆角的 edge 用）
@@ -1505,6 +1553,82 @@ test "机械文档：拓扑命名——倒圆角按两侧面的名字选棱，�
     }
 }
 
+test "机械文档：扫掠——圆截面沿「直线 + 圆弧 + 直线」和沿样条走，体积是截面积 × 路径长；尖角报 PathNotTangent" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 截面：半径 2 的圆，画在 yz 平面（法向 +x），圆心在原点 = 路径起点
+    const profile =
+        \\{ "name": "圆", "plane": { "x": [0, 1, 0], "normal": [1, 0, 0] }, "points": [[0, 0]], "circles": [{ "center": 0, "radius": 2 }] }
+    ;
+    const Case = struct { path: []const u8, length: ?f64 };
+    const cases = [_]Case{
+        // 沿 x 走 20、半径 10 的圆弧转 90°、再沿 y 走 20（路径从远的那头画起也行：从离截面近的一头扫）
+        .{ .path = 
+        \\{ "name": "路", "points": [[30, 30], [30, 10], [20, 10], [20, 0], [0, 0]], "lines": [[0, 1], [3, 4]], "arcs": [{ "center": 2, "start": 3, "end": 1 }] }
+        , .length = 40 + 5 * std.math.pi },
+        // 样条：长度按采样算
+        .{ .path = 
+        \\{ "name": "路", "points": [[0, 0], [10, 0], [20, 10], [30, 10]], "splines": [{ "points": [0, 1, 2, 3] }] }
+        , .length = null },
+        // 拐直角：不相切
+        .{ .path = 
+        \\{ "name": "路", "points": [[0, 0], [20, 0], [20, 20]], "lines": [[0, 1], [1, 2]] }
+        , .length = 0 },
+    };
+    for (cases) |cs| {
+        const text = try std.fmt.allocPrint(a,
+            \\{{ "tessellation": 0.02, "sketches": [ {s}, {s} ],
+            \\  "bodies": [ {{ "name": "管", "shape": {{ "sweep": {{ "profile": "圆", "path": "路" }} }} }} ] }}
+        , .{ profile, cs.path });
+        var diag: core.jsonc.Diagnostic = .{};
+        const doc = try parse(a, text, &diag);
+        if (cs.length == 0) {
+            try testing.expectError(error.PathNotTangent, build(gpa, &doc));
+            continue;
+        }
+        var built = try build(gpa, &doc);
+        defer built.deinit();
+        const len = cs.length orelse blk: {
+            const sk = &built.sketches.items[1].sketch;
+            var l: f64 = 0;
+            var prev = sk.splinePoint(@enumFromInt(0), 0);
+            for (1..4001) |k| {
+                const p = sk.splinePoint(@enumFromInt(0), @as(f64, @floatFromInt(k)) / 4000);
+                l += std.math.hypot(p[0] - prev[0], p[1] - prev[1]);
+                prev = p;
+            }
+            break :blk l;
+        };
+        // 网格化的弦高误差让体积偏小（半径 2、容差 0.01 时约 0.4%），这里用细一点的容差
+        const vol = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.004)).?;
+        try testing.expectApproxEqRel(std.math.pi * 4 * len, vol, 2e-3);
+    }
+}
+
+test "机械文档：视口里点棱（pickEdge）取到棱两侧面的名字，太远的不算" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{ "tessellation": 0.2, "bodies": [ { "shape": { "box": { "min": [0, 0, 0], "max": [40, 20, 10] } } } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var built = try build(gpa, &doc);
+    defer built.deinit();
+    // 顶面上靠 +y 那条棱旁边 0.3 mm 的点
+    const e = pickEdge(&built, 0, .{ 20, 19.7, 10 }, 1).?;
+    const names = e.edge.?;
+    const top = std.mem.eql(u8, names[0], "shape.+z") or std.mem.eql(u8, names[1], "shape.+z");
+    const side = std.mem.eql(u8, names[0], "shape.+y") or std.mem.eql(u8, names[1], "shape.+y");
+    try testing.expect(top and side);
+    try testing.expect(e.near == null);
+    // 顶面中间：离哪条棱都远
+    try testing.expect(pickEdge(&built, 0, .{ 20, 10, 10 }, 1) == null);
+}
+
 test "机械文档：标准件（齿条、螺栓、螺母、轴承、缸筒 / 活塞杆、连杆）都建得出来，网格封闭、体积是正的，种类名对" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -1654,7 +1778,7 @@ test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BR
     const io = testing.io;
     const cwd = std.Io.Dir.cwd();
     cwd.createDirPath(io, ".zig-cache/step") catch {};
-    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "planetary", "four_bar", "mecha_anvil", "mecha_falcon" }) |name| {
+    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "planetary", "four_bar", "mecha_anvil", "mecha_falcon", "pipe" }) |name| {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         const a = arena.allocator();

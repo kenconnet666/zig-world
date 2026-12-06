@@ -2,7 +2,8 @@
 //! 同伦面 → 联合）、带变换的拷贝（`Mapper`）、连接器和三种扫掠：
 //! - sweep：变换一次、把前后两份连起来（点→边、边→面、环→壳、面→实体）；
 //! - multi sweep：变换 n 次逐段连（不满一圈的旋转）；
-//! - closed sweep：变换 n 次、最后一段连回起点（整圈旋转）。
+//! - closed sweep：变换 n 次、最后一段连回起点（整圈旋转）；
+//! - path sweep：每段各自的变换和连接器（沿草图路径：直线平移、圆弧旋转、样条按标架插值，自己加的）。
 //!
 //! 移植自 truck 94a2088 truck-modeling/src/{lib,sweep,multi_sweep,closed_sweep,mapped,topo_impls,geom_impls}.rs
 //! 和 geometry.rs 的 ToSameGeometry（Apache-2.0）。
@@ -245,52 +246,131 @@ pub const Screw = struct {
         return Mat3x4d.translation(s.origin + base.mulS(s.axis, s.advance * f)).mul(Mat3x4d.rotation(s.axis, s.angle * f)).mul(Mat3x4d.translation(-s.origin));
     }
 
-    fn knots(s: Screw, gpa: Allocator) Allocator.Error!geom.KnotVec {
-        return geom.KnotVec.uniform(gpa, 3, s.samples - 3);
-    }
-
-    /// 样点的参数：Greville 横坐标（满足 Schoenberg–Whitney，插值的方程组好解）
-    fn params(gpa: Allocator, kv: *const geom.KnotVec, n: usize) Allocator.Error![]f64 {
-        const t = try gpa.alloc(f64, n);
-        const k = kv.items();
-        for (t, 0..) |*x, i| x.* = (k[i + 1] + k[i + 2] + k[i + 3]) / 3;
-        return t;
-    }
-
     pub fn connectPoints(s: Screw, gpa: Allocator, p: Vec3, q: Vec3) Error!Curve {
         _ = q;
-        var kv = try s.knots(gpa);
-        errdefer kv.deinit(gpa);
-        const t = try params(gpa, &kv, s.samples);
-        defer gpa.free(t);
-        const pts = try gpa.alloc(Vec3, s.samples);
-        defer gpa.free(pts);
-        for (pts, t) |*x, f| x.* = s.transform(f).mulPoint(p);
-        return .{ .bspline = try geom.BSplineCurve(Vec3).interpolate(gpa, kv, t, pts) };
+        return sampledCurve(s, gpa, p);
     }
 
     pub fn connectCurves(s: Screw, gpa: Allocator, c0: *const Curve, c1: *const Curve) Error!Surface {
         _ = c1;
-        var lc = try c0.liftUp(gpa);
-        defer lc.deinit(gpa);
-        var kv = try s.knots(gpa);
-        defer kv.deinit(gpa);
-        const t = try params(gpa, &kv, s.samples);
-        defer gpa.free(t);
-        const pts = try gpa.alloc(Vec4, s.samples);
-        defer gpa.free(pts);
-        var grid: std.ArrayList(Vec4) = .empty;
-        errdefer grid.deinit(gpa);
-        try grid.ensureTotalCapacity(gpa, lc.control_points.items.len * s.samples);
-        // 每个 u 向的控制点一行：它在各样点处变换后的齐次坐标插值成 v 向的控制点
-        for (lc.control_points.items) |cp| {
-            for (pts, t) |*x, f| x.* = (geom.geometry.HomogeneousMap{ .m = s.transform(f) }).map(cp);
-            var row = try geom.BSplineCurve(Vec4).interpolate(gpa, try kv.clone(gpa), t, pts);
-            defer row.deinit(gpa);
-            grid.appendSliceAssumeCapacity(row.control_points.items);
+        return sampledSurface(s, gpa, c0);
+    }
+};
+
+/// 沿平面曲线扫掠（路径里的样条段）：截面跟着曲线走，绕平面法向 normal 转过切向转过的角度。
+/// 平面曲线的旋转最小标架就是（切向、法向 × 切向、法向），变换是刚体的，按样点插值（做法同 Screw）。
+/// curve 由调用方管（要活到扫掠做完）
+pub const AlongCurve = struct {
+    curve: *const Curve,
+    normal: Vec3,
+    samples: usize,
+
+    /// 累计转角用的子步数（切向转过半圈以上也连续）
+    const steps = 64;
+
+    pub fn transform(s: AlongCurve, f: f64) Mat3x4d {
+        const r = s.curve.range();
+        const t1 = r[0] + (r[1] - r[0]) * f;
+        const p0 = s.curve.subs(r[0]);
+        var angle: f64 = 0;
+        var prev = s.curve.der(r[0]);
+        for (1..steps + 1) |k| {
+            const d = s.curve.der(r[0] + (t1 - r[0]) * @as(f64, @floatFromInt(k)) / steps);
+            angle += std.math.atan2(math.dot(s.normal, math.cross(prev, d)), math.dot(prev, d));
+            prev = d;
         }
-        const ku = try lc.knot_vec.clone(gpa);
-        return .{ .nurbs = .{ .bsp = try geom.BSplineSurface(Vec4).init(.{ ku, try kv.clone(gpa) }, grid, s.samples) } };
+        return Mat3x4d.translation(s.curve.subs(t1)).mul(Mat3x4d.rotation(s.normal, angle)).mul(Mat3x4d.translation(-p0));
+    }
+
+    pub fn connectPoints(s: AlongCurve, gpa: Allocator, p: Vec3, q: Vec3) Error!Curve {
+        _ = q;
+        return sampledCurve(s, gpa, p);
+    }
+
+    pub fn connectCurves(s: AlongCurve, gpa: Allocator, c0: *const Curve, c1: *const Curve) Error!Surface {
+        _ = c1;
+        return sampledSurface(s, gpa, c0);
+    }
+};
+
+// ─── 按样点插值的连接器共用：conn 有 samples 和 transform(f)（f 从 0 到 1）───
+
+fn sampledKnots(gpa: Allocator, n: usize) Allocator.Error!geom.KnotVec {
+    return geom.KnotVec.uniform(gpa, 3, n - 3);
+}
+
+/// 样点的参数：Greville 横坐标（满足 Schoenberg–Whitney，插值的方程组好解）
+fn sampledParams(gpa: Allocator, kv: *const geom.KnotVec, n: usize) Allocator.Error![]f64 {
+    const t = try gpa.alloc(f64, n);
+    const k = kv.items();
+    for (t, 0..) |*x, i| x.* = (k[i + 1] + k[i + 2] + k[i + 3]) / 3;
+    return t;
+}
+
+/// 点 p 在各样点处变换后插值成的曲线
+fn sampledCurve(conn: anytype, gpa: Allocator, p: Vec3) Error!Curve {
+    var kv = try sampledKnots(gpa, conn.samples);
+    errdefer kv.deinit(gpa);
+    const t = try sampledParams(gpa, &kv, conn.samples);
+    defer gpa.free(t);
+    const pts = try gpa.alloc(Vec3, conn.samples);
+    defer gpa.free(pts);
+    for (pts, t) |*x, f| x.* = conn.transform(f).mulPoint(p);
+    return .{ .bspline = try geom.BSplineCurve(Vec3).interpolate(gpa, kv, t, pts) };
+}
+
+/// 曲线 c0 的扫掠面：u 向是曲线自己，v 向把它的齐次控制点按样点插值
+fn sampledSurface(conn: anytype, gpa: Allocator, c0: *const Curve) Error!Surface {
+    const n = conn.samples;
+    var lc = try c0.liftUp(gpa);
+    defer lc.deinit(gpa);
+    var kv = try sampledKnots(gpa, n);
+    defer kv.deinit(gpa);
+    const t = try sampledParams(gpa, &kv, n);
+    defer gpa.free(t);
+    // 各样点的变换只算一次（AlongCurve 的变换要积分转角）
+    const ms = try gpa.alloc(Mat3x4d, n);
+    defer gpa.free(ms);
+    for (ms, t) |*x, f| x.* = conn.transform(f);
+    const pts = try gpa.alloc(Vec4, n);
+    defer gpa.free(pts);
+    var grid: std.ArrayList(Vec4) = .empty;
+    errdefer grid.deinit(gpa);
+    try grid.ensureTotalCapacity(gpa, lc.control_points.items.len * n);
+    // 每个 u 向的控制点一行：它在各样点处变换后的齐次坐标插值成 v 向的控制点
+    for (lc.control_points.items) |cp| {
+        for (pts, ms) |*x, mm| x.* = (geom.geometry.HomogeneousMap{ .m = mm }).map(cp);
+        var row = try geom.BSplineCurve(Vec4).interpolate(gpa, try kv.clone(gpa), t, pts);
+        defer row.deinit(gpa);
+        grid.appendSliceAssumeCapacity(row.control_points.items);
+    }
+    const ku = try lc.knot_vec.clone(gpa);
+    return .{ .nurbs = .{ .bsp = try geom.BSplineSurface(Vec4).init(.{ ku, try kv.clone(gpa) }, grid, n) } };
+}
+
+/// 路径扫掠的一段：直线是平移、圆弧是旋转（都是精确的拉伸面 / 旋转面），样条沿曲线插值（AlongCurve）
+pub const PathStep = union(enum) {
+    line: Translation,
+    arc: Rotation,
+    curve: AlongCurve,
+
+    /// 这一段从头到尾的刚体变换
+    pub fn transform(s: PathStep) Mat3x4d {
+        return switch (s) {
+            .line => |l| Mat3x4d.translation(l.vector),
+            .arc => |r| Mat3x4d.translation(r.origin).mul(Mat3x4d.rotation(r.axis, r.angle)).mul(Mat3x4d.translation(-r.origin)),
+            .curve => |c| c.transform(1),
+        };
+    }
+    pub fn connectPoints(s: PathStep, gpa: Allocator, p: Vec3, q: Vec3) Error!Curve {
+        return switch (s) {
+            inline else => |c| c.connectPoints(gpa, p, q),
+        };
+    }
+    pub fn connectCurves(s: PathStep, gpa: Allocator, c0: *const Curve, c1: *const Curve) Error!Surface {
+        return switch (s) {
+            inline else => |c| c.connectCurves(gpa, c0, c1),
+        };
     }
 };
 
@@ -491,6 +571,32 @@ pub fn multiSweepFace(m: *Model, f: Face, t: Mat3x4d, conn: anytype, n: usize) E
         var b1 = try faceEdgeList(m, top);
         defer b1.deinit(gpa);
         try connectWires(m, b0.items, b1.items, conn, &sh);
+        cur = top;
+    }
+    try sh.append(gpa, cur);
+    var s: Solid = .{};
+    errdefer s.deinit(gpa);
+    try s.shells.append(gpa, sh);
+    return s;
+}
+
+/// 面沿一串路径段扫成实体（底面 + 每段一圈侧面 + 顶面）：同 multi sweep，只是每段的变换和连接器各不相同；
+/// 各段在接缝处共用同一份截面的边（拓扑连着）。路径要处处相切（调用方查），否则接缝处的侧面会自交
+pub fn pathSweepFace(m: *Model, f: Face, steps: []const PathStep) Error!Solid {
+    const gpa = m.gpa;
+    var sh: Shell = .empty;
+    errdefer sh.deinit(gpa);
+    try sh.append(gpa, f.inverse());
+    var cur = f;
+    for (steps) |step| {
+        var mp = Mapper.init(m, step.transform());
+        defer mp.deinit();
+        const top = try mp.face(cur);
+        var b0 = try faceEdgeList(m, cur);
+        defer b0.deinit(gpa);
+        var b1 = try faceEdgeList(m, top);
+        defer b1.deinit(gpa);
+        try connectWires(m, b0.items, b1.items, step, &sh);
         cur = top;
     }
     try sh.append(gpa, cur);

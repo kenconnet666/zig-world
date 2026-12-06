@@ -244,12 +244,51 @@ const Merger = struct {
         switch (old.data) {
             .object => |members| {
                 if (full.data != .object) return whole(m, raw, full, skip);
-                // 键增减了：只替换这一层
-                for (members) |mm| if (full.get(mm.key) == null) return whole(m, raw, full, skip);
-                if (skip) |x| if (x.data == .object) for (x.data.object) |sm| if (old.get(sm.key) == null) return whole(m, raw, full, skip);
-                for (raw.data.object, members) |rm, om| {
+                const rms = raw.data.object;
+                const added = if (skip) |x| (if (x.data == .object) x.data.object else &.{}) else &.{};
+                var n_added: usize = 0;
+                for (added) |sm| {
+                    if (old.get(sm.key) == null) n_added += 1;
+                }
+                // 去掉的键：新文档里没有了，或变成了默认值（省默认值的编码里没有、值又变了：删掉最后一个倒圆角）
+                const gone = struct {
+                    fn f(mg: *const Merger, om: core.jsonc.Member, fu: Value, sk: ?Value) bool {
+                        const fv = fu.get(om.key) orelse return true;
+                        const s = sk orelse return false;
+                        if (s.data != .object or s.get(om.key) != null) return false;
+                        return !mg.eq(om.value, fv.*, null);
+                    }
+                }.f;
+                var n_removed: usize = 0;
+                for (members) |mm| {
+                    if (gone(m, mm, full, skip)) n_removed += 1;
+                }
+                // 同时增删、或旧对象是空的 / 全删光：只替换这一层（补丁的位置会叠在一起）
+                if (n_added > 0 and (n_removed > 0 or rms.len == 0)) return whole(m, raw, full, skip);
+                if (n_removed > 0 and n_removed == rms.len) return whole(m, raw, full, skip);
+                // 删掉的键：只删这个成员的原文。开头连着删的带走它后面的逗号，其余的从上一个成员的值后面删起（连带它前面的逗号和注释）
+                var leading = true;
+                for (rms, members, 0..) |rm, om, k| {
+                    if (gone(m, om, full, skip)) {
+                        if (leading) try m.patch(rm.key_at, afterComma(m.old, spanEnd(m.old, rm.value)), "") else try m.patch(spanEnd(m.old, rms[k - 1].value), spanEnd(m.old, rm.value), "");
+                        continue;
+                    }
+                    leading = false;
                     const s = if (skip) |x| x.get(om.key) else null;
                     try m.merge(rm.value, om.value, full.get(om.key).?.*, if (s) |y| y.* else null);
+                }
+                // 新加的键：接在最后一个成员后面（多行的对象另起一行、缩进和它一样，一行的对象接在同一行）
+                if (n_added > 0) {
+                    const last = rms[rms.len - 1];
+                    const multiline = std.mem.indexOfScalar(u8, m.old[raw.at..last.key_at], '\n') != null;
+                    var text: std.ArrayList(u8) = .empty;
+                    for (added) |sm| if (old.get(sm.key) == null) {
+                        if (multiline) try text.print(m.a, ",\n{s}", .{indentOf(m.old, last.key_at)}) else try text.appendSlice(m.a, ", ");
+                        const piece = m.skip[sm.key_at..spanEnd(m.skip, sm.value)];
+                        try text.appendSlice(m.a, if (multiline) piece else try oneLine(m.a, piece));
+                    };
+                    const end = spanEnd(m.old, last.value);
+                    try m.patch(end, end, text.items);
                 }
             },
             .array => |items| {
@@ -323,6 +362,45 @@ fn spanEnd(text: []const u8, v: Value) usize {
         .bool => |b| at + @as(usize, if (b) 4 else 5),
         .null => at + 4,
     };
+}
+
+/// 编码出的多行 JSON 压成一行：换行和缩进变一个空格，紧跟 [ { 的和 ] } 前面的不要（字符串里的不动）
+fn oneLine(a: Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    var in_string = false;
+    while (i < text.len) : (i += 1) {
+        const c = text[i];
+        if (in_string) {
+            try out.append(a, c);
+            if (c == '\\' and i + 1 < text.len) {
+                i += 1;
+                try out.append(a, text[i]);
+            } else if (c == '"') in_string = false;
+            continue;
+        }
+        if (c == '\n') {
+            while (i + 1 < text.len and (text[i + 1] == ' ' or text[i + 1] == '\t')) i += 1;
+            const next: u8 = if (i + 1 < text.len) text[i + 1] else 0;
+            const prev: u8 = if (out.items.len > 0) out.items[out.items.len - 1] else 0;
+            // 同文档的写法：[1, 2]、{ "a": 1 }
+            if (prev == '{' or next == '}' or (prev != '[' and next != ']')) try out.append(a, ' ');
+            continue;
+        }
+        if (c == '"') in_string = true;
+        try out.append(a, c);
+    }
+    return out.items;
+}
+
+/// 值结束的位置 end 之后的逗号之后（再跳过同一行的空白）；后面没有逗号就是 end
+fn afterComma(text: []const u8, end: usize) usize {
+    var i = end;
+    while (i < text.len and std.ascii.isWhitespace(text[i])) i += 1;
+    if (i >= text.len or text[i] != ',') return end;
+    i += 1;
+    while (i < text.len and (text[i] == ' ' or text[i] == '\t')) i += 1;
+    return i;
 }
 
 /// at 所在行开头的缩进
@@ -404,6 +482,52 @@ test "编辑操作：界面修改只打补丁——改一个数、末尾加一�
     doc = try document.parse(a, t3, &diag);
     try testing.expectEqual(@as(usize, 3), doc.bodies.len);
     try testing.expectEqualStrings("柱", doc.bodies[1].name);
+}
+
+test "编辑操作：对象加一个键只插这一个（一行的对象接在同一行），删到默认值的键只删这一个，别的注释和格式都留着" {
+    const gpa = testing.allocator;
+    const text =
+        \\{ "bodies": [
+        \\  { "name": "块", "shape": { "box": { "min": [0, 0, 0], "max": [10, 10, 10] } } },
+        \\  {
+        \\    "name": "壳",
+        \\    // 抽壳的注释
+        \\    "shell": { "thickness": 1 },
+        \\    // 形状的注释
+        \\    "shape": { "sphere": { "radius": 3 } }
+        \\  }
+        \\] }
+        \\
+    ;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try document.parse(a, text, &diag);
+    // 一行的块加一个倒圆角：接在同一行
+    var b = doc.bodies[0];
+    b.fillets = &.{.{ .edge = .{ "shape.+x", "shape.+z" }, .radius = 2 }};
+    const t1 = try apply(gpa, text, .{ .set_body = .{ .index = 0, .body = b } });
+    defer gpa.free(t1);
+    try testing.expectEqualStrings(try std.mem.replaceOwned(u8, a, text, "[10, 10, 10] } } }", "[10, 10, 10] } }, \"fillets\": [{ \"edge\": [\"shape.+x\", \"shape.+z\"], \"radius\": 2 }] }"), t1);
+    // 再删掉：回到原文
+    b.fillets = &.{};
+    const t2 = try apply(gpa, t1, .{ .set_body = .{ .index = 0, .body = b } });
+    defer gpa.free(t2);
+    try testing.expectEqualStrings(text, t2);
+    // 多行的壳去掉抽壳：只删那一项（连同它的注释），形状的注释还在
+    var s = doc.bodies[1];
+    s.shell = null;
+    const t3 = try apply(gpa, text, .{ .set_body = .{ .index = 1, .body = s } });
+    defer gpa.free(t3);
+    try testing.expectEqualStrings(try std.mem.replaceOwned(u8, a, text, ",\n    // 抽壳的注释\n    \"shell\": { \"thickness\": 1 }", ""), t3);
+    // 加一个颜色：另起一行、缩进和上一项一样
+    s = doc.bodies[1];
+    s.color = .{ 1, 0, 0 };
+    const t4 = try apply(gpa, text, .{ .set_body = .{ .index = 1, .body = s } });
+    defer gpa.free(t4);
+    try testing.expect(std.mem.find(u8, t4, "\"radius\": 3 } },\n    \"color\": [") != null);
+    try testing.expect(std.mem.find(u8, t4, "// 抽壳的注释") != null);
 }
 
 test "编辑操作：界面改了别的体，参数和尺寸里的表达式留着；界面改了写成表达式的那个数，就用新的数" {

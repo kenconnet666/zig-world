@@ -376,6 +376,12 @@ pub fn screwSweep(m: *Model, face: Face, origin: Vec3, axis: Vec3, angle: f64, a
     return sweep.sweepFace(m, face, s.transform(1), s);
 }
 
+/// 沿路径扫掠一个面：路径是一串段（直线平移、圆弧旋转、平面样条按标架插值，见 sweep.PathStep），要处处相切。
+/// 面的法向要和起点处的走向同侧，实体才朝外
+pub fn pathSweep(m: *Model, face: Face, steps: []const sweep.PathStep) Error!Solid {
+    return sweep.pathSweepFace(m, face, steps);
+}
+
 /// 旋转扫掠的结果：点→环、边 / 环→壳、面→实体
 pub fn RSwept(comptime T: type) type {
     if (T == VertexId) return Wire;

@@ -41,6 +41,10 @@ pub const Error = error{
     EmptyProfile,
     /// 偏移量大到吃掉了某一段（或圆、圆弧的半径变成负的）
     OffsetTooLarge,
+    /// 扫掠路径不是一条不闭合、不分叉的链（闭合的、断成几截的、带圆的）
+    NotAPath,
+    /// 扫掠路径在两段的接头处不相切（要圆弧过渡）
+    PathNotTangent,
 } || model.Error;
 
 const Seg = union(enum) { line: sk.LineId, arc: sk.ArcId, spline: sk.SplineId };
@@ -138,12 +142,8 @@ pub fn faces(m: *Model, s: *const Sketch, plane: Plane, flip: bool) Error!std.Ar
     return out;
 }
 
-/// 线和圆弧按公共点连成环；圆各自一个环
-fn findLoops(gpa: Allocator, s: *const Sketch, loops: *std.ArrayList(LoopInfo)) Error!void {
-    var segs: std.ArrayList(Seg) = .empty;
-    defer segs.deinit(gpa);
-    var ends: std.ArrayList([2]u32) = .empty;
-    defer ends.deinit(gpa);
+/// 草图里的线、圆弧、样条和它们两头的点
+fn collectSegs(gpa: Allocator, s: *const Sketch, segs: *std.ArrayList(Seg), ends: *std.ArrayList([2]u32)) Allocator.Error!void {
     for (s.lines.items, 0..) |l, i| {
         try segs.append(gpa, .{ .line = @enumFromInt(i) });
         try ends.append(gpa, .{ @intFromEnum(l.a), @intFromEnum(l.b) });
@@ -157,6 +157,15 @@ fn findLoops(gpa: Allocator, s: *const Sketch, loops: *std.ArrayList(LoopInfo)) 
         try segs.append(gpa, .{ .spline = @enumFromInt(i) });
         try ends.append(gpa, .{ @intFromEnum(ctrl[0]), @intFromEnum(ctrl[ctrl.len - 1]) });
     }
+}
+
+/// 线和圆弧按公共点连成环；圆各自一个环
+fn findLoops(gpa: Allocator, s: *const Sketch, loops: *std.ArrayList(LoopInfo)) Error!void {
+    var segs: std.ArrayList(Seg) = .empty;
+    defer segs.deinit(gpa);
+    var ends: std.ArrayList([2]u32) = .empty;
+    defer ends.deinit(gpa);
+    try collectSegs(gpa, s, &segs, &ends);
     // 点 → 接着的边
     const adj = try gpa.alloc(std.ArrayList(u32), s.points.items.len);
     defer {
@@ -247,6 +256,139 @@ fn sample(gpa: Allocator, s: *const Sketch, seg: Seg, forward: bool, out: *std.A
                 const f = @as(f64, @floatFromInt(if (forward) k else n - k)) / n;
                 try out.append(gpa, s.splinePoint(id, f));
             }
+        },
+    }
+}
+
+// ─── 扫掠路径 ───
+
+/// 扫掠路径：草图里一条不闭合、不分叉、处处相切的链（线、圆弧、样条），按走向排好的段（model.sweep.PathStep）
+pub const Path = struct {
+    steps: std.ArrayList(model.sweep.PathStep) = .empty,
+    /// 样条段的曲线（PathStep.curve 指着它们）
+    curves: std.ArrayList(*geom.Curve) = .empty,
+    /// 起点和起点处的走向（单位）
+    start: Vec3 = .{ 0, 0, 0 },
+    tangent: Vec3 = .{ 0, 0, 1 },
+
+    pub fn deinit(p: *Path, gpa: Allocator) void {
+        for (p.curves.items) |c| {
+            c.deinit(gpa);
+            gpa.destroy(c);
+        }
+        p.curves.deinit(gpa);
+        p.steps.deinit(gpa);
+    }
+};
+
+/// 草图 s（在 plane 上）里的路径；从离 near 近的那一头走起（截面草图的原点：截面画在哪头就从哪头扫）。
+/// 两段接头处走向差超过 0.5° 报 PathNotTangent（自己定的：尖角处的截面要斩接、会自交，草图里用圆弧过渡）
+pub fn path(gpa: Allocator, s: *const Sketch, plane: Plane, near: Vec3) Error!Path {
+    if (s.circles.items.len > 0) return error.NotAPath;
+    var segs: std.ArrayList(Seg) = .empty;
+    defer segs.deinit(gpa);
+    var ends: std.ArrayList([2]u32) = .empty;
+    defer ends.deinit(gpa);
+    try collectSegs(gpa, s, &segs, &ends);
+    if (segs.items.len == 0) return error.NotAPath;
+    const adj = try gpa.alloc(std.ArrayList(u32), s.points.items.len);
+    defer {
+        for (adj) |*x| x.deinit(gpa);
+        gpa.free(adj);
+    }
+    @memset(adj, .empty);
+    for (ends.items, 0..) |e, i| for (e) |p| try adj[p].append(gpa, @intCast(i));
+    // 两头：只接一段的点，恰好两个；别的点接两段（或不在路径上）
+    var tips: [2]u32 = undefined;
+    var n_tips: usize = 0;
+    for (adj, 0..) |x, p| switch (x.items.len) {
+        0, 2 => {},
+        1 => {
+            if (n_tips == 2) return error.NotAPath;
+            tips[n_tips] = @intCast(p);
+            n_tips += 1;
+        },
+        else => return error.NotAPath,
+    };
+    if (n_tips != 2) return error.NotAPath;
+    const tip_d = [2]f64{ dist2(plane.at(s.point(@enumFromInt(tips[0]))), near), dist2(plane.at(s.point(@enumFromInt(tips[1]))), near) };
+    const first = if (tip_d[0] <= tip_d[1]) tips[0] else tips[1];
+    var out: Path = .{};
+    errdefer out.deinit(gpa);
+    const used = try gpa.alloc(bool, segs.items.len);
+    defer gpa.free(used);
+    @memset(used, false);
+    var at = first;
+    var cur = adj[at].items[0];
+    var prev_t: ?Vec3 = null;
+    var count: usize = 0;
+    while (true) {
+        used[cur] = true;
+        count += 1;
+        const forward = ends.items[cur][0] == at;
+        const t = try pathStep(gpa, s, plane, segs.items[cur], forward, &out);
+        if (prev_t) |pt| {
+            if (math.dot(pt, t[0]) < @cos(std.math.degreesToRadians(0.5))) return error.PathNotTangent;
+        } else {
+            out.start = plane.at(s.point(@enumFromInt(at)));
+            out.tangent = t[0];
+        }
+        prev_t = t[1];
+        at = if (forward) ends.items[cur][1] else ends.items[cur][0];
+        cur = for (adj[at].items) |x| {
+            if (!used[x]) break x;
+        } else break;
+    }
+    // 有没走到的段：路径断成了几截（另外的是闭合的环）
+    if (count != segs.items.len) return error.NotAPath;
+    return out;
+}
+
+fn dist2(a: Vec3, b: Vec3) f64 {
+    return math.dot(a - b, a - b);
+}
+
+/// 一段加进路径；返回这段起点和终点处的走向（单位，按走的方向）
+fn pathStep(gpa: Allocator, s: *const Sketch, plane: Plane, seg: Seg, forward: bool, out: *Path) Error![2]Vec3 {
+    const n: Vec3 = plane.normal;
+    switch (seg) {
+        .line => |id| {
+            const l = s.lines.items[@intFromEnum(id)];
+            const a = plane.at(s.point(if (forward) l.a else l.b));
+            const b = plane.at(s.point(if (forward) l.b else l.a));
+            try out.steps.append(gpa, .{ .line = .{ .vector = b - a } });
+            const d = math.normalize(b - a);
+            return .{ d, d };
+        },
+        .arc => |id| {
+            const a = s.arcs.items[@intFromEnum(id)];
+            const c = plane.at(s.point(a.center));
+            const angle = arcAngle(s.point(a.center), s.point(a.start), s.point(a.end));
+            // 草图里的圆弧绕法向逆时针从 start 到 end；反着走就是绕 -法向转
+            const axis = if (forward) n else -n;
+            const p0 = plane.at(s.point(if (forward) a.start else a.end));
+            const p1 = plane.at(s.point(if (forward) a.end else a.start));
+            try out.steps.append(gpa, .{ .arc = .{ .origin = c, .axis = axis, .angle = angle } });
+            return .{ math.normalize(math.cross(axis, p0 - c)), math.normalize(math.cross(axis, p1 - c)) };
+        },
+        .spline => |id| {
+            const ctrl = s.splineControl(id);
+            const knots = try gpa.alloc(f64, ctrl.len + Sketch.splineDegree(ctrl.len) + 1);
+            defer gpa.free(knots);
+            Sketch.splineKnots(ctrl.len, knots);
+            const pts = try gpa.alloc(Vec3, ctrl.len);
+            defer gpa.free(pts);
+            // 夹紧的均匀节点前后对称：反着走把控制点倒过来就是同一条曲线反向
+            for (pts, 0..) |*p, i| p.* = plane.at(s.point(ctrl[if (forward) i else ctrl.len - 1 - i]));
+            const c = try gpa.create(geom.Curve);
+            errdefer gpa.destroy(c);
+            c.* = .{ .bspline = try geom.BSplineCurve(Vec3).fromSlices(gpa, knots, pts) };
+            out.curves.append(gpa, c) catch |e| {
+                c.deinit(gpa);
+                return e;
+            };
+            try out.steps.append(gpa, .{ .curve = .{ .curve = c, .normal = n, .samples = @max(8, 6 * ctrl.len) } });
+            return .{ math.normalize(pts[1] - pts[0]), math.normalize(pts[pts.len - 1] - pts[pts.len - 2]) };
         },
     }
 }

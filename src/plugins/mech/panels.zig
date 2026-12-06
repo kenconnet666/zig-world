@@ -15,6 +15,9 @@ const ap = @import("assembly_panel.zig");
 
 pub const Selection = union(enum) { none, parameters, sketch: usize, body: usize, assembly: ap.Item };
 
+/// 视口里点棱的工具：倒圆角 / 倒角（开着时点视口不选面，点在棱附近就给这条棱加一个）
+pub const EdgeTool = enum { fillet, chamfer };
+
 /// 一个打开的文档的面板状态
 pub const Panels = struct {
     selection: Selection = .none,
@@ -23,6 +26,9 @@ pub const Panels = struct {
     tree_ready: bool = false,
     /// 工具栏「拉伸」用的距离
     distance: f64 = 10,
+    /// 点棱的工具和它的半径 / 距离（调用方在视口里处理点击）
+    edge_tool: ?EdgeTool = null,
+    edge_size: f64 = 2,
     /// 点了「编辑草图」：调用方取走、进草图模式
     edit_sketch: ?usize = null,
     /// 撤销 / 重做：调用方画工具栏前设 can_*，工具栏的按钮设 *_requested、调用方取走
@@ -150,6 +156,24 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         var o = sm;
         o.icon = x[1];
         if (g.button(x[0], o).clicked) op = .{ .add_shape = x[2] };
+    }
+    g.separator(.{ .orientation = .vertical });
+    // 倒圆角 / 倒角：开关，开着时在视口里点棱（按棱两侧面的名字写进文档，尺寸变了也对得上）
+    const Et = struct { []const u8, EdgeTool, *const ui.Vector, []const u8 };
+    for ([_]Et{
+        .{ "倒圆角", .fillet, &kit.lucide.square_round_corner, "开着时在视口里点一条棱就给它倒圆角（半径在旁边改），再点一次按钮关掉" },
+        .{ "倒角", .chamfer, &kit.lucide.triangle_right, "开着时在视口里点一条两个平面之间的直棱就给它倒角" },
+    }) |t| {
+        var o = sm;
+        o.icon = t[2];
+        const on = p.edge_tool == t[1];
+        if (on) o.variant = .soft;
+        const r = g.button(t[0], o);
+        g.tooltip(r, t[3], .{});
+        if (r.clicked) p.edge_tool = if (on) null else t[1];
+    }
+    if (p.edge_tool) |t| {
+        _ = g.numberField(if (t == .fillet) "圆角半径" else "倒角距离", &p.edge_size, .{ .size = .sm, .step = 0.5, .min = 0.01, .unit = " mm", .raw = .{ .width_px = 120 } });
     }
     // 标准件：按标准参数造（cad.parts），放进一个菜单
     {
@@ -464,6 +488,31 @@ fn bodyProps(g: *kit.Gui, in: Input, i: usize) ?edit.Op {
     }
     body.subtract = sub;
     body.unite = uni;
+    // 倒圆角 / 倒角：一行一个（棱两侧面的名字、半径 / 距离、删除）；加是工具栏的「倒圆角」「倒角」在视口里点棱
+    const fil = a.dupe(document.FilletDoc, body.fillets) catch return null;
+    const cha = a.dupe(document.ChamferDoc, body.chamfers) catch return null;
+    var cut: ?struct { chamfer: bool, j: usize } = null;
+    inline for (.{ .{ "倒圆角", fil, "radius", "半径", false }, .{ "倒角", cha, "distance", "距离", true } }) |sec| {
+        if (sec[1].len > 0) g.separator(.{});
+        for (sec[1], 0..) |*x, j| {
+            const row = g.key(g.fmt("{s}{d}", .{ sec[0], j })).flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } });
+            defer row.end();
+            {
+                const t = g.flex(.{ .layout = .{ .grow = .on, .min_width = .none, .overflow = .clip } });
+                defer t.end();
+                const where = if (x.edge) |e| g.fmt("{s} / {s}", .{ e[0], e[1] }) else if (x.near) |p| g.fmt("靠近 ({d:.1}, {d:.1}, {d:.1})", .{ p[0], p[1], p[2] }) else "？";
+                _ = g.text(g.fmt("{s} {d} · {s}", .{ sec[0], j, where }), .{ .size = .sm, .truncate = true });
+            }
+            if (g.numberField(g.fmt("{s} {d} 的{s}", .{ sec[0], j, sec[3] }), &@field(x, sec[2]), .{ .size = .sm, .step = 0.5, .min = 0.01, .unit = " mm", .raw = .{ .width_px = 110 } }).changed) changed = true;
+            if (g.iconButton(g.fmt("删掉{s} {d}", .{ sec[0], j }), &kit.lucide.trash, .{ .variant = .ghost, .size = .xs }).clicked) cut = .{ .chamfer = sec[4], .j = j };
+        }
+    }
+    body.fillets = fil;
+    body.chamfers = cha;
+    if (cut) |c| {
+        if (c.chamfer) body.chamfers = std.mem.concat(a, document.ChamferDoc, &.{ cha[0..c.j], cha[c.j + 1 ..] }) catch return null else body.fillets = std.mem.concat(a, document.FilletDoc, &.{ fil[0..c.j], fil[c.j + 1 ..] }) catch return null;
+        changed = true;
+    }
     // 加减去 / 并上的形状
     g.separator(.{});
     var added: ?struct { which: enum { subtract, unite }, shape: Shape } = null;

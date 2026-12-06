@@ -66,6 +66,24 @@ pub fn faceName(m: *const Model, f: Face) []const u8 {
     return m.tagName(m.faceTag(f));
 }
 
+/// 一条棱两侧面的名字（视口里点棱加倒圆角时写进文档）；不是两个面共用的、或面没有名字时 null
+pub fn edgeFaceNames(m: *const Model, solid: *const Solid, edge: topo.EdgeId) ?[2][]const u8 {
+    var out: [2][]const u8 = undefined;
+    var n: usize = 0;
+    for (solid.shells.items) |sh| for (sh.items) |f| {
+        var it = m.faceEdges(f);
+        const has = while (it.next()) |e| {
+            if (e.id.eql(edge)) break true;
+        } else false;
+        if (!has) continue;
+        if (n == 2) return null;
+        out[n] = faceName(m, f);
+        if (out[n].len == 0) return null;
+        n += 1;
+    };
+    return if (n == 2) out else null;
+}
+
 /// 两侧面的名字是 a 和 b 的棱（不分先后）；有好几条时取离 near 最近的（没给 near 取第一条）。没有时 null
 pub fn edgeBetween(m: *const Model, solid: *const Solid, a: []const u8, b: []const u8, near: ?Vec3) ?topo.EdgeId {
     const ta = m.findTag(a) orelse return null;
