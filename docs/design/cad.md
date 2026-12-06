@@ -56,6 +56,19 @@ src/physics/cad/
   parts/      标准件（齿轮 / 齿条、螺栓 / 螺母、轴承、液压缸、连杆），在 model 和 ops 之上
 ```
 
+### 3.1.1 和 physics 其他部分的配合
+
+并进 physics 之后（用户 2026-12-05 定），各部分靠共用的类型配合，各自的内部结构不互相转换：
+- **网格只有 `core.math.TriMesh`**：网格化的结果（`ShellMesh.toTriMesh`、`weld`）、`mesh.analyze` 的输入（干涉线、射线内外、体积、
+  质量属性）都是它，和 csg（`Manifold.fromTriMesh / toTriMesh`）、刚体的网格形状、导航建网格同一个类型。
+  原来 analyze 自己有一个 `Tris` 视图，已删掉。
+- **干涉**：装配算例每帧先用 `mesh.analyze.interference`（扫描修剪 + 三角形求交）找第一次碰上的时刻，碰上之后每帧把两个零件的网格
+  焊好交给 `csg` 求交，记重叠最多的那一刻的体积（cm³，算例面板里显示）。B-rep 布尔适合建模（精确曲面、面能被引用），
+  每帧几十对的干涉量用网格布尔更快、对整个包进去的情况也对。
+- **质量属性 → 多体**：`mesh.analyze.massProperties` 的体积、质心、惯量乘密度后就是 `multibody` 刚体的参数。
+- **求解器共用**：草图约束和装配约束都用 `core.math.solve`（QR、牛顿 / LM、自由度分析）和 `core.math.dual`（自动求雅可比）。
+- 以后（还没做）：B-rep 布尔失败时退回 csg 做预览；零件放进刚体世界（凸包 / 网格形状）做实时演示；两零件的最近距离（GJK）当测量工具。
+
 ### 3.2 trait → 编译期鸭子类型
 
 - Rust 的泛型 + trait 换成 `anytype` 参数和编译期检查：曲线是**有 `subs` / `der` / `der2` / `derN` / `range` 方法的任何类型**，

@@ -872,8 +872,8 @@ fn integrate(m: *Model, c: *Classified) !void {
     }
 }
 
-fn tris(f: *const mesh.FaceMesh) analyze.Tris {
-    return .{ .positions = f.positions.items, .triangles = f.triangles.items };
+fn tris(f: *const mesh.FaceMesh) math.TriMesh {
+    return .{ .vertices = f.positions.items, .triangles = f.triangles.items };
 }
 
 /// 面里面的一个点：单独网格化这个面，取面积最大的三角形的重心

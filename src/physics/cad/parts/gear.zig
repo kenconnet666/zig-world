@@ -281,7 +281,7 @@ test "齿轮：20 齿、模数 2、齿宽 10、轴孔 5 的实体几何一致、
     defer sm.deinit(testing.allocator);
     var vol: f64 = 0;
     for (sm.faces.items) |*fm| if (fm.*) |*f| {
-        vol += analyze.signedVolume(.{ .positions = f.positions.items, .triangles = f.triangles.items });
+        vol += analyze.signedVolume(.{ .vertices = f.positions.items, .triangles = f.triangles.items });
     };
     const hole = std.math.pi * 25.0 * 10;
     const area = (vol + hole) / 10;

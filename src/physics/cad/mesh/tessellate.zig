@@ -667,7 +667,7 @@ pub fn solidVolumeWith(m: *Model, s: *const topo.Solid, tol: f64, mode: Mode) !?
     defer gpa.free(tm.normals);
     const w = try weld(gpa, tm.mesh);
     defer w.free(gpa);
-    return analyze.closedVolume(gpa, .{ .positions = w.vertices, .triangles = w.triangles });
+    return analyze.closedVolume(gpa, .{ .vertices = w.vertices, .triangles = w.triangles });
 }
 
 // ─── 测试 ───

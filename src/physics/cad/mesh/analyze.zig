@@ -9,16 +9,8 @@ const math = @import("core").math;
 const base = @import("../geom/base.zig");
 const Vec3 = @Vector(3, f64);
 
-/// 三角网格的只读视图
-pub const Tris = struct {
-    positions: []const [3]f64,
-    triangles: []const [3]u32,
-
-    pub fn at(m: Tris, i: usize) [3]Vec3 {
-        const t = m.triangles[i];
-        return .{ m.positions[t[0]], m.positions[t[1]], m.positions[t[2]] };
-    }
-};
+/// 网格就是 physics 里统一的 core.math.TriMesh（和 csg、刚体、导航一样）
+const TriMesh = math.TriMesh;
 
 fn dot(a: Vec3, b: Vec3) f64 {
     return @reduce(.Add, a * b);
@@ -86,11 +78,11 @@ fn disjointBoxes(a: [3]Vec3, b: [3]Vec3) bool {
 
 /// 两个网格的全部干涉线段（无序，用 `chain` 串起来）。三角形投到一个由网格哈希出的方向上成区间，
 /// 端点排序后扫一遍只测区间重叠的对（扫描修剪）；共面接触的不算干涉。
-pub fn interference(gpa: Allocator, a: Tris, b: Tris) Allocator.Error!std.ArrayList([2]Vec3) {
+pub fn interference(gpa: Allocator, a: TriMesh, b: TriMesh) Allocator.Error!std.ArrayList([2]Vec3) {
     var res: std.ArrayList([2]Vec3) = .empty;
     errdefer res.deinit(gpa);
-    if (a.positions.len == 0 or b.positions.len == 0) return res;
-    const unit = base.takeOneUnit(@as(Vec3, a.positions[0]));
+    if (a.vertices.len == 0 or b.vertices.len == 0) return res;
+    const unit = base.takeOneUnit(@as(Vec3, a.vertices[0]));
     const End = struct {
         x: f64,
         back: bool,
@@ -105,7 +97,7 @@ pub fn interference(gpa: Allocator, a: Tris, b: Tris) Allocator.Error!std.ArrayL
     defer ends.deinit(gpa);
     inline for (.{ a, b }, 0..) |m, side| {
         for (0..m.triangles.len) |i| {
-            const t = m.at(i);
+            const t = m.corners(i);
             if (degenerate(t)) continue;
             const x = Vec3{ dot(t[0], unit), dot(t[1], unit), dot(t[2], unit) };
             try ends.append(gpa, .{ .x = @reduce(.Min, x), .back = false, .side = side, .index = @intCast(i) });
@@ -126,8 +118,8 @@ pub fn interference(gpa: Allocator, a: Tris, b: Tris) Allocator.Error!std.ArrayL
         for (current[1 - e.side].items) |o| {
             const ia = if (e.side == 0) e.index else o;
             const ib = if (e.side == 0) o else e.index;
-            const ta = a.at(ia);
-            const tb = b.at(ib);
+            const ta = a.corners(ia);
+            const tb = b.corners(ib);
             if (disjointBoxes(ta, tb)) continue;
             if (triangles(ta, tb)) |seg| try res.append(gpa, seg);
         }
@@ -217,10 +209,10 @@ pub fn freeChains(gpa: Allocator, chains: *std.ArrayList(std.ArrayList(Vec3))) v
 
 /// 从 point 沿 dir 的射线穿过的三角形数：法向和射线同向（从里往外穿）记 +1，反向记 -1。
 /// 对外法向的封闭网格，点在里面时和是 1、在外面时是 0
-pub fn signedCrossings(m: Tris, point: Vec3, dir: Vec3) i32 {
+pub fn signedCrossings(m: TriMesh, point: Vec3, dir: Vec3) i32 {
     var counter: i32 = 0;
     for (0..m.triangles.len) |i| {
-        const t = m.at(i);
+        const t = m.corners(i);
         const uvt = base.solveLinear(Vec3, .{ t[0] - t[1], t[0] - t[2], dir }, t[0] - point) orelse continue;
         if (uvt[0] > 0 and uvt[1] > 0 and uvt[0] + uvt[1] < 1 and uvt[2] > 0) {
             counter += if (dot(math.cross(t[1] - t[0], t[2] - t[0]), dir) > 0) 1 else -1;
@@ -230,7 +222,7 @@ pub fn signedCrossings(m: Tris, point: Vec3, dir: Vec3) i32 {
 }
 
 /// 不是恰好被两个三角形反向共用的边（不封闭、T 形接缝、绕向乱）：顶点下标对，调用方 deinit
-pub fn openEdges(gpa: Allocator, m: Tris) Allocator.Error!std.ArrayList([2]u32) {
+pub fn openEdges(gpa: Allocator, m: TriMesh) Allocator.Error!std.ArrayList([2]u32) {
     var edges: std.AutoHashMapUnmanaged([2]u32, i32) = .empty;
     defer edges.deinit(gpa);
     for (m.triangles) |t| for (0..3) |k| {
@@ -247,10 +239,10 @@ pub fn openEdges(gpa: Allocator, m: Tris) Allocator.Error!std.ArrayList([2]u32) 
 }
 
 /// 三角形按散度定理累加的带符号体积（不查封闭：一个壳各面分开的网格也能分别算了加起来）；法向朝外为正
-pub fn signedVolume(m: Tris) f64 {
+pub fn signedVolume(m: TriMesh) f64 {
     var vol: f64 = 0;
     for (0..m.triangles.len) |i| {
-        const p = m.at(i);
+        const p = m.corners(i);
         vol += dot(p[0], math.cross(p[1], p[2])) / 6;
     }
     return vol;
@@ -265,7 +257,7 @@ pub const MassProperties = struct {
 
 /// 封闭网格（法向朝外）的质量属性：按散度定理把体积分换成三角形上的面积分
 /// （D. Eberly《Polyhedral Mass Properties》的子表达式；不查封闭，各面分开的网格也行）
-pub fn massProperties(m: Tris) MassProperties {
+pub fn massProperties(m: TriMesh) MassProperties {
     var in: [10]f64 = @splat(0);
     const Sub = struct {
         f1: f64,
@@ -284,7 +276,7 @@ pub fn massProperties(m: Tris) MassProperties {
         }
     };
     for (0..m.triangles.len) |i| {
-        const p = m.at(i);
+        const p = m.corners(i);
         const d = math.cross(p[1] - p[0], p[2] - p[0]);
         const sx = Sub.of(p[0][0], p[1][0], p[2][0]);
         const sy = Sub.of(p[0][1], p[1][1], p[2][1]);
@@ -318,12 +310,12 @@ pub fn massProperties(m: Tris) MassProperties {
 }
 
 /// 封闭网格的体积（散度定理）；有边不是恰好被两个三角形反向共用（不封闭或绕向乱）时 null
-pub fn closedVolume(gpa: Allocator, m: Tris) Allocator.Error!?f64 {
+pub fn closedVolume(gpa: Allocator, m: TriMesh) Allocator.Error!?f64 {
     var edges: std.AutoHashMapUnmanaged([2]u32, i32) = .empty;
     defer edges.deinit(gpa);
     var vol: f64 = 0;
     for (m.triangles, 0..) |t, i| {
-        const p = m.at(i);
+        const p = m.corners(i);
         vol += dot(p[0], math.cross(p[1], p[2])) / 6;
         for (0..3) |k| {
             const e = [2]u32{ t[k], t[(k + 1) % 3] };
@@ -346,13 +338,13 @@ test "质量属性：立方体（体积 1、质心在中心、对质心 Ixx = 1/
         .{ 0, 2, 1 }, .{ 0, 3, 2 }, .{ 4, 5, 6 }, .{ 4, 6, 7 }, .{ 0, 1, 5 }, .{ 0, 5, 4 },
         .{ 1, 2, 6 }, .{ 1, 6, 5 }, .{ 2, 3, 7 }, .{ 2, 7, 6 }, .{ 3, 0, 4 }, .{ 3, 4, 7 },
     };
-    const mp = massProperties(.{ .positions = &p, .triangles = &t });
+    const mp = massProperties(.{ .vertices = &p, .triangles = &t });
     try testing.expectApproxEqAbs(@as(f64, 1), mp.volume, 1e-12);
     for (mp.centroid) |c| try testing.expectApproxEqAbs(@as(f64, 0.5), c, 1e-12);
     for (0..3) |i| for (0..3) |j| try testing.expectApproxEqAbs(@as(f64, if (i == j) 1.0 / 6.0 else 0), mp.inertia[i][j], 1e-12);
     const pos = [_][3]f64{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
     const tri = [_][3]u32{ .{ 0, 2, 1 }, .{ 0, 1, 3 }, .{ 0, 3, 2 }, .{ 1, 2, 3 } };
-    const mt = massProperties(.{ .positions = &pos, .triangles = &tri });
+    const mt = massProperties(.{ .vertices = &pos, .triangles = &tri });
     try testing.expectApproxEqAbs(@as(f64, 1.0 / 6.0), mt.volume, 1e-12);
     for (mt.centroid) |c| try testing.expectApproxEqAbs(@as(f64, 0.25), c, 1e-12);
 }
@@ -364,12 +356,12 @@ test "网格分析：三角形求交、串折线、射线内外、体积" {
     // 四面体
     const pos = [_][3]f64{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
     const tri = [_][3]u32{ .{ 0, 2, 1 }, .{ 0, 1, 3 }, .{ 0, 3, 2 }, .{ 1, 2, 3 } };
-    const m: Tris = .{ .positions = &pos, .triangles = &tri };
+    const m: TriMesh = .{ .vertices = &pos, .triangles = &tri };
     const dir = base.takeOneUnit(Vec3{ 0.1, 0.1, 0.1 });
     try testing.expectEqual(@as(i32, 1), signedCrossings(m, .{ 0.1, 0.1, 0.1 }, dir));
     try testing.expectEqual(@as(i32, 0), signedCrossings(m, .{ -0.1, 0.1, 0.1 }, dir));
     try testing.expectApproxEqAbs(@as(f64, 1.0 / 6.0), (try closedVolume(gpa, m)).?, 1e-12);
-    try testing.expect(try closedVolume(gpa, .{ .positions = &pos, .triangles = tri[0..3] }) == null);
+    try testing.expect(try closedVolume(gpa, .{ .vertices = &pos, .triangles = tri[0..3] }) == null);
     // 乱序的线段串成一条开折线和一条闭折线
     const segs = [_][2]Vec3{
         .{ .{ 1, 0, 0 }, .{ 2, 0, 0 } }, .{ .{ 0, 0, 0 }, .{ 1, 0, 0 } }, .{ .{ 2, 0, 0 }, .{ 3, 0, 0 } },

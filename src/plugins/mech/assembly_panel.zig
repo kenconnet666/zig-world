@@ -234,7 +234,8 @@ fn report(g: *kit.Gui, d: Assembly, st: Study) void {
         for (st.result.clashes) |c| {
             const pa = if (c.a < d.parts.len) d.parts[c.a].name else "?";
             const pb = if (c.b < d.parts.len) d.parts[c.b].name else "?";
-            _ = g.text(g.fmt("{s} ↔ {s}：t = {d:.2} s 起", .{ pa, pb, c.t }), .{ .size = .sm });
+            const extra = if (c.volume) |v| g.fmt("，最多重叠 {d:.2} cm³（t = {d:.2} s）", .{ v / 1000, c.worst_t }) else "";
+            _ = g.text(g.fmt("{s} ↔ {s}：t = {d:.2} s 起{s}", .{ pa, pb, c.t, extra }), .{ .size = .sm });
         }
     } else if (st.result.frames.len > 0) _ = g.text("没有干涉（没有关节连着的零件之间没碰上）。", .{ .size = .sm, .tone = .muted });
     const n = @min(d.joints.len, st.result.peaks.len);

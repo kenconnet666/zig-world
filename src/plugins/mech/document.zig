@@ -1319,7 +1319,7 @@ test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BR
             // 原来的体积：建模时的网格（显示用的那份）
             const pos = try a.alloc([3]f64, orig.positions.items.len);
             for (pos, orig.positions.items) |*x, y| x.* = .{ y[0], y[1], y[2] };
-            const v0 = cad.mesh.analyze.massProperties(.{ .positions = pos, .triangles = orig.triangles.items }).volume;
+            const v0 = cad.mesh.analyze.massProperties(.{ .vertices = pos, .triangles = orig.triangles.items }).volume;
             const v1 = (try cad.mesh.tessellate.solidVolumeWith(&m2, &b.solid, doc.tessellation, .robust)) orelse {
                 std.log.warn("{s}: {s} does not tessellate after reading back", .{ name, b.name });
                 var sm = try cad.mesh.tessellate.tessellateSolid(&m2, &b.solid, doc.tessellation, .robust);

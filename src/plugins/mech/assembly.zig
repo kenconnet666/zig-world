@@ -14,6 +14,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const cad = @import("physics").cad;
+const csg = @import("physics").csg;
+const math = @import("core").math;
 const mb = @import("physics").multibody;
 const pose = mb.pose;
 const Vec3 = pose.Vec3;
@@ -279,8 +281,9 @@ pub const Balance = struct {
 
 pub const Load = mb.inverse.Load;
 
-/// 两个零件第一次碰上（网格有交线）的时刻
-pub const Clash = struct { a: usize, b: usize, t: f64 };
+/// 两个零件第一次碰上（网格有交线）的时刻，和之后重叠得最多的那一刻的干涉体积（mm³，physics.csg 求交；
+/// 网格不封闭、求不了时是 null）
+pub const Clash = struct { a: usize, b: usize, t: f64, volume: ?f64 = null, worst_t: f64 = 0 };
 
 /// 一个关节整段算例里载荷的峰值：力的大小、沿轴的力矩（电机）、力矩的大小（弯矩一起），
 /// 沿轴的力（thrust，滑动关节的液压缸 / 直线电机看它），和选型要的：峰值速度（转动类 rad/s、滑动 m/s、球铰 / 万向节是相对角速度的大小）、峰值功率（W）、
@@ -366,7 +369,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         // 质量属性：体的网格（体坐标）
         const pos = try a.alloc([3]f64, meshes[bi].positions.len);
         for (pos, meshes[bi].positions) |*x, y| x.* = .{ y[0], y[1], y[2] };
-        const mp = cad.mesh.analyze.massProperties(.{ .positions = pos, .triangles = meshes[bi].triangles });
+        const mp = cad.mesh.analyze.massProperties(.{ .vertices = pos, .triangles = meshes[bi].triangles });
         if (!(mp.volume > 0)) {
             out.problem = try a.print("零件「{s}」的体积是 {d}：网格不封闭或法向朝里", .{ p.name, mp.volume });
             return error.BadAssembly;
@@ -636,8 +639,9 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
             bx[1][k] = @max(bx[1][k], p[k]);
         };
     }
-    const done = try a.alloc(bool, np * np);
-    @memset(done, false);
+    // 每对零件在 list 里的下标（还没碰上时 null）
+    const clash_of = try a.alloc(?u32, np * np);
+    @memset(clash_of, null);
     var list: std.ArrayList(Clash) = .empty;
     const world = try a.alloc([2][3]f64, np);
     var bufs: [2]std.ArrayList([3]f64) = .{ .empty, .empty };
@@ -655,7 +659,7 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
             }
         }
         for (0..np) |i| for (i + 1..np) |k| {
-            if (linked[i * np + k] or done[i * np + k]) continue;
+            if (linked[i * np + k]) continue;
             const wi = world[i];
             const wk = world[k];
             if (wi[1][0] < wk[0][0] or wk[1][0] < wi[0][0] or wi[1][1] < wk[0][1] or wk[1][1] < wi[0][1] or wi[1][2] < wk[0][2] or wk[1][2] < wi[0][2]) continue;
@@ -664,15 +668,41 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
                 buf.clearRetainingCapacity();
                 for (meshes[part_body[pi]].positions) |p| try buf.append(gpa, @as(Vec3, f.positions[pi]) + pose.rotate(f.rotations[pi], .{ p[0], p[1], p[2] }));
             }
-            var segs = try cad.mesh.analyze.interference(gpa, .{ .positions = bufs[0].items, .triangles = meshes[part_body[i]].triangles }, .{ .positions = bufs[1].items, .triangles = meshes[part_body[k]].triangles });
-            defer segs.deinit(gpa);
-            if (segs.items.len > 0) {
-                done[i * np + k] = true;
-                try list.append(a, .{ .a = i, .b = k, .t = f.t });
-            }
+            const ma: math.TriMesh = .{ .vertices = bufs[0].items, .triangles = meshes[part_body[i]].triangles };
+            const mk: math.TriMesh = .{ .vertices = bufs[1].items, .triangles = meshes[part_body[k]].triangles };
+            const ci: u32 = clash_of[i * np + k] orelse blk: {
+                var segs = try cad.mesh.analyze.interference(gpa, ma, mk);
+                defer segs.deinit(gpa);
+                if (segs.items.len == 0) continue;
+                try list.append(a, .{ .a = i, .b = k, .t = f.t, .worst_t = f.t });
+                clash_of[i * np + k] = @intCast(list.items.len - 1);
+                break :blk @intCast(list.items.len - 1);
+            };
+            // 碰上之后每帧求交的体积，记最大的（整个包进去时没有交线，也按体积算）
+            const c = &list.items[ci];
+            if (try overlapVolume(gpa, ma, mk)) |v| if (c.volume == null or v > c.volume.?) {
+                c.volume = v;
+                c.worst_t = f.t;
+            };
         };
     }
     out.clashes = list.items;
+}
+
+/// 两个封闭网格（世界坐标）重叠部分的体积：焊合重复的点后交给 physics.csg 求交；不是流形（不封闭）时 null
+fn overlapVolume(gpa: Allocator, ma: math.TriMesh, mk: math.TriMesh) !?f64 {
+    const wa = try cad.mesh.tessellate.weld(gpa, ma);
+    defer wa.free(gpa);
+    const wk = try cad.mesh.tessellate.weld(gpa, mk);
+    defer wk.free(gpa);
+    var pa = try csg.Manifold.fromTriMesh(gpa, wa);
+    defer pa.deinit();
+    var pk = try csg.Manifold.fromTriMesh(gpa, wk);
+    defer pk.deinit();
+    if (pa.status() != .no_error or pk.status() != .no_error) return null;
+    var x = try pa.boolean(&pk, .intersect);
+    defer x.deinit();
+    return if (x.status() == .no_error) x.volume() else null;
 }
 
 /// 这一帧的平衡：着地的接触点（离地不到 1 mm）的凸包、ZMP、裕度
@@ -883,6 +913,9 @@ test "装配：干涉检查——滑块朝固定方块走，间隙走完之后�
     try testing.expectEqual(@as(usize, 1), r.clashes.len);
     // 贴上的那一刻（0.1 s，浮点上已经重叠一点点）起报
     try testing.expect(r.clashes[0].t >= 0.1 - 1e-9 and r.clashes[0].t <= 0.12 + 1e-9);
+    // 干涉体积（csg 求交）：0.2 s 时滑块走了 20 mm，和方块整个重合，10³
+    try testing.expectApproxEqRel(@as(f64, 1000), r.clashes[0].volume.?, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 0.2), r.clashes[0].worst_t, 1e-9);
     // 两个零件用关节连着时不报（关节处本来就贴着）
     var d2 = d;
     d2.joints = &.{ d.joints[0], .{ .name = "连着", .kind = .distance, .a = "块", .b = "滑块", .distance = 20 } };
