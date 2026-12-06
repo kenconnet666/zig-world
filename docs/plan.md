@@ -106,16 +106,18 @@ pub const Buffer = impl.Buffer;
 | L1 | `core` | mem（句柄池、分配器）、data（jsonc、按类型读写和 Schema、状态搬迁、png）、**math（全仓库唯一的数学库）**、任务池、kernel（插件内核，[design/plugins.md](design/plugins.md)）、hot（热重载） | platform |
 | L2 | `gpu`（接口 + `vulkan/`） | Vulkan 1.4 设备层 | platform、core |
 | L2 | `text` | 字体解析、整形（harfrust 移植）、双向、换行 | 无 |
-| L2 | `physics` | 三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、导航（Recast / Detour 移植）、网格布尔（Manifold 移植）、共用的几何算法和三角网格 | core |
+| L2 | `physics` | 三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、导航（Recast / Detour 移植）、网格布尔（Manifold 移植）、多体（装配的运动学 / 动力学、步态、逆动力学，Z14）、共用的几何算法和三角网格 | core |
 | L2 | `devtools` | 开发工具的底层库：子进程和 Content-Length 分帧（rpc）、伪终端和屏幕模拟（term）、Zig 工具链封装（后台构建、调试构建、PDB 修补） | 无 |
 | L3 | `ui`（含 `ui.gfx2d`） | 界面内核（不知道有哪些组件）和二维画布及其 Vulkan 渲染 | gpu、text、core、platform |
+| L3 | `render` | 编辑器够用的三维渲染（Z14）：网格、线、地面网格、ID 图拾取、编辑器相机，画到离屏图交给 Viewport；宿主的渲染服务。不知道 CAD | gpu、core |
+| L3 | `cad` | B-rep 内核（truck 移植，Z14）：几何、拓扑、建模、布尔、倒圆角、修复、网格化、STEP 读写，草图（约束求解）、标准件。不知道界面和显卡 | core |
 | L4 | `kit` | 组件库（带组件方法的 `Gui`、主题结构） | ui、core |
 | L5 | `host` | 桌面运行时：把一个界面应用跑成桌面程序——交换链和画布渲染器、字体、平台事件 → 界面输入、主题热改、热重载、agent 的控制端口；将来在这里把二维界面和三维视口合在一起 | platform、gpu、text、ui、kit、core |
 | L5 | `ide` | IDE 核心：登记表（贡献点）、外壳、文档模型（[design/ide.md](design/ide.md)） | ui、kit、core |
-| L6 | `plugins/*`（每个一个包） | IDE 插件：lsp、dap（通用协议客户端）、json、git、zig | ide、kit、devtools、core |
+| L6 | `plugins/*`（每个一个包） | IDE 插件：lsp、dap（通用协议客户端）、json、git、zig、mech（机械设计和运动仿真，把 cad、render、physics.multibody 接起来） | ide、kit、devtools、core（mech 另加 cad、render、physics） |
 | L6 | `agent` | mat 的工具库（mat.exe 和 IDE 的 agent 插件共用，[design/agent.md](design/agent.md)） | devtools、lsp、dap |
 | 程序 | `tools/*` | ide（IDE 程序）、mat、cli（zw）、demos（文档站和演示）、bench（全部基准）、gen（生成器） | — |
-| 将来 | `scene`、`render`、`asset` | ECS 和场景（L3，依赖 physics）、三维渲染（L3，依赖 gpu，Slang）、资源管线（meshoptimizer 等移植） | — |
+| 将来 | `scene`、`asset` | ECS 和场景（L3，依赖 physics）、资源管线（meshoptimizer 等移植）；`render` 从编辑器够用长成影视渲染器 | — |
 
 自己定的几条规矩和理由：
 - **数学只有一套**：`core.math` 有 f32 和 f64 两组向量（`Vec2/3/4`、`Vec2d/3d/4d`）、矩阵、四元数、变换、包围盒（`Aabb`、`Aabbd`）和运算函数（对向量类型泛型），
@@ -143,12 +145,15 @@ zig-world/
                    body/ broadphase/ collision/ constraints/ shape/（刚体）
                    navigation/（recast/ detour/ crowd/ tile_cache/ tests/）
                    csg/（boolean/ mesh/；不叫 manifold：刚体里已有 collision/manifold.zig 是接触流形）
+                   multibody/（装配的运动学 / 动力学、作用器、目标和步态、平衡、逆动力学）
     devtools/      rpc.zig term/ toolchain/
     ui/            frame/ gfx2d/ layout/ style/
+    render/        root.zig camera.zig renderer.zig scene.zig scene.slang service.zig
+    cad/           geom/ topo/ model/ ops/ mesh/ sketch/ parts/ step/
     kit/           base/ chart/ data/ display/ feedback/ input/ layout/ motion/ navigation/ overlay/
     host/          root.zig input.zig graphics.zig control.zig
     ide/           registry.zig shell.zig file_icon.zig jetbrains_theme.zig
-    plugins/       lsp.zig dap.zig json.zig git/ zig/
+    plugins/       lsp.zig dap.zig json.zig git/ zig/ mech/
     agent/         check/ debug/ files/ refactor/ shell/
   tools/           ide/ cli/ demos/ bench/ gen/  mat.zig（mat.exe 的入口）
   third_party/     克隆进来的源码和数据，每个目录一个 UPSTREAM.md
@@ -335,7 +340,14 @@ Slang 着色器放在用它的组件旁边（如 `src/ui/gfx2d/canvas.slang`）�
   分层：`core.math.solve`、`render`、`cad`、`physics` 里的 `kinematics` 和 `multibody`、`plugins/mech`，三维渲染这一阶段只做编辑器够用的；
   人物、动物先不做。
 - 调研、参考、架构、基础设施怎么用、阶段 M0～M6 见 [design/mech.md](design/mech.md)。
-- [ ] M0 基础  - [ ] M1 草图  - [ ] M2 B-rep 内核  - [ ] M3 零件建模  - [ ] M4 装配  - [ ] M5 运动仿真  - [ ] M6 机甲专题
+- 进度（细节和剩下的见 mech.md「进度」）：
+  - [x] M0 基础（solve、render、宿主渲染服务、mech 插件骨架）
+  - [x] M2 B-rep 内核（含提前做的 STEP 读写和修复）
+  - [x] M7 编辑器实践（「铁砧」「白隼」两台机甲，问题清单修完）
+  - [ ] M1 草图：约束求解、草图模式做了；差圆弧工具、尺寸叠加层、撤销、上千约束的稀疏求解
+  - [ ] M3 零件建模：拉伸 / 旋转 / 放样 / 布尔 / 倒圆角 / 倒角 / 孔 / 阵列 / 镜像 / 参数和表达式做了；差扫掠、抽壳、拓扑命名
+  - [ ] M4 装配、M5 运动仿真：核心（关节、关系、驱动、作用器、接触摩擦、目标和步态、逆动力学、干涉、零件清单、爆炸图）做了；差 PD 跟踪的动力学步行等
+  - [ ] M6 机甲专题：标准件（缺弹簧）、选型报告、MJCF / glTF / STEP 导出做了
 
 ### Z15 性能调试和优化
 - 用户 2026-12-05 定：最后一节做性能调试，优化组件库文档站的 CPU、显卡、内存、显存、时间等参数，适当取舍（例如适当空间换时间）。
