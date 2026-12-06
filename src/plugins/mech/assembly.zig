@@ -157,7 +157,7 @@ pub const ActuatorDoc = struct {
         .target_amplitude = "目标正弦摆动的幅度",
         .target_frequency = "目标摆动的频率（Hz）",
         .kp = "PD 的比例增益（同刚度的单位）",
-        .kd = "PD 的微分增益（同阻尼的单位）",
+        .kd = "PD 的微分增益（同阻尼的单位）；kp = 0、只给 kd 和目标速度就是电机的速度控制（力 = kd × (目标速度 - 速度)，配最大出力）",
         .max_effort = "最大出力（N·m 或 N，0 是不限）",
         .lower = "下限位（度或 mm）",
         .upper = "上限位（度或 mm）",
@@ -264,6 +264,8 @@ pub const Frame = struct {
     /// 各作用器出的力 / 力矩（N、N·m；运动学算例里是 0）
     actuator_efforts: []const f64 = &.{},
     energy: f64,
+    /// 约束误差：最大的残差（位置行 mm、方向行是轴的点积）。运动学是解完的，动力学是这个记录间隔里各步投影前的最大值（漂移）
+    constraint_error: f64 = 0,
     /// 文档里各关节传的力（N）和力矩（N·m）：逆动力学，见 jointReport
     loads: []const Load = &.{},
     /// 平衡（有接触球的装配）：质心、ZMP、支撑多边形、稳定裕度
@@ -569,6 +571,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     const prev = try a.alloc([2]mb.Body, s.bodies.items.len);
     for (0..nsteps + 1) |k| {
         const t = @as(f64, @floatFromInt(k)) * d.study.step;
+        var err: f64 = 0;
         if (k > 0) switch (d.study.mode) {
             .kinematic => {
                 if (k >= 2) {
@@ -583,6 +586,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
                     out.problem = try a.print("t = {d:.3} s 解不出位置（机构卡死或驱动超出行程）", .{t});
                     break;
                 }
+                err = r.residual;
             },
             .dynamic => {
                 // 积分步长不超过 1 ms，记录间隔里走几步
@@ -591,6 +595,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
                 for (0..sub) |i| {
                     var r = try mb.dynamics.step(&s, t - d.study.step + @as(f64, @floatFromInt(i)) * h, h, .{});
                     defer r.deinit(gpa);
+                    err = @max(err, r.drift);
                     for (efforts, r.efforts, s.drivers.items) |*e, x, dr| e.* = x / (if (dr.coordinate == .angle) @as(f64, 1e6) else 1e3);
                     for (act_efforts, r.actuator_efforts, s.actuators.items) |*e, x, ac| e.* = x / (if (ac.coordinate == .angle) @as(f64, 1e6) else 1e3);
                 }
@@ -598,6 +603,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         };
         var fr = try snapshot(a, &s, infos, t, efforts);
         fr.actuator_efforts = try a.dupe(f64, act_efforts);
+        fr.constraint_error = err;
         try frames.append(a, fr);
         for (prev, s.bodies.items) |*p, b| p.* = .{ p[1], b };
     }
@@ -873,6 +879,40 @@ fn boxMesh(a: Allocator, lo: [3]f32, hi: [3]f32) !Mesh {
         .{ 2, 6, 3 }, .{ 3, 6, 7 }, .{ 0, 4, 2 }, .{ 2, 4, 6 }, .{ 1, 3, 5 }, .{ 3, 7, 5 },
     });
     return .{ .positions = p, .triangles = t };
+}
+
+test "装配：电机速度控制（作用器只给 kd 和目标速度）把飞轮带到 360°/s，能量 = ½ I ω²，约束误差记下来且很小" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 飞轮 100 × 100 × 10 mm（钢 0.785 kg，I_z = m (a² + b²) / 12），绕竖直的 z 轴转（重力不出力矩）
+    const meshes = [_]Mesh{try boxMesh(a, .{ -50, -50, -5 }, .{ 50, 50, 5 })};
+    const names = [_][]const u8{"飞轮"};
+    const d: Assembly = .{
+        .parts = &.{.{ .name = "飞轮", .body = "飞轮" }},
+        .joints = &.{.{ .name = "轴", .kind = .revolute, .b = "飞轮" }},
+        // kd 0.01 N·m·s/rad：时间常数 I / kd ≈ 0.13 s
+        .actuators = &.{.{ .joint = "轴", .target_rate = 360, .kd = 0.01 }},
+        .study = .{ .mode = .dynamic, .duration = 1.2, .step = 0.01 },
+    };
+    var r = try run(testing.allocator, &d, &names, &meshes);
+    defer r.deinit();
+    try testing.expect(r.problem == null);
+    const f1 = r.frames[r.frames.len - 1];
+    const f0 = r.frames[r.frames.len - 2];
+    const turn = struct {
+        fn z(q: pose.Quat) f64 {
+            return 2 * std.math.atan2(q[3], q[0]);
+        }
+    }.z;
+    var dth = turn(f1.rotations[0]) - turn(f0.rotations[0]);
+    if (dth < -std.math.pi) dth += std.math.tau;
+    const w = dth / (f1.t - f0.t);
+    try testing.expectApproxEqRel(@as(f64, std.math.tau), w, 0.02);
+    const mass: f64 = 100.0 * 100 * 10 * 7.85e-6;
+    const inertia = mass * (0.1 * 0.1 + 0.1 * 0.1) / 12; // kg·m²
+    try testing.expectApproxEqRel(0.5 * inertia * std.math.tau * std.math.tau, f1.energy, 0.05);
+    for (r.frames[1..]) |f| try testing.expect(f.constraint_error < 1e-3);
 }
 
 test "装配：PD 作用器把一根水平伸出的臂转到 30° 托住（动力学），出力 ≈ 重力矩；运动学算例里作用器不出力" {

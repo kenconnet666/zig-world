@@ -624,6 +624,50 @@ pub const Parameter = struct {
     pub const docs = .{ .name = "名字（字母、数字、下划线、中文）", .value = "值：数，或 \"=表达式\"（只能引用前面的参数）" };
 };
 
+/// 参数在文本里的原样：名字和值的原文（数照写，表达式带 "="）。参数面板显示和编辑它（解码后的 Parameter.value 只剩算好的数）
+pub const ParamSource = struct { name: []const u8, text: []const u8 };
+
+/// 文本里 parameters 的原样（解析不了、没有时是空的）
+pub fn parameterSources(a: Allocator, text: []const u8) []const ParamSource {
+    var diag: core.jsonc.Diagnostic = .{};
+    const root = core.jsonc.parse(a, text, &diag) catch return &.{};
+    const ps = root.get("parameters") orelse return &.{};
+    if (ps.data != .array) return &.{};
+    var out: std.ArrayList(ParamSource) = .empty;
+    for (ps.data.array) |p| {
+        const name = p.get("name") orelse continue;
+        const val = p.get("value") orelse continue;
+        if (name.data != .string) continue;
+        const t = switch (val.data) {
+            .number => |s| s,
+            .string => |s| s,
+            else => continue,
+        };
+        out.append(a, .{ .name = name.data.string, .text = t }) catch return out.items;
+    }
+    return out.items;
+}
+
+/// 按顺序算参数的原文（数或 "=表达式"，只能引用前面的）；算不了时 null，which 是第几个
+pub fn evalParameters(a: Allocator, src: []const ParamSource, which: *usize) !?[]Parameter {
+    const out = try a.alloc(Parameter, src.len);
+    var vars: std.ArrayList(core.expr.Var) = .empty;
+    for (src, out, 0..) |s, *o, i| {
+        const t = std.mem.trim(u8, s.text, " ");
+        const x = if (t.len > 0 and t[0] == '=') blk: {
+            var f: core.expr.Failure = .{};
+            break :blk core.expr.eval(t[1..], vars.items, &f) catch null;
+        } else std.fmt.parseFloat(f64, t) catch null;
+        if (x == null or !std.math.isFinite(x.?)) {
+            which.* = i;
+            return null;
+        }
+        o.* = .{ .name = s.name, .value = x.? };
+        try vars.append(a, .{ .name = s.name, .value = x.? });
+    }
+    return out;
+}
+
 pub const Document = struct {
     units: enum { mm, m } = .mm,
     /// 参数表（按顺序算）：文档里的数字写成 "=表达式" 就引用它们

@@ -67,6 +67,8 @@ pub const Panels = struct {
 /// 面板要的：解析好的文档，和建好的结果（可能还没有、可能是上一版文档的）
 pub const Input = struct {
     doc: *const Document,
+    /// 文本里参数的原样（参数面板显示、编辑表达式）
+    param_sources: []const document.ParamSource = &.{},
     built: ?*const document.Built,
     /// 算例的结果和回放到的时刻（关节载荷、力矩报告）
     study: ?ap.Study = null,
@@ -331,16 +333,55 @@ fn sketchProps(g: *kit.Gui, p: *Panels, in: Input, i: usize) ?edit.Op {
     return op;
 }
 
-/// 参数表：名字和值的列表（可加可删）。显示的是算好的值；在这里改了写成表达式的参数就换成数（同属性面板改别的数）
+/// 参数表：每行名字、值的原文（数，或 "=表达式"，只能引用前面的参数）都能就地改，右边灰的是算好的数；可加可删。
+/// 算不了的不写回、在那一行下面提示（参数的状态放在界面的按 id 状态里）
 fn paramProps(g: *kit.Gui, in: Input) ?edit.Op {
+    const a = g.core.arena();
     _ = g.heading(6, "参数", .{});
-    _ = g.text("文档里的数字写成 \"=名字\" 或 \"=表达式\"（如 \"=w / 2 + 5\"）就跟着这里的值变；参数的值也能引用前面的参数（要在文本里写）。", .{ .size = .sm, .tone = .muted });
-    var v: struct {
-        parameters: []const document.Parameter,
-        pub const property = .{ .parameters = .{ .label = "参数" } };
-    } = .{ .parameters = in.doc.parameters };
-    if (g.propertyGridOf("参数表", &v, .{ .decimals = 4 })) return .{ .set_parameters = v.parameters };
-    return null;
+    _ = g.text("文档里的数字写成 \"=名字\" 或 \"=表达式\"（如 \"=w / 2 + 5\"）就跟着这里的值变。值可以写数，也可以写 \"=表达式\" 引用前面的参数。", .{ .size = .sm, .tone = .muted });
+    const src = in.param_sources;
+    const Bad = struct { row: ?usize = null };
+    const bad = g.state(Bad, 0x7061_7261_6D73, .{});
+    var op: ?edit.Op = null;
+    for (src, 0..) |p, i| {
+        const row = g.flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } });
+        defer row.end();
+        var name: std.ArrayList(u8) = .empty;
+        name.appendSlice(a, p.name) catch {};
+        var value: std.ArrayList(u8) = .empty;
+        value.appendSlice(a, p.text) catch {};
+        const rn = g.inlineEdit(g.fmt("参数 {d} 的名字", .{i + 1}), &name, .{ .deferred = true, .raw = .{ .width_px = 120 } });
+        _ = g.text("=", .{ .size = .sm, .tone = .muted });
+        const rv = g.inlineEdit(g.fmt("参数 {d} 的值", .{i + 1}), &value, .{ .deferred = true, .err = if (bad.row == i) "算不了（写数，或 =表达式，只能引用前面的参数）" else null, .layout = .{ .grow = .on, .min_width = .none } });
+        if (i < in.doc.parameters.len and p.text.len > 0 and p.text[0] == '=') _ = g.text(g.fmt("{d}", .{@round(in.doc.parameters[i].value * 1e4) / 1e4}), .{ .size = .sm, .tone = .muted });
+        if (g.iconButton(g.fmt("删除参数 {s}", .{p.name}), &kit.lucide.trash, .{ .variant = .ghost, .size = .sm, .tone = .danger }).clicked) {
+            const out = a.alloc(document.ParamSource, src.len - 1) catch return null;
+            @memcpy(out[0..i], src[0..i]);
+            @memcpy(out[i..], src[i + 1 ..]);
+            op = .{ .set_parameters = out };
+        }
+        const new_name = rn.submit;
+        const new_value = rv.submit;
+        if (new_name != null or new_value != null) {
+            const out = a.dupe(document.ParamSource, src) catch return null;
+            if (new_name) |n| out[i].name = a.dupe(u8, std.mem.trim(u8, n, " ")) catch return null;
+            if (new_value) |v| out[i].text = a.dupe(u8, std.mem.trim(u8, v, " ")) catch return null;
+            var which: usize = 0;
+            if ((document.evalParameters(a, out, &which) catch null) == null) {
+                bad.row = which;
+            } else {
+                bad.row = null;
+                op = .{ .set_parameters = out };
+            }
+        }
+    }
+    if (g.button("添加参数", .{ .size = .sm, .variant = .outline, .icon = &kit.lucide.plus }).clicked) {
+        const out = a.alloc(document.ParamSource, src.len + 1) catch return null;
+        @memcpy(out[0..src.len], src);
+        out[src.len] = .{ .name = g.fmt("p{d}", .{src.len + 1}), .text = "0" };
+        op = .{ .set_parameters = out };
+    }
+    return op;
 }
 
 /// 一个形状的参数（属性面板，按种类的字段生成）；改了返回 true

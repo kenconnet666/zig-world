@@ -100,6 +100,8 @@ const Doc = struct {
     panels: panels.Panels = .{},
     /// 面板读的解析结果：文字变了才重新解析（界面线程上，jsonc 解析很快）；解析不了是 null
     parsed: ?document.Document = null,
+    /// 文本里参数的原样（参数面板），和 parsed 同一个 arena
+    param_sources: []const document.ParamSource = &.{},
     parsed_arena: ?std.heap.ArenaAllocator = null,
     parsed_hash: u64 = 0,
     /// 上一帧视图里点选的体：变了才同步到面板的选中（否则树里选的会被视图盖掉）
@@ -142,6 +144,7 @@ const Doc = struct {
         var diag: core.jsonc.Diagnostic = .{};
         const text = if (std.mem.trim(u8, d.text.items, " \r\n\t").len == 0) "{}" else d.text.items;
         d.parsed = document.parse(d.parsed_arena.?.allocator(), text, &diag) catch null;
+        d.param_sources = document.parameterSources(d.parsed_arena.?.allocator(), text);
         if (d.parsed) |*p| d.panels.validate(p);
     }
 };
@@ -318,7 +321,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         _ = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
         return;
     };
-    const in: panels.Input = .{ .doc = parsed, .built = built, .study = if (study) |s| .{ .result = s, .t = d.playback.t } else null };
+    const in: panels.Input = .{ .doc = parsed, .param_sources = d.param_sources, .built = built, .study = if (study) |s| .{ .result = s, .t = d.playback.t } else null };
     // 进 / 出草图模式
     if (d.panels.edit_sketch) |i| {
         d.panels.edit_sketch = null;

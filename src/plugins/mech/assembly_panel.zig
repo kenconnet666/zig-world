@@ -215,8 +215,42 @@ fn loadCurve(g: *kit.Gui, st: Study, i: usize) void {
     });
 }
 
+/// 能量（动能 + 重力势能，J）和约束误差随时间的曲线：没有驱动、作用器、接触时能量应该守恒，约束误差应该一直很小（积分和投影好不好）
+fn energyCurves(g: *kit.Gui, st: Study) void {
+    const frames = st.result.frames;
+    if (frames.len < 2) return;
+    const a = g.core.arena();
+    const step = @max(1, frames.len / 200);
+    const n = (frames.len + step - 1) / step;
+    const cats = a.alloc([]const u8, n) catch return;
+    const energy = a.alloc(?f64, n) catch return;
+    const err = a.alloc(?f64, n) catch return;
+    var now: usize = 0;
+    var e_lo: f64 = std.math.inf(f64);
+    var e_hi: f64 = -std.math.inf(f64);
+    var err_max: f64 = 0;
+    for (0..n) |k| {
+        const f = &frames[k * step];
+        cats[k] = g.fmt("{d:.2} s", .{f.t});
+        energy[k] = f.energy;
+        err[k] = f.constraint_error;
+        if (f.t <= st.t + 1e-9) now = k;
+    }
+    for (frames) |f| {
+        e_lo = @min(e_lo, f.energy);
+        e_hi = @max(e_hi, f.energy);
+        err_max = @max(err_max, f.constraint_error);
+    }
+    g.separator(.{});
+    _ = g.heading(6, "能量和约束误差", .{});
+    _ = g.text(g.fmt("能量在 {d:.3}～{d:.3} J 之间（变化 {d:.3} J）；约束误差最大 {e:.2}。没有驱动、作用器、接触的动力学算例里能量应该守恒。", .{ e_lo, e_hi, e_hi - e_lo, err_max }), .{ .size = .sm, .tone = .muted });
+    _ = g.lineChart("能量随时间", cats, &.{.{ .label = "能量 J", .values = energy }}, .{ .annotations = &.{.{ .at = now, .label = "此刻" }}, .height_px = 140, .unit = "J" });
+    _ = g.lineChart("约束误差随时间", cats, &.{.{ .label = "最大残差", .values = err }}, .{ .annotations = &.{.{ .at = now, .label = "此刻" }}, .height_px = 140 });
+}
+
 /// 关节力矩报告：每个关节整段的峰值（电机选型看沿轴力矩，球关节 / 万向节看力矩）
 fn report(g: *kit.Gui, d: Assembly, st: Study) void {
+    energyCurves(g, st);
     if (st.result.min_margin) |mm| {
         g.separator(.{});
         _ = g.heading(6, "平衡", .{});

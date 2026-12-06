@@ -41,8 +41,8 @@ pub const Op = union(enum) {
     set_sketch: struct { index: usize, sketch: SketchDoc },
     delete_body: usize,
     delete_sketch: usize,
-    /// 参数表换成新的（参数面板）
-    set_parameters: []const document.Parameter,
+    /// 参数表换成新的（参数面板）：值是原文，数或 "=表达式"（只能引用前面的参数），照原样写进文本
+    set_parameters: []const document.ParamSource,
     /// 整个装配换成新的（属性面板改了零件 / 关节 / 驱动 / 作用器 / 算例，或者加、删了一项）；null 是去掉装配
     set_assembly: ?document.assembly.Assembly,
 };
@@ -98,12 +98,66 @@ pub fn apply(gpa: Allocator, text: []const u8, op: Op) ![]u8 {
         .delete_body => |i| doc.bodies = try remove(Body, a, doc.bodies, i),
         .delete_sketch => |i| doc.sketches = try remove(SketchDoc, a, doc.sketches, i),
         .set_assembly => |s| doc.assembly = s,
-        .set_parameters => |ps| doc.parameters = ps,
+        .set_parameters => |ps| {
+            var which: usize = 0;
+            doc.parameters = (try document.evalParameters(a, ps, &which)) orelse return error.BadExpression;
+        },
     }
     var out: std.Io.Writer.Allocating = .init(a);
     try core.typed.encode(&out.writer, doc, .{ .skip_defaults = true });
     try out.writer.writeByte('\n');
-    return keepExpressions(gpa, a, text, out.written());
+    const kept = try keepExpressions(gpa, a, text, out.written());
+    return switch (op) {
+        .set_parameters => |ps| blk: {
+            defer gpa.free(kept);
+            break :blk writeParameterSources(gpa, a, kept, ps);
+        },
+        else => kept,
+    };
+}
+
+/// 参数表照原文写：按类型写出的文本里 parameters 的值都是算好的数，整个数组换成原文（表达式写成 "=..." 字符串）
+fn writeParameterSources(gpa: Allocator, a: Allocator, text: []const u8, ps: []const document.ParamSource) ![]u8 {
+    var diag: core.jsonc.Diagnostic = .{};
+    const root = try core.jsonc.parse(a, text, &diag);
+    const node = root.get("parameters") orelse return gpa.dupe(u8, text); // 空表：按默认值没写
+    const end = valueEnd(text, node.at) orelse return gpa.dupe(u8, text);
+    var w: std.Io.Writer.Allocating = .init(a);
+    try w.writer.writeAll("[\n");
+    for (ps, 0..) |p, i| {
+        try w.writer.writeAll("    { \"name\": ");
+        try core.jsonc.writeString(&w.writer, p.name);
+        try w.writer.writeAll(", \"value\": ");
+        const t = std.mem.trim(u8, p.text, " ");
+        if (t.len > 0 and t[0] == '=') try core.jsonc.writeString(&w.writer, t) else try w.writer.writeAll(t);
+        try w.writer.writeAll(if (i + 1 < ps.len) " },\n" else " }\n");
+    }
+    try w.writer.writeAll("  ]");
+    return std.mem.concat(gpa, u8, &.{ text[0..node.at], w.written(), text[end..] });
+}
+
+/// 从 at 开始的一个 JSON 值（数组 / 对象）结束的位置（跳过字符串里的括号）
+fn valueEnd(text: []const u8, at: usize) ?usize {
+    var depth: usize = 0;
+    var i = at;
+    var in_string = false;
+    while (i < text.len) : (i += 1) {
+        const c = text[i];
+        if (in_string) {
+            if (c == '\\') i += 1 else if (c == '"') in_string = false;
+            continue;
+        }
+        switch (c) {
+            '"' => in_string = true,
+            '[', '{' => depth += 1,
+            ']', '}' => {
+                depth -= 1;
+                if (depth == 0) return i + 1;
+            },
+            else => {},
+        }
+    }
+    return null;
 }
 
 /// 重新写出的文本里，原来写成表达式（"=..."）、值没变的数字换回表达式：不然界面上改一个体，整份文档的表达式都变成数。
@@ -210,6 +264,35 @@ test "编辑操作：界面改了别的体，参数和尺寸里的表达式留�
     doc = try document.parse(arena.allocator(), next, &diag);
     try testing.expectEqual(@as(f64, 7), doc.bodies[1].shape.sphere.radius);
     try testing.expectEqual(@as(f64, 20), doc.bodies[0].shape.box.max[1]);
+}
+
+test "编辑操作：参数面板写表达式——原文照写进文本（\"=...\"），后面的参数和尺寸跟着变；算不了的报 BadExpression、文本不动" {
+    const gpa = testing.allocator;
+    const text =
+        \\{ "parameters": [ { "name": "w", "value": 40 }, { "name": "h", "value": "=w / 2" } ],
+        \\  "bodies": [ { "name": "块", "shape": { "box": { "min": [0, 0, 0], "max": ["=w", "=h", 5] } } } ] }
+    ;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = document.parameterSources(a, text);
+    try testing.expectEqual(@as(usize, 2), src.len);
+    try testing.expectEqualStrings("=w / 2", src[1].text);
+    // w 改成 50、h 改成 w / 4、加一个引用 h 的 d
+    const next = try apply(gpa, text, .{ .set_parameters = &.{ .{ .name = "w", .text = "50" }, .{ .name = "h", .text = "=w / 4" }, .{ .name = "d", .text = "=h + 1" } } });
+    defer gpa.free(next);
+    try testing.expect(std.mem.find(u8, next, "\"=w / 4\"") != null);
+    try testing.expect(std.mem.find(u8, next, "\"=h + 1\"") != null);
+    try testing.expect(std.mem.find(u8, next, "\"=h\"") != null); // 尺寸里的表达式留着
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try document.parse(a, next, &diag);
+    try testing.expectEqual(@as(f64, 12.5), doc.parameters[1].value);
+    try testing.expectEqual(@as(f64, 13.5), doc.parameters[2].value);
+    try testing.expectEqual(@as(f64, 50), doc.bodies[0].shape.box.max[0]);
+    try testing.expectEqual(@as(f64, 12.5), doc.bodies[0].shape.box.max[1]);
+    // 引用后面的参数、写错的数：算不了
+    try testing.expectError(error.BadExpression, apply(gpa, text, .{ .set_parameters = &.{ .{ .name = "w", .text = "=h" }, .{ .name = "h", .text = "1" } } }));
+    try testing.expectError(error.BadExpression, apply(gpa, text, .{ .set_parameters = &.{.{ .name = "w", .text = "4o" }} }));
 }
 
 test "编辑操作：新建草图 → 拉伸 → 改距离 → 删除，每一步写回的文本都能再解析、建模" {
