@@ -54,9 +54,9 @@ pub const Args = struct {
         .path = "Single edit (instead of edits): the file. Top-level parameters take raw text — best for long code and new files. With edits: the file for the edits that leave out their own path.",
         .old = "Single edit: exact text to find.",
         .new = "Single edit: replacement text (or the whole content with create=true).",
-        .regex = "Single edit: treat old as a regular expression.",
-        .count = "Single edit: how many times old must occur (default 1).",
-        .all = "Single edit: replace every occurrence.",
+        .regex = "Single edit: treat old as a regular expression. With edits and no top-level new: the default for every edit.",
+        .count = "Single edit: how many times old must occur (default 1). With edits and no top-level new: the default for edits that leave it out.",
+        .all = "Single edit: replace every occurrence. With edits and no top-level new: the default for every edit.",
         .create = "Single edit: create the file with new as its content.",
         .overwrite = "Single edit: with create=true, replace an existing file.",
         .dry_run = "Only report what would change.",
@@ -94,12 +94,19 @@ const State = struct {
 
 fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const a = ctx.arena;
-    // edits 里没写 path 的用顶层的；顶层还写了 new 时，顶层的单处修改接在 edits 后面
+    // edits 里没写 path 的用顶层的；顶层还写了 new 时，顶层的单处修改接在 edits 后面。
+    // 顶层没写 new 时，顶层的 regex / all / count 也当 edits 的默认值（原来只管单处修改，写在顶层的 regex 被悄悄忽略、
+    // 正则按字面找不到：实际碰到）
     const one: ?Edit = if (args.path) |p| (if (args.new) |nw| Edit{ .path = p, .old = args.old orelse "", .new = nw, .regex = args.regex, .count = args.count, .all = args.all, .create = args.create, .overwrite = args.overwrite } else if (args.edits.len == 0) return ctx.fail("顶层写了 path 就要写 new（或者在 edits 里写好几处、都用这个 path）", .{}) else null) else null;
     const list = try a.alloc(Edit, args.edits.len + @intFromBool(one != null));
     for (args.edits, list[0..args.edits.len], 1..) |e, *x, n| {
         x.* = e;
         if (e.path.len == 0) x.path = args.path orelse return ctx.fail("#{d} 没写 path（顶层也没有）", .{n});
+        if (args.new == null) {
+            x.regex = e.regex or args.regex;
+            x.all = e.all or args.all;
+            if (e.count == null) x.count = args.count;
+        }
     }
     if (one) |e| list[args.edits.len] = e;
     const edits: []const Edit = list;
@@ -469,6 +476,10 @@ test "edit_many：正则配 glob——捕获组、没匹配的文件跳过、扩
     try testing.expectEqualStrings("defaults.Md\n", try f.read("src/a/w.md"));
     out = try call(&f.ctx, .{ .edits = &.{.{ .path = "src/{x.ts,a/y.ts}", .old = "components", .new = "comps" }} });
     try testing.expect(std.mem.find(u8, out, "改了 2 个文件") != null);
+    // 顶层的 regex 当 edits 的默认值
+    out = try call(&f.ctx, .{ .regex = true, .path = "src/a/y.ts", .edits = &.{.{ .old = "\\.defaults\\n", .new = "\n" }} });
+    try testing.expect(std.mem.find(u8, out, "改了 1 个文件") != null);
+    try testing.expectEqualStrings("// comps.Input\n", try f.read("src/a/y.ts"));
     out = try call(&f.ctx, .{ .edits = &.{.{ .path = "src/**/*.ts", .old = "nothing", .new = "x", .regex = true }} });
     try testing.expect(std.mem.find(u8, out, "没有文件匹配") != null);
     out = try call(&f.ctx, .{ .edits = &.{.{ .path = "src/**/*.ts", .old = "(", .new = "x", .regex = true }} });

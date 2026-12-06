@@ -920,6 +920,9 @@ test "正则：字面量、类、重复、懒惰、分支的最左优先、锚�
         .{ "a{", .{}, "a{", "a{" },
         .{ "x*", .{}, "abc", "" },
         .{ "(a|b)*c", .{}, "zababc", "ababc" },
+        .{ "调试球\" .", .{ .multi_line = true }, "test \"调试球\" {\n", "调试球\" {" },
+        .{ "Debug;\\n", .{ .multi_line = true }, "error.Debug;\n}", "Debug;\n" },
+        .{ "Debug;\\n\\}", .{ .multi_line = true }, "error.Debug;\n}", "Debug;\n}" },
     };
     var bad: usize = 0;
     for (cases) |c| {
