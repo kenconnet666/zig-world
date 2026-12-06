@@ -6,7 +6,8 @@
 //!   还活着的常驻进程（增量状态在它的内存里），读它日志里最近一轮的结果；
 //! - 什么时候等：项目里最近改过的源文件（.zig / .zon / .slang）比上一轮结束得晚，就等下一轮。改的文件不是这个步骤的输入时
 //!   zig 不会开新一轮：改完 2.5 秒后常驻进程树的 CPU 时间 1.5 秒没涨，就认定它没在编，交上一轮的结果；
-//! - 改了构建脚本（build.zig / build.zig.zon 比常驻进程新）就重起：`--watch` 不重新跑构建脚本，步骤图是启动时定的；
+//! - 改了构建脚本（build.zig / build.zig.zon 比常驻进程新）：官方 0.17 重起（它的 `--watch` 一重新配置就卡死、再也不重编）；
+//!   我们 fork 的编译器（版本带 `+zw`）不重起，常驻构建自己重新配置、接着用参数没变的编译服务器（重起会把它们全扔掉、冷编）；
 //! - 最多同时常驻 `max_alive` 个（每个占一个编译器进程的内存，大的几个 GB）：起新的时把最久没用的结束掉。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -58,6 +59,7 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
         try clean.append(a, x);
     }
     const key = try std.mem.join(a, " ", clean.items);
+    const reconfigures = watchReconfigures(toolchain.locate.zigVersion(a, io, exe));
     // 进程表里按（项目根目录、命令）认
     const full_key = try std.mem.concat(a, u8, &.{ root, "\x00", key });
     const t0 = std.Io.Clock.awake.now(io);
@@ -67,7 +69,7 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
     for (entries.items, 0..) |e, k| if (std.mem.eql(u8, e.key, full_key)) {
         // 构建脚本比常驻进程新：zig build --watch 不会重新跑构建脚本（步骤图是启动时定的），只能重起
         //（原来接着用旧的，交上一轮的结果、说「改动不是这个步骤的输入」：改了 build.zig 的模块依赖后实际碰到）
-        if (scriptNewer(a, io, root, e.dir)) {
+        if (!reconfigures and scriptNewer(a, io, root, e.dir)) {
             e.w.kill();
             gpa.free(e.key);
             gpa.free(e.dir);
@@ -81,7 +83,7 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
         errdefer gpa.free(dir);
         evict(gpa, a, io, root, dir);
         // 别的 mat 进程（热升级前、别的会话）起的、还活着的常驻进程：构建脚本比它新时先结束，不接上
-        if (scriptNewer(a, io, root, dir)) if (watchPid(a, io, dir)) |pid| if (platform.processRunning(pid, "zig.exe")) {
+        if (!reconfigures and scriptNewer(a, io, root, dir)) if (watchPid(a, io, dir)) |pid| if (platform.processRunning(pid, "zig.exe")) {
             platform.killProcessTree(gpa, io, pid);
         };
         const argv = try std.mem.concat(a, []const u8, &.{ &.{exe}, clean.items, &.{ "--watch", "-fincremental", "--summary", "all" } });
@@ -237,6 +239,12 @@ fn watchPid(a: Allocator, io: std.Io, dir: []const u8) ?u32 {
     const text = std.Io.Dir.cwd().readFileAlloc(io, p, a, .limited(8192)) catch return null;
     var lines = std.mem.splitScalar(u8, text, '\n');
     return std.fmt.parseInt(u32, std.mem.trim(u8, lines.first(), " \r"), 10) catch null;
+}
+
+/// 这个 zig 的 `--watch` 改了构建脚本后自己重新配置得了：我们 fork 的（版本带 `+zw`，修了 Windows 上重新配置时卡死、
+/// 保留参数没变的编译服务器）。官方的只能重起
+fn watchReconfigures(version: []const u8) bool {
+    return std.mem.find(u8, version, "+zw") != null;
 }
 
 /// build.zig / build.zig.zon 比这个常驻进程启动得晚（按 watch.pid 的修改时间算启动时刻；没有 pid 文件是还没起过）

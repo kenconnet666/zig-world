@@ -49,7 +49,8 @@
   `--test-filter=…` 直接跑（`tools/test_runner.zig` 支持运行时过滤，终端模式只报失败 / 跳过 / 泄漏 / 超过 3 秒的测试，
   最后一行 `zw-tests: …` 摘要）。换过滤条件不用重编；存盘后常驻进程只增量编译，不自动跑测试。
   要手动全停：结束 `.zig-cache\mat-watch\*\watch.pid` 里的进程树。
-  `--watch` 不重新跑构建脚本（步骤图是启动时定的），改了 build.zig / build.zig.zon 后 mat check 自动重起常驻构建（原来接着交旧结果）。
+  改了 build.zig / build.zig.zon：官方 0.17 的 `--watch` 重新配置时会卡死（再也不重编、mat 接着交旧结果），所以那时 mat 重起常驻构建；
+  fork 的编译器（`+zw`）修好了，常驻构建自己重新配置并接着用参数没变的编译服务器（`build-test-json` 230 ms，重起要冷编 17 秒），mat 不再重起。
 - **常驻的 `--watch` 占着源码目录**（2026-12-05 搬 src/cad 时碰到）：它监视的目录不能改名，`git mv <目录>` 报 Permission denied
   （IDE 的 ZLS 也可能占着）。搬目录时逐个文件 `git mv`（目录里的文件可以搬走），留下的空目录等占着的进程退出后再删。
 - **Zig 0.17 的增量编译偶尔编出错的程序**（2026-12-05 碰到：改了 physics.multibody 的 dynamics.zig 之后，增量编出的测试一直
