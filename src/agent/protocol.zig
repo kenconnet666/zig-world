@@ -175,6 +175,8 @@ pub fn runsAsTask(tool: []const u8, args: Value) bool {
 /// （`build-xxx`、`run-xxx`）、`watch: false` 的一次性构建（冷编）、`cargo test` / `cargo build`。
 /// 原来 check 一律留在前台，跑整套测试时只能在界面上「转到后台」进 mat 自己的任务表，和 pwsh 的原生任务分在两处
 fn slowCheck(args: Value) bool {
+    // 参数写了 background 听它的（同 pwsh）：带过滤的测试碰上冷编、几分钟的仿真测试，调用的人知道会久
+    if (args == .object) if (args.object.get("background")) |b| if (b == .bool) return b.bool;
     const cmd = worker.str(args, "command") orelse return false; // 默认 build check：常驻增量，快
     if (std.mem.find(u8, cmd, "test-filter") != null) return false;
     if (args == .object) if (args.object.get("watch")) |w| if (w == .bool and !w.bool) return true;
@@ -522,6 +524,9 @@ test "新协议：慢的调用作为任务（同 Rust 版的用例，另加 zig 
         "{\"command\": \"check --all-targets\"}",
         "{\"command\": \"tsconfig.json\"}",
     }) |quick| try testing.expect(!runsAsTask("check", parse(a, quick)));
+    // 写了 background 听它的：带过滤的测试碰上冷编时调用的人自己说
+    try testing.expect(runsAsTask("check", parse(a, "{\"command\": \"build test-physics -Dtest-filter=摆动\", \"background\": true}")));
+    try testing.expect(!runsAsTask("check", parse(a, "{\"command\": \"build test-ui\", \"background\": false}")));
     try testing.expect(!pwsh(a, "git add -A; git commit -q -F - @'\n修好了\n\ncargo test 69 个都过\n'@"));
     try testing.expect(!pwsh(a, "$m = @\"\npnpm test 过了\n\"@\ngit commit -m $m"));
     try testing.expect(pwsh(a, "$m = @'\n说明\n'@; cargo test"));

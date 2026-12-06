@@ -21,8 +21,11 @@ pub const Args = struct {
     watch: bool = true,
     output: bool = false,
     timeout_s: u32 = 600,
+    /// 只给启动器看（见 protocol.runsAsTask）：这里不用
+    background: ?bool = null,
 
     pub const docs = .{
+        .background = "Run as a background task (the result arrives later as a notification): true for calls you expect to take long, such as a filtered test right after the compiler or build.zig changed (cold compile) or a slow simulation test. Default: only obviously slow ones (whole test suites, build-xxx / run-xxx, watch=false).",
         .lang = "\"rust\", \"ts\" or \"zig\". Default: inferred from the directory (Cargo.toml → rust, build.zig → zig, tsconfig.json → ts).",
         .path = "Directory to check (relative to the project root). Default: project root.",
         .command = "Rust: cargo subcommand and arguments, e.g. \"check\", \"clippy\", \"check --all-targets\", \"clippy -p foo\". Default \"check --all-targets\".\n" ++
