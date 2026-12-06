@@ -20,8 +20,10 @@ pub const File = struct {
         .tail = "Read the last N lines instead.",
     };
 
-    /// 一项可以只是路径字符串（读整个文件），也认行号后缀：`a.zig:120`（从第 120 行读）、`a.zig:120-180`（读这一段）——
-    /// 大家引用代码的习惯写法；Windows 的盘符（`C:`）后面不是数字，不会误认
+    /// 一项可以只是路径字符串（读整个文件），也认行号后缀：`a.zig:120`（这一行前后各 context_lines 行）、`a.zig:120-180`（读这一段）——
+    /// 大家引用代码的习惯写法；Windows 的盘符（`C:`）后面不是数字，不会误认。
+    /// `:行号` 原来是「从这行读到 max_lines」：编译报错的 24 个位置一次读，每个几百行、合起来超了结果上限（实际碰到）；
+    /// 引用一个行号要的是这一处的上下文
     pub fn jsonParseFromValue(a: Allocator, v: std.json.Value, options: std.json.ParseOptions) !File {
         if (v == .string) return fromPath(v.string);
         const Full = struct { path: []const u8, start: ?u32 = null, end: ?u32 = null, tail: ?u32 = null };
@@ -41,8 +43,11 @@ pub const File = struct {
             const end = number(range[d + 1 ..]) orelse return .{ .path = p };
             return .{ .path = head, .start = start, .end = end };
         }
-        return .{ .path = head, .start = start };
+        return .{ .path = head, .start = start -| context_lines, .end = start + context_lines };
     }
+
+    /// `路径:行号` 读这一行前后各多少行
+    pub const context_lines = 10;
 
     fn number(s: []const u8) ?u32 {
         if (s.len == 0) return null;
@@ -58,7 +63,7 @@ pub const Args = struct {
 
     pub const docs = .{
         .hints = "Show the language server's inlay hints inline as ⟨…⟩: inferred types and parameter names (TS/JS, Rust, Zig). The server starts in the background on first use, so the first read may come without hints.",
-        .files = "Files to read (1–50). Each can give a line range or tail; without them the whole file (up to max_lines). An item can also be just a path string, with an optional :line or :start-end suffix.",
+        .files = "Files to read (1–50). Each can give a line range or tail; without them the whole file (up to max_lines). An item can also be just a path string, with an optional :line suffix (that line with 10 lines of context on each side) or :start-end suffix.",
         .max_lines = "Max lines per file when no range is given (default 400).",
     };
     pub const aliases = .{.{ "paths", "files" }};
@@ -141,7 +146,9 @@ const testing = std.testing;
 
 test "read_many：路径字符串的行号后缀（盘符不误认）、片段、末尾几行、超出、找不到" {
     try testing.expectEqualDeep(File{ .path = "C:/x/a.zig", .start = 120, .end = 180 }, File.fromPath("C:/x/a.zig:120-180"));
-    try testing.expectEqualDeep(File{ .path = "C:/x/b.zig", .start = 7 }, File.fromPath("C:/x/b.zig:7"));
+    // 单个行号：前后各 10 行（开头不够的从第 1 行起，读的时候按 1 算）
+    try testing.expectEqualDeep(File{ .path = "C:/x/b.zig", .start = 60, .end = 80 }, File.fromPath("C:/x/b.zig:70"));
+    try testing.expectEqualDeep(File{ .path = "C:/x/b.zig", .start = 0, .end = 17 }, File.fromPath("C:/x/b.zig:7"));
     try testing.expectEqualStrings("C:/x/c.zig", File.fromPath("C:/x/c.zig").path);
     try testing.expectEqualStrings("d.zig:1-x", File.fromPath("d.zig:1-x").path);
 
