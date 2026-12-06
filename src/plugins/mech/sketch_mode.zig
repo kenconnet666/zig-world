@@ -47,9 +47,11 @@ pub const Input = struct {
     shift: bool = false,
     escape: bool = false,
     delete: bool = false,
+    /// 物理像素 / 逻辑像素：at、size 是物理像素，捕捉距离按逻辑像素乘上它
+    scale: f64 = 1,
 };
 
-/// 捕捉到点、选中实体的像素距离
+/// 捕捉到点、选中实体的像素距离（逻辑像素）
 const snap_px = 8;
 const pick_px = 6;
 /// 推断水平 / 竖直的角度（弧度）
@@ -180,7 +182,7 @@ pub const Editor = struct {
     /// 像素 px 附近的实体：点优先（snap_px 以内），其次线、圆、圆弧（pick_px 以内），取最近的
     fn hit(e: *const Editor, in: Input, px: [2]f64, skip_point: ?u32) ?Entity {
         var best: ?Entity = null;
-        var best_d: f64 = snap_px;
+        var best_d: f64 = snap_px * in.scale;
         for (e.points.items, 0..) |p, i| {
             if (skip_point == @as(u32, @intCast(i))) continue;
             const s = e.toScreen(in, p) orelse continue;
@@ -191,7 +193,7 @@ pub const Editor = struct {
             }
         }
         if (best != null) return best;
-        best_d = pick_px;
+        best_d = pick_px * in.scale;
         for (e.lines.items, 0..) |l, i| {
             const a = e.toScreen(in, e.points.items[l[0]]) orelse continue;
             const b = e.toScreen(in, e.points.items[l[1]]) orelse continue;

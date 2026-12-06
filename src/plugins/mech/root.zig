@@ -19,6 +19,7 @@ pub const sketch_mode = @import("sketch_mode.zig");
 pub const playback = @import("playback.zig");
 pub const gltf = @import("gltf.zig");
 pub const mjcf = @import("mjcf.zig");
+pub const mate = @import("mate.zig");
 const View3d = view3d.View3d;
 
 pub const name = "mech";
@@ -419,11 +420,13 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     };
     // 装配：时间轴和当前时刻各零件的姿态（草图模式里看体本身）
     d.view.instances = null;
+    d.view.alarm = &.{};
     if (d.sketch == null) if (study) |s| if (s.frames.len > 0) {
         playback.bar(g, &d.playback, s, if (parsed.assembly) |*asm_doc| asm_doc else null);
         const bounds = g.core.arena().alloc([2][3]f64, d.current.?.built.?.bodies.items.len) catch @panic("OOM");
         for (bounds, d.current.?.built.?.bodies.items) |*bb, b| bb.* = b.bounds;
         if (d.playback.shown(s)) |shown| d.view.instances = playback.instances(g.core.arena(), s, shown, d.playback.explode, bounds);
+        d.view.alarm = playback.alarm(g.core.arena(), &d.playback);
         const ground = if (parsed.assembly) |x| x.study.ground orelse 0 else 0;
         overlays.appendSlice(g.core.arena(), playback.balanceLines(g.core.arena(), s, d.playback.t, ground)) catch {};
         // 选中的零件：画它的轨迹
@@ -433,7 +436,10 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     };
     // 工具接管左键：草图模式、点棱倒圆角 / 倒角（只在看零件本身时：装配里各零件挤到了别处）
     const edge_tool = if (d.sketch == null and d.view.instances == null) d.panels.edge_tool else null;
-    d.view.tool = d.sketch != null or edge_tool != null;
+    // 配合工具：只在装配好的样子上用；悬停推断的配合坐标系和已点的第一个画在上面（上一帧指针的结果）
+    const mate_tool: ?*mate.Tool = if (d.sketch == null and d.view.instances != null) (if (d.panels.mate) |*t| t else null) else null;
+    if (mate_tool) |t| overlays.appendSlice(g.core.arena(), mate.overlay(g.core.arena(), t, d.view.instances.?, mateScale(d))) catch {};
+    d.view.tool = d.sketch != null or edge_tool != null or mate_tool != null;
     {
         const row = g.flex(.{ .layout = .{ .direction = .row, .grow = .on, .min_height = .none, .min_width = .none } });
         defer row.end();
@@ -448,7 +454,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         const labels: []const view3d.Label = if (d.sketch) |*e| e.dimensionLabels(g.core.arena()) catch &.{} else &.{};
         const view_id = std.hash.Wyhash.hash(0x6D65_6368, doc.path);
         const ptr = d.view.draw(g, self.render, view_id, d.bodies.items, overlays.items, labels);
-        if (d.sketch == null and d.playback.drag.on) if (study) |s| if (parsed.assembly) |*asm_doc| {
+        if (d.sketch == null and mate_tool == null and d.playback.drag.on) if (study) |s| if (parsed.assembly) |*asm_doc| {
             dragMechanism(self, g, d, view_id, ptr, asm_doc, s, built.?);
         };
         {
@@ -466,6 +472,18 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         if (edge_tool) |t| if (ptr.clicked and op == null) if (built) |b| {
             op = edgeClick(self, g, d, view_id, ptr, parsed, b, t);
         };
+        if (mate_tool) |t| if (built) |b| if (parsed.assembly) |*asm_doc| {
+            const before = t.hover;
+            // Esc 只在点了第一个之后要（重选），否则让给别的
+            const esc = t.first != null and g.core.takeEscape(std.hash.Wyhash.hash(0x3A7E, doc.path));
+            const ray: ?mate.Ray = if (ptr.at) |at| blk: {
+                const r = d.view.camera.ray(at, ptr.size);
+                break :blk .{ .origin = r.origin, .dir = r.dir };
+            } else null;
+            if (t.pointer(g.core.arena(), b, asm_doc, d.view.instances.?, ray, ptr.clicked and op == null, esc, mateScale(d))) |next| op = .{ .set_assembly = next };
+            // 推断的变了：再画一帧把标记换过去
+            if (!std.meta.eql(before, t.hover)) g.core.wakeAt(0);
+        };
         // 草图模式：视口的左键交给草图编辑器；Esc（没有更上层的浮层要它时）、Delete（焦点不在输入框里时）
         if (d.sketch) |*e| {
             const esc = g.core.takeEscape(std.hash.Wyhash.hash(0x5E7C, doc.path));
@@ -481,6 +499,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
                 .shift = ptr.shift,
                 .escape = esc,
                 .delete = del,
+                .scale = d.view.px_scale,
             }) catch false;
             if (captured) d.view.captured = true;
         }
@@ -540,7 +559,7 @@ fn dragMechanism(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.P
         ms.* = .{ .positions = b.positions.items, .triangles = b.triangles.items };
     }
     const ray = d.view.camera.ray(at, ptr.size);
-    drag.move(gpa, asm_doc, names, meshes, shown, ray.origin, ray.dir) catch |err| {
+    drag.move(gpa, asm_doc, s, names, meshes, shown, ray.origin, ray.dir) catch |err| {
         std.log.warn("mech: drag: {t}", .{err});
         drag.grab = null;
     };
@@ -588,6 +607,13 @@ fn edgeClick(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.Point
     }
     d.panels.selection = .{ .body = bi };
     return .{ .set_body = .{ .index = bi, .body = body } };
+}
+
+/// 配合工具用的像素尺度：透视时一个逻辑像素的世界长度和到眼睛的距离成正比（worldPerPixel 是目标点处的）
+fn mateScale(d: *const Doc) mate.Scale {
+    const wpp = d.view.worldPerPixel();
+    if (d.view.camera.ortho) return .{ .constant = wpp };
+    return .{ .eye = d.view.camera.eye(), .per_distance = wpp / @max(d.view.camera.distance, 1e-9) };
 }
 
 /// 建模的问题（右栏顶上的红框）
@@ -688,6 +714,7 @@ test {
     _ = playback;
     _ = gltf;
     _ = mjcf;
+    _ = mate;
     _ = &exportGltf;
     _ = &exportMjcf;
     _ = &exportStep;

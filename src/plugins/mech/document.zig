@@ -943,6 +943,8 @@ pub const BuiltBody = struct {
     tags: std.ArrayList(u32) = .empty,
     /// 边线（两两一段）
     edges: std.ArrayList([3]f32) = .empty,
+    /// 棱：两侧面不光滑相接的边（画出来的那些；圆柱的接缝、分成两片的孔壁中间的边不在里面）。配合推断只用它们
+    sharp: std.ArrayList(topo.EdgeId) = .empty,
     bounds: [2][3]f64 = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) },
 
     fn deinit(b: *BuiltBody, gpa: Allocator) void {
@@ -953,6 +955,13 @@ pub const BuiltBody = struct {
         b.triangles.deinit(gpa);
         b.tags.deinit(gpa);
         b.edges.deinit(gpa);
+        b.sharp.deinit(gpa);
+    }
+
+    /// e 是不是棱（见 sharp）
+    pub fn isSharp(b: *const BuiltBody, e: topo.EdgeId) bool {
+        for (b.sharp.items) |x| if (x.eql(e)) return true;
+        return false;
     }
 };
 
@@ -1124,6 +1133,7 @@ fn tessellate(m: *Model, b: *BuiltBody, tol: f64) !void {
     var sharp = try cad.mesh.tessellate.featureEdges(m, b.faces.items, &sm, &cache, std.math.degreesToRadians(1.0));
     defer sharp.deinit(gpa);
     for (sharp.items) |e| {
+        try b.sharp.append(gpa, e.id);
         const poly = try cache.polyline(e);
         for (0..poly.len -| 1) |k| {
             const a = poly[k];
@@ -1652,8 +1662,8 @@ test "机械文档：扫掠——圆截面沿「直线 + 圆弧 + 直线」和�
     }
 }
 
-test "机械文档：示例 enclosure——四条竖棱 R6 的盒子掘空开顶面，体积对得上，内腔的面叫 hollow.*；开口面的名字写错报 FaceNotFound" {
-    // 名字里的「掘空」见 cad.ops.hollow
+test "机械文档：示例 enclosure——四条竖棱 R6 的盒子掏空开顶面，体积对得上，内腔的面叫 hollow.*；开口面的名字写错报 FaceNotFound" {
+    // 掏空见 cad.ops.hollow
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();

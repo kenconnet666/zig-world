@@ -12,6 +12,7 @@ const Shape = document.Shape;
 const Body = document.Body;
 
 const ap = @import("assembly_panel.zig");
+const mate = @import("mate.zig");
 
 pub const Selection = union(enum) { none, parameters, sketch: usize, body: usize, assembly: ap.Item };
 
@@ -29,6 +30,8 @@ pub const Panels = struct {
     /// 点棱的工具和它的半径 / 距离（调用方在视口里处理点击）
     edge_tool: ?EdgeTool = null,
     edge_size: f64 = 2,
+    /// 视口里加配合的工具（开着时悬停推断配合坐标系、先后点两个零件加关节；调用方在视口里处理）
+    mate: ?mate.Tool = null,
     /// 点了「编辑草图」：调用方取走、进草图模式
     edit_sketch: ?usize = null,
     /// 撤销 / 重做：调用方画工具栏前设 can_*，工具栏的按钮设 *_requested、调用方取走
@@ -171,7 +174,10 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         if (on) o.variant = .soft;
         const r = g.button(t[0], o);
         g.tooltip(r, t[3], .{});
-        if (r.clicked) p.edge_tool = if (on) null else t[1];
+        if (r.clicked) {
+            p.edge_tool = if (on) null else t[1];
+            p.mate = null;
+        }
     }
     if (p.edge_tool) |t| if (t != .open_face) {
         _ = g.numberField(if (t == .fillet) "圆角半径" else "倒角距离", &p.edge_size, .{ .size = .sm, .step = 0.5, .min = 0.01, .unit = " mm", .raw = .{ .width_px = 120 } });
@@ -204,7 +210,37 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
     }
     g.separator(.{ .orientation = .vertical });
     if (ap.menu(g, in.doc, if (p.selection == .body) p.selection.body else null)) |x| op = x;
+    mateButton(g, p, in);
     return op;
+}
+
+/// 「配合」开关和关节种类（装配里有两个以上零件、算例算出了姿态时才能用：要在装配好的样子上点）
+fn mateButton(g: *kit.Gui, p: *Panels, in: Input) void {
+    const parts = if (in.doc.assembly) |d| d.parts.len else 0;
+    const ready = parts >= 2 and in.study != null;
+    if (!ready) p.mate = null;
+    var o = sm;
+    o.icon = &kit.lucide.link;
+    o.disabled = !ready;
+    if (p.mate != null) o.variant = .soft;
+    const r = g.button("配合", o);
+    g.tooltip(r, if (!ready) "装配里先放两个以上的零件" else "开着时指针停在零件上推断配合坐标系（角点、棱中点、圆心、面中心、回转轴），先后点两个零件就按右边的种类连一个关节；Esc 重选第一个", .{});
+    if (r.clicked) {
+        p.mate = if (p.mate == null) .{} else null;
+        p.edge_tool = null;
+    }
+    const t = if (p.mate) |*x| x else return;
+    var ko = sm;
+    ko.icon_end = &kit.lucide.chevron_down;
+    const k = g.button(document.assembly.kindName(t.kind), ko);
+    g.tooltip(k, "新关节的种类", .{});
+    if (g.menu(k, .{})) |m| {
+        defer m.end();
+        for (std.enums.values(@TypeOf(t.kind))) |kind| {
+            if (m.item(document.assembly.kindName(kind), .{})) t.kind = kind;
+        }
+    }
+    _ = g.text(if (t.first == null) "点第一个零件" else "点第二个零件（Esc 重选）", .{ .size = .sm, .tone = .muted });
 }
 
 /// 特征树的一个节点

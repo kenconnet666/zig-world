@@ -278,7 +278,7 @@ const Ctx = struct {
         const f = c.faces[fi];
         const srf = c.m.surface(f);
         // 没有提示时从这个面的样点里离 x 最近的那个起步（不带提示要先在 50 × 50 的网格上预搜，倒圆角面求值贵：
-        // 四条圆角的盒子掘空原来 7 秒。拿上次搜到的参数当种子不行：远处起步的牛顿法收敛不了，反复退到粗搜，跑了半小时没停）
+        // 四条圆角的盒子掏空原来 7 秒。拿上次搜到的参数当种子不行：远处起步的牛顿法收敛不了，反复退到粗搜，跑了半小时没停）
         const uv = nearestParam(srf, x, hint.* orelse c.samples.nearest(c.m, c.faces, fi, x)) orelse return null;
         hint.* = uv;
         const n0 = safeNormal(srf, uv);

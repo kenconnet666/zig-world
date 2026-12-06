@@ -826,81 +826,136 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
 
 /// 重叠体积不到较小那个零件体积的这个比例的算贴着（接触）、不报：网格的弦和曲面有偏差，贴着转的齿面（内齿圈的齿面
 /// 朝行星轮是凹的，弦会鼓进对方）会有十万分之几的假重叠（行星示例：0.0225 mm³ 对零件 9700 mm³）
-const contact_ratio = 1e-5;
+pub const contact_ratio = 1e-5;
 
 /// 每对零件最多算几帧的重叠体积（见 interference）
 const volume_samples = 8;
 
-/// 干涉检查：每帧先用零件网格的包围盒（体坐标的八个角变换过去）筛，重叠的再用两个体的 BVH 按相对变换查有没有相交的三角形
-/// （cad.mesh.analyze.intersects）；有关节直接连着的两个零件跳过（关节处本来就贴着），
+/// 干涉的查法（算例每帧、视口里拖机构时每步都用）：各体的网格（f64、体坐标）和 BVH 建一次，某个姿态下先用零件网格的包围盒
+/// （体坐标的八个角变换过去）筛，重叠的再用两个体的 BVH 按相对变换查有没有相交的三角形（cad.mesh.analyze.intersects）；
+/// 有关节直接连着的两个零件跳过（关节处本来就贴着）。只答「表面相交了没有」，重叠体积另算（overlapVolume）。
+/// 网格拷一份：拖机构时它活得比一次建模的结果久也不怕
+pub const ClashCheck = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    part_body: []const usize,
+    /// 有关节连着的对（np × np）
+    linked: []bool,
+    /// 各零件网格在体坐标里的包围盒、当前姿态下的世界包围盒
+    local: [][2][3]f64,
+    world: [][2][3]f64,
+    body_mesh: []math.TriMesh,
+    body_bvh: []cad.mesh.analyze.Bvh,
+
+    pub fn init(gpa: Allocator, d: *const Assembly, meshes: []const Mesh, part_body: []const usize) !ClashCheck {
+        var c: ClashCheck = .{ .gpa = gpa, .arena = .init(gpa), .part_body = &.{}, .linked = &.{}, .local = &.{}, .world = &.{}, .body_mesh = &.{}, .body_bvh = &.{} };
+        errdefer c.deinit();
+        const a = c.arena.allocator();
+        const np = part_body.len;
+        c.part_body = try a.dupe(usize, part_body);
+        c.linked = try a.alloc(bool, np * np);
+        @memset(c.linked, false);
+        for (d.joints) |j| {
+            const bi = findName(Part, d.parts, j.b) orelse continue;
+            const ai = if (j.a) |n| findName(Part, d.parts, n) orelse continue else continue;
+            if (ai >= np or bi >= np) continue;
+            c.linked[ai * np + bi] = true;
+            c.linked[bi * np + ai] = true;
+        }
+        c.local = try a.alloc([2][3]f64, np);
+        c.world = try a.alloc([2][3]f64, np);
+        for (c.local, part_body) |*bx, body| {
+            bx.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
+            for (meshes[body].positions) |p| for (0..3) |k| {
+                bx[0][k] = @min(bx[0][k], p[k]);
+                bx[1][k] = @max(bx[1][k], p[k]);
+            };
+        }
+        c.body_mesh = try a.alloc(math.TriMesh, meshes.len);
+        c.body_bvh = try a.alloc(cad.mesh.analyze.Bvh, meshes.len);
+        @memset(c.body_bvh, .{});
+        for (meshes, c.body_mesh, c.body_bvh) |src, *dst, *bvh| {
+            const vs = try a.alloc([3]f64, src.positions.len);
+            for (vs, src.positions) |*v, p| v.* = .{ p[0], p[1], p[2] };
+            dst.* = .{ .vertices = vs, .triangles = try a.dupe([3]u32, src.triangles) };
+            bvh.* = try cad.mesh.analyze.Bvh.build(gpa, dst.*);
+        }
+        return c;
+    }
+
+    pub fn deinit(c: *ClashCheck) void {
+        for (c.body_bvh) |*b| b.deinit(c.gpa);
+        c.arena.deinit();
+    }
+
+    /// 姿态 p 下表面相交的零件对（i < k），追加到 out（gpa）
+    pub fn touching(c: *ClashCheck, p: Pose, out: *std.ArrayList([2]usize)) !void {
+        const np = c.part_body.len;
+        if (p.positions.len != np) return;
+        for (c.world, c.local, 0..) |*w, bx, i| {
+            w.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
+            for (0..8) |corner| {
+                const q: Vec3 = .{ bx[corner & 1][0], bx[(corner >> 1) & 1][1], bx[(corner >> 2) & 1][2] };
+                const x: [3]f64 = @as(Vec3, p.positions[i]) + pose.rotate(p.rotations[i], q);
+                for (0..3) |k| {
+                    w[0][k] = @min(w[0][k], x[k]);
+                    w[1][k] = @max(w[1][k], x[k]);
+                }
+            }
+        }
+        for (0..np) |i| for (i + 1..np) |k| {
+            if (c.linked[i * np + k]) continue;
+            const wi = c.world[i];
+            const wk = c.world[k];
+            if (wi[1][0] < wk[0][0] or wk[1][0] < wi[0][0] or wi[1][1] < wk[0][1] or wk[1][1] < wi[0][1] or wi[1][2] < wk[0][2] or wk[1][2] < wi[0][2]) continue;
+            // k 的体坐标 → i 的体坐标
+            const qi_inv = pose.conj(p.rotations[i]);
+            const q = pose.mul(qi_inv, p.rotations[k]);
+            const rel: math.Mat3x4d = .{ .cols = .{ pose.rotate(q, .{ 1, 0, 0 }), pose.rotate(q, .{ 0, 1, 0 }), pose.rotate(q, .{ 0, 0, 1 }), pose.rotate(qi_inv, @as(Vec3, p.positions[k]) - @as(Vec3, p.positions[i])) } };
+            const bi = c.part_body[i];
+            const bk = c.part_body[k];
+            if (try cad.mesh.analyze.intersects(c.gpa, c.body_mesh[bi], &c.body_bvh[bi], c.body_mesh[bk], &c.body_bvh[bk], rel)) try out.append(c.gpa, .{ i, k });
+        };
+    }
+
+    /// 姿态 p 下零件 i、k 重叠部分的体积（mm³，overlapVolume）；网格不封闭、求不了时 null
+    pub fn overlap(c: *ClashCheck, p: Pose, i: usize, k: usize) !?f64 {
+        var meshes: [2]math.TriMesh = undefined;
+        var bufs: [2][][3]f64 = .{ &.{}, &.{} };
+        defer for (bufs) |b| c.gpa.free(b);
+        for ([2]usize{ i, k }, &meshes, &bufs) |pi, *m, *buf| {
+            const src = c.body_mesh[c.part_body[pi]];
+            buf.* = try c.gpa.alloc([3]f64, src.vertices.len);
+            for (buf.*, src.vertices) |*o, v| o.* = @as(Vec3, p.positions[pi]) + pose.rotate(p.rotations[pi], v);
+            m.* = .{ .vertices = buf.*, .triangles = src.triangles };
+        }
+        return overlapVolume(c.gpa, meshes[0], meshes[1]);
+    }
+
+};
+
+/// 干涉检查：每帧按 ClashCheck 查哪些零件表面相交，
 /// 每对记第一次碰上的时刻（表面相交才算碰上；一开始就整个包在另一个里面的不报）和之后重叠最多的体积，只是贴着的不报。
 /// 体积用 csg 求交，贵（行星示例一帧一对几十毫秒）：只在表面相交的帧算，每对最多抽 volume_samples 帧（第一次碰上那帧必算，
 /// 之后隔 frames.len / volume_samples 帧算一次），所以最大体积和它的时刻是抽样的近似
 fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []const Mesh, part_body: []const usize, frames: []const Frame, out: *Result) !void {
     const np = part_body.len;
     if (np < 2 or frames.len == 0) return;
-    // 有关节连着的对
-    const linked = try a.alloc(bool, np * np);
-    @memset(linked, false);
-    for (d.joints) |j| {
-        const bi = findName(Part, d.parts, j.b) orelse continue;
-        const ai = if (j.a) |n| findName(Part, d.parts, n) orelse continue else continue;
-        linked[ai * np + bi] = true;
-        linked[bi * np + ai] = true;
-    }
-    // 各体网格在体坐标里的包围盒
-    const local = try a.alloc([2][3]f64, np);
-    for (local, part_body) |*bx, body| {
-        bx.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
-        for (meshes[body].positions) |p| for (0..3) |k| {
-            bx[0][k] = @min(bx[0][k], p[k]);
-            bx[1][k] = @max(bx[1][k], p[k]);
-        };
-    }
-    // 各体的网格（f64，体坐标）和它的 BVH：建一次，每帧每对用相对变换查（原来每帧把两个网格都变换到世界、全量扫描修剪，
-    // 行星示例 200 帧调试构建 120 秒）
-    const body_mesh = try a.alloc(math.TriMesh, meshes.len);
-    const body_bvh = try a.alloc(cad.mesh.analyze.Bvh, meshes.len);
-    @memset(body_bvh, .{});
-    defer for (body_bvh) |*b| b.deinit(gpa);
-    for (meshes, body_mesh, body_bvh) |src, *dst, *bvh| {
-        const vs = try a.alloc([3]f64, src.positions.len);
-        for (vs, src.positions) |*v, p| v.* = .{ p[0], p[1], p[2] };
-        dst.* = .{ .vertices = vs, .triangles = src.triangles };
-        bvh.* = try cad.mesh.analyze.Bvh.build(gpa, dst.*);
-    }
+    var check = try ClashCheck.init(gpa, d, meshes, part_body);
+    defer check.deinit();
     // 每对零件在 list 里的下标（还没碰上时 null）
     const clash_of = try a.alloc(?u32, np * np);
     @memset(clash_of, null);
     var list: std.ArrayList(Clash) = .empty;
-    const world = try a.alloc([2][3]f64, np);
-    var bufs: [2]std.ArrayList([3]f64) = .{ .empty, .empty };
-    defer for (&bufs) |*b| b.deinit(gpa);
+    var pairs: std.ArrayList([2]usize) = .empty;
+    defer pairs.deinit(gpa);
     const stride = @max(1, frames.len / volume_samples);
     for (frames, 0..) |*f, fi| {
-        for (world, local, 0..) |*w, bx, i| {
-            w.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
-            for (0..8) |c| {
-                const corner: Vec3 = .{ bx[c & 1][0], bx[(c >> 1) & 1][1], bx[(c >> 2) & 1][2] };
-                const p: [3]f64 = @as(Vec3, f.positions[i]) + pose.rotate(f.rotations[i], corner);
-                for (0..3) |k| {
-                    w[0][k] = @min(w[0][k], p[k]);
-                    w[1][k] = @max(w[1][k], p[k]);
-                }
-            }
-        }
-        for (0..np) |i| for (i + 1..np) |k| {
-            if (linked[i * np + k]) continue;
-            const wi = world[i];
-            const wk = world[k];
-            if (wi[1][0] < wk[0][0] or wk[1][0] < wi[0][0] or wi[1][1] < wk[0][1] or wk[1][1] < wi[0][1] or wi[1][2] < wk[0][2] or wk[1][2] < wi[0][2]) continue;
-            // k 的体坐标 → i 的体坐标
-            const qi_inv = pose.conj(f.rotations[i]);
-            const q = pose.mul(qi_inv, f.rotations[k]);
-            const rel: math.Mat3x4d = .{ .cols = .{ pose.rotate(q, .{ 1, 0, 0 }), pose.rotate(q, .{ 0, 1, 0 }), pose.rotate(q, .{ 0, 0, 1 }), pose.rotate(qi_inv, @as(Vec3, f.positions[k]) - @as(Vec3, f.positions[i])) } };
-            const bi = part_body[i];
-            const bk = part_body[k];
-            if (!try cad.mesh.analyze.intersects(gpa, body_mesh[bi], &body_bvh[bi], body_mesh[bk], &body_bvh[bk], rel)) continue;
+        pairs.clearRetainingCapacity();
+        try check.touching(f.placement(), &pairs);
+        for (pairs.items) |pr| {
+            const i = pr[0];
+            const k = pr[1];
             const ci: u32 = clash_of[i * np + k] orelse blk: {
                 try list.append(a, .{ .a = i, .b = k, .t = f.t, .worst_t = f.t });
                 clash_of[i * np + k] = @intCast(list.items.len - 1);
@@ -908,19 +963,12 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
             };
             const c = &list.items[ci];
             if (c.t != f.t and fi % stride != 0) continue;
-            // 碰上了：两个网格变换到世界算重叠体积
-            for ([2]usize{ i, k }, &bufs) |pi, *buf| {
-                buf.clearRetainingCapacity();
-                for (meshes[part_body[pi]].positions) |p| try buf.append(gpa, @as(Vec3, f.positions[pi]) + pose.rotate(f.rotations[pi], .{ p[0], p[1], p[2] }));
-            }
-            const ma: math.TriMesh = .{ .vertices = bufs[0].items, .triangles = meshes[part_body[i]].triangles };
-            const mk: math.TriMesh = .{ .vertices = bufs[1].items, .triangles = meshes[part_body[k]].triangles };
-            // 记抽到的帧里最大的体积
-            if (try overlapVolume(gpa, ma, mk)) |v| if (c.volume == null or v > c.volume.?) {
+            // 碰上了：记抽到的帧里最大的重叠体积
+            if (try check.overlap(f.placement(), i, k)) |v| if (c.volume == null or v > c.volume.?) {
                 c.volume = v;
                 c.worst_t = f.t;
             };
-        };
+        }
     }
     // 只是贴着的去掉（体积求不出来的留着：宁可多报）
     var kept: usize = 0;

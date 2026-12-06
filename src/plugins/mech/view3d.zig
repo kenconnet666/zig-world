@@ -33,6 +33,7 @@ pub const Instance = struct { body: u32, transform: [16]f32 };
 /// 高亮哪些：选中的体颜色往高亮色混一些、棱线画成高亮色（不动渲染接口：选中的面是单独的高亮）
 pub const Highlight = union(enum) { none, body: u32, instance: u32 };
 const highlight_rgb: [3]f32 = .{ 0.95, 0.55, 0.12 };
+const alarm_rgb: [3]f32 = .{ 0.95, 0.18, 0.15 };
 
 fn apply(t: [16]f32, p: [3]f32) [3]f32 {
     return .{
@@ -59,6 +60,8 @@ pub const View3d = struct {
     camera: render.Camera = .{},
     /// 上一帧视口的物理像素尺寸
     size: [2]u32 = .{ 0, 0 },
+    /// 物理像素 / 逻辑像素（显示缩放，每帧从界面取）：标记大小、捕捉距离按逻辑像素定，高分屏上不变小
+    px_scale: f64 = 1,
     /// 显卡上的网格（下标对应 bodies）和上传时的代数
     meshes: std.ArrayList(render.MeshId) = .empty,
     generation: u32 = 0,
@@ -79,6 +82,8 @@ pub const View3d = struct {
     instances: ?[]const Instance = null,
     /// 每帧由调用方设：高亮的体（特征树里选中的）——某个体的所有实例，或某一个实例（装配里选中的零件）
     highlight: Highlight = .none,
+    /// 每帧由调用方设：标红的实例（拖机构时干涉着的零件），压过高亮
+    alarm: []const u32 = &.{},
 
     pub fn deinit(v: *View3d, gpa: Allocator, svc: ?render.Service) void {
         v.releaseMeshes(svc);
@@ -183,7 +188,10 @@ pub const View3d = struct {
                     .instance => |ii| ii == i,
                 };
                 var rgb = b.color;
-                if (lit) for (&rgb, highlight_rgb) |*c, h| {
+                const alarmed = std.mem.findScalar(u32, v.alarm, @intCast(i)) != null;
+                if (alarmed) {
+                    for (&rgb, alarm_rgb) |*c, h| c.* = c.* * 0.25 + h * 0.75;
+                } else if (lit) for (&rgb, highlight_rgb) |*c, h| {
                     c.* = c.* * 0.55 + h * 0.45;
                 };
                 it.* = .{ .mesh = v.meshes.items[inst.body], .transform = inst.transform, .id = @intCast(i + 1), .color = linear(rgb), .highlight = if (sel) |x| x.face else render.scene.no_tag };
@@ -193,7 +201,7 @@ pub const View3d = struct {
                     for (out, b.edges) |*o, p| o.* = apply(inst.transform, p);
                     break :blk out;
                 };
-                l.* = .{ .points = pts, .color = if (lit) linear(highlight_rgb) else .{ 0.02, 0.02, 0.03, 1 } };
+                l.* = .{ .points = pts, .color = if (alarmed) linear(alarm_rgb) else if (lit) linear(highlight_rgb) else .{ 0.02, 0.02, 0.03, 1 } };
             }
             const sc: render.Scene = .{
                 .camera = v.camera.matrices(aspect),
@@ -221,6 +229,7 @@ pub const View3d = struct {
         }
         stack.end();
         v.size = vp.size;
+        v.px_scale = g.core.media.scale;
         const in = g.input();
         var ptr: Pointer = .{
             .at = if (vp.pointer) |p| .{ p[0], p[1] } else null,
@@ -250,9 +259,10 @@ pub const View3d = struct {
         return ptr;
     }
 
-    /// 视口里一个像素对应的世界长度（目标点处）：画固定像素大小的标记、按像素定捕捉距离
+    /// 视口里一个逻辑像素对应的世界长度（目标点处）：画固定像素大小的标记、按像素定捕捉距离。
+    /// 按逻辑像素：200% 缩放下按物理像素算的标记和捕捉距离只有一半大（配合工具的标记实际碰到）
     pub fn worldPerPixel(v: *const View3d) f64 {
-        return 2 * v.camera.distance * @tan(@as(f64, v.camera.fov_y) / 2) / @max(@as(f64, @floatFromInt(v.size[1])), 1);
+        return v.px_scale * 2 * v.camera.distance * @tan(@as(f64, v.camera.fov_y) / 2) / @max(@as(f64, @floatFromInt(v.size[1])), 1);
     }
 };
 
