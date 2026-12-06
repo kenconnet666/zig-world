@@ -16,6 +16,7 @@ const nl = @import("core").math.solve;
 const pose = @import("pose.zig");
 const joint = @import("joint.zig");
 const target = @import("target.zig");
+const priority = @import("priority.zig");
 const Vec3 = pose.Vec3;
 const Quat = pose.Quat;
 const D = pose.D;
@@ -189,7 +190,7 @@ pub const System = struct {
     }
 
     /// 把一行对偶数的梯度散到雅可比的列上（关节的 a 在变量 0..6、b 在 6..12）
-    fn scatter(jac: *nl.Matrix, row: usize, g: [12]f64, j: joint.Joint, k: f64) void {
+    pub fn scatter(jac: *nl.Matrix, row: usize, g: [12]f64, j: joint.Joint, k: f64) void {
         if (j.a) |a| for (0..6) |c| {
             jac.ptr(row, 6 * a + c).* += k * g[c];
         };
@@ -291,7 +292,7 @@ pub const System = struct {
     }
 
     /// 系统的特征长度：各刚体质心离它们平均位置的均方根（至少 1）
-    fn lengthScale(s: *const System) f64 {
+    pub fn lengthScale(s: *const System) f64 {
         const n = s.bodies.items.len;
         if (n < 2) return 1;
         var c: Vec3 = .{ 0, 0, 0 };
@@ -303,7 +304,7 @@ pub const System = struct {
     }
 
     /// 每行残差的权：角度类的行（关节的方向行、姿态目标的转动行、转角驱动、齿轮关系）乘特征长度 l，都换成长度
-    fn rowWeights(s: *const System, l: f64, out: []f64) void {
+    pub fn rowWeights(s: *const System, l: f64, out: []f64) void {
         var row: usize = 0;
         for (s.joints.items) |j| for (0..j.kind.rows()) |k| {
             out[row] = if (joint.angularRow(j.kind, k)) l else 1;
@@ -328,6 +329,8 @@ pub const System = struct {
     /// 几十毫米线性化误差「比 0.6 弧度大」，回溯把它打回去、再也走不动（M7 机甲的肘在 t = 0 要转 35°：实际碰到）。
     /// 行缩放不改牛顿步和最小范数步，只让回溯和收敛判据的单位一致；返回的 residual 是没加权的
     pub fn assemble(s: *System, t: f64) !Status {
+        // 有次要的目标、或有目标又有限位：按优先级和限位解（priority.zig）
+        if (priority.needed(s)) return priority.assemble(s, t);
         const gpa = s.gpa;
         const m = s.rowCount();
         const n = s.dofs();

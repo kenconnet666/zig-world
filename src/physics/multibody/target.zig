@@ -75,6 +75,8 @@ pub const Target = struct {
     /// point：点到轨迹的位置（3 行）；pose：坐标系到轨迹的位置和转动（6 行）
     kind: enum { point, pose } = .point,
     path: Path,
+    /// 优先级：0 和关节一起必须满足（够不着时和其它 0 级的一起最小二乘）；数越大越次要，只在更重要的行的零空间里尽量满足（priority.zig）
+    priority: u8 = 0,
 
     pub fn rows(t: Target) usize {
         return if (t.kind == .point) 3 else 6;

@@ -3133,6 +3133,17 @@
           },
           "description": "关键帧 [t, x, y, z]（秒、世界坐标 mm）",
           "default": []
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "优先级：0 和关节一起必须满足；数越大越次要，够不着时只尽量近、不把更重要的目标拽偏。有目标时作用器的上下限、摆动-扭转限位在运动学里也起作用",
+          "default": 0
         }
       },
       "required": [

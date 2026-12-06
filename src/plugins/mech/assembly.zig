@@ -196,9 +196,11 @@ pub const TargetDoc = struct {
     kind: enum { point, pose } = .point,
     /// 关键帧 [t（s）, x, y, z（世界坐标 mm）]
     keys: []const [4]f64 = &.{},
+    /// 优先级：0 和关节一起必须满足；数越大越次要，够不着时只尽量近、不拽偏更重要的（multibody.priority）
+    priority: u8 = 0,
 
-    pub const docs = .{ .part = "哪个零件", .point = "零件上的点（体坐标 mm）", .kind = "point 只管位置，pose 连朝向一起", .keys = "关键帧 [t, x, y, z]（秒、世界坐标 mm）" };
-    pub const property = .{ .part = .{ .label = "零件" }, .point = .{ .label = "点" }, .kind = .{ .label = "种类", .labels = .{ .point = "位置", .pose = "位置和朝向" } }, .keys = .{ .label = "关键帧" } };
+    pub const docs = .{ .part = "哪个零件", .point = "零件上的点（体坐标 mm）", .kind = "point 只管位置，pose 连朝向一起", .keys = "关键帧 [t, x, y, z]（秒、世界坐标 mm）", .priority = "优先级：0 和关节一起必须满足；数越大越次要，够不着时只尽量近、不把更重要的目标拽偏。有目标时作用器的上下限、摆动-扭转限位在运动学里也起作用" };
+    pub const property = .{ .part = .{ .label = "零件" }, .point = .{ .label = "点" }, .kind = .{ .label = "种类", .labels = .{ .point = "位置", .pose = "位置和朝向" } }, .keys = .{ .label = "关键帧" }, .priority = .{ .label = "优先级" } };
 };
 
 /// 步态：按步长、抬脚高度、周期生成骨盆和各脚的目标（physics.multibody.gait），起点是装配好的位置
@@ -684,7 +686,7 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         const b = s.bodies.items[pi];
         const keys = try a.alloc(mb.target.Key, td.keys.len);
         for (keys, td.keys) |*k, x| k.* = .{ .t = x[0], .p = .{ x[1], x[2], x[3] }, .q = b.q };
-        try s.targets.append(gpa, .{ .name = td.part, .body = @intCast(pi), .frame = .{ .origin = @as(Vec3, td.point) - infos[pi].com }, .kind = if (td.kind == .point) .point else .pose, .path = .{ .keys = keys } });
+        try s.targets.append(gpa, .{ .name = td.part, .body = @intCast(pi), .frame = .{ .origin = @as(Vec3, td.point) - infos[pi].com }, .kind = if (td.kind == .point) .point else .pose, .path = .{ .keys = keys }, .priority = td.priority });
     }
     if (d.gait) |gd| {
         const world = struct {
