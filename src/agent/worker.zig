@@ -97,8 +97,8 @@ pub const App = struct {
         return null;
     }
 
-    /// 跑一次工具；结果的文字用 a 分配。now：启动器说马上转后台
-    pub fn invoke(app: *App, a: Allocator, name: []const u8, raw_args: Value, now: bool) tool.Result {
+    /// 跑一次工具；结果的文字用 a 分配。now：启动器说马上转后台；request：请求 id 的 JSON 文字（直接调的是空）
+    pub fn invoke(app: *App, a: Allocator, name: []const u8, raw_args: Value, now: bool, request: []const u8) tool.Result {
         const t = app.find(name) orelse return .{ .text = a.print("没有这个工具：{s}", .{name}) catch "没有这个工具", .is_error = true };
         var args = raw_args;
         if (std.mem.eql(u8, name, "tasks")) if (str(args, "root")) |dir| app.followRoot(a, dir);
@@ -114,7 +114,7 @@ pub const App = struct {
             args.object.put(a, "background", .{ .bool = true }) catch {};
         const detail = str(args, "command") orelse str(args, "path") orelse label;
         const job = Job.create(app, t, args) catch return .{ .text = "内存不够", .is_error = true };
-        return app.services.get(tasks.Tasks).run(a, name, label, detail, budget, .{ .ptr = job, .f = Job.work }) catch |e| .{ .text = a.print("起不了工作线程：{t}", .{e}) catch "起不了工作线程", .is_error = true };
+        return app.services.get(tasks.Tasks).run(a, name, label, detail, request, budget, .{ .ptr = job, .f = Job.work }) catch |e| .{ .text = a.print("起不了工作线程：{t}", .{e}) catch "起不了工作线程", .is_error = true };
     }
 
     // ─── MCP（老协议）───
@@ -217,7 +217,8 @@ pub const App = struct {
         const args = if (params == .object) params.object.get("arguments") orelse Value.null else Value.null;
         const meta = if (params == .object) params.object.get("_meta") else null;
         const now = if (meta) |m| (if (m == .object) (if (m.object.get(meta_detach)) |v| v == .bool and v.bool else false) else false) else false;
-        const r = app.invoke(a, name, args, now);
+        const request = std.json.Stringify.valueAlloc(a, id, .{}) catch "";
+        const r = app.invoke(a, name, args, now, request);
         app.reply(a, id, .{ .content = .{.{ .type = "text", .text = r.text }}, .isError = r.is_error });
     }
 };
@@ -258,7 +259,7 @@ pub fn instructions(client_tasks: bool) []const u8 {
     return if (client_tasks)
         base ++ " Builds, tests and installs run by pwsh (cargo/pnpm builds and tests, tsc, vitest …; or pwsh background=true), and slow check runs " ++
             "(whole test suites such as zig build test-xxx without -Dtest-filter, build-xxx / run-xxx steps, watch=false builds, cargo test / build) run as " ++
-            "background tasks from the start; filtered tests and the default incremental check stay in the foreground; any running mat call can be moved to the background from the UI (the call then returns a task id); other long calls may be moved to the background by the client. Either way the result arrives later as a " ++
+            "background tasks from the start; filtered tests and the default incremental check stay in the foreground; any running mat call can be moved to the background from the UI (it then becomes a client task, or returns a task id when the client has no MCP tasks); other long calls may be moved to the background by the client. Either way the result arrives later as a " ++
             "notification: a client task notification, or (when the client has no MCP tasks) a message \"[后台任务完成] #n …\" after the call returned " ++
             "\"已在后台跑：任务 #n\" — tasks {id, wait_ms} gets that result at once when you must have it. " ++ waiting
     else

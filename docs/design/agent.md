@@ -49,6 +49,10 @@ Claude Code ──stdio MCP──▶ mat.exe（启动器：稳定的入口、热
   - `workspace.zig`（根目录、路径）、`tasks.zig`（mat 自己的后台任务和 `tasks` 工具）、`worker.zig`（老协议 MCP 工作进程、`mat_info`）、
     `protocol.zig`（新协议和 tasks 扩展）、`launch.zig`（启动器、`install`、hold、关闭即结束的作业对象）。
   - 实测：老协议 `serve`、启动器的 `server/discover` / 版本错误 / `tools/list` / `tools/call` / 订阅、热升级换版（工具列表没变不通知）。
+  - 后台任务两条路（自己定的）：客户端在请求上声明了 tasks 扩展（2026-12 起的桌面版）时，慢调用（构建、测试、安装、整套测试
+    之类的慢 check）一开始就回客户端的原生任务；界面上点「转到后台」（my-workbench 发 `tasks {detach}`）时启动器把声明了的在途调用
+    就地转成原生任务（调用的回复还没发出去，换成建好任务的回复），结果走客户端自己的通知和任务面板。没声明的客户端才用 mat 自己的
+    任务表，做完由 my-workbench 以「[后台任务完成]」送回会话（启动器把这些请求的 id 写进 `requests` 点名给工作进程，原生任务它不碰）。
   - 自己定的：安装目录默认 `%LOCALAPPDATA%\zig-world\mat`，和 Rust 版分开（写 Rust 版的 current.txt 会让正在用的 Rust 启动器中途换过来）；
     判断慢命令按词做（规则同 Rust 版的正则，另加 zig build / test）。
 - [x] 2 文件（`src/agent/files/`；测试共用 `tool.Fixture`）：

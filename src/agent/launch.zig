@@ -297,6 +297,9 @@ const Pending = struct {
     task: ?[]const u8,
     /// 请求的进度令牌：作为任务时它的进度通知不再往外发
     progress: ?[]u8,
+    /// 工具名（tools/call 的）和客户端在这次请求上声明了 tasks 扩展没有：声明了的在途中也能转成原生任务（见 detachToTasks）
+    tool: []u8,
+    accepts_tasks: bool,
 };
 
 const Launcher = struct {
@@ -461,8 +464,13 @@ const Launcher = struct {
             const tool_name = worker_mod.str(params, "name") orelse "";
             const args = if (params == .object) params.object.get("arguments") orelse Value.null else Value.null;
             const slow = is_modern and eql(u8, method, "tools/call") and protocol.runsAsTask(tool_name, args);
-            const as_task = slow and protocol.acceptsTasks(msg);
+            const accepts_tasks = protocol.acceptsTasks(msg);
+            const as_task = slow and accepts_tasks;
             const detach = slow and !as_task;
+            if (is_modern and eql(u8, method, "tools/call") and eql(u8, tool_name, "tasks") and args == .object) {
+                const d = args.object.get("detach") orelse Value.null;
+                if (d == .bool and d.bool and try l.detachToTasks(a, id orelse .null, &msg, worker_mod.str(args, "tool"))) return;
+            }
             if (id) |rid| if (method.len > 0) {
                 const key = try std.json.Stringify.valueAlloc(l.gpa, rid, .{});
                 var task: ?[]const u8 = null;
@@ -472,7 +480,7 @@ const Launcher = struct {
                     task = tid;
                 }
                 const progress: ?[]u8 = if (protocol.progressToken(msg)) |p| try std.json.Stringify.valueAlloc(l.gpa, p, .{}) else null;
-                try l.inflight.put(l.gpa, key, .{ .id = try l.gpa.dupe(u8, key), .method = try l.gpa.dupe(u8, method), .modern = is_modern, .task = task, .progress = progress });
+                try l.inflight.put(l.gpa, key, .{ .id = try l.gpa.dupe(u8, key), .method = try l.gpa.dupe(u8, method), .modern = is_modern, .task = task, .progress = progress, .tool = try l.gpa.dupe(u8, tool_name), .accepts_tasks = accepts_tasks });
             };
             if (is_modern) protocol.stripMeta(a, &msg);
             if (slow) protocol.markBackground(a, &msg);
@@ -485,7 +493,49 @@ const Launcher = struct {
         l.gpa.free(key);
         l.gpa.free(p.id);
         l.gpa.free(p.method);
+        l.gpa.free(p.tool);
         if (p.progress) |x| l.gpa.free(x);
+    }
+
+    /// 界面上点了「转到后台」（my-workbench 发 `tasks {detach}`）：客户端在请求上声明了 tasks 扩展的在途调用，
+    /// 就地转成它的原生任务：回一个建好任务的回复（调用的回复还没发出去，可以换成任务），调用在工作进程里照常做完，
+    /// 回复收进任务（workerLine 的 tasks.finish）。结果走客户端自己的通知和任务面板，不再靠插件把「[后台任务完成]」
+    /// 当用户消息塞回会话。没声明的点名交给工作进程转进 mat 自己的后台（写进参数 requests，转成原生任务的它不再碰）。
+    /// 都转完了返回 true：这次 detach 调用就地回复，不再转给工作进程
+    fn detachToTasks(l: *Launcher, a: Allocator, id: Value, msg: *Value, only_tool: ?[]const u8) !bool {
+        var rest: std.ArrayList([]const u8) = .empty;
+        var converted: usize = 0;
+        for (l.inflight.values()) |*p| {
+            if (p.task != null or !std.mem.eql(u8, p.method, "tools/call") or std.mem.eql(u8, p.tool, "tasks")) continue;
+            if (only_tool) |name| if (!std.mem.eql(u8, name, p.tool)) continue;
+            if (!p.accepts_tasks) {
+                try rest.append(a, p.id);
+                continue;
+            }
+            const rid = try std.json.parseFromSliceLeaky(Value, a, p.id, .{});
+            const tid, const reply = try l.tasks.create(a, rid, rid, p.tool);
+            l.writeLine(reply);
+            p.task = tid;
+            converted += 1;
+        }
+        if (rest.items.len > 0) {
+            const params = msg.object.getPtr("params") orelse return false;
+            if (params.* != .object) return false;
+            const args = params.object.getPtr("arguments") orelse return false;
+            if (args.* != .object) return false;
+            const list = try std.json.parseFromSliceLeaky(Value, a, try std.json.Stringify.valueAlloc(a, rest.items, .{}), .{});
+            try args.object.put(a, "requests", list);
+            return false;
+        }
+        const what = if (only_tool) |t| try a.print(" {s} ", .{t}) else "";
+        const text = if (converted == 0)
+            try a.print("没有正在前台跑的{s}调用（可能刚做完，或已经在后台）", .{what})
+        else
+            try a.print("{d} 个正在前台跑的{s}调用转成了客户端的后台任务，做完由客户端通知", .{ converted, what });
+        var reply = try std.json.parseFromSliceLeaky(Value, a, try std.json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = id, .result = .{ .content = .{.{ .type = "text", .text = text }}, .isError = false } }, .{}), .{});
+        protocol.modernReply(a, &reply, "tools/call");
+        l.writeLine(try std.json.Stringify.valueAlloc(a, reply, .{}));
+        return true;
     }
 
     fn workerLine(l: *Launcher, generation: u64, line: []u8) !void {

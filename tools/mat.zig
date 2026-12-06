@@ -101,6 +101,6 @@ pub fn main(init: std.process.Init) !void {
         value = .{ .object = obj };
         name = "ide";
     }
-    const r = app.invoke(a, name, value, false);
+    const r = app.invoke(a, name, value, false, "");
     try out.interface.print("{s}\n", .{r.text});
 }

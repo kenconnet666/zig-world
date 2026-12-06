@@ -40,6 +40,8 @@ pub const Task = struct {
     label: []u8,
     /// 完整的参数（pwsh 是整条命令）：label 只是开头，窗格点开时看全
     detail: []u8,
+    /// 哪个 JSON-RPC 请求（id 的 JSON 文字，终端里直接调的是空）：启动器按它点名要转后台的调用（见 detach）
+    request: []u8,
     started: i96,
     work: Work,
     /// 已经在后台（一开始就转的，或者前台等着时转过去的）：长命令据此放宽超时
@@ -178,6 +180,7 @@ pub const Tasks = struct {
         ts.gpa.free(t.tool);
         ts.gpa.free(t.label);
         ts.gpa.free(t.detail);
+        ts.gpa.free(t.request);
         ts.gpa.destroy(t);
     }
 
@@ -204,12 +207,13 @@ pub const Tasks = struct {
 
     /// 跑一次调用：按 budget 在前台等，做完就是结果；转了后台就返回说明，结果做完记进任务。
     /// label 是截短的名字，detail 是完整的参数。返回的文字用 a 分配
-    pub fn run(ts: *Tasks, a: Allocator, tool_name: []const u8, label: []const u8, detail: []const u8, budget: Budget, work: Work) !tool.Result {
+    pub fn run(ts: *Tasks, a: Allocator, tool_name: []const u8, label: []const u8, detail: []const u8, request: []const u8, budget: Budget, work: Work) !tool.Result {
         const t = try ts.gpa.create(Task);
         t.* = .{
             .tool = try ts.gpa.dupe(u8, tool_name),
             .label = try ts.gpa.dupe(u8, label),
             .detail = try ts.gpa.dupe(u8, detail),
+            .request = try ts.gpa.dupe(u8, request),
             .started = ts.now(),
             .work = work,
             .background = .init(budget == .now),
@@ -299,14 +303,18 @@ pub const Tasks = struct {
         }
     }
 
-    /// 界面上点了「转到后台」：正在前台等的调用（指定了工具就只算那个工具的）马上转后台；返回叫了几个
-    pub fn detach(ts: *Tasks, tool_name: ?[]const u8) usize {
+    /// 界面上点了「转到后台」：正在前台等的调用（指定了工具就只算那个工具的；requests 不空时只算这些请求，
+    /// 启动器已经把别的转成客户端的原生任务）马上转后台；返回叫了几个
+    pub fn detach(ts: *Tasks, tool_name: ?[]const u8, requests: []const []const u8) usize {
         ts.acquire(.detach);
         defer ts.release();
         var n: usize = 0;
         for (ts.all.items) |t| {
             if (t.listed or t.finished != null or t.detach_requested) continue;
             if (tool_name) |name| if (!std.mem.eql(u8, name, t.tool)) continue;
+            if (requests.len > 0) if (for (requests) |r| {
+                if (std.mem.eql(u8, r, t.request)) break false;
+            } else true) continue;
             t.detach_requested = true;
             n += 1;
         }
@@ -348,8 +356,10 @@ pub const Args = struct {
     take_finished: bool = false,
     detach: bool = false,
     tool: ?[]const u8 = null,
+    requests: []const []const u8 = &.{},
     root: ?[]const u8 = null,
     pub const docs = .{
+        .requests = "Set by the mat launcher: with detach, only these JSON-RPC requests (ids as JSON text).",
         .id = "Show this task's full result, waiting up to wait_ms for it to finish.",
         .wait_ms = "How long to wait (ms) for the task (with id) or for any task to finish (with take_finished). Default 0, max 120000.",
         .take_finished = "For the my-workbench plugin: wait up to wait_ms until some background task finished, return the finished ones not yet taken (and the running ones) as JSON, and mark them taken.",
@@ -383,7 +393,7 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const a = ctx.arena;
     if (args.detach) {
         const what = if (args.tool) |t| try a.print(" {s} ", .{t}) else "";
-        const n = ts.detach(args.tool);
+        const n = ts.detach(args.tool, args.requests);
         return if (n == 0) a.print("没有正在前台跑的{s}调用（可能刚做完，或已经在后台）", .{what}) else a.print("{d} 个正在前台跑的{s}调用转到后台了，做完的结果会送回会话", .{ n, what });
     }
     const wait: i96 = @as(i96, @min(args.wait_ms orelse 0, 120_000)) * std.time.ns_per_ms;
@@ -509,9 +519,9 @@ test "后台任务：快的直接返回、慢的转后台、按 id 等全文、�
     var services: tool.Services = .init(testing.allocator, testing.io);
     defer services.deinit();
     const ts = services.get(Tasks);
-    const quick = try ts.run(a, "t", "快的", "", .{ .after_ms = 2000 }, Sleepy.start(ts, 0, "结果"));
+    const quick = try ts.run(a, "t", "快的", "", "", .{ .after_ms = 2000 }, Sleepy.start(ts, 0, "结果"));
     try testing.expectEqualStrings("结果", quick.text);
-    const slow = try ts.run(a, "t", "慢的", "", .{ .after_ms = 50 }, Sleepy.start(ts, 300, "慢的结果"));
+    const slow = try ts.run(a, "t", "慢的", "", "", .{ .after_ms = 50 }, Sleepy.start(ts, 300, "慢的结果"));
     try testing.expect(std.mem.find(u8, slow.text, "转后台") != null);
     const full = tasksCall(&services, a, .{ .id = idOf(slow.text), .wait_ms = 5000 });
     try testing.expect(std.mem.find(u8, full, "做完了") != null and std.mem.find(u8, full, "慢的结果") != null);
@@ -520,7 +530,7 @@ test "后台任务：快的直接返回、慢的转后台、按 id 等全文、�
     // 在跑的：最近 8 行
     const w = try ts.gpa.create(Sleepy);
     w.* = .{ .ts = ts, .ms = 400, .text = "完", .lines = 10 };
-    const note = try ts.run(a, "t", "有进度", "", .now, .{ .ptr = w, .f = Sleepy.work });
+    const note = try ts.run(a, "t", "有进度", "", "", .now, .{ .ptr = w, .f = Sleepy.work });
     try testing.io.sleep(.fromMilliseconds(100), .awake);
     const running = tasksCall(&services, a, .{ .id = idOf(note.text), .wait_ms = 0 });
     try testing.expect(std.mem.find(u8, running, "还在跑") != null and std.mem.find(u8, running, "第 10 行") != null and std.mem.find(u8, running, "第 3 行") != null and std.mem.find(u8, running, "第 2 行") == null);
@@ -561,14 +571,16 @@ test "后台任务：一直等的调用点了「转到后台」才转；工作�
     const ts = services.get(Tasks);
     const Caller = struct {
         fn run(t: *Tasks, out: *tool.Result) void {
-            out.* = t.run(testing.allocator, "detach-test", "点了才转", "", .on_request, Sleepy.start(t, 400, "后来做完了")) catch unreachable;
+            out.* = t.run(testing.allocator, "detach-test", "点了才转", "", "7", .on_request, Sleepy.start(t, 400, "后来做完了")) catch unreachable;
         }
     };
     var result: tool.Result = undefined;
     const th = try std.Thread.spawn(.{}, Caller.run, .{ ts, &result });
     try testing.io.sleep(.fromMilliseconds(100), .awake);
-    try testing.expectEqual(@as(usize, 0), ts.detach("nothing"));
-    try testing.expectEqual(@as(usize, 1), ts.detach("detach-test"));
+    try testing.expectEqual(@as(usize, 0), ts.detach("nothing", &.{}));
+    // 启动器点了名的只转那几个请求
+    try testing.expectEqual(@as(usize, 0), ts.detach("detach-test", &.{"8"}));
+    try testing.expectEqual(@as(usize, 1), ts.detach("detach-test", &.{"7"}));
     th.join();
     defer testing.allocator.free(result.text);
     try testing.expect(std.mem.find(u8, result.text, "点了「转到后台」") != null);
