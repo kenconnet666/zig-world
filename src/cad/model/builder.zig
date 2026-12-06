@@ -145,6 +145,58 @@ pub fn wireHomotopy(m: *Model, w0: []const Edge, w1: []const Edge) Error!Shell {
     return sh;
 }
 
+/// 放样：两个边数相同的闭合平面环之间的实体（底面 + 逐边的直纹面 + 顶面）。
+/// w1 从哪条边开始、哪个绕向都行：先把两个环各自平移到形心，挑对应顶点距离平方和最小的起点和绕向（自己定的）；
+/// 结果朝外（底面的法向背离顶面，反了就整个翻过来）
+pub fn loft(m: *Model, w0: []const Edge, w1_in: []const Edge) Error!Solid {
+    const n = w0.len;
+    if (n == 0 or w1_in.len != n) return error.NotSameNumberOfEdges;
+    const gpa = m.gpa;
+    var w1r = try topo.wire.inverse(gpa, w1_in);
+    defer w1r.deinit(gpa);
+    const c0 = centroid(m, w0);
+    const c1 = centroid(m, w1_in);
+    // 挑起点和绕向
+    var best: struct { cost: f64 = std.math.inf(f64), shift: usize = 0, rev: bool = false } = .{};
+    for ([_]bool{ false, true }) |rev| {
+        const w1 = if (rev) w1r.items else w1_in;
+        for (0..n) |s| {
+            var cost: f64 = 0;
+            for (0..n) |i| {
+                const d = (m.point(m.front(w0[i])).* - c0) - (m.point(m.front(w1[(i + s) % n])).* - c1);
+                cost += dot(d, d);
+            }
+            if (cost < best.cost) best = .{ .cost = cost, .shift = s, .rev = rev };
+        }
+    }
+    const src = if (best.rev) w1r.items else w1_in;
+    var w1: Wire = .empty;
+    defer w1.deinit(gpa);
+    try w1.appendSlice(gpa, src[best.shift..]);
+    try w1.appendSlice(gpa, src[0..best.shift]);
+    // 封闭壳：侧面顺着 w0、逆着 w1 用边，所以底面用 w0 的反向、顶面用 w1
+    var inv0 = try topo.wire.inverse(gpa, w0);
+    defer inv0.deinit(gpa);
+    var sh = try wireHomotopy(m, w0, w1.items);
+    defer sh.deinit(gpa);
+    const bottom = try attachPlane(m, &.{inv0.items});
+    try sh.append(gpa, bottom);
+    try sh.append(gpa, try attachPlane(m, &.{w1.items}));
+    var s = try m.orientedSurface(bottom);
+    defer s.deinit(gpa);
+    if (dot(s.normal(0, 0), c1 - c0) > 0) {
+        for (sh.items) |*f| f.* = f.inverse();
+    }
+    return topo.shell.makeSolid(m, &.{sh.items});
+}
+
+/// 环的顶点的平均
+fn centroid(m: *Model, w: []const Edge) Vec3 {
+    var c: Vec3 = .{ 0, 0, 0 };
+    for (w) |e| c += m.point(m.front(e)).*;
+    return c / @as(Vec3, @splat(@floatFromInt(w.len)));
+}
+
 fn lineBetween(m: *Model, map: *std.AutoHashMapUnmanaged([2]u64, Edge), v0: VertexId, v1: VertexId) Error!Edge {
     const k = [2]u64{ topo.key(v0), topo.key(v1) };
     if (map.get(k)) |e| return e;
@@ -263,6 +315,24 @@ pub fn rotated(m: *Model, shape: anytype, origin: Vec3, axis: Vec3, angle: f64) 
 
 pub fn scaled(m: *Model, shape: anytype, origin: Vec3, s: Vec3) Error!Mapped(@TypeOf(shape)) {
     return transformed(m, shape, Mat3x4d.translation(origin).mul(Mat3x4d.scaling(s)).mul(Mat3x4d.translation(-origin)));
+}
+
+/// 实体对过 origin、法向 normal 的平面镜像的副本。反射把曲面的法向和边界的绕向一起翻了（面本身一致），
+/// 但朝外的面变成朝里：每个面再反过来
+pub fn mirrored(m: *Model, s: *const Solid, origin: Vec3, normal: Vec3) Error!Solid {
+    const n = math.normalize(normal);
+    var t: Mat3x4d = undefined;
+    inline for (0..3) |i| {
+        var e: Vec3 = .{ 0, 0, 0 };
+        e[i] = 1;
+        t.cols[i] = e - base.mulS(n, 2 * n[i]);
+    }
+    t.cols[3] = base.mulS(n, 2 * dot(origin, n));
+    const r = try transformed(m, s, t);
+    for (r.shells.items) |sh| for (sh.items) |*f| {
+        f.* = f.inverse();
+    };
+    return r;
 }
 
 fn aroundAxis(origin: Vec3, axis: Vec3, angle: f64) Mat3x4d {
@@ -443,6 +513,56 @@ test "建模：线段、圆弧（过第三点 / 给切向）、贝塞尔" {
         const t = @as(f64, @floatFromInt(i)) / 10;
         try testing.expect(base.near(m.curve(bz).subs(t), Vec3{ 3 * t, 6 * t * t * t - 9 * t * t + 3 * t, 0 }));
     }
+}
+
+test "建模：镜像——长方体对斜平面镜像后体积还是正的、不变，点落在反射的位置" {
+    const tessellate = @import("../mesh/tessellate.zig");
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    var box = try @import("primitive.zig").cuboid(&m, .{ 1, 0, 0 }, .{ 3, 2, 1 });
+    defer box.deinit(testing.allocator);
+    var mb = try mirrored(&m, &box, .{ 0, 0, 0 }, .{ 1, 1, 0 });
+    defer mb.deinit(testing.allocator);
+    const v = (try tessellate.solidVolume(&m, &mb, 0.01)).?;
+    try testing.expectApproxEqAbs(@as(f64, 4), v, 1e-9);
+    // 对 x + y = 0 反射：(x, y, z) → (-y, -x, z)，所以点都在 x ∈ [-2, 0]、y ∈ [-3, -1]
+    for (mb.shells.items[0].items) |f| {
+        var it = m.faceEdges(f);
+        while (it.next()) |e| {
+            const p = m.point(m.front(e)).*;
+            try testing.expect(p[0] > -2 - 1e-9 and p[0] < 1e-9 and p[1] > -3 - 1e-9 and p[1] < -1 + 1e-9);
+        }
+    }
+}
+
+test "建模：放样——方台（顶面起点错开、绕向相反也对得上）和圆台的体积等于公式，都朝外" {
+    const tessellate = @import("../mesh/tessellate.zig");
+    const primitive = @import("primitive.zig");
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    // 底 20×20（z = 0）、顶 10×10（z = 10，反着绕、从另一个角开始）
+    var bottom = try primitive.rect(&m, .{ -10, -10 }, .{ 10, 10 }, geom.Plane.init(.{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }));
+    defer bottom.deinit(testing.allocator);
+    var top0 = try primitive.rect(&m, .{ -5, -5 }, .{ 5, 5 }, geom.Plane.init(.{ 0, 0, 10 }, .{ 0, 1, 10 }, .{ 1, 0, 10 }));
+    defer top0.deinit(testing.allocator);
+    var top: Wire = .empty;
+    defer top.deinit(testing.allocator);
+    try top.appendSlice(testing.allocator, top0.items[2..]);
+    try top.appendSlice(testing.allocator, top0.items[0..2]);
+    var frustum = try loft(&m, bottom.items, top.items);
+    defer frustum.deinit(testing.allocator);
+    const v = (try tessellate.solidVolume(&m, &frustum, 0.01)).?;
+    try testing.expectApproxEqRel(10.0 / 3.0 * (400 + 100 + 200), v, 1e-9);
+    // 圆台：半径 6 → 3，高 8（圆是两段圆弧）
+    var c0 = try primitive.circle(&m, .{ 6, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 1 }, 2);
+    defer c0.deinit(testing.allocator);
+    var c1 = try primitive.circle(&m, .{ 3, 0, 8 }, .{ 0, 0, 8 }, .{ 0, 0, 1 }, 2);
+    defer c1.deinit(testing.allocator);
+    var frustum2 = try loft(&m, c0.items, c1.items);
+    defer frustum2.deinit(testing.allocator);
+    const vc = (try tessellate.solidVolume(&m, &frustum2, 0.005)).?;
+    try testing.expectApproxEqRel(std.math.pi * 8.0 / 3.0 * (36 + 18 + 9), vc, 2e-3);
+    try testing.expectError(error.NotSameNumberOfEdges, loft(&m, bottom.items, c1.items));
 }
 
 test "建模：同伦面和环之间的同伦" {

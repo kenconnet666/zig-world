@@ -1,5 +1,5 @@
 {
-  // M0 的示例：底座打四个安装孔和一个中心孔，上面立一个轴承座（圆柱减孔）
+  // M0 的示例：底座打四个安装孔（两个孔各沿 x 阵列一份）和一个中心孔，上面立一个轴承座（圆柱减孔）
   "units": "mm",
   "tessellation": 0.2,
   "bodies": [
@@ -8,11 +8,10 @@
       "shape": { "box": { "min": [0, 0, 0], "max": [120, 80, 15] } },
       "subtract": [
         { "cylinder": { "center": [15, 15, -1], "radius": 5, "height": 17 } },
-        { "cylinder": { "center": [105, 15, -1], "radius": 5, "height": 17 } },
         { "cylinder": { "center": [15, 65, -1], "radius": 5, "height": 17 } },
-        { "cylinder": { "center": [105, 65, -1], "radius": 5, "height": 17 } },
         { "cylinder": { "center": [60, 40, -1], "radius": 12, "height": 17 } }
-      ]
+      ],
+      "patterns": [ { "tool": 0, "offset": [90, 0, 0] }, { "tool": 1, "offset": [90, 0, 0] } ]
     },
     {
       "name": "轴承座",

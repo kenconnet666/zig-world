@@ -17,6 +17,7 @@ const cad = @import("cad");
 const Model = cad.model.Model;
 pub const assembly = @import("assembly.zig");
 const primitive = cad.model.primitive;
+const Mat3x4d = core.math.Mat3x4d;
 const Vec3 = @Vector(3, f64);
 
 pub const Shape = union(enum) {
@@ -178,6 +179,38 @@ pub const Shape = union(enum) {
         distance: f64,
         pub const property = .{ .sketch = .{ .label = "草图" }, .distance = .{ .label = "距离" } };
     },
+    /// 孔（放进 subtract）：盲孔带钻尖、通孔、沉头、锥形沉头；写 screw（螺钉公称直径）时孔径按 ISO 273，screw_head 加圆柱头的沉头
+    hole: struct {
+        center: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, -1 },
+        diameter: f64 = 6,
+        depth: f64 = 10,
+        through: bool = false,
+        counterbore_diameter: f64 = 0,
+        counterbore_depth: f64 = 0,
+        countersink_diameter: f64 = 0,
+        screw: f64 = 0,
+        screw_head: bool = false,
+        pub const property = .{
+            .center = .{ .label = "孔口中心" },
+            .axis = .{ .label = "钻入方向" },
+            .diameter = .{ .label = "孔径", .min = 0.1, .unit = " mm" },
+            .depth = .{ .label = "深度", .min = 0.1, .unit = " mm" },
+            .through = .{ .label = "通孔" },
+            .counterbore_diameter = .{ .label = "沉头直径", .min = 0, .unit = " mm" },
+            .counterbore_depth = .{ .label = "沉头深度", .min = 0, .unit = " mm" },
+            .countersink_diameter = .{ .label = "锥形沉头口径", .min = 0, .unit = " mm" },
+            .screw = .{ .label = "螺钉直径", .min = 0, .unit = " mm" },
+            .screw_head = .{ .label = "放螺钉头" },
+        };
+        pub const docs = .{ .depth = "圆柱部分的深度（不含钻尖）；通孔写得比零件厚", .through = "通孔不带钻尖", .screw = "螺钉公称直径（M8 写 8）：写了就按螺钉定孔径（1.1 d），忽略 diameter 和沉头尺寸", .screw_head = "按内六角圆柱头螺钉加沉头（≈ 1.5 d + 1、深 d）" };
+    },
+    /// 放样：两个草图的外轮廓（各取第一个轮廓的外环，边数要一样）之间逐边连直纹面：锥形的四肢、过渡段
+    loft: struct {
+        from: []const u8,
+        to: []const u8,
+        pub const property = .{ .from = .{ .label = "起始草图" }, .to = .{ .label = "终止草图" } };
+    },
     /// 草图的闭合轮廓绕轴旋转（角度，度）
     revolve: struct {
         sketch: []const u8,
@@ -201,7 +234,9 @@ pub const Shape = union(enum) {
             .bearing => "轴承",
             .hydraulic => |h| if (h.member == .barrel) "液压缸筒" else "活塞杆",
             .link => "连杆",
+            .hole => "孔",
             .extrude => "拉伸",
+            .loft => "放样",
             .revolve => "旋转",
         };
     }
@@ -218,8 +253,10 @@ pub const Shape = union(enum) {
         .bearing = "深沟球轴承（内外圈 + 钢球）",
         .hydraulic = "液压缸的缸筒或活塞杆（装配里用滑动关节连起来）",
         .link = "连杆（两头半圆、两个孔）",
+        .hole = "孔的刀具（放进 subtract：盲孔带钻尖、通孔、沉头、锥形沉头，或按螺钉定尺寸）",
 
         .extrude = "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）",
+        .loft = "放样（from 和 to 是两个草图名，各取第一个轮廓的外环，边数要一样；起点和绕向自动对齐）",
         .revolve = "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）",
     };
 
@@ -257,6 +294,16 @@ pub const Shape = union(enum) {
                 return if (h.member == .barrel) cad.parts.barrel(m, c) else cad.parts.rod(m, c);
             },
             .link => |l| cad.parts.link(m, .{ .start = l.start, .end = l.end, .normal = l.normal, .width = l.width, .thickness = l.thickness, .hole = l.hole }),
+            .hole => |h| cad.parts.hole(m, if (h.screw > 0) cad.parts.Hole.forScrew(h.center, h.axis, h.screw, h.depth, h.screw_head) else .{
+                .center = h.center,
+                .axis = h.axis,
+                .diameter = h.diameter,
+                .depth = h.depth,
+                .through = h.through,
+                .counterbore_diameter = h.counterbore_diameter,
+                .counterbore_depth = h.counterbore_depth,
+                .countersink_diameter = h.countersink_diameter,
+            }),
             .extrude => |e| {
                 const sk = findSketch(sketches, e.sketch) orelse return error.UnknownSketch;
                 var fs = try cad.sketch.profile.faces(m, &sk.sketch, sk.plane, e.distance < 0);
@@ -268,6 +315,18 @@ pub const Shape = union(enum) {
                         return cad.model.builder.tsweep(mm, face, x.d);
                     }
                 }{ .d = dir });
+            },
+            .loft => |l| {
+                var w: [2]topo.Wire = .{ .empty, .empty };
+                defer for (&w) |*x| x.deinit(m.gpa);
+                for ([_][]const u8{ l.from, l.to }, &w) |name, *out| {
+                    const sk = findSketch(sketches, name) orelse return error.UnknownSketch;
+                    var fs = try cad.sketch.profile.faces(m, &sk.sketch, sk.plane, false);
+                    defer fs.deinit(m.gpa);
+                    if (fs.items.len == 0) return error.EmptyProfile;
+                    out.* = try m.boundary(fs.items[0], 0).toWire(m.gpa);
+                }
+                return cad.model.builder.loft(m, w[0].items, w[1].items);
             },
             .revolve => |r| {
                 const sk = findSketch(sketches, r.sketch) orelse return error.UnknownSketch;
@@ -291,6 +350,32 @@ pub const Shape = union(enum) {
 fn findSketch(sketches: []const BuiltSketch, name: []const u8) ?*const BuiltSketch {
     for (sketches) |*s| if (std.mem.eql(u8, s.name, name)) return s;
     return null;
+}
+
+/// 依次把体的 unite 或 subtract 里的形状（连同阵列出来的副本）并上 / 减去
+fn applyTools(m: *Model, solid: *topo.Solid, body: Body, comptime which: @FieldType(PatternDoc, "of"), sketches: []const BuiltSketch, tol: f64, fail: *Failure) !void {
+    const tools = if (which == .unite) body.unite else body.subtract;
+    for (tools, 0..) |tool_shape, i| {
+        fail.* = .{ .body = body.name, .step = if (which == .unite) .unite else .subtract, .index = i + 1, .kind = tool_shape.kindName() };
+        var tool = try tool_shape.make(m, sketches, tol);
+        defer tool.deinit(m.gpa);
+        try combine(m, solid, &tool, which, tol);
+        for (body.patterns) |p| if (p.of == which and p.tool == i) for (1..p.copies() + 1) |k| {
+            var copy = try p.copy(m, &tool, k);
+            defer copy.deinit(m.gpa);
+            try combine(m, solid, &copy, which, tol);
+        };
+    }
+}
+
+/// solid 并上 / 减去 tool（就地换掉 solid）
+fn combine(m: *Model, solid: *topo.Solid, tool: *const topo.Solid, which: @FieldType(PatternDoc, "of"), tol: f64) !void {
+    const next = switch (which) {
+        .unite => try cad.ops.unite(m, solid, tool, tol),
+        .subtract => try cad.ops.subtract(m, solid, tool, tol),
+    };
+    solid.deinit(m.gpa);
+    solid.* = next;
 }
 
 /// 每个轮廓面扫成一个实体，多个就并起来
@@ -438,6 +523,50 @@ pub const ChamferDoc = struct {
     pub const docs = .{ .near = "选棱的点：取离它最近的棱（写棱中点最稳）", .distance = "两边的面上各退多少" };
 };
 
+/// 阵列 / 镜像：把 unite 或 subtract 里第 tool 个形状（从 0 数）复制几份，副本跟着并上 / 减去：打一圈螺栓孔、
+/// 一排凸台、把一侧的耳镜像到另一侧。直线：相邻两份差 offset；圆周：绕过 origin 的 axis 转，angle 是总角度
+/// （360 是一圈均布，小于 360 时第一份和最后一份差 angle）；镜像：对过 origin、法向 axis 的平面，只多一份。
+/// 自己定的：镜像也镜像形状而不是整个体（同常见 CAD 的镜像特征）——对称的底座镜像后和自己完全重合，
+/// 重合的共面面边界也重合，布尔还不支持
+pub const PatternDoc = struct {
+    of: enum { subtract, unite } = .subtract,
+    tool: u32 = 0,
+    count: u32 = 2,
+    kind: enum { linear, circular, mirror } = .linear,
+    offset: [3]f64 = .{ 10, 0, 0 },
+    origin: [3]f64 = .{ 0, 0, 0 },
+    axis: [3]f64 = .{ 0, 0, 1 },
+    angle: f64 = 360,
+
+    pub const docs = .{ .of = "复制 subtract（孔、槽）还是 unite（凸台）里的形状", .tool = "第几个（从 0 数）", .count = "一共几份（含原来那份）", .kind = "直线 / 圆周 / 镜像", .offset = "直线阵列：相邻两份的位移", .origin = "圆周阵列：轴上一点；镜像：镜像面上一点", .axis = "圆周阵列：轴向；镜像：镜像面的法向", .angle = "圆周阵列：总角度（度，360 是一圈均布）" };
+
+    /// 副本的份数（不含原来那份）
+    pub fn copies(p: PatternDoc) usize {
+        return if (p.kind == .mirror) 1 else @max(p.count, 1) - 1;
+    }
+
+    /// 第 k 份副本（1 起）
+    pub fn copy(p: PatternDoc, m: *Model, tool: *const topo.Solid, k: usize) !topo.Solid {
+        if (p.kind == .mirror) return cad.model.builder.mirrored(m, tool, p.origin, normalized(p.axis));
+        return cad.model.builder.transformed(m, tool, p.transform(k));
+    }
+
+    /// 直线 / 圆周阵列第 k 份副本的变换（0 是原来那份）
+    pub fn transform(p: PatternDoc, k: usize) Mat3x4d {
+        const kf: f64 = @floatFromInt(k);
+        switch (p.kind) {
+            .linear, .mirror => return Mat3x4d.translation(@as(Vec3, p.offset) * @as(Vec3, @splat(kf))),
+            .circular => {
+                const whole = p.angle >= 360 - 1e-9;
+                const n: f64 = @floatFromInt(if (whole) p.count else @max(p.count, 2) - 1);
+                const a = std.math.degreesToRadians(p.angle) / n * kf;
+                const o: Vec3 = p.origin;
+                return Mat3x4d.translation(o).mul(Mat3x4d.rotation(normalized(p.axis), a)).mul(Mat3x4d.translation(-o));
+            },
+        }
+    }
+};
+
 pub const Body = struct {
     name: []const u8 = "",
     shape: Shape,
@@ -445,6 +574,8 @@ pub const Body = struct {
     subtract: []const Shape = &.{},
     /// 依次并上的形状（先做）
     unite: []const Shape = &.{},
+    /// 阵列 / 镜像：复制 unite / subtract 里的形状（和它一起做）
+    patterns: []const PatternDoc = &.{},
     /// 依次倒的圆角（最后做：减出来的槽、口的棱也能倒）
     fillets: []const FilletDoc = &.{},
     /// 依次倒的角（在倒圆角之后）
@@ -452,7 +583,7 @@ pub const Body = struct {
     /// 显示颜色（sRGB 0～1），不写用默认的钢灰
     color: ?[3]f32 = null,
 
-    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
+    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .patterns = "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
 };
 
 pub const Document = struct {
@@ -575,22 +706,8 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
         var solid = try body.shape.make(m, out.sketches.items, doc.tessellation);
         errdefer solid.deinit(gpa);
         // 先并后减（自己定的：孔、槽要能切穿加上去的凸台和贴板，原来先减时机甲头上的观察缝切不到头）
-        for (body.unite, 1..) |tool_shape, i| {
-            fail.* = .{ .body = body.name, .step = .unite, .index = i, .kind = tool_shape.kindName() };
-            var tool = try tool_shape.make(m, out.sketches.items, doc.tessellation);
-            defer tool.deinit(gpa);
-            const next = try cad.ops.unite(m, &solid, &tool, doc.tessellation);
-            solid.deinit(gpa);
-            solid = next;
-        }
-        for (body.subtract, 1..) |tool_shape, i| {
-            fail.* = .{ .body = body.name, .step = .subtract, .index = i, .kind = tool_shape.kindName() };
-            var tool = try tool_shape.make(m, out.sketches.items, doc.tessellation);
-            defer tool.deinit(gpa);
-            const next = try cad.ops.subtract(m, &solid, &tool, doc.tessellation);
-            solid.deinit(gpa);
-            solid = next;
-        }
+        try applyTools(m, &solid, body, .unite, out.sketches.items, doc.tessellation, fail);
+        try applyTools(m, &solid, body, .subtract, out.sketches.items, doc.tessellation, fail);
         for (body.fillets, 1..) |fd, i| {
             fail.* = .{ .body = body.name, .step = .fillet, .index = i, .kind = "倒圆角" };
             const edge = cad.ops.fillet.nearestEdge(m, &solid, fd.near) orelse return error.EdgeNotFound;
@@ -980,6 +1097,85 @@ test "机械文档：标准件（齿条、螺栓、螺母、轴承、缸筒 / �
     }
     try testing.expectEqualStrings("活塞杆", doc.bodies[5].shape.kindName());
     try testing.expectEqualStrings("轴承", doc.bodies[3].shape.kindName());
+}
+
+test "机械文档：阵列和镜像——法兰一圈 6 个孔（圆周阵列）、一排 3 个凸台（直线阵列）、一侧的耳镜像到另一侧，体积对" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{ "tessellation": 0.1, "bodies": [
+        \\  { "name": "法兰", "shape": { "cylinder": { "center": [0, 0, 0], "radius": 50, "height": 10 } },
+        \\    "subtract": [ { "cylinder": { "center": [35, 0, -1], "radius": 5, "height": 12 } } ],
+        \\    "patterns": [ { "kind": "circular", "count": 6 } ] },
+        \\  { "name": "板", "shape": { "box": { "min": [0, 0, 0], "max": [100, 20, 5] } },
+        \\    "unite": [ { "box": { "min": [10, 5, 4], "max": [20, 15, 15] } }, { "box": { "min": [-10, 5, 0], "max": [1, 15, 5] } } ],
+        \\    "patterns": [ { "of": "unite", "tool": 0, "count": 3, "offset": [30, 0, 0] },
+        \\                  { "of": "unite", "tool": 1, "kind": "mirror", "origin": [50, 0, 0], "axis": [1, 0, 0] } ] } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    const pi = std.math.pi;
+    const v0 = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.02)).?;
+    try testing.expectApproxEqRel(pi * 2500 * 10 - 6 * pi * 25 * 10, v0, 3e-3);
+    // 板 100×20×5 + 3 个凸台（高出板 10：10×10×10，和板重叠 1）+ 左耳 10×10×5（和板重叠 1×10×5），
+    // 耳对 x = 50 镜像到右边（x 99–110）
+    const plate = 100.0 * 20 * 5;
+    const boss = 10.0 * 10 * 10;
+    const ear = 10.0 * 10 * 5;
+    const v1 = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[1].solid, 0.02)).?;
+    try testing.expectApproxEqRel(plate + 3 * boss + 2 * ear, v1, 1e-6);
+}
+
+test "机械文档：放样——z = 0 的 20×20 方和 z = 30 的 10×10 方之间，体积是方台公式" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{ "tessellation": 0.1,
+        \\  "sketches": [
+        \\    { "name": "底", "points": [[-10, -10], [10, -10], [10, 10], [-10, 10]], "lines": [[0, 1], [1, 2], [2, 3], [3, 0]] },
+        \\    { "name": "顶", "plane": { "origin": [0, 0, 30] }, "points": [[-5, -5], [5, -5], [5, 5], [-5, 5]], "lines": [[0, 1], [1, 2], [2, 3], [3, 0]] } ],
+        \\  "bodies": [ { "name": "臂", "shape": { "loft": { "from": "底", "to": "顶" } } } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.05)).?;
+    try testing.expectApproxEqRel(30.0 / 3.0 * (400 + 100 + 200), v, 1e-9);
+    try testing.expectEqualStrings("放样", doc.bodies[0].shape.kindName());
+}
+
+test "机械文档：孔——厚 15 的板上按 M8 打沉头孔（孔 9、沉头 13 深 8），体积 = 板 - 沉头 - 通孔" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{ "tessellation": 0.05, "bodies": [ { "name": "板", "shape": { "box": { "min": [0, 0, 0], "max": [40, 40, 15] } },
+        \\  "subtract": [ { "hole": { "center": [20, 20, 15], "screw": 8, "screw_head": true, "depth": 20 } } ] } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    const pi = std.math.pi;
+    const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.01)).?;
+    try testing.expectApproxEqRel(40 * 40 * 15 - pi * 6.5 * 6.5 * 8 - pi * 4.5 * 4.5 * 7, v, 2e-3);
 }
 
 test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BREP）" {
