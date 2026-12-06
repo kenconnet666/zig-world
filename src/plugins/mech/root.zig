@@ -563,7 +563,9 @@ fn drawStatus(self: *State, g: *kit.Gui) void {
     if (sel.body >= built.bodies.items.len) return;
     const b = built.bodies.items[sel.body];
     if (sel.face >= b.faces.items.len) return;
-    _ = g.text(g.core.fmt("选中：{s} · 面 {d}（{s}）", .{ if (b.name.len > 0) b.name else "未命名", sel.face, document.surfaceKind(&built, sel.body, sel.face) }), .{ .size = .sm, .tone = .muted });
+    // 面的名字（拓扑命名）：倒圆角 / 倒角的 edge 写棱两侧面的名字
+    const fname = document.faceName(&built, sel.body, sel.face);
+    _ = g.text(g.core.fmt("选中：{s} · 面 {d}{s}{s}（{s}）", .{ if (b.name.len > 0) b.name else "未命名", sel.face, if (fname.len > 0) " · " else "", fname, document.surfaceKind(&built, sel.body, sel.face) }), .{ .size = .sm, .tone = .muted });
 }
 
 fn replace(_: *anyopaque, gpa: Allocator, state: *anyopaque, bytes: []const u8) void {

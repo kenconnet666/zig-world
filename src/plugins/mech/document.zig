@@ -441,6 +441,8 @@ fn applyTools(m: *Model, solid: *topo.Solid, body: Body, comptime which: @FieldT
         fail.* = .{ .body = body.name, .step = if (which == .unite) .unite else .subtract, .index = i + 1, .kind = tool_shape.kindName() };
         var tool = try tool_shape.make(m, sketches, tol);
         defer tool.deinit(m.gpa);
+        var prefix_buf: [32]u8 = undefined;
+        try cad.model.naming.nameFaces(m, &tool, std.fmt.bufPrint(&prefix_buf, "{t}.{d}", .{ which, i }) catch unreachable, .feature);
         try combine(m, solid, &tool, which, tol);
         for (body.patterns) |p| if (p.of == which and p.tool == i) for (1..p.copies() + 1) |k| {
             var copy = try p.copy(m, &tool, k);
@@ -589,21 +591,40 @@ fn normalized(v: [3]f64) Vec3 {
     return x / @as(Vec3, @splat(@sqrt(@reduce(.Add, x * x))));
 }
 
-/// 倒圆角：离 near 最近的那条棱倒半径 radius 的圆角（cad.ops.fillet：两头都是三个面交于一点的棱）
+/// 倒圆角：选一条棱倒半径 radius 的圆角（cad.ops.fillet：两头都是三个面交于一点的棱）。选棱见 EdgeRef
 pub const FilletDoc = struct {
-    near: [3]f64,
+    edge: ?[2][]const u8 = null,
+    near: ?[3]f64 = null,
     radius: f64,
 
-    pub const docs = .{ .near = "选棱的点：取离它最近的棱（写棱中点最稳）", .radius = "半径" };
+    pub const docs = .{ .edge = edge_doc, .near = near_doc, .radius = "半径" };
 };
 
-/// 倒角：离 near 最近的那条棱倒距离 distance 的角（cad.ops.fillet.chamferEdge：两个平面之间的直棱）
+/// 倒角：选一条棱倒距离 distance 的角（cad.ops.fillet.chamferEdge：两个平面之间的直棱）。选棱见 EdgeRef
 pub const ChamferDoc = struct {
-    near: [3]f64,
+    edge: ?[2][]const u8 = null,
+    near: ?[3]f64 = null,
     distance: f64,
 
-    pub const docs = .{ .near = "选棱的点：取离它最近的棱（写棱中点最稳）", .distance = "两边的面上各退多少" };
+    pub const docs = .{ .edge = edge_doc, .near = near_doc, .distance = "两边的面上各退多少" };
 };
+
+const edge_doc = "棱两侧面的名字（拓扑命名，前面的尺寸变了也对得上）：shape.* 是基本形状的面、unite.i.* / subtract.i.* 是第 i 个并上 / 减去的形状的面、" ++
+    "shell.* 是抽壳的内壁、fillet.i / chamfer.i 是第 i 个倒圆角 / 倒角的面；角色是朝外法向 +x、-z……（平面）或曲面种类（nurbs、revolved……），" ++
+    "重名的加 .1、.2。在视图里点选面，状态栏显示它的名字，如 [\"shape.+z\", \"shape.-x\"]";
+const near_doc = "选棱的点：没写 edge 时取离它最近的棱；写了 edge 且同一对面有好几条棱时取离它最近的那条";
+
+/// 按 edge（两侧面的名字）或 near 找棱
+fn findEdge(m: *const Model, solid: *const topo.Solid, edge: ?[2][]const u8, near: ?[3]f64) ?topo.EdgeId {
+    if (edge) |e| return cad.model.naming.edgeBetween(m, solid, e[0], e[1], if (near) |p| @as(Vec3, p) else null);
+    const p = near orelse return null;
+    return cad.ops.fillet.nearestEdge(m, solid, p);
+}
+
+/// 面的名字（状态栏显示，写倒圆角的 edge 用）
+pub fn faceName(built: *const Built, body: usize, face: usize) []const u8 {
+    return cad.model.naming.faceName(&built.model, built.bodies.items[body].faces.items[face]);
+}
 
 /// 阵列 / 镜像：把 unite 或 subtract 里第 tool 个形状（从 0 数）复制几份，副本跟着并上 / 减去：打一圈螺栓孔、
 /// 一排凸台、把一侧的耳镜像到另一侧。直线：相邻两份差 offset；圆周：绕过 origin 的 axis 转，angle 是总角度
@@ -912,29 +933,34 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
         fail.* = .{ .body = body.name, .kind = body.shape.kindName() };
         var solid = try body.shape.make(m, out.sketches.items, doc.tessellation);
         errdefer solid.deinit(gpa);
+        try cad.model.naming.nameFaces(m, &solid, "shape", .feature);
         if (body.shell) |sh| {
             fail.* = .{ .body = body.name, .step = .shell, .kind = body.shape.kindName() };
             var cav = try body.shape.cavity(m, out.sketches.items, sh);
             defer cav.deinit(gpa);
+            try cad.model.naming.nameFaces(m, &cav, "shell", .feature);
             try combine(m, &solid, &cav, .subtract, doc.tessellation);
         }
         // 先并后减（自己定的：孔、槽要能切穿加上去的凸台和贴板，原来先减时机甲头上的观察缝切不到头）
         try applyTools(m, &solid, body, .unite, out.sketches.items, doc.tessellation, fail);
         try applyTools(m, &solid, body, .subtract, out.sketches.items, doc.tessellation, fail);
+        var name_buf: [32]u8 = undefined;
         for (body.fillets, 1..) |fd, i| {
             fail.* = .{ .body = body.name, .step = .fillet, .index = i, .kind = "倒圆角" };
-            const edge = cad.ops.fillet.nearestEdge(m, &solid, fd.near) orelse return error.EdgeNotFound;
+            const edge = findEdge(m, &solid, fd.edge, fd.near) orelse return error.EdgeNotFound;
             // 倒圆角面逼近滚球面的容差取网格弦高的一半
             const next = try cad.ops.filletEdge(m, &solid, edge, fd.radius, doc.tessellation / 2);
             solid.deinit(gpa);
             solid = next;
+            try cad.model.naming.nameFaces(m, &solid, std.fmt.bufPrint(&name_buf, "fillet.{d}", .{i - 1}) catch unreachable, .new_faces);
         }
         for (body.chamfers, 1..) |cd, i| {
             fail.* = .{ .body = body.name, .step = .chamfer, .index = i, .kind = "倒角" };
-            const edge = cad.ops.fillet.nearestEdge(m, &solid, cd.near) orelse return error.EdgeNotFound;
+            const edge = findEdge(m, &solid, cd.edge, cd.near) orelse return error.EdgeNotFound;
             const next = try cad.ops.fillet.chamferEdge(m, &solid, edge, cd.distance);
             solid.deinit(gpa);
             solid = next;
+            try cad.model.naming.nameFaces(m, &solid, std.fmt.bufPrint(&name_buf, "chamfer.{d}", .{i - 1}) catch unreachable, .new_faces);
         }
         try out.bodies.append(gpa, .{ .name = body.name, .color = body.color orelse default_color, .solid = solid });
         fail.step = .mesh;
@@ -1408,6 +1434,53 @@ test "机械文档：倒圆角——长方体打孔后四条竖棱都倒 r = 5�
         if (std.mem.eql(u8, surfaceKind(&built, 0, fi), "倒圆角面")) fillets += 1;
     }
     try testing.expectEqual(@as(usize, 4), fillets);
+}
+
+test "机械文档：拓扑命名——倒圆角按两侧面的名字选棱，改了长方体的宽度还在同一条棱上（按点选的跑到别的棱上）；孔的面叫 subtract.0.*" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 圆角那条竖棱在 x = w、y = 20：倒完以后「fillet.0」面的 x 最大是 w
+    const Case = struct { w: f64, by_name: bool };
+    for ([_]Case{ .{ .w = 40, .by_name = true }, .{ .w = 70, .by_name = true }, .{ .w = 70, .by_name = false } }) |cs| {
+        const fillet = if (cs.by_name) "{ \"edge\": [\"shape.+x\", \"shape.+y\"], \"radius\": 3 }" else "{ \"near\": [40, 20, 5], \"radius\": 3 }";
+        const text = try a.print(
+            \\{{ "tessellation": 0.2, "parameters": [ {{ "name": "w", "value": {d} }} ],
+            \\  "bodies": [ {{ "name": "块", "shape": {{ "box": {{ "min": [0, 0, 0], "max": ["=w", 20, 10] }} }},
+            \\    "subtract": [ {{ "cylinder": {{ "center": [10, 10, -5], "radius": 3, "height": 20 }} }} ],
+            \\    "fillets": [ {s} ] }} ] }}
+        , .{ cs.w, fillet });
+        var diag: core.jsonc.Diagnostic = .{};
+        const doc = try parse(a, text, &diag);
+        var built = try build(gpa, &doc);
+        defer built.deinit();
+        const b = &built.bodies.items[0];
+        var max_x: f64 = -std.math.inf(f64);
+        var max_y: f64 = -std.math.inf(f64);
+        var z: [2]f64 = .{ std.math.inf(f64), -std.math.inf(f64) };
+        var saw_hole = false;
+        for (b.faces.items, 0..) |_, fi| {
+            const name = faceName(&built, 0, fi);
+            if (std.mem.startsWith(u8, name, "subtract.0.")) saw_hole = true;
+            if (!std.mem.eql(u8, name, "fillet.0")) continue;
+            for (b.triangles.items, b.tags.items) |t, tag| if (tag == fi) for (t) |vi| {
+                max_x = @max(max_x, b.positions.items[vi][0]);
+                max_y = @max(max_y, b.positions.items[vi][1]);
+                z = .{ @min(z[0], b.positions.items[vi][2]), @max(z[1], b.positions.items[vi][2]) };
+            };
+        }
+        try testing.expect(saw_hole);
+        if (cs.by_name) {
+            // 竖棱的圆角：贴着 x = w、y = 20，从底到顶
+            try testing.expectApproxEqAbs(cs.w, max_x, 1e-3);
+            try testing.expectApproxEqAbs(@as(f64, 20), max_y, 1e-3);
+            try testing.expectApproxEqAbs(@as(f64, 10), z[1] - z[0], 1e-3);
+        } else {
+            // 宽度变了，点 (40, 20, 5) 落在 +y 面的中间：离它最近的是 +y 面和顶面 / 底面之间的水平棱（圆角只跨 3 mm 高），不是那条竖棱
+            try testing.expect(z[1] - z[0] < 5);
+        }
+    }
 }
 
 test "机械文档：标准件（齿条、螺栓、螺母、轴承、缸筒 / 活塞杆、连杆）都建得出来，网格封闭、体积是正的，种类名对" {
