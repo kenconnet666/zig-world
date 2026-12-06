@@ -447,6 +447,7 @@ pub fn cone(m: *Model, wire0: []const Edge, axis: Vec3, angle: f64, division: us
             break :blk try m.addEdgeUnchecked(m.front(old.items[2]), m.front(edge), c);
         };
         sh.items[idx] = try m.addFaceUnchecked(&.{&.{ edge, old.items[1], new_edge }}, s);
+        m.inheritTag(sh.items[idx], f);
         edge = new_edge.inverse();
     }
     if (p1_on_axis) {
@@ -464,6 +465,7 @@ pub fn cone(m: *Model, wire0: []const Edge, axis: Vec3, angle: f64, division: us
                 break :blk try m.addEdgeUnchecked(m.back(e2), m.back(old.items[2]), c);
             };
             sh.items[idx] = try m.addFaceUnchecked(&.{&.{ e2, new_edge, old.items[3] }}, s);
+            m.inheritTag(sh.items[idx], f);
             e2 = new_edge.inverse();
         }
     }

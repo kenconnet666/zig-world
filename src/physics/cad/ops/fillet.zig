@@ -115,6 +115,7 @@ fn storeFace(m: *Model, f: Face, wires: *std.ArrayList(Wire)) !Face {
     var s = try m.surface(f).clone(gpa);
     errdefer s.deinit(gpa);
     const nf = try m.addFaceUnchecked(views, s);
+    m.inheritTag(nf, f);
     return .{ .id = nf.id, .reversed = f.reversed };
 }
 

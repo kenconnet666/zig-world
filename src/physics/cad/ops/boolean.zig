@@ -812,6 +812,7 @@ fn divideOne(m: *Model, f: Face, fl: *const FaceLoops, divs: *EdgeCache, res: *C
             sf.deinit(gpa);
             return err;
         };
+        m.inheritTag(nf, f);
         try res.push(gpa, if (f.reversed) nf.inverse() else nf, side);
     }
 }

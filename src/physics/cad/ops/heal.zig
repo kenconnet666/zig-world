@@ -125,6 +125,7 @@ pub fn splitClosedFaces(m: *Model, shell: []Face) !usize {
         var sc = try s.clone(gpa);
         errdefer sc.deinit(gpa);
         const nf = try m.addFaceUnchecked(views.items, sc);
+        m.inheritTag(nf, f);
         fp.* = .{ .id = nf.id, .reversed = f.reversed };
         n += 1;
     }

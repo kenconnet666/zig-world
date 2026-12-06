@@ -164,6 +164,7 @@ pub const Mapper = struct {
         errdefer s.deinit(gpa);
         s.transformBy(mp.transform);
         const nf = try mp.m.addFaceUnchecked(views, s);
+        mp.m.inheritTag(nf, f);
         try mp.faces.put(gpa, topo.key(f.id), nf.id);
         return .{ .id = nf.id, .reversed = f.reversed };
     }

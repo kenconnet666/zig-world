@@ -7,6 +7,8 @@
 //!   `add_boundary` 会换新 id；这里不换，自己定的：面就是 id，更简单一致）。
 //! - 回收：一次建模用一个 Store，中间产物留在里面，最后 `retain` 标记从根可达的、删掉其余的（代替引用计数）。
 //! - Store 持有分配器：结果里的 Wire / Shell 都用 `store.gpa` 分配，调用方用它释放。
+//! - 面带一个来源标签（拓扑命名，用户 2026-12-05 定的做法）：驻留在存储里的名字的编号（0 是没有）。劈开、粘合、
+//!   布尔、倒圆角、拷贝出的面继承来源面的标签，文档按名字引用棱（两侧面的名字），前面的尺寸变了也对得上。
 //!
 //! 移植自 truck 94a2088 truck-topology/src/{lib,vertex,edge,face,errors}.rs（Apache-2.0）。
 const std = @import("std");
@@ -143,12 +145,15 @@ pub fn Store(comptime P: type, comptime C: type, comptime S: type) type {
 
         const VertexRec = struct { point: P };
         const EdgeRec = struct { v: [2]VertexId, curve: C };
-        const FaceRec = struct { boundaries: std.ArrayList(Wire), surface: S };
+        const FaceRec = struct { boundaries: std.ArrayList(Wire), surface: S, tag: u32 = 0 };
 
         gpa: Allocator,
         vertices: core.TaggedPool(VertexRec, VertexTag) = .empty,
         edges: core.TaggedPool(EdgeRec, EdgeTag) = .empty,
         faces: core.TaggedPool(FaceRec, FaceTag) = .empty,
+        /// 面标签的名字：标签 k 是 names[k - 1]
+        names: std.ArrayList([]u8) = .empty,
+        name_ids: std.StringHashMapUnmanaged(u32) = .empty,
 
         pub fn init(gpa: Allocator) Self {
             return .{ .gpa = gpa };
@@ -164,7 +169,42 @@ pub fn Store(comptime P: type, comptime C: type, comptime S: type) type {
             s.vertices.deinit(s.gpa);
             s.edges.deinit(s.gpa);
             s.faces.deinit(s.gpa);
+            for (s.names.items) |n| s.gpa.free(n);
+            s.names.deinit(s.gpa);
+            s.name_ids.deinit(s.gpa);
             s.* = undefined;
+        }
+
+        // ─── 面的标签 ───
+
+        /// 名字 → 标签（≥ 1，同一个名字总是同一个）
+        pub fn intern(s: *Self, name: []const u8) Allocator.Error!u32 {
+            if (s.name_ids.get(name)) |id| return id;
+            const copy = try s.gpa.dupe(u8, name);
+            errdefer s.gpa.free(copy);
+            try s.names.append(s.gpa, copy);
+            errdefer _ = s.names.pop();
+            const id: u32 = @intCast(s.names.items.len);
+            try s.name_ids.put(s.gpa, copy, id);
+            return id;
+        }
+        /// 标签的名字（没有标签是 ""）
+        pub fn tagName(s: *const Self, tag: u32) []const u8 {
+            return if (tag == 0 or tag > s.names.items.len) "" else s.names.items[tag - 1];
+        }
+        /// 名字已经驻留过就给它的标签（不新建）
+        pub fn findTag(s: *const Self, name: []const u8) ?u32 {
+            return s.name_ids.get(name);
+        }
+        pub fn faceTag(s: *const Self, f: Face) u32 {
+            return s.faces.getConst(f.id).?.tag;
+        }
+        pub fn setFaceTag(s: *Self, f: Face, tag: u32) void {
+            s.faces.get(f.id).?.tag = tag;
+        }
+        /// 新面继承来源面的标签
+        pub fn inheritTag(s: *Self, f: Face, from: Face) void {
+            s.setFaceTag(f, s.faceTag(from));
         }
 
         fn freeFace(s: *Self, f: *FaceRec) void {
@@ -475,6 +515,8 @@ pub fn Store(comptime P: type, comptime C: type, comptime S: type) type {
                 deinitGeom(&sf1, s.gpa);
                 return e;
             };
+            s.inheritTag(face0, f);
+            s.inheritTag(face1, f);
             return .{ .{ .id = face0.id, .reversed = f.reversed }, .{ .id = face1.id, .reversed = f.reversed } };
         }
 
@@ -522,6 +564,7 @@ pub fn Store(comptime P: type, comptime C: type, comptime S: type) type {
                 deinitGeom(&sf, s.gpa);
                 return err;
             };
+            s.inheritTag(f, f0);
             return .{ .id = f.id, .reversed = f0.reversed };
         }
 
