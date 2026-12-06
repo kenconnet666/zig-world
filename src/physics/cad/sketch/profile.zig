@@ -39,6 +39,8 @@ pub const Error = error{
     BranchingProfile,
     /// 没有闭合的环
     EmptyProfile,
+    /// 偏移量大到吃掉了某一段（或圆、圆弧的半径变成负的）
+    OffsetTooLarge,
 } || model.Error;
 
 const Seg = union(enum) { line: sk.LineId, arc: sk.ArcId };
@@ -237,6 +239,226 @@ fn sample(gpa: Allocator, s: *const Sketch, seg: Seg, forward: bool, out: *std.A
     }
 }
 
+// ─── 偏移（抽壳用）───
+
+/// 偏移用的一段：线段，或圆弧（圆心、半径、是否逆时针走）；a → b 是环里的走向
+const OSeg = struct {
+    a: [2]f64,
+    b: [2]f64,
+    arc: ?struct { c: [2]f64, r: f64, ccw: bool } = null,
+
+    /// 在端点 p（a 或 b）处走向左侧的单位法向
+    fn leftNormal(s: OSeg, p: [2]f64) [2]f64 {
+        if (s.arc) |c| {
+            // 圆心在左侧（逆时针）时法向指向圆心
+            const d = [2]f64{ c.c[0] - p[0], c.c[1] - p[1] };
+            const l = std.math.hypot(d[0], d[1]);
+            const k: f64 = if (c.ccw) 1 / l else -1 / l;
+            return .{ d[0] * k, d[1] * k };
+        }
+        const d = [2]f64{ s.b[0] - s.a[0], s.b[1] - s.a[1] };
+        const l = std.math.hypot(d[0], d[1]);
+        return .{ -d[1] / l, d[0] / l };
+    }
+
+    /// 往左侧偏移 t 后的曲线（端点先按法向挪，拐角处再求交点）
+    fn shifted(s: OSeg, t: f64) Error!OSeg {
+        const na = s.leftNormal(s.a);
+        const nb = s.leftNormal(s.b);
+        var o: OSeg = .{ .a = .{ s.a[0] + na[0] * t, s.a[1] + na[1] * t }, .b = .{ s.b[0] + nb[0] * t, s.b[1] + nb[1] * t } };
+        if (s.arc) |c| {
+            const r = if (c.ccw) c.r - t else c.r + t;
+            if (!(r > 1e-9)) return error.OffsetTooLarge;
+            o.arc = .{ .c = c.c, .r = r, .ccw = c.ccw };
+        }
+        return o;
+    }
+
+    fn reversed(s: OSeg) OSeg {
+        var o: OSeg = .{ .a = s.b, .b = s.a };
+        if (s.arc) |c| o.arc = .{ .c = c.c, .r = c.r, .ccw = !c.ccw };
+        return o;
+    }
+};
+
+/// 两段偏移后的曲线（直线延长、圆弧取整圆）在拐角 guess 附近的交点；相切（没有交点或平行）时就是 guess
+fn corner(p: OSeg, q: OSeg, guess: [2]f64) [2]f64 {
+    var cands: [4][2]f64 = undefined;
+    var n: usize = 0;
+    if (p.arc == null and q.arc == null) {
+        const d1 = [2]f64{ p.b[0] - p.a[0], p.b[1] - p.a[1] };
+        const d2 = [2]f64{ q.b[0] - q.a[0], q.b[1] - q.a[1] };
+        const den = d1[0] * d2[1] - d1[1] * d2[0];
+        if (@abs(den) < 1e-12 * std.math.hypot(d1[0], d1[1]) * std.math.hypot(d2[0], d2[1])) return guess;
+        const k = ((q.a[0] - p.a[0]) * d2[1] - (q.a[1] - p.a[1]) * d2[0]) / den;
+        return .{ p.a[0] + d1[0] * k, p.a[1] + d1[1] * k };
+    }
+    if (p.arc != null and q.arc != null) {
+        n = circleCircle(p.arc.?.c, p.arc.?.r, q.arc.?.c, q.arc.?.r, &cands);
+    } else {
+        const l = if (p.arc == null) p else q;
+        const c = (if (p.arc == null) q else p).arc.?;
+        n = lineCircle(l.a, l.b, c.c, c.r, &cands);
+    }
+    var best = guess;
+    var bd: f64 = std.math.inf(f64);
+    for (cands[0..n]) |x| {
+        const d = std.math.hypot(x[0] - guess[0], x[1] - guess[1]);
+        if (d < bd) {
+            bd = d;
+            best = x;
+        }
+    }
+    return best;
+}
+
+fn lineCircle(a: [2]f64, b: [2]f64, c: [2]f64, r: f64, out: *[4][2]f64) usize {
+    const d = [2]f64{ b[0] - a[0], b[1] - a[1] };
+    const f = [2]f64{ a[0] - c[0], a[1] - c[1] };
+    const A = d[0] * d[0] + d[1] * d[1];
+    const B = 2 * (f[0] * d[0] + f[1] * d[1]);
+    const C = f[0] * f[0] + f[1] * f[1] - r * r;
+    const disc = B * B - 4 * A * C;
+    if (disc < 0) return 0;
+    const sq = @sqrt(disc);
+    for ([_]f64{ (-B - sq) / (2 * A), (-B + sq) / (2 * A) }, 0..) |k, i| out[i] = .{ a[0] + d[0] * k, a[1] + d[1] * k };
+    return 2;
+}
+
+fn circleCircle(c1: [2]f64, r1: f64, c2: [2]f64, r2: f64, out: *[4][2]f64) usize {
+    const dx = c2[0] - c1[0];
+    const dy = c2[1] - c1[1];
+    const d = std.math.hypot(dx, dy);
+    if (d < 1e-12 or d > r1 + r2 or d < @abs(r1 - r2)) return 0;
+    const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
+    const h = @sqrt(@max(0, r1 * r1 - a * a));
+    const mx = c1[0] + a * dx / d;
+    const my = c1[1] + a * dy / d;
+    out[0] = .{ mx + h * dy / d, my - h * dx / d };
+    out[1] = .{ mx - h * dy / d, my + h * dx / d };
+    return 2;
+}
+
+/// 草图围成的区域往里缩 t（外环往里、洞往外）后的面，放在 plane 上（抽壳：这些面拉伸出来的就是要挖掉的腔）。
+/// 环的走向调成材料在左侧，每段往左偏移：线段平移、圆弧同心改半径，拐角取相邻两段偏移后的交点（相切的就是按法向挪的点）；
+/// 圆整个改半径。偏移大到某段反向（被吃掉）、半径不到 0 时报 OffsetTooLarge（自己定的：不处理偏移后自交、
+/// 要删段的情况，这是外壳、箱体的壁厚，比轮廓的细节小得多）
+pub fn offsetFaces(m: *Model, s: *const Sketch, plane: Plane, t: f64, flip: bool) Error!std.ArrayList(Face) {
+    const gpa = m.gpa;
+    var loops: std.ArrayList(LoopInfo) = .empty;
+    defer {
+        for (loops.items) |*l| l.deinit(gpa);
+        loops.deinit(gpa);
+    }
+    try findLoops(gpa, s, &loops);
+    if (loops.items.len == 0) return error.EmptyProfile;
+    const depth = try gpa.alloc(usize, loops.items.len);
+    defer gpa.free(depth);
+    for (loops.items, depth, 0..) |l, *d, i| {
+        d.* = 0;
+        for (loops.items, 0..) |o, j| if (i != j and inside(o.poly.items, l.poly.items[0])) {
+            d.* += 1;
+        };
+    }
+    var wires: std.ArrayList(Wire) = .empty;
+    defer {
+        for (wires.items) |*w| w.deinit(gpa);
+        wires.deinit(gpa);
+    }
+    var segs: std.ArrayList(OSeg) = .empty;
+    defer segs.deinit(gpa);
+    for (loops.items, depth) |l, d| {
+        const outer = d % 2 == 0;
+        if (l.circle) |id| {
+            const c = s.circles.items[@intFromEnum(id)];
+            const ctr = s.point(c.center);
+            const r = s.params.items[c.radius] + (if (outer) -t else t);
+            if (!(r > 1e-9)) return error.OffsetTooLarge;
+            var w = try model.primitive.circle(m, plane.at(.{ ctr[0] + r, ctr[1] }), plane.at(ctr), if (outer != flip) plane.normal else -@as(Vec3, plane.normal), 2);
+            errdefer w.deinit(gpa);
+            try wires.append(gpa, w);
+            continue;
+        }
+        // 环的段（按走向），调成材料在左侧：外环逆时针、洞顺时针
+        segs.clearRetainingCapacity();
+        for (l.segs.items) |x| {
+            const sg: OSeg = switch (x.seg) {
+                .line => |id| blk: {
+                    const ln = s.lines.items[@intFromEnum(id)];
+                    break :blk .{ .a = s.point(ln.a), .b = s.point(ln.b) };
+                },
+                .arc => |id| blk: {
+                    const a = s.arcs.items[@intFromEnum(id)];
+                    const c = s.point(a.center);
+                    const p0 = s.point(a.start);
+                    break :blk .{ .a = p0, .b = s.point(a.end), .arc = .{ .c = c, .r = std.math.hypot(p0[0] - c[0], p0[1] - c[1]), .ccw = true } };
+                },
+            };
+            try segs.append(gpa, if (x.forward) sg else sg.reversed());
+        }
+        if ((area(l.poly.items) > 0) != outer) {
+            std.mem.reverse(OSeg, segs.items);
+            for (segs.items) |*x| x.* = x.reversed();
+        }
+        const n = segs.items.len;
+        const moved = try gpa.alloc(OSeg, n);
+        defer gpa.free(moved);
+        for (segs.items, moved) |x, *o| o.* = try x.shifted(t);
+        // 拐角：第 i 段的终点 = 第 i+1 段的起点
+        const pts = try gpa.alloc([2]f64, n);
+        defer gpa.free(pts);
+        for (0..n) |i| pts[i] = corner(moved[i], moved[(i + 1) % n], moved[i].b);
+        const verts = try gpa.alloc(topo.VertexId, n);
+        defer gpa.free(verts);
+        for (pts, verts) |p, *v| v.* = try m.addVertex(plane.at(p));
+        var w: Wire = .empty;
+        errdefer w.deinit(gpa);
+        for (0..n) |i| {
+            const prev = (i + n - 1) % n; // 这一段从上一个拐角到这个拐角
+            const a = pts[prev];
+            const b = pts[i];
+            const o = segs.items[i];
+            if (o.arc) |c0| {
+                const c = moved[i].arc.?;
+                const t0 = std.math.atan2(a[1] - c.c[1], a[0] - c.c[0]);
+                const t1 = std.math.atan2(b[1] - c.c[1], b[0] - c.c[0]);
+                var ang = if (c.ccw) t1 - t0 else t0 - t1;
+                while (ang <= 1e-12) ang += std.math.tau;
+                // 偏移后的弧和原来转的角差不多（差到半圈以上就是被吃掉、绕到另一边了）
+                const a0 = std.math.atan2(o.a[1] - c0.c[1], o.a[0] - c0.c[0]);
+                const a1 = std.math.atan2(o.b[1] - c0.c[1], o.b[0] - c0.c[0]);
+                var orig = if (c0.ccw) a1 - a0 else a0 - a1;
+                while (orig <= 1e-12) orig += std.math.tau;
+                if (@abs(ang - orig) > std.math.pi) return error.OffsetTooLarge;
+                var curve = try model.sweep.arcCurve(gpa, plane.at(a), plane.at(c.c), if (c.ccw) plane.normal else -@as(Vec3, plane.normal), ang);
+                errdefer curve.deinit(gpa);
+                try w.append(gpa, try m.addEdge(verts[prev], verts[i], curve));
+            } else {
+                // 线段反向了：偏移吃掉了它
+                if ((b[0] - a[0]) * (o.b[0] - o.a[0]) + (b[1] - a[1]) * (o.b[1] - o.a[1]) <= 0) return error.OffsetTooLarge;
+                try w.append(gpa, try builder.line(m, verts[prev], verts[i]));
+            }
+        }
+        // 外环绕 dir 逆时针、洞顺时针（同 faces）；现在是绕 normal 材料在左侧，flip 时全反
+        if (flip) topo.wire.invert(&w);
+        try wires.append(gpa, w);
+    }
+    var out: std.ArrayList(Face) = .empty;
+    errdefer out.deinit(gpa);
+    var group: std.ArrayList([]const Edge) = .empty;
+    defer group.deinit(gpa);
+    for (loops.items, depth, 0..) |l, d, i| {
+        if (d % 2 != 0) continue;
+        group.clearRetainingCapacity();
+        try group.append(gpa, wires.items[i].items);
+        for (loops.items, depth, 0..) |h, hd, j| if (hd == d + 1 and inside(l.poly.items, h.poly.items[0])) {
+            try group.append(gpa, wires.items[j].items);
+        };
+        try out.append(gpa, try builder.attachPlane(m, group.items));
+    }
+    return out;
+}
+
 fn vertexOf(m: *Model, s: *const Sketch, plane: Plane, vmap: *std.AutoHashMapUnmanaged(u32, topo.VertexId), p: sk.PointId) !topo.VertexId {
     const r = try vmap.getOrPut(m.gpa, @intFromEnum(p));
     if (!r.found_existing) r.value_ptr.* = try m.addVertex(plane.at(s.point(p)));
@@ -302,6 +524,35 @@ test "草图轮廓：带圆孔和圆角缺口的矩形 → 一个面（外环 + 
     const expected = (60 * 40 - (100 - pi * 25) - pi * 64) * 5;
     const v = (try @import("../mesh/root.zig").tessellate.solidVolume(&m, &solid, 0.05)) orelse return error.TestUnexpectedResult;
     try testing.expectApproxEqRel(expected, v, 2e-3);
+}
+
+test "草图轮廓偏移：带圆孔和圆角缺口的矩形往里缩 2，拉伸后体积 = 缩小的面积 × 高；缩太多报错" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var s = Sketch.init(gpa);
+    defer s.deinit();
+    // 同上一个测试：60×40，右上角是半径 10 的圆角（和两边相切），孔半径 8
+    const p = [_]sk.PointId{ try s.addPoint(0, 0), try s.addPoint(60, 0), try s.addPoint(60, 30), try s.addPoint(50, 40), try s.addPoint(0, 40) };
+    const ctr = try s.addPoint(50, 30);
+    _ = try s.addLine(p[0], p[1]);
+    _ = try s.addLine(p[1], p[2]);
+    _ = try s.addArc(ctr, p[2], p[3]);
+    _ = try s.addLine(p[3], p[4]);
+    _ = try s.addLine(p[4], p[0]);
+    _ = try s.addCircle(try s.addPoint(20, 20), 8);
+    var fs = try offsetFaces(&m, &s, .{}, 2, false);
+    defer fs.deinit(gpa);
+    try testing.expectEqual(@as(usize, 1), fs.items.len);
+    var solid = try builder.tsweep(&m, fs.items[0], .{ 0, 0, 5 });
+    defer solid.deinit(gpa);
+    const pi = std.math.pi;
+    // 缩 2：56×36 的矩形、圆角半径 8（同心）、孔半径 10
+    const expected = (56 * 36 - (64 - pi * 16) - pi * 100) * 5;
+    const v = (try @import("../mesh/root.zig").tessellate.solidVolume(&m, &solid, 0.05)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel(expected, v, 2e-3);
+    // 缩 11：圆角半径变负
+    try testing.expectError(error.OffsetTooLarge, offsetFaces(&m, &s, .{}, 11, false));
 }
 
 test "草图轮廓：开口和分叉报错" {

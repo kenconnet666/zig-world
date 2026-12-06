@@ -413,6 +413,19 @@ fn bodyProps(g: *kit.Gui, in: Input, i: usize) ?edit.Op {
     var removed: ?struct { which: enum { subtract, unite }, j: usize } = null;
     _ = g.heading(6, if (body.name.len > 0) body.name else g.fmt("体 {d}", .{i + 1}), .{});
     changed = shapeGrid(g, g.fmt("形状 · {s}", .{body.shape.kindName()}), &body.shape) or changed;
+    // 抽壳（长方体、圆柱、球、拉伸）：开关和壁厚、开口
+    switch (body.shape) {
+        .box, .cylinder, .sphere, .extrude => {
+            g.separator(.{});
+            var on = body.shell != null;
+            if (g.switch_("抽壳", &on, .{}).changed) {
+                body.shell = if (on) .{ .open = if (body.shape == .sphere) .none else .top } else null;
+                changed = true;
+            }
+            if (body.shell) |*sh| changed = g.propertyGridOf("抽壳参数", sh, .{ .decimals = 3 }) or changed;
+        },
+        else => {},
+    }
     // 减去 / 并上的形状：各自一块（种类、删除按钮、参数）
     const sub = a.dupe(Shape, body.subtract) catch return null;
     const uni = a.dupe(Shape, body.unite) catch return null;

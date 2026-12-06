@@ -285,6 +285,59 @@ pub const Shape = union(enum) {
         .revolve = "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）",
     };
 
+    /// 抽壳要挖掉的腔：形状往里缩 thickness，开口的一面反而往外伸出 thickness（减的时候不和原来的面共面）
+    fn cavity(s: Shape, m: *Model, sketches: []const BuiltSketch, sh: ShellDoc) !topo.Solid {
+        const t = sh.thickness;
+        if (!(t > 0)) return error.BadShell;
+        switch (s) {
+            .box => |b| {
+                var lo: Vec3 = @min(@as(Vec3, b.min), @as(Vec3, b.max)) + @as(Vec3, @splat(t));
+                var hi: Vec3 = @max(@as(Vec3, b.min), @as(Vec3, b.max)) - @as(Vec3, @splat(t));
+                switch (sh.open) {
+                    .top => hi[2] += 2 * t,
+                    .bottom => lo[2] -= 2 * t,
+                    .none => {},
+                }
+                if (@reduce(.Or, hi <= lo)) return error.ShellTooThick;
+                return primitive.cuboid(m, lo, hi);
+            },
+            .cylinder => |c| {
+                const a = normalized(c.axis);
+                const r = c.radius - t;
+                const z0: f64 = if (sh.open == .bottom) -t else t;
+                const z1: f64 = if (sh.open == .top) c.height + t else c.height - t;
+                if (!(r > 0) or !(z1 > z0)) return error.ShellTooThick;
+                return primitive.cylinder(m, @as(Vec3, c.center) + a * @as(Vec3, @splat(z0)), a, r, z1 - z0);
+            },
+            .sphere => |p| {
+                if (sh.open != .none) return error.ShellUnsupported; // 球没有顶面 / 底面
+                if (!(p.radius > t)) return error.ShellTooThick;
+                return primitive.sphere(m, p.center, p.radius - t);
+            },
+            .extrude => |e| {
+                const sk = findSketch(sketches, e.sketch) orelse return error.UnknownSketch;
+                const len = @abs(e.distance);
+                const sign: f64 = if (e.distance < 0) -1 else 1;
+                const z0: f64 = if (sh.open == .bottom) -t else t;
+                const z1: f64 = if (sh.open == .top) len + t else len - t;
+                if (!(z1 > z0)) return error.ShellTooThick;
+                // 腔的底面放在草图平面沿拉伸方向挪 z0 的地方
+                const n: Vec3 = sk.plane.normal;
+                var plane = sk.plane;
+                plane.origin = @as(Vec3, sk.plane.origin) + n * @as(Vec3, @splat(sign * z0));
+                var fs = try cad.sketch.profile.offsetFaces(m, &sk.sketch, plane, t, e.distance < 0);
+                defer fs.deinit(m.gpa);
+                return sweepAll(m, fs.items, struct {
+                    d: Vec3,
+                    fn f(x: @This(), mm: *Model, face: topo.Face) !topo.Solid {
+                        return cad.model.builder.tsweep(mm, face, x.d);
+                    }
+                }{ .d = n * @as(Vec3, @splat(sign * (z1 - z0))) });
+            },
+            else => return error.ShellUnsupported,
+        }
+    }
+
     /// tol：要求并的（螺栓）用的容差
     fn make(s: Shape, m: *Model, sketches: []const BuiltSketch, tol: f64) !topo.Solid {
         return switch (s) {
@@ -596,9 +649,20 @@ pub const PatternDoc = struct {
     }
 };
 
+/// 抽壳：壁厚和开口的那一面（长方体 / 圆柱的 top 是 +z / 轴向的顶端，拉伸的 top 是远的那一端、bottom 是草图所在的一端）
+pub const ShellDoc = struct {
+    thickness: f64 = 2,
+    open: enum { top, bottom, none } = .top,
+
+    pub const docs = .{ .thickness = "壁厚", .open = "开口的一面：top / bottom / none（封闭的空心）" };
+    pub const property = .{ .thickness = .{ .label = "壁厚", .min = 0.001, .unit = " mm" }, .open = .{ .label = "开口", .labels = .{ .top = "顶面", .bottom = "底面", .none = "不开口" } } };
+};
+
 pub const Body = struct {
     name: []const u8 = "",
     shape: Shape,
+    /// 抽壳（作用在基本形状上，在并上、减去之前：壳上再加凸台、打孔）：长方体、圆柱、球、拉伸
+    shell: ?ShellDoc = null,
     /// 依次减去的形状（在并上之后：孔能切穿加上去的部分）
     subtract: []const Shape = &.{},
     /// 依次并上的形状（先做）
@@ -612,7 +676,7 @@ pub const Body = struct {
     /// 显示颜色（sRGB 0～1），不写用默认的钢灰
     color: ?[3]f32 = null,
 
-    pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .patterns = "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
+    pub const docs = .{ .name = "名字", .shape = "基本形状", .shell = "抽壳：壁厚和开口的一面（长方体、圆柱、球、拉伸；在并上、减去之前做）", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .patterns = "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
 };
 
 /// 参数：名字和值。值可以写数，也可以写引用前面参数的表达式（"=w / 2"）；文档里任何数字的位置都能写 "=表达式"
@@ -808,7 +872,7 @@ const default_color: [3]f32 = .{ 0.62, 0.66, 0.72 };
 pub const Failure = struct {
     body: []const u8 = "",
     /// 基本形状 / 减去 / 并上 / 倒圆角 / 网格化
-    step: enum { shape, subtract, unite, fillet, chamfer, mesh, assembly } = .shape,
+    step: enum { shape, shell, subtract, unite, fillet, chamfer, mesh, assembly } = .shape,
     /// 减去 / 并上 / 倒圆角的第几个（从 1 数）和它的种类
     index: usize = 0,
     kind: []const u8 = "",
@@ -817,6 +881,7 @@ pub const Failure = struct {
     pub fn describe(f: Failure, a: Allocator, err: anyerror) []const u8 {
         return switch (f.step) {
             .shape => a.print("体「{s}」的基本形状（{s}）建不出来：{t}", .{ f.body, f.kind, err }),
+            .shell => a.print("体「{s}」抽壳失败（{s}）：{t}", .{ f.body, f.kind, err }),
             .subtract => a.print("体「{s}」减去第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
             .unite => a.print("体「{s}」并上第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
             .fillet => a.print("体「{s}」的第 {d} 个倒圆角失败：{t}", .{ f.body, f.index, err }),
@@ -847,6 +912,12 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
         fail.* = .{ .body = body.name, .kind = body.shape.kindName() };
         var solid = try body.shape.make(m, out.sketches.items, doc.tessellation);
         errdefer solid.deinit(gpa);
+        if (body.shell) |sh| {
+            fail.* = .{ .body = body.name, .step = .shell, .kind = body.shape.kindName() };
+            var cav = try body.shape.cavity(m, out.sketches.items, sh);
+            defer cav.deinit(gpa);
+            try combine(m, &solid, &cav, .subtract, doc.tessellation);
+        }
         // 先并后减（自己定的：孔、槽要能切穿加上去的凸台和贴板，原来先减时机甲头上的观察缝切不到头）
         try applyTools(m, &solid, body, .unite, out.sketches.items, doc.tessellation, fail);
         try applyTools(m, &solid, body, .subtract, out.sketches.items, doc.tessellation, fail);
@@ -1134,6 +1205,48 @@ test "机械文档：示例 planetary（行星齿轮，内齿圈固定）行星�
     // 齿对上了：整段里太阳轮、行星轮、齿圈之间没有干涉（行星轮和行星架用关节连着不查）
     for (s.clashes) |c| std.log.warn("clash {d} {d} t={d} v={?d}", .{ c.a, c.b, c.t, c.volume });
     try testing.expectEqual(@as(usize, 0), s.clashes.len);
+}
+
+test "机械文档：抽壳——长方体开顶、圆柱开底、球封闭空心、带孔的拉伸草图开顶（再并上凸台），体积对；太厚报错" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text =
+        \\{ "tessellation": 0.05,
+        \\  "sketches": [ { "name": "板", "points": [[0, 0], [60, 0], [60, 40], [0, 40], [20, 20]],
+        \\                  "lines": [[0, 1], [1, 2], [2, 3], [3, 0]], "circles": [ { "center": 4, "radius": 8 } ] } ],
+        \\  "bodies": [
+        \\    { "name": "盒", "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 40] } }, "shell": { "thickness": 3 } },
+        \\    { "name": "杯", "shape": { "cylinder": { "center": [0, 0, 0], "radius": 20, "height": 30 } }, "shell": { "open": "bottom" } },
+        \\    { "name": "球壳", "shape": { "sphere": { "radius": 10 } }, "shell": { "thickness": 1, "open": "none" } },
+        \\    { "name": "壳", "shape": { "extrude": { "sketch": "板", "distance": 20 } }, "shell": { "thickness": 2 },
+        \\      "unite": [ { "box": { "min": [45, 5, 0], "max": [55, 15, 10] } } ] } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(a, text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(a, err)});
+        return err;
+    };
+    defer built.deinit();
+    const pi = std.math.pi;
+    // 壳：外形 (60×40 - 圆 r 8) × 20 减去腔 (56×36 - 圆 r 10) × 18（底厚 2、顶开口），再并上腔里的凸台 10×10×(10 - 2)
+    const want = [_]f64{
+        100 * 60 * 40 - 94 * 54 * 37,
+        pi * (20 * 20 * 30 - 18 * 18 * 28),
+        4.0 / 3.0 * pi * (1000 - 729),
+        (2400 - 64 * pi) * 20 - (56 * 36 - 100 * pi) * 18 + 10 * 10 * 8,
+    };
+    // 球壳放宽：内球的网格是内接多面体、体积偏小，壳就偏大（弦高 0.05、半径 9 时 0.4%）
+    for (built.bodies.items, want, [_]f64{ 3e-3, 3e-3, 1e-2, 3e-3 }) |*b, w, rel| {
+        const v = (try cad.mesh.tessellate.solidVolume(&built.model, &b.solid, 0.05)) orelse return error.TestUnexpectedResult;
+        try testing.expectApproxEqRel(w, v, rel);
+    }
+    // 太厚：腔没了
+    const thick = try parse(a, "{ \"bodies\": [ { \"shape\": { \"box\": { \"min\": [0, 0, 0], \"max\": [10, 10, 10] } }, \"shell\": { \"thickness\": 6 } } ] }", &diag);
+    try testing.expectError(error.ShellTooThick, build(gpa, &thick));
 }
 
 test "机械文档：示例 gear_pair（两个渐开线齿轮啮合）建得出来，大齿轮按 -20/31 反向转" {
