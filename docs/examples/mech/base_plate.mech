@@ -1,22 +1,27 @@
 {
   // M0 的示例：底座打四个安装孔（两个孔各沿 x 阵列一份）和一个中心孔，上面立一个轴承座（圆柱减孔）
+  // 尺寸都引用参数表：改长宽厚，孔和轴承座跟着走
   "units": "mm",
+  "parameters": [
+    { "name": "长", "value": 120 }, { "name": "宽", "value": 80 }, { "name": "厚", "value": 15 },
+    { "name": "边距", "value": 15 }, { "name": "安装孔径", "value": 10 }
+  ],
   "tessellation": 0.2,
   "bodies": [
     {
       "name": "底座",
-      "shape": { "box": { "min": [0, 0, 0], "max": [120, 80, 15] } },
+      "shape": { "box": { "min": [0, 0, 0], "max": ["=长", "=宽", "=厚"] } },
       "subtract": [
-        { "cylinder": { "center": [15, 15, -1], "radius": 5, "height": 17 } },
-        { "cylinder": { "center": [15, 65, -1], "radius": 5, "height": 17 } },
-        { "cylinder": { "center": [60, 40, -1], "radius": 12, "height": 17 } }
+        { "cylinder": { "center": ["=边距", "=边距", -1], "radius": "=安装孔径 / 2", "height": "=厚 + 2" } },
+        { "cylinder": { "center": ["=边距", "=宽 - 边距", -1], "radius": "=安装孔径 / 2", "height": "=厚 + 2" } },
+        { "cylinder": { "center": ["=长 / 2", "=宽 / 2", -1], "radius": 12, "height": "=厚 + 2" } }
       ],
-      "patterns": [ { "tool": 0, "offset": [90, 0, 0] }, { "tool": 1, "offset": [90, 0, 0] } ]
+      "patterns": [ { "tool": 0, "offset": ["=长 - 2 * 边距", 0, 0] }, { "tool": 1, "offset": ["=长 - 2 * 边距", 0, 0] } ]
     },
     {
       "name": "轴承座",
-      "shape": { "cylinder": { "center": [60, 40, 15], "radius": 25, "height": 30 } },
-      "subtract": [ { "cylinder": { "center": [60, 40, 14], "radius": 16, "height": 32 } } ],
+      "shape": { "cylinder": { "center": ["=长 / 2", "=宽 / 2", "=厚"], "radius": 25, "height": 30 } },
+      "subtract": [ { "cylinder": { "center": ["=长 / 2", "=宽 / 2", "=厚 - 1"], "radius": 16, "height": 32 } } ],
       "color": [0.75, 0.6, 0.35]
     }
   ]

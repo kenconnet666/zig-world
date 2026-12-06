@@ -21,6 +21,8 @@ pub const TaskPool = tasks.Pool;
 
 pub const jsonc = @import("data/jsonc.zig");
 pub const typed = @import("data/typed.zig");
+/// 算术表达式（参数、尺寸）
+pub const expr = @import("data/expr.zig");
 /// 最小的 PNG 编码（截图、调试输出）
 pub const png = @import("data/png.zig");
 
@@ -47,6 +49,7 @@ test {
     _ = jsonc;
     _ = tasks;
     _ = typed;
+    _ = expr;
     _ = png;
     _ = migration;
     _ = math;

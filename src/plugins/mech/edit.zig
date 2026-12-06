@@ -1,5 +1,6 @@
 //! 界面上的编辑操作：解析现在的文本 → 改文档 → 写回 jsonc。文档始终是一份文本（agent 和人改的同一份），
-//! 工具栏、特征树、属性面板只是产生这些操作。写回时只写和默认值不同的字段；原文里的注释会丢（界面改过的文档）。
+//! 工具栏、特征树、属性面板只是产生这些操作。写回时只写和默认值不同的字段；值没变的表达式（"=..."）换回去；
+//! 原文里的注释会丢（界面改过的文档）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("core");
@@ -40,6 +41,8 @@ pub const Op = union(enum) {
     set_sketch: struct { index: usize, sketch: SketchDoc },
     delete_body: usize,
     delete_sketch: usize,
+    /// 参数表换成新的（参数面板）
+    set_parameters: []const document.Parameter,
     /// 整个装配换成新的（属性面板改了零件 / 关节 / 驱动 / 作用器 / 算例，或者加、删了一项）；null 是去掉装配
     set_assembly: ?document.assembly.Assembly,
 };
@@ -95,12 +98,66 @@ pub fn apply(gpa: Allocator, text: []const u8, op: Op) ![]u8 {
         .delete_body => |i| doc.bodies = try remove(Body, a, doc.bodies, i),
         .delete_sketch => |i| doc.sketches = try remove(SketchDoc, a, doc.sketches, i),
         .set_assembly => |s| doc.assembly = s,
+        .set_parameters => |ps| doc.parameters = ps,
     }
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    errdefer out.deinit();
+    var out: std.Io.Writer.Allocating = .init(a);
     try core.typed.encode(&out.writer, doc, .{ .skip_defaults = true });
     try out.writer.writeByte('\n');
-    return out.toOwnedSlice();
+    return keepExpressions(gpa, a, text, out.written());
+}
+
+/// 重新写出的文本里，原来写成表达式（"=..."）、值没变的数字换回表达式：不然界面上改一个体，整份文档的表达式都变成数。
+/// 按 JSON 路径（对象按键、数组按下标）对应旧的原文、旧的算好的值和新文本；界面改了这个数（值不同）就用新的数。
+/// 删了中间的一项时后面的下标错位，值对不上就不换（丢了表达式，但不会换错）
+fn keepExpressions(gpa: Allocator, a: Allocator, old_text: []const u8, new_text: []const u8) ![]u8 {
+    var diag: core.jsonc.Diagnostic = .{};
+    const raw = core.jsonc.parse(a, old_text, &diag) catch return gpa.dupe(u8, new_text);
+    const evaluated = document.substitute(a, old_text, raw, &diag) catch return gpa.dupe(u8, new_text);
+    const fresh = try core.jsonc.parse(a, new_text, &diag);
+    var subs: std.ArrayList(Sub) = .empty;
+    try collectExpressions(a, raw, evaluated, fresh, &subs);
+    // 从后往前接（前面的偏移不变）
+    std.mem.sort(Sub, subs.items, {}, struct {
+        fn lt(_: void, x: Sub, y: Sub) bool {
+            return x.at < y.at;
+        }
+    }.lt);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var last: usize = 0;
+    for (subs.items) |s| {
+        try out.appendSlice(gpa, new_text[last..s.at]);
+        var w: std.Io.Writer.Allocating = .init(a);
+        try core.jsonc.writeString(&w.writer, s.expr);
+        try out.appendSlice(gpa, w.written());
+        last = s.at + s.len;
+    }
+    try out.appendSlice(gpa, new_text[last..]);
+    return out.toOwnedSlice(gpa);
+}
+
+const Sub = struct { at: usize, len: usize, expr: []const u8 };
+const Value = core.jsonc.Value;
+
+fn collectExpressions(a: Allocator, raw: Value, evaluated: Value, fresh: Value, out: *std.ArrayList(Sub)) !void {
+    switch (raw.data) {
+        .string => |s| if (s.len > 0 and s[0] == '=' and evaluated.data == .number and fresh.data == .number) {
+            const x = std.fmt.parseFloat(f64, evaluated.data.number) catch return;
+            const y = std.fmt.parseFloat(f64, fresh.data.number) catch return;
+            if (@abs(x - y) <= 1e-9 * @max(1, @abs(x))) try out.append(a, .{ .at = fresh.at, .len = fresh.data.number.len, .expr = s });
+        },
+        .array => |items| if (evaluated.data == .array and fresh.data == .array) {
+            const n = @min(items.len, fresh.data.array.len);
+            for (items[0..n], evaluated.data.array[0..n], fresh.data.array[0..n]) |r, e, f| try collectExpressions(a, r, e, f, out);
+        },
+        .object => |members| if (evaluated.data == .object and fresh.data == .object) {
+            for (members, evaluated.data.object) |r, e| {
+                const f = fresh.get(r.key) orelse continue;
+                try collectExpressions(a, r.value, e.value, f.*, out);
+            }
+        },
+        else => {},
+    }
 }
 
 fn append(comptime T: type, a: Allocator, items: []const T, x: T) ![]const T {
@@ -129,6 +186,31 @@ pub const template =
 ;
 
 const testing = std.testing;
+
+test "编辑操作：界面改了别的体，参数和尺寸里的表达式留着；界面改了写成表达式的那个数，就用新的数" {
+    const gpa = testing.allocator;
+    const text =
+        \\{ "parameters": [ { "name": "w", "value": 40 }, { "name": "h", "value": "=w / 2" } ],
+        \\  "bodies": [ { "name": "块", "shape": { "box": { "min": [0, 0, 0], "max": ["=w", "=h", 5] } } },
+        \\              { "name": "球", "shape": { "sphere": { "radius": "=h / 4" } } } ] }
+    ;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var diag: core.jsonc.Diagnostic = .{};
+    var doc = try document.parse(arena.allocator(), text, &diag);
+    // 改球的半径（覆盖表达式），块不动
+    var ball = doc.bodies[1];
+    ball.shape.sphere.radius = 7;
+    const next = try apply(gpa, text, .{ .set_body = .{ .index = 1, .body = ball } });
+    defer gpa.free(next);
+    try testing.expect(std.mem.find(u8, next, "\"=w / 2\"") != null);
+    try testing.expect(std.mem.find(u8, next, "\"=w\"") != null);
+    try testing.expect(std.mem.find(u8, next, "\"=h\"") != null);
+    try testing.expect(std.mem.find(u8, next, "=h / 4") == null);
+    doc = try document.parse(arena.allocator(), next, &diag);
+    try testing.expectEqual(@as(f64, 7), doc.bodies[1].shape.sphere.radius);
+    try testing.expectEqual(@as(f64, 20), doc.bodies[0].shape.box.max[1]);
+}
 
 test "编辑操作：新建草图 → 拉伸 → 改距离 → 删除，每一步写回的文本都能再解析、建模" {
     const gpa = testing.allocator;

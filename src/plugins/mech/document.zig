@@ -586,8 +586,19 @@ pub const Body = struct {
     pub const docs = .{ .name = "名字", .shape = "基本形状", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .patterns = "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
 };
 
+/// 参数：名字和值。值可以写数，也可以写引用前面参数的表达式（"=w / 2"）；文档里任何数字的位置都能写 "=表达式"
+pub const Parameter = struct {
+    name: []const u8,
+    value: f64 = 0,
+
+    pub const property = .{ .name = .{ .label = "名字" }, .value = .{ .label = "值" } };
+    pub const docs = .{ .name = "名字（字母、数字、下划线、中文）", .value = "值：数，或 \"=表达式\"（只能引用前面的参数）" };
+};
+
 pub const Document = struct {
     units: enum { mm, m } = .mm,
+    /// 参数表（按顺序算）：文档里的数字写成 "=表达式" 就引用它们
+    parameters: []const Parameter = &.{},
     sketches: []const SketchDoc = &.{},
     bodies: []const Body = &.{},
     /// 装配和运动算例（assembly.zig）
@@ -596,12 +607,70 @@ pub const Document = struct {
     tessellation: f64 = 0.05,
 
     pub const description = "机械文档";
-    pub const docs = .{ .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .assembly = "装配：零件的放置、关节、驱动和运动算例", .tessellation = "网格化的弦高（文档单位）" };
+    pub const docs = .{ .parameters = "参数表：文档里任何数字都能写成 \"=表达式\" 引用它们（四则、^、括号、sin / cos 按度、sqrt、min / max……）", .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .assembly = "装配：零件的放置、关节、驱动和运动算例", .tessellation = "网格化的弦高（文档单位）" };
 };
 
 /// 解析文档（结果引用 arena 和 text）；出错时 diag 里有行列号和说明
 pub fn parse(arena: Allocator, text: []const u8, diag: *core.jsonc.Diagnostic) !Document {
-    return core.typed.parseAs(Document, arena, text, diag);
+    const v = try core.jsonc.parse(arena, text, diag);
+    return core.typed.decode(Document, arena, text, try substitute(arena, text, v, diag), diag);
+}
+
+const Value = core.jsonc.Value;
+
+/// 参数和表达式（在按类型解码之前、在语法树上做，字段类型不用变）：按顺序算 parameters，
+/// 再把整棵树里 "=" 开头的字符串换成算出来的数。算错时 diag 指到那个字符串。
+/// 自己定的：用 "=" 开头标表达式（同电子表格），别的字符串（名字、草图名）照旧
+pub fn substitute(arena: Allocator, text: []const u8, root: Value, diag: *core.jsonc.Diagnostic) !Value {
+    var vars: std.ArrayList(core.expr.Var) = .empty;
+    if (root.get("parameters")) |ps| if (ps.data == .array) for (ps.data.array) |p| {
+        const name = p.get("name") orelse continue;
+        if (name.data != .string) continue;
+        const val = p.get("value") orelse continue;
+        const x: f64 = switch (val.data) {
+            .number => |s| std.fmt.parseFloat(f64, s) catch 0,
+            .string => |s| try evalAt(text, val.at, if (s.len > 0 and s[0] == '=') s[1..] else s, vars.items, diag),
+            else => continue,
+        };
+        try vars.append(arena, .{ .name = name.data.string, .value = x });
+    };
+    return replaceExpressions(arena, text, root, vars.items, diag);
+}
+
+fn replaceExpressions(arena: Allocator, text: []const u8, v: Value, vars: []const core.expr.Var, diag: *core.jsonc.Diagnostic) !Value {
+    switch (v.data) {
+        .string => |s| if (s.len > 0 and s[0] == '=') {
+            const x = try evalAt(text, v.at, s[1..], vars, diag);
+            return .{ .at = v.at, .data = .{ .number = try arena.print("{d}", .{x}) } };
+        },
+        .array => |items| {
+            const out = try arena.alloc(Value, items.len);
+            for (items, out) |x, *y| y.* = try replaceExpressions(arena, text, x, vars, diag);
+            return .{ .at = v.at, .data = .{ .array = out } };
+        },
+        .object => |members| {
+            const out = try arena.alloc(core.jsonc.Member, members.len);
+            for (members, out) |x, *y| y.* = .{ .key = x.key, .key_at = x.key_at, .value = try replaceExpressions(arena, text, x.value, vars, diag) };
+            return .{ .at = v.at, .data = .{ .object = out } };
+        },
+        else => {},
+    }
+    return v;
+}
+
+/// 算一个表达式；出错时 diag 指到字符串里出错的地方（字符串从引号后、"=" 后算起）
+fn evalAt(text: []const u8, at: u32, src: []const u8, vars: []const core.expr.Var, diag: *core.jsonc.Diagnostic) !f64 {
+    var f: core.expr.Failure = .{};
+    const x = core.expr.eval(src, vars, &f) catch {
+        const prefix: usize = if (at < text.len and text[at] == '"' and at + 1 < text.len and text[at + 1] == '=') 2 else 1;
+        diag.set(text, at + prefix + f.at, "表达式「{s}」：{s}", .{ src, f.message });
+        return error.SyntaxError;
+    };
+    if (!std.math.isFinite(x)) {
+        diag.set(text, at, "表达式「{s}」的结果不是有限的数（除以 0？）", .{src});
+        return error.SyntaxError;
+    }
+    return x;
 }
 
 /// 一个体建好、网格化之后的样子
@@ -1176,6 +1245,39 @@ test "机械文档：孔——厚 15 的板上按 M8 打沉头孔（孔 9、沉�
     const pi = std.math.pi;
     const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.01)).?;
     try testing.expectApproxEqRel(40 * 40 * 15 - pi * 6.5 * 6.5 * 8 - pi * 4.5 * 4.5 * 7, v, 2e-3);
+}
+
+test "机械文档：参数和表达式——改板宽，靠边的孔跟着走、阵列间距跟着变，体积都对；写错名字时报到行列" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const template =
+        \\{{ "parameters": [ {{ "name": "w", "value": {d} }}, {{ "name": "边距", "value": 15 }}, {{ "name": "r", "value": "=边距 / 3" }} ],
+        \\  "tessellation": 0.05, "bodies": [ {{ "name": "板", "shape": {{ "box": {{ "min": [0, 0, 0], "max": ["=w", 80, 15] }} }},
+        \\  "subtract": [ {{ "cylinder": {{ "center": ["=边距", "=边距", -1], "radius": "=r", "height": 17 }} }} ],
+        \\  "patterns": [ {{ "tool": 0, "count": 3, "offset": ["=(w - 2 * 边距) / 2", 0, 0] }} ] }} ] }}
+    ;
+    const pi = std.math.pi;
+    for ([_]f64{ 120, 200 }) |w| {
+        const text = try a.print(template, .{w});
+        var diag: core.jsonc.Diagnostic = .{};
+        const doc = parse(a, text, &diag) catch |err| {
+            std.log.warn("{d}:{d} {s}", .{ diag.line, diag.column, diag.message() });
+            return err;
+        };
+        try testing.expectApproxEqAbs(@as(f64, 5), doc.parameters[2].value, 1e-12);
+        var built = try build(gpa, &doc);
+        defer built.deinit();
+        const v = (try cad.mesh.tessellate.solidVolume(&built.model, &built.bodies.items[0].solid, 0.01)).?;
+        try testing.expectApproxEqRel(w * 80 * 15 - 3 * pi * 25 * 15, v, 2e-3);
+        // 最右边的孔离右边也是 15：板的包围盒和孔的位置一起变
+        try testing.expectApproxEqAbs(w, built.bodies.items[0].bounds[1][0], 1e-9);
+    }
+    var diag: core.jsonc.Diagnostic = .{};
+    try testing.expectError(error.SyntaxError, parse(a, "{\n  \"bodies\": [ { \"shape\": { \"sphere\": { \"radius\": \"=h * 2\" } } } ] }", &diag));
+    try testing.expectEqual(@as(u32, 2), diag.line);
+    try testing.expect(std.mem.find(u8, diag.message(), "不认识的名字") != null);
 }
 
 test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BREP）" {

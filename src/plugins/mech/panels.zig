@@ -13,7 +13,7 @@ const Body = document.Body;
 
 const ap = @import("assembly_panel.zig");
 
-pub const Selection = union(enum) { none, sketch: usize, body: usize, assembly: ap.Item };
+pub const Selection = union(enum) { none, parameters, sketch: usize, body: usize, assembly: ap.Item };
 
 /// 一个打开的文档的面板状态
 pub const Panels = struct {
@@ -36,7 +36,7 @@ pub const Panels = struct {
             .add_sketch => p.selection = .{ .sketch = doc.sketches.len },
             .add_shape, .extrude, .revolve => p.selection = .{ .body = doc.bodies.len },
             .delete_body, .delete_sketch => p.selection = .none,
-            .set_body, .set_sketch => {},
+            .set_body, .set_sketch, .set_parameters => {},
             .set_assembly => |s| if (s) |new| {
                 if (ap.added(doc.assembly, new)) |item| p.selection = .{ .assembly = item } else if (p.selection == .assembly and !ap.valid(new, p.selection.assembly)) {
                     p.selection = .none;
@@ -50,7 +50,7 @@ pub const Panels = struct {
     /// 文档变了（删了、外面改了）：选中的没了就不选
     pub fn validate(p: *Panels, doc: *const Document) void {
         switch (p.selection) {
-            .none => {},
+            .none, .parameters => {},
             .sketch => |i| if (i >= doc.sketches.len) {
                 p.selection = .none;
             },
@@ -192,6 +192,7 @@ const Node = struct {
 fn keyOf(g: *kit.Gui, s: Selection) []const u8 {
     return switch (s) {
         .none => "",
+        .parameters => "params",
         .sketch => |i| g.fmt("s{d}", .{i}),
         .body => |i| g.fmt("b{d}", .{i}),
         .assembly => |item| switch (item) {
@@ -246,11 +247,12 @@ fn tree(g: *kit.Gui, p: *Panels, in: Input) void {
     }
     const asm_nodes: ?[]const Node = if (in.doc.assembly) |d| assemblyNodes(g, d) else null;
     const all_groups = [_]Node{
+        .{ .key = keyOf(g, .parameters), .label = g.fmt("参数（{d}）", .{in.doc.parameters.len}), .icon = &kit.lucide.variable, .select = .parameters },
         .{ .key = "sketches", .label = g.fmt("草图（{d}）", .{sketches.len}), .icon = &kit.lucide.layers, .children = sketches },
         .{ .key = "bodies", .label = g.fmt("体（{d}）", .{bodies.len}), .icon = &kit.lucide.shapes, .children = bodies },
         .{ .key = "assembly", .label = "装配", .icon = &kit.lucide.move_3d, .children = asm_nodes },
     };
-    const groups = if (asm_nodes != null) all_groups[0..] else all_groups[0..2];
+    const groups = if (asm_nodes != null) all_groups[0..] else all_groups[0..3];
     if (!p.tree_ready) {
         p.tree_ready = true;
         for ([_][]const u8{ "sketches", "bodies", "assembly", "a-parts", "a-joints", "a-drivers", "a-actuators" }) |k| p.tree.expanded.put(gpa, k);
@@ -282,6 +284,7 @@ pub fn right(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
             _ = g.text("在左边的特征树或视图里选一个草图、体。", .{ .size = .sm, .tone = .muted });
             return null;
         },
+        .parameters => paramProps(g, in),
         .sketch => |i| sketchProps(g, p, in, i),
         .body => |i| bodyProps(g, in, i),
         .assembly => |item| if (in.doc.assembly) |d| ap.props(g, d, item, in.study) else null,
@@ -325,6 +328,18 @@ fn sketchProps(g: *kit.Gui, p: *Panels, in: Input, i: usize) ?edit.Op {
     g.separator(.{});
     if (g.button("删除草图", .{ .size = .sm, .variant = .ghost, .tone = .danger, .icon = &kit.lucide.trash }).clicked) op = .{ .delete_sketch = i };
     return op;
+}
+
+/// 参数表：名字和值的列表（可加可删）。显示的是算好的值；在这里改了写成表达式的参数就换成数（同属性面板改别的数）
+fn paramProps(g: *kit.Gui, in: Input) ?edit.Op {
+    _ = g.heading(6, "参数", .{});
+    _ = g.text("文档里的数字写成 \"=名字\" 或 \"=表达式\"（如 \"=w / 2 + 5\"）就跟着这里的值变；参数的值也能引用前面的参数（要在文本里写）。", .{ .size = .sm, .tone = .muted });
+    var v: struct {
+        parameters: []const document.Parameter,
+        pub const property = .{ .parameters = .{ .label = "参数" } };
+    } = .{ .parameters = in.doc.parameters };
+    if (g.propertyGridOf("参数表", &v, .{ .decimals = 4 })) return .{ .set_parameters = v.parameters };
+    return null;
 }
 
 /// 一个形状的参数（属性面板，按种类的字段生成）；改了返回 true
