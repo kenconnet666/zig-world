@@ -349,9 +349,12 @@ pub fn run(gpa: Allocator, asm_doc: *const Assembly, body_names: []const []const
 
 const PartInfo = struct { body: usize, com: Vec3, rot: pose.Quat };
 
-fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []const []const u8, meshes: []const Mesh, out: *Result) !void {
-    var s = mb.System.init(gpa);
-    defer s.deinit();
+/// 建好的多体系统的附带信息：各零件的体、质心、放置的转动，文档里的关节在系统里从哪个下标开始
+const Setup = struct { infos: []PartInfo, joint_base: usize };
+
+/// 建多体系统：零件（质量属性按网格）、接触球、固定在地面的、关节、关系，再装配一次（零件的初始放置不一定满足关节）。
+/// 算例和视口里拖零件（drag）共用；出问题时说明写进 out.problem
+fn setup(gpa: Allocator, a: Allocator, s: *mb.System, d: *const Assembly, body_names: []const []const u8, meshes: []const Mesh, out: *Result) !Setup {
     s.gravity = d.study.gravity;
     const infos = try a.alloc(PartInfo, d.parts.len);
     const part_body = try a.alloc(usize, d.parts.len);
@@ -454,6 +457,58 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         out.problem = try a.print("装配不上：约束矛盾或者放置离得太远（残差 {e:.2}）", .{st.residual});
         return error.BadAssembly;
     }
+    return .{ .infos = infos, .joint_base = joint_base };
+}
+
+/// 各零件体坐标系的姿态（同 Frame：体原点在世界里的位置 + 转动）
+pub const Pose = struct { positions: []const [3]f64, rotations: []const pose.Quat };
+
+/// 视口里拖零件（M4 的「拖动」）：零件 part 上体坐标的点 local 拉到世界里的 target，只按关节和关系解
+/// （驱动、目标、步态、算例都不管），起点是 start（上一次拖完的姿态；null 是装配好的位置）。拉不到的方向取最小二乘
+/// （够不着就停在最近处），其余零件取最小范数（只动必须动的）：拖曲柄，连杆、摇杆跟着走。结果在 a 里
+pub fn drag(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []const []const u8, meshes: []const Mesh, start: ?Pose, part: usize, local: [3]f64, target: [3]f64) !Pose {
+    var s = mb.System.init(gpa);
+    defer s.deinit();
+    var tmp: Result = .{ .arena = .init(gpa), .part_body = &.{}, .frames = &.{} };
+    defer tmp.deinit();
+    const su = try setup(gpa, tmp.arena.allocator(), &s, d, body_names, meshes, &tmp);
+    if (part >= s.bodies.items.len) return error.BadPart;
+    if (start) |st| if (st.positions.len == s.bodies.items.len) for (s.bodies.items, st.positions, st.rotations, su.infos) |*b, p, q, info| {
+        b.p = @as(Vec3, p) + pose.rotate(q, info.com);
+        b.q = q;
+    };
+    const keys = try tmp.arena.allocator().alloc(mb.target.Key, 1);
+    keys[0] = .{ .t = 0, .p = target, .q = s.bodies.items[part].q };
+    try s.targets.append(gpa, .{ .name = "拖动", .body = @intCast(part), .frame = .{ .origin = @as(Vec3, local) - su.infos[part].com }, .kind = .point, .path = .{ .keys = keys } });
+    try s.begin();
+    const st = try s.assemble(0);
+    // 够不着：最小二乘把误差分摊到了关节上（关节被拉开）。去掉目标、从这里只按关节再解一次，回到离它最近的合法位置
+    if (!st.converged) {
+        s.targets.clearRetainingCapacity();
+        try s.begin();
+        _ = try s.assemble(0);
+    }
+    const positions = try a.alloc([3]f64, s.bodies.items.len);
+    const rotations = try a.alloc(pose.Quat, s.bodies.items.len);
+    for (s.bodies.items, su.infos, positions, rotations) |b, info, *p, *q| {
+        p.* = b.p - pose.rotate(b.q, info.com);
+        q.* = b.q;
+    }
+    return .{ .positions = positions, .rotations = rotations };
+}
+
+fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []const []const u8, meshes: []const Mesh, out: *Result) !void {
+    var s = mb.System.init(gpa);
+    defer s.deinit();
+    const su = try setup(gpa, a, &s, d, body_names, meshes, out);
+    const infos = su.infos;
+    const joint_base = su.joint_base;
+    const jointIndex = struct {
+        fn f(dd: *const Assembly, base: usize, name: []const u8) ?u32 {
+            for (dd.joints, 0..) |j, i| if (std.mem.eql(u8, j.name, name)) return @intCast(base + i);
+            return null;
+        }
+    }.f;
     try s.begin();
     out.mobility = try s.degreesOfFreedom(0, false);
     // 目标和步态：起点是装配好的位置（零件上的点换成相对质心）
@@ -618,16 +673,21 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     for (s.actuators.items) |ac| lock[ac.joint] = true;
     for (s.drivers.items) |dr| lock[dr.joint] = false;
     try jointReport(gpa, a, &s, infos, frames.items, joint_base, lock, d.study.mode == .kinematic, out);
-    try interference(gpa, a, d, meshes, part_body, frames.items, out);
+    try interference(gpa, a, d, meshes, out.part_body, frames.items, out);
 }
 
 /// 重叠体积不到较小那个零件体积的这个比例的算贴着（接触）、不报：网格的弦和曲面有偏差，贴着转的齿面（内齿圈的齿面
 /// 朝行星轮是凹的，弦会鼓进对方）会有十万分之几的假重叠（行星示例：0.0225 mm³ 对零件 9700 mm³）
 const contact_ratio = 1e-5;
 
-/// 干涉检查：每帧先用零件网格的包围盒（体坐标的八个角变换过去）筛，重叠的再把两个网格变换到世界里求网格干涉
-/// （cad.mesh.analyze.interference，扫描修剪）；有关节直接连着的两个零件跳过（关节处本来就贴着），
-/// 每对记第一次碰上的时刻（表面相交才算碰上；一开始就整个包在另一个里面的不报）和之后重叠最多的体积，只是贴着的不报
+/// 每对零件最多算几帧的重叠体积（见 interference）
+const volume_samples = 8;
+
+/// 干涉检查：每帧先用零件网格的包围盒（体坐标的八个角变换过去）筛，重叠的再用两个体的 BVH 按相对变换查有没有相交的三角形
+/// （cad.mesh.analyze.intersects）；有关节直接连着的两个零件跳过（关节处本来就贴着），
+/// 每对记第一次碰上的时刻（表面相交才算碰上；一开始就整个包在另一个里面的不报）和之后重叠最多的体积，只是贴着的不报。
+/// 体积用 csg 求交，贵（行星示例一帧一对几十毫秒）：只在表面相交的帧算，每对最多抽 volume_samples 帧（第一次碰上那帧必算，
+/// 之后隔 frames.len / volume_samples 帧算一次），所以最大体积和它的时刻是抽样的近似
 fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []const Mesh, part_body: []const usize, frames: []const Frame, out: *Result) !void {
     const np = part_body.len;
     if (np < 2 or frames.len == 0) return;
@@ -649,6 +709,18 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
             bx[1][k] = @max(bx[1][k], p[k]);
         };
     }
+    // 各体的网格（f64，体坐标）和它的 BVH：建一次，每帧每对用相对变换查（原来每帧把两个网格都变换到世界、全量扫描修剪，
+    // 行星示例 200 帧调试构建 120 秒）
+    const body_mesh = try a.alloc(math.TriMesh, meshes.len);
+    const body_bvh = try a.alloc(cad.mesh.analyze.Bvh, meshes.len);
+    @memset(body_bvh, .{});
+    defer for (body_bvh) |*b| b.deinit(gpa);
+    for (meshes, body_mesh, body_bvh) |src, *dst, *bvh| {
+        const vs = try a.alloc([3]f64, src.positions.len);
+        for (vs, src.positions) |*v, p| v.* = .{ p[0], p[1], p[2] };
+        dst.* = .{ .vertices = vs, .triangles = src.triangles };
+        bvh.* = try cad.mesh.analyze.Bvh.build(gpa, dst.*);
+    }
     // 每对零件在 list 里的下标（还没碰上时 null）
     const clash_of = try a.alloc(?u32, np * np);
     @memset(clash_of, null);
@@ -656,7 +728,8 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
     const world = try a.alloc([2][3]f64, np);
     var bufs: [2]std.ArrayList([3]f64) = .{ .empty, .empty };
     defer for (&bufs) |*b| b.deinit(gpa);
-    for (frames) |*f| {
+    const stride = @max(1, frames.len / volume_samples);
+    for (frames, 0..) |*f, fi| {
         for (world, local, 0..) |*w, bx, i| {
             w.* = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
             for (0..8) |c| {
@@ -673,23 +746,28 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
             const wi = world[i];
             const wk = world[k];
             if (wi[1][0] < wk[0][0] or wk[1][0] < wi[0][0] or wi[1][1] < wk[0][1] or wk[1][1] < wi[0][1] or wi[1][2] < wk[0][2] or wk[1][2] < wi[0][2]) continue;
-            // 两个网格变换到世界
+            // k 的体坐标 → i 的体坐标
+            const qi_inv = pose.conj(f.rotations[i]);
+            const q = pose.mul(qi_inv, f.rotations[k]);
+            const rel: math.Mat3x4d = .{ .cols = .{ pose.rotate(q, .{ 1, 0, 0 }), pose.rotate(q, .{ 0, 1, 0 }), pose.rotate(q, .{ 0, 0, 1 }), pose.rotate(qi_inv, @as(Vec3, f.positions[k]) - @as(Vec3, f.positions[i])) } };
+            const bi = part_body[i];
+            const bk = part_body[k];
+            if (!try cad.mesh.analyze.intersects(gpa, body_mesh[bi], &body_bvh[bi], body_mesh[bk], &body_bvh[bk], rel)) continue;
+            const ci: u32 = clash_of[i * np + k] orelse blk: {
+                try list.append(a, .{ .a = i, .b = k, .t = f.t, .worst_t = f.t });
+                clash_of[i * np + k] = @intCast(list.items.len - 1);
+                break :blk @intCast(list.items.len - 1);
+            };
+            const c = &list.items[ci];
+            if (c.t != f.t and fi % stride != 0) continue;
+            // 碰上了：两个网格变换到世界算重叠体积
             for ([2]usize{ i, k }, &bufs) |pi, *buf| {
                 buf.clearRetainingCapacity();
                 for (meshes[part_body[pi]].positions) |p| try buf.append(gpa, @as(Vec3, f.positions[pi]) + pose.rotate(f.rotations[pi], .{ p[0], p[1], p[2] }));
             }
             const ma: math.TriMesh = .{ .vertices = bufs[0].items, .triangles = meshes[part_body[i]].triangles };
             const mk: math.TriMesh = .{ .vertices = bufs[1].items, .triangles = meshes[part_body[k]].triangles };
-            const ci: u32 = clash_of[i * np + k] orelse blk: {
-                var segs = try cad.mesh.analyze.interference(gpa, ma, mk);
-                defer segs.deinit(gpa);
-                if (segs.items.len == 0) continue;
-                try list.append(a, .{ .a = i, .b = k, .t = f.t, .worst_t = f.t });
-                clash_of[i * np + k] = @intCast(list.items.len - 1);
-                break :blk @intCast(list.items.len - 1);
-            };
-            // 碰上之后每帧求交的体积，记最大的（整个包进去时没有交线，也按体积算）
-            const c = &list.items[ci];
+            // 记抽到的帧里最大的体积
             if (try overlapVolume(gpa, ma, mk)) |v| if (c.volume == null or v > c.volume.?) {
                 c.volume = v;
                 c.worst_t = f.t;
@@ -879,6 +957,43 @@ fn boxMesh(a: Allocator, lo: [3]f32, hi: [3]f32) !Mesh {
         .{ 2, 6, 3 }, .{ 3, 6, 7 }, .{ 0, 4, 2 }, .{ 2, 4, 6 }, .{ 1, 3, 5 }, .{ 3, 7, 5 },
     });
     return .{ .positions = p, .triangles = t };
+}
+
+test "装配：视口里拖零件——拖曲柄的末端转 90°，滑块跟着走、关节保持；拉到够不着的地方停在最近处，固定的导轨不动" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 曲柄 100（绕 y 转）、连杆 300、滑块沿 x；导轨固定
+    const meshes = [_]Mesh{ try boxMesh(a, .{ 0, -5, -5 }, .{ 100, 5, 5 }), try boxMesh(a, .{ 0, 5, -5 }, .{ 300, 15, 5 }), try boxMesh(a, .{ -10, 15, -10 }, .{ 10, 25, 10 }), try boxMesh(a, .{ 150, 15, -20 }, .{ 450, 25, -12 }) };
+    const names = [_][]const u8{ "曲柄", "连杆", "滑块", "导轨" };
+    const d: Assembly = .{
+        .parts = &.{ .{ .name = "曲柄", .body = "曲柄" }, .{ .name = "连杆", .body = "连杆", .position = .{ 100, 0, 0 } }, .{ .name = "滑块", .body = "滑块", .position = .{ 400, 0, 0 } }, .{ .name = "导轨", .body = "导轨", .grounded = true } },
+        .joints = &.{
+            .{ .name = "主轴", .kind = .revolute, .b = "曲柄", .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } },
+            .{ .name = "曲柄销", .kind = .revolute, .a = "曲柄", .b = "连杆", .origin_a = .{ 100, 0, 0 }, .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } },
+            .{ .name = "滑块销", .kind = .revolute, .a = "连杆", .b = "滑块", .origin_a = .{ 300, 0, 0 }, .axis_a = .{ 0, 1, 0 }, .axis_b = .{ 0, 1, 0 } },
+            .{ .name = "导轨滑动", .kind = .slider, .a = "导轨", .b = "滑块", .axis_a = .{ 1, 0, 0 }, .axis_b = .{ 1, 0, 0 } },
+        },
+    };
+    // 曲柄末端 (100, 0, 0) 拉到 (0, 0, 100)：绕 y 转 90°（x 轴转到 -z 是正向，这里往 +z 拉）
+    const p1 = try drag(testing.allocator, a, &d, &names, &meshes, null, 0, .{ 100, 0, 0 }, .{ 0, 0, 100 });
+    const tip = @as(Vec3, p1.positions[0]) + pose.rotate(p1.rotations[0], .{ 100, 0, 0 });
+    try testing.expectApproxEqAbs(@as(f64, 0), tip[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 100), tip[2], 1e-6);
+    // 滑块在 x = √(300² - 100²)（曲柄竖直时），还在导轨上（z = 0）
+    try testing.expectApproxEqAbs(@sqrt(300.0 * 300.0 - 100.0 * 100.0), p1.positions[2][0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 0), p1.positions[2][2], 1e-6);
+    // 接着拖：拉到够不着的 (300, 0, 0)：关节照样严格满足（末端在半径 100 的圆上），末端停在 (100, 0, 0) 附近
+    //（先按最小二乘靠过去再只按关节投回去，不是严格的最近点：差 1% 以内）
+    const p2 = try drag(testing.allocator, a, &d, &names, &meshes, p1, 0, .{ 100, 0, 0 }, .{ 300, 0, 0 });
+    const tip2 = @as(Vec3, p2.positions[0]) + pose.rotate(p2.rotations[0], .{ 100, 0, 0 });
+    try testing.expectApproxEqAbs(@as(f64, 100), std.math.hypot(tip2[0], tip2[2]), 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 100), tip2[0], 1);
+    // 滑块还在导轨上、连杆长度不变
+    try testing.expectApproxEqAbs(@as(f64, 0), p2.positions[2][2], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 300), std.math.hypot(p2.positions[2][0] - tip2[0], p2.positions[2][2] - tip2[2]), 1e-6);
+    // 固定的导轨始终在原处
+    for (p2.positions[3]) |x| try testing.expectApproxEqAbs(@as(f64, 0), x, 1e-9);
 }
 
 test "装配：电机速度控制（作用器只给 kd 和目标速度）把飞轮带到 360°/s，能量 = ½ I ω²，约束误差记下来且很小" {

@@ -980,7 +980,7 @@ fn tessellate(m: *Model, b: *BuiltBody, tol: f64) !void {
         }
     }
     // 边线：只画棱（两侧面不光滑相接的边，圆柱接缝这类不画），用网格化时的折线（和三角形严丝合缝）
-    var sharp = try cad.mesh.tessellate.featureEdges(m, b.faces.items, std.math.degreesToRadians(1.0));
+    var sharp = try cad.mesh.tessellate.featureEdges(m, b.faces.items, &sm, &cache, std.math.degreesToRadians(1.0));
     defer sharp.deinit(gpa);
     for (sharp.items) |e| {
         const poly = try cache.polyline(e);

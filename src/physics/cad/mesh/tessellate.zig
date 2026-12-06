@@ -710,20 +710,24 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
     return fm;
 }
 
-/// 壳里的「棱」：两侧的面在边的中点法向夹角超过 min_angle（弧度）的边，和只属于一个面的边；
-/// 光滑相接的边（圆柱的接缝、相切的面之间）不算。画线框、选边用。结果用 m.gpa，调用方 deinit
-pub fn featureEdges(m: *Model, shell: []const topo.Face, min_angle: f64) !std.ArrayList(topo.Edge) {
+/// 壳里的「棱」：两侧的面在边的折线中间那个点上法向夹角超过 min_angle（弧度）的边，和只属于一个面的边；
+/// 光滑相接的边（圆柱的接缝、相切的面之间）不算。画线框、选边用。
+/// mesh 是这个壳用 cache 网格化的结果（面和 shell 一一对应）：边界点是折线上的同一个值，法线直接取面网格里那个点的（已按面的朝向翻好）；
+/// 原来每条边在两个面上不带提示搜参数（整张曲面先采 51×51 个格点），66 齿内齿圈调试构建 8 秒。
+/// 面网格里找不到这个点时（面网格化失败）才搜。结果用 m.gpa，调用方 deinit
+pub fn featureEdges(m: *Model, shell: []const topo.Face, mesh: *const ShellMesh, cache: *EdgeCache, min_angle: f64) !std.ArrayList(topo.Edge) {
+    std.debug.assert(mesh.faces.items.len == shell.len);
     const gpa = m.gpa;
-    // 边 → 用它的面（最多记两个）
-    const Use = struct { faces: [2]topo.Face, n: u8 = 0, edge: topo.Edge };
+    // 边 → 用它的面（在 shell 里的序号，最多记两个）
+    const Use = struct { faces: [2]u32, n: u8 = 0, edge: topo.Edge };
     var uses: std.array_hash_map.Auto(u64, Use) = .empty;
     defer uses.deinit(gpa);
-    for (shell) |f| {
+    for (shell, 0..) |f, fi| {
         var it = m.faceEdges(f);
         while (it.next()) |e| {
             const r = try uses.getOrPut(gpa, topo.key(e.id));
             if (!r.found_existing) r.value_ptr.* = .{ .faces = undefined, .edge = .{ .id = e.id } };
-            if (r.value_ptr.n < 2) r.value_ptr.faces[r.value_ptr.n] = f;
+            if (r.value_ptr.n < 2) r.value_ptr.faces[r.value_ptr.n] = @intCast(fi);
             r.value_ptr.n +|= 1;
         }
     }
@@ -735,19 +739,28 @@ pub fn featureEdges(m: *Model, shell: []const topo.Face, min_angle: f64) !std.Ar
             try out.append(gpa, u.edge);
             continue;
         }
-        const c = m.curve(u.edge);
-        const r = c.range();
-        const p = c.subs((r[0] + r[1]) / 2);
+        const poly = try cache.polyline(u.edge);
+        const p = poly[poly.len / 2];
         var normals: [2]Vec3 = undefined;
-        const ok = for (u.faces, &normals) |f, *n| {
-            const s = m.surface(f);
-            const uv = s.searchNearestParameter(p, .none, 100) orelse break false;
-            const raw = s.normal(uv[0], uv[1]);
-            n.* = if (f.reversed) -raw else raw;
+        const ok = for (u.faces, &normals) |fi, *n| {
+            n.* = meshNormalAt(mesh.faces.items[fi], p) orelse blk: {
+                const f = shell[fi];
+                const s = m.surface(f);
+                const uv = s.searchNearestParameter(p, .none, 100) orelse break false;
+                const raw = s.normal(uv[0], uv[1]);
+                break :blk if (f.reversed) -raw else raw;
+            };
         } else true;
         if (!ok or @reduce(.Add, normals[0] * normals[1]) < cos_min) try out.append(gpa, u.edge);
     }
     return out;
+}
+
+/// 面网格里位置正好是 p 的点的法线
+fn meshNormalAt(fm: ?FaceMesh, p: Vec3) ?Vec3 {
+    const x = fm orelse return null;
+    for (x.positions.items, x.normals.items) |q, n| if (@reduce(.And, @as(Vec3, q) == p)) return n;
+    return null;
 }
 
 /// 实体网格化、焊接后的体积；有面网格化不了或焊接后不封闭时 null（检查建模 / 布尔结果用）

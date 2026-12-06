@@ -68,6 +68,30 @@ fn triangles(t0: [3]Vec3, t1: [3]Vec3) ?[2]Vec3 {
     return if (p != null and q != null) .{ p.?, q.? } else null;
 }
 
+/// 盒子 [lo, hi] 和中心 c、半长 ext 的盒子在某个轴上都是扁平的（厚度在容差内）、而且贴在同一个坐标上
+fn coplanarFlat(lo: Vec3, hi: Vec3, c: Vec3, ext: Vec3) bool {
+    const eps = base.tolerance;
+    inline for (0..3) |k| {
+        if (hi[k] - lo[k] <= eps and ext[k] <= eps and @abs((lo[k] + hi[k]) / 2 - c[k]) <= eps) return true;
+    }
+    return false;
+}
+
+/// q 的三个顶点都严格在 p 所在平面的同一侧（超过容差）：不可能相交（Möller 的三角形求交的第一步，先排除大多数）；
+/// 三个顶点都在平面上（共面）也算分开：共面接触不算干涉（同 triangles 的结论），齿轮的端面全都共面、三角形又细又长，
+/// 原来每一对都走完六次线段求交
+fn separatedByPlane(p: [3]Vec3, q: [3]Vec3) bool {
+    const n = math.cross(p[1] - p[0], p[2] - p[0]);
+    const len = math.length(n);
+    if (!(len > 0)) return false;
+    const eps = base.tolerance * len;
+    const d0 = dot(q[0] - p[0], n);
+    const d1 = dot(q[1] - p[0], n);
+    const d2 = dot(q[2] - p[0], n);
+    if (@abs(d0) <= eps and @abs(d1) <= eps and @abs(d2) <= eps) return true;
+    return (d0 > eps and d1 > eps and d2 > eps) or (d0 < -eps and d1 < -eps and d2 < -eps);
+}
+
 fn disjointBoxes(a: [3]Vec3, b: [3]Vec3) bool {
     const amin = @min(a[0], @min(a[1], a[2]));
     const amax = @max(a[0], @max(a[1], a[2]));
@@ -125,6 +149,135 @@ pub fn interference(gpa: Allocator, a: TriMesh, b: TriMesh) Allocator.Error!std.
         }
     }
     return res;
+}
+
+/// 三角网格的包围盒层次（干涉检查用）：按三角形重心在最长轴上取中位数切分，叶子不超过 4 个三角形。
+/// 网格不拷贝（节点存三角形下标），建一次、体换了位置也接着用：查询时把另一个网格的节点按相对变换放过来
+pub const Bvh = struct {
+    nodes: std.ArrayList(Node) = .empty,
+    /// 三角形下标：叶子是其中连续的一段
+    order: std.ArrayList(u32) = .empty,
+
+    /// count > 0 是叶子（order[first..][0..count]），否则两个孩子是 nodes[first] 和 nodes[first + 1]
+    const Node = struct { lo: Vec3, hi: Vec3, first: u32, count: u32 };
+    const leaf_size = 4;
+
+    pub fn deinit(b: *Bvh, gpa: Allocator) void {
+        b.nodes.deinit(gpa);
+        b.order.deinit(gpa);
+    }
+
+    pub fn build(gpa: Allocator, m: TriMesh) Allocator.Error!Bvh {
+        var b: Bvh = .{};
+        errdefer b.deinit(gpa);
+        const n = m.triangles.len;
+        if (n == 0) return b;
+        try b.order.resize(gpa, n);
+        for (b.order.items, 0..) |*o, i| o.* = @intCast(i);
+        const centers = try gpa.alloc(Vec3, n);
+        defer gpa.free(centers);
+        for (centers, 0..) |*c, i| {
+            const t = m.corners(i);
+            c.* = (t[0] + t[1] + t[2]) / @as(Vec3, @splat(3));
+        }
+        try b.nodes.append(gpa, .{ .lo = undefined, .hi = undefined, .first = 0, .count = @intCast(n) });
+        // 广度优先切：孩子成对放在末尾
+        var i: usize = 0;
+        while (i < b.nodes.items.len) : (i += 1) {
+            const nd = b.nodes.items[i];
+            const tris = b.order.items[nd.first..][0..nd.count];
+            var lo: Vec3 = @splat(std.math.inf(f64));
+            var hi: Vec3 = @splat(-std.math.inf(f64));
+            for (tris) |t| for (m.corners(t)) |p| {
+                lo = @min(lo, p);
+                hi = @max(hi, p);
+            };
+            b.nodes.items[i].lo = lo;
+            b.nodes.items[i].hi = hi;
+            if (nd.count <= leaf_size) continue;
+            // 按重心在最长轴上取中位数
+            const ext = hi - lo;
+            const axis: usize = if (ext[0] >= ext[1] and ext[0] >= ext[2]) 0 else if (ext[1] >= ext[2]) 1 else 2;
+            const Ctx = struct {
+                c: []const Vec3,
+                k: usize,
+                fn less(x: @This(), p: u32, q: u32) bool {
+                    // 向量的下标要编译期已知：转成数组再取
+                    const cp: [3]f64 = x.c[p];
+                    const cq: [3]f64 = x.c[q];
+                    return cp[x.k] < cq[x.k];
+                }
+            };
+            std.mem.sort(u32, tris, Ctx{ .c = centers, .k = axis }, Ctx.less);
+            const half: u32 = nd.count / 2;
+            const first: u32 = @intCast(b.nodes.items.len);
+            try b.nodes.append(gpa, .{ .lo = undefined, .hi = undefined, .first = nd.first, .count = half });
+            try b.nodes.append(gpa, .{ .lo = undefined, .hi = undefined, .first = nd.first + half, .count = nd.count - half });
+            b.nodes.items[i].first = first;
+            b.nodes.items[i].count = 0;
+        }
+        return b;
+    }
+};
+
+/// 两个网格有没有相交的三角形（共面接触不算，同 interference）；b 的坐标经 t 换到 a 的坐标。
+/// 两棵树同时往下走：b 的节点包围盒按 t 放过来（中心变换、半长乘 |L|，保守），不重叠的整对跳过，叶子对叶子才算三角形；
+/// 碰上一处就返回。装配算例每帧的干涉检查用它（原来每帧把两个网格都变换到世界、全量扫描修剪）
+pub fn intersects(gpa: Allocator, a: TriMesh, ba: *const Bvh, b: TriMesh, bb: *const Bvh, t: math.Mat3x4d) Allocator.Error!bool {
+    if (ba.nodes.items.len == 0 or bb.nodes.items.len == 0) return false;
+    // b 的顶点按需换到 a 的坐标里（每个只换一次：齿轮贴着转时叶子对很多，原来每对叶子重新变换）
+    const moved = try gpa.alloc(Vec3, b.vertices.len);
+    defer gpa.free(moved);
+    const done = try gpa.alloc(bool, b.vertices.len);
+    defer gpa.free(done);
+    @memset(done, false);
+    const l = t.linear();
+    const abs_cols: [3]Vec3 = .{ @abs(l.cols[0]), @abs(l.cols[1]), @abs(l.cols[2]) };
+    const half: Vec3 = @splat(0.5);
+    var stack: std.ArrayList([2]u32) = .empty;
+    defer stack.deinit(gpa);
+    try stack.append(gpa, .{ 0, 0 });
+    while (stack.pop()) |pair| {
+        const na = ba.nodes.items[pair[0]];
+        const nb = bb.nodes.items[pair[1]];
+        // b 的节点放到 a 的坐标里
+        const c = t.mulPoint((nb.lo + nb.hi) * half);
+        const e = (nb.hi - nb.lo) * half;
+        const ext = abs_cols[0] * @as(Vec3, @splat(e[0])) + abs_cols[1] * @as(Vec3, @splat(e[1])) + abs_cols[2] * @as(Vec3, @splat(e[2]));
+        if (@reduce(.Or, c + ext < na.lo) or @reduce(.Or, c - ext > na.hi)) continue;
+        // 两边都是同一个轴上扁平、贴在同一个高度的盒子（共面的面上的三角形）：共面接触不算干涉，整对跳过。
+        // 齿轮绕 z 转、端面都在 z = 0 / 齿宽上，端面的三角形又细又长、盒子很大：行星示例里大部分叶子对是它们
+        if (coplanarFlat(na.lo, na.hi, c, ext)) continue;
+        if (na.count > 0 and nb.count > 0) {
+            for (ba.order.items[na.first..][0..na.count]) |ta_i| {
+                const ta = a.corners(ta_i);
+                for (bb.order.items[nb.first..][0..nb.count]) |tb_i| {
+                    var tb: [3]Vec3 = undefined;
+                    for (b.triangles[tb_i], &tb) |vi, *p| {
+                        if (!done[vi]) {
+                            moved[vi] = t.mulPoint(b.vertices[vi]);
+                            done[vi] = true;
+                        }
+                        p.* = moved[vi];
+                    }
+                    if (disjointBoxes(ta, tb) or separatedByPlane(ta, tb) or separatedByPlane(tb, ta)) continue;
+                    if (degenerate(ta) or degenerate(tb)) continue;
+                    if (triangles(ta, tb) != null) return true;
+                }
+            }
+            continue;
+        }
+        // 大的那边往下拆（叶子不拆）
+        const split_a = nb.count > 0 or (na.count == 0 and @reduce(.Add, na.hi - na.lo) >= @reduce(.Add, ext) * 2);
+        if (split_a) {
+            try stack.append(gpa, .{ na.first, pair[1] });
+            try stack.append(gpa, .{ na.first + 1, pair[1] });
+        } else {
+            try stack.append(gpa, .{ pair[0], nb.first });
+            try stack.append(gpa, .{ pair[0], nb.first + 1 });
+        }
+    }
+    return false;
 }
 
 /// 把线段按公共端点（容差内）串成折线；封闭的折线首尾是同一个点。调用方用 `freeChains` 释放
@@ -347,6 +500,49 @@ test "质量属性：立方体（体积 1、质心在中心、对质心 Ixx = 1/
     const mt = massProperties(.{ .vertices = &pos, .triangles = &tri });
     try testing.expectApproxEqAbs(@as(f64, 1.0 / 6.0), mt.volume, 1e-12);
     for (mt.centroid) |c| try testing.expectApproxEqAbs(@as(f64, 0.25), c, 1e-12);
+}
+
+test "网格分析：BVH 干涉和全量扫描修剪的结论一致（两个细分的立方体，平移 + 旋转着靠近、重叠、分开）" {
+    const gpa = testing.allocator;
+    // 边长 1 的立方体，每个面切成 8×8 个小方格（768 个三角形）
+    var verts: std.ArrayList([3]f64) = .empty;
+    defer verts.deinit(gpa);
+    var tris: std.ArrayList([3]u32) = .empty;
+    defer tris.deinit(gpa);
+    const k = 8;
+    for (0..3) |axis| for ([_]f64{ 0, 1 }) |side| {
+        const base_i: u32 = @intCast(verts.items.len);
+        for (0..k + 1) |i| for (0..k + 1) |j| {
+            var p: [3]f64 = undefined;
+            p[axis] = side;
+            p[(axis + 1) % 3] = @as(f64, @floatFromInt(i)) / k;
+            p[(axis + 2) % 3] = @as(f64, @floatFromInt(j)) / k;
+            try verts.append(gpa, p);
+        };
+        for (0..k) |i| for (0..k) |j| {
+            const v0: u32 = base_i + @as(u32, @intCast(i * (k + 1) + j));
+            const v1 = v0 + 1;
+            const v2 = v0 + k + 1;
+            const v3 = v2 + 1;
+            try tris.appendSlice(gpa, &.{ .{ v0, v1, v3 }, .{ v0, v3, v2 } });
+        };
+    };
+    const m: TriMesh = .{ .vertices = verts.items, .triangles = tris.items };
+    var bvh = try Bvh.build(gpa, m);
+    defer bvh.deinit(gpa);
+    var moved: std.ArrayList([3]f64) = .empty;
+    defer moved.deinit(gpa);
+    const rot = math.Mat3x4d.rotation(math.normalize(Vec3{ 1, 2, 3 }), 0.4);
+    for ([_]f64{ 0.3, 0.9, 1.6, 3 }) |dx| {
+        const t = math.Mat3x4d.translation(.{ dx, 0.2, 0.1 }).mul(rot);
+        moved.clearRetainingCapacity();
+        for (verts.items) |p| try moved.append(gpa, t.mulPoint(p));
+        var segs = try interference(gpa, m, .{ .vertices = moved.items, .triangles = tris.items });
+        defer segs.deinit(gpa);
+        try testing.expectEqual(segs.items.len > 0, try intersects(gpa, m, &bvh, m, &bvh, t));
+    }
+    // 离得远的不碰
+    try testing.expect(!try intersects(gpa, m, &bvh, m, &bvh, math.Mat3x4d.translation(.{ 3, 0, 0 })));
 }
 
 test "网格分析：三角形求交、串折线、射线内外、体积" {

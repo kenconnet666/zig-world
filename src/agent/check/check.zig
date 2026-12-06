@@ -19,6 +19,7 @@ pub const Args = struct {
     limit: u32 = 60,
     all: bool = false,
     watch: bool = true,
+    output: bool = false,
 
     pub const docs = .{
         .lang = "\"rust\", \"ts\" or \"zig\". Default: inferred from the directory (Cargo.toml → rust, build.zig → zig, tsconfig.json → ts).",
@@ -31,6 +32,7 @@ pub const Args = struct {
         .warnings = "Include warnings. Default true.",
         .limit = "Max diagnostics to list. Default 60.",
         .watch = "Zig `build …` commands: keep a resident `zig build … --watch -fincremental` per command (default true). The first call compiles from scratch; later calls only recompile what changed (usually under a second) and test steps rerun by themselves. `build test-xxx [-Dtest-filter=…]` keeps one resident compile-only `build build-test-xxx` per package and runs the test program itself with the filters, so changing filters never recompiles (needs the build script to print `zw-ready <test exe>`, as zig-world's does; otherwise the whole command is resident as above). false runs once like a plain `zig build`.",
+        .output = "Zig `build test-xxx`: also show the end of the test program's output when the tests pass (debug prints, timings). Failing runs always show it.",
         .all = "TS monorepo: check every package's tsconfig under `path` (pnpm-workspace.yaml / package.json workspaces and each package's typecheck script; skipping node_modules), in parallel, and merge the results.",
     };
 };
@@ -85,7 +87,7 @@ fn call(ctx: *tool.Ctx, args: Args) ![]const u8 {
     const t0 = std.Io.Clock.awake.now(ctx.io);
     const checked = switch (lang) {
         .rust => try cargo(ctx, dir, args.command),
-        .zig => try zig(ctx, dir, args.command, args.watch),
+        .zig => try zig(ctx, dir, args.command, args.watch, args.output),
         .ts => if (args.all) try tsc.all(ctx, dir) else try tsc.one(ctx, dir, args.command orelse "tsconfig.json"),
     };
     const secs = @as(f64, @floatFromInt(t0.untilNow(ctx.io, .awake).nanoseconds)) / std.time.ns_per_s;
@@ -278,7 +280,7 @@ fn cargo(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8) !Checked {
 // ───────────── Zig ─────────────
 
 /// 跑 `zig <命令>`，解析输出里的诊断。用项目 build.zig.zon 要求的那个 zig
-fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Checked {
+fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool, output: bool) !Checked {
     const a = ctx.arena;
     const exe = toolchain.locate.zigExe(a, ctx.io, dir) catch return ctx.fail("找不到 zig：没有 MAT_ZIG，PATH 里没有，%LOCALAPPDATA%\\zig 下也没有", .{});
     const root = toolchain.locate.projectRoot(a, ctx.io, dir) orelse dir;
@@ -288,11 +290,11 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
     if (args.len == 0) args = &.{"build"};
     const title = try a.print("zig {s}（{s}）", .{ try std.mem.join(a, " ", args), toolchain.locate.zigVersion(a, ctx.io, exe) });
     if (watch and args.len >= 2 and std.mem.eql(u8, args[0], "build") and std.mem.startsWith(u8, args[1], "test-")) {
-        if (try testByArtifact(ctx, exe, root, title, args)) |res| switch (res) {
+        if (try testByArtifact(ctx, exe, root, title, args, output)) |res| switch (res) {
             .done => |c| return c,
             // 测试程序崩了（panic，没有摘要）：Zig 0.17 的增量编译偶尔编出错的程序，用一次性构建复核（同下面常驻整条命令的做法）
             .crashed => |x| {
-                if (zig(ctx, dir, command, false)) |again| {
+                if (zig(ctx, dir, command, false, output)) |again| {
                     zig_watch.restart(ctx.gpa, ctx.io, root, x.watch_args);
                     return .{ .title = try a.print("{s} · 增量编出的测试程序崩了、一次性构建复核没事：增量状态坏了（Zig 0.17 增量编译的问题），已重启常驻构建", .{again.title}), .diags = again.diags };
                 } else |e| if (e != error.ToolFailed) return e;
@@ -305,7 +307,7 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
         const o = zig_watch.run(ctx.gpa, a, ctx.io, exe, root, args) catch |e| switch (e) {
             // 常驻构建卡住了（已经结束它）：这次用一次性构建
             error.Stuck => {
-                const once = try zig(ctx, dir, command, false);
+                const once = try zig(ctx, dir, command, false, output);
                 return .{ .title = try a.print("{s} · 常驻增量编译卡住了（Zig 0.17 的增量编译器死循环），已结束它、这次用一次性构建", .{once.title}), .diags = once.diags };
             },
             else => return ctx.fail("{s} 的常驻构建出错：{t}", .{ title, e }),
@@ -321,7 +323,7 @@ fn zig(ctx: *tool.Ctx, dir: []const u8, command: ?[]const u8, watch: bool) !Chec
         // 用一次性构建复核：复核没事就是增量状态坏了，重启这个常驻构建，交复核的结果
         const crashed = !o.ok and diags.len == 0 and (std.mem.find(u8, o.text, "panic:") != null or std.mem.find(u8, o.text, "crashed") != null or std.mem.find(u8, o.text, "Segmentation fault") != null);
         if (crashed) {
-            if (zig(ctx, dir, command, false)) |again| {
+            if (zig(ctx, dir, command, false, output)) |again| {
                 zig_watch.restart(ctx.gpa, ctx.io, root, args);
                 return .{ .title = try a.print("{s} · 常驻增量编译的测试崩了、一次性构建复核没事：增量状态坏了（Zig 0.17 增量编译的问题），已重启常驻构建", .{again.title}), .diags = again.diags };
             } else |e| if (e != error.ToolFailed) return e;
@@ -356,7 +358,7 @@ const ByArtifact = union(enum) {
     crashed: struct { title: []const u8, output: []const u8, watch_args: []const []const u8 },
 };
 
-fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []const u8, args: []const []const u8) !?ByArtifact {
+fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []const u8, args: []const []const u8, output: bool) !?ByArtifact {
     const a = ctx.arena;
     var filters: std.ArrayList([]const u8) = .empty;
     var wargs: std.ArrayList([]const u8) = .empty;
@@ -404,6 +406,7 @@ fn testByArtifact(ctx: *tool.Ctx, exe: []const u8, root: []const u8, title: []co
     };
     const t2 = try a.print("{s} · {s}{s}{s}", .{ wtitle, s, if (none) "（没有名字含这些过滤条件的测试）" else "", notes.items });
     if (!r.ok) return ctx.fail("{s} 失败：\n{s}", .{ t2, tail(a, list.items) });
+    if (output) return .{ .done = .{ .title = try a.print("{s}\n测试程序的输出（末尾）：\n{s}", .{ t2, tail(a, list.items) }), .diags = &.{} } };
     return .{ .done = .{ .title = t2, .diags = &.{} } };
 }
 
