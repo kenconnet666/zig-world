@@ -39,7 +39,7 @@ const tools_lines =
     \\{"name":"ide_type","title":"打字","description":"Type text into whatever has keyboard focus.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
     \\{"name":"ide_key","title":"按键","description":"Press keys or shortcuts, e.g. \"Ctrl+B\", \"Shift+F9\", \"Enter\", \"Escape\", \"Down\"; several separated by spaces are pressed in order.","inputSchema":{"type":"object","properties":{"keys":{"type":"string"}},"required":["keys"]}},
     \\{"name":"ide_window","title":"窗口","description":"Restore, minimize, maximize or focus the app window, or set its client size (logical px). A minimized window draws nothing: restore it before ide_screenshot or input.","inputSchema":{"type":"object","properties":{"state":{"type":["string","null"],"enum":["restore","minimize","maximize","focus",null]},"width":{"type":["integer","null"]},"height":{"type":["integer","null"]}},"required":[]}},
-    \\{"name":"ide_pointer","title":"鼠标","description":"Move the pointer to (x, y) in logical px and optionally click (button left/right/middle) or turn the mouse wheel there (scroll: lines, positive scrolls up / back, negative down; reaches rows a virtualized list or tree has not built yet).","inputSchema":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"click":{"type":"boolean"},"scroll":{"type":["number","null"]},"button":{"type":["string","null"],"enum":["left","right","middle",null]}},"required":["x","y"]}}]
+    \\{"name":"ide_pointer","title":"鼠标","description":"Move the pointer to (x, y) in logical px and optionally click (button left/right/middle), or drag: press at (x, y), move to (drag_x, drag_y) in steps frames (default 10), release; or turn the mouse wheel there (scroll: lines, positive scrolls up / back, negative down; reaches rows a virtualized list or tree has not built yet).","inputSchema":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"click":{"type":"boolean"},"drag_x":{"type":["number","null"]},"drag_y":{"type":["number","null"]},"steps":{"type":["integer","null"]},"scroll":{"type":["number","null"]},"button":{"type":["string","null"],"enum":["left","right","middle",null]}},"required":["x","y"]}}]
 ;
 
 /// 一条连接：读线程和还没回复的请求各拿一个引用
@@ -264,6 +264,11 @@ pub const Remote = struct {
     next_arena: std.heap.ArenaAllocator,
     current: std.ArrayList(platform.Event) = .empty,
     current_arena: std.heap.ArenaAllocator,
+    /// 分帧：事件列表里从这些下标起是下一帧的（拖动时每步移动单独一帧，否则宿主把移动和松开一起交给同一帧，
+    /// 界面只看到按下、然后直接松开在终点）；current_pos 是 current 已经交出去的位置
+    next_breaks: std.ArrayList(usize) = .empty,
+    current_breaks: std.ArrayList(usize) = .empty,
+    current_pos: usize = 0,
     /// 等界面建到第 due 次再回的请求
     waiting: std.ArrayList(Waiting) = .empty,
     /// 在做的截图（一帧或一组）
@@ -357,6 +362,8 @@ pub const Remote = struct {
         if (r.encoder) |t| t.join();
         r.next.deinit(r.gpa);
         r.current.deinit(r.gpa);
+        r.next_breaks.deinit(r.gpa);
+        r.current_breaks.deinit(r.gpa);
         r.next_arena.deinit();
         r.current_arena.deinit();
         for (r.waiting.items) |w| {
@@ -379,22 +386,43 @@ pub const Remote = struct {
 
     /// 还有没做完的：宿主别睡（截图时每轮都要画一帧）
     pub fn busy(r: *const Remote) bool {
-        return r.next.items.len > 0 or r.waiting.items.len > 0 or r.burst != null;
+        return r.next.items.len > 0 or r.current_pos < r.current.items.len or r.waiting.items.len > 0 or r.burst != null;
     }
 
-    /// 下一批合成事件（上一批消耗完了才换）
+    /// 下一批合成事件（上一批消耗完了才换）：到下一个分帧点为止，宿主消耗完了下一帧再来拿后面的
     pub fn takeEvents(r: *Remote) ?[]const platform.Event {
-        if (r.next.items.len == 0) return null;
-        std.mem.swap(std.ArrayList(platform.Event), &r.next, &r.current);
-        std.mem.swap(std.heap.ArenaAllocator, &r.next_arena, &r.current_arena);
-        r.next.clearRetainingCapacity();
-        _ = r.next_arena.reset(.retain_capacity);
-        return r.current.items;
+        if (r.current_pos >= r.current.items.len) {
+            if (r.next.items.len == 0) return null;
+            std.mem.swap(std.ArrayList(platform.Event), &r.next, &r.current);
+            std.mem.swap(std.ArrayList(usize), &r.next_breaks, &r.current_breaks);
+            std.mem.swap(std.heap.ArenaAllocator, &r.next_arena, &r.current_arena);
+            r.next.clearRetainingCapacity();
+            r.next_breaks.clearRetainingCapacity();
+            _ = r.next_arena.reset(.retain_capacity);
+            r.current_pos = 0;
+        }
+        const from = r.current_pos;
+        var to = r.current.items.len;
+        for (r.current_breaks.items) |b| if (b > from) {
+            to = @min(to, b);
+        };
+        r.current_pos = to;
+        return r.current.items[from..to];
+    }
+
+    /// 后面 push 的事件放到下一帧
+    fn frameBreak(r: *Remote) void {
+        r.next_breaks.append(r.gpa, r.next.items.len) catch {};
     }
 
     fn later(r: *Remote, req: Request, env: Env, text: []const u8) void {
+        r.laterBy(req, env, text, 0);
+    }
+
+    /// 同 later，再多等 frames 帧（分帧交的事件都交完）
+    fn laterBy(r: *Remote, req: Request, env: Env, text: []const u8, frames: u64) void {
         const copy = r.gpa.dupe(u8, text) catch return;
-        r.waiting.append(r.gpa, .{ .req = req, .due = env.builds + 2, .text = copy }) catch r.gpa.free(copy);
+        r.waiting.append(r.gpa, .{ .req = req, .due = env.builds + 2 + frames, .text = copy }) catch r.gpa.free(copy);
     }
 
     fn push(r: *Remote, e: platform.Event) void {
@@ -458,9 +486,25 @@ pub const Remote = struct {
             const py = y * env.scale;
             r.push(.{ .pointer_moved = .{ px, py } });
             const click = if (args == .object) (if (args.object.get("click")) |v| v == .bool and v.bool else false) else false;
+            const name = str(args, "button") orelse "left";
+            const button: platform.PointerButton = if (eql(u8, name, "right")) .right else if (eql(u8, name, "middle")) .middle else .left;
+            // 拖动：在 (x, y) 按下，分 steps 步（每步一帧）移到 (drag_x, drag_y)，松开（原来只能点，试不了视口里拖零件、拖草图的点）
+            if (num(args, "drag_x")) |dx| {
+                const dy = num(args, "drag_y") orelse return ctl.reply(req, "drag_x 和 drag_y 要一起给", true);
+                const steps: u32 = if (num(args, "steps")) |s| @intFromFloat(std.math.clamp(s, 1, 240)) else 10;
+                r.push(.{ .pointer_button = .{ .button = button, .pressed = true, .x = px, .y = py } });
+                const ex = dx * env.scale;
+                const ey = dy * env.scale;
+                for (1..steps + 1) |k| {
+                    const f: f32 = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(steps));
+                    r.frameBreak();
+                    r.push(.{ .pointer_moved = .{ px + (ex - px) * f, py + (ey - py) * f } });
+                }
+                r.frameBreak();
+                r.push(.{ .pointer_button = .{ .button = button, .pressed = false, .x = ex, .y = ey } });
+                return r.laterBy(req, env, a.print("从 {d},{d} 拖到 {d},{d}（{d} 步）", .{ x, y, dx, dy, steps }) catch "拖了", steps + 1);
+            }
             if (click) {
-                const name = str(args, "button") orelse "left";
-                const button: platform.PointerButton = if (eql(u8, name, "right")) .right else if (eql(u8, name, "middle")) .middle else .left;
                 r.push(.{ .pointer_button = .{ .button = button, .pressed = true, .x = px, .y = py } });
                 r.push(.{ .pointer_button = .{ .button = button, .pressed = false, .x = px, .y = py } });
             }
@@ -794,6 +838,27 @@ test "界面时钟：暂停后停住、步进，再跑从停住的地方接着�
     try t.expectEqual(@as(f64, 6.25), r.uiTime(11));
     // 界面时间 6 秒的唤醒是真实时间 10.75 秒
     try t.expectEqual(@as(?f64, 10.75), r.realWake(6));
+}
+
+test "控制端口：分帧的合成事件一次交一段，交完再换下一批；还有没交的时候宿主别睡" {
+    const t = std.testing;
+    var r: Remote = .init(t.allocator, t.io);
+    defer r.deinit(null);
+    try t.expectEqual(@as(?[]const platform.Event, null), r.takeEvents());
+    r.push(.{ .pointer_moved = .{ 1, 1 } });
+    r.push(.{ .pointer_button = .{ .button = .left, .pressed = true, .x = 1, .y = 1 } });
+    r.frameBreak();
+    r.push(.{ .pointer_moved = .{ 2, 2 } });
+    r.frameBreak();
+    r.push(.{ .pointer_button = .{ .button = .left, .pressed = false, .x = 2, .y = 2 } });
+    try t.expectEqual(@as(usize, 2), r.takeEvents().?.len);
+    try t.expect(r.busy());
+    const mid = r.takeEvents().?;
+    try t.expectEqual(@as(usize, 1), mid.len);
+    try t.expectEqual(@as(f32, 2), mid[0].pointer_moved[0]);
+    try t.expect(!r.takeEvents().?[0].pointer_button.pressed);
+    try t.expect(!r.busy());
+    try t.expectEqual(@as(?[]const platform.Event, null), r.takeEvents());
 }
 
 test "截图的接触表：5 帧拼成 3×2 格、按方块取平均缩小、格子之间是灰线" {
