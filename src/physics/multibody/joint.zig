@@ -12,8 +12,13 @@
 //! | universal | 原点重合 + a 的 z 轴和 b 的 z 轴保持垂直（十字轴） | 4 | 绕两根轴转（踝、腕） |
 //! | planar | b 的原点在 a 的 xy 平面上 + z 轴平行 | 3 | 平面内移动和绕 z 转 |
 //! | distance | 两个原点的距离 | 1 | 五个 |
+//! | pin_slot | b 的原点在 a 的 x 轴（槽）上 + z 轴平行 | 4 | 沿槽移、绕 z 转（销槽） |
+//! | parallel | z 轴平行 | 2 | 三个移动、绕 z 转 |
+//! | perpendicular | z 轴垂直 | 1 | 五个 |
+//! | angle | z 轴的夹角等于 value | 1 | 五个 |
 //!
-//! 关节坐标：转角（b 的 x 轴在 a 的 xy 平面里相对 a 的 x 轴转过的角，绕 a 的 z 正向）、位移（b 的原点沿 a 的 z 轴）。
+//! 关节坐标：转角（b 的 x 轴在 a 的 xy 平面里相对 a 的 x 轴转过的角，绕 a 的 z 正向）、位移（b 的原点沿 a 的 z 轴；
+//! 销槽沿 a 的 x 轴，即槽的方向）。皮带传动就是传动比为正的 gear 关系。
 //! 关系（齿轮、齿条、螺旋、线性）和驱动按关节坐标写。转角用展开的值（跨过 ±π 接着累加），关系的传动比对整圈也成立。
 const std = @import("std");
 const pose = @import("pose.zig");
@@ -32,6 +37,18 @@ pub const Frame = struct {
         const z: Vec3 = axis;
         return .{ .origin = origin, .rotation = pose.fromTo(.{ 0, 0, 1 }, z / pose.splat(pose.len(z))) };
     }
+
+    /// 原点 + z 轴 + x 轴的大致方向（投到垂直于 z 的平面上；和 z 平行时同 at）：销槽的槽、要定住转角零点的地方用
+    pub fn atX(origin: [3]f64, axis: [3]f64, x_hint: [3]f64) Frame {
+        const f = at(origin, axis);
+        const z: Vec3 = pose.rotate(f.rotation, .{ 0, 0, 1 });
+        const h: Vec3 = x_hint;
+        const xp = h - z * pose.splat(pose.dot(h, z));
+        if (pose.len(xp) < 1e-12) return f;
+        const x0 = pose.rotate(f.rotation, .{ 1, 0, 0 });
+        const ang = std.math.atan2(pose.dot(pose.cross(x0, xp), z), pose.dot(x0, xp));
+        return .{ .origin = origin, .rotation = pose.normalize(pose.mul(pose.axisAngle(z, ang), f.rotation)) };
+    }
 };
 
 pub const Kind = enum {
@@ -43,25 +60,30 @@ pub const Kind = enum {
     universal,
     planar,
     distance,
+    pin_slot,
+    parallel,
+    perpendicular,
+    angle,
 
     pub fn rows(k: Kind) usize {
         return switch (k) {
             .fixed => 6,
             .revolute, .slider => 5,
-            .cylindrical, .universal => 4,
+            .cylindrical, .universal, .pin_slot => 4,
             .ball, .planar => 3,
-            .distance => 1,
+            .parallel => 2,
+            .distance, .perpendicular, .angle => 1,
         };
     }
 
     /// 有转角坐标的（能被驱动转动、能接齿轮）
     pub fn hasAngle(k: Kind) bool {
-        return k == .revolute or k == .cylindrical;
+        return k == .revolute or k == .cylindrical or k == .pin_slot;
     }
 
     /// 有位移坐标的
     pub fn hasDisplacement(k: Kind) bool {
-        return k == .slider or k == .cylindrical;
+        return k == .slider or k == .cylindrical or k == .pin_slot;
     }
 };
 
@@ -73,8 +95,8 @@ pub const Joint = struct {
     b: u32,
     frame_a: Frame = .{},
     frame_b: Frame = .{},
-    /// distance 的距离
-    distance: f64 = 0,
+    /// distance 的距离、angle 的夹角（弧度）
+    value: f64 = 0,
 };
 
 /// 关节坐标在世界里的样子：两个坐标系的原点和三根轴（对偶数）
@@ -96,7 +118,7 @@ pub const World = struct {
 };
 
 /// 关节的残差（out 长度 = kind.rows()）
-pub fn residual(kind: Kind, distance: f64, a: World, b: World, out: []D) void {
+pub fn residual(kind: Kind, value: f64, a: World, b: World, out: []D) void {
     const d = b.o.sub(a.o);
     switch (kind) {
         .fixed => {
@@ -143,7 +165,20 @@ pub fn residual(kind: Kind, distance: f64, a: World, b: World, out: []D) void {
             out[1] = b.z.dot(a.x);
             out[2] = b.z.dot(a.y);
         },
-        .distance => out[0] = d.length().subC(distance),
+        .distance => out[0] = d.length().subC(value),
+        .pin_slot => {
+            out[0] = d.dot(a.y);
+            out[1] = d.dot(a.z);
+            out[2] = b.z.dot(a.x);
+            out[3] = b.z.dot(a.y);
+        },
+        .parallel => {
+            out[0] = b.z.dot(a.x);
+            out[1] = b.z.dot(a.y);
+        },
+        .perpendicular => out[0] = b.z.dot(a.z),
+        // cos 在 0 和 π 附近导数为 0（夹角是 0 / 180° 时用 parallel），其余角度的行都是满秩的
+        .angle => out[0] = b.z.dot(a.z).subC(@cos(value)),
     }
 }
 
@@ -151,8 +186,9 @@ pub fn residual(kind: Kind, distance: f64, a: World, b: World, out: []D) void {
 pub fn angularRow(kind: Kind, row: usize) bool {
     return switch (kind) {
         .fixed, .revolute, .universal => row >= 3,
-        .cylindrical, .slider => row >= 2,
+        .cylindrical, .slider, .pin_slot => row >= 2,
         .planar => row >= 1,
+        .parallel, .perpendicular, .angle => true,
         .ball, .distance => false,
     };
 }
@@ -162,9 +198,9 @@ pub fn angle(a: World, b: World) D {
     return D.atan2(b.x.dot(a.y), b.x.dot(a.x));
 }
 
-/// 位移：b 的原点沿 a 的 z 轴
-pub fn displacement(a: World, b: World) D {
-    return b.o.sub(a.o).dot(a.z);
+/// 位移：b 的原点沿 a 的 z 轴（销槽沿 a 的 x 轴）
+pub fn displacement(kind: Kind, a: World, b: World) D {
+    return b.o.sub(a.o).dot(if (kind == .pin_slot) a.x else a.z);
 }
 
 /// 把没展开的角挪到离 near 最近的那一圈（导数不变）
@@ -190,6 +226,10 @@ pub const Relation = struct {
     /// screw 不用
     joint2: u32 = 0,
     ratio: f64,
+    /// 行星架（gear 用）：这个关节转的东西是行星架。两个转角都换成相对行星架的再按比例：不装在行星架上的关节
+    /// （太阳轮、齿圈）减去行星架的转角，装在行星架上的（行星轮）本来就是相对的。
+    /// 太阳轮 → 行星轮 ratio = -Ns / Np，齿圈 → 行星轮 ratio = Nr / Np（内啮合同向）
+    carrier: ?u32 = null,
 };
 
 /// 驱动：关节坐标随时间的规律 value + rate·t + amplitude·sin(2π·frequency·t + phase)。
@@ -288,6 +328,25 @@ test "关节残差：转动关节转过 θ 后原点重合、轴平行，转角�
     for (out) |r| try t.expectApproxEqAbs(@as(f64, 0), r.v, 1e-12);
     try t.expectApproxEqAbs(theta, angle(a, b).v, 1e-12);
     const pc = pose.perturbed(.{ 0, 0, 2.5 }, pose.identity, null);
-    try t.expectApproxEqAbs(@as(f64, 2.5), displacement(a, World.of(pc.p, pc.q, fb)).v, 1e-12);
+    try t.expectApproxEqAbs(@as(f64, 2.5), displacement(.revolute, a, World.of(pc.p, pc.q, fb)).v, 1e-12);
     try t.expectApproxEqAbs(@as(f64, 0.7 + std.math.tau), unwrap(angle(a, b), 7).v, 1e-12);
+}
+
+test "关节残差：销槽沿槽移动、转动都是 0，偏离槽不是；角度配合按 cos" {
+    const t = std.testing;
+    const a = World.of(pose.perturbed(.{ 0, 0, 0 }, pose.identity, null).p, pose.perturbed(.{ 0, 0, 0 }, pose.identity, null).q, .{});
+    const moved = pose.perturbed(.{ 3, 0, 0 }, pose.axisAngle(.{ 0, 0, 1 }, 0.4), null);
+    const b = World.of(moved.p, moved.q, .{});
+    var out: [4]D = undefined;
+    residual(.pin_slot, 0, a, b, &out);
+    for (out) |r| try t.expectApproxEqAbs(@as(f64, 0), r.v, 1e-12);
+    try t.expectApproxEqAbs(@as(f64, 3), displacement(.pin_slot, a, b).v, 1e-12);
+    const off = pose.perturbed(.{ 3, 1, 0 }, pose.identity, null);
+    residual(.pin_slot, 0, a, World.of(off.p, off.q, .{}), &out);
+    try t.expectApproxEqAbs(@as(f64, 1), out[0].v, 1e-12);
+    // 绕 x 转 30°：z 轴夹角 30°
+    const tilted = pose.perturbed(.{ 0, 0, 0 }, pose.axisAngle(.{ 1, 0, 0 }, std.math.pi / 6.0), null);
+    var one: [1]D = undefined;
+    residual(.angle, std.math.pi / 6.0, a, World.of(tilted.p, tilted.q, .{}), &one);
+    try t.expectApproxEqAbs(@as(f64, 0), one[0].v, 1e-12);
 }

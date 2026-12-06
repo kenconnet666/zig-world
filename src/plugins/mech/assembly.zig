@@ -49,22 +49,28 @@ pub const JointDoc = struct {
     axis_a: [3]f64 = .{ 0, 0, 1 },
     origin_b: [3]f64 = .{ 0, 0, 0 },
     axis_b: [3]f64 = .{ 0, 0, 1 },
+    /// A 上配合坐标系 x 轴的大致方向（销槽的槽方向、转角的零点；不写按最小转动带过去）
+    xaxis_a: ?[3]f64 = null,
     /// distance 关节的距离（mm）
     distance: f64 = 0,
+    /// angle 关节两根轴的夹角（度）
+    angle: f64 = 90,
     /// 被动关节（销、铰链、液压缸两端）：关节力矩报告里不当成有电机（有步态 / 目标时其余没驱动的关节都算有电机）
     passive: bool = false,
 
-    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .distance = "distance 关节的距离", .passive = "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机" };
+    pub const docs = .{ .name = "关节名（驱动、关系按它引用）", .kind = "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance / pin_slot（销槽：B 的原点沿 A 的 x 轴移动、绕 z 转）/ parallel / perpendicular / angle（只管两根 z 轴的方向）", .a = "第一个零件（不写是地面）", .b = "第二个零件", .origin_a = "第一个零件上配合坐标系的原点", .axis_a = "第一个零件上的关节轴", .origin_b = "第二个零件上配合坐标系的原点", .axis_b = "第二个零件上的关节轴", .xaxis_a = "第一个零件上配合坐标系 x 轴的大致方向：销槽的槽方向、转角的零点（不写按最小转动带过去）", .distance = "distance 关节的距离", .angle = "angle 关节两根轴的夹角（度；0 / 180 用 parallel）", .passive = "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机" };
     pub const property = .{
         .name = .{ .label = "名字" },
-        .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .universal = "万向节", .planar = "平面", .distance = "距离" } },
+        .kind = .{ .label = "种类", .labels = .{ .fixed = "固定", .revolute = "转动", .cylindrical = "圆柱", .slider = "滑动", .ball = "球", .universal = "万向节", .planar = "平面", .distance = "距离", .pin_slot = "销槽", .parallel = "平行", .perpendicular = "垂直", .angle = "角度" } },
         .a = .{ .label = "零件 A" },
         .b = .{ .label = "零件 B" },
         .origin_a = .{ .label = "A 上的原点" },
         .axis_a = .{ .label = "A 上的轴" },
         .origin_b = .{ .label = "B 上的原点" },
         .axis_b = .{ .label = "B 上的轴" },
+        .xaxis_a = .{ .label = "A 上的 x 轴" },
         .distance = .{ .label = "距离", .unit = " mm" },
+        .angle = .{ .label = "夹角", .unit = "°" },
         .passive = .{ .label = "被动" },
     };
 };
@@ -80,6 +86,10 @@ pub fn kindName(k: mb.joint.Kind) []const u8 {
         .universal => "万向节",
         .planar => "平面",
         .distance => "距离",
+        .pin_slot => "销槽",
+        .parallel => "平行",
+        .perpendicular => "垂直",
+        .angle => "角度",
     };
 }
 
@@ -88,10 +98,12 @@ pub const RelationDoc = struct {
     joint1: []const u8,
     /// screw 不用
     joint2: []const u8 = "",
-    /// gear：转角比；rack：每弧度的行程（mm，= 节圆半径）；screw：导程 / 2π（mm）；linear：位移比
+    /// gear：转角比（皮带传动是正的）；rack：每弧度的行程（mm，= 节圆半径）；screw：导程 / 2π（mm）；linear：位移比
     ratio: f64,
+    /// 行星架的关节（gear 用）：两个转角都相对行星架算
+    carrier: ?[]const u8 = null,
 
-    pub const docs = .{ .kind = "gear / rack / screw / linear", .joint1 = "输入关节", .joint2 = "输出关节", .ratio = "比例" };
+    pub const docs = .{ .kind = "gear / rack / screw / linear", .joint1 = "输入关节", .joint2 = "输出关节", .ratio = "比例（太阳轮 → 行星轮 -Ns/Np，齿圈 → 行星轮 Nr/Np，皮带是正的）", .carrier = "行星架的关节：行星齿轮里两个转角都相对它算" };
 };
 
 pub const DriverDoc = struct {
@@ -404,9 +416,9 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             .kind = j.kind,
             .a = if (ai) |k| @intCast(k) else null,
             .b = @intCast(bi),
-            .frame_a = .at(oa, j.axis_a),
+            .frame_a = if (j.xaxis_a) |x| .atX(oa, j.axis_a, x) else .at(oa, j.axis_a),
             .frame_b = .at(ob, j.axis_b),
-            .distance = j.distance,
+            .value = if (j.kind == .angle) std.math.degreesToRadians(j.angle) else j.distance,
         });
     }
     const jointIndex = struct {
@@ -424,7 +436,11 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
             out.problem = try a.print("关系用的关节「{s}」不存在", .{r.joint2});
             return error.BadAssembly;
         };
-        try s.addRelation(.{ .kind = r.kind, .joint1 = j1, .joint2 = j2, .ratio = r.ratio });
+        const carrier: ?u32 = if (r.carrier) |cn| jointIndex(d, joint_base, cn) orelse {
+            out.problem = try a.print("关系用的行星架关节「{s}」不存在", .{cn});
+            return error.BadAssembly;
+        } else null;
+        try s.addRelation(.{ .kind = r.kind, .joint1 = j1, .joint2 = j2, .ratio = r.ratio, .carrier = carrier });
     }
     // 先装配（零件的初始放置不一定满足关节），再按装配好的位置加驱动（驱动的 value 相对它）
     try s.begin();

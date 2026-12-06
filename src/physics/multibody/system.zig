@@ -165,7 +165,12 @@ pub const System = struct {
         const j = s.joints.items[ji];
         const w = s.frames(j);
         const a = joint.angle(w[0], w[1]);
-        return .{ .angle = if (near) |n| joint.unwrap(a, n) else a, .disp = joint.displacement(w[0], w[1]) };
+        return .{ .angle = if (near) |n| joint.unwrap(a, n) else a, .disp = joint.displacement(j.kind, w[0], w[1]) };
+    }
+
+    /// 关节的 a 侧是不是刚体 body
+    fn onBody(a: ?u32, body: u32) bool {
+        return if (a) |x| x == body else false;
     }
 
     /// 把一行对偶数的梯度散到雅可比的列上（关节的 a 在变量 0..6、b 在 6..12）
@@ -185,7 +190,7 @@ pub const System = struct {
         for (s.joints.items) |j| {
             const w = s.frames(j);
             const n = j.kind.rows();
-            joint.residual(j.kind, j.distance, w[0], w[1], buf[0..n]);
+            joint.residual(j.kind, j.value, w[0], w[1], buf[0..n]);
             for (buf[0..n], 0..) |r, k| {
                 phi[row + k] = r.v;
                 if (jac) |m| scatter(m, row + k, r.g, j, 1);
@@ -231,6 +236,16 @@ pub const System = struct {
                 scatter(m, row, out.g, j2, 1);
                 scatter(m, row, in.g, j1, -r.ratio);
             }
+            // 行星架：没装在它上面的关节的转角减去它的转角（换成相对行星架的）
+            if (r.carrier) |ci| if (r.kind == .gear) {
+                const jc = s.joints.items[ci];
+                const k_out: f64 = if (onBody(j2.a, jc.b)) 0 else 1;
+                const k_in: f64 = if (onBody(j1.a, jc.b)) 0 else 1;
+                const cc = s.coordinates(ci, s.angles.items[ci]).angle;
+                const k = -k_out + r.ratio * k_in;
+                phi[row] += k * (cc.v - s.angle0.items[ci]);
+                if (jac) |m| scatter(m, row, cc.g, jc, k);
+            };
             row += 1;
         }
         for (s.drivers.items) |d| {
@@ -588,4 +603,73 @@ test "运动学：齿轮（-2）和齿条关系；关节坐标按比例" {
     try testing.expectApproxEqAbs(@as(f64, 5), a1, 1e-6);
     try testing.expectApproxEqAbs(-2 * a1, s.jointCoordinates(1).angle - s.angle0.items[1], 1e-6);
     try testing.expectApproxEqAbs(0.5 * a1, s.jointCoordinates(2).displacement - s.disp0.items[2], 1e-6);
+}
+
+test "运动学：苏格兰轭（曲柄的销在轭的竖槽里，销槽配合）轭的位置 = r cosθ" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    const crank = try s.addBody(.{});
+    const yoke = try s.addBody(.{ .p = .{ 0.8, 0, 0.3 } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = crank, .frame_a = .at(.{ 0, 0, 0 }, y_axis), .frame_b = .at(.{ 0, 0, 0 }, y_axis) });
+    _ = try s.addJoint(.{ .kind = .slider, .a = null, .b = yoke, .frame_a = .at(.{ 0, 0, 0 }, .{ 1, 0, 0 }), .frame_b = .at(.{ 0, 0, 0 }, .{ 1, 0, 0 }) });
+    // 槽在轭上沿 z、销轴沿 y；销在曲柄上半径 1 处
+    _ = try s.addJoint(.{ .kind = .pin_slot, .a = yoke, .b = crank, .frame_a = .atX(.{ 0, 0, 0 }, y_axis, .{ 0, 0, 1 }), .frame_b = .at(.{ 1, 0, 0 }, y_axis) });
+    try s.begin();
+    try testing.expect((try s.assemble(0)).converged);
+    try testing.expectEqual(@as(usize, 1), try s.degreesOfFreedom(0, false));
+    try s.addDriver(.{ .joint = 0, .motion = .{ .value = s.jointCoordinates(0).angle, .rate = 1 } });
+    try s.begin();
+    const th0 = s.jointCoordinates(0).angle;
+    var t: f64 = 0;
+    while (t <= 6.3) : (t += 0.05) {
+        try testing.expect((try s.assemble(t)).converged);
+        // 绕 +y 转 θ：x 轴转到 (cosθ, 0, -sinθ)
+        try testing.expectApproxEqAbs(@cos(th0 + t), s.bodies.items[yoke].p[0], 1e-7);
+        // 销在槽上的位置（沿槽）= 销的 z
+        try testing.expectApproxEqAbs(-@sin(th0 + t), s.jointCoordinates(2).displacement, 1e-7);
+    }
+}
+
+test "运动学：行星齿轮（太阳轮 20、行星轮 10、齿圈 40 固定）行星架转速 = 太阳轮 × 20 / 60，行星轮相对行星架 × -4/3" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    const z: [3]f64 = .{ 0, 0, 1 };
+    const sun = try s.addBody(.{});
+    const carrier = try s.addBody(.{});
+    const ring = try s.addBody(.{});
+    const planet = try s.addBody(.{ .p = .{ 15, 0, 0 } });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = sun, .frame_a = .at(.{ 0, 0, 0 }, z), .frame_b = .at(.{ 0, 0, 0 }, z) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = carrier, .frame_a = .at(.{ 0, 0, 0 }, z), .frame_b = .at(.{ 0, 0, 0 }, z) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = null, .b = ring, .frame_a = .at(.{ 0, 0, 0 }, z), .frame_b = .at(.{ 0, 0, 0 }, z) });
+    _ = try s.addJoint(.{ .kind = .revolute, .a = carrier, .b = planet, .frame_a = .at(.{ 15, 0, 0 }, z), .frame_b = .at(.{ 0, 0, 0 }, z) });
+    try s.addRelation(.{ .kind = .gear, .joint1 = 0, .joint2 = 3, .ratio = -2, .carrier = 1 });
+    try s.addRelation(.{ .kind = .gear, .joint1 = 2, .joint2 = 3, .ratio = 4, .carrier = 1 });
+    try s.addDriver(.{ .joint = 0, .motion = .{ .rate = 1 } });
+    try s.addDriver(.{ .joint = 2, .motion = .{} });
+    try s.begin();
+    try testing.expectEqual(@as(usize, 0), try s.degreesOfFreedom(0, true));
+    var t: f64 = 0;
+    while (t <= 3) : (t += 0.05) try testing.expect((try s.assemble(t)).converged);
+    const sun_a = s.jointCoordinates(0).angle - s.angle0.items[0];
+    try testing.expectApproxEqAbs(@as(f64, 3), sun_a, 1e-6);
+    try testing.expectApproxEqAbs(sun_a / 3, s.jointCoordinates(1).angle - s.angle0.items[1], 1e-6);
+    try testing.expectApproxEqAbs(-sun_a * 4 / 3, s.jointCoordinates(3).angle - s.angle0.items[3], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 0), s.jointCoordinates(2).angle - s.angle0.items[2], 1e-9);
+}
+
+test "运动学：角度配合把杆的轴定在和竖直方向成 60°，平行配合让两根轴平行" {
+    var s = System.init(testing.allocator);
+    defer s.deinit();
+    const rod = try s.addBody(.{ .q = pose.axisAngle(.{ 1, 0, 0 }, 0.2) });
+    const other = try s.addBody(.{ .p = .{ 3, 0, 0 }, .q = pose.axisAngle(.{ 0, 1, 0 }, 0.5) });
+    _ = try s.addJoint(.{ .kind = .ball, .a = null, .b = rod });
+    _ = try s.addJoint(.{ .kind = .angle, .a = null, .b = rod, .value = std.math.pi / 3.0 });
+    _ = try s.addJoint(.{ .kind = .ball, .a = null, .b = other, .frame_a = .{ .origin = .{ 3, 0, 0 } } });
+    _ = try s.addJoint(.{ .kind = .parallel, .a = rod, .b = other });
+    try s.begin();
+    try testing.expect((try s.assemble(0)).converged);
+    const zr = pose.rotate(s.bodies.items[rod].q, .{ 0, 0, 1 });
+    const zo = pose.rotate(s.bodies.items[other].q, .{ 0, 0, 1 });
+    try testing.expectApproxEqAbs(@as(f64, 0.5), zr[2], 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 1), pose.dot(zr, zo), 1e-9);
 }

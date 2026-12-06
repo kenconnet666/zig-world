@@ -18,7 +18,8 @@ const document = @import("document.zig");
 const assembly = document.assembly;
 const pose = @import("physics").multibody.pose;
 const Vec3 = pose.Vec3;
-const Kind = @import("physics").multibody.joint.Kind;
+const mb_joint = @import("physics").multibody.joint;
+const Kind = mb_joint.Kind;
 
 pub const Export = struct {
     xml: []u8,
@@ -88,6 +89,16 @@ const Ctx = struct {
         try w.writeAll("</body>\n");
     }
 
+    /// 销槽的槽方向（A 上配合坐标系的 x 轴）换到子零件 i 的体坐标里
+    fn slotAxis(c: *const Ctx, j: usize, i: usize, child_is_b: bool) Vec3 {
+        const jd = c.d.joints[j];
+        const f: mb_joint.Frame = if (jd.xaxis_a) |x| .atX(jd.origin_a, jd.axis_a, x) else .at(jd.origin_a, jd.axis_a);
+        const in_a = pose.rotate(f.rotation, .{ 1, 0, 0 });
+        if (!child_is_b) return in_a;
+        const qa = if (jd.a) |n| c.q[c.indexOf(n).?] else pose.identity;
+        return pose.rotate(pose.conj(c.q[i]), pose.rotate(qa, in_a));
+    }
+
     /// 树边上的关节，写在子零件 i 的 body 里（坐标是子零件的体坐标）
     fn joint(c: *Ctx, i: usize, j: usize, depth: usize) Error!void {
         const w = c.w;
@@ -140,7 +151,17 @@ const Ctx = struct {
                 try indent(w, depth);
                 try w.print("<joint name=\"{f}_rz\" type=\"hinge\" pos=\"{f}\" axis=\"{f}\"/>\n", .{ attr(name), meters(origin), vec(axis) });
             },
-            .distance => unreachable, // 不进树
+            .pin_slot => {
+                // 沿槽（A 上配合坐标系的 x 轴）滑动 + 绕销转
+                const slot = c.slotAxis(j, i, child_is_b);
+                ex.slide = try c.a.print("{s}_slide", .{name});
+                ex.hinge = name;
+                try indent(w, depth);
+                try w.print("<joint name=\"{f}\" type=\"slide\" pos=\"{f}\" axis=\"{f}\"/>\n", .{ attr(ex.slide.?), meters(origin), vec(slot) });
+                try indent(w, depth);
+                try w.print("<joint name=\"{f}\" type=\"hinge\" pos=\"{f}\" axis=\"{f}\"/>\n", .{ attr(name), meters(origin), vec(axis) });
+            },
+            .distance, .parallel, .perpendicular, .angle => unreachable, // 不进树
         }
         c.exported[j] = ex;
     }
@@ -159,7 +180,8 @@ fn priority(k: Kind) u8 {
         .universal => 3,
         .revolute => 4,
         .ball => 5,
-        .distance => 9,
+        .pin_slot => 1,
+        .distance, .parallel, .perpendicular, .angle => 9,
     };
 }
 
@@ -204,9 +226,12 @@ pub fn write(a: Allocator, model: []const u8, d: *const assembly.Assembly, built
             try notes.append(a, try a.print("关节「{s}」的零件「{s}」不存在，没导出", .{ jd.name, jd.b }));
             continue;
         }) + 1;
-        if (jd.kind == .distance) {
-            try notes.append(a, try a.print("距离关节「{s}」在 MJCF 里没有对应的约束，没导出", .{jd.name}));
-            continue;
+        switch (jd.kind) {
+            .distance, .parallel, .perpendicular, .angle => {
+                try notes.append(a, try a.print("{s}关节「{s}」在 MJCF 里没有对应的约束，没导出", .{ assembly.kindName(jd.kind), jd.name }));
+                continue;
+            },
+            else => {},
         }
         try cands.append(a, .{ .joint = j, .a = ja, .b = jb, .prio = priority(jd.kind) });
     }
@@ -330,6 +355,10 @@ pub fn write(a: Allocator, model: []const u8, d: *const assembly.Assembly, built
             .screw => .{ .out = e1.slide, .in = e1.hinge, .k = r.ratio / 1000 },
             .linear => .{ .out = e2.slide, .in = e1.slide, .k = r.ratio },
         };
+        if (r.carrier != null) {
+            try c.note("行星齿轮的关系（{s} → {s}，行星架 {s}）要三个关节的线性关系，MJCF 的 joint equality 只能写两个，没导出", .{ r.joint1, r.joint2, r.carrier.? });
+            continue;
+        }
         if (pr.out == null or pr.in == null) {
             try c.note("关系 {t}（{s} → {s}）的关节没在树里或种类不对，没导出", .{ r.kind, r.joint1, r.joint2 });
             continue;
