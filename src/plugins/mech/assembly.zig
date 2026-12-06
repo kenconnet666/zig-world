@@ -276,6 +276,8 @@ pub const Frame = struct {
     constraint_error: f64 = 0,
     /// 文档里各关节传的力（N）和力矩（N·m）：逆动力学，见 jointReport
     loads: []const Load = &.{},
+    /// 文档里各关节的坐标：转角（rad，整圈展开的）和位移（mm），关节的位置 / 速度 / 加速度曲线用
+    joints: []const [2]f64 = &.{},
     /// 平衡（有接触球的装配）：质心、ZMP、支撑多边形、稳定裕度
     balance: ?Balance = null,
 
@@ -312,6 +314,8 @@ pub const Result = struct {
     /// 每个零件的体积（mm³）和质量（kg）：零件清单用
     part_volume: []const f64 = &.{},
     part_mass: []const f64 = &.{},
+    /// 每个零件的质心（体坐标，mm）：质心的位置 / 速度 / 加速度曲线用
+    part_com: []const [3]f64 = &.{},
     frames: []const Frame,
     /// 文档里各关节的载荷峰值（关节力矩报告）
     peaks: []const Peak = &.{},
@@ -409,6 +413,9 @@ fn setup(gpa: Allocator, a: Allocator, s: *mb.System, d: *const Assembly, body_n
             .q = rot,
         });
     }
+    const coms = try a.alloc([3]f64, infos.len);
+    for (coms, infos) |*c, info| c.* = info.com;
+    out.part_com = coms;
     // 地面接触：接触球的球心按体坐标给，换成相对质心
     s.ground = d.study.ground;
     s.contact_margin = 1; // mm
@@ -807,6 +814,12 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
         var fr = try snapshot(a, &s, infos, t, efforts);
         fr.actuator_efforts = try a.dupe(f64, act_efforts);
         fr.constraint_error = err;
+        const coords = try a.alloc([2]f64, d.joints.len);
+        for (coords, joint_base..) |*c, ji| {
+            const q = s.jointCoordinates(@intCast(ji));
+            c.* = .{ q.angle, q.displacement };
+        }
+        fr.joints = coords;
         try frames.append(a, fr);
         for (prev, s.bodies.items) |*p, b| p.* = .{ p[1], b };
     }
@@ -1110,6 +1123,42 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
         }
     }
     for (peaks) |*pk| pk.rms = @sqrt(pk.rms / @as(f64, @floatFromInt(n)));
+}
+
+/// 按帧的一个量 x（时刻 t）对时间的一阶、二阶导数：中心差分（帧间隔不匀也对），两头的帧是 null。曲线用（a 分配）
+pub fn derivatives(a: Allocator, t: []const f64, x: []const f64) !struct { v: []?f64, acc: []?f64 } {
+    const n = @min(t.len, x.len);
+    const v = try a.alloc(?f64, n);
+    const acc = try a.alloc(?f64, n);
+    @memset(v, null);
+    @memset(acc, null);
+    if (n < 3) return .{ .v = v, .acc = acc };
+    for (1..n - 1) |k| {
+        const h0 = t[k] - t[k - 1];
+        const h1 = t[k + 1] - t[k];
+        if (!(h0 > 0 and h1 > 0)) continue;
+        const s0 = (x[k] - x[k - 1]) / h0;
+        const s1 = (x[k + 1] - x[k]) / h1;
+        // 不匀的三点公式：两段斜率按对边的长度加权（二次插值在中点的导数）
+        v[k] = (s0 * h1 + s1 * h0) / (h0 + h1);
+        acc[k] = 2 * (s1 - s0) / (h0 + h1);
+    }
+    return .{ .v = v, .acc = acc };
+}
+
+test "装配：曲线的中心差分——x = t² 的速度是 2t、加速度是 2（帧间隔不匀也对），两头是 null" {
+    const gpa = std.testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const t = [_]f64{ 0, 0.1, 0.3, 0.4, 0.7 };
+    var x: [5]f64 = undefined;
+    for (&x, t) |*xi, ti| xi.* = ti * ti;
+    const d = try derivatives(arena.allocator(), &t, &x);
+    try std.testing.expect(d.v[0] == null and d.acc[4] == null);
+    for (1..4) |k| {
+        try std.testing.expectApproxEqAbs(2 * t[k], d.v[k].?, 1e-12);
+        try std.testing.expectApproxEqAbs(@as(f64, 2), d.acc[k].?, 1e-9);
+    }
 }
 
 /// 记下各零件体坐标系的姿态（质心位置减去转过去的质心偏移）

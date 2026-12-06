@@ -6,6 +6,7 @@ const kit = @import("kit");
 const document = @import("document.zig");
 const edit = @import("edit.zig");
 const asmdoc = document.assembly;
+const pose = @import("physics").multibody.pose;
 const Assembly = asmdoc.Assembly;
 
 /// 装配里选中的一项
@@ -166,6 +167,88 @@ fn bom(g: *kit.Gui, d: Assembly, st: ?Study) void {
 
 fn round2(x: f64) f64 {
     return @round(x * 100) / 100;
+}
+
+/// 一个量随时间的位置 / 速度 / 加速度三条曲线（M5：运动学仿真的位置、速度、加速度曲线）。values 是每帧的几个分量
+/// （质心的 x / y / z、关节的一个坐标），速度、加速度按帧中心差分；分量多于一个时速度、加速度画大小。帧多时抽到最多 200 个点
+fn motionCurves(g: *kit.Gui, st: Study, comptime k: usize, labels: [k][]const u8, values: []const [k]f64, units: [3][]const u8) void {
+    const frames = st.result.frames;
+    if (frames.len < 3 or values.len != frames.len) return;
+    const a = g.core.arena();
+    const t = a.alloc(f64, frames.len) catch return;
+    for (t, frames) |*x, f| x.* = f.t;
+    var vel: [k][]?f64 = undefined;
+    var acc: [k][]?f64 = undefined;
+    for (0..k) |c| {
+        const xs = a.alloc(f64, frames.len) catch return;
+        for (xs, values) |*x, v| x.* = v[c];
+        const d = asmdoc.derivatives(a, t, xs) catch return;
+        vel[c] = d.v;
+        acc[c] = d.acc;
+    }
+    const step = @max(1, frames.len / 200);
+    const n = (frames.len + step - 1) / step;
+    const cats = a.alloc([]const u8, n) catch return;
+    var pos: [k][]?f64 = undefined;
+    for (&pos) |*p| p.* = a.alloc(?f64, n) catch return;
+    const speed = a.alloc(?f64, n) catch return;
+    const accel = a.alloc(?f64, n) catch return;
+    var now: usize = 0;
+    for (0..n) |i| {
+        const fi = i * step;
+        cats[i] = g.fmt("{d:.2} s", .{frames[fi].t});
+        if (frames[fi].t <= st.t + 1e-9) now = i;
+        for (0..k) |c| pos[c][i] = values[fi][c];
+        speed[i] = magnitude(k, vel, fi);
+        accel[i] = magnitude(k, acc, fi);
+    }
+    var series: [k]kit.xy_chart.Series = undefined;
+    for (&series, labels, pos) |*s, l, p| s.* = .{ .label = l, .values = p };
+    const mark: []const kit.xy_chart.Annotation = &.{.{ .at = now, .label = "此刻" }};
+    _ = g.lineChart("位置随时间", cats, &series, .{ .annotations = mark, .height_px = 140, .unit = units[0] });
+    _ = g.lineChart("速度随时间", cats, &.{.{ .label = if (k > 1) "大小" else labels[0], .values = speed }}, .{ .annotations = mark, .height_px = 120, .unit = units[1] });
+    _ = g.lineChart("加速度随时间", cats, &.{.{ .label = if (k > 1) "大小" else labels[0], .values = accel }}, .{ .annotations = mark, .height_px = 120, .unit = units[2] });
+}
+
+/// 几个分量在第 i 帧的大小（一个分量时就是它本身，带符号）；有一个没有值就没有
+fn magnitude(comptime k: usize, parts: [k][]?f64, i: usize) ?f64 {
+    if (k == 1) return parts[0][i];
+    var s: f64 = 0;
+    for (parts) |p| {
+        const x = p[i] orelse return null;
+        s += x * x;
+    }
+    return @sqrt(s);
+}
+
+/// 零件质心的运动（世界坐标，mm）
+fn partMotion(g: *kit.Gui, st: Study, i: usize) void {
+    const r = st.result;
+    if (i >= r.part_com.len or r.frames.len < 3) return;
+    const values = g.core.arena().alloc([3]f64, r.frames.len) catch return;
+    for (values, r.frames) |*v, f| v.* = @as(@Vector(3, f64), f.positions[i]) + pose.rotate(f.rotations[i], r.part_com[i]);
+    g.separator(.{});
+    _ = g.heading(6, "质心的运动", .{});
+    motionCurves(g, st, 3, .{ "x", "y", "z" }, values, .{ "mm", "mm/s", "mm/s²" });
+}
+
+/// 关节坐标的运动：转动类是转角（度），滑动是位移（mm）；球铰 / 万向节这类没有单个坐标，不画
+fn jointMotion(g: *kit.Gui, st: Study, kind: @import("physics").multibody.joint.Kind, i: usize) void {
+    const r = st.result;
+    if (r.frames.len < 3) return;
+    const angle = switch (kind) {
+        .revolute, .cylindrical, .pin_slot => true,
+        .slider => false,
+        else => return,
+    };
+    const values = g.core.arena().alloc([1]f64, r.frames.len) catch return;
+    for (values, r.frames) |*v, f| {
+        if (i >= f.joints.len) return;
+        v.* = .{if (angle) std.math.radiansToDegrees(f.joints[i][0]) else f.joints[i][1]};
+    }
+    g.separator(.{});
+    _ = g.heading(6, if (angle) "转角的运动" else "位移的运动", .{});
+    motionCurves(g, st, 1, .{if (angle) "转角" else "位移"}, values, if (angle) .{ "°", "°/s", "°/s²" } else .{ "mm", "mm/s", "mm/s²" });
 }
 
 /// 一个关节的载荷：回放到的时刻的和整段的峰值，沿轴力矩随时间的曲线（竖线是回放到的时刻）
@@ -333,13 +416,17 @@ pub fn props(g: *kit.Gui, asm_doc: Assembly, item: Item, study: ?Study) ?edit.Op
             const list = a.dupe(asmdoc.Part, d.parts) catch return null;
             changed = g.propertyGridOf("零件", &list[i], .{ .decimals = 4 });
             d.parts = list;
+            if (study) |st| partMotion(g, st, i);
         },
         .joint => |i| {
             _ = g.heading(6, g.fmt("关节 · {s}", .{d.joints[i].name}), .{});
             const list = a.dupe(asmdoc.JointDoc, d.joints) catch return null;
             changed = g.propertyGridOf("关节", &list[i], .{ .decimals = 4 });
             d.joints = list;
-            if (study) |st| jointLoad(g, st, i);
+            if (study) |st| {
+                jointMotion(g, st, d.joints[i].kind, i);
+                jointLoad(g, st, i);
+            }
         },
         .driver => |i| {
             _ = g.heading(6, g.fmt("驱动 · {s}", .{d.drivers[i].joint}), .{});
