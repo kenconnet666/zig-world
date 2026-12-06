@@ -4,7 +4,8 @@
 //! 调用方把 `view()` 写回文本（edit.Op.set_sketch）、后台重建体。
 //!
 //! 交互（同 Fusion 360 / Onshape 的习惯）：选择工具下点实体选中（Shift 加选）、按在点上拖动就是拖点（求解器的 drag）、
-//! 按在空白处拖动转 / 平移视角；线工具连续点击画折线（点回起点闭合、Esc 结束）；矩形、圆各点两下。
+//! 按在空白处拖动转 / 平移视角；线工具连续点击画折线（点回起点闭合、Esc 结束）；矩形、圆各点两下；圆弧点圆心、起点、终点。
+//! 尺寸约束的数字叠在视口上（dimensionLabels）。
 //! 靠近已有的点（8 像素）就重合到它（捕捉），接近水平 / 竖直（3°）的线自动加水平 / 竖直（推断约束）。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -13,6 +14,7 @@ const kit = @import("kit");
 const cad = @import("physics").cad;
 const render = @import("render");
 const document = @import("document.zig");
+const view3d = @import("view3d.zig");
 const SketchDoc = document.SketchDoc;
 const Constraint = cad.sketch.Constraint;
 const Plane = cad.sketch.Plane;
@@ -538,6 +540,57 @@ pub const Editor = struct {
         return out.items;
     }
 
+    /// 尺寸约束的数字（叠在视口上）：线长、两点距离、点线距离放在中点，半径放在圆上 45° 处（圆弧在弧的中间），角度放在两条线中点之间
+    pub fn dimensionLabels(e: *const Editor, a: Allocator) ![]view3d.Label {
+        var out: std.ArrayList(view3d.Label) = .empty;
+        const pts = e.points.items;
+        for (e.constraints.items) |c| {
+            const at: [2]f64, const text: []const u8 = switch (c) {
+                .length => |x| blk: {
+                    const l = e.lines.items[@intFromEnum(x.l)];
+                    break :blk .{ mid(pts[l[0]], pts[l[1]]), try fmtLen(a, x.value) };
+                },
+                .distance => |x| .{ mid(pts[@intFromEnum(x.a)], pts[@intFromEnum(x.b)]), try fmtLen(a, x.value) },
+                .distance_point_line => |x| blk: {
+                    const p = pts[@intFromEnum(x.p)];
+                    const l = e.lines.items[@intFromEnum(x.l)];
+                    const q0 = pts[l[0]];
+                    const q1 = pts[l[1]];
+                    const d = [2]f64{ q1[0] - q0[0], q1[1] - q0[1] };
+                    const k = ((p[0] - q0[0]) * d[0] + (p[1] - q0[1]) * d[1]) / @max(d[0] * d[0] + d[1] * d[1], 1e-30);
+                    break :blk .{ mid(p, .{ q0[0] + d[0] * k, q0[1] + d[1] * k }), try fmtLen(a, @abs(x.value)) };
+                },
+                .radius => |x| blk: {
+                    const c0, const r, const ang = switch (x.r) {
+                        .circle => |id| b: {
+                            const ci = e.circles.items[@intFromEnum(id)];
+                            break :b .{ pts[ci.center], ci.radius, std.math.pi / 4.0 };
+                        },
+                        .arc => |id| b: {
+                            const ar = e.arcs.items[@intFromEnum(id)];
+                            const ctr = pts[ar.center];
+                            const s = pts[ar.start];
+                            const t0 = std.math.atan2(s[1] - ctr[1], s[0] - ctr[0]);
+                            var sw = std.math.atan2(pts[ar.end][1] - ctr[1], pts[ar.end][0] - ctr[0]) - t0;
+                            while (sw <= 1e-12) sw += std.math.tau;
+                            break :b .{ ctr, std.math.hypot(s[0] - ctr[0], s[1] - ctr[1]), t0 + sw / 2 };
+                        },
+                    };
+                    break :blk .{ .{ c0[0] + r * @cos(ang), c0[1] + r * @sin(ang) }, try std.fmt.allocPrint(a, "R{d}", .{round2(x.value)}) };
+                },
+                .angle => |x| blk: {
+                    const la = e.lines.items[@intFromEnum(x.a)];
+                    const lb = e.lines.items[@intFromEnum(x.b)];
+                    break :blk .{ mid(mid(pts[la[0]], pts[la[1]]), mid(pts[lb[0]], pts[lb[1]])), try std.fmt.allocPrint(a, "{d}°", .{round2(std.math.radiansToDegrees(x.value))}) };
+                },
+                else => continue,
+            };
+            const w = e.world(at);
+            try out.append(a, .{ .at = .{ w[0], w[1], w[2] }, .text = text });
+        }
+        return out.toOwnedSlice(a);
+    }
+
     fn cross(e: *const Editor, a: Allocator, list: *std.ArrayList([3]f32), p: [2]f64, h: f64) !void {
         try list.appendSlice(a, &.{
             document.toWorld(e.plane, .{ p[0] - h, p[1] }), document.toWorld(e.plane, .{ p[0] + h, p[1] }),
@@ -702,6 +755,19 @@ pub fn toolbar(g: *kit.Gui, e: *Editor) bool {
         if (r.clicked) e.setTool(t[1]);
     }
     return done;
+}
+
+fn mid(p: [2]f64, q: [2]f64) [2]f64 {
+    return .{ (p[0] + q[0]) / 2, (p[1] + q[1]) / 2 };
+}
+
+fn round2(x: f64) f64 {
+    return @round(x * 100) / 100;
+}
+
+/// 尺寸的文字：两位小数以内、不写多余的 0
+fn fmtLen(a: Allocator, x: f64) ![]const u8 {
+    return std.fmt.allocPrint(a, "{d}", .{round2(x)});
 }
 
 fn lineLength(e: *const Editor, l: u32) f64 {
@@ -1099,4 +1165,15 @@ test "草图模式：圆弧工具（圆心、起点、终点）把终点投到�
     var fs = try cad.sketch.profile.faces(&m, &b.sketch, e.plane, false);
     defer fs.deinit(gpa);
     try testing.expectEqual(@as(usize, 1), fs.items.len);
+    // 加一个半径尺寸和一个线长：叠在视口上的数字是 R10 和 10，线长放在线的中点
+    try e.addConstraint(.{ .radius = .{ .r = .{ .arc = @enumFromInt(0) }, .value = 10 } });
+    try e.addConstraint(.{ .length = .{ .l = @enumFromInt(0), .value = 10 } });
+    const labels = try e.dimensionLabels(testing.allocator);
+    defer testing.allocator.free(labels);
+    defer for (labels) |l| testing.allocator.free(l.text);
+    try testing.expectEqual(@as(usize, 2), labels.len);
+    try testing.expectEqualStrings("R10", labels[0].text);
+    try testing.expectEqualStrings("10", labels[1].text);
+    try testing.expectApproxEqAbs(@as(f64, 0), labels[1].at[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 5), labels[1].at[1], 1e-6);
 }

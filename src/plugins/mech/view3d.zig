@@ -21,6 +21,9 @@ pub const Body = struct {
     color: [3]f32,
 };
 
+/// 叠在视口上的文字（草图的尺寸数字）：世界里的一点和文字，按相机投影到像素位置绝对定位，不挡指针
+pub const Label = struct { at: [3]f64, text: []const u8 };
+
 /// 选中的面：body 是体的下标（有 instances 时是实例的下标）
 pub const Selection = struct { body: u32, face: u32 };
 
@@ -142,8 +145,8 @@ pub const View3d = struct {
     }
 
     /// 画视图；view_id 是这个视图在渲染服务里的编号（同一个文档每帧一样）
-    /// overlays：叠在上面的线（草图这类，不参与拾取）。返回这一帧的指针（工具用）
-    pub fn draw(v: *View3d, g: *kit.Gui, svc: ?render.Service, view_id: u64, bodies: []const Body, overlays: []const render.Lines) Pointer {
+    /// overlays：叠在上面的线（草图这类，不参与拾取）；labels：叠在上面的文字。返回这一帧的指针（工具用）
+    pub fn draw(v: *View3d, g: *kit.Gui, svc: ?render.Service, view_id: u64, bodies: []const Body, overlays: []const render.Lines, labels: []const Label) Pointer {
         const col = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .min_width = .none } });
         defer col.end();
         v.toolbar(g, bodies);
@@ -185,7 +188,23 @@ pub const View3d = struct {
             };
             if (s.draw(view_id, v.size, &sc)) |t| tex = .{ .index = t.index, .width = t.width, .height = t.height };
         };
+        // 视口和叠在上面的文字：文字按上一帧的视口尺寸投影，按百分比绝对定位在视口里（穿透指针）
+        const stack = g.flex(.{ .layout = .{ .direction = .column, .grow = .on, .min_height = .none, .min_width = .none } });
         const vp = g.viewport("三维视图", .{ .texture = tex, .placeholder = if (svc == null) "没有三维渲染服务（无头或宿主太旧）" else null, .raw = .{ .grow = 1 } });
+        if (v.size[0] > 0 and v.size[1] > 0) {
+            const sz: [2]f64 = .{ @floatFromInt(v.size[0]), @floatFromInt(v.size[1]) };
+            for (labels) |l| if (v.camera.project(l.at, sz)) |px| if (px[0] >= 0 and px[1] >= 0 and px[0] < sz[0] and px[1] < sz[1]) {
+                _ = g.badge(l.text, .{
+                    .variant = .solid,
+                    .tone = .accent,
+                    .size = .sm,
+                    .input = .{ .passthrough = .on },
+                    // 文字的中心对准那一点
+                    .raw = .{ .left_pct = @floatCast(100 * px[0] / sz[0]), .top_pct = @floatCast(100 * px[1] / sz[1]), .translate_pct = .{ -50, -50 } },
+                });
+            };
+        }
+        stack.end();
         v.size = vp.size;
         const in = g.input();
         var ptr: Pointer = .{

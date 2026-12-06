@@ -25,6 +25,11 @@ pub const Panels = struct {
     distance: f64 = 10,
     /// 点了「编辑草图」：调用方取走、进草图模式
     edit_sketch: ?usize = null,
+    /// 撤销 / 重做：调用方画工具栏前设 can_*，工具栏的按钮设 *_requested、调用方取走
+    can_undo: bool = false,
+    can_redo: bool = false,
+    undo_requested: bool = false,
+    redo_requested: bool = false,
 
     pub fn deinit(p: *Panels, gpa: std.mem.Allocator) void {
         p.tree.deinit(gpa);
@@ -94,6 +99,15 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
     var op: ?edit.Op = null;
     const bar = g.flex(.{ .layout = .{ .direction = .row, .gap = .xxs, .padding = .{ .x = .xs, .y = .xxs }, .shrink = .off, .align_items = .center, .wrap = .on } });
     defer bar.end();
+    {
+        const u = g.iconButton("撤销", &kit.lucide.undo_2, .{ .variant = .ghost, .size = .sm, .disabled = !p.can_undo });
+        g.tooltip(u, "撤销界面上的上一步修改（Ctrl+Z）", .{});
+        if (u.clicked) p.undo_requested = true;
+        const r = g.iconButton("重做", &kit.lucide.redo_2, .{ .variant = .ghost, .size = .sm, .disabled = !p.can_redo });
+        g.tooltip(r, "重做（Ctrl+Y）", .{});
+        if (r.clicked) p.redo_requested = true;
+    }
+    g.separator(.{ .orientation = .vertical });
     {
         var o = sm;
         o.icon = &kit.lucide.pen_line;

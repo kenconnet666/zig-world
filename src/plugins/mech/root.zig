@@ -85,9 +85,44 @@ const Job = struct {
     }
 };
 
+/// 界面修改的撤销 / 重做：每次面板、草图、agent 换掉整篇文本之前存一份改之前的全文（自己定的：文档就是文本，
+/// 快照最简单、不会和文本对不上；一份几 KB，留最近 100 步）
+const History = struct {
+    undo: std.ArrayList([]u8) = .empty,
+    redo: std.ArrayList([]u8) = .empty,
+    const limit = 100;
+
+    fn deinit(h: *History, gpa: Allocator) void {
+        for (h.undo.items) |t| gpa.free(t);
+        for (h.redo.items) |t| gpa.free(t);
+        h.undo.deinit(gpa);
+        h.redo.deinit(gpa);
+    }
+
+    /// 要换掉 before 了：记下它，重做的都丢掉
+    fn record(h: *History, gpa: Allocator, before: []const u8) void {
+        const copy = gpa.dupe(u8, before) catch return;
+        h.undo.append(gpa, copy) catch return gpa.free(copy);
+        if (h.undo.items.len > limit) gpa.free(h.undo.orderedRemove(0));
+        for (h.redo.items) |t| gpa.free(t);
+        h.redo.clearRetainingCapacity();
+    }
+
+    /// 撤销（back）或重做：返回要换上的文本（调用方拥有），现在的文本放到另一边
+    fn step(h: *History, gpa: Allocator, current: []const u8, back: bool) ?[]u8 {
+        const from = if (back) &h.undo else &h.redo;
+        const to = if (back) &h.redo else &h.undo;
+        const next = from.pop() orelse return null;
+        const copy = gpa.dupe(u8, current) catch return next;
+        to.append(gpa, copy) catch gpa.free(copy);
+        return next;
+    }
+};
+
 /// 打开的一个文档
 const Doc = struct {
     text: std.ArrayList(u8) = .empty,
+    history: History = .{},
     /// 显示着的结果（做完的那次建模）和正在做的
     current: ?*Job = null,
     building: ?*Job = null,
@@ -318,7 +353,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
     const parsed = if (d.parsed) |*p| p else {
         // 文本解析不了（上面的提示说了哪里错）：只显示视图，改好文本再用面板
         if (problem) |msg| problemAlert(g, msg);
-        _ = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+        _ = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items, &.{});
         return;
     };
     const in: panels.Input = .{ .doc = parsed, .param_sources = d.param_sources, .built = built, .study = if (study) |s| .{ .result = s, .t = d.playback.t } else null };
@@ -333,7 +368,27 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         finish = sketch_mode.toolbar(g, e);
         const more = e.overlays(g.core.arena(), d.view.worldPerPixel()) catch &.{};
         overlays.appendSlice(g.core.arena(), more) catch {};
-    } else op = panels.toolbar(g, &d.panels, in);
+    } else {
+        d.panels.can_undo = d.history.undo.items.len > 0;
+        d.panels.can_redo = d.history.redo.items.len > 0;
+        op = panels.toolbar(g, &d.panels, in);
+    }
+    // 撤销 / 重做：工具栏的按钮和 Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z），焦点在输入框里时让给输入框；
+    // 草图模式里撤销先退出草图（编辑器自己持有一份草图，换了文本就对不上）
+    if (op == null) {
+        const typing = g.input().focus_in_text;
+        const undo = d.panels.undo_requested or (!typing and g.core.hotkey(ui.Hotkey.parse("Ctrl+Z")));
+        const redo = d.panels.redo_requested or (!typing and (g.core.hotkey(ui.Hotkey.parse("Ctrl+Y")) or g.core.hotkey(ui.Hotkey.parse("Ctrl+Shift+Z"))));
+        d.panels.undo_requested = false;
+        d.panels.redo_requested = false;
+        if (undo or redo) if (d.history.step(gpa, d.pending orelse d.text.items, undo)) |next| {
+            if (d.sketch != null) d.leaveSketch();
+            if (d.pending) |p| gpa.free(p);
+            d.pending = next;
+            doc.dirty = true;
+            g.core.wakeAt(0);
+        };
+    }
     d.view.tool = d.sketch != null;
     // 装配：时间轴和当前时刻各零件的姿态（草图模式里看体本身）
     d.view.instances = null;
@@ -360,7 +415,8 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             defer l.end();
             panels.left(g, &d.panels, in);
         }
-        const ptr = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
+        const labels: []const view3d.Label = if (d.sketch) |*e| e.dimensionLabels(g.core.arena()) catch &.{} else &.{};
+        const ptr = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items, labels);
         {
             // 用滚动区自己的 overflow（side 的 clip 会盖掉 scroll_y，下面的选型表滚不到：实际碰到）
             var lay = side.layout;
@@ -409,6 +465,7 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
             std.log.warn("mech: edit: {t}", .{err});
             return;
         };
+        d.history.record(gpa, d.pending orelse d.text.items);
         if (d.pending) |p| gpa.free(p);
         d.pending = next;
         doc.dirty = true;
@@ -450,6 +507,8 @@ fn drawStatus(self: *State, g: *kit.Gui) void {
 
 fn replace(_: *anyopaque, gpa: Allocator, state: *anyopaque, bytes: []const u8) void {
     const d: *Doc = @ptrCast(@alignCast(state));
+    // agent 换的也能撤销（内容没变的不记：存盘后从磁盘重读）
+    if (!std.mem.eql(u8, d.pending orelse d.text.items, bytes)) d.history.record(gpa, d.pending orelse d.text.items);
     if (d.pending) |p| gpa.free(p);
     d.pending = gpa.dupe(u8, bytes) catch null;
 }
@@ -460,6 +519,7 @@ fn close(ctx: *anyopaque, gpa: Allocator, state: *anyopaque) void {
     d.leaveSketch();
     d.view.deinit(gpa, self.render);
     d.panels.deinit(gpa);
+    d.history.deinit(gpa);
     if (d.parsed_arena) |*a| a.deinit();
     if (d.pending) |p| gpa.free(p);
     // 还在建的等它做完（建模不能中途停）
@@ -473,6 +533,30 @@ fn close(ctx: *anyopaque, gpa: Allocator, state: *anyopaque) void {
 fn contents(_: *anyopaque, state: *anyopaque) []const u8 {
     const d: *Doc = @ptrCast(@alignCast(state));
     return d.pending orelse d.text.items;
+}
+
+test "机械编辑器的撤销 / 重做：按快照来回走，新的修改丢掉重做；最多留 100 步" {
+    const gpa = std.testing.allocator;
+    var h: History = .{};
+    defer h.deinit(gpa);
+    h.record(gpa, "v1");
+    h.record(gpa, "v2");
+    // 现在是 v3：撤销两次回到 v1，重做一次到 v2
+    const a = h.step(gpa, "v3", true).?;
+    defer gpa.free(a);
+    try std.testing.expectEqualStrings("v2", a);
+    const b = h.step(gpa, a, true).?;
+    defer gpa.free(b);
+    try std.testing.expectEqualStrings("v1", b);
+    try std.testing.expect(h.step(gpa, b, true) == null);
+    const c = h.step(gpa, b, false).?;
+    defer gpa.free(c);
+    try std.testing.expectEqualStrings("v2", c);
+    // 新的修改：重做丢掉
+    h.record(gpa, c);
+    try std.testing.expectEqual(@as(usize, 0), h.redo.items.len);
+    for (0..150) |_| h.record(gpa, "x");
+    try std.testing.expectEqual(@as(usize, History.limit), h.undo.items.len);
 }
 
 test {
