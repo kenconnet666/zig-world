@@ -76,8 +76,11 @@ pub const App = struct {
     tools: [3]?[]u8 = @splat(null),
     /// 设置文件：%LOCALAPPDATA%\zig-world\ide\settings.json（没有 LOCALAPPDATA 时不记）
     settings_path: ?[]u8 = null,
-    /// 这个项目的会话文件（session.zig）：退出和热重载换库前存，启动时读回
+    /// 这个项目的会话文件（session.zig）：退出和热重载换库前存、运行中每 5 秒看一次变了就存，启动时读回
     session_path: ?[]u8 = null,
+    /// 上次写的会话的散列、下次看的时刻（界面时钟，秒）
+    session_hash: u64 = 0,
+    session_check_at: f64 = 0,
 };
 
 const session = @import("session.zig");
@@ -240,6 +243,14 @@ pub fn update(app: *App, ctx: *Ctx) void {
     shell.window.maximized = ctx.maximized;
     shell.window.resizable = ctx.resizable;
     ide.shell(g, reg, shell);
+    // 定期存会话（每 5 秒看一次，变了才写）：原来只在正常退出时存，IDE 被结束或崩溃后恢复的是更早的快照，
+    // 旧的没保存的内容又回来了，再一存就盖掉磁盘上新的（实际碰到）
+    if (app.session_path) |sp| if (g.input().time >= app.session_check_at) {
+        app.session_check_at = g.input().time + 5;
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        if (session.capture(arena.allocator(), shell, reg)) |snap| session.saveIfChanged(gpa, io(), sp, snap, &app.session_hash) else |_| {}
+    };
     ctx.chrome_root = shell.window.chrome_root;
     ctx.window_action = shell.window.action;
     ctx.loaded_theme = shell.theme;

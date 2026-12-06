@@ -39,8 +39,17 @@ pub fn capture(a: std.mem.Allocator, shell: *const ide.Shell, reg: *ide.Registry
 }
 
 pub fn save(gpa: std.mem.Allocator, io: std.Io, path: []const u8, s: Session) void {
+    var last: u64 = 0;
+    saveIfChanged(gpa, io, path, s, &last);
+}
+
+/// 内容和上次写的（last 是它的散列）不一样才写（运行中定期存会话用）
+pub fn saveIfChanged(gpa: std.mem.Allocator, io: std.Io, path: []const u8, s: Session, last: *u64) void {
     const text = std.json.Stringify.valueAlloc(gpa, s, .{ .whitespace = .indent_2 }) catch return;
     defer gpa.free(text);
+    const h = std.hash.Wyhash.hash(0, text);
+    if (h == last.*) return;
+    last.* = h;
     if (std.Io.Dir.path.dirname(path)) |dir| std.Io.Dir.cwd().createDirPath(io, dir) catch {};
     std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch |err| std.log.warn("session {s}: {t}", .{ path, err });
 }
@@ -67,7 +76,12 @@ pub fn restore(gpa: std.mem.Allocator, io: std.Io, s: Session, shell: *ide.Shell
         };
         const doc = &shell.docs.items[shell.docs.items.len - 1];
         doc.goto = .{ d.line, d.column };
-        if (d.unsaved != null) doc.dirty = true;
+        // 记下的「没保存」内容和磁盘上一样就不算改过（不然一直挂着圆点，哪天顺手一存就是旧版本）
+        if (d.unsaved) |u| {
+            const disk = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(16 << 20)) catch null;
+            defer if (disk) |x| gpa.free(x);
+            doc.dirty = if (disk) |x| !std.mem.eql(u8, x, u) else true;
+        }
     }
     if (shell.docs.items.len > 0) shell.active = @min(s.active, shell.docs.items.len - 1);
     shell.left = if (s.left) |id| (if (reg.view(id)) |v| v.id else null) else null;
