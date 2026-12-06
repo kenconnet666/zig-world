@@ -7,6 +7,7 @@ const win = @import("win32.zig");
 extern "kernel32" fn LoadLibraryW(name: [*:0]const u16) callconv(.winapi) ?win.HINSTANCE;
 extern "kernel32" fn GetProcAddress(module: win.HINSTANCE, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
 extern "kernel32" fn FreeLibrary(module: win.HINSTANCE) callconv(.winapi) win.BOOL;
+extern "kernel32" fn GetLongPathNameW(short: [*:0]const u16, long: [*]u16, len: win.DWORD) callconv(.winapi) win.DWORD;
 extern "kernel32" fn CopyFileW(from: [*:0]const u16, to: [*:0]const u16, fail_if_exists: win.BOOL) callconv(.winapi) win.BOOL;
 extern "kernel32" fn CreateFileW(name: [*:0]const u16, access: win.DWORD, share: win.DWORD, sa: ?*const SecurityAttributes, disposition: win.DWORD, flags: win.DWORD, template: ?win.HANDLE) callconv(.winapi) win.HANDLE;
 extern "kernel32" fn CreateProcessW(app: ?[*:0]const u16, cmd: [*:0]u16, pa: ?*anyopaque, ta: ?*anyopaque, inherit: win.BOOL, flags: win.DWORD, env: ?*anyopaque, cwd: ?[*:0]const u16, si: *const StartupInfoEx, pi: *ProcessInformation) callconv(.winapi) win.BOOL;
@@ -51,6 +52,19 @@ pub const DynLib = struct {
         _ = FreeLibrary(lib.module);
     }
 };
+
+/// 路径里的 8.3 短名展开成长名（LIONHE~1 → lionheart），写进 buf；文件不存在、放不下时 null。
+/// std 的 realPath 在 Windows 上取对象名，短名原样留着（测过）
+pub fn longPath(buf: []u8, path: []const u8) ?[]const u8 {
+    var w_in: [1024]u16 = undefined;
+    const n_in = std.unicode.wtf8ToWtf16Le(w_in[0 .. w_in.len - 1], path) catch return null;
+    w_in[n_in] = 0;
+    var w_out: [1024]u16 = undefined;
+    const n = GetLongPathNameW(w_in[0..n_in :0], &w_out, w_out.len);
+    if (n == 0 or n >= w_out.len) return null;
+    if (std.unicode.calcWtf8Len(w_out[0..n]) > buf.len) return null;
+    return buf[0..std.unicode.wtf16LeToWtf8(buf, w_out[0..n])];
+}
 
 /// 复制文件（目标已存在就覆盖）。热重载装插件前复制 DLL 用：`std.Io.Dir.copyFile` 在 Windows 上复制 38 MB 要 2 秒，
 /// 系统的 CopyFileW 几十毫秒

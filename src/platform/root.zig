@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "processRunning", "killProcessTree", "processTreeCpu", "copyFile" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "processRunning", "killProcessTree", "processTreeCpu", "copyFile", "longPath" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "requestOpenPaths", "setDropEffect" }) |name| {
@@ -56,6 +56,8 @@ pub const killProcessTree = impl.killProcessTree;
 pub const processTreeCpu: fn (u32) ?u64 = impl.processTreeCpu;
 /// 复制文件（系统的快速复制；`std.Io.Dir.copyFile` 在 Windows 上很慢）
 pub const copyFile = impl.copyFile;
+/// 路径的标准写法（Windows：8.3 短名展开成长名），写进 buf；文件不存在时 null。同一个文件不开两个标签用
+pub const longPath: fn ([]u8, []const u8) ?[]const u8 = impl.longPath;
 pub const keys = @import("keys.zig");
 pub const Key = keys.Key;
 /// 无障碍树的数据模型（界面建、读屏接口读）

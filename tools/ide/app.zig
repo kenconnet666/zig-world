@@ -216,10 +216,10 @@ pub fn update(app: *App, ctx: *Ctx) void {
                 continue;
             };
         } else {
-            // 绝对路径换成磁盘上的真实路径（8.3 短名展开）：同一个文件按短名、长名各打开一次会开出两个标签（实际碰到）
-            if (std.Io.Dir.path.isAbsolute(p)) if (std.Io.Dir.realPathFileAbsolute(io(), p, &real_buf)) |n| {
-                p = real_buf[0..n];
-            } else |_| {};
+            // 绝对路径里的 8.3 短名展开：同一个文件按短名、长名各打开一次会开出两个标签（实际碰到）
+            if (std.Io.Dir.path.isAbsolute(p)) if (platform.longPath(&real_buf, p)) |long| {
+                p = long;
+            };
             if (shell.focus(p, req.at)) continue;
         }
         const bytes = std.Io.Dir.cwd().readFileAlloc(io(), p, gpa, .limited(16 << 20)) catch |err| {

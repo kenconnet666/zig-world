@@ -16,6 +16,7 @@ pub const processRunning = @import("process.zig").processRunning;
 pub const killProcessTree = @import("process.zig").killProcessTree;
 pub const processTreeCpu = @import("process.zig").processTreeCpu;
 pub const copyFile = @import("process.zig").copyFile;
+pub const longPath = @import("process.zig").longPath;
 
 test {
     _ = @import("win32.zig");

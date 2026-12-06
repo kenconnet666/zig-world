@@ -4,6 +4,7 @@
 //! 文件是 `%LOCALAPPDATA%\zig-world\ide\sessions\<工作目录的散列>.json`（每个项目一份）。
 const std = @import("std");
 const ide = @import("ide");
+const platform = @import("platform");
 
 pub const Session = struct {
     docs: []const Doc = &.{},
@@ -53,10 +54,14 @@ pub fn load(a: std.mem.Allocator, io: std.Io, path: []const u8) ?Session {
 /// 按会话打开文档、恢复工具窗口（外壳和插件刚启动时调）。没保存的文档打开的是记下的内容，标成有改动；
 /// 文件已经不在了（且没有没保存的内容）就跳过。工具窗口的 id 要是登记过的视图（外壳存的是登记表里的字串）
 pub fn restore(gpa: std.mem.Allocator, io: std.Io, s: Session, shell: *ide.Shell, reg: *ide.Registry) void {
+    var long_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     for (s.docs) |d| {
-        const bytes = if (d.unsaved) |u| gpa.dupe(u8, u) catch continue else std.Io.Dir.cwd().readFileAlloc(io, d.path, gpa, .limited(16 << 20)) catch continue;
+        // 短名展开（同 app.zig 打开文件）；旧会话里同一个文件存了短名、长名两份的只开一个
+        const path = if (std.Io.Dir.path.isAbsolute(d.path)) platform.longPath(&long_buf, d.path) orelse d.path else d.path;
+        if (shell.focus(path, null)) continue;
+        const bytes = if (d.unsaved) |u| gpa.dupe(u8, u) catch continue else std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(16 << 20)) catch continue;
         defer gpa.free(bytes);
-        shell.open(reg, d.path, bytes) catch |err| {
+        shell.open(reg, path, bytes) catch |err| {
             std.log.warn("session: open {s}: {t}", .{ d.path, err });
             continue;
         };
