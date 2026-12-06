@@ -365,12 +365,14 @@ pub fn deepEql(a: anytype, b: @TypeOf(a)) bool {
 pub const SchemaOptions = struct {
     title: ?[]const u8 = null,
     indent: u8 = 2,
+    /// 数字的位置也接受 `"=表达式"` 的字符串（解码前先算成数的文档：机械文档的参数表达式）
+    number_expressions: bool = false,
 };
 
 /// 从类型生成 JSON Schema（draft 2020-12）。命名的类型（结构体、枚举、联合）放进 `$defs`，用 `$ref` 引用，
 /// 自己引用自己的类型也能表示。不认识的键在 Schema 里也是错（`additionalProperties: false`），和解码一致。
 pub fn writeSchema(comptime T: type, w: *std.Io.Writer, options: SchemaOptions) SchemaWriter.Error!void {
-    var sw: SchemaWriter = .{ .s = .{ .writer = w, .options = .{ .whitespace = whitespace(options.indent) } } };
+    var sw: SchemaWriter = .{ .s = .{ .writer = w, .options = .{ .whitespace = whitespace(options.indent) } }, .expressions = options.number_expressions };
     const s = &sw.s;
     try s.beginObject();
     try s.objectField("$schema");
@@ -384,7 +386,7 @@ pub fn writeSchema(comptime T: type, w: *std.Io.Writer, options: SchemaOptions) 
     if (named.len > 1 or (named.len == 1 and named[0] != T)) {
         try s.objectField("$defs");
         try s.beginObject();
-        inline for (named) |N| if (N != T) {
+        inline for (named, 0..) |N, i| if (N != T and comptime firstWithName(named, i)) {
             try s.objectField(comptime defName(N));
             try s.beginObject();
             try sw.typeBody(N, true);
@@ -397,6 +399,8 @@ pub fn writeSchema(comptime T: type, w: *std.Io.Writer, options: SchemaOptions) 
 
 pub const SchemaWriter = struct {
     s: std.json.Stringify,
+    /// 见 SchemaOptions.number_expressions
+    expressions: bool = false,
 
     pub const Error = Encoder.Error;
 
@@ -425,14 +429,38 @@ pub const SchemaWriter = struct {
         switch (@typeInfo(T)) {
             .bool => try sw.typeName("boolean"),
             .int => {
-                try sw.typeName("integer");
+                try sw.numberType("integer");
                 try s.objectField("minimum");
                 try s.print("{d}", .{std.math.minInt(T)});
                 try s.objectField("maximum");
                 try s.print("{d}", .{std.math.maxInt(T)});
             },
-            .float => try sw.typeName("number"),
+            .float => try sw.numberType("number"),
             .@"enum" => |info| {
+                // 不穷举的（句柄、下标）：解码也认整数。没有具名取值时就是整数，有的话整数或那几个名字
+                if (info.mode == .nonexhaustive) {
+                    if (info.field_names.len == 0) {
+                        try sw.numberType("integer");
+                        try s.objectField("minimum");
+                        try s.print("{d}", .{std.math.minInt(info.tag_type)});
+                        try s.objectField("maximum");
+                        try s.print("{d}", .{std.math.maxInt(info.tag_type)});
+                        return;
+                    }
+                    try s.objectField("anyOf");
+                    try s.beginArray();
+                    try s.beginObject();
+                    try sw.numberType("integer");
+                    try s.endObject();
+                    try s.beginObject();
+                    try s.objectField("enum");
+                    try s.beginArray();
+                    inline for (info.field_names) |name| try s.write(name);
+                    try s.endArray();
+                    try s.endObject();
+                    try s.endArray();
+                    return;
+                }
                 // 带说明时写成 oneOf + const，每个取值都能悬停看说明
                 if (comptime @hasDecl(T, "docs")) {
                     try s.objectField("oneOf");
@@ -543,6 +571,18 @@ pub const SchemaWriter = struct {
         try sw.s.write(name);
     }
 
+    /// 数字类型；允许表达式时写成 ["number", "string"]，字符串要以 = 开头
+    fn numberType(sw: *SchemaWriter, name: []const u8) Error!void {
+        if (!sw.expressions) return sw.typeName(name);
+        try sw.s.objectField("type");
+        try sw.s.beginArray();
+        try sw.s.write(name);
+        try sw.s.write("string");
+        try sw.s.endArray();
+        try sw.s.objectField("pattern");
+        try sw.s.write("^=");
+    }
+
     fn memberDoc(sw: *SchemaWriter, comptime Container: type, comptime name: []const u8) Error!void {
         if (comptime @hasDecl(Container, "docs") and @hasField(@TypeOf(Container.docs), name)) {
             try sw.s.objectField("description");
@@ -569,11 +609,13 @@ fn isNamed(comptime T: type) bool {
 /// `$defs` 里的名字：完整类型名，字母数字和 `.` 以外的字符换成 `_`（`$ref` 是 JSON Pointer，要避开 `/` 和 `~`）。
 /// `@typeName` 把长的泛型参数缩写成 `...`，不同的类型会同名（生成的 Schema 里 `$defs` 重复、`$ref` 指错）：
 /// 名字里有 `...` 时后面接上字段名和字段类型名的散列（字段一样的类型 Schema 也一样，同名无害）。
+/// 匿名类型（`Doc__enum_807`、`Constraint__struct_1143`）的编号是编译器按分析顺序给的，生成程序和测试程序里不一样
+/// （提交的 Schema 对不上新生成的：实际碰到）：编号换成形状的散列。形状一样的同名，$defs 里只写一次（firstWithName）。
 fn defName(comptime T: type) []const u8 {
     // 每个类型的名称独立求值并复用，组件变多时不会把所有名称的分支都算在生成循环里。
     return struct {
         const name: []const u8 = blk: {
-            const full = @typeName(T);
+            const full = stableName(@typeName(T), shapeHash(T));
             @setEvalBranchQuota(1000 + full.len * 8);
             var out: [full.len]u8 = undefined;
             for (full, 0..) |c, i| out[i] = switch (c) {
@@ -588,6 +630,38 @@ fn defName(comptime T: type) []const u8 {
     }.name;
 }
 
+/// 类型名里 `__struct_N` / `__enum_N` / `__union_N` / `__opaque_N` 的编号换成 hash（见 defName）
+fn stableName(comptime full: []const u8, comptime hash: u32) []const u8 {
+    comptime {
+        if (std.mem.find(u8, full, "__") == null) return full;
+        @setEvalBranchQuota(1000 + full.len * 40);
+        var out: []const u8 = "";
+        var i: usize = 0;
+        while (i < full.len) {
+            const marker: ?[]const u8 = for ([_][]const u8{ "__struct_", "__enum_", "__union_", "__opaque_" }) |m| {
+                if (std.mem.startsWith(u8, full[i..], m) and i + m.len < full.len and std.ascii.isDigit(full[i + m.len])) break m;
+            } else null;
+            if (marker) |m| {
+                out = out ++ m ++ std.fmt.comptimePrint("{x}", .{hash});
+                i += m.len;
+                while (i < full.len and std.ascii.isDigit(full[i])) i += 1;
+            } else {
+                out = out ++ full[i .. i + 1];
+                i += 1;
+            }
+        }
+        return out;
+    }
+}
+
+/// named[i] 是同名的类型里的第一个（$defs 不写重复的键）
+fn firstWithName(comptime named: []const type, comptime i: usize) bool {
+    comptime {
+        for (named[0..i]) |N| if (std.mem.eql(u8, defName(N), defName(named[i]))) return false;
+        return true;
+    }
+}
+
 /// 类型的形状（字段名、字段类型名、枚举成员名）的散列：defName 区分缩写后同名的类型
 fn shapeHash(comptime T: type) u32 {
     comptime {
@@ -595,13 +669,14 @@ fn shapeHash(comptime T: type) u32 {
         @setEvalBranchQuota(2_000_000);
         var h = std.hash.Fnv1a_32.init();
         switch (@typeInfo(T)) {
+            // 字段类型是匿名的时候名字里的编号不稳定：统一换成 0
             .@"struct" => |info| for (info.field_names, info.field_types) |n, FT| {
                 h.update(n);
-                h.update(@typeName(FT));
+                h.update(stableName(@typeName(FT), 0));
             },
             .@"union" => |info| for (info.field_names, info.field_types) |n, FT| {
                 h.update(n);
-                h.update(@typeName(FT));
+                h.update(stableName(@typeName(FT), 0));
             },
             .@"enum" => |info| for (info.field_names) |n| h.update(n),
             else => {},

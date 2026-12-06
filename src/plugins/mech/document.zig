@@ -827,6 +827,8 @@ pub fn evalParameters(a: Allocator, src: []const ParamSource, which: *usize) !?[
 }
 
 pub const Document = struct {
+    /// 编辑器用的 JSON Schema（docs/mech.schema.json 的相对路径），建模不看
+    @"$schema": []const u8 = "",
     units: enum { mm, m } = .mm,
     /// 参数表（按顺序算）：文档里的数字写成 "=表达式" 就引用它们
     parameters: []const Parameter = &.{},
@@ -838,8 +840,13 @@ pub const Document = struct {
     tessellation: f64 = 0.05,
 
     pub const description = "机械文档";
-    pub const docs = .{ .parameters = "参数表：文档里任何数字都能写成 \"=表达式\" 引用它们（四则、^、括号、sin / cos 按度、sqrt、min / max……）", .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .assembly = "装配：零件的放置、关节、驱动和运动算例", .tessellation = "网格化的弦高（文档单位）" };
+    pub const docs = .{ .@"$schema" = "这个文件的 JSON Schema（编辑器里补全、悬停看说明、写错标红），如 \"../../mech.schema.json\"", .parameters = "参数表：文档里任何数字都能写成 \"=表达式\" 引用它们（四则、^、括号、sin / cos 按度、sqrt、min / max……）", .units = "长度单位", .sketches = "草图（按名字被拉伸 / 旋转引用）", .bodies = "零件（体）", .assembly = "装配：零件的放置、关节、驱动和运动算例", .tessellation = "网格化的弦高（文档单位）" };
 };
+
+/// 机械文档的 JSON Schema（从类型生成，数字的位置也能写 "=表达式"）：`zig build gen-schemas` 写到 docs/mech.schema.json
+pub fn writeSchema(w: *std.Io.Writer) !void {
+    try core.typed.writeSchema(Document, w, .{ .title = "zig-world 机械文档（.mech）", .number_expressions = true });
+}
 
 /// 解析文档（结果引用 arena 和 text）；出错时 diag 里有行列号和说明
 pub fn parse(arena: Allocator, text: []const u8, diag: *core.jsonc.Diagnostic) !Document {
@@ -1774,6 +1781,22 @@ test "机械文档：参数和表达式——改板宽，靠边的孔跟着走�
     try testing.expectError(error.SyntaxError, parse(a, "{\n  \"bodies\": [ { \"shape\": { \"sphere\": { \"radius\": \"=h * 2\" } } } ] }", &diag));
     try testing.expectEqual(@as(u32, 2), diag.line);
     try testing.expect(std.mem.find(u8, diag.message(), "不认识的名字") != null);
+}
+
+test "机械文档：JSON Schema 和类型一致（docs/mech.schema.json 是最新生成的）" {
+    const gpa = testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try writeSchema(&out.writer);
+    try out.writer.writeByte('\n');
+    const committed = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/mech.schema.json", gpa, .limited(16 << 20));
+    defer gpa.free(committed);
+    if (!std.mem.eql(u8, committed, out.written())) {
+        // 新生成的落一份，和提交的比一比是哪里变了
+        std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = ".zig-cache/mech.schema.json", .data = out.written() }) catch {};
+        std.debug.print("docs/mech.schema.json 过期了：文档的类型改过，跑 zig build gen-schemas 重新生成\n", .{});
+        return error.TestUnexpectedResult;
+    }
 }
 
 test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BREP）" {

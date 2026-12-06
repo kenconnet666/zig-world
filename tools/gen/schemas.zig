@@ -2,9 +2,11 @@
 //! 类型改了（加了组件、档位、参数）重新跑一遍，生成的文件提交进仓库。
 const std = @import("std");
 const kit = @import("kit");
+const mech = @import("mech");
 
 const outputs = .{
     .{ "docs/theme.schema.json", kit.theme_file.writeSchema },
+    .{ "docs/mech.schema.json", mech.document.writeSchema },
 };
 
 pub fn main(init: std.process.Init) !void {

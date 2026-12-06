@@ -1,0 +1,3322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zig-world 机械文档（.mech）",
+  "description": "机械文档",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "这个文件的 JSON Schema（编辑器里补全、悬停看说明、写错标红），如 \"../../mech.schema.json\"",
+      "default": ""
+    },
+    "units": {
+      "$ref": "#/$defs/document.Document__enum_ca99d446",
+      "description": "长度单位",
+      "default": "mm"
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/document.Parameter"
+      },
+      "description": "参数表：文档里任何数字都能写成 \"=表达式\" 引用它们（四则、^、括号、sin / cos 按度、sqrt、min / max……）",
+      "default": []
+    },
+    "sketches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/document.SketchDoc"
+      },
+      "description": "草图（按名字被拉伸 / 旋转引用）",
+      "default": []
+    },
+    "bodies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/document.Body"
+      },
+      "description": "零件（体）",
+      "default": []
+    },
+    "assembly": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/assembly.Assembly"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "装配：零件的放置、关节、驱动和运动算例",
+      "default": null
+    },
+    "tessellation": {
+      "type": [
+        "number",
+        "string"
+      ],
+      "pattern": "^=",
+      "description": "网格化的弦高（文档单位）",
+      "default": 0.05
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "document.Document__enum_ca99d446": {
+      "enum": [
+        "mm",
+        "m"
+      ]
+    },
+    "document.Parameter": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "名字（字母、数字、下划线、中文）"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "值：数，或 \"=表达式\"（只能引用前面的参数）",
+          "default": 0
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "document.SketchDoc": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "草图名（特征按它引用）"
+        },
+        "plane": {
+          "$ref": "#/$defs/cad.sketch.profile.Plane",
+          "description": "所在平面",
+          "default": {
+            "origin": [0, 0, 0],
+            "x": [1, 0, 0],
+            "normal": [0, 0, 1]
+          }
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "点（草图坐标）",
+          "default": []
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "pattern": "^=",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "线段（两个点的下标）",
+          "default": []
+        },
+        "circles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.SketchDoc.Circle"
+          },
+          "description": "圆（圆心点的下标、半径）",
+          "default": []
+        },
+        "arcs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.SketchDoc.Arc"
+          },
+          "description": "圆弧（圆心、起点、终点的下标，逆时针）",
+          "default": []
+        },
+        "splines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.SketchDoc.Spline"
+          },
+          "description": "样条（控制点的下标，至少两个；三次、两端夹紧的 B 样条，经过首尾两个控制点）",
+          "default": []
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cad.sketch.constraint.Constraint"
+          },
+          "description": "约束（实体按下标引用，如 { \"horizontal\": 0 }、{ \"length\": { \"l\": 1, \"value\": 40 } }）",
+          "default": []
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.profile.Plane": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "原点",
+          "default": [0, 0, 0]
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "草图的 x 轴（单位向量）",
+          "default": [1, 0, 0]
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "法向（单位向量，草图从这边看是逆时针为正）",
+          "default": [0, 0, 1]
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.SketchDoc.Circle": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "radius": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "center",
+        "radius"
+      ],
+      "additionalProperties": false
+    },
+    "document.SketchDoc.Arc": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "start": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "end": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "center",
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "document.SketchDoc.Spline": {
+      "type": "object",
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "pattern": "^=",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        }
+      },
+      "required": [
+        "points"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "coincident": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.PointId"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "coincident"
+          ],
+          "additionalProperties": false,
+          "description": "两点重合"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fixed": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_d05b3fe"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "additionalProperties": false,
+          "description": "点固定在给定位置"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "horizontal": {
+              "$ref": "#/$defs/cad.sketch.constraint.LineId"
+            }
+          },
+          "required": [
+            "horizontal"
+          ],
+          "additionalProperties": false,
+          "description": "线水平"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "vertical": {
+              "$ref": "#/$defs/cad.sketch.constraint.LineId"
+            }
+          },
+          "required": [
+            "vertical"
+          ],
+          "additionalProperties": false,
+          "description": "线竖直"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "horizontal_points": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.PointId"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "horizontal_points"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "vertical_points": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.PointId"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "vertical_points"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "distance": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_acca9441"
+            }
+          },
+          "required": [
+            "distance"
+          ],
+          "additionalProperties": false,
+          "description": "两点距离"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "distance_point_line": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_c4403fb6"
+            }
+          },
+          "required": [
+            "distance_point_line"
+          ],
+          "additionalProperties": false,
+          "description": "点到线的距离（带符号）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point_on_line": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_88038d55"
+            }
+          },
+          "required": [
+            "point_on_line"
+          ],
+          "additionalProperties": false,
+          "description": "点在线（的延长线）上"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "point_on_round": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_96db4aa4"
+            }
+          },
+          "required": [
+            "point_on_round"
+          ],
+          "additionalProperties": false,
+          "description": "点在圆 / 圆弧上"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "parallel": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.LineId"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "parallel"
+          ],
+          "additionalProperties": false,
+          "description": "两线平行"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "perpendicular": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.LineId"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "perpendicular"
+          ],
+          "additionalProperties": false,
+          "description": "两线垂直"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "equal_length": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.LineId"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "equal_length"
+          ],
+          "additionalProperties": false,
+          "description": "两线等长"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "equal_radius": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/cad.sketch.constraint.Round"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "equal_radius"
+          ],
+          "additionalProperties": false,
+          "description": "等半径"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tangent_line": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_bfefd181"
+            }
+          },
+          "required": [
+            "tangent_line"
+          ],
+          "additionalProperties": false,
+          "description": "线和圆相切"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tangent_rounds": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_31b687ba"
+            }
+          },
+          "required": [
+            "tangent_rounds"
+          ],
+          "additionalProperties": false,
+          "description": "两圆相切"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "length": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_836e496c"
+            }
+          },
+          "required": [
+            "length"
+          ],
+          "additionalProperties": false,
+          "description": "线长"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "radius": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_5e30d6d9"
+            }
+          },
+          "required": [
+            "radius"
+          ],
+          "additionalProperties": false,
+          "description": "半径"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "angle": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_4dc4b27d"
+            }
+          },
+          "required": [
+            "angle"
+          ],
+          "additionalProperties": false,
+          "description": "两线夹角"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "midpoint": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_88038d55"
+            }
+          },
+          "required": [
+            "midpoint"
+          ],
+          "additionalProperties": false,
+          "description": "点在线段中点"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "symmetric": {
+              "$ref": "#/$defs/cad.sketch.constraint.Constraint__struct_9f5e110a"
+            }
+          },
+          "required": [
+            "symmetric"
+          ],
+          "additionalProperties": false,
+          "description": "两点关于线对称"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "arc_end": {
+              "$ref": "#/$defs/cad.sketch.constraint.ArcId"
+            }
+          },
+          "required": [
+            "arc_end"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "cad.sketch.constraint.PointId": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "pattern": "^=",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "cad.sketch.constraint.Constraint__struct_d05b3fe": {
+      "type": "object",
+      "properties": {
+        "p": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "p",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.LineId": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "pattern": "^=",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "cad.sketch.constraint.Constraint__struct_acca9441": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "b": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_c4403fb6": {
+      "type": "object",
+      "properties": {
+        "p": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "l": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "p",
+        "l",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_88038d55": {
+      "type": "object",
+      "properties": {
+        "p": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "l": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        }
+      },
+      "required": [
+        "p",
+        "l"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_96db4aa4": {
+      "type": "object",
+      "properties": {
+        "p": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "r": {
+          "$ref": "#/$defs/cad.sketch.constraint.Round"
+        }
+      },
+      "required": [
+        "p",
+        "r"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Round": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "circle": {
+              "$ref": "#/$defs/cad.sketch.constraint.CircleId"
+            }
+          },
+          "required": [
+            "circle"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "arc": {
+              "$ref": "#/$defs/cad.sketch.constraint.ArcId"
+            }
+          },
+          "required": [
+            "arc"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "cad.sketch.constraint.CircleId": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "pattern": "^=",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "cad.sketch.constraint.ArcId": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "pattern": "^=",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "cad.sketch.constraint.Constraint__struct_bfefd181": {
+      "type": "object",
+      "properties": {
+        "l": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        },
+        "r": {
+          "$ref": "#/$defs/cad.sketch.constraint.Round"
+        },
+        "side": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "l",
+        "r",
+        "side"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_31b687ba": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/cad.sketch.constraint.Round"
+        },
+        "b": {
+          "$ref": "#/$defs/cad.sketch.constraint.Round"
+        },
+        "inner": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "inner"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_836e496c": {
+      "type": "object",
+      "properties": {
+        "l": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "l",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_5e30d6d9": {
+      "type": "object",
+      "properties": {
+        "r": {
+          "$ref": "#/$defs/cad.sketch.constraint.Round"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "r",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_4dc4b27d": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        },
+        "b": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "cad.sketch.constraint.Constraint__struct_9f5e110a": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "b": {
+          "$ref": "#/$defs/cad.sketch.constraint.PointId"
+        },
+        "l": {
+          "$ref": "#/$defs/cad.sketch.constraint.LineId"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "l"
+      ],
+      "additionalProperties": false
+    },
+    "document.Body": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "名字",
+          "default": ""
+        },
+        "shape": {
+          "$ref": "#/$defs/document.Shape",
+          "description": "基本形状"
+        },
+        "shell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/document.ShellDoc"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "抽壳：壁厚和开口的一面（长方体、圆柱、球、拉伸；在并上、减去之前做）",
+          "default": null
+        },
+        "subtract": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.Shape"
+          },
+          "description": "依次减去的形状（在并上之后做）",
+          "default": []
+        },
+        "unite": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.Shape"
+          },
+          "description": "依次并上的形状（先做）",
+          "default": []
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.PatternDoc"
+          },
+          "description": "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份",
+          "default": []
+        },
+        "fillets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.FilletDoc"
+          },
+          "description": "依次倒的圆角（在减去之后）：按点选离它最近的棱",
+          "default": []
+        },
+        "chamfers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/document.ChamferDoc"
+          },
+          "description": "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱",
+          "default": []
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "pattern": "^="
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "显示颜色（sRGB 0～1）",
+          "default": null
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "box": {
+              "$ref": "#/$defs/document.Shape__struct_a3587d15"
+            }
+          },
+          "required": [
+            "box"
+          ],
+          "additionalProperties": false,
+          "description": "长方体（两个对角点）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cylinder": {
+              "$ref": "#/$defs/document.Shape__struct_f4a872ce"
+            }
+          },
+          "required": [
+            "cylinder"
+          ],
+          "additionalProperties": false,
+          "description": "圆柱（底面圆心、轴向、半径、高）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sphere": {
+              "$ref": "#/$defs/document.Shape__struct_484da85f"
+            }
+          },
+          "required": [
+            "sphere"
+          ],
+          "additionalProperties": false,
+          "description": "球"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "torus": {
+              "$ref": "#/$defs/document.Shape__struct_93990fc7"
+            }
+          },
+          "required": [
+            "torus"
+          ],
+          "additionalProperties": false,
+          "description": "环体（绕 z 轴）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "gear": {
+              "$ref": "#/$defs/document.Shape__struct_eac12a36"
+            }
+          },
+          "required": [
+            "gear"
+          ],
+          "additionalProperties": false,
+          "description": "渐开线直齿轮（标准齿轮：模数、齿数、压力角、齿宽、轴孔；写 rim 是内齿轮的齿圈）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rack": {
+              "$ref": "#/$defs/document.Shape__struct_d689b1b2"
+            }
+          },
+          "required": [
+            "rack"
+          ],
+          "additionalProperties": false,
+          "description": "齿条（和同模数、同压力角的齿轮啮合）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bolt": {
+              "$ref": "#/$defs/document.Shape__struct_69904e01"
+            }
+          },
+          "required": [
+            "bolt"
+          ],
+          "additionalProperties": false,
+          "description": "六角头螺栓（ISO 4014，螺纹不造）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "nut": {
+              "$ref": "#/$defs/document.Shape__struct_db1609d6"
+            }
+          },
+          "required": [
+            "nut"
+          ],
+          "additionalProperties": false,
+          "description": "六角螺母（ISO 4032）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bearing": {
+              "$ref": "#/$defs/document.Shape__struct_281280a0"
+            }
+          },
+          "required": [
+            "bearing"
+          ],
+          "additionalProperties": false,
+          "description": "深沟球轴承（内外圈 + 钢球）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hydraulic": {
+              "$ref": "#/$defs/document.Shape__struct_539f2331"
+            }
+          },
+          "required": [
+            "hydraulic"
+          ],
+          "additionalProperties": false,
+          "description": "液压缸的缸筒或活塞杆（装配里用滑动关节连起来）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "link": {
+              "$ref": "#/$defs/document.Shape__struct_770da71e"
+            }
+          },
+          "required": [
+            "link"
+          ],
+          "additionalProperties": false,
+          "description": "连杆（两头半圆、两个孔）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "spring": {
+              "$ref": "#/$defs/document.Shape__struct_f7d0c4ae"
+            }
+          },
+          "required": [
+            "spring"
+          ],
+          "additionalProperties": false,
+          "description": "圆柱螺旋弹簧（钢丝沿螺旋线扫掠，两头不并紧不磨平）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "extrude": {
+              "$ref": "#/$defs/document.Shape__struct_dd87a45e"
+            }
+          },
+          "required": [
+            "extrude"
+          ],
+          "additionalProperties": false,
+          "description": "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hole": {
+              "$ref": "#/$defs/document.Shape__struct_aba0992c"
+            }
+          },
+          "required": [
+            "hole"
+          ],
+          "additionalProperties": false,
+          "description": "孔的刀具（放进 subtract：盲孔带钻尖、通孔、沉头、锥形沉头，或按螺钉定尺寸）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "loft": {
+              "$ref": "#/$defs/document.Shape__struct_212e04b0"
+            }
+          },
+          "required": [
+            "loft"
+          ],
+          "additionalProperties": false,
+          "description": "放样（from 和 to 是两个草图名，各取第一个轮廓的外环，边数要一样；起点和绕向自动对齐）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "revolve": {
+              "$ref": "#/$defs/document.Shape__struct_be682a7"
+            }
+          },
+          "required": [
+            "revolve"
+          ],
+          "additionalProperties": false,
+          "description": "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sweep": {
+              "$ref": "#/$defs/document.Shape__struct_83e37125"
+            }
+          },
+          "required": [
+            "sweep"
+          ],
+          "additionalProperties": false,
+          "description": "扫掠（profile 是截面草图、path 是路径草图：一条不闭合、不分叉、处处相切的线 / 圆弧 / 样条链，尖角处用圆弧过渡；从离截面草图原点近的那头扫起，截面画在哪里就从哪里开始，一般画在路径起点、垂直于起点处的走向）"
+        }
+      ]
+    },
+    "document.Shape__struct_a3587d15": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_f4a872ce": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "radius": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        },
+        "height": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "center",
+        "radius",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_484da85f": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "radius": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "radius"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_93990fc7": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "large_radius": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        },
+        "small_radius": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "large_radius",
+        "small_radius"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_eac12a36": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "module": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "模数 m：分度圆直径 = m × 齿数，啮合的两个齿轮模数要一样，中心距 = m (z1 + z2) / 2",
+          "default": 2
+        },
+        "teeth": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "齿数（少于 17 齿实际会根切，这里没算）",
+          "default": 20
+        },
+        "pressure_angle": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "压力角（标准 20°）",
+          "default": 20
+        },
+        "width": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 10
+        },
+        "bore": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        },
+        "rim": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_d689b1b2": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [1, 0, 0]
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "module": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "模数：和啮合的齿轮一样；齿轮转一弧度齿条走一个分度圆半径（关系 rack 的 ratio）",
+          "default": 2
+        },
+        "teeth": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 20
+        },
+        "pressure_angle": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 20
+        },
+        "width": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 10
+        },
+        "height": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "节线到齿条底面（要大于齿根深 1.25 × 模数）",
+          "default": 10
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_69904e01": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, -1]
+        },
+        "diameter": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "公称直径（M10 写 10），螺纹按简化画法不造",
+          "default": 10
+        },
+        "length": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 40
+        },
+        "head_height": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "0 是按 ISO 4014 查表",
+          "default": 0
+        },
+        "across_flats": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "0 是按 ISO 4014 查表",
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_db1609d6": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "diameter": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 10
+        },
+        "height": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        },
+        "across_flats": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_281280a0": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "bore": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "内径（6204：20 / 47 / 14）",
+          "default": 20
+        },
+        "outer": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 47
+        },
+        "width": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 14
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_539f2331": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "bore": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 40
+        },
+        "rod": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 20
+        },
+        "stroke": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 100
+        },
+        "extension": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "杆伸出多少（0～行程）：按装配的参考姿态写，运动时由滑动关节带着走",
+          "default": 0
+        },
+        "member": {
+          "$ref": "#/$defs/document.Shape__struct_51b91bd2__enum_51b91bd2",
+          "description": "造缸筒还是活塞杆（两个体参数写成一样）",
+          "default": "barrel"
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_51b91bd2__enum_51b91bd2": {
+      "enum": [
+        "barrel",
+        "rod"
+      ]
+    },
+    "document.Shape__struct_770da71e": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "end": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [100, 0, 0]
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "width": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 20
+        },
+        "thickness": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 6
+        },
+        "hole": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 8
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_f7d0c4ae": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "mean_diameter": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "钢丝中心线的直径",
+          "default": 20
+        },
+        "wire": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 2
+        },
+        "pitch": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "每圈沿轴走多少（大于丝径）",
+          "default": 6
+        },
+        "turns": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "圈数（可以是小数）；刚度 k = G d⁴ / (8 D³ n)，给作用器填",
+          "default": 5
+        },
+        "left_hand": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_dd87a45e": {
+      "type": "object",
+      "properties": {
+        "sketch": {
+          "type": "string"
+        },
+        "distance": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^="
+        }
+      },
+      "required": [
+        "sketch",
+        "distance"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_aba0992c": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, -1]
+        },
+        "diameter": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 6
+        },
+        "depth": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "圆柱部分的深度（不含钻尖）；通孔写得比零件厚",
+          "default": 10
+        },
+        "through": {
+          "type": "boolean",
+          "description": "通孔不带钻尖",
+          "default": false
+        },
+        "counterbore_diameter": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        },
+        "counterbore_depth": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        },
+        "countersink_diameter": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0
+        },
+        "screw": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "螺钉公称直径（M8 写 8）：写了就按螺钉定孔径（1.1 d），忽略 diameter 和沉头尺寸",
+          "default": 0
+        },
+        "screw_head": {
+          "type": "boolean",
+          "description": "按内六角圆柱头螺钉加沉头（≈ 1.5 d + 1、深 d）",
+          "default": false
+        },
+        "thread": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "螺纹孔的公称直径（M6 写 6）：孔径取攻丝底孔 d − P（粗牙）、孔口 90° 倒角到 d，depth 是螺纹长（盲孔再多钻 3 个螺距）；忽略 diameter 和沉头尺寸",
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.Shape__struct_212e04b0": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_be682a7": {
+      "type": "object",
+      "properties": {
+        "sketch": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [0, 0, 1]
+        },
+        "angle": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 360
+        }
+      },
+      "required": [
+        "sketch"
+      ],
+      "additionalProperties": false
+    },
+    "document.Shape__struct_83e37125": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "document.ShellDoc": {
+      "type": "object",
+      "properties": {
+        "thickness": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "壁厚",
+          "default": 2
+        },
+        "open": {
+          "$ref": "#/$defs/document.ShellDoc__enum_f50b6c29",
+          "description": "开口的一面：top / bottom / none（封闭的空心）",
+          "default": "top"
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.ShellDoc__enum_f50b6c29": {
+      "enum": [
+        "top",
+        "bottom",
+        "none"
+      ]
+    },
+    "document.PatternDoc": {
+      "type": "object",
+      "properties": {
+        "of": {
+          "$ref": "#/$defs/document.PatternDoc__enum_c8b6b75a",
+          "description": "复制 subtract（孔、槽）还是 unite（凸台）里的形状",
+          "default": "subtract"
+        },
+        "tool": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "第几个（从 0 数）",
+          "default": 0
+        },
+        "count": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "一共几份（含原来那份）",
+          "default": 2
+        },
+        "kind": {
+          "$ref": "#/$defs/document.PatternDoc__enum_2be89762",
+          "description": "直线 / 圆周 / 镜像",
+          "default": "linear"
+        },
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "直线阵列：相邻两份的位移",
+          "default": [10, 0, 0]
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "圆周阵列：轴上一点；镜像：镜像面上一点",
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "圆周阵列：轴向；镜像：镜像面的法向",
+          "default": [0, 0, 1]
+        },
+        "angle": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "圆周阵列：总角度（度，360 是一圈均布）",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "document.PatternDoc__enum_c8b6b75a": {
+      "enum": [
+        "subtract",
+        "unite"
+      ]
+    },
+    "document.PatternDoc__enum_2be89762": {
+      "enum": [
+        "linear",
+        "circular",
+        "mirror"
+      ]
+    },
+    "document.FilletDoc": {
+      "type": "object",
+      "properties": {
+        "edge": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "棱两侧面的名字（拓扑命名，前面的尺寸变了也对得上）：shape.* 是基本形状的面、unite.i.* / subtract.i.* 是第 i 个并上 / 减去的形状的面、shell.* 是抽壳的内壁、fillet.i / chamfer.i 是第 i 个倒圆角 / 倒角的面；角色是朝外法向 +x、-z……（平面）或曲面种类（nurbs、revolved……），重名的加 .1、.2。在视图里点选面，状态栏显示它的名字，如 [\"shape.+z\", \"shape.-x\"]",
+          "default": null
+        },
+        "near": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "pattern": "^="
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "选棱的点：没写 edge 时取离它最近的棱；写了 edge 且同一对面有好几条棱时取离它最近的那条",
+          "default": null
+        },
+        "radius": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "半径"
+        }
+      },
+      "required": [
+        "radius"
+      ],
+      "additionalProperties": false
+    },
+    "document.ChamferDoc": {
+      "type": "object",
+      "properties": {
+        "edge": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "棱两侧面的名字（拓扑命名，前面的尺寸变了也对得上）：shape.* 是基本形状的面、unite.i.* / subtract.i.* 是第 i 个并上 / 减去的形状的面、shell.* 是抽壳的内壁、fillet.i / chamfer.i 是第 i 个倒圆角 / 倒角的面；角色是朝外法向 +x、-z……（平面）或曲面种类（nurbs、revolved……），重名的加 .1、.2。在视图里点选面，状态栏显示它的名字，如 [\"shape.+z\", \"shape.-x\"]",
+          "default": null
+        },
+        "near": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "pattern": "^="
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "选棱的点：没写 edge 时取离它最近的棱；写了 edge 且同一对面有好几条棱时取离它最近的那条",
+          "default": null
+        },
+        "distance": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "两边的面上各退多少"
+        }
+      },
+      "required": [
+        "distance"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.Assembly": {
+      "type": "object",
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.Part"
+          },
+          "description": "零件（文档里的体放到装配里）",
+          "default": []
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.JointDoc"
+          },
+          "description": "关节（配合）",
+          "default": []
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.RelationDoc"
+          },
+          "description": "关系（齿轮、齿条、螺旋、线性）",
+          "default": []
+        },
+        "drivers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.DriverDoc"
+          },
+          "description": "驱动（按规律运动，反算需要的力矩）",
+          "default": []
+        },
+        "actuators": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.ActuatorDoc"
+          },
+          "description": "作用器（弹簧阻尼、恒力、PD 跟踪、限位；动力学算例用）",
+          "default": []
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.TargetDoc"
+          },
+          "description": "目标（零件上的点 / 姿态跟着关键帧走，逆运动学）",
+          "default": []
+        },
+        "gait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/assembly.GaitDoc"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "步态（生成骨盆和各脚的目标）",
+          "default": null
+        },
+        "study": {
+          "$ref": "#/$defs/assembly.Study",
+          "description": "运动算例",
+          "default": {
+            "mode": "kinematic",
+            "duration": 2,
+            "step": 0.01,
+            "gravity": [0, 0, -9810],
+            "ground": null,
+            "servo_kp": 5000,
+            "servo_kd": 100,
+            "servo_feedforward": true,
+            "ankle_kp": 0.002,
+            "ankle_kd": 0.0005
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "assembly.Part": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "零件名（关节按它引用）"
+        },
+        "body": {
+          "type": "string",
+          "description": "用文档里的哪个体（按名字）"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "放置：体的原点放到哪（mm）",
+          "default": [0, 0, 0]
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "放置的转轴",
+          "default": [0, 0, 1]
+        },
+        "angle": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "放置绕轴转的角（度）",
+          "default": 0
+        },
+        "grounded": {
+          "type": "boolean",
+          "description": "固定在地面上",
+          "default": false
+        },
+        "density": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "密度（文件里是 kg/mm³，默认钢 7.85e-6；面板按 g/cm³ 显示）",
+          "default": 0.00000785
+        },
+        "contacts": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "description": "和地面接触的小球：[x, y, z, 半径]（体坐标，mm），脚底放四个角",
+          "default": []
+        },
+        "friction": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "和地面的摩擦系数",
+          "default": 0.8
+        }
+      },
+      "required": [
+        "name",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.JointDoc": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "关节名（驱动、关系按它引用）",
+          "default": ""
+        },
+        "kind": {
+          "$ref": "#/$defs/multibody.joint.Kind",
+          "description": "种类：fixed / revolute / cylindrical / slider / ball / universal（万向节：两边的 z 轴保持垂直）/ planar / distance / pin_slot（销槽：B 的原点沿 A 的 x 轴移动、绕 z 转）/ parallel / perpendicular / angle（只管两根 z 轴的方向）"
+        },
+        "a": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "第一个零件（不写是地面）",
+          "default": null
+        },
+        "b": {
+          "type": "string",
+          "description": "第二个零件"
+        },
+        "origin_a": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "第一个零件上配合坐标系的原点",
+          "default": [0, 0, 0]
+        },
+        "axis_a": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "第一个零件上的关节轴",
+          "default": [0, 0, 1]
+        },
+        "origin_b": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "第二个零件上配合坐标系的原点",
+          "default": [0, 0, 0]
+        },
+        "axis_b": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "第二个零件上的关节轴",
+          "default": [0, 0, 1]
+        },
+        "xaxis_a": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ],
+                "pattern": "^="
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "第一个零件上配合坐标系 x 轴的大致方向：销槽的槽方向、转角的零点（不写按最小转动带过去）",
+          "default": null
+        },
+        "distance": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "distance 关节的距离",
+          "default": 0
+        },
+        "angle": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "angle 关节两根轴的夹角（度；0 / 180 用 parallel）",
+          "default": 90
+        },
+        "passive": {
+          "type": "boolean",
+          "description": "被动关节（销、铰链、液压缸两端）：有步态时也不当成有电机",
+          "default": false
+        }
+      },
+      "required": [
+        "kind",
+        "b"
+      ],
+      "additionalProperties": false
+    },
+    "multibody.joint.Kind": {
+      "enum": [
+        "fixed",
+        "revolute",
+        "cylindrical",
+        "slider",
+        "ball",
+        "universal",
+        "planar",
+        "distance",
+        "pin_slot",
+        "parallel",
+        "perpendicular",
+        "angle"
+      ]
+    },
+    "assembly.RelationDoc": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/multibody.joint.Relation.Kind",
+          "description": "gear / rack / screw / linear"
+        },
+        "joint1": {
+          "type": "string",
+          "description": "输入关节"
+        },
+        "joint2": {
+          "type": "string",
+          "description": "输出关节",
+          "default": ""
+        },
+        "ratio": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "比例（太阳轮 → 行星轮 -Ns/Np，齿圈 → 行星轮 Nr/Np，皮带是正的）"
+        },
+        "carrier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "行星架的关节：行星齿轮里两个转角都相对它算",
+          "default": null
+        }
+      },
+      "required": [
+        "kind",
+        "joint1",
+        "ratio"
+      ],
+      "additionalProperties": false
+    },
+    "multibody.joint.Relation.Kind": {
+      "enum": [
+        "gear",
+        "rack",
+        "screw",
+        "linear"
+      ]
+    },
+    "assembly.DriverDoc": {
+      "type": "object",
+      "properties": {
+        "joint": {
+          "type": "string",
+          "description": "驱动哪个关节"
+        },
+        "coordinate": {
+          "$ref": "#/$defs/assembly.DriverDoc__enum_2fc2747b",
+          "description": "转角还是位移",
+          "default": "angle"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "起点（相对装配好的位置）",
+          "default": 0
+        },
+        "rate": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "速度（度/秒 或 mm/秒）",
+          "default": 0
+        },
+        "amplitude": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "正弦摆动的幅度",
+          "default": 0
+        },
+        "frequency": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "摆动的频率（Hz）",
+          "default": 0
+        },
+        "phase": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "摆动的相位（弧度）",
+          "default": 0
+        },
+        "ease_in": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "开头多少秒里渐入：起点不变，速度、加速度从 0 开始（不渐入时一开始就带着速度动）",
+          "default": 0
+        }
+      },
+      "required": [
+        "joint"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.DriverDoc__enum_2fc2747b": {
+      "enum": [
+        "angle",
+        "displacement"
+      ]
+    },
+    "assembly.ActuatorDoc": {
+      "type": "object",
+      "properties": {
+        "joint": {
+          "type": "string",
+          "description": "作用在哪个关节"
+        },
+        "coordinate": {
+          "$ref": "#/$defs/assembly.ActuatorDoc__enum_2fc2747b",
+          "description": "转角还是位移",
+          "default": "angle"
+        },
+        "stiffness": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "弹簧刚度（N·m/rad 或 N/mm）",
+          "default": 0
+        },
+        "damping": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "阻尼（N·m·s/rad 或 N·s/mm）",
+          "default": 0
+        },
+        "rest": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "弹簧的自由位置（度或 mm）",
+          "default": 0
+        },
+        "force": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "恒定的力矩 / 力（N·m 或 N）",
+          "default": 0
+        },
+        "target": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "PD 跟踪的目标（度或 mm）",
+          "default": 0
+        },
+        "target_rate": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "目标的速度",
+          "default": 0
+        },
+        "target_amplitude": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "目标正弦摆动的幅度",
+          "default": 0
+        },
+        "target_frequency": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "目标摆动的频率（Hz）",
+          "default": 0
+        },
+        "kp": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "PD 的比例增益（同刚度的单位）",
+          "default": 0
+        },
+        "kd": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "PD 的微分增益（同阻尼的单位）；kp = 0、只给 kd 和目标速度就是电机的速度控制（力 = kd × (目标速度 - 速度)，配最大出力）",
+          "default": 0
+        },
+        "max_effort": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "最大出力（N·m 或 N，0 是不限）",
+          "default": 0
+        },
+        "lower": {
+          "anyOf": [
+            {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "下限位（度或 mm）",
+          "default": null
+        },
+        "upper": {
+          "anyOf": [
+            {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "上限位（度或 mm）",
+          "default": null
+        }
+      },
+      "required": [
+        "joint"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.ActuatorDoc__enum_2fc2747b": {
+      "enum": [
+        "angle",
+        "displacement"
+      ]
+    },
+    "assembly.TargetDoc": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "哪个零件"
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "零件上的点（体坐标 mm）",
+          "default": [0, 0, 0]
+        },
+        "kind": {
+          "$ref": "#/$defs/assembly.TargetDoc__enum_968f2d80",
+          "description": "point 只管位置，pose 连朝向一起",
+          "default": "point"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "description": "关键帧 [t, x, y, z]（秒、世界坐标 mm）",
+          "default": []
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.TargetDoc__enum_968f2d80": {
+      "enum": [
+        "point",
+        "pose"
+      ]
+    },
+    "assembly.GaitDoc": {
+      "type": "object",
+      "properties": {
+        "pelvis": {
+          "type": "string",
+          "description": "骨盆的零件"
+        },
+        "pelvis_point": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "骨盆上被拉着走的点（体坐标 mm）",
+          "default": [0, 0, 0]
+        },
+        "feet": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly.GaitDoc.FootDoc"
+          },
+          "description": "各只脚",
+          "default": []
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "前进方向",
+          "default": [1, 0, 0]
+        },
+        "step_length": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "一步的长度（mm）",
+          "default": 100
+        },
+        "step_height": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "抬脚高度（mm）",
+          "default": 30
+        },
+        "period": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "周期（s）",
+          "default": 1.2
+        },
+        "duty": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "着地占周期的比例",
+          "default": 0.6
+        },
+        "cycles": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^=",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "走几个周期（之后收势半个周期）",
+          "default": 2
+        },
+        "lead_in": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "开始前站多久（s）：重心先移到第一步的支撑脚上",
+          "default": 0
+        }
+      },
+      "required": [
+        "pelvis"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.GaitDoc.FootDoc": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "脚的零件"
+        },
+        "sole": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "脚底的点（体坐标 mm）",
+          "default": [0, 0, 0]
+        },
+        "phase": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "摆动开始的时刻（周期的比例）",
+          "default": 0
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "additionalProperties": false
+    },
+    "assembly.Study": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/assembly.Study__enum_3c6a6b53",
+          "description": "kinematic（每个时刻解位置）或 dynamic（重力 + 驱动，积分）",
+          "default": "kinematic"
+        },
+        "duration": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "时长（s）",
+          "default": 2
+        },
+        "step": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "记录间隔（s）",
+          "default": 0.01
+        },
+        "gravity": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "pattern": "^="
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "重力（mm/s²）",
+          "default": [0, 0, -9810]
+        },
+        "ground": {
+          "anyOf": [
+            {
+              "type": [
+                "number",
+                "string"
+              ],
+              "pattern": "^="
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "地面的高度（mm）：零件的接触球落在上面，动力学算例用",
+          "default": null
+        },
+        "servo_kp": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "动力学步行 / 目标跟踪时关节伺服的刚度（N·m/rad）",
+          "default": 5000
+        },
+        "servo_kd": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "关节伺服的阻尼（N·m·s/rad）",
+          "default": 100
+        },
+        "servo_feedforward": {
+          "type": "boolean",
+          "default": true
+        },
+        "ankle_kp": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0.002
+        },
+        "ankle_kd": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "default": 0.0005
+        }
+      },
+      "additionalProperties": false
+    },
+    "assembly.Study__enum_3c6a6b53": {
+      "enum": [
+        "kinematic",
+        "dynamic"
+      ]
+    }
+  }
+}

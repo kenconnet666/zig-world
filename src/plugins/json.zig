@@ -208,7 +208,8 @@ fn pointer(root: *const Value, ref: []const u8) ?*const Value {
 /// 一个 schema 自己和它 anyOf / oneOf / allOf 里的各个分支（都跟过 $ref）
 const Variants = struct {
     root: *const Value,
-    stack: [16]*const Value = undefined,
+    /// 联合类型的分支数（机械文档的形状有 17 种）加上嵌套的几层；原来 16 格，满了就悄悄丢掉分支（box 对不上：实际碰到）
+    stack: [128]*const Value = undefined,
     len: usize = 0,
 
     fn init(root: *const Value, s: *const Value) Variants {
@@ -327,15 +328,19 @@ fn typeAllows(t: *const Value, v: *const Value) bool {
     };
 }
 
-/// 有分支接受这个值吗（只看 type 和 enum）；接受的第一个分支
+/// 有分支接受这个值吗（看 type、enum、const）；接受的分支里挑最合的：对象值优先选必填的键都在、
+/// 没有不认识的键的分支（联合类型写成好几个只有一个键的对象分支，`{ "box": … }` 要对上 box 那支，不是第一支）
 fn acceptingVariant(root: *const Value, s: *const Value, v: *const Value) ?*const Value {
     var it: Variants = .init(root, s);
     var saw_constraint = false;
     var fallback: ?*const Value = null;
+    var best: ?*const Value = null;
+    var best_fit: u2 = 0;
     while (it.next()) |variant| {
         const t = variant.get("type");
         const e = variant.get("enum");
-        if (t == null and e == null) {
+        const c = variant.get("const");
+        if (t == null and e == null and c == null) {
             if (fallback == null) fallback = variant;
             continue;
         }
@@ -347,9 +352,31 @@ fn acceptingVariant(root: *const Value, s: *const Value, v: *const Value) ?*cons
             } else false;
             if (!hit) continue;
         };
-        return variant;
+        if (c) |cc| if (!sameValue(cc, v)) continue;
+        const fit = objectFit(root, variant, v);
+        if (best == null or fit > best_fit) {
+            best = variant;
+            best_fit = fit;
+        }
+        if (fit == 3) break;
     }
+    if (best) |b| return b;
     return if (saw_constraint) null else fallback orelse deref(root, s);
+}
+
+/// 对象值和分支合得多好：1 = 必填的键都在，2 = 没有不认识的键，3 = 都满足（不是对象时算 3）
+fn objectFit(root: *const Value, variant: *const Value, v: *const Value) u2 {
+    if (v.data != .object) return 3;
+    var fit: u2 = 0;
+    const has_required = if (variant.get("required")) |req| (if (req.data == .array) for (req.data.array) |r| {
+        if (r.data == .string and v.get(r.data.string) == null) break false;
+    } else true else true) else true;
+    if (has_required) fit += 1;
+    const known = !closed(root, variant) or for (v.data.object) |m| {
+        if (propSchema(root, variant, m.key) == null and !std.mem.eql(u8, m.key, "$schema")) break false;
+    } else true;
+    if (known) fit += 2;
+    return fit;
 }
 
 fn sameValue(a: *const Value, b: *const Value) bool {
@@ -595,4 +622,51 @@ test "JSON 语言服务：按 schema 报不认识的键、类型不对、不在�
     // 语法错误：报在出错的位置
     const bad = svc.diagnostics(doc_path, "{ \"a\": }");
     try testing.expectEqual(@as(usize, 1), bad.len);
+}
+
+test "JSON 语言服务：机械文档的示例按生成的 docs/mech.schema.json 校验没有问题；写错的键、数字位置写了不是表达式的字符串会报" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var svc: Service = .{ .gpa = gpa };
+    defer svc.deinit();
+    var dir = try std.Io.Dir.cwd().openDir(io, "docs/examples/mech", .{ .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    var n: usize = 0;
+    while (try it.next(io)) |e| {
+        if (!std.mem.endsWith(u8, e.name, ".mech")) continue;
+        const path = try std.fmt.allocPrint(gpa, "docs/examples/mech/{s}", .{e.name});
+        defer gpa.free(path);
+        const text = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20));
+        defer gpa.free(text);
+        const diags = svc.diagnostics(path, text);
+        for (diags) |d| std.debug.print("{s}:{d}: {s}\n", .{ path, d.start, d.message });
+        try testing.expect(svc.schema != null);
+        try testing.expectEqual(@as(usize, 0), diags.len);
+        n += 1;
+    }
+    try testing.expect(n >= 5);
+    // 写错的：不认识的键、半径写成普通字符串、类型对的表达式不报
+    const bad =
+        \\{ "$schema": "../../mech.schema.json", "bodies": [ { "shape": { "sphere": { "radius": "=r * 2" } }, "colour": [1, 0, 0] } ] }
+    ;
+    const diags = svc.diagnostics("docs/examples/mech/bad.mech", bad);
+    try testing.expectEqual(@as(usize, 1), diags.len);
+    try testing.expect(std.mem.find(u8, diags[0].message, "colour") != null);
+    // 悬停在 "shape" 上是体的字段说明；体里补全给还没写的键（subtract、fillets……）
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = svc.hover(a, "docs/examples/mech/bad.mech", bad, @intCast(std.mem.find(u8, bad, "\"shape\"").? + 2)).?;
+    try testing.expect(std.mem.startsWith(u8, h.doc, "基本形状"));
+    const t2 =
+        \\{ "$schema": "../../mech.schema.json", "bodies": [ { "shape": { "sphere": { "radius": 2 } },  } ] }
+    ;
+    const spot: u32 = @intCast(std.mem.find(u8, t2, "},  }").? + 3);
+    const keys = svc.complete(a, "docs/examples/mech/t2.mech", t2, spot, spot);
+    var saw_fillets = false;
+    for (keys) |k| if (std.mem.eql(u8, k.label, "fillets")) {
+        saw_fillets = true;
+    };
+    try testing.expect(saw_fillets);
 }

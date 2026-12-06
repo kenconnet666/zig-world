@@ -157,6 +157,9 @@
   - 宿主的渲染服务：应用的 Ctx 有 `render` 字段就给；插件建界面时 `draw` 登记场景并拿到贴图，宿主在二维绘制前画；
     `pick` 拷 ID 图的一个像素、等显卡（点击时才用）。显卡对象归还过（最小化）时 `generation` 变，插件重传网格。
     gpu 为此加了深度 / 拓扑 / 剔除 / 额外整数颜色附件、`Frame.beginRenderingTo`，开了 demote 和 independentBlend。
+  - 文档格式定了用 jsonc（用户 2026-12-06 定，不换 XML / XSD）。JSON Schema 从 `document.Document` 类型生成（`zig build gen-schemas` → `docs/mech.schema.json`，
+    说明取各结构体的 `docs`，数字的位置也接受 "=表达式"）；文件里写 `"$schema": "../../mech.schema.json"`，编辑器里有校验、悬停说明和补全。
+    测试管两件事：提交的 Schema 和类型一致（类型改了忘了重新生成就失败），全部示例按它校验没有诊断（JSON 语言服务的测试）。
   - `plugins/mech`：`.mech` 文档（jsonc，自己定的扩展名；内容和格式见 document.zig，M0 是体 = 基本体 ± 基本体）→ cad 建模和布尔 →
     网格化 → 三维视图（拖动转、Shift 拖平移、滚轮推拉、标准视图、点选面，状态栏显示选中的体 / 面 / 曲面种类）。
     agent 改了文件（replace）自动重建。示例：`docs/examples/mech/base_plate.mech`。

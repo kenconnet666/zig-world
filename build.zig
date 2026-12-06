@@ -175,7 +175,10 @@ pub fn build(b: *std.Build) void {
     // zig：Zig 语言插件（接 ZLS 的编辑器、问题 / 大纲 / 引用视图、改名和格式化、构建、接 CodeLLDB 调试）
     const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // json：JSON / JSONC 的语言服务（按 $schema 校验、悬停、补全），IDE 的通用编辑器用
-    const json_service = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试").module;
+    const json_lib = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试");
+    // 示例文档和生成的 Schema 按仓库根目录的相对路径读（用 docs/mech.schema.json 检查 docs/examples/mech）
+    json_lib.tests.setCwd(b.path("."));
+    const json_service = json_lib.module;
     // physics：三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、navigation（Recast / Detour 移植）、
     // csg（Manifold 移植）、multibody（装配的运动学和动力学）、cad（truck 移植的 B-rep 内核，用户 2026-12-05 定并进来）；
     // 设计见 docs/design/physics/、cad.md、mech.md。导航的回归快照和基准要 RecastDemo 的演示网格；STEP 读入的测试按仓库根目录读 docs/examples/step
@@ -219,7 +222,7 @@ pub fn build(b: *std.Build) void {
     const ide_app_tests = c.testOf(ide_ui);
     c.test_step.dependOn(&ide_app_tests.step);
     b.step("test-ide-app", "只跑 IDE 程序（tools/ide）的测试").dependOn(&ide_app_tests.step);
-    _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{imp("kit", kit)})), "从类型重新生成 docs/ 里的 JSON Schema（主题……）", .{ .cwd_root = true });
+    _ = c.run("gen-schemas", c.exe("gen-schemas", c.module("tools/gen/schemas.zig", &.{ imp("kit", kit), imp("mech", mech_plugin) })), "从类型重新生成 docs/ 里的 JSON Schema（主题、机械文档）", .{ .cwd_root = true });
     _ = c.run("bench-ui", c.exe("bench-ui", c.module("tools/bench/ui_build.zig", &.{ imp("ui", ui), imp("kit", kit), imp("platform", platform), imp("text", text), imp("core", core) })), "界面基准（配 -Doptimize=ReleaseFast；-- --check 按 plan §2 的指标做回归，超了退出码 1）", .{});
     _ = c.run("bench-layout", c.exe("bench-layout", c.module("tools/bench/layout.zig", &.{imp("ui", ui)})), "排版基准（1000 / 1 万个节点冷缓存排一遍；配 -Doptimize=ReleaseFast）", .{});
 
