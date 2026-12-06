@@ -663,6 +663,14 @@ const edge_doc = "棱两侧面的名字（拓扑命名，前面的尺寸变了�
     "重名的加 .1、.2。在视图里点选面，状态栏显示它的名字，如 [\"shape.+z\", \"shape.-x\"]";
 const near_doc = "选棱的点：没写 edge 时取离它最近的棱；写了 edge 且同一对面有好几条棱时取离它最近的那条";
 
+/// 实体里叫 name 的面（掏空的开口面）
+fn faceNamed(m: *const Model, solid: *const topo.Solid, name: []const u8) ?topo.Face {
+    for (solid.shells.items) |sh| for (sh.items) |f| {
+        if (std.mem.eql(u8, cad.model.naming.faceName(m, f), name)) return f;
+    };
+    return null;
+}
+
 /// 按 edge（两侧面的名字）或 near 找棱
 fn findEdge(m: *const Model, solid: *const topo.Solid, edge: ?[2][]const u8, near: ?[3]f64) ?topo.EdgeId {
     if (edge) |e| return cad.model.naming.edgeBetween(m, solid, e[0], e[1], if (near) |p| @as(Vec3, p) else null);
@@ -752,6 +760,15 @@ pub const ShellDoc = struct {
     pub const property = .{ .thickness = .{ .label = "壁厚", .min = 0.001, .unit = " mm" }, .open = .{ .label = "开口", .labels = .{ .top = "顶面", .bottom = "底面", .none = "不开口" } } };
 };
 
+/// 掏空：整个体（含并上、减去、倒圆角、倒角之后的结果）往里偏移壁厚，open 里的面开口（cad.ops.hollow）
+pub const HollowDoc = struct {
+    thickness: f64 = 2,
+    open: []const []const u8 = &.{},
+
+    pub const docs = .{ .thickness = "壁厚（比特征小：偏移以后拓扑不变）", .open = "开口的面的名字（视图里点选面、状态栏显示名字，如 \"shape.+z\"；要是只有一个环的平面），不写就是封闭的空心" };
+    pub const property = .{ .thickness = .{ .label = "壁厚", .min = 0.001, .unit = " mm" } };
+};
+
 pub const Body = struct {
     name: []const u8 = "",
     shape: Shape,
@@ -767,10 +784,12 @@ pub const Body = struct {
     fillets: []const FilletDoc = &.{},
     /// 依次倒的角（在倒圆角之后）
     chamfers: []const ChamferDoc = &.{},
+    /// 掏空（最后做，任意形状）
+    hollow: ?HollowDoc = null,
     /// 显示颜色（sRGB 0～1），不写用默认的钢灰
     color: ?[3]f32 = null,
 
-    pub const docs = .{ .name = "名字", .shape = "基本形状", .shell = "抽壳：壁厚和开口的一面（长方体、圆柱、球、拉伸；在并上、减去之前做）", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .patterns = "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱", .color = "显示颜色（sRGB 0～1）" };
+    pub const docs = .{ .name = "名字", .shape = "基本形状", .shell = "抽壳：壁厚和开口的一面（长方体、圆柱、球、拉伸；在并上、减去之前做）", .subtract = "依次减去的形状（在并上之后做）", .unite = "依次并上的形状（先做）", .patterns = "阵列 / 镜像：把 unite / subtract 里的一个形状按直线 / 圆周复制几份，或对平面镜像一份", .fillets = "依次倒的圆角（在减去之后）：按点选离它最近的棱", .chamfers = "依次倒的角（在倒圆角之后，两个平面之间的直棱）：按点选离它最近的棱", .hollow = "掏空（最后做，任意形状：整个体往里偏移壁厚，open 列出开口的面）；和 shell 的区别：shell 只作用在基本形状上、在并上和减去之前", .color = "显示颜色（sRGB 0～1）" };
 };
 
 /// 参数：名字和值。值可以写数，也可以写引用前面参数的表达式（"=w / 2"）；文档里任何数字的位置都能写 "=表达式"
@@ -973,7 +992,7 @@ const default_color: [3]f32 = .{ 0.62, 0.66, 0.72 };
 pub const Failure = struct {
     body: []const u8 = "",
     /// 基本形状 / 减去 / 并上 / 倒圆角 / 网格化
-    step: enum { shape, shell, subtract, unite, fillet, chamfer, mesh, assembly } = .shape,
+    step: enum { shape, shell, subtract, unite, fillet, chamfer, hollow, mesh, assembly } = .shape,
     /// 减去 / 并上 / 倒圆角的第几个（从 1 数）和它的种类
     index: usize = 0,
     kind: []const u8 = "",
@@ -987,6 +1006,7 @@ pub const Failure = struct {
             .unite => a.print("体「{s}」并上第 {d} 个形状（{s}）时布尔失败：{t}", .{ f.body, f.index, f.kind, err }),
             .fillet => a.print("体「{s}」的第 {d} 个倒圆角失败：{t}", .{ f.body, f.index, err }),
             .chamfer => a.print("体「{s}」的第 {d} 个倒角失败：{t}", .{ f.body, f.index, err }),
+            .hollow => a.print("体「{s}」掏空失败（{s}）：{t}", .{ f.body, f.kind, err }),
             .mesh => a.print("体「{s}」网格化失败：{t}", .{ f.body, err }),
             .assembly => a.print("装配的算例出错：{t}", .{err}),
         } catch "建模失败";
@@ -1041,6 +1061,21 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
             solid.deinit(gpa);
             solid = next;
             try cad.model.naming.nameFaces(m, &solid, std.fmt.bufPrint(&name_buf, "chamfer.{d}", .{i - 1}) catch unreachable, .new_faces);
+        }
+        if (body.hollow) |h| {
+            fail.* = .{ .body = body.name, .step = .hollow, .kind = if (h.open.len > 0) "开口的面是只有一个环的平面，壁厚比特征小" else "壁厚比特征小" };
+            var open: std.ArrayList(topo.Face) = .empty;
+            defer open.deinit(gpa);
+            for (h.open) |name| {
+                const f = faceNamed(m, &solid, name) orelse {
+                    fail.kind = name;
+                    return error.FaceNotFound;
+                };
+                try open.append(gpa, f);
+            }
+            const next = try cad.ops.hollow.hollow(m, &solid, h.thickness, open.items);
+            solid.deinit(gpa);
+            solid = next;
         }
         try out.bodies.append(gpa, .{ .name = body.name, .color = body.color orelse default_color, .solid = solid });
         fail.step = .mesh;
@@ -1617,6 +1652,32 @@ test "机械文档：扫掠——圆截面沿「直线 + 圆弧 + 直线」和�
     }
 }
 
+test "机械文档：示例 enclosure——四条竖棱 R6 的盒子掘空开顶面，体积对得上，内腔的面叫 hollow.*；开口面的名字写错报 FaceNotFound" {
+    // 名字里的「掘空」见 cad.ops.hollow
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var built = try buildExample(gpa, a, "enclosure");
+    defer built.deinit();
+    const b = &built.bodies.items[0];
+    const corner = 1 - std.math.pi / 4.0;
+    const outer = 80.0 * 50 * 30 - 4 * corner * 36 * 30;
+    const inner = 76.0 * 46 * 28 - 4 * corner * 16 * 28;
+    const vol = (try cad.mesh.tessellate.solidVolume(&built.model, &b.solid, 0.01)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel(outer - inner, vol, 3e-3);
+    var saw_inner_bottom = false;
+    for (b.faces.items, 0..) |_, fi| {
+        if (std.mem.eql(u8, faceName(&built, 0, fi), "hollow.shape.-z")) saw_inner_bottom = true;
+    }
+    try testing.expect(saw_inner_bottom);
+    // 开口面写错
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "docs/examples/mech/enclosure.mech", a, .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(a, try std.mem.replaceOwned(u8, a, text, "\"open\": [\"shape.+z\"]", "\"open\": [\"shape.+w\"]"), &diag);
+    try testing.expectError(error.FaceNotFound, build(gpa, &doc));
+}
+
 test "机械文档：视口里点棱（pickEdge）取到棱两侧面的名字，太远的不算" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -1804,7 +1865,7 @@ test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BR
     const io = testing.io;
     const cwd = std.Io.Dir.cwd();
     cwd.createDirPath(io, ".zig-cache/step") catch {};
-    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "planetary", "four_bar", "mecha_anvil", "mecha_falcon", "pipe" }) |name| {
+    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "planetary", "four_bar", "mecha_anvil", "mecha_falcon", "pipe", "enclosure" }) |name| {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         const a = arena.allocator();

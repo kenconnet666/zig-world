@@ -993,8 +993,20 @@
           "items": {
             "$ref": "#/$defs/document.ChamferDoc"
           },
-          "description": "依次倒的角（最后做，两个平面之间的直棱）：按点选离它最近的棱",
+          "description": "依次倒的角（在倒圆角之后，两个平面之间的直棱）：按点选离它最近的棱",
           "default": []
+        },
+        "hollow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/document.HollowDoc"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "掏空（最后做，任意形状：整个体往里偏移壁厚，open 列出开口的面）；和 shell 的区别：shell 只作用在基本形状上、在并上和减去之前",
+          "default": null
         },
         "color": {
           "anyOf": [
@@ -2404,6 +2416,29 @@
       "required": [
         "distance"
       ],
+      "additionalProperties": false
+    },
+    "document.HollowDoc": {
+      "type": "object",
+      "properties": {
+        "thickness": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^=",
+          "description": "壁厚（比特征小：偏移以后拓扑不变）",
+          "default": 2
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "开口的面的名字（视图里点选面、状态栏显示名字，如 \"shape.+z\"；要是只有一个环的平面），不写就是封闭的空心",
+          "default": []
+        }
+      },
       "additionalProperties": false
     },
     "assembly.Assembly": {

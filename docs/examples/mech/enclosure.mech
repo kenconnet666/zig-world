@@ -1,0 +1,22 @@
+{
+  "$schema": "../../mech.schema.json",
+  // 掏空的示例：四条竖棱倒 R6 的盒子，整个掏空、顶面开口，壁厚 2（内腔的圆角跟着是 R4）。
+  // 掏空最后做，作用在倒完圆角的整个体上；开口面按名字写（视图里点选面，状态栏显示名字），也能用工具栏的「开口」点。
+  "units": "mm",
+  "tessellation": 0.1,
+  "parameters": [ { "name": "壁厚", "value": 2 }, { "name": "圆角", "value": 6 } ],
+  "bodies": [
+    {
+      "name": "外壳",
+      "shape": { "box": { "min": [0, 0, 0], "max": [80, 50, 30] } },
+      "fillets": [
+        { "edge": ["shape.+x", "shape.+y"], "radius": "=圆角" },
+        { "edge": ["shape.+x", "shape.-y"], "radius": "=圆角" },
+        { "edge": ["shape.-x", "shape.+y"], "radius": "=圆角" },
+        { "edge": ["shape.-x", "shape.-y"], "radius": "=圆角" }
+      ],
+      "hollow": { "thickness": "=壁厚", "open": ["shape.+z"] },
+      "color": [0.32, 0.36, 0.42]
+    }
+  ]
+}

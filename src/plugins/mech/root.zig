@@ -554,6 +554,24 @@ fn edgeClick(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.Point
     const hit = svc.pick(view_id, @intFromFloat(at[0]), @intFromFloat(at[1])) orelse return null;
     if (hit.id == 0 or hit.id - 1 >= parsed.bodies.len) return null;
     const bi = hit.id - 1;
+    if (tool == .open_face) {
+        // 开口：点到的面的名字加进 / 移出掏空的开口面（点到内腔的面按它对应的外面算；口沿面继承开口面的名字，再点就封上）
+        if (bi >= built.bodies.items.len or hit.tag >= built.bodies.items[bi].faces.items.len) return null;
+        const raw = document.faceName(built, bi, hit.tag);
+        const prefix = @import("physics").cad.ops.hollow.name_prefix;
+        const fname = if (std.mem.startsWith(u8, raw, prefix)) raw[prefix.len..] else raw;
+        if (fname.len == 0) return null;
+        var body = parsed.bodies[bi];
+        var h = body.hollow orelse document.HollowDoc{};
+        const arena = g.core.arena();
+        const at_i = for (h.open, 0..) |x, j| {
+            if (std.mem.eql(u8, x, fname)) break j;
+        } else null;
+        h.open = if (at_i) |j| std.mem.concat(arena, []const u8, &.{ h.open[0..j], h.open[j + 1 ..] }) catch return null else std.mem.concat(arena, []const u8, &.{ h.open, &.{arena.dupe(u8, fname) catch return null} }) catch return null;
+        body.hollow = h;
+        d.panels.selection = .{ .body = bi };
+        return .{ .set_body = .{ .index = bi, .body = body } };
+    }
     const p: [3]f64 = .{ hit.point[0], hit.point[1], hit.point[2] };
     // 点处一个像素的世界长度：worldPerPixel 是目标点处的，按到眼睛的距离换算
     const eye = d.view.camera.eye();
@@ -566,6 +584,7 @@ fn edgeClick(self: *State, g: *kit.Gui, d: *Doc, view_id: u64, ptr: view3d.Point
     switch (tool) {
         .fillet => body.fillets = std.mem.concat(arena, document.FilletDoc, &.{ body.fillets, &.{.{ .edge = e.edge, .near = e.near, .radius = size }} }) catch return null,
         .chamfer => body.chamfers = std.mem.concat(arena, document.ChamferDoc, &.{ body.chamfers, &.{.{ .edge = e.edge, .near = e.near, .distance = size }} }) catch return null,
+        .open_face => unreachable,
     }
     d.panels.selection = .{ .body = bi };
     return .{ .set_body = .{ .index = bi, .body = body } };

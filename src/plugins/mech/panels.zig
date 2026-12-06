@@ -15,8 +15,8 @@ const ap = @import("assembly_panel.zig");
 
 pub const Selection = union(enum) { none, parameters, sketch: usize, body: usize, assembly: ap.Item };
 
-/// 视口里点棱的工具：倒圆角 / 倒角（开着时点视口不选面，点在棱附近就给这条棱加一个）
-pub const EdgeTool = enum { fillet, chamfer };
+/// 视口里点选的工具（开着时点视口不选面）：倒圆角 / 倒角点棱，开口点面（加进 / 移出掏空的开口面）
+pub const EdgeTool = enum { fillet, chamfer, open_face };
 
 /// 一个打开的文档的面板状态
 pub const Panels = struct {
@@ -163,6 +163,7 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
     for ([_]Et{
         .{ "倒圆角", .fillet, &kit.lucide.square_round_corner, "开着时在视口里点一条棱就给它倒圆角（半径在旁边改），再点一次按钮关掉" },
         .{ "倒角", .chamfer, &kit.lucide.triangle_right, "开着时在视口里点一条两个平面之间的直棱就给它倒角" },
+        .{ "开口", .open_face, &kit.lucide.square_dashed, "开着时在视口里点一个平面：把体掏空（壁厚在右栏改）、这个面开口；再点一次同一个面就封上" },
     }) |t| {
         var o = sm;
         o.icon = t[2];
@@ -172,9 +173,9 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         g.tooltip(r, t[3], .{});
         if (r.clicked) p.edge_tool = if (on) null else t[1];
     }
-    if (p.edge_tool) |t| {
+    if (p.edge_tool) |t| if (t != .open_face) {
         _ = g.numberField(if (t == .fillet) "圆角半径" else "倒角距离", &p.edge_size, .{ .size = .sm, .step = 0.5, .min = 0.01, .unit = " mm", .raw = .{ .width_px = 120 } });
-    }
+    };
     // 标准件：按标准参数造（cad.parts），放进一个菜单
     {
         var o = sm;
@@ -509,6 +510,34 @@ fn bodyProps(g: *kit.Gui, in: Input, i: usize) ?edit.Op {
     }
     body.fillets = fil;
     body.chamfers = cha;
+    // 掏空（任意形状，最后做）：开关、壁厚、开口面（工具栏「开口」在视口里点面加减）
+    {
+        g.separator(.{});
+        var on = body.hollow != null;
+        if (g.switch_("掏空", &on, .{}).changed) {
+            body.hollow = if (on) .{} else null;
+            changed = true;
+        }
+        if (body.hollow) |*h| {
+            if (g.numberField("掏空的壁厚", &h.thickness, .{ .size = .sm, .step = 0.5, .min = 0.01, .unit = " mm" }).changed) changed = true;
+            var gone: ?usize = null;
+            for (h.open, 0..) |name, j| {
+                const row = g.key(g.fmt("开口{d}", .{j})).flex(.{ .layout = .{ .direction = .row, .align_items = .center, .gap = .xs } });
+                defer row.end();
+                {
+                    const t = g.flex(.{ .layout = .{ .grow = .on, .min_width = .none, .overflow = .clip } });
+                    defer t.end();
+                    _ = g.text(g.fmt("开口 · {s}", .{name}), .{ .size = .sm, .truncate = true });
+                }
+                if (g.iconButton(g.fmt("封上 {s}", .{name}), &kit.lucide.trash, .{ .variant = .ghost, .size = .xs }).clicked) gone = j;
+            }
+            if (h.open.len == 0) _ = g.text("封闭的空心；工具栏「开口」在视口里点面开口", .{ .size = .sm, .tone = .muted });
+            if (gone) |j| {
+                h.open = std.mem.concat(a, []const u8, &.{ h.open[0..j], h.open[j + 1 ..] }) catch return null;
+                changed = true;
+            }
+        }
+    }
     if (cut) |c| {
         if (c.chamfer) body.chamfers = std.mem.concat(a, document.ChamferDoc, &.{ cha[0..c.j], cha[c.j + 1 ..] }) catch return null else body.fillets = std.mem.concat(a, document.FilletDoc, &.{ fil[0..c.j], fil[c.j + 1 ..] }) catch return null;
         changed = true;
