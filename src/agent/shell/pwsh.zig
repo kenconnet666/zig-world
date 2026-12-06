@@ -244,7 +244,22 @@ const Session = struct {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         _ = try s.runLine(arena.allocator(), init, .{ .limit_ms = 30_000 });
+        if (try zigPathLine(arena.allocator(), sio, root)) |line| _ = try s.runLine(arena.allocator(), line, .{ .limit_ms = 30_000 });
         return s;
+    }
+
+    /// Zig 项目：把项目要的 zig（build.zig.zon 的版本，和 check 找的同一个）所在目录放到 PATH 最前面。
+    /// 客户端起 mat 时的环境里常常没有 zig（实际碰到：重开 Claude 后 `zig build` 报不认识 zig），命令里直接写 zig 就能跑
+    fn zigPathLine(a: Allocator, io_: std.Io, root: []const u8) !?[]const u8 {
+        const locate = @import("devtools").toolchain.locate;
+        if (locate.projectRoot(a, io_, root) == null) return null;
+        const exe = locate.zigExe(a, io_, root) catch |e| switch (e) {
+            error.ZigNotFound => return null,
+            else => |x| return x,
+        };
+        const dir = std.Io.Dir.path.dirname(exe) orelse return null;
+        const quoted = try std.mem.replaceOwned(u8, a, dir, "'", "''");
+        return try std.fmt.allocPrint(a, "$env:PATH = '{s};' + $env:PATH", .{quoted});
     }
 
     fn readLoop(s: *Session, file: std.Io.File, is_err: bool) void {
@@ -528,6 +543,21 @@ test "pwsh：同类的重复行折叠成首行、说明、末行；短的、报�
     try testing.expectEqualStrings("100%", terminalLine("5%\r50%\r100%\r"));
     try testing.expect(curlyQuoteNote("git commit -m '“今天”'").len > 0);
     try testing.expectEqualStrings("", curlyQuoteNote("$m = @'\n“今天”\n'@\ngit commit -m $m"));
+}
+
+test "pwsh：Zig 项目的会话把项目要的 zig 放到 PATH 最前面（这台机器没装 zig 时跳过）" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io_, ".", a);
+    try tmp.dir.writeFile(io_, .{ .sub_path = "build.zig", .data = "" });
+    try tmp.dir.writeFile(io_, .{ .sub_path = "build.zig.zon", .data = ".{ .name = .x, .version = \"0.0.0\", .minimum_zig_version = \"0.17.1\", .paths = .{\"\"} }\n" });
+    const line = try Session.zigPathLine(a, io_, root) orelse return error.SkipZigTest;
+    try testing.expect(std.mem.startsWith(u8, line, "$env:PATH = '"));
+    try testing.expect(std.mem.endsWith(u8, line, ";' + $env:PATH"));
 }
 
 test "pwsh：会话里跑命令、cd 和变量留着、退出码、错误算失败（没有 PowerShell 时跳过）" {
