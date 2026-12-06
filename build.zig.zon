@@ -3,8 +3,9 @@
     .version = "0.0.0",
     // 由 zig init 生成，之后不要改（包的身份）
     .fingerprint = 0x3bcc8629a0fdcd7, // Changing this has security and trust implications.
-    // 用户定（2026-11-30）：锁定 Zig 0.17.1
-    .minimum_zig_version = "0.17.1",
+    // 用户定（2026-11-30）：锁定 Zig 0.17.1；用户定（2026-12-06）：用我们 fork 的 0.17.1（C:\code\zig-fork-for-quarry 的 zw-0.17，
+    // 装在 %LOCALAPPDATA%\zig\0.17.1+zw.1，见 docs/environment.md）。「+zw.1」是构建元数据、不参与版本比较，官方 0.17.1 也认这个项目
+    .minimum_zig_version = "0.17.1+zw.1",
     // 第三方代码克隆进 third_party/，不走包管理器下载（docs/third-party.md）
     .dependencies = .{},
     .paths = .{
