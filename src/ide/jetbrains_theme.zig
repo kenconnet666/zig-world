@@ -8,12 +8,13 @@
 //!   组件键两种都有。值是 `#RRGGBB[AA]` 或变量名（带不带 $），变量可以再指向变量。都没写的令牌留底子（dark → 暗色主题）的值。
 //! - 配色方案按 IDEA 的 DEFAULT_* 属性对 code_* 令牌（每个一串候选，属性没写前景色时顺着 baseAttributes 找）；
 //!   parent_scheme（Darcula / Default）不在包里，没写的留底子的值。字重 / 斜体（FONT_TYPE）暂不支持：分段只带颜色。
-//! - XML 只有 <scheme> 里 colors / attributes 两层 option，自己写了个只认标签和属性的小读取器（不认实体、CDATA，用不到）。
+//! - XML 只有 <scheme> 里 colors / attributes 两层 option，用 core.xml（只认标签和属性）读。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const kit = @import("kit");
 const catalog = @import("rider_themes");
+const xmlr = @import("core").xml;
 
 /// 主题文件里有重复的键（同 IDEA 的读法取后一个）
 const json_options: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .duplicate_field_behavior = .use_last };
@@ -209,14 +210,14 @@ const Scheme = struct {
 
 /// <scheme name="…"> 的名字（找 editorScheme 用，不整篇解析）
 fn schemeName(xml: []const u8) []const u8 {
-    var x: Xml = .{ .s = xml };
-    while (x.next()) |t| if (!t.close and std.mem.eql(u8, t.name, "scheme")) return Xml.attr(t.attrs, "name") orelse "";
+    var x: xmlr.Reader = .{ .s = xml };
+    while (x.next()) |t| if (!t.close and std.mem.eql(u8, t.name, "scheme")) return xmlr.attr(t.attrs, "name") orelse "";
     return "";
 }
 
 fn parseScheme(a: Allocator, xml: []const u8) !Scheme {
     var s: Scheme = .{};
-    var x: Xml = .{ .s = xml };
+    var x: xmlr.Reader = .{ .s = xml };
     var stack: [8][]const u8 = undefined;
     var depth: usize = 0;
     var current: ?[]const u8 = null;
@@ -226,13 +227,13 @@ fn parseScheme(a: Allocator, xml: []const u8) !Scheme {
             continue;
         }
         if (std.mem.eql(u8, t.name, "option")) {
-            const name = Xml.attr(t.attrs, "name") orelse "";
-            const value = Xml.attr(t.attrs, "value");
+            const name = xmlr.attr(t.attrs, "name") orelse "";
+            const value = xmlr.attr(t.attrs, "value");
             if (depth == 2 and std.mem.eql(u8, stack[1], "colors")) {
                 if (value) |v| if (hex(v)) |c| try s.colors.put(a, name, c);
             } else if (depth == 2 and std.mem.eql(u8, stack[1], "attributes")) {
                 current = name;
-                try s.attrs.put(a, name, .{ .base = Xml.attr(t.attrs, "baseAttributes") });
+                try s.attrs.put(a, name, .{ .base = xmlr.attr(t.attrs, "baseAttributes") });
             } else if (depth == 4 and std.mem.eql(u8, stack[3], "value")) if (current) |cur| if (s.attrs.getPtr(cur)) |at| if (value) |v| {
                 if (std.mem.eql(u8, name, "FOREGROUND")) at.fg = hex(v);
                 if (std.mem.eql(u8, name, "BACKGROUND")) at.bg = hex(v);
@@ -259,65 +260,6 @@ fn applyScheme(a: Allocator, palette: *ui.Palette, xml: []const u8) !void {
     for (color_rules) |r| if (s.colors.get(r[1])) |c| palette.set(r[0], c);
     for (background_rules) |r| if (s.attrs.get(r[1])) |at| if (at.bg) |c| palette.set(r[0], c);
 }
-
-/// 只认标签和属性的 XML 读取：一个个吐出开标签、闭标签（注释、<?xml?> 跳过；属性值里可以有 >）
-const Xml = struct {
-    s: []const u8,
-    i: usize = 0,
-
-    const Tag = struct { name: []const u8, attrs: []const u8, close: bool, self_close: bool };
-
-    fn next(x: *Xml) ?Tag {
-        while (true) {
-            const lt = std.mem.findScalarPos(u8, x.s, x.i, '<') orelse return null;
-            const rest = x.s[lt..];
-            if (std.mem.startsWith(u8, rest, "<!--")) {
-                x.i = (std.mem.findPos(u8, x.s, lt, "-->") orelse return null) + 3;
-                continue;
-            }
-            if (std.mem.startsWith(u8, rest, "<?") or std.mem.startsWith(u8, rest, "<!")) {
-                x.i = (std.mem.findScalarPos(u8, x.s, lt, '>') orelse return null) + 1;
-                continue;
-            }
-            // 找配对的 >（跳过引号里的）
-            var j = lt + 1;
-            var quote: u8 = 0;
-            while (j < x.s.len) : (j += 1) {
-                const c = x.s[j];
-                if (quote != 0) {
-                    if (c == quote) quote = 0;
-                } else if (c == '"' or c == '\'') quote = c else if (c == '>') break;
-            }
-            if (j >= x.s.len) return null;
-            x.i = j + 1;
-            var body = x.s[lt + 1 .. j];
-            const close = body.len > 0 and body[0] == '/';
-            if (close) body = body[1..];
-            const self_close = body.len > 0 and body[body.len - 1] == '/';
-            if (self_close) body = body[0 .. body.len - 1];
-            const name_end = std.mem.findAny(u8, body, " \t\r\n") orelse body.len;
-            return .{ .name = body[0..name_end], .attrs = body[name_end..], .close = close, .self_close = self_close };
-        }
-    }
-
-    /// 属性值（不解实体，配色方案里用不到）
-    fn attr(attrs: []const u8, key: []const u8) ?[]const u8 {
-        var i: usize = 0;
-        while (i < attrs.len) {
-            while (i < attrs.len and std.ascii.isWhitespace(attrs[i])) i += 1;
-            const eq = std.mem.findScalarPos(u8, attrs, i, '=') orelse return null;
-            const name = std.mem.trim(u8, attrs[i..eq], " \t\r\n");
-            var q = eq + 1;
-            while (q < attrs.len and std.ascii.isWhitespace(attrs[q])) q += 1;
-            if (q >= attrs.len) return null;
-            const quote = attrs[q];
-            const end = std.mem.findScalarPos(u8, attrs, q + 1, quote) orelse return null;
-            if (std.mem.eql(u8, name, key)) return attrs[q + 1 .. end];
-            i = end + 1;
-        }
-        return null;
-    }
-};
 
 // ───────────── 测试 ─────────────
 

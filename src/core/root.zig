@@ -25,6 +25,7 @@ pub const typed = @import("data/typed.zig");
 pub const expr = @import("data/expr.zig");
 /// 最小的 PNG 编码（截图、调试输出）
 pub const png = @import("data/png.zig");
+pub const xml = @import("data/xml.zig");
 
 const migration = @import("data/migrate.zig");
 pub const migrate = migration.migrate;
@@ -51,6 +52,7 @@ test {
     _ = typed;
     _ = expr;
     _ = png;
+    _ = xml;
     _ = migration;
     _ = math;
     _ = kernel;
