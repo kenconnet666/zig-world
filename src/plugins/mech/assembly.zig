@@ -270,8 +270,10 @@ pub const Load = mb.inverse.Load;
 /// 两个零件第一次碰上（网格有交线）的时刻
 pub const Clash = struct { a: usize, b: usize, t: f64 };
 
-/// 一个关节整段算例里载荷的峰值：力的大小、沿轴的力矩（电机）、力矩的大小（弯矩一起）
-pub const Peak = struct { force: f64 = 0, axial: f64 = 0, moment: f64 = 0 };
+/// 一个关节整段算例里载荷的峰值：力的大小、沿轴的力矩（电机）、力矩的大小（弯矩一起），
+/// 沿轴的力（thrust，滑动关节的液压缸 / 直线电机看它），和选型要的：峰值速度（转动类 rad/s、滑动 m/s、球铰 / 万向节是相对角速度的大小）、峰值功率（W）、
+/// 均方根（转动类是沿轴力矩 N·m、滑动是沿轴力 N、其余是力矩的大小；电机的额定力矩看它）
+pub const Peak = struct { force: f64 = 0, axial: f64 = 0, moment: f64 = 0, thrust: f64 = 0, speed: f64 = 0, power: f64 = 0, rms: f64 = 0 };
 
 pub const Result = struct {
     arena: std.heap.ArenaAllocator,
@@ -735,11 +737,29 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
         }
         // mm、kg、s 换成 N、N·m
         const doc_loads = try a.alloc(Load, nj);
-        for (doc_loads, loads[joint_base..], peaks) |*o, l, *pk| {
+        for (doc_loads, loads[joint_base..], peaks, s.joints.items[joint_base..]) |*o, l, *pk, jt| {
             o.* = .{ .force = @as(Vec3, l.force) / pose.splat(1e3), .moment = @as(Vec3, l.moment) / pose.splat(1e6), .axial_force = l.axial_force / 1e3 };
             pk.force = @max(pk.force, o.forceMagnitude());
             pk.axial = @max(pk.axial, @abs(o.axial()));
             pk.moment = @max(pk.moment, o.momentMagnitude());
+            pk.thrust = @max(pk.thrust, @abs(o.axial_force));
+            // 关节的相对速度（a 侧坐标系的 z 轴上）和功率
+            const bb = &s.bodies.items[jt.b];
+            const ba: ?*const mb.Body = if (jt.a) |ai| &s.bodies.items[ai] else null;
+            const qa = if (ba) |x| x.q else pose.identity;
+            const fa = pose.mul(qa, jt.frame_a.rotation);
+            const z = pose.rotate(fa, .{ 0, 0, 1 });
+            const pt = bb.p + pose.rotate(bb.q, jt.frame_b.origin);
+            const vb = bb.v + pose.cross(bb.w, pt - bb.p);
+            const va: Vec3 = if (ba) |x| x.v + pose.cross(x.w, pt - x.p) else .{ 0, 0, 0 };
+            const wrel = bb.w - (if (ba) |x| x.w else Vec3{ 0, 0, 0 });
+            const v_axial = pose.dot(vb - va, z) / 1e3; // m/s
+            const w_axial = pose.dot(wrel, z);
+            const power = @abs(o.axial_force * v_axial + pose.dot(o.moment, pose.rotate(pose.conj(fa), wrel)));
+            const speed, const level = if (jt.kind.hasAngle()) .{ @abs(w_axial), o.axial() } else if (jt.kind == .slider) .{ @abs(v_axial), o.axial_force } else .{ pose.len(wrel), o.momentMagnitude() };
+            pk.speed = @max(pk.speed, speed);
+            pk.power = @max(pk.power, power);
+            pk.rms += level * level; // 先累加平方，最后除帧数开方
         }
         fr.loads = doc_loads;
         // 运动学算例没有积分出的驱动力：用逆动力学的沿轴力矩 / 力填上（原来时间轴上全是 0，M7 看机甲时发现）
@@ -752,6 +772,7 @@ fn jointReport(gpa: Allocator, a: Allocator, s: *mb.System, infos: []const PartI
             fr.efforts = eff;
         }
     }
+    for (peaks) |*pk| pk.rms = @sqrt(pk.rms / @as(f64, @floatFromInt(n)));
 }
 
 /// 记下各零件体坐标系的姿态（质心位置减去转过去的质心偏移）
@@ -910,6 +931,10 @@ test "装配：曲柄滑块（零件引用体、关节按零件坐标），运�
         try testing.expectApproxEqRel(power, kf.loads[0].axial(), 0.02);
     }
     try testing.expect(kin.peaks[0].axial > 0.03);
+    // 选型的量：曲柄按驱动的转速转（峰值速度 = 驱动转速），功率 = 力矩 × 转速的峰值附近，均方根在 0 和峰值之间
+    try testing.expectApproxEqRel(std.math.tau, kin.peaks[0].speed, 0.02);
+    try testing.expect(kin.peaks[0].rms > 0 and kin.peaks[0].rms <= kin.peaks[0].axial);
+    try testing.expect(kin.peaks[0].power > 0 and kin.peaks[0].power <= kin.peaks[0].axial * kin.peaks[0].speed * 1.05);
     // 名字写错：说清楚
     d.joints = &.{.{ .name = "主轴", .kind = .revolute, .b = "曲柄x" }};
     var bad = try run(testing.allocator, &d, &names, &meshes);

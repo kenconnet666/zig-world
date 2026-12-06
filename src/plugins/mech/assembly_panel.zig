@@ -96,6 +96,35 @@ fn round1(x: f64) f64 {
     return @round(x * 10) / 10;
 }
 
+/// 选型的一行：峰值速度（带单位的文字）、峰值功率、建议（额定按均方根算，右栏窄，不另列均方根）
+const SelectRow = struct { joint: []const u8, speed: []const u8, power: f64, pick: []const u8 };
+
+/// 液压缸按 16 MPa 的工作压力估缸径
+const hydraulic_pressure = 16e6;
+
+/// 关节速度的文字：转动类 rpm、滑动 m/s、球铰 / 万向节 rad/s
+fn speedText(g: *kit.Gui, kind: @import("physics").multibody.joint.Kind, speed: f64) []const u8 {
+    if (kind.hasAngle()) return g.fmt("{d:.0} rpm", .{speed * 60 / std.math.tau});
+    if (kind == .slider) return g.fmt("{d:.2} m/s", .{speed});
+    return g.fmt("{d:.1} rad/s", .{speed});
+}
+
+/// 选型建议：转动类的电机额定力矩取均方根 × 1.5、峰值不低于峰值沿轴力矩；滑动按 16 MPa 估液压缸缸径；其余看力矩的大小
+fn pickText(g: *kit.Gui, kind: @import("physics").multibody.joint.Kind, p: asmdoc.Peak) []const u8 {
+    if (kind.hasAngle()) {
+        // 额定乘了安全系数后已经盖住峰值时只给额定
+        const rated = p.rms * 1.5;
+        if (rated >= p.axial) return g.fmt("额定≥{d:.0} N·m", .{rated});
+        return g.fmt("额定≥{d:.0} 峰值≥{d:.0} N·m", .{ rated, p.axial });
+    }
+    if (kind == .slider) {
+        const bore = @sqrt(4 * p.thrust / (std.math.pi * hydraulic_pressure)) * 1000;
+        return g.fmt("缸径≥{d:.0} mm", .{bore});
+    }
+    if (kind == .fixed) return "";
+    return g.fmt("合力矩 {d:.0} N·m", .{p.moment});
+}
+
 /// 零件清单的一行：一种体（同一个体、同一密度的零件算一种）
 const BomRow = struct { body: []const u8, count: f64, volume: f64, mass: f64, total: f64 };
 
@@ -156,6 +185,9 @@ fn jointLoad(g: *kit.Gui, st: Study, i: usize) void {
     d.text("峰值沿轴力矩", g.fmt("{d:.2} N·m", .{p.axial}), .{});
     d.text("峰值力矩", g.fmt("{d:.2} N·m", .{p.moment}), .{});
     d.text("峰值力", g.fmt("{d:.1} N", .{p.force}), .{});
+    d.text("均方根", g.fmt("{d:.2}", .{p.rms}), .{});
+    d.text("峰值速度", g.fmt("{d:.2}（rad/s 或 m/s）", .{p.speed}), .{});
+    d.text("峰值功率", g.fmt("{d:.0} W", .{p.power}), .{});
 }
 
 /// 沿轴力矩和力矩大小随时间的折线（帧多时抽到最多 200 个点）
@@ -212,7 +244,8 @@ fn report(g: *kit.Gui, d: Assembly, st: Study) void {
     _ = g.text("整段算例里的峰值（N·m、N）。按记录的帧做逆动力学；有目标、步态时每个关节都算有电机，着地的零件算支撑。", .{ .size = .sm, .tone = .muted });
     const a = g.core.arena();
     const rows = a.alloc(ReportRow, n) catch return;
-    for (rows, d.joints[0..n], st.result.peaks[0..n]) |*r, j, p| r.* = .{ .joint = j.name, .axial = round1(p.axial), .moment = round1(p.moment), .force = round1(p.force) };
+    // 滑动关节的「沿轴」是力（N），其余是力矩（N·m）
+    for (rows, d.joints[0..n], st.result.peaks[0..n]) |*r, j, p| r.* = .{ .joint = j.name, .axial = round1(if (j.kind == .slider) p.thrust else p.axial), .moment = round1(p.moment), .force = round1(p.force) };
     const sort = g.state(kit.data_table.Sort(ReportRow), 0x4A4F_5254, .{});
     _ = g.dataTable(ReportRow, "关节力矩报告", rows, .{
         .columns = .{
@@ -222,6 +255,27 @@ fn report(g: *kit.Gui, d: Assembly, st: Study) void {
             .force = .{ .title = "力", .sortable = true, .min_width_px = 48 },
         },
         .sort = sort,
+        .density = .compact,
+    });
+    // 电机 / 液压选型：只列动的、有驱动力的关节（固定关节、整段没动的、被动铰（沿轴力几乎是 0）不列）
+    var picks: std.ArrayList(SelectRow) = .empty;
+    for (d.joints[0..n], st.result.peaks[0..n]) |j, p| {
+        if (j.kind == .fixed or p.speed < 1e-6) continue;
+        if ((j.kind.hasAngle() and p.axial < 0.5) or (j.kind == .slider and p.thrust < 0.5)) continue;
+        picks.append(a, .{ .joint = j.name, .speed = speedText(g, j.kind, p.speed), .power = @round(p.power), .pick = pickText(g, j.kind, p) }) catch return;
+    }
+    if (picks.items.len == 0) return;
+    _ = g.heading(6, "电机 / 液压选型", .{});
+    _ = g.text("转动：电机额定力矩取整段沿轴力矩的均方根 × 1.5，峰值取最大沿轴力矩；滑动：液压缸按 16 MPa 估缸径；球铰 / 万向节给三轴合力矩。速度、功率是峰值。", .{ .size = .sm, .tone = .muted });
+    const psort = g.state(kit.data_table.Sort(SelectRow), 0x5345_4C30, .{});
+    _ = g.dataTable(SelectRow, "电机 / 液压选型", picks.items, .{
+        .columns = .{
+            .joint = .{ .title = "关节", .sortable = true, .min_width_px = 64 },
+            .speed = .{ .title = "速度", .min_width_px = 72 },
+            .power = .{ .title = "W", .sortable = true, .min_width_px = 40 },
+            .pick = .{ .title = "建议", .min_width_px = 150 },
+        },
+        .sort = psort,
         .density = .compact,
     });
 }

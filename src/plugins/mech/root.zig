@@ -359,7 +359,10 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         }
         const ptr = d.view.draw(g, self.render, std.hash.Wyhash.hash(0x6D65_6368, doc.path), d.bodies.items, overlays.items);
         {
-            const r = g.scrollArea(.{ .layout = side.layout, .look = side.look, .raw = .{ .width_px = 300 } });
+            // 用滚动区自己的 overflow（side 的 clip 会盖掉 scroll_y，下面的选型表滚不到：实际碰到）
+            var lay = side.layout;
+            lay.overflow = .unset;
+            const r = g.scrollArea(.{ .layout = lay, .look = side.look, .raw = .{ .width_px = 360 } });
             defer r.end();
             // 建模的问题放在右栏顶上：放在视口上方会把视口挤下去，画草图时点歪（实际碰到）
             if (problem) |msg| problemAlert(g, msg);
