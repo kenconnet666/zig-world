@@ -11,7 +11,7 @@ const Gui = kit.Gui;
 const choice = @import("choice.zig");
 
 pub fn switch_(g: *Gui, label: []const u8, on: *bool, o: choice.Props) ui.Response {
-    return choice.build(g, .{ .kind = .switch_, .role = .switch_ }, label, on, o);
+    return choice.build(g, .{ .kind = .switch_, .role = .@"switch" }, label, on, o);
 }
 
 // ───────────── 测试 ─────────────
@@ -29,7 +29,7 @@ test "开关：点击切换，滑块从起始边移到结束边；读屏是 swit
     try h.frame();
     const track = try h.get(.{ .component = "choice", .part = "input" });
     const thumb = try h.get(.{ .component = "choice", .part = "indicator" });
-    try std.testing.expectEqual(ui.Role.switch_, (try h.get(.{ .component = "choice", .part = "root" })).node.props.a11y.role);
+    try std.testing.expectEqual(ui.Role.@"switch", (try h.get(.{ .component = "choice", .part = "root" })).node.props.a11y.role);
     // 关着：滑块离轨道起始边 0.1875em（同对面；排版取整到像素）
     try std.testing.expectApproxEqAbs(track.box.x + 14 * 0.1875, thumb.box.x, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 14 * 2.25), track.box.w, 0.5);

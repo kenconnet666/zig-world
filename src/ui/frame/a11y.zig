@@ -54,7 +54,7 @@ pub fn build(tr: *Tree, core: *const Core, arranged: *const Arranged, viewport: 
 /// 名字取自里面的文字的角色（按钮里的文字就是按钮的名字）；这类节点里的静态文字不再单独进树
 pub fn namesFromContent(role: model.Role) bool {
     return switch (role) {
-        .button, .link, .checkbox, .radio, .switch_, .menuitem, .menuitemcheckbox, .menuitemradio, .tab, .treeitem, .option, .cell, .columnheader, .rowheader, .heading, .text, .tooltip, .status, .alert => true,
+        .button, .link, .checkbox, .radio, .@"switch", .menuitem, .menuitemcheckbox, .menuitemradio, .tab, .treeitem, .option, .cell, .columnheader, .rowheader, .heading, .text, .tooltip, .status, .alert => true,
         else => false,
     };
 }

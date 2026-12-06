@@ -378,7 +378,7 @@ pub const Interaction = struct {
         var flash: u64 = 0;
         // 勾选类的控件 Enter 不切换（同原生的 checkbox：只有空格切换）
         const toggles = if (focused_node) |n| switch (n.props.a11y.role) {
-            .checkbox, .radio, .switch_ => true,
+            .checkbox, .radio, .@"switch" => true,
             else => false,
         } else false;
         if (keys.enter and activatable and !toggles) {

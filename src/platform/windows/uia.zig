@@ -670,7 +670,7 @@ fn controlType(role: model.Role) i32 {
         .generic => ControlType.custom,
         .group => ControlType.group,
         .window, .dialog, .alertdialog => ControlType.window,
-        .button, .switch_ => ControlType.button,
+        .button, .@"switch" => ControlType.button,
         .link => ControlType.hyperlink,
         .checkbox => ControlType.checkbox,
         .radio => ControlType.radio_button,

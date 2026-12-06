@@ -469,7 +469,13 @@ pub const Remote = struct {
             if (lines != 0) r.push(.{ .scroll = .{ .lines = .{ 0, @floatCast(lines) } } });
             return r.later(req, env, a.print("指针在 {d},{d}{s}{s}", .{ x, y, if (click) "，点了" else "", if (lines != 0) a.print("，滚了 {d} 行", .{lines}) catch "" else "" }) catch "好了");
         }
-        // 下面的都要读屏树
+        // 下面的都要读屏树；别的名字是应用自己的工具（ide_reveal、ide_apply……），这里没有：界面还没装上（热重载第一次要编两分钟）
+        // 或者名字写错了（原来掉进按节点找的分支，报「要给 target」，看不出是怎么回事）
+        const tree_tools = [_][]const u8{ "ide_tree", "ide_click", "ide_focus", "ide_set_value", "ide_expand" };
+        const known = for (tree_tools) |n| {
+            if (eql(u8, tool, n)) break true;
+        } else false;
+        if (!known) return ctl.reply(req, a.print("没有这个工具：{s}（应用自己的工具要等界面装上，热重载时第一次编译约两分钟；不带 tool 调看现在有哪些）", .{tool}) catch "没有这个工具", true);
         const arranged = env.arranged orelse return ctl.reply(req, "界面还没建好", true);
         const tree = ui.a11y.Tree.create(r.gpa) catch return ctl.reply(req, "内存不够", true);
         defer tree.release();

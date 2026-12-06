@@ -616,7 +616,7 @@ test "属性面板：多选时不一样的显示“多个值”，相对输入�
     try testing.expectEqual(@as(f64, 4), d.values[1].get("intensity").number);
     // 结构体：开关和功率两行，关掉开关写回
     _ = try h.get(.{ .component = "property_grid", .part = "label", .text = "功率" });
-    try h.click(.{ .role = .switch_ });
+    try h.click(.{ .role = .@"switch" });
     try h.frame();
     try testing.expect(!d.light.on and d.changed);
 }
