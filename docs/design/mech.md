@@ -44,11 +44,11 @@
 |---|---|---|
 | `core.math.solve`（新，在 core） | L1 | 非线性最小二乘：牛顿 / DogLeg / LM、带秩判断的 QR（自由度分析、找冗余和矛盾的约束）、稀疏雅可比。草图和装配运动学共用 |
 | `render`（新） | L3，依赖 gpu、core | 编辑器够用的三维：网格（平滑 / 平面着色、透明）、边线和草图曲线、点、地面网格、ID 缓冲拾取、操作手柄、剖切面；画到离屏图像交给 Viewport。以后长成影视渲染器 |
-| `cad`（新） | L3，依赖 core、physics | B-rep 内核（truck 移植）、草图（实体 + 约束，用 core.math.solve）、特征和特征树、参数和表达式、质量属性、网格化；STEP 读写 |
+| `physics.cad`（新，用户 2026-12-05 定并进 physics） | L2 | B-rep 内核（truck 移植）、草图（实体 + 约束，用 core.math.solve）、特征和特征树、参数和表达式、质量属性、网格化；STEP 读写 |
 | `physics/kinematics`、`physics/multibody`（新，在 physics） | L2 | 装配约束（配合和关系）的位置 / 速度 / 加速度分析；多体动力学（隐式积分 + 约束投影，接触用 physics 的碰撞）；和刚体世界互通（导出成 Jolt 约束、或烘焙成动画） |
 | `plugins/mech`（新） | L6 | IDE 插件：机械文档（零件、装配、运动算例，jsonc + Schema），三维编辑器（视口 + 草图 / 特征 / 配合的交互），视图（特征树、装配树、属性、参数表、运动曲线、时间线），命令和快捷键，给 agent 的控制端口工具 |
 
-依赖只向下（由构建图保证，同 plan.md §3.2）：`cad` 不知道界面和显卡，只出几何（B-rep、网格化的 `core.math.TriMesh`、边线）；
+依赖只向下（由构建图保证，同 plan.md §3.2）：`physics.cad` 不知道界面和显卡，只出几何（B-rep、网格化的 `core.math.TriMesh`、边线）；
 `render` 不知道 CAD，只画“网格 + 线 + 点 + 相机”的场景；`plugins/mech` 把两者接起来。插件跑在热重载的 DLL 里、显卡在宿主，
 所以宿主提供一个渲染服务：插件每帧交一份场景描述（纯数据和句柄，换库不怕），宿主画到离屏图像、交给 Viewport。
 

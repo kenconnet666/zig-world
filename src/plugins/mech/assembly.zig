@@ -13,7 +13,7 @@
 //! 单位：长度 mm、时间 s、质量 kg（密度 kg/mm³，默认钢 7.85e-6）；驱动力报告成 N、力矩报告成 N·m。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const cad = @import("cad");
+const cad = @import("physics").cad;
 const mb = @import("physics").multibody;
 const pose = mb.pose;
 const Vec3 = pose.Vec3;

@@ -3,7 +3,7 @@
 - 上游：https://github.com/ricosjp/truck
 - 提交：`94a2088`
 - 许可：Apache-2.0（`LICENSE`，原文保留；移植来的文件头写 `移植自 truck 94a2088 <crate>/<文件>（Apache-2.0）`）
-- 用法：**移植成 Zig**（`src/cad`，用户 2026-12-05 定：移植 truck 做 B-rep），方案和取舍见 docs/design/cad.md。
+- 用法：**移植成 Zig**（`src/physics/cad`，用户 2026-12-05 定：移植 truck 做 B-rep），方案和取舍见 docs/design/cad.md。
   这里的源码只作移植和同步上游时的对照（docs/third-party.md 第 1 条），**不编译**。
 
 ## 拷了什么

@@ -159,14 +159,15 @@ pub fn build(b: *std.Build) void {
     const zig_plugin = c.lib("zig-plugin", "src/plugins/zig/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("devtools", devtools), imp("lsp", lsp), imp("dap", dap), imp("core", core) }, "只跑 Zig 插件的测试").module;
     // json：JSON / JSONC 的语言服务（按 $schema 校验、悬停、补全），IDE 的通用编辑器用
     const json_service = c.lib("json", "src/plugins/json.zig", &.{ imp("kit", kit), imp("core", core) }, "只跑 JSON 语言服务的测试").module;
-    // cad：B-rep 内核（truck 移植，用户 2026-12-05 定）：精确几何、拓扑、建模、布尔、网格化；设计见 docs/design/cad.md
-    const cad = c.lib("cad", "src/cad/root.zig", &.{imp("core", core)}, "只跑 B-rep 内核的测试").module;
     // physics：三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、navigation（Recast / Detour 移植）、
-    // csg（Manifold 移植）、multibody（装配的运动学和动力学）；设计见 docs/design/physics/、mech.md。导航的回归快照和基准要 RecastDemo 的演示网格
-    const physics = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试（刚体、导航、网格布尔、多体）").module;
+    // csg（Manifold 移植）、multibody（装配的运动学和动力学）、cad（truck 移植的 B-rep 内核，用户 2026-12-05 定并进来）；
+    // 设计见 docs/design/physics/、cad.md、mech.md。导航的回归快照和基准要 RecastDemo 的演示网格；STEP 读入的测试按仓库根目录读 docs/examples/step
+    const physics_lib = c.lib("physics", "src/physics/root.zig", &.{imp("core", core)}, "只跑物理的测试（刚体、导航、网格布尔、多体、B-rep）");
+    physics_lib.tests.setCwd(b.path("."));
+    const physics = physics_lib.module;
     addNavDemoMeshes(b, physics);
     // mech：机械设计插件（.mech 文档的编辑器：建模、三维视图、草图、装配和运动算例；docs/design/mech.md）
-    const mech_lib = c.lib("mech-plugin", "src/plugins/mech/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("core", core), imp("cad", cad), imp("render", render), imp("physics", physics) }, "只跑机械设计插件的测试");
+    const mech_lib = c.lib("mech-plugin", "src/plugins/mech/root.zig", &.{ imp("ui", ui), imp("kit", kit), imp("ide", ide), imp("core", core), imp("render", render), imp("physics", physics) }, "只跑机械设计插件的测试");
     // 示例文档按仓库根目录的相对路径读（docs/examples/mech）
     mech_lib.tests.setCwd(b.path("."));
     const mech_plugin = mech_lib.module;

@@ -106,15 +106,14 @@ pub const Buffer = impl.Buffer;
 | L1 | `core` | mem（句柄池、分配器）、data（jsonc、按类型读写和 Schema、状态搬迁、png）、**math（全仓库唯一的数学库）**、任务池、kernel（插件内核，[design/plugins.md](design/plugins.md)）、hot（热重载） | platform |
 | L2 | `gpu`（接口 + `vulkan/`） | Vulkan 1.4 设备层 | platform、core |
 | L2 | `text` | 字体解析、整形（harfrust 移植）、双向、换行 | 无 |
-| L2 | `physics` | 三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、导航（Recast / Detour 移植）、网格布尔（Manifold 移植）、多体（装配的运动学 / 动力学、步态、逆动力学，Z14）、共用的几何算法和三角网格 | core |
+| L2 | `physics` | 三维世界的几何和模拟（用户 2026-12-05 定合成一包）：刚体（Jolt 移植）、导航（Recast / Detour 移植）、网格布尔（Manifold 移植）、多体（装配的运动学 / 动力学、步态、逆动力学，Z14）、B-rep 内核 cad（truck 移植：几何、拓扑、建模、布尔、倒圆角、修复、网格化、STEP、草图、标准件；用户 2026-12-05 定并进来）、共用的几何算法和三角网格 | core |
 | L2 | `devtools` | 开发工具的底层库：子进程和 Content-Length 分帧（rpc）、伪终端和屏幕模拟（term）、Zig 工具链封装（后台构建、调试构建、PDB 修补） | 无 |
 | L3 | `ui`（含 `ui.gfx2d`） | 界面内核（不知道有哪些组件）和二维画布及其 Vulkan 渲染 | gpu、text、core、platform |
 | L3 | `render` | 编辑器够用的三维渲染（Z14）：网格、线、地面网格、ID 图拾取、编辑器相机，画到离屏图交给 Viewport；宿主的渲染服务。不知道 CAD | gpu、core |
-| L3 | `cad` | B-rep 内核（truck 移植，Z14）：几何、拓扑、建模、布尔、倒圆角、修复、网格化、STEP 读写，草图（约束求解）、标准件。不知道界面和显卡 | core |
 | L4 | `kit` | 组件库（带组件方法的 `Gui`、主题结构） | ui、core |
 | L5 | `host` | 桌面运行时：把一个界面应用跑成桌面程序——交换链和画布渲染器、字体、平台事件 → 界面输入、主题热改、热重载、agent 的控制端口；将来在这里把二维界面和三维视口合在一起 | platform、gpu、text、ui、kit、core |
 | L5 | `ide` | IDE 核心：登记表（贡献点）、外壳、文档模型（[design/ide.md](design/ide.md)） | ui、kit、core |
-| L6 | `plugins/*`（每个一个包） | IDE 插件：lsp、dap（通用协议客户端）、json、git、zig、mech（机械设计和运动仿真，把 cad、render、physics.multibody 接起来） | ide、kit、devtools、core（mech 另加 cad、render、physics） |
+| L6 | `plugins/*`（每个一个包） | IDE 插件：lsp、dap（通用协议客户端）、json、git、zig、mech（机械设计和运动仿真，把 physics（cad、multibody）和 render 接起来） | ide、kit、devtools、core（mech 另加 render、physics） |
 | L6 | `agent` | mat 的工具库（mat.exe 和 IDE 的 agent 插件共用，[design/agent.md](design/agent.md)） | devtools、lsp、dap |
 | 程序 | `tools/*` | ide（IDE 程序）、mat、cli（zw）、demos（文档站和演示）、bench（全部基准）、gen（生成器） | — |
 | 将来 | `scene`、`asset` | ECS 和场景（L3，依赖 physics）、资源管线（meshoptimizer 等移植）；`render` 从编辑器够用长成影视渲染器 | — |
@@ -126,6 +125,7 @@ pub const Buffer = impl.Buffer;
   host 在最上面、只是组合。合并会让 platform 反过来依赖 ui、kit、gpu（它们都依赖 platform，成环）。
 - **插件目录只放插件**：插件和 agent 都在用的底层库（rpc、term、Zig 工具链）合成 `devtools`。
 - **移植来的库不保留上游的分包**：按我们的用法合并（physics），和上游的对照靠回归快照，不靠逐位一致的写法。
+  B-rep 内核 cad 也在 physics 里（用户 2026-12-05 定）：和 csg、multibody、刚体共用类型、互相配合，做法见 [design/cad.md](design/cad.md)。
 
 原型里内核 `tree.zig` 反过来 import 了组件登记表（为了 `ui.button()` 和主题类型），这在正式版里改掉：**内核只提供 `Core`**（节点树、状态、上下文、配方缓存），**组件库定义 `kit.Gui`**（包住 `Core`、挂组件方法、由登记表生成主题类型）。
 
@@ -146,10 +146,10 @@ zig-world/
                    navigation/（recast/ detour/ crowd/ tile_cache/ tests/）
                    csg/（boolean/ mesh/；不叫 manifold：刚体里已有 collision/manifold.zig 是接触流形）
                    multibody/（装配的运动学 / 动力学、作用器、目标和步态、平衡、逆动力学）
+                   cad/（geom/ topo/ model/ ops/ mesh/ sketch/ parts/ step/：B-rep 内核）
     devtools/      rpc.zig term/ toolchain/
     ui/            frame/ gfx2d/ layout/ style/
     render/        root.zig camera.zig renderer.zig scene.zig scene.slang service.zig
-    cad/           geom/ topo/ model/ ops/ mesh/ sketch/ parts/ step/
     kit/           base/ chart/ data/ display/ feedback/ input/ layout/ motion/ navigation/ overlay/
     host/          root.zig input.zig graphics.zig control.zig
     ide/           registry.zig shell.zig file_icon.zig jetbrains_theme.zig

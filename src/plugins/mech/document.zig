@@ -13,7 +13,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("core");
-const cad = @import("cad");
+const cad = @import("physics").cad;
 const Model = cad.model.Model;
 pub const assembly = @import("assembly.zig");
 const primitive = cad.model.primitive;

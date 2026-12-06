@@ -1,6 +1,6 @@
 # STEP 样例
 
-`occ_parts.step`：用 OpenCascade 8.0（Python 绑定 cadquery-ocp）生成的 AP214 文件，给 STEP 读入（`src/cad/step/read.zig`）做「别的软件写的文件」的回归测试。
+`occ_parts.step`：用 OpenCascade 8.0（Python 绑定 cadquery-ocp）生成的 AP214 文件，给 STEP 读入（`src/physics/cad/step/read.zig`）做「别的软件写的文件」的回归测试。
 内容和 OpenCascade 算的体积（`BRepGProp.VolumeProperties`，精度 1e-9）：
 
 | 实体 | 做法 | 体积（mm³） |

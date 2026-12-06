@@ -39,10 +39,11 @@
 
 ### 3.1 位置和依赖
 
-新包 `src/cad/`（L3，依赖 core；`physics` 要网格时反过来用 cad 的网格化结果，不让 cad 依赖它），构建脚本加 `cad` 库和 `test-cad`。
+在 `src/physics/cad/`（用户 2026-12-05 定：并进 physics，不单独成包，和刚体、csg、multibody 配合好），用 `physics.cad`，
+测试在 `test-physics` 里（`-Dtest-filter` 挑）。不知道界面和显卡。
 
 ```
-src/cad/
+src/physics/cad/
   root.zig
   geom/       曲线曲面：base（容差、导数、牛顿、参数范围）、knot、bspline_curve、bspline_surface、nurbs（曲线和曲面）、
               specified（解析几何）、algo（搜参数、细分）、decorator 各件、curve / surface（建模用的联合）
@@ -105,26 +106,26 @@ truck 的拓扑是 `Arc<Mutex<几何>>`（点、边、面共享几何，按指�
 
 进度记在这里（每步完成时写数字：测试数、耗时）。
 
-- **a、b 完成**（2026-12-05）：`src/cad/geom` 13 个文件约 6100 行、57 个测试全过。base（容差、导数数组和有理化、复合导数、
+- **a、b 完成**（2026-12-05）：`src/physics/cad/geom` 13 个文件约 6100 行、57 个测试全过。base（容差、导数数组和有理化、复合导数、
   牛顿法、确定性哈希、选主元消元）、knot、bspline_curve、bspline_surface、nurbs、specified（直线、圆、平面、球、环面）、
   processor（变换 + 朝向、截取）、swept（旋转体、拉伸体、同伦面）、surface_curve（参数曲线、两曲面交线）、
   algo（搜参数、细分、曲线在曲面上）、geometry（建模用的 `Curve` / `Surface` 联合）。
   没移植的（用到时再做）：抛物线 / 双曲线（STEP）、偏移曲线曲面、倒圆角的滚球面 / 边混合面（做 f 步时一起）。
   顺手修的上游问题：`sectional_curve` 的 v 坐标、`boundary` 多反向一次、旋转体细分的半径量纲、
   反向曲线的奇数阶导数符号、大于 180° 的圆弧转 NURBS 权重变负。
-- **c、d 完成**（2026-12-05）：`src/cad/topo`（store、wire、shell）和 `src/cad/model`（sweep、builder、primitive）。
+- **c、d 完成**（2026-12-05）：`src/physics/cad/topo`（store、wire、shell）和 `src/physics/cad/model`（sweep、builder、primitive）。
   拓扑：句柄池（`core.TaggedPool`，为此给 core 加了句柄和值类型无关的池）、有向边 / 面是值、面的边界视图不分配、
   壳的四种条件 / 边界 / 连通分量 / 奇异点、切面粘面、实体检查、按根回收。建模：线段 / 圆弧（过三点、给切向）/ 贝塞尔、
   同伦面、贴平面、变换拷贝、tsweep / rsweep（部分和整圈）/ cone、矩形 / 圆 / 长方体，另加了圆柱 / 球 / 环体。
   测试：拓扑 14 个、建模 14 个（立方体、环面、弯管、圆锥、部分环体的朝向和边界绕向、几何一致性）。
   顺手加固：牛顿法发散到非有限值时报不收敛（不再把 NaN 传给节点查找）。
-- **e 完成**（2026-12-05，IDE 里看网格留到 M0 的渲染服务）：`src/cad/mesh`。约束 Delaunay 自己写（没用 spade：逐点插入 +
+- **e 完成**（2026-12-05，IDE 里看网格留到 M0 的渲染服务）：`src/physics/cad/mesh`。约束 Delaunay 自己写（没用 spade：逐点插入 +
   Lawson 翻边，约束边按 Anglada 重新三角化两侧，谓词先误差界过滤、不确定时 f128 重算）；网格化按 truck 的 triangulation：
   边的折线按边缓存（相邻面共用、端点取拓扑点的坐标，焊接后封闭），边界投到参数域（周期取最近、过极点补点、一条 / 两条跨接缝的开曲线
   沿参数域的边补成环、全是洞时加参数域边框），参数域按弦高采样，三角形按重心是否在边界里过滤，绕向对齐曲面法向、反向面翻转。
   输出每面的位置 / 法线 / uv、合成 `core.math.TriMesh`（tag = 面序号）、`weld`。测试：立方体体积 1、圆柱 / 球 / 环体焊接后
   每条边恰好两个反向三角形、体积误差 < 2%（弦高 0.005～0.01，一共 0.36 秒）。
-- **f 的布尔完成**（2026-12-05）：`src/cad/ops/boolean.zig`（交 / 并 / 差），另加 `geom/polyline.zig`（折线曲线，交线的引导曲线）、
+- **f 的布尔完成**（2026-12-05）：`src/physics/cad/ops/boolean.zig`（交 / 并 / 差），另加 `geom/polyline.zig`（折线曲线，交线的引导曲线）、
   `mesh/analyze.zig`（两网格干涉线的扫描修剪、线段串折线、射线带符号穿越数、封闭网格体积）。和 truck 的不同：只维护一份环
   （折线在按边的缓存里、切边时一起切）、碰过的面一律按环重建、接缝边两处都换、参数域环按周期接续；
   修了 truck 的问题：换点 / 切边只作用于一边的壳，而交线边两边共用，结果拓扑不封闭（改成两个壳一起改）。
@@ -155,7 +156,7 @@ truck 的拓扑是 `Arc<Mutex<几何>>`（点、边、面共享几何，按指�
   倒角（`chamferEdge`，和倒圆角共用找边 / 裁面 / 改侧面 / 拼实体）：只做两个平面之间的直棱，接触线是棱在各自平面里往里平移的直线、
   倒角面是平面、截面线是直线（都精确）；测试：体积和 d²/2·L 差 1e-9、连续倒、倒角后再倒圆角。机械文档的体加 `chamfers`。
   倒圆角先查接触线碰不碰面上别的边（碰上时倒圆角的边界和那条边贴在一起、网格有缝：「铁砧」躯干 r = 80 的接触线压在背板的边上），碰上就报错。
-- **g 的 STEP 读写完成**（2026-12-05）：`src/cad/step/`（自己写的，没有移植 ruststep：只要 Part 21 的语法和用到的几十个实体，
+- **g 的 STEP 读写完成**（2026-12-05）：`src/physics/cad/step/`（自己写的，没有移植 ruststep：只要 Part 21 的语法和用到的几十个实体，
   ruststep 按整个 schema 生成代码，太重）。
   - `part21.zig`：分词和解析（简单 / 复合实例、各种参数、注释、`\X2\` 字符串）；
   - `write.zig`：AP214 结构，MANIFOLD_SOLID_BREP / ADVANCED_FACE；直线、B 样条、NURBS、平面、旋转面照实写，交线 / 参数曲线 / 折线
