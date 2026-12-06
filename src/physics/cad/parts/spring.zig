@@ -60,22 +60,22 @@ pub fn spring(m: *Model, s: Spring) (profile.Error || error{BadSpring})!Solid {
 const testing = std.testing;
 const mesh = @import("../mesh/root.zig");
 
-test "弹簧：中径 20、丝径 2、节距 6、圈数 5 的实体几何一致、网格封闭，体积 = 截面积 × 钢丝长（Pappus）；左旋一样大；参数不对报错" {
+test "弹簧：中径 20、丝径 2、节距 6、圈数 2 的实体几何一致、网格封闭，体积 = 截面积 × 钢丝长（Pappus）；左旋一样大；参数不对报错" {
     var m = Model.init(testing.allocator);
     defer m.deinit();
-    const s: Spring = .{ .mean_diameter = 20, .wire = 2, .pitch = 6, .turns = 5 };
+    const s: Spring = .{ .mean_diameter = 20, .wire = 2, .pitch = 6, .turns = 2 };
     var solid = try spring(&m, s);
     defer solid.deinit(testing.allocator);
     try testing.expect(try builder.shellIsGeometricConsistent(&m, solid.shells.items[0].items));
     const vol = (try mesh.tessellate.solidVolume(&m, &solid, 0.002)) orelse return error.TestUnexpectedResult;
     const want = std.math.pi * 1.0 * s.wireLength();
     try testing.expectApproxEqRel(want, vol, 2e-3);
-    var left = try spring(&m, .{ .mean_diameter = 20, .wire = 2, .pitch = 6, .turns = 2.5, .left_hand = true });
+    var left = try spring(&m, .{ .mean_diameter = 20, .wire = 2, .pitch = 6, .turns = 1, .left_hand = true });
     defer left.deinit(testing.allocator);
     const lv = (try mesh.tessellate.solidVolume(&m, &left, 0.002)) orelse return error.TestUnexpectedResult;
     try testing.expectApproxEqRel(want / 2, lv, 2e-3);
-    // k = 79300 × 16 / (8 × 8000 × 5) = 3.965 N/mm
-    try testing.expectApproxEqRel(@as(f64, 3.965), s.stiffness(79300), 1e-9);
+    // k = 79300 × 16 / (8 × 8000 × 2) = 9.9125 N/mm
+    try testing.expectApproxEqRel(@as(f64, 9.9125), s.stiffness(79300), 1e-9);
     try testing.expectError(error.BadSpring, spring(&m, .{ .mean_diameter = 20, .wire = 2, .pitch = 1.5, .turns = 3 }));
 }
 

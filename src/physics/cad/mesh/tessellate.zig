@@ -342,10 +342,67 @@ fn loopOrientation(l: []const SurfacePoint) bool {
 /// 参数域里的边界：若干个闭合环（外边界逆时针，洞顺时针）
 const Boundary = struct {
     loops: std.ArrayList(Loop) = .empty,
+    /// 按 u 分桶的边界线段（includes 用）：第 k 桶是 segs[start[k]..start[k+1]]，线段的 u 范围碰到哪些桶就放进哪些桶。
+    /// 原来每次判断遍历全部线段，网格化对每个采样点和每个三角形都问一次：5 圈的弹簧侧面（边界几千段、采样点几万个）
+    /// 网格化要 65 秒
+    segs: std.ArrayList([2]Vec2) = .empty,
+    start: std.ArrayList(u32) = .empty,
+    u0: f64 = 0,
+    du: f64 = 1,
 
     fn deinit(b: *Boundary, gpa: Allocator) void {
         for (b.loops.items) |*l| l.deinit(gpa);
         b.loops.deinit(gpa);
+        b.segs.deinit(gpa);
+        b.start.deinit(gpa);
+    }
+
+    /// 建 includes 用的分桶：桶数取线段数的平方根
+    fn buildIndex(b: *Boundary, gpa: Allocator) !void {
+        var n: usize = 0;
+        var lo: f64 = std.math.inf(f64);
+        var hi: f64 = -std.math.inf(f64);
+        for (b.loops.items) |l| for (l.items) |p| {
+            n += 1;
+            lo = @min(lo, p.uv[0]);
+            hi = @max(hi, p.uv[0]);
+        };
+        if (n == 0) return;
+        const k: usize = std.math.clamp(std.math.sqrt(n), 1, 4096);
+        b.u0 = lo;
+        b.du = if (hi > lo) (hi - lo) / @as(f64, @floatFromInt(k)) else 1;
+        const counts = try gpa.alloc(u32, k + 1);
+        defer gpa.free(counts);
+        @memset(counts, 0);
+        // 两遍：先数每桶多少、再填
+        for (0..2) |pass| {
+            if (pass == 1) {
+                try b.start.resize(gpa, k + 1);
+                var acc: u32 = 0;
+                for (counts[0..k], 0..) |c, i| {
+                    b.start.items[i] = acc;
+                    acc += c;
+                }
+                b.start.items[k] = acc;
+                try b.segs.resize(gpa, acc);
+                @memset(counts, 0);
+            }
+            for (b.loops.items) |l| for (l.items, 0..) |p, i| {
+                const q = l.items[(i + 1) % l.items.len];
+                const k0 = b.bucket(@min(p.uv[0], q.uv[0]), k);
+                const k1 = b.bucket(@max(p.uv[0], q.uv[0]), k);
+                for (k0..k1 + 1) |j| {
+                    if (pass == 1) b.segs.items[b.start.items[j] + counts[j]] = .{ p.uv, q.uv };
+                    counts[j] += 1;
+                }
+            };
+        }
+    }
+
+    fn bucket(b: *const Boundary, u: f64, k: usize) usize {
+        const x = (u - b.u0) / b.du;
+        if (!(x > 0)) return 0;
+        return @min(k - 1, @as(usize, @intFromFloat(x)));
     }
 
     /// 把拼好的几段（每段去掉最后一点）接成闭合环
@@ -454,11 +511,34 @@ const Boundary = struct {
             }
             try b.pushJoined(gpa, &.{ parts[0].items, parts[1].items, parts[2].items, parts[3].items });
         }
+        try b.buildIndex(gpa);
         return b;
     }
 
-    /// 点在不在边界围成的区域里（沿一个由点哈希出的方向射线数穿越次数；正好在边上算不在）
+    /// 点在不在边界围成的区域里：绕数 > 0（外边界逆时针 +1、洞顺时针 -1），正好在边上算不在。
+    /// 往 +v 方向射线，只看点所在 u 桶里的线段；线段的 u 区间按半开 [min, max) 算（射线正好过顶点时不重复数）
     fn includes(b: *const Boundary, c: Vec2) bool {
+        if (b.start.items.len < 2) return b.includesSlow(c);
+        const k = b.start.items.len - 1;
+        const j = b.bucket(c[0], k);
+        var counter: i32 = 0;
+        for (b.segs.items[b.start.items[j]..b.start.items[j + 1]]) |s| {
+            const p = s[0];
+            const q = s[1];
+            if ((p[0] <= c[0]) == (q[0] <= c[0])) {
+                // 竖直的线段：点正好在它上面时算在边上
+                if (@abs(p[0] - c[0]) < base.tolerance and @abs(q[0] - c[0]) < base.tolerance and (c[1] - p[1]) * (c[1] - q[1]) <= 0) return false;
+                continue;
+            }
+            const vc = p[1] + (c[0] - p[0]) * (q[1] - p[1]) / (q[0] - p[0]);
+            if (@abs(vc - c[1]) < base.tolerance) return false;
+            if (vc > c[1]) counter += if (q[0] < p[0]) 1 else -1;
+        }
+        return counter > 0;
+    }
+
+    /// 没建分桶时：沿一个由点哈希出的方向射线数全部线段的穿越（移植自 truck 的做法）
+    fn includesSlow(b: *const Boundary, c: Vec2) bool {
         const t = std.math.tau * base.hash1(c);
         const r = Vec2{ @cos(t), @sin(t) };
         var counter: i32 = 0;
@@ -486,6 +566,23 @@ const Boundary = struct {
         return .{ lo, hi };
     }
 };
+
+/// 参数域的各向异性：曲面在 bb 里 3×3 个点上 v 向偏导长度的平均 ÷ u 向的（夹在 1e-4～1e4，退化时 1）。
+/// 参数域里两个方向对应的三维长度差很多时（弹簧侧面：u 是截面圆、v 是 5 圈螺旋，都在 [0, 1]），采样点列距比行距大几十倍，
+/// 参数域里的 Delaunay 三角形极细长、每插一个点连锁翻很多条边（弹簧一个面 10 秒）；按它缩放成大致各向同性再剖分，
+/// 三角形在三维里的形状也好
+fn anisotropy(s: *const Surface, bb: [2]Vec2) f64 {
+    var su: f64 = 0;
+    var sv: f64 = 0;
+    for (0..3) |i| for (0..3) |j| {
+        const u = bb[0][0] + (bb[1][0] - bb[0][0]) * (@as(f64, @floatFromInt(i)) + 0.5) / 3;
+        const v = bb[0][1] + (bb[1][1] - bb[0][1]) * (@as(f64, @floatFromInt(j)) + 0.5) / 3;
+        su += math.length(s.uder(u, v));
+        sv += math.length(s.vder(u, v));
+    };
+    if (!(su > 1e-12) or !(sv > 1e-12)) return 1;
+    return std.math.clamp(sv / su, 1e-4, 1e4);
+}
 
 /// 一个面的网格化；边界投不到曲面上时 null
 fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCache) !?FaceMesh {
@@ -519,7 +616,9 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
     defer bnd.deinit(gpa);
     if (bnd.loops.items.len == 0) return null;
     const bb = bnd.bounds();
-    var cdt = try Cdt.init(gpa, bb[0], bb[1]);
+    // 三角剖分在缩放过的参数域里做（v 乘 sc[1]），输出时换回来
+    const sc: Vec2 = .{ 1, anisotropy(s, bb) };
+    var cdt = try Cdt.init(gpa, bb[0] * sc, bb[1] * sc);
     defer cdt.deinit();
     // 边界点和约束；记下边界点的三维坐标（和边的折线完全一致）
     var bmap: std.AutoHashMapUnmanaged(u32, Vec3) = .empty;
@@ -528,7 +627,7 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
         const idx = try gpa.alloc(?u32, l.items.len);
         defer gpa.free(idx);
         for (l.items, idx) |p, *x| {
-            x.* = try cdt.insert(p.uv);
+            x.* = try cdt.insert(p.uv * sc);
             if (x.*) |i| try bmap.put(gpa, i, p.p);
         }
         // 加不上的约束（和已有约束相交）先记下起点，等下一点再试
@@ -554,7 +653,7 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
         const grid = try gpa.alloc(?u32, nu * nv);
         defer gpa.free(grid);
         for (div.u.items, 0..) |u, i| for (div.v.items, 0..) |v, j| {
-            grid[i * nv + j] = if (bnd.includes(.{ u, v })) try cdt.insert(.{ u, v }) else null;
+            grid[i * nv + j] = if (bnd.includes(.{ u, v })) try cdt.insert(Vec2{ u, v } * sc) else null;
         };
         for (0..nu) |i| for (0..nv) |j| {
             const x = grid[i * nv + j] orelse continue;
@@ -574,9 +673,9 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
     var vmap: std.AutoHashMapUnmanaged(u32, u32) = .empty;
     defer vmap.deinit(gpa);
     for (tris) |t| {
-        const a = cdt.point(t[0]);
-        const b = cdt.point(t[1]);
-        const c = cdt.point(t[2]);
+        const a = cdt.point(t[0]) / sc;
+        const b = cdt.point(t[1]) / sc;
+        const c = cdt.point(t[2]) / sc;
         const ab = b - a;
         const ac = c - a;
         const area = ab[0] * ac[1] - ab[1] * ac[0];
@@ -585,7 +684,7 @@ fn tessellateFace(m: *Model, f: topo.Face, tol: f64, mode: Mode, cache: *EdgeCac
         for (t, &out) |vi, *o| {
             const e = try vmap.getOrPut(gpa, vi);
             if (!e.found_existing) {
-                const uv = cdt.point(vi);
+                const uv = cdt.point(vi) / sc;
                 e.value_ptr.* = @intCast(fm.positions.items.len);
                 try fm.positions.append(gpa, bmap.get(vi) orelse s.subs(uv[0], uv[1]));
                 try fm.uvs.append(gpa, uv);
