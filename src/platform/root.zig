@@ -18,7 +18,7 @@ const impl = switch (os) {
 
 // 实现要提供的类型和函数（新平台缺一个就编译报错）
 comptime {
-    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "processRunning", "killProcessTree", "processTreeCpu", "copyFile", "longPath" }) |name| {
+    for (.{ "Window", "waitEvents", "wake", "systemSettings", "localDate", "monitorWorkAreas", "Collator", "FileWatcher", "systemFonts", "DynLib", "spawnDaemon", "lastSpawnError", "processRunning", "killProcessTree", "processTreeCpu", "copyFile", "longPath" }) |name| {
         if (!@hasDecl(impl, name)) @compileError("平台实现缺少 " ++ name);
     }
     for (.{ "create", "destroy", "poll", "size", "scaleFactor", "status", "position", "setTitle", "setCursor", "setImeArea", "setImeEnabled", "setVisible", "minimize", "maximize", "restore", "toggleMaximize", "setFullscreen", "setAlwaysOnTop", "setSize", "setPosition", "setMinSize", "focus", "requestAttention", "requestClose", "setChrome", "clipboardGet", "clipboardSet", "openUrl", "requestSavePath", "requestOpenPaths", "setDropEffect" }) |name| {
@@ -50,6 +50,8 @@ pub const DynLib = impl.DynLib;
 /// 常驻进程（热重载的后台构建，跨程序重启活着）：`spawnDaemon(gpa, argv, 日志路径)` 起在自己的进程组里、输出写日志，
 /// 返回进程号；`processRunning(pid, 程序文件名)`；`killProcessTree(gpa, io, pid)` 连同子进程结束
 pub const spawnDaemon = impl.spawnDaemon;
+/// 本线程最近一次 spawnDaemon 失败的系统错误码（报错用）
+pub const lastSpawnError = impl.lastSpawnError;
 pub const processRunning = impl.processRunning;
 pub const killProcessTree = impl.killProcessTree;
 /// 进程和它全部子孙用过的 CPU 时间（100 ns），进程没了是 null：看常驻的后台构建在不在忙

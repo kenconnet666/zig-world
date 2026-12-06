@@ -12,6 +12,7 @@ pub const systemFonts = @import("fonts.zig").systemFonts;
 pub const lookupFamily = @import("fonts.zig").lookupFamily;
 pub const DynLib = @import("process.zig").DynLib;
 pub const spawnDaemon = @import("process.zig").spawnDaemon;
+pub const lastSpawnError = @import("process.zig").lastSpawnError;
 pub const processRunning = @import("process.zig").processRunning;
 pub const killProcessTree = @import("process.zig").killProcessTree;
 pub const processTreeCpu = @import("process.zig").processTreeCpu;

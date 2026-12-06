@@ -61,6 +61,8 @@ pub const BuildWatch = struct {
     offset: u64 = 0,
     reader: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
+    /// 读线程已经退了（重起常驻进程失败、内存不够）：不会再有新的一轮，调用方要丢掉它重新起
+    reader_gone: std.atomic.Value(bool) = .init(false),
     mutex: std.Io.Mutex = .init,
     /// 下面几个在锁里：这一轮构建攒下的错误行、等着交出去的结果、这一轮的输出和上一轮
     errors: std.ArrayList(u8) = .empty,
@@ -201,6 +203,11 @@ pub const BuildWatch = struct {
         };
     }
 
+    /// 还会不会有新的一轮：读线程退了就不会（调用方丢掉它重新起）
+    pub fn usable(w: *const BuildWatch) bool {
+        return !w.reader_gone.load(.acquire);
+    }
+
     /// 常驻进程还在不在
     pub fn alive(w: *const BuildWatch) bool {
         return platform.processRunning(w.pid, "zig.exe");
@@ -213,6 +220,7 @@ pub const BuildWatch = struct {
 
     /// 读线程：跟着日志往下读（没有新内容时睡 30 ms），一行一行认；常驻进程没了就重起一个
     fn tailLoop(w: *BuildWatch) void {
+        defer w.reader_gone.store(true, .release);
         var buf: [16 * 1024]u8 = undefined;
         var pending: std.ArrayList(u8) = .empty;
         defer pending.deinit(w.gpa);
@@ -227,7 +235,13 @@ pub const BuildWatch = struct {
                     pending.clearRetainingCapacity();
                     w.exitRound();
                     w.spawn() catch |err| {
-                        w.report(@errorName(err));
+                        // 重起失败：算失败的一轮（带上系统错误码）交出去。原来只 report（热重载看的），
+                        // mat check 等的是一轮结果，干等到「卡住」的上限（15 分钟）（实际碰到）
+                        var mb: [160]u8 = undefined;
+                        const msg = std.fmt.bufPrint(&mb, "error: restarting the resident build failed: {t} (system error {d})", .{ err, platform.lastSpawnError() }) catch "error: restarting the resident build failed";
+                        w.onLine(msg);
+                        w.onLine("Build Summary: build exited (failed)");
+                        w.report(msg);
                         return;
                     };
                 }

@@ -69,7 +69,9 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
     for (entries.items, 0..) |e, k| if (std.mem.eql(u8, e.key, full_key)) {
         // 构建脚本比常驻进程新：zig build --watch 不会重新跑构建脚本（步骤图是启动时定的），只能重起
         //（原来接着用旧的，交上一轮的结果、说「改动不是这个步骤的输入」：改了 build.zig 的模块依赖后实际碰到）
-        if (!reconfigures and scriptNewer(a, io, root, e.dir)) {
+        // 读线程退了（常驻进程被外面结束后重起失败）：不会再有新的一轮，丢掉重新起
+        //（原来接着用，每次 check 干等 15 分钟才报卡住：实际碰到）
+        if (!e.w.usable() or (!reconfigures and scriptNewer(a, io, root, e.dir))) {
             e.w.kill();
             gpa.free(e.key);
             gpa.free(e.dir);

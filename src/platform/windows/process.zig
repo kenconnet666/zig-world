@@ -106,6 +106,13 @@ const StartupInfoEx = extern struct {
 };
 const ProcessInformation = extern struct { process: win.HANDLE, thread: win.HANDLE, pid: win.DWORD, tid: win.DWORD };
 
+/// spawnDaemon 最近一次失败时 CreateProcessW 的 Win32 错误码（报错时带上，查为什么起不来）
+threadlocal var last_spawn_error: u32 = 0;
+
+pub fn lastSpawnError() u32 {
+    return last_spawn_error;
+}
+
 /// 常驻进程：起在自己的进程组里、脱离调用方的作业对象（作业不让脱离时不脱离，只是会跟着调用方结束），
 /// 没有窗口，标准输入是 NUL、标准输出和错误写进一个日志文件（新建，原来的清空）。只继承这两个句柄
 /// （PROC_THREAD_ATTRIBUTE_HANDLE_LIST）：调用方别的可继承句柄（子进程的管道）不会被它持有、让对面读不到结尾。
@@ -145,7 +152,11 @@ pub fn spawnDaemon(gpa: std.mem.Allocator, argv: []const []const u8, log_path: [
     // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT，先试 CREATE_BREAKAWAY_FROM_JOB
     const base: win.DWORD = 0x08000000 | 0x200 | 0x00080000;
     if (CreateProcessW(null, cmd, null, null, 1, base | 0x01000000, null, null, &si, &pi) == 0 and
-        CreateProcessW(null, cmd, null, null, 1, base, null, null, &si, &pi) == 0) return error.SpawnFailed;
+        CreateProcessW(null, cmd, null, null, 1, base, null, null, &si, &pi) == 0)
+    {
+        last_spawn_error = win.GetLastError();
+        return error.SpawnFailed;
+    }
     _ = win.CloseHandle(pi.thread);
     _ = win.CloseHandle(pi.process);
     return pi.pid;
