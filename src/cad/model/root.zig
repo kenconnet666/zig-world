@@ -2,7 +2,6 @@
 pub const sweep = @import("sweep.zig");
 pub const builder = @import("builder.zig");
 pub const primitive = @import("primitive.zig");
-pub const parts = @import("parts.zig");
 pub const Model = sweep.Model;
 pub const Error = sweep.Error;
 
@@ -10,5 +9,4 @@ test {
     _ = sweep;
     _ = builder;
     _ = primitive;
-    _ = parts;
 }

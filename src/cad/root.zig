@@ -7,6 +7,7 @@ pub const mesh = @import("mesh/root.zig");
 pub const ops = @import("ops/root.zig");
 pub const sketch = @import("sketch/root.zig");
 pub const step = @import("step/root.zig");
+pub const parts = @import("parts/root.zig");
 
 test {
     _ = geom;
@@ -16,4 +17,5 @@ test {
     _ = ops;
     _ = sketch;
     _ = step;
+    _ = parts;
 }

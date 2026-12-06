@@ -1,4 +1,4 @@
-//! 标准件生成器（mech.md 的 M6）：按标准参数直接造出实体。现在有渐开线直齿轮。
+//! 齿轮：渐开线直齿轮。
 //!
 //! 直齿轮（标准齿轮、变位系数 0，自己定的写法，公式同机械设计手册 / ISO 21771）：
 //! 分度圆 r = m z / 2、基圆 rb = r cos α、齿顶圆 ra = r + m、齿根圆 rf = r - 1.25 m；分度圆上齿厚 = 齿槽 = π m / 2。
@@ -11,9 +11,9 @@ const std = @import("std");
 const math = @import("core").math;
 const geom = @import("../geom/root.zig");
 const topo = @import("../topo/root.zig");
-const sweep = @import("sweep.zig");
-const builder = @import("builder.zig");
-const primitive = @import("primitive.zig");
+const sweep = @import("../model/sweep.zig");
+const builder = @import("../model/builder.zig");
+const primitive = @import("../model/primitive.zig");
 const base = geom.base;
 const Vec2 = @Vector(2, f64);
 const Vec3 = @Vector(3, f64);

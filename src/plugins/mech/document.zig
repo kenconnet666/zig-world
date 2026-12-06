@@ -44,7 +44,7 @@ pub const Shape = union(enum) {
         small_radius: f64,
         pub const property = .{ .center = .{ .label = "中心" }, .large_radius = .{ .label = "大半径", .min = 0.001 }, .small_radius = .{ .label = "小半径", .min = 0.001 } };
     },
-    /// 渐开线直齿轮（标准件，cad.model.parts）：端面中心、轴向、模数、齿数、压力角（度）、齿宽、轴孔半径
+    /// 渐开线直齿轮（标准件，cad.parts）：端面中心、轴向、模数、齿数、压力角（度）、齿宽、轴孔半径
     gear: struct {
         center: [3]f64 = .{ 0, 0, 0 },
         axis: [3]f64 = .{ 0, 0, 1 },
@@ -109,7 +109,7 @@ pub const Shape = union(enum) {
             .cylinder => |c| primitive.cylinder(m, c.center, normalized(c.axis), c.radius, c.height),
             .sphere => |p| primitive.sphere(m, p.center, p.radius),
             .torus => |t| primitive.torus(m, t.center, t.large_radius, t.small_radius),
-            .gear => |g| cad.model.parts.spurGear(m, .{
+            .gear => |g| cad.parts.spurGear(m, .{
                 .center = g.center,
                 .axis = normalized(g.axis),
                 .module = g.module,
