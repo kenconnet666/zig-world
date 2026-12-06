@@ -106,7 +106,9 @@ pub fn apply(gpa: Allocator, text: []const u8, op: Op) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     try core.typed.encode(&out.writer, doc, .{ .skip_defaults = true });
     try out.writer.writeByte('\n');
-    const kept = try keepExpressions(gpa, a, text, out.written());
+    var full: std.Io.Writer.Allocating = .init(a);
+    try core.typed.encode(&full.writer, doc, .{});
+    const kept = try mergeText(gpa, a, text, full.written(), out.written());
     return switch (op) {
         .set_parameters => |ps| blk: {
             defer gpa.free(kept);
@@ -160,58 +162,176 @@ fn valueEnd(text: []const u8, at: usize) ?usize {
     return null;
 }
 
-/// 重新写出的文本里，原来写成表达式（"=..."）、值没变的数字换回表达式：不然界面上改一个体，整份文档的表达式都变成数。
-/// 按 JSON 路径（对象按键、数组按下标）对应旧的原文、旧的算好的值和新文本；界面改了这个数（值不同）就用新的数。
-/// 删了中间的一项时后面的下标错位，值对不上就不换（丢了表达式，但不会换错）
-fn keepExpressions(gpa: Allocator, a: Allocator, old_text: []const u8, new_text: []const u8) ![]u8 {
+/// 界面改完以后写回的文本：以旧原文为底只打补丁（自己定的）。按 JSON 路径（对象按键、数组按下标）和新文档比：
+/// 值没变的留着原文（注释、格式、"=表达式" 都在），标量变了只换那个值，数组在末尾加一项 / 删一项只动那一项，
+/// 对象的键增减了、数组变得更多时只替换那一层。原来整份重新编码，界面改一个数整份文档的注释就没了。
+/// full 是新文档不省默认值的编码（比较用：旧原文里显式写着默认值的也对得上），skip 是省掉默认值的（替换进去的文字用它）
+fn mergeText(gpa: Allocator, a: Allocator, old_text: []const u8, full_text: []const u8, skip_text: []const u8) ![]u8 {
     var diag: core.jsonc.Diagnostic = .{};
-    const raw = core.jsonc.parse(a, old_text, &diag) catch return gpa.dupe(u8, new_text);
-    const evaluated = document.substitute(a, old_text, raw, &diag) catch return gpa.dupe(u8, new_text);
-    const fresh = try core.jsonc.parse(a, new_text, &diag);
-    var subs: std.ArrayList(Sub) = .empty;
-    try collectExpressions(a, raw, evaluated, fresh, &subs);
-    // 从后往前接（前面的偏移不变）
-    std.mem.sort(Sub, subs.items, {}, struct {
-        fn lt(_: void, x: Sub, y: Sub) bool {
+    const raw = core.jsonc.parse(a, old_text, &diag) catch return gpa.dupe(u8, skip_text);
+    const evaluated = document.substitute(a, old_text, raw, &diag) catch return gpa.dupe(u8, skip_text);
+    const full = try core.jsonc.parse(a, full_text, &diag);
+    const skip = try core.jsonc.parse(a, skip_text, &diag);
+    var m: Merger = .{ .a = a, .old = old_text, .full = full_text, .skip = skip_text };
+    try m.merge(raw, evaluated, full, skip);
+    std.mem.sort(Patch, m.patches.items, {}, struct {
+        fn lt(_: void, x: Patch, y: Patch) bool {
             return x.at < y.at;
         }
     }.lt);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     var last: usize = 0;
-    for (subs.items) |s| {
-        try out.appendSlice(gpa, new_text[last..s.at]);
-        var w: std.Io.Writer.Allocating = .init(a);
-        try core.jsonc.writeString(&w.writer, s.expr);
-        try out.appendSlice(gpa, w.written());
-        last = s.at + s.len;
+    for (m.patches.items) |p| {
+        try out.appendSlice(gpa, old_text[last..p.at]);
+        try out.appendSlice(gpa, p.text);
+        last = p.at + p.len;
     }
-    try out.appendSlice(gpa, new_text[last..]);
+    try out.appendSlice(gpa, old_text[last..]);
     return out.toOwnedSlice(gpa);
 }
 
-const Sub = struct { at: usize, len: usize, expr: []const u8 };
 const Value = core.jsonc.Value;
+/// 旧原文里 [at, at + len) 换成 text
+const Patch = struct { at: usize, len: usize, text: []const u8 };
 
-fn collectExpressions(a: Allocator, raw: Value, evaluated: Value, fresh: Value, out: *std.ArrayList(Sub)) !void {
-    switch (raw.data) {
-        .string => |s| if (s.len > 0 and s[0] == '=' and evaluated.data == .number and fresh.data == .number) {
-            const x = std.fmt.parseFloat(f64, evaluated.data.number) catch return;
-            const y = std.fmt.parseFloat(f64, fresh.data.number) catch return;
-            if (@abs(x - y) <= 1e-9 * @max(1, @abs(x))) try out.append(a, .{ .at = fresh.at, .len = fresh.data.number.len, .expr = s });
-        },
-        .array => |items| if (evaluated.data == .array and fresh.data == .array) {
-            const n = @min(items.len, fresh.data.array.len);
-            for (items[0..n], evaluated.data.array[0..n], fresh.data.array[0..n]) |r, e, f| try collectExpressions(a, r, e, f, out);
-        },
-        .object => |members| if (evaluated.data == .object and fresh.data == .object) {
-            for (members, evaluated.data.object) |r, e| {
-                const f = fresh.get(r.key) orelse continue;
-                try collectExpressions(a, r.value, e.value, f.*, out);
-            }
-        },
-        else => {},
+const Merger = struct {
+    a: Allocator,
+    old: []const u8,
+    full: []const u8,
+    skip: []const u8,
+    patches: std.ArrayList(Patch) = .empty,
+
+    fn patch(m: *Merger, at: usize, end: usize, text: []const u8) !void {
+        try m.patches.append(m.a, .{ .at = at, .len = end - at, .text = text });
     }
+
+    /// 新文档里这个值的文字（有省默认值的用它）
+    fn chunk(m: *const Merger, full: Value, skip: ?Value) []const u8 {
+        if (skip) |s| return m.skip[s.at..spanEnd(m.skip, s)];
+        return m.full[full.at..spanEnd(m.full, full)];
+    }
+
+    /// 旧的算好的值和新的一样（对象只比旧文里写了的键；省默认值的编码里有、旧文没写的键算变了）
+    fn eq(m: *const Merger, old: Value, full: Value, skip: ?Value) bool {
+        switch (old.data) {
+            .object => |members| {
+                if (full.data != .object) return false;
+                for (members) |mm| {
+                    const f = full.get(mm.key) orelse return false;
+                    const s = if (skip) |x| x.get(mm.key) else null;
+                    if (!m.eq(mm.value, f.*, if (s) |y| y.* else null)) return false;
+                }
+                if (skip) |x| if (x.data == .object) for (x.data.object) |sm| if (old.get(sm.key) == null) return false;
+                return true;
+            },
+            .array => |items| {
+                if (full.data != .array or full.data.array.len != items.len) return false;
+                const sk = if (skip) |x| (if (x.data == .array and x.data.array.len == items.len) x.data.array else null) else null;
+                for (items, full.data.array, 0..) |o, f, i| if (!m.eq(o, f, if (sk) |s| s[i] else null)) return false;
+                return true;
+            },
+            else => return eqScalar(old, full),
+        }
+    }
+
+    fn merge(m: *Merger, raw: Value, old: Value, full: Value, skip: ?Value) !void {
+        const whole = struct {
+            fn f(mg: *Merger, r: Value, fu: Value, sk: ?Value) !void {
+                try mg.patch(r.at, spanEnd(mg.old, r), mg.chunk(fu, sk));
+            }
+        }.f;
+        switch (old.data) {
+            .object => |members| {
+                if (full.data != .object) return whole(m, raw, full, skip);
+                // 键增减了：只替换这一层
+                for (members) |mm| if (full.get(mm.key) == null) return whole(m, raw, full, skip);
+                if (skip) |x| if (x.data == .object) for (x.data.object) |sm| if (old.get(sm.key) == null) return whole(m, raw, full, skip);
+                for (raw.data.object, members) |rm, om| {
+                    const s = if (skip) |x| x.get(om.key) else null;
+                    try m.merge(rm.value, om.value, full.get(om.key).?.*, if (s) |y| y.* else null);
+                }
+            },
+            .array => |items| {
+                if (full.data != .array) return whole(m, raw, full, skip);
+                const fi = full.data.array;
+                const si = if (skip) |x| (if (x.data == .array and x.data.array.len == fi.len) x.data.array else null) else null;
+                const ri = raw.data.array;
+                if (fi.len == items.len) {
+                    for (ri, items, fi, 0..) |r, o, f, i| try m.merge(r, o, f, if (si) |s| s[i] else null);
+                } else if (fi.len == items.len + 1 and items.len > 0 and m.prefixEq(items, fi, si)) {
+                    // 末尾加了一项：接在最后一项后面（缩进和它一样）
+                    const last = ri[ri.len - 1];
+                    const end = spanEnd(m.old, last);
+                    const text = try std.fmt.allocPrint(m.a, ",\n{s}{s}", .{ indentOf(m.old, last.at), m.chunk(fi[fi.len - 1], if (si) |s| s[s.len - 1] else null) });
+                    try m.patch(end, end, text);
+                } else if (fi.len + 1 == items.len) {
+                    // 删了一项：找出是哪一项，前后都对得上就只删它的原文（连带一个逗号）
+                    const gone = m.removedIndex(items, fi, si) orelse return whole(m, raw, full, skip);
+                    if (gone + 1 < ri.len) {
+                        try m.patch(ri[gone].at, ri[gone + 1].at, "");
+                    } else if (gone > 0) {
+                        try m.patch(spanEnd(m.old, ri[gone - 1]), spanEnd(m.old, ri[gone]), "");
+                    } else return whole(m, raw, full, skip);
+                } else return whole(m, raw, full, skip);
+            },
+            else => if (!eqScalar(old, full)) try whole(m, raw, full, skip),
+        }
+    }
+
+    fn prefixEq(m: *const Merger, old: []const Value, full: []const Value, skip: ?[]const Value) bool {
+        for (old, 0..) |o, i| if (!m.eq(o, full[i], if (skip) |s| s[i] else null)) return false;
+        return true;
+    }
+
+    /// 新数组是旧数组删掉第 i 项：返回 i
+    fn removedIndex(m: *const Merger, old: []const Value, full: []const Value, skip: ?[]const Value) ?usize {
+        var i: usize = 0;
+        while (i < full.len and m.eq(old[i], full[i], if (skip) |s| s[i] else null)) i += 1;
+        for (i..full.len) |k| if (!m.eq(old[k + 1], full[k], if (skip) |s| s[k] else null)) return null;
+        return i;
+    }
+};
+
+fn eqScalar(old: Value, full: Value) bool {
+    return switch (old.data) {
+        .null => full.data == .null,
+        .bool => |b| full.data == .bool and full.data.bool == b,
+        .string => |s| full.data == .string and std.mem.eql(u8, s, full.data.string),
+        .number => |n| full.data == .number and blk: {
+            const x = std.fmt.parseFloat(f64, n) catch break :blk false;
+            const y = std.fmt.parseFloat(f64, full.data.number) catch break :blk false;
+            break :blk @abs(x - y) <= 1e-9 * @max(1, @abs(x));
+        },
+        else => false,
+    };
+}
+
+/// 值在原文里结束的位置
+fn spanEnd(text: []const u8, v: Value) usize {
+    const at = v.at;
+    return switch (v.data) {
+        .object, .array => valueEnd(text, at) orelse text.len,
+        .string => blk: {
+            var i = at + 1;
+            while (i < text.len) : (i += 1) {
+                if (text[i] == '\\') i += 1 else if (text[i] == '"') break :blk i + 1;
+            }
+            break :blk text.len;
+        },
+        .number => |n| at + n.len,
+        .bool => |b| at + @as(usize, if (b) 4 else 5),
+        .null => at + 4,
+    };
+}
+
+/// at 所在行开头的缩进
+fn indentOf(text: []const u8, at: usize) []const u8 {
+    var s = at;
+    while (s > 0 and text[s - 1] != '\n') s -= 1;
+    var e = s;
+    while (e < at and (text[e] == ' ' or text[e] == '\t')) e += 1;
+    return text[s..e];
 }
 
 fn append(comptime T: type, a: Allocator, items: []const T, x: T) ![]const T {
@@ -240,6 +360,51 @@ pub const template =
 ;
 
 const testing = std.testing;
+
+test "编辑操作：界面修改只打补丁——改一个数、末尾加一个体、删中间一个体，其余的注释和格式都留着" {
+    const gpa = testing.allocator;
+    const text =
+        \\{
+        \\  // 开头的注释
+        \\  "units": "mm",
+        \\  "tessellation": 0.05,
+        \\  "bodies": [
+        \\    // 第一个体
+        \\    { "name": "块", "shape": { "box": { "min": [0, 0, 0], "max": [10, 10, 10] } } },
+        \\    { "name": "球", "shape": { "sphere": { "radius": 3 } } }, // 球后面的注释
+        \\    { "name": "柱", "shape": { "cylinder": { "center": [0, 0, 0], "radius": 2, "height": 5 } } }
+        \\  ]
+        \\}
+        \\
+    ;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: core.jsonc.Diagnostic = .{};
+    // 改球的半径：只有那个数变了
+    var doc = try document.parse(a, text, &diag);
+    var ball = doc.bodies[1];
+    ball.shape.sphere.radius = 4;
+    const t1 = try apply(gpa, text, .{ .set_body = .{ .index = 1, .body = ball } });
+    defer gpa.free(t1);
+    try testing.expectEqualStrings(try std.mem.replaceOwned(u8, a, text, "\"radius\": 3", "\"radius\": 4"), t1);
+    // 末尾加一个体：注释都在、新体接在最后
+    const t2 = try apply(gpa, t1, .{ .add_shape = .{ .sphere = .{ .radius = 1 } } });
+    defer gpa.free(t2);
+    for ([_][]const u8{ "// 开头的注释", "// 第一个体", "// 球后面的注释", "\"tessellation\": 0.05" }) |s| try testing.expect(std.mem.find(u8, t2, s) != null);
+    doc = try document.parse(a, t2, &diag);
+    try testing.expectEqual(@as(usize, 4), doc.bodies.len);
+    try testing.expectEqualStrings("体 4", doc.bodies[3].name);
+    // 删中间的球：别的注释还在
+    const t3 = try apply(gpa, t2, .{ .delete_body = 1 });
+    defer gpa.free(t3);
+    try testing.expect(std.mem.find(u8, t3, "// 开头的注释") != null);
+    try testing.expect(std.mem.find(u8, t3, "// 第一个体") != null);
+    try testing.expect(std.mem.find(u8, t3, "球") == null);
+    doc = try document.parse(a, t3, &diag);
+    try testing.expectEqual(@as(usize, 3), doc.bodies.len);
+    try testing.expectEqualStrings("柱", doc.bodies[1].name);
+}
 
 test "编辑操作：界面改了别的体，参数和尺寸里的表达式留着；界面改了写成表达式的那个数，就用新的数" {
     const gpa = testing.allocator;

@@ -30,6 +30,10 @@ pub const Selection = struct { body: u32, face: u32 };
 /// 一个实例：用哪个体的网格、放在哪（列主序 4×4）。装配里的零件、运动算例的一帧
 pub const Instance = struct { body: u32, transform: [16]f32 };
 
+/// 高亮哪些：选中的体颜色往高亮色混一些、棱线画成高亮色（不动渲染接口：选中的面是单独的高亮）
+pub const Highlight = union(enum) { none, body: u32, instance: u32 };
+const highlight_rgb: [3]f32 = .{ 0.95, 0.55, 0.12 };
+
 fn apply(t: [16]f32, p: [3]f32) [3]f32 {
     return .{
         t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12],
@@ -73,6 +77,8 @@ pub const View3d = struct {
     was_held: bool = false,
     /// 每帧由调用方设：装配里各零件（哪个体、放在哪，运动算例回放时每帧不同）；null 是各个体原样显示
     instances: ?[]const Instance = null,
+    /// 每帧由调用方设：高亮的体（特征树里选中的）——某个体的所有实例，或某一个实例（装配里选中的零件）
+    highlight: Highlight = .none,
 
     pub fn deinit(v: *View3d, gpa: Allocator, svc: ?render.Service) void {
         v.releaseMeshes(svc);
@@ -171,14 +177,23 @@ pub const View3d = struct {
                 }
                 const b = bodies[inst.body];
                 const sel: ?Selection = if (v.selected) |x| (if (x.body == i) x else null) else null;
-                it.* = .{ .mesh = v.meshes.items[inst.body], .transform = inst.transform, .id = @intCast(i + 1), .color = linear(b.color), .highlight = if (sel) |x| x.face else render.scene.no_tag };
+                const lit = switch (v.highlight) {
+                    .none => false,
+                    .body => |bi| bi == inst.body,
+                    .instance => |ii| ii == i,
+                };
+                var rgb = b.color;
+                if (lit) for (&rgb, highlight_rgb) |*c, h| {
+                    c.* = c.* * 0.55 + h * 0.45;
+                };
+                it.* = .{ .mesh = v.meshes.items[inst.body], .transform = inst.transform, .id = @intCast(i + 1), .color = linear(rgb), .highlight = if (sel) |x| x.face else render.scene.no_tag };
                 // 边线没有变换：按实例的变换在 CPU 上转过去（原位的直接用）
                 const pts = if (v.instances == null) b.edges else blk: {
                     const out = arena.alloc([3]f32, b.edges.len) catch return .{};
                     for (out, b.edges) |*o, p| o.* = apply(inst.transform, p);
                     break :blk out;
                 };
-                l.* = .{ .points = pts, .color = .{ 0.02, 0.02, 0.03, 1 } };
+                l.* = .{ .points = pts, .color = if (lit) linear(highlight_rgb) else .{ 0.02, 0.02, 0.03, 1 } };
             }
             const sc: render.Scene = .{
                 .camera = v.camera.matrices(aspect),

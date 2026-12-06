@@ -412,6 +412,12 @@ fn draw(ctx: *anyopaque, g: *kit.Gui, doc: *ide.Document) void {
         };
     }
     d.view.tool = d.sketch != null;
+    // 特征树里选中的体 / 装配里选中的零件：视图里高亮
+    d.view.highlight = switch (d.panels.selection) {
+        .body => |b| .{ .body = @intCast(b) },
+        .assembly => |it| if (it == .part) .{ .instance = @intCast(it.part) } else .none,
+        else => .none,
+    };
     // 装配：时间轴和当前时刻各零件的姿态（草图模式里看体本身）
     d.view.instances = null;
     if (d.sketch == null) if (study) |s| if (s.frames.len > 0) {
