@@ -35,6 +35,13 @@ const cursorOf = input_mod.cursorOf;
 const takeInputBatch = input_mod.takeInputBatch;
 const control_mod = @import("control.zig");
 
+/// 归还显卡对象（最小化、退出），同时把交给应用的三维渲染服务置空：之后应用释放网格（退出时关文档、热重载停插件）
+/// 拿到的是 null、不再调进已经销毁的服务。原来退出时先关显卡、后跑应用的 deinit，mech 关文档释放网格段错误（实际碰到）
+fn closeGraphics(graphics: *Graphics, ctx: anytype) void {
+    if (@hasField(@TypeOf(ctx.*), "render")) ctx.render = null;
+    graphics.close();
+}
+
 pub const Options = struct {
     /// 窗口标题、一开始的逻辑尺寸、Vulkan 的应用名
     title: []const u8 = "zig-world",
@@ -48,6 +55,8 @@ pub const Options = struct {
     zig_exe: []const u8 = "zig",
     /// 开本机控制端口（control.zig：agent 看读屏树、截图、点击、输入）；环境变量 ZW_CONTROL 也能开
     control: bool = false,
+    /// 没有组件要的 Esc 退出程序（演示程序用）。默认不退：IDE 里按 Esc 关一个提示，没有浮层时整个 IDE 就退了（实际碰到）
+    escape_quits: bool = false,
 };
 
 /// 热重载的状态（宿主自己画，不在插件里；用组件库的组件）：
@@ -404,8 +413,8 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
                 } else if (!k.pressed) {
                     if (k.key == .space) keys.space_up = true;
                 } else switch (k.key) {
-                    // 有打开的浮层时关浮层，没有时退出演示
-                    .escape => if (u.core.escapeWanted()) {
+                    // 有打开的浮层时关浮层；没有时演示程序退出（escape_quits），别的照样交给界面
+                    .escape => if (u.core.escapeWanted() or !options.escape_quits) {
                         keys.escape = true;
                     } else {
                         running = false;
@@ -591,7 +600,7 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
             const since = minimized_since orelse real;
             minimized_since = since;
             const release_at = since + 1;
-            if (real >= release_at) graphics.close();
+            if (real >= release_at) closeGraphics(&graphics, &ctx);
             settle = 2;
             if (events.len == 0 and !file_queue.ready()) {
                 platform.waitEvents(waitDuration(real, if (graphics.active) release_at else null, seconds));
@@ -835,6 +844,6 @@ pub fn run(comptime Ui: type, init: std.process.Init, options: Options) !void {
         }
     }
     std.log.info("ui builds {d}, paints {d}, gpu draws {d}", .{ builds, paints, draws });
-    graphics.close();
+    closeGraphics(&graphics, &ctx);
     std.debug.print("frames {d}, validation errors {d}\n", .{ frame_count, graphics.previous_errors });
 }

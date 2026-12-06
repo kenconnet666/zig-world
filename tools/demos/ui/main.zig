@@ -11,6 +11,7 @@ pub fn main(init: std.process.Init) !void {
     try host.run(@import("panel"), init, .{
         .title = "zig-world ui",
         .app_name = "ui-demo",
+        .escape_quits = true,
         .hot = build_options.hot,
         .hot_step = "hot-ui-demo",
         .hot_args = build_options.hot_args,

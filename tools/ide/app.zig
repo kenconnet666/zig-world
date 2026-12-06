@@ -289,6 +289,8 @@ fn stop(app: *App, ctx: *Ctx) void {
     const gpa = ctx.ui.gpa();
     const k = app.kernel orelse return;
     const reg = k.kernel.service(ide.Registry);
+    // 关文档时插件要释放显卡网格：用宿主现在给的渲染服务（退出时宿主已经关了显卡、给的是 null），不用上一帧抄下的
+    if (k.state(mech)) |m| m.render = ctx.render;
     if (app.shell) |s| {
         if (app.session_path) |sp| if (reg) |r| {
             var arena: std.heap.ArenaAllocator = .init(gpa);
