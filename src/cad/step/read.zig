@@ -335,7 +335,8 @@ const Reader = struct {
         for (wires.items) |w| for (w.items) |e| {
             const c = r.m.curve(e);
             const cr = c.range();
-            for (0..8) |k| try samples.append(r.a, c.subs(cr[0] + (cr[1] - cr[0]) * @as(f64, @floatFromInt(k)) / 8));
+            // 两头都取：只取起点时两条边都以某个顶点结尾就采不到它（碰轴的端面采不到极点、母线不到轴：实际碰到）
+            for (0..9) |k| try samples.append(r.a, c.subs(cr[0] + (cr[1] - cr[0]) * @as(f64, @floatFromInt(k)) / 8));
         };
         var s = try r.surface(x.r.param(2).reference(), samples.items);
         errdefer s.surface.deinit(gpa);
@@ -437,9 +438,11 @@ const Reader = struct {
                 lo = @min(lo, h);
                 hi = @max(hi, h);
             }
+            // 余量不越过锥顶（顶点在面里的圆锥）
             const pad = @max((hi - lo) * 0.01, 1e-3);
-            lo -= pad;
-            hi += pad;
+            const tol = 1e-6 * @max(1, hi - lo);
+            if (@abs(rad + tan * lo) > tol) lo -= pad;
+            if (@abs(rad + tan * hi) > tol) hi += pad;
             const at = struct {
                 fn of(fr: Frame, rr: f64, t: f64, h: f64) Vec3 {
                     return fr.o + base.mulS(fr.x, rr + h * t) + base.mulS(fr.z, h);
@@ -479,7 +482,8 @@ const Reader = struct {
             var profile: Curve = switch (g) {
                 .line => |l| blk: {
                     // 无限长的直线：按边界（转回母线所在的平面）定范围
-                    const radial0 = profileRadial(ao, az, l.p);
+                    // 母线所在的半平面：取直线上离轴远的一点（直线的起点可能就在轴上，那里的径向是任意的：实际碰到）
+                    const radial0 = profileRadial(ao, az, if (axisDistance(ao, az, l.p) >= axisDistance(ao, az, l.p + l.d)) l.p else l.p + l.d);
                     var lo = std.math.inf(f64);
                     var hi = -std.math.inf(f64);
                     for (samples) |p| {
@@ -490,8 +494,18 @@ const Reader = struct {
                         lo = @min(lo, t);
                         hi = @max(hi, t);
                     }
+                    // 两头各放一点余量，但落在轴上的一头不放：母线穿过轴时轴上的点跑到参数范围里面，轴两侧同一个点有两组参数，
+                    // 碰轴的端面网格化失败（液压缸筒导出再读回时碰到）
                     const pad = @max((hi - lo) * 0.01, 1e-6);
-                    break :blk .{ .line = .{ .p0 = l.p + base.mulS(l.d, lo - pad), .p1 = l.p + base.mulS(l.d, hi + pad) } };
+                    const len = @max(1, (hi - lo) * math.length(l.d));
+                    const onAxis = struct {
+                        fn f(p: Vec3, o: Vec3, z: Vec3, scale: f64) bool {
+                            return math.length(math.cross(z, p - o)) < 1e-6 * scale;
+                        }
+                    }.f;
+                    const lo2 = if (onAxis(l.p + base.mulS(l.d, lo), ao, math.normalize(az), len)) lo else lo - pad;
+                    const hi2 = if (onAxis(l.p + base.mulS(l.d, hi), ao, math.normalize(az), len)) hi else hi + pad;
+                    break :blk .{ .line = .{ .p0 = l.p + base.mulS(l.d, lo2), .p1 = l.p + base.mulS(l.d, hi2) } };
                 },
                 .circle => |ci| try sweep.arcCurve(gpa, ci.f.o + base.mulS(ci.f.x, ci.r), ci.f.o, ci.f.z, 2 * std.math.pi),
                 .curve => |cv| try cv.clone(gpa),
@@ -620,6 +634,11 @@ fn radialDir(f: Reader.Frame, p: Vec3) Vec3 {
     return if (math.length(rad) > 1e-12) math.normalize(rad) else f.x;
 }
 
+fn axisDistance(ao: Vec3, az: Vec3, p: Vec3) f64 {
+    const d = p - ao;
+    return math.length(d - base.mulS(az, @reduce(.Add, d * az)));
+}
+
 fn profileRadial(ao: Vec3, az: Vec3, p: Vec3) Vec3 {
     const d = p - ao;
     const rad = d - base.mulS(az, @reduce(.Add, d * az));
@@ -654,15 +673,18 @@ test "STEP 读入：自己写出的文件读回来——实体个数、名字、
     defer ball.deinit(gpa);
     var ring = try model.primitive.torus(&m, .{ 0, 60, 0 }, 8, 2);
     defer ring.deinit(gpa);
-    const originals = [_]*const Solid{ &f, &ball, &ring };
-    const text = try @import("write.zig").write(gpa, &m, &.{ .{ .name = "块", .solid = &f }, .{ .name = "ball", .solid = &ball }, .{ .name = "ring", .solid = &ring } }, .{});
+    // 两头在轴上的轮廓转一圈（缸筒：端面是碰轴的旋转面）
+    var barrel = try @import("../parts/hydraulic.zig").barrel(&m, .{ .base = .{ 0, -60, 0 }, .axis = .{ 0, 0, 1 }, .bore = 50, .rod = 25, .stroke = 374 });
+    defer barrel.deinit(gpa);
+    const originals = [_]*const Solid{ &f, &ball, &ring, &barrel };
+    const text = try @import("write.zig").write(gpa, &m, &.{ .{ .name = "块", .solid = &f }, .{ .name = "ball", .solid = &ball }, .{ .name = "ring", .solid = &ring }, .{ .name = "barrel", .solid = &barrel } }, .{});
     defer gpa.free(text);
     var m2 = Model.init(gpa);
     defer m2.deinit();
     var res = try read(&m2, text);
     defer res.deinit(gpa);
     for (res.notes.items) |n| std.log.warn("{s}", .{n});
-    try testing.expectEqual(@as(usize, 3), res.bodies.items.len);
+    try testing.expectEqual(@as(usize, 4), res.bodies.items.len);
     try testing.expectEqualStrings("块", res.bodies.items[0].name);
     for (res.bodies.items, originals) |b, o| {
         try testing.expectEqual(topo.shell.Condition.closed, try topo.shell.condition(&m2, b.solid.shells.items[0].items));
@@ -671,7 +693,15 @@ test "STEP 读入：自己写出的文件读回来——实体个数、名字、
         const v1 = (try mesh.tessellate.solidVolumeWith(&m2, &b.solid, 0.005, .robust)) orelse {
             var sm = try mesh.tessellate.tessellateSolid(&m2, &b.solid, 0.005, .robust);
             defer sm.deinit(gpa);
-            for (sm.faces.items, b.solid.shells.items[0].items) |fm, fc| std.log.warn("{s} face {t} reversed {} tessellated {}", .{ b.name, m2.surface(fc).*, fc.reversed, fm != null });
+            for (sm.faces.items, b.solid.shells.items[0].items) |fm, fc| {
+                const sf = m2.surface(fc);
+                const rg = sf.range();
+                std.log.warn("{s} face {t} reversed {} tessellated {} u {any} ends {any} {any}", .{ b.name, sf.*, fc.reversed, fm != null, rg[0], sf.subs(rg[0][0], 0), sf.subs(rg[0][1], 0) });
+                if (fm == null) {
+                    var it = m2.faceEdges(fc);
+                    while (it.next()) |e| std.log.warn("   edge {any} -> {any}", .{ m2.point(m2.front(e)).*, m2.point(m2.back(e)).* });
+                }
+            }
             return error.TestUnexpectedResult;
         };
         try testing.expectApproxEqRel(v0, v1, 2e-3);

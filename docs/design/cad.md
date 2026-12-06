@@ -48,9 +48,11 @@ src/cad/
               specified（解析几何）、algo（搜参数、细分）、decorator 各件、curve / surface（建模用的联合）
   topo/       拓扑：store（句柄池）、wire、shell（条件检查）、solid、compress
   model/      建模：builder、sweep、primitive
-  ops/        布尔、倒圆角、修复
-  mesh/       网格化：cdt（spade 移植）、tessellate、filter
-  io/         STEP
+  ops/        布尔、倒圆角 / 倒角、修复
+  mesh/       网格化：cdt（spade 移植）、tessellate、analyze
+  sketch/     草图和约束求解、轮廓
+  step/       STEP 读写（part21、write、read）
+  parts/      标准件（齿轮 / 齿条、螺栓 / 螺母、轴承、液压缸、连杆），在 model 和 ops 之上
 ```
 
 ### 3.2 trait → 编译期鸭子类型
@@ -160,6 +162,8 @@ truck 的拓扑是 `Arc<Mutex<几何>>`（点、边、面共享几何，按指�
     按弦长参数最小二乘拟合成三次 B 样条（交线的引导折线顶点做采样点），倒圆角面自适应网格插值成 B 样条曲面（误差 1e-3 mm）；
   - `read.zig`：认识常见的曲线曲面（含 CIRCLE、圆柱 / 圆锥 / 球 / 环面、旋转面、拉伸面）和拓扑，单位换算；边按端点重新造或切出来，
     平面、母线按面边界定大小（这边的参数范围是 [0, 1]），面朝向按法向比；只有顶点环的整球换成这边的球。
+    碰轴的旋转面（液压缸筒的端面）导出再读回时修过三处：边界采样要含每条边的终点（不然采不到极点、母线不到轴）、
+    母线的余量不越过轴（圆锥不越过锥顶）、直线的起点在轴上时母线的半平面取直线上离轴远的点。
   - 验证：OpenCascade 读我们写的文件，倒圆角块 / 球 / 环体的体积和解析值差 1e-6 以内、BRep 合法，五个示例全部合法；
     读 OpenCascade 写的文件（`docs/examples/step/occ_parts.step`），四个实体的体积和 OpenCascade 算的差 2e-3 以内；
     五个示例写出再读回，体积差 1% 以内。读入的边不一定严格在面上，网格化用 `.robust`（`solidVolumeWith`）。

@@ -1,4 +1,4 @@
-//! 齿轮：渐开线直齿轮。
+//! 齿轮：渐开线直齿轮、和它啮合的齿条。
 //!
 //! 直齿轮（标准齿轮、变位系数 0，自己定的写法，公式同机械设计手册 / ISO 21771）：
 //! 分度圆 r = m z / 2、基圆 rb = r cos α、齿顶圆 ra = r + m、齿根圆 rf = r - 1.25 m；分度圆上齿厚 = 齿槽 = π m / 2。
@@ -6,7 +6,9 @@
 //! 绕轴逆时针一圈成外边界；有轴孔时加一个反向的圆当内边界；平面封住后沿轴拉伸。
 //! 渐开线 I(t) = rb (cos t + t sin t, sin t - t cos t) 换成参数 u = t²（基圆处 dI/du = rb (cos t, sin t) / 2 不为 0，
 //! 按 t 在基圆处导数是 0、三次曲线会尖），每个齿面分两段按 u 做 Hermite 三次贝塞尔：模数 1 时和真渐开线差不到 1 µm 量级（测试量）。
-//! 没做的：齿根过渡圆角（现在齿根是尖角接圆弧）、少齿数的根切、变位、斜齿 / 锥齿、齿条（留在这个文件里接着加）。
+//! 齿条：基本齿廓（ISO 53）就是齿数无穷大的渐开线齿轮：齿面是斜率 tan α 的直线，节线到齿顶 m、到齿根 1.25 m，
+//! 节线上齿厚 = 齿槽 = π m / 2；和同模数、同压力角的齿轮啮合时，齿轮转一弧度齿条走一个分度圆半径。
+//! 没做的：齿根过渡圆角（现在齿根是尖角接圆弧）、少齿数的根切、变位、斜齿 / 锥齿。
 const std = @import("std");
 const math = @import("core").math;
 const geom = @import("../geom/root.zig");
@@ -14,6 +16,7 @@ const topo = @import("../topo/root.zig");
 const sweep = @import("../model/sweep.zig");
 const builder = @import("../model/builder.zig");
 const primitive = @import("../model/primitive.zig");
+const profile = @import("profile.zig");
 const base = geom.base;
 const Vec2 = @Vector(2, f64);
 const Vec3 = @Vector(3, f64);
@@ -189,6 +192,51 @@ pub fn spurGear(m: *Model, g: Gear) Error!Solid {
     return builder.tsweep(m, face, base.mulS(axis, g.width));
 }
 
+pub const Rack = struct {
+    /// 节线的起点（在齿宽一侧的端面上）、长度方向、齿尖朝向；齿宽沿 direction × up
+    origin: Vec3 = .{ 0, 0, 0 },
+    direction: Vec3 = .{ 1, 0, 0 },
+    up: Vec3 = .{ 0, 0, 1 },
+    /// 模数、齿数、压力角（弧度）、齿宽、节线到底面的距离（大于齿根深 1.25 m）
+    module: f64,
+    teeth: u32,
+    pressure_angle: f64 = std.math.degreesToRadians(20.0),
+    width: f64,
+    height: f64,
+
+    /// 齿距 π m；齿条长 = 齿距 × 齿数
+    pub fn pitch(r: Rack) f64 {
+        return std.math.pi * r.module;
+    }
+};
+
+/// 齿条的实体：端面轮廓（底边 + 一串梯形齿）沿齿宽拉伸
+pub fn rack(m: *Model, r: Rack) Error!Solid {
+    const mm = r.module;
+    const tan = @tan(r.pressure_angle);
+    // 节线上、齿顶、齿根处的半齿厚
+    const half = std.math.pi * mm / 4;
+    const top = half - mm * tan;
+    const root = half + 1.25 * mm * tan;
+    if (r.teeth < 1 or !(mm > 0) or !(r.width > 0) or !(r.height > 1.25 * mm) or !(top > 0) or !(2 * root < r.pitch())) return error.BadGear;
+    const z = math.cross(r.direction, r.up);
+    const f = profile.Frame.withX(r.origin, z, r.direction);
+    const n: usize = r.teeth;
+    const len = r.pitch() * @as(f64, @floatFromInt(n));
+    var pts: std.ArrayList(Vec2) = .empty;
+    defer pts.deinit(m.gpa);
+    // 绕 z 逆时针：底边从左到右，再从右往左一个个齿
+    try pts.appendSlice(m.gpa, &.{ .{ 0, -r.height }, .{ len, -r.height }, .{ len, -1.25 * mm } });
+    var k = n;
+    while (k > 0) {
+        k -= 1;
+        const c = r.pitch() * (@as(f64, @floatFromInt(k)) + 0.5);
+        try pts.appendSlice(m.gpa, &.{ .{ c + root, -1.25 * mm }, .{ c + top, mm }, .{ c - top, mm }, .{ c - root, -1.25 * mm } });
+    }
+    try pts.append(m.gpa, .{ 0, -1.25 * mm });
+    return profile.polygonPrism(m, f, pts.items, 0, r.width);
+}
+
 fn perpendicular(n: Vec3) Vec3 {
     const a = @abs(n);
     const e: Vec3 = if (a[0] < 0.9) .{ 1, 0, 0 } else .{ 0, 1, 0 };
@@ -242,4 +290,22 @@ test "齿轮：20 齿、模数 2、齿宽 10、轴孔 5 的实体几何一致、
     try testing.expectApproxEqRel(pi * g.pitchRadius() * g.pitchRadius(), area, 0.03);
     // 齿数太少、齿顶变尖：报错
     try testing.expectError(error.BadGear, spurGear(&m, .{ .module = 1, .teeth = 4, .width = 1 }));
+}
+
+test "齿条：体积 = 底座 + 齿数 × 梯形齿（齿高 2.25 m），实体几何一致；参数不对报错" {
+    const mesh = @import("../mesh/root.zig");
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    const r: Rack = .{ .module = 2, .teeth = 10, .width = 8, .height = 6, .direction = .{ 0, 1, 0 }, .up = .{ 1, 0, 0 } };
+    var s = try rack(&m, r);
+    defer s.deinit(testing.allocator);
+    try testing.expect(try builder.shellIsGeometricConsistent(&m, s.shells.items[0].items));
+    const tan = @tan(r.pressure_angle);
+    const top = std.math.pi / 2.0 - 2 * tan;
+    const root = std.math.pi / 2.0 + 2.5 * tan;
+    // 底座：长 × (高 - 齿根深)；每个齿：梯形 (上底 + 下底) / 2 × 齿高
+    const area = r.pitch() * 10 * (6 - 2.5) + 10 * (top + root) * 4.5;
+    const vol = (try mesh.tessellate.solidVolume(&m, &s, 0.01)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel(area * 8, vol, 1e-9);
+    try testing.expectError(error.BadGear, rack(&m, .{ .module = 2, .teeth = 3, .width = 1, .height = 2 }));
 }

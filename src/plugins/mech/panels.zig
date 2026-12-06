@@ -129,12 +129,36 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         .{ "圆柱", &kit.lucide.cylinder, .{ .cylinder = .{ .center = .{ 0, 0, 0 }, .radius = 10, .height = 30 } } },
         .{ "球", &kit.lucide.globe, .{ .sphere = .{ .radius = 15 } } },
         .{ "环体", &kit.lucide.circle, .{ .torus = .{ .large_radius = 20, .small_radius = 5 } } },
-        .{ "齿轮", &kit.lucide.cog, .{ .gear = .{} } },
     };
     for (prims) |x| {
         var o = sm;
         o.icon = x[1];
         if (g.button(x[0], o).clicked) op = .{ .add_shape = x[2] };
+    }
+    // 标准件：按标准参数造（cad.parts），放进一个菜单
+    {
+        var o = sm;
+        o.icon = &kit.lucide.cog;
+        o.icon_end = &kit.lucide.chevron_down;
+        const r = g.button("标准件", o);
+        g.tooltip(r, "齿轮、齿条、螺栓、螺母、轴承、液压缸、连杆", .{});
+        if (g.menu(r, .{})) |m| {
+            defer m.end();
+            const Part = struct { []const u8, Shape };
+            const parts = [_]Part{
+                .{ "渐开线齿轮", .{ .gear = .{} } },
+                .{ "齿条", .{ .rack = .{} } },
+                .{ "六角头螺栓", .{ .bolt = .{} } },
+                .{ "六角螺母", .{ .nut = .{} } },
+                .{ "深沟球轴承", .{ .bearing = .{} } },
+                .{ "液压缸筒", .{ .hydraulic = .{} } },
+                .{ "活塞杆", .{ .hydraulic = .{ .member = .rod } } },
+                .{ "连杆", .{ .link = .{} } },
+            };
+            for (parts) |x| if (m.item(x[0], .{})) {
+                op = .{ .add_shape = x[1] };
+            };
+        }
     }
     g.separator(.{ .orientation = .vertical });
     if (ap.menu(g, in.doc, if (p.selection == .body) p.selection.body else null)) |x| op = x;

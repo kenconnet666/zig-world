@@ -62,7 +62,115 @@ pub const Shape = union(enum) {
             .width = .{ .label = "齿宽", .min = 0.01, .unit = " mm" },
             .bore = .{ .label = "轴孔半径", .min = 0, .unit = " mm" },
         };
-        pub const docs = .{ .module = "模数 m：分度圆直径 = m × 齿数，啄合的两个齿轮模数要一样，中心距 = m (z1 + z2) / 2", .teeth = "齿数（少于 17 齿实际会根切，这里没算）", .pressure_angle = "压力角（标准 20°）" };
+        pub const docs = .{ .module = "模数 m：分度圆直径 = m × 齿数，啮合的两个齿轮模数要一样，中心距 = m (z1 + z2) / 2", .teeth = "齿数（少于 17 齿实际会根切，这里没算）", .pressure_angle = "压力角（标准 20°）" };
+    },
+    /// 齿条（标准件）：节线起点、长度方向、齿尖朝向、模数、齿数、压力角（度）、齿宽、节线到底面
+    rack: struct {
+        origin: [3]f64 = .{ 0, 0, 0 },
+        direction: [3]f64 = .{ 1, 0, 0 },
+        up: [3]f64 = .{ 0, 0, 1 },
+        module: f64 = 2,
+        teeth: u32 = 20,
+        pressure_angle: f64 = 20,
+        width: f64 = 10,
+        height: f64 = 10,
+        pub const property = .{
+            .origin = .{ .label = "节线起点" },
+            .direction = .{ .label = "长度方向" },
+            .up = .{ .label = "齿尖朝向" },
+            .module = .{ .label = "模数", .min = 0.1, .unit = " mm" },
+            .teeth = .{ .label = "齿数", .min = 1, .max = 1000 },
+            .pressure_angle = .{ .label = "压力角", .min = 10, .max = 30, .unit = "°" },
+            .width = .{ .label = "齿宽", .min = 0.01, .unit = " mm" },
+            .height = .{ .label = "节线到底面", .min = 0.01, .unit = " mm" },
+        };
+        pub const docs = .{ .module = "模数：和啮合的齿轮一样；齿轮转一弧度齿条走一个分度圆半径（关系 rack 的 ratio）", .height = "节线到齿条底面（要大于齿根深 1.25 × 模数）" };
+    },
+    /// 六角头螺栓（标准件，ISO 4014）：头的支承面中心、朝杆尖的轴向、公称直径、杆长；头高、对边宽 0 是按标准查表
+    bolt: struct {
+        origin: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, -1 },
+        diameter: f64 = 10,
+        length: f64 = 40,
+        head_height: f64 = 0,
+        across_flats: f64 = 0,
+        pub const property = .{
+            .origin = .{ .label = "支承面中心" },
+            .axis = .{ .label = "朝杆尖" },
+            .diameter = .{ .label = "公称直径", .min = 1, .unit = " mm" },
+            .length = .{ .label = "杆长", .min = 0.1, .unit = " mm" },
+            .head_height = .{ .label = "头高", .min = 0, .unit = " mm" },
+            .across_flats = .{ .label = "对边宽", .min = 0, .unit = " mm" },
+        };
+        pub const docs = .{ .diameter = "公称直径（M10 写 10），螺纹按简化画法不造", .head_height = "0 是按 ISO 4014 查表", .across_flats = "0 是按 ISO 4014 查表" };
+    },
+    /// 六角螺母（标准件，ISO 4032）：端面中心、轴向、公称直径；高、对边宽 0 是按标准查表
+    nut: struct {
+        origin: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, 1 },
+        diameter: f64 = 10,
+        height: f64 = 0,
+        across_flats: f64 = 0,
+        pub const property = .{
+            .origin = .{ .label = "端面中心" },
+            .axis = .{ .label = "轴向" },
+            .diameter = .{ .label = "公称直径", .min = 1, .unit = " mm" },
+            .height = .{ .label = "高", .min = 0, .unit = " mm" },
+            .across_flats = .{ .label = "对边宽", .min = 0, .unit = " mm" },
+        };
+    },
+    /// 深沟球轴承（标准件）：一侧端面中心、轴向、内径 d、外径 D、宽 B（内外圈 + 钢球）
+    bearing: struct {
+        center: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, 1 },
+        bore: f64 = 20,
+        outer: f64 = 47,
+        width: f64 = 14,
+        pub const property = .{
+            .center = .{ .label = "端面中心" },
+            .axis = .{ .label = "轴向" },
+            .bore = .{ .label = "内径 d", .min = 0.1, .unit = " mm" },
+            .outer = .{ .label = "外径 D", .min = 0.1, .unit = " mm" },
+            .width = .{ .label = "宽 B", .min = 0.1, .unit = " mm" },
+        };
+        pub const docs = .{ .bore = "内径（6204：20 / 47 / 14）" };
+    },
+    /// 液压缸（标准件）的缸筒或活塞杆：缸底中心、伸出方向、缸径、杆径、行程、伸出量；两个零件各用一个体
+    hydraulic: struct {
+        base: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, 1 },
+        bore: f64 = 40,
+        rod: f64 = 20,
+        stroke: f64 = 100,
+        extension: f64 = 0,
+        member: enum { barrel, rod } = .barrel,
+        pub const property = .{
+            .base = .{ .label = "缸底中心" },
+            .axis = .{ .label = "伸出方向" },
+            .bore = .{ .label = "缸径 D", .min = 1, .unit = " mm" },
+            .rod = .{ .label = "杆径 d", .min = 0.5, .unit = " mm" },
+            .stroke = .{ .label = "行程", .min = 0.1, .unit = " mm" },
+            .extension = .{ .label = "伸出量", .min = 0, .unit = " mm" },
+            .member = .{ .label = "零件", .labels = .{ .barrel = "缸筒", .rod = "活塞杆" } },
+        };
+        pub const docs = .{ .extension = "杆伸出多少（0～行程）：按装配的参考姿态写，运动时由滑动关节带着走", .member = "造缸筒还是活塞杆（两个体参数写成一样）" };
+    },
+    /// 连杆（标准件）：两个孔心、板面法向、板宽、厚度（对称分在孔心平面两侧）、孔径
+    link: struct {
+        start: [3]f64 = .{ 0, 0, 0 },
+        end: [3]f64 = .{ 100, 0, 0 },
+        normal: [3]f64 = .{ 0, 0, 1 },
+        width: f64 = 20,
+        thickness: f64 = 6,
+        hole: f64 = 8,
+        pub const property = .{
+            .start = .{ .label = "孔心 1" },
+            .end = .{ .label = "孔心 2" },
+            .normal = .{ .label = "板面法向" },
+            .width = .{ .label = "板宽", .min = 0.1, .unit = " mm" },
+            .thickness = .{ .label = "厚度", .min = 0.1, .unit = " mm" },
+            .hole = .{ .label = "孔径", .min = 0, .unit = " mm" },
+        };
     },
     /// 草图的闭合轮廓沿草图法向拉伸（负的往反方向）
     extrude: struct {
@@ -87,6 +195,12 @@ pub const Shape = union(enum) {
             .sphere => "球",
             .torus => "环体",
             .gear => "齿轮",
+            .rack => "齿条",
+            .bolt => "螺栓",
+            .nut => "螺母",
+            .bearing => "轴承",
+            .hydraulic => |h| if (h.member == .barrel) "液压缸筒" else "活塞杆",
+            .link => "连杆",
             .extrude => "拉伸",
             .revolve => "旋转",
         };
@@ -98,12 +212,19 @@ pub const Shape = union(enum) {
         .sphere = "球",
         .torus = "环体（绕 z 轴）",
         .gear = "渐开线直齿轮（标准齿轮：模数、齿数、压力角、齿宽、轴孔）",
+        .rack = "齿条（和同模数、同压力角的齿轮啮合）",
+        .bolt = "六角头螺栓（ISO 4014，螺纹不造）",
+        .nut = "六角螺母（ISO 4032）",
+        .bearing = "深沟球轴承（内外圈 + 钢球）",
+        .hydraulic = "液压缸的缸筒或活塞杆（装配里用滑动关节连起来）",
+        .link = "连杆（两头半圆、两个孔）",
 
         .extrude = "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）",
         .revolve = "旋转草图的轮廓（绕过 origin 的轴 axis 转 angle 度）",
     };
 
-    fn make(s: Shape, m: *Model, sketches: []const BuiltSketch) !topo.Solid {
+    /// tol：要求并的（螺栓）用的容差
+    fn make(s: Shape, m: *Model, sketches: []const BuiltSketch, tol: f64) !topo.Solid {
         return switch (s) {
             .box => |b| primitive.cuboid(m, b.min, b.max),
             .cylinder => |c| primitive.cylinder(m, c.center, normalized(c.axis), c.radius, c.height),
@@ -118,6 +239,24 @@ pub const Shape = union(enum) {
                 .width = g.width,
                 .bore = g.bore,
             }),
+            .rack => |r| cad.parts.rack(m, .{
+                .origin = r.origin,
+                .direction = r.direction,
+                .up = r.up,
+                .module = r.module,
+                .teeth = r.teeth,
+                .pressure_angle = std.math.degreesToRadians(r.pressure_angle),
+                .width = r.width,
+                .height = r.height,
+            }),
+            .bolt => |b| cad.parts.hexBolt(m, .{ .origin = b.origin, .axis = b.axis, .diameter = b.diameter, .length = b.length, .head_height = b.head_height, .across_flats = b.across_flats }, tol),
+            .nut => |n| cad.parts.hexNut(m, .{ .origin = n.origin, .axis = n.axis, .diameter = n.diameter, .height = n.height, .across_flats = n.across_flats }),
+            .bearing => |b| cad.parts.ballBearing(m, .{ .center = b.center, .axis = b.axis, .bore = b.bore, .outer = b.outer, .width = b.width }),
+            .hydraulic => |h| {
+                const c: cad.parts.HydraulicCylinder = .{ .base = h.base, .axis = h.axis, .bore = h.bore, .rod = h.rod, .stroke = h.stroke, .extension = h.extension };
+                return if (h.member == .barrel) cad.parts.barrel(m, c) else cad.parts.rod(m, c);
+            },
+            .link => |l| cad.parts.link(m, .{ .start = l.start, .end = l.end, .normal = l.normal, .width = l.width, .thickness = l.thickness, .hole = l.hole }),
             .extrude => |e| {
                 const sk = findSketch(sketches, e.sketch) orelse return error.UnknownSketch;
                 var fs = try cad.sketch.profile.faces(m, &sk.sketch, sk.plane, e.distance < 0);
@@ -433,12 +572,12 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
     }
     for (doc.bodies) |body| {
         fail.* = .{ .body = body.name, .kind = body.shape.kindName() };
-        var solid = try body.shape.make(m, out.sketches.items);
+        var solid = try body.shape.make(m, out.sketches.items, doc.tessellation);
         errdefer solid.deinit(gpa);
         // 先并后减（自己定的：孔、槽要能切穿加上去的凸台和贴板，原来先减时机甲头上的观察缝切不到头）
         for (body.unite, 1..) |tool_shape, i| {
             fail.* = .{ .body = body.name, .step = .unite, .index = i, .kind = tool_shape.kindName() };
-            var tool = try tool_shape.make(m, out.sketches.items);
+            var tool = try tool_shape.make(m, out.sketches.items, doc.tessellation);
             defer tool.deinit(gpa);
             const next = try cad.ops.unite(m, &solid, &tool, doc.tessellation);
             solid.deinit(gpa);
@@ -446,7 +585,7 @@ pub fn buildReporting(gpa: Allocator, doc: *const Document, fail: *Failure) !Bui
         }
         for (body.subtract, 1..) |tool_shape, i| {
             fail.* = .{ .body = body.name, .step = .subtract, .index = i, .kind = tool_shape.kindName() };
-            var tool = try tool_shape.make(m, out.sketches.items);
+            var tool = try tool_shape.make(m, out.sketches.items, doc.tessellation);
             defer tool.deinit(gpa);
             const next = try cad.ops.subtract(m, &solid, &tool, doc.tessellation);
             solid.deinit(gpa);
@@ -810,6 +949,37 @@ test "机械文档：倒圆角——长方体打孔后四条竖棱都倒 r = 5�
         if (std.mem.eql(u8, surfaceKind(&built, 0, fi), "倒圆角面")) fillets += 1;
     }
     try testing.expectEqual(@as(usize, 4), fillets);
+}
+
+test "机械文档：标准件（齿条、螺栓、螺母、轴承、缸筒 / 活塞杆、连杆）都建得出来，网格封闭、体积是正的，种类名对" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const text =
+        \\{ "tessellation": 0.2, "bodies": [
+        \\  { "name": "齿条", "shape": { "rack": { "teeth": 8 } } },
+        \\  { "name": "螺栓", "shape": { "bolt": { "diameter": 8, "length": 30 } } },
+        \\  { "name": "螺母", "shape": { "nut": { "diameter": 8 } } },
+        \\  { "name": "轴承", "shape": { "bearing": {} } },
+        \\  { "name": "缸", "shape": { "hydraulic": { "extension": 30 } } },
+        \\  { "name": "杆", "shape": { "hydraulic": { "extension": 30, "member": "rod" } } },
+        \\  { "name": "连杆", "shape": { "link": {} } } ] }
+    ;
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(arena.allocator(), text, &diag);
+    var fail: Failure = .{};
+    var built = buildReporting(gpa, &doc, &fail) catch |err| {
+        std.log.warn("{s}", .{fail.describe(arena.allocator(), err)});
+        return err;
+    };
+    defer built.deinit();
+    try testing.expectEqual(@as(usize, 7), built.bodies.items.len);
+    for (built.bodies.items) |*b| {
+        const v = (try cad.mesh.tessellate.solidVolume(&built.model, &b.solid, 0.2)) orelse return error.TestUnexpectedResult;
+        try testing.expect(v > 0);
+    }
+    try testing.expectEqualStrings("活塞杆", doc.bodies[5].shape.kindName());
+    try testing.expectEqualStrings("轴承", doc.bodies[3].shape.kindName());
 }
 
 test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BREP）" {
