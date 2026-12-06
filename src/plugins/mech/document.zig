@@ -54,7 +54,10 @@ pub const Shape = union(enum) {
         pressure_angle: f64 = 20,
         width: f64 = 10,
         bore: f64 = 0,
+        /// 不是 0 时是内齿轮（齿圈，齿朝里）：外圆半径；这时 bore 不用
+        rim: f64 = 0,
         pub const property = .{
+            .rim = .{ .label = "齿圈外圆半径（内齿轮）", .min = 0, .unit = " mm" },
             .center = .{ .label = "端面中心" },
             .axis = .{ .label = "轴向" },
             .module = .{ .label = "模数", .min = 0.1, .unit = " mm" },
@@ -173,6 +176,26 @@ pub const Shape = union(enum) {
             .hole = .{ .label = "孔径", .min = 0, .unit = " mm" },
         };
     },
+    /// 圆柱螺旋弹簧（标准件）：底端中心、轴向、中径、丝径、节距、圈数；钢丝沿螺旋线扫掠
+    spring: struct {
+        center: [3]f64 = .{ 0, 0, 0 },
+        axis: [3]f64 = .{ 0, 0, 1 },
+        mean_diameter: f64 = 20,
+        wire: f64 = 2,
+        pitch: f64 = 6,
+        turns: f64 = 5,
+        left_hand: bool = false,
+        pub const property = .{
+            .center = .{ .label = "底端中心" },
+            .axis = .{ .label = "轴向" },
+            .mean_diameter = .{ .label = "中径 D", .min = 0.1, .unit = " mm" },
+            .wire = .{ .label = "丝径 d", .min = 0.01, .unit = " mm" },
+            .pitch = .{ .label = "节距", .min = 0.01, .unit = " mm" },
+            .turns = .{ .label = "圈数", .min = 0.1 },
+            .left_hand = .{ .label = "左旋" },
+        };
+        pub const docs = .{ .mean_diameter = "钢丝中心线的直径", .pitch = "每圈沿轴走多少（大于丝径）", .turns = "圈数（可以是小数）；刚度 k = G d⁴ / (8 D³ n)，给作用器填" };
+    },
     /// 草图的闭合轮廓沿草图法向拉伸（负的往反方向）
     extrude: struct {
         sketch: []const u8,
@@ -234,6 +257,7 @@ pub const Shape = union(enum) {
             .bearing => "轴承",
             .hydraulic => |h| if (h.member == .barrel) "液压缸筒" else "活塞杆",
             .link => "连杆",
+            .spring => "弹簧",
             .hole => "孔",
             .extrude => "拉伸",
             .loft => "放样",
@@ -246,13 +270,14 @@ pub const Shape = union(enum) {
         .cylinder = "圆柱（底面圆心、轴向、半径、高）",
         .sphere = "球",
         .torus = "环体（绕 z 轴）",
-        .gear = "渐开线直齿轮（标准齿轮：模数、齿数、压力角、齿宽、轴孔）",
+        .gear = "渐开线直齿轮（标准齿轮：模数、齿数、压力角、齿宽、轴孔；写 rim 是内齿轮的齿圈）",
         .rack = "齿条（和同模数、同压力角的齿轮啮合）",
         .bolt = "六角头螺栓（ISO 4014，螺纹不造）",
         .nut = "六角螺母（ISO 4032）",
         .bearing = "深沟球轴承（内外圈 + 钢球）",
         .hydraulic = "液压缸的缸筒或活塞杆（装配里用滑动关节连起来）",
         .link = "连杆（两头半圆、两个孔）",
+        .spring = "圆柱螺旋弹簧（钢丝沿螺旋线扫掠，两头不并紧不磨平）",
         .hole = "孔的刀具（放进 subtract：盲孔带钻尖、通孔、沉头、锥形沉头，或按螺钉定尺寸）",
 
         .extrude = "拉伸草图的轮廓（sketch 是草图名，distance 沿草图法向，负的往反方向）",
@@ -267,15 +292,18 @@ pub const Shape = union(enum) {
             .cylinder => |c| primitive.cylinder(m, c.center, normalized(c.axis), c.radius, c.height),
             .sphere => |p| primitive.sphere(m, p.center, p.radius),
             .torus => |t| primitive.torus(m, t.center, t.large_radius, t.small_radius),
-            .gear => |g| cad.parts.spurGear(m, .{
-                .center = g.center,
-                .axis = normalized(g.axis),
-                .module = g.module,
-                .teeth = g.teeth,
-                .pressure_angle = std.math.degreesToRadians(g.pressure_angle),
-                .width = g.width,
-                .bore = g.bore,
-            }),
+            .gear => |g| blk: {
+                const spec: cad.parts.Gear = .{
+                    .center = g.center,
+                    .axis = normalized(g.axis),
+                    .module = g.module,
+                    .teeth = g.teeth,
+                    .pressure_angle = std.math.degreesToRadians(g.pressure_angle),
+                    .width = g.width,
+                    .bore = g.bore,
+                };
+                break :blk if (g.rim > 0) cad.parts.internalGear(m, spec, g.rim) else cad.parts.spurGear(m, spec);
+            },
             .rack => |r| cad.parts.rack(m, .{
                 .origin = r.origin,
                 .direction = r.direction,
@@ -294,6 +322,7 @@ pub const Shape = union(enum) {
                 return if (h.member == .barrel) cad.parts.barrel(m, c) else cad.parts.rod(m, c);
             },
             .link => |l| cad.parts.link(m, .{ .start = l.start, .end = l.end, .normal = l.normal, .width = l.width, .thickness = l.thickness, .hole = l.hole }),
+            .spring => |p| cad.parts.spring(m, .{ .center = p.center, .axis = normalized(p.axis), .mean_diameter = p.mean_diameter, .wire = p.wire, .pitch = p.pitch, .turns = p.turns, .left_hand = p.left_hand }),
             .hole => |h| cad.parts.hole(m, if (h.screw > 0) cad.parts.Hole.forScrew(h.center, h.axis, h.screw, h.depth, h.screw_head) else .{
                 .center = h.center,
                 .axis = h.axis,
@@ -1000,6 +1029,69 @@ test "机械文档：示例 mecha_falcon（M7 机甲二号）建得出来、边�
     try testing.expect(s.peaks.len > 0 and @abs(f.efforts[0]) > 1);
 }
 
+/// 读示例、建模、跑算例（测试用）；算例有问题时报出来
+fn buildExample(gpa: std.mem.Allocator, a: std.mem.Allocator, name: []const u8) !Built {
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, try a.print("docs/examples/mech/{s}.mech", .{name}), a, .limited(1 << 20));
+    var diag: core.jsonc.Diagnostic = .{};
+    const doc = try parse(a, text, &diag);
+    var built = try build(gpa, &doc);
+    errdefer built.deinit();
+    if (built.study) |s| if (s.problem) |p| {
+        std.log.warn("{s}: {s}", .{ name, p });
+        return error.TestUnexpectedResult;
+    };
+    return built;
+}
+
+/// 零件绕 z 转过的角（度，在 (-180, 180]）
+fn zTurn(q: @import("physics").multibody.pose.Quat) f64 {
+    return std.math.radiansToDegrees(2 * std.math.atan2(q[3], q[0]));
+}
+
+test "机械文档：示例 four_bar（曲柄摇杆）装配后自由度 1、驱动后 0，曲柄转整圈时连杆两端的孔距始终 180、摇杆来回摆" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var built = try buildExample(gpa, arena.allocator(), "four_bar");
+    defer built.deinit();
+    const s = built.study.?;
+    try testing.expectEqual(@as(usize, 1), s.mobility);
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    const pose = @import("physics").multibody.pose;
+    var lo: f64 = 180;
+    var hi: f64 = -180;
+    for (s.frames) |f| {
+        const crank_tip = @as(@Vector(3, f64), f.positions[1]) + pose.rotate(f.rotations[1], .{ 60, 0, 0 });
+        const rocker_tip = @as(@Vector(3, f64), f.positions[3]) + pose.rotate(f.rotations[3], .{ 150, 0, 0 });
+        try testing.expectApproxEqAbs(@as(f64, 180), pose.len(rocker_tip - crank_tip), 1e-3);
+        const r = zTurn(f.rotations[3]);
+        lo = @min(lo, r);
+        hi = @max(hi, r);
+    }
+    // 摇杆摆动的范围：极限位置在曲柄和连杆共线时，摆角一两十度到六七十度，不会转整圈
+    try testing.expect(hi - lo > 20 and hi - lo < 120);
+    try testing.expectEqual(@as(usize, 0), s.clashes.len);
+}
+
+test "机械文档：示例 planetary（行星齿轮，内齿圈固定）行星架 = 太阳轮 × 30/96，行星轮相对行星架 × -30/18，齿不干涉" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var built = try buildExample(gpa, arena.allocator(), "planetary");
+    defer built.deinit();
+    const s = built.study.?;
+    try testing.expectEqual(@as(usize, 0), s.dof);
+    // 1 s：太阳轮 90°、行星架 28.125°、行星轮 1 转过 28.125 + (90 - 28.125) × (-30/18) = -75°（加上放置的 10°）；齿圈不动
+    const f = s.frameAt(1).?;
+    try testing.expectApproxEqAbs(@as(f64, 90), zTurn(f.rotations[0]), 0.01);
+    try testing.expectApproxEqAbs(@as(f64, 2.7272727), zTurn(f.rotations[1]), 0.01);
+    try testing.expectApproxEqAbs(@as(f64, 28.125), zTurn(f.rotations[2]), 0.01);
+    try testing.expectApproxEqAbs(@as(f64, -65), zTurn(f.rotations[3]), 0.01);
+    // 齿对上了：整段里太阳轮、行星轮、齿圈之间没有干涉（行星轮和行星架用关节连着不查）
+    for (s.clashes) |c| std.log.warn("clash {d} {d} t={d} v={?d}", .{ c.a, c.b, c.t, c.volume });
+    try testing.expectEqual(@as(usize, 0), s.clashes.len);
+}
+
 test "机械文档：示例 gear_pair（两个渐开线齿轮啮合）建得出来，大齿轮按 -20/31 反向转" {
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -1149,7 +1241,8 @@ test "机械文档：标准件（齿条、螺栓、螺母、轴承、缸筒 / �
         \\  { "name": "轴承", "shape": { "bearing": {} } },
         \\  { "name": "缸", "shape": { "hydraulic": { "extension": 30 } } },
         \\  { "name": "杆", "shape": { "hydraulic": { "extension": 30, "member": "rod" } } },
-        \\  { "name": "连杆", "shape": { "link": {} } } ] }
+        \\  { "name": "连杆", "shape": { "link": {} } },
+        \\  { "name": "弹簧", "shape": { "spring": { "turns": 3 } } } ] }
     ;
     var diag: core.jsonc.Diagnostic = .{};
     const doc = try parse(arena.allocator(), text, &diag);
@@ -1159,7 +1252,7 @@ test "机械文档：标准件（齿条、螺栓、螺母、轴承、缸筒 / �
         return err;
     };
     defer built.deinit();
-    try testing.expectEqual(@as(usize, 7), built.bodies.items.len);
+    try testing.expectEqual(@as(usize, 8), built.bodies.items.len);
     for (built.bodies.items) |*b| {
         const v = (try cad.mesh.tessellate.solidVolume(&built.model, &b.solid, 0.2)) orelse return error.TestUnexpectedResult;
         try testing.expect(v > 0);
@@ -1285,7 +1378,7 @@ test "机械文档：示例都能导出 STEP（每个体一个 MANIFOLD_SOLID_BR
     const io = testing.io;
     const cwd = std.Io.Dir.cwd();
     cwd.createDirPath(io, ".zig-cache/step") catch {};
-    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "mecha_anvil", "mecha_falcon" }) |name| {
+    for ([_][]const u8{ "base_plate", "bracket", "gear_pair", "planetary", "four_bar", "mecha_anvil", "mecha_falcon" }) |name| {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         const a = arena.allocator();

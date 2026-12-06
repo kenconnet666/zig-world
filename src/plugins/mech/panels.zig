@@ -141,7 +141,7 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
         o.icon = &kit.lucide.cog;
         o.icon_end = &kit.lucide.chevron_down;
         const r = g.button("标准件", o);
-        g.tooltip(r, "齿轮、齿条、螺栓、螺母、轴承、液压缸、连杆", .{});
+        g.tooltip(r, "齿轮、齿条、螺栓、螺母、轴承、液压缸、连杆、弹簧", .{});
         if (g.menu(r, .{})) |m| {
             defer m.end();
             const Part = struct { []const u8, Shape };
@@ -154,6 +154,7 @@ pub fn toolbar(g: *kit.Gui, p: *Panels, in: Input) ?edit.Op {
                 .{ "液压缸筒", .{ .hydraulic = .{} } },
                 .{ "活塞杆", .{ .hydraulic = .{ .member = .rod } } },
                 .{ "连杆", .{ .link = .{} } },
+                .{ "螺旋弹簧", .{ .spring = .{} } },
             };
             for (parts) |x| if (m.item(x[0], .{})) {
                 op = .{ .add_shape = x[1] };

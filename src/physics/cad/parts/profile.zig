@@ -86,7 +86,7 @@ pub fn prism(m: *Model, f: Frame, outer: []const Edge, holes: []const Wire, heig
 
 /// 平面面片的法向和 dir 同侧时原样、反侧时反过来：扫掠的方向和面的法向同侧，得到的实体才朝外
 /// （这样轮廓的绕向不用调用方管）
-fn facing(m: *Model, face: topo.Face, dir: Vec3) Error!topo.Face {
+pub fn facing(m: *Model, face: topo.Face, dir: Vec3) Error!topo.Face {
     var s = try m.orientedSurface(face);
     defer s.deinit(m.gpa);
     return if (@reduce(.Add, s.normal(0, 0) * dir) < 0) face.inverse() else face;

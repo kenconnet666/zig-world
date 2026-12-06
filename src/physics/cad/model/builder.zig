@@ -248,8 +248,11 @@ fn fitPlane(pts: []const std.ArrayList(Vec3)) ?geom.Plane {
     };
     // truck 除以环的个数（不是点数），只用来算法向，结果一样；这里取真正的重心
     center = base.divS(center, count);
+    // 法向和参数域的绕向只按外边界（第一个环）算。truck 把所有环的有向面积加在一起：外边界是两段圆弧时只有 4 个采样点（内接
+    // 正方形、面积 2R²），里面的洞采样得密、面积超过它时法向就反了（模数 2、66 齿、外圆 80 的齿圈：底面顶面网格化成 0 个三角形）
     var normal: Vec3 = @splat(0);
-    for (pts) |l| for (l.items, 0..) |p, i| {
+    for (pts[0].items, 0..) |p, i| normal += math.cross(p - center, pts[0].items[(i + 1) % pts[0].items.len] - center);
+    if (base.soSmall(normal)) for (pts[1..]) |l| for (l.items, 0..) |p, i| {
         normal += math.cross(p - center, l.items[(i + 1) % l.items.len] - center);
     };
     if (base.soSmall(normal)) return null;
@@ -260,10 +263,11 @@ fn fitPlane(pts: []const std.ArrayList(Vec3)) ?geom.Plane {
     var lo: Vec3 = @splat(std.math.inf(f64));
     var hi: Vec3 = @splat(-std.math.inf(f64));
     var orient: f64 = 0;
-    for (pts) |l| for (l.items, 0..) |p, i| {
+    for (pts, 0..) |l, k| for (l.items, 0..) |p, i| {
         const q = inv.mulPoint(p);
         lo = @min(lo, q);
         hi = @max(hi, q);
+        if (k > 0) continue;
         const r = inv.mulPoint(l.items[(i + 1) % l.items.len]);
         orient += (r[0] + q[0]) * (r[1] - q[1]);
     };
@@ -362,6 +366,14 @@ pub fn tsweep(m: *Model, shape: anytype, v: Vec3) Error!Swept(@TypeOf(shape)) {
     if (comptime isSliceOf(T, Edge)) return sweep.sweepWire(m, shape, t, conn);
     if (comptime isSliceOf(T, Face)) return sweep.sweepShell(m, shape, t, conn);
     unreachable;
+}
+
+/// 螺旋扫掠一个面：绕过 origin 的轴 axis（单位）转 angle、同时沿轴走 advance（弹簧、螺纹；做法见 sweep.Screw）。
+/// 面的法向要和起点处的扫掠方向同侧，实体才朝外
+pub fn screwSweep(m: *Model, face: Face, origin: Vec3, axis: Vec3, angle: f64, advance: f64) Error!Solid {
+    std.debug.assert(base.near(math.length(axis), 1.0));
+    const s = sweep.Screw.init(origin, axis, angle, advance, 32);
+    return sweep.sweepFace(m, face, s.transform(1), s);
 }
 
 /// 旋转扫掠的结果：点→环、边 / 环→壳、面→实体

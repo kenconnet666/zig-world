@@ -218,6 +218,81 @@ pub const Rotation = struct {
     }
 };
 
+/// 螺旋扫掠（弹簧、螺纹）：绕过 origin 的轴 axis（单位）转 angle、同时沿轴走 advance（一整段，可以好几圈）。
+/// 螺旋线没有有理表示，这里在 v 向用三次 B 样条插值（夹紧的均匀节点、在 Greville 横坐标处取 samples 个样点）：
+/// - 点连成的曲线：插值这个点在各样点处的刚体变换；
+/// - 曲线的扫掠面：u 向就是曲线自己（有理的照旧），v 向把它的齐次控制点按同样的样点插值。
+/// 刚体变换保持权重，v = 0 / 1 处正好是曲线和变换后的曲线，u 端点（权重 1）的等参线就是点连成的曲线，
+/// 所以拓扑和几何严格一致；只有螺旋本身是近似的（每圈 32 个样点时差半径的 5e-6，测过）。自己定的做法：
+/// truck 没有沿路径扫掠；通用的路径扫掠要带标架的曲面类型，弹簧和螺纹的路径是螺旋线，整段就是一个刚体变换。
+pub const Screw = struct {
+    origin: Vec3,
+    axis: Vec3,
+    angle: f64,
+    advance: f64,
+    samples: usize,
+
+    /// 每圈几个样点（至少 4 个）
+    pub fn init(origin: Vec3, axis: Vec3, angle: f64, advance: f64, per_turn: usize) Screw {
+        const turns = @abs(angle) / std.math.tau;
+        const n: usize = @intFromFloat(@ceil(turns * @as(f64, @floatFromInt(per_turn))));
+        return .{ .origin = origin, .axis = axis, .angle = angle, .advance = advance, .samples = @max(4, n + 1) };
+    }
+
+    /// 走到比例 f（0–1）时的刚体变换
+    pub fn transform(s: Screw, f: f64) Mat3x4d {
+        return Mat3x4d.translation(s.origin + base.mulS(s.axis, s.advance * f)).mul(Mat3x4d.rotation(s.axis, s.angle * f)).mul(Mat3x4d.translation(-s.origin));
+    }
+
+    fn knots(s: Screw, gpa: Allocator) Allocator.Error!geom.KnotVec {
+        return geom.KnotVec.uniform(gpa, 3, s.samples - 3);
+    }
+
+    /// 样点的参数：Greville 横坐标（满足 Schoenberg–Whitney，插值的方程组好解）
+    fn params(gpa: Allocator, kv: *const geom.KnotVec, n: usize) Allocator.Error![]f64 {
+        const t = try gpa.alloc(f64, n);
+        const k = kv.items();
+        for (t, 0..) |*x, i| x.* = (k[i + 1] + k[i + 2] + k[i + 3]) / 3;
+        return t;
+    }
+
+    pub fn connectPoints(s: Screw, gpa: Allocator, p: Vec3, q: Vec3) Error!Curve {
+        _ = q;
+        var kv = try s.knots(gpa);
+        errdefer kv.deinit(gpa);
+        const t = try params(gpa, &kv, s.samples);
+        defer gpa.free(t);
+        const pts = try gpa.alloc(Vec3, s.samples);
+        defer gpa.free(pts);
+        for (pts, t) |*x, f| x.* = s.transform(f).mulPoint(p);
+        return .{ .bspline = try geom.BSplineCurve(Vec3).interpolate(gpa, kv, t, pts) };
+    }
+
+    pub fn connectCurves(s: Screw, gpa: Allocator, c0: *const Curve, c1: *const Curve) Error!Surface {
+        _ = c1;
+        var lc = try c0.liftUp(gpa);
+        defer lc.deinit(gpa);
+        var kv = try s.knots(gpa);
+        defer kv.deinit(gpa);
+        const t = try params(gpa, &kv, s.samples);
+        defer gpa.free(t);
+        const pts = try gpa.alloc(Vec4, s.samples);
+        defer gpa.free(pts);
+        var grid: std.ArrayList(Vec4) = .empty;
+        errdefer grid.deinit(gpa);
+        try grid.ensureTotalCapacity(gpa, lc.control_points.items.len * s.samples);
+        // 每个 u 向的控制点一行：它在各样点处变换后的齐次坐标插值成 v 向的控制点
+        for (lc.control_points.items) |cp| {
+            for (pts, t) |*x, f| x.* = (geom.geometry.HomogeneousMap{ .m = s.transform(f) }).map(cp);
+            var row = try geom.BSplineCurve(Vec4).interpolate(gpa, try kv.clone(gpa), t, pts);
+            defer row.deinit(gpa);
+            grid.appendSliceAssumeCapacity(row.control_points.items);
+        }
+        const ku = try lc.knot_vec.clone(gpa);
+        return .{ .nurbs = .{ .bsp = try geom.BSplineSurface(Vec4).init(.{ ku, try kv.clone(gpa) }, grid, s.samples) } };
+    }
+};
+
 // ─── 连接两份拓扑 ───
 
 fn connectVertices(m: *Model, v0: VertexId, v1: VertexId, conn: anytype) Error!Edge {

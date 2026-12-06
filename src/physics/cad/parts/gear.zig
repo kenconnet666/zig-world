@@ -105,10 +105,39 @@ fn flank(g: Gear, r0: f64, r1: f64, comptime pieces: usize) [pieces][4]Vec2 {
 /// 渐开线直齿轮的实体
 pub fn spurGear(m: *Model, g: Gear) Error!Solid {
     if (g.teeth < 6 or !(g.module > 0) or !(g.width > 0)) return error.BadGear;
+    if (g.bore >= g.rootRadius()) return error.BadGear;
+    const gpa = m.gpa;
+    var w = try outline(m, g, g.tipRadius(), g.rootRadius());
+    defer w.deinit(gpa);
+    const axis = math.normalize(g.axis);
+    var hole: Wire = .empty;
+    defer hole.deinit(gpa);
+    if (g.bore > 0) hole = try primitive.circle(m, g.center + base.mulS(perpendicular(axis), g.bore), g.center, -axis, 2);
+    const face = if (g.bore > 0) try builder.attachPlane(m, &.{ w.items, hole.items }) else try builder.attachPlane(m, &.{w.items});
+    return builder.tsweep(m, face, base.mulS(axis, g.width));
+}
+
+/// 内齿轮（齿圈，行星齿轮用）：外面是半径 rim 的圆，里面一圈朝里的齿。分度圆、齿厚同外齿轮，齿顶圆 r - m（朝里）、齿根圆 r + 1.25 m。
+/// 齿槽的形状就是同模数、同齿数外齿轮的齿（齿顶、齿根互换），所以里面的边界就用外齿轮的轮廓、齿顶圆取 r + 1.25 m、齿根圆取 r - m。
+/// 不查和行星轮的齿顶干涉（齿数差小于 10 时会有，实际要变位或削齿顶）
+pub fn internalGear(m: *Model, g: Gear, rim: f64) Error!Solid {
+    const r = g.pitchRadius();
+    if (g.teeth < 6 or !(g.module > 0) or !(g.width > 0) or !(rim > r + 1.5 * g.module)) return error.BadGear;
+    const gpa = m.gpa;
+    var w = try outline(m, g, r + 1.25 * g.module, r - g.module);
+    defer w.deinit(gpa);
+    var inner = try topo.wire.inverse(gpa, w.items);
+    defer inner.deinit(gpa);
+    const axis = math.normalize(g.axis);
+    var outer = try primitive.circle(m, g.center + base.mulS(perpendicular(axis), rim), g.center, axis, 2);
+    defer outer.deinit(gpa);
+    const face = try builder.attachPlane(m, &.{ outer.items, inner.items });
+    return builder.tsweep(m, face, base.mulS(axis, g.width));
+}
+
+/// 齿轮端面的外轮廓（绕轴逆时针）：齿顶圆 ra、齿根圆 rf（外齿轮用标准的；内齿轮把两个互换成 r + 1.25 m、r - m）
+fn outline(m: *Model, g: Gear, ra: f64, rf: f64) Error!Wire {
     const rb = g.baseRadius();
-    const ra = g.tipRadius();
-    const rf = g.rootRadius();
-    if (g.bore >= rf) return error.BadGear;
     // 齿顶的半角：齿顶圆上渐开线的极角
     const top = flank(g, @max(rf, rb), ra, flank_pieces);
     if (!(top[flank_pieces - 1][3][1] < 0)) return error.BadGear; // 齿顶变尖（压力角太大 / 齿数太少）
@@ -124,7 +153,7 @@ pub fn spurGear(m: *Model, g: Gear) Error!Solid {
     const z: usize = g.teeth;
     const gpa = m.gpa;
     var w: Wire = .empty;
-    defer w.deinit(gpa);
+    errdefer w.deinit(gpa);
     // 每个齿：下侧齿根点（第一个齿的留着，最后一个齿根圆弧连回去）
     var first: ?topo.VertexId = null;
     var prev: ?topo.VertexId = null;
@@ -185,11 +214,7 @@ pub fn spurGear(m: *Model, g: Gear) Error!Solid {
     }
     // 最后一个齿根圆弧连回第一个齿
     try w.append(gpa, try builder.circleArc(m, prev.?, first.?, .{ .transit = world(g.center, x, y, rot.of(.{ rf, 0 }, -pitch / 2)) }));
-    var hole: Wire = .empty;
-    defer hole.deinit(gpa);
-    if (g.bore > 0) hole = try primitive.circle(m, g.center + base.mulS(x, g.bore), g.center, -axis, 2);
-    const face = if (g.bore > 0) try builder.attachPlane(m, &.{ w.items, hole.items }) else try builder.attachPlane(m, &.{w.items});
-    return builder.tsweep(m, face, base.mulS(axis, g.width));
+    return w;
 }
 
 pub const Rack = struct {
@@ -290,6 +315,29 @@ test "齿轮：20 齿、模数 2、齿宽 10、轴孔 5 的实体几何一致、
     try testing.expectApproxEqRel(pi * g.pitchRadius() * g.pitchRadius(), area, 0.03);
     // 齿数太少、齿顶变尖：报错
     try testing.expectError(error.BadGear, spurGear(&m, .{ .module = 1, .teeth = 4, .width = 1 }));
+}
+
+test "内齿轮：40 齿、模数 1、齿宽 5、外圆 26 的齿圈几何一致；体积 = 外圆柱 - 同参数外齿轮轮廓（齿顶 r + 1.25m、齿根 r - m）" {
+    const mesh = @import("../mesh/root.zig");
+    var m = Model.init(testing.allocator);
+    defer m.deinit();
+    const g: Gear = .{ .module = 1, .teeth = 40, .width = 5 };
+    var s = try internalGear(&m, g, 26);
+    defer s.deinit(testing.allocator);
+    try testing.expect(try builder.shellIsGeometricConsistent(&m, s.shells.items[0].items));
+    const vol = (try mesh.tessellate.solidVolume(&m, &s, 0.005)) orelse return error.TestUnexpectedResult;
+    // 齿槽占的面积在 π(r-m)² 和 π(r+1.25m)² 之间、接近分度圆面积
+    const pi = std.math.pi;
+    const cut = pi * 26 * 26 - vol / 5;
+    try testing.expect(cut > pi * 19 * 19 and cut < pi * 21.25 * 21.25);
+    try testing.expectApproxEqRel(pi * 20 * 20, cut, 0.03);
+    try testing.expectError(error.BadGear, internalGear(&m, g, 21));
+    // 行星示例的齿圈：模数 2、66 齿、外圆 80。里面的齿形孔比外圆的采样多边形面积大，原来贴平面的法向按所有环算、
+    // 被孔压反，两个端面网格化成 0 个三角形（builder.fitPlane 改成只按外边界）
+    var big = try internalGear(&m, .{ .module = 2, .teeth = 66, .width = 10 }, 80);
+    defer big.deinit(testing.allocator);
+    const bv = (try mesh.tessellate.solidVolume(&m, &big, 0.05)) orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqRel(pi * (80 * 80 - 66 * 66) * 10, bv, 0.03);
 }
 
 test "齿条：体积 = 底座 + 齿数 × 梯形齿（齿高 2.25 m），实体几何一致；参数不对报错" {

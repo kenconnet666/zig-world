@@ -615,9 +615,13 @@ fn simulate(gpa: Allocator, a: Allocator, d: *const Assembly, body_names: []cons
     try interference(gpa, a, d, meshes, part_body, frames.items, out);
 }
 
+/// 重叠体积不到较小那个零件体积的这个比例的算贴着（接触）、不报：网格的弦和曲面有偏差，贴着转的齿面（内齿圈的齿面
+/// 朝行星轮是凹的，弦会鼓进对方）会有十万分之几的假重叠（行星示例：0.0225 mm³ 对零件 9700 mm³）
+const contact_ratio = 1e-5;
+
 /// 干涉检查：每帧先用零件网格的包围盒（体坐标的八个角变换过去）筛，重叠的再把两个网格变换到世界里求网格干涉
 /// （cad.mesh.analyze.interference，扫描修剪）；有关节直接连着的两个零件跳过（关节处本来就贴着），
-/// 每对只记第一次碰上的时刻。只报表面相交的，一个整个包在另一个里面的不报
+/// 每对记第一次碰上的时刻（表面相交才算碰上；一开始就整个包在另一个里面的不报）和之后重叠最多的体积，只是贴着的不报
 fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []const Mesh, part_body: []const usize, frames: []const Frame, out: *Result) !void {
     const np = part_body.len;
     if (np < 2 or frames.len == 0) return;
@@ -686,7 +690,14 @@ fn interference(gpa: Allocator, a: Allocator, d: *const Assembly, meshes: []cons
             };
         };
     }
-    out.clashes = list.items;
+    // 只是贴着的去掉（体积求不出来的留着：宁可多报）
+    var kept: usize = 0;
+    for (list.items) |c| {
+        if (c.volume) |v| if (v <= contact_ratio * @min(out.part_volume[c.a], out.part_volume[c.b])) continue;
+        list.items[kept] = c;
+        kept += 1;
+    }
+    out.clashes = list.items[0..kept];
 }
 
 /// 两个封闭网格（世界坐标）重叠部分的体积：焊合重复的点后交给 physics.csg 求交；不是流形（不封闭）时 null

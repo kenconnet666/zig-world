@@ -1,0 +1,29 @@
+{
+  // 曲柄摇杆四连杆（M4 的验收）：机架 200、曲柄 60（驱动 120°/s）、连杆 180、摇杆 150，
+  // 60 + 200 ≤ 180 + 150（格拉晓夫），最短的曲柄能转整圈、摇杆来回摆。都在 xy 平面里、转轴沿 z；
+  // 连杆抬高一层（z = 7）不和曲柄、摇杆碰。零件初始放的是大概的位置，算例先装配。
+  "units": "mm",
+  "tessellation": 0.2,
+  "bodies": [
+    { "name": "机架", "shape": { "link": { "start": [0, 0, -7], "end": [200, 0, -7], "width": 24, "hole": 8 } }, "color": [0.4, 0.42, 0.45] },
+    { "name": "曲柄", "shape": { "link": { "start": [0, 0, 0], "end": [60, 0, 0], "width": 20, "hole": 8 } }, "color": [0.85, 0.55, 0.2] },
+    { "name": "连杆", "shape": { "link": { "start": [0, 0, 7], "end": [180, 0, 7], "width": 16, "hole": 8 } }, "color": [0.3, 0.55, 0.85] },
+    { "name": "摇杆", "shape": { "link": { "start": [0, 0, 0], "end": [150, 0, 0], "width": 20, "hole": 8 } }, "color": [0.35, 0.7, 0.45] }
+  ],
+  "assembly": {
+    "parts": [
+      { "name": "机架", "body": "机架", "grounded": true },
+      { "name": "曲柄", "body": "曲柄", "angle": 60 },
+      { "name": "连杆", "body": "连杆", "position": [30, 52, 0], "angle": 34 },
+      { "name": "摇杆", "body": "摇杆", "position": [200, 0, 0], "angle": 100 }
+    ],
+    "joints": [
+      { "name": "曲柄轴", "kind": "revolute", "a": "机架", "b": "曲柄" },
+      { "name": "曲柄销", "kind": "revolute", "a": "曲柄", "b": "连杆", "origin_a": [60, 0, 0] },
+      { "name": "摇杆销", "kind": "revolute", "a": "连杆", "b": "摇杆", "origin_a": [180, 0, 0], "origin_b": [150, 0, 0] },
+      { "name": "摇杆轴", "kind": "revolute", "a": "机架", "b": "摇杆", "origin_a": [200, 0, 0] }
+    ],
+    "drivers": [ { "joint": "曲柄轴", "rate": 120 } ],
+    "study": { "mode": "kinematic", "duration": 3, "step": 0.01 }
+  }
+}
