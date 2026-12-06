@@ -150,11 +150,41 @@ pub const Sketch = struct {
                 }
             }
         }
+
+        /// 稀疏的雅可比（大草图用，见 sparse_params）
+        pub fn evalSparse(pb: Problem, x: []const f64, f: []f64, jac: ?*nl.sparse.Sparse) Allocator.Error!void {
+            const s = pb.s;
+            var e: con.Eval = .{ .points = s.points.items, .lines = s.lines.items, .circles = s.circles.items, .arcs = s.arcs.items, .x = x };
+            if (jac) |j| j.clear();
+            var row: usize = 0;
+            for (s.constraints.items) |c| {
+                var out: [2]con.D = undefined;
+                e.residuals(c, &out);
+                for (out[0..c.rows()]) |r| {
+                    f[row] = r.v * pb.weight;
+                    if (jac) |j| {
+                        try j.beginRow(s.gpa);
+                        for (e.vars[0..e.n], r.g[0..e.n]) |g, d| if (d != 0) try j.put(s.gpa, g, d * pb.weight);
+                    }
+                    row += 1;
+                }
+            }
+            if (jac) |j| try j.finish(s.gpa);
+        }
     };
+
+    /// 参数多于这么多时求解和拖动用稀疏雅可比 + LSQR（自己定的：小草图稠密的 DogLeg 更稳、也够快，
+    /// 几百个参数以上稠密 QR 的 O(m n²) 拖不动）
+    pub const sparse_params = 200;
+
+    fn large(s: *const Sketch) bool {
+        return s.params.items.len > sparse_params;
+    }
 
     /// 解约束（参数原地更新）
     pub fn solve(s: *Sketch, opts: nl.Options) Allocator.Error!nl.Result {
         if (s.constraints.items.len == 0) return .{ .status = .converged, .iterations = 0, .residual = 0 };
+        if (s.large()) return nl.sparse.solve(s.gpa, Problem{ .s = s }, s.rowCount(), s.params.items, opts);
         return nl.solve(s.gpa, Problem{ .s = s }, s.rowCount(), s.params.items, opts);
     }
 
@@ -170,6 +200,7 @@ pub const Sketch = struct {
             return;
         }
         const n = x.len;
+        if (s.large()) return s.dragSparse(p, target);
         var jac = try nl.Matrix.init(gpa, rows, n);
         defer jac.deinit(gpa);
         const buf = try gpa.alloc(f64, rows * 2 + n * 3);
@@ -216,6 +247,22 @@ pub const Sketch = struct {
                 if (step < 1e-6) break;
             }
         }
+    }
+
+    /// 同 drag，大草图用（自己定的，同 SolveSpace 的做法）：先把点放到目标，再按加权的最小范数步解约束——
+    /// 被拖的两个坐标权重很小（挨动贵），约束满足得了就停在目标上，满足不了点退到最近能到的地方，其余参数只动必须动的。
+    /// 一次求解（几步高斯–牛顿）就到位；稠密的 drag 是反复投影、拉回，大草图上尾巴很长（千个约束拖一次 3 秒：实际量到）
+    fn dragSparse(s: *Sketch, p: PointId, target: [2]f64) Allocator.Error!void {
+        const gpa = s.gpa;
+        const k = s.points.items[@intFromEnum(p)].param;
+        const x = s.params.items;
+        const weights = try gpa.alloc(f64, x.len);
+        defer gpa.free(weights);
+        @memset(weights, 1);
+        weights[k] = 1e-3;
+        weights[k + 1] = 1e-3;
+        x[k], x[k + 1] = target;
+        _ = try nl.sparse.solveWeighted(gpa, Problem{ .s = s }, s.rowCount(), x, .{ .max_iterations = 30 }, weights);
     }
 
     // ─── 诊断 ───
@@ -417,6 +464,56 @@ test "草图：圆和两条坐标轴相切、半径 10 → 圆心 (10, 10)；夹
     const t2 = s.point(tip);
     try testing.expectApproxEqAbs(@as(f64, 10), t2[0], 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 20 * @sin(std.math.pi / 3.0)), t2[1], 1e-6);
+}
+
+test "草图：上千个约束（143 个正方形一串，走稀疏 + LSQR）——乱放的初值解成正方形，拖最后一个只有它跟着动" {
+    const gpa = testing.allocator;
+    var s = Sketch.init(gpa);
+    defer s.deinit();
+    const n = 143;
+    var rng: std.Random.DefaultPrng = .init(7);
+    const r = rng.random();
+    var corners: [n][4]PointId = undefined;
+    var sides: [n][4]LineId = undefined;
+    for (0..n) |i| {
+        const x0: f64 = @floatFromInt(i * 14);
+        const base = [4][2]f64{ .{ 0, 0 }, .{ 10, 0 }, .{ 10, 10 }, .{ 0, 10 } };
+        for (&corners[i], base) |*p, b| p.* = try s.addPoint(x0 + b[0] + (r.float(f64) - 0.5) * 3, b[1] + (r.float(f64) - 0.5) * 3);
+        for (0..4) |k| sides[i][k] = try s.addLine(corners[i][k], corners[i][(k + 1) % 4]);
+        _ = try s.add(.{ .horizontal = sides[i][0] });
+        _ = try s.add(.{ .vertical = sides[i][1] });
+        _ = try s.add(.{ .horizontal = sides[i][2] });
+        _ = try s.add(.{ .vertical = sides[i][3] });
+        _ = try s.add(.{ .length = .{ .l = sides[i][0], .value = 10 } });
+        _ = try s.add(.{ .length = .{ .l = sides[i][1], .value = 10 } });
+        // 第一个的角点固定，后面的底边和前一个的底边对齐（能横着滑）
+        if (i == 0) _ = try s.add(.{ .fixed = .{ .p = corners[0][0], .at = .{ 0, 0 } } }) else _ = try s.add(.{ .horizontal_points = .{ corners[i - 1][1], corners[i][0] } });
+    }
+    try testing.expect(s.constraints.items.len >= 1000);
+    try testing.expect(s.large());
+    const io = testing.io;
+    const t0 = std.Io.Clock.awake.now(io);
+    const res = try s.solve(.{});
+    const t1 = std.Io.Clock.awake.now(io);
+    try testing.expectEqual(core.math.solve.Status.converged, res.status);
+    for (corners) |c| {
+        const a = s.point(c[0]);
+        const b = s.point(c[2]);
+        try testing.expectApproxEqAbs(@as(f64, 10), b[0] - a[0], 1e-7);
+        try testing.expectApproxEqAbs(@as(f64, 10), b[1] - a[1], 1e-7);
+        try testing.expectApproxEqAbs(@as(f64, 0), a[1], 1e-7);
+    }
+    // 拖最后一个正方形的右上角往右 20：它横着滑过去，别的不动（最小范数：只动必须动的）
+    const before = s.point(corners[n - 2][0]);
+    const last = s.point(corners[n - 1][2]);
+    try s.drag(corners[n - 1][2], .{ last[0] + 20, last[1] + 5 });
+    const t2 = std.Io.Clock.awake.now(io);
+    const moved = s.point(corners[n - 1][2]);
+    try testing.expectApproxEqAbs(last[0] + 20, moved[0], 1e-4);
+    try testing.expectApproxEqAbs(last[1], moved[1], 1e-6);
+    const still = s.point(corners[n - 2][0]);
+    try testing.expectApproxEqAbs(before[0], still[0], 1e-6);
+    std.log.info("sparse sketch: {d} constraints, {d} params; solve {d} ms ({d} iterations), drag {d} ms", .{ s.constraints.items.len, s.params.items.len, @divTrunc(t0.durationTo(t1).nanoseconds, 1000000), res.iterations, @divTrunc(t1.durationTo(t2).nanoseconds, 1000000) });
 }
 
 test "草图：拖动只受部分约束的点——长度固定的线绕定点转，终点跟着指针的方向" {
