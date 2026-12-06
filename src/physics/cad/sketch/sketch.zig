@@ -19,6 +19,7 @@ pub const PointId = con.PointId;
 pub const LineId = con.LineId;
 pub const CircleId = con.CircleId;
 pub const ArcId = con.ArcId;
+pub const SplineId = con.SplineId;
 pub const Round = con.Round;
 
 /// 实体的约束状态（编辑器着色：欠约束蓝、全约束黑、矛盾红）
@@ -35,6 +36,7 @@ pub const Diagnosis = struct {
     lines: []Status,
     circles: []Status,
     arcs: []Status,
+    splines: []Status,
 
     pub fn deinit(d: *Diagnosis, gpa: Allocator) void {
         gpa.free(d.redundant);
@@ -43,6 +45,7 @@ pub const Diagnosis = struct {
         gpa.free(d.lines);
         gpa.free(d.circles);
         gpa.free(d.arcs);
+        gpa.free(d.splines);
     }
 };
 
@@ -53,6 +56,9 @@ pub const Sketch = struct {
     lines: std.ArrayList(con.Line) = .empty,
     circles: std.ArrayList(con.Circle) = .empty,
     arcs: std.ArrayList(con.Arc) = .empty,
+    splines: std.ArrayList(con.Spline) = .empty,
+    /// 各样条的控制点（接在一起，样条按 first / count 引用）
+    spline_points: std.ArrayList(PointId) = .empty,
     constraints: std.ArrayList(Constraint) = .empty,
 
     pub fn init(gpa: Allocator) Sketch {
@@ -65,6 +71,8 @@ pub const Sketch = struct {
         s.lines.deinit(s.gpa);
         s.circles.deinit(s.gpa);
         s.arcs.deinit(s.gpa);
+        s.splines.deinit(s.gpa);
+        s.spline_points.deinit(s.gpa);
         s.constraints.deinit(s.gpa);
     }
 
@@ -92,6 +100,66 @@ pub const Sketch = struct {
         const id: ArcId = @enumFromInt(s.arcs.items.len - 1);
         _ = try s.add(.{ .arc_end = id });
         return id;
+    }
+
+    /// 样条（至少两个控制点）
+    pub fn addSpline(s: *Sketch, control: []const PointId) Allocator.Error!SplineId {
+        std.debug.assert(control.len >= 2);
+        const first: u32 = @intCast(s.spline_points.items.len);
+        try s.spline_points.appendSlice(s.gpa, control);
+        try s.splines.append(s.gpa, .{ .first = first, .count = @intCast(control.len) });
+        return @enumFromInt(s.splines.items.len - 1);
+    }
+
+    /// 样条的控制点
+    pub fn splineControl(s: *const Sketch, id: SplineId) []const PointId {
+        const sp = s.splines.items[@intFromEnum(id)];
+        return s.spline_points.items[sp.first..][0..sp.count];
+    }
+
+    /// 样条的次数（控制点少于 4 个时降次）
+    pub fn splineDegree(count: usize) usize {
+        return @min(3, count - 1);
+    }
+
+    /// 两端夹紧的均匀节点向量（count + degree + 1 个，在 [0, 1]），写进 out
+    pub fn splineKnots(count: usize, out: []f64) void {
+        const d = splineDegree(count);
+        const spans = count - d;
+        for (out, 0..) |*k, i| k.* = if (i <= d) 0 else if (i >= count) 1 else @as(f64, @floatFromInt(i - d)) / @as(f64, @floatFromInt(spans));
+    }
+
+    /// 样条在参数 t（[0, 1]）处的点
+    pub fn splinePoint(s: *const Sketch, id: SplineId, t: f64) [2]f64 {
+        const ctrl = s.splineControl(id);
+        var buf: [60][2]f64 = undefined;
+        if (ctrl.len > buf.len) return s.point(ctrl[0]);
+        for (buf[0..ctrl.len], ctrl) |*b, c| b.* = s.point(c);
+        return evalSpline(buf[0..ctrl.len], t);
+    }
+
+    /// 控制点是 ctrl 的样条（同上：三次、两端夹紧的均匀 B 样条）在 t 处的点（de Boor）。编辑器画预览也用
+    pub fn evalSpline(ctrl: []const [2]f64, t: f64) [2]f64 {
+        const n = ctrl.len;
+        const d = splineDegree(n);
+        var knots: [64]f64 = undefined;
+        var pts: [4][2]f64 = undefined;
+        if (n + d + 1 > knots.len) return ctrl[0];
+        splineKnots(n, knots[0 .. n + d + 1]);
+        // 所在的节点区间 [knots[k], knots[k + 1])
+        var k = d;
+        while (k + 1 < n and t >= knots[k + 1]) k += 1;
+        for (0..d + 1) |j| pts[j] = ctrl[k - d + j];
+        for (1..d + 1) |r| {
+            var j = d;
+            while (j >= r) : (j -= 1) {
+                const i = k - d + j;
+                const den = knots[i + d - r + 1] - knots[i];
+                const a = if (den > 0) (t - knots[i]) / den else 0;
+                pts[j] = .{ (1 - a) * pts[j - 1][0] + a * pts[j][0], (1 - a) * pts[j - 1][1] + a * pts[j][1] };
+            }
+        }
+        return pts[d];
     }
 
     pub fn add(s: *Sketch, c: Constraint) Allocator.Error!usize {
@@ -339,6 +407,12 @@ pub const Sketch = struct {
         const arcs = try gpa.alloc(Status, s.arcs.items.len);
         errdefer gpa.free(arcs);
         for (s.arcs.items, arcs) |a, *o| o.* = worst(points[@intFromEnum(a.center)], worst(points[@intFromEnum(a.start)], points[@intFromEnum(a.end)]));
+        const splines = try gpa.alloc(Status, s.splines.items.len);
+        errdefer gpa.free(splines);
+        for (splines, 0..) |*o, i| {
+            o.* = .full;
+            for (s.splineControl(@enumFromInt(i))) |p| o.* = worst(o.*, points[@intFromEnum(p)]);
+        }
         return .{
             .dof = dof,
             .redundant = try redundant.toOwnedSlice(gpa),
@@ -347,6 +421,7 @@ pub const Sketch = struct {
             .lines = lines,
             .circles = circles,
             .arcs = arcs,
+            .splines = splines,
         };
     }
 };

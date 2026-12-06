@@ -20,7 +20,7 @@ const Constraint = cad.sketch.Constraint;
 const Plane = cad.sketch.Plane;
 const Vec3 = @Vector(3, f64);
 
-pub const Tool = enum { select, line, rectangle, circle, arc };
+pub const Tool = enum { select, line, rectangle, circle, arc, spline };
 
 /// 草图里的一个实体（下标）
 pub const Entity = union(enum) {
@@ -28,6 +28,7 @@ pub const Entity = union(enum) {
     line: u32,
     circle: u32,
     arc: u32,
+    spline: u32,
 
     fn eql(a: Entity, b: Entity) bool {
         return std.meta.eql(a, b);
@@ -64,7 +65,11 @@ pub const Editor = struct {
     lines: std.ArrayList([2]u32) = .empty,
     circles: std.ArrayList(SketchDoc.Circle) = .empty,
     arcs: std.ArrayList(SketchDoc.Arc) = .empty,
+    /// 样条（控制点下标的切片归编辑器所有）
+    splines: std.ArrayList(SketchDoc.Spline) = .empty,
     constraints: std.ArrayList(Constraint) = .empty,
+    /// 样条工具正在点的控制点（点回最后一个点、Esc、换工具时完成）
+    spline_pts: std.ArrayList(u32) = .empty,
     /// 解好的草图和按约束状态分好的线段（null：建不出来，比如下标错了）
     built: ?document.BuiltSketch = null,
     tool: Tool = .select,
@@ -97,6 +102,7 @@ pub const Editor = struct {
         try e.lines.appendSlice(gpa, d.lines);
         try e.circles.appendSlice(gpa, d.circles);
         try e.arcs.appendSlice(gpa, d.arcs);
+        for (d.splines) |sp| try e.splines.append(gpa, .{ .points = try gpa.dupe(u32, sp.points) });
         try e.constraints.appendSlice(gpa, d.constraints);
         e.rebuild();
         return e;
@@ -110,13 +116,16 @@ pub const Editor = struct {
         e.lines.deinit(gpa);
         e.circles.deinit(gpa);
         e.arcs.deinit(gpa);
+        for (e.splines.items) |sp| gpa.free(sp.points);
+        e.splines.deinit(gpa);
+        e.spline_pts.deinit(gpa);
         e.constraints.deinit(gpa);
         e.selection.deinit(gpa);
     }
 
     /// 现在的草图（切片指向编辑器自己的列表：下一次修改前有效）
     pub fn view(e: *const Editor) SketchDoc {
-        return .{ .name = e.name, .plane = e.plane, .points = e.points.items, .lines = e.lines.items, .circles = e.circles.items, .arcs = e.arcs.items, .constraints = e.constraints.items };
+        return .{ .name = e.name, .plane = e.plane, .points = e.points.items, .lines = e.lines.items, .circles = e.circles.items, .arcs = e.arcs.items, .splines = e.splines.items, .constraints = e.constraints.items };
     }
 
     /// 重新求解：解出来的位置写回点和半径（下一次从这里开始，拖动、加约束都接着现在的样子）
@@ -214,7 +223,30 @@ pub const Editor = struct {
                 best = .{ .arc = @intCast(i) };
             }
         }
+        // 样条：采样成折线、按屏幕距离
+        for (e.splines.items, 0..) |sp, i| {
+            var prev: ?[2]f64 = null;
+            for (0..33) |k| {
+                const q = e.toScreen(in, e.splineAt(sp, @as(f64, @floatFromInt(k)) / 32)) orelse continue;
+                if (prev) |pp| {
+                    const d = segmentDistance(px, pp, q);
+                    if (d < best_d) {
+                        best_d = d;
+                        best = .{ .spline = @intCast(i) };
+                    }
+                }
+                prev = q;
+            }
+        }
         return best;
+    }
+
+    /// 样条在 t 处的点（控制点按现在的位置）
+    fn splineAt(e: *const Editor, sp: SketchDoc.Spline, t: f64) [2]f64 {
+        var buf: [60][2]f64 = undefined;
+        const n = @min(sp.points.len, buf.len);
+        for (buf[0..n], sp.points[0..n]) |*b, p| b.* = e.points.items[p];
+        return cad.sketch.Sketch.evalSpline(buf[0..n], t);
     }
 
     // ─── 修改 ───
@@ -276,12 +308,19 @@ pub const Editor = struct {
         @memset(del_c, false);
         const del_a = try a.alloc(bool, e.arcs.items.len);
         @memset(del_a, false);
+        const del_s = try a.alloc(bool, e.splines.items.len);
+        @memset(del_s, false);
         for (e.selection.items) |s| switch (s) {
             .point => |i| del_p[i] = true,
             .line => |i| del_l[i] = true,
             .circle => |i| del_c[i] = true,
             .arc => |i| del_a[i] = true,
+            .spline => |i| del_s[i] = true,
         };
+        // 样条：删了控制点就整条删（不自动去掉一个控制点重新拟合：形状会突变）
+        for (e.splines.items, del_s) |sp, *d| {
+            for (sp.points) |p| d.* = d.* or del_p[p];
+        }
         // 用到被删点的实体也删
         for (e.lines.items, del_l) |l, *d| d.* = d.* or del_p[l[0]] or del_p[l[1]];
         for (e.circles.items, del_c) |c, *d| d.* = d.* or del_p[c.center];
@@ -301,6 +340,9 @@ pub const Editor = struct {
             used[x.start] = true;
             used[x.end] = true;
         };
+        for (e.splines.items, del_s) |sp, d| if (!d) for (sp.points) |p| {
+            used[p] = true;
+        };
         for (e.lines.items, del_l) |l, d| if (d) for (l) |p| {
             if (!used[p]) del_p[p] = true;
         };
@@ -310,11 +352,19 @@ pub const Editor = struct {
         for (e.arcs.items, del_a) |x, d| if (d) for ([_]u32{ x.center, x.start, x.end }) |p| {
             if (!used[p]) del_p[p] = true;
         };
+        for (e.splines.items, del_s) |sp, d| if (d) for (sp.points) |p| {
+            if (!used[p]) del_p[p] = true;
+        };
         const maps: Maps = .{ .points = try remap(a, del_p), .lines = try remap(a, del_l), .circles = try remap(a, del_c), .arcs = try remap(a, del_a) };
         compact([2]f64, &e.points, del_p);
         compact([2]u32, &e.lines, del_l);
         compact(SketchDoc.Circle, &e.circles, del_c);
         compact(SketchDoc.Arc, &e.arcs, del_a);
+        for (e.splines.items, del_s) |sp, d| if (d) gpa.free(sp.points);
+        compact(SketchDoc.Spline, &e.splines, del_s);
+        for (e.splines.items) |sp| for (@constCast(sp.points)) |*p| {
+            p.* = maps.points[p.*].?;
+        };
         for (e.lines.items) |*l| l.* = .{ maps.points[l[0]].?, maps.points[l[1]].? };
         for (e.circles.items) |*c| c.center = maps.points[c.center].?;
         for (e.arcs.items) |*x| x.* = .{ .center = maps.points[x.center].?, .start = maps.points[x.start].?, .end = maps.points[x.end].? };
@@ -332,6 +382,15 @@ pub const Editor = struct {
     }
 
     fn endChain(e: *Editor) void {
+        // 样条工具：点了两个以上的控制点就加一条样条
+        if (e.spline_pts.items.len >= 2) {
+            if (e.gpa.dupe(u32, e.spline_pts.items)) |pts| {
+                e.splines.append(e.gpa, .{ .points = pts }) catch e.gpa.free(pts);
+                e.rebuild();
+                e.commit = true;
+            } else |_| {}
+        }
+        e.spline_pts.clearRetainingCapacity();
         if (e.chain_dirty) e.commit = true;
         e.chain_dirty = false;
         e.chain = null;
@@ -367,7 +426,7 @@ pub const Editor = struct {
         e.hover_uv = if (in.at) |p| e.toSketch(in, p) else null;
         e.hover = if (in.at) |p| e.hit(in, p, e.dragging) else null;
         if (in.escape) {
-            if (e.chain != null or e.anchor != null) e.endChain() else if (e.tool != .select) e.setTool(.select) else e.selection.clearRetainingCapacity();
+            if (e.chain != null or e.anchor != null or e.spline_pts.items.len > 0) e.endChain() else if (e.tool != .select) e.setTool(.select) else e.selection.clearRetainingCapacity();
         }
         if (in.delete) try e.deleteSelection();
         switch (e.tool) {
@@ -451,6 +510,12 @@ pub const Editor = struct {
                     e.anchor_point = if (e.hover) |h| (if (h == .point) h.point else null) else null;
                 }
             },
+            // 样条：依次点控制点（捕捉已有的点），点回最后一个点完成
+            .spline => if (in.clicked) if (e.hover_uv) |uv| {
+                const p = try e.pointAt(uv, e.hover);
+                const n = e.spline_pts.items.len;
+                if (n > 0 and e.spline_pts.items[n - 1] == p) e.endChain() else try e.spline_pts.append(e.gpa, p);
+            },
             // 圆心 → 起点 → 终点（从起点逆时针转到终点，同常见 CAD 的「圆心、起点、终点」圆弧）；终点投到半径上，捕捉到已有的点就用它
             .arc => if (in.clicked) if (e.hover_uv) |uv| {
                 if (e.anchor) |c0| {
@@ -493,6 +558,13 @@ pub const Editor = struct {
         var marks: std.ArrayList([3]f32) = .empty;
         for (e.points.items) |p| try e.cross(a, &marks, p, 4 * per_px);
         if (marks.items.len > 0) try out.append(a, .{ .points = marks.items, .color = .{ 0.85, 0.87, 0.9, 1 } });
+        // 样条的控制多边形（淡灰，拖控制点改形状时看得见）
+        var polys: std.ArrayList([3]f32) = .empty;
+        for (e.splines.items) |sp| for (sp.points[0 .. sp.points.len - 1], sp.points[1..]) |p, q| {
+            try polys.append(a, document.toWorld(e.plane, e.points.items[p]));
+            try polys.append(a, document.toWorld(e.plane, e.points.items[q]));
+        };
+        if (polys.items.len > 0) try out.append(a, .{ .points = polys.items, .color = .{ 0.5, 0.52, 0.56, 1 } });
         // 选中的（橙色）、悬停的（浅橙）
         var sel: std.ArrayList([3]f32) = .empty;
         for (e.selection.items) |s| try e.entitySegments(a, &sel, s, per_px);
@@ -509,6 +581,19 @@ pub const Editor = struct {
             if (e.chain) |from| {
                 try pre.append(a, document.toWorld(e.plane, e.points.items[from]));
                 try pre.append(a, document.toWorld(e.plane, target));
+            }
+            // 样条：控制多边形和接上指针的曲线
+            if (e.spline_pts.items.len > 0) {
+                var ctrl: std.ArrayList([2]f64) = .empty;
+                for (e.spline_pts.items) |p| try ctrl.append(a, e.points.items[p]);
+                try ctrl.append(a, target);
+                for (ctrl.items[0 .. ctrl.items.len - 1], ctrl.items[1..]) |p, q| {
+                    try pre.append(a, document.toWorld(e.plane, p));
+                    try pre.append(a, document.toWorld(e.plane, q));
+                }
+                for (0..32) |k| for ([_]usize{ k, k + 1 }) |q| {
+                    try pre.append(a, document.toWorld(e.plane, cad.sketch.Sketch.evalSpline(ctrl.items, @as(f64, @floatFromInt(q)) / 32)));
+                };
             }
             if (e.anchor) |c0raw| {
                 const c0 = if (e.anchor_point) |p| e.points.items[p] else c0raw;
@@ -620,6 +705,12 @@ pub const Editor = struct {
                 var sweep = std.math.atan2(p1[1] - c[1], p1[0] - c[0]) - t0;
                 while (sweep <= 1e-12) sweep += std.math.tau;
                 try document.arcSegments(a, list, e.plane, c, std.math.hypot(p0[0] - c[0], p0[1] - c[1]), t0, sweep);
+            },
+            .spline => |i| {
+                const sp = e.splines.items[i];
+                for (0..48) |k| for ([_]usize{ k, k + 1 }) |q| {
+                    try list.append(a, document.toWorld(e.plane, e.splineAt(sp, @as(f64, @floatFromInt(q)) / 48)));
+                };
             },
         }
     }
@@ -749,6 +840,7 @@ pub fn toolbar(g: *kit.Gui, e: *Editor) bool {
         .{ "矩形", .rectangle, &kit.lucide.square, "点两个对角" },
         .{ "圆", .circle, &kit.lucide.circle, "先点圆心，再点圆上一点" },
         .{ "圆弧", .arc, &kit.lucide.rotate_ccw, "点圆心、起点、终点（从起点逆时针转到终点）" },
+        .{ "样条", .spline, &kit.lucide.spline, "依次点控制点（曲线经过第一个和最后一个），点回最后一个点或 Esc 完成；拖控制点改形状" },
     }) |t| {
         const r = g.button(t[0], .{ .size = .sm, .variant = if (e.tool == t[1]) .soft else .ghost, .icon = t[2] });
         g.tooltip(r, t[3], .{});
@@ -819,6 +911,7 @@ pub fn applicable(e: *const Editor, a: Allocator) ![]const struct { []const u8, 
     for (e.selection.items) |s| switch (s) {
         .point => |i| try ps.append(a, @enumFromInt(i)),
         .line => |i| try ls.append(a, i),
+        .spline => {},
         else => try rs.append(a, roundOf(s).?),
     };
     const C = struct { []const u8, Constraint };
@@ -1134,6 +1227,39 @@ test "草图模式：矩形、圆工具；删圆心连带删圆" {
     try e.deleteSelection();
     try testing.expectEqual(@as(usize, 0), e.circles.items.len);
     try testing.expectEqual(@as(usize, 4), e.points.items.len);
+}
+
+test "草图模式：样条工具依次点控制点、点回最后一个完成；和一条线围成的轮廓能拉伸，写回的文档带 splines；删一个控制点整条删掉" {
+    const gpa = testing.allocator;
+    const sd: SketchDoc = .{ .name = "s" };
+    var e = try Editor.init(gpa, 0, &sd);
+    defer e.deinit();
+    var cam: render.Camera = .{ .distance = 100, .ortho = true };
+    cam.face(.{ 0, 0, 1 });
+    const c: Clicker = .{ .e = &e, .cam = cam };
+    e.setTool(.spline);
+    for ([_][2]f64{ .{ 0, 0 }, .{ 10, 20 }, .{ 30, 20 }, .{ 40, 0 }, .{ 40, 0 } }) |p| try c.click(p, false);
+    try testing.expectEqual(@as(usize, 1), e.splines.items.len);
+    try testing.expectEqual(@as(usize, 4), e.splines.items[0].points.len);
+    try testing.expect(e.commit);
+    // 两端用一条线连起来：闭合的轮廓
+    e.setTool(.line);
+    try c.click(.{ 40, 0 }, false);
+    try c.click(.{ 0, 0 }, false);
+    var m = cad.model.Model.init(gpa);
+    defer m.deinit();
+    const b = e.built orelse return error.TestUnexpectedResult;
+    var fs = try cad.sketch.profile.faces(&m, &b.sketch, e.plane, false);
+    defer fs.deinit(gpa);
+    try testing.expectEqual(@as(usize, 1), fs.items.len);
+    try testing.expectEqual(@as(usize, 1), e.view().splines.len);
+    // 点中样条能选中；删掉一个中间控制点：整条样条删掉，没别人用的控制点也删
+    e.setTool(.select);
+    e.selection.clearRetainingCapacity();
+    try e.selection.append(gpa, .{ .point = e.splines.items[0].points[1] });
+    try e.deleteSelection();
+    try testing.expectEqual(@as(usize, 0), e.splines.items.len);
+    try testing.expectEqual(@as(usize, 2), e.points.items.len);
 }
 
 test "草图模式：圆弧工具（圆心、起点、终点）把终点投到半径上；接在矩形的边上做圆角缺口的轮廓能拉伸" {

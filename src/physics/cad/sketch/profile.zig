@@ -1,5 +1,5 @@
 //! 草图 → 平面上的轮廓面（拉伸、旋转的截面）。
-//! 线和圆弧按公共点连成闭合环（没闭合的悬线先剪掉、不算；剩下的点接三条以上算分叉，报错），圆单独成一个环；
+//! 线、圆弧和样条（两端是首尾控制点）按公共点连成闭合环（没闭合的悬线先剪掉、不算；剩下的点接三条以上算分叉，报错），圆单独成一个环；
 //! 按包含关系分外环和洞（被偶数个环包着的是外环，洞归到直接包着它的外环），每个外环一个面。
 //! 面的法向朝 dir：外环绕 dir 逆时针、洞顺时针（平移扫掠出的实体朝向就对，同 primitive.cylinder 的底圆）。
 const std = @import("std");
@@ -43,7 +43,7 @@ pub const Error = error{
     OffsetTooLarge,
 } || model.Error;
 
-const Seg = union(enum) { line: sk.LineId, arc: sk.ArcId };
+const Seg = union(enum) { line: sk.LineId, arc: sk.ArcId, spline: sk.SplineId };
 
 const LoopInfo = struct {
     /// 环上的边和走向（true 是从起点走到终点），圆是空的（circle 有值）
@@ -152,6 +152,11 @@ fn findLoops(gpa: Allocator, s: *const Sketch, loops: *std.ArrayList(LoopInfo)) 
         try segs.append(gpa, .{ .arc = @enumFromInt(i) });
         try ends.append(gpa, .{ @intFromEnum(a.start), @intFromEnum(a.end) });
     }
+    for (0..s.splines.items.len) |i| {
+        const ctrl = s.splineControl(@enumFromInt(i));
+        try segs.append(gpa, .{ .spline = @enumFromInt(i) });
+        try ends.append(gpa, .{ @intFromEnum(ctrl[0]), @intFromEnum(ctrl[ctrl.len - 1]) });
+    }
     // 点 → 接着的边
     const adj = try gpa.alloc(std.ArrayList(u32), s.points.items.len);
     defer {
@@ -234,6 +239,13 @@ fn sample(gpa: Allocator, s: *const Sketch, seg: Seg, forward: bool, out: *std.A
                 const f = @as(f64, @floatFromInt(if (forward) k else n - k)) / n;
                 const t = t0 + sweep_angle * f;
                 try out.append(gpa, .{ c[0] + r * @cos(t), c[1] + r * @sin(t) });
+            }
+        },
+        .spline => |id| {
+            const n = 16;
+            for (0..n) |k| {
+                const f = @as(f64, @floatFromInt(if (forward) k else n - k)) / n;
+                try out.append(gpa, s.splinePoint(id, f));
             }
         },
     }
@@ -393,6 +405,8 @@ pub fn offsetFaces(m: *Model, s: *const Sketch, plane: Plane, t: f64, flip: bool
                     const p0 = s.point(a.start);
                     break :blk .{ .a = p0, .b = s.point(a.end), .arc = .{ .c = c, .r = std.math.hypot(p0[0] - c[0], p0[1] - c[1]), .ccw = true } };
                 },
+                // 样条的偏移不是样条（要拟合）：还不支持
+                .spline => return error.Unsupported,
             };
             try segs.append(gpa, if (x.forward) sg else sg.reversed());
         }
@@ -488,6 +502,18 @@ fn makeWire(m: *Model, s: *const Sketch, plane: Plane, l: LoopInfo, vmap: *std.A
                 errdefer curve.deinit(gpa);
                 break :blk try m.addEdge(try vertexOf(m, s, plane, vmap, a.start), try vertexOf(m, s, plane, vmap, a.end), curve);
             },
+            .spline => |id| blk: {
+                const ctrl = s.splineControl(id);
+                const knots = try gpa.alloc(f64, ctrl.len + Sketch.splineDegree(ctrl.len) + 1);
+                defer gpa.free(knots);
+                Sketch.splineKnots(ctrl.len, knots);
+                const pts = try gpa.alloc(Vec3, ctrl.len);
+                defer gpa.free(pts);
+                for (pts, ctrl) |*p, c| p.* = plane.at(s.point(c));
+                var curve: geom.Curve = .{ .bspline = try geom.BSplineCurve(Vec3).fromSlices(gpa, knots, pts) };
+                errdefer curve.deinit(gpa);
+                break :blk try m.addEdge(try vertexOf(m, s, plane, vmap, ctrl[0]), try vertexOf(m, s, plane, vmap, ctrl[ctrl.len - 1]), curve);
+            },
         };
         try w.append(gpa, if (x.forward) e else e.inverse());
     }
@@ -497,6 +523,37 @@ fn makeWire(m: *Model, s: *const Sketch, plane: Plane, l: LoopInfo, vmap: *std.A
 // ─── 测试 ───
 
 const testing = std.testing;
+
+test "草图轮廓：三条线和一条样条围成的环 → 一个面，样条经过首尾控制点；拉伸后体积和采样多边形的面积 × 高一致" {
+    const gpa = testing.allocator;
+    var m = Model.init(gpa);
+    defer m.deinit();
+    var s = Sketch.init(gpa);
+    defer s.deinit();
+    // 底边 40、两边竖直高 20，顶上是从 (40, 20) 到 (0, 20) 拱起来的样条（两个中间控制点在 y = 35）
+    const p = [_]sk.PointId{ try s.addPoint(0, 0), try s.addPoint(40, 0), try s.addPoint(40, 20), try s.addPoint(30, 35), try s.addPoint(10, 35), try s.addPoint(0, 20) };
+    _ = try s.addLine(p[0], p[1]);
+    _ = try s.addLine(p[1], p[2]);
+    const sp = try s.addSpline(&.{ p[2], p[3], p[4], p[5] });
+    _ = try s.addLine(p[5], p[0]);
+    // 样条经过首尾控制点、中点在中间（三次贝塞尔：y = (20 + 3·35 + 3·35 + 20) / 8 = 31.25）
+    try testing.expect(geom.near(@as(Vec3, .{ s.splinePoint(sp, 0)[0], s.splinePoint(sp, 0)[1], 0 }), .{ 40, 20, 0 }));
+    try testing.expect(geom.near(@as(Vec3, .{ s.splinePoint(sp, 1)[0], s.splinePoint(sp, 1)[1], 0 }), .{ 0, 20, 0 }));
+    try testing.expectApproxEqAbs(@as(f64, 31.25), s.splinePoint(sp, 0.5)[1], 1e-12);
+    var fs = try faces(&m, &s, .{}, false);
+    defer fs.deinit(gpa);
+    try testing.expectEqual(@as(usize, 1), fs.items.len);
+    var solid = try builder.tsweep(&m, fs.items[0], .{ 0, 0, 10 });
+    defer solid.deinit(gpa);
+    // 面积：矩形 40×20 + 样条下方到 y = 20 的拱（贝塞尔拱的面积 = 弦长 × 高度系数，用密采样的多边形算）
+    var poly: std.ArrayList([2]f64) = .empty;
+    defer poly.deinit(gpa);
+    try poly.appendSlice(gpa, &.{ .{ 0, 0 }, .{ 40, 0 } });
+    for (0..2000) |k| try poly.append(gpa, s.splinePoint(sp, @as(f64, @floatFromInt(k)) / 2000));
+    try poly.append(gpa, .{ 0, 20 });
+    const v = (try @import("../mesh/root.zig").tessellate.solidVolume(&m, &solid, 0.01)).?;
+    try testing.expectApproxEqRel(area(poly.items) * 10, v, 2e-3);
+}
 
 test "草图轮廓：带圆孔和圆角缺口的矩形 → 一个面（外环 + 一个洞），拉伸后体积对" {
     const gpa = testing.allocator;

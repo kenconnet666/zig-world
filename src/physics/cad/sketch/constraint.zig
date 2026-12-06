@@ -25,6 +25,11 @@ pub const Circle = struct { center: PointId, radius: u32 };
 /// 圆弧：圆心、起点、终点（逆时针），半径是圆心到起点的距离；终点到圆心的距离由一个内部约束保持相等
 pub const Arc = struct { center: PointId, start: PointId, end: PointId };
 
+/// 样条：控制点是草图点（Sketch.spline_points[first .. first + count]），三次、两端夹紧的均匀 B 样条（控制点少于 4 个时降次），
+/// 经过首尾两个控制点：端点和别的线重合就是约束控制点，样条本身不带约束
+pub const SplineId = enum(u32) { _ };
+pub const Spline = struct { first: u32, count: u32 };
+
 /// 有圆心和半径的东西（圆或圆弧）
 pub const Round = union(enum) { circle: CircleId, arc: ArcId };
 

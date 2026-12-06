@@ -485,6 +485,7 @@ pub const SketchDoc = struct {
     lines: []const [2]u32 = &.{},
     circles: []const Circle = &.{},
     arcs: []const Arc = &.{},
+    splines: []const Spline = &.{},
     constraints: []const cad.sketch.Constraint = &.{},
 
     pub const docs = .{
@@ -494,11 +495,13 @@ pub const SketchDoc = struct {
         .lines = "线段（两个点的下标）",
         .circles = "圆（圆心点的下标、半径）",
         .arcs = "圆弧（圆心、起点、终点的下标，逆时针）",
+        .splines = "样条（控制点的下标，至少两个；三次、两端夹紧的 B 样条，经过首尾两个控制点）",
         .constraints = "约束（实体按下标引用，如 { \"horizontal\": 0 }、{ \"length\": { \"l\": 1, \"value\": 40 } }）",
     };
 
     pub const Circle = struct { center: u32, radius: f64 };
     pub const Arc = struct { center: u32, start: u32, end: u32 };
+    pub const Spline = struct { points: []const u32 };
 };
 
 /// 解好的草图：求解后的参数、诊断（自由度、每个实体的状态），和按状态分好的显示线段
@@ -535,6 +538,16 @@ pub fn buildSketch(gpa: Allocator, d: *const SketchDoc) !BuiltSketch {
     for (d.arcs) |a| {
         if (a.center >= np or a.start >= np or a.end >= np) return error.BadSketchIndex;
         _ = try s.addArc(@enumFromInt(a.center), @enumFromInt(a.start), @enumFromInt(a.end));
+    }
+    for (d.splines) |sp| {
+        if (sp.points.len < 2) return error.BadSketchIndex;
+        var ids: [60]cad.sketch.PointId = undefined;
+        if (sp.points.len > ids.len) return error.BadSketchIndex;
+        for (sp.points, ids[0..sp.points.len]) |p, *o| {
+            if (p >= np) return error.BadSketchIndex;
+            o.* = @enumFromInt(p);
+        }
+        _ = try s.addSpline(ids[0..sp.points.len]);
     }
     for (d.constraints) |c| _ = try s.add(c);
     const r = try s.solve(.{});
@@ -582,6 +595,15 @@ pub fn sketchLines(gpa: Allocator, out: *[3]std.ArrayList([3]f32), plane: cad.sk
         while (sweep <= 1e-12) sweep += std.math.tau;
         try arcSegments(gpa, &out[@intFromEnum(st)], plane, c, std.math.hypot(p0[0] - c[0], p0[1] - c[1]), t0, sweep);
     }
+    for (diag.splines, 0..) |st, i| try splineSegments(gpa, &out[@intFromEnum(st)], plane, sk, @enumFromInt(i));
+}
+
+/// 一条样条近似成折线（两两一段），追加到 list
+pub fn splineSegments(gpa: Allocator, list: *std.ArrayList([3]f32), pl: cad.sketch.Plane, sk: *const cad.sketch.Sketch, id: cad.sketch.SplineId) !void {
+    const n = 48;
+    for (0..n) |k| for ([_]usize{ k, k + 1 }) |q| {
+        try list.append(gpa, toWorld(pl, sk.splinePoint(id, @as(f64, @floatFromInt(q)) / n)));
+    };
 }
 
 const topo = cad.topo;
