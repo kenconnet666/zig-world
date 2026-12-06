@@ -6,6 +6,7 @@
 //!   还活着的常驻进程（增量状态在它的内存里），读它日志里最近一轮的结果；
 //! - 什么时候等：项目里最近改过的源文件（.zig / .zon / .slang）比上一轮结束得晚，就等下一轮。改的文件不是这个步骤的输入时
 //!   zig 不会开新一轮：改完 2.5 秒后常驻进程树的 CPU 时间 1.5 秒没涨，就认定它没在编，交上一轮的结果；
+//! - 改了构建脚本（build.zig / build.zig.zon 比常驻进程新）就重起：`--watch` 不重新跑构建脚本，步骤图是启动时定的；
 //! - 最多同时常驻 `max_alive` 个（每个占一个编译器进程的内存，大的几个 GB）：起新的时把最久没用的结束掉。
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -60,14 +61,27 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
     const t0 = std.Io.Clock.awake.now(io);
 
     mutex.lockUncancelable(io);
-    const found = for (entries.items) |e| {
-        if (std.mem.eql(u8, e.key, full_key)) break e;
-    } else null;
+    var found: ?Entry = null;
+    for (entries.items, 0..) |e, k| if (std.mem.eql(u8, e.key, full_key)) {
+        // 构建脚本比常驻进程新：zig build --watch 不会重新跑构建脚本（步骤图是启动时定的），只能重起
+        //（原来接着用旧的，交上一轮的结果、说「改动不是这个步骤的输入」：改了 build.zig 的模块依赖后实际碰到）
+        if (scriptNewer(a, io, root, e.dir)) {
+            e.w.kill();
+            gpa.free(e.key);
+            gpa.free(e.dir);
+            _ = entries.orderedRemove(k);
+        } else found = e;
+        break;
+    };
     var started_now = false;
     const entry = found orelse blk: {
         const dir = try std.Io.Dir.path.join(gpa, &.{ root, ".zig-cache", "mat-watch", try slug(a, key) });
         errdefer gpa.free(dir);
         evict(gpa, a, io, root, dir);
+        // 别的 mat 进程（热升级前、别的会话）起的、还活着的常驻进程：构建脚本比它新时先结束，不接上
+        if (scriptNewer(a, io, root, dir)) if (watchPid(a, io, dir)) |pid| if (platform.processRunning(pid, "zig.exe")) {
+            platform.killProcessTree(gpa, io, pid);
+        };
         const argv = try std.mem.concat(a, []const u8, &.{ &.{exe}, clean.items, &.{ "--watch", "-fincremental", "--summary", "all" } });
         const w = BuildWatch.start(gpa, io, argv, dir, .{ .replay = true }) catch |e| {
             mutex.unlock(io);
@@ -177,9 +191,7 @@ fn evict(gpa: Allocator, a: Allocator, io: std.Io, root: []const u8, keep: []con
         if (e.kind != .directory) continue;
         const d = std.Io.Dir.path.join(a, &.{ base, e.name }) catch continue;
         if (std.mem.eql(u8, d, keep)) continue;
-        const pid_text = std.Io.Dir.cwd().readFileAlloc(io, std.Io.Dir.path.join(a, &.{ d, "watch.pid" }) catch continue, a, .limited(8192)) catch continue;
-        var lines = std.mem.splitScalar(u8, pid_text, '\n');
-        const pid = std.fmt.parseInt(u32, std.mem.trim(u8, lines.first(), " \r"), 10) catch continue;
+        const pid = watchPid(a, io, d) orelse continue;
         if (!platform.processRunning(pid, "zig.exe")) continue;
         const used = (std.Io.Dir.cwd().statFile(io, std.Io.Dir.path.join(a, &.{ d, "used" }) catch continue, .{}) catch continue).mtime.nanoseconds;
         alive.append(a, .{ .dir = d, .pid = pid, .used = used }) catch return;
@@ -201,6 +213,26 @@ fn evict(gpa: Allocator, a: Allocator, io: std.Io, root: []const u8, keep: []con
         } else platform.killProcessTree(gpa, io, x.pid);
         std.log.info("mat check: stopped the idle build watch {s}", .{x.dir});
     }
+}
+
+/// 常驻进程的 pid（状态目录里 watch.pid 的第一行）
+fn watchPid(a: Allocator, io: std.Io, dir: []const u8) ?u32 {
+    const p = std.Io.Dir.path.join(a, &.{ dir, "watch.pid" }) catch return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, p, a, .limited(8192)) catch return null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    return std.fmt.parseInt(u32, std.mem.trim(u8, lines.first(), " \r"), 10) catch null;
+}
+
+/// build.zig / build.zig.zon 比这个常驻进程启动得晚（按 watch.pid 的修改时间算启动时刻；没有 pid 文件是还没起过）
+fn scriptNewer(a: Allocator, io: std.Io, root: []const u8, dir: []const u8) bool {
+    const p = std.Io.Dir.path.join(a, &.{ dir, "watch.pid" }) catch return false;
+    const started = (std.Io.Dir.cwd().statFile(io, p, .{}) catch return false).mtime.nanoseconds;
+    for ([_][]const u8{ "build.zig", "build.zig.zon" }) |name| {
+        const s = std.Io.Dir.path.join(a, &.{ root, name }) catch continue;
+        const st = std.Io.Dir.cwd().statFile(io, s, .{}) catch continue;
+        if (st.mtime.nanoseconds > started) return true;
+    }
+    return false;
 }
 
 /// 项目里最近改过的源文件的修改时间（std.Io.Clock.real 的纳秒；遵守 .gitignore，缓存和产物不算）

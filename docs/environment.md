@@ -44,6 +44,9 @@
   常驻的 `zig build … --watch -fincremental --summary all`（状态在 `.zig-cache/mat-watch/<命令>`，自己的缓存），第一次冷编，之后只增量重编、
   测试自己重跑；mat 热升级、重开会话后接上还活着的常驻进程。最多同时常驻 4 个（按最久没用的结束）。写 `watch: false` 跑一次性的。
   要手动全停：结束 `.zig-cache\mat-watch\*\watch.pid` 里的进程树。
+  `--watch` 不重新跑构建脚本（步骤图是启动时定的），改了 build.zig / build.zig.zon 后 mat check 自动重起常驻构建（原来接着交旧结果）。
+- **常驻的 `--watch` 占着源码目录**（2026-12-05 搬 src/cad 时碰到）：它监视的目录不能改名，`git mv <目录>` 报 Permission denied
+  （IDE 的 ZLS 也可能占着）。搬目录时逐个文件 `git mv`（目录里的文件可以搬走），留下的空目录等占着的进程退出后再删。
 - **Zig 0.17 的增量编译偶尔编出错的程序**（2026-12-05 碰到：改了 physics.multibody 的 dynamics.zig 之后，增量编出的测试一直
   panic「index out of bounds: index 0xAAAA…（未初始化）, len 0」，同样的源码一次性构建和 LLVM 都没事）。mat check 遇到测试崩溃
   会自动用一次性构建复核，复核没事就重启那个常驻构建、交复核的结果。
