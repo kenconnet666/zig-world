@@ -36,6 +36,8 @@ pub const Round = struct {
     tests: ?[]u8 = null,
     /// 最近一次 `zw-ready` 报的产物路径（编好的 DLL / 测试程序；这一轮没重编时是之前的）
     artifact: ?[]u8 = null,
+    /// 这一轮是常驻进程没打印 Build Summary 就退出了（读线程接着会重起它）
+    exited: bool = false,
 };
 
 pub const Options = struct {
@@ -195,6 +197,7 @@ pub const BuildWatch = struct {
             .at = r.at,
             .tests = if (w.last_tests) |s| try a.dupe(u8, s) else null,
             .artifact = if (w.last_artifact) |s| try a.dupe(u8, s) else null,
+            .exited = r.exited,
         };
     }
 
@@ -274,6 +277,9 @@ pub const BuildWatch = struct {
         if (empty) return;
         w.onLine("error: the build exited without a summary");
         w.onLine("Build Summary: build exited (failed)");
+        w.mutex.lockUncancelable(w.io);
+        defer w.mutex.unlock(w.io);
+        if (w.last) |*r| r.exited = true;
     }
 
     fn onLine(w: *BuildWatch, line: []const u8) void {
@@ -333,7 +339,7 @@ test "后台构建：常驻进程没打印 Build Summary 就退出了，输出�
     w.exitRound();
     const r = (try w.round(t.allocator)).?;
     defer t.allocator.free(r.text);
-    try t.expect(!r.ok);
+    try t.expect(!r.ok and r.exited);
     try t.expect(std.mem.find(u8, r.text, "no step named") != null);
 }
 

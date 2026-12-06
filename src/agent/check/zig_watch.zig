@@ -99,11 +99,15 @@ pub fn run(gpa: Allocator, a: Allocator, io: std.Io, exe: []const u8, root: []co
 
     const w = entry.w;
     const newest = newestSource(a, io, root);
+    // 这次调用之前就有的一轮：是「进程退出了」的那种就不交（读线程已经重起了它，等新的一轮；
+    // 原来一直交这一轮「the build exited without a summary」，结束过的常驻构建再也用不上：实际碰到）
+    const seen_seq: u64 = if (try w.round(a)) |x| x.seq else 0;
     var last_cpu: ?u64 = w.cpu();
     var last_busy = std.Io.Clock.real.now(io).nanoseconds;
     while (true) {
         const now = std.Io.Clock.real.now(io).nanoseconds;
-        const r = try w.round(a);
+        const got = try w.round(a);
+        const r = if (got) |x| (if (x.exited and x.seq <= seen_seq) null else got) else null;
         // 结束得比最新的改动晚还不够：这一轮可能是改之前开始的（编的是旧源码），zig 编完立刻开新一轮。
         // 看 150 ms 里常驻进程树的 CPU 涨没涨：涨了就是在编新的一轮，等它（原来直接交旧的，删掉的调试代码还在输出里：实际碰到）
         if (r) |x| if (x.at >= newest and !busy(io, w)) return .{ .ok = x.ok, .text = x.text, .seq = x.seq, .note = try note(a, started_now, w.attached, false), .tests = x.tests, .artifact = x.artifact };
